@@ -1,7 +1,7 @@
 ---
 id: "003"
 title: Passerelle modèles — catalogue, règles par organisation et choix du modèle
-status: ready   # draft → planned → ready → in-progress → review → done
+status: in-progress   # draft → planned → ready → in-progress → review → done
 created: 2026-11-25
 owner: utilisateur
 ---

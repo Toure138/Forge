@@ -163,8 +163,8 @@ def classify_provider_error(exc: BaseException) -> ProviderErrorCategory | None:
     """Category of a provider failure, or None for any other exception (an agent error)."""
 ```
 
-- Parcourt l'exception et sa chaîne `__cause__` / `__context__` (profondeur bornée) à la recherche d'une sous-classe de `langchain_core.exceptions.ModelError` (mapping un pour un), puis, pour Ollama, de `ollama.ResponseError` (selon le statut HTTP) et des erreurs de transport `httpx` (`ConnectError` → `connection`, `TimeoutException` → `timeout`).
-- Toute catégorie donne au client le code `model_unavailable` (FR-26). Aucune nouvelle tentative sur un autre modèle (FR-19) ; les nouvelles tentatives internes du SDK sur le **même** modèle restent celles par défaut.
+- Parcourt l'exception et sa chaîne `__cause__` / `__context__` (profondeur bornée) à la recherche d'une sous-classe de `langchain_core.exceptions.ModelError` (mapping un pour un), puis, pour Ollama, de `ollama.ResponseError` (selon le statut HTTP), puis **des exceptions natives de la chaîne** : `TimeoutError` → `timeout`, `ConnectionError` → `connection`. Ce dernier cas couvre `httpx` (Ollama) **et** `httpx2` (Gemini, que `langchain-google-genai` 4.5.2 n'enveloppe pas dans `ModelError`), sans importer `httpx2` (amendement du 2026-11-25 après la pointe T001, accepté par l'utilisateur).
+- Toute catégorie donne au client le code `model_unavailable` (FR-26). Aucune nouvelle tentative sur un autre modèle (FR-19) ; les nouvelles tentatives internes du SDK sur le **même** modèle restent celles par défaut, **sauf Gemini, limité à `max_retries=2`** dans son entrée du catalogue (par défaut : 6 requêtes et environ 33 s sur une erreur 500, attente trop longue avant le message d'indisponibilité ; accepté par l'utilisateur le 2026-11-25). Aucun SDK ne réessaie sur 400, 401, 403 ou 404 (vérifié en T001).
 
 ---
 
