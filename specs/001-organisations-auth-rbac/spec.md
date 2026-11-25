@@ -8,6 +8,8 @@ owner: utilisateur
 
 # Organisations, connexion Google, rôles d'organisation et isolation des données
 
+> **Note de numérotation (2026-11-25)** : ce document (comme `plan.md`, `tasks.md` et `review.md` de ce dossier) renvoie aux specs futures selon l'ancienne feuille de route. Ajoute 1 à chaque numéro de 002 à 009 : la passerelle modèles est la 003, les bases de connaissances la 004, … le déploiement GCP la 010 (cf. [ADR-0002, section 5](../../docs/adr/0002-architecture-rag-multi-organisations.md)).
+
 > Première étape de la feuille de route de l'[ADR-0002](../../docs/adr/0002-architecture-rag-multi-organisations.md) (section 5). Cette spec applique les décisions D1, D2 et D3 de l'ADR et les principes X et XI de la [constitution](../../docs/constitution.md). Quand l'ADR tranche une question, la spec cite la décision et ne la remet pas en cause.
 
 ## Contexte et objectif

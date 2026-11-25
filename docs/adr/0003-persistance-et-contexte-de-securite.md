@@ -34,7 +34,7 @@ Contrainte forte : le poste de développement est sous Windows.
 
 | Option | Pour | Contre |
 |---|---|---|
-| `asyncpg` au lieu de `psycopg` 3 | le plus rapide, fonctionne avec la boucle Proactor de Windows sans réglage | API async seulement (migrations et tests SQL plus lourds) ; le checkpointer Postgres de LangGraph et `procrastinate` (ADR-0002 D6) exigent `psycopg` 3 : on aurait deux pilotes dès la spec 003 |
+| `asyncpg` au lieu de `psycopg` 3 | le plus rapide, fonctionne avec la boucle Proactor de Windows sans réglage | API async seulement (migrations et tests SQL plus lourds) ; le checkpointer Postgres de LangGraph et `procrastinate` (ADR-0002 D6) exigent `psycopg` 3 : on aurait deux pilotes dès la spec 004 |
 | ORM SQLAlchemy (`AsyncSession`) | modèles riches, relations | carte d'identité, chargements implicites interdits en async, unité de travail cachée : trop de magie pour une spec dont le cœur est du SQL (RLS) |
 | SQL brut + exécuteur de migrations maison | transparence totale | on réinvente Alembic (ordre, historique, retour arrière) |
 | Créer les rôles dans une migration | tout au même endroit | exige `CREATEROLE` pour le rôle de migration, et les rôles dépendent de l'environnement (Docker en local, Cloud SQL en cible) |
@@ -51,5 +51,5 @@ Contrainte forte : le poste de développement est sous Windows.
 - **Toute nouvelle table d'organisation** doit, dans sa migration : porter `organization_id`, activer et forcer le RLS, créer une politique `TO forge_app`, accorder les droits minimaux à `forge_app`. Un test d'introspection échoue sinon (constitution X).
 - **Ajouter une fonction `SECURITY DEFINER`** exige de mettre à jour la liste blanche testée et de justifier le besoin dans le plan de la spec.
 - **Limite assumée** : le contexte RLS est posé par l'application. Il protège contre les oublis de filtre et les erreurs de logique, pas contre un attaquant qui exécute du SQL arbitraire avec le rôle `forge_app` (il pourrait appeler `set_config`). La parade à ce risque-là reste les requêtes paramétrées (SQLAlchemy), sans exception.
-- **Cible GCP (spec 009)** : vérifier que Cloud SQL accepte la création des rôles, `FORCE ROW LEVEL SECURITY` et les fonctions `SECURITY DEFINER` telles que décrites ; garder le frontend et l'API sous le même domaine, sinon le cookie `SameSite=Lax` n'est pas envoyé par `fetch`.
-- La persistance des conversations (checkpointer Postgres) n'est **pas** décidée ici : la spec 001 garde `InMemorySaver` ; la spec 003 tranchera, avec `psycopg` déjà en place.
+- **Cible GCP (spec 010)** : vérifier que Cloud SQL accepte la création des rôles, `FORCE ROW LEVEL SECURITY` et les fonctions `SECURITY DEFINER` telles que décrites ; garder le frontend et l'API sous le même domaine, sinon le cookie `SameSite=Lax` n'est pas envoyé par `fetch`.
+- La persistance des conversations (checkpointer Postgres) n'est **pas** décidée ici : la spec 001 garde `InMemorySaver` ; la spec 004 tranchera, avec `psycopg` déjà en place.

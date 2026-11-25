@@ -96,7 +96,7 @@ Toutes les routes sont sous `/api`. **Refus par défaut** : une route sans permi
 | POST | `/agents/{name}/invoke` | `agents:use` | ✓ | `{message, thread_id?}` → `{thread_id, output}` |
 | POST | `/agents/{name}/stream` | `agents:use` | ✓ | `{message, thread_id?}` → flux SSE |
 
-La matrice rôle → permissions est dans `backend/app/core/authz.py`, seul endroit où les rôles sont nommés. Un Invité n'a pas `agents:use` : le partage d'agents arrive en spec 008.
+La matrice rôle → permissions est dans `backend/app/core/authz.py`, seul endroit où les rôles sont nommés. Un Invité n'a pas `agents:use` : le partage d'agents arrive en spec 009.
 
 ### Protocole SSE (`/agents/{name}/stream`)
 
@@ -129,7 +129,7 @@ Les tokens produits par les sous-agents (namespaces imbriqués) ne sont pas diff
 
 ## Mémoire des conversations
 
-Une conversation appartient à un utilisateur dans une organisation (table `conversations`, RLS organisation + propriétaire). Son `thread_id` est un UUID créé par le serveur et renvoyé dans `metadata`. Un `thread_id` inconnu ou appartenant à quelqu'un d'autre répond 404. Le contenu est dans le checkpointer `InMemorySaver`, sous la clé `organisation/utilisateur/conversation` : il est perdu au redémarrage (persistance prévue en spec 003).
+Une conversation appartient à un utilisateur dans une organisation (table `conversations`, RLS organisation + propriétaire). Son `thread_id` est un UUID créé par le serveur et renvoyé dans `metadata`. Un `thread_id` inconnu ou appartenant à quelqu'un d'autre répond 404. Le contenu est dans le checkpointer `InMemorySaver`, sous la clé `organisation/utilisateur/conversation` : il est perdu au redémarrage (persistance prévue en spec 004).
 
 ## Journaux
 
@@ -144,7 +144,7 @@ Une conversation appartient à un utilisateur dans une organisation (table `conv
 3. Écrire les tests : outils (purs) et API avec `member_client(*replies)` (un Membre authentifié, modèle factice).
 4. Il apparaît automatiquement dans le sélecteur du frontend, pour les rôles qui ont `agents:use`.
 
-Cette méthode concerne les **types** d'agents écrits en code. À partir de la spec 008, les agents créés par les utilisateurs seront de la **configuration** en base (voir ADR-0002, D12).
+Cette méthode concerne les **types** d'agents écrits en code. À partir de la spec 009, les agents créés par les utilisateurs seront de la **configuration** en base (voir ADR-0002, D12).
 
 ---
 
@@ -159,20 +159,20 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Postgres partagé, `organization_id` + RLS | D1 | 001 | **fait** |
 | Connexion Google (OIDC), session en cookie httpOnly, CSRF | D2 | 001 | **fait** |
 | RBAC d'organisation (Propriétaire, Admin, Membre, Invité), `require(permission)` | D3 | 001 | **fait** |
-| Passerelle modèles : Claude, Gemini, OpenAI, local | D11 | 002 | à faire |
-| Bases de connaissances, RBAC par base, dépôt sécurisé | D3, D15 | 003 | à faire |
-| Stockage des originaux (dossier `data/` en local, Cloud Storage en cible) | D5, D14 | 003 | à faire |
-| Worker d'ingestion et file de tâches Postgres | D6 | 003 | à faire |
-| Lecture des documents (Docling + OCR) | D7 | 003 | à faire |
-| Embeddings bge-m3 locaux, pgvector | D5, D8 | 003 | à faire |
-| RAG v1 avec citations | D9, D10 | 003 | à faire |
-| Évaluations, tests de fuite et d'injection | D13 | 004 | à faire |
-| Connecteur Drive, synchro quotidienne, intersection des droits | D4, D6 | 005 | à faire |
-| Recherche hybride, reranking, contextualisation | D8, D9 | 006 | à faire |
-| Agent RAG (graphe fixe) et Agent Analyste (deepagents) | D10 | 007 | à faire |
-| Agents en configuration, partage, accès partiel, audit | D12 | 008 | à faire |
+| Passerelle modèles : Claude, Gemini, OpenAI, local | D11 | 003 | à faire |
+| Bases de connaissances, RBAC par base, dépôt sécurisé | D3, D15 | 004 | à faire |
+| Stockage des originaux (dossier `data/` en local, Cloud Storage en cible) | D5, D14 | 004 | à faire |
+| Worker d'ingestion et file de tâches Postgres | D6 | 004 | à faire |
+| Lecture des documents (Docling + OCR) | D7 | 004 | à faire |
+| Embeddings bge-m3 locaux, pgvector | D5, D8 | 004 | à faire |
+| RAG v1 avec citations | D9, D10 | 004 | à faire |
+| Évaluations, tests de fuite et d'injection | D13 | 005 | à faire |
+| Connecteur Drive, synchro quotidienne, intersection des droits | D4, D6 | 006 | à faire |
+| Recherche hybride, reranking, contextualisation | D8, D9 | 007 | à faire |
+| Agent RAG (graphe fixe) et Agent Analyste (deepagents) | D10 | 008 | à faire |
+| Agents en configuration, partage, accès partiel, audit | D12 | 009 | à faire |
 | Accès de support de l'opérateur, suppression d'organisation | D3 | à définir | à faire |
-| Déploiement GCP | D14 | 009 | à faire |
+| Déploiement GCP | D14 | 010 | à faire |
 
 ## Ce qui va changer dans le socle actuel
 
@@ -182,10 +182,10 @@ Ce tableau dit ce qui sera remplacé dans l'existant, et quand, pour que personn
 |---|---|---|
 | ~~Routes `/api/agents/*` ouvertes à tous~~ | Toute route exige une session et une permission (refus par défaut) | 001 : **fait** |
 | ~~Aucune base de données~~ | Postgres + pgvector dans Docker en local | 001 : **fait** |
-| Checkpointer `InMemorySaver`, perdu au redémarrage (la propriété des conversations est en base depuis la 001) | Checkpointer Postgres | 003 |
-| Un seul modèle, fixé par `LLM_MODEL` | Modèle choisi par agent dans un catalogue, selon les règles de l'organisation et la confidentialité de la base | 002 |
-| `AGENTS` : dictionnaire Python codé en dur | Types d'agents dans le code + agents configurés en base par les utilisateurs | 008 |
-| Invité sans aucun accès aux agents | Accès aux agents partagés avec lui | 008 |
+| Checkpointer `InMemorySaver`, perdu au redémarrage (la propriété des conversations est en base depuis la 001) | Checkpointer Postgres | 004 |
+| Un seul modèle, fixé par `LLM_MODEL` | Modèle choisi par agent dans un catalogue, selon les règles de l'organisation et la confidentialité de la base | 003 |
+| `AGENTS` : dictionnaire Python codé en dur | Types d'agents dans le code + agents configurés en base par les utilisateurs | 009 |
+| Invité sans aucun accès aux agents | Accès aux agents partagés avec lui | 009 |
 
 ## Principes qui encadrent la cible
 
