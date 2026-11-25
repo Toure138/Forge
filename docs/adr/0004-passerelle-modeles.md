@@ -1,6 +1,6 @@
 # ADR-0004 : Passerelle modèles, catalogue en code et intégrations LangChain par fournisseur
 
-- **Statut** : proposé (à valider avec le plan de la spec 003)
+- **Statut** : accepté (2026-11-25, avec le plan de la spec 003)
 - **Date** : 2026-11-25
 - **Spec liée** : specs/003-passerelle-modeles
 - **Précise** : ADR-0002, D11 (passerelle modèles). Ne remet en cause aucune décision de D11 : il fixe *comment* elle est mise en œuvre. Il remplace seulement la mention « une interface unique (langchain `init_chat_model`) » du « Pourquoi » de D11 par des intégrations explicites (point 2).

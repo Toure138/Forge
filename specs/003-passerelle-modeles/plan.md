@@ -1,6 +1,6 @@
 # Plan technique : spec 003 — Passerelle modèles : catalogue, règles par organisation et choix du modèle
 
-> Le comment. Écrit après validation de `spec.md`. Décisions structurantes : [ADR-0002](../../docs/adr/0002-architecture-rag-multi-organisations.md) D11 (accepté), [ADR-0003](../../docs/adr/0003-persistance-et-contexte-de-securite.md) (accepté) et [ADR-0004](../../docs/adr/0004-passerelle-modeles.md) (**proposé**, à valider avec ce plan).
+> Le comment. Écrit après validation de `spec.md`. Décisions structurantes : [ADR-0002](../../docs/adr/0002-architecture-rag-multi-organisations.md) D11 (accepté), [ADR-0003](../../docs/adr/0003-persistance-et-contexte-de-securite.md) (accepté) et [ADR-0004](../../docs/adr/0004-passerelle-modeles.md) (**accepté** le 2026-11-25).
 
 ## Résumé de l'approche
 
@@ -578,6 +578,8 @@ Docker : image `ollama/ollama:0.40.18` (optionnelle, profil `local-llm`). Dev : 
 
 ## Remarques sur la spec
 
+> **Validé par l'utilisateur le 2026-11-25** : plan, ADR-0004, permissions `models:read` / `models:manage` (choix du modèle sous `agents:use`), catalogue livré (Claude Opus 5.5, Gemini 3.5 Flash, GPT-5.5, Qwen3 8B, repli `gpt-oss:20b`), journal d'usage écrit après l'exécution, et remarques R1 à R13 telles que décrites ci-dessous.
+
 Points trouvés en planifiant. La spec n'a pas été modifiée, à part son statut.
 
 - **R1 (AC-15)** : la formulation suppose une table de règles (« créer une règle rattachée à Globex »). Le plan stocke les règles dans deux colonnes d'`organizations` (P8). Le test de fuite le traduit ainsi : lecture et mise à jour sans filtre limitées à Acme ; mise à jour visant Globex sans effet (0 ligne) ; insertion d'une organisation ou changement d'`id` vers Globex refusés par la politique (`WITH CHECK`) ; aucune suppression possible (pas de droit `DELETE`).
@@ -598,7 +600,7 @@ Points trouvés en planifiant. La spec n'a pas été modifiée, à part son stat
 
 ## ADR créés
 
-- **[ADR-0004](../../docs/adr/0004-passerelle-modeles.md) — Passerelle modèles, catalogue en code et intégrations LangChain par fournisseur** (statut : **proposé**). Il couvre le catalogue versionné et son état calculé sans réseau, les intégrations explicites par fournisseur derrière `get_chat_model(entry, settings)`, la décision unique `decide()`, les règles en colonnes d'`organizations` et le modèle figé des conversations, Ollama en profil compose. Il précise D11 de l'ADR-0002 sans la remettre en cause.
+- **[ADR-0004](../../docs/adr/0004-passerelle-modeles.md) — Passerelle modèles, catalogue en code et intégrations LangChain par fournisseur** (statut : **accepté**, 2026-11-25). Il couvre le catalogue versionné et son état calculé sans réseau, les intégrations explicites par fournisseur derrière `get_chat_model(entry, settings)`, la décision unique `decide()`, les règles en colonnes d'`organizations` et le modèle figé des conversations, Ollama en profil compose. Il précise D11 de l'ADR-0002 sans la remettre en cause.
 
 ## Découpage indicatif (pour `/spec-tasks`)
 
