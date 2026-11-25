@@ -18,7 +18,7 @@ from pydantic import TypeAdapter
 
 from app.core.config import Settings
 from app.main import create_app
-from tests.conftest import fake_model
+from tests.fakes.models import fake_models
 
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
@@ -31,7 +31,7 @@ def inventory_app() -> FastAPI:
         environment="test",
         database_url="postgresql+psycopg://unused@127.0.0.1:1/unused",
     )
-    return create_app(fake_model(), settings=settings)
+    return create_app(fake_models(), settings=settings)
 
 
 def api_routes() -> list[RouteContext]:

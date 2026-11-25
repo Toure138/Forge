@@ -8,13 +8,15 @@ Use them to validate agent behaviour that a fake model cannot prove
 import pytest
 
 from app.agents.assistant import graph as assistant
-from app.core.llm import get_chat_model
+from app.core.config import get_settings
+from app.core.llm import PLATFORM_CATALOG, get_chat_model
 
 pytestmark = pytest.mark.live
 
 
 async def test_assistant_uses_time_tool():
-    agent = assistant.build(get_chat_model())
+    settings = get_settings()
+    agent = assistant.build(get_chat_model(PLATFORM_CATALOG.require(settings.llm_model), settings))
     result = await agent.ainvoke(
         {
             "messages": [

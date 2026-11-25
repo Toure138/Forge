@@ -35,8 +35,9 @@ class FailingModel(FakeToolModel):
 @pytest.fixture
 def failing_client(world: World) -> Iterator[TestClient]:
     """Carole (Member of Acme) on an application whose model always fails."""
+    failing = FailingModel(messages=iter([]))
     app = create_app(
-        FailingModel(messages=iter([])),
+        lambda _entry: failing,
         settings=settings_for_tests(),
         http_transport=httpx.MockTransport(world.fake_google.handler),
         clock=world.clock,

@@ -23,13 +23,25 @@ class Settings(BaseSettings):
     environment: Literal["dev", "test", "prod"] = "dev"
     cors_origins: list[str] = ["http://localhost:5173"]
 
-    # LLM — format "provider:model" (see langchain init_chat_model).
+    # --- LLM providers (spec 003) ---
     llm_model: str = "anthropic:claude-opus-5-5"
-    # Effort for Claude models: low | medium | high | xhigh | max.
+    """Platform default model: the id of an entry of `app/core/llm/catalog.py`."""
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
+    """Effort of the Claude models (the other providers' levels are fixed in the catalog)."""
     llm_max_tokens: int = 64000
+    """Cap on the output tokens of every model (each entry also has its own maximum)."""
 
-    anthropic_api_key: str | None = None
+    # A provider is "configured" when its key (the local model: its URL) is set. Keys are secrets:
+    # never returned, logged or shown (FR-27). `google_api_key` (Gemini) is unrelated to
+    # `google_client_secret` (Google sign-in).
+    anthropic_api_key: SecretStr | None = None
+    google_api_key: SecretStr | None = None
+    openai_api_key: SecretStr | None = None
+    ollama_base_url: str | None = None
+    # Optional endpoint overrides (a proxy; the tests point them at a local fake server).
+    anthropic_base_url: str | None = None
+    google_base_url: str | None = None
+    openai_base_url: str | None = None
 
     # Database: the API connects as `forge_app` (subject to RLS). `DATABASE_OWNER_URL` is read by
     # Alembic only, never by the API.

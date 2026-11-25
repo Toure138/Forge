@@ -22,13 +22,13 @@ from tests.conftest import (
     TEST_BASE_URL,
     client_for,
     create_test_app,
-    fake_model,
     login,
     settings_for_tests,
     start_login,
 )
 from tests.fakes.clock import FakeClock
 from tests.fakes.google import GMAIL_ACCOUNT, FakeGoogle
+from tests.fakes.models import fake_models
 
 
 def test_security_event_has_closed_field_list(caplog: pytest.LogCaptureFixture) -> None:
@@ -204,7 +204,7 @@ def test_app_installs_access_log_redaction() -> None:
     for existing in [f for f in access_logger.filters if isinstance(f, RedactQueryFilter)]:
         access_logger.removeFilter(existing)
 
-    app = create_app(fake_model(), settings=settings_for_tests())
+    app = create_app(fake_models(), settings=settings_for_tests())
     with client_for(app):
         installed = [f for f in access_logger.filters if isinstance(f, RedactQueryFilter)]
         assert len(installed) == 1

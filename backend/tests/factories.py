@@ -22,7 +22,7 @@ Default world (fixture `world` in `tests/conftest.py`):
 
 import asyncio
 import uuid
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -37,10 +37,12 @@ from app.auth.provider import VerifiedIdentity
 from app.auth.sessions import SESSION_COOKIE, NewSession, create_session
 from app.auth.users import User, normalize_email, upsert_user
 from app.core.aio import selector_loop_factory
+from app.core.llm import Catalog
 from app.db.context import RequestDb, request_transaction
 from tests.db.conftest import insert, set_context
 from tests.fakes.clock import FakeClock
 from tests.fakes.google import FakeGoogle
+from tests.fakes.models import FakeModels
 
 ORG_HEADER = "X-Organization-Id"
 CSRF_HEADER = "X-CSRF-Token"
@@ -275,12 +277,26 @@ class World:
         org: uuid.UUID | None = None,
         *,
         replies: Sequence[AIMessage | str] = (),
+        models: FakeModels | None = None,
+        catalog: Catalog | None = None,
+        settings: Mapping[str, Any] | None = None,
     ) -> TestClient:
-        """A browser signed in as `person` (lifespan running), acting in `org` if given. The
-        application's fake model answers with `replies`, in order (none: calling it fails)."""
+        """A browser signed in as `person` (lifespan running), acting in `org` if given. Every fake
+        model of the application answers with `replies`, in order (none: calling it fails), unless
+        `models` is given (`FakeModels`: per-entry replies, `calls`, `built`). `catalog` defaults to
+        `TEST_CATALOG`; `settings` are overrides of `settings_for_tests()` (e.g.
+        `{"google_api_key": None}` for a deconfigured provider)."""
         from tests.conftest import client_for, create_test_app  # avoid an import cycle
 
-        client = client_for(create_test_app(self.clock, self.fake_google, *replies))
+        app = create_test_app(
+            self.clock,
+            self.fake_google,
+            *replies,
+            models=models,
+            catalog=catalog,
+            **dict(settings or {}),
+        )
+        client = client_for(app)
         client.__enter__()
         self._clients.append(client)
         client.cookies.set(SESSION_COOKIE, person.session_token)

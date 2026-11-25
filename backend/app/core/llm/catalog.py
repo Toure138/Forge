@@ -1,0 +1,190 @@
+"""Platform model catalog (spec 003, plan P1-P3, ADR-0004).
+
+The catalog is versioned code: an immutable tuple of frozen `ModelEntry`. An entry is NEVER
+removed, only retired (`retired=True`), so that its id stays readable in conversations and logs
+(FR-5; `tests/llm/test_catalog.py::test_no_shipped_model_id_was_removed`). Adding a model of an
+already integrated provider = one entry here; the parametrized tests cover it automatically.
+
+The status of an entry is a pure function of the entry and `Settings` (FR-4): a provider is
+"configured" when its key (the local model: its URL) is set. No network call, no model built.
+Model names and generation settings live in `app/core/llm/` only (constitution V).
+"""
+
+from dataclasses import dataclass, field
+from typing import Final, Literal
+
+from pydantic import SecretStr
+
+from app.core.config import Settings
+
+Provider = Literal["anthropic", "google_genai", "openai", "ollama"]
+Capability = Literal["tools", "streaming", "reasoning"]
+ModelStatus = Literal["available", "provider_not_configured", "retired"]
+DataDestination = Literal["anthropic", "google", "openai", "platform"]
+GenerationSetting = Literal[
+    "temperature", "thinking_budget", "thinking_disabled", "forced_tool_choice"
+]
+
+
+@dataclass(frozen=True)
+class ModelCost:
+    """Indicative public price, in US dollars per million tokens."""
+
+    input_usd_per_mtok: float
+    output_usd_per_mtok: float
+
+
+@dataclass(frozen=True)
+class ModelEntry:
+    id: str  # "<provider>:<model_name>", stable forever
+    provider: Provider
+    model_name: str  # the provider's model id
+    display_name: str
+    description: str  # short, in French: shown as is in the UI (plan R12)
+    capabilities: frozenset[Capability]
+    context_window: int
+    max_output_tokens: int
+    cost: ModelCost | None  # None: hosted by the platform, no per-token billing
+    data_destination: DataDestination
+    refused_settings: frozenset[GenerationSetting]
+    # Provider-specific reasoning level fixed by the platform. Not for Claude (`LLM_EFFORT`).
+    reasoning: str | bool | None
+    retired: bool = False
+    # SDK retries on the SAME model; None = the SDK's default. At Google it counts TOTAL attempts.
+    max_retries: int | None = None
+
+
+@dataclass(frozen=True)
+class Catalog:
+    entries: tuple[ModelEntry, ...]
+    _by_id: dict[str, ModelEntry] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        by_id: dict[str, ModelEntry] = {}
+        for entry in self.entries:
+            if entry.id in by_id:
+                raise ValueError(f"duplicate model id in the catalog: {entry.id!r}")
+            by_id[entry.id] = entry
+        object.__setattr__(self, "_by_id", by_id)
+
+    @property
+    def ids(self) -> tuple[str, ...]:
+        return tuple(entry.id for entry in self.entries)
+
+    def get(self, model_id: str) -> ModelEntry | None:
+        return self._by_id.get(model_id)
+
+    def require(self, model_id: str) -> ModelEntry:
+        entry = self.get(model_id)
+        if entry is None:
+            raise RuntimeError(
+                f"Unknown model id {model_id!r}: not in the model catalog "
+                f"(app/core/llm/catalog.py). Valid ids: {', '.join(self.ids)}."
+            )
+        return entry
+
+
+_CLAUDE_REFUSED: frozenset[GenerationSetting] = frozenset(
+    {"temperature", "thinking_budget", "thinking_disabled", "forced_tool_choice"}
+)
+
+PLATFORM_CATALOG: Final[Catalog] = Catalog(
+    (
+        ModelEntry(
+            id="anthropic:claude-opus-5-5",
+            provider="anthropic",
+            model_name="claude-opus-5-5",
+            display_name="Claude Opus 5.5",
+            description="Modèle le plus capable d'Anthropic, pour le raisonnement et les agents.",
+            capabilities=frozenset({"tools", "streaming", "reasoning"}),
+            context_window=1_000_000,
+            max_output_tokens=128_000,
+            # Anthropic first-party price, from the Claude API reference (cached 2026-11-03),
+            # read on 2026-11-26.
+            cost=ModelCost(input_usd_per_mtok=4.0, output_usd_per_mtok=20.0),
+            data_destination="anthropic",
+            # Opus 5.5 rejects (HTTP 400) temperature, budget_tokens, thinking disabled and a
+            # forced tool_choice (`any` / `tool`).
+            refused_settings=_CLAUDE_REFUSED,
+            reasoning=None,
+        ),
+        ModelEntry(
+            id="google_genai:gemini-3.5-flash",
+            provider="google_genai",
+            model_name="gemini-3.5-flash",
+            display_name="Gemini 3.5 Flash",
+            description="Modèle rapide de Google, avec réflexion et appels d'outils.",
+            capabilities=frozenset({"tools", "streaming", "reasoning"}),
+            context_window=1_048_576,
+            max_output_tokens=65_536,
+            # TO CONFIRM (« à confirmer »): pricing page not consulted at implementation
+            # (2026-11-26); to be checked on Google's Gemini API pricing page.
+            cost=ModelCost(input_usd_per_mtok=0.5, output_usd_per_mtok=3.0),
+            data_destination="google",
+            # `thinking_level` is fixed: a thinking budget is incompatible with it.
+            refused_settings=frozenset({"thinking_budget"}),
+            reasoning="medium",
+            # 3 requests at most on 429 / 5xx (default: 6, ~33 s); tasks.md, 2026-11-26.
+            max_retries=3,
+        ),
+        ModelEntry(
+            id="openai:gpt-5.5",
+            provider="openai",
+            model_name="gpt-5.5",
+            display_name="GPT-5.5",
+            description="Modèle de raisonnement d'OpenAI, avec appels d'outils.",
+            capabilities=frozenset({"tools", "streaming", "reasoning"}),
+            context_window=1_050_000,
+            max_output_tokens=128_000,
+            # TO CONFIRM (« à confirmer »): pricing page not consulted at implementation
+            # (2026-11-26); to be checked on OpenAI's API pricing page.
+            cost=ModelCost(input_usd_per_mtok=1.25, output_usd_per_mtok=10.0),
+            data_destination="openai",
+            # GPT-5 reasoning models refuse a temperature with a reasoning effort above `none`.
+            refused_settings=frozenset({"temperature"}),
+            reasoning="medium",
+        ),
+        ModelEntry(
+            id="ollama:qwen3:8b",
+            provider="ollama",
+            model_name="qwen3:8b",
+            display_name="Qwen3 8B (local)",
+            description="Modèle local hébergé par la plateforme : les messages ne la quittent pas.",
+            capabilities=frozenset({"tools", "streaming"}),
+            context_window=16_384,  # `num_ctx`, fixed by the platform (CPU-friendly)
+            max_output_tokens=8_192,
+            cost=None,
+            data_destination="platform",
+            refused_settings=frozenset(),
+            reasoning=False,  # no <think> tags in the text, faster on CPU (plan R13)
+        ),
+    )
+)
+
+
+def _is_set(value: SecretStr | str | None) -> bool:
+    if isinstance(value, SecretStr):
+        return bool(value.get_secret_value().strip())
+    return bool(value and value.strip())
+
+
+def provider_configured(provider: Provider, settings: Settings) -> bool:
+    """FR-4: a provider is configured when its key (the local model: its URL) is set."""
+    match provider:
+        case "anthropic":
+            return _is_set(settings.anthropic_api_key)
+        case "google_genai":
+            return _is_set(settings.google_api_key)
+        case "openai":
+            return _is_set(settings.openai_api_key)
+        case "ollama":
+            return _is_set(settings.ollama_base_url)
+
+
+def model_status(entry: ModelEntry, settings: Settings) -> ModelStatus:
+    """Status of an entry, without any network call (FR-4, P2)."""
+    if entry.retired:
+        return "retired"
+    if not provider_configured(entry.provider, settings):
+        return "provider_not_configured"
+    return "available"

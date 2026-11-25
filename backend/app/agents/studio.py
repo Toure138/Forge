@@ -6,6 +6,11 @@ app/agents/registry.py.
 """
 
 from app.agents.assistant import graph as assistant
-from app.core.llm import get_chat_model
+from app.core.config import get_settings
+from app.core.llm import PLATFORM_CATALOG, get_chat_model
 
-assistant_graph = assistant.build(get_chat_model(), checkpointer=None)
+_settings = get_settings()
+# The platform default model (`LLM_MODEL`, an id of the catalog).
+_model = get_chat_model(PLATFORM_CATALOG.require(_settings.llm_model), _settings)
+
+assistant_graph = assistant.build(_model, checkpointer=None)

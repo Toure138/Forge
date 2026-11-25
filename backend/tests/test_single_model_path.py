@@ -1,0 +1,220 @@
+"""One path to the model (spec 003, T010; AC-34 « paquets » and « constructeur », constitution V).
+
+An AST scan of `app/`: the provider packages are imported only under `app/core/llm/`;
+`get_chat_model` is referenced only by the application factory (`app/main.py`) and LangGraph
+Studio (`app/agents/studio.py`); `init_chat_model` is never used. The third check (`decide()` only
+called by the agent routes) arrives with `decide` (T024).
+"""
+
+import ast
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+
+APP_DIR = Path(__file__).resolve().parents[1] / "app"
+CORE_LLM = ("app", "core", "llm")
+PROVIDER_PACKAGES = frozenset(
+    {
+        "langchain_anthropic",
+        "langchain_google_genai",
+        "langchain_openai",
+        "langchain_ollama",
+        "anthropic",
+        "openai",
+        "google.genai",
+        "ollama",
+    }
+)
+CONSTRUCTOR = "get_chat_model"
+CONSTRUCTOR_USERS = frozenset({"app.main", "app.agents.studio"})
+FORBIDDEN = "init_chat_model"
+
+
+def _is_provider_module(module: str) -> bool:
+    return any(module == p or module.startswith(f"{p}.") for p in PROVIDER_PACKAGES)
+
+
+@dataclass
+class ModelPathFinder(ast.NodeVisitor):
+    """Records provider imports, references to the constructor and uses of `init_chat_model`."""
+
+    provider_imports: list[str] = field(default_factory=list)
+    constructor_refs: list[int] = field(default_factory=list)
+    forbidden_refs: list[int] = field(default_factory=list)
+
+    def _name(self, name: str, line: int) -> None:
+        if name == CONSTRUCTOR:
+            self.constructor_refs.append(line)
+        if name == FORBIDDEN:
+            self.forbidden_refs.append(line)
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            if _is_provider_module(alias.name):
+                self.provider_imports.append(alias.name)
+            self._name(alias.name.rsplit(".", 1)[-1], node.lineno)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        module = node.module or ""
+        for alias in node.names:
+            if _is_provider_module(module) or _is_provider_module(f"{module}.{alias.name}"):
+                self.provider_imports.append(f"{module}.{alias.name}")
+            self._name(alias.name, node.lineno)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        self._name(node.id, node.lineno)
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        self._name(node.attr, node.lineno)
+        self.generic_visit(node)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        # importlib.import_module("langchain_openai") / __import__("openai") / getattr(m, "…")
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+        for arg in node.args:
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                if name in {"import_module", "__import__"} and _is_provider_module(arg.value):
+                    self.provider_imports.append(arg.value)
+                if name in {"getattr", "import_module", "__import__"}:
+                    self._name(arg.value, node.lineno)
+        self.generic_visit(node)
+
+
+def scan(source: str) -> ModelPathFinder:
+    finder = ModelPathFinder()
+    finder.visit(ast.parse(source))
+    return finder
+
+
+def _app_modules() -> list[tuple[str, Path]]:
+    modules = []
+    for path in sorted(APP_DIR.rglob("*.py")):
+        parts = path.relative_to(APP_DIR.parent).with_suffix("").parts
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        modules.append((".".join(parts), path))
+    return modules
+
+
+def _in_core_llm(module: str) -> bool:
+    return tuple(module.split("."))[: len(CORE_LLM)] == CORE_LLM
+
+
+def provider_import_violations(modules: list[tuple[str, str]]) -> dict[str, list[str]]:
+    return {
+        module: found
+        for module, source in modules
+        if not _in_core_llm(module) and (found := scan(source).provider_imports)
+    }
+
+
+def constructor_violations(modules: list[tuple[str, str]]) -> dict[str, list[int]]:
+    return {
+        module: lines
+        for module, source in modules
+        if not _in_core_llm(module)
+        and module not in CONSTRUCTOR_USERS
+        and (lines := scan(source).constructor_refs)
+    }
+
+
+def forbidden_violations(modules: list[tuple[str, str]]) -> dict[str, list[int]]:
+    return {module: lines for module, source in modules if (lines := scan(source).forbidden_refs)}
+
+
+def _sources() -> list[tuple[str, str]]:
+    return [(module, path.read_text(encoding="utf-8")) for module, path in _app_modules()]
+
+
+SYNTHETIC_PROVIDER_IMPORTS = [
+    "import langchain_openai",
+    "import langchain_anthropic as la",
+    "from langchain_google_genai import ChatGoogleGenerativeAI",
+    "from langchain_ollama.chat_models import ChatOllama",
+    "import openai",
+    "from anthropic import Anthropic",
+    "from google import genai",
+    "import google.genai.types",
+    "from ollama import Client",
+    "import importlib\nimportlib.import_module('langchain_openai')",
+]
+SYNTHETIC_CONSTRUCTOR = [
+    "from app.core.llm import get_chat_model\nget_chat_model(entry, settings)",
+    "from app.core import llm\nllm.get_chat_model(entry, settings)",
+    "from app.core.llm.factory import get_chat_model as build",
+    "import app.core.llm\nf = app.core.llm.get_chat_model",
+    "from app.core import llm\ngetattr(llm, 'get_chat_model')",
+]
+SYNTHETIC_FORBIDDEN = [
+    "from langchain.chat_models import init_chat_model",
+    "import langchain.chat_models as cm\ncm.init_chat_model('openai:gpt-5.5')",
+]
+ALLOWED = [
+    "from app.core.llm import PLATFORM_CATALOG, ModelEntry",
+    "provider = 'openai'  # a Literal value, not an import",
+    "from app.core.llm.catalog import Provider",
+    "import google.auth",
+    "from langchain_core.language_models import BaseChatModel",
+]
+
+
+@pytest.mark.parametrize(
+    "source", SYNTHETIC_PROVIDER_IMPORTS + SYNTHETIC_CONSTRUCTOR + SYNTHETIC_FORBIDDEN
+)
+def test_finder_flags_synthetic_violations(source: str) -> None:
+    """Guard: each synthetic excerpt, placed outside `app/core/llm/` (in a route), is flagged."""
+    modules = [("app.api.routes.synthetic", source)]
+    flagged = (
+        provider_import_violations(modules)
+        or constructor_violations(modules)
+        or forbidden_violations(modules)
+    )
+    assert flagged, source
+
+
+@pytest.mark.parametrize("source", ALLOWED)
+def test_finder_lets_allowed_code_through(source: str) -> None:
+    modules = [("app.api.routes.synthetic", source)]
+    assert not provider_import_violations(modules)
+    assert not constructor_violations(modules)
+    assert not forbidden_violations(modules)
+
+
+def test_finder_allows_core_llm_and_the_constructor_users() -> None:
+    assert not provider_import_violations([("app.core.llm.factory", "import langchain_openai")])
+    for module in CONSTRUCTOR_USERS:
+        assert not constructor_violations([(module, "from app.core.llm import get_chat_model")])
+    # init_chat_model is forbidden everywhere, even in app/core/llm/.
+    assert forbidden_violations([("app.core.llm.factory", SYNTHETIC_FORBIDDEN[0])])
+
+
+def test_scan_covers_the_app_package() -> None:
+    modules = dict(_app_modules())
+    assert {
+        "app.main",
+        "app.agents.studio",
+        "app.core.llm.factory",
+        "app.api.routes.agents",
+    } <= set(modules)
+
+
+def test_provider_packages_imported_only_in_core_llm() -> None:
+    assert provider_import_violations(_sources()) == {}
+    # And the factory really is where they are imported (the scan sees them).
+    factory = dict(_sources())["app.core.llm.factory"]
+    assert {"langchain_anthropic.ChatAnthropic", "langchain_openai.ChatOpenAI"} <= set(
+        scan(factory).provider_imports
+    )
+
+
+def test_get_chat_model_called_only_by_app_factory_and_studio() -> None:
+    assert constructor_violations(_sources()) == {}
+    sources = dict(_sources())
+    for module in CONSTRUCTOR_USERS:
+        assert scan(sources[module]).constructor_refs, f"{module} no longer uses {CONSTRUCTOR}"
+
+
+def test_init_chat_model_is_never_used() -> None:
+    assert forbidden_violations(_sources()) == {}

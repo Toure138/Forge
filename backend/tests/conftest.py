@@ -1,4 +1,6 @@
-"""Shared fixtures. Tests NEVER call a real LLM: use `FakeToolModel`.
+"""Shared fixtures. Tests NEVER call a real LLM: use `fake_models()` / `FakeModels`
+(`tests/fakes/models.py`), the test catalog (`tests/fakes/catalog.py`) and, to see the request a
+real client sends, `FakeProviderServer` (`tests/fakes/provider_server.py`).
 
 Database tests run against the `forge_test` database of the Docker `db` service. They never
 skip: if Postgres is unreachable they fail and tell you to start it.
@@ -32,12 +34,15 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.aio import selector_loop_factory
 from app.core.config import Settings
+from app.core.llm import Catalog
 from app.db import tables
 from app.db.context import RequestDb, request_transaction
 from app.db.engine import create_engine
 from app.main import create_app
+from tests.fakes.catalog import TEST_CATALOG, TEST_KEYS
 from tests.fakes.clock import FakeClock
 from tests.fakes.google import CLIENT_ID, CLIENT_SECRET, GMAIL_ACCOUNT, FakeGoogle, GoogleAccount
+from tests.fakes.models import FakeModels, fake_models
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_DIR.parent
@@ -67,7 +72,8 @@ def _refuse_non_loopback(address: Any) -> None:
             raise NetworkBlockedError(
                 f"Outbound network access is blocked in tests: connection to {host!r} refused "
                 f"(allowed: {', '.join(sorted(LOOPBACK_HOSTS))}). Fake Google with "
-                "httpx.MockTransport and the LLM with fake_model()."
+                "httpx.MockTransport, the models with fake_models() / FakeModels, and a provider "
+                "with FakeProviderServer (127.0.0.1)."
             )
 
 
@@ -216,21 +222,25 @@ async def request_db_factory(clean_db: None) -> AsyncIterator[RequestDbFactory]:
 
 
 class FakeToolModel(GenericFakeChatModel):
-    """Scripted chat model that accepts `bind_tools` (needed by agents)."""
+    """Scripted chat model that accepts `bind_tools`: base of the special-purpose fakes (a model
+    that fails, or that probes the pool), given to `create_app` as `lambda _entry: model`. For
+    scripted replies, use `fake_models(*replies)` / `FakeModels`."""
 
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> "FakeToolModel":
         return self
 
 
-def fake_model(*replies: AIMessage | str) -> FakeToolModel:
-    msgs = [r if isinstance(r, AIMessage) else AIMessage(content=r) for r in replies]
-    return FakeToolModel(messages=iter(msgs))
+# The local model's URL in tests: on the loopback (nothing listens there; no test reaches it).
+TEST_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 
 
 def settings_for_tests(**overrides: Any) -> Settings:
     """Application settings for tests: never read from `.env`; `forge_test` database; `Secure`
-    cookies as in production (the test client talks https)."""
+    cookies as in production (the test client talks https); the four model providers configured
+    with recognizable fake keys (`TEST_KEYS`) and a loopback `OLLAMA_BASE_URL` (spec 003)."""
     values: dict[str, Any] = {
+        **TEST_KEYS,
+        "ollama_base_url": TEST_OLLAMA_BASE_URL,
         "environment": "test",
         "database_url": database_url_from_env("TEST_DATABASE_URL"),
         "cookie_secure": True,
@@ -248,7 +258,8 @@ def make_client() -> Iterator[Any]:
     clients: list[TestClient] = []
 
     def _make(*replies: AIMessage | str) -> TestClient:
-        client = client_for(create_app(model=fake_model(*replies), settings=settings_for_tests()))
+        app = create_app(fake_models(*replies), settings=settings_for_tests(), catalog=TEST_CATALOG)
+        client = client_for(app)
         client.__enter__()  # runs the lifespan
         clients.append(client)
         return client
@@ -274,12 +285,21 @@ def fake_google(clock: FakeClock) -> FakeGoogle:
 
 
 def create_test_app(
-    clock: FakeClock, fake_google: FakeGoogle, *replies: AIMessage | str, **settings: Any
+    clock: FakeClock,
+    fake_google: FakeGoogle,
+    *replies: AIMessage | str,
+    models: FakeModels | None = None,
+    catalog: Catalog | None = None,
+    **settings: Any,
 ) -> FastAPI:
-    """Application on `forge_test`, with the fake Google, the fake clock and a fake model."""
+    """Application on `forge_test`, with the fake Google, the fake clock, fake models (`models`,
+    or every model answering `replies`) and the test catalog (`TEST_CATALOG` by default)."""
+    if models is not None and replies:
+        raise ValueError("give either `replies` or `models`, not both")
     return create_app(
-        fake_model(*replies),
+        models if models is not None else fake_models(*replies),
         settings=settings_for_tests(**settings),
+        catalog=catalog or TEST_CATALOG,
         http_transport=httpx.MockTransport(fake_google.handler),
         clock=clock,
     )

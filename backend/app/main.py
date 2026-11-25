@@ -1,11 +1,11 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 
 import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from langchain_core.language_models import BaseChatModel
 
 from app.agents.registry import AgentRegistry
 from app.api.routes import agents, audit, auth, health, invitations, members, organizations
@@ -14,7 +14,8 @@ from app.core.aio import ensure_selector_event_loop
 from app.core.clock import Clock, SystemClock
 from app.core.config import Settings, get_settings
 from app.core.errors import add_error_handlers
-from app.core.llm import get_chat_model
+from app.core.llm import PLATFORM_CATALOG, Catalog, get_chat_model
+from app.core.llm.factory import ModelFactory
 from app.core.security_log import RedactQueryFilter
 from app.db.engine import create_engine
 
@@ -29,32 +30,54 @@ def install_access_log_redaction() -> None:
         access_logger.addFilter(RedactQueryFilter())
 
 
+def validate_platform_default_model(catalog: Catalog, settings: Settings) -> None:
+    """R7, FR-9: `LLM_MODEL` must name an entry of the catalog that is not retired."""
+    usable = ", ".join(entry.id for entry in catalog.entries if not entry.retired)
+    entry = catalog.get(settings.llm_model)
+    if entry is None:
+        raise RuntimeError(
+            f"LLM_MODEL={settings.llm_model!r} is not in the model catalog "
+            f"(app/core/llm/catalog.py). Valid ids: {usable}."
+        )
+    if entry.retired:
+        raise RuntimeError(
+            f"LLM_MODEL={settings.llm_model!r} is a retired model. Valid ids: {usable}."
+        )
+
+
 def create_app(
-    model: BaseChatModel | None = None,
+    models: ModelFactory | None = None,
     *,
     settings: Settings | None = None,
+    catalog: Catalog | None = None,
     http_transport: httpx.AsyncBaseTransport | None = None,
     clock: Clock | None = None,
 ) -> FastAPI:
-    """App factory. Tests pass a fake `model`, test `settings`, a fake `clock` and an
-    `http_transport` that simulates Google; production builds everything from the environment.
+    """App factory. Tests pass fake `models` (a factory `ModelEntry -> BaseChatModel`), a test
+    `catalog`, test `settings`, a fake `clock` and an `http_transport` that simulates Google;
+    production builds everything from the environment (`get_chat_model`, `PLATFORM_CATALOG`).
 
-    `app.state` holds `settings`, `clock` and `http_transport` from creation, and `engine`,
-    `identity_provider` (Google, through an `httpx.AsyncClient` on `http_transport`) and `registry`
-    while the lifespan runs.
+    `app.state` holds `settings`, `catalog`, `clock` and `http_transport` from creation, and
+    `engine`, `identity_provider` (Google, through an `httpx.AsyncClient` on `http_transport`) and
+    `registry` while the lifespan runs. No model is built at startup: the registry builds each one
+    on first use.
     """
     settings = settings or get_settings()
+    catalog = catalog or PLATFORM_CATALOG
+    model_factory: ModelFactory = models or partial(get_chat_model, settings=settings)
     docs = settings.environment == "dev"  # outside dev, no exposed function beyond the API (R9)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ensure_selector_event_loop()
+        # At startup, not at import: `app = create_app()` must import with any `.env`.
+        validate_platform_default_model(catalog, settings)
         install_access_log_redaction()
         app.state.engine = create_engine(settings)
         google_http = httpx.AsyncClient(transport=http_transport, timeout=GOOGLE_TIMEOUT)
         try:
             app.state.identity_provider = GoogleOIDCProvider(settings, google_http, app.state.clock)
-            app.state.registry = AgentRegistry(model or get_chat_model(settings))
+            app.state.registry = AgentRegistry(model_factory)
             yield
         finally:
             await google_http.aclose()
@@ -68,6 +91,7 @@ def create_app(
         openapi_url="/openapi.json" if docs else None,
     )
     app.state.settings = settings
+    app.state.catalog = catalog
     app.state.clock = clock or SystemClock()
     app.state.http_transport = http_transport  # None = httpx's default (real network)
     add_error_handlers(app)

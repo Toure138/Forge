@@ -36,7 +36,9 @@ from app.agents.registry import AgentRegistry
 from app.api.dependencies import ClockDep
 from app.core.authz import OrgContext, require
 from app.core.clock import Clock
+from app.core.config import Settings
 from app.core.errors import ApiError
+from app.core.llm import Catalog
 from app.db.context import RequestDb, RequestDbDep
 from app.schemas.agents import AgentInfo, RunRequest, RunResponse
 from app.services import conversations
@@ -53,8 +55,13 @@ def _registry(request: Request) -> AgentRegistry:
 
 
 def _get_agent(request: Request, name: str) -> Any:
+    # Provisional (spec 003, T008): every run uses the platform default model until the model
+    # choice (`decide`) arrives in T023.
+    settings: Settings = request.app.state.settings
+    catalog: Catalog = request.app.state.catalog
+    entry = catalog.require(settings.llm_model)
     try:
-        return _registry(request).get(name)
+        return _registry(request).get(name, entry)
     except KeyError:
         raise ApiError(404, "agent_not_found", "Agent not found.") from None
 

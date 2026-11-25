@@ -1,13 +1,19 @@
-"""Settings added by spec 001 (T007): cookies, durations, Google sign-in, database URL.
+"""Settings added by spec 001 (T007): cookies, durations, Google sign-in, database URL; and by
+spec 003 (T002): provider keys (`SecretStr`), local model URL, base URL overrides.
 
 Every `Settings` here is built with `_env_file=None`: the developer's `.env` must not change the
 outcome. Environment variables that would interfere are removed with `monkeypatch`.
 """
 
+import re
+from pathlib import Path
+
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from app.core.config import Settings
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 DURATION_VARS = (
     "SESSION_IDLE_TIMEOUT_HOURS",
@@ -15,6 +21,11 @@ DURATION_VARS = (
     "INVITATION_TTL_DAYS",
     "LOGIN_REQUEST_TTL_MINUTES",
 )
+
+
+PROVIDER_KEYS = ("anthropic_api_key", "google_api_key", "openai_api_key")
+PROVIDER_URLS = ("ollama_base_url", "anthropic_base_url", "google_base_url", "openai_base_url")
+PROVIDER_SETTINGS = (*PROVIDER_KEYS, *PROVIDER_URLS)
 
 
 @pytest.fixture(autouse=True)
@@ -27,6 +38,7 @@ def _no_settings_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "GOOGLE_CLIENT_ID",
         "GOOGLE_CLIENT_SECRET",
         "OIDC_CLOCK_SKEW_SECONDS",
+        *(name.upper() for name in PROVIDER_SETTINGS),
     ):
         monkeypatch.delenv(var, raising=False)
 
@@ -115,3 +127,54 @@ def test_missing_database_url_has_clear_message() -> None:
 
     url = "postgresql+psycopg://forge_app:pw@127.0.0.1:5433/forge"
     assert Settings(_env_file=None, database_url=url).require_database_url() == url
+
+
+# --- spec 003 (T002): model providers ---
+
+
+@pytest.mark.parametrize("field", PROVIDER_KEYS)
+def test_provider_keys_are_secret(field: str) -> None:
+    """FR-27: a provider key never shows in `repr`, `str` or a JSON dump of the settings."""
+    secret = f"canary-{field}-0123456789"
+    settings = Settings(_env_file=None, **{field: secret})
+    value = getattr(settings, field)
+    assert isinstance(value, SecretStr)
+    assert value.get_secret_value() == secret
+    assert secret not in repr(settings)
+    assert secret not in str(settings)
+    assert secret not in settings.model_dump_json()
+
+
+def test_provider_settings_are_optional_at_import() -> None:
+    """No key and no URL: `Settings()` still builds (`app = create_app()` runs at import)."""
+    settings = Settings(_env_file=None)
+    for field in PROVIDER_SETTINGS:
+        assert getattr(settings, field) is None, field
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "google", "openai"])
+def test_base_urls_default_to_none(provider: str) -> None:
+    assert getattr(Settings(_env_file=None), f"{provider}_base_url") is None
+    url = "http://127.0.0.1:9999"
+    assert (
+        getattr(Settings(_env_file=None, **{f"{provider}_base_url": url}), f"{provider}_base_url")
+        == url
+    )
+
+
+def test_ollama_base_url_is_read_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+    assert Settings(_env_file=None).ollama_base_url == "http://127.0.0.1:11434"
+
+
+def test_env_example_lists_provider_settings() -> None:
+    """Every new provider setting is documented in the repo-root `.env.example` (commented out or
+    not), in upper case, with an empty or non-secret value."""
+    lines = (REPO_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    for field in PROVIDER_SETTINGS:
+        name = field.upper()
+        pattern = re.compile(rf"^#?\s*{name}=(.*)$")
+        values = [m.group(1) for line in lines if (m := pattern.match(line.strip()))]
+        assert values, f"{name} is missing from .env.example"
+        if field in PROVIDER_KEYS:
+            assert values == [""], f"{name} must have an empty value in .env.example"

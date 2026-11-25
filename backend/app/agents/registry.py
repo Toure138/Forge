@@ -1,7 +1,11 @@
 """Agent registry: the only place the API learns which agents exist.
 
-To add an agent: create `app/agents/<name>/graph.py` exposing NAME,
-DESCRIPTION and `build(model, checkpointer)`, then register it in AGENTS.
+To add an agent: create `app/agents/<name>/graph.py` exposing NAME, DESCRIPTION,
+REQUIRED_CAPABILITIES and `build(model, checkpointer)`, then register it in AGENTS.
+
+Agents never build or choose a model (FR-30): the registry receives a model factory
+(`ModelEntry -> BaseChatModel`, `app.core.llm.factory.get_chat_model` in production) and the entry
+chosen by the server; it compiles one graph per (agent, model) pair (spec 003, plan P10).
 """
 
 from collections.abc import Callable
@@ -13,6 +17,8 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.agents.assistant import graph as assistant
+from app.core.llm.catalog import Capability, ModelEntry
+from app.core.llm.factory import ModelFactory
 
 Builder = Callable[[BaseChatModel, BaseCheckpointSaver | None], Any]
 
@@ -22,29 +28,49 @@ class AgentSpec:
     name: str
     description: str
     build: Builder
+    # Capabilities a model must have to run this agent (FR-20).
+    required_capabilities: frozenset[Capability]
 
 
 AGENTS: dict[str, AgentSpec] = {
-    assistant.NAME: AgentSpec(assistant.NAME, assistant.DESCRIPTION, assistant.build),
+    assistant.NAME: AgentSpec(
+        assistant.NAME, assistant.DESCRIPTION, assistant.build, assistant.REQUIRED_CAPABILITIES
+    ),
 }
 
 
 class AgentRegistry:
-    """Builds each agent once and caches the compiled graph."""
+    """Builds each model once per model id and each agent once per (agent, model id), lazily."""
 
-    def __init__(self, model: BaseChatModel, checkpointer: BaseCheckpointSaver | None = None):
-        self._model = model
-        # In-memory: conversations are lost on restart. Swap for a Postgres/SQLite
-        # checkpointer when persistence becomes a requirement (write an ADR).
+    def __init__(self, models: ModelFactory, checkpointer: BaseCheckpointSaver | None = None):
+        self._models = models
+        # In-memory, shared by every graph: a conversation keeps its model, so one checkpoint key
+        # never changes graph. Conversations are lost on restart (persistence: spec 004).
         self._checkpointer = checkpointer or InMemorySaver()
-        self._compiled: dict[str, Any] = {}
+        self._built_models: dict[str, BaseChatModel] = {}
+        self._compiled: dict[tuple[str, str], Any] = {}
+
+    @property
+    def models(self) -> ModelFactory:
+        """The model factory (production: `partial(get_chat_model, settings=settings)`)."""
+        return self._models
+
+    @property
+    def built_model_ids(self) -> list[str]:
+        return list(self._built_models)
 
     def list(self) -> list[AgentSpec]:
         return list(AGENTS.values())
 
-    def get(self, name: str) -> Any:
-        if name not in AGENTS:
-            raise KeyError(name)
-        if name not in self._compiled:
-            self._compiled[name] = AGENTS[name].build(self._model, self._checkpointer)
-        return self._compiled[name]
+    def get(self, name: str, entry: ModelEntry) -> Any:
+        """The compiled graph of agent `name` on the model of `entry`. KeyError: unknown agent."""
+        spec = AGENTS[name]
+        key = (name, entry.id)
+        if key not in self._compiled:
+            self._compiled[key] = spec.build(self._model(entry), self._checkpointer)
+        return self._compiled[key]
+
+    def _model(self, entry: ModelEntry) -> BaseChatModel:
+        if entry.id not in self._built_models:
+            self._built_models[entry.id] = self._models(entry)
+        return self._built_models[entry.id]

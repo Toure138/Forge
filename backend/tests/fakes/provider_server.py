@@ -175,3 +175,71 @@ class FakeProviderServer:
                 """Silent: a request body may hold a key; nothing goes to stderr."""
 
         return Handler
+
+
+# --- refused settings in a captured body (spec 003, T007) ---------------------------------------
+#
+# Formats recorded in T001 (tasks.md, Journal, point 4):
+# - Anthropic `POST /v1/messages`: `temperature`, `thinking` (`{"type": "adaptive"}`), `tool_choice`
+#   at the root;
+# - Gemini `…:streamGenerateContent`: `generationConfig` (`temperature`, `thinkingConfig` with
+#   `thinking_level` in snake_case, or `thinkingBudget` / `thinking_budget`) and `toolConfig`;
+# - OpenAI `POST /chat/completions`: `temperature`, `reasoning_effort`, `tool_choice` at the root;
+# - Ollama `POST /api/chat`: `options` (`temperature`, `num_ctx`, `num_predict`), `think`.
+
+
+def _get(body: Any, *path: str) -> Any:
+    for key in path:
+        if not isinstance(body, dict):
+            return None
+        body = body.get(key)
+    return body
+
+
+def _gemini_thinking_budget(body: Any) -> Any:
+    config = _get(body, "generationConfig", "thinkingConfig") or {}
+    for key in ("thinkingBudget", "thinking_budget"):
+        if isinstance(config, dict) and key in config:
+            return config[key]
+    return None
+
+
+_DETECTORS: dict[tuple[str, str], Any] = {
+    ("anthropic", "temperature"): lambda b: _get(b, "temperature") is not None,
+    ("anthropic", "thinking_budget"): lambda b: (
+        _get(b, "thinking", "budget_tokens") is not None or _get(b, "thinking", "type") == "enabled"
+    ),
+    ("anthropic", "thinking_disabled"): lambda b: _get(b, "thinking", "type") == "disabled",
+    ("anthropic", "forced_tool_choice"): lambda b: (
+        _get(b, "tool_choice", "type") in {"any", "tool"}
+    ),
+    ("google_genai", "temperature"): lambda b: (
+        _get(b, "generationConfig", "temperature") is not None
+    ),
+    ("google_genai", "thinking_budget"): lambda b: _gemini_thinking_budget(b) not in (None, 0),
+    ("google_genai", "thinking_disabled"): lambda b: _gemini_thinking_budget(b) == 0,
+    ("google_genai", "forced_tool_choice"): lambda b: (
+        str(_get(b, "toolConfig", "functionCallingConfig", "mode") or "").upper() == "ANY"
+    ),
+    ("openai", "temperature"): lambda b: _get(b, "temperature") is not None,
+    ("openai", "thinking_disabled"): lambda b: _get(b, "reasoning_effort") == "none",
+    ("openai", "forced_tool_choice"): lambda b: (
+        _get(b, "tool_choice") == "required" or isinstance(_get(b, "tool_choice"), dict)
+    ),
+    ("ollama", "temperature"): lambda b: _get(b, "options", "temperature") is not None,
+}
+
+
+def supported_settings(provider: str) -> list[str]:
+    """The generation settings `refused_setting_present` can read for `provider`."""
+    return [setting for p, setting in _DETECTORS if p == provider]
+
+
+def refused_setting_present(provider: str, setting: str, body: Any) -> bool:
+    """Whether the JSON `body` of a request to `provider` carries `setting` (a `GenerationSetting`
+    of the catalog). A pair the detector cannot read raises `ValueError`: a new refused setting
+    must be taught here, never pass unchecked."""
+    detector = _DETECTORS.get((provider, setting))
+    if detector is None:
+        raise ValueError(f"no detector for {setting!r} in a {provider!r} request body")
+    return bool(detector(body))

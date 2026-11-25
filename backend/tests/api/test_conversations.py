@@ -21,6 +21,7 @@ from langchain_core.messages import AIMessage
 from psycopg.rows import dict_row
 
 from app.auth.sessions import SESSION_COOKIE
+from app.core.llm import PLATFORM_CATALOG
 from app.main import create_app
 from tests.conftest import FakeToolModel, client_for, settings_for_tests
 from tests.db.conftest import insert, set_context
@@ -79,7 +80,9 @@ def add_conversation(world: World, org: uuid.UUID, person: Person, agent_name: s
 
 def checkpoint_messages(client: TestClient, thread_key: str) -> list[Any]:
     """Messages the agent's checkpointer holds under `thread_key`."""
-    agent = client.app.state.registry.get("assistant")  # type: ignore[attr-defined]
+    # The checkpointer is shared by every model's graph: the default model's graph reads it.
+    default = PLATFORM_CATALOG.require("anthropic:claude-opus-5-5")
+    agent = client.app.state.registry.get("assistant", default)  # type: ignore[attr-defined]
     state = agent.get_state({"configurable": {"thread_id": thread_key}})
     return list(state.values.get("messages", []))
 
@@ -287,7 +290,7 @@ def test_no_db_connection_held_during_stream(world: World) -> None:
     checked out, and the new conversation is already visible from another connection."""
     model = PoolProbeModel(messages=iter([AIMessage(content="Hello world")]))
     app = create_app(
-        model,
+        lambda _entry: model,
         settings=settings_for_tests(),
         http_transport=httpx.MockTransport(world.fake_google.handler),
         clock=world.clock,
@@ -318,7 +321,7 @@ def test_no_db_connection_held_during_invoke(world: World) -> None:
     the new conversation is already visible from another connection."""
     model = PoolProbeModel(messages=iter([AIMessage(content="Hello world")]))
     app = create_app(
-        model,
+        lambda _entry: model,
         settings=settings_for_tests(),
         http_transport=httpx.MockTransport(world.fake_google.handler),
         clock=world.clock,
@@ -368,7 +371,7 @@ def test_concurrent_request_of_same_session_not_blocked_by_invoke(world: World) 
         release=threading.Event(),
     )
     app = create_app(
-        model,
+        lambda _entry: model,
         settings=settings_for_tests(),
         http_transport=httpx.MockTransport(world.fake_google.handler),
         clock=world.clock,

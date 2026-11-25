@@ -1,8 +1,11 @@
-"""`create_app(model, *, settings, http_transport, clock)`: lifespan, docs, errors, event loop."""
+"""`create_app(models, *, settings, catalog, http_transport, clock)`: lifespan, docs, errors,
+event loop, model factory and catalog."""
 
 import asyncio
 import re
 import sys
+from functools import partial
+from typing import Any
 
 import pytest
 from fastapi.routing import iter_route_contexts
@@ -10,11 +13,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.api.dependencies import CatalogDep
 from app.core.config import Settings
 from app.core.errors import ApiError
+from app.core.llm import PLATFORM_CATALOG, get_chat_model
 from app.main import create_app
-from tests.conftest import client_for, fake_model, settings_for_tests
+from tests.conftest import client_for, settings_for_tests
+from tests.fakes.catalog import TEST_CATALOG, TEST_CATALOG_V2
 from tests.fakes.clock import FakeClock
+from tests.fakes.models import FakeModels, fake_models
 
 DOC_PATHS = ("/docs", "/redoc", "/openapi.json")
 
@@ -22,14 +29,14 @@ DOC_PATHS = ("/docs", "/redoc", "/openapi.json")
 def test_docs_and_openapi_not_served_outside_dev() -> None:
     """FR-25 / R9: outside dev, the docs are not functions exposed beside the exemption list."""
     for environment in ("test", "prod"):
-        app = create_app(fake_model(), settings=settings_for_tests(environment=environment))
+        app = create_app(fake_models(), settings=settings_for_tests(environment=environment))
         with client_for(app) as client:
             for path in DOC_PATHS:
                 assert client.get(path).status_code == 404, (environment, path)
 
 
 def test_docs_served_in_dev() -> None:
-    app = create_app(fake_model(), settings=settings_for_tests(environment="dev"))
+    app = create_app(fake_models(), settings=settings_for_tests(environment="dev"))
     with client_for(app) as client:
         for path in DOC_PATHS:
             assert client.get(path).status_code == 200, path
@@ -46,14 +53,14 @@ def test_proactor_loop_is_refused_with_explicit_message(monkeypatch: pytest.Monk
 
         monkeypatch.setattr(asyncio, "ProactorEventLoop", proactor, raising=False)
 
-    app = create_app(fake_model(), settings=settings_for_tests())
+    app = create_app(fake_models(), settings=settings_for_tests())
     client = TestClient(app, backend_options={"loop_factory": proactor})
     with pytest.raises(RuntimeError, match=re.escape("--loop app.core.aio:selector_loop_factory")):
         client.__enter__()
 
 
 def test_engine_disposed_on_shutdown() -> None:
-    app = create_app(fake_model(), settings=settings_for_tests())
+    app = create_app(fake_models(), settings=settings_for_tests())
     with client_for(app) as client:
         engine: AsyncEngine = app.state.engine
 
@@ -70,13 +77,13 @@ def test_engine_disposed_on_shutdown() -> None:
 
 
 def test_missing_database_url_fails_at_startup_with_clear_message() -> None:
-    app = create_app(fake_model(), settings=Settings(_env_file=None, environment="test"))
+    app = create_app(fake_models(), settings=Settings(_env_file=None, environment="test"))
     with pytest.raises(RuntimeError, match="DATABASE_URL is not set"), client_for(app):
         pass
 
 
 def test_api_error_handler_registered() -> None:
-    app = create_app(fake_model(), settings=settings_for_tests())
+    app = create_app(fake_models(), settings=settings_for_tests())
 
     async def boom() -> None:
         raise ApiError(409, "last_owner", "The organization must keep an owner.")
@@ -90,16 +97,74 @@ def test_api_error_handler_registered() -> None:
 
 def test_settings_and_clock_are_injected() -> None:
     settings, clock = settings_for_tests(), FakeClock()
-    app = create_app(fake_model(), settings=settings, clock=clock)
+    app = create_app(fake_models(), settings=settings, clock=clock)
     assert app.state.settings is settings
     assert app.state.clock is clock
 
 
 def test_health_route_is_named_health() -> None:
     """`health` is the operation name listed in `authz.PUBLIC_ROUTES`."""
-    app = create_app(fake_model(), settings=settings_for_tests())
+    app = create_app(fake_models(), settings=settings_for_tests())
     # FastAPI 0.165 includes routers lazily: `app.routes` holds `_IncludedRouter` objects, and
     # `iter_route_contexts` yields the effective routes.
     assert "health" in {route.name for route in iter_route_contexts(app.routes)}
     with client_for(app) as client:
         assert client.get("/api/health").json() == {"status": "ok"}
+
+
+# --- spec 003 (T009): model factory, catalog, platform default model ---
+
+
+@pytest.mark.parametrize(
+    "llm_model",
+    ["anthropic:no-such-model", "anthropic:claude-retired-test"],
+    ids=["unknown", "retired"],
+)
+def test_startup_refuses_unknown_or_retired_llm_model(llm_model: str) -> None:
+    """R7, FR-9: `LLM_MODEL` must be an available-or-configurable entry of the catalog. Checked in
+    the lifespan, not at import (`app = create_app()` must keep importing)."""
+    app = create_app(
+        fake_models(), settings=settings_for_tests(llm_model=llm_model), catalog=TEST_CATALOG
+    )
+    with pytest.raises(RuntimeError) as raised, client_for(app):
+        pass
+    message = str(raised.value)
+    assert "LLM_MODEL" in message and llm_model in message
+    for entry in TEST_CATALOG.entries:
+        if not entry.retired:
+            assert entry.id in message
+
+
+def test_injected_catalog_and_models_are_used(world: Any) -> None:
+    models = FakeModels(default=["Bonjour"])
+    client = world.client_as(world.carole, world.acme, models=models, catalog=TEST_CATALOG_V2)
+    assert client.app.state.catalog is TEST_CATALOG_V2
+    assert client.app.state.registry.models is models
+    res = client.post("/api/agents/assistant/invoke", json={"message": "Salut"})
+    assert res.status_code == 200, res.text
+    assert res.json()["output"] == "Bonjour"
+    assert models.calls == ["anthropic:claude-opus-5-5"]  # the platform default (AC-35)
+    assert models.built == ["anthropic:claude-opus-5-5"]
+
+
+def test_production_factory_is_get_chat_model() -> None:
+    settings = settings_for_tests()
+    app = create_app(settings=settings)
+    assert app.state.catalog is PLATFORM_CATALOG
+    with client_for(app):
+        factory = app.state.registry.models
+        assert isinstance(factory, partial)
+        assert factory.func is get_chat_model
+        assert factory.args == () and factory.keywords == {"settings": settings}
+        assert app.state.registry.built_model_ids == []  # nothing built at startup
+
+
+def test_catalog_dep_returns_app_catalog() -> None:
+    app = create_app(fake_models(), settings=settings_for_tests(), catalog=TEST_CATALOG_V2)
+
+    async def catalog_ids(catalog: CatalogDep) -> list[str]:
+        return list(catalog.ids)
+
+    app.add_api_route("/api/catalog-ids", catalog_ids)
+    with client_for(app) as client:
+        assert client.get("/api/catalog-ids").json() == list(TEST_CATALOG_V2.ids)

@@ -25,7 +25,8 @@ from starlette.responses import PlainTextResponse
 
 from app.core import authz
 from app.main import create_app
-from tests.conftest import fake_model, settings_for_tests
+from tests.conftest import settings_for_tests
+from tests.fakes.models import fake_models
 from tests.route_requests import api_routes, concrete_path, sample_body
 
 # Routes allowed to stay unprotected for a while. The agent routes of spec 000 were listed here
@@ -107,7 +108,7 @@ def synthetic_app() -> FastAPI:
 
 
 def real_app() -> FastAPI:
-    return create_app(fake_model(), settings=settings_for_tests())
+    return create_app(fake_models(), settings=settings_for_tests())
 
 
 def test_checker_flags_route_without_permission() -> None:
