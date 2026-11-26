@@ -26,6 +26,9 @@ ORG_PERMISSIONS = {
     "admins:manage",
     "owners:manage",
     "audit:read",
+    # spec 003 (plan, « Autorisation »)
+    "models:read",
+    "models:manage",
 }
 USER_PERMISSIONS = {
     "session:read",
@@ -35,7 +38,8 @@ USER_PERMISSIONS = {
     "invitation:respond",
 }
 
-# Plan, « Rôles → permissions ».
+# Plan, « Rôles → permissions » (spec 001), extended by the plan of spec 003 (« Autorisation »):
+# `models:read` and `models:manage` for Owner and Admin only; `agents:use` unchanged.
 EXPECTED_ROLE_PERMISSIONS = {
     "guest": {"organization:read", "organization:leave"},
     "member": {"organization:read", "organization:leave", "agents:use"},
@@ -46,6 +50,8 @@ EXPECTED_ROLE_PERMISSIONS = {
         "members:read",
         "members:manage",
         "audit:read",
+        "models:read",
+        "models:manage",
     },
     "owner": ORG_PERMISSIONS,
 }

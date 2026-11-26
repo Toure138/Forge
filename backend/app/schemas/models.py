@@ -1,0 +1,119 @@
+"""Model gateway: API contract (spec 003, plan « Contrat API »).
+
+GET /api/organization/models  -> `OrganizationModels` (`models:read`)
+PUT /api/organization/models  -> body `OrganizationModelsUpdate`, `OrganizationModels`
+                                 (`models:manage`)
+GET /api/agents/{name}/models -> `UsableModels` (`agents:use`)
+
+The literals below mirror the catalog (`app/core/llm/catalog.py`) and `MAX_ALLOWED_MODELS` the
+CHECK constraint `ck_organizations_model_rules` (`app/db/tables.py`): `tests/test_model_schemas.py`
+keeps them identical. A provider's key never appears in this contract: only `configured`
+(FR-27, AC-31).
+"""
+
+from typing import Annotated, Final, Literal, Self
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+
+Provider = Literal["anthropic", "google_genai", "openai", "ollama"]
+Capability = Literal["tools", "streaming", "reasoning"]
+ModelStatus = Literal["available", "provider_not_configured", "retired"]
+DataDestination = Literal["anthropic", "google", "openai", "platform"]
+
+# "<provider>:<model name>"; the model name may contain a colon (`ollama:qwen3:8b`). Bounded, so
+# that an id sent by a client (and journaled when refused) stays short and printable.
+ModelId = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,32}:[A-Za-z0-9._:\-]{1,100}$")]
+
+# FR-10: 1 to 50 allowed models (same bound as the database constraint).
+MAX_ALLOWED_MODELS: Final = 50
+
+
+class ModelCost(BaseModel):
+    """Indicative public price, in US dollars per million tokens."""
+
+    input_usd_per_mtok: float
+    output_usd_per_mtok: float
+
+
+class CatalogModel(BaseModel):
+    """An entry of the platform catalog, with its status computed from the configuration."""
+
+    id: str
+    provider: Provider
+    display_name: str
+    description: str  # in French, shown as is (plan R12)
+    capabilities: list[Capability]  # sorted
+    context_window: int
+    cost: ModelCost | None  # null: hosted by the platform, no per-token billing
+    data_destination: DataDestination
+    status: ModelStatus
+
+
+class OrganizationModel(CatalogModel):
+    """A catalog entry and the active organization's rule about it. Anomaly (FR-24): `allowed`
+    and `status != "available"`."""
+
+    allowed: bool
+    is_default: bool
+
+
+class ProviderState(BaseModel):
+    """Whether the platform has access to a provider: never any part of its key (AC-31)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Provider
+    configured: bool
+
+
+class OrganizationModels(BaseModel):
+    """The whole catalog (retired entries included, catalog order) with the active organization's
+    rules, and the state of each provider."""
+
+    models: list[OrganizationModel]
+    providers: list[ProviderState]
+    default_model_id: str
+
+
+class OrganizationModelsUpdate(BaseModel):
+    """The new rules of the active organization, sent whole (FR-7, FR-10)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    allowed_model_ids: list[ModelId] = Field(min_length=1, max_length=MAX_ALLOWED_MODELS)
+    default_model_id: ModelId
+
+    @field_validator("allowed_model_ids")
+    @classmethod
+    def _no_duplicates(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("allowed_model_ids must not contain a duplicate")
+        return value
+
+    @model_validator(mode="after")
+    def _default_is_allowed(self) -> Self:
+        if self.default_model_id not in self.allowed_model_ids:
+            raise ValueError("default_model_id must be one of allowed_model_ids")
+        return self
+
+
+class UsableModels(BaseModel):
+    """Models usable for an agent in the active organization (allowed, available, compatible)."""
+
+    models: list[CatalogModel]
+    default_model_id: str | None  # the organization's default if usable here, else null
+
+
+class ModelRef(BaseModel):
+    """The model of a conversation, as shown to its user (FR-21)."""
+
+    id: str
+    display_name: str
+    provider: Provider

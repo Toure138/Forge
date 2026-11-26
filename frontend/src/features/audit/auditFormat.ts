@@ -26,17 +26,21 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'member.removed': 'Membre retiré',
   'member.left': "Départ de l'organisation",
   'permission.denied': 'Permission refusée',
+  'models.rules_updated': 'Règles de modèles modifiées',
+  'agent.run': "Exécution d'agent",
 }
 
 export const OUTCOME_LABELS: Readonly<Record<AuditOutcome, string>> = {
   success: 'Réussi',
   denied: 'Refusé',
+  error: 'Erreur',
 }
 
 const TARGET_LABELS: Readonly<Record<AuditTargetType, string>> = {
   organization: 'Organisation',
   member: 'Membre',
   invitation: 'Invitation',
+  agent: 'Agent',
 }
 
 const PERMISSION_LABELS: Readonly<Record<string, string>> = {

@@ -67,7 +67,9 @@ def _valid_sample(annotation: Any) -> Any:
     return value
 
 
-_STRING_CANDIDATES = ("x", "user@example.com", "2026-11-24T12:00:00Z")
+# The first one matching a string's `pattern` is used. `ModelId` (spec 003): the platform default
+# model, so that a list of one id with that id as default is valid (`OrganizationModelsUpdate`).
+_STRING_CANDIDATES = ("x", "user@example.com", "2026-11-24T12:00:00Z", "anthropic:claude-opus-5-5")
 
 
 def _sample(schema: dict[str, Any], defs: dict[str, Any]) -> Any:

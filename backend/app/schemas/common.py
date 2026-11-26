@@ -20,4 +20,6 @@ Permission = Literal[
     "admins:manage",
     "owners:manage",
     "audit:read",
+    "models:read",
+    "models:manage",
 ]

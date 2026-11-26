@@ -21,9 +21,13 @@ AuditAction = Literal[
     "member.removed",
     "member.left",
     "permission.denied",
+    # spec 003: rules changed (before / after), and one entry per agent run (usage log, FR-29)
+    "models.rules_updated",
+    "agent.run",
 ]
-AuditTargetType = Literal["organization", "member", "invitation"]
-AuditOutcome = Literal["success", "denied"]
+# Mirror the CHECK constraints of `audit_events` (migration 0003, `app/db/tables.py`).
+AuditTargetType = Literal["organization", "member", "invitation", "agent"]
+AuditOutcome = Literal["success", "denied", "error"]
 AuditDetailValue = str | int | bool | None
 
 

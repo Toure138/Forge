@@ -1,0 +1,166 @@
+"""API contract of the model gateway (spec 003, plan « Contrat API »): `app/schemas/models.py` and
+the audit literals extended for the model actions.
+
+The schemas are the contract (`frontend/src/lib/api.ts` mirrors them). Their literals mirror the
+catalog (`app/core/llm/catalog.py`) and the CHECK constraints of migration 0003
+(`app/db/tables.py`); the tests below keep them identical.
+"""
+
+from typing import Any, get_args
+
+import pytest
+from pydantic import TypeAdapter, ValidationError
+
+from app.core.llm import catalog
+from app.db import tables
+from app.schemas import audit, models
+from app.schemas.models import ModelId, OrganizationModelsUpdate, ProviderState
+
+MODEL_ID: TypeAdapter[str] = TypeAdapter(ModelId)
+
+
+@pytest.mark.parametrize(
+    "model_id",
+    [
+        "anthropic:claude-opus-5-5",
+        "google_genai:gemini-3.5-flash",
+        "openai:gpt-5.5",
+        "ollama:qwen3:8b",  # the model name may itself contain a colon
+        "ollama:gpt-oss:20b",
+        "a:B",
+        "x" * 32 + ":" + "y" * 100,  # both bounds
+    ],
+)
+def test_model_id_pattern_accepts_valid(model_id: str) -> None:
+    assert MODEL_ID.validate_python(model_id) == model_id
+
+
+@pytest.mark.parametrize(
+    "model_id",
+    [
+        "",
+        "claude-opus-5-5",  # no provider
+        ":claude",  # empty provider
+        "anthropic:",  # empty model name
+        "Anthropic:claude",  # provider in upper case
+        "anthropic-ai:claude",  # provider outside [a-z_]
+        "anthropic:claude opus",  # space
+        "anthropic:claude/../x",  # slash
+        "anthropic:claude\n",  # trailing newline
+        "anthropic:modèle",  # non-ASCII
+        "x" * 33 + ":y",  # provider too long
+        "x:" + "y" * 101,  # model name too long
+    ],
+    ids=lambda v: repr(v)[:40],
+)
+def test_model_id_pattern_rejects_invalid(model_id: str) -> None:
+    with pytest.raises(ValidationError):
+        MODEL_ID.validate_python(model_id)
+
+
+CLAUDE = "anthropic:claude-opus-5-5"
+GEMINI = "google_genai:gemini-test"
+
+
+@pytest.mark.parametrize(
+    ("body", "expected_error"),
+    [
+        pytest.param(
+            {"allowed_model_ids": [CLAUDE], "default_model_id": CLAUDE, "temperature": 0.5},
+            "extra_forbidden",
+            id="unknown_field",
+        ),
+        pytest.param(
+            {"allowed_model_ids": [CLAUDE, GEMINI, CLAUDE], "default_model_id": CLAUDE},
+            "duplicate",
+            id="duplicate",
+        ),
+        pytest.param(
+            {"allowed_model_ids": [CLAUDE], "default_model_id": GEMINI},
+            "default_model_id",
+            id="default_outside_allowed",
+        ),
+        pytest.param(
+            {"allowed_model_ids": [CLAUDE]},
+            "missing",
+            id="missing_default",
+        ),
+        pytest.param(
+            {"allowed_model_ids": ["not a model id"], "default_model_id": "not a model id"},
+            "string_pattern_mismatch",
+            id="invalid_id",
+        ),
+    ],
+)
+def test_update_rejects_unknown_fields_duplicates_and_default_outside_allowed(
+    body: dict[str, Any], expected_error: str
+) -> None:
+    """FR-10 (first of the three checks: the schema, then the service, then the CHECK of the
+    database). A refusal here is a 422 at the API."""
+    with pytest.raises(ValidationError) as caught:
+        OrganizationModelsUpdate.model_validate(body)
+    assert expected_error in str(caught.value)
+
+
+def test_update_accepts_valid_rules() -> None:
+    rules = OrganizationModelsUpdate.model_validate(
+        {"allowed_model_ids": [CLAUDE, GEMINI], "default_model_id": GEMINI}
+    )
+    assert rules.allowed_model_ids == [CLAUDE, GEMINI]
+    assert rules.default_model_id == GEMINI
+
+
+def _ids(count: int) -> list[str]:
+    return [f"openai:model-{n}" for n in range(count)]
+
+
+@pytest.mark.parametrize(
+    ("count", "valid"), [(0, False), (1, True), (50, True), (51, False)], ids=lambda v: str(v)
+)
+def test_update_bounds_1_to_50(count: int, valid: bool) -> None:
+    """FR-10: at least one allowed model, at most 50 (bound of `ck_organizations_model_rules`)."""
+    ids = _ids(count)
+    body = {"allowed_model_ids": ids, "default_model_id": ids[0] if ids else CLAUDE}
+    if valid:
+        assert len(OrganizationModelsUpdate.model_validate(body).allowed_model_ids) == count
+    else:
+        with pytest.raises(ValidationError, match="allowed_model_ids"):
+            OrganizationModelsUpdate.model_validate(body)
+
+
+def test_update_bound_matches_database_constraint() -> None:
+    assert models.MAX_ALLOWED_MODELS == tables.MAX_ALLOWED_MODELS
+
+
+@pytest.mark.parametrize(
+    ("schema_literal", "catalog_literal"),
+    [
+        (models.Provider, catalog.Provider),
+        (models.Capability, catalog.Capability),
+        (models.ModelStatus, catalog.ModelStatus),
+        (models.DataDestination, catalog.DataDestination),
+    ],
+    ids=["Provider", "Capability", "ModelStatus", "DataDestination"],
+)
+def test_schema_literals_match_catalog(schema_literal: Any, catalog_literal: Any) -> None:
+    assert get_args(schema_literal) == get_args(catalog_literal)
+
+
+def test_provider_state_has_only_provider_and_configured() -> None:
+    """FR-27, AC-31: the state of a provider is « configured or not », never any part of a key."""
+    assert set(ProviderState.model_fields) == {"provider", "configured"}
+    assert ProviderState.model_fields["configured"].annotation is bool
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        ProviderState.model_validate(
+            {"provider": "anthropic", "configured": True, "api_key": "canary-anthropic-7f3c9e1a"}
+        )
+
+
+def test_audit_literals_include_model_actions() -> None:
+    """The audit contract mirrors the CHECK constraints of migration 0003 (outcome `error`,
+    target type `agent`) and has the two actions of spec 003."""
+    assert {"models.rules_updated", "agent.run"} <= set(get_args(audit.AuditAction))
+    assert set(get_args(audit.AuditOutcome)) == set(tables.AUDIT_OUTCOME_VALUES)
+    assert set(get_args(audit.AuditTargetType)) == set(tables.AUDIT_TARGET_TYPE_VALUES)
+    assert "error" in get_args(audit.AuditOutcome)
+    assert "agent" in get_args(audit.AuditTargetType)

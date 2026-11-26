@@ -56,6 +56,8 @@ OrganizationPermission = Literal[
     "admins:manage",
     "owners:manage",
     "audit:read",
+    "models:read",  # the full catalog and the organization's model rules (spec 003)
+    "models:manage",  # allow, remove, set the default model of the organization (spec 003)
 ]
 
 Permission = Literal[UserPermission, OrganizationPermission]
@@ -80,6 +82,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "admins:manage",
             "owners:manage",
             "audit:read",
+            "models:read",
+            "models:manage",
         }
     ),
     Role.ADMIN: frozenset(
@@ -90,6 +94,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "members:read",
             "members:manage",
             "audit:read",
+            "models:read",
+            "models:manage",
         }
     ),
     Role.MEMBER: frozenset({"organization:read", "organization:leave", "agents:use"}),

@@ -132,6 +132,118 @@ def test_agent_routes_declare_agents_use() -> None:
         assert declared_permissions(agent_routes[name].dependant) == {"agents:use"}, name
 
 
+def test_model_routes_declare_expected_permissions() -> None:
+    """AC-14 (FR-13, spec 003): reading the catalog and the rules needs `models:read`, changing
+    the rules `models:manage` (each one exactly, not merely some permission)."""
+    routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
+    expected = {
+        "get_organization_models": ("GET", "/api/organization/models", {"models:read"}),
+        "update_organization_models": ("PUT", "/api/organization/models", {"models:manage"}),
+    }
+    for name, (method, path, permissions) in expected.items():
+        route = routes[name]
+        assert (set(route.methods), route.path) == ({method}, path), name
+        assert declared_permissions(route.dependant) == permissions, name
+
+
+# --- AC-3 (FR-3): no exposed function writes the model catalog ---
+
+# Closed inventory of the routes with an unsafe method, each one reviewed: none of them adds,
+# changes or retires a catalog entry (the catalog is versioned code, `app/core/llm/catalog.py`).
+# A new unsafe route makes `test_no_route_writes_the_catalog` fail until it is added here,
+# knowingly.
+UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("POST", "/api/auth/logout"),
+        ("POST", "/api/organizations"),
+        ("PATCH", "/api/organization"),
+        ("POST", "/api/organization/leave"),
+        ("PATCH", "/api/organization/members/{user_id}"),
+        ("DELETE", "/api/organization/members/{user_id}"),
+        ("POST", "/api/organization/invitations"),
+        ("DELETE", "/api/organization/invitations/{invitation_id}"),
+        ("POST", "/api/invitations/{invitation_id}/accept"),
+        ("POST", "/api/invitations/{invitation_id}/decline"),
+        ("PUT", "/api/organization/models"),  # the organization's rules, never the catalog
+        ("POST", "/api/agents/{name}/invoke"),
+        ("POST", "/api/agents/{name}/stream"),
+    }
+)
+RULES_ROUTE = ("PUT", "/api/organization/models")
+RULES_FIELDS = frozenset({"allowed_model_ids", "default_model_id"})
+
+
+def catalog_write_findings(app: FastAPI) -> list[str]:
+    """What could let a client write the catalog: an unsafe route outside the reviewed inventory,
+    a path that mentions the catalog, or a rules body with more than the organization's rules."""
+    findings: list[str] = []
+    for route in iter_route_contexts(app.routes):
+        path = getattr(route, "path", "")
+        methods = set(getattr(route, "methods", None) or ())
+        if "catalog" in path.lower():
+            findings.append(f"path mentions the catalog: {path}")
+        for method in sorted(methods & {"POST", "PUT", "PATCH", "DELETE"}):
+            if (method, path) not in UNSAFE_ROUTES_REVIEWED:
+                findings.append(f"unreviewed unsafe route: {method} {path}")
+            if (method, path) == RULES_ROUTE:
+                body = route.dependant.body_params
+                fields: set[str] = set()
+                for param in body:
+                    model = param.field_info.annotation
+                    fields |= set(getattr(model, "model_fields", {param.alias: None}))
+                    if getattr(model, "model_config", {}).get("extra") != "forbid":
+                        findings.append(f"{method} {path}: body accepts unknown fields")
+                if fields != RULES_FIELDS:
+                    findings.append(f"{method} {path}: body fields {sorted(fields)}")
+    return findings
+
+
+def synthetic_catalog_app() -> FastAPI:
+    from pydantic import BaseModel
+
+    class RulesWithEntries(BaseModel):
+        allowed_model_ids: list[str]
+        default_model_id: str
+        entries: list[str]  # would let a client add models
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.put("/api/organization/models", name="rules")
+    async def rules(body: RulesWithEntries) -> None: ...
+
+    @app.post("/api/models", name="add_model")
+    async def add_model() -> None: ...
+
+    @app.get("/api/catalog", name="read_catalog")
+    async def read_catalog() -> None: ...
+
+    @app.post("/api/organization", name="reviewed_method_unreviewed")  # PATCH is reviewed, not POST
+    async def reviewed_method_unreviewed() -> None: ...
+
+    return app
+
+
+def test_catalog_write_finder_flags_synthetic_routes() -> None:
+    """The guard below, seen red on a synthetic application first."""
+    assert sorted(catalog_write_findings(synthetic_catalog_app())) == sorted(
+        [
+            "PUT /api/organization/models: body accepts unknown fields",
+            "PUT /api/organization/models: body fields "
+            "['allowed_model_ids', 'default_model_id', 'entries']",
+            "unreviewed unsafe route: POST /api/models",
+            "path mentions the catalog: /api/catalog",
+            "unreviewed unsafe route: POST /api/organization",
+        ]
+    )
+
+
+def test_no_route_writes_the_catalog() -> None:
+    """AC-3 (FR-3): among the exposed functions, none adds, changes or retires a catalog entry.
+    The rules route only takes the organization's allowed models and default, and refuses any
+    other field."""
+    assert catalog_write_findings(real_app()) == []
+
+
 def test_exemptions_exist_as_routes() -> None:
     """Each exempted name is a real route: the exemption list cannot hold a stale name that a
     future route could silently take."""

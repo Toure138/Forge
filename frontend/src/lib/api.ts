@@ -25,6 +25,8 @@ export type Permission =
   | 'admins:manage'
   | 'owners:manage'
   | 'audit:read'
+  | 'models:read'
+  | 'models:manage'
 
 /** `app/schemas/auth.py` : `UserOut`, `SessionOut` */
 export interface User {
@@ -95,8 +97,10 @@ export type AuditAction =
   | 'member.removed'
   | 'member.left'
   | 'permission.denied'
-export type AuditTargetType = 'organization' | 'member' | 'invitation'
-export type AuditOutcome = 'success' | 'denied'
+  | 'models.rules_updated'
+  | 'agent.run'
+export type AuditTargetType = 'organization' | 'member' | 'invitation' | 'agent'
+export type AuditOutcome = 'success' | 'denied' | 'error'
 export type AuditDetailValue = string | number | boolean | null
 export interface AuditActor {
   user_id: string | null
@@ -117,6 +121,62 @@ export interface AuditPage {
   items: AuditEvent[]
   /** Pass it as `before_id` for the next (older) page; null on the last page. */
   next_before_id: number | null
+}
+
+/** `app/schemas/models.py` */
+export type ModelProvider = 'anthropic' | 'google_genai' | 'openai' | 'ollama'
+export type ModelCapability = 'tools' | 'streaming' | 'reasoning'
+export type ModelStatus = 'available' | 'provider_not_configured' | 'retired'
+export type DataDestination = 'anthropic' | 'google' | 'openai' | 'platform'
+/** Indicative public price, in US dollars per million tokens. */
+export interface ModelCost {
+  input_usd_per_mtok: number
+  output_usd_per_mtok: number
+}
+export interface CatalogModel {
+  id: string
+  provider: ModelProvider
+  display_name: string
+  /** In French, shown as is. */
+  description: string
+  /** Sorted by the server. */
+  capabilities: ModelCapability[]
+  context_window: number
+  /** null: hosted by the platform, no per-token billing. */
+  cost: ModelCost | null
+  data_destination: DataDestination
+  status: ModelStatus
+}
+/** Anomaly: `allowed` and `status !== 'available'`. */
+export interface OrganizationModel extends CatalogModel {
+  allowed: boolean
+  is_default: boolean
+}
+/** Never any part of a key: only whether the provider is configured. */
+export interface ProviderState {
+  provider: ModelProvider
+  configured: boolean
+}
+export interface OrganizationModels {
+  /** The whole catalog, retired entries included, in catalog order. */
+  models: OrganizationModel[]
+  providers: ProviderState[]
+  default_model_id: string
+}
+/** Body of `PUT /api/organization/models`: 1 to 50 distinct ids, the default among them. */
+export interface OrganizationModelsUpdate {
+  allowed_model_ids: string[]
+  default_model_id: string
+}
+export interface UsableModels {
+  models: CatalogModel[]
+  /** The organization's default if usable for this agent, else null. */
+  default_model_id: string | null
+}
+export interface ModelRef {
+  id: string
+  display_name: string
+  provider: ModelProvider
 }
 
 /** `app/schemas/agents.py` */
