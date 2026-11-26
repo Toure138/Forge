@@ -26,44 +26,42 @@ def _owner(db: RequestDb) -> tuple[UUID, UUID]:
     return db.organization_id, db.user_id
 
 
-async def get_or_create(
-    db: RequestDb,
-    conversation_id: UUID | None,
-    agent_name: str,
-    *,
-    model_id: str,
-    now: datetime,
-) -> UUID:
-    """The id of the conversation to run: `conversation_id` if it is one of the current user's
-    conversations with `agent_name` in the active organization (404 `conversation_not_found`
-    otherwise), or a new conversation, created by the server with `model_id` as its model (fixed
-    for its whole life, FR-18), when `conversation_id` is None.
-
-    Provisional (spec 003, T012): split into `find` and `create` with the model choice (T023)."""
+async def find(db: RequestDb, conversation_id: UUID, agent_name: str) -> tuple[UUID, str]:
+    """(id, model id) of `conversation_id` if it is one of the current user's conversations with
+    `agent_name` in the active organization; 404 `conversation_not_found` otherwise. Its model is
+    the one fixed at its creation (FR-18): read here, never changed (`forge_app` has no UPDATE on
+    this table)."""
     organization_id, user_id = _owner(db)
     c = tables.conversations
-    if conversation_id is None:
-        conversation_id = uuid4()
-        await db.connection.execute(
-            insert(c).values(
-                id=conversation_id,
-                organization_id=organization_id,
-                user_id=user_id,
-                agent_name=agent_name,
-                created_at=now,
-                model_id=model_id,
-            )
-        )
-        return conversation_id
     statement = (
-        select(c.c.id)
+        select(c.c.id, c.c.model_id)
         .where(c.c.id == conversation_id)
         .where(c.c.organization_id == organization_id)
         .where(c.c.user_id == user_id)
         .where(c.c.agent_name == agent_name)
     )
-    if (await db.connection.execute(statement)).scalar_one_or_none() is None:
+    row = (await db.connection.execute(statement)).one_or_none()
+    if row is None:
         raise conversation_not_found()
+    return row.id, row.model_id
+
+
+async def create(db: RequestDb, agent_name: str, model_id: str, now: datetime) -> UUID:
+    """A new conversation of the current user with `agent_name` in the active organization, made
+    by the server, with `model_id` as its model for its whole life (FR-18). Called only once the
+    model is decided (`model_gateway.decide`): a refused run creates nothing (FR-17)."""
+    organization_id, user_id = _owner(db)
+    conversation_id = uuid4()
+    await db.connection.execute(
+        insert(tables.conversations).values(
+            id=conversation_id,
+            organization_id=organization_id,
+            user_id=user_id,
+            agent_name=agent_name,
+            created_at=now,
+            model_id=model_id,
+        )
+    )
     return conversation_id
 
 

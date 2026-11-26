@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
+    "anyio>=4.0",
     "deepagents>=0.7.41",
     "fastapi>=0.165.0",
     "httpx>=0.28.1",

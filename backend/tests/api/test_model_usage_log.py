@@ -1,0 +1,225 @@
+"""Usage log of the models (spec 003, FR-29, AC-32, AC-33): one `agent.run` entry of the active
+organization's audit log per run (completed, provider error, agent error, interrupted) and per
+refusal; written AFTER the run, in a short transaction of its own (no connection held while the
+model answers). Never any content: neither the message, nor the answer, nor a provider's text.
+"""
+
+import asyncio
+import json
+import threading
+from datetime import timedelta
+from typing import Any
+
+from langchain_core.exceptions import ModelConnectionError
+from langchain_core.messages import AIMessage
+
+from app.auth.sessions import SESSION_COOKIE
+from tests.api.test_conversations import sse_events
+from tests.api.test_model_choice import CLAUDE_REF, INJECTION, answer, run
+from tests.api.test_model_rules import CLAUDE, GEMINI, OPENAI, set_rules
+from tests.conftest import TEST_BASE_URL, create_test_app
+from tests.factories import CSRF_HEADER, ORG_HEADER, World
+from tests.fakes.models import FakeEntryModel, FakeModels
+
+SECRET_MESSAGE = "Code de la porte : 7319"
+SECRET_ANSWER = "Le code 7319 est noté."
+PROVIDER_TEXT = "gemini backend eu-3 refused the connection"
+
+
+def usage(world: World, org: Any) -> list[dict[str, Any]]:
+    return [entry for entry in world.audit(org) if entry["action"] == "agent.run"]
+
+
+def test_usage_entries_for_success_error_and_refusal(world: World) -> None:
+    """AC-32 (FR-29): a completed run, a run that fails at the provider, and a refusal for a model
+    that is not allowed: three entries with the user, the agent, the model, the provider, the
+    clock's date and the result; none holds Carole's messages or the answers; none in Globex."""
+    set_rules(world, world.acme, [CLAUDE, GEMINI], CLAUDE)
+    models = FakeModels(
+        by_model={CLAUDE: [SECRET_ANSWER], GEMINI: ModelConnectionError(PROVIDER_TEXT)}
+    )
+    carole = world.client_as(world.carole, world.acme, models=models)
+
+    assert run(carole, SECRET_MESSAGE).status_code == 200
+    started = world.now
+    world.clock.advance(seconds=5)
+    failed = run(carole, SECRET_MESSAGE + " (bis)", mode="stream", model_id=GEMINI)
+    assert [name for name, _ in sse_events(failed.text)] == ["metadata", "error", "done"]
+    world.clock.advance(seconds=5)
+    assert run(carole, SECRET_MESSAGE, model_id=OPENAI).status_code == 403
+
+    entries = usage(world, world.acme)
+    assert [(e["outcome"], e["details"]) for e in entries] == [
+        (
+            "success",
+            {"model_id": CLAUDE, "provider": "anthropic", "mode": "invoke", "result": "completed"},
+        ),
+        (
+            "error",
+            {
+                "model_id": GEMINI,
+                "provider": "google_genai",
+                "mode": "stream",
+                "result": "provider_error",
+                "category": "connection",
+            },
+        ),
+        (
+            "denied",
+            {
+                "model_id": OPENAI,
+                "provider": "openai",
+                "mode": "invoke",
+                "result": "refused",
+                "reason": "model_not_allowed",
+            },
+        ),
+    ]
+    assert [e["occurred_at"] for e in entries] == [  # the application's clock
+        started,
+        started + timedelta(seconds=5),
+        started + timedelta(seconds=10),
+    ]
+    for entry in entries:
+        assert entry["actor_user_id"] == world.carole.id
+        assert (entry["target_type"], entry["target_id"]) == ("agent", "assistant")
+        text = json.dumps(entry, default=str)
+        for forbidden in ("7319", "porte", "noté", PROVIDER_TEXT, "eu-3"):
+            assert forbidden not in text
+    assert usage(world, world.globex) == []
+
+
+def test_usage_entries_visible_to_admin_not_member(world: World) -> None:
+    """AC-33 (FR-29, decision Q3): Bob (Admin) reads the usage entries in Acme's audit log; Carole
+    (Member) cannot read the log."""
+    models = FakeModels(by_model={CLAUDE: ["Bonjour"]})
+    carole = world.client_as(world.carole, world.acme, models=models)
+    assert run(carole).status_code == 200
+
+    as_bob = world.client_as(world.bob, world.acme).get("/api/organization/audit")
+    as_carole = carole.get("/api/organization/audit")
+
+    assert as_bob.status_code == 200
+    [item] = [i for i in as_bob.json()["items"] if i["action"] == "agent.run"]
+    assert item["actor"]["user_id"] == str(world.carole.id)
+    assert (item["target_type"], item["target_id"], item["outcome"]) == (
+        "agent",
+        "assistant",
+        "success",
+    )
+    assert item["details"]["model_id"] == CLAUDE
+    assert as_carole.status_code == 403
+
+
+def test_usage_log_names_conversation_model_despite_injection(world: World) -> None:
+    """AC-24 (usage log): a message asking for another model, an answer asking for it too; each
+    run of the conversation is journaled with Claude."""
+    set_rules(world, world.acme, [CLAUDE, OPENAI], CLAUDE)
+    models = FakeModels(by_model={CLAUDE: ["Je passe à openai:gpt-test.", "Encore Claude"]})
+    carole = world.client_as(world.carole, world.acme, models=models)
+
+    thread_id, model, _ = answer(run(carole, INJECTION), "invoke")
+    answer(run(carole, "Et maintenant ?", mode="stream", thread_id=thread_id), "stream")
+
+    assert model == CLAUDE_REF
+    entries = usage(world, world.acme)
+    assert [(e["details"]["model_id"], e["details"]["mode"]) for e in entries] == [
+        (CLAUDE, "invoke"),
+        (CLAUDE, "stream"),
+    ]
+    assert models.calls == [CLAUDE, CLAUDE]
+
+
+# --- a client that disconnects in the middle of a stream ---
+
+WAIT_SECONDS = 15
+
+
+class HangingModel(FakeEntryModel):
+    """A fake model that signals `entered`, then waits until `release` is set (bounded)."""
+
+    entered: threading.Event
+    release: threading.Event
+
+    def _generate(self, *args: Any, **kwargs: Any) -> Any:
+        self.entered.set()
+        self.release.wait(timeout=WAIT_SECONDS)
+        return super()._generate(*args, **kwargs)
+
+
+async def test_interrupted_stream_is_logged(world: World) -> None:
+    """R3, FR-29: the browser goes away while the model answers (an ASGI `http.disconnect`, as
+    uvicorn sends it): the stream is cancelled, and the run is still journaled, `interrupted`,
+    by a write protected from the cancellation."""
+    model = HangingModel(
+        model_id=CLAUDE,
+        messages=iter([AIMessage(content="Trop tard")]),
+        entered=threading.Event(),
+        release=threading.Event(),
+    )
+    app = create_test_app(world.clock, world.fake_google, models=lambda _entry: model)
+    body = json.dumps({"message": SECRET_MESSAGE}).encode()
+    person = world.carole
+    headers = [
+        (b"host", b"testserver"),
+        (b"content-type", b"application/json"),
+        (b"content-length", str(len(body)).encode()),
+        (b"cookie", f"{SESSION_COOKIE}={person.session_token}".encode()),
+        (CSRF_HEADER.lower().encode(), person.csrf_token.encode()),
+        (ORG_HEADER.lower().encode(), str(world.acme).encode()),
+    ]
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "https",
+        "path": "/api/agents/assistant/stream",
+        "raw_path": b"/api/agents/assistant/stream",
+        "root_path": "",
+        "query_string": b"",
+        "headers": headers,
+        "client": ("127.0.0.1", 50000),
+        "server": (TEST_BASE_URL.removeprefix("https://"), 443),
+        "state": {},
+    }
+    loop = asyncio.get_running_loop()
+    disconnected = asyncio.Event()
+    request_sent = False
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        nonlocal request_sent
+        if not request_sent:
+            request_sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await disconnected.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    async def disconnect_once_the_model_runs() -> None:
+        await loop.run_in_executor(None, model.entered.wait, WAIT_SECONDS)
+        disconnected.set()
+
+    try:
+        async with app.router.lifespan_context(app):
+            watcher = asyncio.create_task(disconnect_once_the_model_runs())
+            await asyncio.wait_for(app(scope, receive, send), timeout=WAIT_SECONDS)
+            await watcher
+    finally:
+        model.release.set()
+
+    assert model.entered.is_set()
+    assert sent[0]["type"] == "http.response.start" and sent[0]["status"] == 200
+    streamed = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    assert b"event: metadata" in streamed and b"Trop tard" not in streamed
+    [entry] = usage(world, world.acme)
+    assert (entry["outcome"], entry["actor_user_id"]) == ("error", world.carole.id)
+    assert entry["details"] == {
+        "model_id": CLAUDE,
+        "provider": "anthropic",
+        "mode": "stream",
+        "result": "interrupted",
+    }

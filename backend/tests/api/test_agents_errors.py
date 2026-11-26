@@ -63,10 +63,13 @@ def assert_logged(caplog: pytest.LogCaptureFixture, world: World, mode: str) -> 
         "mode": mode,
         "organization_id": str(world.acme),
         "user_id": str(world.carole.id),
+        # spec 003: the model of the run (the platform default, sole model of the world)
+        "model_id": "anthropic:claude-opus-5-5",
+        "provider": "anthropic",
     }
     logged = logging.Formatter().format(record)
     assert INTERNAL_DETAIL in logged  # the traceback is on the server side
-    for field in ("assistant", str(world.acme), str(world.carole.id)):
+    for field in ("assistant", str(world.acme), str(world.carole.id), "anthropic:claude-opus-5-5"):
         assert field in record.getMessage()
     for forbidden in (USER_MESSAGE, "4970", world.carole.session_token, world.carole.csrf_token):
         assert forbidden not in logged
@@ -83,7 +86,8 @@ def test_stream_agent_error_is_logged_and_generic(
 
     events = sse_events(raw)
     assert [name for name, _ in events] == ["metadata", "error", "done"]
-    assert events[1] == ("error", {"message": GENERIC})
+    # spec 003 (FR-26): `code` tells an agent error from an unavailable model.
+    assert events[1] == ("error", {"code": "agent_error", "message": GENERIC})
     assert "sk-internal" not in raw and "quota" not in raw and "RuntimeError" not in raw
     assert_logged(caplog, world, "stream")
 

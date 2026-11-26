@@ -126,9 +126,10 @@ def test_not_yet_protected_is_empty() -> None:
 
 
 def test_agent_routes_declare_agents_use() -> None:
-    """FR-31: the three agent routes check `agents:use` (not merely some permission)."""
+    """FR-31: the agent routes check `agents:use` (not merely some permission), the usable models
+    of an agent included (spec 003, AC-14)."""
     agent_routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
-    for name in ("list_agents", "invoke_agent", "stream_agent"):
+    for name in ("list_agents", "invoke_agent", "stream_agent", "list_agent_models"):
         assert declared_permissions(agent_routes[name].dependant) == {"agents:use"}, name
 
 

@@ -2,8 +2,8 @@
 
 An AST scan of `app/`: the provider packages are imported only under `app/core/llm/`;
 `get_chat_model` is referenced only by the application factory (`app/main.py`) and LangGraph
-Studio (`app/agents/studio.py`); `init_chat_model` is never used. The third check (`decide()` only
-called by the agent routes) arrives with `decide` (T024).
+Studio (`app/agents/studio.py`); `init_chat_model` is never used; the decision of the model of a
+run (`model_gateway.decide`) is referenced only by the agent routes (T024, plan RP4).
 """
 
 import ast
@@ -29,6 +29,8 @@ PROVIDER_PACKAGES = frozenset(
 CONSTRUCTOR = "get_chat_model"
 CONSTRUCTOR_USERS = frozenset({"app.main", "app.agents.studio"})
 FORBIDDEN = "init_chat_model"
+DECISION = "decide"
+DECISION_MODULES = frozenset({"app.services.model_gateway", "app.api.routes.agents"})
 
 
 def _is_provider_module(module: str) -> bool:
@@ -37,14 +39,16 @@ def _is_provider_module(module: str) -> bool:
 
 @dataclass
 class ModelPathFinder(ast.NodeVisitor):
-    """Records provider imports, references to the constructor and uses of `init_chat_model`."""
+    """Records provider imports, references to the constructor (`get_chat_model`, or another name
+    given as `constructor`, e.g. `decide`) and uses of `init_chat_model`."""
 
+    constructor: str = CONSTRUCTOR
     provider_imports: list[str] = field(default_factory=list)
     constructor_refs: list[int] = field(default_factory=list)
     forbidden_refs: list[int] = field(default_factory=list)
 
     def _name(self, name: str, line: int) -> None:
-        if name == CONSTRUCTOR:
+        if name == self.constructor:
             self.constructor_refs.append(line)
         if name == FORBIDDEN:
             self.forbidden_refs.append(line)
@@ -82,8 +86,8 @@ class ModelPathFinder(ast.NodeVisitor):
         self.generic_visit(node)
 
 
-def scan(source: str) -> ModelPathFinder:
-    finder = ModelPathFinder()
+def scan(source: str, constructor: str = CONSTRUCTOR) -> ModelPathFinder:
+    finder = ModelPathFinder(constructor=constructor)
     finder.visit(ast.parse(source))
     return finder
 
@@ -117,6 +121,14 @@ def constructor_violations(modules: list[tuple[str, str]]) -> dict[str, list[int
         if not _in_core_llm(module)
         and module not in CONSTRUCTOR_USERS
         and (lines := scan(source).constructor_refs)
+    }
+
+
+def decision_violations(modules: list[tuple[str, str]]) -> dict[str, list[int]]:
+    return {
+        module: lines
+        for module, source in modules
+        if module not in DECISION_MODULES and (lines := scan(source, DECISION).constructor_refs)
     }
 
 
@@ -218,3 +230,27 @@ def test_get_chat_model_called_only_by_app_factory_and_studio() -> None:
 
 def test_init_chat_model_is_never_used() -> None:
     assert forbidden_violations(_sources()) == {}
+
+
+SYNTHETIC_DECISION = [
+    "from app.services.model_gateway import decide\ndecide(rules=r)",
+    "from app.services import model_gateway\nmodel_gateway.decide(rules=r)",
+    "from app.services.model_gateway import decide as choose",
+    "from app.services import model_gateway\ngetattr(model_gateway, 'decide')",
+]
+
+
+@pytest.mark.parametrize("source", SYNTHETIC_DECISION)
+def test_decision_finder_flags_synthetic_callers(source: str) -> None:
+    """Guard: `decide` referenced outside the agent routes (here, in the rules routes or in the
+    registry, which could then pick a model by themselves) is flagged."""
+    for module in ("app.api.routes.models", "app.agents.registry"):
+        assert decision_violations([(module, source)]), (module, source)
+    assert not decision_violations([("app.api.routes.agents", source)])
+
+
+def test_decide_called_only_by_agent_routes() -> None:
+    """AC-34 (third check), FR-30: the model of a run is decided in one place, called by the agent
+    routes only (and defined in `app.services.model_gateway`)."""
+    assert decision_violations(_sources()) == {}
+    assert scan(dict(_sources())["app.api.routes.agents"], DECISION).constructor_refs

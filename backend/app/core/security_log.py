@@ -9,12 +9,22 @@ reasons come from closed lists: a token, a cookie, a code or an email cannot be 
 
 `RedactQueryFilter` hides the query string of `/api/auth/*` in uvicorn's access log (the callback
 URL carries Google's `code` and the `state`). `create_app` installs it.
+
+`SecretRedactionFilter` (spec 003, FR-27, defence in depth) replaces every configured secret of
+`Settings` (the providers' keys, Google's client secret) by `[redacted]` in the records of
+`forge.agents` and `forge.security`: message, arguments and exception text. The code never logs a
+key in the first place; this filter is the net under that rule. `create_app` installs it.
 """
 
 import logging
 import re
-from typing import Final, Literal, get_args
+from collections.abc import Iterable
+from typing import Any, Final, Literal, Self, get_args
 from uuid import UUID
+
+from pydantic import SecretStr
+
+from app.core.config import Settings
 
 logger = logging.getLogger("forge.security")
 
@@ -88,3 +98,79 @@ class RedactQueryFilter(logging.Filter):
                 for arg in record.args
             )
         return True
+
+
+REDACTED: Final = "[redacted]"
+# The loggers of the application that may carry a provider's text (`forge.agents`) or a
+# security event (`forge.security`).
+REDACTED_LOGGERS: Final = ("forge.agents", "forge.security")
+
+
+class SecretRedactionFilter(logging.Filter):
+    """Replace each of `secrets` by `[redacted]` in a record: its message, its arguments (an
+    argument that is not a string, e.g. an exception, is replaced by its redacted text when that
+    text holds a secret) and the text of its exception (`exc_text`, which the formatters use
+    instead of formatting `exc_info` again). An empty secret is ignored."""
+
+    def __init__(self, secrets: Iterable[str] = ()) -> None:
+        super().__init__()
+        self.secrets: frozenset[str] = frozenset()
+        self.add(secrets)
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> Self:
+        """A filter for every `SecretStr` value of `settings` (whatever its name)."""
+        return cls(_secret_values(settings))
+
+    def add(self, secrets: Iterable[str]) -> None:
+        self.secrets |= {secret for secret in secrets if secret.strip()}
+        # Longest first: a secret that contains another one is masked whole.
+        self._ordered = sorted(self.secrets, key=len, reverse=True)
+
+    def _holds_secret(self, text: str) -> bool:
+        return any(secret in text for secret in self._ordered)
+
+    def redact(self, text: str) -> str:
+        for secret in self._ordered:
+            text = text.replace(secret, REDACTED)
+        return text
+
+    def _value(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self.redact(value)
+        text = str(value)
+        return self.redact(text) if self._holds_secret(text) else value
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not self.secrets:
+            return True
+        record.msg = self._value(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(self._value(arg) for arg in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {key: self._value(value) for key, value in record.args.items()}
+        if record.exc_info and record.exc_info[1] is not None:
+            text = record.exc_text or logging.Formatter().formatException(record.exc_info)
+            if self._holds_secret(text):
+                record.exc_text = self.redact(text)
+        if record.stack_info and self._holds_secret(record.stack_info):
+            record.stack_info = self.redact(record.stack_info)
+        return True
+
+
+def _secret_values(settings: Settings) -> list[str]:
+    values = (getattr(settings, name) for name in type(settings).model_fields)
+    return [value.get_secret_value() for value in values if isinstance(value, SecretStr)]
+
+
+def install_secret_redaction(settings: Settings) -> None:
+    """Install the filter on `forge.agents` and `forge.security`. Idempotent: a second start adds
+    its secrets to the filter already there instead of stacking another one."""
+    secrets = _secret_values(settings)
+    for name in REDACTED_LOGGERS:
+        logger_ = logging.getLogger(name)
+        installed = [f for f in logger_.filters if isinstance(f, SecretRedactionFilter)]
+        if installed:
+            installed[0].add(secrets)
+        else:
+            logger_.addFilter(SecretRedactionFilter(secrets))

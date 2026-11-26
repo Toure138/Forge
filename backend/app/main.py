@@ -25,7 +25,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import add_error_handlers
 from app.core.llm import PLATFORM_CATALOG, Catalog, get_chat_model
 from app.core.llm.factory import ModelFactory
-from app.core.security_log import RedactQueryFilter
+from app.core.security_log import RedactQueryFilter, install_secret_redaction
 from app.db.engine import create_engine
 
 GOOGLE_TIMEOUT = httpx.Timeout(10.0)
@@ -82,6 +82,7 @@ def create_app(
         # At startup, not at import: `app = create_app()` must import with any `.env`.
         validate_platform_default_model(catalog, settings)
         install_access_log_redaction()
+        install_secret_redaction(settings)  # spec 003, FR-27: no key in our logs
         app.state.engine = create_engine(settings)
         google_http = httpx.AsyncClient(transport=http_transport, timeout=GOOGLE_TIMEOUT)
         try:

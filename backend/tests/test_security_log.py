@@ -2,6 +2,7 @@
 
 import inspect
 import logging
+import sys
 import uuid
 from dataclasses import replace
 from typing import get_args
@@ -13,6 +14,7 @@ from app.core import security_log
 from app.core.security_log import (
     LoginFailureReason,
     RedactQueryFilter,
+    SecretRedactionFilter,
     SecurityEventName,
     SessionRejectionReason,
     security_event,
@@ -26,8 +28,9 @@ from tests.conftest import (
     settings_for_tests,
     start_login,
 )
+from tests.fakes.catalog import TEST_KEYS
 from tests.fakes.clock import FakeClock
-from tests.fakes.google import GMAIL_ACCOUNT, FakeGoogle
+from tests.fakes.google import CLIENT_SECRET, GMAIL_ACCOUNT, FakeGoogle
 from tests.fakes.models import fake_models
 
 
@@ -229,3 +232,69 @@ def test_sql_parameters_are_never_logged(
     for record in sql_records:
         text = f"{record.getMessage()} {record.__dict__!r}"
         assert [s for s in secrets if s in text] == [], record.getMessage()
+
+
+# --- spec 003, FR-27: the providers' keys never reach a log record (defence in depth) ---
+
+
+def test_secret_redaction_filter_masks_configured_keys() -> None:
+    """A configured key (any `SecretStr` of `Settings`) is replaced by `[redacted]` in the
+    message, the arguments and the text of the exception of a record; nothing else changes."""
+    settings = settings_for_tests()
+    redaction = SecretRedactionFilter.from_settings(settings)
+    google, openai = TEST_KEYS["google_api_key"], TEST_KEYS["openai_api_key"]
+    try:
+        raise RuntimeError(f"401 from upstream: invalid key {google}")
+    except RuntimeError:
+        exc_info = sys.exc_info()
+    record = logging.LogRecord(
+        "forge.agents",
+        logging.ERROR,
+        __file__,
+        1,
+        f"model_error key={openai} detail=%s cause=%s agent=%s",
+        (f"sent {google}", ValueError(f"bad {openai}"), "assistant"),
+        exc_info,
+    )
+
+    assert redaction.filter(record) is True
+    formatted = logging.Formatter().format(record)
+
+    for key in (*TEST_KEYS.values(), CLIENT_SECRET):
+        assert key not in formatted
+        assert key not in record.getMessage()
+    assert formatted.count("[redacted]") == 4  # message, two arguments, exception text
+    assert "agent=assistant" in formatted and "401 from upstream: invalid key" in formatted
+    unrelated = logging.LogRecord("forge.agents", logging.INFO, __file__, 1, "ok %s", ("x",), None)
+    assert redaction.filter(unrelated) is True
+    assert unrelated.getMessage() == "ok x"
+
+
+def test_redaction_filter_ignores_unset_keys() -> None:
+    """An unset or empty key redacts nothing (it would otherwise match every string)."""
+    settings = settings_for_tests(google_api_key=None, openai_api_key="  ")
+    redaction = SecretRedactionFilter.from_settings(settings)
+    record = logging.LogRecord("forge.agents", logging.INFO, __file__, 1, "plain text", (), None)
+
+    redaction.filter(record)
+
+    assert record.getMessage() == "plain text"
+    assert TEST_KEYS["anthropic_api_key"] in redaction.secrets
+    assert "" not in redaction.secrets and "  " not in redaction.secrets
+
+
+def test_app_installs_secret_redaction() -> None:
+    """After the lifespan, `forge.agents` and `forge.security` carry the filter, once (a second
+    start does not stack filters)."""
+    loggers = [logging.getLogger(name) for name in ("forge.agents", "forge.security")]
+    for logger in loggers:
+        for existing in [f for f in logger.filters if isinstance(f, SecretRedactionFilter)]:
+            logger.removeFilter(existing)
+
+    app = create_app(fake_models(), settings=settings_for_tests())
+    for _ in range(2):
+        with client_for(app):
+            for logger in loggers:
+                installed = [f for f in logger.filters if isinstance(f, SecretRedactionFilter)]
+                assert len(installed) == 1, logger.name
+                assert TEST_KEYS["google_api_key"] in installed[0].secrets

@@ -1,7 +1,8 @@
-"""AC-27 (FR-23): every cell of the role matrix, through the API.
+"""AC-27 (FR-23) and spec 003 AC-12 (FR-13): every cell of the role matrix, through the API.
 
-The matrix is the spec's table, copied AS IS below (not computed from `app/core/authz.py`): each
-row is tried by one or more API actions, by a user holding each role. ✅ → 2xx, ❌ → 403
+The matrix is the specs' tables (spec 001 FR-23, extended by spec 003 FR-13), copied AS IS below
+(not computed from `app/core/authz.py`): each row is tried by one or more API actions, by a user
+holding each role. ✅ → 2xx, ❌ → 403
 `permission_denied`.
 
 The world is rebuilt for each case (empty database, then one organization with the acting user,
@@ -23,7 +24,7 @@ from fastapi.testclient import TestClient
 
 from app.auth.sessions import SESSION_COOKIE, hash_token, new_token
 from tests.conftest import client_for, connect_test_database, create_test_app
-from tests.db.conftest import insert, organization_rules, set_context
+from tests.db.conftest import DEFAULT_MODEL_ID, insert, organization_rules, set_context
 from tests.factories import CSRF_HEADER, ORG_HEADER
 from tests.fakes.clock import FakeClock
 from tests.fakes.google import FakeGoogle
@@ -41,6 +42,15 @@ FR_23 = """
   | Consulter le journal d'audit de l'organisation | ✅ | ✅ | ❌ | ❌ |
   | Nommer ou retirer des Propriétaires (FR-27 bis) | ✅ | ❌ | ❌ | ❌ |
   | Renommer l'organisation (FR-13 bis) | ✅ | ❌ | ❌ | ❌ |
+"""  # noqa: E501
+
+# specs/003-passerelle-modeles/spec.md, FR-13, copied as is (rows added to the matrix).
+FR_13 = """
+  | Action | Propriétaire | Admin | Membre | Invité |
+  |---|:-:|:-:|:-:|:-:|
+  | Voir les modèles utilisables dans l'organisation et choisir le modèle d'une conversation | ✅ | ✅ | ✅ | ❌ |
+  | Voir le catalogue complet (avec l'état de chaque modèle) et les règles de modèles de l'organisation | ✅ | ✅ | ❌ | ❌ |
+  | **Gérer les modèles de l'organisation** : autoriser, retirer, désigner le modèle par défaut | ✅ | ✅ | ❌ | ❌ |
 """  # noqa: E501
 
 ROLES = ("owner", "admin", "member", "guest")  # the table's columns, in order
@@ -61,7 +71,7 @@ def parse_matrix(table: str) -> dict[str, dict[str, bool]]:
     return matrix
 
 
-MATRIX = parse_matrix(FR_23)
+MATRIX = parse_matrix(FR_23) | parse_matrix(FR_13)
 
 
 @dataclass(frozen=True)
@@ -144,6 +154,21 @@ ACTIONS: dict[str, dict[str, Action]] = {
     "Renommer l'organisation (FR-13 bis)": {
         "rename": lambda c, _: c.patch("/api/organization", json={"name": "Acme Renamed"}),
     },
+    # spec 003, FR-13
+    "Voir les modèles utilisables dans l'organisation et choisir le modèle d'une conversation": {
+        "list_usable_models": lambda c, _: c.get("/api/agents/assistant/models"),
+    },
+    "Voir le catalogue complet (avec l'état de chaque modèle) et les règles de modèles de "
+    "l'organisation": {
+        "read_model_rules": lambda c, _: c.get("/api/organization/models"),
+    },
+    "**Gérer les modèles de l'organisation** : autoriser, retirer, désigner le modèle par défaut": {
+        # The current rules sent back: 200 without any write, no preparation needed.
+        "update_model_rules": lambda c, _: c.put(
+            "/api/organization/models",
+            json={"allowed_model_ids": [DEFAULT_MODEL_ID], "default_model_id": DEFAULT_MODEL_ID},
+        ),
+    },
 }
 
 CASES = [
@@ -153,7 +178,7 @@ CASES = [
 
 def test_every_row_of_the_matrix_is_tried() -> None:
     assert list(ACTIONS) == list(MATRIX)
-    assert len(MATRIX) == 9
+    assert len(MATRIX) == 12  # 9 rows of spec 001, 3 of spec 003
     assert all(ACTIONS[label] for label in MATRIX)
 
 

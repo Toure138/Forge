@@ -62,6 +62,10 @@ class AgentRegistry:
     def list(self) -> list[AgentSpec]:
         return list(AGENTS.values())
 
+    def spec(self, name: str) -> AgentSpec | None:
+        """The spec of agent `name`, None for an unknown agent (nothing is built)."""
+        return AGENTS.get(name)
+
     def get(self, name: str, entry: ModelEntry) -> Any:
         """The compiled graph of agent `name` on the model of `entry`. KeyError: unknown agent."""
         spec = AGENTS[name]

@@ -28,6 +28,12 @@ from tests.db.conftest import DEFAULT_MODEL_ID, insert, set_context
 from tests.factories import CSRF_HEADER, ORG_HEADER, Person, World
 
 CONVERSATION_NOT_FOUND = {"code": "conversation_not_found", "message": "Conversation not found."}
+# The model of every conversation here (spec 003): the platform default, sole model of the world.
+DEFAULT_MODEL_REF = {
+    "id": DEFAULT_MODEL_ID,
+    "display_name": "Claude Opus 5.5",
+    "provider": "anthropic",
+}
 
 
 def act_as(client: TestClient, person: Person, org: uuid.UUID) -> TestClient:
@@ -128,7 +134,11 @@ def test_owner_continues_own_conversation(world: World) -> None:
 
     second = run(alice, "Deuxième message", thread_id)
     assert second.status_code == 200
-    assert second.json() == {"thread_id": str(thread_id), "output": "Deuxième réponse"}
+    assert second.json() == {
+        "thread_id": str(thread_id),
+        "output": "Deuxième réponse",
+        "model": DEFAULT_MODEL_REF,  # spec 003: the conversation's model (FR-21)
+    }
 
     with alice.stream(
         "POST",
@@ -136,7 +146,7 @@ def test_owner_continues_own_conversation(world: World) -> None:
         json={"message": "Troisième message", "thread_id": str(thread_id)},
     ) as streamed:
         events = sse_events("".join(streamed.iter_text()))
-    assert events[0] == ("metadata", {"thread_id": str(thread_id)})
+    assert events[0] == ("metadata", {"thread_id": str(thread_id), "model": DEFAULT_MODEL_REF})
     assert events[-1] == ("done", {})
 
     assert len(conversations_of(world, world.acme, world.alice)) == 1  # continued, not created
@@ -344,6 +354,7 @@ def test_no_db_connection_held_during_invoke(world: World) -> None:
     assert response.json() == {
         "thread_id": str(conversations_of(world, world.acme, world.carole)[0]["id"]),
         "output": "Hello world",
+        "model": DEFAULT_MODEL_REF,
     }
     assert observed and observed[0] == (0, 1)
 

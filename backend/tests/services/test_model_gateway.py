@@ -6,6 +6,7 @@ Run on `forge_test` through `RequestDb`, like the API, on the SQL-level world of
 catalog is `TEST_CATALOG`; with `settings_for_tests()`, every provider is configured.
 """
 
+import inspect
 import uuid
 from collections.abc import Sequence
 from typing import Any
@@ -15,8 +16,16 @@ import pytest
 
 from app.core.config import Settings
 from app.core.errors import ApiError
+from app.core.llm import ModelEntry
+from app.core.llm.catalog import Capability
 from app.services import model_gateway
-from app.services.model_gateway import ModelRules
+from app.services.model_gateway import (
+    ModelRefusal,
+    ModelRules,
+    RefusalCode,
+    decide,
+    usable_models,
+)
 from tests.conftest import RequestDbFactory, settings_for_tests
 from tests.db.conftest import DEFAULT_MODEL_ID, TwoOrgs, set_context
 from tests.fakes.catalog import TEST_CATALOG
@@ -262,3 +271,226 @@ async def test_update_rules_does_not_check_capabilities(
 
     assert rules == ModelRules(allowed_model_ids=(CLAUDE, NO_TOOLS), default_model_id=NO_TOOLS)
     assert rules_of(pg_app, two_orgs.acme) == ([CLAUDE, NO_TOOLS], NO_TOOLS)
+
+
+# --- decide() and usable_models(): pure functions, no database, no network (T020) ---
+
+LOCAL = "ollama:local-test"
+TOOLS: frozenset[Capability] = frozenset({"tools"})
+NONE_REQUIRED: frozenset[Capability] = frozenset()
+
+
+def make_rules(*allowed: str, default: str | None = None) -> ModelRules:
+    return ModelRules(allowed_model_ids=allowed, default_model_id=default or allowed[0])
+
+
+def run_decide(
+    model_rules: ModelRules,
+    *,
+    requested: str | None = None,
+    conversation: str | None = None,
+    required: frozenset[Capability] = TOOLS,
+    settings: Settings | None = None,
+) -> ModelEntry | ModelRefusal:
+    return decide(
+        rules=model_rules,
+        catalog=TEST_CATALOG,
+        settings=settings or settings_for_tests(),
+        required=required,
+        requested_model_id=requested,
+        conversation_model_id=conversation,
+    )
+
+
+def refusal(code: RefusalCode, model_id: str | None) -> ModelRefusal:
+    return ModelRefusal(code=code, model_id=model_id)
+
+
+ACME_RULES = make_rules(CLAUDE, GEMINI)  # AC-18: Claude (default) and Gemini
+GEMINI_DECONFIGURED: dict[str, Any] = {"google_api_key": None}
+
+# One row per situation of the plan's table « Décision unique », plus the cases listed by T020:
+# (rules, decide arguments, settings overrides, expected entry id or refusal).
+DECISIONS: dict[str, tuple[ModelRules, dict[str, Any], dict[str, Any], str | ModelRefusal]] = {
+    "conversation_other_model_requested": (
+        ACME_RULES,
+        {"conversation": CLAUDE, "requested": GEMINI},
+        {},
+        refusal("conversation_model_fixed", GEMINI),
+    ),
+    "conversation_model_no_longer_allowed": (
+        make_rules(CLAUDE),
+        {"conversation": GEMINI},
+        {},
+        refusal("conversation_model_unavailable", GEMINI),
+    ),
+    "conversation_model_retired": (
+        make_rules(CLAUDE, RETIRED),
+        {"conversation": RETIRED},
+        {},
+        refusal("conversation_model_unavailable", RETIRED),
+    ),
+    "conversation_model_provider_not_configured": (
+        ACME_RULES,
+        {"conversation": GEMINI},
+        GEMINI_DECONFIGURED,
+        refusal("conversation_model_unavailable", GEMINI),
+    ),
+    "conversation_model_incompatible": (
+        make_rules(CLAUDE, NO_TOOLS),
+        {"conversation": NO_TOOLS},
+        {},
+        refusal("conversation_model_unavailable", NO_TOOLS),
+    ),
+    "conversation_model_usable": (ACME_RULES, {"conversation": GEMINI}, {}, GEMINI),
+    "conversation_same_model_requested": (
+        ACME_RULES,
+        {"conversation": GEMINI, "requested": GEMINI},
+        {},
+        GEMINI,
+    ),
+    "new_requested_usable": (ACME_RULES, {"requested": GEMINI}, {}, GEMINI),
+    "new_requested_unknown": (
+        ACME_RULES,
+        {"requested": "openai:does-not-exist"},
+        {},
+        refusal("model_not_allowed", "openai:does-not-exist"),
+    ),
+    "new_requested_not_allowed": (
+        ACME_RULES,
+        {"requested": OPENAI},
+        {},
+        refusal("model_not_allowed", OPENAI),
+    ),
+    # Allowed only in another organization: `rules` are the active organization's, nothing else.
+    "new_requested_allowed_only_elsewhere": (
+        make_rules(CLAUDE),
+        {"requested": OPENAI},
+        {},
+        refusal("model_not_allowed", OPENAI),
+    ),
+    "new_requested_retired": (
+        make_rules(CLAUDE, RETIRED),
+        {"requested": RETIRED},
+        {},
+        refusal("model_not_allowed", RETIRED),
+    ),
+    "new_requested_provider_not_configured": (
+        ACME_RULES,
+        {"requested": GEMINI},
+        GEMINI_DECONFIGURED,
+        refusal("model_not_allowed", GEMINI),
+    ),
+    "new_requested_incompatible": (
+        make_rules(CLAUDE, NO_TOOLS),
+        {"requested": NO_TOOLS},
+        {},
+        refusal("model_not_allowed", NO_TOOLS),
+    ),
+    "new_no_choice_no_usable_model": (
+        make_rules(NO_TOOLS),
+        {},
+        {},
+        refusal("no_usable_model", None),
+    ),
+    "new_no_choice_default_unusable": (
+        make_rules(CLAUDE, GEMINI, default=GEMINI),
+        {},
+        GEMINI_DECONFIGURED,
+        refusal("default_model_unavailable", GEMINI),
+    ),
+    "new_no_choice_default_incompatible": (
+        make_rules(CLAUDE, NO_TOOLS, default=NO_TOOLS),
+        {},
+        {},
+        refusal("default_model_unavailable", NO_TOOLS),
+    ),
+    "new_no_choice_default_usable": (ACME_RULES, {}, {}, CLAUDE),
+    "new_no_choice_agent_without_requirement": (
+        make_rules(NO_TOOLS),
+        {"required": NONE_REQUIRED},
+        {},
+        NO_TOOLS,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(DECISIONS))
+def test_decide(case: str) -> None:
+    """Plan « Décision unique » (FR-16 to FR-20, FR-25, FR-30): one row per situation."""
+    model_rules, kwargs, overrides, expected = DECISIONS[case]
+
+    result = run_decide(model_rules, settings=settings_for_tests(**overrides), **kwargs)
+
+    if isinstance(expected, ModelRefusal):
+        assert result == expected
+    else:
+        assert result == TEST_CATALOG.require(expected)
+
+
+def test_usable_models_are_allowed_available_and_compatible() -> None:
+    """FR-16, FR-20: allowed AND in the catalog AND available AND with the required capabilities,
+    in catalog order (not the order of the rules)."""
+    model_rules = make_rules(
+        LOCAL, NO_TOOLS, RETIRED, "openai:unknown", GEMINI, CLAUDE, default=GEMINI
+    )
+
+    usable = usable_models(model_rules, TEST_CATALOG, settings_for_tests(), TOOLS)
+    without_gemini = usable_models(
+        model_rules, TEST_CATALOG, settings_for_tests(**GEMINI_DECONFIGURED), TOOLS
+    )
+    anything = usable_models(model_rules, TEST_CATALOG, settings_for_tests(), NONE_REQUIRED)
+
+    assert [entry.id for entry in usable] == [CLAUDE, GEMINI, LOCAL]
+    assert [entry.id for entry in without_gemini] == [CLAUDE, LOCAL]
+    assert [entry.id for entry in anything] == [CLAUDE, GEMINI, LOCAL, NO_TOOLS]
+
+
+def test_decide_takes_no_content() -> None:
+    """FR-22, AC-24 (signature): the decision sees the rules, the catalog, the configuration, the
+    agent's capabilities and the user's explicit choice, nothing else: no message, prompt or tool
+    output can reach it."""
+    parameters = inspect.signature(decide).parameters
+
+    assert list(parameters) == [
+        "rules",
+        "catalog",
+        "settings",
+        "required",
+        "requested_model_id",
+        "conversation_model_id",
+    ]
+    assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in parameters.values())
+
+
+def test_decide_never_substitutes_another_model() -> None:
+    """FR-19, FR-25: an unusable default is refused, even when another model is usable; never the
+    other one (nor the first one that works)."""
+    model_rules = make_rules(CLAUDE, GEMINI, LOCAL, default=GEMINI)
+    settings = settings_for_tests(**GEMINI_DECONFIGURED)
+    assert usable_models(model_rules, TEST_CATALOG, settings, TOOLS)  # others are usable
+
+    assert run_decide(model_rules, settings=settings) == refusal(
+        "default_model_unavailable", GEMINI
+    )
+    assert run_decide(model_rules, conversation=GEMINI, settings=settings) == refusal(
+        "conversation_model_unavailable", GEMINI
+    )
+    assert run_decide(model_rules, requested=GEMINI, settings=settings) == refusal(
+        "model_not_allowed", GEMINI
+    )
+
+
+def test_conversation_model_absent_from_catalog_is_unavailable() -> None:
+    """Point left open in phase 3 (tasks.md, T017): an id allowed in the database but absent from
+    the catalog is unavailable for the decision (never built, never replaced by another)."""
+    gone = "anthropic:claude-gone"
+    model_rules = make_rules(CLAUDE, gone)
+
+    assert run_decide(model_rules, conversation=gone) == refusal(
+        "conversation_model_unavailable", gone
+    )
+    assert run_decide(model_rules, requested=gone) == refusal("model_not_allowed", gone)
+    assert run_decide(make_rules(gone, CLAUDE)) == refusal("default_model_unavailable", gone)
+    usable = usable_models(model_rules, TEST_CATALOG, settings_for_tests(), TOOLS)
+    assert [entry.id for entry in usable] == [CLAUDE]

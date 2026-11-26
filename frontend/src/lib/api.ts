@@ -184,6 +184,22 @@ export interface AgentInfo {
   name: string
   description: string
 }
+/**
+ * Body of `POST /api/agents/{name}/invoke` and `/stream`. Any other field (generation settings
+ * included) is refused (422). `model_id`: a new conversation only, among the usable models; for an
+ * existing one, omit it or give the conversation's own model (409 `conversation_model_fixed`).
+ */
+export interface RunRequest {
+  message: string
+  thread_id?: string
+  model_id?: string
+}
+export interface RunResponse {
+  thread_id: string
+  output: string
+  /** The conversation's model, fixed for its whole life. */
+  model: ModelRef
+}
 
 /** `app/schemas/errors.py` */
 export interface ErrorBody {
@@ -191,12 +207,24 @@ export interface ErrorBody {
   message: string
 }
 
+/** `code` of an SSE `error` event (spec 003). */
+export type StreamErrorCode = 'model_unavailable' | 'agent_error'
+
 /** SSE events of `POST /api/agents/{name}/stream` (docs/architecture.md). */
 export type StreamEvent =
-  | { type: 'metadata'; thread_id: string }
+  /**
+   * `model`: always sent by the server since spec 003 (the conversation's model); optional here
+   * until `toStreamEvent` reads it (spec 003, T030).
+   */
+  | { type: 'metadata'; thread_id: string; model?: ModelRef }
   | { type: 'token'; text: string }
   | { type: 'tool'; name: string; status: 'start' | 'end' }
-  | { type: 'error'; message: string }
+  /**
+   * `code`: always sent by the server since spec 003 (`model_unavailable`: the provider failed,
+   * FR-26); optional here until `toStreamEvent` reads it (T030, an unknown code = `agent_error`).
+   * `message` is generic, for developers: the UI shows `messageFor(code)`.
+   */
+  | { type: 'error'; message: string; code?: StreamErrorCode }
   | { type: 'done' }
 
 // --- Errors ----------------------------------------------------------------------------------
