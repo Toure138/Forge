@@ -14,7 +14,13 @@ import {
   mockFetch,
   noContent,
 } from './test/fetch'
-import { MEMBERS, PERMISSIONS_OF } from './test/fixtures'
+import { MEMBERS, OPUS_MODEL, PERMISSIONS_OF, USABLE_DEFAULT_ONLY } from './test/fixtures'
+
+const ORGANIZATION_MODELS = {
+  models: [{ ...OPUS_MODEL, allowed: true, is_default: true }],
+  providers: [{ provider: 'anthropic', configured: true }],
+  default_model_id: OPUS_MODEL.id,
+}
 
 const SESSION = {
   user: { id: 'u-bob', email: 'bob@acme.test', name: 'Bob Martin', picture_url: null },
@@ -52,6 +58,8 @@ function backend(
     'GET /api/organization/audit': json({ items: [], next_before_id: null }),
     'POST /api/auth/logout': noContent(),
     'GET /api/agents': json([{ name: 'assistant', description: 'General assistant' }]),
+    'GET /api/agents/assistant/models': json(USABLE_DEFAULT_ONLY),
+    'GET /api/organization/models': json(ORGANIZATION_MODELS),
     ...extra,
   })
 }
@@ -112,7 +120,7 @@ describe('App', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Acme' })).toBeInTheDocument()
     expect(screen.getByText('Bob Martin')).toBeInTheDocument()
-    expect(tabNames()).toEqual(['Chat', 'Membres', 'Journal', 'Organisation'])
+    expect(tabNames()).toEqual(['Chat', 'Membres', 'Journal', 'Modèles', 'Organisation'])
     await userEvent.click(screen.getByRole('tab', { name: 'Membres' }))
     expect(await screen.findByRole('table', { name: 'Membres' })).toBeInTheDocument()
 
@@ -131,14 +139,40 @@ describe('App', () => {
   it.each([
     ['member', ['Chat', 'Organisation']],
     ['guest', ['Chat', 'Organisation']],
-    ['admin', ['Chat', 'Membres', 'Journal', 'Organisation']],
-    ['owner', ['Chat', 'Membres', 'Journal', 'Organisation']],
+    ['admin', ['Chat', 'Membres', 'Journal', 'Modèles', 'Organisation']],
+    ['owner', ['Chat', 'Membres', 'Journal', 'Modèles', 'Organisation']],
   ] as const)('management tabs follow permissions [%s]', async (role, tabs) => {
     backend([{ ...ACME, role }])
     render(<App />)
 
     await screen.findByRole('heading', { level: 1, name: 'Acme' })
     expect(tabNames()).toEqual(tabs)
+  })
+
+  it('onglet Modèles avec models:manage, absent sans', async () => {
+    // Bob, Admin of Acme, then Carole's view (Member of Globex): permissions, never roles.
+    const spy = backend([ACME, GLOBEX])
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Modèles' }))
+
+    expect(
+      await screen.findByRole('table', { name: 'Catalogue des modèles' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('tabpanel', { name: 'Modèles' })).toBeInTheDocument()
+    const [models] = callsTo(spy, 'GET /api/organization/models')
+    expect(models.headers.get('X-Organization-Id')).toBe('org-acme')
+
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Organisation' }),
+      'Globex (Membre)',
+    )
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Modèles' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: 'Catalogue des modèles' })).not.toBeInTheDocument()
+    expect(callsTo(spy, 'GET /api/organization/models')).toHaveLength(1)
   })
 
   it('returns to login with session-ended message on 401', async () => {
@@ -217,6 +251,13 @@ describe('App', () => {
     expect(members).toHaveFocus()
     expect(members).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByRole('tabpanel', { name: 'Membres' })).toBeInTheDocument()
+
+    await userEvent.keyboard('{ArrowRight}{ArrowRight}')
+    const models = screen.getByRole('tab', { name: 'Modèles' })
+    expect(models).toHaveFocus()
+    expect(await screen.findByRole('tabpanel', { name: 'Modèles' })).toBeInTheDocument()
+    await userEvent.keyboard('{ArrowLeft}')
+    expect(screen.getByRole('tab', { name: 'Journal' })).toHaveFocus()
 
     await userEvent.keyboard('{End}')
     expect(screen.getByRole('tab', { name: 'Organisation' })).toHaveFocus()

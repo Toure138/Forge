@@ -17,10 +17,66 @@ const BACKEND_CODES = [
   'invitation_expired',
 ]
 const CLIENT_CODES = ['validation_error', 'network_error', 'agent_error']
+// Spec 003 (FR-33): refusals and errors of the models (tasks.md, journal of phase 4).
+const MODEL_CODES = [
+  'model_not_allowed',
+  'conversation_model_fixed',
+  'conversation_model_unavailable',
+  'default_model_unavailable',
+  'no_usable_model',
+  'model_unavailable',
+  'model_not_available',
+]
+
+describe('model error messages', () => {
+  it('maps every model error code to its own French message', () => {
+    const all = [...BACKEND_CODES, ...CLIENT_CODES, ...MODEL_CODES].map((c) => messageFor(c))
+
+    for (const code of MODEL_CODES) expect(messageFor(code)).not.toBe(GENERIC_ERROR)
+    expect(new Set(all).size).toBe(all.length)
+    expect(messageFor('model_not_allowed')).toBe(
+      "Ce modèle n'est pas autorisé dans votre organisation.",
+    )
+    expect(messageFor('conversation_model_unavailable')).toBe(
+      "Le modèle de cette conversation n'est plus utilisable. Démarrez une nouvelle conversation.",
+    )
+    expect(messageFor('default_model_unavailable')).toBe(
+      'Le modèle par défaut de votre organisation est indisponible. Choisissez un autre modèle ou contactez un administrateur.',
+    )
+    expect(messageFor('no_usable_model')).toBe(
+      "Aucun modèle n'est utilisable pour cet agent dans votre organisation. Contactez un administrateur.",
+    )
+    expect(messageFor('model_unavailable')).toBe(
+      'Le modèle est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.',
+    )
+  })
+
+  it('model_unavailable can name the model', () => {
+    expect(messageFor('model_unavailable', { model: 'Gemini 3.5 Flash' })).toBe(
+      'Le modèle Gemini 3.5 Flash est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.',
+    )
+    expect(errorMessage({ code: 'model_unavailable' }, { model: 'GPT-5.5' })).toContain(
+      'Le modèle GPT-5.5 est',
+    )
+    // Only this message names the model; the others stay as they are.
+    expect(messageFor('model_not_allowed', { model: 'GPT-5.5' })).toBe(
+      messageFor('model_not_allowed'),
+    )
+  })
+
+  it('never exposes the raw server message', () => {
+    const raw = 'AnthropicRateLimitError: sk-ant-canary-123 quota exceeded'
+    for (const code of MODEL_CODES) {
+      const error = Object.assign(new Error(raw), { code, status: 409 })
+      expect(errorMessage(error)).toBe(messageFor(code))
+      expect(errorMessage(error)).not.toContain('canary')
+    }
+  })
+})
 
 describe('messageFor', () => {
   it('maps every backend error code to a French message', () => {
-    const messages = [...BACKEND_CODES, ...CLIENT_CODES].map(messageFor)
+    const messages = [...BACKEND_CODES, ...CLIENT_CODES].map((c) => messageFor(c))
 
     for (const message of messages) {
       expect(message).not.toBe(GENERIC_ERROR)

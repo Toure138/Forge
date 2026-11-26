@@ -87,6 +87,119 @@ describe('AuditLogPanel', () => {
     expect(first.query.has('before_id')).toBe(false)
   })
 
+  it('affiche Règles de modèles modifiées avec avant / après', async () => {
+    mockFetch({
+      'GET /api/organization/audit': json({
+        items: [
+          event(20, {
+            action: 'models.rules_updated',
+            details: {
+              from_allowed_model_ids: 'anthropic:claude-opus-5-5',
+              from_default_model_id: 'anthropic:claude-opus-5-5',
+              to_allowed_model_ids: 'anthropic:claude-opus-5-5,google_genai:gemini-3.5-flash',
+              to_default_model_id: 'google_genai:gemini-3.5-flash',
+            },
+          }),
+          // AC-13: Carole's refused attempt.
+          event(19, {
+            actor: { user_id: CAROLE_ID, name: 'Carole' },
+            action: 'permission.denied',
+            outcome: 'denied',
+            details: { permission: 'models:manage' },
+          }),
+        ],
+        next_before_id: null,
+      }),
+    })
+    render(<AuditLogPanel orgId="org-acme" />)
+
+    const rules = await screen.findByRole('row', { name: /Règles de modèles modifiées/ })
+    expect(rules).toHaveTextContent('Bob')
+    expect(rules).toHaveTextContent(
+      'Modèles autorisés : anthropic:claude-opus-5-5 → anthropic:claude-opus-5-5, google_genai:gemini-3.5-flash',
+    )
+    expect(rules).toHaveTextContent(
+      'Modèle par défaut : anthropic:claude-opus-5-5 → google_genai:gemini-3.5-flash',
+    )
+    expect(rules).not.toHaveTextContent(/from_|to_/)
+    expect(row(/Permission refusée/)).toHaveTextContent('Permission : gérer les modèles')
+  })
+
+  it("affiche Exécution d'agent avec modèle et résultat", async () => {
+    const run = (id: number, outcome: AuditEvent['outcome'], details: AuditEvent['details']) =>
+      event(id, {
+        actor: { user_id: CAROLE_ID, name: 'Carole' },
+        action: 'agent.run',
+        target_type: 'agent',
+        target_id: 'assistant',
+        outcome,
+        details,
+      })
+    mockFetch({
+      'GET /api/organization/audit': json({
+        items: [
+          run(34, 'success', {
+            model_id: 'google_genai:gemini-3.5-flash',
+            provider: 'google_genai',
+            mode: 'stream',
+            result: 'completed',
+          }),
+          run(33, 'error', {
+            model_id: 'anthropic:claude-opus-5-5',
+            provider: 'anthropic',
+            mode: 'invoke',
+            result: 'provider_error',
+            category: 'rate_limit',
+          }),
+          run(32, 'denied', {
+            model_id: 'openai:gpt-5.5',
+            provider: 'openai',
+            mode: 'stream',
+            result: 'refused',
+            reason: 'model_not_allowed',
+          }),
+          run(31, 'denied', {
+            model_id: null,
+            provider: null,
+            mode: 'stream',
+            result: 'refused',
+            reason: 'no_usable_model',
+          }),
+        ],
+        next_before_id: null,
+      }),
+    })
+    render(<AuditLogPanel orgId="org-acme" />)
+
+    await screen.findByRole('table', { name: "Journal d'audit" })
+    const [completed, failed, refused, none] = within(table()).getAllByRole('row', {
+      name: /Exécution d'agent/,
+    })
+    expect(completed).toHaveTextContent('Carole')
+    expect(completed).toHaveTextContent('Agent assistant')
+    expect(completed).toHaveTextContent('Réussi')
+    expect(completed).toHaveTextContent('Modèle : google_genai:gemini-3.5-flash (Google)')
+    expect(completed).toHaveTextContent('Mode : en flux')
+    expect(completed).toHaveTextContent('Résultat : terminée')
+
+    expect(failed).toHaveTextContent('Erreur')
+    expect(failed).toHaveTextContent('Modèle : anthropic:claude-opus-5-5 (Anthropic)')
+    expect(failed).toHaveTextContent('Mode : réponse complète')
+    expect(failed).toHaveTextContent('Résultat : erreur du fournisseur')
+    expect(failed).toHaveTextContent('Catégorie : limite de débit')
+
+    expect(refused).toHaveTextContent('Refusé')
+    expect(refused).toHaveTextContent('Modèle : openai:gpt-5.5 (OpenAI)')
+    expect(refused).toHaveTextContent('Résultat : refusée')
+    expect(refused).toHaveTextContent('Motif : modèle non autorisé')
+
+    expect(none).toHaveTextContent('Motif : aucun modèle utilisable')
+    expect(none).not.toHaveTextContent('Modèle :')
+    for (const r of [completed, failed, refused, none]) {
+      expect(r).not.toHaveTextContent(/model_id|provider|result|reason|category/)
+    }
+  })
+
   it('loads older events with before_id', async () => {
     const spy = mockFetch({
       'GET /api/organization/audit': [

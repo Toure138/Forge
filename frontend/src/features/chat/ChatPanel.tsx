@@ -1,8 +1,11 @@
 import { type FormEvent, useState } from 'react'
 import type { AgentInfo, Permission } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
+import { modelRefLabel } from '../../lib/models'
+import { ModelPicker } from './ModelPicker'
 import { useAgents } from './useAgents'
 import { useChat } from './useChat'
+import { canStartConversation, useUsableModels } from './useUsableModels'
 
 const NO_SHARED_AGENT = "Aucun agent ne vous est partagé pour l'instant."
 
@@ -72,21 +75,42 @@ function pickAgent(agents: AgentInfo[], selected: string | null): string {
 }
 
 function Conversation({ orgId, agent }: { orgId: string; agent: string }) {
-  const { messages, isStreaming, error, forbidden, send, reset } = useChat(orgId, agent)
+  const { messages, isStreaming, error, forbidden, model, send, reset } = useChat(orgId, agent)
+  const usable = useUsableModels(orgId, agent)
   const [input, setInput] = useState('')
 
   if (forbidden) return <NoSharedAgent />
 
+  // Started once the server gave the conversation its model; a refused first message does not
+  // start it, so another model may still be chosen.
+  const started = model !== null
+  const canSend = started || canStartConversation(usable.state, usable.selected)
+
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
     const text = input.trim()
-    if (!text || isStreaming) return
+    if (!text || isStreaming || !canSend) return
     setInput('')
-    void send(text)
+    void send(text, started ? undefined : (usable.selected ?? undefined))
+  }
+
+  const onNew = () => {
+    reset()
+    usable.reload()
   }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
+      {model !== null ? (
+        <p className="text-sm text-slate-600">Modèle : {modelRefLabel(model)}</p>
+      ) : (
+        <ModelPicker
+          state={usable.state}
+          selected={usable.selected}
+          onSelect={usable.select}
+          disabled={isStreaming}
+        />
+      )}
       <div className="min-h-64 flex-1 space-y-3 overflow-y-auto" aria-live="polite">
         {messages.length === 0 && (
           <p className="text-sm text-slate-400">Envoie un message à l'agent « {agent} ».</p>
@@ -107,7 +131,7 @@ function Conversation({ orgId, agent }: { orgId: string; agent: string }) {
       </div>
       {error !== null && (
         <p role="alert" className="text-sm text-red-600">
-          {messageFor(error)}
+          {messageFor(error, { model: model?.display_name })}
         </p>
       )}
       <form onSubmit={onSubmit} className="flex gap-2">
@@ -120,12 +144,12 @@ function Conversation({ orgId, agent }: { orgId: string; agent: string }) {
         />
         <button
           type="submit"
-          disabled={isStreaming || !input.trim()}
+          disabled={isStreaming || !input.trim() || !canSend}
           className="rounded-lg bg-indigo-600 px-4 py-2 text-white disabled:opacity-50"
         >
           Envoyer
         </button>
-        <button type="button" onClick={reset} className="rounded-lg border px-3 py-2 text-sm">
+        <button type="button" onClick={onNew} className="rounded-lg border px-3 py-2 text-sm">
           Nouveau
         </button>
       </form>

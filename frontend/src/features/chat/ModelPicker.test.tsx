@@ -1,0 +1,197 @@
+import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { CatalogModel, UsableModels } from '../../lib/api'
+import { apiError, callsTo, json, mockFetch } from '../../test/fetch'
+import { ModelPicker } from './ModelPicker'
+import { canStartConversation, useUsableModels } from './useUsableModels'
+
+// Test data local to this file (tasks.md, T033).
+const ORG = 'org-acme'
+const OPUS: CatalogModel = {
+  id: 'anthropic:claude-opus-5-5',
+  provider: 'anthropic',
+  display_name: 'Claude Opus 5.5',
+  description: "Modèle le plus capable d'Anthropic.",
+  capabilities: ['reasoning', 'streaming', 'tools'],
+  context_window: 1_000_000,
+  cost: { input_usd_per_mtok: 4, output_usd_per_mtok: 20 },
+  data_destination: 'anthropic',
+  status: 'available',
+}
+const GEMINI: CatalogModel = {
+  ...OPUS,
+  id: 'google_genai:gemini-3.5-flash',
+  provider: 'google_genai',
+  display_name: 'Gemini 3.5 Flash',
+  description: 'Modèle rapide de Google.',
+  cost: { input_usd_per_mtok: 0.5, output_usd_per_mtok: 3 },
+  data_destination: 'google',
+}
+const QWEN: CatalogModel = {
+  ...OPUS,
+  id: 'ollama:qwen3:8b',
+  provider: 'ollama',
+  display_name: 'Qwen3 8B (local)',
+  description: 'Modèle local.',
+  capabilities: ['streaming', 'tools'],
+  cost: null,
+  data_destination: 'platform',
+}
+const NO_MODEL =
+  "Aucun modèle n'est utilisable pour cet agent dans votre organisation. Contactez un administrateur."
+const NO_DEFAULT = /Le modèle par défaut de votre organisation n'est pas utilisable pour cet agent/
+
+const usable = (models: CatalogModel[], defaultId: string | null): UsableModels => ({
+  models,
+  default_model_id: defaultId,
+})
+
+/** The picker as the chat uses it: the hook's state, and sending blocked without a model. */
+function Harness({ agent = 'assistant' }: { agent?: string }) {
+  const { state, selected, select } = useUsableModels(ORG, agent)
+  return (
+    <div>
+      <ModelPicker state={state} selected={selected} onSelect={select} />
+      <button type="button" disabled={!canStartConversation(state, selected)}>
+        Envoyer
+      </button>
+    </div>
+  )
+}
+
+const details = () => screen.getByRole('group', { name: 'Détails du modèle' })
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('ModelPicker', () => {
+  it('lists usable models with the default preselected', async () => {
+    mockFetch({
+      'GET /api/agents/assistant/models': json(usable([OPUS, GEMINI, QWEN], GEMINI.id)),
+    })
+    render(<Harness />)
+
+    expect(screen.getByText('Chargement des modèles…')).toBeInTheDocument()
+    const select = await screen.findByRole('combobox', { name: 'Modèle' })
+    expect(select).toHaveValue(GEMINI.id)
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Claude Opus 5.5 · Anthropic',
+      'Gemini 3.5 Flash · Google',
+      'Qwen3 8B (local) · Local (Ollama)',
+    ])
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled()
+  })
+
+  it('shows provider, data destination and cost of the selected model', async () => {
+    mockFetch({ 'GET /api/agents/assistant/models': json(usable([OPUS, QWEN], OPUS.id)) })
+    render(<Harness />)
+    await screen.findByRole('combobox', { name: 'Modèle' })
+
+    expect(details()).toHaveTextContent('Anthropic')
+    expect(details()).toHaveTextContent('Vos messages sont envoyés à Anthropic.')
+    expect(details()).toHaveTextContent('4 $ / 20 $ par million de tokens (entrée / sortie)')
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Modèle' }), QWEN.id)
+
+    expect(details()).toHaveTextContent('Local (Ollama)')
+    expect(details()).toHaveTextContent(
+      "Vos messages restent sur l'infrastructure de la plateforme.",
+    )
+    expect(details()).toHaveTextContent('Hébergé par la plateforme, sans facturation au token')
+    expect(details()).not.toHaveTextContent('Anthropic')
+  })
+
+  it('a single model is shown without a select', async () => {
+    // Even when the organization's default is not usable here: the only model is the choice.
+    mockFetch({ 'GET /api/agents/assistant/models': json(usable([GEMINI], null)) })
+    render(<Harness />)
+
+    expect(await screen.findByText('Gemini 3.5 Flash')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Modèle' })).not.toBeInTheDocument()
+    expect(details()).toHaveTextContent('Vos messages sont envoyés à Google.')
+    expect(screen.queryByText(NO_DEFAULT)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled()
+  })
+
+  it('no usable model: explanation and sending disabled', async () => {
+    mockFetch({ 'GET /api/agents/assistant/models': json(usable([], null)) })
+    render(<Harness />)
+
+    expect(await screen.findByText(NO_MODEL)).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Modèle' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeDisabled()
+  })
+
+  it('no default: nothing preselected, sending blocked with an explanation', async () => {
+    mockFetch({ 'GET /api/agents/assistant/models': json(usable([OPUS, GEMINI], null)) })
+    render(<Harness />)
+
+    const select = await screen.findByRole('combobox', { name: 'Modèle' })
+    expect(select).toHaveValue('')
+    expect(screen.getByText(NO_DEFAULT)).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Détails du modèle' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeDisabled()
+
+    await userEvent.selectOptions(select, GEMINI.id)
+
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled()
+    expect(screen.queryByText(NO_DEFAULT)).not.toBeInTheDocument()
+    expect(details()).toHaveTextContent('Google')
+  })
+
+  it('shows the error of the list, translated', async () => {
+    mockFetch({ 'GET /api/agents/assistant/models': apiError(503, 'unavailable') })
+    render(<Harness />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Une erreur est survenue.')
+    expect(screen.queryByText('Raw server message.')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeDisabled()
+  })
+
+  it('operable with the keyboard', async () => {
+    mockFetch({ 'GET /api/agents/assistant/models': json(usable([OPUS, GEMINI], OPUS.id)) })
+    render(<Harness />)
+    const select = await screen.findByRole('combobox', { name: 'Modèle' })
+
+    await userEvent.tab()
+    expect(select).toHaveFocus()
+    // A native <select>: the browser handles the arrows; jsdom does not, so the choice is made
+    // on the focused control.
+    await userEvent.selectOptions(select, GEMINI.id)
+    expect(details()).toHaveTextContent('Google')
+    await userEvent.tab()
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toHaveFocus()
+  })
+
+  it('useUsableModels loads the models of the agent in the active organization', async () => {
+    const spy = mockFetch({
+      'GET /api/agents/assistant/models': [
+        json(usable([OPUS, GEMINI], OPUS.id)),
+        json(usable([GEMINI], GEMINI.id)),
+      ],
+    })
+    const { result } = renderHook(() => useUsableModels(ORG, 'assistant'))
+
+    expect(result.current.state).toEqual({ status: 'loading' })
+    await waitFor(() => expect(result.current.state.status).toBe('ready'))
+    expect(result.current.selected).toBe(OPUS.id)
+    expect(callsTo(spy, 'GET /api/agents/assistant/models')[0].headers.get('X-Organization-Id')).toBe(
+      ORG,
+    )
+
+    act(() => result.current.select(GEMINI.id))
+    expect(result.current.selected).toBe(GEMINI.id)
+
+    // Reloaded (a new conversation): the choice is forgotten, the new list applies.
+    act(() => result.current.reload())
+    expect(result.current.state).toEqual({ status: 'loading' })
+    await waitFor(() => expect(result.current.state.status).toBe('ready'))
+    expect(result.current.state).toEqual({
+      status: 'ready',
+      models: [GEMINI],
+      defaultModelId: GEMINI.id,
+    })
+    expect(result.current.selected).toBe(GEMINI.id)
+    expect(callsTo(spy, 'GET /api/agents/assistant/models')).toHaveLength(2)
+  })
+})

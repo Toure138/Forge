@@ -1,5 +1,13 @@
 /** Test data shared by several tests (Acme: Alice Owner, Bob Admin, Carole Member, Dave Guest). */
-import type { ActiveOrganization, Invitation, Member, Permission, Role } from '../lib/api'
+import type {
+  ActiveOrganization,
+  CatalogModel,
+  Invitation,
+  Member,
+  Permission,
+  Role,
+  UsableModels,
+} from '../lib/api'
 
 const member = (name: string, role: Member['role']): Member => ({
   user_id: `u-${name.toLowerCase()}`,
@@ -32,6 +40,8 @@ export const ADMIN_PERMISSIONS: Permission[] = [
   'audit:read',
   'members:manage',
   'members:read',
+  'models:manage',
+  'models:read',
 ]
 export const OWNER_PERMISSIONS: Permission[] = [
   ...ADMIN_PERMISSIONS,
@@ -57,4 +67,32 @@ export const PERMISSIONS_OF: Readonly<Record<Role, Permission[]>> = {
   admin: ADMIN_PERMISSIONS,
   member: MEMBER_PERMISSIONS,
   guest: GUEST_PERMISSIONS,
+}
+
+/** Catalog entries as `GET /api/agents/{name}/models` returns them (spec 003). */
+export const OPUS_MODEL: CatalogModel = {
+  id: 'anthropic:claude-opus-5-5',
+  provider: 'anthropic',
+  display_name: 'Claude Opus 5.5',
+  description: "Modèle le plus capable d'Anthropic, pour le raisonnement et les agents.",
+  capabilities: ['reasoning', 'streaming', 'tools'],
+  context_window: 1_000_000,
+  cost: { input_usd_per_mtok: 4, output_usd_per_mtok: 20 },
+  data_destination: 'anthropic',
+  status: 'available',
+}
+export const GEMINI_MODEL: CatalogModel = {
+  ...OPUS_MODEL,
+  id: 'google_genai:gemini-3.5-flash',
+  provider: 'google_genai',
+  display_name: 'Gemini 3.5 Flash',
+  description: "Modèle rapide de Google, avec réflexion et appels d'outils.",
+  context_window: 1_048_576,
+  cost: { input_usd_per_mtok: 0.5, output_usd_per_mtok: 3 },
+  data_destination: 'google',
+}
+/** Acme's initial state (FR-9): the platform default only. */
+export const USABLE_DEFAULT_ONLY: UsableModels = {
+  models: [OPUS_MODEL],
+  default_model_id: OPUS_MODEL.id,
 }

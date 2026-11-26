@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError, streamAgent } from '../../lib/api'
+import { ApiError, type ModelRef, streamAgent } from '../../lib/api'
 import { isForbidden } from './useAgents'
 
 export interface ChatMessage {
@@ -13,9 +13,11 @@ function isAbort(error: unknown): boolean {
 }
 
 /**
- * One conversation with `agent` in the organization `orgId`. The conversation id (`thread_id`) is
- * created by the server and taken from the `metadata` event; it is never invented here. Unmounting
- * (another agent, another organization) aborts the stream in progress.
+ * One conversation with `agent` in the organization `orgId`. The conversation id (`thread_id`) and
+ * its model are created by the server and taken from the `metadata` event; they are never invented
+ * here. The model is fixed for the whole conversation (FR-18): `modelId` is sent with the first
+ * message only, and `model` stays shown after a refusal (AC-26). Unmounting (another agent, another
+ * organization) aborts the stream in progress.
  */
 export function useChat(orgId: string, agent: string) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -24,6 +26,8 @@ export function useChat(orgId: string, agent: string) {
   const [error, setError] = useState<string | null>(null)
   /** Refused with 403 `permission_denied` (e.g. demoted to Guest since the page was loaded). */
   const [forbidden, setForbidden] = useState(false)
+  /** The conversation's model (FR-21); null until the server started the conversation. */
+  const [model, setModel] = useState<ModelRef | null>(null)
   const threadId = useRef<string | undefined>(undefined)
   const controller = useRef<AbortController | null>(null)
 
@@ -33,7 +37,7 @@ export function useChat(orgId: string, agent: string) {
     setMessages((prev) => [...prev.slice(0, -1), fn(prev[prev.length - 1])])
 
   const send = useCallback(
-    async (text: string) => {
+    async (text: string, modelId?: string) => {
       setError(null)
       setIsStreaming(true)
       setMessages((prev) => [
@@ -43,14 +47,19 @@ export function useChat(orgId: string, agent: string) {
       ])
       const abort = new AbortController()
       controller.current = abort
+      // An existing conversation keeps its model: never ask for another one (FR-18).
+      const options =
+        threadId.current === undefined ? { modelId } : { threadId: threadId.current }
       try {
-        for await (const ev of streamAgent(orgId, agent, text, threadId.current, abort.signal)) {
-          if (ev.type === 'metadata') threadId.current = ev.thread_id
-          else if (ev.type === 'token') updateLast((m) => ({ ...m, content: m.content + ev.text }))
+        for await (const ev of streamAgent(orgId, agent, text, options, abort.signal)) {
+          if (ev.type === 'metadata') {
+            threadId.current = ev.thread_id
+            setModel(ev.model)
+          } else if (ev.type === 'token') updateLast((m) => ({ ...m, content: m.content + ev.text }))
           else if (ev.type === 'tool' && ev.status === 'start')
             updateLast((m) => ({ ...m, tools: [...(m.tools ?? []), ev.name] }))
-          // The agent's raw error text is never shown (FR-47).
-          else if (ev.type === 'error') setError('agent_error')
+          // The agent's raw error text is never shown (FR-47): only its code.
+          else if (ev.type === 'error') setError(ev.code)
         }
       } catch (e) {
         if (isAbort(e)) return
@@ -69,7 +78,8 @@ export function useChat(orgId: string, agent: string) {
     threadId.current = undefined
     setMessages([])
     setError(null)
+    setModel(null)
   }
 
-  return { messages, isStreaming, error, forbidden, send, reset }
+  return { messages, isStreaming, error, forbidden, model, send, reset }
 }

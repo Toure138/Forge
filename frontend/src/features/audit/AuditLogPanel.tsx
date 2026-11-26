@@ -50,7 +50,11 @@ export function AuditLogPanel({ orgId }: { orgId: string }) {
                   <td className={cell}>
                     <span
                       className={
-                        event.outcome === 'denied' ? 'font-medium text-red-700' : 'text-green-700'
+                        event.outcome === 'denied'
+                          ? 'font-medium text-red-700'
+                          : event.outcome === 'error'
+                            ? 'font-medium text-amber-700'
+                            : 'text-green-700'
                       }
                     >
                       {OUTCOME_LABELS[event.outcome]}

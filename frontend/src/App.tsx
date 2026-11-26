@@ -5,6 +5,7 @@ import { LoginPage } from './features/auth/LoginPage'
 import { useAuth } from './features/auth/useAuth'
 import { ChatPanel } from './features/chat/ChatPanel'
 import { MembersPanel } from './features/members/MembersPanel'
+import { ModelsPanel } from './features/models/ModelsPanel'
 import { MyInvitations } from './features/organizations/MyInvitations'
 import { NoOrganizationScreen } from './features/organizations/NoOrganizationScreen'
 import { OrganizationSettings } from './features/organizations/OrganizationSettings'
@@ -136,13 +137,15 @@ function Header({
   )
 }
 
-type TabId = 'chat' | 'members' | 'audit' | 'organization'
+type TabId = 'chat' | 'members' | 'audit' | 'models' | 'organization'
 
 /** Tabs of the shell; `permission` hides the tab without it (FR-44: the server stays the authority). */
 const TABS: readonly { id: TabId; label: string; permission: Permission | null }[] = [
   { id: 'chat', label: 'Chat', permission: null },
   { id: 'members', label: 'Membres', permission: 'members:read' },
   { id: 'audit', label: 'Journal', permission: 'audit:read' },
+  // FR-31: the Models screen, for whoever may manage the organization's models.
+  { id: 'models', label: 'Modèles', permission: 'models:manage' },
   { id: 'organization', label: 'Organisation', permission: null },
 ]
 
@@ -251,6 +254,7 @@ function OrganizationShell({
           />
         )}
         {current === 'audit' && <AuditLogPanel orgId={organization.id} />}
+        {current === 'models' && <ModelsPanel orgId={organization.id} />}
         {current === 'organization' && (
           <OrganizationSettings organization={organization} onChanged={onChanged} />
         )}

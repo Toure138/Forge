@@ -212,20 +212,19 @@ export type StreamErrorCode = 'model_unavailable' | 'agent_error'
 
 /** SSE events of `POST /api/agents/{name}/stream` (docs/architecture.md). */
 export type StreamEvent =
-  /**
-   * `model`: always sent by the server since spec 003 (the conversation's model); optional here
-   * until `toStreamEvent` reads it (spec 003, T030).
-   */
-  | { type: 'metadata'; thread_id: string; model?: ModelRef }
+  /** `model`: the conversation's model, fixed for its whole life (spec 003, FR-21). */
+  | { type: 'metadata'; thread_id: string; model: ModelRef }
   | { type: 'token'; text: string }
   | { type: 'tool'; name: string; status: 'start' | 'end' }
   /**
-   * `code`: always sent by the server since spec 003 (`model_unavailable`: the provider failed,
-   * FR-26); optional here until `toStreamEvent` reads it (T030, an unknown code = `agent_error`).
-   * `message` is generic, for developers: the UI shows `messageFor(code)`.
+   * `code`: `model_unavailable` when the provider failed (FR-26), else `agent_error`; an unknown or
+   * missing code is read as `agent_error`. `message` is generic, for developers: the UI shows
+   * `messageFor(code)`.
    */
-  | { type: 'error'; message: string; code?: StreamErrorCode }
+  | { type: 'error'; message: string; code: StreamErrorCode }
   | { type: 'done' }
+
+const MODEL_PROVIDERS: readonly ModelProvider[] = ['anthropic', 'google_genai', 'openai', 'ollama']
 
 // --- Errors ----------------------------------------------------------------------------------
 
@@ -264,7 +263,7 @@ export function setOnUnauthenticated(handler: (() => void) | null): void {
   onUnauthenticated = handler
 }
 
-type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 interface RequestOptions {
   method?: Method
@@ -425,10 +424,47 @@ export function listAuditEvents(orgId: string, beforeId?: number): Promise<Audit
   return requestJson('/organization/audit', { orgId, query: { before_id: beforeId } })
 }
 
+// --- Model rules of the active organization (spec 003) ---------------------------------------
+
+/** The whole catalog with the organization's rules and the providers' state (`models:read`). */
+export function getOrganizationModels(orgId: string): Promise<OrganizationModels> {
+  return requestJson('/organization/models', { orgId })
+}
+
+/**
+ * Replaces the rules in ONE operation (`models:manage`): the full list of allowed models and the
+ * default among them. 409 `model_not_available` when an added model (or a new default) is not
+ * available; 422 when the invariants are broken.
+ */
+export function updateOrganizationModels(
+  orgId: string,
+  allowedModelIds: string[],
+  defaultModelId: string,
+): Promise<OrganizationModels> {
+  const body: OrganizationModelsUpdate = {
+    allowed_model_ids: allowedModelIds,
+    default_model_id: defaultModelId,
+  }
+  return requestJson('/organization/models', { method: 'PUT', orgId, body })
+}
+
 // --- Agents (spec 000, in the active organization: `agents:use`) -----------------------------
 
 export function listAgents(orgId: string): Promise<AgentInfo[]> {
   return requestJson('/agents', { orgId })
+}
+
+/** The models usable for `agent` in the active organization (allowed, available, compatible). */
+export function listUsableModels(orgId: string, agent: string): Promise<UsableModels> {
+  return requestJson(`/agents/${id(agent)}/models`, { orgId })
+}
+
+function toModelRef(value: unknown): ModelRef | null {
+  if (!isObject(value)) return null
+  const { id: modelId, display_name: displayName, provider } = value
+  if (typeof modelId !== 'string' || typeof displayName !== 'string') return null
+  const known = MODEL_PROVIDERS.find((p) => p === provider)
+  return known === undefined ? null : { id: modelId, display_name: displayName, provider: known }
 }
 
 /** A typed event, or `null` for an unknown event or a malformed payload (ignored). */
@@ -441,10 +477,12 @@ function toStreamEvent(event: string, data: string): StreamEvent | null {
   }
   if (!isObject(payload)) return null
   switch (event) {
-    case 'metadata':
-      return typeof payload.thread_id === 'string'
-        ? { type: 'metadata', thread_id: payload.thread_id }
+    case 'metadata': {
+      const model = toModelRef(payload.model)
+      return typeof payload.thread_id === 'string' && model !== null
+        ? { type: 'metadata', thread_id: payload.thread_id, model }
         : null
+    }
     case 'token':
       return typeof payload.text === 'string' ? { type: 'token', text: payload.text } : null
     case 'tool': {
@@ -454,7 +492,11 @@ function toStreamEvent(event: string, data: string): StreamEvent | null {
         : null
     }
     case 'error':
-      return { type: 'error', message: typeof payload.message === 'string' ? payload.message : '' }
+      return {
+        type: 'error',
+        message: typeof payload.message === 'string' ? payload.message : '',
+        code: payload.code === 'model_unavailable' ? 'model_unavailable' : 'agent_error',
+      }
     case 'done':
       return { type: 'done' }
     default:
@@ -462,23 +504,33 @@ function toStreamEvent(event: string, data: string): StreamEvent | null {
   }
 }
 
+export interface StreamOptions {
+  /** Omit for a new conversation; else the id of a previous `metadata` event (server-created). */
+  threadId?: string
+  /** Model of a NEW conversation, among the usable models; omit for the organization's default. */
+  modelId?: string
+}
+
 /**
- * Runs `agent` and yields its SSE events. `threadId`: omit it for a new conversation, or pass the
- * one of a previous `metadata` event (created by the server) to continue it. Refusals (401, 403,
- * 404 `agent_not_found` / `conversation_not_found`, 422...) are JSON errors thrown as `ApiError`
- * before the stream opens; the `error` event is for failures while the agent runs.
+ * Runs `agent` and yields its SSE events. Refusals (401, 403 `permission_denied` /
+ * `model_not_allowed`, 404 `agent_not_found` / `conversation_not_found`, 409 model refusals,
+ * 422...) are JSON errors thrown as `ApiError` before the stream opens; the `error` event is for
+ * failures while the agent runs. `model_id` / `thread_id` are sent only when given.
  */
 export async function* streamAgent(
   orgId: string,
   agent: string,
   message: string,
-  threadId?: string,
+  { threadId, modelId }: StreamOptions = {},
   signal?: AbortSignal,
 ): AsyncGenerator<StreamEvent> {
+  const body: RunRequest = { message }
+  if (threadId !== undefined) body.thread_id = threadId
+  if (modelId !== undefined) body.model_id = modelId
   const res = await request(`/agents/${id(agent)}/stream`, {
     method: 'POST',
     orgId,
-    body: threadId === undefined ? { message } : { message, thread_id: threadId },
+    body,
     signal,
   })
   if (res.body === null) throw new ApiError(res.status, 'http_error', 'Empty stream.')

@@ -4,6 +4,10 @@
  * `invitation.* {role}` · `member.role_changed {from_role, to_role}` · `member.removed {role}` ·
  * `member.left {role}` · rule refusals add `reason: "last_owner"` ·
  * `permission.denied {permission}` (+ `role`, or `from_role` / `to_role`).
+ * Spec 003 (tasks.md, journal of phase 4): `models.rules_updated {from_allowed_model_ids,
+ * from_default_model_id, to_allowed_model_ids, to_default_model_id}` (lists joined by commas) ·
+ * `agent.run {model_id, provider, mode, result}` (+ `category` for a provider error, `reason` for a
+ * refusal; `model_id` and `provider` null for `no_usable_model`), target `agent` = its name.
  */
 import type {
   AuditAction,
@@ -11,7 +15,10 @@ import type {
   AuditEvent,
   AuditOutcome,
   AuditTargetType,
+  ModelProvider,
+  Permission,
 } from '../../lib/api'
+import { PROVIDER_LABELS } from '../../lib/models'
 import { ROLE_LABELS, isRole } from '../../lib/roles'
 
 export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
@@ -43,7 +50,7 @@ const TARGET_LABELS: Readonly<Record<AuditTargetType, string>> = {
   agent: 'Agent',
 }
 
-const PERMISSION_LABELS: Readonly<Record<string, string>> = {
+const PERMISSION_LABELS: Readonly<Record<Permission, string>> = {
   'organization:read': "voir l'organisation",
   'organization:leave': "quitter l'organisation",
   'organization:rename': "renommer l'organisation",
@@ -53,10 +60,54 @@ const PERMISSION_LABELS: Readonly<Record<string, string>> = {
   'admins:manage': 'gérer les Admins',
   'owners:manage': 'gérer les Propriétaires',
   'audit:read': 'consulter le journal',
+  'models:read': 'voir les modèles',
+  'models:manage': 'gérer les modèles',
 }
 
 const REASON_LABELS: Readonly<Record<string, string>> = {
   last_owner: 'dernier Propriétaire',
+  // Refusals of a run before it starts (spec 003, FR-29).
+  model_not_allowed: 'modèle non autorisé',
+  conversation_model_fixed: 'modèle de la conversation non modifiable',
+  conversation_model_unavailable: 'modèle de la conversation plus utilisable',
+  default_model_unavailable: 'modèle par défaut indisponible',
+  no_usable_model: 'aucun modèle utilisable',
+}
+
+const MODE_LABELS: Readonly<Record<string, string>> = {
+  invoke: 'réponse complète',
+  stream: 'en flux',
+}
+
+const RESULT_LABELS: Readonly<Record<string, string>> = {
+  completed: 'terminée',
+  provider_error: 'erreur du fournisseur',
+  agent_error: "erreur de l'agent",
+  interrupted: 'interrompue',
+  refused: 'refusée',
+}
+
+/** Categories of a provider error (`app/core/llm/errors.py`). */
+const CATEGORY_LABELS: Readonly<Record<string, string>> = {
+  authentication: 'authentification',
+  permission: 'permission',
+  invalid_request: 'requête refusée',
+  not_found: 'modèle introuvable',
+  rate_limit: 'limite de débit',
+  provider_error: 'erreur du fournisseur',
+  connection: 'connexion',
+  timeout: 'délai dépassé',
+  context_overflow: 'contexte trop long',
+  refusal: 'refus du modèle',
+}
+
+/** Ids joined by commas (`AUDIT_ID_SEPARATOR` of the backend), shown separated by « , ». */
+function idList(value: AuditDetailValue): string {
+  return typeof value === 'string' && value !== '' ? value.split(',').join(', ') : text(value)
+}
+
+function isProvider(value: AuditDetailValue): value is ModelProvider {
+  return typeof value === 'string' && Object.hasOwn(PROVIDER_LABELS, value)
 }
 
 function text(value: AuditDetailValue): string {
@@ -78,6 +129,8 @@ export function targetLabel(event: AuditEvent): string {
   if (event.target_type === null) return '—'
   const type = TARGET_LABELS[event.target_type]
   if (event.target_type === 'organization' || event.target_id === null) return type
+  // An agent is named (`assistant`), not identified by a UUID.
+  if (event.target_type === 'agent') return `${type} ${event.target_id}`
   return `${type} ${event.target_id.slice(0, 8)}`
 }
 
@@ -108,6 +161,30 @@ export function detailLines(details: AuditEvent['details']): string[] {
   if (single !== undefined) lines.push(`Rôle : ${role(single)}`)
   const permission = take('permission')
   if (permission !== undefined) lines.push(`Permission : ${lookup(PERMISSION_LABELS, permission)}`)
+  // Model rules, before and after (FR-15).
+  const fromAllowed = take('from_allowed_model_ids')
+  const toAllowed = take('to_allowed_model_ids')
+  if (fromAllowed !== undefined || toAllowed !== undefined) {
+    lines.push(`Modèles autorisés : ${idList(fromAllowed ?? null)} → ${idList(toAllowed ?? null)}`)
+  }
+  const fromDefault = take('from_default_model_id')
+  const toDefault = take('to_default_model_id')
+  if (fromDefault !== undefined || toDefault !== undefined) {
+    lines.push(`Modèle par défaut : ${text(fromDefault ?? null)} → ${text(toDefault ?? null)}`)
+  }
+  // An agent run (FR-29): model, provider, mode, result.
+  const modelId = take('model_id')
+  const provider = take('provider') ?? null
+  if (modelId !== undefined && modelId !== null) {
+    const by = isProvider(provider) ? ` (${PROVIDER_LABELS[provider]})` : ''
+    lines.push(`Modèle : ${text(modelId)}${by}`)
+  }
+  const mode = take('mode')
+  if (mode !== undefined) lines.push(`Mode : ${lookup(MODE_LABELS, mode)}`)
+  const result = take('result')
+  if (result !== undefined) lines.push(`Résultat : ${lookup(RESULT_LABELS, result)}`)
+  const category = take('category')
+  if (category !== undefined) lines.push(`Catégorie : ${lookup(CATEGORY_LABELS, category)}`)
   const reason = take('reason')
   if (reason !== undefined) lines.push(`Motif : ${lookup(REASON_LABELS, reason)}`)
   for (const [key, value] of Object.entries(rest)) lines.push(`${key} : ${text(value)}`)
