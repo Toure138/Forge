@@ -24,7 +24,7 @@ from app.auth.sessions import SESSION_COOKIE
 from app.core.llm import PLATFORM_CATALOG
 from app.main import create_app
 from tests.conftest import FakeToolModel, client_for, settings_for_tests
-from tests.db.conftest import insert, set_context
+from tests.db.conftest import DEFAULT_MODEL_ID, insert, set_context
 from tests.factories import CSRF_HEADER, ORG_HEADER, Person, World
 
 CONVERSATION_NOT_FOUND = {"code": "conversation_not_found", "message": "Conversation not found."}
@@ -56,7 +56,8 @@ def conversations_of(world: World, org: uuid.UUID, person: Person) -> list[dict[
     set_context(world.conn, org=org, user=person.id)
     with world.conn.cursor(row_factory=dict_row) as cursor:
         rows = cursor.execute(
-            "SELECT id, organization_id, user_id, agent_name, created_at FROM conversations"
+            "SELECT id, organization_id, user_id, agent_name, created_at, model_id"
+            " FROM conversations"
             " ORDER BY created_at, id"
         ).fetchall()
     world.conn.commit()
@@ -72,6 +73,7 @@ def add_conversation(world: World, org: uuid.UUID, person: Person, agent_name: s
         "user_id": person.id,
         "agent_name": agent_name,
         "created_at": world.now,
+        "model_id": DEFAULT_MODEL_ID,
     }
     insert(world.conn, "conversations", row)
     world.conn.commit()
@@ -121,6 +123,7 @@ def test_owner_continues_own_conversation(world: World) -> None:
         "user_id": world.alice.id,
         "agent_name": "assistant",
         "created_at": world.now,
+        "model_id": DEFAULT_MODEL_ID,  # spec 003: the model is stored with the conversation
     }
 
     second = run(alice, "Deuxième message", thread_id)

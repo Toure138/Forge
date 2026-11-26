@@ -2,6 +2,8 @@
 immutability, shipped ids never removed, consistency with the LangChain model profiles."""
 
 import dataclasses
+import importlib.util
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -217,3 +219,19 @@ def test_gemini_entry_limits_retries() -> None:
     for entry in PLATFORM_CATALOG.entries:
         expected = 3 if entry.provider == "google_genai" else None
         assert entry.max_retries == expected, entry.id
+
+
+MIGRATION_0003 = Path(__file__).resolve().parents[2] / "migrations/versions/0003_model_gateway.py"
+
+
+def test_migration_default_is_a_catalog_entry() -> None:
+    """Plan « Données et persistance », R6: the model id frozen in migration 0003 (rules of the
+    organizations and model of the conversations that existed before spec 003) stays an entry of
+    the platform catalog. Entries are retired, never removed (P3)."""
+    spec = importlib.util.spec_from_file_location("migration_0003_model_gateway", MIGRATION_0003)
+    assert spec is not None and spec.loader is not None, MIGRATION_0003
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    assert migration.INITIAL_MODEL_ID in PLATFORM_CATALOG.ids
+    assert PLATFORM_CATALOG.require(migration.INITIAL_MODEL_ID).provider == "anthropic"

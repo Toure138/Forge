@@ -20,6 +20,19 @@ from tests.conftest import connect_test_database
 
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
+# The platform default model of the tests (`LLM_MODEL` of `settings_for_tests()`): the initial
+# rules of an organization and the model of a conversation (spec 003, FR-9). From migration 0003
+# on, both must be written explicitly.
+DEFAULT_MODEL_ID = "anthropic:claude-opus-5-5"
+
+
+def organization_rules(
+    allowed: tuple[str, ...] = (DEFAULT_MODEL_ID,), default: str | None = None
+) -> dict[str, Any]:
+    """The model-rule columns of an `organizations` row (default: the first allowed model)."""
+    return {"allowed_model_ids": list(allowed), "default_model_id": default or allowed[0]}
+
+
 # The organization tables of spec 001 and the column that carries their organization.
 ORG_TABLES: dict[str, str] = {
     "organizations": "id",
@@ -79,7 +92,7 @@ def insert_user(conn: psycopg.Connection, name: str, email: str | None = None) -
 def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> dict[str, Any]:
     """A valid row of organization table `table`, belonging to `org` (and `user`)."""
     rows: dict[str, dict[str, Any]] = {
-        "organizations": {"id": org, "name": "Org", "created_at": NOW},
+        "organizations": {"id": org, "name": "Org", "created_at": NOW, **organization_rules()},
         "memberships": {
             "organization_id": org,
             "user_id": user,
@@ -103,6 +116,7 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "user_id": user,
             "agent_name": "research",
             "created_at": NOW,
+            "model_id": DEFAULT_MODEL_ID,
         },
         "audit_events": {
             "organization_id": org,

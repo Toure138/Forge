@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 
 from app.auth.sessions import SESSION_COOKIE, hash_token, new_token
 from tests.conftest import client_for, connect_test_database, create_test_app
-from tests.db.conftest import insert, set_context
+from tests.db.conftest import insert, organization_rules, set_context
 from tests.factories import CSRF_HEADER, ORG_HEADER
 from tests.fakes.clock import FakeClock
 from tests.fakes.google import FakeGoogle
@@ -210,7 +210,11 @@ def build_case(conn: psycopg.Connection, role: str, now: datetime) -> Case:
     targets = {r: _user(conn, f"target_{r}", now) for r in ROLES}
     org = uuid.uuid4()
     set_context(conn, org=org)
-    insert(conn, "organizations", {"id": org, "name": "Acme", "created_at": now})
+    insert(
+        conn,
+        "organizations",
+        {"id": org, "name": "Acme", "created_at": now, **organization_rules()},
+    )
     for user, member_role in [(actor, role), *((t, r) for r, t in targets.items())]:
         row = {
             "organization_id": org,

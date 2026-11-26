@@ -22,6 +22,7 @@ from sqlalchemy import create_engine, pool
 
 from app.db.tables import metadata
 from tests.conftest import database_url_from_env
+from tests.db.conftest import insert, insert_user, organization_rules, set_context
 
 EXPECTED_TABLES = {
     "users",
@@ -55,7 +56,7 @@ def base_row(table: str) -> dict[str, Any]:
             "created_at": NOW,
             "last_login_at": NOW,
         },
-        "organizations": {"id": org, "name": "Acme", "created_at": NOW},
+        "organizations": {"id": org, "name": "Acme", "created_at": NOW, **organization_rules()},
         "memberships": {
             "organization_id": org,
             "user_id": user,
@@ -224,3 +225,174 @@ def test_timestamps_have_no_server_default(
         (table,),
     ).fetchall()
     assert defaults == []
+
+
+# --- Spec 003: migration 0003_model_gateway ---------------------------------------------------
+
+# The platform default when spec 003 shipped: rules of the existing organizations and model of the
+# existing conversations (plan « Données et persistance », R6).
+INITIAL_MODEL_ID = "anthropic:claude-opus-5-5"
+
+
+def test_0003_fills_existing_organizations_and_conversations(
+    clean_db: None, migrated_db: AlembicConfig, pg_app: psycopg.Connection
+) -> None:
+    """AC-7 (existing organizations), FR-9, FR-18: rows written at revision 0002 (as forge_app,
+    under their context: FORCE RLS) get the platform default when 0003 runs. The fill is the
+    columns' DEFAULT (DDL), not an UPDATE: RLS is never disabled."""
+    org, conversation = uuid.uuid4(), uuid.uuid4()
+    alembic_command.downgrade(migrated_db, "0002")
+    try:
+        alice = insert_user(pg_app, "Alice")
+        set_context(pg_app, org=org, user=alice)
+        insert(pg_app, "organizations", {"id": org, "name": "Legacy", "created_at": NOW})
+        insert(
+            pg_app,
+            "conversations",
+            {
+                "id": conversation,
+                "organization_id": org,
+                "user_id": alice,
+                "agent_name": "assistant",
+                "created_at": NOW,
+            },
+        )
+        pg_app.commit()  # no lock held by forge_app while the migration runs
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+
+    set_context(pg_app, org=org, user=alice)
+    rules = pg_app.execute("SELECT allowed_model_ids, default_model_id FROM organizations")
+    assert rules.fetchall() == [([INITIAL_MODEL_ID], INITIAL_MODEL_ID)]
+    models = pg_app.execute("SELECT id, model_id FROM conversations").fetchall()
+    assert models == [(conversation, INITIAL_MODEL_ID)]
+    pg_app.rollback()
+
+
+# Rules the database refuses (AC-10, database side): CHECK ck_organizations_model_rules.
+OTHER_MODEL_ID = "google_genai:gemini-3.5-flash"
+INVALID_RULES = {
+    "empty": ([], INITIAL_MODEL_ID),
+    "default_not_allowed": ([OTHER_MODEL_ID], INITIAL_MODEL_ID),
+    "over_50": ([INITIAL_MODEL_ID] + [f"ollama:model-{i}" for i in range(50)], INITIAL_MODEL_ID),
+}
+
+
+def organization(org: uuid.UUID, allowed: list[str], default: str) -> dict[str, Any]:
+    return {
+        "id": org,
+        "name": "Acme",
+        "created_at": NOW,
+        "allowed_model_ids": allowed,
+        "default_model_id": default,
+    }
+
+
+@pytest.mark.parametrize("case", sorted(INVALID_RULES))
+def test_model_rules_check_constraint(
+    clean_db: None, pg_app: psycopg.Connection, case: str
+) -> None:
+    """Refused by the database itself, as forge_app under the organization's context: on INSERT
+    (a new organization) and on UPDATE (the rules of an existing one)."""
+    allowed, default = INVALID_RULES[case]
+    org = uuid.uuid4()
+
+    set_context(pg_app, org=org)
+    with pytest.raises(errors.CheckViolation, match="ck_organizations_model_rules"):
+        insert(pg_app, "organizations", organization(org, allowed, default))
+    pg_app.rollback()
+
+    set_context(pg_app, org=org)
+    insert(pg_app, "organizations", organization(org, [INITIAL_MODEL_ID], INITIAL_MODEL_ID))
+    pg_app.commit()
+    set_context(pg_app, org=org)
+    with pytest.raises(errors.CheckViolation, match="ck_organizations_model_rules"):
+        pg_app.execute(
+            "UPDATE organizations SET allowed_model_ids = %s, default_model_id = %s",
+            (allowed, default),
+        )
+    pg_app.rollback()
+
+
+@pytest.mark.parametrize(
+    ("allowed", "default"),
+    [
+        pytest.param([INITIAL_MODEL_ID], INITIAL_MODEL_ID, id="one"),
+        pytest.param([INITIAL_MODEL_ID, OTHER_MODEL_ID], OTHER_MODEL_ID, id="default_second"),
+        pytest.param(
+            [INITIAL_MODEL_ID] + [f"ollama:model-{i}" for i in range(49)],
+            INITIAL_MODEL_ID,
+            id="50",
+        ),
+    ],
+)
+def test_model_rules_check_constraint_accepts_valid_rules(
+    clean_db: None, pg_app: psycopg.Connection, allowed: list[str], default: str
+) -> None:
+    """The bounds of the CHECK: 1 to 50 allowed models, the default among them."""
+    org = uuid.uuid4()
+    set_context(pg_app, org=org)
+    insert(pg_app, "organizations", organization(org, allowed, default))
+    row = pg_app.execute("SELECT allowed_model_ids, default_model_id FROM organizations")
+    assert row.fetchall() == [(allowed, default)]
+    pg_app.rollback()
+
+
+def test_audit_accepts_error_outcome_and_agent_target(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """Usage log (FR-29): an agent run is audited with outcome `error` and target `agent`."""
+    audit = TempTable(pg_owner, "audit_events")
+    assert not audit.rejects(Exception, {"outcome": "error"})
+    assert not audit.rejects(
+        Exception, {"action": "agent.run", "target_type": "agent", "target_id": "assistant"}
+    )
+    for outcome in ("success", "denied"):
+        assert not audit.rejects(Exception, {"outcome": outcome})
+    assert audit.rejects(errors.CheckViolation, {"outcome": "failed"})
+    assert audit.rejects(errors.CheckViolation, {"target_type": "model"})
+
+
+# Columns that must be given explicitly from 0003 on (no DEFAULT after the fill of existing rows).
+MODEL_COLUMNS = {
+    ("organizations", "allowed_model_ids"),
+    ("organizations", "default_model_id"),
+    ("conversations", "model_id"),
+}
+
+
+def test_rules_and_conversation_model_have_no_default(
+    clean_db: None, pg_owner: psycopg.Connection, pg_app: psycopg.Connection
+) -> None:
+    """FR-9, FR-18: the DEFAULT only filled the rows that existed before 0003. Afterwards, creating
+    an organization without its rules, or a conversation without its model, fails."""
+    defaults = pg_owner.execute(
+        """
+        SELECT table_name, column_name, column_default FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND column_name IN ('allowed_model_ids', 'default_model_id', 'model_id')
+        """
+    ).fetchall()
+    assert {(table, column) for table, column, _ in defaults} == MODEL_COLUMNS
+    assert [d for d in defaults if d[2] is not None] == []
+
+    org = uuid.uuid4()
+    alice = insert_user(pg_app, "Alice")
+    pg_app.commit()
+    set_context(pg_app, org=org, user=alice)
+    with pytest.raises(errors.NotNullViolation, match="allowed_model_ids"):
+        insert(pg_app, "organizations", {"id": org, "name": "Acme", "created_at": NOW})
+    pg_app.rollback()
+
+    set_context(pg_app, org=org, user=alice)
+    insert(pg_app, "organizations", organization(org, [INITIAL_MODEL_ID], INITIAL_MODEL_ID))
+    conversation = {
+        "id": uuid.uuid4(),
+        "organization_id": org,
+        "user_id": alice,
+        "agent_name": "assistant",
+        "created_at": NOW,
+    }
+    with pytest.raises(errors.NotNullViolation, match="model_id"):
+        insert(pg_app, "conversations", conversation)
+    pg_app.rollback()

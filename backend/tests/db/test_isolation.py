@@ -13,6 +13,7 @@ from psycopg import errors, sql
 
 from tests.conftest import connect_test_database
 from tests.db.conftest import (
+    DEFAULT_MODEL_ID,
     ORG_TABLES,
     TwoOrgs,
     insert,
@@ -165,3 +166,109 @@ def test_conversation_visible_only_to_its_owner_user(
 
     set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
     assert org_values(pg_app, "conversations") == [two_orgs.acme]
+
+
+# --- Spec 003: model rules (AC-15) -----------------------------------------------------------
+# The rules are two columns of `organizations` (plan P8, R1): « a rule of Globex » is Globex's row.
+
+GEMINI = "google_genai:gemini-3.5-flash"
+GPT = "openai:gpt-5.5"
+GLOBEX_RULES = ([DEFAULT_MODEL_ID, GEMINI], GEMINI)
+
+
+def model_rules(conn: psycopg.Connection) -> list[tuple[object, ...]]:
+    """Every row's rules visible to `conn`, with no filter."""
+    query = "SELECT id, allowed_model_ids, default_model_id FROM organizations ORDER BY id"
+    return conn.execute(query).fetchall()
+
+
+def set_globex_rules(two_orgs: TwoOrgs, conn: psycopg.Connection) -> None:
+    """Rules of Globex that differ from Acme's, written as forge_app under Globex's context."""
+    set_context(conn, org=two_orgs.globex, user=two_orgs.gina)
+    conn.execute(
+        "UPDATE organizations SET allowed_model_ids = %s, default_model_id = %s WHERE id = %s",
+        (*GLOBEX_RULES, two_orgs.globex),
+    )
+    conn.commit()
+
+
+def assert_globex_rules_unchanged(two_orgs: TwoOrgs, conn: psycopg.Connection) -> None:
+    set_context(conn, org=two_orgs.globex, user=two_orgs.gina)
+    assert model_rules(conn) == [(two_orgs.globex, *GLOBEX_RULES)]
+    conn.rollback()
+
+
+def test_unfiltered_queries_on_model_rules_stay_in_active_org(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection
+) -> None:
+    """AC-15: an unfiltered read and an unfiltered update of the rules, in Acme's context, only
+    see and touch Acme's rules."""
+    set_globex_rules(two_orgs, pg_app)
+
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    assert model_rules(pg_app) == [(two_orgs.acme, [DEFAULT_MODEL_ID], DEFAULT_MODEL_ID)]
+    cursor = pg_app.execute(
+        "UPDATE organizations SET allowed_model_ids = %s, default_model_id = %s", ([GPT], GPT)
+    )
+    assert cursor.rowcount == 1  # Acme's row only
+    pg_app.commit()
+
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    assert model_rules(pg_app) == [(two_orgs.acme, [GPT], GPT)]
+    pg_app.rollback()
+    assert_globex_rules_unchanged(two_orgs, pg_app)
+
+
+def test_model_rules_cannot_be_written_into_other_org(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection
+) -> None:
+    """AC-15: from Acme's context, no write reaches Globex's rules. An UPDATE aimed at Globex
+    changes nothing; inserting an organization (new id, or Globex's id, upsert included) or moving
+    Acme's row to Globex's id is refused by the policy's WITH CHECK; DELETE is not granted."""
+    acme, globex, alice = two_orgs.acme, two_orgs.globex, two_orgs.alice
+    set_globex_rules(two_orgs, pg_app)
+
+    set_context(pg_app, org=acme, user=alice)
+    cursor = pg_app.execute(
+        "UPDATE organizations SET allowed_model_ids = %s, default_model_id = %s WHERE id = %s",
+        ([GPT], GPT, globex),
+    )
+    assert cursor.rowcount == 0
+    pg_app.commit()
+
+    rules = {"allowed_model_ids": [GPT], "default_model_id": GPT}
+    for target in (uuid.uuid4(), globex):
+        set_context(pg_app, org=acme, user=alice)
+        with pytest.raises(errors.InsufficientPrivilege, match="row-level security"):
+            insert(pg_app, "organizations", org_row("organizations", target, alice, **rules))
+        pg_app.rollback()
+
+    set_context(pg_app, org=acme, user=alice)
+    with pytest.raises(errors.InsufficientPrivilege, match="row-level security"):
+        pg_app.execute(
+            "INSERT INTO organizations (id, name, created_at, allowed_model_ids, default_model_id)"
+            " VALUES (%s, 'Globex', now(), %s, %s) ON CONFLICT (id) DO UPDATE"
+            " SET allowed_model_ids = EXCLUDED.allowed_model_ids,"
+            " default_model_id = EXCLUDED.default_model_id",
+            (globex, [GPT], GPT),
+        )
+    pg_app.rollback()
+
+    set_context(pg_app, org=acme, user=alice)
+    with pytest.raises(errors.InsufficientPrivilege, match="row-level security"):
+        pg_app.execute(
+            "UPDATE organizations SET id = %s, allowed_model_ids = %s, default_model_id = %s",
+            (globex, [GPT], GPT),
+        )
+    pg_app.rollback()
+
+    for statement, params in (
+        ("DELETE FROM organizations", ()),
+        ("DELETE FROM organizations WHERE id = %s", (globex,)),
+    ):
+        set_context(pg_app, org=acme, user=alice)
+        with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+            pg_app.execute(statement, params)
+        pg_app.rollback()
+
+    assert_globex_rules_unchanged(two_orgs, pg_app)

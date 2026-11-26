@@ -27,11 +27,19 @@ def _owner(db: RequestDb) -> tuple[UUID, UUID]:
 
 
 async def get_or_create(
-    db: RequestDb, conversation_id: UUID | None, agent_name: str, *, now: datetime
+    db: RequestDb,
+    conversation_id: UUID | None,
+    agent_name: str,
+    *,
+    model_id: str,
+    now: datetime,
 ) -> UUID:
     """The id of the conversation to run: `conversation_id` if it is one of the current user's
     conversations with `agent_name` in the active organization (404 `conversation_not_found`
-    otherwise), or a new conversation, created by the server, when `conversation_id` is None."""
+    otherwise), or a new conversation, created by the server with `model_id` as its model (fixed
+    for its whole life, FR-18), when `conversation_id` is None.
+
+    Provisional (spec 003, T012): split into `find` and `create` with the model choice (T023)."""
     organization_id, user_id = _owner(db)
     c = tables.conversations
     if conversation_id is None:
@@ -43,6 +51,7 @@ async def get_or_create(
                 user_id=user_id,
                 agent_name=agent_name,
                 created_at=now,
+                model_id=model_id,
             )
         )
         return conversation_id

@@ -25,9 +25,12 @@ class Organization:
     role: Role
 
 
-async def create(db: RequestDb, *, name: str, now: datetime) -> Organization:
+async def create(db: RequestDb, *, name: str, default_model_id: str, now: datetime) -> Organization:
     """New organization whose sole Owner is the current user, and `organization.created` in its
     audit log, in the request's transaction.
+
+    Its model rules start with `default_model_id`, the platform default at creation time
+    (`LLM_MODEL`), as sole allowed model and default (spec 003, FR-9).
 
     The id is generated here and the context set on it BEFORE the INSERT: the RLS `WITH CHECK`
     only accepts rows of the active organization."""
@@ -36,7 +39,13 @@ async def create(db: RequestDb, *, name: str, now: datetime) -> Organization:
     organization_id = uuid4()
     await db.set_organization(organization_id)
     await db.connection.execute(
-        insert(tables.organizations).values(id=organization_id, name=name, created_at=now)
+        insert(tables.organizations).values(
+            id=organization_id,
+            name=name,
+            created_at=now,
+            allowed_model_ids=[default_model_id],
+            default_model_id=default_model_id,
+        )
     )
     await db.connection.execute(
         insert(tables.memberships).values(

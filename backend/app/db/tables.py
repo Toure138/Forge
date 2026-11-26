@@ -28,7 +28,7 @@ from sqlalchemy import (
     Uuid,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 metadata = MetaData(
     naming_convention={
@@ -47,8 +47,11 @@ metadata = MetaData(
 # tables, so importing it here would create an import cycle.
 ROLE_VALUES = ("owner", "admin", "member", "guest")
 INVITATION_STATUS_VALUES = ("pending", "accepted", "declined", "revoked", "expired")
-AUDIT_OUTCOME_VALUES = ("success", "denied")
-AUDIT_TARGET_TYPE_VALUES = ("organization", "member", "invitation")
+AUDIT_OUTCOME_VALUES = ("success", "denied", "error")
+AUDIT_TARGET_TYPE_VALUES = ("organization", "member", "invitation", "agent")
+
+# Model rules of an organization (spec 003, FR-10): 1 to 50 allowed models, the default among them.
+MAX_ALLOWED_MODELS = 50
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -101,9 +104,20 @@ organizations = Table(
     Column("id", Uuid, primary_key=True),
     Column("name", Text, nullable=False),
     _ts("created_at"),
+    # Model rules (spec 003, migration 0003). Model ids are catalog ids, checked by the service
+    # against the catalog (which is code, not a table): no foreign key.
+    # No server default: the rules of a new organization are written by `services.organizations`
+    # (FR-9); those of the organizations older than spec 003 were filled by migration 0003.
+    Column("allowed_model_ids", ARRAY(Text), nullable=False),
+    Column("default_model_id", Text, nullable=False),
     # Names are NOT unique: a unique constraint would reveal that an organization exists (FR-16).
     CheckConstraint(
         "char_length(name) BETWEEN 1 AND 100 AND btrim(name) <> ''", name="name_length"
+    ),
+    CheckConstraint(
+        f"cardinality(allowed_model_ids) BETWEEN 1 AND {MAX_ALLOWED_MODELS} "
+        "AND default_model_id = ANY (allowed_model_ids)",
+        name="model_rules",
     ),
 )
 
@@ -152,6 +166,8 @@ conversations = Table(
     Column("user_id", Uuid, ForeignKey("users.id"), nullable=False),
     Column("agent_name", Text, nullable=False),
     _ts("created_at"),
+    # Fixed at creation (FR-18): forge_app has no UPDATE on this table. No server default.
+    Column("model_id", Text, nullable=False),
     Index("ix_conversations_organization_id_user_id", "organization_id", "user_id"),
 )
 

@@ -25,7 +25,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
 from tests.conftest import BACKEND_DIR, REPO_ROOT, libpq_url
-from tests.db.conftest import insert, set_context
+from tests.db.conftest import insert, organization_rules, set_context
 
 pytestmark = pytest.mark.infra
 
@@ -137,9 +137,8 @@ class SmokeProject:
         org = uuid.uuid4()
         with psycopg.connect(libpq_url(self.app_url), connect_timeout=5) as conn:
             set_context(conn, org=org)
-            insert(
-                conn, "organizations", {"id": org, "name": name, "created_at": datetime.now(UTC)}
-            )
+            row = {"id": org, "name": name, "created_at": datetime.now(UTC)}
+            insert(conn, "organizations", row | organization_rules())
         return org
 
     def organization_exists(self, org: uuid.UUID) -> bool:

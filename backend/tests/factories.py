@@ -39,7 +39,7 @@ from app.auth.users import User, normalize_email, upsert_user
 from app.core.aio import selector_loop_factory
 from app.core.llm import Catalog
 from app.db.context import RequestDb, request_transaction
-from tests.db.conftest import insert, set_context
+from tests.db.conftest import DEFAULT_MODEL_ID, insert, organization_rules, set_context
 from tests.fakes.clock import FakeClock
 from tests.fakes.google import FakeGoogle
 from tests.fakes.models import FakeModels
@@ -173,9 +173,19 @@ class World:
         self.people[person.key] = person
         setattr(self, person.key, person)
 
-    def add_organization(self, name: str) -> uuid.UUID:
+    def add_organization(
+        self,
+        name: str,
+        *,
+        allowed_model_ids: Sequence[str] = (DEFAULT_MODEL_ID,),
+        default_model_id: str | None = None,
+    ) -> uuid.UUID:
+        """An organization with its model rules: by default, the initial state of FR-9 (the
+        platform default of `settings_for_tests()` as sole allowed model and default)."""
         org = uuid.uuid4()
-        self._write(org, "organizations", {"id": org, "name": name, "created_at": self.now})
+        row = {"id": org, "name": name, "created_at": self.now}
+        row |= organization_rules(tuple(allowed_model_ids), default_model_id)
+        self._write(org, "organizations", row)
         return org
 
     def add_member(self, org: uuid.UUID, person: Person, role: str) -> None:

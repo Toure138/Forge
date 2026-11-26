@@ -38,7 +38,7 @@ from app.core.authz import OrgContext, require
 from app.core.clock import Clock
 from app.core.config import Settings
 from app.core.errors import ApiError
-from app.core.llm import Catalog
+from app.core.llm import Catalog, ModelEntry
 from app.db.context import RequestDb, RequestDbDep
 from app.schemas.agents import AgentInfo, RunRequest, RunResponse
 from app.services import conversations
@@ -54,12 +54,16 @@ def _registry(request: Request) -> AgentRegistry:
     return registry
 
 
-def _get_agent(request: Request, name: str) -> Any:
-    # Provisional (spec 003, T008): every run uses the platform default model until the model
-    # choice (`decide`) arrives in T023.
+def _platform_default(request: Request) -> ModelEntry:
+    # Provisional (spec 003, T008, T012): every run, and every new conversation, uses the platform
+    # default model until the model choice (`decide`) arrives in T023.
     settings: Settings = request.app.state.settings
     catalog: Catalog = request.app.state.catalog
-    entry = catalog.require(settings.llm_model)
+    return catalog.require(settings.llm_model)
+
+
+def _get_agent(request: Request, name: str) -> Any:
+    entry = _platform_default(request)
     try:
         return _registry(request).get(name, entry)
     except KeyError:
@@ -94,10 +98,12 @@ async def list_agents(_: AgentsUse, request: Request) -> list[AgentInfo]:
 
 
 async def _conversation(
-    ctx: OrgContext, db: RequestDb, clock: Clock, name: str, body: RunRequest
+    ctx: OrgContext, db: RequestDb, clock: Clock, name: str, body: RunRequest, model_id: str
 ) -> tuple[UUID, dict[str, Any]]:
     """(conversation id returned to the client, LangGraph config) of the conversation to run."""
-    conversation_id = await conversations.get_or_create(db, body.thread_id, name, now=clock.now())
+    conversation_id = await conversations.get_or_create(
+        db, body.thread_id, name, model_id=model_id, now=clock.now()
+    )
     key = conversations.checkpoint_key(ctx.organization_id, ctx.principal.user_id, conversation_id)
     return conversation_id, {"configurable": {"thread_id": key}}
 
@@ -112,7 +118,9 @@ async def invoke(
     request: Request,
 ) -> RunResponse:
     agent = _get_agent(request, name)
-    thread_id, config = await _conversation(ctx, db, clock, name, body)
+    thread_id, config = await _conversation(
+        ctx, db, clock, name, body, _platform_default(request).id
+    )
     # Committed and connection released before the model runs: no connection held, no row (session,
     # conversation) locked while it answers.
     await db.release()
@@ -137,7 +145,9 @@ async def stream(
 ) -> EventSourceResponse:
     agent = _get_agent(request, name)
     # Database work done here, before the response: the generator below never touches `db`.
-    thread_id, config = await _conversation(ctx, db, clock, name, body)
+    thread_id, config = await _conversation(
+        ctx, db, clock, name, body, _platform_default(request).id
+    )
 
     async def events() -> AsyncIterator[dict[str, str]]:
         yield _sse("metadata", {"thread_id": str(thread_id)})

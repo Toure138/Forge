@@ -14,7 +14,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Response
 
-from app.api.dependencies import ClockDep
+from app.api.dependencies import ClockDep, SettingsDep
 from app.auth.dependencies import Principal
 from app.core.authz import OrgContext, require, require_authenticated
 from app.db.context import RequestDbDep
@@ -64,8 +64,13 @@ async def create_organization(
     _: Annotated[Principal, require_authenticated("organization:create")],
     db: RequestDbDep,
     clock: ClockDep,
+    settings: SettingsDep,
 ) -> OrganizationSummary:
-    return _summary(await organizations.create(db, name=body.name, now=clock.now()))
+    # The platform default at creation time (FR-9): validated against the catalog at startup.
+    organization = await organizations.create(
+        db, name=body.name, default_model_id=settings.llm_model, now=clock.now()
+    )
+    return _summary(organization)
 
 
 @router.get("/organization", name="get_active_organization", response_model=ActiveOrganization)
