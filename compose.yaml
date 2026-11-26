@@ -1,7 +1,8 @@
 # Local development services. Values come from the repo-root .env (see .env.example).
 #   docker compose up -d --wait db     start Postgres and wait until it is healthy
 #   docker compose down                stop it (data is kept in the named volume)
-#   docker compose down --volumes      stop it and DELETE all local data
+#   docker compose down --volumes      stop it and DELETE all local data (not the `ollama`
+#                                      volume of the optional local-llm profile)
 # COMPOSE_PROJECT_NAME overrides `name` (the infra tests use a separate project).
 name: forge
 
@@ -32,6 +33,30 @@ services:
       retries: 30
       start_period: 10s
 
+  ollama:
+    # Local model (spec 003, ADR-0004). Opt-in: only started with the `local-llm` profile.
+    #   docker compose --profile local-llm up -d ollama
+    #   docker compose exec ollama ollama pull qwen3:1.7b    (about 1.5 GB)
+    # then OLLAMA_BASE_URL=http://127.0.0.1:11434 in .env. Alternative: Ollama for Windows.
+    image: ollama/ollama:0.40.18          # tag checked on Docker Hub on 2026-11-26
+    profiles: ["local-llm"]               # not started by `docker compose up -d db`
+    restart: unless-stopped
+    ports:
+      # Local interface only: the Ollama API has no authentication.
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama:/root/.ollama
+    # NVIDIA GPU (Docker Desktop + WSL2): uncomment `deploy.resources.reservations.devices`
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
 volumes:
   # Named <project>_pgdata, i.e. forge_pgdata for the default project.
   pgdata:
+  # Downloaded local models (forge_ollama), several GB: `docker volume rm forge_ollama` frees them.
+  ollama:

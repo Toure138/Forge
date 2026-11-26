@@ -25,7 +25,7 @@ MODEL_ID: TypeAdapter[str] = TypeAdapter(ModelId)
         "anthropic:claude-opus-5-5",
         "google_genai:gemini-3.5-flash",
         "openai:gpt-5.5",
-        "ollama:qwen3:8b",  # the model name may itself contain a colon
+        "ollama:qwen3:1.7b",  # the model name may itself contain a colon and a dot
         "ollama:gpt-oss:20b",
         "a:B",
         "x" * 32 + ":" + "y" * 100,  # both bounds

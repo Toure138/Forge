@@ -30,9 +30,9 @@ const GEMINI: CatalogModel = {
 }
 const QWEN: CatalogModel = {
   ...OPUS,
-  id: 'ollama:qwen3:8b',
+  id: 'ollama:qwen3:1.7b',
   provider: 'ollama',
-  display_name: 'Qwen3 8B (local)',
+  display_name: 'Qwen3 1.7B (local)',
   description: 'Modèle local.',
   capabilities: ['streaming', 'tools'],
   cost: null,
@@ -77,7 +77,7 @@ describe('ModelPicker', () => {
     expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
       'Claude Opus 5.5 · Anthropic',
       'Gemini 3.5 Flash · Google',
-      'Qwen3 8B (local) · Local (Ollama)',
+      'Qwen3 1.7B (local) · Local (Ollama)',
     ])
     expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled()
   })

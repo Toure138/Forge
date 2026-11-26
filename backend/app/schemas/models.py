@@ -27,7 +27,7 @@ Capability = Literal["tools", "streaming", "reasoning"]
 ModelStatus = Literal["available", "provider_not_configured", "retired"]
 DataDestination = Literal["anthropic", "google", "openai", "platform"]
 
-# "<provider>:<model name>"; the model name may contain a colon (`ollama:qwen3:8b`). Bounded, so
+# "<provider>:<model name>"; the model name may contain a colon (`ollama:qwen3:1.7b`). Bounded, so
 # that an id sent by a client (and journaled when refused) stays short and printable.
 ModelId = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,32}:[A-Za-z0-9._:\-]{1,100}$")]
 

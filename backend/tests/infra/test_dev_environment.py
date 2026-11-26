@@ -5,9 +5,11 @@ Opt-in with RUN_INFRA=1 (`tests/conftest.py` skips them otherwise; about a minut
 
 They NEVER touch the developer's `forge` project: every docker and script call runs with
 COMPOSE_PROJECT_NAME=forge-smoke and POSTGRES_PORT=5434, and the `forge-smoke` project (container
-and volume) is removed before and after each test, even when the test fails.
+and volume) is removed before and after each test, even when the test fails. The `ollama` test (spec
+003) only reads `docker compose config`: it starts nothing and downloads nothing.
 """
 
+import json
 import os
 import socket
 import subprocess
@@ -243,6 +245,54 @@ def start_database_like_dev_ps1(smoke: SmokeProject) -> None:
     assert "DbOnly" in script_parameters(DEV_SCRIPT), "dev.ps1 has no -DbOnly switch"
     result = smoke.powershell(DEV_SCRIPT, "-DbOnly")
     assert result.returncode == 0, result.output
+
+
+def compose_config(*args: str) -> str:
+    """`docker compose <args> config …` on the forge-smoke project (read-only: nothing starts).
+
+    Dummy passwords are given so that the output never carries the developer's real ones."""
+    env = os.environ | {
+        "COMPOSE_PROJECT_NAME": SMOKE_PROJECT,
+        "POSTGRES_PORT": str(SMOKE_PORT),
+        "POSTGRES_PASSWORD": "dummy",
+        "FORGE_OWNER_PASSWORD": "dummy",
+        "FORGE_APP_PASSWORD": "dummy",
+    }
+    completed = subprocess.run(
+        ["docker", "compose", *args],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=COMMAND_TIMEOUT_S,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    return completed.stdout
+
+
+def test_ollama_service_is_opt_in_and_loopback_only() -> None:
+    """Spec 003 FR-2 (local model hosted by the platform), plan « Modèle local et environnement »:
+    the `ollama` service only exists under the `local-llm` profile (so `docker compose up -d
+    --wait db` never starts it), publishes its port on 127.0.0.1 only, and keeps the models in a
+    named volume."""
+    assert "ollama" not in compose_config("config", "--services").split()
+    assert "ollama" in compose_config("--profile", "local-llm", "config", "--services").split()
+
+    config = json.loads(
+        compose_config("--profile", "local-llm", "config", "--format", "json", "ollama")
+    )
+    service = config["services"]["ollama"]
+    assert service["profiles"] == ["local-llm"]
+    ports = service["ports"]
+    assert ports, "the ollama service publishes no port"
+    assert all(port["host_ip"] == "127.0.0.1" for port in ports), ports
+    assert [port["target"] for port in ports] == [11434]
+    volumes = [v for v in service["volumes"] if v["target"] == "/root/.ollama"]
+    assert [(v["type"], v["source"]) for v in volumes] == [("volume", "ollama")]
+    assert "ollama" in config["volumes"]
 
 
 def test_db_up_creates_and_migrates_database(smoke: SmokeProject) -> None:

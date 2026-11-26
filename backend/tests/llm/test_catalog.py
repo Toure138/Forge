@@ -37,7 +37,9 @@ SHIPPED_MODEL_IDS = (
     "anthropic:claude-opus-5-5",
     "google_genai:gemini-3.5-flash",
     "openai:gpt-5.5",
-    "ollama:qwen3:8b",
+    # Replaced `ollama:qwen3:8b` on 2026-11-26 (user decision, disk space): that one was never
+    # shipped (unmerged branch), so it was replaced, not retired (plan, « Remarques sur la spec »).
+    "ollama:qwen3:1.7b",
 )
 # The setting that makes each provider "configured" (FR-4).
 PROVIDER_SETTING = {

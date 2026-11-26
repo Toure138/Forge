@@ -145,10 +145,10 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             reasoning="medium",
         ),
         ModelEntry(
-            id="ollama:qwen3:8b",
+            id="ollama:qwen3:1.7b",
             provider="ollama",
-            model_name="qwen3:8b",
-            display_name="Qwen3 8B (local)",
+            model_name="qwen3:1.7b",
+            display_name="Qwen3 1.7B (local)",
             description="Modèle local hébergé par la plateforme : les messages ne la quittent pas.",
             capabilities=frozenset({"tools", "streaming"}),
             context_window=16_384,  # `num_ctx`, fixed by the platform (CPU-friendly)

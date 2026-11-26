@@ -46,9 +46,9 @@ const GPT: OrganizationModel = {
 }
 const QWEN: OrganizationModel = {
   ...OPUS,
-  id: 'ollama:qwen3:8b',
+  id: 'ollama:qwen3:1.7b',
   provider: 'ollama',
-  display_name: 'Qwen3 8B (local)',
+  display_name: 'Qwen3 1.7B (local)',
   description: 'Modèle local.',
   capabilities: ['streaming', 'tools'],
   context_window: 16_384,
@@ -97,7 +97,7 @@ describe('ModelsPanel', () => {
     expect(opus.textContent?.replace(/\s/g, ' ')).toContain('1 000 000 tokens')
     expect(opus).toHaveTextContent('4 $ / 20 $ par million de tokens (entrée / sortie)')
     expect(opus).toHaveTextContent('Vos messages sont envoyés à Anthropic.')
-    const qwen = row(/Qwen3 8B/)
+    const qwen = row(/Qwen3 1.7B/)
     expect(qwen).toHaveTextContent('Local (Ollama)')
     expect(qwen).toHaveTextContent('Hébergé par la plateforme, sans facturation au token')
     expect(qwen).toHaveTextContent("Vos messages restent sur l'infrastructure de la plateforme.")
@@ -182,9 +182,9 @@ describe('ModelsPanel', () => {
     await screen.findByRole('table', { name: 'Catalogue des modèles' })
     expect(save()).toBeDisabled()
 
-    await userEvent.click(allow('Qwen3 8B (local)'))
+    await userEvent.click(allow('Qwen3 1.7B (local)'))
     await userEvent.click(allow('Gemini 3.5 Flash'))
-    await userEvent.click(allow('Qwen3 8B (local)'))
+    await userEvent.click(allow('Qwen3 1.7B (local)'))
     await userEvent.click(byDefault('Gemini 3.5 Flash') as HTMLElement)
     await userEvent.click(save())
 
