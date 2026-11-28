@@ -150,7 +150,9 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             model_name="qwen3:1.7b",
             display_name="Qwen3 1.7B (local)",
             description="Modèle local hébergé par la plateforme : les messages ne la quittent pas.",
-            capabilities=frozenset({"tools", "streaming"}),
+            # No "tools": in the T039 live measure (2026-11-27) it did not call the tool and made
+            # the answer up. Declared only once a live test proves it (decision Q4, revised).
+            capabilities=frozenset({"streaming"}),
             context_window=16_384,  # `num_ctx`, fixed by the platform (CPU-friendly)
             max_output_tokens=8_192,
             cost=None,

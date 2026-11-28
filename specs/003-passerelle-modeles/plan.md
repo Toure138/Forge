@@ -130,7 +130,7 @@ Catalogue livré (FR-2). Les identifiants et capacités sont vérifiés dans les
 | `anthropic:claude-opus-5-5` (défaut plateforme) | Claude Opus 5.5 | outils, flux, réflexion | 1 000 000 | `thinking={"type": "adaptive"}`, `output_config={"effort": LLM_EFFORT}`, `streaming=True` | température, budget de réflexion, réflexion désactivée, outil forcé | `anthropic` |
 | `google_genai:gemini-3.5-flash` | Gemini 3.5 Flash | outils, flux, réflexion | 1 048 576 | `thinking_level="medium"`, `streaming=True` | budget de réflexion (incompatible avec `thinking_level`) | `google` |
 | `openai:gpt-5.5` | GPT-5.5 | outils, flux, réflexion | 1 050 000 | `reasoning_effort="medium"`, `use_responses_api=False`, `streaming=True` | température (refusée par les modèles de raisonnement GPT-5) | `openai` |
-| `ollama:qwen3:1.7b` | Qwen3 1.7B (local) | outils, flux | 16 384 | `num_ctx=16384`, `reasoning=False` (pas de balises `<think>` dans le texte) | aucun | `platform` |
+| `ollama:qwen3:1.7b` | Qwen3 1.7B (local) | flux (**pas** outils : mesure T039 du 2026-11-27, l'appel d'outil n'est pas fait) | 16 384 | `num_ctx=16384`, `reasoning=False` (pas de balises `<think>` dans le texte) | aucun | `platform` |
 
 Règles :
 
@@ -578,7 +578,7 @@ Docker : image `ollama/ollama:0.40.18` (optionnelle, profil `local-llm`). Dev : 
 
 ## Remarques sur la spec
 
-> **Modification du 2026-11-26 (décision de l'utilisateur)** : le modèle local du catalogue est `ollama:qwen3:1.7b` au lieu de `ollama:qwen3:8b`, faute d'espace disque pour le second. Comme `qwen3:8b` n'a jamais été livré (branche non fusionnée, aucune organisation ne le référence), l'entrée est **remplacée** et non marquée `retired` (P3 protège les entrées livrées). Un modèle plus petit appelle moins bien les outils : AC-41 reste exigé pour le modèle local (Q4) ; s'il échoue, on revient vers l'utilisateur.
+> **Modification du 2026-11-26 (décision de l'utilisateur)** : le modèle local du catalogue est `ollama:qwen3:1.7b` au lieu de `ollama:qwen3:8b`, faute d'espace disque pour le second. Comme `qwen3:8b` n'a jamais été livré (branche non fusionnée, aucune organisation ne le référence), l'entrée est **remplacée** et non marquée `retired` (P3 protège les entrées livrées). Un modèle plus petit appelle moins bien les outils : AC-41 reste exigé pour le modèle local (Q4) ; s'il échoue, on revient vers l'utilisateur. **Résultat (2026-11-27)** : échec de l'appel d'outil en T039 ; décision de l'utilisateur, « catalogue honnête » : l'entrée est déclarée sans la capacité `tools`, Q4 est révisée dans la spec (Claude seul exigé pour `done`, réponse simple seule pour le modèle local).
 
 > **Validé par l'utilisateur le 2026-11-25** : plan, ADR-0004, permissions `models:read` / `models:manage` (choix du modèle sous `agents:use`), catalogue livré (Claude Opus 5.5, Gemini 3.5 Flash, GPT-5.5, Qwen3 8B, repli `gpt-oss:20b`), journal d'usage écrit après l'exécution, et remarques R1 à R13 telles que décrites ci-dessous.
 

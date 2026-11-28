@@ -14,9 +14,10 @@ from typing import Any
 import psycopg
 import pytest
 
+from app.agents.registry import AGENTS
 from app.core.config import Settings
 from app.core.errors import ApiError
-from app.core.llm import ModelEntry
+from app.core.llm import PLATFORM_CATALOG, ModelEntry, model_status
 from app.core.llm.catalog import Capability
 from app.services import model_gateway
 from app.services.model_gateway import (
@@ -479,6 +480,30 @@ def test_decide_never_substitutes_another_model() -> None:
     assert run_decide(model_rules, requested=GEMINI, settings=settings) == refusal(
         "model_not_allowed", GEMINI
     )
+
+
+def test_platform_local_model_is_not_usable_for_assistant() -> None:
+    """FR-20, AC-23 on the REAL catalog entry (decision Q4 revised on 2026-11-27): the local model,
+    declared without tool calls, is not usable for `assistant` (which requires them), and asking
+    for it explicitly is refused like a model that is not allowed."""
+    local = "ollama:qwen3:1.7b"
+    required = AGENTS["assistant"].required_capabilities
+    model_rules = make_rules(CLAUDE, local)
+    settings = settings_for_tests(ollama_base_url="http://127.0.0.1:11434")
+    assert model_status(PLATFORM_CATALOG.require(local), settings) == "available"
+
+    usable = usable_models(model_rules, PLATFORM_CATALOG, settings, required)
+    chosen = decide(
+        rules=model_rules,
+        catalog=PLATFORM_CATALOG,
+        settings=settings,
+        required=required,
+        requested_model_id=local,
+        conversation_model_id=None,
+    )
+
+    assert [entry.id for entry in usable] == [CLAUDE]
+    assert chosen == refusal("model_not_allowed", local)
 
 
 def test_conversation_model_absent_from_catalog_is_unavailable() -> None:

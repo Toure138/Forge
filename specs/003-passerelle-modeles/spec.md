@@ -215,7 +215,7 @@ Acteurs : ceux de la spec 001 (Propriétaire, Admin, Membre, Invité, opérateur
 
 ### I. Tests
 
-- **FR-34** : Les tests automatisés NE DOIVENT appeler aucun vrai fournisseur (constitution III). Ils utilisent un modèle factice et un catalogue de test, qui couvre les quatre fournisseurs, des états différents et des capacités différentes. Il DOIT être possible de vérifier sans réseau que la requête préparée pour chaque modèle du catalogue ne contient aucun réglage refusé par ce modèle (FR-6). Les tests contre les vrais fournisseurs sont marqués « live », lancés à la demande, et sautés pour un fournisseur non configuré. Pour passer la spec en `done`, les tests « live » de Claude et du modèle local DOIVENT être verts ; ceux de Gemini et d'OpenAI sont facultatifs tant que la plateforme n'a pas de clé pour ces fournisseurs (décision Q4).
+- **FR-34** : Les tests automatisés NE DOIVENT appeler aucun vrai fournisseur (constitution III). Ils utilisent un modèle factice et un catalogue de test, qui couvre les quatre fournisseurs, des états différents et des capacités différentes. Il DOIT être possible de vérifier sans réseau que la requête préparée pour chaque modèle du catalogue ne contient aucun réglage refusé par ce modèle (FR-6). Les tests contre les vrais fournisseurs sont marqués « live », lancés à la demande, et sautés pour un fournisseur non configuré. Pour passer la spec en `done`, le test « live » de Claude DOIT être vert. Pour le modèle local, seule la réponse simple est exigée : il n'est déclaré capable d'appeler des outils que si un test « live » le prouve. Ceux de Gemini et d'OpenAI sont facultatifs tant que la plateforme n'a pas de clé pour ces fournisseurs (décision Q4, révisée le 2026-11-27).
   *Pourquoi : des tests gratuits et rapides sont des tests qu'on lance. Le contrôle des réglages sans réseau attrape les erreurs 400 de fournisseur, comme celles de Claude Opus 5.5, avant qu'elles coûtent un appel.*
 
 ## Comportement de l'agent
@@ -310,7 +310,7 @@ Sauf mention « (live) », tous les critères sont automatisables avec un modèl
 ### Tests et vérifications réelles
 
 - **AC-40** (FR-34) : **Quand** la commande unique de vérification du projet s'exécute sans accès réseau à aucun fournisseur, **alors** tous les critères ci-dessus, sauf ceux marqués « (live) », sont exécutés et passent.
-- **AC-41** (live, FR-6, FR-16) : **Pour chaque** fournisseur configuré, **étant donné** un de ses modèles autorisé, **quand** on pose une question simple à l'agent `assistant` puis une question qui exige un appel d'outil, en flux, **alors** les deux aboutissent, sans erreur de réglage refusé. Le test est sauté pour un fournisseur non configuré. Exigés pour `done` : Claude et le modèle local (décision Q4).
+- **AC-41** (live, FR-6, FR-16) : **Pour chaque** fournisseur configuré, **étant donné** un de ses modèles autorisé, **quand** on pose une question simple à l'agent `assistant` puis une question qui exige un appel d'outil, en flux, **alors** les deux aboutissent, sans erreur de réglage refusé. Le test est sauté pour un fournisseur non configuré. Exigé pour `done` : Claude. Un modèle sans la capacité « outils » n'est pas proposé à l'agent `assistant` (FR-16) ; pour lui, seule la question simple est posée, par un autre test (décision Q4, révisée le 2026-11-27).
 - **AC-42** (live, FR-26) : **Étant donné** un fournisseur configuré avec une clé volontairement invalide, **quand** Carole envoie un message, **alors** elle reçoit le message « modèle momentanément indisponible » ou un message générique, et ni la clé ni le texte d'erreur du fournisseur ne lui parviennent.
 
 ## Exigences non fonctionnelles
@@ -352,6 +352,6 @@ Tranchées par l'utilisateur le 2026-11-25 (recommandations retenues).
 | Q1 | Clés de fournisseur fournies par l'organisation (« apporte ta clé ») | Reporté : seuls les accès de la plateforme sont utilisés | FR-28, Hors périmètre |
 | Q2 | Modèle fixé pour la conversation ou modifiable entre deux messages | Fixé à la création de la conversation | FR-18, AC-22, AC-38, Hors périmètre |
 | Q3 | Visibilité du journal d'usage par exécution | Journal d'audit de l'organisation, lisible par les Propriétaires et les Admins | FR-29, AC-33 |
-| Q4 | Tests « live » exigés pour `done` | Claude et le modèle local obligatoires ; Gemini et OpenAI facultatifs tant qu'il n'y a pas de clé | FR-34, AC-41 |
+| Q4 | Tests « live » exigés pour `done` | Claude obligatoire ; Gemini et OpenAI facultatifs tant qu'il n'y a pas de clé. **Révisée le 2026-11-27** : le modèle local retenu (Qwen3 1.7B, choisi faute d'espace disque) n'appelle pas les outils lors de la mesure T039 ; il est déclaré **sans** la capacité « outils » (catalogue honnête), donc non proposé à l'agent `assistant`, et seule sa réponse simple est vérifiée en « live » | FR-34, AC-41 |
 
 Il ne reste aucun marqueur `[À CLARIFIER]`.

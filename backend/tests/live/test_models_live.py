@@ -5,10 +5,16 @@ RUN_LIVE=1.
     $env:RUN_LIVE=1; uv run pytest -m live -k ollama        # the local model only (free)
 
 What a fake model cannot prove: each catalog entry accepts the request the platform builds (no
-refused setting), answers in a stream and calls a tool; a wrong key reaches the user as a generic
-"model unavailable" message. The providers' keys (or the local model's URL) are the developer's
-real ones (environment, then repo-root `.env`), given as overrides to `settings_for_tests`: the
-database is `forge_test`, the model is built by the production factory (no fake).
+refused setting), answers in a stream and, when it is declared with tool calls, calls a tool; a
+wrong key reaches the user as a generic "model unavailable" message. The providers' keys (or the
+local model's URL) are the developer's real ones (environment, then repo-root `.env`), given as
+overrides to `settings_for_tests`: the database is `forge_test`, the model is built by the
+production factory (no fake).
+
+An entry declared WITHOUT tool calls is not usable for `assistant` (FR-16, FR-20), the only
+built-in agent, which requires them: it only gets the simple question, straight from the
+production factory `get_chat_model(entry, settings)`, in a stream (AC-41, decision Q4 revised on
+2026-11-27). Today that is the local model.
 
 COST: Claude, Gemini and GPT are paid (two short questions per entry). A case whose provider is not
 configured is SKIPPED before any request: with no key and no `OLLAMA_BASE_URL`, `-m live` costs
@@ -26,7 +32,7 @@ from fastapi.testclient import TestClient
 
 from app.api.routes.agents import AGENT_ERROR_MESSAGE, MODEL_UNAVAILABLE_MESSAGE
 from app.core.config import Settings
-from app.core.llm import PLATFORM_CATALOG, ModelEntry, model_status
+from app.core.llm import PLATFORM_CATALOG, ModelEntry, get_chat_model, model_status
 from app.main import create_app
 from tests.conftest import client_for, settings_for_tests
 from tests.factories import CSRF_HEADER, ORG_HEADER, SESSION_COOKIE, Person, World
@@ -35,6 +41,7 @@ pytestmark = pytest.mark.live
 
 AGENT = "assistant"
 TOOL = "get_current_time"
+SIMPLE_QUESTION = "Réponds en un seul mot : bonjour."
 
 # Every setting that says whether, and where, a provider is reached.
 PROVIDER_SETTINGS = (
@@ -66,6 +73,9 @@ GENERIC_ERRORS = {
 }
 
 ENTRIES = [entry for entry in PLATFORM_CATALOG.entries if not entry.retired]
+# `assistant` requires tool calls: an entry without them is never proposed to it (FR-20).
+TOOL_ENTRIES = [entry for entry in ENTRIES if "tools" in entry.capabilities]
+NO_TOOL_ENTRIES = [entry for entry in ENTRIES if "tools" not in entry.capabilities]
 
 
 def first_entry_of(provider: str) -> ModelEntry:
@@ -159,7 +169,7 @@ def assert_completed(events: list[tuple[str, Any]], entry: ModelEntry) -> None:
     assert answer_of(events).strip(), f"{entry.id}: empty answer"
 
 
-@pytest.mark.parametrize("entry", ENTRIES, ids=[entry.id for entry in ENTRIES])
+@pytest.mark.parametrize("entry", TOOL_ENTRIES, ids=[entry.id for entry in TOOL_ENTRIES])
 def test_assistant_answers_and_calls_tool(
     entry: ModelEntry, developer_settings: Settings, world: World, live_client: LiveClient
 ) -> None:
@@ -170,7 +180,7 @@ def test_assistant_answers_and_calls_tool(
     allow_only(live_client(world.bob, settings), entry)
     carole = live_client(world.carole, settings)
 
-    _, first = stream(carole, "Réponds en un seul mot : bonjour.", model_id=entry.id)
+    _, first = stream(carole, SIMPLE_QUESTION, model_id=entry.id)
     assert_completed(first, entry)
 
     thread_id = first[0][1]["thread_id"]
@@ -182,6 +192,26 @@ def test_assistant_answers_and_calls_tool(
     assert_completed(second, entry)
     assert ("tool", {"name": TOOL, "status": "end"}) in second, second
     assert second[0][1]["thread_id"] == thread_id
+
+
+@pytest.mark.parametrize("entry", NO_TOOL_ENTRIES, ids=[entry.id for entry in NO_TOOL_ENTRIES])
+async def test_model_answers_simple_question(
+    entry: ModelEntry, developer_settings: Settings
+) -> None:
+    """AC-41 (decision Q4 revised on 2026-11-27): an entry declared without tool calls answers a
+    simple question in a stream, built by the production factory with the request the platform
+    prepares (no refused setting). No built-in agent accepts it (`assistant` requires tools), so
+    the model is called directly: no database, no agent, no tool."""
+    require_configured(entry, developer_settings)
+    model = get_chat_model(entry, live_settings(developer_settings))
+
+    chunks = [chunk.text async for chunk in model.astream(SIMPLE_QUESTION)]
+
+    answer = "".join(chunks)
+    assert [text for text in chunks if text], f"{entry.id}: nothing streamed"
+    assert answer.strip(), f"{entry.id}: empty answer"
+    if entry.reasoning is False:
+        assert "<think>" not in answer, f"{entry.id}: reasoning tags in the text: {answer!r}"
 
 
 @pytest.mark.parametrize("provider", list(KEY_SETTING))

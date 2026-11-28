@@ -145,6 +145,14 @@ def test_status_comes_from_configuration_only(
     assert provider_configured(entry.provider, settings) is (expected != "provider_not_configured")
 
 
+def test_local_model_is_declared_without_tools() -> None:
+    """FR-34, AC-41, decision Q4 revised on 2026-11-27 ("honest catalog"): in the T039 measure,
+    `qwen3:1.7b` did not call the tool and made the time up. It streams, but is declared without
+    tool calls until a live test proves otherwise."""
+    entry = PLATFORM_CATALOG.require("ollama:qwen3:1.7b")
+    assert entry.capabilities == frozenset({"streaming"})
+
+
 def test_catalog_is_immutable() -> None:
     """AC-3 (unit), FR-3: no code path can change the catalog in place."""
     entry = PLATFORM_CATALOG.entries[0]
