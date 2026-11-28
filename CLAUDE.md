@@ -40,13 +40,14 @@ Règles de passage :
 .\scripts\check.ps1               # TOUTES les vérifications (exige Docker ; à lancer avant de dire « fini »)
 .\scripts\db-reset.ps1            # détruit et recrée la base locale (confirmation)
 docker compose up -d db           # base Postgres seule
+docker compose --profile local-llm up -d ollama   # modèle local optionnel (voir README)
 
 # Backend (dans backend/)
 uv run uvicorn app.main:app --reload --port 8000 --loop app.core.aio:selector_loop_factory   # --loop obligatoire sous Windows
 uv run alembic upgrade head       # migrations
-uv run pytest                     # tests unitaires et d'API (modèle factice, faux Google, base Docker, gratuits)
+uv run pytest                     # tests unitaires et d'API (faux modèles, faux Google, base Docker, gratuits)
 $env:RUN_INFRA=1; uv run pytest -m infra # tests d'infrastructure (Docker réel, projet séparé)
-$env:RUN_LIVE=1; uv run pytest -m live   # tests contre le vrai LLM (payants)
+$env:RUN_LIVE=1; uv run pytest -m live   # tests contre les vrais fournisseurs configurés (payants)
 uv run ruff format . ; uv run ruff check --fix . ; uv run mypy
 uv run langgraph dev              # LangGraph Studio : visualiser et déboguer les graphes
 uv add <pkg>                      # jamais pip install
@@ -75,4 +76,4 @@ Ne déclare jamais une tâche terminée sans avoir lancé les vérifications. Si
 - **Contrat API** : les schémas Pydantic (`backend/app/schemas/`) font foi. Les types TS (`frontend/src/lib/api.ts`) les reflètent. Toute modification de l'un impose la mise à jour de l'autre dans la même tâche.
 - **Secrets** : uniquement dans `.env`, qui n'est pas versionné. Ajoute toute nouvelle variable à `.env.example`.
 - **Sécurité multi-organisations** (constitution X à XII, ADR-0003) : toute route déclare une permission (`require("perm")`), jamais un test de rôle ; toute table d'organisation porte `organization_id` avec RLS forcé dans la même migration ; une ressource d'une autre organisation répond comme une ressource inexistante. Détails dans [backend/CLAUDE.md](backend/CLAUDE.md).
-- **LLM** : le modèle se construit toujours via `app.core.llm.get_chat_model()`. Le modèle par défaut est `anthropic:claude-opus-5-5`, configurable par `LLM_MODEL` et `LLM_EFFORT`. Avec Claude Opus 5.5, ne passe pas `temperature`, `budget_tokens`, `thinking: disabled` ni un `tool_choice` forcé (`any` ou `tool`) : l'API les rejette en 400. Pour une sortie structurée, utilise `response_format` ou des outils en `auto`.
+- **LLM** (spec 003, ADR-0004) : un modèle se construit toujours via `app.core.llm.get_chat_model(entry, settings)`, à partir d'une entrée du catalogue (`app/core/llm/catalog.py` : Claude, Gemini, OpenAI, local Ollama). Seul `app/core/llm/` importe les paquets des fournisseurs. Ajouter un modèle = une entrée de catalogue, jamais supprimée ensuite (`retired=True`). Le modèle d'une exécution est choisi par `model_gateway.decide()` selon les règles de l'organisation. `LLM_MODEL` est l'identifiant d'une entrée du catalogue, le défaut de la plateforme (`anthropic:claude-opus-5-5`), et `LLM_EFFORT` règle l'effort des modèles Claude. Avec Claude Opus 5.5, ne passe pas `temperature`, `budget_tokens`, `thinking: disabled` ni un `tool_choice` forcé (`any` ou `tool`) : l'API les rejette en 400. Pour une sortie structurée, utilise `response_format` ou des outils en `auto`.

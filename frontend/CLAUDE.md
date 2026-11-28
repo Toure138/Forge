@@ -6,11 +6,13 @@ React 19 · TypeScript (strict) · Vite 8 · Tailwind v4 · Vitest + Testing Lib
 ```
 src/
 ├── App.tsx                       coquille : AuthProvider → LoginPage | NoOrganizationScreen | zone d'organisation
-│                                 (sélecteur, onglets Chat · Membres · Journal · Organisation selon les permissions),
-│                                 zone remontée avec key={organisation active}
+│                                 (sélecteur, onglets Chat · Membres · Journal · Modèles · Organisation selon les
+│                                 permissions ; Modèles exige models:manage), zone remontée avec key={organisation active}
 ├── lib/api.ts                    client typé du backend (miroir exact de backend/app/schemas) : request(), ApiError,
 │                                 setCsrfToken(), setOnUnauthenticated(), une fonction par endpoint
-├── lib/errors.ts                 messageFor(code) / errorMessage(err) : messages français par code d'erreur
+├── lib/errors.ts                 messageFor(code, { model }) / errorMessage(err, { model }) : messages français par code
+├── lib/models.ts                 libellés des fournisseurs, capacités, états et destinations (Record exhaustifs), formatCost,
+│                                 formatContextWindow, modelRefLabel (« Gemini 3.5 Flash · Google »)
 ├── lib/roles.ts                  libellés des rôles, canManageRole, manageableRoles (miroir d'authz.py, affichage seulement)
 ├── lib/format.ts                 dates et formats d'affichage
 ├── lib/sse.ts                    parseur SSE pour fetch POST (parseSSE pur + readSSE)
@@ -19,7 +21,9 @@ src/
 │                                 CreateOrganizationForm, OrganizationSettings
 ├── features/members/             useMembers, MembersPanel, InviteForm
 ├── features/audit/               useAuditLog, AuditLogPanel, auditFormat
-├── features/chat/                useAgents, useChat, ChatPanel (liste des agents + conversation)
+├── features/models/              useOrganizationModels (règles du serveur + brouillon, save), ModelsPanel (écran Modèles)
+├── features/chat/                useAgents, useChat, ChatPanel (liste des agents + conversation),
+│                                 useUsableModels, ModelPicker (choix du modèle avant le premier message)
 └── test/                         setup.ts (jest-dom, cleanup, requête non simulée = échec), fetch.ts (mockFetch,
                                   callsTo), fixtures.ts (session, organisations, membres…)
 ```
@@ -32,6 +36,13 @@ En dev, Vite redirige `/api/*` vers `http://localhost:8000` (`vite.config.ts`). 
 - **Organisation active** : passée **explicitement** (`orgId`) à chaque fonction d'organisation, envoyée en `X-Organization-Id`. Elle est propre à l'onglet. La seule clé `localStorage` autorisée est `forge.activeOrganizationId`, qui sert à choisir l'organisation d'un nouvel onglet et est toujours revalidée contre la liste des organisations.
 - **401** : `setOnUnauthenticated` ramène à la page de connexion avec « Votre session a pris fin ».
 - **Messages d'erreur** : n'afficher que `messageFor(code)` / `errorMessage(err)`, jamais `error.message` ni un texte brut du serveur (FR-47). Un événement SSE `error` s'affiche aussi avec un message générique.
+- **Clés des fournisseurs** : l'écran Modèles ne reçoit que `configured: boolean` par fournisseur ; aucune partie de clé n'existe côté interface.
+
+## Modèles (spec 003)
+- **Codes d'erreur des modèles**, un message chacun dans `lib/errors.ts` : `model_not_allowed`, `conversation_model_fixed`, `conversation_model_unavailable`, `default_model_unavailable`, `no_usable_model`, `model_unavailable` (seul à nommer le modèle, par `{ model }`, nom venu du `metadata`), `model_not_available` (écran Modèles).
+- **`StreamEvent` validé** : un `metadata` sans `model` valide est ignoré en entier ; un `error` sans code ou au code inconnu est lu comme `agent_error`.
+- **Chat** : `model_id` n'est envoyé qu'au premier message d'une conversation ; ensuite « Modèle : … · … » est affiché et le sélecteur disparaît. « Nouveau » recharge les modèles utilisables. Le serveur décide (`decide()`) : l'interface ne fait que proposer la liste qu'il renvoie.
+- **Tests** : tout test qui affiche le chat simule `GET /api/agents/assistant/models` (sinon la garde « requête non simulée » le fait échouer). jsdom ne simule pas les flèches d'un `<select>` natif ni d'un groupe radio : on teste l'ordre de tabulation et le choix sur le contrôle focalisé.
 - **Aucune image distante** (l'avatar Google n'est pas affiché).
 
 ## Règles

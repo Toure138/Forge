@@ -8,7 +8,7 @@ name: forge
 
 services:
   db:
-    # Postgres 18 + pgvector (ADR-0002 D5/D14). The extension is only created in spec 003.
+    # Postgres 18 + pgvector (ADR-0002 D5/D14). The extension is only created in spec 004 (knowledge bases).
     image: pgvector/pgvector:0.8.7-pg18-trixie
     restart: unless-stopped
     environment:
