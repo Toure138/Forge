@@ -976,6 +976,14 @@ Python (`uv add`, à la pointe technique). Versions vérifiées le 2026-11-30 su
 
 **Effet sur la spec.** Aucune exigence ni aucun critère n'est contredit : FR-23 (traitement hors de l'API), FR-30 (le worker refuse de démarrer sans modèles ; une panne du worker ne casse plus rien d'autre), FR-39, FR-52 (tout reste local), FR-75 et AC-88 (la commande unique lance aussi le service). La spec n'est pas modifiée.
 
+### Note après T002 (2026-12-01, constats factuels ; propositions au Journal de `tasks.md`)
+
+- pgvector 0.8.7 n'est **pas** « trusted » (`pg_available_extension_versions.trusted = f`) : `CREATE EXTENSION vector` échoue en `forge_owner` (« Must be superuser ») ; le script SQL en superutilisateur est donc nécessaire, et `CREATE EXTENSION IF NOT EXISTS vector` en `forge_owner` passe ensuite sans erreur (simple avis).
+- `ALTER FUNCTION app_claim_ingestion_job(…) OWNER TO forge_dispatcher` exige `CREATE` sur le schéma `public` pour `forge_dispatcher` : l'accorder juste avant et le retirer juste après, comme la 0002 pour `forge_self_reader`.
+- `langgraph-checkpoint-postgres` 3.2.1 : `MIGRATIONS` compte **10** entrées (la première crée `checkpoint_migrations`, non recopiée ; une est `SELECT 1;` ; trois index portent `CONCURRENTLY`).
+- À l'échelle mesurée (6 020 passages de 1 024 dimensions), la requête de recherche ci-dessus **n'utilise pas** l'index HNSW : Postgres choisit un balayage exact (séquentiel ou par l'index `(organization_id, knowledge_base_id)`) puis un tri, et rend toujours `k` résultats. Quand HNSW est utilisé (forcé), `hnsw.iterative_scan = strict_order` est indispensable : sans lui, un filtre sélectif rend 0 ou 1 ligne sur 8.
+- Sous Windows, après l'arrêt d'un enfant, `Connection.poll()` lève `BrokenPipeError` ; après une sortie de l'enfant en pleine requête, `recv_bytes()` lève `EOFError` ; `Process.kill()` est identique à `terminate()`.
+
 ---
 
 ## Remarques sur la spec
