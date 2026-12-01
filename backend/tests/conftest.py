@@ -122,6 +122,7 @@ class DatabaseTestSettings(BaseSettings):
 
     test_database_url: str | None = None
     test_database_owner_url: str | None = None
+    test_database_worker_url: str | None = None  # forge_worker (spec 004)
 
 
 def libpq_url(sqlalchemy_url: str) -> str:

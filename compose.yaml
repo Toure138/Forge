@@ -8,7 +8,8 @@ name: forge
 
 services:
   db:
-    # Postgres 18 + pgvector (ADR-0002 D5/D14). The extension is only created in spec 004 (knowledge bases).
+    # Postgres 18 + pgvector (ADR-0002 D5/D14). The extension is created by
+    # initdb/20-knowledge-bases.sql (spec 004), in the `forge` and `forge_test` databases.
     image: pgvector/pgvector:0.8.7-pg18-trixie
     restart: unless-stopped
     environment:
@@ -16,6 +17,9 @@ services:
       # Read by initdb/10-roles-and-databases.sql through psql's \getenv.
       FORGE_OWNER_PASSWORD: ${FORGE_OWNER_PASSWORD:?FORGE_OWNER_PASSWORD must be set in .env}
       FORGE_APP_PASSWORD: ${FORGE_APP_PASSWORD:?FORGE_APP_PASSWORD must be set in .env}
+      # Read by initdb/20-knowledge-bases.sql (spec 004), which dev.ps1 and check.ps1 replay on
+      # existing volumes. Adding or changing it recreates the container; the volume is kept.
+      FORGE_WORKER_PASSWORD: ${FORGE_WORKER_PASSWORD:?FORGE_WORKER_PASSWORD must be set in .env}
     ports:
       # Local interface only; 5433 avoids clashing with a Postgres installed on the host.
       - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
@@ -23,6 +27,7 @@ services:
       # Postgres 18 images keep PGDATA under /var/lib/postgresql/18/docker: mount the parent.
       - pgdata:/var/lib/postgresql
       # Run once, on a fresh volume, by the image's entrypoint (as superuser).
+      # 20-knowledge-bases.sql is idempotent and also replayed by dev.ps1 and check.ps1.
       - ./infra/postgres/initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
       # Over TCP on purpose: while the init scripts run, the entrypoint's temporary server

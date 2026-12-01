@@ -2,14 +2,28 @@
 
 import psycopg
 import pytest
+from sqlalchemy.engine import make_url
 
+from tests.conftest import connect_test_database, database_url_from_env, libpq_url
 from tests.db.conftest import ORG_TABLES
 
 # OID of the bootstrap superuser created by initdb (the image's POSTGRES_USER).
 BOOTSTRAP_SUPERUSER_OID = 10
 
 
+# Every login or group role of the platform (specs 001 and 004).
+FORGE_ROLES = {"forge_owner", "forge_app", "forge_self_reader", "forge_worker", "forge_dispatcher"}
+
+
 def test_no_role_bypasses_rls(pg_app: psycopg.Connection) -> None:
+    # Not vacuous: every platform role exists, so every one of them is checked below.
+    existing = {
+        row[0]
+        for row in pg_app.execute(
+            "SELECT rolname FROM pg_roles WHERE rolname = ANY (%s)", (sorted(FORGE_ROLES),)
+        ).fetchall()
+    }
+    assert existing == FORGE_ROLES
     rows = pg_app.execute(
         """
         SELECT rolname FROM pg_roles
@@ -55,6 +69,84 @@ def test_roles_and_databases_exist(pg_app: psycopg.Connection) -> None:
         """
     ).fetchall()
     assert grant == [(False, True, False)]
+
+
+# --- Spec 004, T003: forge_worker, forge_dispatcher and the vector extension ---------------
+# Created by infra/postgres/initdb/20-knowledge-bases.sql (replayed by dev.ps1 and check.ps1).
+
+
+def test_worker_and_dispatcher_roles(pg_app: psycopg.Connection) -> None:
+    roles = {
+        row[0]: row[1:]
+        for row in pg_app.execute(
+            """
+            SELECT rolname, rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole
+            FROM pg_roles
+            WHERE rolname IN ('forge_worker', 'forge_dispatcher')
+            """
+        ).fetchall()
+    }
+    # (login, superuser, bypassrls, createdb, createrole)
+    assert roles == {
+        "forge_worker": (True, False, False, False, False),
+        "forge_dispatcher": (False, False, False, False, False),
+    }
+
+    # Neither role is a member of any role (no inherited ownership or attributes).
+    memberships = pg_app.execute(
+        """
+        SELECT member::regrole::text, roleid::regrole::text FROM pg_auth_members
+        WHERE member IN ('forge_worker'::regrole, 'forge_dispatcher'::regrole)
+        """
+    ).fetchall()
+    assert memberships == []
+
+    # forge_owner may SET ROLE forge_dispatcher (to hand it the claim function) without
+    # inheriting its privileges; nobody else is a member of forge_dispatcher.
+    grants = pg_app.execute(
+        """
+        SELECT m.member::regrole::text, m.inherit_option, m.set_option, m.admin_option
+        FROM pg_auth_members m WHERE m.roleid = 'forge_dispatcher'::regrole
+        """
+    ).fetchall()
+    assert grants == [("forge_owner", False, True, False)]
+
+    for database in ("forge", "forge_test"):
+        allowed = pg_app.execute(
+            "SELECT has_database_privilege('forge_worker', %s, 'CONNECT')", (database,)
+        ).fetchone()
+        assert allowed == (True,), database
+
+
+def test_worker_logs_in_with_the_env_password() -> None:
+    """TEST_DATABASE_WORKER_URL (.env) opens a session as forge_worker on forge_test: the
+    replayed script gave the role the password of FORGE_WORKER_PASSWORD."""
+    with connect_test_database("TEST_DATABASE_WORKER_URL") as conn:
+        row = conn.execute("SELECT current_user, current_database()").fetchone()
+    assert row == ("forge_worker", "forge_test")
+
+
+def test_vector_extension_in_forge_and_forge_test(pg_app: psycopg.Connection) -> None:
+    """pgvector is not a trusted extension: the superuser script creates it in both databases,
+    so that migration 0004 (as forge_owner) finds it."""
+    # Same server, same forge_app role, `forge` instead of `forge_test`.
+    forge_url = make_url(database_url_from_env("TEST_DATABASE_URL")).set(database="forge")
+    with psycopg.connect(
+        libpq_url(forge_url.render_as_string(hide_password=False)), connect_timeout=5
+    ) as forge:
+        connections = {"forge_test": pg_app, "forge": forge}
+        for database, conn in connections.items():
+            row = conn.execute(
+                """
+                SELECT e.extversion, n.nspname FROM pg_extension e
+                JOIN pg_namespace n ON n.oid = e.extnamespace
+                WHERE e.extname = 'vector'
+                """
+            ).fetchone()
+            assert row is not None, f"extension vector missing in {database}"
+            assert row[1] == "public", database
+            # The type is usable by the roles of the platform.
+            assert conn.execute("SELECT '[1,2,3]'::vector(3)::text").fetchone() == ("[1,2,3]",)
 
 
 # --- T004: RLS and minimal grants of forge_app (migration 0002) ----------------------------

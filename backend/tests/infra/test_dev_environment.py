@@ -39,6 +39,11 @@ DEV_PROJECT = "forge"
 DEV_SCRIPT = REPO_ROOT / "scripts" / "dev.ps1"
 DB_RESET_SCRIPT = REPO_ROOT / "scripts" / "db-reset.ps1"
 
+# Spec 004 (T003): roles and extension script, replayed by dev.ps1 and check.ps1. The smoke
+# project gets a dummy worker password, never the developer's one.
+KB_ROLES_SCRIPT = "/docker-entrypoint-initdb.d/20-knowledge-bases.sql"
+SMOKE_WORKER_PASSWORD = "change-me-smoke-worker"
+
 COMMAND_TIMEOUT_S = 300
 
 
@@ -188,6 +193,8 @@ def smoke() -> Iterator[SmokeProject]:
         "POSTGRES_PORT": str(SMOKE_PORT),
         # Read by migrations/env.py (environment first): alembic migrates the smoke database.
         "DATABASE_OWNER_URL": on_smoke_port(settings.database_owner_url, "DATABASE_OWNER_URL"),
+        # Spec 004: passed to the `db` container by compose.yaml (environment beats .env).
+        "FORGE_WORKER_PASSWORD": SMOKE_WORKER_PASSWORD,
     }
     project = SmokeProject(
         env=env,
@@ -257,6 +264,7 @@ def compose_config(*args: str) -> str:
         "POSTGRES_PASSWORD": "dummy",
         "FORGE_OWNER_PASSWORD": "dummy",
         "FORGE_APP_PASSWORD": "dummy",
+        "FORGE_WORKER_PASSWORD": "dummy",
     }
     completed = subprocess.run(
         ["docker", "compose", *args],
@@ -312,7 +320,13 @@ def test_db_up_creates_and_migrates_database(smoke: SmokeProject) -> None:
         databases = conn.execute(
             "SELECT datname FROM pg_database WHERE datname LIKE 'forge%' ORDER BY datname"
         ).fetchall()
-    assert [r[0] for r in roles] == ["forge_app", "forge_owner", "forge_self_reader"]
+    assert [r[0] for r in roles] == [
+        "forge_app",
+        "forge_dispatcher",
+        "forge_owner",
+        "forge_self_reader",
+        "forge_worker",
+    ]
     assert [d[0] for d in databases] == ["forge", "forge_test"]
 
 
@@ -346,3 +360,158 @@ def test_data_persists_across_restart_and_reset_wipes_it(smoke: SmokeProject) ->
     assert SMOKE_VOLUME in reset.output
     assert not smoke.organization_exists(org)
     assert_migrated_to_head(smoke)
+
+
+# --- Spec 004, T003: forge_worker, forge_dispatcher and the vector extension ---------------
+
+
+def test_db_service_passes_worker_password(tmp_path: Path) -> None:
+    """compose.yaml hands FORGE_WORKER_PASSWORD to the `db` container (read by the roles script
+    through psql's \\getenv), and refuses to start without it, naming the variable (RP17)."""
+    config = json.loads(compose_config("config", "--format", "json", "db"))
+    assert config["services"]["db"]["environment"]["FORGE_WORKER_PASSWORD"] == "dummy"
+
+    # Without the variable (an empty env file instead of .env, nothing in the environment).
+    empty_env_file = tmp_path / "empty.env"
+    empty_env_file.write_text("", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "FORGE_WORKER_PASSWORD"} | {
+        "COMPOSE_PROJECT_NAME": SMOKE_PROJECT,
+        "POSTGRES_PORT": str(SMOKE_PORT),
+        "POSTGRES_PASSWORD": "dummy",
+        "FORGE_OWNER_PASSWORD": "dummy",
+        "FORGE_APP_PASSWORD": "dummy",
+    }
+    completed = subprocess.run(
+        ["docker", "compose", "--env-file", str(empty_env_file), "config", "db"],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=COMMAND_TIMEOUT_S,
+        check=False,
+    )
+    assert completed.returncode != 0
+    assert "FORGE_WORKER_PASSWORD must be set in .env" in completed.stderr
+
+
+def superuser_sql(smoke: SmokeProject, database: str, statement: str) -> str:
+    """Runs `statement` as the container's superuser (psql over the socket), returns stdout."""
+    result = smoke.compose(
+        "exec", "-T", "db", "psql", "-U", "postgres", "-d", database,
+        "-v", "ON_ERROR_STOP=1", "-tA", "-c", statement,
+    )  # fmt: skip
+    assert result.returncode == 0, result.output
+    return result.output.strip()
+
+
+def replay_roles_script(smoke: SmokeProject) -> Result:
+    """Exactly the replay of dev.ps1 and check.ps1."""
+    return smoke.compose(
+        "exec", "-T", "db", "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1",
+        "-f", KB_ROLES_SCRIPT,
+    )  # fmt: skip
+
+
+def worker_session(database: str, password: str) -> tuple[str, str]:
+    """(current_user, current_database()) of a forge_worker session on the smoke server."""
+    with psycopg.connect(
+        host="127.0.0.1",
+        port=SMOKE_PORT,
+        dbname=database,
+        user="forge_worker",
+        password=password,
+        connect_timeout=5,
+    ) as conn:
+        row = conn.execute("SELECT current_user, current_database()").fetchone()
+    assert row is not None
+    return row[0], row[1]
+
+
+def assert_knowledge_base_roles(smoke: SmokeProject, password: str) -> None:
+    roles = superuser_sql(
+        smoke,
+        "postgres",
+        """
+        SELECT string_agg(format('%s:%s%s%s%s%s', rolname, rolcanlogin::int, rolsuper::int,
+                                 rolbypassrls::int, rolcreatedb::int, rolcreaterole::int),
+                          ' ' ORDER BY rolname)
+        FROM pg_roles WHERE rolname IN ('forge_worker', 'forge_dispatcher')
+        """,
+    )
+    # (login, superuser, bypassrls, createdb, createrole)
+    assert roles == "forge_dispatcher:00000 forge_worker:10000"
+    grant = superuser_sql(
+        smoke,
+        "postgres",
+        """
+        SELECT string_agg(format('%s:%s%s%s', member::regrole, inherit_option::int,
+                                 set_option::int, admin_option::int), ' ')
+        FROM pg_auth_members WHERE roleid = 'forge_dispatcher'::regrole
+        """,
+    )
+    assert grant == "forge_owner:010"
+    for database in ("forge", "forge_test"):
+        assert (
+            superuser_sql(
+                smoke, database, "SELECT count(*) FROM pg_extension WHERE extname = 'vector'"
+            )
+            == "1"
+        )
+        assert worker_session(database, password) == ("forge_worker", database)
+
+
+def test_knowledge_base_roles_script_is_idempotent(smoke: SmokeProject) -> None:
+    """P16, RP17: the roles script creates forge_worker, forge_dispatcher and the vector
+    extension on a fresh volume (image entrypoint), on a volume that predates spec 004 (replayed
+    by dev.ps1), and can be replayed again without error; a new FORGE_WORKER_PASSWORD reaches
+    the role once the container is recreated, the data being kept."""
+    # Fresh volume: the image's entrypoint runs 10-… then 20-… (no migration yet).
+    up = smoke.compose("up", "-d", "--wait", "db")
+    assert up.returncode == 0, up.output
+    assert_knowledge_base_roles(smoke, SMOKE_WORKER_PASSWORD)
+
+    # A volume created before spec 004: no worker roles, no extension (nothing depends on them
+    # before the migrations run).
+    for database in ("forge", "forge_test"):
+        superuser_sql(smoke, database, "DROP EXTENSION vector")
+    superuser_sql(
+        smoke,
+        "postgres",
+        "REVOKE CONNECT ON DATABASE forge, forge_test FROM forge_worker; "
+        "DROP ROLE forge_worker, forge_dispatcher",
+    )
+
+    # dev.ps1 replays the script, then migrates.
+    start_database_like_dev_ps1(smoke)
+    assert_knowledge_base_roles(smoke, SMOKE_WORKER_PASSWORD)
+    assert_migrated_to_head(smoke)
+    org = smoke.create_organization("Kept Org")
+
+    # Replayed once more, exactly as check.ps1 does: no error, same state.
+    again = replay_roles_script(smoke)
+    assert again.returncode == 0, again.output
+    assert "ERROR" not in again.output
+    assert_knowledge_base_roles(smoke, SMOKE_WORKER_PASSWORD)
+
+    # New password in the environment: dev.ps1 recreates the container (volume kept) and the
+    # replay updates the role's password.
+    container = smoke.container_id()
+    new_password = "change-me-smoke-worker-2"
+    smoke.env["FORGE_WORKER_PASSWORD"] = new_password
+    start_database_like_dev_ps1(smoke)
+    assert smoke.container_id() not in ("", container)
+    assert_knowledge_base_roles(smoke, new_password)
+    with pytest.raises(psycopg.OperationalError, match="password authentication failed"):
+        worker_session("forge", SMOKE_WORKER_PASSWORD)
+    assert smoke.organization_exists(org)
+
+
+def test_dev_script_names_a_missing_worker_password(smoke: SmokeProject) -> None:
+    """RP17: without FORGE_WORKER_PASSWORD, dev.ps1 stops with a message that names it."""
+    smoke.env["FORGE_WORKER_PASSWORD"] = ""
+    result = smoke.powershell(DEV_SCRIPT, "-DbOnly")
+    assert result.returncode != 0, result.output
+    assert "FORGE_WORKER_PASSWORD" in result.output
+    assert not smoke.container_id()
