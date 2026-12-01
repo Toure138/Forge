@@ -8,6 +8,7 @@ dependencies = [
     "alembic>=1.20.1",
     "anyio>=4.0",
     "deepagents>=0.7.41",
+    "docling>=2.155.0",
     "fastapi>=0.165.0",
     "httpx>=0.28.1",
     "langchain>=1.5.2",
@@ -19,8 +20,11 @@ dependencies = [
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.3",
     "pyjwt[crypto]>=2.15.1",
+    "sentence-transformers>=6.3.0",
     "sqlalchemy[asyncio]>=2.1.9",
     "sse-starlette>=3.7.1",
+    "torch>=2.15.0",
+    "torchvision>=0.29.2",
     "uvicorn[standard]>=0.54.0",
 ]
 
@@ -32,6 +36,15 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.6",
 ]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }
 
 [tool.ruff]
 line-length = 100
