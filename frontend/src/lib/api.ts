@@ -128,6 +128,11 @@ export type ModelProvider = 'anthropic' | 'google_genai' | 'openai' | 'ollama'
 export type ModelCapability = 'tools' | 'streaming' | 'reasoning'
 export type ModelStatus = 'available' | 'provider_not_configured' | 'retired'
 export type DataDestination = 'anthropic' | 'google' | 'openai' | 'platform'
+/**
+ * How the price is shown (FR-1, amended 2026-11-29, review M1): a published price, with its `cost`;
+ * a price not communicated yet (no figure); a model hosted by the platform.
+ */
+export type ModelPricing = 'per_token' | 'unconfirmed' | 'platform'
 /** Indicative public price, in US dollars per million tokens. */
 export interface ModelCost {
   input_usd_per_mtok: number
@@ -142,7 +147,8 @@ export interface CatalogModel {
   /** Sorted by the server. */
   capabilities: ModelCapability[]
   context_window: number
-  /** null: hosted by the platform, no per-token billing. */
+  pricing: ModelPricing
+  /** Non-null for `pricing: 'per_token'` only. */
   cost: ModelCost | null
   data_destination: DataDestination
   status: ModelStatus

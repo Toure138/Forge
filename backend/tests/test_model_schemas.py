@@ -139,11 +139,54 @@ def test_update_bound_matches_database_constraint() -> None:
         (models.Capability, catalog.Capability),
         (models.ModelStatus, catalog.ModelStatus),
         (models.DataDestination, catalog.DataDestination),
+        (models.ModelPricing, catalog.ModelPricing),
     ],
-    ids=["Provider", "Capability", "ModelStatus", "DataDestination"],
+    ids=["Provider", "Capability", "ModelStatus", "DataDestination", "ModelPricing"],
 )
 def test_schema_literals_match_catalog(schema_literal: Any, catalog_literal: Any) -> None:
     assert get_args(schema_literal) == get_args(catalog_literal)
+
+
+def _catalog_model(pricing: str, cost: dict[str, float] | None) -> dict[str, Any]:
+    return {
+        "id": "openai:gpt-5.5",
+        "provider": "openai",
+        "display_name": "GPT-5.5",
+        "description": "Modèle de test.",
+        "capabilities": ["tools"],
+        "context_window": 1000,
+        "pricing": pricing,
+        "cost": cost,
+        "data_destination": "openai",
+        "status": "available",
+    }
+
+
+PRICE = {"input_usd_per_mtok": 4.0, "output_usd_per_mtok": 20.0}
+
+
+@pytest.mark.parametrize(
+    ("pricing", "cost"),
+    [("per_token", PRICE), ("unconfirmed", None), ("platform", None)],
+)
+def test_cost_is_given_only_for_a_published_price(
+    pricing: str, cost: dict[str, float] | None
+) -> None:
+    """FR-1 (amended 2026-11-29, review M1): three cases. A published price comes with its cost; an
+    unconfirmed price and a model hosted by the platform have none."""
+    model = models.CatalogModel.model_validate(_catalog_model(pricing, cost))
+    assert (model.pricing, model.model_dump()["cost"]) == (pricing, cost)
+
+
+@pytest.mark.parametrize(
+    ("pricing", "cost"),
+    [("per_token", None), ("unconfirmed", PRICE), ("platform", PRICE), ("free", None)],
+    ids=["per_token-without-cost", "unconfirmed-with-cost", "platform-with-cost", "unknown"],
+)
+def test_cost_and_pricing_must_agree(pricing: str, cost: dict[str, float] | None) -> None:
+    """No figure is ever shown for a price that is not confirmed."""
+    with pytest.raises(ValidationError):
+        models.CatalogModel.model_validate(_catalog_model(pricing, cost))
 
 
 def test_provider_state_has_only_provider_and_configured() -> None:

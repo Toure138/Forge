@@ -36,7 +36,8 @@ const GEMINI: CatalogModel = {
   description: 'Modèle rapide de Google.',
   capabilities: ['reasoning', 'streaming', 'tools'],
   context_window: 1_048_576,
-  cost: { input_usd_per_mtok: 0.5, output_usd_per_mtok: 3 },
+  pricing: 'unconfirmed',
+  cost: null,
   data_destination: 'google',
   status: 'available',
 }

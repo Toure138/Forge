@@ -94,6 +94,7 @@ def test_admin_sees_catalog_with_all_fields(world: World) -> None:
         "description": PLATFORM_CATALOG.require(CLAUDE).description,
         "capabilities": ["reasoning", "streaming", "tools"],
         "context_window": 1_000_000,
+        "pricing": "per_token",
         "cost": {"input_usd_per_mtok": 4.0, "output_usd_per_mtok": 20.0},
         "data_destination": "anthropic",
         "status": "available",
@@ -107,7 +108,8 @@ def test_admin_sees_catalog_with_all_fields(world: World) -> None:
         "description": "Modèle local de test, sans appels d'outils.",
         "capabilities": ["streaming"],
         "context_window": 8_192,
-        "cost": None,  # hosted by the platform, no per-token billing
+        "pricing": "platform",  # hosted by the platform, no per-token billing
+        "cost": None,
         "data_destination": "platform",
         "status": "available",
         "allowed": False,
@@ -121,10 +123,34 @@ def test_admin_sees_catalog_with_all_fields(world: World) -> None:
         assert model["description"] == entry.description
         assert model["capabilities"] == sorted(entry.capabilities)
         assert model["context_window"] == entry.context_window
+        assert model["pricing"] == entry.pricing
         assert model["data_destination"] == entry.data_destination
         assert (model["allowed"], model["is_default"]) == (entry.id == CLAUDE, entry.id == CLAUDE)
     assert body["providers"] == [{"provider": p, "configured": True} for p in PROVIDERS]
     assert body["default_model_id"] == CLAUDE
+
+
+PRICING_CASES = {
+    CLAUDE: ("per_token", {"input_usd_per_mtok": 4.0, "output_usd_per_mtok": 20.0}),
+    OPENAI: ("unconfirmed", None),  # « prix non communiqué »: no figure at all
+    LOCAL: ("platform", None),
+}
+
+
+def test_pricing_cases_on_both_routes(world: World) -> None:
+    """FR-1 amended (decision of 2026-11-29, review M1): the Models screen (Bob) and the models
+    usable by Carole give the same three cases: a published price with its cost, a price not
+    communicated (no figure), a model hosted by the platform."""
+    set_rules(world, world.acme, list(PRICING_CASES), CLAUDE)
+
+    screen = world.client_as(world.bob, world.acme).get("/api/organization/models")
+    usable = world.client_as(world.carole, world.acme).get("/api/agents/assistant/models")
+
+    assert screen.status_code == 200 and usable.status_code == 200
+    for body in (screen.json(), usable.json()):
+        by_id = models_by_id(body)
+        assert {i: (by_id[i]["pricing"], by_id[i]["cost"]) for i in PRICING_CASES} == PRICING_CASES
+    assert [m["id"] for m in usable.json()["models"]] == list(PRICING_CASES)
 
 
 def test_catalog_states_with_only_claude_configured(world: World) -> None:

@@ -42,16 +42,26 @@ describe('lib/models', () => {
   })
 
   it('formats cost per million tokens (input / output)', () => {
-    expect(formatCost({ input_usd_per_mtok: 3, output_usd_per_mtok: 15 })).toBe(
-      '3 $ / 15 $ par million de tokens (entrée / sortie)',
-    )
-    expect(formatCost({ input_usd_per_mtok: 0.5, output_usd_per_mtok: 1.25 })).toBe(
-      '0,5 $ / 1,25 $ par million de tokens (entrée / sortie)',
-    )
+    const perToken = (input: number, output: number) =>
+      formatCost({
+        pricing: 'per_token',
+        cost: { input_usd_per_mtok: input, output_usd_per_mtok: output },
+      })
+    expect(perToken(3, 15)).toBe('3 $ / 15 $ par million de tokens (entrée / sortie)')
+    expect(perToken(0.5, 1.25)).toBe('0,5 $ / 1,25 $ par million de tokens (entrée / sortie)')
   })
 
   it('formats a platform-hosted model without per-token billing', () => {
-    expect(formatCost(null)).toBe('Hébergé par la plateforme, sans facturation au token')
+    expect(formatCost({ pricing: 'platform', cost: null })).toBe(
+      'Hébergé par la plateforme, sans facturation au token',
+    )
+  })
+
+  it('an unconfirmed price is not communicated, without any figure', () => {
+    // FR-1 amended (decision of 2026-11-29, review M1).
+    expect(formatCost({ pricing: 'unconfirmed', cost: null })).toBe('Prix non communiqué')
+    // Defensive: a published price without its figures is not invented.
+    expect(formatCost({ pricing: 'per_token', cost: null })).toBe('Prix non communiqué')
   })
 
   it('destination sentence per destination', () => {

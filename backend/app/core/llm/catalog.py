@@ -21,6 +21,11 @@ Provider = Literal["anthropic", "google_genai", "openai", "ollama"]
 Capability = Literal["tools", "streaming", "reasoning"]
 ModelStatus = Literal["available", "provider_not_configured", "retired"]
 DataDestination = Literal["anthropic", "google", "openai", "platform"]
+# How the price of a model is shown (FR-1, amended 2026-11-29 after review M1): a published price
+# read on the provider's official pricing page and dated ("per_token", with its `cost`); a price
+# not confirmed yet ("unconfirmed": « prix non communiqué », no figure at all); a model hosted by
+# the platform, without per-token billing ("platform").
+ModelPricing = Literal["per_token", "unconfirmed", "platform"]
 GenerationSetting = Literal[
     "temperature", "thinking_budget", "thinking_disabled", "forced_tool_choice"
 ]
@@ -44,7 +49,8 @@ class ModelEntry:
     capabilities: frozenset[Capability]
     context_window: int
     max_output_tokens: int
-    cost: ModelCost | None  # None: hosted by the platform, no per-token billing
+    pricing: ModelPricing
+    cost: ModelCost | None  # set for "per_token" only: never a figure that is not confirmed
     data_destination: DataDestination
     refused_settings: frozenset[GenerationSetting]
     # Provider-specific reasoning level fixed by the platform. Not for Claude (`LLM_EFFORT`).
@@ -52,6 +58,13 @@ class ModelEntry:
     retired: bool = False
     # SDK retries on the SAME model; None = the SDK's default. At Google it counts TOTAL attempts.
     max_retries: int | None = None
+
+    def __post_init__(self) -> None:
+        if (self.pricing == "per_token") != (self.cost is not None):
+            raise ValueError(
+                f"{self.id}: a cost is given for a published price (pricing='per_token') and only "
+                f"for it, not for pricing={self.pricing!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -101,6 +114,7 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             max_output_tokens=128_000,
             # Anthropic first-party price, from the Claude API reference (cached 2026-11-03),
             # read on 2026-11-26.
+            pricing="per_token",
             cost=ModelCost(input_usd_per_mtok=4.0, output_usd_per_mtok=20.0),
             data_destination="anthropic",
             # Opus 5.5 rejects (HTTP 400) temperature, budget_tokens, thinking disabled and a
@@ -117,9 +131,10 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             capabilities=frozenset({"tools", "streaming", "reasoning"}),
             context_window=1_048_576,
             max_output_tokens=65_536,
-            # TO CONFIRM (« à confirmer »): pricing page not consulted at implementation
-            # (2026-11-26); to be checked on Google's Gemini API pricing page.
-            cost=ModelCost(input_usd_per_mtok=0.5, output_usd_per_mtok=3.0),
+            # Not shown until read on Google's official pricing page and dated (decision of
+            # 2026-11-29, review M1).
+            pricing="unconfirmed",
+            cost=None,
             data_destination="google",
             # `thinking_level` is fixed: a thinking budget is incompatible with it.
             refused_settings=frozenset({"thinking_budget"}),
@@ -136,9 +151,10 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             capabilities=frozenset({"tools", "streaming", "reasoning"}),
             context_window=1_050_000,
             max_output_tokens=128_000,
-            # TO CONFIRM (« à confirmer »): pricing page not consulted at implementation
-            # (2026-11-26); to be checked on OpenAI's API pricing page.
-            cost=ModelCost(input_usd_per_mtok=1.25, output_usd_per_mtok=10.0),
+            # Not shown until read on OpenAI's official pricing page and dated (decision of
+            # 2026-11-29, review M1).
+            pricing="unconfirmed",
+            cost=None,
             data_destination="openai",
             # GPT-5 reasoning models refuse a temperature with a reasoning effort above `none`.
             refused_settings=frozenset({"temperature"}),
@@ -155,6 +171,7 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             capabilities=frozenset({"streaming"}),
             context_window=16_384,  # `num_ctx`, fixed by the platform (CPU-friendly)
             max_output_tokens=8_192,
+            pricing="platform",
             cost=None,
             data_destination="platform",
             refused_settings=frozenset(),

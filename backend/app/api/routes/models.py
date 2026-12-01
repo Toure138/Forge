@@ -45,6 +45,7 @@ def catalog_model(entry: ModelEntry, settings: Settings) -> CatalogModel:
         description=entry.description,
         capabilities=sorted(entry.capabilities),
         context_window=entry.context_window,
+        pricing=entry.pricing,
         cost=None if cost is None else ModelCost(**vars(cost)),
         data_destination=entry.data_destination,
         status=model_status(entry, settings),

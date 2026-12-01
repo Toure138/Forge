@@ -106,7 +106,11 @@ class ModelEntry:
     capabilities: frozenset[Capability]
     context_window: int
     max_output_tokens: int
-    cost: ModelCost | None          # None: hosted by the platform, no per-token billing
+    # Amended 2026-12-01 (T045, review M1): three cases. "per_token": price read on the official
+    # page and dated, `cost` set; "unconfirmed": « prix non communiqué », `cost` None;
+    # "platform": hosted by the platform, `cost` None. `__post_init__` refuses any other pairing.
+    pricing: Literal["per_token", "unconfirmed", "platform"]
+    cost: ModelCost | None          # set for "per_token" only
     data_destination: DataDestination
     refused_settings: frozenset[GenerationSetting]
     reasoning: str | bool | None    # provider-specific level, fixed by the platform (not for Claude: LLM_EFFORT)
@@ -258,7 +262,8 @@ class CatalogModel(BaseModel):
     description: str
     capabilities: list[Capability]        # sorted
     context_window: int
-    cost: ModelCost | None                # null: hosted by the platform, no per-token billing
+    pricing: ModelPricing                 # "per_token" | "unconfirmed" | "platform" (T045, 2026-12-01)
+    cost: ModelCost | None                # non-null for "per_token" only (validated)
     data_destination: DataDestination
     status: ModelStatus
 
@@ -357,7 +362,7 @@ Miroir exact : `ModelProvider`, `ModelCapability`, `ModelStatus`, `DataDestinati
 
 ## Frontend
 
-- **`lib/models.ts`** (nouveau) : libellés français des fournisseurs (« Anthropic », « Google », « OpenAI », « Local (Ollama) »), des destinations (« Vos messages sont envoyés à Google. » / « Vos messages restent sur l'infrastructure de la plateforme. »), des capacités, des états, et format du coût (« 3 $ / 15 $ par million de tokens (entrée / sortie) » ou « Hébergé par la plateforme, sans facturation au token »). Miroir des `Literal` du backend (un test compare les listes).
+- **`lib/models.ts`** (nouveau) : libellés français des fournisseurs (« Anthropic », « Google », « OpenAI », « Local (Ollama) »), des destinations (« Vos messages sont envoyés à Google. » / « Vos messages restent sur l'infrastructure de la plateforme. »), des capacités, des états, et format du coût (« 3 $ / 15 $ par million de tokens (entrée / sortie) », « Hébergé par la plateforme, sans facturation au token » ou, depuis T045 (2026-12-01), « Prix non communiqué »). Miroir des `Literal` du backend (un test compare les listes).
 - **`lib/errors.ts`** : `model_not_allowed` (« Ce modèle n'est pas autorisé dans votre organisation. »), `conversation_model_unavailable` (« Le modèle de cette conversation n'est plus utilisable. Démarrez une nouvelle conversation. »), `conversation_model_fixed`, `default_model_unavailable` (« Le modèle par défaut de votre organisation est indisponible. Choisissez un autre modèle ou contactez un administrateur. »), `no_usable_model`, `model_unavailable` (« Le modèle est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle. », complété par le nom du modèle dans le chat), `model_not_available` (écran Modèles).
 - **Chat** (`features/chat/`) :
   - `useUsableModels(orgId, agent)` : `GET /agents/{name}/models`, rechargé à chaque nouvelle conversation (bouton « Nouveau »).

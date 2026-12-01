@@ -1,6 +1,7 @@
 """Provider error classification (spec 003, T005; plan « Erreurs de fournisseur », amended
 2025-11-25): `ModelError` subclass, then `ollama.ResponseError` by status, then the native
-exception of the `__cause__` / `__context__` chain (`TimeoutError`, `ConnectionError`). The text
+exception of the `__cause__` / `__context__` chain (`TimeoutError`, `ConnectionError`), only
+when the chain also holds an exception of a provider client's transport (review m1). The text
 of an exception is never read."""
 
 import socket
@@ -193,6 +194,68 @@ def test_classify_transport_errors(module: Any, kind: str, expected: str, mute_p
     assert classify_provider_error(exc) == expected
     # Raised again by a graph node: still classified.
     assert classify_provider_error(_chained(lambda: exc, lambda: RuntimeError("node"))) == expected
+
+
+def _from_module(module: str, native: BaseException) -> BaseException:
+    """An exception of a class defined in `module`, raised from `native` (a synthetic stand-in for
+    a library's exception, without importing the library)."""
+    cls = type("TransportError", (Exception,), {"__module__": module})
+    return _chained(lambda: native, lambda: cls("transport"))
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ConnectionError("tool"),
+        ConnectionRefusedError("tool"),
+        ConnectionResetError("tool"),
+        TimeoutError("tool"),
+        TimeoutError("tool"),
+        _chained(lambda: ConnectionRefusedError("tool"), lambda: RuntimeError("tool node")),
+        _chained(lambda: TimeoutError("tool"), lambda: ValueError("tool node"), implicit=True),
+        _from_module("httpx_tool", ConnectionRefusedError("look-alike module")),
+        _from_module("myhttpx", TimeoutError("look-alike module")),
+    ],
+    ids=[
+        "connection",
+        "refused",
+        "reset",
+        "timeout",
+        "socket-timeout",
+        "refused-in-chain",
+        "timeout-in-context",
+        "look-alike-module-httpx_tool",
+        "look-alike-module-myhttpx",
+    ],
+)
+def test_native_error_without_provider_transport_is_not_a_provider_error(
+    exc: BaseException,
+) -> None:
+    """Review m1: a native `ConnectionError` / `TimeoutError` alone (a tool of the agent, an
+    internal deadline) is an agent error. Only one raised under a provider client's transport is
+    a provider failure."""
+    assert classify_provider_error(exc) is None
+
+
+@pytest.mark.parametrize(
+    "module",
+    ["httpx", "httpcore", "httpx2", "httpcore2", "anthropic", "openai", "google.genai", "ollama"],
+)
+@pytest.mark.parametrize(
+    ("native", "expected"),
+    [(ConnectionRefusedError, "connection"), (TimeoutError, "timeout")],
+    ids=["connection", "timeout"],
+)
+def test_native_error_under_provider_transport_is_classified(
+    module: str, native: type[OSError], expected: str
+) -> None:
+    """The transport of the provider clients (and their submodules, `httpx._transports`…): the
+    native exception under it gives the category, as in `test_classify_transport_errors`."""
+    assert classify_provider_error(_from_module(module, native("native"))) == expected
+    submodule = _from_module(f"{module}._transport", native("native"))
+    assert classify_provider_error(submodule) == expected
+    wrapped = _chained(lambda: submodule, lambda: RuntimeError("graph node"))
+    assert classify_provider_error(wrapped) == expected
 
 
 @pytest.mark.parametrize(

@@ -77,6 +77,7 @@ export const OPUS_MODEL: CatalogModel = {
   description: "Modèle le plus capable d'Anthropic, pour le raisonnement et les agents.",
   capabilities: ['reasoning', 'streaming', 'tools'],
   context_window: 1_000_000,
+  pricing: 'per_token',
   cost: { input_usd_per_mtok: 4, output_usd_per_mtok: 20 },
   data_destination: 'anthropic',
   status: 'available',
@@ -88,7 +89,8 @@ export const GEMINI_MODEL: CatalogModel = {
   display_name: 'Gemini 3.5 Flash',
   description: "Modèle rapide de Google, avec réflexion et appels d'outils.",
   context_window: 1_048_576,
-  cost: { input_usd_per_mtok: 0.5, output_usd_per_mtok: 3 },
+  pricing: 'unconfirmed', // not confirmed on the official pricing page yet (review M1)
+  cost: null,
   data_destination: 'google',
 }
 /** Acme's initial state (FR-9): the platform default only. */

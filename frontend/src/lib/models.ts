@@ -4,9 +4,9 @@
  * mirror of backend/app/schemas/models.py): `tsc` refuses a missing value.
  */
 import type {
+  CatalogModel,
   DataDestination,
   ModelCapability,
-  ModelCost,
   ModelProvider,
   ModelRef,
   ModelStatus,
@@ -42,12 +42,23 @@ export const DESTINATION_SENTENCES: Readonly<Record<DataDestination, string>> = 
 const PRICE = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
 const COUNT = new Intl.NumberFormat('fr-FR')
 
-/** Indicative cost; `null` is a model hosted by the platform. */
-export function formatCost(cost: ModelCost | null): string {
-  if (cost === null) return 'Hébergé par la plateforme, sans facturation au token'
-  const input = PRICE.format(cost.input_usd_per_mtok)
-  const output = PRICE.format(cost.output_usd_per_mtok)
-  return `${input} $ / ${output} $ par million de tokens (entrée / sortie)`
+/**
+ * Indicative cost (FR-1): the published price, « Prix non communiqué » while it is not confirmed
+ * (never a figure), or a model hosted by the platform.
+ */
+export function formatCost({ pricing, cost }: Pick<CatalogModel, 'pricing' | 'cost'>): string {
+  switch (pricing) {
+    case 'platform':
+      return 'Hébergé par la plateforme, sans facturation au token'
+    case 'unconfirmed':
+      return 'Prix non communiqué'
+    case 'per_token': {
+      if (cost === null) return 'Prix non communiqué'
+      const input = PRICE.format(cost.input_usd_per_mtok)
+      const output = PRICE.format(cost.output_usd_per_mtok)
+      return `${input} $ / ${output} $ par million de tokens (entrée / sortie)`
+    }
+  }
 }
 
 export function formatContextWindow(tokens: number): string {
