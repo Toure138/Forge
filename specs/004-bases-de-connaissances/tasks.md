@@ -875,3 +875,10 @@ Points trouvés en découpant. Le plan n'a pas été modifié ; chacun est à va
 ## Journal
 
 Notes d'implémentation, écarts au plan, décisions prises en cours de route (avec date).
+
+- 2026-12-01 : **Découpage validé par l'utilisateur** (« OUI suis d'accord », sur les quatre propositions de l'orchestrateur). Décisions :
+  - **Seuil disque (T001, RP1)** : arrêt si l'espace libre de C passe sous **10 Go**. Espace libre mesuré avant la phase 1 : 104,8 Go.
+  - **RP8 (T042)** : le corps de `PUT /organization/models` fait foi ; `confidential_model_ids` y est toujours envoyé explicitement. La règle « un modèle plateforme autorisé entre d'office » ne s'applique qu'à la migration et à la création d'une organisation ; l'interface précoche le modèle.
+  - **RP12 (T018)** : le PDF protégé par mot de passe est généré par les tests avec `pypdf`, en **dépendance de développement seulement** (`uv add --dev pypdf`) ; aucun fichier fourni par l'utilisateur.
+  - **RP19** : l'ADR-0005 reste « proposé » pendant l'implémentation (T001 et T002 peuvent l'amender) ; son acceptation est proposée à la revue (T078).
+
