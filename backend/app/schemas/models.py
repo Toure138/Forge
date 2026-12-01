@@ -26,6 +26,9 @@ Provider = Literal["anthropic", "google_genai", "openai", "ollama"]
 Capability = Literal["tools", "streaming", "reasoning"]
 ModelStatus = Literal["available", "provider_not_configured", "retired"]
 DataDestination = Literal["anthropic", "google", "openai", "platform"]
+# FR-1 (amended 2026-11-29, review M1): a published price ("per_token", with its `cost`), a price
+# not communicated yet ("unconfirmed", no figure), a model hosted by the platform ("platform").
+ModelPricing = Literal["per_token", "unconfirmed", "platform"]
 
 # "<provider>:<model name>"; the model name may contain a colon (`ollama:qwen3:1.7b`). Bounded, so
 # that an id sent by a client (and journaled when refused) stays short and printable.
@@ -51,9 +54,16 @@ class CatalogModel(BaseModel):
     description: str  # in French, shown as is (plan R12)
     capabilities: list[Capability]  # sorted
     context_window: int
-    cost: ModelCost | None  # null: hosted by the platform, no per-token billing
+    pricing: ModelPricing
+    cost: ModelCost | None  # non-null for "per_token" only
     data_destination: DataDestination
     status: ModelStatus
+
+    @model_validator(mode="after")
+    def _cost_only_for_published_price(self) -> Self:
+        if (self.pricing == "per_token") != (self.cost is not None):
+            raise ValueError("cost is given for pricing 'per_token', and only for it")
+        return self
 
 
 class OrganizationModel(CatalogModel):

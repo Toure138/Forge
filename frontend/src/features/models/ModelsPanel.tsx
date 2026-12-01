@@ -145,7 +145,7 @@ function ModelRow({
       <td className={cell}>{STATUS_LABELS[model.status]}</td>
       <td className={cell}>{model.capabilities.map((c) => CAPABILITY_LABELS[c]).join(', ')}</td>
       <td className={`${cell} whitespace-nowrap`}>{formatContextWindow(model.context_window)}</td>
-      <td className={cell}>{formatCost(model.cost)}</td>
+      <td className={cell}>{formatCost(model)}</td>
       <td className={cell}>{DESTINATION_SENTENCES[model.data_destination]}</td>
       <td className={cell}>
         <input

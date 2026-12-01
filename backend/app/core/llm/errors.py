@@ -1,13 +1,17 @@
 """Provider error classification (spec 003, FR-26; plan « Erreurs de fournisseur », P12, amended
-2025-11-25 after the T001 spike; ADR-0004 point 2).
+2026-11-25 after the T001 spike; ADR-0004 point 2).
 
 Order, over the exception and its `__cause__` / `__context__` chain (bounded depth, cycles cut):
 
 1. a subclass of `langchain_core.exceptions.ModelError` (Anthropic, Google, OpenAI integrations);
 2. `ollama.ResponseError`, by HTTP status;
 3. the native exception of the chain: `TimeoutError` -> `timeout`, `ConnectionError` ->
-   `connection`. This covers `httpx` (Ollama) and `httpx2` (Gemini: `langchain-google-genai`
-   does not wrap transport errors), without importing `httpx2`.
+   `connection`, ONLY when the chain also holds an exception of a provider client's transport
+   (`httpx`, `httpcore`, `httpx2`, `httpcore2`, or the `anthropic`, `openai`, `google.genai`,
+   `ollama` SDKs), recognized by the module of its class (review m1). This covers `httpx`
+   (Ollama) and `httpx2` (Gemini: `langchain-google-genai` does not wrap transport errors),
+   without importing `httpx2`. A native exception alone (a tool of the agent that fails on the
+   network, an internal deadline) is an agent error.
 
 Only types and the HTTP status are read, never the text of an exception: it may hold a key.
 """
@@ -45,6 +49,18 @@ ProviderErrorCategory = Literal[
 
 MAX_CHAIN_DEPTH: Final = 16
 
+# Top-level packages of the provider clients' transport (their submodules included).
+_TRANSPORT_PACKAGES: Final = (
+    "httpx",
+    "httpcore",
+    "httpx2",
+    "httpcore2",
+    "anthropic",
+    "openai",
+    "google.genai",
+    "ollama",
+)
+
 _MODEL_ERRORS: Final[dict[type[ModelError], ProviderErrorCategory]] = {
     ModelAuthenticationError: "authentication",
     ModelPermissionDeniedError: "permission",
@@ -77,6 +93,8 @@ def classify_provider_error(exc: BaseException) -> ProviderErrorCategory | None:
     for item in chain:
         if isinstance(item, ollama.ResponseError):
             return _OLLAMA_STATUS.get(item.status_code, "provider_error")
+    if not any(_from_provider_transport(item) for item in chain):
+        return None
     for item in chain:
         # `TimeoutError` first: both are `OSError`, and neither is the other's subclass.
         if isinstance(item, TimeoutError):
@@ -84,6 +102,12 @@ def classify_provider_error(exc: BaseException) -> ProviderErrorCategory | None:
         if isinstance(item, ConnectionError):
             return "connection"
     return None
+
+
+def _from_provider_transport(exc: BaseException) -> bool:
+    """Whether the class of `exc` comes from a provider client's transport (module name only)."""
+    module = type(exc).__module__
+    return any(module == pkg or module.startswith(f"{pkg}.") for pkg in _TRANSPORT_PACKAGES)
 
 
 def _chain(exc: BaseException) -> Iterator[BaseException]:

@@ -14,6 +14,7 @@ const OPUS: OrganizationModel = {
   description: "Modèle le plus capable d'Anthropic.",
   capabilities: ['reasoning', 'streaming', 'tools'],
   context_window: 1_000_000,
+  pricing: 'per_token',
   cost: { input_usd_per_mtok: 4, output_usd_per_mtok: 20 },
   data_destination: 'anthropic',
   status: 'available',
@@ -27,7 +28,9 @@ const GEMINI: OrganizationModel = {
   display_name: 'Gemini 3.5 Flash',
   description: 'Modèle rapide de Google.',
   context_window: 1_048_576,
-  cost: { input_usd_per_mtok: 0.5, output_usd_per_mtok: 3 },
+  // Not confirmed on the official pricing pages yet (review M1): no figure.
+  pricing: 'unconfirmed',
+  cost: null,
   data_destination: 'google',
   allowed: false,
   is_default: false,
@@ -38,7 +41,8 @@ const GPT: OrganizationModel = {
   provider: 'openai',
   display_name: 'GPT-5.5',
   description: "Modèle de raisonnement d'OpenAI.",
-  cost: { input_usd_per_mtok: 1.25, output_usd_per_mtok: 10 },
+  pricing: 'unconfirmed',
+  cost: null,
   data_destination: 'openai',
   status: 'provider_not_configured',
   allowed: false,
@@ -52,6 +56,7 @@ const QWEN: OrganizationModel = {
   description: 'Modèle local.',
   capabilities: ['streaming', 'tools'],
   context_window: 16_384,
+  pricing: 'platform',
   cost: null,
   data_destination: 'platform',
   allowed: false,
@@ -102,6 +107,11 @@ describe('ModelsPanel', () => {
     expect(qwen).toHaveTextContent('Hébergé par la plateforme, sans facturation au token')
     expect(qwen).toHaveTextContent("Vos messages restent sur l'infrastructure de la plateforme.")
     expect(row(/GPT-5.5/)).toHaveTextContent('Fournisseur non configuré')
+    // FR-1 amended (review M1): an unconfirmed price is not communicated, without any figure.
+    for (const name of [/Gemini 3.5 Flash/, /GPT-5.5/]) {
+      expect(row(name)).toHaveTextContent('Prix non communiqué')
+      expect(row(name)).not.toHaveTextContent('$')
+    }
     expect(allow('Claude Opus 5.5')).toBeChecked()
     expect(byDefault('Claude Opus 5.5')).toBeChecked()
     expect(callsTo(spy, 'GET /api/organization/models')[0].headers.get('X-Organization-Id')).toBe(

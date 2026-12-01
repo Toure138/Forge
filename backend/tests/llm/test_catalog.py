@@ -15,7 +15,7 @@ from langchain_openai import ChatOpenAI
 
 from app.core.config import Settings
 from app.core.llm import PLATFORM_CATALOG, Catalog, ModelEntry, model_status
-from app.core.llm.catalog import provider_configured
+from app.core.llm.catalog import ModelCost, provider_configured
 
 PROVIDER_ENV = (
     "ANTHROPIC_API_KEY",
@@ -82,12 +82,16 @@ def test_platform_catalog_has_each_provider_and_opus_default() -> None:
         assert entry.context_window > 0 and 0 < entry.max_output_tokens <= entry.context_window
         assert entry.data_destination
         if entry.provider == "ollama":
-            assert entry.cost is None  # hosted by the platform, no per-token billing
+            assert entry.pricing == "platform"  # hosted by the platform, no per-token billing
             assert entry.data_destination == "platform"
         else:
+            assert entry.pricing in ("per_token", "unconfirmed")
+            assert entry.data_destination != "platform"
+        if entry.pricing == "per_token":
             assert entry.cost is not None
             assert entry.cost.input_usd_per_mtok > 0 and entry.cost.output_usd_per_mtok > 0
-            assert entry.data_destination != "platform"
+        else:
+            assert entry.cost is None
         assert not entry.retired
 
 
@@ -151,6 +155,38 @@ def test_local_model_is_declared_without_tools() -> None:
     tool calls until a live test proves otherwise."""
     entry = PLATFORM_CATALOG.require("ollama:qwen3:1.7b")
     assert entry.capabilities == frozenset({"streaming"})
+
+
+def test_only_confirmed_prices_are_in_the_catalog() -> None:
+    """FR-1 amended (decision of 2026-11-29, review M1): a price is shown only once read on the
+    provider's official pricing page and dated. Gemini 3.5 Flash and GPT-5.5: « prix non
+    communiqué », no figure at all; Claude Opus 5.5 keeps its checked price; the local model is
+    hosted by the platform."""
+    assert {e.id: (e.pricing, e.cost) for e in PLATFORM_CATALOG.entries} == {
+        "anthropic:claude-opus-5-5": (
+            "per_token",
+            ModelCost(input_usd_per_mtok=4.0, output_usd_per_mtok=20.0),
+        ),
+        "google_genai:gemini-3.5-flash": ("unconfirmed", None),
+        "openai:gpt-5.5": ("unconfirmed", None),
+        "ollama:qwen3:1.7b": ("platform", None),
+    }
+
+
+@pytest.mark.parametrize(
+    ("pricing", "cost"),
+    [
+        ("per_token", None),
+        ("unconfirmed", ModelCost(input_usd_per_mtok=1.0, output_usd_per_mtok=2.0)),
+        ("platform", ModelCost(input_usd_per_mtok=1.0, output_usd_per_mtok=2.0)),
+    ],
+    ids=["per_token-without-cost", "unconfirmed-with-cost", "platform-with-cost"],
+)
+def test_entry_cost_must_agree_with_pricing(pricing: str, cost: ModelCost | None) -> None:
+    """An entry cannot carry a figure for a price that is not published, nor lack one for a
+    published price: the catalog refuses it when it is written."""
+    with pytest.raises(ValueError, match="cost"):
+        dataclasses.replace(PLATFORM_CATALOG.entries[0], pricing=pricing, cost=cost)
 
 
 def test_catalog_is_immutable() -> None:

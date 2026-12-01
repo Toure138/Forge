@@ -30,7 +30,10 @@ def test_test_catalog_covers_providers_states_and_capabilities() -> None:
     assert [e.id for e in entries if e.retired] == ["anthropic:claude-retired-test"]
     no_tools = [e for e in entries if "tools" not in e.capabilities]
     assert [e.id for e in no_tools] == ["ollama:local-notools"]
-    assert no_tools[0].provider == "ollama" and no_tools[0].cost is None
+    assert no_tools[0].provider == "ollama" and no_tools[0].pricing == "platform"
+    # The three pricing cases (FR-1 amended, review M1).
+    assert {e.pricing for e in entries} == {"per_token", "unconfirmed", "platform"}
+    assert TEST_CATALOG.require("openai:gpt-test").pricing == "unconfirmed"
     assert TEST_CATALOG.require("ollama:local-test").capabilities >= {"tools"}
     statuses = {model_status(e, _settings()) for e in entries}
     assert statuses == {"available", "retired"}

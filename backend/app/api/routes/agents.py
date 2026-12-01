@@ -29,12 +29,13 @@ POST /agents/{name}/stream  -> Server-Sent Events:
     event: error     data: {"code": "model_unavailable"|"agent_error", "message": generic}
     event: done      data: {}
 
-An exception while the agent runs (constitution VIII) is logged on `forge.agents` with the agent,
-the organization, the user and the model, never the user's message; the client only gets a
-generic message, never the exception's text. A provider failure (`classify_provider_error`,
-FR-26) is « model temporarily unavailable »: 503 `model_unavailable` for `invoke`, an `error`
-event with `code: "model_unavailable"` for `stream`, logged without the exception's text. Any
-other exception is an agent error: 500 `agent_error`, or `code: "agent_error"`.
+An exception while the agent's graph is built or runs (constitution VIII, review m2) is logged on
+`forge.agents` with the agent, the organization, the user and the model, never the user's
+message; the client only gets a generic message, never the exception's text. A provider failure
+(`classify_provider_error`, FR-26) is « model temporarily unavailable »: 503 `model_unavailable`
+for `invoke`, an `error` event with `code: "model_unavailable"` for `stream`, logged without the
+exception's text. Any other exception is an agent error: 500 `agent_error`, or
+`code: "agent_error"`.
 """
 
 import json
@@ -302,8 +303,10 @@ async def invoke(
     # Committed and connection released before the model runs: no connection held, no row (session,
     # conversation) locked while it answers.
     await db.release()
-    agent = _registry(request).get(name, run.entry)
     try:
+        # Built inside the error handling: a graph that cannot be built for the decided model is
+        # an agent error, logged and journaled like any other (review m2).
+        agent = _registry(request).get(name, run.entry)
         result = await agent.ainvoke(
             {"messages": [{"role": "user", "content": body.message}]}, config=run.config
         )
@@ -336,7 +339,7 @@ async def stream(
     # Database work done here, before the response: the generator below never touches `db` (the
     # usage log is written by a transaction of its own, after the run).
     run = await _prepare(name, body, db, clock, request, "stream")
-    agent = _registry(request).get(name, run.entry)
+    registry = _registry(request)
     metadata = {"thread_id": str(run.thread_id), "model": model_ref(run.entry).model_dump()}
 
     async def events() -> AsyncIterator[dict[str, str]]:
@@ -347,6 +350,9 @@ async def stream(
         try:
             yield _sse("metadata", metadata)
             try:
+                # Built inside the error handling (review m2): a graph that cannot be built is an
+                # `error` event `agent_error`, journaled like any other failure of the run.
+                agent = registry.get(name, run.entry)
                 async for msg, meta in agent.astream(
                     {"messages": [{"role": "user", "content": body.message}]},
                     config=run.config,

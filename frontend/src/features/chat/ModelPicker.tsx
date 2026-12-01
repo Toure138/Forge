@@ -82,7 +82,7 @@ function ModelDetails({ model }: { model: CatalogModel }) {
       <p>{model.description}</p>
       <p>Fournisseur : {PROVIDER_LABELS[model.provider]}</p>
       <p>{DESTINATION_SENTENCES[model.data_destination]}</p>
-      <p>Coût indicatif : {formatCost(model.cost)}</p>
+      <p>Coût indicatif : {formatCost(model)}</p>
     </div>
   )
 }

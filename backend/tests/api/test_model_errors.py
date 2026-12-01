@@ -12,11 +12,14 @@ from typing import Any
 
 import pytest
 from langchain_core.exceptions import ModelConnectionError
+from langchain_core.messages import AIMessage
 
+from app.agents.assistant.tools import get_current_time
 from tests.api.test_conversations import sse_events
 from tests.api.test_model_choice import (
     GEMINI_REF,
     MODEL_NOT_ALLOWED,
+    NonStreamingModels,
     answer,
     assert_refused_before_anything,
     ids,
@@ -207,3 +210,66 @@ def test_provider_failure_reported_as_unavailable(
     for forbidden in (PROVIDER_TEXT, "gmn-eu-7", "canary-google", CAROLE_MESSAGE, "FR76"):
         assert forbidden not in logged
         assert forbidden not in caplog.text
+
+
+# --- review m1: a network failure of a TOOL is not a provider failure ---
+
+TOOL_TEXT = "tool backend kb-eu-2 refused the connection"
+AGENT_ERROR = {"code": "agent_error", "message": "The agent encountered an error."}
+
+
+@pytest.mark.parametrize("native", [ConnectionRefusedError, TimeoutError])
+@pytest.mark.parametrize("mode", ["invoke", "stream"])
+def test_tool_network_error_is_an_agent_error(
+    world: World,
+    mode: str,
+    native: type[OSError],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Review m1 (FR-26): the model asks for a tool, and the tool fails on the network with a
+    native `ConnectionError` / `TimeoutError`. The model is fine: Carole gets the generic agent
+    error, not « model temporarily unavailable »; the log and the usage entry say `agent_error`."""
+
+    def unreachable() -> str:
+        raise native(TOOL_TEXT)
+
+    monkeypatch.setattr(get_current_time, "func", unreachable)
+    tool_call = AIMessage(
+        content="", tool_calls=[{"name": "get_current_time", "args": {}, "id": "call_1"}]
+    )
+    # Not streaming: the fake model drops the tool calls of a streamed message (Journal, T027).
+    models = NonStreamingModels(by_model={CLAUDE: [tool_call, "Jamais atteint"]})
+    carole = world.client_as(world.carole, world.acme, models=models)
+    caplog.set_level(logging.DEBUG)
+
+    response = run(carole, CAROLE_MESSAGE, mode=mode)
+
+    if mode == "invoke":
+        assert response.status_code == 500
+        assert response.json() == AGENT_ERROR
+    else:
+        assert response.status_code == 200
+        events = sse_events(response.text)
+        assert [name for name, _ in events] == ["metadata", "tool", "error", "done"]
+        assert events[2] == ("error", AGENT_ERROR)
+    assert TOOL_TEXT not in response.text and "kb-eu-2" not in response.text
+    assert models.calls == [CLAUDE]
+
+    [record] = [r for r in caplog.records if r.name == "forge.agents"]
+    assert record.levelno == logging.ERROR
+    assert getattr(record, "model_error", None) is None
+    assert record.exc_info is not None and isinstance(record.exc_info[1], native)
+    assert getattr(record, "agent_error", None) == {
+        "agent": "assistant",
+        "mode": mode,
+        "organization_id": str(world.acme),
+        "user_id": str(world.carole.id),
+        "model_id": CLAUDE,
+        "provider": "anthropic",
+    }
+    [entry] = [e for e in world.audit(world.acme) if e["action"] == "agent.run"]
+    assert (entry["outcome"], entry["details"]) == (
+        "error",
+        {"model_id": CLAUDE, "provider": "anthropic", "mode": mode, "result": "agent_error"},
+    )

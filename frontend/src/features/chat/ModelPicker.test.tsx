@@ -15,6 +15,7 @@ const OPUS: CatalogModel = {
   description: "Modèle le plus capable d'Anthropic.",
   capabilities: ['reasoning', 'streaming', 'tools'],
   context_window: 1_000_000,
+  pricing: 'per_token',
   cost: { input_usd_per_mtok: 4, output_usd_per_mtok: 20 },
   data_destination: 'anthropic',
   status: 'available',
@@ -25,7 +26,9 @@ const GEMINI: CatalogModel = {
   provider: 'google_genai',
   display_name: 'Gemini 3.5 Flash',
   description: 'Modèle rapide de Google.',
-  cost: { input_usd_per_mtok: 0.5, output_usd_per_mtok: 3 },
+  // Not confirmed on the official pricing page yet (review M1): no figure.
+  pricing: 'unconfirmed',
+  cost: null,
   data_destination: 'google',
 }
 const QWEN: CatalogModel = {
@@ -35,6 +38,7 @@ const QWEN: CatalogModel = {
   display_name: 'Qwen3 1.7B (local)',
   description: 'Modèle local.',
   capabilities: ['streaming', 'tools'],
+  pricing: 'platform',
   cost: null,
   data_destination: 'platform',
 }
@@ -99,6 +103,16 @@ describe('ModelPicker', () => {
     )
     expect(details()).toHaveTextContent('Hébergé par la plateforme, sans facturation au token')
     expect(details()).not.toHaveTextContent('Anthropic')
+  })
+
+  it('an unconfirmed price is shown as not communicated, without any figure', async () => {
+    mockFetch({ 'GET /api/agents/assistant/models': json(usable([OPUS, GEMINI], GEMINI.id)) })
+    render(<Harness />)
+    await screen.findByRole('combobox', { name: 'Modèle' })
+
+    expect(details()).toHaveTextContent('Vos messages sont envoyés à Google.')
+    expect(details()).toHaveTextContent('Coût indicatif : Prix non communiqué')
+    expect(details()).not.toHaveTextContent('$')
   })
 
   it('a single model is shown without a select', async () => {
