@@ -22,7 +22,7 @@ from tests.api.test_model_rules import CLAUDE, GEMINI, LOCAL, OPENAI
 from tests.conftest import client_for, settings_for_tests
 from tests.factories import World
 from tests.fakes.catalog import TEST_CATALOG, TEST_KEYS
-from tests.fakes.models import FakeModels
+from tests.fakes.models import FakeModels, fake_models
 from tests.fakes.provider_server import FakeProviderServer
 
 KEYS = tuple(TEST_KEYS.values())
@@ -124,3 +124,20 @@ def test_provider_keys_never_leak(world: World, caplog: pytest.LogCaptureFixture
     assert {r.model_error["category"] for r in model_errors} == {"authentication"}  # type: ignore[attr-defined]
     assert_no_key("audit log", json.dumps(world.audit(world.acme), default=str))
     assert_no_key("audit log", json.dumps(world.audit(world.globex), default=str))
+
+
+def test_embedding_service_key_is_redacted(caplog: pytest.LogCaptureFixture) -> None:
+    """Spec 004 (amended after T001): `EMBEDDING_SERVICE_KEY` is masked in `forge.agents` and
+    `forge.security` with no new code: the filter of spec 003 takes every `SecretStr`."""
+    key = "canary-embedding-service-5e2a9c7d1f3b"
+    caplog.set_level(logging.INFO)
+    app = create_app(fake_models(), settings=settings_for_tests(embedding_service_key=key))
+    with client_for(app):
+        for name in ("forge.agents", "forge.security"):
+            logging.getLogger(name).error("challenge failed with %s", f"key={key}")
+    records = [r for r in caplog.records if r.name in ("forge.agents", "forge.security")]
+    assert len(records) == 2
+    for record in records:
+        assert key not in record.getMessage()
+        assert "key=[redacted]" in record.getMessage()
+    assert key not in caplog.text

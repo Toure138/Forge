@@ -5,11 +5,20 @@ module level, so an older `.env` must not break every import. A missing value is
 clear message where it is needed (at startup for the database, at login for Google).
 """
 
+import ipaddress
 from functools import lru_cache
-from typing import Literal, Self
+from pathlib import Path
+from typing import Any, Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# backend/app/core/config.py -> the repository root. The default storage directories live under
+# `<repo>/data/` (git-ignored), whatever the working directory.
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DATA_DIR = REPO_ROOT / "data"
+# The embedding service's HMAC key (spec 004, P20): at least this many characters.
+EMBEDDING_SERVICE_KEY_MIN_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -17,6 +26,8 @@ class Settings(BaseSettings):
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",
         extra="ignore",
+        # A refused value (a key too short, say) never appears in the validation error.
+        hide_input_in_errors=True,
     )
 
     app_name: str = "Forge"
@@ -63,12 +74,89 @@ class Settings(BaseSettings):
     invitation_ttl_days: int = Field(default=7, gt=0)
     login_request_ttl_minutes: int = Field(default=10, gt=0)
 
+    # --- Knowledge bases (spec 004) ---
+    # The ingestion worker connects as `forge_worker` (subject to RLS); optional at import, like
+    # `DATABASE_URL`. `TEST_DATABASE_WORKER_URL` is read by the tests only (`tests/conftest.py`).
+    database_worker_url: str | None = None
+    # Originals, staging area of the uploads, local models (Docling, bge-m3).
+    originals_dir: Path = DATA_DIR / "originals"
+    staging_dir: Path = DATA_DIR / "staging"
+    local_models_dir: Path = DATA_DIR / "models"
+    # Platform limits (FR-17), set by the operator; every one is checked before any reading.
+    upload_max_file_bytes: int = Field(default=104_857_600, gt=0)  # 100 MiB
+    upload_max_files: int = Field(default=500, gt=0)
+    read_max_pages: int = Field(default=1_000, gt=0)
+    read_max_uncompressed_bytes: int = Field(default=1_073_741_824, gt=0)  # 1 GiB
+    read_max_archive_entries: int = Field(default=10_000, gt=0)
+    read_timeout_seconds: int = Field(default=3_600, gt=0)
+    # Storage quota of an organization (FR-18): the sum of its originals.
+    organization_storage_quota_bytes: int = Field(default=10_737_418_240, gt=0)  # 10 GiB
+    # Ingestion worker.
+    ingestion_max_attempts: int = Field(default=3, gt=0)
+    ingestion_lease_seconds: int = Field(default=120, gt=0)
+    ingestion_poll_seconds: int = Field(default=2, gt=0)
+    reader_recycle_after: int = Field(default=50, gt=0)
+    """The reading child is replaced after this many documents."""
+    reader_idle_seconds: int = Field(default=300, gt=0)
+    """The reading child stops after this long without a document (amended after T001)."""
+    # Chunking (tokens of the embedding model).
+    chunk_max_tokens: int = Field(default=400, gt=0)
+    chunk_overlap_tokens: int = Field(default=50, ge=0)
+    # Search and RAG agent.
+    rag_top_k: int = Field(default=8, gt=0)
+    rag_max_knowledge_bases: int = Field(default=10, gt=0)
+    rag_history_turns: int = Field(default=10, gt=0)
+    search_max_results: int = Field(default=20, gt=0)
+    # Embedding model, pinned to a revision (FR-32).
+    embedding_model: str = "BAAI/bge-m3"
+    embedding_model_revision: str = "5617a9f61b028005a4858fdac845db406aefb181"
+    # Embedding service (P20, amended after T001): the only process that holds bge-m3. It
+    # listens on the loopback; the API and the worker authenticate with an HMAC challenge on
+    # `EMBEDDING_SERVICE_KEY` (a secret of `.env`, masked in the logs like every `SecretStr`).
+    embedding_service_host: str = "127.0.0.1"
+    embedding_service_port: int = Field(default=8001, gt=0, le=65_535)
+    embedding_service_key: SecretStr | None = Field(
+        default=None, min_length=EMBEDDING_SERVICE_KEY_MIN_LENGTH
+    )
+    embedding_query_timeout_seconds: float = Field(default=10, gt=0)
+    """How long the API waits for the vector of a question."""
+
+    @field_validator("embedding_service_key", mode="before")
+    @classmethod
+    def _empty_key_is_absent(cls, value: Any) -> Any:
+        # `EMBEDDING_SERVICE_KEY=` (empty) in `.env` means "not set", as for the provider keys.
+        return None if value == "" else value
+
+    @field_validator("embedding_service_host")
+    @classmethod
+    def _loopback_only(cls, value: str) -> str:
+        # An IP literal: "localhost" is a name, which may resolve elsewhere (or to ::1 first).
+        try:
+            loopback = ipaddress.ip_address(value).is_loopback
+        except ValueError:
+            loopback = False
+        if not loopback:
+            raise ValueError(
+                "EMBEDDING_SERVICE_HOST must be a loopback IP address such as 127.0.0.1 "
+                "(the embedding service receives the texts of every organization)."
+            )
+        return value
+
     @model_validator(mode="after")
     def _secure_cookies_in_prod(self) -> Self:
         if self.environment == "prod" and not self.cookie_secure:
             raise ValueError(
                 "COOKIE_SECURE must be true when ENVIRONMENT=prod "
                 "(session cookies must never travel over plain http)."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _overlap_smaller_than_chunk(self) -> Self:
+        if self.chunk_overlap_tokens >= self.chunk_max_tokens:
+            raise ValueError(
+                "CHUNK_OVERLAP_TOKENS must be smaller than CHUNK_MAX_TOKENS "
+                "(otherwise the chunker would never move forward)."
             )
         return self
 
