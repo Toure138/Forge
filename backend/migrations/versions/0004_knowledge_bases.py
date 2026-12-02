@@ -19,6 +19,34 @@ Part 1 (T005): knowledge bases and their members.
   forgotten revocation fails instead of passing silently. Deleting a base deletes its members.
 - `audit_events`: target types `knowledge_base` and `document`.
 
+Part 2 (T006): models permitted for confidential bases (FR-53).
+
+- `organizations.confidential_model_ids text[] NOT NULL`, a subset of `allowed_model_ids`
+  (`ck_organizations_confidential_models`). The value of an existing row depends on that row (its
+  allowed models whose data stay on the platform, i.e. the local `ollama:` ones), which a DEFAULT
+  cannot express: the column is filled by an UPDATE, with FORCE ROW LEVEL SECURITY lifted for
+  that UPDATE only, inside this revision's transaction. ALTER TABLE takes an ACCESS EXCLUSIVE
+  lock, held until the commit: no other session ever sees the table unforced. The migration cannot
+  read the catalog (code): it recognizes local models by their id prefix, `LOCAL_MODEL_PREFIX`;
+  `tests/llm/test_catalog.py::test_migration_confidential_rule_matches_catalog` keeps the prefix
+  and `data_destination == "platform"` equivalent. New organizations get theirs from the code
+  (`services.organizations.create`), no DEFAULT is left.
+
+Part 3 (T007): documents, ingestion jobs and the claim function (plan P1, P16).
+
+- `documents`: per base, no two documents with the same name key or the same content (FR-21,
+  AC-28: per base, never across bases); a closed status and media type; a closed error reason,
+  given exactly when the document is in error (FR-28). Deleting a base deletes its documents.
+- `ingestion_jobs`: one per document, created by the API in the upload's transaction (FR-20);
+  deleting a document deletes its job (a worker holding it sees its lease renewal match no row).
+- Policies: forge_app (documents: SELECT, INSERT, DELETE; jobs: INSERT only) and forge_worker
+  (documents: SELECT, UPDATE; jobs: SELECT, UPDATE, DELETE; audit_events: INSERT), both bound to
+  the organization of the context; forge_dispatcher: every job (SELECT, UPDATE), and nothing else.
+- `app_claim_ingestion_job(p_now, p_lease_seconds, p_max_attempts)`: SECURITY DEFINER, owned by
+  forge_dispatcher (NOLOGIN, no BYPASSRLS), EXECUTE for forge_worker only. The worker calls it
+  without an organization context and gets identifiers only; it then works under the job's
+  organization. `p_now` is the worker's injected clock, never the database's `now()`.
+
 Every new table, in this same revision: `organization_id`, ENABLE + FORCE ROW LEVEL SECURITY, a
 policy TO forge_app (USING and WITH CHECK) and its grants (plan « RLS et droits »). forge_worker
 and forge_dispatcher have nothing on these two tables.
@@ -96,6 +124,205 @@ AUDIT_TARGET_TYPES_0003 = "'organization', 'member', 'invitation', 'agent'"
 AUDIT_TARGET_TYPES_0004 = f"{AUDIT_TARGET_TYPES_0003}, 'knowledge_base', 'document'"
 
 
+# --- Part 2: models permitted for confidential bases ------------------------------------------
+
+# Models whose data stay on the platform (catalog `data_destination == "platform"`).
+LOCAL_MODEL_PREFIX = "ollama:"
+CONFIDENTIAL_CHECK = "ck_organizations_confidential_models"
+
+
+def _add_confidential_model_ids() -> None:
+    op.execute("ALTER TABLE organizations ADD COLUMN confidential_model_ids text[]")
+    # forge_owner owns the table and has no policy on it: under FORCE it would update no row.
+    op.execute("ALTER TABLE organizations NO FORCE ROW LEVEL SECURITY")
+    op.execute(
+        "UPDATE organizations SET confidential_model_ids = ARRAY("
+        "SELECT m FROM unnest(allowed_model_ids) WITH ORDINALITY AS a(m, n) "
+        f"WHERE starts_with(m, '{LOCAL_MODEL_PREFIX}') ORDER BY n)"
+    )
+    op.execute("ALTER TABLE organizations FORCE ROW LEVEL SECURITY")
+    op.execute("ALTER TABLE organizations ALTER COLUMN confidential_model_ids SET NOT NULL")
+    op.execute(
+        f"ALTER TABLE organizations ADD CONSTRAINT {CONFIDENTIAL_CHECK} "
+        "CHECK (confidential_model_ids <@ allowed_model_ids)"
+    )
+
+
+def _drop_confidential_model_ids() -> None:
+    op.execute(f"ALTER TABLE organizations DROP CONSTRAINT {CONFIDENTIAL_CHECK}")
+    op.execute("ALTER TABLE organizations DROP COLUMN confidential_model_ids")
+
+
+# --- Part 3: documents, ingestion jobs and the claim function ---------------------------------
+
+MEDIA_TYPES = "'pdf', 'docx', 'pptx', 'xlsx', 'png', 'jpeg', 'tiff', 'txt', 'md', 'csv', 'html'"
+DOCUMENT_STATUSES = "'pending', 'processing', 'indexed', 'error'"
+DOCUMENT_ERROR_REASONS = (
+    "'password_protected', 'unreadable', 'no_text', 'too_long', 'dangerous_content', "
+    "'timeout', 'internal_error'"
+)
+
+DOCUMENT_TABLES = {
+    "documents": f"""
+        CREATE TABLE documents (
+            id uuid NOT NULL,
+            organization_id uuid NOT NULL,
+            knowledge_base_id uuid NOT NULL,
+            name text NOT NULL,
+            name_key text NOT NULL,
+            media_type text NOT NULL,
+            size_bytes bigint NOT NULL,
+            sha256 text NOT NULL,
+            status text NOT NULL,
+            error_reason text,
+            page_count integer,
+            uploaded_by uuid NOT NULL,
+            created_at timestamptz NOT NULL,
+            updated_at timestamptz NOT NULL,
+            indexed_at timestamptz,
+            CONSTRAINT pk_documents PRIMARY KEY (id),
+            CONSTRAINT uq_documents_organization_id_id UNIQUE (organization_id, id),
+            CONSTRAINT uq_documents_knowledge_base_id_name_key UNIQUE (knowledge_base_id, name_key),
+            CONSTRAINT uq_documents_knowledge_base_id_sha256 UNIQUE (knowledge_base_id, sha256),
+            CONSTRAINT fk_documents_organization_id_knowledge_bases
+                FOREIGN KEY (organization_id, knowledge_base_id)
+                REFERENCES knowledge_bases (organization_id, id) ON DELETE CASCADE,
+            CONSTRAINT fk_documents_uploaded_by_users
+                FOREIGN KEY (uploaded_by) REFERENCES users (id),
+            CONSTRAINT ck_documents_name_length CHECK (char_length(name) BETWEEN 1 AND 255),
+            CONSTRAINT ck_documents_media_type CHECK (media_type IN ({MEDIA_TYPES})),
+            CONSTRAINT ck_documents_status CHECK (status IN ({DOCUMENT_STATUSES})),
+            CONSTRAINT ck_documents_error_reason CHECK (
+                (status = 'error') = (error_reason IS NOT NULL)
+                AND (error_reason IS NULL OR error_reason IN ({DOCUMENT_ERROR_REASONS}))
+            ),
+            CONSTRAINT ck_documents_size_bytes CHECK (size_bytes >= 0),
+            CONSTRAINT ck_documents_sha256 CHECK (sha256 ~ '^[0-9a-f]{{64}}$'),
+            CONSTRAINT ck_documents_page_count CHECK (page_count IS NULL OR page_count >= 0)
+        )
+    """,
+    "ingestion_jobs": """
+        CREATE TABLE ingestion_jobs (
+            id uuid NOT NULL,
+            organization_id uuid NOT NULL,
+            document_id uuid NOT NULL,
+            attempts integer NOT NULL,
+            lease_token uuid,
+            lease_expires_at timestamptz,
+            created_at timestamptz NOT NULL,
+            CONSTRAINT pk_ingestion_jobs PRIMARY KEY (id),
+            CONSTRAINT uq_ingestion_jobs_document_id UNIQUE (document_id),
+            CONSTRAINT fk_ingestion_jobs_organization_id_documents
+                FOREIGN KEY (organization_id, document_id)
+                REFERENCES documents (organization_id, id) ON DELETE CASCADE,
+            CONSTRAINT ck_ingestion_jobs_attempts CHECK (attempts >= 0),
+            CONSTRAINT ck_ingestion_jobs_lease
+                CHECK ((lease_token IS NULL) = (lease_expires_at IS NULL))
+        )
+    """,
+}
+DOCUMENT_INDEXES = (
+    # The documents of a base, newest first (pagination `before`).
+    "CREATE INDEX ix_documents_knowledge_base_id_created_at_id "
+    "ON documents (knowledge_base_id, created_at DESC, id)",
+    # Jobs never reserved, oldest first (plan: partial index on the free jobs; a job whose lease
+    # expired is found by the same query, the queue being short).
+    "CREATE INDEX ix_ingestion_jobs_created_at_id ON ingestion_jobs (created_at, id) "
+    "WHERE lease_expires_at IS NULL",
+)
+# Plan « RLS et droits ».
+DOCUMENT_APP_GRANTS = {
+    "documents": "SELECT, INSERT, DELETE",  # the worker changes them; deleting cascades
+    "ingestion_jobs": "INSERT",  # enqueued with its document; never read nor reserved by the API
+}
+WORKER_GRANTS = {
+    "documents": "SELECT, UPDATE",
+    "ingestion_jobs": "SELECT, UPDATE, DELETE",
+}
+
+CLAIM_FUNCTION = (
+    "app_claim_ingestion_job(p_now timestamptz, p_lease_seconds integer, p_max_attempts integer)"
+)
+CLAIM_SIGNATURE = "app_claim_ingestion_job(timestamptz, integer, integer)"
+# The oldest free job (never reserved, or whose lease expired strictly before `p_now`), across
+# organizations; SKIP LOCKED: a job being reserved by another worker is skipped, never waited
+# for. `p_now` is the worker's injected clock (never `now()`). Identifiers and counters only;
+# `p_max_attempts` is not read here: the worker decides on `attempts` (plan « Worker »).
+CLAIM_DEFINITION = """
+    RETURNS TABLE (job_id uuid, organization_id uuid, document_id uuid, attempts integer,
+                   lease_token uuid)
+    LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public
+    AS $$
+        UPDATE public.ingestion_jobs AS j
+           SET attempts = j.attempts + 1,
+               lease_token = gen_random_uuid(),
+               lease_expires_at = p_now + make_interval(secs => p_lease_seconds)
+         WHERE j.id = (SELECT f.id FROM public.ingestion_jobs AS f
+                       WHERE f.lease_expires_at IS NULL OR f.lease_expires_at < p_now
+                       ORDER BY f.created_at, f.id
+                       FOR UPDATE SKIP LOCKED
+                       LIMIT 1)
+        RETURNING j.id, j.organization_id, j.document_id, j.attempts, j.lease_token
+    $$"""
+
+
+def _protect_for_worker(table: str, grants: str) -> None:
+    """The organization policy TO forge_worker (who works under the job's organization)."""
+    op.execute(
+        f"CREATE POLICY worker_org_isolation ON {table} TO forge_worker "
+        f"USING ({ORG_POLICY}) WITH CHECK ({ORG_POLICY})"
+    )
+    op.execute(f"GRANT {grants} ON {table} TO forge_worker")
+
+
+def _create_documents_and_jobs() -> None:
+    for ddl in DOCUMENT_TABLES.values():
+        op.execute(ddl)
+    for ddl in DOCUMENT_INDEXES:
+        op.execute(ddl)
+    for table, grants in DOCUMENT_APP_GRANTS.items():
+        _protect(table, grants)
+    for table, grants in WORKER_GRANTS.items():
+        _protect_for_worker(table, grants)
+    # forge_dispatcher: every job, SELECT and UPDATE only, reached through the claim function.
+    op.execute(
+        "CREATE POLICY dispatcher_claim ON ingestion_jobs TO forge_dispatcher "
+        "USING (true) WITH CHECK (true)"
+    )
+    op.execute("GRANT SELECT, UPDATE ON ingestion_jobs TO forge_dispatcher")
+    # The worker's audit entries (`document.rejected_dangerous`): INSERT only, in its job's
+    # organization (plan « RLS et droits », `audit_events`).
+    op.execute(
+        "CREATE POLICY worker_org_isolation ON audit_events FOR INSERT TO forge_worker "
+        f"WITH CHECK ({ORG_POLICY})"
+    )
+    op.execute("GRANT INSERT ON audit_events TO forge_worker")
+
+    # ALTER ... OWNER TO needs the new owner to have CREATE on the schema: granted for the
+    # hand-over only, then revoked (as 0002 for forge_self_reader; forge_owner may SET ROLE
+    # forge_dispatcher, see initdb).
+    op.execute("GRANT CREATE ON SCHEMA public TO forge_dispatcher")
+    op.execute(f"CREATE FUNCTION {CLAIM_FUNCTION} {CLAIM_DEFINITION}")
+    # ACL first, while forge_owner still owns the function: after the hand-over its REVOKE
+    # would be a silent no-op. The ACL follows the new owner.
+    op.execute(f"REVOKE EXECUTE ON FUNCTION {CLAIM_SIGNATURE} FROM PUBLIC")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {CLAIM_SIGNATURE} TO forge_worker")
+    op.execute(f"ALTER FUNCTION {CLAIM_SIGNATURE} OWNER TO forge_dispatcher")
+    op.execute("REVOKE CREATE ON SCHEMA public FROM forge_dispatcher")
+
+
+def _drop_documents_and_jobs() -> None:
+    # The function belongs to forge_dispatcher: only its owner may drop it.
+    op.execute("SET ROLE forge_dispatcher")
+    op.execute(f"DROP FUNCTION {CLAIM_SIGNATURE}")
+    op.execute("RESET ROLE")
+    op.execute("DROP POLICY worker_org_isolation ON audit_events")
+    op.execute("REVOKE ALL ON audit_events FROM forge_worker")
+    # Policies, grants and indexes go with their tables.
+    for table in reversed(DOCUMENT_TABLES):
+        op.execute(f"DROP TABLE {table}")
+
+
 def _set_audit_target_types(values: str, *, not_valid: bool = False) -> None:
     suffix = " NOT VALID" if not_valid else ""
     op.execute(f"ALTER TABLE audit_events DROP CONSTRAINT {AUDIT_TARGET_TYPE_CHECK}")
@@ -124,9 +351,13 @@ def upgrade() -> None:
     for table, grants in KNOWLEDGE_BASE_APP_GRANTS.items():
         _protect(table, grants)
     _set_audit_target_types(AUDIT_TARGET_TYPES_0004)
+    _add_confidential_model_ids()
+    _create_documents_and_jobs()
 
 
 def downgrade() -> None:
+    _drop_documents_and_jobs()
+    _drop_confidential_model_ids()
     # Rows written since 0004 (target `knowledge_base` or `document`) may exist: the constraint
     # of 0003 comes back NOT VALID, enforced on new rows only (as in 0003's downgrade).
     _set_audit_target_types(AUDIT_TARGET_TYPES_0003, not_valid=True)

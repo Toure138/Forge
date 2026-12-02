@@ -16,6 +16,7 @@ from langchain_openai import ChatOpenAI
 from app.core.config import Settings
 from app.core.llm import PLATFORM_CATALOG, Catalog, ModelEntry, model_status
 from app.core.llm.catalog import ModelCost, provider_configured
+from tests.fakes.catalog import TEST_CATALOG
 
 PROVIDER_ENV = (
     "ANTHROPIC_API_KEY",
@@ -281,3 +282,25 @@ def test_migration_default_is_a_catalog_entry() -> None:
 
     assert migration.INITIAL_MODEL_ID in PLATFORM_CATALOG.ids
     assert PLATFORM_CATALOG.require(migration.INITIAL_MODEL_ID).provider == "anthropic"
+
+
+MIGRATION_0004 = Path(__file__).resolve().parents[2] / "migrations/versions/0004_knowledge_bases.py"
+
+
+@pytest.mark.parametrize(
+    "catalog", [PLATFORM_CATALOG, TEST_CATALOG], ids=["platform_catalog", "test_catalog"]
+)
+def test_migration_confidential_rule_matches_catalog(catalog: Catalog) -> None:
+    """Plan R18 (spec 004): migration 0004 cannot read the catalog (code), so it recognizes the
+    models whose data stay on the platform by their id prefix. For every entry: prefix ⇔
+    `data_destination == "platform"`, so the migration and the creation of an organization (which
+    reads the entry's destination) give the same models for confidential bases (FR-53)."""
+    spec = importlib.util.spec_from_file_location("migration_0004_knowledge_bases", MIGRATION_0004)
+    assert spec is not None and spec.loader is not None, MIGRATION_0004
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    prefix = migration.LOCAL_MODEL_PREFIX
+    assert prefix == "ollama:"
+    for entry in catalog.entries:
+        assert entry.id.startswith(prefix) == (entry.data_destination == "platform"), entry.id

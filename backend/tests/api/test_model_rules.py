@@ -55,6 +55,30 @@ ORGANIZATION_NOT_FOUND = {"code": "organization_not_found", "message": "Organiza
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
 
 
+@pytest.mark.parametrize(
+    ("llm_model", "confidential"),
+    [
+        pytest.param(LOCAL, [LOCAL], id="platform_default"),
+        pytest.param(OTHER_PLATFORM_DEFAULT, [], id="external_default"),
+    ],
+)
+def test_new_organization_confidential_default(
+    world: World, llm_model: str, confidential: list[str]
+) -> None:
+    """AC-63 (new organizations), FR-53 (spec 004): at creation, the platform default is
+    permitted for confidential bases if and only if its data stay on the platform (destination of
+    its catalog entry); a model sending data to a provider is not."""
+    client = world.client_as(world.alice, settings={"llm_model": llm_model})
+
+    response = client.post("/api/organizations", json={"name": "Initech"})
+
+    assert response.status_code == 201, response.text
+    org = uuid.UUID(response.json()["id"])
+    assert world.query(
+        org, "SELECT allowed_model_ids, confidential_model_ids FROM organizations"
+    ) == [{"allowed_model_ids": [llm_model], "confidential_model_ids": confidential}]
+
+
 def set_rules(world: World, org: uuid.UUID, allowed: list[str], default: str) -> None:
     world.execute(
         org,

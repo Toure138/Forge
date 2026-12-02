@@ -21,6 +21,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Identity,
     Index,
+    Integer,
     LargeBinary,
     MetaData,
     PrimaryKeyConstraint,
@@ -62,6 +63,30 @@ AUDIT_TARGET_TYPE_VALUES = (
 # `ROLE_VALUES`, checked by `tests/test_authz.py` from T019 on).
 KNOWLEDGE_BASE_LEVEL_VALUES = ("standard", "confidential")
 KNOWLEDGE_BASE_ROLE_VALUES = ("owner", "editor", "reader")
+# Documents (spec 004): mirror the literals of `app/schemas/documents.py` (T012).
+MEDIA_TYPE_VALUES = (
+    "pdf",
+    "docx",
+    "pptx",
+    "xlsx",
+    "png",
+    "jpeg",
+    "tiff",
+    "txt",
+    "md",
+    "csv",
+    "html",
+)
+DOCUMENT_STATUS_VALUES = ("pending", "processing", "indexed", "error")
+DOCUMENT_ERROR_REASON_VALUES = (
+    "password_protected",
+    "unreadable",
+    "no_text",
+    "too_long",
+    "dangerous_content",
+    "timeout",
+    "internal_error",
+)
 
 # Model rules of an organization (spec 003, FR-10): 1 to 50 allowed models, the default among them.
 MAX_ALLOWED_MODELS = 50
@@ -123,6 +148,10 @@ organizations = Table(
     # (FR-9); those of the organizations older than spec 003 were filled by migration 0003.
     Column("allowed_model_ids", ARRAY(Text), nullable=False),
     Column("default_model_id", Text, nullable=False),
+    # Models permitted for confidential bases (spec 004, FR-53, migration 0004), a subset of the
+    # allowed ones. No server default: written by `services.organizations` at creation (the
+    # platform default if its data stay on the platform); existing rows filled by 0004.
+    Column("confidential_model_ids", ARRAY(Text), nullable=False),
     # Names are NOT unique: a unique constraint would reveal that an organization exists (FR-16).
     CheckConstraint(
         "char_length(name) BETWEEN 1 AND 100 AND btrim(name) <> ''", name="name_length"
@@ -132,6 +161,7 @@ organizations = Table(
         "AND default_model_id = ANY (allowed_model_ids)",
         name="model_rules",
     ),
+    CheckConstraint("confidential_model_ids <@ allowed_model_ids", name="confidential_models"),
 )
 
 memberships = Table(
@@ -251,4 +281,84 @@ knowledge_base_members = Table(
     ),
     CheckConstraint(_in("role", KNOWLEDGE_BASE_ROLE_VALUES), name="role"),
     Index("ix_knowledge_base_members_organization_id_user_id", "organization_id", "user_id"),
+)
+
+documents = Table(
+    "documents",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("knowledge_base_id", Uuid, nullable=False),
+    # The name as given (FR-19): data, never a path; `name_key` = lower(NFC(name)), by the code.
+    Column("name", Text, nullable=False),
+    Column("name_key", Text, nullable=False),
+    Column("media_type", Text, nullable=False),
+    Column("size_bytes", BigInteger, nullable=False),
+    Column("sha256", Text, nullable=False),  # lowercase hexadecimal
+    Column("status", Text, nullable=False),
+    Column("error_reason", Text),
+    Column("page_count", Integer),
+    # Who uploaded it: a user (not a membership), so the document stays when they leave.
+    Column("uploaded_by", Uuid, ForeignKey("users.id"), nullable=False),
+    _ts("created_at"),
+    _ts("updated_at"),
+    _ts("indexed_at", nullable=True),
+    # Target of the composite foreign keys (jobs, chunks): a row that points at a document
+    # carries the document's organization.
+    UniqueConstraint("organization_id", "id"),
+    # FR-21, AC-28: duplicates are refused within a base, never across bases.
+    UniqueConstraint("knowledge_base_id", "name_key"),
+    UniqueConstraint("knowledge_base_id", "sha256"),
+    ForeignKeyConstraint(
+        ["organization_id", "knowledge_base_id"],
+        ["knowledge_bases.organization_id", "knowledge_bases.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint("char_length(name) BETWEEN 1 AND 255", name="name_length"),
+    CheckConstraint(_in("media_type", MEDIA_TYPE_VALUES), name="media_type"),
+    CheckConstraint(_in("status", DOCUMENT_STATUS_VALUES), name="status"),
+    # A closed reason (FR-28), given exactly when the document is in error.
+    CheckConstraint(
+        f"(status = 'error') = (error_reason IS NOT NULL) "
+        f"AND (error_reason IS NULL OR {_in('error_reason', DOCUMENT_ERROR_REASON_VALUES)})",
+        name="error_reason",
+    ),
+    CheckConstraint("size_bytes >= 0", name="size_bytes"),
+    CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256"),
+    CheckConstraint("page_count IS NULL OR page_count >= 0", name="page_count"),
+)
+# The documents of a base, newest first (pagination `before`).
+Index(
+    "ix_documents_knowledge_base_id_created_at_id",
+    documents.c.knowledge_base_id,
+    documents.c.created_at.desc(),
+    documents.c.id,
+)
+
+# Ingestion queue (plan P1): one job per document, created in the upload's transaction. Reserved
+# by the worker through `app_claim_ingestion_job` only (migration 0004, owner forge_dispatcher).
+ingestion_jobs = Table(
+    "ingestion_jobs",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("document_id", Uuid, nullable=False, unique=True),
+    Column("attempts", Integer, nullable=False),
+    Column("lease_token", Uuid),
+    _ts("lease_expires_at", nullable=True),
+    _ts("created_at"),
+    ForeignKeyConstraint(
+        ["organization_id", "document_id"],
+        ["documents.organization_id", "documents.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint("attempts >= 0", name="attempts"),
+    CheckConstraint("(lease_token IS NULL) = (lease_expires_at IS NULL)", name="lease"),
+    # Jobs never reserved, oldest first (an expired lease is found by the same query).
+    Index(
+        "ix_ingestion_jobs_created_at_id",
+        "created_at",
+        "id",
+        postgresql_where=text("lease_expires_at IS NULL"),
+    ),
 )

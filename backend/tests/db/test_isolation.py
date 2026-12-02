@@ -49,10 +49,14 @@ WRITES = {
     # Spec 004 (migration 0004).
     "knowledge_bases": Writes("name = 'hacked'", can_update=True, can_delete=True),
     "knowledge_base_members": Writes("role = 'reader'", can_update=True, can_delete=True),
+    # The API never changes a document (the worker does); it deletes it (with its job).
+    "documents": Writes("status = 'error'", can_update=False, can_delete=True),
 }
-assert WRITES.keys() == ORG_TABLES.keys()
+# `ingestion_jobs`: forge_app may only INSERT there, so these tests (which read) skip it; its
+# isolation is proven by `test_new_tables_leak[ingestion_jobs-app]` and `[…-worker]`.
+assert WRITES.keys() == ORG_TABLES.keys() - {"ingestion_jobs"}
 
-TABLES = sorted(ORG_TABLES)
+TABLES = sorted(WRITES)
 
 
 def org_values(conn: psycopg.Connection, table: str) -> list[uuid.UUID]:
@@ -290,39 +294,104 @@ def test_model_rules_cannot_be_written_into_other_org(
     assert_globex_rules_unchanged(two_orgs, pg_app)
 
 
+# --- Spec 004: models permitted for confidential bases (AC-78, FR-53, FR-64) -----------------
+# A third column of the rules (`organizations.confidential_model_ids`, migration 0004).
+
+LOCAL = "ollama:qwen3:1.7b"
+
+
+def confidential_rules(conn: psycopg.Connection) -> list[tuple[object, ...]]:
+    query = "SELECT id, confidential_model_ids FROM organizations ORDER BY id"
+    return conn.execute(query).fetchall()
+
+
+def test_unfiltered_queries_on_confidential_rules_stay_in_active_org(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection
+) -> None:
+    """In Acme's context, an unfiltered read of the confidential rules sees Acme's only, and an
+    unfiltered update (or one aimed at Globex) touches Acme's only."""
+    acme, globex = two_orgs.acme, two_orgs.globex
+    globex_confidential = [DEFAULT_MODEL_ID, LOCAL]
+    set_context(pg_app, org=globex, user=two_orgs.gina)
+    pg_app.execute(
+        "UPDATE organizations SET allowed_model_ids = %s, confidential_model_ids = %s",
+        ([DEFAULT_MODEL_ID, LOCAL], globex_confidential),
+    )
+    pg_app.commit()
+
+    set_context(pg_app, org=acme, user=two_orgs.alice)
+    assert confidential_rules(pg_app) == [(acme, [])]
+    cursor = pg_app.execute("UPDATE organizations SET confidential_model_ids = allowed_model_ids")
+    assert cursor.rowcount == 1  # Acme's row only
+    pg_app.commit()
+
+    set_context(pg_app, org=acme, user=two_orgs.alice)
+    aimed = pg_app.execute(
+        "UPDATE organizations SET confidential_model_ids = '{}' WHERE id = %s", (globex,)
+    )
+    assert aimed.rowcount == 0
+    assert confidential_rules(pg_app) == [(acme, [DEFAULT_MODEL_ID])]
+    pg_app.commit()
+
+    set_context(pg_app, org=globex, user=two_orgs.gina)
+    assert confidential_rules(pg_app) == [(globex, globex_confidential)]
+
+
 # --- Spec 004: leak test of each new table, per database role (AC-78, FR-64) ------------------
-# `app` = forge_app (the API). The worker role (`forge_worker`) joins with the tables it reaches
-# (migration 0004, parts 3 and 4).
+# `app` = forge_app (the API), `worker` = forge_worker (the ingestion worker, which works under
+# the organization of the job it processes).
 
 
 @dataclass(frozen=True)
 class Access:
-    """What a role is granted on a table, and a harmless unfiltered UPDATE (None: no UPDATE)."""
+    """What a role is granted on a table (plan « RLS et droits »), and a harmless unfiltered
+    UPDATE (None: no UPDATE)."""
 
     update_set: str | None
     can_insert: bool
     can_delete: bool
+    can_select: bool = True
 
 
 NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("knowledge_bases", "app"): Access("name = 'hacked'", can_insert=True, can_delete=True),
     ("knowledge_base_members", "app"): Access("role = 'reader'", can_insert=True, can_delete=True),
+    ("documents", "app"): Access(None, can_insert=True, can_delete=True),
+    ("documents", "worker"): Access("status = 'processing'", can_insert=False, can_delete=False),
+    ("ingestion_jobs", "app"): Access(None, can_insert=True, can_delete=False, can_select=False),
+    ("ingestion_jobs", "worker"): Access(
+        "attempts = attempts + 1", can_insert=False, can_delete=True
+    ),
 }
+ROLE_URLS = {"app": "TEST_DATABASE_URL", "worker": "TEST_DATABASE_WORKER_URL"}
 
 
 def role_connection(role: str) -> psycopg.Connection:
-    urls = {"app": "TEST_DATABASE_URL"}
-    return connect_test_database(urls[role])
+    return connect_test_database(ROLE_URLS[role])
 
 
 def globex_row(two_orgs: TwoOrgs, table: str) -> dict[str, object]:
-    """A row of `table` attached to Globex (its real base when the table needs one)."""
+    """A row of `table` attached to Globex (its real base or document when the table needs
+    one)."""
     row = org_row(table, two_orgs.globex, two_orgs.gina)
     if "knowledge_base_id" in row:
         row["knowledge_base_id"] = two_orgs.globex_kb
     if table == "knowledge_base_members":
         row["user_id"] = insert_globex_member(two_orgs)
+    if "document_id" in row:
+        row["document_id"] = insert_globex_document(two_orgs)  # one job per document
     return row
+
+
+def insert_globex_document(two_orgs: TwoOrgs) -> uuid.UUID:
+    """A second document in Globex's base (which has no ingestion job yet)."""
+    document = org_row(
+        "documents", two_orgs.globex, two_orgs.gina, knowledge_base_id=two_orgs.globex_kb
+    )
+    with role_connection("app") as conn:
+        set_context(conn, org=two_orgs.globex, user=two_orgs.gina)
+        insert(conn, "documents", document)
+    return document["id"]
 
 
 def insert_globex_member(two_orgs: TwoOrgs) -> uuid.UUID:
@@ -341,15 +410,24 @@ def test_new_tables_leak(two_orgs: TwoOrgs, table: str, role: str) -> None:
     access = NEW_TABLE_ACCESS[(table, role)]
     acme, globex = two_orgs.acme, two_orgs.globex
     to_globex = globex_row(two_orgs, table)
-    with role_connection(role) as conn:
-        set_context(conn, org=globex, user=two_orgs.gina)
-        globex_before = fingerprint(conn, table)
-        assert globex_before != []
-        conn.rollback()
+    # Globex's rows, as seen by a role that may read them (the worker for the jobs).
+    observer = role if access.can_select else "worker"
 
+    def globex_rows() -> list[tuple[object, ...]]:
+        with role_connection(observer) as reader:
+            set_context(reader, org=globex, user=two_orgs.gina)
+            return fingerprint(reader, table)
+
+    globex_before = globex_rows()
+    assert globex_before != []
+    with role_connection(role) as conn:
         # Read.
         set_context(conn, org=acme, user=two_orgs.alice)
-        assert org_values(conn, table) == [acme]
+        if access.can_select:
+            assert org_values(conn, table) == [acme]
+        else:
+            with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+                org_values(conn, table)
         conn.rollback()
 
         # Update and delete, unfiltered: Acme's row only, or refused when not granted.
@@ -380,9 +458,7 @@ def test_new_tables_leak(two_orgs: TwoOrgs, table: str, role: str) -> None:
             insert(conn, table, to_globex)
         conn.rollback()
 
-        set_context(conn, org=globex, user=two_orgs.gina)
-        assert fingerprint(conn, table) == globex_before
-        conn.rollback()
+    assert globex_rows() == globex_before
 
 
 def test_base_delete_cascades_to_its_members(two_orgs: TwoOrgs, pg_app: psycopg.Connection) -> None:
@@ -412,3 +488,74 @@ def test_membership_still_used_by_a_base_cannot_be_deleted(
     deleted = pg_app.execute("DELETE FROM memberships WHERE user_id = %s", (two_orgs.alice,))
     assert deleted.rowcount == 1
     pg_app.rollback()
+
+
+def test_worker_unfiltered_reads_stay_in_org(
+    two_orgs: TwoOrgs, pg_worker: psycopg.Connection
+) -> None:
+    """AC-36 (documents and jobs): the worker, under the organization of the job it processes,
+    reads and changes without any filter only that organization's documents and jobs; another
+    organization's document, named by its id, is not there; without a context, nothing is."""
+    documents = {two_orgs.acme: two_orgs.acme_document, two_orgs.globex: two_orgs.globex_document}
+    for org, document in documents.items():
+        other = next(d for o, d in documents.items() if o != org)
+        set_context(pg_worker, org=org)
+        rows = pg_worker.execute(
+            "SELECT d.organization_id, d.id, j.organization_id "
+            "FROM documents d JOIN ingestion_jobs j ON j.document_id = d.id"
+        ).fetchall()
+        assert rows == [(org, document, org)]
+        by_id = pg_worker.execute("SELECT id FROM documents WHERE id = %s", (other,))
+        assert by_id.fetchall() == []
+        assert pg_worker.execute("UPDATE documents SET status = 'processing'").rowcount == 1
+        aimed = pg_worker.execute(
+            "UPDATE documents SET status = 'processing' WHERE id = %s", (other,)
+        )
+        assert aimed.rowcount == 0
+        assert pg_worker.execute("UPDATE ingestion_jobs SET attempts = 1").rowcount == 1
+        pg_worker.rollback()
+
+    for table in ("documents", "ingestion_jobs"):
+        assert org_values(pg_worker, table) == [], table
+    pg_worker.rollback()
+
+
+def test_worker_audit_is_append_only_in_its_org(
+    two_orgs: TwoOrgs, pg_worker: psycopg.Connection, pg_app: psycopg.Connection
+) -> None:
+    """Plan « RLS et droits » (`audit_events`, forge_worker: INSERT only, for
+    `document.rejected_dangerous`): an entry of the job's organization is written; one attached to
+    another organization is refused; the worker reads, changes and deletes nothing."""
+    acme, globex = two_orgs.acme, two_orgs.globex
+    entry = {
+        "actor_user_id": None,
+        "action": "document.rejected_dangerous",
+        "target_type": "document",
+    }
+    set_context(pg_worker, org=acme)
+    acme_entry = org_row("audit_events", acme, two_orgs.alice, **entry)
+    acme_entry["target_id"] = str(two_orgs.acme_document)
+    insert(pg_worker, "audit_events", acme_entry)
+    pg_worker.commit()
+
+    set_context(pg_worker, org=acme)
+    with pytest.raises(errors.InsufficientPrivilege, match="row-level security"):
+        insert(pg_worker, "audit_events", org_row("audit_events", globex, two_orgs.gina, **entry))
+    pg_worker.rollback()
+    for statement in (
+        "SELECT * FROM audit_events",
+        "UPDATE audit_events SET action = 'hacked'",
+        "DELETE FROM audit_events",
+    ):
+        set_context(pg_worker, org=acme)
+        with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+            pg_worker.execute(statement)
+        pg_worker.rollback()
+
+    for org, expected in ((acme, [str(two_orgs.acme_document)]), (globex, [])):
+        set_context(pg_app, org=org, user=two_orgs.alice)
+        written = pg_app.execute(
+            "SELECT target_id FROM audit_events WHERE action = 'document.rejected_dangerous'"
+        )
+        assert [row[0] for row in written.fetchall()] == expected
+        pg_app.rollback()

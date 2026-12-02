@@ -179,12 +179,15 @@ class World:
         *,
         allowed_model_ids: Sequence[str] = (DEFAULT_MODEL_ID,),
         default_model_id: str | None = None,
+        confidential_model_ids: Sequence[str] | None = None,
     ) -> uuid.UUID:
         """An organization with its model rules: by default, the initial state of FR-9 (the
-        platform default of `settings_for_tests()` as sole allowed model and default)."""
+        platform default of `settings_for_tests()` as sole allowed model and default) and of
+        spec 004 FR-53 (the allowed local models are permitted for confidential bases)."""
         org = uuid.uuid4()
         row = {"id": org, "name": name, "created_at": self.now}
-        row |= organization_rules(tuple(allowed_model_ids), default_model_id)
+        confidential = None if confidential_model_ids is None else tuple(confidential_model_ids)
+        row |= organization_rules(tuple(allowed_model_ids), default_model_id, confidential)
         self._write(org, "organizations", row)
         return org
 

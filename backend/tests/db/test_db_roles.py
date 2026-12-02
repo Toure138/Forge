@@ -167,11 +167,19 @@ APP_PRIVILEGES = {
     # Spec 004, plan « RLS et droits » (migration 0004).
     "knowledge_bases": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "knowledge_base_members": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    # The API enqueues a job with its document; it can neither read nor reserve one.
+    "documents": {"SELECT", "INSERT", "DELETE"},
+    "ingestion_jobs": {"INSERT"},
 }
 # Spec 004: the worker and the dispatcher, table by table (plan « RLS et droits »). Nothing on
-# the bases and their members; documents, jobs, chunks and the audit come with 0004, parts 3-4.
-WORKER_PRIVILEGES: dict[str, set[str]] = {}
-DISPATCHER_PRIVILEGES: dict[str, set[str]] = {}
+# the bases and their members; chunks come with 0004, part 4.
+WORKER_PRIVILEGES: dict[str, set[str]] = {
+    "documents": {"SELECT", "UPDATE"},
+    "ingestion_jobs": {"SELECT", "UPDATE", "DELETE"},
+    "audit_events": {"INSERT"},  # `document.rejected_dangerous`, entry without actor
+}
+# Reached only through app_claim_ingestion_job, which it owns.
+DISPATCHER_PRIVILEGES: dict[str, set[str]] = {"ingestion_jobs": {"SELECT", "UPDATE"}}
 
 
 def unprotected_tables(conn: psycopg.Connection) -> list[str]:
@@ -342,10 +350,29 @@ def test_test_database_is_postgres_with_forced_rls(
 
 # --- T005: SECURITY DEFINER whitelist (forge_self_reader) ---------------------------------
 
+FROZEN_SEARCH_PATH = ["search_path=pg_catalog, public"]  # no hijack by a homonym
+SELF_READER_FUNCTION = (
+    "forge_self_reader",  # owner: NOLOGIN, no BYPASSRLS, its own read-only policies
+    FROZEN_SEARCH_PATH,
+    "s",  # STABLE
+    False,  # EXECUTE revoked from PUBLIC
+    True,  # EXECUTE granted to forge_app
+    False,  # not to forge_worker
+)
+# The whitelist (each one justified in its spec's plan).
 SECURITY_DEFINER_WHITELIST = {
-    "app_my_memberships",
-    "app_my_pending_invitations",
-    "app_my_invitation",
+    "app_my_memberships": SELF_READER_FUNCTION,
+    "app_my_pending_invitations": SELF_READER_FUNCTION,
+    "app_my_invitation": SELF_READER_FUNCTION,
+    # Spec 004 (plan P1, P16): the worker's job reservation, across organizations.
+    "app_claim_ingestion_job": (
+        "forge_dispatcher",  # owner: NOLOGIN, no BYPASSRLS, a policy on ingestion_jobs only
+        FROZEN_SEARCH_PATH,
+        "v",  # VOLATILE: it updates the job
+        False,  # EXECUTE revoked from PUBLIC
+        False,  # the API cannot reserve a job
+        True,  # the worker only
+    ),
 }
 
 
@@ -355,7 +382,8 @@ def security_definer_functions(conn: psycopg.Connection) -> dict[str, tuple[obje
         """
         SELECT p.proname, pg_get_userbyid(p.proowner), p.proconfig, p.provolatile,
                has_function_privilege('public', p.oid, 'EXECUTE'),
-               has_function_privilege('forge_app', p.oid, 'EXECUTE')
+               has_function_privilege('forge_app', p.oid, 'EXECUTE'),
+               has_function_privilege('forge_worker', p.oid, 'EXECUTE')
         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')
         """
@@ -373,16 +401,7 @@ def test_security_definer_functions_are_whitelisted(
         )
         assert "guard_probe" in security_definer_functions(pg_owner)
 
-    expected = (
-        "forge_self_reader",  # owner: NOLOGIN, no BYPASSRLS, its own read-only policies
-        ["search_path=pg_catalog, public"],  # frozen search_path: no hijack by a homonym
-        "s",  # STABLE
-        False,  # EXECUTE revoked from PUBLIC
-        True,  # EXECUTE granted to forge_app
-    )
-    assert security_definer_functions(pg_owner) == dict.fromkeys(
-        SECURITY_DEFINER_WHITELIST, expected
-    )
+    assert security_definer_functions(pg_owner) == SECURITY_DEFINER_WHITELIST
 
 
 def test_self_reader_is_read_only(migrated_db: object, pg_owner: psycopg.Connection) -> None:
@@ -407,3 +426,57 @@ def test_self_reader_is_read_only(migrated_db: object, pg_owner: psycopg.Connect
         """
     ).fetchall()
     assert sorted(policies) == [("invitations", "r"), ("memberships", "r"), ("organizations", "r")]
+
+
+# --- Spec 004, T007: forge_dispatcher, owner of the claim function only --------------------
+
+
+def test_dispatcher_only_touches_jobs(migrated_db: object, pg_owner: psycopg.Connection) -> None:
+    """P16: forge_dispatcher reaches `ingestion_jobs` (SELECT, UPDATE, through a policy of its
+    own) and nothing else; it owns the claim function and nothing else; it creates nothing."""
+    assert table_privileges(pg_owner, "forge_dispatcher") == {
+        "ingestion_jobs": {"SELECT", "UPDATE"}
+    }
+    assert column_privileges(pg_owner, "forge_dispatcher") == []
+    policies = pg_owner.execute(
+        """
+        SELECT c.relname, p.polcmd, pg_get_expr(p.polqual, p.polrelid),
+               pg_get_expr(p.polwithcheck, p.polrelid), cardinality(p.polroles)
+        FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+        WHERE 'forge_dispatcher'::regrole = ANY (p.polroles)
+        """
+    ).fetchall()
+    assert policies == [("ingestion_jobs", "*", "true", "true", 1)]
+
+    owned = pg_owner.execute(
+        """
+        SELECT 'class ' || relname FROM pg_class WHERE relowner = 'forge_dispatcher'::regrole
+        UNION ALL SELECT 'function ' || proname FROM pg_proc
+                  WHERE proowner = 'forge_dispatcher'::regrole
+        UNION ALL SELECT 'schema ' || nspname FROM pg_namespace
+                  WHERE nspowner = 'forge_dispatcher'::regrole
+        UNION ALL SELECT 'type ' || typname FROM pg_type
+                  WHERE typowner = 'forge_dispatcher'::regrole
+        """
+    ).fetchall()
+    assert owned == [("function app_claim_ingestion_job",)]
+    can_create = pg_owner.execute(
+        "SELECT has_schema_privilege('forge_dispatcher', 'public', 'CREATE')"
+    ).fetchone()
+    assert can_create == (False,)  # granted for the hand-over only, then revoked
+
+    # Under its identity (forge_owner may SET ROLE to it): the jobs, nothing else.
+    for statement in (
+        "SELECT id FROM documents",
+        "SELECT id FROM knowledge_bases",
+        "SELECT id FROM organizations",
+        "SELECT id FROM users",
+        "INSERT INTO ingestion_jobs (id) VALUES (gen_random_uuid())",
+        "DELETE FROM ingestion_jobs",
+        "INSERT INTO audit_events (organization_id) VALUES (gen_random_uuid())",
+    ):
+        with pg_owner.transaction(force_rollback=True):
+            pg_owner.execute("SET LOCAL ROLE forge_dispatcher")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+                pg_owner.execute(statement)
+    pg_owner.rollback()

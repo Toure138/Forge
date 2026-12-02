@@ -14,7 +14,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Response
 
-from app.api.dependencies import ClockDep, SettingsDep
+from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.auth.dependencies import Principal
 from app.core.authz import OrgContext, require, require_authenticated
 from app.db.context import RequestDbDep
@@ -65,10 +65,12 @@ async def create_organization(
     db: RequestDbDep,
     clock: ClockDep,
     settings: SettingsDep,
+    catalog: CatalogDep,
 ) -> OrganizationSummary:
     # The platform default at creation time (FR-9): validated against the catalog at startup.
+    # Its entry, because its data destination decides the confidential rule (spec 004, FR-53).
     organization = await organizations.create(
-        db, name=body.name, default_model_id=settings.llm_model, now=clock.now()
+        db, name=body.name, default_model=catalog.require(settings.llm_model), now=clock.now()
     )
     return _summary(organization)
 

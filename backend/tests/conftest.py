@@ -175,6 +175,17 @@ def pg_app() -> Iterator[psycopg.Connection]:
         conn.close()
 
 
+@pytest.fixture
+def pg_worker() -> Iterator[psycopg.Connection]:
+    """Connection to `forge_test` as `forge_worker` (the ingestion worker, spec 004: subject to
+    RLS, reserves jobs through `app_claim_ingestion_job` only)."""
+    conn = connect_test_database("TEST_DATABASE_WORKER_URL")
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
 def alembic_config() -> AlembicConfig:
     """Alembic config that migrates `forge_test` as `forge_owner` (not the dev database)."""
     url = database_url_from_env("TEST_DATABASE_OWNER_URL")

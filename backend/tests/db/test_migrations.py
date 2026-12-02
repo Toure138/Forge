@@ -22,7 +22,14 @@ from sqlalchemy import create_engine, pool
 
 from app.db.tables import metadata
 from tests.conftest import database_url_from_env
-from tests.db.conftest import insert, insert_user, org_row, organization_rules, set_context
+from tests.db.conftest import (
+    document_row,
+    insert,
+    insert_user,
+    org_row,
+    organization_rules,
+    set_context,
+)
 
 EXPECTED_TABLES = {
     "users",
@@ -36,6 +43,8 @@ EXPECTED_TABLES = {
     # Spec 004 (migration 0004).
     "knowledge_bases",
     "knowledge_base_members",
+    "documents",
+    "ingestion_jobs",
 }
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
@@ -107,6 +116,8 @@ def base_row(table: str) -> dict[str, Any]:
             "created_at": NOW,
             "updated_at": NOW,
         },
+        "documents": document_row(org, user),
+        "ingestion_jobs": org_row("ingestion_jobs", org, user),
     }
     return rows[table]
 
@@ -300,13 +311,10 @@ INVALID_RULES = {
 
 
 def organization(org: uuid.UUID, allowed: list[str], default: str) -> dict[str, Any]:
-    return {
-        "id": org,
-        "name": "Acme",
-        "created_at": NOW,
-        "allowed_model_ids": allowed,
-        "default_model_id": default,
-    }
+    """An `organizations` row with these rules (from 0004 on, with its confidential models)."""
+    return {"id": org, "name": "Acme", "created_at": NOW} | organization_rules(
+        tuple(allowed), default
+    )
 
 
 @pytest.mark.parametrize("case", sorted(INVALID_RULES))
@@ -379,6 +387,8 @@ MODEL_COLUMNS = {
     ("organizations", "allowed_model_ids"),
     ("organizations", "default_model_id"),
     ("conversations", "model_id"),
+    # Spec 004 (0004): filled for the existing rows by the migration, then given by the code.
+    ("organizations", "confidential_model_ids"),
 }
 
 
@@ -391,7 +401,8 @@ def test_rules_and_conversation_model_have_no_default(
         """
         SELECT table_name, column_name, column_default FROM information_schema.columns
         WHERE table_schema = 'public'
-          AND column_name IN ('allowed_model_ids', 'default_model_id', 'model_id')
+          AND column_name IN ('allowed_model_ids', 'default_model_id', 'model_id',
+                              'confidential_model_ids')
         """
     ).fetchall()
     assert {(table, column) for table, column, _ in defaults} == MODEL_COLUMNS
@@ -533,3 +544,205 @@ def test_0004_downgrade_keeps_audit_of_knowledge_bases(
     finally:
         pg_app.rollback()  # no lock held by forge_app while the migration runs
         alembic_command.upgrade(migrated_db, "head")
+
+
+# --- Spec 004: migration 0004 (2/4: models permitted for confidential bases) -----------------
+
+LOCAL_MODEL_ID = "ollama:qwen3:1.7b"
+
+
+def test_0004_confidential_defaults_for_existing_orgs(
+    clean_db: None,
+    migrated_db: AlembicConfig,
+    pg_app: psycopg.Connection,
+    pg_owner: psycopg.Connection,
+) -> None:
+    """AC-63 (existing organizations), FR-53: organizations created at revision 0003 get, as
+    models permitted for confidential bases, their allowed models whose data stay on the platform
+    (the local `ollama:` ones, in their order), and nothing else (not Claude)."""
+    mixed, external = uuid.uuid4(), uuid.uuid4()
+    rules = {
+        mixed: [INITIAL_MODEL_ID, LOCAL_MODEL_ID, OTHER_MODEL_ID, "ollama:other-local"],
+        external: [INITIAL_MODEL_ID, OTHER_MODEL_ID],
+    }
+    alembic_command.downgrade(migrated_db, "0003")
+    try:
+        alice = insert_user(pg_app, "Alice")
+        pg_app.commit()
+        for org, allowed in rules.items():
+            set_context(pg_app, org=org, user=alice)
+            # The columns of revision 0003 only.
+            row = {
+                "id": org,
+                "name": "Legacy",
+                "created_at": NOW,
+                "allowed_model_ids": allowed,
+                "default_model_id": INITIAL_MODEL_ID,
+            }
+            insert(pg_app, "organizations", row)
+            pg_app.commit()  # no lock held by forge_app while the migration runs
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+
+    expected = {mixed: [LOCAL_MODEL_ID, "ollama:other-local"], external: []}
+    for org, confidential in expected.items():
+        set_context(pg_app, org=org, user=alice)
+        rows = pg_app.execute("SELECT allowed_model_ids, confidential_model_ids FROM organizations")
+        assert rows.fetchall() == [(rules[org], confidential)]
+        pg_app.rollback()
+    # The fill lifted FORCE ROW LEVEL SECURITY inside the migration's transaction only.
+    forced = pg_owner.execute(
+        "SELECT relrowsecurity, relforcerowsecurity FROM pg_class "
+        "WHERE oid = 'organizations'::regclass"
+    ).fetchone()
+    assert forced == (True, True)
+
+
+CONFIDENTIAL_CHECK = "ck_organizations_confidential_models"
+
+
+def test_confidential_ids_must_be_subset_of_allowed(
+    clean_db: None, pg_app: psycopg.Connection
+) -> None:
+    """The database itself refuses a model permitted for confidential bases that is not allowed,
+    on INSERT and on UPDATE (either column), and a missing list. Any subset is accepted, the empty
+    list and an external model included (an Admin may permit Claude, AC-67)."""
+    org = uuid.uuid4()
+    both = [INITIAL_MODEL_ID, LOCAL_MODEL_ID]
+
+    set_context(pg_app, org=org)
+    refused = organization(org, [INITIAL_MODEL_ID], INITIAL_MODEL_ID)
+    with pytest.raises(errors.CheckViolation, match=CONFIDENTIAL_CHECK):
+        insert(pg_app, "organizations", refused | {"confidential_model_ids": [LOCAL_MODEL_ID]})
+    pg_app.rollback()
+
+    set_context(pg_app, org=org)
+    with pytest.raises(errors.NotNullViolation, match="confidential_model_ids"):
+        insert(pg_app, "organizations", refused | {"confidential_model_ids": None})
+    pg_app.rollback()
+
+    for confidential in ([], [LOCAL_MODEL_ID], [INITIAL_MODEL_ID], both):
+        set_context(pg_app, org=org)
+        row = organization(org, both, INITIAL_MODEL_ID) | {"confidential_model_ids": confidential}
+        insert(pg_app, "organizations", row)
+        stored = pg_app.execute("SELECT confidential_model_ids FROM organizations").fetchall()
+        assert stored == [(confidential,)]
+        pg_app.rollback()
+
+    set_context(pg_app, org=org)
+    row = organization(org, both, INITIAL_MODEL_ID) | {"confidential_model_ids": [LOCAL_MODEL_ID]}
+    insert(pg_app, "organizations", row)
+    pg_app.commit()
+    refusals: tuple[tuple[str, tuple[object, ...], type[Exception], str], ...] = (
+        (
+            "UPDATE organizations SET confidential_model_ids = %s",
+            ([OTHER_MODEL_ID],),
+            errors.CheckViolation,
+            CONFIDENTIAL_CHECK,
+        ),
+        # The local model leaves the allowed list but stays permitted: refused.
+        (
+            "UPDATE organizations SET allowed_model_ids = %s",
+            ([INITIAL_MODEL_ID],),
+            errors.CheckViolation,
+            CONFIDENTIAL_CHECK,
+        ),
+        (
+            "UPDATE organizations SET confidential_model_ids = NULL",
+            (),
+            errors.NotNullViolation,
+            "confidential_model_ids",
+        ),
+    )
+    for statement, params, error, message in refusals:
+        set_context(pg_app, org=org)
+        with pytest.raises(error, match=message):
+            pg_app.execute(statement, params)
+        pg_app.rollback()
+
+
+# --- Spec 004: migration 0004 (3/4: documents and ingestion jobs) ----------------------------
+
+MEDIA_TYPES = ("pdf", "docx", "pptx", "xlsx", "png", "jpeg", "tiff", "txt", "md", "csv", "html")
+ERROR_REASONS = (
+    "password_protected",
+    "unreadable",
+    "no_text",
+    "too_long",
+    "dangerous_content",
+    "timeout",
+    "internal_error",
+)
+# Each case: rows accepted, rows refused by a CHECK (schema `documents.py` of the plan, FR-28).
+DOCUMENT_CHECKS: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {
+    "status": (
+        [{"status": s} for s in ("pending", "processing", "indexed")]
+        + [{"status": "error", "error_reason": "unreadable"}],
+        [{"status": s} for s in ("done", "Pending", "")],
+    ),
+    # A closed reason, given exactly when the document is in error.
+    "error_reason": (
+        [{"status": "error", "error_reason": reason} for reason in ERROR_REASONS],
+        [
+            {"status": "error", "error_reason": None},
+            {"status": "pending", "error_reason": "unreadable"},
+            {"status": "indexed", "error_reason": "internal_error"},
+            {"status": "error", "error_reason": "virus"},
+        ],
+    ),
+    "media_type": (
+        [{"media_type": m} for m in MEDIA_TYPES],
+        [{"media_type": m} for m in ("zip", "doc", "exe", "jpg", "PDF", "")],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(DOCUMENT_CHECKS))
+def test_document_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection, case: str
+) -> None:
+    accepted, refused = DOCUMENT_CHECKS[case]
+    documents = TempTable(pg_owner, "documents")
+    for row in accepted:
+        assert not documents.rejects(Exception, row), row
+    for row in refused:
+        assert documents.rejects(errors.CheckViolation, row), row
+
+
+def test_document_unique_name_and_content_per_base_only(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """FR-21, AC-28: in one base, no two documents with the same name key or the same content;
+    in two bases (even of the same organization), both are accepted."""
+    documents = TempTable(pg_owner, "documents")
+    org, base, other_base = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    sha = "a" * 64
+    first = {"organization_id": org, "knowledge_base_id": base, "name_key": "contrat.pdf"}
+    same_name = first | {"id": uuid.uuid4(), "name_key": "contrat.pdf"}
+    same_content = {"organization_id": org, "knowledge_base_id": base, "sha256": sha}
+
+    assert documents.rejects(errors.UniqueViolation, first, same_name)
+    assert documents.rejects(
+        errors.UniqueViolation, same_content, same_content | {"id": uuid.uuid4()}
+    )
+    elsewhere = {"knowledge_base_id": other_base, "id": uuid.uuid4()}
+    assert not documents.rejects(
+        Exception, first | {"sha256": sha}, first | elsewhere | {"sha256": sha}
+    )
+
+
+def test_ingestion_job_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """One job per document; a lease has both its token and its expiry, or neither."""
+    jobs = TempTable(pg_owner, "ingestion_jobs")
+    document = {"document_id": uuid.uuid4()}
+    assert jobs.rejects(errors.UniqueViolation, document, document | {"id": uuid.uuid4()})
+    leased = {"lease_token": uuid.uuid4(), "lease_expires_at": NOW, "attempts": 1}
+    assert not jobs.rejects(Exception, leased)
+    for bad in (
+        {"lease_token": uuid.uuid4(), "lease_expires_at": None},
+        {"lease_token": None, "lease_expires_at": NOW},
+        {"attempts": -1},
+    ):
+        assert jobs.rejects(errors.CheckViolation, bad), bad
