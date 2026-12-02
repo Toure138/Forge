@@ -6,7 +6,7 @@ match the migrated schema.
 
 Scopes (constitution X): `users`, `sessions` and `login_requests` are global; every other table
 belongs to an organization (`organization_id`, or `id` for `organizations`) and is protected by
-RLS (migration 0002).
+RLS (migration 0002 for spec 001, and the migration that creates each later table).
 
 No timestamp has a server default: dates come from the injected clock (`now` passed by services),
 so that expirations are testable and never decided by the database's `now()`.
@@ -18,6 +18,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     LargeBinary,
@@ -25,6 +26,7 @@ from sqlalchemy import (
     PrimaryKeyConstraint,
     Table,
     Text,
+    UniqueConstraint,
     Uuid,
     text,
 )
@@ -48,7 +50,18 @@ metadata = MetaData(
 ROLE_VALUES = ("owner", "admin", "member", "guest")
 INVITATION_STATUS_VALUES = ("pending", "accepted", "declined", "revoked", "expired")
 AUDIT_OUTCOME_VALUES = ("success", "denied", "error")
-AUDIT_TARGET_TYPE_VALUES = ("organization", "member", "invitation", "agent")
+AUDIT_TARGET_TYPE_VALUES = (
+    "organization",
+    "member",
+    "invitation",
+    "agent",
+    "knowledge_base",
+    "document",
+)
+# Knowledge bases (spec 004). The base roles mirror `authz.KnowledgeBaseRole` (same rule as
+# `ROLE_VALUES`, checked by `tests/test_authz.py` from T019 on).
+KNOWLEDGE_BASE_LEVEL_VALUES = ("standard", "confidential")
+KNOWLEDGE_BASE_ROLE_VALUES = ("owner", "editor", "reader")
 
 # Model rules of an organization (spec 003, FR-10): 1 to 50 allowed models, the default among them.
 MAX_ALLOWED_MODELS = 50
@@ -190,4 +203,52 @@ audit_events = Table(
     ),
     # Newest-first pagination within an organization (`before_id`).
     Index("ix_audit_events_organization_id_id", "organization_id", "id"),
+)
+
+# --- Knowledge bases (spec 004, migration 0004) ----------------------------------------------
+
+knowledge_bases = Table(
+    "knowledge_bases",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, ForeignKey("organizations.id"), nullable=False),
+    Column("name", Text, nullable=False),
+    Column("level", Text, nullable=False),
+    Column("created_by", Uuid, ForeignKey("users.id"), nullable=False),
+    _ts("created_at"),
+    _ts("updated_at"),
+    # Target of the composite foreign keys: a row that points at a base carries its organization.
+    UniqueConstraint("organization_id", "id"),
+    # Names are NOT unique (FR-1, AC-3).
+    CheckConstraint(
+        "char_length(name) BETWEEN 1 AND 100 AND btrim(name) <> ''", name="name_length"
+    ),
+    CheckConstraint(_in("level", KNOWLEDGE_BASE_LEVEL_VALUES), name="level"),
+)
+
+knowledge_base_members = Table(
+    "knowledge_base_members",
+    metadata,
+    Column("organization_id", Uuid, nullable=False),
+    Column("knowledge_base_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    Column("role", Text, nullable=False),
+    # Set when an organization Owner or Admin added themselves (FR-12); shown to every member.
+    _ts("added_as_admin_at", nullable=True),
+    _ts("created_at"),
+    _ts("updated_at"),
+    PrimaryKeyConstraint("knowledge_base_id", "user_id"),
+    ForeignKeyConstraint(
+        ["organization_id", "knowledge_base_id"],
+        ["knowledge_bases.organization_id", "knowledge_bases.id"],
+        ondelete="CASCADE",
+    ),
+    # A member of a base is a member of its organization (FR-6). No CASCADE: leaving the
+    # organization revokes the base memberships explicitly, with their audit entries.
+    ForeignKeyConstraint(
+        ["organization_id", "user_id"],
+        ["memberships.organization_id", "memberships.user_id"],
+    ),
+    CheckConstraint(_in("role", KNOWLEDGE_BASE_ROLE_VALUES), name="role"),
+    Index("ix_knowledge_base_members_organization_id_user_id", "organization_id", "user_id"),
 )

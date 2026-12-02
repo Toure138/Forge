@@ -25,8 +25,10 @@ AuditAction = Literal[
     "models.rules_updated",
     "agent.run",
 ]
-# Mirror the CHECK constraints of `audit_events` (migration 0003, `app/db/tables.py`).
-AuditTargetType = Literal["organization", "member", "invitation", "agent"]
+# Mirror the CHECK constraints of `audit_events` (migrations 0003 and 0004, `app/db/tables.py`).
+AuditTargetType = Literal[
+    "organization", "member", "invitation", "agent", "knowledge_base", "document"
+]
 AuditOutcome = Literal["success", "denied", "error"]
 AuditDetailValue = str | int | bool | None
 

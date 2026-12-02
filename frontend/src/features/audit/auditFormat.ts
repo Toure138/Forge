@@ -48,6 +48,9 @@ const TARGET_LABELS: Readonly<Record<AuditTargetType, string>> = {
   member: 'Membre',
   invitation: 'Invitation',
   agent: 'Agent',
+  // Spec 004: provisional labels (brought forward in T005; detailed display in T070).
+  knowledge_base: 'Base de connaissances',
+  document: 'Document',
 }
 
 const PERMISSION_LABELS: Readonly<Record<Permission, string>> = {

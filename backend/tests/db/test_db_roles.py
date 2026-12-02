@@ -164,7 +164,14 @@ APP_PRIVILEGES = {
     "invitations": {"SELECT", "INSERT", "UPDATE"},
     "conversations": {"SELECT", "INSERT"},
     "audit_events": {"SELECT", "INSERT"},
+    # Spec 004, plan « RLS et droits » (migration 0004).
+    "knowledge_bases": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "knowledge_base_members": {"SELECT", "INSERT", "UPDATE", "DELETE"},
 }
+# Spec 004: the worker and the dispatcher, table by table (plan « RLS et droits »). Nothing on
+# the bases and their members; documents, jobs, chunks and the audit come with 0004, parts 3-4.
+WORKER_PRIVILEGES: dict[str, set[str]] = {}
+DISPATCHER_PRIVILEGES: dict[str, set[str]] = {}
 
 
 def unprotected_tables(conn: psycopg.Connection) -> list[str]:
@@ -240,31 +247,49 @@ def test_every_table_is_global_or_org_protected(
     assert unprotected_tables(pg_owner) == []
 
 
-def test_app_table_privileges_are_exactly_the_plan(
-    migrated_db: object, pg_app: psycopg.Connection
-) -> None:
-    rows = pg_app.execute(
+def table_privileges(conn: psycopg.Connection, role: str) -> dict[str, set[str]]:
+    """Table-level privileges of `role` in `public`. Read from the catalog (`aclexplode`):
+    `information_schema` only shows the grants of the current user's roles."""
+    rows = conn.execute(
         """
-        SELECT table_name, privilege_type FROM information_schema.role_table_grants
-        WHERE grantee = 'forge_app' AND table_schema = 'public'
-        """
+        SELECT c.relname, a.privilege_type
+        FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+        WHERE c.relnamespace = 'public'::regnamespace AND a.grantee = %s::regrole
+        """,
+        (role,),
     ).fetchall()
     granted: dict[str, set[str]] = {}
     for table, privilege in rows:
         granted.setdefault(table, set()).add(privilege)
-    assert granted == APP_PRIVILEGES
-    # No column-level grant sneaking around the table-level ones.
-    columns = pg_app.execute(
+    return granted
+
+
+def column_privileges(conn: psycopg.Connection, role: str) -> list[tuple[object, ...]]:
+    """Column-level grants of `role` beyond its table-level ones."""
+    return conn.execute(
         """
-        SELECT table_name, column_name, privilege_type FROM information_schema.column_privileges
-        WHERE grantee = 'forge_app' AND table_schema = 'public'
-          AND NOT has_table_privilege(
-              'forge_app', quote_ident(table_schema) || '.' || quote_ident(table_name),
-              privilege_type
-          )
-        """
+        SELECT c.relname, a.attname, x.privilege_type
+        FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+        CROSS JOIN LATERAL aclexplode(a.attacl) x
+        WHERE c.relnamespace = 'public'::regnamespace AND x.grantee = %s::regrole
+          AND NOT has_table_privilege(%s, c.oid, x.privilege_type)
+        """,
+        (role, role),
     ).fetchall()
-    assert columns == []
+
+
+def test_app_table_privileges_are_exactly_the_plan(
+    migrated_db: object, pg_app: psycopg.Connection
+) -> None:
+    expected = {
+        "forge_app": APP_PRIVILEGES,
+        "forge_worker": WORKER_PRIVILEGES,
+        "forge_dispatcher": DISPATCHER_PRIVILEGES,
+    }
+    for role, privileges in expected.items():
+        assert table_privileges(pg_app, role) == privileges, role
+        # No column-level grant sneaking around the table-level ones.
+        assert column_privileges(pg_app, role) == [], role
 
 
 def test_audit_table_is_append_only_for_app(

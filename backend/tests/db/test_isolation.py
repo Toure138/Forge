@@ -30,14 +30,25 @@ class Writes:
     update_set: str
     can_update: bool
     can_delete: bool
+    # Tables whose rows reference this one without CASCADE: emptied first (in Acme's context).
+    dependents: tuple[str, ...] = ()
 
 
 WRITES = {
     "organizations": Writes("name = 'hacked'", can_update=True, can_delete=False),
-    "memberships": Writes("role = 'guest'", can_update=True, can_delete=True),
+    # A membership still used by a base membership cannot be deleted (no CASCADE, spec 004).
+    "memberships": Writes(
+        "role = 'guest'",
+        can_update=True,
+        can_delete=True,
+        dependents=("knowledge_base_members",),
+    ),
     "invitations": Writes("status = 'revoked'", can_update=True, can_delete=False),
     "conversations": Writes("agent_name = 'hacked'", can_update=False, can_delete=False),
     "audit_events": Writes("action = 'hacked'", can_update=False, can_delete=False),
+    # Spec 004 (migration 0004).
+    "knowledge_bases": Writes("name = 'hacked'", can_update=True, can_delete=True),
+    "knowledge_base_members": Writes("role = 'reader'", can_update=True, can_delete=True),
 }
 assert WRITES.keys() == ORG_TABLES.keys()
 
@@ -77,6 +88,11 @@ def test_unfiltered_update_delete_cannot_touch_other_org(
     set_context(pg_app, org=two_orgs.globex, user=two_orgs.gina)
     globex_before = fingerprint(pg_app, table)
     pg_app.rollback()
+
+    for dependent in writes.dependents:
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        pg_app.execute(sql.SQL("DELETE FROM {}").format(sql.Identifier(dependent)))
+        pg_app.commit()
 
     update = sql.SQL("UPDATE {} SET " + writes.update_set).format(sql.Identifier(table))
     delete = sql.SQL("DELETE FROM {}").format(sql.Identifier(table))
@@ -272,3 +288,127 @@ def test_model_rules_cannot_be_written_into_other_org(
         pg_app.rollback()
 
     assert_globex_rules_unchanged(two_orgs, pg_app)
+
+
+# --- Spec 004: leak test of each new table, per database role (AC-78, FR-64) ------------------
+# `app` = forge_app (the API). The worker role (`forge_worker`) joins with the tables it reaches
+# (migration 0004, parts 3 and 4).
+
+
+@dataclass(frozen=True)
+class Access:
+    """What a role is granted on a table, and a harmless unfiltered UPDATE (None: no UPDATE)."""
+
+    update_set: str | None
+    can_insert: bool
+    can_delete: bool
+
+
+NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
+    ("knowledge_bases", "app"): Access("name = 'hacked'", can_insert=True, can_delete=True),
+    ("knowledge_base_members", "app"): Access("role = 'reader'", can_insert=True, can_delete=True),
+}
+
+
+def role_connection(role: str) -> psycopg.Connection:
+    urls = {"app": "TEST_DATABASE_URL"}
+    return connect_test_database(urls[role])
+
+
+def globex_row(two_orgs: TwoOrgs, table: str) -> dict[str, object]:
+    """A row of `table` attached to Globex (its real base when the table needs one)."""
+    row = org_row(table, two_orgs.globex, two_orgs.gina)
+    if "knowledge_base_id" in row:
+        row["knowledge_base_id"] = two_orgs.globex_kb
+    if table == "knowledge_base_members":
+        row["user_id"] = insert_globex_member(two_orgs)
+    return row
+
+
+def insert_globex_member(two_orgs: TwoOrgs) -> uuid.UUID:
+    """A second member of Globex (who is not yet a member of Globex's base)."""
+    with role_connection("app") as conn:
+        greg = insert_user(conn, "Greg")
+        set_context(conn, org=two_orgs.globex, user=two_orgs.gina)
+        insert(conn, "memberships", org_row("memberships", two_orgs.globex, greg, role="member"))
+    return greg
+
+
+@pytest.mark.parametrize(("table", "role"), sorted(NEW_TABLE_ACCESS), ids=lambda value: str(value))
+def test_new_tables_leak(two_orgs: TwoOrgs, table: str, role: str) -> None:
+    """In Acme's context, with NO organization filter: reads, updates and deletes see and touch
+    Acme's rows only; a row attached to Globex is refused by the policy's WITH CHECK."""
+    access = NEW_TABLE_ACCESS[(table, role)]
+    acme, globex = two_orgs.acme, two_orgs.globex
+    to_globex = globex_row(two_orgs, table)
+    with role_connection(role) as conn:
+        set_context(conn, org=globex, user=two_orgs.gina)
+        globex_before = fingerprint(conn, table)
+        assert globex_before != []
+        conn.rollback()
+
+        # Read.
+        set_context(conn, org=acme, user=two_orgs.alice)
+        assert org_values(conn, table) == [acme]
+        conn.rollback()
+
+        # Update and delete, unfiltered: Acme's row only, or refused when not granted.
+        statements = (
+            (
+                sql.SQL(
+                    "UPDATE {} SET " + (access.update_set or "organization_id = organization_id")
+                ),
+                access.update_set is not None,
+            ),
+            (sql.SQL("DELETE FROM {}"), access.can_delete),
+        )
+        for statement, allowed in statements:
+            set_context(conn, org=acme, user=two_orgs.alice)
+            query = statement.format(sql.Identifier(table))
+            if allowed:
+                assert conn.execute(query).rowcount == 1  # Acme's row only
+                conn.commit()
+            else:
+                with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+                    conn.execute(query)
+                conn.rollback()
+
+        # Create, in Acme's context, a row attached to Globex.
+        set_context(conn, org=acme, user=two_orgs.alice)
+        expected = "row-level security" if access.can_insert else "permission denied"
+        with pytest.raises(errors.InsufficientPrivilege, match=expected):
+            insert(conn, table, to_globex)
+        conn.rollback()
+
+        set_context(conn, org=globex, user=two_orgs.gina)
+        assert fingerprint(conn, table) == globex_before
+        conn.rollback()
+
+
+def test_base_delete_cascades_to_its_members(two_orgs: TwoOrgs, pg_app: psycopg.Connection) -> None:
+    """Deleting a base (forge_app, under RLS) removes its members (composite FK, CASCADE), and
+    nothing of Globex."""
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    pg_app.execute("DELETE FROM knowledge_bases WHERE id = %s", (two_orgs.acme_kb,))
+    assert org_values(pg_app, "knowledge_base_members") == []
+    pg_app.commit()
+
+    set_context(pg_app, org=two_orgs.globex, user=two_orgs.gina)
+    assert org_values(pg_app, "knowledge_base_members") == [two_orgs.globex]
+
+
+def test_membership_still_used_by_a_base_cannot_be_deleted(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection
+) -> None:
+    """No CASCADE from `memberships`: leaving the organization must revoke the base memberships
+    first (explicitly, with their audit entries); otherwise the deletion fails."""
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    with pytest.raises(errors.ForeignKeyViolation, match="knowledge_base_members"):
+        pg_app.execute("DELETE FROM memberships WHERE user_id = %s", (two_orgs.alice,))
+    pg_app.rollback()
+
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    pg_app.execute("DELETE FROM knowledge_base_members WHERE user_id = %s", (two_orgs.alice,))
+    deleted = pg_app.execute("DELETE FROM memberships WHERE user_id = %s", (two_orgs.alice,))
+    assert deleted.rowcount == 1
+    pg_app.rollback()

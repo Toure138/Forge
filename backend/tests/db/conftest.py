@@ -33,13 +33,16 @@ def organization_rules(
     return {"allowed_model_ids": list(allowed), "default_model_id": default or allowed[0]}
 
 
-# The organization tables of spec 001 and the column that carries their organization.
+# The organization tables (specs 001 and 004) and the column that carries their organization, in
+# insertion order (a knowledge base member needs its base and its organization membership).
 ORG_TABLES: dict[str, str] = {
     "organizations": "id",
     "memberships": "organization_id",
     "invitations": "organization_id",
     "conversations": "organization_id",
     "audit_events": "organization_id",
+    "knowledge_bases": "organization_id",
+    "knowledge_base_members": "organization_id",
 }
 
 
@@ -128,13 +131,33 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "outcome": "success",
             "details": Jsonb({}),
         },
+        # Spec 004 (migration 0004).
+        "knowledge_bases": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "name": "Contrats",
+            "level": "standard",
+            "created_by": user,
+            "created_at": NOW,
+            "updated_at": NOW,
+        },
+        "knowledge_base_members": {
+            "organization_id": org,
+            "knowledge_base_id": uuid.uuid4(),  # a real base: pass `knowledge_base_id=`
+            "user_id": user,
+            "role": "owner",
+            "added_as_admin_at": None,
+            "created_at": NOW,
+            "updated_at": NOW,
+        },
     }
     return rows[table] | overrides
 
 
 @dataclass(frozen=True)
 class TwoOrgs:
-    """Acme (owner Alice) and Globex (owner Gina): one row of every organization table each."""
+    """Acme (owner Alice) and Globex (owner Gina): one row of every organization table each, so
+    one knowledge base per organization, whose only member is the organization's owner."""
 
     acme: uuid.UUID
     globex: uuid.UUID
@@ -142,12 +165,15 @@ class TwoOrgs:
     gina: uuid.UUID
     acme_invitation: uuid.UUID
     globex_invitation: uuid.UUID
+    acme_kb: uuid.UUID
+    globex_kb: uuid.UUID
 
 
 @pytest.fixture
 def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
     acme, globex = uuid.uuid4(), uuid.uuid4()
     invitations: dict[uuid.UUID, uuid.UUID] = {}
+    bases: dict[uuid.UUID, uuid.UUID] = {}
     with connect_test_database("TEST_DATABASE_URL") as conn:
         alice = insert_user(conn, "Alice")
         gina = insert_user(conn, "Gina")
@@ -160,6 +186,19 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
                     row["name"] = name
                 if table == "invitations":
                     invitations[org] = row["id"]
+                if table == "knowledge_bases":
+                    bases[org] = row["id"]
+                if table == "knowledge_base_members":
+                    row["knowledge_base_id"] = bases[org]
                 insert(conn, table, row)
             conn.commit()  # ends the transaction: the context is gone
-    yield TwoOrgs(acme, globex, alice, gina, invitations[acme], invitations[globex])
+    yield TwoOrgs(
+        acme,
+        globex,
+        alice,
+        gina,
+        invitations[acme],
+        invitations[globex],
+        bases[acme],
+        bases[globex],
+    )

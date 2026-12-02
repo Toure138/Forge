@@ -22,7 +22,7 @@ from sqlalchemy import create_engine, pool
 
 from app.db.tables import metadata
 from tests.conftest import database_url_from_env
-from tests.db.conftest import insert, insert_user, organization_rules, set_context
+from tests.db.conftest import insert, insert_user, org_row, organization_rules, set_context
 
 EXPECTED_TABLES = {
     "users",
@@ -33,6 +33,9 @@ EXPECTED_TABLES = {
     "invitations",
     "conversations",
     "audit_events",
+    # Spec 004 (migration 0004).
+    "knowledge_bases",
+    "knowledge_base_members",
 }
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
@@ -85,6 +88,24 @@ def base_row(table: str) -> dict[str, Any]:
             "target_id": str(org),
             "outcome": "success",
             "details": Jsonb({}),
+        },
+        "knowledge_bases": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "name": "Contrats",
+            "level": "standard",
+            "created_by": user,
+            "created_at": NOW,
+            "updated_at": NOW,
+        },
+        "knowledge_base_members": {
+            "organization_id": org,
+            "knowledge_base_id": uuid.uuid4(),
+            "user_id": user,
+            "role": "owner",
+            "added_as_admin_at": None,
+            "created_at": NOW,
+            "updated_at": NOW,
         },
     }
     return rows[table]
@@ -396,3 +417,119 @@ def test_rules_and_conversation_model_have_no_default(
     with pytest.raises(errors.NotNullViolation, match="model_id"):
         insert(pg_app, "conversations", conversation)
     pg_app.rollback()
+
+
+# --- Spec 004: migration 0004_knowledge_bases (1/4: bases and their members) -----------------
+
+# Each case: the TEMP table, accepted values, refused values (CHECK constraints).
+KNOWLEDGE_BASE_CHECKS: dict[str, tuple[str, str, list[object], list[object]]] = {
+    "level": ("knowledge_bases", "level", ["standard", "confidential"], ["secret", "Standard", ""]),
+    "name_length": (
+        "knowledge_bases",
+        "name",
+        ["x", "x" * 100, "Contrats"],
+        ["", "   ", "x" * 101],
+    ),
+    "role": (
+        "knowledge_base_members",
+        "role",
+        ["owner", "editor", "reader"],
+        ["admin", "member", "Owner", "writer"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(KNOWLEDGE_BASE_CHECKS))
+def test_knowledge_base_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection, case: str
+) -> None:
+    """FR-1: no uniqueness of the name; the level and the base roles are closed lists."""
+    table, column, accepted, refused = KNOWLEDGE_BASE_CHECKS[case]
+    temp = TempTable(pg_owner, table)
+    for value in accepted:
+        assert not temp.rejects(Exception, {column: value}), repr(value)
+    for value in refused:
+        assert temp.rejects(errors.CheckViolation, {column: value}), repr(value)
+    if case == "name_length":
+        # FR-1, AC-3: two bases of one organization may have the same name.
+        org = uuid.uuid4()
+        same_name = {"organization_id": org, "name": "Contrats"}
+        assert not temp.rejects(Exception, same_name, same_name | {"id": uuid.uuid4()})
+
+
+def test_member_must_belong_to_organization(clean_db: None, pg_app: psycopg.Connection) -> None:
+    """FR-6 (database side): a member of a base is a member of the base's organization
+    (composite FK to `memberships`), and a member row cannot point at another organization's
+    base (composite FK to `knowledge_bases`)."""
+    acme, globex = uuid.uuid4(), uuid.uuid4()
+    alice, gina, outsider = (insert_user(pg_app, n) for n in ("Alice", "Gina", "Olivia"))
+    pg_app.commit()
+    bases: dict[uuid.UUID, uuid.UUID] = {}
+    for org, owner in ((acme, alice), (globex, gina)):
+        set_context(pg_app, org=org, user=owner)
+        insert(pg_app, "organizations", org_row("organizations", org, owner))
+        insert(pg_app, "memberships", org_row("memberships", org, owner))
+        base = org_row("knowledge_bases", org, owner)
+        bases[org] = base["id"]
+        insert(pg_app, "knowledge_bases", base)
+        pg_app.commit()
+
+    def add_member(user: uuid.UUID, base: uuid.UUID) -> None:
+        set_context(pg_app, org=acme, user=alice)
+        row = org_row("knowledge_base_members", acme, user, knowledge_base_id=base, role="reader")
+        insert(pg_app, "knowledge_base_members", row)
+
+    # Olivia belongs to no organization, Gina to Globex only: both refused in Acme's base.
+    for user in (outsider, gina):
+        with pytest.raises(errors.ForeignKeyViolation, match="memberships"):
+            add_member(user, bases[acme])
+        pg_app.rollback()
+    # Alice (Acme) into Globex's base, under Acme's organization id: refused.
+    with pytest.raises(errors.ForeignKeyViolation, match="knowledge_bases"):
+        add_member(alice, bases[globex])
+    pg_app.rollback()
+
+    add_member(alice, bases[acme])
+    pg_app.commit()
+    set_context(pg_app, org=acme, user=alice)
+    members = pg_app.execute("SELECT knowledge_base_id, user_id FROM knowledge_base_members")
+    assert members.fetchall() == [(bases[acme], alice)]
+    pg_app.rollback()
+
+
+def test_audit_accepts_knowledge_base_and_document_targets(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    audit = TempTable(pg_owner, "audit_events")
+    for target in ("knowledge_base", "document"):
+        assert not audit.rejects(
+            Exception, {"action": "knowledge_base.created", "target_type": target}
+        ), target
+    for target in ("organization", "member", "invitation", "agent", None):
+        assert not audit.rejects(Exception, {"target_type": target}), target
+    assert audit.rejects(errors.CheckViolation, {"target_type": "chunk"})
+
+
+def test_0004_downgrade_keeps_audit_of_knowledge_bases(
+    clean_db: None, migrated_db: AlembicConfig, pg_app: psycopg.Connection
+) -> None:
+    """Rows written since 0004 (target `knowledge_base`) do not block the downgrade: the
+    constraint of 0003 comes back NOT VALID (enforced on new rows only), as 0003's downgrade."""
+    org, alice = uuid.uuid4(), insert_user(pg_app, "Alice")
+    set_context(pg_app, org=org, user=alice)
+    insert(pg_app, "organizations", org_row("organizations", org, alice))
+    audit = org_row("audit_events", org, alice, target_type="knowledge_base", target_id="kb")
+    insert(pg_app, "audit_events", audit)
+    pg_app.commit()
+
+    alembic_command.downgrade(migrated_db, "0003")
+    try:
+        set_context(pg_app, org=org, user=alice)
+        assert pg_app.execute("SELECT target_type FROM audit_events").fetchall() == [
+            ("knowledge_base",)
+        ]
+        with pytest.raises(errors.CheckViolation, match="ck_audit_events_target_type"):
+            insert(pg_app, "audit_events", audit)
+    finally:
+        pg_app.rollback()  # no lock held by forge_app while the migration runs
+        alembic_command.upgrade(migrated_db, "head")

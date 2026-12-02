@@ -99,7 +99,13 @@ export type AuditAction =
   | 'permission.denied'
   | 'models.rules_updated'
   | 'agent.run'
-export type AuditTargetType = 'organization' | 'member' | 'invitation' | 'agent'
+export type AuditTargetType =
+  | 'organization'
+  | 'member'
+  | 'invitation'
+  | 'agent'
+  | 'knowledge_base'
+  | 'document'
 export type AuditOutcome = 'success' | 'denied' | 'error'
 export type AuditDetailValue = string | number | boolean | null
 export interface AuditActor {

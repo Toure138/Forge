@@ -5,6 +5,7 @@ import type { AuditEvent } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
 import { apiError, callsTo, json, mockFetch } from '../../test/fetch'
 import { AuditLogPanel } from './AuditLogPanel'
+import { targetLabel } from './auditFormat'
 
 const CAROLE_ID = '33333333-3333-4333-8333-333333333333'
 
@@ -250,5 +251,16 @@ describe('AuditLogPanel', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Une erreur est survenue.')
     expect(row(/Rôle modifié/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Plus ancien' })).toBeEnabled()
+  })
+})
+
+describe('targetLabel', () => {
+  // Spec 004 (provisional labels, brought forward in T005; detailed display in T070).
+  it.each([
+    ['knowledge_base', 'Base de connaissances'],
+    ['document', 'Document'],
+  ] as const)('labels a %s target with its type and the start of its id', (type, label) => {
+    const target = event(20, { target_type: type, target_id: '1a2b3c4d-0000-4000-8000-000000000000' })
+    expect(targetLabel(target)).toBe(`${label} 1a2b3c4d`)
   })
 })
