@@ -23,12 +23,18 @@ from sqlalchemy import create_engine, pool
 from app.db.tables import metadata
 from tests.conftest import database_url_from_env
 from tests.db.conftest import (
+    CHECKPOINT_TABLES,
+    EMBEDDING_DIMENSION,
+    TwoOrgs,
+    citation,
     document_row,
     insert,
     insert_user,
     org_row,
     organization_rules,
     set_context,
+    thread_key,
+    vector_literal,
 )
 
 EXPECTED_TABLES = {
@@ -45,6 +51,13 @@ EXPECTED_TABLES = {
     "knowledge_base_members",
     "documents",
     "ingestion_jobs",
+    "chunks",
+    # Spec 004 (migration 0005).
+    "conversation_knowledge_bases",
+    "conversation_messages",
+    "checkpoints",
+    "checkpoint_blobs",
+    "checkpoint_writes",
 }
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
@@ -118,6 +131,17 @@ def base_row(table: str) -> dict[str, Any]:
         },
         "documents": document_row(org, user),
         "ingestion_jobs": org_row("ingestion_jobs", org, user),
+        "chunks": org_row("chunks", org, user),
+        **{
+            table: org_row(table, org, user)
+            for table in (
+                "conversation_knowledge_bases",
+                "conversation_messages",
+                "checkpoints",
+                "checkpoint_blobs",
+                "checkpoint_writes",
+            )
+        },
     }
     return rows[table]
 
@@ -746,3 +770,334 @@ def test_ingestion_job_constraints(
         {"attempts": -1},
     ):
         assert jobs.rejects(errors.CheckViolation, bad), bad
+
+
+# --- Spec 004: migration 0004 (4/4: passages and vectors) ------------------------------------
+
+
+def test_chunks_vector_dimension_and_unique_ordinal(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """P9, FR-32: a passage carries a vector of exactly the model's dimension (1 024, bge-m3)
+    and its model; a document has one passage per ordinal (a re-indexing never duplicates)."""
+    chunks = TempTable(pg_owner, "chunks")
+    assert not chunks.rejects(Exception, {"embedding": vector_literal(5)})
+    for dimension in (EMBEDDING_DIMENSION - 1, EMBEDDING_DIMENSION + 1, 3):
+        bad = {"embedding": vector_literal(dimension=dimension)}
+        assert chunks.rejects(errors.DataException, bad), dimension
+    for missing in ("embedding", "embedding_model", "text", "heading_path"):
+        assert chunks.rejects(errors.NotNullViolation, {missing: None}), missing
+
+    document = uuid.uuid4()
+    first = {"document_id": document, "ordinal": 0}
+    assert chunks.rejects(errors.UniqueViolation, first, first | {"id": uuid.uuid4()})
+    assert not chunks.rejects(
+        Exception,
+        first,
+        first | {"id": uuid.uuid4(), "ordinal": 1},
+        first | {"id": uuid.uuid4(), "document_id": uuid.uuid4()},
+    )
+
+
+# Each case: rows accepted, rows refused by a CHECK (address of a passage, plan « Découpage »).
+CHUNK_CHECKS: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {
+    "location_kind": (
+        [{"location_kind": k} for k in ("page", "slide", "sheet")]
+        + [{"location_kind": "none", "page_start": None, "page_end": None}],
+        [{"location_kind": k} for k in ("paragraph", "Page", "")],
+    ),
+    "pages": (
+        [
+            {"page_start": 1, "page_end": 1},
+            {"page_start": 2, "page_end": 5},
+            {"page_start": None, "page_end": None},
+        ],
+        [
+            {"page_start": 0, "page_end": 1},
+            {"page_start": 3, "page_end": 2},
+            {"page_start": 1, "page_end": None},
+            {"page_start": None, "page_end": 1},
+        ],
+    ),
+    "counters": (
+        [{"ordinal": 0, "token_count": 0}, {"ordinal": 7, "token_count": 400}],
+        [{"ordinal": -1}, {"token_count": -1}],
+    ),
+    "text": ([{"text": "x"}], [{"text": ""}]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CHUNK_CHECKS))
+def test_chunk_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection, case: str
+) -> None:
+    accepted, refused = CHUNK_CHECKS[case]
+    chunks = TempTable(pg_owner, "chunks")
+    for row in accepted:
+        assert not chunks.rejects(Exception, row), row
+    for row in refused:
+        assert chunks.rejects(errors.CheckViolation, row), row
+
+
+def test_hnsw_cosine_index_exists(
+    clean_db: None, pg_owner: psycopg.Connection, pg_app: psycopg.Connection
+) -> None:
+    """P9: an HNSW index on the embedding with the cosine operator class (the search orders by
+    `<=>`), and the (organization, base) index of the filtered search; the cosine order can use
+    the HNSW index."""
+    indexes = pg_owner.execute(
+        """
+        SELECT c.relname, am.amname, array_agg(a.attname ORDER BY k.n),
+               array_agg(opc.opcname ORDER BY k.n)
+        FROM pg_index i
+        JOIN pg_class c ON c.oid = i.indexrelid
+        JOIN pg_am am ON am.oid = c.relam
+        CROSS JOIN LATERAL unnest(i.indkey, i.indclass) WITH ORDINALITY AS k(attnum, opclass, n)
+        JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+        JOIN pg_opclass opc ON opc.oid = k.opclass
+        WHERE i.indrelid = 'chunks'::regclass AND NOT i.indisprimary AND NOT i.indisunique
+        GROUP BY c.relname, am.amname
+        """
+    ).fetchall()
+    assert sorted((name, am, columns) for name, am, columns, _ in indexes) == [
+        ("ix_chunks_embedding", "hnsw", ["embedding"]),
+        (
+            "ix_chunks_organization_id_knowledge_base_id",
+            "btree",
+            ["organization_id", "knowledge_base_id"],
+        ),
+    ]
+    assert {name: ops for name, _, _, ops in indexes}["ix_chunks_embedding"] == [
+        "vector_cosine_ops"
+    ]
+
+    # The cosine order of the search (`<=>`) can be served by the HNSW index (forge_app, under
+    # its context; the other plans disabled for the check, as in the T002 spike: at small scale
+    # Postgres prefers an exact scan and a sort, « Note après T002 »).
+    set_context(pg_app, org=uuid.uuid4(), user=uuid.uuid4())
+    for setting in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
+        pg_app.execute(f"SET LOCAL {setting} = off")
+    plan = pg_app.execute(
+        "EXPLAIN SELECT id FROM chunks ORDER BY embedding <=> %s::vector LIMIT 8",
+        (vector_literal(),),
+    ).fetchall()
+    pg_app.rollback()
+    assert any("ix_chunks_embedding" in line for (line,) in plan), plan
+
+
+# --- Spec 004: migration 0005_conversation_persistence ----------------------------------------
+
+
+def migration_module(config: AlembicConfig, revision: str) -> Any:
+    script = ScriptDirectory.from_config(config).get_revision(revision)
+    assert script is not None
+    return script.module
+
+
+def normalized(ddl: str) -> str:
+    return " ".join(ddl.split())
+
+
+def table_columns(conn: psycopg.Connection, schema: str, table: str) -> dict[str, tuple[Any, ...]]:
+    rows = conn.execute(
+        """
+        SELECT column_name, data_type, is_nullable, column_default, is_generated
+        FROM information_schema.columns WHERE table_schema = %s AND table_name = %s
+        """,
+        (schema, table),
+    ).fetchall()
+    return {row[0]: row[1:] for row in rows}
+
+
+def table_indexes(conn: psycopg.Connection, schema: str, table: str) -> set[str]:
+    rows = conn.execute(
+        "SELECT indexdef FROM pg_indexes WHERE schemaname = %s AND tablename = %s",
+        (schema, table),
+    ).fetchall()
+    return {row[0].replace(f"{schema}.", "") for row in rows}
+
+
+def test_checkpoint_schema_matches_library_migrations(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """P17: the checkpoint tables are the library's (`AsyncPostgresSaver.MIGRATIONS`, copied entry
+    by entry without CONCURRENTLY, the first one excepted), plus the two generated columns. A new
+    version of langgraph-checkpoint-postgres that adds a migration fails here: a new revision of
+    ours must copy it."""
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+    library = AsyncPostgresSaver.MIGRATIONS
+    ours = migration_module(migrated_db, "0005").CHECKPOINT_MIGRATIONS
+    assert len(ours) == len(library) == 10
+    assert ours[0] is None and "checkpoint_migrations" in library[0]
+    for index, (copied, original) in enumerate(zip(ours[1:], library[1:], strict=True), start=1):
+        assert copied is not None, index
+        assert normalized(copied) == normalized(original.replace(" CONCURRENTLY", "")), index
+
+    # The library's tables, created by its own migrations in a scratch schema (rolled back).
+    with pg_owner.transaction(force_rollback=True):
+        pg_owner.execute("CREATE SCHEMA checkpoint_probe")
+        pg_owner.execute("SET LOCAL search_path = checkpoint_probe")
+        for ddl in library:
+            pg_owner.execute(ddl.replace(" CONCURRENTLY", ""))
+        for table in CHECKPOINT_TABLES:
+            theirs = table_columns(pg_owner, "checkpoint_probe", table)
+            mine = table_columns(pg_owner, "public", table)
+            generated = {column: mine.pop(column) for column in ("organization_id", "user_id")}
+            assert mine == theirs, table
+            assert generated == dict.fromkeys(
+                ("organization_id", "user_id"), ("uuid", "NO", None, "ALWAYS")
+            )
+            assert table_indexes(pg_owner, "public", table) == table_indexes(
+                pg_owner, "checkpoint_probe", table
+            ), table
+    pg_owner.rollback()
+    assert "checkpoint_migrations" not in public_tables(pg_owner)
+
+
+ACME, ALICE, CONVERSATION = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+MALFORMED_KEYS = {
+    "not_a_key": "not-a-key",
+    "two_parts": f"{ACME}/{ALICE}",
+    "four_parts": f"{ACME}/{ALICE}/{CONVERSATION}/extra",
+    "not_uuid": f"{ACME}/{ALICE}/conversation",
+    "uppercase": f"{ACME}/{ALICE}/{str(CONVERSATION).upper()}",
+    "spaces": f" {ACME}/{ALICE}/{CONVERSATION}",
+    "empty": "",
+}
+
+
+@pytest.mark.parametrize("table", CHECKPOINT_TABLES)
+def test_checkpoint_key_must_be_org_user_conversation(
+    clean_db: None, pg_app: psycopg.Connection, table: str
+) -> None:
+    """P17, FR-64: the organization and the user of a checkpoint row are derived from its key;
+    a key that is not `org/user/conversation` (three canonical UUIDs) is refused, and neither
+    column can be written directly."""
+    for case, key in MALFORMED_KEYS.items():
+        set_context(pg_app, org=ACME, user=ALICE)
+        with pytest.raises(
+            (errors.CheckViolation, errors.InvalidTextRepresentation, errors.InsufficientPrivilege)
+        ):
+            insert(pg_app, table, org_row(table, ACME, ALICE, thread_id=key))
+        pg_app.rollback()
+        assert case
+
+    for column in ("organization_id", "user_id"):
+        set_context(pg_app, org=ACME, user=ALICE)
+        with pytest.raises(errors.GeneratedAlways):
+            insert(pg_app, table, org_row(table, ACME, ALICE) | {column: ACME})
+        pg_app.rollback()
+
+    set_context(pg_app, org=ACME, user=ALICE)
+    insert(
+        pg_app, table, org_row(table, ACME, ALICE, thread_id=thread_key(ACME, ALICE, CONVERSATION))
+    )
+    query = sql.SQL("SELECT organization_id, user_id FROM {}").format(sql.Identifier(table))
+    assert pg_app.execute(query).fetchall() == [(ACME, ALICE)]
+    pg_app.rollback()
+
+
+def test_malformed_keys_are_refused_by_the_check_itself(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """The CHECK on the key's form, alone (TEMP copy: no RLS): keys whose segments cast to UUIDs
+    but are not canonical, or that carry a fourth segment, are refused too (a non-UUID segment
+    already fails the generated columns' cast)."""
+    for table in CHECKPOINT_TABLES:
+        temp = TempTable(pg_owner, table)
+        assert not temp.rejects(Exception, {"thread_id": thread_key(ACME, ALICE, CONVERSATION)})
+        for case in ("four_parts", "uppercase"):
+            bad = {"thread_id": MALFORMED_KEYS[case]}
+            assert temp.rejects(errors.CheckViolation, bad), (table, case)
+
+
+# Each case: citations accepted, citations refused (references only, FR-62, AC-44, AC-62).
+CITATION_CASES: tuple[list[Any], list[Any]] = (
+    [[], [citation()], [citation(), citation(n=2)], [citation(address={"location_kind": "none"})]],
+    [
+        [citation(text="Le préavis de résiliation est de trois mois.")],
+        [citation(document_name="Contrat Dupont.pdf")],
+        [citation(), citation(n=2, text="passage")],
+        [citation(address={"location_kind": "page", "text": "passage"})],
+        [citation(address="p. 3")],
+        [citation(address=[{"location_kind": "page"}])],
+        [citation(address=[{"text": "passage"}])],
+        ["Le préavis de résiliation est de trois mois."],
+        [[citation()]],
+        {"n": 1},
+        "citations",
+    ],
+)
+
+
+def test_conversation_messages_citations_reject_other_keys(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    messages = TempTable(pg_owner, "conversation_messages")
+    accepted, refused = CITATION_CASES
+    for citations in accepted:
+        assert not messages.rejects(Exception, {"citations": Jsonb(citations)}), citations
+    for citations in refused:
+        assert messages.rejects(errors.CheckViolation, {"citations": Jsonb(citations)}), citations
+
+
+MESSAGE_CHECKS: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {
+    "role_and_outcome": (
+        [{"role": "user", "outcome": None, "citations": Jsonb([])}]
+        + [
+            {"role": "assistant", "outcome": o}
+            for o in ("answered", "not_found", "no_source", "no_documents")
+        ],
+        [
+            {"role": "system"},
+            {"role": "assistant", "outcome": None},
+            {"role": "assistant", "outcome": "maybe"},
+            {"role": "user", "outcome": "answered", "citations": Jsonb([])},
+            {"role": "user", "outcome": None},  # a question carries no citation
+        ],
+    ),
+    "partial_access": (
+        [{"partial_access": None}, {"partial_access": Jsonb({"readable": 1, "total": 2})}],
+        [
+            {"partial_access": Jsonb({"readable": 1, "names": ["RH"]})},
+            {"partial_access": Jsonb([1, 2])},
+        ],
+    ),
+    "seq": ([{"seq": 0}, {"seq": 41}], [{"seq": -1}]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(MESSAGE_CHECKS))
+def test_conversation_message_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection, case: str
+) -> None:
+    accepted, refused = MESSAGE_CHECKS[case]
+    messages = TempTable(pg_owner, "conversation_messages")
+    for row in accepted:
+        assert not messages.rejects(Exception, row), row
+    for row in refused:
+        assert messages.rejects(errors.CheckViolation, row), row
+    if case == "seq":
+        conversation = {"conversation_id": uuid.uuid4(), "seq": 3}
+        assert messages.rejects(
+            errors.UniqueViolation, conversation, conversation | {"id": uuid.uuid4()}
+        )
+
+
+def test_conversation_rows_belong_to_the_conversation_owner(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection
+) -> None:
+    """A conversation's bases and messages carry its organization and its owner (composite FK
+    to `conversations`): another user of the organization cannot attach rows to Alice's
+    conversation, even in their own name."""
+    acme, bob = two_orgs.acme, insert_user(pg_app, "Bob")
+    pg_app.commit()
+    for table in ("conversation_knowledge_bases", "conversation_messages"):
+        row = org_row(table, acme, bob, conversation_id=two_orgs.acme_conversation, seq=5)
+        if table == "conversation_knowledge_bases":
+            del row["seq"]
+        set_context(pg_app, org=acme, user=bob)
+        with pytest.raises(errors.ForeignKeyViolation, match="conversations"):
+            insert(pg_app, table, row)
+        pg_app.rollback()

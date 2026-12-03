@@ -63,7 +63,40 @@ ORG_TABLES: dict[str, str] = {
     # forge_app may only INSERT a job (with its document): the generic tests of `forge_app`
     # (`test_isolation.py`, which read the tables) skip it; `test_new_tables_leak` covers it.
     "ingestion_jobs": "organization_id",
+    # Written by the worker only (forge_app: SELECT): inserted as forge_worker by `two_orgs`;
+    # the generic tests of `forge_app` (which insert) skip it, `test_new_tables_leak` covers it.
+    "chunks": "organization_id",
+    # Migration 0005: a conversation's bases and RAG messages, and the checkpoints of `assistant`
+    # (owner only, like `conversations`).
+    "conversation_knowledge_bases": "organization_id",
+    "conversation_messages": "organization_id",
+    # `organization_id` and `user_id` are GENERATED from the thread key: the generic tests of
+    # `forge_app` (which move a row by updating `organization_id`) skip them.
+    "checkpoints": "organization_id",
+    "checkpoint_blobs": "organization_id",
+    "checkpoint_writes": "organization_id",
 }
+CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
+# Tables the generic tests of `forge_app` cannot exercise (it may not INSERT, or not SELECT, or
+# the organization column is generated).
+APP_GENERIC_EXCLUDED = {"ingestion_jobs", "chunks", *CHECKPOINT_TABLES}
+
+
+def thread_key(org: uuid.UUID, user: uuid.UUID, conversation: uuid.UUID) -> str:
+    """The checkpoint key of a conversation (`AgentRegistry`, spec 001)."""
+    return f"{org}/{user}/{conversation}"
+
+
+# Dimension of `chunks.embedding` (bge-m3, plan P9).
+EMBEDDING_DIMENSION = 1024
+EMBEDDING_MODEL = "fake-embedder@1"
+
+
+def vector_literal(hot: int = 0, dimension: int = EMBEDDING_DIMENSION) -> str:
+    """A unit vector (text form of pgvector), 1 at index `hot`."""
+    values = ["0"] * dimension
+    values[hot % dimension] = "1"
+    return "[" + ",".join(values) + "]"
 
 
 def set_context(
@@ -114,6 +147,7 @@ def insert_user(conn: psycopg.Connection, name: str, email: str | None = None) -
 
 def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> dict[str, Any]:
     """A valid row of organization table `table`, belonging to `org` (and `user`)."""
+    thread = thread_key(org, user, uuid.uuid4())
     rows: dict[str, dict[str, Any]] = {
         "organizations": {"id": org, "name": "Org", "created_at": NOW, **organization_rules()},
         "memberships": {
@@ -180,8 +214,88 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "lease_expires_at": None,
             "created_at": NOW,
         },
+        "chunks": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "knowledge_base_id": uuid.uuid4(),  # a real base: pass `knowledge_base_id=`
+            "document_id": uuid.uuid4(),  # a real document of that base: pass `document_id=`
+            "ordinal": 0,
+            "text": "Le préavis de résiliation est de trois mois.",
+            "heading_path": ["Contrat", "Résiliation"],
+            "page_start": 1,
+            "page_end": 1,
+            "location_kind": "page",
+            "token_count": 9,
+            "embedding": vector_literal(),
+            "embedding_model": EMBEDDING_MODEL,
+            "created_at": NOW,
+        },
+        # Migration 0005. A real conversation of `user`: pass `conversation_id=` (or `thread_id=`).
+        "conversation_knowledge_bases": {
+            "organization_id": org,
+            "conversation_id": uuid.uuid4(),
+            "user_id": user,
+            "knowledge_base_id": uuid.uuid4(),  # no foreign key: a deleted base still counts
+        },
+        "conversation_messages": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "conversation_id": uuid.uuid4(),
+            "user_id": user,
+            "seq": 0,
+            "role": "assistant",
+            "content": "Le préavis est de trois mois [1].",
+            "outcome": "answered",
+            "citations": Jsonb([citation()]),
+            "partial_access": None,
+            "created_at": NOW,
+        },
+        "checkpoints": {
+            "thread_id": thread,
+            "checkpoint_ns": "",
+            "checkpoint_id": str(uuid.uuid4()),
+            "parent_checkpoint_id": None,
+            "type": None,
+            "checkpoint": Jsonb({"v": 1}),
+            "metadata": Jsonb({}),
+        },
+        "checkpoint_blobs": {
+            "thread_id": thread,
+            "checkpoint_ns": "",
+            "channel": "messages",
+            "version": str(uuid.uuid4()),
+            "type": "msgpack",
+            "blob": b"\x00",
+        },
+        "checkpoint_writes": {
+            "thread_id": thread,
+            "checkpoint_ns": "",
+            "checkpoint_id": str(uuid.uuid4()),
+            "task_id": str(uuid.uuid4()),
+            "task_path": "",
+            "idx": 0,
+            "channel": "messages",
+            "type": "msgpack",
+            "blob": b"\x00",
+        },
     }
     return rows[table] | overrides
+
+
+def citation(**overrides: Any) -> dict[str, Any]:
+    """A stored citation: references and address only (plan « Conversations et mémoire »)."""
+    return {
+        "n": 1,
+        "chunk_id": str(uuid.uuid4()),
+        "document_id": str(uuid.uuid4()),
+        "knowledge_base_id": str(uuid.uuid4()),
+        "address": {
+            "location_kind": "page",
+            "page_start": 1,
+            "page_end": 1,
+            "heading_path": ["Contrat"],
+        },
+    } | overrides
 
 
 def document_row(org: uuid.UUID, user: uuid.UUID) -> dict[str, Any]:
@@ -212,7 +326,9 @@ def document_row(org: uuid.UUID, user: uuid.UUID) -> dict[str, Any]:
 class TwoOrgs:
     """Acme (owner Alice) and Globex (owner Gina): one row of every organization table each, so
     one knowledge base per organization, whose only member is the organization's owner, and one
-    pending document in that base with its ingestion job."""
+    pending document in that base with its ingestion job and one passage (written by the
+    worker); one conversation of the owner, with one base, one RAG message and one row of each
+    checkpoint table."""
 
     acme: uuid.UUID
     globex: uuid.UUID
@@ -224,6 +340,14 @@ class TwoOrgs:
     globex_kb: uuid.UUID
     acme_document: uuid.UUID
     globex_document: uuid.UUID
+    acme_chunk: uuid.UUID
+    globex_chunk: uuid.UUID
+    acme_conversation: uuid.UUID
+    globex_conversation: uuid.UUID
+
+
+# Organization tables written by forge_worker only (forge_app may not INSERT there).
+WORKER_WRITTEN_TABLES = {"chunks"}
 
 
 @pytest.fixture
@@ -232,6 +356,8 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
     invitations: dict[uuid.UUID, uuid.UUID] = {}
     bases: dict[uuid.UUID, uuid.UUID] = {}
     documents: dict[uuid.UUID, uuid.UUID] = {}
+    chunks: dict[uuid.UUID, uuid.UUID] = {}
+    conversations: dict[uuid.UUID, uuid.UUID] = {}
     with connect_test_database("TEST_DATABASE_URL") as conn:
         alice = insert_user(conn, "Alice")
         gina = insert_user(conn, "Gina")
@@ -239,6 +365,8 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
         for org, owner, name in ((acme, alice, "Acme"), (globex, gina, "Globex")):
             set_context(conn, org=org, user=owner)
             for table in ORG_TABLES:
+                if table in WORKER_WRITTEN_TABLES:
+                    continue  # as forge_worker, once the document is committed (below)
                 row = org_row(table, org, owner)
                 if table == "organizations":
                     row["name"] = name
@@ -252,8 +380,25 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
                     documents[org] = row["id"]
                 if table == "ingestion_jobs":
                     row["document_id"] = documents[org]
+                if table == "conversations":
+                    conversations[org] = row["id"]
+                if table in ("conversation_knowledge_bases", "conversation_messages"):
+                    row["conversation_id"] = conversations[org]
+                if table == "conversation_knowledge_bases":
+                    row["knowledge_base_id"] = bases[org]
+                if table in CHECKPOINT_TABLES:
+                    row["thread_id"] = thread_key(org, owner, conversations[org])
                 insert(conn, table, row)
             conn.commit()  # ends the transaction: the context is gone
+    with connect_test_database("TEST_DATABASE_WORKER_URL") as worker:
+        for org, owner in ((acme, alice), (globex, gina)):
+            set_context(worker, org=org)
+            chunk = org_row(
+                "chunks", org, owner, knowledge_base_id=bases[org], document_id=documents[org]
+            )
+            chunks[org] = chunk["id"]
+            insert(worker, "chunks", chunk)
+            worker.commit()
     yield TwoOrgs(
         acme,
         globex,
@@ -265,4 +410,8 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
         bases[globex],
         documents[acme],
         documents[globex],
+        chunks[acme],
+        chunks[globex],
+        conversations[acme],
+        conversations[globex],
     )

@@ -47,9 +47,30 @@ Part 3 (T007): documents, ingestion jobs and the claim function (plan P1, P16).
   without an organization context and gets identifiers only; it then works under the job's
   organization. `p_now` is the worker's injected clock, never the database's `now()`.
 
+Part 4 (T008): passages and their vectors (plan P9, P10).
+
+- `chunks`: the passages of an indexed document, written by the worker only, all at once (it
+  deletes the document's passages then inserts the new ones: SELECT, INSERT, DELETE, no UPDATE);
+  read by the API's search (SELECT). `embedding vector(1024)` (bge-m3) and `embedding_model`
+  (name@revision, FR-32): a search compares vectors of one model only. One passage per ordinal
+  in a document.
+- Composite foreign keys: (organization, base, document) to `documents`, so that a passage is
+  always in its document's base and organization (the search filters on the passage's base,
+  P10), CASCADE (deleting a document deletes its passages, even though forge_app has no DELETE
+  on `chunks`: cascades run as the table owner); and (organization, base) to `knowledge_bases`,
+  CASCADE. `documents` gains `UNIQUE (organization_id, knowledge_base_id, id)` as their target.
+- Indexes: HNSW with the cosine operator class (the search orders by `<=>`; at search time,
+  `hnsw.iterative_scan = strict_order` keeps `k` results under a selective filter, see the plan's
+  « Note après T002 »), and (organization, base) for the filtered exact scan Postgres prefers at
+  small scale.
+- `vector` is not a trusted extension: the superuser script
+  (`infra/postgres/initdb/20-knowledge-bases.sql`) creates it in `forge` and `forge_test`;
+  `CREATE EXTENSION IF NOT EXISTS vector` here is then a no-op (a notice). The downgrade leaves
+  it in place (forge_owner does not own it).
+
 Every new table, in this same revision: `organization_id`, ENABLE + FORCE ROW LEVEL SECURITY, a
 policy TO forge_app (USING and WITH CHECK) and its grants (plan « RLS et droits »). forge_worker
-and forge_dispatcher have nothing on these two tables.
+and forge_dispatcher have nothing on the bases and their members.
 """
 
 from collections.abc import Sequence
@@ -182,6 +203,8 @@ DOCUMENT_TABLES = {
             indexed_at timestamptz,
             CONSTRAINT pk_documents PRIMARY KEY (id),
             CONSTRAINT uq_documents_organization_id_id UNIQUE (organization_id, id),
+            CONSTRAINT uq_documents_organization_id_knowledge_base_id_id
+                UNIQUE (organization_id, knowledge_base_id, id),
             CONSTRAINT uq_documents_knowledge_base_id_name_key UNIQUE (knowledge_base_id, name_key),
             CONSTRAINT uq_documents_knowledge_base_id_sha256 UNIQUE (knowledge_base_id, sha256),
             CONSTRAINT fk_documents_organization_id_knowledge_bases
@@ -323,6 +346,65 @@ def _drop_documents_and_jobs() -> None:
         op.execute(f"DROP TABLE {table}")
 
 
+# --- Part 4: passages and their vectors ------------------------------------------------------
+
+EMBEDDING_DIMENSION = 1024  # bge-m3 (plan P9)
+LOCATION_KINDS = "'page', 'slide', 'sheet', 'none'"
+
+CHUNKS_TABLE = f"""
+    CREATE TABLE chunks (
+        id uuid NOT NULL,
+        organization_id uuid NOT NULL,
+        knowledge_base_id uuid NOT NULL,
+        document_id uuid NOT NULL,
+        ordinal integer NOT NULL,
+        text text NOT NULL,
+        heading_path text[] NOT NULL,
+        page_start integer,
+        page_end integer,
+        location_kind text NOT NULL,
+        token_count integer NOT NULL,
+        embedding vector({EMBEDDING_DIMENSION}) NOT NULL,
+        embedding_model text NOT NULL,
+        created_at timestamptz NOT NULL,
+        CONSTRAINT pk_chunks PRIMARY KEY (id),
+        CONSTRAINT uq_chunks_document_id_ordinal UNIQUE (document_id, ordinal),
+        CONSTRAINT fk_chunks_organization_id_documents
+            FOREIGN KEY (organization_id, knowledge_base_id, document_id)
+            REFERENCES documents (organization_id, knowledge_base_id, id) ON DELETE CASCADE,
+        CONSTRAINT fk_chunks_organization_id_knowledge_bases
+            FOREIGN KEY (organization_id, knowledge_base_id)
+            REFERENCES knowledge_bases (organization_id, id) ON DELETE CASCADE,
+        CONSTRAINT ck_chunks_location_kind CHECK (location_kind IN ({LOCATION_KINDS})),
+        CONSTRAINT ck_chunks_pages CHECK (
+            (page_start IS NULL) = (page_end IS NULL)
+            AND (page_start IS NULL OR (page_start >= 1 AND page_end >= page_start))
+        ),
+        CONSTRAINT ck_chunks_ordinal CHECK (ordinal >= 0),
+        CONSTRAINT ck_chunks_token_count CHECK (token_count >= 0),
+        CONSTRAINT ck_chunks_text CHECK (char_length(text) > 0)
+    )
+"""
+CHUNK_INDEXES = (
+    # Nearest passages by cosine distance (`<=>`, plan P9).
+    "CREATE INDEX ix_chunks_embedding ON chunks USING hnsw (embedding vector_cosine_ops)",
+    # The search's filter (organization, requested and readable bases), exact scan.
+    "CREATE INDEX ix_chunks_organization_id_knowledge_base_id "
+    "ON chunks (organization_id, knowledge_base_id)",
+)
+CHUNK_APP_GRANTS = "SELECT"  # the search; a document's deletion cascades to its passages
+CHUNK_WORKER_GRANTS = "SELECT, INSERT, DELETE"  # all-or-nothing replacement, no UPDATE
+
+
+def _create_chunks() -> None:
+    op.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    op.execute(CHUNKS_TABLE)
+    for ddl in CHUNK_INDEXES:
+        op.execute(ddl)
+    _protect("chunks", CHUNK_APP_GRANTS)
+    _protect_for_worker("chunks", CHUNK_WORKER_GRANTS)
+
+
 def _set_audit_target_types(values: str, *, not_valid: bool = False) -> None:
     suffix = " NOT VALID" if not_valid else ""
     op.execute(f"ALTER TABLE audit_events DROP CONSTRAINT {AUDIT_TARGET_TYPE_CHECK}")
@@ -353,9 +435,12 @@ def upgrade() -> None:
     _set_audit_target_types(AUDIT_TARGET_TYPES_0004)
     _add_confidential_model_ids()
     _create_documents_and_jobs()
+    _create_chunks()
 
 
 def downgrade() -> None:
+    # Policies, grants and indexes go with the table; the extension stays (not ours to drop).
+    op.execute("DROP TABLE chunks")
     _drop_documents_and_jobs()
     _drop_confidential_model_ids()
     # Rows written since 0004 (target `knowledge_base` or `document`) may exist: the constraint

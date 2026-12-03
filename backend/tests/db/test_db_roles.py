@@ -170,12 +170,22 @@ APP_PRIVILEGES = {
     # The API enqueues a job with its document; it can neither read nor reserve one.
     "documents": {"SELECT", "INSERT", "DELETE"},
     "ingestion_jobs": {"INSERT"},
+    # Passages are read by the search; deleting a document deletes them by CASCADE.
+    "chunks": {"SELECT"},
+    # Migration 0005: the memory of a RAG conversation is appended, never rewritten; the
+    # checkpointer upserts and deletes its own rows.
+    "conversation_knowledge_bases": {"SELECT", "INSERT"},
+    "conversation_messages": {"SELECT", "INSERT"},
+    "checkpoints": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "checkpoint_blobs": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "checkpoint_writes": {"SELECT", "INSERT", "UPDATE", "DELETE"},
 }
 # Spec 004: the worker and the dispatcher, table by table (plan « RLS et droits »). Nothing on
-# the bases and their members; chunks come with 0004, part 4.
+# the bases and their members.
 WORKER_PRIVILEGES: dict[str, set[str]] = {
     "documents": {"SELECT", "UPDATE"},
     "ingestion_jobs": {"SELECT", "UPDATE", "DELETE"},
+    "chunks": {"SELECT", "INSERT", "DELETE"},  # a document's passages, replaced all at once
     "audit_events": {"INSERT"},  # `document.rejected_dangerous`, entry without actor
 }
 # Reached only through app_claim_ingestion_job, which it owns.

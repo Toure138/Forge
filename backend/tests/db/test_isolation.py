@@ -13,6 +13,8 @@ from psycopg import errors, sql
 
 from tests.conftest import connect_test_database
 from tests.db.conftest import (
+    APP_GENERIC_EXCLUDED,
+    CHECKPOINT_TABLES,
     DEFAULT_MODEL_ID,
     ORG_TABLES,
     TwoOrgs,
@@ -20,6 +22,8 @@ from tests.db.conftest import (
     insert_user,
     org_row,
     set_context,
+    thread_key,
+    vector_literal,
 )
 
 
@@ -51,10 +55,16 @@ WRITES = {
     "knowledge_base_members": Writes("role = 'reader'", can_update=True, can_delete=True),
     # The API never changes a document (the worker does); it deletes it (with its job).
     "documents": Writes("status = 'error'", can_update=False, can_delete=True),
+    # Migration 0005: a conversation's memory is appended, never rewritten.
+    "conversation_knowledge_bases": Writes(
+        "knowledge_base_id = knowledge_base_id", can_update=False, can_delete=False
+    ),
+    "conversation_messages": Writes("content = 'hacked'", can_update=False, can_delete=False),
 }
-# `ingestion_jobs`: forge_app may only INSERT there, so these tests (which read) skip it; its
-# isolation is proven by `test_new_tables_leak[ingestion_jobs-app]` and `[…-worker]`.
-assert WRITES.keys() == ORG_TABLES.keys() - {"ingestion_jobs"}
+# `ingestion_jobs` (forge_app may only INSERT there), `chunks` (forge_app may only SELECT) and
+# the checkpoint tables (generated organization column): these tests skip them; their isolation
+# is proven by `test_new_tables_leak[<table>-app]` and `[<table>-worker]`.
+assert WRITES.keys() == ORG_TABLES.keys() - APP_GENERIC_EXCLUDED
 
 TABLES = sorted(WRITES)
 
@@ -351,6 +361,8 @@ class Access:
     can_insert: bool
     can_delete: bool
     can_select: bool = True
+    # Rows visible to their owner only (organization AND user), like `conversations`.
+    owner_only: bool = False
 
 
 NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
@@ -361,6 +373,25 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("ingestion_jobs", "app"): Access(None, can_insert=True, can_delete=False, can_select=False),
     ("ingestion_jobs", "worker"): Access(
         "attempts = attempts + 1", can_insert=False, can_delete=True
+    ),
+    # Passages: read by the API (search), written and replaced by the worker only.
+    ("chunks", "app"): Access(None, can_insert=False, can_delete=False),
+    ("chunks", "worker"): Access(None, can_insert=True, can_delete=True),
+    # Migration 0005 (forge_app only; the worker has nothing there).
+    ("conversation_knowledge_bases", "app"): Access(
+        None, can_insert=True, can_delete=False, owner_only=True
+    ),
+    ("conversation_messages", "app"): Access(
+        None, can_insert=True, can_delete=False, owner_only=True
+    ),
+    ("checkpoints", "app"): Access(
+        "parent_checkpoint_id = NULL", can_insert=True, can_delete=True, owner_only=True
+    ),
+    ("checkpoint_blobs", "app"): Access(
+        "type = 'hacked'", can_insert=True, can_delete=True, owner_only=True
+    ),
+    ("checkpoint_writes", "app"): Access(
+        "channel = 'hacked'", can_insert=True, can_delete=True, owner_only=True
     ),
 }
 ROLE_URLS = {"app": "TEST_DATABASE_URL", "worker": "TEST_DATABASE_WORKER_URL"}
@@ -373,13 +404,28 @@ def role_connection(role: str) -> psycopg.Connection:
 def globex_row(two_orgs: TwoOrgs, table: str) -> dict[str, object]:
     """A row of `table` attached to Globex (its real base or document when the table needs
     one)."""
-    row = org_row(table, two_orgs.globex, two_orgs.gina)
-    if "knowledge_base_id" in row:
+    row = conversation_row(table, two_orgs.globex, two_orgs.gina, two_orgs.globex_conversation)
+    if "knowledge_base_id" in row and table != "conversation_knowledge_bases":
         row["knowledge_base_id"] = two_orgs.globex_kb
     if table == "knowledge_base_members":
         row["user_id"] = insert_globex_member(two_orgs)
     if "document_id" in row:
         row["document_id"] = insert_globex_document(two_orgs)  # one job per document
+    return row
+
+
+def conversation_row(
+    table: str, org: uuid.UUID, user: uuid.UUID, conversation: uuid.UUID
+) -> dict[str, object]:
+    """A new row of `table` for `user`; in a conversation table, one of `conversation` (a second
+    message, another base, another checkpoint of the thread)."""
+    row = org_row(table, org, user)
+    if "conversation_id" in row:
+        row["conversation_id"] = conversation
+    if table == "conversation_messages":
+        row["seq"] = 1
+    if table in CHECKPOINT_TABLES:
+        row["thread_id"] = thread_key(org, user, conversation)
     return row
 
 
@@ -429,6 +475,28 @@ def test_new_tables_leak(two_orgs: TwoOrgs, table: str, role: str) -> None:
             with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
                 org_values(conn, table)
         conn.rollback()
+
+        if access.owner_only:
+            # Same organization, another user: Alice's rows are invisible and out of reach, and
+            # nothing can be written in her name.
+            other = uuid.uuid4()
+            set_context(conn, org=acme, user=other)
+            assert org_values(conn, table) == []
+            if access.update_set is not None:
+                update = sql.SQL("UPDATE {} SET " + access.update_set)
+                assert conn.execute(update.format(sql.Identifier(table))).rowcount == 0
+            if access.can_delete:
+                delete = sql.SQL("DELETE FROM {}").format(sql.Identifier(table))
+                assert conn.execute(delete).rowcount == 0
+            conn.rollback()
+            set_context(conn, org=acme, user=other)
+            alices = conversation_row(table, acme, two_orgs.alice, two_orgs.acme_conversation)
+            with pytest.raises(errors.InsufficientPrivilege, match="row-level security"):
+                insert(conn, table, alices)
+            conn.rollback()
+            set_context(conn, org=acme, user=two_orgs.alice)
+            assert org_values(conn, table) == [acme]
+            conn.rollback()
 
         # Update and delete, unfiltered: Acme's row only, or refused when not granted.
         statements = (
@@ -493,31 +561,156 @@ def test_membership_still_used_by_a_base_cannot_be_deleted(
 def test_worker_unfiltered_reads_stay_in_org(
     two_orgs: TwoOrgs, pg_worker: psycopg.Connection
 ) -> None:
-    """AC-36 (documents and jobs): the worker, under the organization of the job it processes,
-    reads and changes without any filter only that organization's documents and jobs; another
-    organization's document, named by its id, is not there; without a context, nothing is."""
+    """AC-36 (documents, jobs and passages): the worker, under the organization of the job it
+    processes, reads and changes without any filter only that organization's documents, jobs and
+    passages; another organization's document or passage, named by its id, is not there; without
+    a context, nothing is."""
     documents = {two_orgs.acme: two_orgs.acme_document, two_orgs.globex: two_orgs.globex_document}
+    chunks = {two_orgs.acme: two_orgs.acme_chunk, two_orgs.globex: two_orgs.globex_chunk}
     for org, document in documents.items():
         other = next(d for o, d in documents.items() if o != org)
+        other_chunk = next(c for o, c in chunks.items() if o != org)
         set_context(pg_worker, org=org)
         rows = pg_worker.execute(
-            "SELECT d.organization_id, d.id, j.organization_id "
-            "FROM documents d JOIN ingestion_jobs j ON j.document_id = d.id"
+            "SELECT d.organization_id, d.id, j.organization_id, c.organization_id, c.id "
+            "FROM documents d JOIN ingestion_jobs j ON j.document_id = d.id "
+            "JOIN chunks c ON c.document_id = d.id"
         ).fetchall()
-        assert rows == [(org, document, org)]
+        assert rows == [(org, document, org, org, chunks[org])]
         by_id = pg_worker.execute("SELECT id FROM documents WHERE id = %s", (other,))
         assert by_id.fetchall() == []
+        chunk_by_id = pg_worker.execute("SELECT id FROM chunks WHERE id = %s", (other_chunk,))
+        assert chunk_by_id.fetchall() == []
+        nearest = pg_worker.execute(
+            "SELECT id FROM chunks ORDER BY embedding <=> %s::vector LIMIT 10", (vector_literal(),)
+        )
+        assert nearest.fetchall() == [(chunks[org],)]
         assert pg_worker.execute("UPDATE documents SET status = 'processing'").rowcount == 1
         aimed = pg_worker.execute(
             "UPDATE documents SET status = 'processing' WHERE id = %s", (other,)
         )
         assert aimed.rowcount == 0
         assert pg_worker.execute("UPDATE ingestion_jobs SET attempts = 1").rowcount == 1
+        # A re-indexing replaces the document's passages: another document's are out of reach.
+        replaced = pg_worker.execute("DELETE FROM chunks WHERE document_id = %s", (other,))
+        assert replaced.rowcount == 0
+        assert pg_worker.execute("DELETE FROM chunks").rowcount == 1
         pg_worker.rollback()
 
-    for table in ("documents", "ingestion_jobs"):
+    for table in ("documents", "ingestion_jobs", "chunks"):
         assert org_values(pg_worker, table) == [], table
     pg_worker.rollback()
+
+
+def chunk_count(org: uuid.UUID) -> int:
+    """Passages of `org`, read by the worker under that organization."""
+    with role_connection("worker") as reader:
+        set_context(reader, org=org)
+        return len(org_values(reader, "chunks"))
+
+
+def test_worker_cannot_write_chunk_into_other_org(
+    two_orgs: TwoOrgs, pg_worker: psycopg.Connection, pg_app: psycopg.Connection
+) -> None:
+    """AC-36: under Acme's context, the worker cannot write a passage into Globex: attached to
+    Globex (RLS WITH CHECK), or under Acme's id but pointing at Globex's document or base, or at
+    a document of another Acme base (composite foreign keys); nor without any context."""
+    acme, globex = two_orgs.acme, two_orgs.globex
+    # A second Acme base: a passage of the Acme document cannot claim to belong to it.
+    other_base = org_row("knowledge_bases", acme, two_orgs.alice)
+    set_context(pg_app, org=acme, user=two_orgs.alice)
+    insert(pg_app, "knowledge_bases", other_base)
+    pg_app.commit()
+
+    def chunk(**overrides: object) -> dict[str, object]:
+        return org_row("chunks", acme, two_orgs.alice, ordinal=1, **overrides)
+
+    refusals: tuple[tuple[dict[str, object], str], ...] = (
+        (
+            chunk(
+                organization_id=globex,
+                knowledge_base_id=two_orgs.globex_kb,
+                document_id=two_orgs.globex_document,
+            ),
+            "row-level security",
+        ),
+        (
+            chunk(knowledge_base_id=two_orgs.globex_kb, document_id=two_orgs.globex_document),
+            "foreign key",
+        ),
+        (
+            chunk(knowledge_base_id=two_orgs.acme_kb, document_id=two_orgs.globex_document),
+            "foreign key",
+        ),
+        (
+            chunk(knowledge_base_id=other_base["id"], document_id=two_orgs.acme_document),
+            "foreign key",
+        ),
+    )
+    for row, expected in refusals:
+        set_context(pg_worker, org=acme)
+        with pytest.raises(psycopg.Error, match=expected):
+            insert(pg_worker, "chunks", row)
+        pg_worker.rollback()
+    # No context at all.
+    valid = chunk(knowledge_base_id=two_orgs.acme_kb, document_id=two_orgs.acme_document)
+    with pytest.raises(errors.InsufficientPrivilege, match="row-level security"):
+        insert(pg_worker, "chunks", valid)
+    pg_worker.rollback()
+    # The same passage, in its own organization, base and document: accepted.
+    set_context(pg_worker, org=acme)
+    insert(pg_worker, "chunks", valid)
+    pg_worker.commit()
+
+    assert chunk_count(acme) == 2
+    assert chunk_count(globex) == 1
+
+
+def test_document_delete_cascades_to_chunks_and_job(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection
+) -> None:
+    """FR-34, AC-40: the API deletes a document (forge_app, which has no DELETE on `chunks`);
+    its passages and its job go with it (composite FKs, CASCADE); nothing of Globex moves."""
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+        pg_app.execute("DELETE FROM chunks WHERE document_id = %s", (two_orgs.acme_document,))
+    pg_app.rollback()
+
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    deleted = pg_app.execute("DELETE FROM documents WHERE id = %s", (two_orgs.acme_document,))
+    assert deleted.rowcount == 1
+    assert org_values(pg_app, "chunks") == []
+    pg_app.commit()
+
+    assert chunk_count(two_orgs.acme) == 0
+    with role_connection("worker") as worker:
+        set_context(worker, org=two_orgs.acme)
+        assert org_values(worker, "ingestion_jobs") == []
+        worker.rollback()
+        set_context(worker, org=two_orgs.globex)
+        assert org_values(worker, "ingestion_jobs") == [two_orgs.globex]
+    assert chunk_count(two_orgs.globex) == 1
+
+
+def test_base_delete_cascades_to_documents_and_chunks(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection
+) -> None:
+    """FR-3: deleting a base removes its members, documents, jobs and passages; nothing of
+    Globex."""
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    pg_app.execute("DELETE FROM knowledge_bases WHERE id = %s", (two_orgs.acme_kb,))
+    for table in ("knowledge_base_members", "documents", "chunks"):
+        assert org_values(pg_app, table) == [], table
+    pg_app.commit()
+
+    assert chunk_count(two_orgs.acme) == 0
+    with role_connection("worker") as worker:
+        set_context(worker, org=two_orgs.acme)
+        assert org_values(worker, "ingestion_jobs") == []
+    set_context(pg_app, org=two_orgs.globex, user=two_orgs.gina)
+    for table in ("knowledge_base_members", "documents", "chunks"):
+        assert org_values(pg_app, table) == [two_orgs.globex], table
+    pg_app.rollback()
 
 
 def test_worker_audit_is_append_only_in_its_org(

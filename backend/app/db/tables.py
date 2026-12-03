@@ -12,10 +12,12 @@ No timestamp has a server default: dates come from the injected clock (`now` pas
 so that expirations are testable and never decided by the database's `now()`.
 """
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     Column,
+    Computed,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -87,6 +89,13 @@ DOCUMENT_ERROR_REASON_VALUES = (
     "timeout",
     "internal_error",
 )
+# Passages (spec 004): where a passage is in its document (mirror of `schemas/search.py`,
+# `LocationKind`, T012), and the dimension of the vectors (bge-m3, plan P9).
+LOCATION_KIND_VALUES = ("page", "slide", "sheet", "none")
+EMBEDDING_DIMENSION = 1024
+# RAG conversation messages (spec 004): mirror of `schemas/agents.py` (`RagResult.outcome`, T012).
+MESSAGE_ROLE_VALUES = ("user", "assistant")
+RAG_OUTCOME_VALUES = ("answered", "not_found", "no_source", "no_documents")
 
 # Model rules of an organization (spec 003, FR-10): 1 to 50 allowed models, the default among them.
 MAX_ALLOWED_MODELS = 50
@@ -212,6 +221,9 @@ conversations = Table(
     # Fixed at creation (FR-18): forge_app has no UPDATE on this table. No server default.
     Column("model_id", Text, nullable=False),
     Index("ix_conversations_organization_id_user_id", "organization_id", "user_id"),
+    # Target of the composite foreign keys of the conversation tables (spec 004, migration 0005):
+    # a row of a conversation carries its organization and its owner.
+    UniqueConstraint("organization_id", "user_id", "id"),
 )
 
 audit_events = Table(
@@ -303,9 +315,10 @@ documents = Table(
     _ts("created_at"),
     _ts("updated_at"),
     _ts("indexed_at", nullable=True),
-    # Target of the composite foreign keys (jobs, chunks): a row that points at a document
-    # carries the document's organization.
+    # Targets of the composite foreign keys: a row that points at a document carries the
+    # document's organization (jobs), and its base too (chunks).
     UniqueConstraint("organization_id", "id"),
+    UniqueConstraint("organization_id", "knowledge_base_id", "id"),
     # FR-21, AC-28: duplicates are refused within a base, never across bases.
     UniqueConstraint("knowledge_base_id", "name_key"),
     UniqueConstraint("knowledge_base_id", "sha256"),
@@ -361,4 +374,184 @@ ingestion_jobs = Table(
         "id",
         postgresql_where=text("lease_expires_at IS NULL"),
     ),
+)
+
+# Passages of the indexed documents (plan P9), written by the worker only (all at once), read by
+# the search. Deleting a document or a base deletes them (CASCADE).
+chunks = Table(
+    "chunks",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("knowledge_base_id", Uuid, nullable=False),
+    Column("document_id", Uuid, nullable=False),
+    Column("ordinal", Integer, nullable=False),  # 0, 1, 2… in the document
+    Column("text", Text, nullable=False),  # exactly the text embedded and cited
+    Column("heading_path", ARRAY(Text), nullable=False),
+    Column("page_start", Integer),
+    Column("page_end", Integer),
+    Column("location_kind", Text, nullable=False),
+    Column("token_count", Integer, nullable=False),
+    Column("embedding", Vector(EMBEDDING_DIMENSION), nullable=False),
+    Column("embedding_model", Text, nullable=False),  # name@revision (FR-32)
+    _ts("created_at"),
+    UniqueConstraint("document_id", "ordinal"),
+    # In its document's base and organization (the search filters on the passage's base).
+    ForeignKeyConstraint(
+        ["organization_id", "knowledge_base_id", "document_id"],
+        ["documents.organization_id", "documents.knowledge_base_id", "documents.id"],
+        ondelete="CASCADE",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "knowledge_base_id"],
+        ["knowledge_bases.organization_id", "knowledge_bases.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint(_in("location_kind", LOCATION_KIND_VALUES), name="location_kind"),
+    CheckConstraint(
+        "(page_start IS NULL) = (page_end IS NULL) "
+        "AND (page_start IS NULL OR (page_start >= 1 AND page_end >= page_start))",
+        name="pages",
+    ),
+    CheckConstraint("ordinal >= 0", name="ordinal"),
+    CheckConstraint("token_count >= 0", name="token_count"),
+    CheckConstraint("char_length(text) > 0", name="text"),
+    # Nearest passages by cosine distance (`<=>`); filtered exact scan by organization and base.
+    Index(
+        "ix_chunks_embedding",
+        "embedding",
+        postgresql_using="hnsw",
+        postgresql_ops={"embedding": "vector_cosine_ops"},
+    ),
+    Index("ix_chunks_organization_id_knowledge_base_id", "organization_id", "knowledge_base_id"),
+)
+
+# --- Conversation persistence (spec 004, migration 0005) --------------------------------------
+# Visible to their owner only, like `conversations` (RLS « organization AND user »). The CHECKs
+# that keep citations to references only are in the migration (not repeated here).
+
+
+def _conversation_fk() -> ForeignKeyConstraint:
+    return ForeignKeyConstraint(
+        ["organization_id", "user_id", "conversation_id"],
+        ["conversations.organization_id", "conversations.user_id", "conversations.id"],
+        ondelete="CASCADE",
+    )
+
+
+# The bases chosen when a RAG conversation started (FR-46). No foreign key to `knowledge_bases`:
+# a deleted base still counts in « N of M bases » (AC-43).
+conversation_knowledge_bases = Table(
+    "conversation_knowledge_bases",
+    metadata,
+    Column("organization_id", Uuid, nullable=False),
+    Column("conversation_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    Column("knowledge_base_id", Uuid, nullable=False),
+    PrimaryKeyConstraint("conversation_id", "knowledge_base_id"),
+    _conversation_fk(),
+)
+
+# The memory of a RAG conversation (FR-61, FR-62): questions and displayed answers, citations as
+# references only ({n, chunk_id, document_id, knowledge_base_id, address}), never a passage text.
+conversation_messages = Table(
+    "conversation_messages",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("conversation_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    Column("seq", Integer, nullable=False),
+    Column("role", Text, nullable=False),
+    Column("content", Text, nullable=False),
+    Column("outcome", Text),  # assistant messages only
+    Column("citations", JSONB, nullable=False),
+    Column("partial_access", JSONB),
+    _ts("created_at"),
+    UniqueConstraint("conversation_id", "seq"),
+    _conversation_fk(),
+    CheckConstraint(_in("role", MESSAGE_ROLE_VALUES), name="role"),
+    CheckConstraint(
+        "(role = 'assistant') = (outcome IS NOT NULL) "
+        f"AND (outcome IS NULL OR {_in('outcome', RAG_OUTCOME_VALUES)})",
+        name="outcome",
+    ),
+    CheckConstraint("seq >= 0", name="seq"),
+)
+
+# Checkpoints of `assistant` (AsyncPostgresSaver, langgraph-checkpoint-postgres 3.2.1): the
+# library's tables, plus `organization_id` and `user_id` generated from the thread key
+# `org/user/conversation` (whose canonical form a CHECK of the migration enforces).
+
+
+def _thread_owner_columns() -> tuple[Column[object], Column[object]]:
+    return (
+        Column(
+            "organization_id",
+            Uuid,
+            Computed("(split_part(thread_id, '/', 1))::uuid", persisted=True),
+            nullable=False,
+        ),
+        Column(
+            "user_id",
+            Uuid,
+            Computed("(split_part(thread_id, '/', 2))::uuid", persisted=True),
+            nullable=False,
+        ),
+    )
+
+
+checkpoints = Table(
+    "checkpoints",
+    metadata,
+    Column("thread_id", Text, nullable=False),
+    Column("checkpoint_ns", Text, nullable=False, server_default=text("''")),
+    Column("checkpoint_id", Text, nullable=False),
+    Column("parent_checkpoint_id", Text),
+    Column("type", Text),
+    Column("checkpoint", JSONB, nullable=False),
+    Column("metadata", JSONB, nullable=False, server_default=text("'{}'")),
+    *_thread_owner_columns(),
+    PrimaryKeyConstraint("thread_id", "checkpoint_ns", "checkpoint_id", name="checkpoints_pkey"),
+    Index("checkpoints_thread_id_idx", "thread_id"),
+)
+
+checkpoint_blobs = Table(
+    "checkpoint_blobs",
+    metadata,
+    Column("thread_id", Text, nullable=False),
+    Column("checkpoint_ns", Text, nullable=False, server_default=text("''")),
+    Column("channel", Text, nullable=False),
+    Column("version", Text, nullable=False),
+    Column("type", Text, nullable=False),
+    Column("blob", LargeBinary),
+    *_thread_owner_columns(),
+    PrimaryKeyConstraint(
+        "thread_id", "checkpoint_ns", "channel", "version", name="checkpoint_blobs_pkey"
+    ),
+    Index("checkpoint_blobs_thread_id_idx", "thread_id"),
+)
+
+checkpoint_writes = Table(
+    "checkpoint_writes",
+    metadata,
+    Column("thread_id", Text, nullable=False),
+    Column("checkpoint_ns", Text, nullable=False, server_default=text("''")),
+    Column("checkpoint_id", Text, nullable=False),
+    Column("task_id", Text, nullable=False),
+    Column("idx", Integer, nullable=False),
+    Column("channel", Text, nullable=False),
+    Column("type", Text),
+    Column("blob", LargeBinary, nullable=False),
+    Column("task_path", Text, nullable=False, server_default=text("''")),
+    *_thread_owner_columns(),
+    PrimaryKeyConstraint(
+        "thread_id",
+        "checkpoint_ns",
+        "checkpoint_id",
+        "task_id",
+        "idx",
+        name="checkpoint_writes_pkey",
+    ),
+    Index("checkpoint_writes_thread_id_idx", "thread_id"),
 )
