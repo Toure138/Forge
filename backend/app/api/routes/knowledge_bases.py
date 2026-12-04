@@ -2,18 +2,25 @@
 
 GET    /knowledge-bases          -> my bases (`knowledge_bases:use`)
 POST   /knowledge-bases          -> create one; I become its sole base Owner (`knowledge_bases:use`)
+GET    /knowledge-bases/administration -> every base, metadata only (`knowledge_bases:administer`)
 GET    /knowledge-bases/{kb_id}  -> the base, with my permissions in it (`kb:read`)
 PATCH  /knowledge-bases/{kb_id}  -> rename it (`kb:manage`)
-PUT    /knowledge-bases/{kb_id}/level  -> change its level (`kb:manage`)
-DELETE /knowledge-bases/{kb_id}  -> delete it really, documents and originals (`kb:manage`)
+PUT    /knowledge-bases/{kb_id}/level  -> change its level (`kb:manage` or administer)
+DELETE /knowledge-bases/{kb_id}  -> delete it really, documents and originals (`kb:manage` or
+                                    administer)
 GET    /knowledge-bases/{kb_id}/members            -> its members (`kb:read`)
-POST   /knowledge-bases/{kb_id}/members            -> add one by email (`kb:manage`)
-PUT    /knowledge-bases/{kb_id}/members/{user_id}  -> change a member's role (`kb:manage`)
+POST   /knowledge-bases/{kb_id}/members            -> add one by email (`kb:manage`; administer:
+                                                      a base Owner, or oneself)
+PUT    /knowledge-bases/{kb_id}/members/{user_id}  -> change a member's role (`kb:manage`;
+                                                      administer: to base Owner only)
 DELETE /knowledge-bases/{kb_id}/members/{user_id}  -> remove a member (`kb:manage`)
 
 Every route of one base goes through `authz.require_kb`, the single gate (plan « Autorisation »):
 a base of another organization, or that a Member of the organization is not a member of, answers
-as a base that does not exist.
+as a base that does not exist. « administer » is `knowledge_bases:administer`, which manages a base
+without reading it (FR-11 to FR-13): `require_kb(…, administer=True)`; what it allows among the
+member actions is decided by `authz.can_manage_kb_member`, in the service. The fixed path
+`/administration` is declared BEFORE `/{kb_id}`, which would otherwise capture it (422).
 """
 
 from typing import Annotated
@@ -32,6 +39,7 @@ from app.core.authz import (
 )
 from app.db.context import RequestDbDep
 from app.schemas.knowledge_bases import (
+    KnowledgeBaseAdminItem,
     KnowledgeBaseCreate,
     KnowledgeBaseDetail,
     KnowledgeBaseLevelUpdate,
@@ -82,6 +90,41 @@ async def create_knowledge_base(
     return _detail(info)
 
 
+def _member(info: knowledge_bases.KbMemberInfo) -> KnowledgeBaseMember:
+    return KnowledgeBaseMember(
+        user_id=info.user_id,
+        name=info.name,
+        email=info.email,
+        role=info.role.value,
+        added_as_admin_at=info.added_as_admin_at,
+    )
+
+
+def _admin_item(info: knowledge_bases.KnowledgeBaseAdminInfo) -> KnowledgeBaseAdminItem:
+    return KnowledgeBaseAdminItem(
+        id=info.id,
+        name=info.name,
+        level=info.level,  # type: ignore[arg-type]  # CHECK constraint: one of the levels
+        members=[_member(member) for member in info.members],
+        document_count=info.document_count,
+        size_bytes=info.size_bytes,
+        created_at=info.created_at,
+        ownerless=info.ownerless,
+    )
+
+
+# Declared BEFORE `/{kb_id}` (plan « Contrat API »).
+@router.get(
+    "/administration",
+    name="list_knowledge_bases_for_administration",
+    response_model=list[KnowledgeBaseAdminItem],
+)
+async def list_knowledge_bases_for_administration(
+    ctx: Annotated[OrgContext, require("knowledge_bases:administer")], db: RequestDbDep
+) -> list[KnowledgeBaseAdminItem]:
+    return [_admin_item(info) for info in await knowledge_bases.admin_list(db, ctx)]
+
+
 @router.get("/{kb_id}", name="get_knowledge_base", response_model=KnowledgeBaseDetail)
 async def get_knowledge_base(
     ctx: Annotated[KbContext, require_kb("kb:read")], db: RequestDbDep
@@ -101,21 +144,27 @@ async def rename_knowledge_base(
 
 
 @router.put(
-    "/{kb_id}/level", name="change_knowledge_base_level", response_model=KnowledgeBaseDetail
+    "/{kb_id}/level",
+    name="change_knowledge_base_level",
+    response_model=KnowledgeBaseDetail | KnowledgeBaseAdminItem,
 )
 async def change_knowledge_base_level(
     body: KnowledgeBaseLevelUpdate,
-    ctx: Annotated[KbContext, require_kb("kb:manage")],
+    ctx: Annotated[KbContext, require_kb("kb:manage", administer=True)],
     db: RequestDbDep,
     clock: ClockDep,
-) -> KnowledgeBaseDetail:
+) -> KnowledgeBaseDetail | KnowledgeBaseAdminItem:
+    """The base as the caller may see it: its detail for a member, its administration view for
+    an administrator who is not one (FR-13: never « my role » nor any document)."""
     await knowledge_bases.change_level(db, ctx, level=body.level, now=clock.now())
+    if ctx.role is None:
+        return _admin_item(await knowledge_bases.admin_item(db, ctx))
     return _detail(await knowledge_bases.get(db, ctx))
 
 
 @router.delete("/{kb_id}", name="delete_knowledge_base", status_code=204, response_class=Response)
 async def delete_knowledge_base(
-    ctx: Annotated[KbContext, require_kb("kb:manage")],
+    ctx: Annotated[KbContext, require_kb("kb:manage", administer=True)],
     db: RequestDbDep,
     clock: ClockDep,
     store: StoreDep,
@@ -128,16 +177,6 @@ async def delete_knowledge_base(
 
 
 # --- members ---
-
-
-def _member(info: knowledge_bases.KbMemberInfo) -> KnowledgeBaseMember:
-    return KnowledgeBaseMember(
-        user_id=info.user_id,
-        name=info.name,
-        email=info.email,
-        role=info.role.value,
-        added_as_admin_at=info.added_as_admin_at,
-    )
 
 
 @router.get(
@@ -159,7 +198,7 @@ async def list_knowledge_base_members(
 )
 async def add_knowledge_base_member(
     body: KnowledgeBaseMemberAdd,
-    ctx: Annotated[KbContext, require_kb("kb:manage")],
+    ctx: Annotated[KbContext, require_kb("kb:manage", administer=True)],
     db: RequestDbDep,
     clock: ClockDep,
 ) -> KnowledgeBaseMember:
@@ -177,7 +216,7 @@ async def add_knowledge_base_member(
 async def change_knowledge_base_member_role(
     user_id: UUID,
     body: KnowledgeBaseMemberUpdate,
-    ctx: Annotated[KbContext, require_kb("kb:manage")],
+    ctx: Annotated[KbContext, require_kb("kb:manage", administer=True)],
     db: RequestDbDep,
     clock: ClockDep,
 ) -> KnowledgeBaseMember:

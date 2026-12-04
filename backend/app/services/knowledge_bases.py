@@ -15,6 +15,21 @@ base Owner » (FR-7), as `services/memberships.py` does for the organization: ev
 could take one away locks the base, then its Owners (`FOR UPDATE`, by user id), then its target, in
 that order.
 
+T025: the administrators manage without reading (FR-10 to FR-13). `admin_list` gives every base
+of the organization with metadata only: it reads no column of `documents` other than through
+aggregates (number, volume). Through `knowledge_bases:administer` (`KbContext.access ==
+"administer"`), an Owner or Admin of the organization may designate a base Owner
+(`knowledge_base.owner_designated`) or add themselves, or make themselves base Owner: that is
+« admin access » (`knowledge_base.admin_access`), and the membership keeps `added_as_admin_at`
+while it lasts (R12). Managing the other members stays the base Owners' (`can_manage_kb_member`).
+
+T026: leaving the organization (FR-9). `revoke_all_memberships` is called by
+`services/memberships.py` in the transaction that removes a person, lets them leave, or gives them
+a role without `knowledge_bases:use`, BEFORE their organization membership is deleted (the
+foreign key from the base memberships to it has no cascade: a forgotten revocation fails instead
+of leaving an orphan). Each loss is audited (`kb_member.lost`), then each base left without a base
+Owner (`knowledge_base.ownerless`); its other members keep their rights.
+
 T021: the reading behind the gate of the routes of a base (`authz.require_kb`): the base of the
 active organization and the user's base role, read at each request (FR-8), filtered explicitly on
 the organization in addition to RLS (constitution X); `authorize` applies steps 2 to 5 of the
@@ -26,20 +41,22 @@ permissions.
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, NoReturn
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, and_, delete, func, insert, select, update
+from sqlalchemy import Select, and_, delete, exists, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.auth.users import normalize_email
 from app.core.authz import (
     KB_CREATOR_ROLE,
     KbContext,
+    KbMemberAction,
     KnowledgeBasePermission,
     KnowledgeBaseRole,
     OrgContext,
     Role,
+    can_manage_kb_member,
     kb_access,
     kb_permissions_for,
     knowledge_base_not_found,
@@ -102,23 +119,9 @@ async def authorize(
             organization_id=ctx.organization_id,
         )
         raise knowledge_base_not_found()
-    if decision == "not_a_member":
-        await db.record_denial(
-            not_a_knowledge_base_member(),
-            action="knowledge_base.access_denied",
-            now=now,
-            target_type="knowledge_base",
-            target_id=str(knowledge_base_id),
-            details={"permission": permission},
-        )
-    if decision == "permission_denied":
-        await db.record_denial(
-            permission_denied(),
-            action="permission.denied",
-            now=now,
-            target_type="knowledge_base",
-            target_id=str(knowledge_base_id),
-            details={"permission": permission, "knowledge_base_id": str(knowledge_base_id)},
+    if decision in ("not_a_member", "permission_denied"):
+        await _deny(
+            db, knowledge_base_id, permission, member=decision == "permission_denied", now=now
         )
     assert decision in ("member", "administer")
     return KbContext(
@@ -129,6 +132,36 @@ async def authorize(
         role=role,
         permissions=kb_permissions_for(role) if role is not None else frozenset(),
         access=decision,
+    )
+
+
+async def _deny(
+    db: RequestDb,
+    knowledge_base_id: UUID,
+    permission: KnowledgeBasePermission,
+    *,
+    member: bool,
+    now: datetime,
+) -> NoReturn:
+    """The refusal of the plan's table « Réponses de refus », audited with the base: a member
+    without `permission` -> 403 `permission_denied`; an Owner or Admin of the organization who is
+    not a member -> 403 `not_a_knowledge_base_member` (FR-13)."""
+    if not member:
+        await db.record_denial(
+            not_a_knowledge_base_member(),
+            action="knowledge_base.access_denied",
+            now=now,
+            target_type="knowledge_base",
+            target_id=str(knowledge_base_id),
+            details={"permission": permission},
+        )
+    await db.record_denial(
+        permission_denied(),
+        action="permission.denied",
+        now=now,
+        target_type="knowledge_base",
+        target_id=str(knowledge_base_id),
+        details={"permission": permission, "knowledge_base_id": str(knowledge_base_id)},
     )
 
 
@@ -390,15 +423,43 @@ async def find_eligible(db: RequestDb, organization_id: UUID, email: str) -> UUI
     return eligible[0] if len(eligible) == 1 else None
 
 
+async def _require_member_management(
+    db: RequestDb,
+    ctx: KbContext,
+    action: KbMemberAction,
+    *,
+    now: datetime,
+    role: KnowledgeBaseRole | None = None,
+    is_self: bool = False,
+) -> None:
+    """FR-11, AC-18: the actor may `action` a member of the base (`can_manage_kb_member`:
+    `kb:manage`, or `knowledge_bases:administer` to designate a base Owner or add oneself);
+    otherwise the refusal the gate would give for `kb:manage`, audited."""
+    if can_manage_kb_member(
+        ctx.org.permissions, ctx.permissions, action, role=role, is_self=is_self
+    ):
+        return
+    await _deny(db, ctx.knowledge_base_id, "kb:manage", member=ctx.role is not None, now=now)
+
+
 async def add_member(
     db: RequestDb, ctx: KbContext, *, email: str, role: KnowledgeBaseRole, now: datetime
 ) -> KbMemberInfo:
     """FR-6: add the eligible person of `email` with `role`; 422 `member_not_eligible` otherwise,
-    409 `already_a_member` if they are one (their role is not changed); `kb_member.added`."""
+    409 `already_a_member` if they are one (their role is not changed); `kb_member.added`.
+
+    Through `knowledge_bases:administer` (FR-11, FR-12): adding oneself is admin access
+    (`added_as_admin_at`, `knowledge_base.admin_access`), adding someone else as base Owner a
+    designation (`knowledge_base.owner_designated`); anything else is refused (403) BEFORE the
+    eligibility answer, so that nothing is looked up for the actor."""
     await _lock_base(db, ctx, share=True)
     user_id = await find_eligible(db, ctx.org.organization_id, email)
+    is_self = user_id is not None and user_id == ctx.org.principal.user_id
+    await _require_member_management(db, ctx, "add", role=role, is_self=is_self, now=now)
     if user_id is None:
         raise member_not_eligible()
+    administers = ctx.access == "administer"
+    admin_access = administers and is_self
     m = tables.knowledge_base_members
     statement = (
         pg_insert(m)
@@ -407,7 +468,7 @@ async def add_member(
             knowledge_base_id=ctx.knowledge_base_id,
             user_id=user_id,
             role=role.value,
-            added_as_admin_at=None,
+            added_as_admin_at=now if admin_access else None,
             created_at=now,
             updated_at=now,
         )
@@ -418,7 +479,13 @@ async def add_member(
         raise already_a_member()
     await audit.record(
         db,
-        action="kb_member.added",
+        action=(
+            "knowledge_base.admin_access"
+            if admin_access
+            else "knowledge_base.owner_designated"
+            if administers
+            else "kb_member.added"
+        ),
         outcome="success",
         now=now,
         target_type="knowledge_base",
@@ -473,12 +540,20 @@ async def change_member_role(
 ) -> KbMemberInfo:
     """Give `role` to the member `user_id` (FR-8): 404 `member_not_found` if not a member; 409
     `last_knowledge_base_owner` if the last base Owner would lose the role (refusal audited);
-    `kb_member.role_changed` (nothing when the role is unchanged)."""
+    `kb_member.role_changed` (nothing when the role is unchanged).
+
+    Through `knowledge_bases:administer`, only `owner` may be given (FR-11, 403 otherwise, before
+    anything is read): to another member, a designation (`knowledge_base.owner_designated`); to
+    oneself, admin access (FR-12: `knowledge_base.admin_access`, and the mention is set unless
+    the membership already has one)."""
+    await _require_member_management(db, ctx, "change_role", role=role, now=now)
     await _lock_base(db, ctx, share=True)
     owners = await _lock_owners(db, ctx)
     current = await _lock_member(db, ctx, user_id)
     if current is None:
         raise member_not_found()
+    administers = ctx.access == "administer"
+    admin_access = administers and user_id == ctx.org.principal.user_id
     if role is not current:
         roles = {"user_id": str(user_id), "from_role": current.value, "to_role": role.value}
         if _takes_last_owner(user_id, current, owners):
@@ -491,12 +566,19 @@ async def change_member_role(
                 details={**roles, "reason": "last_knowledge_base_owner"},
             )
         m = tables.knowledge_base_members
-        await db.connection.execute(
-            update(m).where(_member_row(ctx, user_id)).values(role=role.value, updated_at=now)
-        )
+        values: dict[str, Any] = {"role": role.value, "updated_at": now}
+        if admin_access:  # R12: the first mention stays
+            values["added_as_admin_at"] = func.coalesce(m.c.added_as_admin_at, now)
+        await db.connection.execute(update(m).where(_member_row(ctx, user_id)).values(**values))
         await audit.record(
             db,
-            action="kb_member.role_changed",
+            action=(
+                "knowledge_base.admin_access"
+                if admin_access
+                else "knowledge_base.owner_designated"
+                if administers
+                else "kb_member.role_changed"
+            ),
             outcome="success",
             now=now,
             target_type="knowledge_base",
@@ -537,6 +619,189 @@ async def remove_member(db: RequestDb, ctx: KbContext, *, user_id: UUID, now: da
         target_id=str(ctx.knowledge_base_id),
         details=details,
     )
+
+
+# --- leaving the organization (T026) ---
+
+
+async def revoke_all_memberships(db: RequestDb, user_id: UUID, now: datetime) -> None:
+    """FR-9: remove every base membership of `user_id` in the active organization, in the
+    caller's transaction; `kb_member.lost` per base (`user_id`, `role`), then
+    `knowledge_base.ownerless` for each base they were the last base Owner of. The bases are
+    locked `FOR SHARE` then their Owners `FOR UPDATE`, by id, as the member operations do: a
+    concurrent change of base Owner is serialized with this one."""
+    organization_id = db.organization_id
+    if organization_id is None:
+        raise RuntimeError("revoking base memberships needs the active organization")
+    kb, m = tables.knowledge_bases, tables.knowledge_base_members
+    mine = (
+        select(m.c.knowledge_base_id)
+        .where(m.c.organization_id == organization_id)
+        .where(m.c.user_id == user_id)
+    )
+    bases = list(
+        (
+            await db.connection.execute(
+                select(kb.c.id)
+                .where(kb.c.organization_id == organization_id)
+                .where(kb.c.id.in_(mine))
+                .order_by(kb.c.id)
+                .with_for_update(read=True)
+            )
+        ).scalars()
+    )
+    if not bases:
+        return
+    await db.connection.execute(
+        select(m.c.user_id)
+        .where(m.c.organization_id == organization_id)
+        .where(m.c.knowledge_base_id.in_(bases))
+        .where(m.c.role == KnowledgeBaseRole.OWNER.value)
+        .order_by(m.c.knowledge_base_id, m.c.user_id)
+        .with_for_update()
+    )
+    lost = (
+        await db.connection.execute(
+            delete(m)
+            .where(m.c.organization_id == organization_id)
+            .where(m.c.user_id == user_id)
+            .where(m.c.knowledge_base_id.in_(bases))
+            .returning(m.c.knowledge_base_id, m.c.role)
+        )
+    ).all()
+    for knowledge_base_id, role in sorted(lost):
+        await audit.record(
+            db,
+            action="kb_member.lost",
+            outcome="success",
+            now=now,
+            target_type="knowledge_base",
+            target_id=str(knowledge_base_id),
+            details={"user_id": str(user_id), "role": role},
+        )
+    owned = [kb_id for kb_id, role in lost if role == KnowledgeBaseRole.OWNER.value]
+    still_owned = set(
+        (
+            await db.connection.execute(
+                select(m.c.knowledge_base_id)
+                .where(m.c.organization_id == organization_id)
+                .where(m.c.knowledge_base_id.in_(owned))
+                .where(m.c.role == KnowledgeBaseRole.OWNER.value)
+            )
+        ).scalars()
+    )
+    for knowledge_base_id in sorted(set(owned) - still_owned):
+        await audit.record(
+            db,
+            action="knowledge_base.ownerless",
+            outcome="success",
+            now=now,
+            target_type="knowledge_base",
+            target_id=str(knowledge_base_id),
+            details={"user_id": str(user_id)},
+        )
+
+
+# --- administration view (T025) ---
+
+
+@dataclass(frozen=True)
+class KnowledgeBaseAdminInfo:
+    """A base as the administrators see it (FR-10): metadata only."""
+
+    id: UUID
+    name: str
+    level: str
+    members: list[KbMemberInfo]
+    document_count: int
+    size_bytes: int
+    created_at: datetime
+    ownerless: bool
+
+
+def _admin_bases(organization_id: UUID) -> Select[Any]:
+    """The bases of the organization with their number of documents, their volume and whether
+    they have a base Owner. NO column of `documents` is selected, only two aggregates: never a
+    name, a text or a passage (FR-10, AC-14)."""
+    kb, d, m = tables.knowledge_bases, tables.documents, tables.knowledge_base_members
+    of_the_base = and_(
+        d.c.organization_id == kb.c.organization_id, d.c.knowledge_base_id == kb.c.id
+    )
+    size = func.coalesce(func.sum(d.c.size_bytes), 0)
+    has_owner = exists().where(
+        m.c.organization_id == kb.c.organization_id,
+        m.c.knowledge_base_id == kb.c.id,
+        m.c.role == KnowledgeBaseRole.OWNER.value,
+    )
+    return select(
+        kb.c.id,
+        kb.c.name,
+        kb.c.level,
+        kb.c.created_at,
+        select(func.count()).select_from(d).where(of_the_base).scalar_subquery().label("count"),
+        select(size).select_from(d).where(of_the_base).scalar_subquery().label("size"),
+        (~has_owner).label("ownerless"),
+    ).where(kb.c.organization_id == organization_id)
+
+
+async def _admin_infos(
+    db: RequestDb, statement: Select[Any], organization_id: UUID
+) -> list[KnowledgeBaseAdminInfo]:
+    """The bases of `statement` (`_admin_bases`), by name, each with its members by name."""
+    kb, m, u = tables.knowledge_bases, tables.knowledge_base_members, tables.users
+    bases = (await db.connection.execute(statement.order_by(kb.c.name, kb.c.id))).all()
+    members: dict[UUID, list[KbMemberInfo]] = {base.id: [] for base in bases}
+    if bases:
+        rows = (
+            await db.connection.execute(
+                select(
+                    m.c.knowledge_base_id,
+                    m.c.user_id,
+                    u.c.name,
+                    u.c.email,
+                    m.c.role,
+                    m.c.added_as_admin_at,
+                )
+                .join(u, u.c.id == m.c.user_id)
+                .where(m.c.organization_id == organization_id)
+                .where(m.c.knowledge_base_id.in_(list(members)))
+                .order_by(u.c.name, m.c.user_id)
+            )
+        ).all()
+        for row in rows:
+            members[row.knowledge_base_id].append(_member_info(row))
+    return [
+        KnowledgeBaseAdminInfo(
+            id=base.id,
+            name=base.name,
+            level=base.level,
+            members=members[base.id],
+            document_count=base.count,
+            size_bytes=int(base.size),  # sum(bigint) is a numeric
+            created_at=base.created_at,
+            ownerless=base.ownerless,
+        )
+        for base in bases
+    ]
+
+
+async def admin_list(db: RequestDb, ctx: OrgContext) -> list[KnowledgeBaseAdminInfo]:
+    """FR-10: every base of the active organization, by name, with its members (and the admin
+    mention), its number of documents, its volume, its creation date and the « ownerless » flag
+    (filtered explicitly on the organization, RLS underneath)."""
+    return await _admin_infos(db, _admin_bases(ctx.organization_id), ctx.organization_id)
+
+
+async def admin_item(db: RequestDb, ctx: KbContext) -> KnowledgeBaseAdminInfo:
+    """The base of `ctx` in the administration view (for an administrator who is not a member)."""
+    organization_id = ctx.org.organization_id
+    statement = _admin_bases(organization_id).where(
+        tables.knowledge_bases.c.id == ctx.knowledge_base_id
+    )
+    infos = await _admin_infos(db, statement, organization_id)
+    if not infos:  # deleted since the gate read it: as the gate would answer
+        raise knowledge_base_not_found()
+    return infos[0]
 
 
 # --- level and deletion (T024) ---

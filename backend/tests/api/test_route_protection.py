@@ -214,18 +214,25 @@ KNOWLEDGE_BASE_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
         {"knowledge_bases:use", "kb:manage"},
         False,
     ),
-    # The admin path of these two (`administer=True`) is T025's.
+    # FR-10: the administration view, declared before `/{kb_id}` (T025).
+    "list_knowledge_bases_for_administration": (
+        "GET",
+        "/api/knowledge-bases/administration",
+        {"knowledge_bases:administer"},
+        False,
+    ),
+    # FR-11, FR-55: also open to `knowledge_bases:administer`, member or not (T025).
     "change_knowledge_base_level": (
         "PUT",
         "/api/knowledge-bases/{kb_id}/level",
         {"knowledge_bases:use", "kb:manage"},
-        False,
+        True,
     ),
     "delete_knowledge_base": (
         "DELETE",
         "/api/knowledge-bases/{kb_id}",
         {"knowledge_bases:use", "kb:manage"},
-        False,
+        True,
     ),
     "list_knowledge_base_members": (
         "GET",
@@ -233,18 +240,21 @@ KNOWLEDGE_BASE_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
         {"knowledge_bases:use", "kb:read"},
         False,
     ),
+    # FR-11, FR-12: `knowledge_bases:administer` designates a base Owner or adds oneself only
+    # (`authz.can_manage_kb_member`, checked by the service once the target is known).
     "add_knowledge_base_member": (
         "POST",
         "/api/knowledge-bases/{kb_id}/members",
         {"knowledge_bases:use", "kb:manage"},
-        False,
+        True,
     ),
     "change_knowledge_base_member_role": (
         "PUT",
         "/api/knowledge-bases/{kb_id}/members/{user_id}",
         {"knowledge_bases:use", "kb:manage"},
-        False,
+        True,
     ),
+    # AC-18: removing a member is never an administrator's action.
     "remove_knowledge_base_member": (
         "DELETE",
         "/api/knowledge-bases/{kb_id}/members/{user_id}",

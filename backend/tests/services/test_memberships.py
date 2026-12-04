@@ -3,15 +3,20 @@
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import datetime
+from typing import Any
 
 import psycopg
 import pytest
+from sqlalchemy import text
 
 from app.core.authz import Role, permissions_for
 from app.core.errors import ApiError
-from app.services import memberships
+from app.db.context import RequestDb
+from app.services import audit, knowledge_bases, memberships
 from tests.conftest import RequestDbFactory
 from tests.db.conftest import NOW, TwoOrgs, insert, insert_user, org_row, set_context
+from tests.factories import Person, World
 
 OWNER_PERMISSIONS = permissions_for(Role.OWNER)
 
@@ -80,3 +85,75 @@ async def test_concurrent_owner_demotions_keep_one_owner(
     remaining = owners_of(pg_app, two_orgs.acme)
     assert len(remaining) == 1
     assert remaining <= {alice, bob}
+
+
+# --- spec 004, T026: base memberships revoked in the same transaction (FR-9) ---
+
+
+def kb_memberships(world: World, person: Person) -> dict[uuid.UUID, str]:
+    rows = world.query(
+        world.acme,
+        "SELECT knowledge_base_id, role FROM knowledge_base_members"
+        " WHERE organization_id = %s AND user_id = %s",
+        world.acme,
+        person.id,
+    )
+    return {row["knowledge_base_id"]: row["role"] for row in rows}
+
+
+@pytest.mark.parametrize("operation", ["remove", "leave", "demote"])
+async def test_kb_revocation_in_same_transaction(
+    kb_world: World,
+    request_db_factory: RequestDbFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
+    """FR-9 (plan « Départ de l'organisation »): the base memberships of Eve are revoked in the
+    transaction that removes her, lets her leave or makes her a Guest. When that operation fails
+    AFTER the revocation (its own audit entry here), everything is undone: her organization role,
+    her base memberships and the audit log are as before."""
+    world = kb_world
+    world.kb("Projets", world.acme, members={world.eve: "owner", world.carole: "reader"})
+    memberships_before = kb_memberships(world, world.eve)
+    audit_before = world.audit(world.acme)
+    revoked_inside: list[int] = []
+    real_revoke = knowledge_bases.revoke_all_memberships
+
+    async def spy_revoke(db: RequestDb, user_id: uuid.UUID, now: datetime) -> None:
+        await real_revoke(db, user_id, now)
+        rows = await db.connection.execute(
+            text("SELECT count(*) FROM knowledge_base_members WHERE user_id = :u"),
+            {"u": user_id},
+        )
+        revoked_inside.append(rows.scalar_one())
+
+    real_record = audit.record
+
+    async def failing_record(db: RequestDb, **entry: Any) -> int:
+        if str(entry["action"]).startswith("member."):
+            raise RuntimeError("failure after the revocation")
+        return await real_record(db, **entry)
+
+    monkeypatch.setattr(knowledge_bases, "revoke_all_memberships", spy_revoke)
+    monkeypatch.setattr(audit, "record", failing_record)
+    actor = world.eve if operation == "leave" else world.alice
+
+    with pytest.raises(RuntimeError, match="after the revocation"):
+        async with request_db_factory() as db:
+            await db.set_user(actor.id, actor.email)
+            await db.set_organization(world.acme)
+            owner = permissions_for(Role.OWNER)
+            if operation == "remove":
+                await memberships.remove(db, permissions=owner, user_id=world.eve.id, now=NOW)
+            elif operation == "leave":
+                await memberships.leave(db, now=NOW)
+            else:
+                await memberships.change_role(
+                    db, permissions=owner, user_id=world.eve.id, role=Role.GUEST, now=NOW
+                )
+
+    assert revoked_inside == [0]  # the revocation did happen, in that transaction
+    assert kb_memberships(world, world.eve) == memberships_before
+    assert len(memberships_before) == 2
+    assert world.role_of(world.acme, world.eve) == "member"
+    assert world.audit(world.acme) == audit_before

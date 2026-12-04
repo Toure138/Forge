@@ -419,3 +419,222 @@ async def test_concurrent_owner_changes_keep_one_base_owner(
     assert (errors[0].status_code, errors[0].code) == (409, "last_knowledge_base_owner")
     roles = members_of(world, world.acme, projets.id)
     assert list(roles.values()).count("owner") == 1
+
+
+# --- T026: leaving the organization (FR-9) ---
+
+
+def kb_memberships_of(world: World, org: uuid.UUID, person: Person) -> dict[uuid.UUID, str]:
+    """{base id: base role} of `person` in `org`."""
+    rows = world.query(
+        org,
+        "SELECT knowledge_base_id, role FROM knowledge_base_members"
+        " WHERE organization_id = %s AND user_id = %s",
+        org,
+        person.id,
+    )
+    return {row["knowledge_base_id"]: row["role"] for row in rows}
+
+
+def ownerless_names(world: World, admin: Person) -> list[str]:
+    """The bases of Acme flagged « ownerless » in the administration view (FR-9, FR-10)."""
+    view = world.client_as(admin, world.acme).get("/api/knowledge-bases/administration")
+    assert view.status_code == 200, view.text
+    return [item["name"] for item in view.json() if item["ownerless"]]
+
+
+def lost_entries(person: Person, actor: Person, bases: dict[KnowledgeBase, str]) -> list[Any]:
+    """The `kb_member.lost` entries of `person`'s base memberships, by base id."""
+    return [
+        (
+            actor.id,
+            "kb_member.lost",
+            "success",
+            "knowledge_base",
+            str(kb.id),
+            {"user_id": str(person.id), "role": role},
+        )
+        for kb, role in sorted(bases.items(), key=lambda item: item[0].id)
+    ]
+
+
+def ownerless_entry(actor: Person, kb: KnowledgeBase, last_owner: Person) -> Any:
+    return (
+        actor.id,
+        "knowledge_base.ownerless",
+        "success",
+        "knowledge_base",
+        str(kb.id),
+        {"user_id": str(last_owner.id)},
+    )
+
+
+def test_departure_removes_memberships_and_base_becomes_ownerless(kb_world: World) -> None:
+    """AC-11 (FR-9, FR-11, FR-66): Eve, sole base Owner of « Projets » (Carole reader) and reader
+    of « Contrats », is removed from Acme by Bob: all her base memberships are gone, each loss is
+    audited, « Projets » becomes ownerless (audited, flagged to Bob); Carole still reads
+    « Projets ». Bob designates Carole base Owner: audited, the flag goes."""
+    world = kb_world
+    projets = world.kb("Projets", world.acme, members={world.eve: "owner", world.carole: "reader"})
+    before = world.audit(world.acme)
+    bob = world.client_as(world.bob, world.acme)
+
+    removed = bob.delete(f"/api/organization/members/{world.eve.id}")
+
+    assert removed.status_code == 204, removed.text
+    assert world.role_of(world.acme, world.eve) is None
+    assert kb_memberships_of(world, world.acme, world.eve) == {}
+    assert members_of(world, world.acme, projets.id) == {world.carole.id: "reader"}
+    assert entries_since(world, world.acme, before) == [
+        *lost_entries(world.eve, world.bob, {world.contrats: "reader", projets: "owner"}),
+        ownerless_entry(world.bob, projets, world.eve),
+        (
+            world.bob.id,
+            "member.removed",
+            "success",
+            "member",
+            str(world.eve.id),
+            {"role": "member"},
+        ),
+    ]
+    carole = world.client_as(world.carole, world.acme)
+    still = carole.get(f"/api/knowledge-bases/{projets.id}")
+    assert (still.status_code, still.json()["my_role"]) == (200, "reader")
+    assert ownerless_names(world, world.bob) == ["Projets"]
+
+    before = world.audit(world.acme)
+    designated = bob.put(
+        f"/api/knowledge-bases/{projets.id}/members/{world.carole.id}", json={"role": "owner"}
+    )
+    assert designated.status_code == 200, designated.text
+    assert entries_since(world, world.acme, before) == [
+        (
+            world.bob.id,
+            "knowledge_base.owner_designated",
+            "success",
+            "knowledge_base",
+            str(projets.id),
+            {"user_id": str(world.carole.id), "from_role": "reader", "to_role": "owner"},
+        )
+    ]
+    assert ownerless_names(world, world.bob) == []
+    assert carole.get(f"/api/knowledge-bases/{projets.id}").json()["my_role"] == "owner"
+
+
+def test_ownerless_base_cannot_get_an_owner_from_its_members(kb_world: World) -> None:
+    """FR-9: once « Projets » is ownerless, only the Owners and Admins of the organization can
+    designate a base Owner: Carole, its reader, cannot make herself one (403)."""
+    world = kb_world
+    projets = world.kb("Projets", world.acme, members={world.eve: "owner", world.carole: "reader"})
+    removed = world.client_as(world.bob, world.acme).delete(
+        f"/api/organization/members/{world.eve.id}"
+    )
+    assert removed.status_code == 204, removed.text
+
+    response = world.client_as(world.carole, world.acme).put(
+        f"/api/knowledge-bases/{projets.id}/members/{world.carole.id}", json={"role": "owner"}
+    )
+
+    assert (response.status_code, response.json()) == (403, PERMISSION_DENIED)
+    assert members_of(world, world.acme, projets.id) == {world.carole.id: "reader"}
+
+
+def test_demotion_to_guest_removes_memberships(kb_world: World) -> None:
+    """AC-12 (FR-9): Carole, sole base Owner of « Contrats », is made a Guest by Alice: her next
+    request on « Contrats » is refused, her base memberships are gone (audited), « Contrats »
+    is ownerless; Eve still reads it."""
+    world = kb_world
+    carole = world.client_as(world.carole, world.acme)
+    contrats = f"/api/knowledge-bases/{world.contrats.id}"
+    assert carole.get(contrats).status_code == 200
+    before = world.audit(world.acme)
+
+    demoted = world.client_as(world.alice, world.acme).patch(
+        f"/api/organization/members/{world.carole.id}", json={"role": "guest"}
+    )
+
+    assert demoted.status_code == 200, demoted.text
+    assert kb_memberships_of(world, world.acme, world.carole) == {}
+    assert entries_since(world, world.acme, before) == [
+        *lost_entries(world.carole, world.alice, {world.contrats: "owner"}),
+        ownerless_entry(world.alice, world.contrats, world.carole),
+        (
+            world.alice.id,
+            "member.role_changed",
+            "success",
+            "member",
+            str(world.carole.id),
+            {"from_role": "member", "to_role": "guest"},
+        ),
+    ]
+    refused = carole.get(contrats)  # same session: no reconnection
+    assert (refused.status_code, refused.json()) == (403, PERMISSION_DENIED)
+    assert ownerless_names(world, world.alice) == ["Contrats"]
+    eve = world.client_as(world.eve, world.acme).get(contrats)
+    assert (eve.status_code, eve.json()["my_role"]) == (200, "reader")
+
+
+def test_role_change_keeping_kb_use_keeps_memberships(kb_world: World) -> None:
+    """FR-9 applies to a role WITHOUT `knowledge_bases:use` only: Carole made Admin keeps her
+    base memberships, and nothing is lost in the audit log."""
+    world = kb_world
+    before = world.audit(world.acme)
+
+    promoted = world.client_as(world.alice, world.acme).patch(
+        f"/api/organization/members/{world.carole.id}", json={"role": "admin"}
+    )
+
+    assert promoted.status_code == 200, promoted.text
+    assert kb_memberships_of(world, world.acme, world.carole) == {world.contrats.id: "owner"}
+    assert [e[1] for e in entries_since(world, world.acme, before)] == ["member.role_changed"]
+
+
+def test_leave_organization_revokes_memberships(kb_world: World) -> None:
+    """FR-9: Eve leaves Acme herself: her memberships of « Contrats » (reader), « Projets » (sole
+    base Owner) and « Archives » (base Owner with Alice) are gone, each loss audited with Eve as
+    author; only « Projets » is ownerless; « Contrats » keeps Carole as base Owner."""
+    world = kb_world
+    projets = world.kb("Projets", world.acme, members={world.eve: "owner", world.carole: "editor"})
+    archives = world.kb("Archives", world.acme, members={world.eve: "owner", world.alice: "owner"})
+    before = world.audit(world.acme)
+
+    left = world.client_as(world.eve, world.acme).post("/api/organization/leave")
+
+    assert left.status_code == 204, left.text
+    assert kb_memberships_of(world, world.acme, world.eve) == {}
+    assert members_of(world, world.acme, world.contrats.id) == {world.carole.id: "owner"}
+    assert members_of(world, world.acme, archives.id) == {world.alice.id: "owner"}
+    lost = {world.contrats: "reader", projets: "owner", archives: "owner"}
+    assert entries_since(world, world.acme, before) == [
+        *lost_entries(world.eve, world.eve, lost),
+        ownerless_entry(world.eve, projets, world.eve),
+        (world.eve.id, "member.left", "success", "member", str(world.eve.id), {"role": "member"}),
+    ]
+    assert ownerless_names(world, world.bob) == ["Projets"]
+
+
+def test_departure_keeps_memberships_in_other_organizations(kb_world: World) -> None:
+    """FR-9 is about the bases of the organization left: Eve, also Member of Globex and reader of
+    « Ventes », removed from Acme, keeps « Ventes »; nothing is written in Globex's audit log."""
+    world = kb_world
+    world.add_member(world.globex, world.eve, "member")
+    world.execute(
+        world.globex,
+        "INSERT INTO knowledge_base_members (organization_id, knowledge_base_id, user_id, role,"
+        " created_at, updated_at) VALUES (%s, %s, %s, 'reader', %s, %s)",
+        world.globex,
+        world.ventes.id,
+        world.eve.id,
+        world.now,
+        world.now,
+    )
+    globex_before = world.audit(world.globex)
+
+    removed = world.client_as(world.bob, world.acme).delete(
+        f"/api/organization/members/{world.eve.id}"
+    )
+
+    assert removed.status_code == 204, removed.text
+    assert kb_memberships_of(world, world.acme, world.eve) == {}
+    assert kb_memberships_of(world, world.globex, world.eve) == {world.ventes.id: "reader"}
+    assert world.audit(world.globex) == globex_before

@@ -11,6 +11,11 @@ result of the first and is refused with `last_owner`. Locking the Owners FIRST, 
 in every operation, avoids lock-order deadlocks.
 
 Every query filters explicitly on the active organization, with RLS underneath (constitution X).
+
+Spec 004 (FR-9): leaving, being removed, or receiving a role without `knowledge_bases:use` takes
+away every base membership of the person in the organization, in the SAME transaction
+(`knowledge_bases.revoke_all_memberships`, called before the organization membership is written):
+an error after it undoes everything.
 """
 
 from collections.abc import Set
@@ -21,11 +26,11 @@ from uuid import UUID
 
 from sqlalchemy import Row, Select, delete, select, update
 
-from app.core.authz import Role, missing_role_permission, permission_denied
+from app.core.authz import Role, missing_role_permission, permission_denied, permissions_for
 from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
-from app.services import audit
+from app.services import audit, knowledge_bases
 
 
 def last_owner() -> ApiError:
@@ -104,6 +109,7 @@ async def leave(db: RequestDb, *, now: datetime) -> None:
             target_id=str(me.user_id),
             details={"role": me.role.value, "reason": "last_owner"},
         )
+    await knowledge_bases.revoke_all_memberships(db, me.user_id, now)
     await _delete(db, me.user_id)
     await audit.record(
         db,
@@ -195,6 +201,8 @@ async def change_role(
                 target_id=str(user_id),
                 details={**roles, "reason": "last_owner"},
             )
+        if "knowledge_bases:use" not in permissions_for(role):
+            await knowledge_bases.revoke_all_memberships(db, user_id, now)
         m = tables.memberships
         await db.connection.execute(
             update(m)
@@ -245,6 +253,7 @@ async def remove(db: RequestDb, *, permissions: Set[str], user_id: UUID, now: da
             target_id=str(user_id),
             details={"role": target.role.value, "reason": "last_owner"},
         )
+    await knowledge_bases.revoke_all_memberships(db, user_id, now)
     await _delete(db, user_id)
     await audit.record(
         db,

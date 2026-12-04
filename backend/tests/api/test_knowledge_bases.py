@@ -27,10 +27,6 @@ from tests.factories import Person, World
 
 KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
-NOT_A_MEMBER = {
-    "code": "not_a_knowledge_base_member",
-    "message": "You are not a member of this knowledge base.",
-}
 ALL_KB_PERMISSIONS = ["kb:manage", "kb:read", "kb:write"]
 
 
@@ -572,10 +568,10 @@ def test_owner_deletes_base_really(kb_world: World) -> None:
     assert [b["name"] for b in eve.get("/api/knowledge-bases").json()] == ["Contrats"]
 
 
-@pytest.mark.parametrize("who", ["eve", "bob"])
+@pytest.mark.parametrize("who", ["eve", "dave"])
 def test_only_a_base_owner_deletes_the_base(kb_world: World, who: str) -> None:
-    """FR-3: Eve (reader) gets 403 `permission_denied`; Bob (Admin, not a member) gets the
-    explicit refusal of a non-member (the admin path of `DELETE` is T025's). Nothing is deleted."""
+    """FR-3: Eve (reader) and Dave (Guest) get 403 `permission_denied`; nothing is deleted. The
+    administrators' path (Bob, not a member: FR-11) is tested in `test_kb_admin.py` (T025)."""
     world = kb_world
     document = world.indexed_document(world.contrats, ["Clause"]).id
     original = world.original(document)
@@ -583,8 +579,7 @@ def test_only_a_base_owner_deletes_the_base(kb_world: World, who: str) -> None:
 
     response = client.delete(f"/api/knowledge-bases/{world.contrats.id}")
 
-    expected = PERMISSION_DENIED if who == "eve" else NOT_A_MEMBER
-    assert (response.status_code, response.json()) == (403, expected)
+    assert (response.status_code, response.json()) == (403, PERMISSION_DENIED)
     assert [b["name"] for b in bases_named(world, world.acme, "Contrats")] == ["Contrats"]
     assert original.exists()
 
