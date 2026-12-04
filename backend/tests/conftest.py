@@ -338,6 +338,16 @@ def world(clean_db: None, clock: FakeClock, fake_google: FakeGoogle) -> Iterator
 
 
 @pytest.fixture
+def kb_world(world: Any) -> Any:
+    """Spec 004: the `world` above, plus Eve (Member of Acme) and the reference knowledge bases
+    « Contrats » (Acme: Carole owner, Eve reader), « RH » (Acme, confidential: Alice owner) and
+    « Ventes » (Globex: Gina owner). `world.kb(…)`, `world.document(…)`,
+    `world.indexed_document(…)`, `world.worker_query(…)` / `world.worker_execute(…)`: see
+    `tests/factories.py`. The default `world` is unchanged (RP7)."""
+    return world.populate_knowledge_bases()
+
+
+@pytest.fixture
 def member_client(world: Any) -> Callable[..., TestClient]:
     """`member_client(*replies)`: Carole, Member of Acme, signed in with Acme active, on an
     application whose fake model answers with `replies` (agent routes need `agents:use`)."""
