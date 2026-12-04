@@ -13,6 +13,7 @@ from app.api.routes import (
     agents,
     audit,
     auth,
+    documents,
     health,
     invitations,
     knowledge_bases,
@@ -129,6 +130,7 @@ def create_app(
     app.include_router(model_rules.router, prefix="/api")
     app.include_router(agents.router, prefix="/api")
     app.include_router(knowledge_bases.router, prefix="/api")
+    app.include_router(documents.router, prefix="/api")
     return app
 
 

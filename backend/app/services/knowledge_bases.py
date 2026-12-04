@@ -41,11 +41,12 @@ permissions.
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, NoReturn
+from typing import Any, Final, NoReturn
 from uuid import UUID, uuid4
 
 from sqlalchemy import Select, and_, delete, exists, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 
 from app.auth.users import normalize_email
 from app.core.authz import (
@@ -338,6 +339,16 @@ async def rename(db: RequestDb, ctx: KbContext, *, name: str, now: datetime) -> 
 # --- members (T023) ---
 
 
+# The foreign key from a base membership to the organization membership (FR-6; no cascade, T026).
+MEMBERSHIP_FOREIGN_KEY: Final = "fk_knowledge_base_members_organization_id_memberships"
+
+
+def _violates(error: IntegrityError, constraint: str) -> bool:
+    """Whether `error` is the violation of the database constraint named `constraint`."""
+    diag = getattr(error.orig, "diag", None)
+    return getattr(diag, "constraint_name", None) == constraint
+
+
 def member_not_eligible() -> ApiError:
     """Same answer for a Guest, a person of another organization and an unknown address (FR-6,
     AC-13): nothing tells them apart."""
@@ -446,7 +457,9 @@ async def add_member(
     db: RequestDb, ctx: KbContext, *, email: str, role: KnowledgeBaseRole, now: datetime
 ) -> KbMemberInfo:
     """FR-6: add the eligible person of `email` with `role`; 422 `member_not_eligible` otherwise,
-    409 `already_a_member` if they are one (their role is not changed); `kb_member.added`.
+    409 `already_a_member` if they are one (their role is not changed); `kb_member.added`. A
+    person whose departure from the organization commits between the eligibility read and the
+    insert (foreign key to `memberships`) gets the same 422 `member_not_eligible`.
 
     Through `knowledge_bases:administer` (FR-11, FR-12): adding oneself is admin access
     (`added_as_admin_at`, `knowledge_base.admin_access`), adding someone else as base Owner a
@@ -475,7 +488,15 @@ async def add_member(
         .on_conflict_do_nothing(index_elements=[m.c.knowledge_base_id, m.c.user_id])
         .returning(m.c.user_id)
     )
-    if (await db.connection.execute(statement)).one_or_none() is None:
+    try:
+        inserted = (await db.connection.execute(statement)).one_or_none()
+    except IntegrityError as error:
+        # The person left the organization after `find_eligible` read them (their departure
+        # committed meanwhile): the same answer as for anyone who is not eligible, never a 500.
+        if _violates(error, MEMBERSHIP_FOREIGN_KEY):
+            raise member_not_eligible() from None
+        raise
+    if inserted is None:
         raise already_a_member()
     await audit.record(
         db,

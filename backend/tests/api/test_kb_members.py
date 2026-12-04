@@ -251,6 +251,41 @@ def test_already_a_member_conflict(kb_world: World) -> None:
     assert world.audit(world.acme) == before
 
 
+def test_person_leaving_while_being_added_is_not_eligible(
+    kb_world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Race « add a base member / leave the organization » (found in T026): Bob is found eligible,
+    then his departure from Acme commits before the base membership is written. The insert then
+    meets the foreign key to `memberships`: the answer is the 422 of any person who is not
+    eligible (same body), never a 500; nothing is written nor audited."""
+    world = kb_world
+    before = world.audit(world.acme)
+    real_find_eligible = knowledge_bases.find_eligible
+
+    async def find_then_departure_commits(*args: Any, **kwargs: Any) -> uuid.UUID | None:
+        found = await real_find_eligible(*args, **kwargs)
+        assert found == world.bob.id
+        world.execute(  # another connection: the departure, committed meanwhile
+            world.acme,
+            "DELETE FROM memberships WHERE organization_id = %s AND user_id = %s",
+            world.acme,
+            world.bob.id,
+        )
+        return found
+
+    monkeypatch.setattr(knowledge_bases, "find_eligible", find_then_departure_commits)
+    carole = world.client_as(world.carole, world.acme)
+
+    response = carole.post(
+        f"/api/knowledge-bases/{world.contrats.id}/members",
+        json={"email": world.bob.email, "role": "reader"},
+    )
+
+    assert (response.status_code, response.json()) == (422, NOT_ELIGIBLE)
+    assert set(members_of(world, world.acme, world.contrats.id)) == {world.carole.id, world.eve.id}
+    assert world.audit(world.acme) == before
+
+
 @pytest.mark.parametrize("method", ["PUT", "DELETE"])
 def test_change_or_remove_a_non_member_is_not_found(kb_world: World, method: str) -> None:
     """Bob (Acme, not a member of « Contrats »), Gina (Globex) and an unknown id: the same 404."""

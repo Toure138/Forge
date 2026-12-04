@@ -4,8 +4,11 @@
 `precheck(path, media_type, limits)` runs in the reading child, before Docling sees the file, and
 raises `ReadError` with a reason of the closed list:
 
-- **DOCX, PPTX, XLSX** (ZIP packages): only the central directory is read (`zipfile.ZipFile`
-  parses it when opened); no entry is ever opened nor decompressed. More than
+- **DOCX, PPTX, XLSX** (ZIP packages): first the end records only (`zip_directory`): a central
+  directory announced with more than `max_archive_entries` entries, or larger than
+  `zip_directory.central_directory_limit`, is `dangerous_content` and the package is never opened
+  (`zipfile` would build the whole directory in memory). Then only the central directory is read
+  (`zipfile.ZipFile` parses it when opened); no entry is ever opened nor decompressed. More than
   `max_archive_entries` entries, or a sum of declared uncompressed sizes above
   `max_uncompressed_bytes`, is `dangerous_content` (zip bomb). The readers Docling uses never read
   an entry beyond its declared size, so bounding the declared sizes bounds the real decompression.
@@ -31,6 +34,7 @@ import pypdfium2
 
 from app.ingestion.reader import ReadError, ReadLimits
 from app.schemas.documents import MediaType
+from app.services import zip_directory
 
 # The parts counted as pages, by package type (names compared case-insensitively, as OPC does).
 _PAGE_PARTS: Final[dict[MediaType, re.Pattern[str]]] = {
@@ -49,6 +53,14 @@ def precheck(path: Path, media_type: MediaType, limits: ReadLimits) -> None:
 
 
 def _check_package(path: Path, media_type: MediaType, limits: ReadLimits) -> None:
+    try:
+        directory = zip_directory.announced_directory(path)
+    except OSError:
+        raise ReadError("unreadable") from None
+    if directory is None:  # no end record: `zipfile` would refuse it too
+        raise ReadError("unreadable")
+    if zip_directory.directory_too_large(directory, limits.max_archive_entries):
+        raise ReadError("dangerous_content")  # never opened: its directory is never built
     try:
         with zipfile.ZipFile(path) as package:
             entries = package.infolist()  # the central directory, already parsed

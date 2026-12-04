@@ -26,7 +26,10 @@ from app.services.file_checks import (
     media_type_for,
     name_key,
 )
-from tests.fakes import files
+from app.services.zip_directory import announced_directory
+from tests.fakes import files, zips
+
+ENTRIES = 10_000  # READ_MAX_ARCHIVE_ENTRIES by default
 
 
 def _write(tmp_path: Path, data: bytes, name: str = "staging-file") -> Path:
@@ -156,10 +159,10 @@ def test_signature(
 ) -> None:
     path = _write(tmp_path, data)
     if request.node.callspec.id.endswith("-ok"):
-        check_signature(path, media_type)
+        check_signature(path, media_type, max_archive_entries=ENTRIES)
         return
     with pytest.raises(FileCheckError) as error:
-        check_signature(path, media_type)
+        check_signature(path, media_type, max_archive_entries=ENTRIES)
     assert _code(error) == "file_type_mismatch"
 
 
@@ -180,10 +183,76 @@ def test_ooxml_main_part_read_without_decompressing(
     bad = _write(tmp_path, _zip_names_only({"[Content_Types].xml"}))
     for method in ("open", "read", "extract", "extractall", "testzip"):
         monkeypatch.setattr(zipfile.ZipFile, method, spy(method))
-    check_signature(good, kind)  # type: ignore[arg-type]
+    check_signature(good, kind, max_archive_entries=ENTRIES)  # type: ignore[arg-type]
     with pytest.raises(FileCheckError):
-        check_signature(bad, kind)  # type: ignore[arg-type]
+        check_signature(bad, kind, max_archive_entries=ENTRIES)  # type: ignore[arg-type]
     assert calls == []
+
+
+# Packages whose end records announce a central directory too large to be opened (correction
+# after T018): (data, READ_MAX_ARCHIVE_ENTRIES).
+OVERSIZED_DIRECTORIES = [
+    pytest.param(zips.forged(1, 0xFFFF_FFFE), ENTRIES, id="huge_size"),
+    pytest.param(zips.forged(ENTRIES + 1, 46), ENTRIES, id="too_many_entries"),
+    pytest.param(zips.forged_zip64(1 << 40, 1 << 50), ENTRIES, id="zip64"),
+    pytest.param(zips.with_long_names(files.docx(9), 20, 1_000), 30, id="honest_long_names"),
+]
+
+
+def _never_open_a_zip(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(self: zipfile.ZipFile, *args: object, **kwargs: object) -> None:
+        raise AssertionError("ZipFile opened: it would build the whole central directory")
+
+    monkeypatch.setattr(zipfile.ZipFile, "__init__", refuse)
+
+
+@pytest.mark.parametrize("kind", ["docx", "pptx", "xlsx"])
+@pytest.mark.parametrize(("data", "max_entries"), OVERSIZED_DIRECTORIES)
+def test_oversized_directory_accepted_without_opening(
+    tmp_path: Path, kind: MediaType, data: bytes, max_entries: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-26, AC-30: a package whose directory is too large is never opened at the upload (its
+    directory would be built in the API's memory). It is accepted on its ZIP signature: the
+    worker's precheck refuses it as `dangerous_content` and destroys it."""
+    path = _write(tmp_path, data)
+    _never_open_a_zip(monkeypatch)
+    check_signature(path, kind, max_archive_entries=max_entries)
+    check_content(path, kind, max_archive_entries=max_entries)
+
+
+def test_directory_bound_decides_whether_the_package_is_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A package without its main part: opened (refused) while its directory is within the
+    bound, accepted unopened beyond it (3 entries allowed: 1 536 bytes of directory)."""
+    within = _write(
+        tmp_path, zips.with_long_names(_zip_names_only({"[Content_Types].xml"}), 2, 600), "w"
+    )
+    beyond = _write(
+        tmp_path, zips.with_long_names(_zip_names_only({"[Content_Types].xml"}), 2, 800), "b"
+    )
+    within_directory, beyond_directory = announced_directory(within), announced_directory(beyond)
+    assert within_directory is not None and beyond_directory is not None
+    assert within_directory.size <= 1_536 < beyond_directory.size
+    with pytest.raises(FileCheckError) as error:
+        check_signature(within, "docx", max_archive_entries=3)
+    assert _code(error) == "file_type_mismatch"
+    _never_open_a_zip(monkeypatch)
+    check_signature(beyond, "docx", max_archive_entries=3)
+
+
+def test_zip64_placeholders_are_read_normally(tmp_path: Path) -> None:
+    """An honest package written with ZIP64 end records (placeholders in the classic one) is
+    opened and checked like any other."""
+    check_signature(
+        _write(tmp_path, zips.with_zip64_placeholders(files.docx(10))),
+        "docx",
+        max_archive_entries=ENTRIES,
+    )
+    without_main_part = zips.with_zip64_placeholders(_zip_names_only({"[Content_Types].xml"}))
+    with pytest.raises(FileCheckError) as error:
+        check_signature(_write(tmp_path, without_main_part), "docx", max_archive_entries=ENTRIES)
+    assert _code(error) == "file_type_mismatch"
 
 
 def _zip_names_only(names: set[str]) -> bytes:
@@ -257,15 +326,19 @@ def test_acceptance_cases(tmp_path: Path) -> None:
     # AC-22: an executable renamed "contrat.pdf", a real PDF renamed "contrat.docx"
     exe = _write(tmp_path, files.exe(7), "a")
     with pytest.raises(FileCheckError) as error:
-        check_content(exe, media_type_for("contrat.pdf"))
+        check_content(exe, media_type_for("contrat.pdf"), max_archive_entries=ENTRIES)
     assert _code(error) == "file_type_mismatch"
     real_pdf = _write(tmp_path, files.pdf(7), "b")
     with pytest.raises(FileCheckError) as error:
-        check_content(real_pdf, media_type_for("contrat.docx"))
+        check_content(real_pdf, media_type_for("contrat.docx"), max_archive_entries=ENTRIES)
     assert _code(error) == "file_type_mismatch"
     # AC-23: "notes.txt" with binary bytes
     with pytest.raises(FileCheckError) as error:
-        check_content(_write(tmp_path, files.png(7), "c"), media_type_for("notes.txt"))
+        check_content(
+            _write(tmp_path, files.png(7), "c"),
+            media_type_for("notes.txt"),
+            max_archive_entries=ENTRIES,
+        )
     assert _code(error) == "invalid_text_file"
     # AC-24: ZIP, .doc, .xls, .ppt: refused on their extension, before any content is read
     for name in ("archive.zip", "contrat.doc", "budget.xls", "slides.ppt"):
@@ -279,12 +352,14 @@ def test_acceptance_cases(tmp_path: Path) -> None:
 )
 def test_check_content_accepts_every_valid_sample(tmp_path: Path, kind: str) -> None:
     path = files.write_sample(tmp_path, kind, 6)
-    check_content(path, media_type_for(path.name))
+    check_content(path, media_type_for(path.name), max_archive_entries=ENTRIES)
 
 
 def test_text_formats_are_not_checked_for_a_signature(tmp_path: Path) -> None:
     # HTML has no signature: plain valid text is enough, whatever its first bytes
-    check_content(_write(tmp_path, b"Bonjour, ceci n'est pas du HTML."), "html")
+    check_content(
+        _write(tmp_path, b"Bonjour, ceci n'est pas du HTML."), "html", max_archive_entries=ENTRIES
+    )
 
 
 # --- File name (FR-19, R10, R11) ------------------------------------------------------------------

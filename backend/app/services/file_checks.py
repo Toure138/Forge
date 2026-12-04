@@ -9,11 +9,12 @@ Pure functions, on the name sent by the browser or on the staging file, in the o
    are: the name is data, never a path nor markup (FR-19, AC-27).
 2. `media_type_for(name)`: the extension, case-insensitive, in the closed list of FR-15; anything
    else (`.zip`, `.doc`, `.xls`, `.ppt`, `.exe`…) is `unsupported_format` (AC-24).
-3. `check_content(path, media_type)`: the real type (FR-16). Binary formats by a signature table
-   written here (`check_signature`); OOXML packages by their ZIP signature and their main part,
-   found in the central directory without decompressing any entry. Text formats have no
-   signature: no forbidden control byte, and decodable as UTF-8 (BOM accepted) or else as
-   Windows-1252 (`check_text`), read by blocks.
+3. `check_content(path, media_type, max_archive_entries=…)`: the real type (FR-16). Binary
+   formats by a signature table written here (`check_signature`); OOXML packages by their ZIP
+   signature and their main part, found in the central directory without decompressing any entry
+   (a package whose directory is too large to be opened is left to the worker, `zip_directory`).
+   Text formats have no signature: no forbidden control byte, and decodable as UTF-8 (BOM
+   accepted) or else as Windows-1252 (`check_text`), read by blocks.
 
 `name_key(name)` is the key of the « same name » rule of FR-21 (R10): `lower(NFC(name))`.
 
@@ -30,6 +31,7 @@ from pathlib import Path
 from typing import Final, Literal, get_args
 
 from app.schemas.documents import MediaType
+from app.services import zip_directory
 
 FileCheckCode = Literal[
     "invalid_file_name", "unsupported_format", "file_type_mismatch", "invalid_text_file"
@@ -130,16 +132,22 @@ def media_type_for(name: str) -> MediaType:
 # --- Content --------------------------------------------------------------------------------------
 
 
-def check_content(path: Path, media_type: MediaType) -> None:
+def check_content(path: Path, media_type: MediaType, *, max_archive_entries: int) -> None:
     """The real type of the staging file matches `media_type` (FR-16)."""
     if media_type in TEXT_MEDIA_TYPES:
         check_text(path)
     else:
-        check_signature(path, media_type)
+        check_signature(path, media_type, max_archive_entries=max_archive_entries)
 
 
-def check_signature(path: Path, media_type: MediaType) -> None:
-    """Binary formats: signature, and for OOXML the main part in the central directory."""
+def check_signature(path: Path, media_type: MediaType, *, max_archive_entries: int) -> None:
+    """Binary formats: signature, and for OOXML the main part in the central directory.
+
+    An OOXML package is measured from its end records first (`zip_directory`): one whose central
+    directory is too large for `max_archive_entries` is NOT opened (`zipfile` would build the
+    whole directory in memory) and is accepted on its ZIP signature alone; the worker's precheck
+    then refuses it as `dangerous_content` and destroys it (FR-26, AC-30). A file without any end
+    record is not a package."""
     with path.open("rb") as stream:
         head = stream.read(_PDF_WINDOW)
     if media_type == "pdf":
@@ -150,7 +158,14 @@ def check_signature(path: Path, media_type: MediaType) -> None:
     if prefixes is None or not head.startswith(prefixes):
         raise FileCheckError("file_type_mismatch")
     main_part = OOXML_MAIN_PARTS.get(media_type)
-    if main_part is not None and not _package_has(path, (_CONTENT_TYPES, main_part)):
+    if main_part is None:
+        return
+    directory = zip_directory.announced_directory(path)
+    if directory is None:
+        raise FileCheckError("file_type_mismatch")
+    if zip_directory.directory_too_large(directory, max_archive_entries):
+        return  # left to the worker: `dangerous_content` (never opened here)
+    if not _package_has(path, (_CONTENT_TYPES, main_part)):
         raise FileCheckError("file_type_mismatch")
 
 

@@ -27,7 +27,7 @@ from app.core import authz
 from app.main import create_app
 from tests.conftest import settings_for_tests
 from tests.fakes.models import fake_models
-from tests.route_requests import api_routes, concrete_path, sample_body
+from tests.route_requests import RAW_BODY_SAMPLES, api_routes, concrete_path, sample_request
 
 # Routes allowed to stay unprotected for a while. The agent routes of spec 000 were listed here
 # until `require("agents:use")` protected them (spec 001, T036); it must stay empty.
@@ -254,6 +254,13 @@ KNOWLEDGE_BASE_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
         {"knowledge_bases:use", "kb:manage"},
         True,
     ),
+    # T027: one file per request, raw body; « administer » never uploads (FR-13).
+    "upload_document": (
+        "POST",
+        "/api/knowledge-bases/{kb_id}/documents",
+        {"knowledge_bases:use", "kb:write"},
+        False,
+    ),
     # AC-18: removing a member is never an administrator's action.
     "remove_knowledge_base_member": (
         "DELETE",
@@ -306,6 +313,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/knowledge-bases/{kb_id}/members"),
         ("PUT", "/api/knowledge-bases/{kb_id}/members/{user_id}"),
         ("DELETE", "/api/knowledge-bases/{kb_id}/members/{user_id}"),
+        ("POST", "/api/knowledge-bases/{kb_id}/documents"),  # a document, never the catalog
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")
@@ -383,6 +391,15 @@ def test_no_route_writes_the_catalog() -> None:
     assert catalog_write_findings(real_app()) == []
 
 
+def test_raw_body_samples_are_routes_without_json_body() -> None:
+    """Each raw-body sample of `tests/route_requests.py` names a real route that takes no JSON
+    body model: the sweeps send it its raw sample (spec 004, the upload)."""
+    routes = {route.name: route for route in iter_route_contexts(real_app().routes)}
+    for name in RAW_BODY_SAMPLES:
+        assert name in routes, name
+        assert routes[name].dependant.body_params == [], name
+
+
 def test_exemptions_exist_as_routes() -> None:
     """Each exempted name is a real route: the exemption list cannot hold a stale name that a
     future route could silently take."""
@@ -411,9 +428,7 @@ def test_anonymous_request_to_protected_route_is_401(
     """AC-30 (FR-25): without a session, every non-exempted route answers 401, whatever the
     headers and the body."""
     headers = {"X-Organization-Id": str(uuid.uuid4()), "X-CSRF-Token": "anything"}
-    response = client.request(
-        method, concrete_path(route.path), headers=headers, json=sample_body(route)
-    )
+    response = client.request(method, concrete_path(route.path), **sample_request(route, headers))
     assert response.status_code == 401
     assert response.json() == {"code": "not_authenticated", "message": "Authentication required."}
 

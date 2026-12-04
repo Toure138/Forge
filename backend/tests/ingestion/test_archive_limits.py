@@ -21,7 +21,7 @@ import pytest
 from app.ingestion.archive_limits import precheck
 from app.ingestion.reader import ReadError, ReadLimits
 from app.schemas.documents import MediaType
-from tests.fakes import files
+from tests.fakes import files, zips
 from tests.fakes.encrypted_pdf import encrypted_pdf
 
 DEFAULT = ReadLimits(max_pages=1_000, max_uncompressed_bytes=1 << 30, max_archive_entries=10_000)
@@ -181,6 +181,43 @@ def test_corrupt_package_is_unreadable(tmp_path: Path) -> None:
     assert _reason(_write(tmp_path, truncated, "cut.docx"), "docx") == "unreadable"
     not_a_zip = files.pdf(6)
     assert _reason(_write(tmp_path, not_a_zip, "pdf.xlsx"), "xlsx") == "unreadable"
+
+
+# Packages whose end records announce a central directory too large to be opened (correction
+# after T018): `zipfile` would build it whole in memory. (data, max_archive_entries)
+OVERSIZED_DIRECTORIES = [
+    pytest.param(zips.forged(1, 0xFFFF_FFFE), 10_000, id="huge_size"),
+    pytest.param(zips.forged(10_001, 46), 10_000, id="too_many_entries"),
+    pytest.param(zips.forged_zip64(1 << 40, 1 << 50), 10_000, id="zip64"),
+    pytest.param(zips.with_long_names(files.docx(9), 20, 1_000), 30, id="honest_long_names"),
+]
+
+
+@pytest.mark.parametrize("kind", ["docx", "pptx", "xlsx"])
+@pytest.mark.parametrize(("data", "max_entries"), OVERSIZED_DIRECTORIES)
+def test_oversized_central_directory_is_dangerous_without_opening(
+    tmp_path: Path, kind: str, data: bytes, max_entries: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-26: a directory announced too large (by its entries, or by its size: at most 512 bytes
+    per allowed entry) is `dangerous_content`, read from the end records only: the package is
+    never opened, so the directory is never allocated (a forged one does not even exist)."""
+    path = _write(tmp_path, data, f"directory.{kind}")
+
+    def refuse(self: zipfile.ZipFile, *args: object, **kwargs: object) -> None:
+        raise AssertionError("ZipFile opened: it would build the whole central directory")
+
+    monkeypatch.setattr(zipfile.ZipFile, "__init__", refuse)
+    limits = ReadLimits(DEFAULT.max_pages, DEFAULT.max_uncompressed_bytes, max_entries)
+    assert _reason(path, kind, limits) == "dangerous_content"  # type: ignore[arg-type]
+
+
+def test_zip64_placeholders_are_read_normally(tmp_path: Path) -> None:
+    """An honest package with ZIP64 end records (placeholders in the classic one) is measured by
+    its real figures, then read as usual: its pages count."""
+    package = zips.with_zip64_placeholders(_paged("pptx", 4))
+    path = _write(tmp_path, package, "zip64.pptx")
+    assert _reason(path, "pptx") is None
+    assert _reason(path, "pptx", THREE_PAGES) == "too_long"
 
 
 # --- Pages (FR-17, AC-25 before reading) ----------------------------------------------------------
