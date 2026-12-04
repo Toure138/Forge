@@ -13,7 +13,11 @@ The channel (`multiprocessing.connection`, standard library):
 - first the **mutual** HMAC-SHA256 challenge on `EMBEDDING_SERVICE_KEY`, explicitly
   (`deliver_challenge` then `answer_challenge` on the service, the reverse on the client): a peer
   without the key gets no text read, and a client never sends a text to a process that cannot
-  prove it holds the key;
+  prove it holds the key. The frames are those of the standard library (`#CHALLENGE#{sha256}` and
+  40 random bytes, the answer `{sha256}` and the MAC, `#WELCOME#` or `#FAILURE#`), but both
+  functions are this module's: the standard library would accept from a peer another digest of
+  its list (HMAC-MD5, SHA-1…); here SHA-256 only, both ways, compared in constant time
+  (hardening after T038b);
 - then one request and one response, UTF-8 JSON frames of at most `MAX_FRAME_BYTES`, by
   `send_bytes` / `recv_bytes`: never `send` / `recv` nor an `authkey` (`pickle`); the connection
   is then closed;
@@ -31,9 +35,12 @@ The log `forge.embeddings` has closed fields: the operation, the number of texts
 class name of an exception; never a text received, nor the key.
 
 This module imports neither PyTorch nor sentence-transformers (the API and the worker import it
-for the client): `main` imports them, after setting the offline variables.
+for the client): `load_embedder` imports them, after setting the offline variables. Once loaded,
+`main` computes the vector of `WARM_UP_TEXT` before accepting any connection (hardening after
+T038b), so that the first real question does not pay the model's first run.
 """
 
+import hmac
 import ipaddress
 import json
 import logging
@@ -47,12 +54,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from multiprocessing import AuthenticationError
-from multiprocessing.connection import (
-    Connection,
-    Listener,
-    answer_challenge,
-    deliver_challenge,
-)
+from multiprocessing.connection import Connection, Listener
 from types import TracebackType
 from typing import Any, Final, Literal, Self
 
@@ -77,6 +79,15 @@ MAX_CONNECTIONS: Final = 4
 IO_TIMEOUT_SECONDS: Final = 10.0  # the service's bound on each read and write
 TORCH_THREADS: Final = 2  # measured in T001 5 bis (a question waits less during a reading)
 _ACCEPT_POLL_SECONDS: Final = 0.2
+# The challenge (frames of `multiprocessing.connection`, digest fixed to SHA-256).
+_CHALLENGE: Final = b"#CHALLENGE#"
+_WELCOME: Final = b"#WELCOME#"
+_FAILURE: Final = b"#FAILURE#"
+_DIGEST: Final = b"{sha256}"
+CHALLENGE_BYTES: Final = 40  # random bytes of a challenge (the standard library's length)
+_MAX_HANDSHAKE_BYTES: Final = 256
+# Embedded once at startup, after the loading (never logged).
+WARM_UP_TEXT: Final = "Échauffement du modèle d'embeddings."
 
 logger = logging.getLogger("forge.embeddings")
 
@@ -123,6 +134,35 @@ def _set_io_timeout(connection: Connection, seconds: float) -> None:
         borrowed.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, value)
     finally:
         borrowed.detach()
+
+
+def _mac(key: bytes, message: bytes) -> bytes:
+    return _DIGEST + hmac.new(key, message, "sha256").digest()
+
+
+def deliver_challenge(connection: Connection, key: bytes) -> None:
+    """Challenge the peer: it must answer `{sha256}` + HMAC-SHA256(key, challenge), and nothing
+    else (no other digest, no legacy HMAC-MD5). `AuthenticationError` otherwise, after telling it
+    (`#FAILURE#`)."""
+    message = _DIGEST + os.urandom(CHALLENGE_BYTES)
+    connection.send_bytes(_CHALLENGE + message)
+    answer = connection.recv_bytes(_MAX_HANDSHAKE_BYTES)
+    if not hmac.compare_digest(answer, _mac(key, message)):
+        connection.send_bytes(_FAILURE)
+        raise AuthenticationError("the peer's answer is not HMAC-SHA256 with the key")
+    connection.send_bytes(_WELCOME)
+
+
+def answer_challenge(connection: Connection, key: bytes) -> None:
+    """Answer the peer's challenge, a `{sha256}` one only (anything else gets no answer at all),
+    then require its welcome. `AuthenticationError` otherwise."""
+    challenge = connection.recv_bytes(_MAX_HANDSHAKE_BYTES)
+    prefix = _CHALLENGE + _DIGEST
+    if not challenge.startswith(prefix) or len(challenge) != len(prefix) + CHALLENGE_BYTES:
+        raise AuthenticationError("expected an HMAC-SHA256 challenge")
+    connection.send_bytes(_mac(key, challenge[len(_CHALLENGE) :]))
+    if connection.recv_bytes(_MAX_HANDSHAKE_BYTES) != _WELCOME:
+        raise AuthenticationError("the peer refused our answer")
 
 
 def listen(host: str, port: int) -> Listener:
@@ -516,10 +556,25 @@ def _connect(address: tuple[str, int], deadline: float) -> Connection:
     return Connection(sock.detach())
 
 
+def load_embedder(settings: Settings) -> Embedder:
+    """bge-m3, loaded once in this process: offline (`HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE` set
+    before PyTorch and sentence-transformers are imported), on the CPU, `TORCH_THREADS` threads.
+    Raises `EmbeddingUnavailable` (a message for the operator) when it cannot."""
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    import torch
+
+    from app.ingestion.embedder import SentenceTransformerEmbedder
+
+    torch.set_num_threads(TORCH_THREADS)
+    return SentenceTransformerEmbedder(model_dir(settings), expected_model_id(settings))
+
+
 def main(settings: Settings | None = None) -> int:
     """`python -m app.ingestion.embedding_service`: checks the key and bge-m3 (FR-30: exit code 1
-    and what to do), listens, loads bge-m3 once (offline, CPU, `TORCH_THREADS` threads), then
-    serves until interrupted."""
+    and what to do), binds its port (a taken port fails before the loading), loads bge-m3 once
+    (`load_embedder`), warms it up on `WARM_UP_TEXT`, then accepts connections and serves until
+    interrupted."""
     if settings is None:
         try:
             settings = get_settings()
@@ -560,19 +615,22 @@ def main(settings: Settings | None = None) -> int:
         )
         return 1
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    os.environ["TRANSFORMERS_OFFLINE"] = "1"
     began = time.monotonic()
     try:
-        import torch
-
-        from app.ingestion.embedder import SentenceTransformerEmbedder
-
-        torch.set_num_threads(TORCH_THREADS)
-        embedder = SentenceTransformerEmbedder(model_dir(settings), expected_model_id(settings))
+        embedder = load_embedder(settings)
     except EmbeddingUnavailable as error:
         listener.close()
         print(str(error), file=sys.stderr)
+        return 1
+    try:
+        embedder.embed_query(WARM_UP_TEXT)  # the first run of the model, before any question
+    except Exception as error:  # its message may hold the text: the class name only
+        listener.close()
+        print(
+            f"Le modèle d'embeddings a échoué à l'échauffement ({type(error).__name__}) : "
+            f"vérifiez son dossier, ou relancez `{DOWNLOAD_COMMAND}`.",
+            file=sys.stderr,
+        )
         return 1
     service = EmbeddingService(embedder, key.get_secret_value().encode("utf-8"), listener)
     service.start()

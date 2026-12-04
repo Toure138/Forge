@@ -9,6 +9,8 @@ challenge, then one JSON request and one JSON response by `send_bytes` / `recv_b
 """
 
 import ast
+import hmac
+import inspect
 import json
 import logging
 import os
@@ -28,6 +30,7 @@ from multiprocessing.connection import (
     deliver_challenge,
 )
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -537,12 +540,12 @@ def test_service_refuses_to_start_without_key_or_model(
 @pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.10", "localhost", "::1"])
 def test_non_loopback_address_is_rejected(host: str) -> None:
     """Plan P20: the service listens on an IPv4 loopback address only (it receives the texts of
-    every organization); the settings refuse any other address too."""
+    every organization); the settings refuse any other address too, `::1` included (hardening
+    after T038b: `multiprocessing.connection` opens IPv4 sockets only for `(host, port)`)."""
     with pytest.raises(ValueError, match=r"127\.0\.0\.1"):
         listen(host, 0)
-    if host != "::1":
-        with pytest.raises(ValidationError, match=r"(?i)embedding_service_host"):
-            Settings(_env_file=None, embedding_service_host=host)
+    with pytest.raises(ValidationError, match=r"(?i)embedding_service_host"):
+        Settings(_env_file=None, embedding_service_host=host)
 
 
 def test_received_texts_never_logged(caplog: pytest.LogCaptureFixture) -> None:
@@ -578,3 +581,128 @@ def test_received_texts_never_logged(caplog: pytest.LogCaptureFixture) -> None:
         assert "7Q4Z" not in text
         assert TEST_KEY not in text
         assert OTHER_KEY not in text
+
+
+# --- hardenings after T038b (T040) ---
+
+
+def test_only_hmac_sha256_is_accepted_both_ways() -> None:
+    """Hardening 4: the standard library would accept from a peer another digest of its list
+    (HMAC-MD5 for old clients, SHA-1, SHA-512…), computed with the key. The service accepts an
+    answer in `{sha256}` only: a peer that answers its challenge with the right key in `{md5}`,
+    `{sha1}`, `{sha512}` or the legacy unprefixed HMAC-MD5 is refused (`#FAILURE#`, connection
+    closed, nothing computed). The client answers a `{sha256}` challenge only: a process that
+    challenges it in `{md5}`, even knowing the key, gets no answer and no text. A peer of the
+    standard library (sha256 by default) still talks to both."""
+    key = TEST_KEY.encode("utf-8")
+    spy = SpyEmbedder()
+    with running_service(spy) as service:
+        for digest in ("md5", "sha1", "sha512", "legacy-md5"):
+            raw = Client(service.address)
+            challenge = raw.recv_bytes(256)
+            assert challenge.startswith(b"#CHALLENGE#{sha256}")
+            message = challenge[len(b"#CHALLENGE#") :]
+            mac = hmac.new(key, message, "md5" if digest == "legacy-md5" else digest).digest()
+            answer = mac if digest == "legacy-md5" else b"{%s}%s" % (digest.encode("ascii"), mac)
+            raw.send_bytes(answer)
+            assert raw.recv_bytes(256) == b"#FAILURE#", digest
+            assert closed(raw), digest
+            raw.close()
+        assert spy.calls == []
+        connection = authenticated(service.address)  # the standard library's own peer
+        connection.send_bytes(_frame({"op": "info"}))
+        assert json.loads(connection.recv_bytes(MAX_FRAME_BYTES))["ok"] is True
+        connection.close()
+        assert client_for(service.address).available()
+
+    rogue = Listener(("127.0.0.1", 0))
+    received: list[bytes] = []
+
+    def challenge_in_md5() -> None:
+        connection = rogue.accept()
+        try:
+            connection.send_bytes(b"#CHALLENGE#{md5}" + os.urandom(40))
+            while True:
+                received.append(connection.recv_bytes(MAX_FRAME_BYTES))
+        except (EOFError, OSError):
+            pass
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=challenge_in_md5, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(EmbeddingUnavailable):
+            client_for(rogue.address).embed_query(SECRET_TEXT)
+        thread.join(10)
+        assert not thread.is_alive()
+    finally:
+        rogue.close()
+    assert received == []
+
+    # The MAC is compared in constant time (not observable by behavior: read in the source).
+    source = inspect.getsource(embedding_service.deliver_challenge)
+    assert "hmac.compare_digest(" in source and "==" not in source
+
+
+def test_service_warms_up_before_listening(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Hardening 1: once bge-m3 is loaded, and before any connection is accepted, `main` computes
+    the vector of a fixed text, so that the first real question does not pay the model's first
+    run; the text is never logged, and `ready` is logged after it. The port is bound before the
+    loading (a taken port fails at once), but nothing is accepted until the warm-up is done. A
+    warm-up that fails stops the service: exit code 1, nothing served."""
+    caplog.set_level(logging.DEBUG)
+    events: list[tuple[str, ...]] = []
+    bge = SimpleNamespace(component=SimpleNamespace(key="bge-m3"), present=True)
+    monkeypatch.setattr(
+        embedding_service.local_models, "check", lambda settings: SimpleNamespace(states=[bge])
+    )
+    monkeypatch.setattr(logging, "basicConfig", lambda **kwargs: None)
+
+    def bind(host: str, port: int) -> Listener:
+        events.append(("bind",))
+        return listen("127.0.0.1", 0)
+
+    class Warming(SpyEmbedder):
+        def embed_query(self, text: str) -> list[float]:
+            events.append(("query", text))
+            return super().embed_query(text)
+
+    class Failing(FakeEmbedder):
+        def embed_query(self, text: str) -> list[float]:
+            events.append(("query", text))
+            raise RuntimeError(f"model failure on {text}")
+
+    class Recording(EmbeddingService):
+        def start(self) -> "Recording":
+            events.append(("serve",))
+            return self  # nothing accepted: `running` stays false and `main` returns
+
+    monkeypatch.setattr(embedding_service, "listen", bind)
+    monkeypatch.setattr(embedding_service, "EmbeddingService", Recording)
+    settings = settings_for_tests(embedding_service_key=TEST_KEY)
+    embedder = Warming()
+
+    def load(given: Settings) -> FakeEmbedder:
+        events.append(("load",))
+        return embedder
+
+    monkeypatch.setattr(embedding_service, "load_embedder", load)
+    assert embedding_service.main(settings) == 0
+    warm_up = embedding_service.WARM_UP_TEXT
+    assert events == [("bind",), ("load",), ("query", warm_up), ("serve",)]
+    assert embedder.calls == [("query", (warm_up,))]
+    messages = [r.getMessage() for r in caplog.records if r.name == "forge.embeddings"]
+    assert any(message.startswith("ready ") for message in messages)
+    assert not any(warm_up in r.getMessage() + repr(r.args) for r in caplog.records)
+
+    events.clear()
+    monkeypatch.setattr(embedding_service, "load_embedder", lambda given: Failing())
+    assert embedding_service.main(settings) == 1
+    assert events == [("bind",), ("query", warm_up)]
+    error = capsys.readouterr().err
+    assert "RuntimeError" in error and warm_up not in error

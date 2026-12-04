@@ -39,10 +39,12 @@ from app.core.llm import Catalog
 from app.db import tables
 from app.db.context import RequestDb, request_transaction
 from app.db.engine import create_engine
+from app.ingestion.embedder import Embedder
 from app.main import create_app
 from app.services.storage import OriginalStore
 from tests.fakes.catalog import TEST_CATALOG, TEST_KEYS
 from tests.fakes.clock import FakeClock
+from tests.fakes.embedder import FakeEmbedder
 from tests.fakes.google import CLIENT_ID, CLIENT_SECRET, GMAIL_ACCOUNT, FakeGoogle, GoogleAccount
 from tests.fakes.models import FakeModels, fake_models
 
@@ -285,7 +287,12 @@ def make_client() -> Iterator[Any]:
     clients: list[TestClient] = []
 
     def _make(*replies: AIMessage | str) -> TestClient:
-        app = create_app(fake_models(*replies), settings=settings_for_tests(), catalog=TEST_CATALOG)
+        app = create_app(
+            fake_models(*replies),
+            settings=settings_for_tests(),
+            catalog=TEST_CATALOG,
+            embedder=FakeEmbedder(),
+        )
         client = client_for(app)
         client.__enter__()  # runs the lifespan
         clients.append(client)
@@ -318,12 +325,14 @@ def create_test_app(
     models: FakeModels | None = None,
     catalog: Catalog | None = None,
     store: OriginalStore | None = None,
+    embedder: Embedder | None = None,
     **settings: Any,
 ) -> FastAPI:
     """Application on `forge_test`, with the fake Google, the fake clock, fake models (`models`,
-    or every model answering `replies`), the test catalog (`TEST_CATALOG` by default) and the
+    or every model answering `replies`), the test catalog (`TEST_CATALOG` by default), the
     store of the originals `store` (default: the test settings' directories, outside `data/`;
-    the `world` gives each test its own, in `tmp_path`)."""
+    the `world` gives each test its own, in `tmp_path`) and the embedder of the questions
+    (spec 004, T040; default: a `FakeEmbedder()`, never the client of the real service)."""
     if models is not None and replies:
         raise ValueError("give either `replies` or `models`, not both")
     return create_app(
@@ -333,6 +342,7 @@ def create_test_app(
         http_transport=httpx.MockTransport(fake_google.handler),
         clock=clock,
         store=store,
+        embedder=embedder if embedder is not None else FakeEmbedder(),
     )
 
 

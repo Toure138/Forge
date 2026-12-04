@@ -501,6 +501,49 @@ Règles de T038b (service d'embeddings, `app/ingestion/embedding_service.py`) :
 - **Journal `forge.embeddings`**, champs fermés : événements `ready`, `request`, `bad_request`, `auth_failed` (clé refusée), `embedder_error`, `connection_error` (pair parti ou muet, exception inattendue) ; champs `op`, `texts` (un nombre), `duration_ms`, `error_class`, `port`. Jamais un texte reçu, ni le message d'une exception (celui du modèle peut contenir le texte), ni la clé.
 - **Worker** : `main` construit `EmbeddingClient(settings, TokenCounter(<dossier de bge-m3>))` ; tokeniseur absent ou illisible → message avec la commande `local_models download`, code 1 ; `serve` reçoit l'embedder (paramètre obligatoire).
 
+### Note après T040 (2026-12-04 : règles retenues en T039-T040, et durcissements du service d'embeddings décidés après T038b)
+
+Règles de T039 (`app/services/search.py`) :
+
+- **Requête de recherche** : SQLAlchemy Core, paramètres liés, aucun SQL concaténé. Le vecteur est lié **une fois** (type `Vector` de pgvector) et sert au score et au tri. Forme :
+
+  ```sql
+  SELECT set_config('hnsw.iterative_scan', 'strict_order', true);   -- même transaction
+  SELECT c.id, c.document_id, d.name, c.knowledge_base_id, c.text, c.heading_path,
+         c.page_start, c.page_end, c.location_kind, c.embedding_model,
+         1 - (c.embedding <=> :q) AS score
+  FROM chunks c
+  JOIN documents d ON d.organization_id = c.organization_id
+                  AND d.knowledge_base_id = c.knowledge_base_id AND d.id = c.document_id
+  WHERE c.organization_id = :org AND d.organization_id = :org
+    AND c.knowledge_base_id IN (SELECT m.knowledge_base_id FROM knowledge_base_members m
+                                WHERE m.organization_id = :org AND m.user_id = :user)
+    AND d.status = 'indexed'
+    AND c.knowledge_base_id IN (:kb_1, …, :kb_n)        -- liste liée (« expanding »)
+    AND c.embedding_model = :model
+  ORDER BY c.embedding <=> :q, c.id
+  LIMIT :k
+  ```
+
+  Écarts de forme avec la requête du plan, sans effet sur le sens : la jointure compare aussi la base (la clé étrangère composite le garantit déjà), l'organisation est filtrée sur `documents` comme sur `chunks`, les bases demandées passent par `IN` (une valeur liée par base) au lieu de `= ANY(:kb_ids)`, et `c.id` départage les distances égales (ordre stable). `:org` vient du contexte de la transaction (`db.organization_id` ; absent → `RuntimeError`). Bases demandées vides ou `k < 1` → liste vide, sans requête.
+- **`Passage`** : `chunk_id`, `document_id`, `document_name`, `knowledge_base_id`, `text`, `heading_path`, `page_start`, `page_end`, `location_kind`, `embedding_model`, `score` (similarité cosinus).
+- **`still_citable(db, user_id, chunk_ids) -> set[UUID]`** : une requête, mêmes filtres que la recherche (organisation, appartenance relue, document `indexed`), sans filtre de modèle ni de bases demandées ; liste vide → ensemble vide, sans requête.
+
+Règles de T040 (`POST /knowledge-bases/search`, `app/api/routes/search.py`) :
+
+- **Déroulé** : `require("knowledge_bases:use")` → bornes de l'opérateur (`RAG_MAX_KNOWLEDGE_BASES`, `SEARCH_MAX_RESULTS` plus bas que le contrat : **422 au format de validation de FastAPI**, comme les bornes du schéma) → `require_readable` sur toutes les bases (la première illisible refuse tout, avec sa réponse) → **`db.release()`** (rien n'est tenu pendant le calcul du vecteur, jusqu'à 10 s) → vecteur (`search.embed_question`) → **une transaction courte** `organization_transaction` : recherche, puis entrée d'usage, validées ensemble. La route ne déclare que `knowledge_bases:use` (le `kb:read` de chaque base est vérifié par `require_readable`, pas déclaré par une dépendance) ; le test d'inventaire l'inscrit ainsi.
+- **`embed_question`** (dans `services/search.py`, pour être repris par les routes RAG de T045 et T047) : `anyio.to_thread.run_sync(embedder.embed_query, …, abandon_on_cancel=True)` sous `anyio.fail_after(EMBEDDING_QUERY_TIMEOUT_SECONDS)` ; `EmbeddingUnavailable` ou délai dépassé → 503 `embedding_model_unavailable` (« The embedding model is unavailable. Try again later. »), journalisé `embedding_unavailable organization_id=… user_id=… error_class=…` sur `forge.search` (WARNING ; jamais la question). Le fil abandonné finit seul (le client a sa propre échéance).
+- **Journal d'usage `knowledge_base.search`** (`record_search`) : résultat `success`, acteur la personne, **sans cible** (plusieurs bases) ; détails plats `knowledge_base_ids` (dans l'ordre demandé, séparés par des virgules), `passages` (nombre rendu), `document_ids` (chaque document une fois, dans l'ordre des passages, séparés par des virgules). Une recherche sans résultat est journalisée ; un refus, un 422 ou un 503 ne l'est pas (le refus garde son propre audit).
+- **Question** : bornée par le schéma (1 à 2 000 caractères après suppression des blancs, la borne du service) : aucune question trop longue n'atteint le client. Le contrat API n'a pas changé (`api.ts` inchangé).
+- **Application** : `create_app(…, embedder=None)` : `app.state.embedder`, `EmbeddingClient(settings)` par défaut (aucun modèle ni tokeniseur chargé, aucune connexion au démarrage) ; `EmbedderDep` ; routeur de recherche inclus avant celui des bases. Tests : `create_test_app(…, embedder=)` et `make_client` donnent un `FakeEmbedder()` par défaut, `world.client_as(…, embedder=)` le `world.embedder` (celui des documents indexés).
+
+Durcissements du service d'embeddings (décidés après T038b, faits en T040) :
+
+1. **Échauffement** : `main` lie le port (un port pris échoue avant le chargement, inchangé), charge bge-m3 (`load_embedder` : variables hors ligne, imports de PyTorch et de sentence-transformers, 2 fils), calcule le vecteur d'un texte fixe (`WARM_UP_TEXT`, jamais journalisé), **puis seulement** accepte des connexions (`service.start()`) et journalise `ready` (durée échauffement compris). Échec de l'échauffement → message avec le nom de classe, code 1, rien servi.
+2. **Worker sans `EMBEDDING_SERVICE_KEY`** : avertissement en français sur la sortie d'erreur au démarrage (la variable, ce qui se passe, quoi faire ; aucune valeur), puis le worker attend le service comme prévu (« Robustesse »).
+3. **`EMBEDDING_SERVICE_HOST`** : `Settings` n'accepte plus qu'une adresse IPv4 de boucle locale (`::1` et `::ffff:127.0.0.1` refusés), avec un message qui le dit et cite `127.0.0.1` : la configuration et `listen` disent la même chose.
+4. **Défi HMAC-SHA256 seulement** : `deliver_challenge` et `answer_challenge` sont celles du module, sur les trames de la bibliothèque standard (`#CHALLENGE#{sha256}` + 40 octets aléatoires ; réponse `{sha256}` + HMAC ; `#WELCOME#` / `#FAILURE#`, lectures bornées à 256 octets). Le service n'accepte qu'une réponse `{sha256}` (comparée en temps constant, `hmac.compare_digest`, sur la trame entière) ; le client ne répond qu'à un défi `{sha256}` de 40 octets (un autre défi : aucune réponse, `EmbeddingUnavailable`). Un pair de la bibliothèque standard (SHA-256 par défaut) reste compatible.
+
 ---
 
 ## Découpage structuré (`app/ingestion/chunker.py`, pur)

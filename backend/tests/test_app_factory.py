@@ -1,5 +1,5 @@
-"""`create_app(models, *, settings, catalog, http_transport, clock, store)`: lifespan, docs,
-errors, event loop, model factory, catalog and store of the originals."""
+"""`create_app(models, *, settings, catalog, http_transport, clock, store, embedder)`: lifespan,
+docs, errors, event loop, model factory, catalog, store of the originals and embedder."""
 
 import asyncio
 import os
@@ -16,15 +16,18 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.api.dependencies import CatalogDep, StoreDep
+from app.api.dependencies import CatalogDep, EmbedderDep, StoreDep
 from app.core.config import DATA_DIR, Settings
 from app.core.errors import ApiError
 from app.core.llm import PLATFORM_CATALOG, get_chat_model
+from app.ingestion.embedder import expected_model_id
+from app.ingestion.embedding_service import EmbeddingClient
 from app.main import create_app
 from app.services.storage import OriginalStore
 from tests.conftest import client_for, settings_for_tests
 from tests.fakes.catalog import TEST_CATALOG, TEST_CATALOG_V2
 from tests.fakes.clock import FakeClock
+from tests.fakes.embedder import FakeEmbedder
 from tests.fakes.models import FakeModels, fake_models
 
 DOC_PATHS = ("/docs", "/redoc", "/openapi.json")
@@ -226,3 +229,41 @@ def test_test_settings_keep_the_data_directory_out_of_reach() -> None:
         assert not directory.resolve().is_relative_to(DATA_DIR.resolve()), directory
     store = create_app(fake_models(), settings=settings).state.store
     assert not store.staging.is_relative_to(DATA_DIR.resolve())
+
+
+# --- spec 004 (T040): the embedder of the questions ---
+
+
+def test_injected_embedder_is_used_and_production_is_embedding_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`create_app(…, embedder=)`: the routes get the embedder given (`EmbedderDep`). Without one
+    (amended after T001), the application builds an `EmbeddingClient` on the settings, the client
+    of the embedding service: no model is loaded (not even the tokenizer: the API never counts
+    tokens), and nothing reaches the service at startup. That importing `app.main` (whose module
+    builds `create_app()`) loads neither PyTorch nor sentence-transformers is checked in a fresh
+    interpreter by `tests/test_single_model_path.py::test_api_and_worker_never_import_torch`."""
+    injected = FakeEmbedder("fake-embedder@7")
+    app = create_app(fake_models(), settings=settings_for_tests(), embedder=injected)
+
+    async def embedder_model(embedder: EmbedderDep) -> str:
+        return embedder.model_id if embedder is injected else "another embedder"
+
+    app.add_api_route("/api/embedder-model", embedder_model)
+    assert app.state.embedder is injected
+    with client_for(app) as client:
+        assert client.get("/api/embedder-model").json() == "fake-embedder@7"
+
+    def no_call(self: EmbeddingClient, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("nothing reaches the embedding service at startup")
+
+    monkeypatch.setattr(EmbeddingClient, "_call", no_call)
+    settings = settings_for_tests(embedding_service_key="k" * 32)
+    default = create_app(fake_models(), settings=settings)
+    client_embedder = default.state.embedder
+    assert isinstance(client_embedder, EmbeddingClient)
+    assert client_embedder.model_id == expected_model_id(settings)
+    assert client_embedder.dimension == 1024
+    with client_for(default) as client:
+        assert client.get("/api/health").status_code == 200
+    assert client_embedder._token_counter is None

@@ -722,13 +722,15 @@ class World:
         catalog: Catalog | None = None,
         settings: Mapping[str, Any] | None = None,
         store: OriginalStore | None = None,
+        embedder: FakeEmbedder | None = None,
     ) -> TestClient:
         """A browser signed in as `person` (lifespan running), acting in `org` if given. Every fake
         model of the application answers with `replies`, in order (none: calling it fails), unless
         `models` is given (`FakeModels`: per-entry replies, `calls`, `built`). `catalog` defaults to
         `TEST_CATALOG`; `settings` are overrides of `settings_for_tests()` (e.g.
         `{"google_api_key": None}` for a deconfigured provider); `store` defaults to
-        `world.store`."""
+        `world.store`; `embedder`, the embedder of the questions (spec 004), defaults to
+        `world.embedder`, the one of the indexed documents."""
         from tests.conftest import client_for, create_test_app  # avoid an import cycle
 
         app = create_test_app(
@@ -738,6 +740,7 @@ class World:
             models=models,
             catalog=catalog,
             store=store or self.store,
+            embedder=embedder if embedder is not None else self.embedder,
             **dict(settings or {}),
         )
         client = client_for(app)

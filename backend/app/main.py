@@ -19,6 +19,7 @@ from app.api.routes import (
     knowledge_bases,
     members,
     organizations,
+    search,
 )
 from app.api.routes import models as model_rules  # `models` is create_app's model factory
 from app.auth.google import GoogleOIDCProvider
@@ -30,6 +31,8 @@ from app.core.llm import PLATFORM_CATALOG, Catalog, get_chat_model
 from app.core.llm.factory import ModelFactory
 from app.core.security_log import RedactQueryFilter, install_secret_redaction
 from app.db.engine import create_engine
+from app.ingestion.embedder import Embedder
+from app.ingestion.embedding_service import EmbeddingClient
 from app.services.storage import OriginalStore
 
 GOOGLE_TIMEOUT = httpx.Timeout(10.0)
@@ -66,13 +69,17 @@ def create_app(
     http_transport: httpx.AsyncBaseTransport | None = None,
     clock: Clock | None = None,
     store: OriginalStore | None = None,
+    embedder: Embedder | None = None,
 ) -> FastAPI:
     """App factory. Tests pass fake `models` (a factory `ModelEntry -> BaseChatModel`), a test
-    `catalog`, test `settings`, a fake `clock`, an `http_transport` that simulates Google and a
-    `store` of the originals in a temporary directory; production builds everything from the
-    environment (`get_chat_model`, `PLATFORM_CATALOG`, `ORIGINALS_DIR` and `STAGING_DIR`).
+    `catalog`, test `settings`, a fake `clock`, an `http_transport` that simulates Google, a
+    `store` of the originals in a temporary directory and a fake `embedder`; production builds
+    everything from the environment (`get_chat_model`, `PLATFORM_CATALOG`, `ORIGINALS_DIR` and
+    `STAGING_DIR`, and `EmbeddingClient`: the client of the embedding service, which loads no
+    model and connects to the service only when a question is asked, plan P20).
 
-    `app.state` holds `settings`, `catalog`, `clock`, `http_transport` and `store` from creation,
+    `app.state` holds `settings`, `catalog`, `clock`, `http_transport`, `store` and `embedder` from
+    creation,
     and `engine`, `identity_provider` (Google, through an `httpx.AsyncClient` on `http_transport`)
     and `registry` while the lifespan runs. No model is built at startup: the registry builds each
     one on first use; the lifespan purges the old staging files of the store (plan P3).
@@ -114,6 +121,7 @@ def create_app(
     app.state.http_transport = http_transport  # None = httpx's default (real network)
     # Nothing is read or written on disk before the lifespan (construction resolves the paths).
     app.state.store = store or OriginalStore.from_settings(settings)
+    app.state.embedder = embedder if embedder is not None else EmbeddingClient(settings)
     add_error_handlers(app)
     app.add_middleware(
         CORSMiddleware,
@@ -129,6 +137,8 @@ def create_app(
     app.include_router(audit.router, prefix="/api")
     app.include_router(model_rules.router, prefix="/api")
     app.include_router(agents.router, prefix="/api")
+    # `/knowledge-bases/search` before `/knowledge-bases/{kb_id}` (plan « Contrat API », RP20).
+    app.include_router(search.router, prefix="/api")
     app.include_router(knowledge_bases.router, prefix="/api")
     app.include_router(documents.router, prefix="/api")
     return app

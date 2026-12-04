@@ -280,6 +280,14 @@ KNOWLEDGE_BASE_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
         {"knowledge_bases:use", "kb:read"},
         False,
     ),
+    # T040: a request on several bases declares `knowledge_bases:use`; each base is then checked
+    # for `kb:read` by `knowledge_bases.require_readable` (FR-40), declared before `/{kb_id}`.
+    "search_knowledge_bases": (
+        "POST",
+        "/api/knowledge-bases/search",
+        {"knowledge_bases:use"},
+        False,
+    ),
     # AC-18: removing a member is never an administrator's action.
     "remove_knowledge_base_member": (
         "DELETE",
@@ -334,6 +342,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/knowledge-bases/{kb_id}/members/{user_id}"),
         ("POST", "/api/knowledge-bases/{kb_id}/documents"),  # a document, never the catalog
         ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"),
+        ("POST", "/api/knowledge-bases/search"),  # reads passages, writes the usage log only
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")

@@ -340,19 +340,33 @@ def test_embedding_service_defaults() -> None:
     assert settings.embedding_service_key is None
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "::1"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2"])
 def test_embedding_service_host_loopback_accepted(host: str) -> None:
     assert Settings(_env_file=None, embedding_service_host=host).embedding_service_host == host
 
 
 @pytest.mark.parametrize(
-    "host", ["0.0.0.0", "::", "192.168.1.10", "10.0.0.5", "example.com", "localhost", ""]
+    "host",
+    [
+        "0.0.0.0",
+        "::",
+        "::1",
+        "::ffff:127.0.0.1",
+        "192.168.1.10",
+        "10.0.0.5",
+        "example.com",
+        "localhost",
+        "",
+    ],
 )
 def test_embedding_service_host_must_be_loopback(host: str) -> None:
-    """The service receives the texts of every organization: it listens on the loopback only
-    (an IP literal: `localhost` may resolve elsewhere, or to `::1` first)."""
-    with pytest.raises(ValidationError, match=r"(?i)embedding_service_host"):
+    """The service receives the texts of every organization: it listens on an IPv4 loopback
+    address only (an IP literal: `localhost` may resolve elsewhere, or to `::1` first). `::1` is
+    refused too (hardening after T038b): the service could not listen on it (`listen`), so the
+    settings say so at once, with the address to use."""
+    with pytest.raises(ValidationError, match=r"(?i)embedding_service_host") as raised:
         Settings(_env_file=None, embedding_service_host=host)
+    assert "IPv4" in str(raised.value) and "127.0.0.1" in str(raised.value)
 
 
 @pytest.mark.parametrize("port", [0, -1, 65536])

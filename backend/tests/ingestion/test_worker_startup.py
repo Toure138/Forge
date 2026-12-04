@@ -173,3 +173,36 @@ def test_worker_main_uses_embedding_client_and_never_imports_torch(
     error = capsys.readouterr().err
     assert DOWNLOAD_COMMAND in error
     assert "Traceback" not in error
+
+
+def test_worker_warns_without_embedding_service_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Hardening 2 (after T038b): without `EMBEDDING_SERVICE_KEY`, the worker still starts and
+    waits for the embedding service, as the plan says (« Robustesse »: nothing claimed, no attempt
+    used), but says so at startup: a clear warning that names the variable. With the key, no
+    warning, and its value never appears."""
+    root = tmp_path / "models"
+    write_t001_layout(root)
+    _write_tokenizer(model_dir(settings_for_tests(local_models_dir=root)))
+    served: list[str] = []
+
+    def run(coroutine: Any, *, loop_factory: Any = None) -> int:
+        served.append("serve")
+        coroutine.close()
+        return 0
+
+    monkeypatch.setattr(worker_module.asyncio, "run", run)
+
+    assert worker_module.main(settings_for_tests(local_models_dir=root)) == 0
+    warning = capsys.readouterr().err
+    assert "EMBEDDING_SERVICE_KEY" in warning
+    assert served == ["serve"]  # it goes on and waits
+
+    key = "worker-test-key-0123456789abcdef-7Q4Z"
+    keyed = settings_for_tests(local_models_dir=root, embedding_service_key=key)
+    assert worker_module.main(keyed) == 0
+    output = capsys.readouterr()
+    assert "EMBEDDING_SERVICE_KEY" not in output.err
+    assert key not in output.err + output.out
+    assert served == ["serve", "serve"]

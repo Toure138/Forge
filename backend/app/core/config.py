@@ -131,13 +131,14 @@ class Settings(BaseSettings):
     @classmethod
     def _loopback_only(cls, value: str) -> str:
         # An IP literal: "localhost" is a name, which may resolve elsewhere (or to ::1 first).
+        # IPv4 only: the service (`multiprocessing.connection`) cannot listen on `::1`.
         try:
-            loopback = ipaddress.ip_address(value).is_loopback
+            address = ipaddress.ip_address(value)
         except ValueError:
-            loopback = False
-        if not loopback:
+            address = None
+        if address is None or address.version != 4 or not address.is_loopback:
             raise ValueError(
-                "EMBEDDING_SERVICE_HOST must be a loopback IP address such as 127.0.0.1 "
+                "EMBEDDING_SERVICE_HOST must be an IPv4 loopback address such as 127.0.0.1 "
                 "(the embedding service receives the texts of every organization)."
             )
         return value

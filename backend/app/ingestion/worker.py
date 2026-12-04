@@ -638,7 +638,8 @@ def main(settings: Settings | None = None) -> int:
     """`python -m app.ingestion.worker`. The local models are checked first (FR-30, AC-35): absent,
     the command that installs them and its size, then exit code 1. The embedder is the client of
     the embedding service (P20), which counts tokens with bge-m3's local tokenizer (unreadable:
-    exit code 1). No model is loaded here."""
+    exit code 1). Without `EMBEDDING_SERVICE_KEY`, a warning, then the worker waits for the service
+    (hardening after T038b). No model is loaded here."""
     settings = settings if settings is not None else get_settings()
     if not local_models.present(settings):
         print(local_models.missing_message(settings), file=sys.stderr)
@@ -648,6 +649,14 @@ def main(settings: Settings | None = None) -> int:
     except EmbeddingUnavailable as error:  # its message is for the operator (French, no content)
         print(str(error), file=sys.stderr)
         return 1
+    if settings.embedding_service_key is None:
+        # The plan's « Robustesse »: the worker waits for the service (nothing claimed); say why.
+        print(
+            "Attention : EMBEDDING_SERVICE_KEY n'est pas défini. Le worker démarre mais n'indexera "
+            "rien tant que le service d'embeddings restera injoignable : ajoutez au .env de la "
+            "racine la même clé que celle du service, puis relancez le worker.",
+            file=sys.stderr,
+        )
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     try:
         return asyncio.run(serve(settings, embedder=embedder), loop_factory=selector_loop_factory)

@@ -369,7 +369,8 @@ def test_delete_is_real_and_immediate(kb_world: World) -> None:
     is gone, no row of D remains (documents, passages and their vectors, job) in an unfiltered
     read as `forge_app` and as `forge_worker`, its download and a second deletion answer as a
     document that does not exist, and `document.deleted` is audited by id, type and size, never by
-    name. A pending document (with its job) is deleted the same way; the other documents stay."""
+    name. A pending document (with its job) is deleted the same way; the other documents stay.
+    T040: D came out of the direct search before, never after (AC-40, search side)."""
     world = kb_world
     content = files.pdf(43)
     d = world.indexed_document(
@@ -385,6 +386,9 @@ def test_delete_is_real_and_immediate(kb_world: World) -> None:
     assert world.store is not None
     before = world.audit(world.acme)
     client = carole(world)
+    search = {"query": "Clause Zorglub", "knowledge_base_ids": [str(world.contrats.id)]}
+    found = client.post("/api/knowledge-bases/search", json=search)
+    assert str(d) in {hit["document_id"] for hit in found.json()["hits"]}, found.text
 
     responses = [client.delete(document_path(world.contrats, doc)) for doc in (d, pending)]
 
@@ -403,9 +407,14 @@ def test_delete_is_real_and_immediate(kb_world: World) -> None:
     listed = list_page(client, world.contrats).json()
     assert [item["id"] for item in listed["items"]] == [str(kept)]
     assert listed["counts"] == {"pending": 0, "processing": 0, "indexed": 1, "error": 0}
+    searched = client.post("/api/knowledge-bases/search", json=search)
+    assert searched.status_code == 200, searched.text
+    assert [hit["document_id"] for hit in searched.json()["hits"]] == [str(kept)]
+    assert "Zorglub" not in searched.text
 
     kb = str(world.contrats.id)
-    assert entries_since(world, world.acme, before) == [
+    deletions = [e for e in entries_since(world, world.acme, before) if e[1] == "document.deleted"]
+    assert deletions == [
         (
             world.carole.id,
             "document.deleted",
