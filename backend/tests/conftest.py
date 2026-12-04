@@ -12,6 +12,7 @@ Windows: psycopg's async API refuses the default Proactor loop. Async tests run 
 import asyncio
 import socket
 import sys
+import tempfile
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
@@ -39,6 +40,7 @@ from app.db import tables
 from app.db.context import RequestDb, request_transaction
 from app.db.engine import create_engine
 from app.main import create_app
+from app.services.storage import OriginalStore
 from tests.fakes.catalog import TEST_CATALOG, TEST_KEYS
 from tests.fakes.clock import FakeClock
 from tests.fakes.google import CLIENT_ID, CLIENT_SECRET, GMAIL_ACCOUNT, FakeGoogle, GoogleAccount
@@ -244,6 +246,10 @@ class FakeToolModel(GenericFakeChatModel):
 
 # The local model's URL in tests: on the loopback (nothing listens there; no test reaches it).
 TEST_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+# Spec 004: where an application built with the test settings would keep its originals when no
+# store is given; never the developer's `data/`. The tests that store files give their own store
+# (`OriginalStore(tmp_path)`: fixture `world`, `create_test_app(…, store=)`).
+UNUSED_STORE_DIR = Path(tempfile.gettempdir()) / "forge-tests-unused-store"
 
 
 def settings_for_tests(**overrides: Any) -> Settings:
@@ -261,6 +267,8 @@ def settings_for_tests(**overrides: Any) -> Settings:
         "google_client_secret": CLIENT_SECRET,
         "oidc_redirect_uri": f"{TEST_BASE_URL}/api/auth/callback",
         "app_base_url": TEST_BASE_URL,
+        "originals_dir": UNUSED_STORE_DIR / "originals",
+        "staging_dir": UNUSED_STORE_DIR / "staging",
     }
     return Settings(_env_file=None, **(values | overrides))
 
@@ -302,10 +310,13 @@ def create_test_app(
     *replies: AIMessage | str,
     models: FakeModels | None = None,
     catalog: Catalog | None = None,
+    store: OriginalStore | None = None,
     **settings: Any,
 ) -> FastAPI:
     """Application on `forge_test`, with the fake Google, the fake clock, fake models (`models`,
-    or every model answering `replies`) and the test catalog (`TEST_CATALOG` by default)."""
+    or every model answering `replies`), the test catalog (`TEST_CATALOG` by default) and the
+    store of the originals `store` (default: the test settings' directories, outside `data/`;
+    the `world` gives each test its own, in `tmp_path`)."""
     if models is not None and replies:
         raise ValueError("give either `replies` or `models`, not both")
     return create_app(
@@ -314,6 +325,7 @@ def create_test_app(
         catalog=catalog or TEST_CATALOG,
         http_transport=httpx.MockTransport(fake_google.handler),
         clock=clock,
+        store=store,
     )
 
 
@@ -328,13 +340,18 @@ def client(clean_db: None, clock: FakeClock, fake_google: FakeGoogle) -> Iterato
 
 
 @pytest.fixture
-def world(clean_db: None, clock: FakeClock, fake_google: FakeGoogle) -> Iterator[Any]:
+def world(
+    clean_db: None, clock: FakeClock, fake_google: FakeGoogle, tmp_path: Path
+) -> Iterator[Any]:
     """Acme / Globex world of `tests/factories.py` (people with valid sessions, memberships), on
-    an empty `forge_test`. `world.client_as(world.bob, world.acme)` is Bob's browser in Acme."""
+    an empty `forge_test`. `world.client_as(world.bob, world.acme)` is Bob's browser in Acme.
+    Spec 004: the applications of the world share `world.store`, an `OriginalStore` in this
+    test's `tmp_path` (never `data/`)."""
     from tests.factories import build_world  # imports tests.db.conftest, which imports this module
 
+    store = OriginalStore(tmp_path / "originals", tmp_path / "staging")
     with connect_test_database("TEST_DATABASE_URL") as conn:
-        yield from build_world(clock, fake_google, conn)
+        yield from build_world(clock, fake_google, conn, store=store)
 
 
 @pytest.fixture

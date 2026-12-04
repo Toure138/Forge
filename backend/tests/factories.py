@@ -34,6 +34,8 @@ its ingestion job by `forge_app` (the upload), then the status, the passages and
 the job by `forge_worker` under the organization's context (the worker): `world.document(kb,
 name, status=…, reason=…)`, `world.indexed_document(kb, blocks)` (one passage per block, vectors
 of `FakeEmbedder`). `world.worker_query` / `world.worker_execute` read and write as `forge_worker`.
+`world.original(document)` puts a document's original in `world.store` (the `OriginalStore` of
+the test, in `tmp_path`, shared by every `client_as` application unless `store=` is given).
 """
 
 import asyncio
@@ -44,7 +46,7 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import Any
 
 import psycopg
@@ -60,6 +62,7 @@ from app.core.aio import selector_loop_factory
 from app.core.llm import Catalog
 from app.db import tables
 from app.db.context import RequestDb, request_transaction
+from app.services.storage import OriginalStore
 from tests.db.conftest import DEFAULT_MODEL_ID, insert, organization_rules, set_context
 from tests.fakes.clock import FakeClock
 from tests.fakes.embedder import FakeEmbedder
@@ -225,7 +228,14 @@ class World:
     rh: KnowledgeBase
     ventes: KnowledgeBase
 
-    def __init__(self, clock: FakeClock, fake_google: FakeGoogle, conn: psycopg.Connection) -> None:
+    def __init__(
+        self,
+        clock: FakeClock,
+        fake_google: FakeGoogle,
+        conn: psycopg.Connection,
+        *,
+        store: OriginalStore | None = None,
+    ) -> None:
         self.clock = clock
         self.fake_google = fake_google
         self.conn = conn
@@ -237,6 +247,10 @@ class World:
         self.kbs: dict[str, KnowledgeBase] = {}
         self.embedder = FakeEmbedder()
         self._worker_conn: psycopg.Connection | None = None
+        # The store of the originals of the world's applications, and what each document was
+        # uploaded with: (organization, content), for `original`.
+        self.store = store
+        self._uploads: dict[uuid.UUID, tuple[uuid.UUID, bytes]] = {}
 
     # --- building ---
 
@@ -520,7 +534,21 @@ class World:
             set_context(self.conn, org=kb.organization_id)
             insert(self.conn, "documents", row)
             insert(self.conn, "ingestion_jobs", job)
+        self._uploads[document] = (kb.organization_id, content)
         return document
+
+    def original(
+        self, document: "uuid.UUID | IndexedDocument", content: bytes | None = None
+    ) -> Path:
+        """Put the original of `document` in `world.store`, as the upload does (a staging file
+        renamed into place): by default the content it was uploaded with. Returns its path."""
+        if self.store is None:
+            raise RuntimeError("this world has no store of originals")
+        document_id = document.id if isinstance(document, IndexedDocument) else document
+        organization_id, uploaded = self._uploads[document_id]
+        staging = self.store.new_staging_path()
+        staging.write_bytes(uploaded if content is None else content)
+        return self.store.put_from_staging(staging, organization_id, document_id)
 
     def _worker_moves(
         self,
@@ -693,12 +721,14 @@ class World:
         models: FakeModels | None = None,
         catalog: Catalog | None = None,
         settings: Mapping[str, Any] | None = None,
+        store: OriginalStore | None = None,
     ) -> TestClient:
         """A browser signed in as `person` (lifespan running), acting in `org` if given. Every fake
         model of the application answers with `replies`, in order (none: calling it fails), unless
         `models` is given (`FakeModels`: per-entry replies, `calls`, `built`). `catalog` defaults to
         `TEST_CATALOG`; `settings` are overrides of `settings_for_tests()` (e.g.
-        `{"google_api_key": None}` for a deconfigured provider)."""
+        `{"google_api_key": None}` for a deconfigured provider); `store` defaults to
+        `world.store`."""
         from tests.conftest import client_for, create_test_app  # avoid an import cycle
 
         app = create_test_app(
@@ -707,6 +737,7 @@ class World:
             *replies,
             models=models,
             catalog=catalog,
+            store=store or self.store,
             **dict(settings or {}),
         )
         client = client_for(app)
@@ -745,9 +776,13 @@ def _expect_one(cursor: psycopg.Cursor[Any]) -> None:
 
 
 def build_world(
-    clock: FakeClock, fake_google: FakeGoogle, conn: psycopg.Connection
+    clock: FakeClock,
+    fake_google: FakeGoogle,
+    conn: psycopg.Connection,
+    *,
+    store: OriginalStore | None = None,
 ) -> Iterator[World]:
-    world = World(clock, fake_google, conn).populate()
+    world = World(clock, fake_google, conn, store=store).populate()
     try:
         yield world
     finally:

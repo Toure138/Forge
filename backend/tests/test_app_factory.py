@@ -1,10 +1,13 @@
-"""`create_app(models, *, settings, catalog, http_transport, clock)`: lifespan, docs, errors,
-event loop, model factory and catalog."""
+"""`create_app(models, *, settings, catalog, http_transport, clock, store)`: lifespan, docs,
+errors, event loop, model factory, catalog and store of the originals."""
 
 import asyncio
+import os
 import re
 import sys
+from datetime import timedelta
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -13,11 +16,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.api.dependencies import CatalogDep
-from app.core.config import Settings
+from app.api.dependencies import CatalogDep, StoreDep
+from app.core.config import DATA_DIR, Settings
 from app.core.errors import ApiError
 from app.core.llm import PLATFORM_CATALOG, get_chat_model
 from app.main import create_app
+from app.services.storage import OriginalStore
 from tests.conftest import client_for, settings_for_tests
 from tests.fakes.catalog import TEST_CATALOG, TEST_CATALOG_V2
 from tests.fakes.clock import FakeClock
@@ -168,3 +172,57 @@ def test_catalog_dep_returns_app_catalog() -> None:
     app.add_api_route("/api/catalog-ids", catalog_ids)
     with client_for(app) as client:
         assert client.get("/api/catalog-ids").json() == list(TEST_CATALOG_V2.ids)
+
+
+# --- spec 004 (T024): the store of the originals ---
+
+
+def test_injected_store_is_used(tmp_path: Path) -> None:
+    """`create_app(…, store=)`: the routes get the store given (`StoreDep`); without one, the
+    application builds it from the settings (`ORIGINALS_DIR`, `STAGING_DIR`)."""
+    store = OriginalStore(tmp_path / "originals", tmp_path / "staging")
+    app = create_app(fake_models(), settings=settings_for_tests(), store=store)
+
+    async def store_root(injected: StoreDep) -> str:
+        return str(injected.root) if injected is store else "another store"
+
+    app.add_api_route("/api/store-root", store_root)
+    assert app.state.store is store
+    with client_for(app) as client:
+        assert client.get("/api/store-root").json() == str(store.root)
+
+    settings = settings_for_tests(originals_dir=tmp_path / "o", staging_dir=tmp_path / "s")
+    default = create_app(fake_models(), settings=settings).state.store
+    assert isinstance(default, OriginalStore)
+    assert (default.root, default.staging) == (
+        (tmp_path / "o").resolve(),
+        (tmp_path / "s").resolve(),
+    )
+
+
+def test_staging_purged_at_startup(tmp_path: Path) -> None:
+    """Plan P3: an upload cut short by a stop leaves its staging file; at startup, the files
+    older than an hour (by the injected clock) are removed, the recent ones kept."""
+    clock = FakeClock()
+    store = OriginalStore(tmp_path / "originals", tmp_path / "staging")
+    old, recent = store.new_staging_path(), store.new_staging_path()
+    for path, age in ((old, timedelta(hours=1, seconds=1)), (recent, timedelta(minutes=5))):
+        path.write_bytes(b"partial upload")
+        stamp = (clock.now() - age).timestamp()
+        os.utime(path, (stamp, stamp))
+    app = create_app(fake_models(), settings=settings_for_tests(), clock=clock, store=store)
+
+    assert old.exists()  # nothing happens before the startup
+    with client_for(app):
+        assert not old.exists()
+        assert recent.exists()
+
+
+def test_test_settings_keep_the_data_directory_out_of_reach() -> None:
+    """The tests never touch the developer's `data/` (originals, staging): the test settings
+    point elsewhere, and the default store of a test application with them."""
+    settings = settings_for_tests()
+    for directory in (settings.originals_dir, settings.staging_dir):
+        assert not directory.resolve().is_relative_to(DATA_DIR.resolve()), directory
+    store = create_app(fake_models(), settings=settings).state.store
+    assert not store.staging.is_relative_to(DATA_DIR.resolve())

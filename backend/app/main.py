@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import partial
 
+import anyio
 import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,6 +15,7 @@ from app.api.routes import (
     auth,
     health,
     invitations,
+    knowledge_bases,
     members,
     organizations,
 )
@@ -27,6 +29,7 @@ from app.core.llm import PLATFORM_CATALOG, Catalog, get_chat_model
 from app.core.llm.factory import ModelFactory
 from app.core.security_log import RedactQueryFilter, install_secret_redaction
 from app.db.engine import create_engine
+from app.services.storage import OriginalStore
 
 GOOGLE_TIMEOUT = httpx.Timeout(10.0)
 
@@ -61,15 +64,17 @@ def create_app(
     catalog: Catalog | None = None,
     http_transport: httpx.AsyncBaseTransport | None = None,
     clock: Clock | None = None,
+    store: OriginalStore | None = None,
 ) -> FastAPI:
     """App factory. Tests pass fake `models` (a factory `ModelEntry -> BaseChatModel`), a test
-    `catalog`, test `settings`, a fake `clock` and an `http_transport` that simulates Google;
-    production builds everything from the environment (`get_chat_model`, `PLATFORM_CATALOG`).
+    `catalog`, test `settings`, a fake `clock`, an `http_transport` that simulates Google and a
+    `store` of the originals in a temporary directory; production builds everything from the
+    environment (`get_chat_model`, `PLATFORM_CATALOG`, `ORIGINALS_DIR` and `STAGING_DIR`).
 
-    `app.state` holds `settings`, `catalog`, `clock` and `http_transport` from creation, and
-    `engine`, `identity_provider` (Google, through an `httpx.AsyncClient` on `http_transport`) and
-    `registry` while the lifespan runs. No model is built at startup: the registry builds each one
-    on first use.
+    `app.state` holds `settings`, `catalog`, `clock`, `http_transport` and `store` from creation,
+    and `engine`, `identity_provider` (Google, through an `httpx.AsyncClient` on `http_transport`)
+    and `registry` while the lifespan runs. No model is built at startup: the registry builds each
+    one on first use; the lifespan purges the old staging files of the store (plan P3).
     """
     settings = settings or get_settings()
     catalog = catalog or PLATFORM_CATALOG
@@ -83,6 +88,8 @@ def create_app(
         validate_platform_default_model(catalog, settings)
         install_access_log_redaction()
         install_secret_redaction(settings)  # spec 003, FR-27: no key in our logs
+        # Spec 004 (plan P3): the staging files of uploads cut short by a stop, older than an hour.
+        await anyio.to_thread.run_sync(app.state.store.purge_staging, app.state.clock.now())
         app.state.engine = create_engine(settings)
         google_http = httpx.AsyncClient(transport=http_transport, timeout=GOOGLE_TIMEOUT)
         try:
@@ -104,6 +111,8 @@ def create_app(
     app.state.catalog = catalog
     app.state.clock = clock or SystemClock()
     app.state.http_transport = http_transport  # None = httpx's default (real network)
+    # Nothing is read or written on disk before the lifespan (construction resolves the paths).
+    app.state.store = store or OriginalStore.from_settings(settings)
     add_error_handlers(app)
     app.add_middleware(
         CORSMiddleware,
@@ -119,6 +128,7 @@ def create_app(
     app.include_router(audit.router, prefix="/api")
     app.include_router(model_rules.router, prefix="/api")
     app.include_router(agents.router, prefix="/api")
+    app.include_router(knowledge_bases.router, prefix="/api")
     return app
 
 

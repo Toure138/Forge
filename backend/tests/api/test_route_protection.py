@@ -197,6 +197,76 @@ def test_model_routes_declare_expected_permissions() -> None:
         assert declared_permissions(route.dependant) == permissions, name
 
 
+# Spec 004: the routes of the knowledge bases, completed by each task that adds one.
+# name -> (method, path, permissions declared, `administer` path open)
+KNOWLEDGE_BASE_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
+    "list_my_knowledge_bases": ("GET", "/api/knowledge-bases", {"knowledge_bases:use"}, False),
+    "create_knowledge_base": ("POST", "/api/knowledge-bases", {"knowledge_bases:use"}, False),
+    "get_knowledge_base": (
+        "GET",
+        "/api/knowledge-bases/{kb_id}",
+        {"knowledge_bases:use", "kb:read"},
+        False,
+    ),
+    "rename_knowledge_base": (
+        "PATCH",
+        "/api/knowledge-bases/{kb_id}",
+        {"knowledge_bases:use", "kb:manage"},
+        False,
+    ),
+    # The admin path of these two (`administer=True`) is T025's.
+    "change_knowledge_base_level": (
+        "PUT",
+        "/api/knowledge-bases/{kb_id}/level",
+        {"knowledge_bases:use", "kb:manage"},
+        False,
+    ),
+    "delete_knowledge_base": (
+        "DELETE",
+        "/api/knowledge-bases/{kb_id}",
+        {"knowledge_bases:use", "kb:manage"},
+        False,
+    ),
+    "list_knowledge_base_members": (
+        "GET",
+        "/api/knowledge-bases/{kb_id}/members",
+        {"knowledge_bases:use", "kb:read"},
+        False,
+    ),
+    "add_knowledge_base_member": (
+        "POST",
+        "/api/knowledge-bases/{kb_id}/members",
+        {"knowledge_bases:use", "kb:manage"},
+        False,
+    ),
+    "change_knowledge_base_member_role": (
+        "PUT",
+        "/api/knowledge-bases/{kb_id}/members/{user_id}",
+        {"knowledge_bases:use", "kb:manage"},
+        False,
+    ),
+    "remove_knowledge_base_member": (
+        "DELETE",
+        "/api/knowledge-bases/{kb_id}/members/{user_id}",
+        {"knowledge_bases:use", "kb:manage"},
+        False,
+    ),
+}
+
+
+def test_knowledge_base_routes_declare_expected_permissions() -> None:
+    """Spec 004 (plan « Contrat API »): each base route declares exactly its permission, through
+    `require` or `require_kb`, and opens the « administer » path only where the plan says so."""
+    routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
+    kb_routes = {name for name, r in routes.items() if "/knowledge-bases" in r.path}
+    assert kb_routes == set(KNOWLEDGE_BASE_ROUTES)
+    for name, (method, path, permissions, administer) in KNOWLEDGE_BASE_ROUTES.items():
+        route = routes[name]
+        assert (set(route.methods), route.path) == ({method}, path), name
+        assert declared_permissions(route.dependant) == permissions, name
+        assert declares_kb_administer(route.dependant) is administer, name
+
+
 # --- AC-3 (FR-3): no exposed function writes the model catalog ---
 
 # Closed inventory of the routes with an unsafe method, each one reviewed: none of them adds,
@@ -218,6 +288,14 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/api/organization/models"),  # the organization's rules, never the catalog
         ("POST", "/api/agents/{name}/invoke"),
         ("POST", "/api/agents/{name}/stream"),
+        # spec 004: knowledge bases and their members, never the catalog
+        ("POST", "/api/knowledge-bases"),
+        ("PATCH", "/api/knowledge-bases/{kb_id}"),
+        ("PUT", "/api/knowledge-bases/{kb_id}/level"),
+        ("DELETE", "/api/knowledge-bases/{kb_id}"),
+        ("POST", "/api/knowledge-bases/{kb_id}/members"),
+        ("PUT", "/api/knowledge-bases/{kb_id}/members/{user_id}"),
+        ("DELETE", "/api/knowledge-bases/{kb_id}/members/{user_id}"),
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")

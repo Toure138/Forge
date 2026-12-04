@@ -1,0 +1,203 @@
+"""Knowledge bases of the active organization (spec 004, plan « Contrat API »).
+
+GET    /knowledge-bases          -> my bases (`knowledge_bases:use`)
+POST   /knowledge-bases          -> create one; I become its sole base Owner (`knowledge_bases:use`)
+GET    /knowledge-bases/{kb_id}  -> the base, with my permissions in it (`kb:read`)
+PATCH  /knowledge-bases/{kb_id}  -> rename it (`kb:manage`)
+PUT    /knowledge-bases/{kb_id}/level  -> change its level (`kb:manage`)
+DELETE /knowledge-bases/{kb_id}  -> delete it really, documents and originals (`kb:manage`)
+GET    /knowledge-bases/{kb_id}/members            -> its members (`kb:read`)
+POST   /knowledge-bases/{kb_id}/members            -> add one by email (`kb:manage`)
+PUT    /knowledge-bases/{kb_id}/members/{user_id}  -> change a member's role (`kb:manage`)
+DELETE /knowledge-bases/{kb_id}/members/{user_id}  -> remove a member (`kb:manage`)
+
+Every route of one base goes through `authz.require_kb`, the single gate (plan « Autorisation »):
+a base of another organization, or that a Member of the organization is not a member of, answers
+as a base that does not exist.
+"""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Response
+
+from app.api.dependencies import ClockDep, StoreDep
+from app.core.authz import (
+    KbContext,
+    KnowledgeBaseRole,
+    OrgContext,
+    kb_permissions_for,
+    require,
+    require_kb,
+)
+from app.db.context import RequestDbDep
+from app.schemas.knowledge_bases import (
+    KnowledgeBaseCreate,
+    KnowledgeBaseDetail,
+    KnowledgeBaseLevelUpdate,
+    KnowledgeBaseMember,
+    KnowledgeBaseMemberAdd,
+    KnowledgeBaseMemberUpdate,
+    KnowledgeBaseRename,
+    KnowledgeBaseSummary,
+)
+from app.services import knowledge_bases, storage
+
+router = APIRouter(prefix="/knowledge-bases", tags=["knowledge-bases"])
+
+
+def _summary(info: knowledge_bases.KnowledgeBaseInfo) -> KnowledgeBaseSummary:
+    return KnowledgeBaseSummary(
+        id=info.id,
+        name=info.name,
+        level=info.level,  # type: ignore[arg-type]  # CHECK constraint: one of the levels
+        my_role=info.role.value,
+        document_count=info.document_count,
+    )
+
+
+def _detail(info: knowledge_bases.KnowledgeBaseInfo) -> KnowledgeBaseDetail:
+    return KnowledgeBaseDetail(
+        **_summary(info).model_dump(),
+        created_at=info.created_at,
+        permissions=sorted(kb_permissions_for(info.role)),
+    )
+
+
+@router.get("", name="list_my_knowledge_bases", response_model=list[KnowledgeBaseSummary])
+async def list_my_knowledge_bases(
+    ctx: Annotated[OrgContext, require("knowledge_bases:use")], db: RequestDbDep
+) -> list[KnowledgeBaseSummary]:
+    return [_summary(info) for info in await knowledge_bases.list_mine(db, ctx)]
+
+
+@router.post("", name="create_knowledge_base", response_model=KnowledgeBaseDetail, status_code=201)
+async def create_knowledge_base(
+    body: KnowledgeBaseCreate,
+    ctx: Annotated[OrgContext, require("knowledge_bases:use")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> KnowledgeBaseDetail:
+    info = await knowledge_bases.create(db, ctx, name=body.name, level=body.level, now=clock.now())
+    return _detail(info)
+
+
+@router.get("/{kb_id}", name="get_knowledge_base", response_model=KnowledgeBaseDetail)
+async def get_knowledge_base(
+    ctx: Annotated[KbContext, require_kb("kb:read")], db: RequestDbDep
+) -> KnowledgeBaseDetail:
+    return _detail(await knowledge_bases.get(db, ctx))
+
+
+@router.patch("/{kb_id}", name="rename_knowledge_base", response_model=KnowledgeBaseDetail)
+async def rename_knowledge_base(
+    body: KnowledgeBaseRename,
+    ctx: Annotated[KbContext, require_kb("kb:manage")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> KnowledgeBaseDetail:
+    await knowledge_bases.rename(db, ctx, name=body.name, now=clock.now())
+    return _detail(await knowledge_bases.get(db, ctx))
+
+
+@router.put(
+    "/{kb_id}/level", name="change_knowledge_base_level", response_model=KnowledgeBaseDetail
+)
+async def change_knowledge_base_level(
+    body: KnowledgeBaseLevelUpdate,
+    ctx: Annotated[KbContext, require_kb("kb:manage")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> KnowledgeBaseDetail:
+    await knowledge_bases.change_level(db, ctx, level=body.level, now=clock.now())
+    return _detail(await knowledge_bases.get(db, ctx))
+
+
+@router.delete("/{kb_id}", name="delete_knowledge_base", status_code=204, response_class=Response)
+async def delete_knowledge_base(
+    ctx: Annotated[KbContext, require_kb("kb:manage")],
+    db: RequestDbDep,
+    clock: ClockDep,
+    store: StoreDep,
+) -> Response:
+    document_ids = await knowledge_bases.delete_base(db, ctx, now=clock.now())
+    # Committed BEFORE any file is touched (FR-35): from here, nothing of the base is readable.
+    await db.release()
+    await storage.delete_originals(store, ctx.org.organization_id, document_ids)
+    return Response(status_code=204)
+
+
+# --- members ---
+
+
+def _member(info: knowledge_bases.KbMemberInfo) -> KnowledgeBaseMember:
+    return KnowledgeBaseMember(
+        user_id=info.user_id,
+        name=info.name,
+        email=info.email,
+        role=info.role.value,
+        added_as_admin_at=info.added_as_admin_at,
+    )
+
+
+@router.get(
+    "/{kb_id}/members",
+    name="list_knowledge_base_members",
+    response_model=list[KnowledgeBaseMember],
+)
+async def list_knowledge_base_members(
+    ctx: Annotated[KbContext, require_kb("kb:read")], db: RequestDbDep
+) -> list[KnowledgeBaseMember]:
+    return [_member(info) for info in await knowledge_bases.list_members(db, ctx)]
+
+
+@router.post(
+    "/{kb_id}/members",
+    name="add_knowledge_base_member",
+    response_model=KnowledgeBaseMember,
+    status_code=201,
+)
+async def add_knowledge_base_member(
+    body: KnowledgeBaseMemberAdd,
+    ctx: Annotated[KbContext, require_kb("kb:manage")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> KnowledgeBaseMember:
+    info = await knowledge_bases.add_member(
+        db, ctx, email=body.email, role=KnowledgeBaseRole(body.role), now=clock.now()
+    )
+    return _member(info)
+
+
+@router.put(
+    "/{kb_id}/members/{user_id}",
+    name="change_knowledge_base_member_role",
+    response_model=KnowledgeBaseMember,
+)
+async def change_knowledge_base_member_role(
+    user_id: UUID,
+    body: KnowledgeBaseMemberUpdate,
+    ctx: Annotated[KbContext, require_kb("kb:manage")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> KnowledgeBaseMember:
+    info = await knowledge_bases.change_member_role(
+        db, ctx, user_id=user_id, role=KnowledgeBaseRole(body.role), now=clock.now()
+    )
+    return _member(info)
+
+
+@router.delete(
+    "/{kb_id}/members/{user_id}",
+    name="remove_knowledge_base_member",
+    status_code=204,
+    response_class=Response,
+)
+async def remove_knowledge_base_member(
+    user_id: UUID,
+    ctx: Annotated[KbContext, require_kb("kb:manage")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> Response:
+    await knowledge_bases.remove_member(db, ctx, user_id=user_id, now=clock.now())
+    return Response(status_code=204)

@@ -12,17 +12,24 @@ the file later). Time decisions use the instant given by the caller (injected cl
 system's.
 """
 
+import logging
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO, Final, Literal
 from uuid import UUID, uuid4
 
+import anyio
+
 from app.core.config import Settings
 
 DeleteOutcome = Literal["deleted", "missing", "locked"]
+
+# Identifiers only, never a document name: an original that could not be deleted (left to the
+# worker's sweep of orphans).
+logger = logging.getLogger("forge.storage")
 
 DELETE_ATTEMPTS: Final = 3
 DELETE_PAUSE_SECONDS: Final = 0.2
@@ -116,3 +123,23 @@ class OriginalStore:
             except (FileNotFoundError, PermissionError):
                 continue
         return removed
+
+
+async def delete_originals(
+    store: OriginalStore, organization_id: UUID, document_ids: Sequence[UUID]
+) -> dict[UUID, DeleteOutcome]:
+    """Delete the originals of documents whose rows are ALREADY deleted and committed (plan
+    « Suppression réelle »), one by one in a worker thread (`delete` may pause). A file still in
+    use is logged (identifiers only) and left to the worker's sweep of orphans: never an error
+    for the request, whose deletion is already effective."""
+    outcomes: dict[UUID, DeleteOutcome] = {}
+    for document_id in document_ids:
+        outcome = await anyio.to_thread.run_sync(store.delete, organization_id, document_id)
+        if outcome == "locked":
+            logger.warning(
+                "original_delete_locked organization_id=%s document_id=%s",
+                organization_id,
+                document_id,
+            )
+        outcomes[document_id] = outcome
+    return outcomes

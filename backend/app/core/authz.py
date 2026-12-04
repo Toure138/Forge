@@ -159,6 +159,9 @@ KB_ROLE_PERMISSIONS: dict[KnowledgeBaseRole, frozenset[KnowledgeBasePermission]]
 # The base role that `knowledge_bases:administer` alone may give (FR-11: designate an Owner).
 KB_DESIGNATED_ROLE: Final = KnowledgeBaseRole.OWNER
 
+# FR-2: whoever creates a base becomes its sole base Owner.
+KB_CREATOR_ROLE: Final = KnowledgeBaseRole.OWNER
+
 KbMemberAction = Literal["add", "change_role", "remove"]
 
 # Route names (FastAPI operation names) exempted from authentication: the ONLY exemption list.

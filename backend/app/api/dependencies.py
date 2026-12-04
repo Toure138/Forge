@@ -1,5 +1,5 @@
-"""Small FastAPI dependencies shared by the routes: the application's clock, settings (spec 001)
-and model catalog (spec 003), from `app.state`."""
+"""Small FastAPI dependencies shared by the routes: the application's clock, settings (spec 001),
+model catalog (spec 003) and store of the originals (spec 004), from `app.state`."""
 
 from typing import Annotated
 
@@ -8,6 +8,7 @@ from fastapi import Depends, Request
 from app.core.clock import Clock
 from app.core.config import Settings
 from app.core.llm import Catalog
+from app.services.storage import OriginalStore
 
 
 def _clock(request: Request) -> Clock:
@@ -25,6 +26,12 @@ def _catalog(request: Request) -> Catalog:
     return catalog
 
 
+def _store(request: Request) -> OriginalStore:
+    store: OriginalStore = request.app.state.store
+    return store
+
+
 ClockDep = Annotated[Clock, Depends(_clock)]
 CatalogDep = Annotated[Catalog, Depends(_catalog)]
 SettingsDep = Annotated[Settings, Depends(_settings)]
+StoreDep = Annotated[OriginalStore, Depends(_store)]
