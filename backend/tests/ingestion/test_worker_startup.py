@@ -1,13 +1,16 @@
-"""Starting the ingestion worker (spec 004, T036; AC-35 (models missing), FR-30, P2, P7).
+"""Starting the ingestion worker (spec 004, T036, T038b; AC-35 (models missing), FR-30, P2, P7,
+P20).
 
 `python -m app.ingestion.worker` checks the local models before anything else: missing, it says
 which command installs them and how much room they take, and exits with code 1; the API does not
 depend on it and answers. The worker runs on a selector loop (psycopg async under Windows), behind
 an `if __name__ == "__main__"` guard (`spawn` re-imports the main module in the reading child),
-and loads no model at startup (the reading child starts with the first document).
+and loads no model at startup (the reading child starts with the first document). Its embedder is
+the client of the embedding service, with bge-m3's local tokenizer to count tokens (T038b).
 """
 
 import ast
+import json
 import os
 import subprocess
 import sys
@@ -18,10 +21,12 @@ import pytest
 
 from app.core.aio import selector_loop_factory
 from app.ingestion import worker as worker_module
+from app.ingestion.embedder import model_dir
 from tests.conftest import BACKEND_DIR, settings_for_tests
 from tests.factories import World
 from tests.fakes import files
 from tests.ingestion.test_local_models_command import loaded_model_libraries, write_t001_layout
+from tests.ingestion.test_token_counter import _write_tokenizer
 
 DOWNLOAD_COMMAND = "uv run python -m app.ingestion.local_models download"
 
@@ -91,6 +96,7 @@ def test_worker_main_uses_selector_loop_and_main_guard(
 
     root = tmp_path / "models"
     write_t001_layout(root)
+    _write_tokenizer(model_dir(settings_for_tests(local_models_dir=root)))
     seen: dict[str, Any] = {}
 
     def run(coroutine: Any, *, loop_factory: Any = None) -> int:
@@ -103,3 +109,67 @@ def test_worker_main_uses_selector_loop_and_main_guard(
     assert seen["loop_factory"] is selector_loop_factory
 
     assert loaded_model_libraries("app.ingestion.worker") == "[]"
+
+
+WORKER_PROBE = """
+import asyncio, json, sys
+from pathlib import Path
+from app.core.config import Settings
+from app.ingestion import worker
+
+seen = {}
+
+async def serve(settings, *, embedder, **options):
+    seen["class"] = f"{type(embedder).__module__}.{type(embedder).__name__}"
+    seen["model_id"] = embedder.model_id
+    seen["dimension"] = embedder.dimension
+    seen["tokens"] = embedder.count_tokens("le préavis est de trois mois .")
+    return 0
+
+worker.serve = serve
+code = worker.main(Settings(_env_file=None, local_models_dir=Path(sys.argv[1])))
+seen["code"] = code
+seen["loaded"] = sorted(
+    m for m in ("torch", "sentence_transformers", "transformers", "docling") if m in sys.modules
+)
+print(json.dumps(seen))
+"""
+
+
+def test_worker_main_uses_embedding_client_and_never_imports_torch(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Plan P20 (amended after T001): `main` gives the worker the client of the embedding service,
+    which counts tokens with bge-m3's local `tokenizer.json` (no service needed for that) and
+    expects `EMBEDDING_MODEL@EMBEDDING_MODEL_REVISION`; the worker process never imports PyTorch
+    nor sentence-transformers (checked in a fresh interpreter, without `.env`). An unreadable
+    tokenizer stops the worker with code 1 and the command that installs the models."""
+    root = tmp_path / "models"
+    write_t001_layout(root)
+    _write_tokenizer(model_dir(settings_for_tests(local_models_dir=root)))
+
+    result = subprocess.run(
+        [sys.executable, "-c", WORKER_PROBE, str(root)],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        cwd=tmp_path,  # no `.env` around
+        env={**os.environ, "PYTHONPATH": str(BACKEND_DIR)},
+    )
+    assert result.returncode == 0, result.stderr[-4000:]
+    seen = json.loads(result.stdout.strip().splitlines()[-1])
+    assert seen == {
+        "class": "app.ingestion.embedding_service.EmbeddingClient",
+        "model_id": "BAAI/bge-m3@5617a9f61b028005a4858fdac845db406aefb181",
+        "dimension": 1024,
+        "tokens": 7,
+        "code": 0,
+        "loaded": [],
+    }
+
+    broken = tmp_path / "broken"
+    write_t001_layout(broken)  # `tokenizer.json` is a 10-byte stand-in: unreadable
+    assert worker_module.main(settings_for_tests(local_models_dir=broken)) == 1
+    error = capsys.readouterr().err
+    assert DOWNLOAD_COMMAND in error
+    assert "Traceback" not in error

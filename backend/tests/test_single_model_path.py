@@ -7,6 +7,10 @@ run (`model_gateway.decide`) is referenced only by the agent routes (T024, plan 
 """
 
 import ast
+import json
+import os
+import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -354,3 +358,31 @@ def test_local_models_built_only_in_ingestion() -> None:
     found = {module: local_model_imports(source) for module, source in sources}
     assert "docling.document_converter" in found["app.ingestion.docling_reader"]
     assert "sentence_transformers" in found["app.ingestion.embedder"]
+
+
+TORCH_PROBE = """
+import json, sys
+import app.main
+import app.ingestion.worker
+import app.ingestion.embedding_service
+print(json.dumps(sorted(
+    m for m in ("torch", "sentence_transformers", "transformers", "docling") if m in sys.modules
+)))
+"""
+
+
+def test_api_and_worker_never_import_torch(tmp_path: Path) -> None:
+    """P18, P20 (amended after T001): the API (`app.main`), the worker and the client of the
+    embedding service load neither PyTorch nor sentence-transformers: only the embedding service's
+    `main` loads bge-m3. Checked in a fresh interpreter, without `.env`."""
+    completed = subprocess.run(
+        [sys.executable, "-c", TORCH_PROBE],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(APP_DIR.parent)},
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr[-4000:]
+    assert json.loads(completed.stdout.strip().splitlines()[-1]) == []

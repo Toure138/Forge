@@ -1,5 +1,5 @@
 """The ingestion worker (spec 004, FR-20, FR-23, FR-27 to FR-35, FR-38; plan « Worker
-d'ingestion », P1, P2, P20; T032, T033).
+d'ingestion », P1, P2, P20; T032 to T036, T038b).
 
 One job at a time:
 
@@ -33,7 +33,9 @@ exception may hold the document's content; NFR Observabilité).
 
 Started by `python -m app.ingestion.worker` (`main`): the local models must be present
 (`local_models.present`), otherwise an explicit message and exit code 1 (FR-30, AC-35); no model is
-loaded at startup (the reading child starts with the first document). The loop runs on the selector
+loaded at startup (the reading child starts with the first document). The embedder of production
+is `EmbeddingClient` (the embedding service, P20; T038b), counting tokens with bge-m3's local
+tokenizer. The loop runs on the selector
 loop (psycopg async under Windows), as `forge_worker` (`DATABASE_WORKER_URL`). It sweeps the
 orphaned originals when it starts, then every `SWEEP_EVERY` of the injected clock.
 
@@ -64,7 +66,8 @@ from app.db.context import worker_transaction
 from app.db.engine import create_engine
 from app.ingestion import jobs, local_models
 from app.ingestion.chunker import ChunkDraft, chunk
-from app.ingestion.embedder import Embedder, EmbeddingUnavailable
+from app.ingestion.embedder import Embedder, EmbeddingUnavailable, TokenCounter, model_dir
+from app.ingestion.embedding_service import EmbeddingClient
 from app.ingestion.reader import DocumentReader, ParsedDocument, ReadError, ReadLimits
 from app.ingestion.reader_process import (
     ReaderCrashed,
@@ -595,26 +598,19 @@ def _uuid(name: str) -> UUID | None:
 async def serve(
     settings: Settings,
     *,
-    embedder: Embedder | None = None,
+    embedder: Embedder,
     clock: Clock | None = None,
     stop: Callable[[], bool] = lambda: False,
 ) -> int:
     """The worker of production, until `stop()`: `forge_worker` engine, originals, reading child
-    with the Docling reader. Exit code 1, with a message, when something it needs is missing."""
+    with the Docling reader, `embedder` (the client of the embedding service, built by `main`).
+    Exit code 1, with a message, when something it needs is missing."""
     ensure_selector_event_loop()
     url = settings.database_worker_url
     if not url:
         print(
             "DATABASE_WORKER_URL n'est pas défini : ajoutez-le au .env de la racine "
             "(voir .env.example).",
-            file=sys.stderr,
-        )
-        return 1
-    if embedder is None:
-        # The client of the embedding service is wired with T038b (plan P20).
-        print(
-            "Le client du service d'embeddings n'est pas encore branché (tâche T038b) : "
-            "le worker ne peut pas indexer.",
             file=sys.stderr,
         )
         return 1
@@ -640,14 +636,21 @@ async def serve(
 
 def main(settings: Settings | None = None) -> int:
     """`python -m app.ingestion.worker`. The local models are checked first (FR-30, AC-35): absent,
-    the command that installs them and its size, then exit code 1. No model is loaded here."""
+    the command that installs them and its size, then exit code 1. The embedder is the client of
+    the embedding service (P20), which counts tokens with bge-m3's local tokenizer (unreadable:
+    exit code 1). No model is loaded here."""
     settings = settings if settings is not None else get_settings()
     if not local_models.present(settings):
         print(local_models.missing_message(settings), file=sys.stderr)
         return 1
+    try:
+        embedder = EmbeddingClient(settings, TokenCounter(model_dir(settings)))
+    except EmbeddingUnavailable as error:  # its message is for the operator (French, no content)
+        print(str(error), file=sys.stderr)
+        return 1
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     try:
-        return asyncio.run(serve(settings), loop_factory=selector_loop_factory)
+        return asyncio.run(serve(settings, embedder=embedder), loop_factory=selector_loop_factory)
     except KeyboardInterrupt:
         return 0
 
