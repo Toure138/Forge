@@ -254,3 +254,103 @@ def test_decide_called_only_by_agent_routes() -> None:
     routes only (and defined in `app.services.model_gateway`)."""
     assert decision_violations(_sources()) == {}
     assert scan(dict(_sources())["app.api.routes.agents"], DECISION).constructor_refs
+
+
+# --- local models (spec 004, T038; P18, P20): built in `app/ingestion/` only --------------------
+
+INGESTION = ("app", "ingestion")
+LOCAL_MODEL_PACKAGES = frozenset(
+    {"torch", "sentence_transformers", "transformers", "docling", "docling_core"}
+)
+
+
+@dataclass
+class LocalModelImports(ast.NodeVisitor):
+    """Records the imports of the local model libraries (statements, `import_module`,
+    `__import__`)."""
+
+    found: list[str] = field(default_factory=list)
+
+    def _check(self, module: str) -> None:
+        if any(module == p or module.startswith(f"{p}.") for p in LOCAL_MODEL_PACKAGES):
+            self.found.append(module)
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            self._check(alias.name)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        if node.level == 0 and node.module:
+            self._check(node.module)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+        if name in {"import_module", "__import__"}:
+            for arg in node.args:
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    self._check(arg.value)
+        self.generic_visit(node)
+
+
+def _in_ingestion(module: str) -> bool:
+    return tuple(module.split("."))[: len(INGESTION)] == INGESTION
+
+
+def local_model_imports(source: str) -> list[str]:
+    finder = LocalModelImports()
+    finder.visit(ast.parse(source))
+    return finder.found
+
+
+def local_model_violations(modules: list[tuple[str, str]]) -> dict[str, list[str]]:
+    return {
+        module: found
+        for module, source in modules
+        if not _in_ingestion(module) and (found := local_model_imports(source))
+    }
+
+
+SYNTHETIC_LOCAL_MODELS = [
+    "import torch",
+    "from torch import nn",
+    "import sentence_transformers",
+    "from sentence_transformers import SentenceTransformer",
+    "from docling.document_converter import DocumentConverter",
+    "import docling_core.types.doc as d",
+    "from transformers import AutoTokenizer",
+    "def lazy():\n    from sentence_transformers import SentenceTransformer as M\n    return M",
+    "import importlib\nimportlib.import_module('torch')",
+    "__import__('sentence_transformers')",
+]
+
+
+@pytest.mark.parametrize("source", SYNTHETIC_LOCAL_MODELS)
+def test_local_model_finder_flags_synthetic_imports(source: str) -> None:
+    """Guard: each excerpt is flagged in the API (a route, the application factory, a service)
+    and in the core, and allowed under `app/ingestion/`."""
+    for module in ("app.api.routes.search", "app.main", "app.services.search", "app.core.config"):
+        assert local_model_violations([(module, source)]), (module, source)
+    assert not local_model_violations([("app.ingestion.embedder", source)])
+
+
+def test_local_model_finder_lets_other_imports_through() -> None:
+    allowed = [
+        "from app.ingestion.embedder import EmbeddingUnavailable",
+        "import tokenizers",
+        "from app.ingestion import docling_reader",
+        "torch = 'a name, not an import'",
+    ]
+    for source in allowed:
+        assert not local_model_violations([("app.api.routes.search", source)]), source
+
+
+def test_local_models_built_only_in_ingestion() -> None:
+    """P18, P20 (amended after T001): `sentence_transformers`, `docling` and `torch` (and their
+    relatives) are imported under `app/ingestion/` only: the API loads no model."""
+    sources = _sources()
+    assert local_model_violations(sources) == {}
+    # The scan does see them where they are.
+    found = {module: local_model_imports(source) for module, source in sources}
+    assert "docling.document_converter" in found["app.ingestion.docling_reader"]
+    assert "sentence_transformers" in found["app.ingestion.embedder"]

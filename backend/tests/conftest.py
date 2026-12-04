@@ -406,12 +406,18 @@ def login(
     )
 
 
-# Opt-in markers: skipped unless their variable is "1".
+# Opt-in markers: skipped unless their variable is "1" (AC-86). A test with two of them (`live` and
+# `models`, AC-89 and AC-90) needs both variables (`tests/test_markers.py`).
 OPT_IN_MARKERS = {
     "live": ("RUN_LIVE", "live test: set RUN_LIVE=1 to call the real model"),
     "infra": (
         "RUN_INFRA",
         "infra test: set RUN_INFRA=1 to drive Docker and the scripts (forge-smoke project)",
+    ),
+    "models": (
+        "RUN_MODELS",
+        "models test: set RUN_MODELS=1 to run the real local models of data/models "
+        "(Docling, OCR, bge-m3; several minutes, GBs of memory)",
     ),
 }
 
@@ -424,5 +430,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             continue
         skip = pytest.mark.skip(reason=reason)
         for item in items:
-            if marker in item.keywords:
+            # The marker itself, not a keyword: a parametrize id or a folder named `models` or
+            # `live` is a keyword too, and must not skip (nor stand for) the marker.
+            if item.get_closest_marker(marker) is not None:
                 item.add_marker(skip)
