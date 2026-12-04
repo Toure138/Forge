@@ -221,6 +221,13 @@ def create_test_engine(**options: Any) -> AsyncEngine:
     return create_engine(Settings(_env_file=None, database_url=url), **options)
 
 
+def create_test_worker_engine(**options: Any) -> AsyncEngine:
+    """Async engine on `forge_test` as `forge_worker` (the ingestion worker, spec 004: subject to
+    RLS, every query under the organization of its job), built like the API's."""
+    url = database_url_from_env("TEST_DATABASE_WORKER_URL")
+    return create_engine(Settings(_env_file=None, database_url=url), **options)
+
+
 RequestDbFactory = Callable[[], AbstractAsyncContextManager[RequestDb]]
 
 

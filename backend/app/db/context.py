@@ -139,6 +139,19 @@ async def organization_transaction(
         yield db
 
 
+@asynccontextmanager
+async def worker_transaction(
+    engine: AsyncEngine, organization_id: UUID
+) -> AsyncIterator[RequestDb]:
+    """A transaction of the ingestion worker (spec 004, FR-33), on its `forge_worker` engine: set
+    on the organization of the job it works on (`app.organization_id`, transaction-local), with
+    no user. COMMIT at the end, ROLLBACK on exception. Every query of the worker but the claim
+    (`app_claim_ingestion_job`, which needs no context) runs in one of these."""
+    async with request_transaction(engine) as db:
+        await db.set_organization(organization_id)
+        yield db
+
+
 async def request_db(request: Request) -> AsyncIterator[RequestDb]:
     """FastAPI dependency: the request's transaction, on the application's engine."""
     engine: AsyncEngine = request.app.state.engine

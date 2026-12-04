@@ -384,9 +384,9 @@ NAME_REFUSED = {
     "delete": "contrat\x7f.pdf",
     "c1": "contrat\x85.pdf",
     "c1_csi": "contrat\x9b.pdf",
-    "bidi": "fdp‮gnp.exe",  # displayed as "fdpexe.png"
-    "bidi_isolate": "contrat⁦.pdf",
-    "bidi_mark": "contrat‏.pdf",
+    "bidi": "fdp\u202egnp.exe",  # displayed as "fdpexe.png"
+    "bidi_isolate": "contrat\u2066.pdf",
+    "bidi_mark": "contrat\u200f.pdf",
     "surrogate": "contrat\ud800.pdf",
 }
 

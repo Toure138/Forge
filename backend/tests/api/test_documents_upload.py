@@ -18,6 +18,7 @@ reads it whole first), run in the event loop of the test client's application.
 
 import hashlib
 import logging
+import threading
 import tracemalloc
 import uuid
 import zipfile
@@ -39,6 +40,8 @@ from app.services import documents
 from tests.conftest import TEST_BASE_URL, RequestDbFactory
 from tests.factories import KnowledgeBase, World
 from tests.fakes import files, zips
+from tests.fakes.reader import FakeReader, blocked, simple_document
+from tests.ingestion.conftest import wait_until, worker_in_background
 from tests.route_requests import RAW_BODY_SAMPLES
 
 MIB = 1 << 20
@@ -669,6 +672,61 @@ def test_upload_creates_pending_document_and_job_in_same_transaction(kb_world: W
     assert entries_since(world, world.acme, before) == expected_entries
     assert "Zorglub" not in repr(world.audit(world.acme))
     assert world.store.staging.exists() is False or list(world.store.staging.iterdir()) == []
+
+
+def test_upload_answers_before_reading_then_indexed(kb_world: World) -> None:
+    """AC-20 (indexing; FR-20, T032): the worker running, its fake reader blocked on the first
+    document it reads: the PDF, the DOCX and the PNG are all answered 201 `pending` while that
+    reading is blocked; once the reader is released and the worker has passed, the three are
+    `indexed` with their passages."""
+    world = kb_world
+    carole = editor(world)
+    release = threading.Event()
+    sent = {
+        "Contrat-Zorglub.pdf": files.pdf(21),
+        "Annexe-Zorglub.docx": files.docx(21),
+        "Schema-Zorglub.png": files.png(21),
+    }
+    answers = {
+        name: blocked(release, simple_document(f"Passage fictif de {name.split('-')[0]}."))
+        for name in sent
+    }
+    reader = FakeReader(
+        {hashlib.sha256(data).hexdigest(): answers[name] for name, data in sent.items()}
+    )
+
+    with worker_in_background(world, reader=reader):
+        first = upload(carole, world.contrats, "Contrat-Zorglub.pdf", sent["Contrat-Zorglub.pdf"])
+        assert answers["Contrat-Zorglub.pdf"].started.wait(10)  # the worker reads it, blocked
+        others = [
+            upload(carole, world.contrats, name, sent[name])
+            for name in ("Annexe-Zorglub.docx", "Schema-Zorglub.png")
+        ]
+        responses = [first, *others]
+        assert [(r.status_code, r.json()["status"]) for r in responses] == [(201, "pending")] * 3
+        assert not release.is_set() and len(reader.calls) == 1
+        release.set()
+
+        def all_indexed() -> bool:
+            listed = carole.get(documents_path(world.contrats)).json()
+            return listed["counts"]["indexed"] == 3
+
+        wait_until(all_indexed)
+
+    listed = carole.get(documents_path(world.contrats)).json()
+    assert {(d["name"], d["status"], d["error_reason"]) for d in listed["items"]} == {
+        (name, "indexed", None) for name in sent
+    }
+    for response in responses:
+        document = response.json()["id"]
+        passages = world.query(
+            world.acme,
+            "SELECT text FROM chunks WHERE organization_id = %s AND document_id = %s",
+            world.acme,
+            uuid.UUID(document),
+        )
+        assert len(passages) == 1
+    assert job_rows(world, world.acme) == []
 
 
 def test_failure_after_the_inserts_leaves_nothing(

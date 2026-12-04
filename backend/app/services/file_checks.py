@@ -86,7 +86,9 @@ _FORBIDDEN_BYTES: Final = re.compile(rb"[\x00-\x08\x0b\x0e-\x1f\x7f]")
 READ_SIZE = 1 << 20  # text files are read by blocks of 1 MiB (module variable: tests lower it)
 
 # Unicode `Bidi_Control` (UAX #9): ALM, LRM, RLM, LRE, RLE, PDF, LRO, RLO, LRI, RLI, FSI, PDI.
-_BIDI_CONTROLS: Final = frozenset("؜‎‏‪‫‬‭‮⁦⁧⁨⁩")
+_BIDI_CONTROLS: Final = frozenset(
+    "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+)
 
 
 class FileCheckError(Exception):
