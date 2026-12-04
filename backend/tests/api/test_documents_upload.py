@@ -16,7 +16,6 @@ on `httpx.ASGITransport` (which pulls the request body chunk by chunk, unlike `T
 reads it whole first), run in the event loop of the test client's application.
 """
 
-import contextlib
 import hashlib
 import logging
 import tracemalloc
@@ -37,7 +36,7 @@ from uvicorn.protocols.utils import get_path_with_query_string
 
 from app.db.context import RequestDb
 from app.services import documents
-from tests.conftest import TEST_BASE_URL
+from tests.conftest import TEST_BASE_URL, RequestDbFactory
 from tests.factories import KnowledgeBase, World
 from tests.fakes import files, zips
 from tests.route_requests import RAW_BODY_SAMPLES
@@ -366,7 +365,7 @@ def test_operator_limit_applies(kb_world: World) -> None:
     "raw_header",
     [
         quote("contrat\x01.pdf", safe=""),
-        quote("contrat‮fdp.pdf", safe=""),
+        quote("contrat\u202efdp.pdf", safe=""),
         quote("x" * 252 + ".pdf", safe=""),
         None,
         "%FF%FE.pdf",
@@ -388,6 +387,78 @@ def test_invalid_file_name_rejected(kb_world: World, raw_header: str | None) -> 
     )
     assert (response.status_code, response.json()) == (422, INVALID_NAME)
     assert_nothing_kept(world, world.acme)
+
+
+@pytest.mark.parametrize(
+    ("name", "reason", "media_type"),
+    [
+        ("Contrat-Zorglub\x01.pdf", "file_name_control_character", "pdf"),
+        ("Rapport\x85Zorglub.docx", "file_name_control_character", "docx"),
+        # Displayed « photo-Zorglubexe.png »: an executable disguised as an image (R11).
+        ("photo-Zorglub\u202egnp.exe", "file_name_bidi_control", None),
+        ("Zorglub\u2066.pdf", "file_name_bidi_control", "pdf"),
+    ],
+    ids=["c0", "c1", "bidi_disguised_exe", "bidi_isolate"],
+)
+def test_unsafe_file_name_refusal_is_audited(
+    kb_world: World, name: str, reason: str, media_type: str | None
+) -> None:
+    """FR-66 (« dépôt refusé pour raison de sécurité »), R11: a name refused for its control or
+    bidirectional control characters is audited `document.upload_rejected`, with an explicit
+    reason, the base, the announced type (that of the extension, None if not supported) and the
+    announced size; never the name. Nothing of the body is read, nothing kept."""
+    world = kb_world
+    before = world.audit(world.acme)
+    data = files.pdf(13)
+    pulled: list[int] = []
+
+    response = stream_upload(
+        editor(world), world.contrats, name, [data], length=len(data), pulled=pulled
+    )
+
+    assert (response.status_code, response.json()) == (422, INVALID_NAME)
+    assert pulled == []
+    assert_nothing_kept(world, world.acme)
+    kb = str(world.contrats.id)
+    assert entries_since(world, world.acme, before) == [
+        (
+            world.carole.id,
+            "document.upload_rejected",
+            "denied",
+            "knowledge_base",
+            kb,
+            {
+                "knowledge_base_id": kb,
+                "reason": reason,
+                "media_type": media_type,
+                "size_bytes": len(data),
+            },
+        )
+    ]
+    assert "Zorglub" not in repr(world.audit(world.acme))
+
+
+@pytest.mark.parametrize(
+    "raw_header",
+    [quote("Zorglub" + "x" * 245 + ".pdf", safe=""), None, "", "%FF%FE.pdf", "Zorglub-é.pdf"],
+    ids=["too_long", "missing", "empty", "not_utf8", "not_percent_encoded"],
+)
+def test_harmless_name_refusals_are_not_audited(kb_world: World, raw_header: str | None) -> None:
+    """A name merely too long, absent, empty or badly encoded is refused (422) but is no security
+    refusal: nothing in the audit log."""
+    world = kb_world
+    before = world.audit(world.acme)
+    headers = upload_headers(None)
+    if raw_header is not None:
+        headers["X-File-Name"] = raw_header
+    response = editor(world).post(
+        documents_path(world.contrats),
+        content=files.pdf(14),
+        headers={k: v.encode("latin-1") if k == "X-File-Name" else v for k, v in headers.items()},  # type: ignore[misc]
+    )
+    assert (response.status_code, response.json()) == (422, INVALID_NAME)
+    assert_nothing_kept(world, world.acme)
+    assert world.audit(world.acme) == before
 
 
 def test_name_of_255_characters_is_accepted(kb_world: World) -> None:
@@ -665,6 +736,23 @@ def test_storage_quota_full_and_other_org_unaffected(kb_world: World) -> None:
     assert globex.status_code == 201, globex.text
 
 
+async def test_quota_sum_filters_the_organization_explicitly(
+    kb_world: World, request_db_factory: RequestDbFactory
+) -> None:
+    """Constitution X (after T028): the storage used by an organization is summed with an
+    explicit filter on it, in addition to RLS. Under Acme's RLS context, asking for Globex's sum
+    gives 0 (RLS alone would give Acme's)."""
+    world = kb_world
+    occupy(world, world.rh, 7 * MIB)
+    occupy(world, world.ventes, 3 * MIB)
+    async with request_db_factory() as db:
+        await db.set_user(world.carole.id, world.carole.email)
+        await db.set_organization(world.acme)
+        own = await documents.used_storage(db, world.acme)
+        crossed = await documents.used_storage(db, world.globex)
+    assert (own, crossed) == (7 * MIB, 0)
+
+
 def occupy(world: World, kb: KnowledgeBase, size: int) -> None:
     """A document row of `kb` whose original takes `size` bytes (no file: only the sum counts)."""
     now = world.now
@@ -834,10 +922,10 @@ def test_access_lost_during_the_upload_is_refused(kb_world: World) -> None:
     assert_nothing_kept(world, world.acme)
 
 
-def test_client_disconnect_leaves_no_staging_file(kb_world: World) -> None:
-    """A browser that goes away mid-upload leaves nothing behind."""
-    world = kb_world
-    carole = editor(world)
+def disconnecting_upload(world: World, client: TestClient, name: str) -> list[Any]:
+    """An upload whose browser goes away after the first half of the body (`http.disconnect`),
+    driven at the ASGI level; returns the messages the application sent. Any exception escaping
+    the application fails the test (Starlette would answer 500 and log a trace)."""
     data = pdf_of_size(2_000, 31)
     messages = iter(
         [
@@ -862,10 +950,10 @@ def test_client_disconnect_leaves_no_staging_file(kb_world: World) -> None:
             "client": ("127.0.0.1", 50000),
             "headers": [
                 (b"host", b"testserver"),
-                (b"cookie", f"{_cookie_header(carole)}".encode()),
-                (b"x-csrf-token", carole.headers["X-CSRF-Token"].encode()),
+                (b"cookie", f"{_cookie_header(client)}".encode()),
+                (b"x-csrf-token", client.headers["X-CSRF-Token"].encode()),
                 (b"x-organization-id", str(world.acme).encode()),
-                (b"x-file-name", b"parti.pdf"),
+                (b"x-file-name", quote(name, safe="").encode()),
                 (b"content-length", str(len(data)).encode()),
             ],
         }
@@ -876,13 +964,45 @@ def test_client_disconnect_leaves_no_staging_file(kb_world: World) -> None:
         async def send(message: Any) -> None:
             sent.append(message)
 
-        # The disconnect may surface as an error: no one is listening any more.
-        with contextlib.suppress(Exception):
-            await carole.app(scope, receive, send)
+        await client.app(scope, receive, send)
 
-    assert carole.portal is not None
-    carole.portal.call(run)
+    assert client.portal is not None
+    client.portal.call(run)
+    return sent
+
+
+def test_client_disconnect_leaves_no_staging_file(kb_world: World) -> None:
+    """A browser that goes away mid-upload leaves nothing behind."""
+    world = kb_world
+    disconnecting_upload(world, editor(world), "parti.pdf")
     assert_nothing_kept(world, world.acme)
+
+
+def test_client_disconnect_is_not_a_server_error(
+    kb_world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """After T028: a disconnection during the transfer is no server error. Nothing escapes the
+    application (no 500, no trace), the answer is the one of a body shorter than announced (411,
+    never read by anyone), nothing is created nor audited, and the event is logged at INFO level
+    with ids only, never the name."""
+    world = kb_world
+    before = world.audit(world.acme)
+    caplog.set_level(logging.DEBUG)
+
+    sent = disconnecting_upload(world, editor(world), "Parti-Zorglub.pdf")
+
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    assert start["status"] == 411
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+    [record] = [r for r in caplog.records if r.name == "forge.documents"]
+    assert record.levelno == logging.INFO
+    assert record.getMessage() == (
+        f"upload_client_disconnected organization_id={world.acme}"
+        f" knowledge_base_id={world.contrats.id}"
+    )
+    assert all("Zorglub" not in r.getMessage() for r in caplog.records)
+    assert_nothing_kept(world, world.acme)
+    assert world.audit(world.acme) == before
 
 
 def _cookie_header(client: TestClient) -> str:

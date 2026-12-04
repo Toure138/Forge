@@ -104,11 +104,26 @@ class FileCheckError(Exception):
 # --- Name -----------------------------------------------------------------------------------------
 
 
+# Why a name is refused for a security reason (FR-66: such a refusal is audited, R11); a name
+# that is merely empty or too long is refused without being a threat.
+FileNameThreat = Literal["control_character", "bidi_control"]
+
+
+def file_name_threat(raw: str) -> FileNameThreat | None:
+    """The first threat found in `raw`: a control character (C0, DEL, C1) or a lone surrogate, or
+    a bidirectional control character (it disguises an extension); None when there is none."""
+    for character in raw:
+        if unicodedata.category(character) in ("Cc", "Cs"):
+            return "control_character"
+        if character in _BIDI_CONTROLS:
+            return "bidi_control"
+    return None
+
+
 def check_file_name(raw: str) -> str:
     """The displayed name of the document: `raw` in NFC, or `invalid_file_name`."""
-    for character in raw:
-        if unicodedata.category(character) in ("Cc", "Cs") or character in _BIDI_CONTROLS:
-            raise FileCheckError("invalid_file_name")
+    if file_name_threat(raw) is not None:
+        raise FileCheckError("invalid_file_name")
     name = unicodedata.normalize("NFC", raw)
     if not 1 <= len(name) <= MAX_FILE_NAME_LENGTH:
         raise FileCheckError("invalid_file_name")

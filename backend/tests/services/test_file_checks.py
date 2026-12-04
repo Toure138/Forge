@@ -407,6 +407,39 @@ def test_file_name_rules(raw: str, expected: str | None) -> None:
     assert _code(error) == "invalid_file_name"
 
 
+# FR-66 (after T028): the refusals of a name for a security reason, and which one. A name that
+# is merely empty or too long is no threat (refused, not audited).
+NAME_THREATS = {
+    "c0_nul": "control_character",
+    "c0_newline": "control_character",
+    "c0_tab": "control_character",
+    "c0_escape": "control_character",
+    "delete": "control_character",
+    "c1": "control_character",
+    "c1_csi": "control_character",
+    "bidi": "bidi_control",
+    "bidi_isolate": "bidi_control",
+    "bidi_mark": "bidi_control",
+    "surrogate": "control_character",
+}
+
+
+def test_every_refused_name_is_classified() -> None:
+    assert set(NAME_THREATS) | {"empty", "too_long"} == set(NAME_REFUSED)
+
+
+@pytest.mark.parametrize(("key", "threat"), NAME_THREATS.items())
+def test_file_name_threat_names_the_security_reason(key: str, threat: str) -> None:
+    assert file_checks.file_name_threat(NAME_REFUSED[key]) == threat
+
+
+@pytest.mark.parametrize(
+    "raw", [raw for raw, _ in NAME_OK.values()] + [NAME_REFUSED["empty"], NAME_REFUSED["too_long"]]
+)
+def test_harmless_names_are_no_threat(raw: str) -> None:
+    assert file_checks.file_name_threat(raw) is None
+
+
 @pytest.mark.parametrize(
     ("first", "second"),
     [
