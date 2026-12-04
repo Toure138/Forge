@@ -55,7 +55,7 @@ class Block:
 @dataclass(frozen=True)
 class ParsedDocument:
     blocks: tuple[Block, ...]
-    page_count: int  # pages, slides or sheets (0 when the format has no pages)
+    page_count: int  # pages, slides or sheets (0 when the format has none: stored as NULL)
     location_kind: LocationKind  # what `Block.page` counts (plan R3)
 
     def __post_init__(self) -> None:

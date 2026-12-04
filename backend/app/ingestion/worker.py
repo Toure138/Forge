@@ -8,9 +8,12 @@ One job at a time:
 2. claim (`jobs.claim`, injected clock), then `jobs.start` under the job's organization: a
    deleted document is dropped, a job beyond `INGESTION_MAX_ATTEMPTS` puts its document in
    `internal_error`, otherwise the document goes `processing`;
-3. reading (`runner="inline"`: the reader runs in a thread of this process; the reading child
-   comes with T034), at most `READ_TIMEOUT_SECONDS` of the injected clock (`timeout`, no retry);
-   a closed `ReadError` puts the document in error with its reason (FR-28); more pages than
+3. reading, after the prechecks (`archive_limits.precheck`: bombs, passwords, pages; FR-26),
+   either in the reading child (`runner="process"`, `reader_process.ReaderProcess`: `spawn`,
+   network guard, started on demand, killed and replaced after an incident, recycled, stopped
+   when idle; T034) or in a thread of this process (`runner="inline"`, tests only); at most
+   `READ_TIMEOUT_SECONDS` of the injected clock (`timeout`, no retry, child killed); a closed
+   `ReadError` puts the document in error with its reason (FR-28); more pages than
    `READ_MAX_PAGES` → `too_long`, whatever the reader (AC-25);
 4. chunking (`chunker.chunk`, the embedder's token counter); no passage → `no_text`;
 5. embeddings by batches of 8, each batch waiting at most `INGESTION_LEASE_SECONDS`; the service
@@ -20,53 +23,87 @@ One job at a time:
 While reading and embedding, the lease is renewed every 30 s of the injected clock; a renewal
 that finds the document deleted abandons the job at once (AC-41): nothing is written, and the
 original is removed if the deletion could not remove it (file in use). Any unexpected exception
-gives the job back (`attempts` grows at every claim, up to the limit).
+gives the job back (`attempts` grows at every claim, up to the limit); a crashed child is
+`reader_crashed`.
 
 The platform log `forge.ingestion` has closed fields (identifiers, codes, counters, the class
-name of an exception): never a document name, a path, a passage text nor an exception message
-(the message of a reader's exception may hold the document's content; NFR Observabilité).
+name of an exception and its stack frames as `module:function:line`): never a document name, a
+path, a passage text, an exception message nor a variable's value (the message of a reader's
+exception may hold the document's content; NFR Observabilité).
+
+Started by `python -m app.ingestion.worker` (`main`): the local models must be present
+(`local_models.present`), otherwise an explicit message and exit code 1 (FR-30, AC-35); no model is
+loaded at startup (the reading child starts with the first document). The loop runs on the selector
+loop (psycopg async under Windows), as `forge_worker` (`DATABASE_WORKER_URL`). It sweeps the
+orphaned originals when it starts, then every `SWEEP_EVERY` of the injected clock.
 
 This module imports neither `torch` nor `sentence_transformers` nor Docling.
 """
 
+import asyncio
 import itertools
 import logging
-from collections.abc import Callable
+import os
+import sys
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from functools import partial
+from pathlib import Path
 from typing import Final, Literal, TypeVar
 from uuid import UUID
 
 import anyio
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.core.clock import Clock
-from app.core.config import Settings
-from app.ingestion import jobs
+from app.core.aio import ensure_selector_event_loop, selector_loop_factory
+from app.core.clock import Clock, SystemClock
+from app.core.config import Settings, get_settings
+from app.db import tables
+from app.db.context import worker_transaction
+from app.db.engine import create_engine
+from app.ingestion import jobs, local_models
 from app.ingestion.chunker import ChunkDraft, chunk
 from app.ingestion.embedder import Embedder, EmbeddingUnavailable
 from app.ingestion.reader import DocumentReader, ParsedDocument, ReadError, ReadLimits
+from app.ingestion.reader_process import (
+    ReaderCrashed,
+    ReaderFactory,
+    ReaderFailed,
+    ReaderProcess,
+    checked_read,
+    stack_frames,
+)
 from app.schemas.documents import DocumentErrorReason, MediaType
 from app.services import storage
 from app.services.storage import OriginalStore
 
 logger = logging.getLogger("forge.ingestion")
 
-Runner = Literal["inline"]
+Runner = Literal["inline", "process"]
 IngestionEvent = Literal[
     "claimed",
     "indexed",
     "failed",
     "retried",
+    "reader_crashed",
+    "network_blocked",
     "abandoned_deleted",
     "lease_lost",
     "timeout",
     "loop_error",
+    "orphan_removed",
 ]
 
 LEASE_RENEW_SECONDS: Final = 30
 EMBEDDING_BATCH_SIZE: Final = 8
 TICK_SECONDS: Final = 0.5  # how often a running reading or batch is checked (real time)
+SWEEP_EVERY: Final = timedelta(minutes=10)
+# A file of the originals' folder younger than this is never swept: an upload moves its original
+# into place BEFORE its row is committed (`services/documents.py`).
+ORPHAN_MIN_AGE: Final = timedelta(hours=1)
+# The reader of production (T037): imported by the reading child only.
+DOCLING_READER: Final = "app.ingestion.docling_reader:create"
 
 T = TypeVar("T")
 
@@ -83,10 +120,13 @@ def log_event(
     duration_ms: int | None = None,
     pages: int | None = None,
     chunks: int | None = None,
+    connections: int | None = None,
     error_class: str | None = None,
+    stack: Sequence[str] | None = None,
 ) -> None:
     """One `forge.ingestion` record: the event, then the given fields, `name=value`, in a fixed
-    order. The fields are closed by this signature: no free text can reach the log."""
+    order. The fields are closed by this signature: no free text can reach the log. `stack` is
+    a list of `module:function:line` (`reader_process.stack_frames`), written comma-separated."""
     fields = (
         ("organization_id", organization_id),
         ("document_id", document_id),
@@ -96,7 +136,9 @@ def log_event(
         ("duration_ms", duration_ms),
         ("pages", pages),
         ("chunks", chunks),
+        ("connections", connections),
         ("error_class", error_class),
+        ("stack", ",".join(stack) if stack else None),
     )
     given = [(name, value) for name, value in fields if value is not None]
     message = " ".join([event, *(f"{name}=%s" for name, _ in given)])
@@ -148,15 +190,35 @@ class Worker:
         *,
         engine: AsyncEngine,
         store: OriginalStore,
-        reader: DocumentReader,
+        reader: DocumentReader | ReaderFactory,
         embedder: Embedder,
         settings: Settings,
         clock: Clock,
-        runner: Runner = "inline",
+        runner: Runner = "process",
         poll_seconds: float | None = None,
         tick_seconds: float = TICK_SECONDS,
     ) -> None:
-        if runner != "inline":
+        """`runner="process"` reads in a child built from `reader`, a `ReaderFactory`;
+        `runner="inline"` (tests) calls `reader`, a `DocumentReader`, in a thread."""
+        self.reader_process: ReaderProcess | None = None
+        if runner == "process":
+            if not isinstance(reader, ReaderFactory):
+                raise TypeError("the process runner needs a ReaderFactory")
+            self.reader_process = ReaderProcess(
+                reader,
+                clock=clock,
+                recycle_after=settings.reader_recycle_after,
+                idle_seconds=settings.reader_idle_seconds,
+                poll_seconds=tick_seconds,
+            )
+            self._read: Callable[[Path, MediaType, ReadLimits], ParsedDocument] = (
+                self.reader_process.read
+            )
+        elif runner == "inline":
+            if isinstance(reader, ReaderFactory):
+                raise TypeError("the inline runner needs a DocumentReader")
+            self._read = partial(checked_read, reader)
+        else:
             raise ValueError(f"unknown reader runner {runner!r}")
         self.engine = engine
         self.store = store
@@ -172,32 +234,50 @@ class Worker:
         self.limits = ReadLimits.from_settings(settings)
 
     async def run(self, *, stop: Callable[[], bool] = lambda: False) -> None:
-        """Process jobs until `stop()` is true; wait `poll_seconds` when nothing was claimed. An
-        error outside of a job (database or service unreachable) is logged, never fatal."""
+        """Process jobs until `stop()` is true; wait `poll_seconds` when nothing was claimed. The
+        orphaned originals are swept first, then every `SWEEP_EVERY` (injected clock). An error
+        outside of a job (database or service unreachable) is logged, never fatal."""
+        swept_at: datetime | None = None
         while not stop():
             try:
+                now = self.clock.now()
+                if swept_at is None or now - swept_at >= SWEEP_EVERY:
+                    swept_at = now
+                    await sweep_orphans(self.engine, self.store, now=now)
                 worked = await self.process_one()
             except Exception as exc:
-                log_event("loop_error", level=logging.ERROR, error_class=type(exc).__name__)
+                log_event(
+                    "loop_error",
+                    level=logging.ERROR,
+                    error_class=type(exc).__name__,
+                    stack=stack_frames(exc),
+                )
                 worked = False
             if not worked:
                 await anyio.sleep(self.poll_seconds)
 
     async def process_one(self) -> bool:
         """Claim and process one job. False when nothing was claimed (service unavailable, or no
-        free job)."""
-        if not await anyio.to_thread.run_sync(self.embedder.available):
-            return False
-        job = await jobs.claim(
-            self.engine,
-            now=self.clock.now(),
-            lease_seconds=self.settings.ingestion_lease_seconds,
-            max_attempts=self.settings.ingestion_max_attempts,
-        )
+        free job); the reading child is then stopped if it has been idle long enough."""
+        job = None
+        if await anyio.to_thread.run_sync(self.embedder.available):
+            job = await jobs.claim(
+                self.engine,
+                now=self.clock.now(),
+                lease_seconds=self.settings.ingestion_lease_seconds,
+                max_attempts=self.settings.ingestion_max_attempts,
+            )
         if job is None:
+            if self.reader_process is not None:
+                await anyio.to_thread.run_sync(self.reader_process.stop_if_idle, self.clock.now())
             return False
         await self._process(job)
         return True
+
+    async def aclose(self) -> None:
+        """Stop the reading child, if any (the worker stops)."""
+        if self.reader_process is not None:
+            await anyio.to_thread.run_sync(self.reader_process.close)
 
     async def _process(self, job: jobs.ClaimedJob) -> None:
         begun = self.clock.now()
@@ -223,26 +303,29 @@ class Worker:
             await self._index(job, media_type, begun)
         except _Abandoned as abandoned:
             await self._abandon(job, abandoned.outcome, media_type)
+        except ReaderCrashed:
+            # The child died (a crash, a broken pipe, a malformed answer): already replaced.
+            await jobs.release_lease(self.engine, job)
+            _log("reader_crashed", job, level=logging.WARNING, media_type=media_type)
         except Exception as exc:
-            # The document is not at fault (service down, a bug, a broken pipe): the job is
-            # given back, one attempt consumed; beyond the limit, `internal_error` (step 1).
+            # The document is not proven at fault (service down, a bug, the reader's exception):
+            # the job is given back, one attempt consumed; beyond the limit, `internal_error`.
             await jobs.release_lease(self.engine, job)
             _log(
                 "retried",
                 job,
                 level=logging.WARNING,
                 media_type=media_type,
-                error_class=type(exc).__name__,
+                error_class=exc.error_class
+                if isinstance(exc, ReaderFailed)
+                else type(exc).__name__,
+                stack=exc.frames if isinstance(exc, ReaderFailed) else stack_frames(exc),
             )
 
     async def _index(self, job: jobs.ClaimedJob, media_type: MediaType, begun: datetime) -> None:
         lease = _Lease(self, job)
-        path = self.store.path_for(job.organization_id, job.document_id)
-        read = partial(self.reader.read, path, media_type, self.limits)
         try:
-            parsed: ParsedDocument = await self._guarded(
-                lease, read, timedelta(seconds=self.settings.read_timeout_seconds)
-            )
+            parsed = await self._read_document(job, lease, media_type)
         except ReadError as error:
             await self._fail(job, media_type, error.reason)
             return
@@ -270,7 +353,7 @@ class Worker:
             job,
             embedded,
             embedding_model=self.embedder.model_id,
-            page_count=parsed.page_count,
+            page_count=_page_count(parsed),
             now=self.clock.now(),
         )
         if outcome != "written":
@@ -280,9 +363,39 @@ class Worker:
             job,
             media_type=media_type,
             duration_ms=_milliseconds(self.clock.now() - begun),
-            pages=parsed.page_count,
+            pages=_page_count(parsed),
             chunks=len(embedded),
         )
+
+    async def _read_document(
+        self, job: jobs.ClaimedJob, lease: _Lease, media_type: MediaType
+    ) -> ParsedDocument:
+        """Read the original (prechecks first), watched by `_guarded`. A time limit or a lost job
+        kills the reading child: it is replaced at the next reading. Connections refused by the
+        child's guard are logged by count."""
+        path = self.store.path_for(job.organization_id, job.document_id)
+        blocked_before = self.reader_process.blocked_connections if self.reader_process else 0
+        try:
+            return await self._guarded(
+                lease,
+                partial(self._read, path, media_type, self.limits),
+                timedelta(seconds=self.settings.read_timeout_seconds),
+            )
+        except (_DeadlineExceeded, _Abandoned):
+            if self.reader_process is not None:
+                await anyio.to_thread.run_sync(self.reader_process.kill)
+            raise
+        finally:
+            if self.reader_process is not None:
+                blocked = self.reader_process.blocked_connections - blocked_before
+                if blocked > 0:
+                    _log(
+                        "network_blocked",
+                        job,
+                        level=logging.WARNING,
+                        media_type=media_type,
+                        connections=blocked,
+                    )
 
     async def _embed(self, lease: _Lease, drafts: list[ChunkDraft]) -> list[jobs.EmbeddedChunk]:
         embedded: list[jobs.EmbeddedChunk] = []
@@ -353,6 +466,10 @@ class Worker:
         outcome = await jobs.fail(self.engine, job, reason, now=self.clock.now())
         if outcome != "failed":
             raise _Abandoned(outcome)
+        if reason == "dangerous_content":
+            # Committed: the original of a rejected document is destroyed (FR-26, FR-36); a file
+            # still in use is logged and removed by the sweep of orphans.
+            await storage.delete_originals(self.store, job.organization_id, [job.document_id])
         _log(
             "timeout" if reason == "timeout" else "failed",
             job,
@@ -385,7 +502,9 @@ def _log(
     duration_ms: int | None = None,
     pages: int | None = None,
     chunks: int | None = None,
+    connections: int | None = None,
     error_class: str | None = None,
+    stack: Sequence[str] | None = None,
 ) -> None:
     """An event of `job`: its organization, document and attempt, plus the given fields."""
     log_event(
@@ -399,9 +518,149 @@ def _log(
         duration_ms=duration_ms,
         pages=pages,
         chunks=chunks,
+        connections=connections,
         error_class=error_class,
+        stack=stack,
     )
+
+
+async def sweep_orphans(engine: AsyncEngine, store: OriginalStore, *, now: datetime) -> int:
+    """Remove the originals that no document explains (plan « Balayage des orphelins »): for each
+    organization's folder, under that organization's context, a file named by a UUID with no row
+    in `documents`, or whose document was rejected as dangerous (FR-26), and older than
+    `ORPHAN_MIN_AGE` (on `now`, the injected clock). Folders and files not named by a UUID are
+    left alone; a file still in use is logged by `forge.storage` and left for the next sweep.
+    Returns how many files were removed."""
+    removed = 0
+    threshold = (now - ORPHAN_MIN_AGE).timestamp()
+    for organization_id, files in await anyio.to_thread.run_sync(_original_files, store, threshold):
+        d = tables.documents
+        async with worker_transaction(engine, organization_id) as db:
+            rows = await db.connection.execute(
+                select(d.c.id).where(
+                    d.c.organization_id == organization_id,
+                    d.c.id.in_(files),
+                    d.c.error_reason.is_distinct_from("dangerous_content"),
+                )
+            )
+            explained = {row.id for row in rows}
+        orphans = [document_id for document_id in files if document_id not in explained]
+        outcomes = await storage.delete_originals(store, organization_id, orphans)
+        for document_id, outcome in outcomes.items():
+            if outcome == "deleted":
+                removed += 1
+                log_event(
+                    "orphan_removed", organization_id=organization_id, document_id=document_id
+                )
+    return removed
+
+
+def _original_files(store: OriginalStore, threshold: float) -> list[tuple[UUID, list[UUID]]]:
+    """The originals older than `threshold` (a timestamp), by organization: UUID names only."""
+    found = []
+    for folder in _scan(store.root):
+        organization_id = _uuid(folder.name)
+        if organization_id is None or not folder.is_dir(follow_symlinks=False):
+            continue
+        files = []
+        for entry in _scan(Path(folder.path)):
+            document_id = _uuid(entry.name)
+            if document_id is None or not entry.is_file(follow_symlinks=False):
+                continue
+            try:
+                if entry.stat(follow_symlinks=False).st_mtime < threshold:
+                    files.append(document_id)
+            except FileNotFoundError:
+                continue
+        if files:
+            found.append((organization_id, files))
+    return found
+
+
+def _scan(folder: Path) -> list[os.DirEntry[str]]:
+    try:
+        return list(os.scandir(folder))
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+
+
+def _uuid(name: str) -> UUID | None:
+    try:
+        value = UUID(name)
+    except ValueError:
+        return None
+    return value if str(value) == name else None  # the canonical form only
+
+
+async def serve(
+    settings: Settings,
+    *,
+    embedder: Embedder | None = None,
+    clock: Clock | None = None,
+    stop: Callable[[], bool] = lambda: False,
+) -> int:
+    """The worker of production, until `stop()`: `forge_worker` engine, originals, reading child
+    with the Docling reader. Exit code 1, with a message, when something it needs is missing."""
+    ensure_selector_event_loop()
+    url = settings.database_worker_url
+    if not url:
+        print(
+            "DATABASE_WORKER_URL n'est pas défini : ajoutez-le au .env de la racine "
+            "(voir .env.example).",
+            file=sys.stderr,
+        )
+        return 1
+    if embedder is None:
+        # The client of the embedding service is wired with T038b (plan P20).
+        print(
+            "Le client du service d'embeddings n'est pas encore branché (tâche T038b) : "
+            "le worker ne peut pas indexer.",
+            file=sys.stderr,
+        )
+        return 1
+    engine = create_engine(settings.model_copy(update={"database_url": url}))
+    worker = Worker(
+        engine=engine,
+        store=OriginalStore.from_settings(settings),
+        reader=ReaderFactory(
+            DOCLING_READER, {"artifacts_path": str(Path(settings.local_models_dir) / "docling")}
+        ),
+        embedder=embedder,
+        settings=settings,
+        clock=clock if clock is not None else SystemClock(),
+        runner="process",
+    )
+    try:
+        await worker.run(stop=stop)
+    finally:
+        await worker.aclose()
+        await engine.dispose()
+    return 0
+
+
+def main(settings: Settings | None = None) -> int:
+    """`python -m app.ingestion.worker`. The local models are checked first (FR-30, AC-35): absent,
+    the command that installs them and its size, then exit code 1. No model is loaded here."""
+    settings = settings if settings is not None else get_settings()
+    if not local_models.present(settings):
+        print(local_models.missing_message(settings), file=sys.stderr)
+        return 1
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    try:
+        return asyncio.run(serve(settings), loop_factory=selector_loop_factory)
+    except KeyboardInterrupt:
+        return 0
+
+
+def _page_count(parsed: ParsedDocument) -> int | None:
+    """Pages, slides or sheets; None for a format without pages (plan R3: DOCX, TXT, Markdown,
+    CSV, HTML), never 0."""
+    return None if parsed.location_kind == "none" else parsed.page_count
 
 
 def _milliseconds(delta: timedelta) -> int:
     return int(delta.total_seconds() * 1000)
+
+
+if __name__ == "__main__":  # `spawn` re-imports the main module in the reading child
+    sys.exit(main())

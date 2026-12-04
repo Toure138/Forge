@@ -1,7 +1,8 @@
 """Organization audit log (plan, « Journalisation »; FR-38, FR-40, FR-41).
 
-`record` is the ONLY way the application writes to `audit_events` (the table is append-only for
-`forge_app`: SELECT and INSERT only; `test_no_route_mutates_audit` checks the code). `list_events`
+`record` (and `record_without_id`, for `forge_worker`, which may INSERT but not SELECT) is the ONLY
+way the application writes to `audit_events` (the table is append-only for `forge_app`: SELECT and
+INSERT only; `test_no_route_mutates_audit` checks the code). `list_events`
 reads it, a page at a time. The entry belongs to the active organization of the request
 and its actor is the current user; both come from the `RequestDb` context, never from the caller.
 
@@ -44,6 +45,37 @@ def check_details(details: Mapping[str, AuditDetailValue] | None) -> dict[str, A
     return clean
 
 
+def _entry(
+    db: "RequestDb",
+    *,
+    action: AuditAction,
+    outcome: AuditOutcome,
+    now: datetime,
+    target_type: AuditTargetType | None,
+    target_id: str | None,
+    details: Mapping[str, AuditDetailValue] | None,
+) -> dict[str, object]:
+    """The row of one entry of the active organization, every value checked."""
+    if action not in AUDIT_ACTIONS:
+        raise ValueError(f"unknown audit action {action!r}")
+    if outcome not in AUDIT_OUTCOMES:
+        raise ValueError(f"unknown audit outcome {outcome!r}")
+    if target_type is not None and target_type not in AUDIT_TARGET_TYPES:
+        raise ValueError(f"unknown audit target type {target_type!r}")
+    if db.organization_id is None:
+        raise RuntimeError("an audit entry needs an active organization (set_organization)")
+    return {
+        "organization_id": db.organization_id,
+        "occurred_at": now,
+        "actor_user_id": db.user_id,
+        "action": action,
+        "target_type": target_type,
+        "target_id": target_id,
+        "outcome": outcome,
+        "details": check_details(details),
+    }
+
+
 async def record(
     db: "RequestDb",
     *,
@@ -55,31 +87,44 @@ async def record(
     details: Mapping[str, AuditDetailValue] | None = None,
 ) -> int:
     """Append an entry to the audit log of the request's active organization; returns its id."""
-    if action not in AUDIT_ACTIONS:
-        raise ValueError(f"unknown audit action {action!r}")
-    if outcome not in AUDIT_OUTCOMES:
-        raise ValueError(f"unknown audit outcome {outcome!r}")
-    if target_type is not None and target_type not in AUDIT_TARGET_TYPES:
-        raise ValueError(f"unknown audit target type {target_type!r}")
-    if db.organization_id is None:
-        raise RuntimeError("an audit entry needs an active organization (set_organization)")
-    a = tables.audit_events
-    statement = (
-        insert(a)
-        .values(
-            organization_id=db.organization_id,
-            occurred_at=now,
-            actor_user_id=db.user_id,
-            action=action,
-            target_type=target_type,
-            target_id=target_id,
-            outcome=outcome,
-            details=check_details(details),
-        )
-        .returning(a.c.id)
+    row = _entry(
+        db,
+        action=action,
+        outcome=outcome,
+        now=now,
+        target_type=target_type,
+        target_id=target_id,
+        details=details,
     )
+    statement = insert(tables.audit_events).values(row).returning(tables.audit_events.c.id)
     event_id: int = (await db.connection.execute(statement)).scalar_one()
     return event_id
+
+
+async def record_without_id(
+    db: "RequestDb",
+    *,
+    action: AuditAction,
+    outcome: AuditOutcome,
+    now: datetime,
+    target_type: AuditTargetType | None = None,
+    target_id: str | None = None,
+    details: Mapping[str, AuditDetailValue] | None = None,
+) -> None:
+    """`record` for the ingestion worker (spec 004, `document.rejected_dangerous`): `forge_worker`
+    may INSERT into the log but not read it, and `RETURNING` needs SELECT. Its entries have no
+    actor (`worker_transaction` sets no user). `inline()`: otherwise SQLAlchemy adds an implicit
+    `RETURNING id` to fetch the identity key."""
+    row = _entry(
+        db,
+        action=action,
+        outcome=outcome,
+        now=now,
+        target_type=target_type,
+        target_id=target_id,
+        details=details,
+    )
+    await db.connection.execute(insert(tables.audit_events).inline().values(row))
 
 
 @dataclass(frozen=True)

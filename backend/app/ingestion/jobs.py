@@ -40,7 +40,7 @@ from app.db import tables
 from app.db.context import worker_transaction
 from app.ingestion.chunker import ChunkDraft
 from app.schemas.documents import DocumentErrorReason, MediaType
-from app.services import storage
+from app.services import audit, storage
 from app.services.storage import OriginalStore
 
 RenewOutcome = Literal["renewed", "document_deleted", "lease_lost"]
@@ -81,6 +81,7 @@ class StartedDocument:
 class _LockedDocument:
     knowledge_base_id: UUID
     media_type: MediaType
+    size_bytes: int
 
 
 @dataclass(frozen=True)
@@ -187,7 +188,7 @@ async def write_result(
     chunks: Sequence[EmbeddedChunk],
     *,
     embedding_model: str,
-    page_count: int,
+    page_count: int | None,
     now: datetime,
 ) -> WriteOutcome:
     """Step 6, all or nothing (FR-29, AC-34): ONE transaction and one COMMIT that replace the
@@ -246,14 +247,34 @@ async def fail(
     engine: AsyncEngine, job: ClaimedJob, reason: DocumentErrorReason, *, now: datetime
 ) -> FailOutcome:
     """Step 7: the document in error with a reason of the closed list (FR-28), its job deleted,
-    in one transaction. No retry: a closed reason is the document's own."""
+    in one transaction. No retry: a closed reason is the document's own. `dangerous_content` is
+    also audited in that transaction (`document.rejected_dangerous`, FR-66, R14: no actor, the
+    document by id, base, type and size, never its name); the caller deletes the original after
+    the commit (FR-26, FR-36)."""
     async with worker_transaction(engine, job.organization_id) as db:
-        if await _lock_document(db.connection, job) is None:
+        document = await _lock_document(db.connection, job)
+        if document is None:
             return "document_deleted"
         if not await _holds_lease(db.connection, job):
             return "lease_lost"
         await _set_error(db.connection, job, reason, now)
         await db.connection.execute(delete(_jobs).where(_job_filter(job)))
+        if reason == "dangerous_content":
+            await audit.record_without_id(
+                db,
+                action="document.rejected_dangerous",
+                outcome="denied",
+                now=now,
+                target_type="document",
+                target_id=str(job.document_id),
+                details={
+                    "document_id": str(job.document_id),
+                    "knowledge_base_id": str(document.knowledge_base_id),
+                    "media_type": document.media_type,
+                    "size_bytes": document.size_bytes,
+                    "reason": reason,
+                },
+            )
         return "failed"
 
 
@@ -265,14 +286,18 @@ async def _insert_chunks(connection: AsyncConnection, rows: Sequence[Mapping[str
 async def _lock_document(connection: AsyncConnection, job: ClaimedJob) -> _LockedDocument | None:
     row = (
         await connection.execute(
-            select(_documents.c.knowledge_base_id, _documents.c.media_type)
+            select(_documents.c.knowledge_base_id, _documents.c.media_type, _documents.c.size_bytes)
             .where(_document_filter(job))
             .with_for_update()
         )
     ).one_or_none()
     if row is None:
         return None
-    return _LockedDocument(knowledge_base_id=row.knowledge_base_id, media_type=row.media_type)
+    return _LockedDocument(
+        knowledge_base_id=row.knowledge_base_id,
+        media_type=row.media_type,
+        size_bytes=row.size_bytes,
+    )
 
 
 async def _holds_lease(connection: AsyncConnection, job: ClaimedJob) -> bool:

@@ -11,9 +11,13 @@ API does (`world.document`, `content=`) and their originals put in `world.store`
 (`world.original`); the fake reader recognizes them by the SHA-256 of that content.
 """
 
+import asyncio
 import hashlib
 import logging
+import os
+import re
 import threading
+import time
 import uuid
 from collections.abc import Sequence
 from datetime import timedelta
@@ -21,15 +25,22 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy.pool import NullPool
 
+from app.core.aio import selector_loop_factory
 from app.ingestion import jobs
+from app.ingestion import worker as worker_module
 from app.ingestion.chunker import chunk
 from app.ingestion.embedder import EmbeddingUnavailable
 from app.ingestion.reader import Block, ParsedDocument, ReadError, ReadLimits
+from app.ingestion.reader_process import ReaderFactory, stack_frames
+from app.ingestion.worker import sweep_orphans
 from app.schemas.documents import MediaType
+from tests.conftest import create_test_worker_engine
 from tests.factories import KnowledgeBase, World
-from tests.fakes import files
+from tests.fakes import files, zips
 from tests.fakes.embedder import FakeEmbedder
+from tests.fakes.encrypted_pdf import encrypted_pdf
 from tests.fakes.reader import Answer, FakeReader, blocked, simple_document
 from tests.ingestion.conftest import run_worker_until_idle, wait_until, worker_in_background
 
@@ -50,10 +61,12 @@ class Script:
         name: str | None = None,
         kb: KnowledgeBase | None = None,
         seed: int | None = None,
+        content: bytes | None = None,
     ) -> uuid.UUID:
-        """A pending document (row, job and original) whose reading answers `answer`."""
+        """A pending document (row, job and original) whose reading answers `answer`; by default
+        a small valid PDF (`content`: another file, its type given by the extension of `name`)."""
         seed = len(self.answers) if seed is None else seed
-        content = files.pdf(1000 + seed)
+        content = files.pdf(1000 + seed) if content is None else content
         document = self.world.document(
             kb or self.world.contrats, name or f"Document-{seed}.pdf", content=content
         )
@@ -63,6 +76,14 @@ class Script:
 
     def reader(self) -> FakeReader:
         return FakeReader(self.answers)
+
+    def factory(self, calls_file: Path | None = None) -> ReaderFactory:
+        """The fake reader for a reading child (`runner="process"`). The child receives the script
+        as it is when it starts: add the documents before their reading child exists."""
+        return ReaderFactory(
+            "tests.fakes.reader:create_scripted",
+            {"script": self.answers, "calls_file": None if calls_file is None else str(calls_file)},
+        )
 
 
 def document_row(world: World, document: uuid.UUID) -> dict[str, Any] | None:
@@ -260,6 +281,158 @@ def test_chunks_carry_embedding_model_and_address(kb_world: World) -> None:
     doc = document_row(world, document)
     assert doc is not None
     assert (doc["status"], doc["page_count"], doc["indexed_at"]) == ("indexed", 3, world.now)
+
+
+@pytest.mark.parametrize(
+    ("location_kind", "count", "expected"),
+    [("none", 0, None), ("page", 3, 3), ("slide", 2, 2), ("sheet", 4, 4)],
+    ids=["docx-none", "pdf-pages", "pptx-slides", "xlsx-sheets"],
+)
+def test_page_count_is_null_for_formats_without_pages(
+    kb_world: World, location_kind: str, count: int, expected: int | None
+) -> None:
+    """Suite 2 after T033 (plan R3): a format without pages (DOCX, TXT, Markdown, CSV, HTML:
+    `location_kind` « none ») has no page count: `null` in the list, never 0; PDF and images
+    count pages, PPTX slides, XLSX sheets."""
+    world = kb_world
+    script = Script(world)
+    page = None if location_kind == "none" else 1
+    document = script.add(
+        ParsedDocument(
+            blocks=(Block(kind="paragraph", text="Texte fictif.", page=page),),
+            page_count=count,
+            location_kind=location_kind,  # type: ignore[arg-type]
+        )
+    )
+
+    assert run_worker_until_idle(world, reader=script.reader()) == 1
+
+    listed = world.client_as(world.eve, world.acme).get(
+        f"/api/knowledge-bases/{world.contrats.id}/documents"
+    )
+    [item] = listed.json()["items"]
+    assert (item["status"], item["page_count"]) == ("indexed", expected)
+    assert document_row(world, document)["page_count"] == expected  # type: ignore[index]
+
+
+def test_prechecks_run_before_any_reader(kb_world: World) -> None:
+    """T035 (FR-26, RP11): the prechecks run before the reader, whatever the reader: a zip bomb,
+    a password-protected PDF and a PDF with too many pages are judged without the reader ever
+    being called (here it would have answered a document); a sound file is read."""
+    world = kb_world
+    script = Script(world)
+    bomb = script.add(
+        simple_document("Jamais lu."),
+        name="Piege.docx",
+        content=zips.with_extra_entries(files.docx(5), 10_001),
+    )
+    locked = script.add(simple_document("Jamais lu."), content=encrypted_pdf(6))
+    long = script.add(simple_document("Jamais lu."), content=files.pdf(7, pages=3))
+    sound = script.add(simple_document("Lu."), content=files.pdf(8, pages=2))
+    reader = script.reader()
+
+    assert run_worker_until_idle(world, reader=reader, settings={"read_max_pages": 2}) == 4
+
+    assert status_of(world, bomb) == ("error", "dangerous_content")
+    assert status_of(world, locked) == ("error", "password_protected")
+    assert status_of(world, long) == ("error", "too_long")
+    assert status_of(world, sound) == ("indexed", None)
+    assert reader.calls == [(hashlib.sha256(files.pdf(8, pages=2)).hexdigest(), "pdf")]
+
+
+def _age(path: Path, world: World, hours: float) -> None:
+    """Make `path` look last written `hours` before the test clock's now."""
+    stamp = (world.now - timedelta(hours=hours)).timestamp()
+    os.utime(path, (stamp, stamp))
+
+
+def test_orphan_sweep_removes_files_without_rows_per_org(
+    kb_world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """T036 (plan « Balayage des orphelins »; FR-35, FR-26): for each organization's folder, under
+    that organization's context, the sweep removes the originals that no document row explains
+    (a deletion that could not remove a file in use) and those of documents rejected as dangerous;
+    it keeps the originals of existing documents, the files of the last hour (an upload's file is
+    moved before its row is committed) and any file not named by a UUID. A file of Acme's folder
+    named after a Globex document is an orphan of Acme."""
+    caplog.set_level(logging.INFO, logger="forge.ingestion")
+    world = kb_world
+    store = world.store
+    assert store is not None
+    kept_acme = world.document(world.contrats, "Garde.pdf", content=files.pdf(51))
+    kept_globex = world.document(world.ventes, "Garde.pdf", content=files.pdf(52))
+    rejected = world.document(
+        world.contrats, "Piege.docx", "error", "dangerous_content", content=files.docx(53)
+    )
+    kept = [world.original(kept_acme), world.original(kept_globex)]
+    rejected_file = world.original(rejected)
+    orphan_acme = store.path_for(world.acme, uuid.uuid4())
+    orphan_globex = store.path_for(world.globex, uuid.uuid4())
+    globex_named = store.path_for(world.acme, kept_globex)
+    recent = store.path_for(world.acme, uuid.uuid4())
+    for path in (orphan_acme, orphan_globex, globex_named, recent):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"orphelin fictif")
+    not_ours = store.root / str(world.acme) / "notes.txt"
+    not_ours.write_bytes(b"autre")
+    stray_folder = store.root / "pas-une-organisation"
+    stray_folder.mkdir()
+    (stray_folder / str(uuid.uuid4())).write_bytes(b"autre")
+    for path in [*kept, rejected_file, orphan_acme, orphan_globex, globex_named, not_ours]:
+        _age(path, world, hours=2)
+    _age(recent, world, hours=0.5)
+
+    removed = asyncio.run(_sweep(world), loop_factory=selector_loop_factory)
+
+    assert removed == 4
+    for path in (orphan_acme, orphan_globex, globex_named, rejected_file):
+        assert not path.exists(), path
+    for path in (*kept, recent, not_ours, *stray_folder.iterdir()):
+        assert path.exists(), path
+    assert status_of(world, kept_acme) == ("pending", None)
+    swept = {r.getMessage() for r in records(caplog, "orphan_removed")}
+    assert swept == {
+        f"orphan_removed organization_id={org} document_id={path.name}"
+        for org, path in (
+            (world.acme, orphan_acme),
+            (world.globex, orphan_globex),
+            (world.acme, globex_named),
+            (world.acme, rejected_file),
+        )
+    }
+
+
+async def _sweep(world: World) -> int:
+    engine = create_test_worker_engine(poolclass=NullPool)
+    try:
+        assert world.store is not None
+        return await sweep_orphans(engine, world.store, now=world.now)
+    finally:
+        await engine.dispose()
+
+
+def test_worker_loop_sweeps_at_start_then_every_ten_minutes(
+    kb_world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plan « Balayage des orphelins »: the loop sweeps when it starts, then every 10 minutes of
+    the injected clock."""
+    world = kb_world
+    sweeps: list[Any] = []
+
+    async def counting(engine: Any, store: Any, *, now: Any) -> int:
+        sweeps.append(now)
+        return 0
+
+    monkeypatch.setattr(worker_module, "sweep_orphans", counting)
+    script = Script(world)
+    with worker_in_background(world, reader=script.reader()):
+        wait_until(lambda: len(sweeps) == 1)
+        world.clock.advance(minutes=9)
+        time.sleep(0.3)  # the loop turns many times meanwhile (fast polling)
+        assert len(sweeps) == 1
+        world.clock.advance(minutes=1)
+        wait_until(lambda: len(sweeps) == 2)
+    assert sweeps[1] - sweeps[0] == timedelta(minutes=10)
 
 
 class CountingReader:
@@ -540,7 +713,9 @@ def test_loop_survives_an_unexpected_error(
         wait_until(lambda: status_of(world, document) == ("indexed", None))
 
     [error] = records(caplog, "loop_error")
-    assert error.getMessage() == "loop_error error_class=ConnectionError"
+    event, error_class, stack = error.getMessage().split(" ")
+    assert (event, error_class) == ("loop_error", "error_class=ConnectionError")
+    assert_safe_stack(stack, innermost="tests.ingestion.test_worker:BrokenAvailability.available:")
     assert error.levelno == logging.ERROR
 
 
@@ -727,7 +902,9 @@ def test_unexpected_exception_releases_lease_and_retries(
     assert retried.levelno == logging.WARNING
     assert retried.exc_info is None
     assert "attempt=1 " in retried.getMessage()
-    assert retried.getMessage().endswith("error_class=RuntimeError")
+    *_, error_class, stack = retried.getMessage().split(" ")
+    assert error_class == "error_class=RuntimeError"
+    assert_safe_stack(stack, innermost="tests.ingestion.test_worker:FlakyReader.read:")
 
     assert run_worker_until_idle(world, reader=reader) == 1
     assert status_of(world, document) == ("indexed", None)
@@ -750,18 +927,36 @@ CLOSED_FIELDS = {
     "duration_ms",
     "pages",
     "chunks",
+    "connections",
     "error_class",
+    "stack",
 }
 CLOSED_EVENTS = {
     "claimed",
     "indexed",
     "failed",
     "retried",
+    "reader_crashed",
+    "network_blocked",
     "abandoned_deleted",
     "lease_lost",
     "timeout",
     "loop_error",
+    "orphan_removed",
 }
+SAFE_FRAME = re.compile(r"^[A-Za-z_][\w.]*:[\w.<>]+:\d+$")
+
+
+def assert_safe_stack(field: str, *, innermost: str) -> None:
+    """Suite 3 after T033: `stack=module:function:line,…`, at most 10 frames, innermost last;
+    dotted module names only (never a path), no message, no value."""
+    name, _, value = field.partition("=")
+    assert name == "stack"
+    frames = value.split(",")
+    assert 1 <= len(frames) <= 10
+    assert all(SAFE_FRAME.match(frame) for frame in frames), frames
+    assert frames[-1].startswith(innermost), frames
+    assert "/" not in value and "\\" not in value and ".py:" not in value
 
 
 def test_logs_never_contain_document_names(
@@ -808,4 +1003,29 @@ def test_logs_never_contain_document_names(
         assert event in CLOSED_EVENTS
         assert {field.split("=", 1)[0] for field in fields} <= CLOSED_FIELDS
     retried = [r.getMessage() for r in records(caplog, "retried")]
-    assert retried and all(m.endswith("error_class=RuntimeError") for m in retried)
+    assert retried
+    for message in retried:
+        *_, error_class, stack = message.split(" ")
+        assert error_class == "error_class=RuntimeError"
+        assert_safe_stack(stack, innermost="tests.ingestion.test_worker:FlakyReader.read:")
+
+
+def _deep(depth: int, secret: str) -> None:
+    hidden = f"local value {secret}"  # a local: never in the frames
+    if depth == 0:
+        raise ValueError(f"message {secret} {hidden}")
+    _deep(depth - 1, secret)
+
+
+def test_stack_frames_are_modules_functions_and_lines_only() -> None:
+    """Suite 3 after T033: the frames of an unexpected exception are its last 10 (innermost
+    last), each `module:function:line` with the module relative to `sys.path` (no path, no
+    message, no local nor global value)."""
+    try:
+        _deep(20, "Zorglub")
+    except ValueError as exc:
+        frames = stack_frames(exc)
+    assert len(frames) == 10
+    assert all(f.startswith("tests.ingestion.test_worker:_deep:") for f in frames)
+    assert "Zorglub" not in repr(frames)
+    assert_safe_stack("stack=" + ",".join(frames), innermost="tests.ingestion.test_worker:_deep:")

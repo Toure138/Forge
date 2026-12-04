@@ -97,3 +97,39 @@ def with_zip64_placeholders(package: bytes) -> bytes:
     )
     struct.pack_into("<4H2L", data, eocd + 4, 0, 0, NO_COUNT, NO_COUNT, NO_SIZE, NO_SIZE)
     return bytes(data)
+
+
+# --- Zip bombs built from a sound package (FR-26, AC-30; moved from test_archive_limits, T035) ---
+
+
+def with_lying_size(package: bytes, entry: str, declared: int) -> bytes:
+    """Rewrite the uncompressed size announced for `entry`, in its local header and in the
+    central directory: a few bytes that claim `declared` bytes once decompressed."""
+    data = bytearray(package)
+    name = entry.encode()
+    with zipfile.ZipFile(io.BytesIO(package)) as archive:
+        local = archive.getinfo(entry).header_offset
+    assert data[local : local + 4] == b"PK\x03\x04"
+    struct.pack_into("<I", data, local + 22, declared)
+    central = 0
+    while (central := data.find(b"PK\x01\x02", central + 1)) != -1:
+        (name_length,) = struct.unpack_from("<H", data, central + 28)
+        if data[central + 46 : central + 46 + name_length] == name:
+            struct.pack_into("<I", data, central + 24, declared)
+            break
+    else:
+        raise AssertionError(f"{entry} not in the central directory")
+    return bytes(data)
+
+
+def with_extra_entries(
+    package: bytes, count: int, *, inner: dict[str, bytes] | None = None
+) -> bytes:
+    """`package` plus `count` empty stored entries (and `inner` entries, stored as they are)."""
+    out = io.BytesIO(package)
+    with zipfile.ZipFile(out, "a", compression=zipfile.ZIP_STORED) as archive:
+        for i in range(count):
+            archive.writestr(f"word/media/empty{i}.bin", b"")
+        for name, data in (inner or {}).items():
+            archive.writestr(name, data)
+    return out.getvalue()

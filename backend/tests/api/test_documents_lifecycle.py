@@ -36,7 +36,10 @@ from app.core.authz import (
 from app.services import documents
 from tests.conftest import RequestDbFactory
 from tests.factories import KnowledgeBase, Person, World
-from tests.fakes import files
+from tests.fakes import files, zips
+from tests.fakes.encrypted_pdf import encrypted_pdf
+from tests.fakes.reader import FakeReader
+from tests.ingestion.conftest import run_worker_until_idle
 
 DOCUMENT_NOT_FOUND = {"code": "document_not_found", "message": "Document not found."}
 STATUSES = ("pending", "processing", "indexed", "error")
@@ -281,6 +284,35 @@ def test_error_original_downloadable(kb_world: World) -> None:
     response = eve(world).get(original_path(world.contrats, document))
 
     assert_attachment(response, "protege.pdf", content)
+
+
+def test_error_original_downloadable_unless_dangerous(kb_world: World) -> None:
+    """AC-45 complete (FR-26, FR-36), through the worker (its prechecks judge both files): a
+    password-protected PDF in error keeps its original, which Eve downloads; the DOCX bomb of
+    AC-30 in error has no original any more: its download answers as a missing document."""
+    world = kb_world
+    locked_content = encrypted_pdf(46)
+    bomb_content = zips.with_extra_entries(files.docx(47), 10_001)
+    locked = world.document(world.contrats, "protege.pdf", content=locked_content)
+    world.original(locked)
+    bomb = world.document(world.contrats, "piege.docx", content=bomb_content)
+    world.original(bomb)
+
+    assert run_worker_until_idle(world, reader=FakeReader({})) == 2
+
+    listed = {
+        i["id"]: (i["status"], i["error_reason"])
+        for i in list_page(eve(world), world.contrats).json()["items"]
+    }
+    assert listed == {
+        str(locked): ("error", "password_protected"),
+        str(bomb): ("error", "dangerous_content"),
+    }
+    assert_attachment(
+        eve(world).get(original_path(world.contrats, locked)), "protege.pdf", locked_content
+    )
+    response = eve(world).get(original_path(world.contrats, bomb))
+    assert (response.status_code, response.json()) == (404, DOCUMENT_NOT_FOUND)
 
 
 def test_missing_original_is_not_found(kb_world: World) -> None:

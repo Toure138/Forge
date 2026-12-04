@@ -9,7 +9,6 @@ ever decompressed (the spies prove it).
 """
 
 import io
-import struct
 import subprocess
 import sys
 import zipfile
@@ -21,8 +20,12 @@ import pytest
 from app.ingestion.archive_limits import precheck
 from app.ingestion.reader import ReadError, ReadLimits
 from app.schemas.documents import MediaType
+from tests.factories import World
 from tests.fakes import files, zips
 from tests.fakes.encrypted_pdf import encrypted_pdf
+from tests.fakes.reader import read_calls, simple_document
+from tests.ingestion.conftest import run_worker_until_idle
+from tests.ingestion.test_worker import Script, chunk_rows, job_row, status_of
 
 DEFAULT = ReadLimits(max_pages=1_000, max_uncompressed_bytes=1 << 30, max_archive_entries=10_000)
 TWO_GIB = 1 << 31
@@ -43,37 +46,8 @@ def _reason(path: Path, media_type: MediaType, limits: ReadLimits = DEFAULT) -> 
     return None
 
 
-def _lying_size(package: bytes, entry: str, declared: int) -> bytes:
-    """Rewrite the uncompressed size announced for `entry`, in its local header and in the
-    central directory: a few bytes that claim `declared` bytes once decompressed."""
-    data = bytearray(package)
-    name = entry.encode()
-    with zipfile.ZipFile(io.BytesIO(package)) as archive:
-        local = archive.getinfo(entry).header_offset
-    assert data[local : local + 4] == b"PK\x03\x04"
-    struct.pack_into("<I", data, local + 22, declared)
-    central = 0
-    while (central := data.find(b"PK\x01\x02", central + 1)) != -1:
-        (name_length,) = struct.unpack_from("<H", data, central + 28)
-        if data[central + 46 : central + 46 + name_length] == name:
-            struct.pack_into("<I", data, central + 24, declared)
-            break
-    else:
-        raise AssertionError(f"{entry} not in the central directory")
-    return bytes(data)
-
-
-def _with_extra_entries(
-    package: bytes, count: int, *, inner: dict[str, bytes] | None = None
-) -> bytes:
-    """`package` plus `count` empty stored entries (and `inner` entries, stored as they are)."""
-    out = io.BytesIO(package)
-    with zipfile.ZipFile(out, "a", compression=zipfile.ZIP_STORED) as archive:
-        for i in range(count):
-            archive.writestr(f"word/media/empty{i}.bin", b"")
-        for name, data in (inner or {}).items():
-            archive.writestr(name, data)
-    return out.getvalue()
+_lying_size = zips.with_lying_size
+_with_extra_entries = zips.with_extra_entries
 
 
 def _entries(data: bytes) -> int:
@@ -356,3 +330,56 @@ def test_archive_limits_import_no_heavy_library() -> None:
         cwd=Path(__file__).resolve().parents[2],
     )
     assert out.stdout.strip() == "[]"
+
+
+# --- In the worker, through the reading child (T035; AC-30, FR-26, FR-36, FR-66, R14) ----------
+
+
+@pytest.mark.parametrize("bomb", ["uncompressed", "entries"])
+def test_bomb_documents_marked_dangerous_and_destroyed(
+    kb_world: World, tmp_path: Path, bomb: str
+) -> None:
+    """AC-30: a DOCX of a few KiB that claims 2 GiB once decompressed, then a DOCX of 10 001
+    entries, read by the worker in its child: `error` / `dangerous_content` (the reader is never
+    called: the prechecks run first), original destroyed after the commit, no passage, nothing
+    downloadable; the audit entry `document.rejected_dangerous` has no actor (written by
+    `forge_worker`) and no name; the next document of the queue is indexed."""
+    world = kb_world
+    assert world.store is not None
+    script = Script(world)
+    calls = tmp_path / "calls.jsonl"
+    content = (
+        _lying_size(files.docx(21), MAIN_PART["docx"], TWO_GIB)
+        if bomb == "uncompressed"
+        else _with_extra_entries(files.docx(21), 10_001)
+    )
+    trapped = script.add(simple_document("Jamais lu."), name="Piège-Zorglub.docx", content=content)
+    world.clock.advance(seconds=1)
+    following = script.add(simple_document("Document suivant."))
+    original = world.store.path_for(world.acme, trapped)
+    before = world.audit(world.acme)
+
+    assert run_worker_until_idle(world, reader=script.factory(calls), runner="process") == 2
+
+    assert status_of(world, trapped) == ("error", "dangerous_content")
+    assert job_row(world, trapped) is None
+    assert chunk_rows(world, trapped) == []
+    assert not original.exists()
+    assert [c["file_name"] for c in read_calls(calls)] == [str(following)]
+    assert status_of(world, following) == ("indexed", None)
+    entries = world.audit(world.acme)[len(before) :]
+    assert [
+        (e["actor_user_id"], e["action"], e["outcome"], e["target_type"], e["target_id"])
+        for e in entries
+    ] == [(None, "document.rejected_dangerous", "denied", "document", str(trapped))]
+    assert entries[0]["details"] == {
+        "document_id": str(trapped),
+        "knowledge_base_id": str(world.contrats.id),
+        "media_type": "docx",
+        "size_bytes": len(content),
+        "reason": "dangerous_content",
+    }
+    assert "Zorglub" not in repr(entries) and "Piège" not in repr(entries)
+    eve = world.client_as(world.eve, world.acme)
+    response = eve.get(f"/api/knowledge-bases/{world.contrats.id}/documents/{trapped}/original")
+    assert response.status_code == 404
