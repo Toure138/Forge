@@ -22,4 +22,6 @@ Permission = Literal[
     "audit:read",
     "models:read",
     "models:manage",
+    "knowledge_bases:use",
+    "knowledge_bases:administer",
 ]

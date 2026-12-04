@@ -27,6 +27,9 @@ export type Permission =
   | 'audit:read'
   | 'models:read'
   | 'models:manage'
+  // Spec 004 (FR-65)
+  | 'knowledge_bases:use'
+  | 'knowledge_bases:administer'
 
 /** `app/schemas/auth.py` : `UserOut`, `SessionOut` */
 export interface User {
@@ -99,6 +102,24 @@ export type AuditAction =
   | 'permission.denied'
   | 'models.rules_updated'
   | 'agent.run'
+  // Spec 004 (FR-66): an entry about a document carries its id, type and size, never its name.
+  | 'knowledge_base.created'
+  | 'knowledge_base.renamed'
+  | 'knowledge_base.level_changed'
+  | 'knowledge_base.deleted'
+  | 'knowledge_base.admin_access'
+  | 'knowledge_base.owner_designated'
+  | 'knowledge_base.ownerless'
+  | 'knowledge_base.access_denied'
+  | 'knowledge_base.search'
+  | 'kb_member.added'
+  | 'kb_member.removed'
+  | 'kb_member.role_changed'
+  | 'kb_member.lost'
+  | 'document.uploaded'
+  | 'document.upload_rejected'
+  | 'document.rejected_dangerous'
+  | 'document.deleted'
 export type AuditTargetType =
   | 'organization'
   | 'member'
@@ -213,6 +234,63 @@ export interface RunResponse {
   model: ModelRef
 }
 
+/** `app/schemas/knowledge_bases.py` (spec 004) */
+export type KnowledgeBaseLevel = 'standard' | 'confidential'
+/** Mirror of `authz.KnowledgeBaseRole`: shown through labels, never tested to grant an action. */
+export type KnowledgeBaseRole = 'owner' | 'editor' | 'reader'
+export type KnowledgeBasePermission = 'kb:read' | 'kb:write' | 'kb:manage'
+/** Body of `POST /api/knowledge-bases`: name 1 to 100 characters (trimmed); no default level. */
+export interface KnowledgeBaseCreate {
+  name: string
+  level: KnowledgeBaseLevel
+}
+/** A base I am a member of (FR-4). */
+export interface KnowledgeBaseSummary {
+  id: string
+  name: string
+  level: KnowledgeBaseLevel
+  my_role: KnowledgeBaseRole
+  document_count: number
+}
+export interface KnowledgeBaseDetail extends KnowledgeBaseSummary {
+  created_at: string
+  /** Mine in this base: test these, never `my_role`. */
+  permissions: KnowledgeBasePermission[]
+}
+export interface KnowledgeBaseMember {
+  user_id: string
+  name: string
+  email: string
+  role: KnowledgeBaseRole
+  /** FR-12: set when an organization Owner or Admin added themselves; shown to every member. */
+  added_as_admin_at: string | null
+}
+/** Administration view (FR-10): metadata only, no document name, no passage. */
+export interface KnowledgeBaseAdminItem {
+  id: string
+  name: string
+  level: KnowledgeBaseLevel
+  members: KnowledgeBaseMember[]
+  document_count: number
+  size_bytes: number
+  created_at: string
+  /** FR-9: no base Owner left. */
+  ownerless: boolean
+}
+export interface KnowledgeBaseRename {
+  name: string
+}
+export interface KnowledgeBaseLevelUpdate {
+  level: KnowledgeBaseLevel
+}
+export interface KnowledgeBaseMemberAdd {
+  email: string
+  role: KnowledgeBaseRole
+}
+export interface KnowledgeBaseMemberUpdate {
+  role: KnowledgeBaseRole
+}
+
 /** `app/schemas/documents.py` (spec 004) */
 export type MediaType =
   | 'pdf'
@@ -310,9 +388,16 @@ export type CitationView =
   | { status: 'document_deleted' | 'access_removed'; citation: null }
 
 /** `app/schemas/errors.py` */
+export interface ExistingDocument {
+  id: string
+  /** Untrusted (FR-19): plain text only. */
+  name: string
+}
 export interface ErrorBody {
   code: string
   message: string
+  /** Only on `duplicate_content` (spec 004, AC-28): the document already in the base. */
+  existing_document?: ExistingDocument
 }
 
 /** `code` of an SSE `error` event (spec 003). */

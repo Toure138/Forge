@@ -207,3 +207,53 @@ def test_audit_literals_include_model_actions() -> None:
     assert set(get_args(audit.AuditTargetType)) == set(tables.AUDIT_TARGET_TYPE_VALUES)
     assert "error" in get_args(audit.AuditOutcome)
     assert "agent" in get_args(audit.AuditTargetType)
+
+
+# Spec 004, plan « Journaux » (FR-66), copied as is.
+KNOWLEDGE_BASE_AUDIT_ACTIONS = {
+    "knowledge_base.created",
+    "knowledge_base.renamed",
+    "knowledge_base.level_changed",
+    "knowledge_base.deleted",
+    "knowledge_base.admin_access",
+    "knowledge_base.owner_designated",
+    "knowledge_base.ownerless",
+    "knowledge_base.access_denied",
+    "knowledge_base.search",
+    "kb_member.added",
+    "kb_member.removed",
+    "kb_member.role_changed",
+    "kb_member.lost",
+    "document.uploaded",
+    "document.upload_rejected",
+    "document.rejected_dangerous",
+    "document.deleted",
+}
+SPEC_001_003_AUDIT_ACTIONS = {
+    "organization.created",
+    "organization.renamed",
+    "invitation.created",
+    "invitation.accepted",
+    "invitation.declined",
+    "invitation.revoked",
+    "invitation.expired_on_use",
+    "member.role_changed",
+    "member.removed",
+    "member.left",
+    "permission.denied",
+    "models.rules_updated",
+    "agent.run",
+}
+
+
+def test_audit_literals_include_knowledge_base_actions() -> None:
+    """Spec 004 (FR-66): the actions of the plan, exactly, and the target types `knowledge_base`
+    and `document`, in mirror of `ck_audit_events_target_type` (migration 0004)."""
+    assert set(get_args(audit.AuditAction)) == (
+        SPEC_001_003_AUDIT_ACTIONS | KNOWLEDGE_BASE_AUDIT_ACTIONS
+    )
+    assert len(get_args(audit.AuditAction)) == len(
+        SPEC_001_003_AUDIT_ACTIONS | KNOWLEDGE_BASE_AUDIT_ACTIONS
+    )
+    assert {"knowledge_base", "document"} <= set(get_args(audit.AuditTargetType))
+    assert get_args(audit.AuditTargetType) == tables.AUDIT_TARGET_TYPE_VALUES

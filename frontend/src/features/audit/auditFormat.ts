@@ -35,6 +35,24 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'permission.denied': 'Permission refusée',
   'models.rules_updated': 'Règles de modèles modifiées',
   'agent.run': "Exécution d'agent",
+  // Spec 004: provisional labels (brought forward in T020; each action and its display in T070).
+  'knowledge_base.created': 'Base de connaissances créée',
+  'knowledge_base.renamed': 'Base de connaissances renommée',
+  'knowledge_base.level_changed': "Niveau d'une base modifié",
+  'knowledge_base.deleted': 'Base de connaissances supprimée',
+  'knowledge_base.admin_access': 'Accès administrateur à une base',
+  'knowledge_base.owner_designated': "Propriétaire d'une base désigné",
+  'knowledge_base.ownerless': 'Base sans propriétaire',
+  'knowledge_base.access_denied': 'Accès à une base refusé (non membre)',
+  'knowledge_base.search': 'Recherche dans des bases',
+  'kb_member.added': "Membre d'une base ajouté",
+  'kb_member.removed': "Membre d'une base retiré",
+  'kb_member.role_changed': 'Rôle dans une base modifié',
+  'kb_member.lost': "Adhésion à une base perdue (départ de l'organisation)",
+  'document.uploaded': 'Document déposé',
+  'document.upload_rejected': 'Dépôt refusé',
+  'document.rejected_dangerous': 'Document refusé pour raison de sécurité',
+  'document.deleted': 'Document supprimé',
 }
 
 export const OUTCOME_LABELS: Readonly<Record<AuditOutcome, string>> = {
@@ -65,6 +83,9 @@ const PERMISSION_LABELS: Readonly<Record<Permission, string>> = {
   'audit:read': 'consulter le journal',
   'models:read': 'voir les modèles',
   'models:manage': 'gérer les modèles',
+  // Spec 004: provisional labels (brought forward in T019; detailed display in T070).
+  'knowledge_bases:use': 'utiliser les bases de connaissances',
+  'knowledge_bases:administer': 'administrer les bases de connaissances',
 }
 
 const REASON_LABELS: Readonly<Record<string, string>> = {

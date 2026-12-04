@@ -34,6 +34,10 @@ SecurityEventName = Literal[
     "logout",
     "session_rejected",
     "organization_access_denied",
+    # Spec 004 (R19): a base that does not exist, of another organization, or that a Member of the
+    # organization is not a member of (all answered 404); an Owner or Admin who is not a member is
+    # refused in the organization's audit log instead (FR-13).
+    "knowledge_base_access_denied",
 ]
 LoginFailureReason = Literal[
     "email_not_verified",
@@ -53,7 +57,14 @@ _REASONS: Final[dict[str, frozenset[str]]] = {
     "session_rejected": frozenset(get_args(SessionRejectionReason)),
 }
 _NAMES: Final = frozenset(get_args(SecurityEventName))
-_WARNINGS: Final = frozenset({"login_failed", "session_rejected", "organization_access_denied"})
+_WARNINGS: Final = frozenset(
+    {
+        "login_failed",
+        "session_rejected",
+        "organization_access_denied",
+        "knowledge_base_access_denied",
+    }
+)
 
 
 def security_event(

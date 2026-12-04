@@ -29,6 +29,9 @@ ORG_PERMISSIONS = {
     # spec 003 (plan, « Autorisation »)
     "models:read",
     "models:manage",
+    # spec 004 (plan, « Permissions d'organisation (FR-65) »)
+    "knowledge_bases:use",
+    "knowledge_bases:administer",
 }
 USER_PERMISSIONS = {
     "session:read",
@@ -38,11 +41,16 @@ USER_PERMISSIONS = {
     "invitation:respond",
 }
 
+# Permissions inside a knowledge base (spec 004, plan « Permissions de base (FR-5) »).
+KB_PERMISSIONS = {"kb:read", "kb:write", "kb:manage"}
+
 # Plan, « Rôles → permissions » (spec 001), extended by the plan of spec 003 (« Autorisation »):
-# `models:read` and `models:manage` for Owner and Admin only; `agents:use` unchanged.
+# `models:read` and `models:manage` for Owner and Admin only; `agents:use` unchanged. Spec 004
+# (FR-65): `knowledge_bases:use` for Owner, Admin and Member; `knowledge_bases:administer` for
+# Owner and Admin.
 EXPECTED_ROLE_PERMISSIONS = {
     "guest": {"organization:read", "organization:leave"},
-    "member": {"organization:read", "organization:leave", "agents:use"},
+    "member": {"organization:read", "organization:leave", "agents:use", "knowledge_bases:use"},
     "admin": {
         "organization:read",
         "organization:leave",
@@ -52,8 +60,17 @@ EXPECTED_ROLE_PERMISSIONS = {
         "audit:read",
         "models:read",
         "models:manage",
+        "knowledge_bases:use",
+        "knowledge_bases:administer",
     },
     "owner": ORG_PERMISSIONS,
+}
+
+# Spec 004, FR-5 (plan « Permissions de base »), copied, not computed from `authz.py`.
+EXPECTED_KB_ROLE_PERMISSIONS = {
+    "owner": {"kb:read", "kb:write", "kb:manage"},
+    "editor": {"kb:read", "kb:write"},
+    "reader": {"kb:read"},
 }
 
 
@@ -100,16 +117,29 @@ def test_role_permissions_follow_plan_table() -> None:
     assert {r.value: set(authz.permissions_for(r)) for r in Role} == EXPECTED_ROLE_PERMISSIONS
 
 
+def test_kb_role_permissions_follow_plan_table() -> None:
+    """FR-5 (P15): the permissions of each knowledge base role."""
+    assert {r.value: set(authz.kb_permissions_for(r)) for r in authz.KnowledgeBaseRole} == (
+        EXPECTED_KB_ROLE_PERMISSIONS
+    )
+    assert set(authz.KNOWLEDGE_BASE_PERMISSIONS) == KB_PERMISSIONS
+
+
 def test_no_permission_spans_organizations() -> None:
     """AC-46: the permission set is frozen; nothing grants access to every organization."""
     assert set(authz.ORGANIZATION_PERMISSIONS) == ORG_PERMISSIONS
     assert set(authz.USER_PERMISSIONS) == USER_PERMISSIONS
-    assert set(authz.ALL_PERMISSIONS) == ORG_PERMISSIONS | USER_PERMISSIONS
+    assert set(authz.KNOWLEDGE_BASE_PERMISSIONS) == KB_PERMISSIONS
+    assert set(authz.ALL_PERMISSIONS) == ORG_PERMISSIONS | USER_PERMISSIONS | KB_PERMISSIONS
     # Organization permissions are only ever obtained through a membership (a role)...
     granted_by_roles = set().union(*authz.ROLE_PERMISSIONS.values())
     assert granted_by_roles == ORG_PERMISSIONS
+    # ...base permissions only through a membership of the base (a base role)...
+    granted_by_kb_roles = set().union(*authz.KB_ROLE_PERMISSIONS.values())
+    assert granted_by_kb_roles == KB_PERMISSIONS
     # ...and what any signed-in user gets reads or writes no organization's data.
     assert not set(authz.USER_PERMISSIONS) & ORG_PERMISSIONS
+    assert not KB_PERMISSIONS & (ORG_PERMISSIONS | USER_PERMISSIONS)
     for perm in authz.ALL_PERMISSIONS:
         assert not {"*", "all", "any", "platform", "superadmin"} & set(perm.split(":"))
 
@@ -137,6 +167,10 @@ def test_schema_literals_match_authz() -> None:
     assert set(get_args(common.Permission)) == set(authz.ORGANIZATION_PERMISSIONS)
     assert set(tables.ROLE_VALUES) == roles
     assert len(tables.ROLE_VALUES) == len(roles)
+    # Spec 004: the base roles, in the CHECK constraint of `knowledge_base_members`.
+    kb_roles = {r.value for r in authz.KnowledgeBaseRole}
+    assert set(tables.KNOWLEDGE_BASE_ROLE_VALUES) == kb_roles
+    assert len(tables.KNOWLEDGE_BASE_ROLE_VALUES) == len(kb_roles)
 
 
 def test_public_routes_are_health_and_login_only() -> None:
@@ -151,6 +185,102 @@ def test_declare_permission_marks_dependency() -> None:
     assert authz.declare_permission(dependency, "members:read") is dependency
     assert authz.declared_permission(dependency) == "members:read"
     assert getattr(dependency, "__forge_permission__") == "members:read"  # noqa: B009
+
+
+@pytest.mark.parametrize("permission", ["kb:read", "kb:write", "kb:manage"])
+def test_declare_permission_accepts_kb_permissions(permission: str) -> None:
+    """Spec 004: a route of a base declares its base permission (`require_kb`, T021)."""
+
+    async def dependency() -> None:
+        return None
+
+    assert authz.declare_permission(dependency, permission) is dependency  # type: ignore[arg-type]
+    assert authz.declared_permission(dependency) == permission
+
+
+# Plan « Permissions de base », member management (FR-6, FR-8, FR-11, FR-12, AC-18): `kb:manage`
+# allows everything; `knowledge_bases:administer` alone allows adding with the role `owner`
+# (designate) or adding oneself (any role), and changing a role to `owner` only; removing needs
+# `kb:manage`. Actors: (organization role, base role or None).
+ACTORS = {
+    "kb_owner": ("member", "owner"),
+    "kb_editor": ("member", "editor"),
+    "kb_reader": ("member", "reader"),
+    "org_member_non_member": ("member", None),
+    "org_admin_non_member": ("admin", None),
+    "org_owner_non_member": ("owner", None),
+    "org_admin_reader": ("admin", "reader"),
+}
+# (action, base role given or None, target is the actor) -> allowed, per actor kind.
+FULL = {"kb_owner"}
+ADMINISTER = {"org_admin_non_member", "org_owner_non_member", "org_admin_reader"}
+KB_MEMBER_CASES = [
+    ("add", "reader", False, FULL),
+    ("add", "editor", False, FULL),
+    ("add", "owner", False, FULL | ADMINISTER),  # designate a base Owner (FR-11)
+    ("add", "reader", True, FULL | ADMINISTER),  # add oneself, any role (FR-12)
+    ("add", "editor", True, FULL | ADMINISTER),
+    ("add", "owner", True, FULL | ADMINISTER),
+    ("change_role", "reader", False, FULL),
+    ("change_role", "editor", False, FULL),
+    ("change_role", "owner", False, FULL | ADMINISTER),  # designate a base Owner (FR-11)
+    ("change_role", "editor", True, FULL),  # no self-elevation but to owner (FR-8, FR-12)
+    ("change_role", "owner", True, FULL | ADMINISTER),
+    ("remove", None, False, FULL),  # AC-18: an admin never removes the others
+    ("remove", None, True, FULL),
+]
+
+
+@pytest.mark.parametrize(
+    ("actor", "action", "role", "is_self", "allowed"),
+    [
+        (actor, action, role, is_self, actor in allowed_actors)
+        for action, role, is_self, allowed_actors in KB_MEMBER_CASES
+        for actor in ACTORS
+    ],
+    ids=lambda v: str(v),
+)
+def test_can_manage_kb_member(
+    actor: str, action: str, role: str | None, is_self: bool, allowed: bool
+) -> None:
+    org_role, kb_role = ACTORS[actor]
+    org_perms = authz.permissions_for(Role(org_role))
+    kb_perms = (
+        authz.kb_permissions_for(authz.KnowledgeBaseRole(kb_role)) if kb_role else frozenset()
+    )
+    target_role = authz.KnowledgeBaseRole(role) if role else None
+    assert (
+        authz.can_manage_kb_member(
+            org_perms,
+            kb_perms,
+            action,  # type: ignore[arg-type]
+            role=target_role,
+            is_self=is_self,
+        )
+        is allowed
+    )
+
+
+def test_can_manage_kb_member_needs_a_role_to_add_or_change() -> None:
+    perms = authz.kb_permissions_for(authz.KnowledgeBaseRole.OWNER)
+    for action in ("add", "change_role"):
+        with pytest.raises(ValueError, match="role"):
+            authz.can_manage_kb_member(frozenset(), perms, action, role=None)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("permission", ["knowledge_bases:use", "members:read", "kb:delete"])
+def test_require_kb_refuses_permission_outside_a_base(permission: str) -> None:
+    """Spec 004: `require_kb` takes a base permission only (an organization permission goes
+    through `require`)."""
+    with pytest.raises(ValueError, match="knowledge base permission"):
+        authz.require_kb(permission)  # type: ignore[arg-type]
+
+
+def test_require_kb_declares_its_base_permission() -> None:
+    marker = authz.require_kb("kb:write")
+    assert authz.declared_permission(marker.dependency) == "kb:write"
+    assert not authz.declared_kb_administer(marker.dependency)
+    assert authz.declared_kb_administer(authz.require_kb("kb:manage", administer=True).dependency)
 
 
 def test_declare_permission_rejects_unknown_permission() -> None:

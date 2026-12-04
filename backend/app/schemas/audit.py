@@ -24,6 +24,25 @@ AuditAction = Literal[
     # spec 003: rules changed (before / after), and one entry per agent run (usage log, FR-29)
     "models.rules_updated",
     "agent.run",
+    # spec 004 (FR-66, plan « Journaux »): an entry about a document carries its id, type and size,
+    # never its name nor its content
+    "knowledge_base.created",
+    "knowledge_base.renamed",
+    "knowledge_base.level_changed",
+    "knowledge_base.deleted",
+    "knowledge_base.admin_access",
+    "knowledge_base.owner_designated",
+    "knowledge_base.ownerless",
+    "knowledge_base.access_denied",
+    "knowledge_base.search",
+    "kb_member.added",
+    "kb_member.removed",
+    "kb_member.role_changed",
+    "kb_member.lost",
+    "document.uploaded",
+    "document.upload_rejected",
+    "document.rejected_dangerous",
+    "document.deleted",
 ]
 # Mirror the CHECK constraints of `audit_events` (migrations 0003 and 0004, `app/db/tables.py`).
 AuditTargetType = Literal[

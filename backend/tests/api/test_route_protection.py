@@ -115,6 +115,56 @@ def test_checker_flags_route_without_permission() -> None:
     assert unprotected_routes(synthetic_app()) == {"naked", "unmarked_dep", "raw"}
 
 
+def synthetic_kb_app() -> FastAPI:
+    """Routes gated by `require_kb` (spec 004), and one whose dependency only resembles it."""
+    from app.core.authz import KbContext
+
+    async def looks_like_require_kb(kb_id: uuid.UUID) -> uuid.UUID:
+        return kb_id
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.post("/api/knowledge-bases/{kb_id}/documents", name="kb_write")
+    async def kb_write(_: Annotated[KbContext, authz.require_kb("kb:write")]) -> None: ...
+
+    @app.delete("/api/knowledge-bases/{kb_id}", name="kb_manage")
+    async def kb_manage(
+        _: Annotated[KbContext, authz.require_kb("kb:manage", administer=True)],
+    ) -> None: ...
+
+    @app.get("/api/knowledge-bases/{kb_id}/fake", name="kb_fake")
+    async def kb_fake(_: Annotated[uuid.UUID, Depends(looks_like_require_kb)]) -> None: ...
+
+    return app
+
+
+def test_checker_reads_kb_permissions() -> None:
+    """Spec 004 (AC-79): a route gated by `require_kb` is seen as protected, with its base
+    permission and `knowledge_bases:use` (step 1 of the gate); `administer=True` is readable too.
+    The guard is seen red on a route without the gate."""
+    app = synthetic_kb_app()
+    assert unprotected_routes(app) == {"kb_fake"}
+    routes = {r.name: r for r in iter_route_contexts(app.routes)}
+    assert declared_permissions(routes["kb_write"].dependant) == {
+        "knowledge_bases:use",
+        "kb:write",
+    }
+    assert declared_permissions(routes["kb_manage"].dependant) == {
+        "knowledge_bases:use",
+        "kb:manage",
+    }
+    assert declares_kb_administer(routes["kb_manage"].dependant)
+    assert not declares_kb_administer(routes["kb_write"].dependant)
+
+
+def declares_kb_administer(dependant: Dependant) -> bool:
+    """Whether a route's gate also lets `knowledge_bases:administer` in (`administer=True`)."""
+    return any(
+        authz.declared_kb_administer(dep.call) or declares_kb_administer(dep)
+        for dep in dependant.dependencies
+    )
+
+
 def test_every_route_declares_permission_or_exemption() -> None:
     """AC-29 (complete since T036): no route outside `PUBLIC_ROUTES` lacks a permission."""
     assert unprotected_routes(real_app()) == set()

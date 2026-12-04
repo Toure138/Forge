@@ -5,7 +5,7 @@ import type { AuditEvent } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
 import { apiError, callsTo, json, mockFetch } from '../../test/fetch'
 import { AuditLogPanel } from './AuditLogPanel'
-import { targetLabel } from './auditFormat'
+import { ACTION_LABELS, detailLines, targetLabel } from './auditFormat'
 
 const CAROLE_ID = '33333333-3333-4333-8333-333333333333'
 
@@ -262,5 +262,29 @@ describe('targetLabel', () => {
   ] as const)('labels a %s target with its type and the start of its id', (type, label) => {
     const target = event(20, { target_type: type, target_id: '1a2b3c4d-0000-4000-8000-000000000000' })
     expect(targetLabel(target)).toBe(`${label} 1a2b3c4d`)
+  })
+})
+
+describe('detailLines', () => {
+  // Spec 004, T019: provisional labels of the new organization permissions (detailed display in
+  // T070).
+  it.each([
+    ['knowledge_bases:use', 'utiliser les bases de connaissances'],
+    ['knowledge_bases:administer', 'administrer les bases de connaissances'],
+  ] as const)('labels the refused permission %s', (permission, label) => {
+    expect(detailLines({ permission })).toEqual([`Permission : ${label}`])
+  })
+})
+
+describe('ACTION_LABELS', () => {
+  // Spec 004, T020: provisional labels of the new actions (each action and its display in T070).
+  it.each([
+    ['knowledge_base.created', 'Base de connaissances créée'],
+    ['knowledge_base.access_denied', 'Accès à une base refusé (non membre)'],
+    ['knowledge_base.admin_access', 'Accès administrateur à une base'],
+    ['kb_member.lost', "Adhésion à une base perdue (départ de l'organisation)"],
+    ['document.uploaded', 'Document déposé'],
+  ] as const)('labels %s', (action, label) => {
+    expect(ACTION_LABELS[action]).toBe(label)
   })
 })

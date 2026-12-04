@@ -49,6 +49,7 @@ def test_security_event_has_closed_field_list(caplog: pytest.LogCaptureFixture) 
         "logout",
         "session_rejected",
         "organization_access_denied",
+        "knowledge_base_access_denied",  # spec 004 (R19)
     }
     assert set(get_args(LoginFailureReason)) == {
         "email_not_verified",

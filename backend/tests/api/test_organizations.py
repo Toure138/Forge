@@ -21,7 +21,7 @@ ORGANIZATION_REQUIRED = {
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
 
 # Plan, « Rôles → permissions » (copied, not computed from authz.py), with the permissions of
-# spec 003 (plan, « Autorisation »).
+# spec 003 (plan, « Autorisation ») and of spec 004 (FR-65).
 ADMIN_PERMISSIONS = sorted(
     [
         "organization:read",
@@ -32,9 +32,13 @@ ADMIN_PERMISSIONS = sorted(
         "audit:read",
         "models:read",
         "models:manage",
+        "knowledge_bases:use",
+        "knowledge_bases:administer",
     ]
 )
-MEMBER_PERMISSIONS = sorted(["organization:read", "organization:leave", "agents:use"])
+MEMBER_PERMISSIONS = sorted(
+    ["organization:read", "organization:leave", "agents:use", "knowledge_bases:use"]
+)
 OWNER_PERMISSIONS = [
     *ADMIN_PERMISSIONS,
     "admins:manage",
