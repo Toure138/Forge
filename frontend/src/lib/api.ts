@@ -213,6 +213,102 @@ export interface RunResponse {
   model: ModelRef
 }
 
+/** `app/schemas/documents.py` (spec 004) */
+export type MediaType =
+  | 'pdf'
+  | 'docx'
+  | 'pptx'
+  | 'xlsx'
+  | 'png'
+  | 'jpeg'
+  | 'tiff'
+  | 'txt'
+  | 'md'
+  | 'csv'
+  | 'html'
+export type DocumentStatus = 'pending' | 'processing' | 'indexed' | 'error'
+/** Closed list (FR-28): the UI translates it, never a technical detail. */
+export type DocumentErrorReason =
+  | 'password_protected'
+  | 'unreadable'
+  | 'no_text'
+  | 'too_long'
+  | 'dangerous_content'
+  | 'timeout'
+  | 'internal_error'
+export interface Document {
+  id: string
+  /** Untrusted (FR-19): shown as plain text only, never a path nor markup. */
+  name: string
+  media_type: MediaType
+  size_bytes: number
+  status: DocumentStatus
+  /** Non-null exactly when `status === 'error'`. */
+  error_reason: DocumentErrorReason | null
+  page_count: number | null
+  created_at: string
+  indexed_at: string | null
+}
+export interface DocumentPage {
+  /** Newest first. */
+  items: Document[]
+  /** Opaque cursor for the next (older) page; null on the last page. */
+  next_before: string | null
+  /** Documents of the base in every status (not only on this page). */
+  counts: Record<DocumentStatus, number>
+}
+
+/** `app/schemas/search.py` (spec 004) */
+export type LocationKind = 'page' | 'slide' | 'sheet' | 'none'
+export interface PassageAddress {
+  location_kind: LocationKind
+  /** Page, slide or sheet number, from 1; both or none. */
+  page_start: number | null
+  page_end: number | null
+  /** Titles from the top; untrusted, plain text. */
+  heading_path: string[]
+}
+/** Body of `POST /api/knowledge-bases/search`: query 1 to 2,000 characters, 1 to 10 distinct bases,
+ * `limit` 1 to 20 (10 by default). Any other field is refused (422). */
+export interface SearchRequest {
+  query: string
+  knowledge_base_ids: string[]
+  limit?: number
+}
+export interface SearchHit {
+  /** 1 = nearest. */
+  rank: number
+  /** Cosine similarity. */
+  score: number
+  chunk_id: string
+  document_id: string
+  /** Untrusted (FR-19): plain text only. */
+  document_name: string
+  knowledge_base_id: string
+  address: PassageAddress
+  text: string
+  embedding_model: string
+}
+export interface SearchResults {
+  hits: SearchHit[]
+}
+export interface Citation {
+  /** From 1, in the order of the answer. */
+  n: number
+  chunk_id: string
+  document_id: string
+  /** Untrusted (FR-19): plain text only. */
+  document_name: string
+  knowledge_base_id: string
+  address: PassageAddress
+  text: string
+}
+export type CitationStatus = 'available' | 'document_deleted' | 'access_removed'
+/** FR-49: `citation` (and its text) only when `available`. */
+export type CitationView =
+  | { status: 'available'; citation: Citation }
+  | { status: 'document_deleted' | 'access_removed'; citation: null }
+
 /** `app/schemas/errors.py` */
 export interface ErrorBody {
   code: string
