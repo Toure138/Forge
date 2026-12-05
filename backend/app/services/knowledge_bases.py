@@ -178,6 +178,20 @@ async def require_readable(
     ]
 
 
+CONFIDENTIAL_LEVEL: Final = "confidential"
+
+
+def readable_levels(bases: Sequence[KbContext]) -> frozenset[str]:
+    """The levels of the readable bases of a scope (T046, FR-54), as read with the bases
+    themselves (`require_readable`): from their metadata, never from any content."""
+    return frozenset(base.level for base in bases)
+
+
+def confidential_scope(bases: Sequence[KbContext]) -> bool:
+    """Whether the scope holds a confidential base: the strictest level decides (AC-65)."""
+    return CONFIDENTIAL_LEVEL in readable_levels(bases)
+
+
 # --- bases (T022) ---
 
 

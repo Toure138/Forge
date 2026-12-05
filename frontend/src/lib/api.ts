@@ -210,10 +210,19 @@ export interface OrganizationModelsUpdate {
   default_model_id: string
   confidential_model_ids: string[]
 }
+/**
+ * `GET /api/agents/{name}/models`. Spec 004 (FR-54, FR-70): for the RAG agent, on the bases of the
+ * request (`knowledge_base_ids`, required for it, refused for any other agent). In a scope holding
+ * a confidential base (`confidential_scope`), only the models permitted for it are usable;
+ * `not_permitted_for_confidential` lists those left out by that rule alone, for the explanation.
+ * False and empty for a standard scope and for every agent without knowledge bases.
+ */
 export interface UsableModels {
   models: CatalogModel[]
   /** The organization's default if usable for this agent, else null. */
   default_model_id: string | null
+  confidential_scope: boolean
+  not_permitted_for_confidential: CatalogModel[]
 }
 export interface ModelRef {
   id: string
@@ -230,17 +239,38 @@ export interface AgentInfo {
  * Body of `POST /api/agents/{name}/invoke` and `/stream`. Any other field (generation settings
  * included) is refused (422). `model_id`: a new conversation only, among the usable models; for an
  * existing one, omit it or give the conversation's own model (409 `conversation_model_fixed`).
+ * `knowledge_base_ids` (spec 004, FR-46): the bases of a NEW conversation with the RAG agent, 1 to
+ * 10 distinct readable ones (422 `knowledge_bases_required`), refused for any other agent (422
+ * `knowledge_bases_not_supported`). For the RAG agent, `message` is 1 to 2 000 characters once
+ * its surrounding blanks are stripped (422 of validation, like the direct search).
  */
 export interface RunRequest {
   message: string
   thread_id?: string
   model_id?: string
+  knowledge_base_ids?: string[]
+}
+/** Mirror of `RagOutcome` (`app/schemas/agents.py`). */
+export type RagOutcome = 'answered' | 'not_found' | 'no_source' | 'no_documents'
+/** FR-47: the user can still read `readable` of the `total` bases of the conversation. */
+export interface PartialAccess {
+  readable: number
+  total: number
+}
+/** The result of a RAG run: outcome, verified citations, partial access, the answer's message. */
+export interface RagResult {
+  outcome: RagOutcome
+  citations: Citation[]
+  partial_access: PartialAccess | null
+  message_id: string
 }
 export interface RunResponse {
   thread_id: string
   output: string
   /** The conversation's model, fixed for its whole life. */
   model: ModelRef
+  /** The RAG agent's result; null for `assistant` (and, until T048, for `rag` too). */
+  rag: RagResult | null
 }
 
 /** `app/schemas/knowledge_bases.py` (spec 004) */

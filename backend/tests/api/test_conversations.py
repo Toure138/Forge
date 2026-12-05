@@ -138,6 +138,7 @@ def test_owner_continues_own_conversation(world: World) -> None:
         "thread_id": str(thread_id),
         "output": "Deuxième réponse",
         "model": DEFAULT_MODEL_REF,  # spec 003: the conversation's model (FR-21)
+        "rag": None,  # spec 004: the RAG agent's result, null for `assistant`
     }
 
     with alice.stream(
@@ -355,6 +356,7 @@ def test_no_db_connection_held_during_invoke(world: World) -> None:
         "thread_id": str(conversations_of(world, world.acme, world.carole)[0]["id"]),
         "output": "Hello world",
         "model": DEFAULT_MODEL_REF,
+        "rag": None,
     }
     assert observed and observed[0] == (0, 1)
 

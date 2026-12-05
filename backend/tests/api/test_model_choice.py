@@ -66,7 +66,14 @@ def test_usable_models_are_allowed_available_and_compatible(world: World) -> Non
         catalog_model(TEST_CATALOG.require(model_id), settings).model_dump(mode="json")
         for model_id in (CLAUDE, GEMINI)
     ]
-    assert set(body) == {"models", "default_model_id"}  # no rules, no provider state
+    # No rules, no provider state; a standard scope (spec 004: no knowledge base for `assistant`).
+    assert set(body) == {
+        "models",
+        "default_model_id",
+        "confidential_scope",
+        "not_permitted_for_confidential",
+    }
+    assert (body["confidential_scope"], body["not_permitted_for_confidential"]) == (False, [])
 
 
 def test_guest_cannot_list_usable_models(world: World) -> None:
@@ -95,7 +102,12 @@ def test_model_without_tools_is_not_usable_for_assistant(world: World) -> None:
 
     assert ids(with_claude) == [CLAUDE]
     assert with_claude["default_model_id"] is None  # the default is not usable for this agent
-    assert only_no_tools == {"models": [], "default_model_id": None}
+    assert only_no_tools == {
+        "models": [],
+        "default_model_id": None,
+        "confidential_scope": False,
+        "not_permitted_for_confidential": [],
+    }
 
 
 def test_usable_models_follow_active_organization(world: World) -> None:

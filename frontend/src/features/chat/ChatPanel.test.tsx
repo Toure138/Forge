@@ -18,7 +18,12 @@ const AGENTS = json([
 ])
 const STREAM = 'POST /api/agents/assistant/stream'
 const MODELS = 'GET /api/agents/assistant/models'
-const BOTH: UsableModels = { models: [OPUS_MODEL, GEMINI_MODEL], default_model_id: OPUS_MODEL.id }
+const BOTH: UsableModels = {
+  models: [OPUS_MODEL, GEMINI_MODEL],
+  default_model_id: OPUS_MODEL.id,
+  confidential_scope: false,
+  not_permitted_for_confidential: [],
+}
 
 const ref = (m: CatalogModel) => ({ id: m.id, display_name: m.display_name, provider: m.provider })
 const metadata = (model: CatalogModel = OPUS_MODEL) =>

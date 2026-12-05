@@ -6,6 +6,7 @@ query filters explicitly on the active organization AND the current user, with R
 id, another user's, another organization's, another agent's — gets the same 404 (FR-37).
 """
 
+from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -46,10 +47,21 @@ async def find(db: RequestDb, conversation_id: UUID, agent_name: str) -> tuple[U
     return row.id, row.model_id
 
 
-async def create(db: RequestDb, agent_name: str, model_id: str, now: datetime) -> UUID:
+async def create(
+    db: RequestDb,
+    agent_name: str,
+    model_id: str,
+    now: datetime,
+    *,
+    knowledge_base_ids: Sequence[UUID] = (),
+) -> UUID:
     """A new conversation of the current user with `agent_name` in the active organization, made
     by the server, with `model_id` as its model for its whole life (FR-18). Called only once the
-    model is decided (`model_gateway.decide`): a refused run creates nothing (FR-17)."""
+    model is decided (`model_gateway.decide`): a refused run creates nothing (FR-17).
+
+    Spec 004 (FR-46): a RAG conversation records its bases, checked readable by the route, in the
+    same transaction; they are fixed for its whole life (`forge_app` has neither UPDATE nor DELETE
+    on `conversation_knowledge_bases`)."""
     organization_id, user_id = _owner(db)
     conversation_id = uuid4()
     await db.connection.execute(
@@ -62,6 +74,19 @@ async def create(db: RequestDb, agent_name: str, model_id: str, now: datetime) -
             model_id=model_id,
         )
     )
+    if knowledge_base_ids:
+        await db.connection.execute(
+            insert(tables.conversation_knowledge_bases),
+            [
+                {
+                    "organization_id": organization_id,
+                    "conversation_id": conversation_id,
+                    "user_id": user_id,
+                    "knowledge_base_id": knowledge_base_id,
+                }
+                for knowledge_base_id in knowledge_base_ids
+            ],
+        )
     return conversation_id
 
 

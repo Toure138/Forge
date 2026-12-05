@@ -97,4 +97,6 @@ export const GEMINI_MODEL: CatalogModel = {
 export const USABLE_DEFAULT_ONLY: UsableModels = {
   models: [OPUS_MODEL],
   default_model_id: OPUS_MODEL.id,
+  confidential_scope: false,
+  not_permitted_for_confidential: [],
 }

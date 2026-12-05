@@ -4,7 +4,8 @@ GET /api/organization/models  -> `OrganizationModels` (`models:read`)
 PUT /api/organization/models  -> body `OrganizationModelsUpdate`, `OrganizationModels`
                                  (`models:manage`); since spec 004, both carry the models
                                  permitted for confidential knowledge bases (FR-53, FR-71)
-GET /api/agents/{name}/models -> `UsableModels` (`agents:use`)
+GET /api/agents/{name}/models -> `UsableModels` (`agents:use`); since spec 004, with
+                                 `knowledge_base_ids` for the RAG agent (confidential scope)
 
 The literals below mirror the catalog (`app/core/llm/catalog.py`) and `MAX_ALLOWED_MODELS` the
 CHECK constraint `ck_organizations_model_rules` (`app/db/tables.py`): `tests/test_model_schemas.py`
@@ -131,10 +132,18 @@ class OrganizationModelsUpdate(BaseModel):
 
 
 class UsableModels(BaseModel):
-    """Models usable for an agent in the active organization (allowed, available, compatible)."""
+    """Models usable for an agent in the active organization (allowed, available, compatible).
+
+    Spec 004 (FR-54, FR-70): for the RAG agent, on the knowledge bases of the request. When one of
+    them is confidential (`confidential_scope`), only the models permitted for confidential bases
+    are usable; `not_permitted_for_confidential` lists those that would be usable otherwise and are
+    left out by that rule alone (catalog order), for the explanation shown to the user. A standard
+    scope, and every agent without knowledge bases: false and empty."""
 
     models: list[CatalogModel]
     default_model_id: str | None  # the organization's default if usable here, else null
+    confidential_scope: bool = False
+    not_permitted_for_confidential: list[CatalogModel] = Field(default_factory=list)
 
 
 class ModelRef(BaseModel):

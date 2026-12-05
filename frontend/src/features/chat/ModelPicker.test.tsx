@@ -49,6 +49,8 @@ const NO_DEFAULT = /Le modèle par défaut de votre organisation n'est pas utili
 const usable = (models: CatalogModel[], defaultId: string | null): UsableModels => ({
   models,
   default_model_id: defaultId,
+  confidential_scope: false,
+  not_permitted_for_confidential: [],
 })
 
 /** The picker as the chat uses it: the hook's state, and sending blocked without a model. */
