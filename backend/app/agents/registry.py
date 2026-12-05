@@ -3,6 +3,12 @@
 To add an agent: create `app/agents/<name>/graph.py` exposing NAME, DESCRIPTION,
 REQUIRED_CAPABILITIES and `build(model, checkpointer)`, then register it in AGENTS.
 
+Spec 004 (plan « Changements pour assistant »): a spec also says whether the agent works on
+knowledge bases (`uses_knowledge_bases`: the routes then require them, and refuse them otherwise)
+and how a conversation keeps its memory (`persistence`): `checkpointer` (the graph's state, by the
+shared checkpointer) or `messages` (written by the route; the graph is compiled WITHOUT any
+checkpointer, since its state holds passage texts that no memory may keep, FR-62).
+
 Agents never build or choose a model (FR-30): the registry receives a model factory
 (`ModelEntry -> BaseChatModel`, `app.core.llm.factory.get_chat_model` in production) and the entry
 chosen by the server; it compiles one graph per (agent, model) pair (spec 003, plan P10).
@@ -10,17 +16,19 @@ chosen by the server; it compiles one graph per (agent, model) pair (spec 003, p
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.agents.assistant import graph as assistant
+from app.agents.rag import graph as rag
 from app.core.llm.catalog import Capability, ModelEntry
 from app.core.llm.factory import ModelFactory
 
 Builder = Callable[[BaseChatModel, BaseCheckpointSaver | None], Any]
+Persistence = Literal["checkpointer", "messages"]
 
 
 @dataclass(frozen=True)
@@ -30,11 +38,26 @@ class AgentSpec:
     build: Builder
     # Capabilities a model must have to run this agent (FR-20).
     required_capabilities: frozenset[Capability]
+    uses_knowledge_bases: bool
+    persistence: Persistence
 
 
 AGENTS: dict[str, AgentSpec] = {
     assistant.NAME: AgentSpec(
-        assistant.NAME, assistant.DESCRIPTION, assistant.build, assistant.REQUIRED_CAPABILITIES
+        assistant.NAME,
+        assistant.DESCRIPTION,
+        assistant.build,
+        assistant.REQUIRED_CAPABILITIES,
+        uses_knowledge_bases=False,
+        persistence="checkpointer",
+    ),
+    rag.NAME: AgentSpec(
+        rag.NAME,
+        rag.DESCRIPTION,
+        rag.build,
+        rag.REQUIRED_CAPABILITIES,
+        uses_knowledge_bases=True,
+        persistence="messages",
     ),
 }
 
@@ -71,7 +94,8 @@ class AgentRegistry:
         spec = AGENTS[name]
         key = (name, entry.id)
         if key not in self._compiled:
-            self._compiled[key] = spec.build(self._model(entry), self._checkpointer)
+            checkpointer = self._checkpointer if spec.persistence == "checkpointer" else None
+            self._compiled[key] = spec.build(self._model(entry), checkpointer)
         return self._compiled[key]
 
     def _model(self, entry: ModelEntry) -> BaseChatModel:

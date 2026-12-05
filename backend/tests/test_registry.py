@@ -62,3 +62,36 @@ def test_unknown_agent_raises_key_error() -> None:
     with pytest.raises(KeyError):
         AgentRegistry(models).get("nope", CLAUDE)
     assert models.built == []
+
+
+def test_rag_requires_no_capability() -> None:
+    """Spec 004, FR-42, AC-69: no tool, so a model without tool calls can run `rag`."""
+    from app.agents.rag import graph as rag
+
+    assert frozenset() == rag.REQUIRED_CAPABILITIES
+    assert AGENTS["rag"].required_capabilities == frozenset()
+    assert (
+        AGENTS["rag"].description == "Answers from your knowledge bases, with verified citations."
+    )
+    local = TEST_CATALOG.require("ollama:local-notools")
+    models = FakeModels()
+    AgentRegistry(models).get("rag", local)
+    assert models.built == [local.id]
+
+
+def test_agent_specs_declare_knowledge_bases_and_persistence() -> None:
+    """Spec 004 (plan « Changements pour assistant »): `assistant` keeps its checkpointer and has
+    no knowledge base; `rag` works on knowledge bases and keeps its memory as messages, so it is
+    compiled WITHOUT any checkpointer (its state holds passage texts, FR-62)."""
+    assert AGENTS["assistant"].uses_knowledge_bases is False
+    assert AGENTS["assistant"].persistence == "checkpointer"
+    assert AGENTS["rag"].uses_knowledge_bases is True
+    assert AGENTS["rag"].persistence == "messages"
+    assert [spec.name for spec in AgentRegistry(FakeModels()).list()] == ["assistant", "rag"]
+
+    checkpointer = InMemorySaver()
+    registry = AgentRegistry(FakeModels(), checkpointer=checkpointer)
+    assert registry.get("assistant", CLAUDE).checkpointer is checkpointer
+    assert registry.get("rag", CLAUDE).checkpointer is None
+    assert registry.get("rag", CLAUDE) is registry.get("rag", CLAUDE)
+    assert registry.get("rag", GEMINI) is not registry.get("rag", CLAUDE)

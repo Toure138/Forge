@@ -1,7 +1,8 @@
 {
   "dependencies": ["."],
   "graphs": {
-    "assistant": "./app/agents/studio.py:assistant_graph"
+    "assistant": "./app/agents/studio.py:assistant_graph",
+    "rag": "./app/agents/studio.py:rag_graph"
   },
   "env": "../.env"
 }
