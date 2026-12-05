@@ -180,10 +180,14 @@ export interface CatalogModel {
   data_destination: DataDestination
   status: ModelStatus
 }
-/** Anomaly: `allowed` and `status !== 'available'`. */
+/**
+ * Anomaly: `allowed` and `status !== 'available'`. `confidential` (spec 004, FR-53): permitted
+ * for confidential knowledge bases (an allowed model only).
+ */
 export interface OrganizationModel extends CatalogModel {
   allowed: boolean
   is_default: boolean
+  confidential: boolean
 }
 /** Never any part of a key: only whether the provider is configured. */
 export interface ProviderState {
@@ -196,10 +200,15 @@ export interface OrganizationModels {
   providers: ProviderState[]
   default_model_id: string
 }
-/** Body of `PUT /api/organization/models`: 1 to 50 distinct ids, the default among them. */
+/**
+ * Body of `PUT /api/organization/models`: 1 to 50 distinct ids, the default among them, and the
+ * models permitted for confidential bases, always sent, distinct, among the allowed ones (spec
+ * 004, RP8: the body is the authority).
+ */
 export interface OrganizationModelsUpdate {
   allowed_model_ids: string[]
   default_model_id: string
+  confidential_model_ids: string[]
 }
 export interface UsableModels {
   models: CatalogModel[]
@@ -625,18 +634,21 @@ export function getOrganizationModels(orgId: string): Promise<OrganizationModels
 }
 
 /**
- * Replaces the rules in ONE operation (`models:manage`): the full list of allowed models and the
- * default among them. 409 `model_not_available` when an added model (or a new default) is not
- * available; 422 when the invariants are broken.
+ * Replaces the rules in ONE operation (`models:manage`): the full list of allowed models, the
+ * default among them and the models permitted for confidential bases (among the allowed ones).
+ * 409 `model_not_available` when an added model (or a new default) is not available; 422 when
+ * the invariants are broken.
  */
 export function updateOrganizationModels(
   orgId: string,
   allowedModelIds: string[],
   defaultModelId: string,
+  confidentialModelIds: string[],
 ): Promise<OrganizationModels> {
   const body: OrganizationModelsUpdate = {
     allowed_model_ids: allowedModelIds,
     default_model_id: defaultModelId,
+    confidential_model_ids: confidentialModelIds,
   }
   return requestJson('/organization/models', { method: 'PUT', orgId, body })
 }

@@ -166,7 +166,11 @@ ACTIONS: dict[str, dict[str, Action]] = {
         # The current rules sent back: 200 without any write, no preparation needed.
         "update_model_rules": lambda c, _: c.put(
             "/api/organization/models",
-            json={"allowed_model_ids": [DEFAULT_MODEL_ID], "default_model_id": DEFAULT_MODEL_ID},
+            json={
+                "allowed_model_ids": [DEFAULT_MODEL_ID],
+                "default_model_id": DEFAULT_MODEL_ID,
+                "confidential_model_ids": [],
+            },
         ),
     },
 }

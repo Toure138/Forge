@@ -327,7 +327,11 @@ def test_rule_change_applies_to_running_conversation(world: World) -> None:
 
     removed = bob.put(
         "/api/organization/models",
-        json={"allowed_model_ids": [CLAUDE], "default_model_id": CLAUDE},
+        json={
+            "allowed_model_ids": [CLAUDE],
+            "default_model_id": CLAUDE,
+            "confidential_model_ids": [],
+        },
     )
     assert removed.status_code == 200, removed.text
 
@@ -402,7 +406,11 @@ def test_model_allowed_only_in_other_org_is_refused(world: World) -> None:
     gina = world.client_as(world.gina, world.globex)
     allowed = gina.put(
         "/api/organization/models",
-        json={"allowed_model_ids": [CLAUDE, OPENAI], "default_model_id": OPENAI},
+        json={
+            "allowed_model_ids": [CLAUDE, OPENAI],
+            "default_model_id": OPENAI,
+            "confidential_model_ids": [],
+        },
     )
     assert allowed.status_code == 200, allowed.text
     models = FakeModels(default=["Jamais"])

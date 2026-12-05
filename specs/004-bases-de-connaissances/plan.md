@@ -640,6 +640,40 @@ class Embedder(Protocol):
 - `usable_models(…, confidential)` sert aussi `GET /agents/rag/models` ; `not_permitted_for_confidential` = utilisables sans la confidentialité mais exclus par elle.
 - Refus journalisés comme en 003 (`agent.run`, `result: refused`, `reason`), avant toute création de conversation et tout appel au modèle.
 
+### Note après T042 (2026-12-05 : règles retenues en T041-T042, et décision RP8)
+
+Règles de T041 (`app/services/model_gateway.py`, fonctions pures) :
+
+- **`ModelRules`** : `allowed_model_ids`, `default_model_id`, `confidential_model_ids` (champ **obligatoire**, sans valeur par défaut : un oubli ne peut pas valoir « rien de permis » en silence) ; `read_rules` lit les trois colonnes.
+- **`decide(…, confidential: bool)`** : paramètre nommé **obligatoire** (sans défaut), placé après `conversation_model_id` ; la signature reste sans aucun paramètre de contenu (test mis à jour). **La règle d'utilisabilité de la 003 passe avant la confidentialité** : un modèle inutilisable est refusé comme tel, permis ou non. Tableau implémenté (`confidential=True`) :
+
+  | Entrées | Décision |
+  |---|---|
+  | conversation, autre `model_id` demandé | `conversation_model_fixed` (inchangé) |
+  | conversation, modèle inutilisable (permis ou non) | `conversation_model_unavailable` (inchangé) |
+  | conversation, modèle utilisable non permis | `conversation_model_not_confidential` (409), sans bascule |
+  | nouvelle, `model_id` inutilisable (inconnu, non autorisé, indisponible, incompatible ; permis ou non) | `model_not_allowed` (403, inchangé) |
+  | nouvelle, `model_id` utilisable non permis | `model_not_confidential` (403), **même si aucun modèle n'est permis** (le modèle demandé passe d'abord, comme `model_not_allowed` avant `no_usable_model` en 003) |
+  | nouvelle, sans choix, aucun modèle utilisable du tout | `no_usable_model` (409, inchangé) |
+  | nouvelle, sans choix, des modèles utilisables, aucun permis | `no_confidential_model` (409) |
+  | nouvelle, sans choix, défaut inutilisable ou non permis, un autre permis | `default_model_unavailable` (409, `model_id` = le défaut) |
+  | sinon | l'entrée du modèle |
+
+  Avec `confidential=False`, la liste n'a aucun effet (chaque ligne de la 003 est décidée pareil, liste vide ou pleine : test).
+- **`usable_models(rules, catalog, settings, required, *, confidential)`** : `confidential` obligatoire. **`not_permitted_for_confidential(rules, catalog, settings, required)`** : utilisables en périmètre standard et non permis (ordre du catalogue ; un modèle inutilisable n'y figure jamais), pour `GET /agents/rag/models` (T046).
+- **Route des agents** (seul appelant) : `confidential=False` passé explicitement à `decide` et à `usable_models` jusqu'à T046 ; `REFUSALS` reçoit les trois codes (403, 409, 409, messages anglais) ; un test vérifie que chaque `RefusalCode` a sa réponse.
+
+Règles de T042 (`GET` / `PUT /organization/models`) et décision **RP8** :
+
+- **Le corps fait foi.** `OrganizationModelsUpdate.confidential_model_ids: list[ModelId]` est **obligatoire** (ni défaut ni `null`), au plus 50, sans doublon, **sous-ensemble** de `allowed_model_ids` : sinon 422 de validation. Le service revérifie (doublon ou hors des autorisés → 422 `invalid_model_rules`, message complété) avant toute écriture ; `ck_organizations_confidential_models` reste la dernière barrière.
+- **Le serveur n'ajoute jamais un modèle à la liste** : la règle « un modèle dont les données restent sur la plateforme est permis » ne vaut que pour la migration 0004 et `services/organizations.create`. Ceci **remplace** la phrase « un modèle ajouté aux autorisés y entre si ses données restent sur la plateforme » (tableau « Contrat API », ligne `PUT`, et « État par défaut » ci-dessus) ; l'interface précochera le modèle (T069).
+- **Un modèle retiré des autorisés sort de la liste** parce que le corps ne peut plus l'y mettre (sous-ensemble). L'ancien 500 (`CheckViolation` quand on retirait un modèle encore permis, noté après T006) disparaît : `test_removed_model_leaves_confidential_list`.
+- **Aucune exigence de disponibilité** pour permettre un modèle : il est déjà autorisé (R2 de la 003), ou ajouté et alors vérifié comme tel.
+- **Aucun changement** si les trois éléments sont égaux comme ensembles (autorisés, défaut, permis) : ni `UPDATE`, ni audit. Sinon les listes sont écrites dans l'ordre reçu.
+- **Audit `models.rules_updated`** : toujours les six clés, `from_confidential_model_ids` et `to_confidential_model_ids` en plus, identifiants séparés par des virgules ; **liste vide = chaîne vide**. L'écran Journal les affiche pour l'instant en lignes brutes `clé : valeur` (libellés en T070).
+- **`GET`** : chaque `OrganizationModel` porte `confidential: bool` (faux pour un modèle non autorisé).
+- **Frontend** (RP9) : `OrganizationModel.confidential`, `OrganizationModelsUpdate.confidential_model_ids`, `updateOrganizationModels(orgId, allowed, default, confidential)` ; `useOrganizationModels` renvoie les modèles reçus comme permis, **moins ceux que le brouillon retire des autorisés** (sinon décocher un modèle permis donnerait un 422) ; rien de visible avant T069.
+
 ---
 
 ## Conversations et mémoire

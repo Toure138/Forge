@@ -135,7 +135,11 @@ def allow_only(client: TestClient, entry: ModelEntry) -> None:
     """Bob (Admin) makes `entry` the only allowed model of Acme, and its default."""
     response = client.put(
         "/api/organization/models",
-        json={"allowed_model_ids": [entry.id], "default_model_id": entry.id},
+        json={
+            "allowed_model_ids": [entry.id],
+            "default_model_id": entry.id,
+            "confidential_model_ids": [],
+        },
     )
     assert response.status_code == 200, response.text
 

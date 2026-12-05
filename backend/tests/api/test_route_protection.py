@@ -346,7 +346,8 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")
-RULES_FIELDS = frozenset({"allowed_model_ids", "default_model_id"})
+# Spec 004 (FR-53): the models permitted for confidential bases, a subset of the allowed ones.
+RULES_FIELDS = frozenset({"allowed_model_ids", "default_model_id", "confidential_model_ids"})
 
 
 def catalog_write_findings(app: FastAPI) -> list[str]:
@@ -380,6 +381,7 @@ def synthetic_catalog_app() -> FastAPI:
     class RulesWithEntries(BaseModel):
         allowed_model_ids: list[str]
         default_model_id: str
+        confidential_model_ids: list[str]
         entries: list[str]  # would let a client add models
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -405,7 +407,7 @@ def test_catalog_write_finder_flags_synthetic_routes() -> None:
         [
             "PUT /api/organization/models: body accepts unknown fields",
             "PUT /api/organization/models: body fields "
-            "['allowed_model_ids', 'default_model_id', 'entries']",
+            "['allowed_model_ids', 'confidential_model_ids', 'default_model_id', 'entries']",
             "unreviewed unsafe route: POST /api/models",
             "path mentions the catalog: /api/catalog",
             "unreviewed unsafe route: POST /api/organization",
@@ -415,8 +417,8 @@ def test_catalog_write_finder_flags_synthetic_routes() -> None:
 
 def test_no_route_writes_the_catalog() -> None:
     """AC-3 (FR-3): among the exposed functions, none adds, changes or retires a catalog entry.
-    The rules route only takes the organization's allowed models and default, and refuses any
-    other field."""
+    The rules route only takes the organization's allowed models, its default and the models
+    permitted for confidential bases (spec 004), and refuses any other field."""
     assert catalog_write_findings(real_app()) == []
 
 

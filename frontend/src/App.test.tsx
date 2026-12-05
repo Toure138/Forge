@@ -17,7 +17,7 @@ import {
 import { MEMBERS, OPUS_MODEL, PERMISSIONS_OF, USABLE_DEFAULT_ONLY } from './test/fixtures'
 
 const ORGANIZATION_MODELS = {
-  models: [{ ...OPUS_MODEL, allowed: true, is_default: true }],
+  models: [{ ...OPUS_MODEL, allowed: true, is_default: true, confidential: false }],
   providers: [{ provider: 'anthropic', configured: true }],
   default_model_id: OPUS_MODEL.id,
 }

@@ -1,14 +1,20 @@
 """Model gateway (spec 003, plan « Décision unique », ADR-0004): the model rules of the active
 organization, and THE decision of the model of each run (`decide`, `usable_models`: pure).
 
-The rules live in two columns of `organizations` (`allowed_model_ids`, `default_model_id`), so
-they are isolated by the RLS of that table; every query here ALSO filters explicitly on the active
-organization (constitution X).
+The rules live in three columns of `organizations` (`allowed_model_ids`, `default_model_id` and,
+since spec 004, `confidential_model_ids`), so they are isolated by the RLS of that table; every
+query here ALSO filters explicitly on the active organization (constitution X).
 
-The invariants of FR-10 (1 to 50 distinct allowed models, the default among them) are checked
-three times: by the schema (422), here before any write (422 `invalid_model_rules`), and by the
-CHECK constraint `ck_organizations_model_rules`, the last barrier (a violation there would be a
-500).
+Spec 004 (FR-53, FR-54, FR-56, plan P14): in a confidential scope (at least one readable knowledge
+base of the run is confidential, a flag computed by the route from the levels of the bases
+alone), a model is usable only if it is also permitted for confidential bases. The flag is one
+more parameter of the same decision: the rule stays in one place, and no content reaches it.
+
+The invariants of FR-10 (1 to 50 distinct allowed models, the default among them) and of spec
+004 FR-53 (the permitted models distinct and among the allowed ones) are checked three times: by
+the schema (422), here before any write (422 `invalid_model_rules`), and by the CHECK constraints
+`ck_organizations_model_rules` and `ck_organizations_confidential_models`, the last barrier (a
+violation there would be a 500).
 """
 
 from collections.abc import Sequence
@@ -38,10 +44,12 @@ AUDIT_ID_SEPARATOR = ","
 
 @dataclass(frozen=True)
 class ModelRules:
-    """The model rules of an organization (FR-7)."""
+    """The model rules of an organization (FR-7), and the models permitted for confidential
+    knowledge bases (spec 004, FR-53: a subset of the allowed ones)."""
 
     allowed_model_ids: tuple[str, ...]
     default_model_id: str
+    confidential_model_ids: tuple[str, ...]
 
 
 def model_not_available() -> ApiError:
@@ -56,7 +64,8 @@ def invalid_model_rules() -> ApiError:
     return ApiError(
         422,
         "invalid_model_rules",
-        f"Allow 1 to {tables.MAX_ALLOWED_MODELS} distinct models, the default model among them.",
+        f"Allow 1 to {tables.MAX_ALLOWED_MODELS} distinct models, the default model among them; "
+        "only allowed models can be permitted for confidential knowledge bases, each once.",
     )
 
 
@@ -69,17 +78,21 @@ def _organization_id(db: RequestDb) -> UUID:
 async def read_rules(db: RequestDb) -> ModelRules:
     """The rules of the active organization."""
     o = tables.organizations
-    statement = select(o.c.allowed_model_ids, o.c.default_model_id).where(
-        o.c.id == _organization_id(db)
-    )
+    statement = select(
+        o.c.allowed_model_ids, o.c.default_model_id, o.c.confidential_model_ids
+    ).where(o.c.id == _organization_id(db))
     row = (await db.connection.execute(statement)).one()
-    return ModelRules(tuple(row.allowed_model_ids), row.default_model_id)
+    return ModelRules(
+        tuple(row.allowed_model_ids), row.default_model_id, tuple(row.confidential_model_ids)
+    )
 
 
-def _check_invariants(allowed: Sequence[str], default: str) -> None:
+def _check_invariants(allowed: Sequence[str], default: str, confidential: Sequence[str]) -> None:
     if not 1 <= len(allowed) <= tables.MAX_ALLOWED_MODELS:
         raise invalid_model_rules()
     if len(set(allowed)) != len(allowed) or default not in allowed:
+        raise invalid_model_rules()
+    if len(set(confidential)) != len(confidential) or not set(confidential) <= set(allowed):
         raise invalid_model_rules()
 
 
@@ -95,13 +108,18 @@ RefusalCode = Literal[
     "conversation_model_unavailable",
     "default_model_unavailable",
     "no_usable_model",
+    # Spec 004 (FR-54, FR-56): a confidential scope.
+    "model_not_confidential",
+    "conversation_model_not_confidential",
+    "no_confidential_model",
 ]
 
 
 @dataclass(frozen=True)
 class ModelRefusal:
     """Why no model runs: `model_id` is the id the refusal is about (journaled; the requested id
-    for `model_not_allowed` and `conversation_model_fixed`), None for `no_usable_model`."""
+    for `model_not_allowed`, `conversation_model_fixed` and `model_not_confidential`), None for
+    `no_usable_model` and `no_confidential_model`."""
 
     code: RefusalCode
     model_id: str | None
@@ -123,14 +141,40 @@ def _usable(
     return entry if required <= entry.capabilities else None
 
 
+def _permitted(model_id: str, rules: ModelRules, confidential: bool) -> bool:
+    """Spec 004, FR-54: in a confidential scope, the model must also be permitted for
+    confidential bases; in a standard scope, the list does not matter."""
+    return not confidential or model_id in rules.confidential_model_ids
+
+
 def usable_models(
-    rules: ModelRules, catalog: Catalog, settings: Settings, required: frozenset[Capability]
+    rules: ModelRules,
+    catalog: Catalog,
+    settings: Settings,
+    required: frozenset[Capability],
+    *,
+    confidential: bool,
 ) -> list[ModelEntry]:
-    """The models usable for an agent in the active organization, in catalog order (FR-16)."""
+    """The models usable for an agent in the active organization, in catalog order (FR-16), and,
+    in a confidential scope, permitted for confidential bases (spec 004, FR-54)."""
     return [
         entry
         for entry in catalog.entries
         if _usable(entry.id, rules, catalog, settings, required) is not None
+        and _permitted(entry.id, rules, confidential)
+    ]
+
+
+def not_permitted_for_confidential(
+    rules: ModelRules, catalog: Catalog, settings: Settings, required: frozenset[Capability]
+) -> list[ModelEntry]:
+    """The models set aside by the confidentiality ALONE (spec 004, FR-70, plan
+    `not_permitted_for_confidential`): usable in a standard scope, not permitted for confidential
+    bases. In catalog order; an unusable model is never listed (it is not offered anyway)."""
+    return [
+        entry
+        for entry in usable_models(rules, catalog, settings, required, confidential=False)
+        if not _permitted(entry.id, rules, confidential=True)
     ]
 
 
@@ -142,27 +186,45 @@ def decide(
     required: frozenset[Capability],
     requested_model_id: str | None,
     conversation_model_id: str | None,
+    confidential: bool,
 ) -> ModelEntry | ModelRefusal:
     """THE decision of the model of a run (FR-30, plan « Décision unique »), taken before anything
     is created or called. Pure: no database, no network. It receives no content (message, prompt,
-    tool or model output), so none can change the model (FR-22). Never substitutes another model
-    for an unusable one (FR-19): the run is refused instead."""
+    document, passage, tool or model output), so none can change the model (FR-22); `confidential`
+    says whether the scope holds a confidential knowledge base, computed from the levels of the
+    bases alone (spec 004, FR-54). Never substitutes another model for an unusable or a not
+    permitted one (FR-19, FR-56): the run is refused instead.
+
+    Usability (spec 003) is checked before the confidentiality: a model that is unusable is
+    refused as such, permitted or not; `model_not_confidential` and
+    `conversation_model_not_confidential` mean « usable, but not permitted for this scope »."""
     if conversation_model_id is not None:
         if requested_model_id is not None and requested_model_id != conversation_model_id:
             return ModelRefusal("conversation_model_fixed", requested_model_id)
         entry = _usable(conversation_model_id, rules, catalog, settings, required)
         if entry is None:
             return ModelRefusal("conversation_model_unavailable", conversation_model_id)
+        if not _permitted(conversation_model_id, rules, confidential):
+            return ModelRefusal("conversation_model_not_confidential", conversation_model_id)
         return entry
     if requested_model_id is not None:
         # One answer for unknown, not allowed (here: allowed elsewhere included), unavailable and
         # incompatible: nothing about the rules of other organizations shows (AC-16).
         entry = _usable(requested_model_id, rules, catalog, settings, required)
-        return entry or ModelRefusal("model_not_allowed", requested_model_id)
-    if not usable_models(rules, catalog, settings, required):
+        if entry is None:
+            return ModelRefusal("model_not_allowed", requested_model_id)
+        if not _permitted(requested_model_id, rules, confidential):
+            return ModelRefusal("model_not_confidential", requested_model_id)
+        return entry
+    if not usable_models(rules, catalog, settings, required, confidential=confidential):
+        if usable_models(rules, catalog, settings, required, confidential=False):
+            return ModelRefusal("no_confidential_model", None)  # only the confidentiality
         return ModelRefusal("no_usable_model", None)
-    entry = _usable(rules.default_model_id, rules, catalog, settings, required)
-    return entry or ModelRefusal("default_model_unavailable", rules.default_model_id)
+    default = rules.default_model_id
+    entry = _usable(default, rules, catalog, settings, required)
+    if entry is None or not _permitted(default, rules, confidential):
+        return ModelRefusal("default_model_unavailable", default)
+    return entry
 
 
 def _audit_ids(ids: Sequence[str]) -> str:
@@ -174,11 +236,13 @@ async def update_rules(
     *,
     allowed: Sequence[str],
     default: str,
+    confidential: Sequence[str],
     catalog: Catalog,
     settings: Settings,
     now: datetime,
 ) -> ModelRules:
-    """Replace the rules of the active organization (FR-7, FR-10, FR-11, FR-15).
+    """Replace the rules of the active organization (FR-7, FR-10, FR-11, FR-15), and the models
+    permitted for confidential knowledge bases (spec 004, FR-53).
 
     Invariants first (422), then the current rules are read and locked (`FOR UPDATE`: two
     concurrent updates are serialized, each one audits the rules it really replaced). Every model
@@ -187,21 +251,34 @@ async def update_rules(
     current default may stay the default, after becoming unavailable (R2, FR-24: the organization
     stays in charge of its list). Capabilities are not checked (AC-23).
 
-    The allowed models are a set: the same models in another order with the same default is no
-    change, and writes nothing (no UPDATE, no audit entry). Otherwise the new list is stored in the
-    order given, and `models.rules_updated` records the rules before and after."""
+    The permitted models (RP8) are exactly `confidential`, a subset of `allowed` (422
+    otherwise): the caller says which ones, the server adds none (the rule « a model whose data
+    stay on the platform is permitted » applies to migration 0004 and to a new organization
+    only). A model removed from the allowed ones is thus removed from the permitted ones too,
+    never left there (`ck_organizations_confidential_models`). No availability is required to
+    permit a model: it is already allowed, or added and then checked as such.
+
+    The allowed models and the permitted ones are sets: the same models in another order with
+    the same default is no change, and writes nothing (no UPDATE, no audit entry). Otherwise the
+    new lists are stored in the order given, and `models.rules_updated` records the rules before
+    and after."""
     allowed = tuple(allowed)
-    _check_invariants(allowed, default)
+    confidential = tuple(confidential)
+    _check_invariants(allowed, default, confidential)
     organization_id = _organization_id(db)
     o = tables.organizations
     current_row = (
         await db.connection.execute(
-            select(o.c.allowed_model_ids, o.c.default_model_id)
+            select(o.c.allowed_model_ids, o.c.default_model_id, o.c.confidential_model_ids)
             .where(o.c.id == organization_id)
             .with_for_update()
         )
     ).one()
-    before = ModelRules(tuple(current_row.allowed_model_ids), current_row.default_model_id)
+    before = ModelRules(
+        tuple(current_row.allowed_model_ids),
+        current_row.default_model_id,
+        tuple(current_row.confidential_model_ids),
+    )
 
     added = [model_id for model_id in allowed if model_id not in before.allowed_model_ids]
     if default != before.default_model_id:
@@ -209,16 +286,22 @@ async def update_rules(
     if not all(_is_available(model_id, catalog, settings) for model_id in added):
         raise model_not_available()
 
-    after = ModelRules(allowed, default)
-    if set(after.allowed_model_ids) == set(before.allowed_model_ids) and (
-        after.default_model_id == before.default_model_id
+    after = ModelRules(allowed, default, confidential)
+    if (
+        set(after.allowed_model_ids) == set(before.allowed_model_ids)
+        and after.default_model_id == before.default_model_id
+        and set(after.confidential_model_ids) == set(before.confidential_model_ids)
     ):
         return before
 
     await db.connection.execute(
         update(o)
         .where(o.c.id == organization_id)
-        .values(allowed_model_ids=list(after.allowed_model_ids), default_model_id=default)
+        .values(
+            allowed_model_ids=list(after.allowed_model_ids),
+            default_model_id=default,
+            confidential_model_ids=list(after.confidential_model_ids),
+        )
     )
     await audit.record(
         db,
@@ -232,6 +315,9 @@ async def update_rules(
             "from_default_model_id": before.default_model_id,
             "to_allowed_model_ids": _audit_ids(after.allowed_model_ids),
             "to_default_model_id": after.default_model_id,
+            # Spec 004 (FR-53, AC-67); an empty list is the empty string.
+            "from_confidential_model_ids": _audit_ids(before.confidential_model_ids),
+            "to_confidential_model_ids": _audit_ids(after.confidential_model_ids),
         },
     )
     return after

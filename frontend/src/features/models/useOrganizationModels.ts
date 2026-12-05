@@ -99,10 +99,15 @@ export function useOrganizationModels(orgId: string) {
     if (!draft.allowed.has(draft.defaultId)) return setProblem('default_not_allowed')
     // Catalog order, the whole list (FR-10).
     const ids = state.data.models.filter((m) => draft.allowed.has(m.id)).map((m) => m.id)
+    // Spec 004 (RP8, RP9): the permitted models received, sent back as they are, minus a model
+    // removed from the allowed ones (it loses the permission, FR-53). Not edited here yet (T069).
+    const confidentialIds = state.data.models
+      .filter((m) => m.confidential && draft.allowed.has(m.id))
+      .map((m) => m.id)
     setSaving(true)
     setSaveError(null)
     try {
-      show(await updateOrganizationModels(orgId, ids, draft.defaultId))
+      show(await updateOrganizationModels(orgId, ids, draft.defaultId, confidentialIds))
       setSaved(true)
     } catch (error) {
       setSaveError(codeOf(error))

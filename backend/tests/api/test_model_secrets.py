@@ -64,7 +64,11 @@ def test_provider_keys_never_leak(world: World, caplog: pytest.LogCaptureFixture
     # The catalog, the rules, the usable models (Bob, Admin; Carole, Member).
     bob = world.client_as(world.bob, world.acme)
     seen.append(("catalog", bob.get("/api/organization/models")))
-    rules = {"allowed_model_ids": list(PROVIDER_MODELS), "default_model_id": CLAUDE}
+    rules = {
+        "allowed_model_ids": list(PROVIDER_MODELS),
+        "default_model_id": CLAUDE,
+        "confidential_model_ids": [],
+    }
     seen.append(("rules", bob.put("/api/organization/models", json=rules)))
     models = FakeModels(by_model={CLAUDE: ["Réponse complète", "Réponse en flux"]})
     carole = world.client_as(world.carole, world.acme, models=models)

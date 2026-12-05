@@ -97,6 +97,22 @@ REFUSALS: dict[RefusalCode, tuple[int, str]] = {
         409,
         "No model is usable for this agent in your organization. Contact an administrator.",
     ),
+    # Spec 004 (FR-54, FR-56, plan P14): a scope holding a confidential knowledge base. Unreachable
+    # until the RAG agent computes the scope (T046): the agents of spec 003 run without any base.
+    "model_not_confidential": (
+        403,
+        "This model is not permitted for confidential knowledge bases in your organization.",
+    ),
+    "conversation_model_not_confidential": (
+        409,
+        "The model of this conversation is not permitted for a confidential knowledge base. "
+        "Start a new conversation.",
+    ),
+    "no_confidential_model": (
+        409,
+        "No model is permitted for confidential knowledge bases in your organization. Contact an "
+        "administrator.",
+    ),
 }
 
 
@@ -181,7 +197,10 @@ async def list_agent_models(
     organization's default when it is one of them, else null (FR-20, FR-25)."""
     spec = _agent_spec(request, name)
     rules = await model_gateway.read_rules(db)
-    entries = model_gateway.usable_models(rules, catalog, settings, spec.required_capabilities)
+    # No knowledge base in the agents of spec 003: a standard scope (spec 004 adds the RAG scope).
+    entries = model_gateway.usable_models(
+        rules, catalog, settings, spec.required_capabilities, confidential=False
+    )
     usable_ids = {entry.id for entry in entries}
     return UsableModels(
         models=[catalog_model(entry, settings) for entry in entries],
@@ -232,6 +251,7 @@ async def _prepare(
         required=spec.required_capabilities,
         requested_model_id=body.model_id,
         conversation_model_id=conversation_model_id,
+        confidential=False,  # no knowledge base yet: the scope of the RAG agent comes with T046
     )
     if isinstance(decision, ModelRefusal):
         status, message = REFUSALS[decision.code]

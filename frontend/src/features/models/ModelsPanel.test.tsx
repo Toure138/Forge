@@ -20,6 +20,7 @@ const OPUS: OrganizationModel = {
   status: 'available',
   allowed: true,
   is_default: true,
+  confidential: false,
 }
 const GEMINI: OrganizationModel = {
   ...OPUS,
@@ -204,6 +205,7 @@ describe('ModelsPanel', () => {
     expect(puts[0].body).toEqual({
       allowed_model_ids: [OPUS.id, GEMINI.id],
       default_model_id: GEMINI.id,
+      confidential_model_ids: [],
     })
     expect(puts[0].headers.get('X-CSRF-Token')).toBe('csrf-bob')
     expect(puts[0].headers.get('X-Organization-Id')).toBe(ORG)
@@ -296,6 +298,41 @@ describe('ModelsPanel', () => {
     expect(callsTo(spy, 'PUT /api/organization/models')[0].body).toEqual({
       allowed_model_ids: [OPUS.id, GEMINI.id],
       default_model_id: GEMINI.id,
+      confidential_model_ids: [],
+    })
+  })
+
+  // Spec 004 (T042, RP8, RP9): the screen does not show the permitted models yet (T069), but it
+  // sends back those it received, minus a model removed from the allowed ones.
+  it('renvoie les modèles permis pour le confidentiel, sauf un modèle retiré', async () => {
+    const received = rules(
+      [OPUS, GEMINI, GPT, { ...QWEN, allowed: true, confidential: true }],
+      OPUS.id,
+    )
+    const spy = mockFetch({
+      'GET /api/organization/models': json(received),
+      'PUT /api/organization/models': [json(received), json(received)],
+    })
+    render(<ModelsPanel orgId={ORG} />)
+    await screen.findByRole('table', { name: 'Catalogue des modèles' })
+    expect(screen.queryByText(/confidentiel/i)).not.toBeInTheDocument()
+
+    await userEvent.click(allow('Gemini 3.5 Flash'))
+    await userEvent.click(save())
+    await vi.waitFor(() => expect(callsTo(spy, 'PUT /api/organization/models')).toHaveLength(1))
+    expect(callsTo(spy, 'PUT /api/organization/models')[0].body).toEqual({
+      allowed_model_ids: [OPUS.id, GEMINI.id, QWEN.id],
+      default_model_id: OPUS.id,
+      confidential_model_ids: [QWEN.id],
+    })
+
+    await userEvent.click(allow('Qwen3 1.7B (local)'))
+    await userEvent.click(save())
+    await vi.waitFor(() => expect(callsTo(spy, 'PUT /api/organization/models')).toHaveLength(2))
+    expect(callsTo(spy, 'PUT /api/organization/models')[1].body).toEqual({
+      allowed_model_ids: [OPUS.id],
+      default_model_id: OPUS.id,
+      confidential_model_ids: [],
     })
   })
 })

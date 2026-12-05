@@ -2,7 +2,8 @@
 
 GET /api/organization/models  -> `OrganizationModels` (`models:read`)
 PUT /api/organization/models  -> body `OrganizationModelsUpdate`, `OrganizationModels`
-                                 (`models:manage`)
+                                 (`models:manage`); since spec 004, both carry the models
+                                 permitted for confidential knowledge bases (FR-53, FR-71)
 GET /api/agents/{name}/models -> `UsableModels` (`agents:use`)
 
 The literals below mirror the catalog (`app/core/llm/catalog.py`) and `MAX_ALLOWED_MODELS` the
@@ -18,6 +19,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -68,10 +70,12 @@ class CatalogModel(BaseModel):
 
 class OrganizationModel(CatalogModel):
     """A catalog entry and the active organization's rule about it. Anomaly (FR-24): `allowed`
-    and `status != "available"`."""
+    and `status != "available"`. `confidential` (spec 004, FR-53, FR-71): permitted for
+    confidential knowledge bases; only an allowed model can be."""
 
     allowed: bool
     is_default: bool
+    confidential: bool
 
 
 class ProviderState(BaseModel):
@@ -93,24 +97,36 @@ class OrganizationModels(BaseModel):
 
 
 class OrganizationModelsUpdate(BaseModel):
-    """The new rules of the active organization, sent whole (FR-7, FR-10)."""
+    """The new rules of the active organization, sent whole (FR-7, FR-10).
+
+    `confidential_model_ids` (spec 004, FR-53, RP8): the models permitted for confidential
+    knowledge bases, ALWAYS sent (no default: the body is the authority, the server never adds a
+    model there), a subset of `allowed_model_ids`; a model removed from the allowed ones is
+    therefore removed from it too."""
 
     model_config = ConfigDict(extra="forbid")
 
     allowed_model_ids: list[ModelId] = Field(min_length=1, max_length=MAX_ALLOWED_MODELS)
     default_model_id: ModelId
+    confidential_model_ids: list[ModelId] = Field(max_length=MAX_ALLOWED_MODELS)
 
-    @field_validator("allowed_model_ids")
+    @field_validator("allowed_model_ids", "confidential_model_ids")
     @classmethod
-    def _no_duplicates(cls, value: list[str]) -> list[str]:
+    def _no_duplicates(cls, value: list[str], info: ValidationInfo) -> list[str]:
         if len(set(value)) != len(value):
-            raise ValueError("allowed_model_ids must not contain a duplicate")
+            raise ValueError(f"{info.field_name} must not contain a duplicate")
         return value
 
     @model_validator(mode="after")
     def _default_is_allowed(self) -> Self:
         if self.default_model_id not in self.allowed_model_ids:
             raise ValueError("default_model_id must be one of allowed_model_ids")
+        return self
+
+    @model_validator(mode="after")
+    def _confidential_are_allowed(self) -> Self:
+        if not set(self.confidential_model_ids) <= set(self.allowed_model_ids):
+            raise ValueError("confidential_model_ids must be among allowed_model_ids")
         return self
 
 

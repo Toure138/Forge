@@ -25,6 +25,7 @@ from app.services.model_gateway import (
     ModelRules,
     RefusalCode,
     decide,
+    not_permitted_for_confidential,
     usable_models,
 )
 from tests.conftest import RequestDbFactory, settings_for_tests
@@ -37,6 +38,7 @@ GEMINI = "google_genai:gemini-test"
 OPENAI = "openai:gpt-test"
 RETIRED = "anthropic:claude-retired-test"
 NO_TOOLS = "ollama:local-notools"
+LOCAL = "ollama:local-test"
 
 
 def set_rules(
@@ -59,6 +61,27 @@ def rules_of(pg_app: psycopg.Connection, org: uuid.UUID) -> tuple[list[str], str
     pg_app.commit()
     assert row is not None
     return row[0], row[1]
+
+
+def confidential_of(pg_app: psycopg.Connection, org: uuid.UUID) -> list[str]:
+    set_context(pg_app, org=org)
+    row = pg_app.execute(
+        "SELECT confidential_model_ids FROM organizations WHERE id = %s", (org,)
+    ).fetchone()
+    pg_app.commit()
+    assert row is not None
+    return list(row[0])
+
+
+def set_confidential(
+    pg_app: psycopg.Connection, org: uuid.UUID, confidential: Sequence[str]
+) -> None:
+    set_context(pg_app, org=org)
+    pg_app.execute(
+        "UPDATE organizations SET confidential_model_ids = %s WHERE id = %s",
+        (list(confidential), org),
+    )
+    pg_app.commit()
 
 
 def audit_rows(pg_app: psycopg.Connection, org: uuid.UUID) -> list[tuple[Any, ...]]:
@@ -85,6 +108,7 @@ async def update(
     *,
     allowed: Sequence[str],
     default: str,
+    confidential: Sequence[str] = (),
     settings: Settings | None = None,
     clock: FakeClock | None = None,
 ) -> ModelRules:
@@ -96,6 +120,7 @@ async def update(
             db,
             allowed=allowed,
             default=default,
+            confidential=confidential,
             catalog=TEST_CATALOG,
             settings=settings or settings_for_tests(),
             now=(clock or FakeClock()).now(),
@@ -109,11 +134,33 @@ async def test_read_rules_returns_active_org_rules(
     set_rules(pg_app, two_orgs.globex, [OPENAI], OPENAI)
 
     assert await read(request_db_factory, two_orgs, two_orgs.acme) == ModelRules(
-        allowed_model_ids=(CLAUDE, GEMINI), default_model_id=GEMINI
+        allowed_model_ids=(CLAUDE, GEMINI), default_model_id=GEMINI, confidential_model_ids=()
     )
     assert await read(request_db_factory, two_orgs, two_orgs.globex) == ModelRules(
-        allowed_model_ids=(OPENAI,), default_model_id=OPENAI
+        allowed_model_ids=(OPENAI,), default_model_id=OPENAI, confidential_model_ids=()
     )
+
+
+async def test_read_rules_includes_confidential_ids(
+    two_orgs: TwoOrgs, request_db_factory: RequestDbFactory, pg_app: psycopg.Connection
+) -> None:
+    """Spec 004, FR-53: the rules carry the models permitted for confidential bases, in the order
+    stored, each organization its own."""
+    set_context(pg_app, org=two_orgs.acme)
+    pg_app.execute(
+        "UPDATE organizations SET allowed_model_ids = %s, default_model_id = %s,"
+        " confidential_model_ids = %s WHERE id = %s",
+        ([CLAUDE, NO_TOOLS, LOCAL], CLAUDE, [LOCAL, CLAUDE], two_orgs.acme),
+    )
+    pg_app.commit()
+
+    assert await read(request_db_factory, two_orgs, two_orgs.acme) == ModelRules(
+        allowed_model_ids=(CLAUDE, NO_TOOLS, LOCAL),
+        default_model_id=CLAUDE,
+        confidential_model_ids=(LOCAL, CLAUDE),
+    )
+    globex = await read(request_db_factory, two_orgs, two_orgs.globex)
+    assert globex.confidential_model_ids == ()
 
 
 INVALID_RULES = {
@@ -157,16 +204,22 @@ async def test_update_rules_refuses_invalid_rules_without_change(
     assert audit_rows(pg_app, two_orgs.acme) == audit_before
 
 
-BROKEN_INVARIANTS = {
-    "none_allowed": ([], CLAUDE),
-    "over_50": ([f"openai:model-{n}" for n in range(51)], "openai:model-0"),
-    "default_not_allowed": ([CLAUDE], GEMINI),
-    "duplicate": ([CLAUDE, CLAUDE], CLAUDE),
+BROKEN_INVARIANTS: dict[str, tuple[list[str], str, list[str]]] = {
+    "none_allowed": ([], CLAUDE, []),
+    "over_50": ([f"openai:model-{n}" for n in range(51)], "openai:model-0", []),
+    "default_not_allowed": ([CLAUDE], GEMINI, []),
+    "duplicate": ([CLAUDE, CLAUDE], CLAUDE, []),
+    # Spec 004 (FR-53, RP8): the models permitted for confidential bases are allowed models, once.
+    "confidential_not_allowed": ([CLAUDE], CLAUDE, [GEMINI]),
+    "confidential_removed_from_allowed": ([GEMINI], GEMINI, [GEMINI, CLAUDE]),
+    "confidential_duplicate": ([CLAUDE, GEMINI], CLAUDE, [GEMINI, GEMINI]),
 }
 
 
 @pytest.mark.parametrize(
-    ("allowed", "default"), BROKEN_INVARIANTS.values(), ids=BROKEN_INVARIANTS.keys()
+    ("allowed", "default", "confidential"),
+    BROKEN_INVARIANTS.values(),
+    ids=BROKEN_INVARIANTS.keys(),
 )
 async def test_update_rules_checks_invariants_before_writing(
     two_orgs: TwoOrgs,
@@ -174,16 +227,25 @@ async def test_update_rules_checks_invariants_before_writing(
     pg_app: psycopg.Connection,
     allowed: list[str],
     default: str,
+    confidential: list[str],
 ) -> None:
     """FR-10, second of the three checks (schema, service, CHECK constraint): refused by the
     service with a clear 422 before any write, never a database CheckViolation (a 500)."""
+    set_confidential(pg_app, two_orgs.acme, [CLAUDE])
     rules_before, audit_before = rules_of(pg_app, two_orgs.acme), audit_rows(pg_app, two_orgs.acme)
 
     with pytest.raises(ApiError) as refused:
-        await update(request_db_factory, two_orgs, allowed=allowed, default=default)
+        await update(
+            request_db_factory,
+            two_orgs,
+            allowed=allowed,
+            default=default,
+            confidential=confidential,
+        )
 
     assert (refused.value.status_code, refused.value.code) == (422, "invalid_model_rules")
     assert rules_of(pg_app, two_orgs.acme) == rules_before
+    assert confidential_of(pg_app, two_orgs.acme) == [CLAUDE]
     assert audit_rows(pg_app, two_orgs.acme) == audit_before
 
 
@@ -204,7 +266,11 @@ async def test_update_rules_keeps_allowed_model_that_became_unavailable(
         settings=no_gemini,
     )
 
-    assert rules == ModelRules(allowed_model_ids=(CLAUDE, GEMINI, OPENAI), default_model_id=GEMINI)
+    assert rules == ModelRules(
+        allowed_model_ids=(CLAUDE, GEMINI, OPENAI),
+        default_model_id=GEMINI,
+        confidential_model_ids=(),
+    )
     assert rules_of(pg_app, two_orgs.acme) == ([CLAUDE, GEMINI, OPENAI], GEMINI)
 
 
@@ -218,11 +284,21 @@ async def test_update_rules_audits_before_and_after(
     audit_before = audit_rows(pg_app, two_orgs.acme)
 
     rules = await update(
-        request_db_factory, two_orgs, allowed=[CLAUDE, GEMINI], default=GEMINI, clock=clock
+        request_db_factory,
+        two_orgs,
+        allowed=[CLAUDE, GEMINI],
+        default=GEMINI,
+        confidential=[GEMINI],
+        clock=clock,
     )
 
-    assert rules == ModelRules(allowed_model_ids=(CLAUDE, GEMINI), default_model_id=GEMINI)
+    assert rules == ModelRules(
+        allowed_model_ids=(CLAUDE, GEMINI),
+        default_model_id=GEMINI,
+        confidential_model_ids=(GEMINI,),
+    )
     assert rules_of(pg_app, two_orgs.acme) == ([CLAUDE, GEMINI], GEMINI)
+    assert confidential_of(pg_app, two_orgs.acme) == [GEMINI]
     assert audit_rows(pg_app, two_orgs.acme) == [
         *audit_before,
         (
@@ -236,6 +312,8 @@ async def test_update_rules_audits_before_and_after(
                 "from_default_model_id": CLAUDE,
                 "to_allowed_model_ids": f"{CLAUDE},{GEMINI}",
                 "to_default_model_id": GEMINI,
+                "from_confidential_model_ids": "",
+                "to_confidential_model_ids": GEMINI,
             },
             clock.now(),
         ),
@@ -244,23 +322,87 @@ async def test_update_rules_audits_before_and_after(
 
 
 @pytest.mark.parametrize(
-    "allowed", [[CLAUDE, GEMINI], [GEMINI, CLAUDE]], ids=["same_order", "reordered"]
+    ("allowed", "confidential"),
+    [([CLAUDE, GEMINI], [CLAUDE, GEMINI]), ([GEMINI, CLAUDE], [GEMINI, CLAUDE])],
+    ids=["same_order", "reordered"],
 )
 async def test_update_rules_without_change_writes_no_audit(
     two_orgs: TwoOrgs,
     request_db_factory: RequestDbFactory,
     pg_app: psycopg.Connection,
     allowed: list[str],
+    confidential: list[str],
 ) -> None:
-    """The same rules (the allowed models are a set: their order is no change) write nothing."""
+    """The same rules (the allowed models and the permitted ones are sets: their order is no
+    change) write nothing."""
     set_rules(pg_app, two_orgs.acme, [CLAUDE, GEMINI], CLAUDE)
+    set_confidential(pg_app, two_orgs.acme, [CLAUDE, GEMINI])
     audit_before = audit_rows(pg_app, two_orgs.acme)
 
-    rules = await update(request_db_factory, two_orgs, allowed=allowed, default=CLAUDE)
+    rules = await update(
+        request_db_factory, two_orgs, allowed=allowed, default=CLAUDE, confidential=confidential
+    )
 
-    assert rules == ModelRules(allowed_model_ids=(CLAUDE, GEMINI), default_model_id=CLAUDE)
+    assert rules == ModelRules(
+        allowed_model_ids=(CLAUDE, GEMINI),
+        default_model_id=CLAUDE,
+        confidential_model_ids=(CLAUDE, GEMINI),
+    )
     assert rules_of(pg_app, two_orgs.acme) == ([CLAUDE, GEMINI], CLAUDE)
+    assert confidential_of(pg_app, two_orgs.acme) == [CLAUDE, GEMINI]
     assert audit_rows(pg_app, two_orgs.acme) == audit_before
+
+
+async def test_update_rules_confidential_change_alone_is_a_change(
+    two_orgs: TwoOrgs, request_db_factory: RequestDbFactory, pg_app: psycopg.Connection
+) -> None:
+    """FR-53 (spec 004): permitting an allowed model for confidential bases, the allowed models and
+    the default unchanged, is stored and audited with the lists before and after. No availability
+    is required for it (the model is already allowed: R2 of spec 003)."""
+    set_rules(pg_app, two_orgs.acme, [CLAUDE, GEMINI], CLAUDE)
+    set_confidential(pg_app, two_orgs.acme, [GEMINI])
+
+    rules = await update(
+        request_db_factory,
+        two_orgs,
+        allowed=[CLAUDE, GEMINI],
+        default=CLAUDE,
+        confidential=[CLAUDE, GEMINI],
+        settings=settings_for_tests(google_api_key=None),
+    )
+
+    assert rules.confidential_model_ids == (CLAUDE, GEMINI)
+    assert confidential_of(pg_app, two_orgs.acme) == [CLAUDE, GEMINI]
+    last = audit_rows(pg_app, two_orgs.acme)[-1]
+    assert (last[1], last[5]) == (
+        "models.rules_updated",
+        {
+            "from_allowed_model_ids": f"{CLAUDE},{GEMINI}",
+            "from_default_model_id": CLAUDE,
+            "to_allowed_model_ids": f"{CLAUDE},{GEMINI}",
+            "to_default_model_id": CLAUDE,
+            "from_confidential_model_ids": GEMINI,
+            "to_confidential_model_ids": f"{CLAUDE},{GEMINI}",
+        },
+    )
+
+
+async def test_update_rules_removed_model_leaves_confidential_list(
+    two_orgs: TwoOrgs, request_db_factory: RequestDbFactory, pg_app: psycopg.Connection
+) -> None:
+    """FR-53, RP8 (spec 004): a model removed from the allowed ones leaves the permitted ones with
+    it (the body says so: it is not sent there); never a CheckViolation of
+    `ck_organizations_confidential_models` (the 500 noted after T006)."""
+    set_rules(pg_app, two_orgs.acme, [CLAUDE, LOCAL], CLAUDE)
+    set_confidential(pg_app, two_orgs.acme, [LOCAL])
+
+    rules = await update(request_db_factory, two_orgs, allowed=[CLAUDE], default=CLAUDE)
+
+    assert rules == ModelRules(
+        allowed_model_ids=(CLAUDE,), default_model_id=CLAUDE, confidential_model_ids=()
+    )
+    assert rules_of(pg_app, two_orgs.acme) == ([CLAUDE], CLAUDE)
+    assert confidential_of(pg_app, two_orgs.acme) == []
 
 
 async def test_update_rules_does_not_check_capabilities(
@@ -270,19 +412,26 @@ async def test_update_rules_does_not_check_capabilities(
     of the agents that need tools, when choosing (`decide`, phase 4)."""
     rules = await update(request_db_factory, two_orgs, allowed=[CLAUDE, NO_TOOLS], default=NO_TOOLS)
 
-    assert rules == ModelRules(allowed_model_ids=(CLAUDE, NO_TOOLS), default_model_id=NO_TOOLS)
+    assert rules == ModelRules(
+        allowed_model_ids=(CLAUDE, NO_TOOLS), default_model_id=NO_TOOLS, confidential_model_ids=()
+    )
     assert rules_of(pg_app, two_orgs.acme) == ([CLAUDE, NO_TOOLS], NO_TOOLS)
 
 
 # --- decide() and usable_models(): pure functions, no database, no network (T020) ---
 
-LOCAL = "ollama:local-test"
 TOOLS: frozenset[Capability] = frozenset({"tools"})
 NONE_REQUIRED: frozenset[Capability] = frozenset()
 
 
-def make_rules(*allowed: str, default: str | None = None) -> ModelRules:
-    return ModelRules(allowed_model_ids=allowed, default_model_id=default or allowed[0])
+def make_rules(
+    *allowed: str, default: str | None = None, confidential: Sequence[str] = ()
+) -> ModelRules:
+    return ModelRules(
+        allowed_model_ids=allowed,
+        default_model_id=default or allowed[0],
+        confidential_model_ids=tuple(confidential),
+    )
 
 
 def run_decide(
@@ -292,6 +441,7 @@ def run_decide(
     conversation: str | None = None,
     required: frozenset[Capability] = TOOLS,
     settings: Settings | None = None,
+    confidential: bool = False,
 ) -> ModelEntry | ModelRefusal:
     return decide(
         rules=model_rules,
@@ -300,6 +450,7 @@ def run_decide(
         required=required,
         requested_model_id=requested,
         conversation_model_id=conversation,
+        confidential=confidential,
     )
 
 
@@ -308,6 +459,10 @@ def refusal(code: RefusalCode, model_id: str | None) -> ModelRefusal:
 
 
 ACME_RULES = make_rules(CLAUDE, GEMINI)  # AC-18: Claude (default) and Gemini
+# The scope of a run: standard (spec 003, and a RAG scope without any confidential base) or
+# confidential (spec 004, FR-54: at least one readable base of the scope is confidential).
+STANDARD: dict[str, bool] = {"confidential": False}
+CONFIDENTIAL: dict[str, bool] = {"confidential": True}
 GEMINI_DECONFIGURED: dict[str, Any] = {"google_api_key": None}
 
 # One row per situation of the plan's table « Décision unique », plus the cases listed by T020:
@@ -436,11 +591,13 @@ def test_usable_models_are_allowed_available_and_compatible() -> None:
         LOCAL, NO_TOOLS, RETIRED, "openai:unknown", GEMINI, CLAUDE, default=GEMINI
     )
 
-    usable = usable_models(model_rules, TEST_CATALOG, settings_for_tests(), TOOLS)
+    usable = usable_models(model_rules, TEST_CATALOG, settings_for_tests(), TOOLS, **STANDARD)
     without_gemini = usable_models(
-        model_rules, TEST_CATALOG, settings_for_tests(**GEMINI_DECONFIGURED), TOOLS
+        model_rules, TEST_CATALOG, settings_for_tests(**GEMINI_DECONFIGURED), TOOLS, **STANDARD
     )
-    anything = usable_models(model_rules, TEST_CATALOG, settings_for_tests(), NONE_REQUIRED)
+    anything = usable_models(
+        model_rules, TEST_CATALOG, settings_for_tests(), NONE_REQUIRED, **STANDARD
+    )
 
     assert [entry.id for entry in usable] == [CLAUDE, GEMINI, LOCAL]
     assert [entry.id for entry in without_gemini] == [CLAUDE, LOCAL]
@@ -449,8 +606,9 @@ def test_usable_models_are_allowed_available_and_compatible() -> None:
 
 def test_decide_takes_no_content() -> None:
     """FR-22, AC-24 (signature): the decision sees the rules, the catalog, the configuration, the
-    agent's capabilities and the user's explicit choice, nothing else: no message, prompt or tool
-    output can reach it."""
+    agent's capabilities, the user's explicit choice and, since spec 004 (FR-54, P14), whether the
+    scope is confidential (a flag computed from the levels of the bases alone), nothing else: no
+    message, prompt, document, passage or tool output can reach it."""
     parameters = inspect.signature(decide).parameters
 
     assert list(parameters) == [
@@ -460,8 +618,11 @@ def test_decide_takes_no_content() -> None:
         "required",
         "requested_model_id",
         "conversation_model_id",
+        "confidential",
     ]
     assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in parameters.values())
+    assert parameters["confidential"].annotation in (bool, "bool")
+    assert parameters["confidential"].default is inspect.Parameter.empty  # never implicit
 
 
 def test_decide_never_substitutes_another_model() -> None:
@@ -469,7 +630,8 @@ def test_decide_never_substitutes_another_model() -> None:
     other one (nor the first one that works)."""
     model_rules = make_rules(CLAUDE, GEMINI, LOCAL, default=GEMINI)
     settings = settings_for_tests(**GEMINI_DECONFIGURED)
-    assert usable_models(model_rules, TEST_CATALOG, settings, TOOLS)  # others are usable
+    # Others are usable.
+    assert usable_models(model_rules, TEST_CATALOG, settings, TOOLS, **STANDARD)
 
     assert run_decide(model_rules, settings=settings) == refusal(
         "default_model_unavailable", GEMINI
@@ -492,7 +654,7 @@ def test_platform_local_model_is_not_usable_for_assistant() -> None:
     settings = settings_for_tests(ollama_base_url="http://127.0.0.1:11434")
     assert model_status(PLATFORM_CATALOG.require(local), settings) == "available"
 
-    usable = usable_models(model_rules, PLATFORM_CATALOG, settings, required)
+    usable = usable_models(model_rules, PLATFORM_CATALOG, settings, required, **STANDARD)
     chosen = decide(
         rules=model_rules,
         catalog=PLATFORM_CATALOG,
@@ -500,6 +662,7 @@ def test_platform_local_model_is_not_usable_for_assistant() -> None:
         required=required,
         requested_model_id=local,
         conversation_model_id=None,
+        confidential=False,
     )
 
     assert [entry.id for entry in usable] == [CLAUDE]
@@ -517,5 +680,228 @@ def test_conversation_model_absent_from_catalog_is_unavailable() -> None:
     )
     assert run_decide(model_rules, requested=gone) == refusal("model_not_allowed", gone)
     assert run_decide(make_rules(gone, CLAUDE)) == refusal("default_model_unavailable", gone)
-    usable = usable_models(model_rules, TEST_CATALOG, settings_for_tests(), TOOLS)
+    usable = usable_models(model_rules, TEST_CATALOG, settings_for_tests(), TOOLS, **STANDARD)
     assert [entry.id for entry in usable] == [CLAUDE]
+
+
+# --- the confidential scope (spec 004, T041: FR-54, FR-56, P14) ---
+
+# Acme of spec 004 (AC-63): Claude (default) and the local model, the local model alone permitted
+# for confidential bases.
+CONFIDENTIAL_RULES = make_rules(CLAUDE, LOCAL, confidential=[LOCAL])
+
+# One row per new situation of the plan's table (« Confidentialité et choix du modèle »), and the
+# rows of spec 003 seen in a confidential scope: (rules, decide arguments, settings overrides,
+# expected entry id or refusal). Every row is decided with `confidential=True`.
+CONFIDENTIAL_DECISIONS: dict[
+    str, tuple[ModelRules, dict[str, Any], dict[str, Any], str | ModelRefusal]
+] = {
+    # FR-56, AC-66: the model of the conversation is not permitted: refused, never another one.
+    "conversation_model_not_confidential": (
+        CONFIDENTIAL_RULES,
+        {"conversation": CLAUDE},
+        {},
+        refusal("conversation_model_not_confidential", CLAUDE),
+    ),
+    "conversation_model_permitted": (CONFIDENTIAL_RULES, {"conversation": LOCAL}, {}, LOCAL),
+    # Usability first (spec 003): an unusable model is unusable, permitted or not.
+    "conversation_model_unusable_and_not_permitted": (
+        make_rules(CLAUDE, GEMINI, LOCAL, confidential=[LOCAL]),
+        {"conversation": GEMINI},
+        GEMINI_DECONFIGURED,
+        refusal("conversation_model_unavailable", GEMINI),
+    ),
+    "conversation_model_permitted_but_unusable": (
+        make_rules(CLAUDE, GEMINI, confidential=[GEMINI]),
+        {"conversation": GEMINI},
+        GEMINI_DECONFIGURED,
+        refusal("conversation_model_unavailable", GEMINI),
+    ),
+    "conversation_other_model_requested": (
+        CONFIDENTIAL_RULES,
+        {"conversation": CLAUDE, "requested": LOCAL},
+        {},
+        refusal("conversation_model_fixed", LOCAL),
+    ),
+    # AC-64: usable without the confidentiality, but not permitted.
+    "model_not_confidential": (
+        CONFIDENTIAL_RULES,
+        {"requested": CLAUDE},
+        {},
+        refusal("model_not_confidential", CLAUDE),
+    ),
+    # The requested model comes first, as in spec 003 (`model_not_allowed` before
+    # `no_usable_model`): even when no model at all is permitted.
+    "model_not_confidential_none_permitted": (
+        make_rules(CLAUDE, LOCAL),
+        {"requested": CLAUDE},
+        {},
+        refusal("model_not_confidential", CLAUDE),
+    ),
+    "requested_permitted": (CONFIDENTIAL_RULES, {"requested": LOCAL}, {}, LOCAL),
+    "requested_not_allowed": (
+        CONFIDENTIAL_RULES,
+        {"requested": OPENAI},
+        {},
+        refusal("model_not_allowed", OPENAI),
+    ),
+    "requested_permitted_but_unusable": (
+        make_rules(CLAUDE, GEMINI, confidential=[GEMINI]),
+        {"requested": GEMINI},
+        GEMINI_DECONFIGURED,
+        refusal("model_not_allowed", GEMINI),
+    ),
+    "requested_permitted_but_incompatible": (
+        make_rules(CLAUDE, NO_TOOLS, confidential=[NO_TOOLS]),
+        {"requested": NO_TOOLS},
+        {},
+        refusal("model_not_allowed", NO_TOOLS),
+    ),
+    # AC-68: models are usable, none is permitted.
+    "no_confidential_model": (
+        make_rules(CLAUDE, GEMINI),
+        {},
+        {},
+        refusal("no_confidential_model", None),
+    ),
+    "no_confidential_model_permitted_one_unusable": (
+        make_rules(CLAUDE, GEMINI, confidential=[GEMINI]),
+        {},
+        GEMINI_DECONFIGURED,
+        refusal("no_confidential_model", None),
+    ),
+    # No model is usable at all, permitted or not: the refusal of spec 003.
+    "no_usable_model": (
+        make_rules(NO_TOOLS, confidential=[NO_TOOLS]),
+        {},
+        {},
+        refusal("no_usable_model", None),
+    ),
+    # FR-54: the default is not permitted, another model is: the user chooses explicitly.
+    "default_model_unavailable": (
+        CONFIDENTIAL_RULES,
+        {},
+        {},
+        refusal("default_model_unavailable", CLAUDE),
+    ),
+    "default_permitted": (
+        make_rules(CLAUDE, LOCAL, default=LOCAL, confidential=[LOCAL]),
+        {},
+        {},
+        LOCAL,
+    ),
+    # AC-67: Bob permitted Claude for confidential bases.
+    "external_model_permitted": (
+        make_rules(CLAUDE, LOCAL, confidential=[LOCAL, CLAUDE]),
+        {"requested": CLAUDE},
+        {},
+        CLAUDE,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(CONFIDENTIAL_DECISIONS))
+def test_decide_confidential(case: str) -> None:
+    """Plan P14 and « Confidentialité et choix du modèle » (FR-54, FR-56, AC-64, AC-66, AC-68): in
+    a confidential scope, a model is usable only if it is also permitted for confidential bases;
+    a model that is not is refused, never replaced by another one (no « bascule »)."""
+    model_rules, kwargs, overrides, expected = CONFIDENTIAL_DECISIONS[case]
+
+    result = run_decide(
+        model_rules, settings=settings_for_tests(**overrides), **CONFIDENTIAL, **kwargs
+    )
+
+    if isinstance(expected, ModelRefusal):
+        assert result == expected
+    else:
+        assert result == TEST_CATALOG.require(expected)
+
+
+@pytest.mark.parametrize("case", list(DECISIONS))
+def test_standard_scope_ignores_confidential_list(case: str) -> None:
+    """FR-54: the list of models permitted for confidential bases only matters in a confidential
+    scope. In a standard scope, every row of spec 003 is decided the same, whatever the list."""
+    model_rules, kwargs, overrides, expected = DECISIONS[case]
+    settings = settings_for_tests(**overrides)
+
+    for permitted in ((), model_rules.allowed_model_ids):
+        rules = make_rules(
+            *model_rules.allowed_model_ids,
+            default=model_rules.default_model_id,
+            confidential=permitted,
+        )
+        result = run_decide(rules, settings=settings, **STANDARD, **kwargs)
+        if isinstance(expected, ModelRefusal):
+            assert result == expected
+        else:
+            assert result == TEST_CATALOG.require(expected)
+
+
+def test_usable_models_confidential_and_not_permitted_list() -> None:
+    """FR-54, AC-64, AC-65, plan « `not_permitted_for_confidential` »: in a confidential scope,
+    the usable models are those of spec 003 that are ALSO permitted, in catalog order; the models
+    set aside are the ones usable without the confidentiality and excluded by it alone (never an
+    unusable one, never one of another organization)."""
+    model_rules = make_rules(
+        CLAUDE, GEMINI, OPENAI, LOCAL, NO_TOOLS, RETIRED, confidential=[NO_TOOLS, LOCAL, GEMINI]
+    )
+    settings = settings_for_tests(**GEMINI_DECONFIGURED)
+
+    standard = usable_models(model_rules, TEST_CATALOG, settings, TOOLS, **STANDARD)
+    confidential = usable_models(model_rules, TEST_CATALOG, settings, TOOLS, **CONFIDENTIAL)
+    excluded = not_permitted_for_confidential(model_rules, TEST_CATALOG, settings, TOOLS)
+
+    assert [entry.id for entry in standard] == [CLAUDE, OPENAI, LOCAL]
+    assert [entry.id for entry in confidential] == [LOCAL]
+    # GEMINI is permitted but unusable; NO_TOOLS is permitted but incompatible; RETIRED unusable.
+    assert [entry.id for entry in excluded] == [CLAUDE, OPENAI]
+
+    nothing_permitted = make_rules(CLAUDE, LOCAL)
+    assert usable_models(nothing_permitted, TEST_CATALOG, settings, TOOLS, **CONFIDENTIAL) == []
+    assert [
+        entry.id
+        for entry in not_permitted_for_confidential(
+            nothing_permitted, TEST_CATALOG, settings, TOOLS
+        )
+    ] == [CLAUDE, LOCAL]
+    everything_permitted = make_rules(CLAUDE, LOCAL, confidential=[CLAUDE, LOCAL])
+    assert not_permitted_for_confidential(everything_permitted, TEST_CATALOG, settings, TOOLS) == []
+
+
+def test_model_without_tools_usable_when_no_capability_required() -> None:
+    """AC-69 (FR-42, FR-54), unit part: the local model declared without tool calls is usable, and
+    chosen, for an agent that requires no capability (the RAG agent), in a confidential scope where
+    it is permitted; it is not for an agent that requires tools (`assistant`). On the test entry
+    and on the REAL catalog entry of the platform."""
+    for catalog, local in ((TEST_CATALOG, NO_TOOLS), (PLATFORM_CATALOG, "ollama:qwen3:1.7b")):
+        assert "tools" not in catalog.require(local).capabilities
+        model_rules = make_rules(CLAUDE, local, confidential=[local])
+        settings = settings_for_tests(ollama_base_url="http://127.0.0.1:11434")
+        assistant = AGENTS["assistant"].required_capabilities
+
+        for_rag = usable_models(model_rules, catalog, settings, NONE_REQUIRED, **CONFIDENTIAL)
+        for_assistant = usable_models(model_rules, catalog, settings, assistant, **CONFIDENTIAL)
+
+        assert [entry.id for entry in for_rag] == [local]
+        assert for_assistant == []
+        for requested in (local, None):
+            chosen = decide(
+                rules=make_rules(CLAUDE, local, default=local, confidential=[local]),
+                catalog=catalog,
+                settings=settings,
+                required=NONE_REQUIRED,
+                requested_model_id=requested,
+                conversation_model_id=None,
+                confidential=True,
+            )
+            assert chosen == catalog.require(local)
+        refused = decide(
+            rules=model_rules,
+            catalog=catalog,
+            settings=settings,
+            required=assistant,
+            requested_model_id=local,
+            conversation_model_id=None,
+            confidential=True,
+        )
+        assert refused == refusal("model_not_allowed", local)

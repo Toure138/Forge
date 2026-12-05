@@ -62,33 +62,71 @@ CLAUDE = "anthropic:claude-opus-5-5"
 GEMINI = "google_genai:gemini-test"
 
 
+def rules_body(
+    allowed: list[str], default: str | None, confidential: list[str] | None = None, **extra: Any
+) -> dict[str, Any]:
+    """A body of `PUT /organization/models`; `None` leaves a field out."""
+    body: dict[str, Any] = {"allowed_model_ids": allowed}
+    if default is not None:
+        body["default_model_id"] = default
+    body["confidential_model_ids"] = [] if confidential is None else confidential
+    return body | extra
+
+
 @pytest.mark.parametrize(
     ("body", "expected_error"),
     [
         pytest.param(
-            {"allowed_model_ids": [CLAUDE], "default_model_id": CLAUDE, "temperature": 0.5},
+            rules_body([CLAUDE], CLAUDE, temperature=0.5),
             "extra_forbidden",
             id="unknown_field",
         ),
         pytest.param(
-            {"allowed_model_ids": [CLAUDE, GEMINI, CLAUDE], "default_model_id": CLAUDE},
+            rules_body([CLAUDE, GEMINI, CLAUDE], CLAUDE),
             "duplicate",
             id="duplicate",
         ),
         pytest.param(
-            {"allowed_model_ids": [CLAUDE], "default_model_id": GEMINI},
+            rules_body([CLAUDE], GEMINI),
             "default_model_id",
             id="default_outside_allowed",
         ),
         pytest.param(
-            {"allowed_model_ids": [CLAUDE]},
+            rules_body([CLAUDE], None),
             "missing",
             id="missing_default",
         ),
         pytest.param(
-            {"allowed_model_ids": ["not a model id"], "default_model_id": "not a model id"},
+            rules_body(["not a model id"], "not a model id"),
             "string_pattern_mismatch",
             id="invalid_id",
+        ),
+        # Spec 004 (FR-53, RP8): the models permitted for confidential bases, always sent, a
+        # subset of the allowed ones, without duplicates.
+        pytest.param(
+            {"allowed_model_ids": [CLAUDE], "default_model_id": CLAUDE},
+            "confidential_model_ids",
+            id="missing_confidential",
+        ),
+        pytest.param(
+            rules_body([CLAUDE], CLAUDE, [GEMINI]),
+            "confidential_model_ids",
+            id="confidential_outside_allowed",
+        ),
+        pytest.param(
+            rules_body([CLAUDE, GEMINI], CLAUDE, [GEMINI, CLAUDE, GEMINI]),
+            "duplicate",
+            id="confidential_duplicate",
+        ),
+        pytest.param(
+            rules_body([CLAUDE], CLAUDE, ["not a model id"]),
+            "string_pattern_mismatch",
+            id="confidential_invalid_id",
+        ),
+        pytest.param(
+            rules_body([CLAUDE], CLAUDE, None, confidential_model_ids=None),
+            "confidential_model_ids",
+            id="confidential_null",
         ),
     ],
 )
@@ -103,11 +141,12 @@ def test_update_rejects_unknown_fields_duplicates_and_default_outside_allowed(
 
 
 def test_update_accepts_valid_rules() -> None:
-    rules = OrganizationModelsUpdate.model_validate(
-        {"allowed_model_ids": [CLAUDE, GEMINI], "default_model_id": GEMINI}
-    )
+    rules = OrganizationModelsUpdate.model_validate(rules_body([CLAUDE, GEMINI], GEMINI, [GEMINI]))
     assert rules.allowed_model_ids == [CLAUDE, GEMINI]
     assert rules.default_model_id == GEMINI
+    assert rules.confidential_model_ids == [GEMINI]
+    none_permitted = OrganizationModelsUpdate.model_validate(rules_body([CLAUDE], CLAUDE, []))
+    assert none_permitted.confidential_model_ids == []
 
 
 def _ids(count: int) -> list[str]:
@@ -120,9 +159,10 @@ def _ids(count: int) -> list[str]:
 def test_update_bounds_1_to_50(count: int, valid: bool) -> None:
     """FR-10: at least one allowed model, at most 50 (bound of `ck_organizations_model_rules`)."""
     ids = _ids(count)
-    body = {"allowed_model_ids": ids, "default_model_id": ids[0] if ids else CLAUDE}
+    body = rules_body(ids, ids[0] if ids else CLAUDE, ids)
     if valid:
-        assert len(OrganizationModelsUpdate.model_validate(body).allowed_model_ids) == count
+        update = OrganizationModelsUpdate.model_validate(body)
+        assert len(update.allowed_model_ids) == len(update.confidential_model_ids) == count
     else:
         with pytest.raises(ValidationError, match="allowed_model_ids"):
             OrganizationModelsUpdate.model_validate(body)

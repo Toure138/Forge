@@ -42,7 +42,7 @@ const GEMINI: CatalogModel = {
   status: 'available',
 }
 const RULES: OrganizationModels = {
-  models: [{ ...GEMINI, allowed: true, is_default: true }],
+  models: [{ ...GEMINI, allowed: true, is_default: true, confidential: true }],
   providers: [{ provider: 'google_genai', configured: true }],
   default_model_id: GEMINI.id,
 }
@@ -205,19 +205,24 @@ describe('api client', () => {
     setCsrfToken('csrf-1')
     const ids = [OPUS.id, GEMINI.id]
 
-    expect(await updateOrganizationModels(ORG, ids, GEMINI.id)).toEqual(RULES)
+    expect(await updateOrganizationModels(ORG, ids, GEMINI.id, [GEMINI.id])).toEqual(RULES)
 
     const puts = callsTo(spy, 'PUT /api/organization/models')
     expect(puts).toHaveLength(1)
     expect(puts[0].headers.get('X-Organization-Id')).toBe(ORG)
     expect(puts[0].headers.get('X-CSRF-Token')).toBe('csrf-1')
-    expect(puts[0].body).toEqual({ allowed_model_ids: ids, default_model_id: GEMINI.id })
+    // Spec 004 (FR-53, RP8): the models permitted for confidential bases, always sent.
+    expect(puts[0].body).toEqual({
+      allowed_model_ids: ids,
+      default_model_id: GEMINI.id,
+      confidential_model_ids: [GEMINI.id],
+    })
   })
 
   it('updateOrganizationModels throws the refusal code', async () => {
     mockFetch({ 'PUT /api/organization/models': apiError(409, 'model_not_available') })
 
-    await expect(updateOrganizationModels(ORG, [GEMINI.id], GEMINI.id)).rejects.toMatchObject({
+    await expect(updateOrganizationModels(ORG, [GEMINI.id], GEMINI.id, [])).rejects.toMatchObject({
       status: 409,
       code: 'model_not_available',
     })

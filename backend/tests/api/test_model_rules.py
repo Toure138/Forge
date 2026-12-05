@@ -89,6 +89,18 @@ def set_rules(world: World, org: uuid.UUID, allowed: list[str], default: str) ->
     )
 
 
+def confidential_of(world: World, org: uuid.UUID) -> list[str]:
+    rows = world.query(org, "SELECT confidential_model_ids FROM organizations WHERE id = %s", org)
+    assert len(rows) == 1
+    return list(rows[0]["confidential_model_ids"])
+
+
+def set_confidential(world: World, org: uuid.UUID, confidential: list[str]) -> None:
+    world.execute(
+        org, "UPDATE organizations SET confidential_model_ids = %s WHERE id = %s", confidential, org
+    )
+
+
 def rules_of(world: World, org: uuid.UUID) -> dict[str, Any]:
     rows = world.query(
         org, "SELECT allowed_model_ids, default_model_id FROM organizations WHERE id = %s", org
@@ -124,6 +136,7 @@ def test_admin_sees_catalog_with_all_fields(world: World) -> None:
         "status": "available",
         "allowed": True,
         "is_default": True,
+        "confidential": False,  # spec 004, FR-53: its data leave the platform
     }
     assert by_id[NO_TOOLS] == {
         "id": NO_TOOLS,
@@ -138,6 +151,7 @@ def test_admin_sees_catalog_with_all_fields(world: World) -> None:
         "status": "available",
         "allowed": False,
         "is_default": False,
+        "confidential": False,  # not allowed, so not permitted either
     }
     assert by_id[RETIRED]["status"] == "retired"
     for entry in TEST_CATALOG.entries:  # every field of every entry
@@ -150,6 +164,7 @@ def test_admin_sees_catalog_with_all_fields(world: World) -> None:
         assert model["pricing"] == entry.pricing
         assert model["data_destination"] == entry.data_destination
         assert (model["allowed"], model["is_default"]) == (entry.id == CLAUDE, entry.id == CLAUDE)
+        assert model["confidential"] is False  # Acme permits none (Claude only, its default)
     assert body["providers"] == [{"provider": p, "configured": True} for p in PROVIDERS]
     assert body["default_model_id"] == CLAUDE
 
@@ -286,10 +301,18 @@ def test_admin_cannot_read_other_org_rules(world: World) -> None:
 # --- PUT /api/organization/models: allow, remove, set the default (T018) ---
 
 
-def put_rules(client: TestClient, allowed: list[str], default: str) -> httpx.Response:
+def put_rules(
+    client: TestClient, allowed: list[str], default: str, confidential: list[str] | None = None
+) -> httpx.Response:
+    """The whole rules, the models permitted for confidential bases always sent (spec 004, RP8:
+    the body is the authority; none by default)."""
     return client.put(
         "/api/organization/models",
-        json={"allowed_model_ids": allowed, "default_model_id": default},
+        json={
+            "allowed_model_ids": allowed,
+            "default_model_id": default,
+            "confidential_model_ids": confidential or [],
+        },
     )
 
 
@@ -337,12 +360,16 @@ def test_admin_allows_then_sets_default_with_audit(world: World, clock: FakeCloc
             "from_default_model_id": CLAUDE,
             "to_allowed_model_ids": f"{CLAUDE},{GEMINI}",
             "to_default_model_id": CLAUDE,
+            "from_confidential_model_ids": "",
+            "to_confidential_model_ids": "",
         },
         {
             "from_allowed_model_ids": f"{CLAUDE},{GEMINI}",
             "from_default_model_id": CLAUDE,
             "to_allowed_model_ids": f"{CLAUDE},{GEMINI}",
             "to_default_model_id": GEMINI,
+            "from_confidential_model_ids": "",
+            "to_confidential_model_ids": "",
         },
     ]
     assert rules_entries(world, world.globex) == []
@@ -398,7 +425,8 @@ def test_rules_invariants_sequence(world: World) -> None:
     }
 
     for body in (
-        {"allowed_model_ids": [], "default_model_id": GEMINI},
+        {"allowed_model_ids": [], "default_model_id": GEMINI, "confidential_model_ids": []},
+        {"allowed_model_ids": [], "confidential_model_ids": []},
         {"allowed_model_ids": []},
     ):
         removed_last = bob.put("/api/organization/models", json=body)
@@ -453,7 +481,11 @@ def test_admin_cannot_write_other_org_rules(world: World) -> None:
     """AC-16, FR-14: Bob, with Globex as active organization, gets exactly the answer given for an
     organization that does not exist, and Globex's rules are unchanged."""
     bob = world.client_as(world.bob)
-    body = {"allowed_model_ids": [CLAUDE, GEMINI], "default_model_id": GEMINI}
+    body = {
+        "allowed_model_ids": [CLAUDE, GEMINI],
+        "default_model_id": GEMINI,
+        "confidential_model_ids": [],
+    }
 
     other = bob.put("/api/organization/models", json=body, headers={ORG_HEADER: str(world.globex)})
     missing = bob.put(
@@ -467,3 +499,80 @@ def test_admin_cannot_write_other_org_rules(world: World) -> None:
         "default_model_id": CLAUDE,
     }
     assert rules_entries(world, world.globex) == []
+
+
+# --- the models permitted for confidential bases (spec 004, T042: FR-53, FR-71, RP8) ---
+
+
+def test_confidential_must_be_subset_of_allowed(world: World) -> None:
+    """FR-53, RP8: the body is the authority, and its `confidential_model_ids` is always sent, a
+    subset of its allowed models, without duplicates. Otherwise 422, and neither the rules nor the
+    audit log change."""
+    set_rules(world, world.acme, [CLAUDE, LOCAL], CLAUDE)
+    set_confidential(world, world.acme, [LOCAL])
+    bob = world.client_as(world.bob, world.acme)
+    audit_before = world.audit(world.acme)
+
+    refused = {
+        "not_allowed": put_rules(bob, [CLAUDE, LOCAL], CLAUDE, [LOCAL, GEMINI]),
+        "removed_from_allowed_but_kept": put_rules(bob, [CLAUDE], CLAUDE, [LOCAL]),
+        "duplicate": put_rules(bob, [CLAUDE, LOCAL], CLAUDE, [LOCAL, LOCAL]),
+        "missing": bob.put(
+            "/api/organization/models",
+            json={"allowed_model_ids": [CLAUDE], "default_model_id": CLAUDE},
+        ),
+        "null": bob.put(
+            "/api/organization/models",
+            json={
+                "allowed_model_ids": [CLAUDE],
+                "default_model_id": CLAUDE,
+                "confidential_model_ids": None,
+            },
+        ),
+    }
+
+    assert {name: r.status_code for name, r in refused.items()} == dict.fromkeys(refused, 422)
+    assert rules_of(world, world.acme) == {
+        "allowed_model_ids": [CLAUDE, LOCAL],
+        "default_model_id": CLAUDE,
+    }
+    assert confidential_of(world, world.acme) == [LOCAL]
+    assert world.audit(world.acme) == audit_before
+
+
+def test_removed_model_leaves_confidential_list(world: World) -> None:
+    """FR-53 (« un modèle retiré des modèles autorisés perd cette permission »), RP8, and the 500
+    noted after T006: Acme allows Claude and the local model, the local model permitted. Bob
+    removes the local model: 200 (no CheckViolation), it leaves both lists, audited before and
+    after. Allowed again, it is NOT permitted again by the server: the body says what is
+    permitted (the default rule applies to the migration and to a new organization only)."""
+    set_rules(world, world.acme, [CLAUDE, LOCAL], CLAUDE)
+    set_confidential(world, world.acme, [LOCAL])
+    bob = world.client_as(world.bob, world.acme)
+
+    removed = put_rules(bob, [CLAUDE], CLAUDE, [])
+
+    assert removed.status_code == 200, removed.text
+    local = models_by_id(removed.json())[LOCAL]
+    assert (local["allowed"], local["confidential"]) == (False, False)
+    assert rules_of(world, world.acme) == {
+        "allowed_model_ids": [CLAUDE],
+        "default_model_id": CLAUDE,
+    }
+    assert confidential_of(world, world.acme) == []
+    [entry] = rules_entries(world, world.acme)
+    assert entry["details"] == {
+        "from_allowed_model_ids": f"{CLAUDE},{LOCAL}",
+        "from_default_model_id": CLAUDE,
+        "to_allowed_model_ids": CLAUDE,
+        "to_default_model_id": CLAUDE,
+        "from_confidential_model_ids": LOCAL,
+        "to_confidential_model_ids": "",
+    }
+
+    allowed_again = put_rules(bob, [CLAUDE, LOCAL], CLAUDE, [])
+
+    assert allowed_again.status_code == 200, allowed_again.text
+    local = models_by_id(allowed_again.json())[LOCAL]
+    assert (local["allowed"], local["confidential"]) == (True, False)
+    assert confidential_of(world, world.acme) == []

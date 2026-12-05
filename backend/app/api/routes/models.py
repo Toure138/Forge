@@ -1,9 +1,11 @@
 """Model rules of the active organization (`X-Organization-Id`), spec 003.
 
 GET /organization/models  -> the whole catalog with each model's status and the organization's
-                             rules, and the state of each provider (`models:read`)
-PUT /organization/models  -> replace the rules: allow, remove, set the default; audited with the
-                             rules before and after (`models:manage`)
+                             rules (permitted for confidential bases included, spec 004), and the
+                             state of each provider (`models:read`)
+PUT /organization/models  -> replace the rules: allow, remove, set the default, permit for
+                             confidential bases; audited with the rules before and after
+                             (`models:manage`)
 
 No route creates, changes or retires an entry of the catalog (FR-3, AC-3): it is versioned code
 (`app/core/llm/catalog.py`). The rules of another organization are never addressable: the
@@ -58,12 +60,14 @@ def organization_models(
     """The whole catalog (retired entries included, catalog order) with the organization's rules,
     and whether each provider is configured: never any part of a key (FR-27, AC-31)."""
     allowed = set(rules.allowed_model_ids)
+    confidential = set(rules.confidential_model_ids)
     return OrganizationModels(
         models=[
             OrganizationModel(
                 **catalog_model(entry, settings).model_dump(),
                 allowed=entry.id in allowed,
                 is_default=entry.id == rules.default_model_id,
+                confidential=entry.id in confidential,
             )
             for entry in catalog.entries
         ],
@@ -100,11 +104,14 @@ async def update_organization_models(
     clock: ClockDep,
 ) -> OrganizationModels:
     """FR-7, FR-10, FR-11: 409 `model_not_available` when a model added (or a new default) is not
-    available; the change applies from the next request of every member (FR-12)."""
+    available; the change applies from the next request of every member (FR-12). Spec 004
+    (FR-53, RP8): the models permitted for confidential bases are those of the body, nothing
+    more (422 unless they are allowed)."""
     rules = await model_gateway.update_rules(
         db,
         allowed=body.allowed_model_ids,
         default=body.default_model_id,
+        confidential=body.confidential_model_ids,
         catalog=catalog,
         settings=settings,
         now=clock.now(),
