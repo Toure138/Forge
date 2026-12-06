@@ -225,3 +225,104 @@ def test_citations_module_needs_no_model_nor_database() -> None:
         [sys.executable, "-c", code], cwd=BACKEND, capture_output=True, text=True, check=True
     )
     assert out.stdout.strip() == ""
+
+
+# --- After T049: several ids in one pair of brackets ([a1b2c3d4, e5f6a7b8]) ---
+
+
+def _list(*passages: Passage, separator: str = ", ") -> str:
+    return "[" + separator.join(short_id(p.chunk_id) for p in passages) + "]"
+
+
+def test_id_list_in_one_pair_checks_each_id_separately() -> None:
+    """A list of candidates separated by commas (and blanks) in one pair of brackets: each id is
+    checked on its own, with the rules of a single marker; the kept ones come out one marker per
+    citation (`[1][2]`), the others are removed and counted."""
+    p1, p2, deleted = make_passage("un"), make_passage("deux"), make_passage("trois")
+    not_provided = make_passage("quatre")
+    draft = (
+        f"A {_list(p1, p2)}. B {_list(p2, p1, separator=',')}. "
+        f"C {_list(p1, not_provided)}. D [7, {short_id(deleted.chunk_id).upper()} ,  "
+        f"{short_id(p2.chunk_id)}]. E {_list(deleted, not_provided)}."
+    )
+
+    result = verify_citations(draft, [p1, p2, deleted], _all(p1, p2, not_provided))
+
+    assert result.outcome == "answered"
+    assert result.answer == "A [1][2]. B [2][1]. C [1]. D [2]. E."
+    assert [(c.n, c.chunk_id) for c in result.citations] == [(1, p1.chunk_id), (2, p2.chunk_id)]
+    # C: not provided (1); D: [7] and the deleted one (2); E: both (2).
+    assert result.citations_removed == 5
+
+
+def test_id_list_repeating_an_id_shows_it_once() -> None:
+    """The same passage twice in one pair is one citation, shown once in that place."""
+    p1, p2 = make_passage("un"), make_passage("deux")
+
+    result = verify_citations(f"A {_list(p1, p1, p2)}.", [p1, p2], _all(p1, p2))
+
+    assert result.answer == "A [1][2]."
+    assert result.citations_kept == 2
+    assert result.citations_removed == 0
+
+
+def test_id_list_with_any_non_candidate_is_ordinary_text() -> None:
+    """One element that is not a candidate (a word, an empty element, another separator) makes
+    the whole pair ordinary text: nothing in it is kept, removed or counted (RP10)."""
+    p1, p2 = make_passage("un"), make_passage("deux")
+    a, b = short_id(p1.chunk_id), short_id(p2.chunk_id)
+    texts = [
+        f"[{a}, sic]",
+        f"[{a}, ]",
+        f"[, {a}]",
+        f"[{a},, {b}]",
+        f"[{a}; {b}]",
+        f"[{a} {b}]",
+        f"[ {a}, {b}]",
+        f"[{a}, {b} ]",
+        f"[{a}, voir {b}]",
+    ]
+    draft = f"Trois mois {_ref(p1)}. " + " ".join(texts)
+
+    result = verify_citations(draft, [p1, p2], _all(p1, p2))
+
+    assert result.answer == "Trois mois [1]. " + " ".join(texts)
+    assert result.citations_kept == 1
+    assert result.citations_removed == 0
+    assert cited_chunk_ids(" ".join(texts), [p1, p2]) == []
+
+
+def test_id_list_bounds_apply_to_the_whole_pair() -> None:
+    """« At most 40 characters, on one line » bounds the whole pair: four ids (38 characters)
+    are read, five (48) are text, and a list cut by a line break is text."""
+    passages = [make_passage(str(i)) for i in range(5)]
+    four, five = _list(*passages[:4]), _list(*passages)
+    assert len(four) - 2 == 38 and len(five) - 2 == 48
+    split = f"[{short_id(passages[0].chunk_id)},\n{short_id(passages[1].chunk_id)}]"
+
+    result = verify_citations(f"A {four}. B {five}. C {split}", passages, _all(*passages))
+
+    assert result.answer == f"A [1][2][3][4]. B {five}. C {split}"
+    assert result.citations_kept == 4
+    assert result.citations_removed == 0
+
+
+def test_id_list_after_not_found_is_removed_and_counted() -> None:
+    """`[NOT_FOUND]` first: every candidate of a list is removed and counted, the text kept."""
+    p1 = make_passage()
+
+    result = verify_citations(f"[NOT_FOUND] Rien {_list(p1, p1)} [7, 8].", [p1], _all(p1))
+
+    assert (result.outcome, result.answer) == ("not_found", "Rien.")
+    assert result.citations_removed == 4
+
+
+def test_id_list_in_cited_chunk_ids_and_strip() -> None:
+    """The graph asks about each provided id of a list; the history drops a whole list."""
+    p1, p2 = make_passage("un"), make_passage("deux")
+    draft = f"A [7, {short_id(p2.chunk_id)}] B {_list(p1, p2)}"
+
+    assert cited_chunk_ids(draft, [p1, p2]) == [p2.chunk_id, p1.chunk_id]
+    assert strip_citation_markers(f"Trois mois {_list(p1, p2)}, [1, 2]. [sic, 1]") == (
+        "Trois mois,. [sic, 1]"
+    )

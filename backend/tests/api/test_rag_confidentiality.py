@@ -497,3 +497,70 @@ def test_admin_permits_external_model_then_alice_starts_with_claude(kb_world: Wo
     [conversation] = conversations_of(world, world.acme, world.alice)
     assert (str(conversation["id"]), conversation["model_id"]) == (body["thread_id"], CLAUDE)
     assert conversation_bases(world, world.alice, body["thread_id"]) == {world.rh.id}
+
+
+# --- T049: the level is checked again at each message ---
+
+
+def test_level_change_blocks_running_conversation_without_fallback(kb_world: World) -> None:
+    """AC-66 (FR-55, FR-56): Eve talks with Claude about « Contrats » (standard); Carole, its base
+    Owner, makes it confidential; Eve's next message is refused before execution (409
+    `conversation_model_not_confidential`, journaled), no model is called, the local model
+    (permitted for confidential bases) is not substituted, and Eve did not sign in again; the
+    change is in Acme's log. Carole makes it standard again: Eve starts a new conversation with
+    Claude. Eve, a reader, may not change the level herself (refused, unchanged)."""
+    world = kb_world
+    acme_allows_claude_and_local(world)
+    document = world.indexed_document(world.contrats, [PASSAGE])
+    models = FakeModels(by_model={CLAUDE: [cited(document.chunks[0])] * 2, LOCAL: ["Jamais"]})
+    eve = world.client_as(world.eve, world.acme, models=models)
+    carole = world.client_as(world.carole, world.acme)
+    first = rag_run(eve, [world.contrats])
+    assert first.status_code == 200, first.text
+    thread_id = first.json()["thread_id"]
+
+    made_confidential = carole.put(
+        f"/api/knowledge-bases/{world.contrats.id}/level", json={"level": "confidential"}
+    )
+    refused = [
+        rag_run(eve, None, "Et la durée ?", mode=mode, thread_id=thread_id) for mode in MODES
+    ]
+
+    assert made_confidential.status_code == 200, made_confidential.text
+    status, message = REFUSALS["conversation_model_not_confidential"]
+    for response in refused:
+        assert response.status_code == status == 409, response.text
+        assert response.headers["content-type"] == "application/json"
+        assert response.json() == {
+            "code": "conversation_model_not_confidential",
+            "message": message,
+        }
+    assert models.calls == [CLAUDE] and LOCAL not in models.built
+    runs = [e for e in world.audit(world.acme) if e["action"] == "agent.run"]
+    assert [(e["outcome"], e["details"]["model_id"], e["details"].get("reason")) for e in runs] == [
+        ("success", CLAUDE, None),
+        ("denied", CLAUDE, "conversation_model_not_confidential"),
+        ("denied", CLAUDE, "conversation_model_not_confidential"),
+    ]
+    [change] = [e for e in world.audit(world.acme) if e["action"] == "knowledge_base.level_changed"]
+    assert (change["actor_user_id"], change["details"]) == (
+        world.carole.id,
+        {"from_level": "standard", "to_level": "confidential"},
+    )
+    assert eve.get("/api/auth/session").status_code == 200
+
+    back = carole.put(f"/api/knowledge-bases/{world.contrats.id}/level", json={"level": "standard"})
+    again = rag_run(eve, [world.contrats], model_id=CLAUDE)
+    by_eve = eve.put(
+        f"/api/knowledge-bases/{world.contrats.id}/level", json={"level": "confidential"}
+    )
+
+    assert back.status_code == 200, back.text
+    assert again.status_code == 200, again.text
+    assert again.json()["model"] == CLAUDE_REF and again.json()["thread_id"] != thread_id
+    assert models.calls == [CLAUDE, CLAUDE]
+    assert by_eve.status_code == 403, by_eve.text
+    level = world.query(
+        world.acme, "SELECT level FROM knowledge_bases WHERE id = %s", world.contrats.id
+    )
+    assert level == [{"level": "standard"}]

@@ -4,8 +4,12 @@ citations », R5, R6, RP10; FR-44, FR-45, AC-42, AC-52, AC-53).
 A passage given to the model has a short id: the first 8 hexadecimal characters of its chunk's
 UUID. The model cites it in square brackets, `[a1b2c3d4]`. A marker is a bracketed text of at
 most 40 characters on one line; it is a candidate citation when it has the form of a short id
-(case ignored) or of a number of 1 to 3 digits (a frequent form with models). Any other
-bracketed text (« [sic] », the text of a Markdown link) is left as text (RP10).
+(case ignored) or of a number of 1 to 3 digits (a frequent form with models). Since T049, a
+marker may also hold a LIST of such candidates separated by commas (and blanks),
+`[a1b2c3d4, e5f6a7b8]`: each element is checked on its own, with exactly the same rules, and the
+bounds (40 characters, one line) apply to the whole pair of brackets. Any other bracketed text
+(« [sic] », the text of a Markdown link, a list with one element that is not a candidate or an
+empty element) is left as text, whole (RP10).
 
 `verify_citations` is pure (no model, no database; the graph asks the database which passages are
 still citable, and passes the answer in):
@@ -18,7 +22,9 @@ still citable, and passes the answer in):
    passage is still citable (it exists, its document is `indexed`, its base is readable: AC-42);
    every other candidate is removed and counted, each time it appears (AC-52);
 3. the kept citations are renumbered `[1]`, `[2]`… in order of first appearance (a passage cited
-   twice keeps its number);
+   twice keeps its number); a list comes out as one marker per kept citation, `[1][2]` (the form
+   of consecutive single markers: one pattern for the interface), each passage once per list, and
+   disappears with the blanks before it when none of its elements is kept;
 4. no citation kept: outcome `no_source` and an empty answer (the interface shows « Je n'ai pas
    trouvé de source vérifiable pour répondre à cette question », FR-45); else `answered`.
 """
@@ -41,6 +47,8 @@ NOT_FOUND: Final = "[NOT_FOUND]"
 _MARKER: Final = re.compile(rf"[ \t]*\[([^\[\]\r\n]{{1,{MAX_MARKER_LENGTH}}})\]")
 _SHORT_ID: Final = re.compile(r"[0-9a-f]{8}", re.IGNORECASE)
 _NUMBER: Final = re.compile(r"[0-9]{1,3}")
+# Between the elements of a list of candidates: a comma, with blanks around it or not.
+_LIST_SEPARATOR: Final = re.compile(r"[ \t]*,[ \t]*")
 
 Outcome = Literal["answered", "not_found", "no_source"]
 
@@ -65,9 +73,23 @@ def short_id(chunk_id: UUID) -> str:
     return chunk_id.hex[:8]
 
 
+def _is_single_candidate(element: str) -> bool:
+    return bool(_SHORT_ID.fullmatch(element) or _NUMBER.fullmatch(element))
+
+
+def candidates(label: str) -> list[str]:
+    """The candidate citations of the text between brackets, in order (repeats kept): one for a
+    single candidate, several for a list of them separated by commas; none when any element is
+    not a candidate (the whole marker is then ordinary text)."""
+    elements = _LIST_SEPARATOR.split(label)
+    if all(_is_single_candidate(element) for element in elements):
+        return elements
+    return []
+
+
 def is_candidate(label: str) -> bool:
-    """Whether the text between brackets has the form of a citation."""
-    return bool(_SHORT_ID.fullmatch(label) or _NUMBER.fullmatch(label))
+    """Whether the text between brackets has the form of a citation (or of a list of them)."""
+    return bool(candidates(label))
 
 
 def strip_citation_markers(text: str) -> str:
@@ -104,9 +126,10 @@ def cited_chunk_ids(draft: str, provided: Sequence["Passage"]) -> list[UUID]:
     by_id = _by_short_id(provided)
     cited: dict[UUID, None] = {}
     for match in _MARKER.finditer(draft):
-        passage = by_id.get(match.group(1).lower()) if is_candidate(match.group(1)) else None
-        if passage is not None:
-            cited.setdefault(passage.chunk_id)
+        for element in candidates(match.group(1)):
+            passage = by_id.get(element.lower())
+            if passage is not None:
+                cited.setdefault(passage.chunk_id)
     return list(cited)
 
 
@@ -136,7 +159,7 @@ def verify_citations(
     given to the model for this question, `still_citable` the chunk ids still citable now."""
     not_found = _not_found_body(draft)
     if not_found is not None:
-        removed = sum(1 for m in _MARKER.finditer(not_found) if is_candidate(m.group(1)))
+        removed = sum(len(candidates(m.group(1))) for m in _MARKER.finditer(not_found))
         return VerifiedAnswer(strip_citation_markers(not_found), "not_found", [], removed)
 
     by_id = _by_short_id(provided)
@@ -146,18 +169,24 @@ def verify_citations(
 
     def replace(match: re.Match[str]) -> str:
         nonlocal removed
-        label = match.group(1)
-        if not is_candidate(label):
+        elements = candidates(match.group(1))
+        if not elements:
             return match.group(0)
-        passage = by_id.get(label.lower())
-        if passage is None or passage.chunk_id not in still_citable:
-            removed += 1
+        shown: list[int] = []  # the numbers of this marker, each once, in order
+        for element in elements:
+            passage = by_id.get(element.lower())
+            if passage is None or passage.chunk_id not in still_citable:
+                removed += 1
+                continue
+            if passage.chunk_id not in numbers:
+                numbers[passage.chunk_id] = len(numbers) + 1
+                citations.append(_citation(numbers[passage.chunk_id], passage))
+            if numbers[passage.chunk_id] not in shown:
+                shown.append(numbers[passage.chunk_id])
+        if not shown:
             return ""
-        if passage.chunk_id not in numbers:
-            numbers[passage.chunk_id] = len(numbers) + 1
-            citations.append(_citation(numbers[passage.chunk_id], passage))
         blanks = match.group(0)[: match.group(0).index("[")]
-        return f"{blanks}[{numbers[passage.chunk_id]}]"
+        return blanks + "".join(f"[{n}]" for n in shown)
 
     answer = _MARKER.sub(replace, draft).strip()
     if not citations:

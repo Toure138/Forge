@@ -356,6 +356,41 @@ def run_details(
     return details
 
 
+@dataclass(frozen=True)
+class RagRunUsage:
+    """What the usage log keeps of a RAG run (spec 004, FR-67, plan « Journal d'usage »): the
+    bases searched (the readable ones of the conversation) and whether some were not readable any
+    more; for a run that completed, the document of each passage given to the model (in their
+    order), the citations kept and removed, and the outcome. Identifiers and counts only: never
+    the question, the answer, a text nor a name."""
+
+    knowledge_base_ids: Sequence[UUID]
+    partial_access: bool
+    passage_document_ids: Sequence[UUID] | None = None  # None: the run did not complete
+    citations_kept: int = 0
+    citations_removed: int = 0
+    outcome: str | None = None
+
+
+def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
+    """The flat details of `usage`; ids comma-separated, each document once (at most `RAG_TOP_K`,
+    the number of passages)."""
+    details: dict[str, AuditDetailValue] = {
+        "knowledge_base_ids": AUDIT_ID_SEPARATOR.join(str(kb) for kb in usage.knowledge_base_ids),
+        "partial_access": usage.partial_access,
+    }
+    if usage.passage_document_ids is not None:
+        documents = dict.fromkeys(usage.passage_document_ids)
+        details |= {
+            "passages": len(usage.passage_document_ids),
+            "document_ids": AUDIT_ID_SEPARATOR.join(str(document) for document in documents),
+            "citations_kept": usage.citations_kept,
+            "citations_removed": usage.citations_removed,
+            "outcome": usage.outcome,
+        }
+    return details
+
+
 async def record_run(
     engine: AsyncEngine,
     ctx: "OrgContext",
@@ -366,9 +401,14 @@ async def record_run(
     result: RunResult,
     category: ProviderErrorCategory | None,
     now: datetime,
+    rag: RagRunUsage | None = None,
 ) -> None:
     """Journal a run in the active organization's audit log (`agent.run`), AFTER it, in a short
-    transaction of its own: no connection is held while the model answers."""
+    transaction of its own: no connection is held while the model answers. A RAG run adds its
+    usage (`rag_run_details`)."""
+    details = run_details(entry, mode, result, category)
+    if rag is not None:
+        details |= rag_run_details(rag)
     async with organization_transaction(engine, ctx.principal, ctx.organization_id) as db:
         await audit.record(
             db,
@@ -377,5 +417,5 @@ async def record_run(
             now=now,
             target_type="agent",
             target_id=agent,
-            details=run_details(entry, mode, result, category),
+            details=details,
         )

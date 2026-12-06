@@ -339,11 +339,13 @@ def test_other_embedding_model_version_never_returned(kb_world: World) -> None:
     ]
 
 
-@pytest.mark.parametrize("mode", ["search"])  # « rag » is added by T048
+@pytest.mark.parametrize("mode", ["search", "rag"])
 def test_closest_passage_in_forbidden_base_never_leaks(kb_world: World, mode: str) -> None:
     """AC-46 (US-9, FR-37, constitution XI): the embedder puts the passage of « RH » exactly on
     the question, and a passage of the same text in « Ventes » (Globex); Eve, reader of
-    « Contrats » only, searches « Contrats »: only « Contrats » comes out."""
+    « Contrats » only, searches « Contrats » (`search`), or asks the RAG agent on it (`rag`, T048):
+    only « Contrats » comes out, in the results, in the context the fake model receives and in the
+    citations (the fake model cites the passage of « RH » too: removed)."""
     world = kb_world
     secret, allowed = "Salaires du comité de direction", "Grille des salaires publique"
     embedder = FakeEmbedder(
@@ -354,16 +356,37 @@ def test_closest_passage_in_forbidden_base_never_leaks(kb_world: World, mode: st
         }
     )
     kept = world.indexed_document(world.contrats, [allowed], embedder=embedder)
-    world.indexed_document(world.rh, [secret], embedder=embedder)
+    forbidden = world.indexed_document(world.rh, [secret], embedder=embedder)
     world.indexed_document(world.ventes, [secret], embedder=embedder)
 
-    response = searcher(world, world.eve, embedder=embedder).post(
-        SEARCH, json=body([world.contrats], limit=20)
+    if mode == "search":
+        response = searcher(world, world.eve, embedder=embedder).post(
+            SEARCH, json=body([world.contrats], limit=20)
+        )
+
+        assert response.status_code == 200, response.text
+        hits = response.json()["hits"]
+        assert [(hit["chunk_id"], hit["text"]) for hit in hits] == [(str(kept.chunks[0]), allowed)]
+        assert secret not in response.text
+        return
+
+    draft = f"Grille [{kept.chunks[0].hex[:8]}], salaires [{forbidden.chunks[0].hex[:8]}]."
+    models = FakeModels(default=[draft])
+    response = searcher(world, world.eve, embedder=embedder, models=models).post(
+        "/api/agents/rag/invoke",
+        json={"message": QUESTION, "knowledge_base_ids": [str(world.contrats.id)]},
     )
 
     assert response.status_code == 200, response.text
-    hits = response.json()["hits"]
-    assert [(hit["chunk_id"], hit["text"]) for hit in hits] == [(str(kept.chunks[0]), allowed)]
+    rag = response.json()["rag"]
+    assert [(c["chunk_id"], c["text"]) for c in rag["citations"]] == [
+        (str(kept.chunks[0]), allowed)
+    ]
+    assert response.json()["output"] == "Grille [1], salaires."
+    [given] = models.received
+    context = " ".join(str(message.content) for message in given)
+    assert allowed in context
+    assert secret not in context and forbidden.chunks[0].hex[:8] not in context
     assert secret not in response.text
 
 

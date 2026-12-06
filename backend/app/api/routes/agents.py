@@ -26,9 +26,15 @@ of the direct search (422 of validation). Start: agent known -> question -> base
 -> rules -> decide -> refusal journaled, OR connection released, question embedded by the injected
 embedder (503 `embedding_model_unavailable`, journaled `agent.run` too) -> conversation and its
 bases created (short transaction) -> graph built and run inside the error handling, with a
-`RagContext` bound to the organization, the user, the bases and the vector. Until T049 and T050,
-a next message and a stream of the RAG agent are refused (501 `not_implemented`) before any
-conversation is created and any model is called.
+`RagContext` bound to the organization, the user, the bases and the vector -> the exchange
+appended to the conversation's memory (short transaction; references of the citations, never a
+passage text) -> usage log entry with the RAG details (FR-67) -> `RunResponse.rag`. Next message
+(FR-46, FR-47, FR-56): the conversation's bases are fixed (409
+`conversation_knowledge_bases_fixed` for another set), the scope is recomputed (the bases readable
+now; partial access reported; none -> 409 `no_readable_knowledge_base`), the level checked again
+(409 `conversation_model_not_confidential`, no other model), and the last
+`RAG_HISTORY_TURNS` turns are sent back without their markers. Until T050, a stream of the RAG
+agent is refused (501 `not_implemented`) before any conversation is created and any model called.
 
 GET  /agents                -> the agents (name, description)
 GET  /agents/{name}/models  -> the models usable for this agent in the active organization
@@ -55,9 +61,9 @@ exception's text. Any other exception is an agent error: 500 `agent_error`, or
 import json
 import logging
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 from uuid import UUID
 
 import anyio
@@ -79,12 +85,18 @@ from app.core.errors import ApiError
 from app.core.llm import Catalog, ModelEntry, ProviderErrorCategory, classify_provider_error
 from app.db.context import RequestDb, RequestDbDep, organization_transaction
 from app.ingestion.embedder import Embedder
-from app.schemas.agents import AgentInfo, RunRequest, RunResponse
+from app.schemas.agents import AgentInfo, PartialAccess, RagResult, RunRequest, RunResponse
 from app.schemas.audit import AuditDetailValue
 from app.schemas.models import ModelRef, UsableModels
 from app.schemas.search import MAX_SEARCH_KNOWLEDGE_BASES, SearchQuery
 from app.services import audit, conversations, knowledge_bases, model_gateway, search
-from app.services.model_gateway import ModelRefusal, RefusalCode, RunMode, RunResult
+from app.services.model_gateway import (
+    ModelRefusal,
+    RagRunUsage,
+    RefusalCode,
+    RunMode,
+    RunResult,
+)
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 logger = logging.getLogger("forge.agents")
@@ -118,7 +130,7 @@ REFUSALS: dict[RefusalCode, tuple[int, str]] = {
         "No model is usable for this agent in your organization. Contact an administrator.",
     ),
     # Spec 004 (FR-54, FR-56, plan P14): a scope holding a confidential knowledge base (the RAG
-    # agent; `conversation_model_not_confidential` comes with its next message, T049).
+    # agent; `conversation_model_not_confidential` for its next message).
     "model_not_confidential": (
         403,
         "This model is not permitted for confidential knowledge bases in your organization.",
@@ -184,12 +196,47 @@ def knowledge_bases_not_supported() -> ApiError:
     )
 
 
+def conversation_knowledge_bases_fixed() -> ApiError:
+    return ApiError(
+        409,
+        "conversation_knowledge_bases_fixed",
+        "The knowledge bases of a conversation cannot be changed. Start a new conversation.",
+    )
+
+
+def no_readable_knowledge_base() -> ApiError:
+    return ApiError(
+        409,
+        "no_readable_knowledge_base",
+        "You can no longer read any knowledge base of this conversation.",
+    )
+
+
 @dataclass(frozen=True)
 class KnowledgeBaseScope:
-    """The bases of a RAG request, all readable by the user, and whether one is confidential."""
+    """The bases of a RAG request that the user can read (those searched), whether one is
+    confidential, and how many bases the conversation has (more than the readable ones: partial
+    access, FR-47)."""
 
     knowledge_base_ids: list[UUID]
     confidential: bool
+    total: int
+
+    @property
+    def partial_access(self) -> PartialAccess | None:
+        readable = len(self.knowledge_base_ids)
+        return PartialAccess(readable=readable, total=self.total) if readable < self.total else None
+
+
+def _check_knowledge_base_ids(knowledge_base_ids: list[UUID] | None, settings: Settings) -> None:
+    """1 to `max_knowledge_bases` distinct bases (422 `knowledge_bases_required`), before any is
+    read."""
+    if (
+        knowledge_base_ids is None
+        or not 1 <= len(knowledge_base_ids) <= max_knowledge_bases(settings)
+        or len(set(knowledge_base_ids)) != len(knowledge_base_ids)
+    ):
+        raise knowledge_bases_required(settings)
 
 
 async def _knowledge_base_scope(
@@ -212,14 +259,14 @@ async def _knowledge_base_scope(
         if knowledge_base_ids is not None:
             raise knowledge_bases_not_supported()
         return None
-    if (
-        knowledge_base_ids is None
-        or not 1 <= len(knowledge_base_ids) <= max_knowledge_bases(settings)
-        or len(set(knowledge_base_ids)) != len(knowledge_base_ids)
-    ):
-        raise knowledge_bases_required(settings)
+    _check_knowledge_base_ids(knowledge_base_ids, settings)
+    assert knowledge_base_ids is not None
     bases = await knowledge_bases.require_readable(db, ctx, knowledge_base_ids, now=now)
-    return KnowledgeBaseScope(list(knowledge_base_ids), knowledge_bases.confidential_scope(bases))
+    return KnowledgeBaseScope(
+        list(knowledge_base_ids),
+        knowledge_bases.confidential_scope(bases),
+        total=len(knowledge_base_ids),
+    )
 
 
 def _report_failure(
@@ -311,13 +358,17 @@ async def list_agent_models(
 
 @dataclass(frozen=True)
 class RagRun:
-    """What a RAG run needs besides its model (spec 004): the question (stripped), the bases of
-    the conversation, the vector of the question and the embedding model that made it."""
+    """What a RAG run needs besides its model (spec 004): the question (stripped), the bases
+    searched (those of the conversation the user can read now), the vector of the question and
+    the embedding model that made it, the past turns sent to the model, and the partial access
+    (None when every base of the conversation is readable)."""
 
     question: str
     knowledge_base_ids: list[UUID]
     vector: list[float]
     embedding_model_id: str
+    history: list[tuple[str, str]] = field(default_factory=list)
+    partial_access: PartialAccess | None = None
 
 
 @dataclass(frozen=True)
@@ -331,30 +382,84 @@ class PreparedRun:
     rag: RagRun | None = None
 
 
-def _refusal_details(
-    refusal: ModelRefusal, catalog: Catalog, mode: RunMode
+def _run_refusal_details(
+    model_id: str | None, catalog: Catalog, mode: RunMode, reason: str
 ) -> dict[str, AuditDetailValue]:
     """Flat details of a refused run: ids from the catalog or closed lists, and at most the
     requested `model_id`, bounded by the `ModelId` pattern. Never any content (FR-29)."""
-    entry = catalog.get(refusal.model_id) if refusal.model_id is not None else None
+    entry = catalog.get(model_id) if model_id is not None else None
     return {
-        "model_id": refusal.model_id,
+        "model_id": model_id,
         "provider": entry.provider if entry is not None else None,
         "mode": mode,
         "result": "refused",
-        "reason": refusal.code,
+        "reason": reason,
     }
 
 
+def _refusal_details(
+    refusal: ModelRefusal, catalog: Catalog, mode: RunMode
+) -> dict[str, AuditDetailValue]:
+    return _run_refusal_details(refusal.model_id, catalog, mode, refusal.code)
+
+
+async def _conversation_scope(
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    knowledge_base_ids: list[UUID] | None,
+    *,
+    model_id: str,
+    catalog: Catalog,
+    clock: Clock,
+    name: str,
+    mode: RunMode,
+) -> KnowledgeBaseScope:
+    """The scope of a next message of a RAG conversation (FR-46, FR-47, FR-8), recomputed at
+    each message: the conversation's bases (fixed: a request that names another set is refused,
+    409 `conversation_knowledge_bases_fixed`) that the user can read NOW; none left -> 409
+    `no_readable_knowledge_base`. Both refusals are journaled `agent.run` with the conversation's
+    model, like the refusals of the decision, before any vector and any model."""
+    stored = await conversations.knowledge_bases_of(db, conversation_id)
+    if knowledge_base_ids is not None and set(knowledge_base_ids) != set(stored):
+        await _refuse_run(
+            db, conversation_knowledge_bases_fixed(), model_id, catalog, clock, name, mode
+        )
+    readable = await knowledge_bases.readable_now(db, ctx, stored)
+    if not readable:
+        await _refuse_run(db, no_readable_knowledge_base(), model_id, catalog, clock, name, mode)
+    return KnowledgeBaseScope(
+        [base.knowledge_base_id for base in readable],
+        knowledge_bases.confidential_scope(readable),
+        total=len(stored),
+    )
+
+
+async def _refuse_run(
+    db: RequestDb,
+    error: ApiError,
+    model_id: str,
+    catalog: Catalog,
+    clock: Clock,
+    name: str,
+    mode: RunMode,
+) -> NoReturn:
+    await db.record_denial(
+        error,
+        action="agent.run",
+        now=clock.now(),
+        target_type="agent",
+        target_id=name,
+        details=_run_refusal_details(model_id, catalog, mode, error.code),
+    )
+
+
 def not_implemented(message: str) -> ApiError:
-    """A path of the RAG agent that is not there yet (T049: next message; T050: stream), refused
-    before any conversation is created and any model is called (plan, « Note après T047 »)."""
+    """A path of the RAG agent that is not there yet (T050: stream), refused before any
+    conversation is created and any model is called (plan, « Note après T047 »)."""
     return ApiError(501, "not_implemented", message)
 
 
-RAG_FOLLOW_UP_NOT_IMPLEMENTED = (
-    "Continuing a conversation with this agent is not available yet. Start a new conversation."
-)
 RAG_STREAM_NOT_IMPLEMENTED = "Streaming is not available yet for this agent."
 
 # The question of a RAG run has the bound of the direct search (decision after T045).
@@ -441,23 +546,43 @@ async def _prepare(
     Spec 004, the RAG agent (FR-46, FR-54): agent known -> question (`_rag_question`) -> bases
     (`_knowledge_base_scope`) -> rules -> `decide(…, confidential)` -> refusal journaled, OR the
     connection released, then the question embedded (503 journaled) -> the conversation and its
-    bases created in a short transaction. Until T049 and T050, a next message or a stream is
-    refused (501) before anything is created."""
+    bases created in a short transaction. Its next message (T049; FR-46, FR-47, FR-56): question
+    -> the set of bases, if given, well formed (422) -> the conversation (404) -> its scope,
+    recomputed (`_conversation_scope`: 409 if another set is named or no base is readable any
+    more) -> its last turns -> rules -> `decide(…, conversation's model, confidential)` (409
+    `conversation_model_not_confidential`, no other model) -> released -> embedded. Until T050, a
+    stream is refused (501) once embedded, before anything is created."""
     spec = _agent_spec(request, name)
     settings: Settings = request.app.state.settings
     catalog: Catalog = request.app.state.catalog
     question = body.message
-    if spec.uses_knowledge_bases:
-        if body.thread_id is not None:
-            raise not_implemented(RAG_FOLLOW_UP_NOT_IMPLEMENTED)
-        question = _rag_question(body.message)
-    scope = await _knowledge_base_scope(
-        db, ctx, spec, body.knowledge_base_ids, settings, clock.now()
-    )
-    rules = await model_gateway.read_rules(db)
+    history: list[tuple[str, str]] = []
     conversation_model_id: str | None = None
-    if body.thread_id is not None:
+    if spec.uses_knowledge_bases:
+        question = _rag_question(body.message)
+    if spec.uses_knowledge_bases and body.thread_id is not None:
+        if body.knowledge_base_ids is not None:
+            _check_knowledge_base_ids(body.knowledge_base_ids, settings)
         thread_id, conversation_model_id = await conversations.find(db, body.thread_id, name)
+        scope: KnowledgeBaseScope | None = await _conversation_scope(
+            db,
+            ctx,
+            thread_id,
+            body.knowledge_base_ids,
+            model_id=conversation_model_id,
+            catalog=catalog,
+            clock=clock,
+            name=name,
+            mode=mode,
+        )
+        history = await conversations.history(db, thread_id, settings.rag_history_turns)
+    else:
+        scope = await _knowledge_base_scope(
+            db, ctx, spec, body.knowledge_base_ids, settings, clock.now()
+        )
+        if body.thread_id is not None:
+            thread_id, conversation_model_id = await conversations.find(db, body.thread_id, name)
+    rules = await model_gateway.read_rules(db)
     decision = model_gateway.decide(
         rules=rules,
         catalog=catalog,
@@ -488,12 +613,20 @@ async def _prepare(
     vector = await _embed_rag_question(request, ctx, clock, name, mode, decision, question)
     if mode == "stream":
         raise not_implemented(RAG_STREAM_NOT_IMPLEMENTED)
-    engine: AsyncEngine = request.app.state.engine
-    async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
-        thread_id = await conversations.create(
-            tx, name, decision.id, clock.now(), knowledge_base_ids=scope.knowledge_base_ids
-        )
-    rag = RagRun(question, scope.knowledge_base_ids, vector, _embedder(request).model_id)
+    if body.thread_id is None:
+        engine: AsyncEngine = request.app.state.engine
+        async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
+            thread_id = await conversations.create(
+                tx, name, decision.id, clock.now(), knowledge_base_ids=scope.knowledge_base_ids
+            )
+    rag = RagRun(
+        question,
+        scope.knowledge_base_ids,
+        vector,
+        _embedder(request).model_id,
+        history=history,
+        partial_access=scope.partial_access,
+    )
     return PreparedRun(decision, thread_id, _config(ctx, thread_id), rag)
 
 
@@ -538,9 +671,11 @@ async def _record_run(
     mode: RunMode,
     result: RunResult,
     category: ProviderErrorCategory | None = None,
+    rag: RagRunUsage | None = None,
 ) -> None:
-    """The usage log entry of a run (FR-29), after it. A failure to write it is logged, and does
-    not take the user's answer away (the model already answered)."""
+    """The usage log entry of a run (FR-29; spec 004, FR-67: with the usage of a RAG run), after
+    it. A failure to write it is logged, and does not take the user's answer away (the model
+    already answered)."""
     engine: AsyncEngine = request.app.state.engine
     try:
         await model_gateway.record_run(
@@ -552,6 +687,7 @@ async def _record_run(
             result=result,
             category=category,
             now=clock.now(),
+            rag=rag,
         )
     except Exception:
         logger.exception(
@@ -568,6 +704,76 @@ def _failure_result(category: ProviderErrorCategory | None) -> RunResult:
     return "agent_error" if category is None else "provider_error"
 
 
+async def _fail_invoke(
+    exc: Exception,
+    ctx: OrgContext,
+    request: Request,
+    clock: Clock,
+    name: str,
+    entry: ModelEntry,
+    rag: RagRunUsage | None = None,
+) -> ApiError:
+    """A run of `invoke` failed: logged, journaled, and the error to raise. No other model is
+    tried (FR-19): the failure is reported as it is."""
+    category = _report_failure(ctx, name, "invoke", entry, exc)
+    await _record_run(
+        ctx, request, clock, name, entry, "invoke", _failure_result(category), category, rag
+    )
+    if category is not None:
+        return ApiError(503, "model_unavailable", MODEL_UNAVAILABLE_MESSAGE)
+    return ApiError(500, "agent_error", AGENT_ERROR_MESSAGE)
+
+
+async def _invoke_rag(
+    name: str, ctx: OrgContext, clock: Clock, request: Request, run: PreparedRun, rag: RagRun
+) -> RunResponse:
+    """A RAG run (plan « Après le graphe »): the graph, built inside the error handling, runs with
+    the past turns and a `RagContext` (no connection held while the model answers); then the
+    exchange is appended to the conversation's memory, without any passage text, in a short
+    transaction; then the usage log entry (FR-67). The answer is the verified one."""
+    scope = RagRunUsage(rag.knowledge_base_ids, partial_access=rag.partial_access is not None)
+    try:
+        agent = _registry(request).get(name, run.entry)
+        state = await agent.ainvoke(
+            {"question": rag.question, "history": rag.history},
+            config=run.config,
+            context=_rag_context(request, ctx, rag),
+        )
+        engine: AsyncEngine = request.app.state.engine
+        async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
+            message_id = await conversations.append_exchange(
+                tx,
+                run.thread_id,
+                question=rag.question,
+                answer=state["answer"],
+                outcome=state["outcome"],
+                citations=state["citations"],
+                partial_access=rag.partial_access,
+                now=clock.now(),
+            )
+    except Exception as exc:
+        raise await _fail_invoke(exc, ctx, request, clock, name, run.entry, scope) from None
+    usage = replace(
+        scope,
+        passage_document_ids=[passage.document_id for passage in state.get("passages", [])],
+        citations_kept=len(state["citations"]),
+        citations_removed=state["citations_removed"],
+        outcome=state["outcome"],
+    )
+    await _record_run(ctx, request, clock, name, run.entry, "invoke", "completed", rag=usage)
+    return RunResponse(
+        thread_id=run.thread_id,
+        output=state["answer"],
+        model=model_ref(run.entry),
+        rag=RagResult(
+            outcome=state["outcome"],
+            citations=state["citations"],
+            partial_access=rag.partial_access,
+            message_id=message_id,
+        ),
+    )
+
+
 @router.post("/{name}/invoke", name="invoke_agent", response_model=RunResponse)
 async def invoke(
     name: str,
@@ -580,33 +786,18 @@ async def invoke(
     # Committed and connection released by `_prepare` before the model runs: no connection held,
     # no row (session, conversation) locked while it answers.
     run = await _prepare(name, body, ctx, db, clock, request, "invoke")
+    if run.rag is not None:
+        return await _invoke_rag(name, ctx, clock, request, run, run.rag)
     try:
         # Built inside the error handling: a graph that cannot be built for the decided model is
         # an agent error, logged and journaled like any other (review m2).
         agent = _registry(request).get(name, run.entry)
-        if run.rag is not None:
-            # A new RAG conversation: no history yet; the answer is the verified one (T048 writes
-            # the conversation's messages and returns `rag`).
-            state = await agent.ainvoke(
-                {"question": run.rag.question, "history": []},
-                config=run.config,
-                context=_rag_context(request, ctx, run.rag),
-            )
-            output = str(state["answer"])
-        else:
-            result = await agent.ainvoke(
-                {"messages": [{"role": "user", "content": body.message}]}, config=run.config
-            )
-            output = _text(result["messages"][-1])
-    except Exception as exc:
-        # No other model is tried (FR-19): the failure is reported as it is.
-        category = _report_failure(ctx, name, "invoke", run.entry, exc)
-        await _record_run(
-            ctx, request, clock, name, run.entry, "invoke", _failure_result(category), category
+        result = await agent.ainvoke(
+            {"messages": [{"role": "user", "content": body.message}]}, config=run.config
         )
-        if category is not None:
-            raise ApiError(503, "model_unavailable", MODEL_UNAVAILABLE_MESSAGE) from None
-        raise ApiError(500, "agent_error", AGENT_ERROR_MESSAGE) from None
+        output = _text(result["messages"][-1])
+    except Exception as exc:
+        raise await _fail_invoke(exc, ctx, request, clock, name, run.entry) from None
     await _record_run(ctx, request, clock, name, run.entry, "invoke", "completed")
     return RunResponse(thread_id=run.thread_id, output=output, model=model_ref(run.entry))
 

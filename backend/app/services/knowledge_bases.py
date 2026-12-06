@@ -178,6 +178,38 @@ async def require_readable(
     ]
 
 
+async def readable_now(
+    db: RequestDb, ctx: OrgContext, knowledge_base_ids: Sequence[UUID]
+) -> list[KbContext]:
+    """Of `knowledge_base_ids`, the bases the user can read NOW (`kb:read` through a base
+    membership, read at this request: FR-8, FR-47), in the order given. A base deleted, of
+    another organization, no longer shared, or that an Owner or Admin of the organization only
+    administers, is left out without any refusal: the scope of a RAG conversation's next message
+    is recomputed, not requested (the route refuses when none is left)."""
+    readable: list[KbContext] = []
+    for knowledge_base_id in knowledge_base_ids:
+        row = await find_with_role(
+            db, ctx.organization_id, knowledge_base_id, ctx.principal.user_id
+        )
+        if row is None or row.role is None:
+            continue
+        role = KnowledgeBaseRole(row.role)
+        if kb_access(ctx.permissions, role, "kb:read", administer=False) != "member":
+            continue
+        readable.append(
+            KbContext(
+                org=ctx,
+                knowledge_base_id=row.id,
+                name=row.name,
+                level=row.level,
+                role=role,
+                permissions=kb_permissions_for(role),
+                access="member",
+            )
+        )
+    return readable
+
+
 CONFIDENTIAL_LEVEL: Final = "confidential"
 
 

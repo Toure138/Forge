@@ -22,6 +22,7 @@ from app.agents.rag.prompts import (
     RAG_PROMPT_VERSION,
     REMINDER,
     SYSTEM_PROMPT,
+    UNANSWERED_ANSWER,
     build_messages,
     passage_location,
 )
@@ -231,14 +232,32 @@ def test_only_current_passages_are_sent() -> None:
     assert old.text not in content
 
 
+def test_empty_past_answer_is_sent_as_a_fixed_text() -> None:
+    """Plan « Conversations et mémoire » (T049): a past answer that showed nothing (`no_source`,
+    `no_documents`: stored empty; or markers only) is sent back as a fixed text, never empty."""
+    history = [("Q1 ?", ""), ("Q2 ?", "[a1b2c3d4]"), ("Q3 ?", "Trois [1].")]
+
+    messages = build_messages("Q4 ?", history, [make_passage()])
+
+    assert [m.content for m in messages[2:7:2]] == [UNANSWERED_ANSWER, UNANSWERED_ANSWER, "Trois."]
+
+
 # The prompt's texts, fingerprinted: changing them without a new `RAG_PROMPT_VERSION` fails here
-# (a changed prompt is a new version, plan « Prompt système »).
-PROMPT_FINGERPRINT = "5efb072fae276797c601edb48674095b852017bfa1ef3f1d78bc925166c2cf3b"
+# (a changed prompt is a new version, plan « Prompt système »). `UNANSWERED_ANSWER` joined them in
+# T049, under `rag-v1`, before any run of the version on a real model (plan, « Note après T049 »).
+PROMPT_FINGERPRINT = "22b3377e5e2e430184efc41e3aa16f9e65c27c778299920000b9b2f845e1d250"
 
 
 def test_prompt_version_is_rag_v1() -> None:
     assert RAG_PROMPT_VERSION == "rag-v1"
     texts = "\0".join(
-        (SYSTEM_PROMPT, DATA_PREAMBLE, REMINDER, prompts.DATA_TEMPLATE, prompts.PASSAGE_TEMPLATE)
+        (
+            SYSTEM_PROMPT,
+            DATA_PREAMBLE,
+            REMINDER,
+            prompts.DATA_TEMPLATE,
+            prompts.PASSAGE_TEMPLATE,
+            UNANSWERED_ANSWER,
+        )
     )
     assert hashlib.sha256(texts.encode()).hexdigest() == PROMPT_FINGERPRINT

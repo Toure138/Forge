@@ -38,6 +38,7 @@ from tests.conftest import RequestDbFactory
 from tests.factories import KnowledgeBase, Person, World
 from tests.fakes import files, zips
 from tests.fakes.encrypted_pdf import encrypted_pdf
+from tests.fakes.models import FakeModels
 from tests.fakes.reader import FakeReader
 from tests.ingestion.conftest import run_worker_until_idle
 
@@ -370,17 +371,21 @@ def test_delete_is_real_and_immediate(kb_world: World) -> None:
     read as `forge_app` and as `forge_worker`, its download and a second deletion answer as a
     document that does not exist, and `document.deleted` is audited by id, type and size, never by
     name. A pending document (with its job) is deleted the same way; the other documents stay.
-    T040: D came out of the direct search before, never after (AC-40, search side)."""
+    T040: D came out of the direct search before, never after (AC-40, search side). T048: after,
+    D is in no RAG conversation either: neither in the context the model receives nor in the
+    citations, even when the model cites D's passages (AC-40, RAG side)."""
     world = kb_world
     content = files.pdf(43)
-    d = world.indexed_document(
+    d_document = world.indexed_document(
         world.contrats,
         ["Clause Zorglub de confidentialité", "Pénalités Zorglub"],
         name="Contrat-Zorglub.pdf",
         content=content,
-    ).id
+    )
+    d = d_document.id
     pending = world.document(world.contrats, "Annexe-Zorglub.docx", content=files.docx(43))
-    kept = world.indexed_document(world.contrats, ["Autre contrat"], name="autre.pdf").id
+    kept_document = world.indexed_document(world.contrats, ["Autre contrat"], name="autre.pdf")
+    kept = kept_document.id
     for document in (d, pending, kept):
         world.original(document)
     assert world.store is not None
@@ -411,6 +416,18 @@ def test_delete_is_real_and_immediate(kb_world: World) -> None:
     assert searched.status_code == 200, searched.text
     assert [hit["document_id"] for hit in searched.json()["hits"]] == [str(kept)]
     assert "Zorglub" not in searched.text
+    cites = " ".join(f"[{chunk.hex[:8]}]" for chunk in (*d_document.chunks, *kept_document.chunks))
+    models = FakeModels(default=[f"Clause {cites}."])
+    asked = world.client_as(world.carole, world.acme, models=models).post(
+        "/api/agents/rag/invoke",
+        json={"message": "Quelle clause ?", "knowledge_base_ids": [str(world.contrats.id)]},
+    )
+    assert asked.status_code == 200, asked.text
+    assert [c["document_id"] for c in asked.json()["rag"]["citations"]] == [str(kept)]
+    assert asked.json()["output"] == "Clause [1]."
+    [given] = models.received
+    assert not any("Zorglub" in str(message.content) for message in given)
+    assert "Zorglub" not in asked.text and str(d) not in asked.text
 
     kb = str(world.contrats.id)
     deletions = [e for e in entries_since(world, world.acme, before) if e[1] == "document.deleted"]

@@ -241,7 +241,8 @@ export interface AgentInfo {
  * existing one, omit it or give the conversation's own model (409 `conversation_model_fixed`).
  * `knowledge_base_ids` (spec 004, FR-46): the bases of a NEW conversation with the RAG agent, 1 to
  * 10 distinct readable ones (422 `knowledge_bases_required`), refused for any other agent (422
- * `knowledge_bases_not_supported`). For the RAG agent, `message` is 1 to 2 000 characters once
+ * `knowledge_bases_not_supported`); for a next message, omit it or give the same set (409
+ * `conversation_knowledge_bases_fixed`). For the RAG agent, `message` is 1 to 2 000 characters once
  * its surrounding blanks are stripped (422 of validation, like the direct search).
  */
 export interface RunRequest {
@@ -269,7 +270,7 @@ export interface RunResponse {
   output: string
   /** The conversation's model, fixed for its whole life. */
   model: ModelRef
-  /** The RAG agent's result; null for `assistant` (and, until T048, for `rag` too). */
+  /** The RAG agent's result; null for `assistant`. */
   rag: RagResult | null
 }
 

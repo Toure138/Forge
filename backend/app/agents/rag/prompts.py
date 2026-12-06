@@ -5,7 +5,8 @@ Messages, in this order:
 
 1. `SystemMessage(SYSTEM_PROMPT)`: the security instructions, always first;
 2. per past turn, `HumanMessage(question)` then `AIMessage(answer)`, the answer without its
-   citation markers (a past `[2]` would point to a passage of another question);
+   citation markers (a past `[2]` would point to a passage of another question); a past answer
+   that is empty (`no_source`, `no_documents`) is sent as `UNANSWERED_ANSWER`;
 3. ONE last `HumanMessage`: a short preamble, the data zone `<documents>` holding the passages of
    the CURRENT question only (FR-62), the question, then a reminder of the instructions.
 
@@ -56,6 +57,10 @@ DATA_TEMPLATE: Final = (
     "{preamble}\n<documents>\n{passages}\n</documents>\n<question>\n{question}\n</question>\n"
     "{reminder}"
 )
+
+# A past answer that showed nothing (`no_source`, `no_documents`, or `[NOT_FOUND]` alone), as sent
+# back in the history (plan « Conversations et mémoire »; T049).
+UNANSWERED_ANSWER: Final = "(no verifiable answer)"
 
 PASSAGE_TEMPLATE: Final = (
     '<passage id="{id}" document="{document}" location="{location}">\n{text}\n</passage>'
@@ -112,7 +117,7 @@ def build_messages(
     messages: list[BaseMessage] = [SystemMessage(SYSTEM_PROMPT)]
     for past_question, past_answer in history:
         messages.append(HumanMessage(past_question))
-        messages.append(AIMessage(strip_citation_markers(past_answer)))
+        messages.append(AIMessage(strip_citation_markers(past_answer) or UNANSWERED_ANSWER))
     messages.append(
         HumanMessage(
             DATA_TEMPLATE.format(

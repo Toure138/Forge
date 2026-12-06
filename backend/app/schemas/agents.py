@@ -49,8 +49,10 @@ class RunRequest(BaseModel):
         description=(
             "Spec 004 (FR-46): the knowledge bases of a NEW conversation with an agent that uses "
             "them (`rag`): 1 to `RAG_MAX_KNOWLEDGE_BASES` distinct bases readable by the user "
-            "(422 `knowledge_bases_required` otherwise), fixed for the whole conversation. "
-            "Refused for any other agent (422 `knowledge_bases_not_supported`)."
+            "(422 `knowledge_bases_required` otherwise), fixed for the whole conversation: for "
+            "its next messages, omit it or give the same set (409 "
+            "`conversation_knowledge_bases_fixed` otherwise). Refused for any other agent (422 "
+            "`knowledge_bases_not_supported`)."
         ),
     )
 
@@ -77,7 +79,6 @@ class RunResponse(BaseModel):
     thread_id: UUID  # serialized as a string: unchanged on the JSON side
     output: str
     model: ModelRef  # the conversation's model (FR-21)
-    # The RAG agent's result (spec 004); null for `assistant`. Filled from T048 on, when the
-    # conversation's messages are written (until then, null for `rag` too: plan, « Note après
-    # T047 »).
+    # The RAG agent's result (spec 004): its outcome, verified citations, partial access and the
+    # id of the stored answer; null for `assistant`.
     rag: RagResult | None = None

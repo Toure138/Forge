@@ -4,7 +4,8 @@
 `app.core.llm.factory.ModelFactory`, written out here so as not to import the real factory). Each
 entry gets its OWN fake model, which answers with its scripted replies in order, or raises the
 exception scripted for it. `calls` lists the model id of every model turn (so a test knows WHICH
-model answered, AC-19), `built` the id of every model built.
+model answered, AC-19), `built` the id of every model built, `received` the messages of every
+model turn (what the model was given: spec 004, the context of a RAG run).
 
     models = FakeModels(default=["Bonjour"], by_model={"google_genai:gemini-test": ["Salut"]})
     client = world.client_as(world.carole, world.acme, models=models)
@@ -35,6 +36,7 @@ class FakeEntryModel(GenericFakeChatModel):
 
     model_id: str
     _calls: list[str] = PrivateAttr(default_factory=list)
+    _received: list[list[BaseMessage]] = PrivateAttr(default_factory=list)
     _error: BaseException | None = PrivateAttr(default=None)
 
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> "FakeEntryModel":
@@ -49,6 +51,7 @@ class FakeEntryModel(GenericFakeChatModel):
     ) -> ChatResult:
         # One model turn, whether invoked or streamed (`_stream` calls `_generate`).
         self._calls.append(self.model_id)
+        self._received.append(list(messages))
         if self._error is not None:
             raise self._error
         try:
@@ -73,6 +76,7 @@ class FakeModels:
         self.by_model = dict(by_model or {})
         self.calls: list[str] = []
         self.built: list[str] = []
+        self.received: list[list[BaseMessage]] = []
 
     def __call__(self, entry: ModelEntry) -> BaseChatModel:
         script = self.by_model.get(entry.id, self.default)
@@ -80,6 +84,7 @@ class FakeModels:
         replies: Sequence[Reply] = () if isinstance(script, BaseException) else script
         model = FakeEntryModel(model_id=entry.id, messages=_messages(replies))
         model._calls = self.calls  # shared: the order of the calls across models is kept
+        model._received = self.received
         model._error = error
         self.built.append(entry.id)
         return model
