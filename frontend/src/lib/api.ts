@@ -443,12 +443,35 @@ export interface ErrorBody {
 /** `code` of an SSE `error` event (spec 003). */
 export type StreamErrorCode = 'model_unavailable' | 'agent_error'
 
+/** `data` of an SSE `step` event of the RAG agent (spec 004, FR-50): its steps, in this order. */
+export type RagStep =
+  | { name: 'retrieval'; status: 'start' }
+  | { name: 'retrieval'; status: 'end'; passages: number; documents: number }
+  | { name: 'generation' }
+  | { name: 'verification' }
+
+/** Mirror of `RagFinal` (`app/schemas/agents.py`): `data` of the SSE `final` event. */
+export interface RagFinal {
+  /** The VERIFIED answer: it always replaces the streamed text (FR-45, AC-60). */
+  text: string
+  outcome: RagOutcome
+  citations: Citation[]
+  /** The stored answer, to open its citations (FR-49). */
+  message_id: string
+}
+
 /** SSE events of `POST /api/agents/{name}/stream` (docs/architecture.md). */
 export type StreamEvent =
   /** `model`: the conversation's model, fixed for its whole life (spec 003, FR-21). */
   | { type: 'metadata'; thread_id: string; model: ModelRef }
   | { type: 'token'; text: string }
   | { type: 'tool'; name: string; status: 'start' | 'end' }
+  /** RAG agent only (spec 004): a step of its fixed run (FR-50). */
+  | { type: 'step'; step: RagStep }
+  /** RAG agent only (FR-47): `readable` of the `total` bases of the conversation are searched. */
+  | { type: 'notice'; code: 'partial_access'; readable: number; total: number }
+  /** RAG agent only: the verified answer, its citations and the id of the stored answer. */
+  | ({ type: 'final' } & RagFinal)
   /**
    * `code`: `model_unavailable` when the provider failed (FR-26), else `agent_error`; an unknown or
    * missing code is read as `agent_error`. `message` is generic, for developers: the UI shows

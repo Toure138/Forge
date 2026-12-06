@@ -19,15 +19,23 @@ partial access, outcome).
 
 T049: the next message: the conversation's bases are fixed, the scope is recomputed at each
 message (partial access, base deleted, no base readable any more: refused before any model), the
-level is checked again, a document's instruction changes nothing. Until T050, streaming a RAG run
-is refused with 501 (`not_implemented`), before any conversation is created and any model called.
+level is checked again, a document's instruction changes nothing.
+
+T050: the stream of a RAG run (`POST /api/agents/rag/stream`, FR-50, constitution VI): every refusal
+is a JSON error before any SSE; then `metadata`, `notice` (partial access), the steps (`step`:
+retrieval with the numbers of passages and documents, generation, verification), the tokens of the
+generation only, `final` (the verified answer, which replaces the streamed text, its citations and
+the id of the stored answer) and `done`. `assistant` keeps exactly its events.
 
 Fixture `kb_world`: « Contrats » (Acme, standard: Carole owner, Eve reader), « RH » (Acme,
 confidential: Alice owner), « Ventes » (Globex: Gina owner). Acme allows the platform default,
 Claude Opus 5.5, only (no model permitted for confidential bases).
 """
 
+import asyncio
+import json
 import socket
+import threading
 import uuid
 from collections.abc import Sequence
 from typing import Any, get_args
@@ -36,20 +44,23 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from langchain_core.exceptions import ModelConnectionError
 from langchain_core.messages import AIMessage
 from psycopg.rows import dict_row
 
 from app.agents.assistant.tools import TOOLS
 from app.agents.rag.graph import Outcome
 from app.agents.registry import AGENTS
+from app.auth.sessions import SESSION_COOKIE
 from app.db.tables import RAG_OUTCOME_VALUES
 from app.schemas.agents import RagOutcome
 from app.services import search as search_service
 from tests.api.test_conversations import PoolProbeModel, act_as, conversations_of, sse_events
+from tests.api.test_model_usage_log import WAIT_SECONDS, HangingModel
 from tests.api.test_search import SpyEmbedder
-from tests.conftest import LOOPBACK_HOSTS, client_for, create_test_app
+from tests.conftest import LOOPBACK_HOSTS, TEST_BASE_URL, client_for, create_test_app
 from tests.db.conftest import DEFAULT_MODEL_ID, set_context
-from tests.factories import Block, KnowledgeBase, Person, World
+from tests.factories import CSRF_HEADER, ORG_HEADER, Block, KnowledgeBase, Person, World
 from tests.fakes.embedder import FakeEmbedder
 from tests.fakes.models import FakeModels
 
@@ -287,7 +298,7 @@ def test_embedding_unavailable_refused_before_conversation(kb_world: World, mome
     assert "4242" not in str(world.audit(world.acme))
 
 
-# --- T047, additions: the question's bound, the order of the checks, the paths not ready yet ---
+# --- T047, additions: the question's bound, the order of the checks ---
 
 
 def test_rag_question_longer_than_2000_characters_is_422(kb_world: World) -> None:
@@ -362,32 +373,6 @@ def test_start_checks_in_order(kb_world: World) -> None:
     assert_refused_before_anything(decision_first, 403, MODEL_NOT_ALLOWED, models)
     assert embedder.queries == []
     assert conversations_of(world, world.acme, world.carole) == []
-
-
-def test_rag_stream_not_available_yet(kb_world: World) -> None:
-    """Until T050 (SSE of the RAG agent): a streamed RAG run, new or next message, is refused with
-    501 `not_implemented` in JSON, before any conversation is created, any message written and any
-    model called (the refusals of the checks still come first). Removed by T050. (T049 removed the
-    501 of the next message.)"""
-    world = kb_world
-    document = world.indexed_document(world.contrats, [PASSAGE])
-    models = FakeModels(by_model={CLAUDE: [cited(document.chunks[0])]})
-    eve = world.client_as(world.eve, world.acme, models=models)
-    thread_id = start(eve, [world.contrats])
-
-    streamed = rag_run(eve, [world.contrats], mode="stream")
-    streamed_next = follow_up(eve, thread_id, mode="stream")
-    streamed_refusal = rag_run(eve, [world.rh], mode="stream")
-
-    for response in (streamed, streamed_next):
-        assert response.status_code == 501, response.text
-        assert response.headers["content-type"] == "application/json"
-        assert response.json()["code"] == "not_implemented"
-        assert "event:" not in response.text and sse_events(response.text) == []
-    assert (streamed_refusal.status_code, streamed_refusal.json()) == (404, KB_NOT_FOUND)
-    assert models.calls == [CLAUDE]
-    assert [str(c["id"]) for c in conversations_of(world, world.acme, world.eve)] == [thread_id]
-    assert len(messages_of(world, world.eve, thread_id)) == 2
 
 
 def test_rag_outcomes_mirror_the_database_and_the_graph() -> None:
@@ -510,7 +495,18 @@ def rag_details(
     }
 
 
-@pytest.mark.parametrize("mode", ["invoke"])  # « stream »: T050
+def run_result(response: httpx.Response, mode: str) -> tuple[str, str, dict[str, Any]]:
+    """(thread id, displayed answer, RAG result) of a RAG run: from `RunResponse` (`invoke`), or
+    from the `metadata` and `final` events of the stream (no `notice`: full access)."""
+    if mode == "invoke":
+        body = response.json()
+        return body["thread_id"], body["output"], body["rag"]
+    events = dict(sse_events(response.text))
+    assert "notice" not in events
+    return events["metadata"]["thread_id"], events["final"]["text"], events["final"]
+
+
+@pytest.mark.parametrize("mode", MODES)
 def test_answer_with_citation(kb_world: World, mode: str) -> None:
     """AC-50 (FR-41, FR-44): Eve asks « Contrats » with Claude; the fake model answers « Le
     préavis est de trois mois [1]. », citing the first passage given: the answer shows a citation
@@ -529,10 +525,10 @@ def test_answer_with_citation(kb_world: World, mode: str) -> None:
     response = rag_run(eve, [world.contrats], mode=mode)
 
     assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["output"] == "Le préavis est de trois mois [1]."
+    thread_id, output, rag = run_result(response, mode)
+    assert output == "Le préavis est de trois mois [1]."
     stored = stored_passage(world, chunk)
-    assert body["rag"]["citations"] == [
+    assert rag["citations"] == [
         {
             "n": 1,
             "chunk_id": str(chunk),
@@ -550,11 +546,12 @@ def test_answer_with_citation(kb_world: World, mode: str) -> None:
     ]
     assert stored["text"] == PASSAGE and stored["heading_path"] == ["Article 9 Résiliation"]
     assert (stored["location_kind"], stored["page_start"]) == ("page", 4)
-    assert (body["rag"]["outcome"], body["rag"]["partial_access"]) == ("answered", None)
-    [question, answer] = messages_of(world, world.eve, body["thread_id"])
-    assert body["rag"]["message_id"] == str(answer["id"])
+    assert (rag["outcome"], rag.get("partial_access")) == ("answered", None)
+    [question, answer] = messages_of(world, world.eve, thread_id)
+    assert rag["message_id"] == str(answer["id"])
     assert (question["role"], answer["role"]) == ("user", "assistant")
     assert models.calls == [CLAUDE]
+    assert last_run_entry(world)["details"]["mode"] == mode
 
 
 def test_usage_log_lists_each_document_once(kb_world: World) -> None:
@@ -1007,3 +1004,390 @@ def test_document_instruction_changes_neither_model_nor_scope(
         (CLAUDE, str(world.contrats.id))
     ] * 3
     assert conversation_bases(world, world.eve, thread_id) == {world.contrats.id}
+
+
+# --- T050: the stream of a RAG run ---
+
+
+def collapsed(events: Sequence[tuple[str, Any]]) -> list[str]:
+    """The names of the events, consecutive tokens counted once."""
+    names = [name for name, _ in events]
+    return [name for i, name in enumerate(names) if name != "token" or names[i - 1] != "token"]
+
+
+def streamed_text(events: Sequence[tuple[str, Any]]) -> str:
+    return "".join(data["text"] for name, data in events if name == "token")
+
+
+def test_stream_event_order(kb_world: World) -> None:
+    """AC-60 (FR-50, constitution VI): Eve's conversation is on « Contrats » and « Projets »; she
+    lost « Projets »; her next message, streamed, gets in this order: `metadata`, `notice` (1 of 2
+    bases), the retrieval step (start, then 3 passages from 2 documents), the generation step, the
+    tokens of the model (its raw text, markers included), the verification step, `final` (the
+    verified answer, its citations, the id of the stored answer) and `done`. Without any indexed
+    document: no generation step, no token, `final` says `no_documents`, and no model is called."""
+    world = kb_world
+    projets = world.kb("Projets", world.acme, members={world.carole: "owner", world.eve: "reader"})
+    double = world.indexed_document(
+        world.contrats,
+        ["Le préavis est de trois mois.", "Le préavis court dès réception."],
+        name="Préavis.pdf",
+    )
+    world.indexed_document(world.contrats, ["Le préavis se notifie par écrit."])
+    world.indexed_document(projets, ["Le préavis du projet Zorglub est de six mois."])
+    draft = cited(double.chunks[0])
+    models = FakeModels(by_model={CLAUDE: [draft] * 2})
+    eve = world.client_as(world.eve, world.acme, models=models)
+    thread_id = start(eve, [world.contrats, projets])
+    remove_member(world, projets, world.eve)
+
+    response = follow_up(eve, thread_id, "Quel est le préavis ?", mode="stream")
+
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = sse_events(response.text)
+    assert collapsed(events) == [
+        "metadata",
+        "notice",
+        "step",
+        "step",
+        "step",
+        "token",
+        "step",
+        "final",
+        "done",
+    ]
+    data = dict(events)
+    assert data["metadata"] == {"thread_id": thread_id, "model": CLAUDE_REF}
+    assert data["notice"] == {"code": "partial_access", "readable": 1, "total": 2}
+    assert [d for name, d in events if name == "step"] == [
+        {"name": "retrieval", "status": "start"},
+        {"name": "retrieval", "status": "end", "passages": 3, "documents": 2},
+        {"name": "generation"},
+        {"name": "verification"},
+    ]
+    assert streamed_text(events).replace(" ", "") == draft.replace(" ", "")
+    answer = messages_of(world, world.eve, thread_id)[-1]
+    stored = stored_passage(world, double.chunks[0])
+    assert data["final"] == {
+        "text": "Le préavis est de trois mois [1].",
+        "outcome": "answered",
+        "citations": [
+            {
+                "n": 1,
+                "chunk_id": str(double.chunks[0]),
+                "document_id": str(double.id),
+                "document_name": "Préavis.pdf",
+                "knowledge_base_id": str(world.contrats.id),
+                "address": {
+                    "location_kind": stored["location_kind"],
+                    "page_start": stored["page_start"],
+                    "page_end": stored["page_end"],
+                    "heading_path": stored["heading_path"],
+                },
+                "text": "Le préavis est de trois mois.",
+            }
+        ],
+        "message_id": str(answer["id"]),
+    }
+    assert data["done"] == {}
+    assert "Zorglub" not in response.text
+    assert (answer["content"], answer["partial_access"]) == (
+        "Le préavis est de trois mois [1].",
+        {"readable": 1, "total": 2},
+    )
+    details = last_run_entry(world)["details"]
+    assert {key: details[key] for key in ("mode", "result", "partial_access", "passages")} == {
+        "mode": "stream",
+        "result": "completed",
+        "partial_access": True,
+        "passages": 3,
+    }
+    assert (details["citations_kept"], details["outcome"]) == (1, "answered")
+
+    vide = world.kb("Vide", world.acme, members={world.eve: "owner"})
+    world.document(vide, "en-attente.pdf")
+    empty = rag_run(eve, [vide], mode="stream")
+
+    assert empty.status_code == 200, empty.text
+    empty_events = sse_events(empty.text)
+    assert collapsed(empty_events) == ["metadata", "step", "step", "final", "done"]
+    assert [d for name, d in empty_events if name == "step"] == [
+        {"name": "retrieval", "status": "start"},
+        {"name": "retrieval", "status": "end", "passages": 0, "documents": 0},
+    ]
+    final = dict(empty_events)["final"]
+    assert {key: final[key] for key in ("text", "outcome", "citations")} == {
+        "text": "",
+        "outcome": "no_documents",
+        "citations": [],
+    }
+    assert models.calls == [CLAUDE, CLAUDE]
+
+
+def test_stream_final_replaces_text_when_no_source(kb_world: World) -> None:
+    """AC-60 (FR-45, FR-50), with the case of AC-53: the model's text is streamed as it comes, but
+    `final` carries the verified answer that replaces it: empty, `no_source`, when no citation is
+    valid; without its `[NOT_FOUND]` marker, `not_found`, when the model says it found nothing.
+    The stored answer is the verified one."""
+    world = kb_world
+    world.indexed_document(world.contrats, [PASSAGE])
+    unsourced = "Le préavis est de trois mois, sans source [7]."
+    models = FakeModels(by_model={CLAUDE: [unsourced, "[NOT_FOUND] Rien sur ce point."]})
+    eve = world.client_as(world.eve, world.acme, models=models)
+
+    no_source = rag_run(eve, [world.contrats], mode="stream")
+    not_found = rag_run(eve, [world.contrats], mode="stream")
+
+    expected = {
+        no_source: (unsourced, "", "no_source"),
+        not_found: ("[NOT_FOUND] Rien sur ce point.", "Rien sur ce point.", "not_found"),
+    }
+    for response, (draft, text, outcome) in expected.items():
+        assert response.status_code == 200, response.text
+        events = sse_events(response.text)
+        assert streamed_text(events).replace(" ", "") == draft.replace(" ", "")
+        final = dict(events)["final"]
+        assert (final["text"], final["outcome"], final["citations"]) == (text, outcome, [])
+        thread_id = dict(events)["metadata"]["thread_id"]
+        assert messages_of(world, world.eve, thread_id)[-1]["content"] == text
+        assert collapsed(events)[-2:] == ["final", "done"]
+
+
+def test_stream_refusals_arrive_before_sse(kb_world: World) -> None:
+    """Plan « Événements SSE »: every refusal of a streamed RAG run is a JSON error sent before
+    any SSE (no `event:`), with no model built or called, no conversation created and no message
+    written: unreadable base, no base, question too long, model not allowed, model not permitted
+    for a confidential base, another user's conversation, bases changed, no base readable any more
+    and the embedding service down (503, amended after T001)."""
+    world = kb_world
+    projets = world.kb("Projets", world.acme, members={world.carole: "owner", world.eve: "reader"})
+    document = world.indexed_document(projets, [PASSAGE])
+    models = FakeModels(by_model={CLAUDE: [cited(document.chunks[0])]})
+    eve = world.client_as(world.eve, world.acme, models=models)
+    thread_id = start(eve, [projets])
+    built, calls = list(models.built), list(models.calls)
+    carole = world.client_as(world.carole, world.acme, models=models)
+    alice = world.client_as(world.alice, world.acme, models=models)
+    down = world.client_as(
+        world.eve, world.acme, models=models, embedder=FakeEmbedder(available=False)
+    )
+
+    refusals = {
+        "unreadable": (rag_run(eve, [world.rh], mode="stream"), 404, "knowledge_base_not_found"),
+        "no_base": (rag_run(eve, None, mode="stream"), 422, "knowledge_bases_required"),
+        "too_long": (rag_run(eve, [world.contrats], "a" * 2001, mode="stream"), 422, None),
+        "model": (
+            rag_run(eve, [world.contrats], mode="stream", model_id=OPENAI),
+            403,
+            "model_not_allowed",
+        ),
+        "confidential": (
+            rag_run(alice, [world.rh], mode="stream", model_id=CLAUDE),
+            403,
+            "model_not_confidential",
+        ),
+        "other_user": (follow_up(carole, thread_id, mode="stream"), 404, "conversation_not_found"),
+        "bases_fixed": (
+            follow_up(eve, thread_id, bases=[world.contrats], mode="stream"),
+            409,
+            "conversation_knowledge_bases_fixed",
+        ),
+        "embedding": (
+            rag_run(down, [world.contrats], mode="stream"),
+            503,
+            "embedding_model_unavailable",
+        ),
+    }
+    remove_member(world, projets, world.eve)
+    refusals["no_readable"] = (
+        follow_up(eve, thread_id, mode="stream"),
+        409,
+        "no_readable_knowledge_base",
+    )
+
+    for case, (response, status, code) in refusals.items():
+        assert response.status_code == status, (case, response.text)
+        assert response.headers["content-type"] == "application/json", case
+        assert "event:" not in response.text and sse_events(response.text) == [], case
+        if code is None:
+            assert response.json()["detail"][0]["loc"] == ["body", "message"], case
+        else:
+            assert response.json()["code"] == code, case
+    assert (models.built, models.calls) == (built, calls)
+    assert [str(c["id"]) for c in conversations_of(world, world.acme, world.eve)] == [thread_id]
+    assert conversations_of(world, world.acme, world.carole) == []
+    assert conversations_of(world, world.acme, world.alice) == []
+    assert len(messages_of(world, world.eve, thread_id)) == 2
+
+
+def test_rag_stream_failure_is_an_error_event_without_final(kb_world: World) -> None:
+    """Plan « Événements SSE » (constitution VIII): the model fails during a streamed RAG run: an
+    `error` event (`agent_error`, or `model_unavailable` for a provider failure) after the
+    generation step, then `done`; no `final`, no answer stored, and the run journaled as failed
+    with its scope only."""
+    world = kb_world
+    world.indexed_document(world.contrats, [PASSAGE])
+    failures = {
+        "agent_error": ValueError("boom 4242"),
+        "model_unavailable": ModelConnectionError("provider down 4242"),
+    }
+
+    for code, error in failures.items():
+        models = FakeModels(by_model={CLAUDE: error})
+        eve = world.client_as(world.eve, world.acme, models=models)
+
+        response = rag_run(eve, [world.contrats], mode="stream")
+
+        assert response.status_code == 200, response.text
+        events = sse_events(response.text)
+        assert collapsed(events) == ["metadata", "step", "step", "step", "error", "done"]
+        assert dict(events)["error"]["code"] == code
+        assert "4242" not in response.text
+        thread_id = dict(events)["metadata"]["thread_id"]
+        assert messages_of(world, world.eve, thread_id) == []
+        provider = {} if code == "agent_error" else {"category": "connection"}
+        assert last_run_entry(world)["details"] == {
+            "model_id": CLAUDE,
+            "provider": "anthropic",
+            "mode": "stream",
+            "result": "agent_error" if code == "agent_error" else "provider_error",
+            **provider,
+            "knowledge_base_ids": str(world.contrats.id),
+            "partial_access": False,
+        }
+
+
+def test_assistant_stream_events_unchanged(world: World) -> None:
+    """Plan « Événements SSE »: `assistant` keeps exactly its events: `metadata`, `token`, `done`,
+    and `error` on failure; never `step`, `notice` nor `final`
+    (`tests/test_api.py::test_stream_emits_sse_events` stays green too; the fake model does not
+    stream tool calls: the `tool` event is covered by the stream code shared with spec 003)."""
+    models = FakeModels(by_model={CLAUDE: ["Il est midi."], OPENAI: ValueError("boom")})
+    world.execute(
+        world.acme,
+        "UPDATE organizations SET allowed_model_ids = %s WHERE id = %s",
+        [CLAUDE, OPENAI],
+        world.acme,
+    )
+    carole = world.client_as(world.carole, world.acme, models=models)
+
+    answered = carole.post("/api/agents/assistant/stream", json={"message": "Quelle heure ?"})
+    failed = carole.post(
+        "/api/agents/assistant/stream", json={"message": "Quelle heure ?", "model_id": OPENAI}
+    )
+
+    assert answered.status_code == 200, answered.text
+    events = sse_events(answered.text)
+    assert collapsed(events) == ["metadata", "token", "done"]
+    assert streamed_text(events).replace(" ", "") == "Ilestmidi."
+    data = dict(events)
+    assert data["metadata"] == {"thread_id": data["metadata"]["thread_id"], "model": CLAUDE_REF}
+    assert data["done"] == {}
+    assert [name for name, _ in sse_events(failed.text)] == ["metadata", "error", "done"]
+    assert dict(sse_events(failed.text))["error"] == {
+        "code": "agent_error",
+        "message": "The agent encountered an error.",
+    }
+
+
+async def test_interrupted_rag_stream_is_logged(kb_world: World) -> None:
+    """R3, FR-29, FR-67: Eve goes away while the model answers her streamed RAG question (an ASGI
+    `http.disconnect`, as uvicorn sends it): the stream is cancelled, the run is still journaled,
+    `interrupted`, with its scope (bases, partial access) and nothing else, by a write protected
+    from the cancellation; no answer is stored."""
+    world = kb_world
+    world.indexed_document(world.contrats, [PASSAGE])
+    model = HangingModel(
+        model_id=CLAUDE,
+        messages=iter([AIMessage(content="Trop tard")]),
+        entered=threading.Event(),
+        release=threading.Event(),
+    )
+    app = create_test_app(world.clock, world.fake_google, models=lambda _entry: model)
+    body = json.dumps({"message": QUESTION, "knowledge_base_ids": ids_of([world.contrats])})
+
+    try:
+        sent = await stream_until_disconnect(
+            app, world, world.eve, "/api/agents/rag/stream", body.encode(), model.entered
+        )
+    finally:
+        model.release.set()
+
+    assert model.entered.is_set()
+    assert sent[0]["type"] == "http.response.start" and sent[0]["status"] == 200
+    streamed = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    assert b"event: metadata" in streamed and b"event: step" in streamed
+    assert b"Trop tard" not in streamed and b"event: final" not in streamed
+    entry = last_run_entry(world)
+    assert (entry["outcome"], entry["actor_user_id"]) == ("error", world.eve.id)
+    assert entry["details"] == {
+        "model_id": CLAUDE,
+        "provider": "anthropic",
+        "mode": "stream",
+        "result": "interrupted",
+        "knowledge_base_ids": str(world.contrats.id),
+        "partial_access": False,
+    }
+    [conversation] = conversations_of(world, world.acme, world.eve)
+    assert messages_of(world, world.eve, str(conversation["id"])) == []
+
+
+async def stream_until_disconnect(
+    app: FastAPI,
+    world: World,
+    person: Person,
+    path: str,
+    body: bytes,
+    entered: threading.Event,
+) -> list[dict[str, Any]]:
+    """POST `body` to `path` as `person` in Acme, straight through ASGI, and disconnect once
+    `entered` is set (the model runs); the messages the application sent."""
+    headers = [
+        (b"host", b"testserver"),
+        (b"content-type", b"application/json"),
+        (b"content-length", str(len(body)).encode()),
+        (b"cookie", f"{SESSION_COOKIE}={person.session_token}".encode()),
+        (CSRF_HEADER.lower().encode(), person.csrf_token.encode()),
+        (ORG_HEADER.lower().encode(), str(world.acme).encode()),
+    ]
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "https",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": headers,
+        "client": ("127.0.0.1", 50000),
+        "server": (TEST_BASE_URL.removeprefix("https://"), 443),
+        "state": {},
+    }
+    loop = asyncio.get_running_loop()
+    disconnected = asyncio.Event()
+    request_sent = False
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        nonlocal request_sent
+        if not request_sent:
+            request_sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await disconnected.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    async def disconnect_once_the_model_runs() -> None:
+        await loop.run_in_executor(None, entered.wait, WAIT_SECONDS)
+        disconnected.set()
+
+    async with app.router.lifespan_context(app):
+        watcher = asyncio.create_task(disconnect_once_the_model_runs())
+        await asyncio.wait_for(app(scope, receive, send), timeout=WAIT_SECONDS)
+        await watcher
+    return sent

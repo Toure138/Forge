@@ -26,7 +26,7 @@ from app.agents.rag.citations import short_id, strip_citation_markers
 from app.services.search import Passage
 
 # A changed text below is a new version (`tests/agents/test_rag_prompt.py` pins them).
-RAG_PROMPT_VERSION: Final = "rag-v1"
+RAG_PROMPT_VERSION: Final = "rag-v2"
 
 SYSTEM_PROMPT: Final = """\
 You answer questions from extracts of the user's documents, found in their knowledge bases.

@@ -40,9 +40,18 @@ def api_routes() -> list[RouteContext]:
     return [r for r in iter_route_contexts(inventory_app().routes) if r.name is not None]
 
 
+# Path parameters that are integers, not UUIDs (spec 004: the number of a citation).
+INTEGER_PATH_PARAMETERS = frozenset({"n"})
+
+
 def concrete_path(path: str) -> str:
-    """`/organization/members/{user_id}` → `/organization/members/<random uuid>`."""
-    return re.sub(r"\{[^}]+\}", lambda _: str(uuid.uuid4()), path)
+    """`/organization/members/{user_id}` → `/organization/members/<random uuid>`; an integer
+    parameter (`INTEGER_PATH_PARAMETERS`) gets `1`, so that the request stays valid."""
+    return re.sub(
+        r"\{([^}]+)\}",
+        lambda match: "1" if match.group(1) in INTEGER_PATH_PARAMETERS else str(uuid.uuid4()),
+        path,
+    )
 
 
 # Routes whose body is raw bytes, not a JSON model: their smallest valid request (headers, body).

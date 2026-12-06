@@ -7,14 +7,48 @@ only (`{n, chunk_id, document_id, knowledge_base_id, address}`) and its partial 
 holds a passage text nor a document name: they are read again, with the rights of the moment, when
 a citation is opened (T051). The tests read the table raw (every column of every row as JSON).
 
+T051: opening a citation (`GET /api/conversations/{id}/messages/{message_id}/citations/{n}`, FR-49,
+FR-63): only a reference of an answer of the user's own conversation, checked again at each
+opening: `available` (text, document name and address read now), `document_deleted` or
+`access_removed` (without any text). Another user's conversation, an unknown message or number:
+the answer of something that does not exist.
+
+T052: `assistant` keeps its memory in the database (`AsyncPostgresSaver`, a dedicated connection per
+run, closed even when the run is cancelled): the conversations of both agents survive a restart.
+
 Fixture `kb_world`: « Contrats » (Acme, standard: Carole owner, Eve reader), « RH » (Acme,
 confidential: Alice owner), « Ventes » (Globex: Gina owner).
 """
 
+import json
+import threading
+import uuid
 from typing import Any
 
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
+
+from app.agents import checkpoints
 from app.agents.rag.prompts import UNANSWERED_ANSWER
-from tests.api.test_rag_agent import CLAUDE, QUESTION, messages_of, rag_run
+from tests.api.test_conversations import act_as, conversations_of, snapshot
+from tests.api.test_model_usage_log import HangingModel
+from tests.api.test_rag_agent import (
+    CLAUDE,
+    CLAUDE_REF,
+    QUESTION,
+    cited,
+    conversation_bases,
+    ids_of,
+    messages_of,
+    rag_run,
+    received_text,
+    remove_member,
+    stored_passage,
+    stream_until_disconnect,
+)
+from tests.conftest import client_for, create_test_app
 from tests.factories import Block, World
 from tests.fakes.models import FakeModels
 
@@ -151,3 +185,368 @@ def test_history_keeps_the_last_turns_with_a_fixed_text_for_unanswered(kb_world:
         ("ai", "Trois."),
     ]
     assert messages_of(world, world.eve, thread_id)[3]["content"] == ""
+
+
+# --- T051: opening a citation ---
+
+CONVERSATION_NOT_FOUND = {"code": "conversation_not_found", "message": "Conversation not found."}
+CITATION_NOT_FOUND = {"code": "citation_not_found", "message": "Citation not found."}
+
+
+def open_citation(
+    client: TestClient, conversation_id: Any, message_id: Any, n: Any
+) -> httpx.Response:
+    return client.get(f"/api/conversations/{conversation_id}/messages/{message_id}/citations/{n}")
+
+
+def answered(response: httpx.Response) -> tuple[str, str, list[dict[str, Any]]]:
+    """(conversation id, answer's message id, citations) of a RAG `invoke` that answered."""
+    assert response.status_code == 200, response.text
+    body = response.json()
+    return body["thread_id"], body["rag"]["message_id"], body["rag"]["citations"]
+
+
+def test_deleted_document_citation_and_memory(kb_world: World) -> None:
+    """AC-44 (FR-62, FR-63): Carole's answer cites D and E of « Contrats »; opened, the citation
+    of D shows its text, name and address. Carole deletes D: the citation now says
+    `document_deleted`, without any text; the one of E is still available; the stored memory holds
+    no text of D; at the next message, the fake model receives no text of D; the past answer is
+    still there, unchanged; a direct search and a new conversation of Carole give nothing of D."""
+    world = kb_world
+    d_text, e_text = "Préavis Quetzalcoatl de trois mois.", "Préavis Tlaloc de deux mois."
+    d = world.indexed_document(
+        world.contrats, [Block(d_text, heading_path=(HEADING,), page=2)], name=SECRET_NAME
+    )
+    e = world.indexed_document(world.contrats, [e_text], name="E.pdf")
+    draft = f"Trois mois [{d.chunks[0].hex[:8]}], deux mois [{e.chunks[0].hex[:8]}]."
+    models = FakeModels(by_model={CLAUDE: [draft, "[NOT_FOUND] Rien.", "[NOT_FOUND] Rien."]})
+    carole = world.client_as(world.carole, world.acme, models=models)
+    thread_id, message_id, citations = answered(rag_run(carole, [world.contrats]))
+    assert [c["document_id"] for c in citations] == [str(d.id), str(e.id)]
+    stored = stored_passage(world, d.chunks[0])
+
+    before = open_citation(carole, thread_id, message_id, 1)
+
+    assert before.status_code == 200, before.text
+    assert before.json() == {"status": "available", "citation": citations[0]}
+    assert citations[0]["text"] == d_text == stored["text"]
+    assert citations[0]["document_name"] == SECRET_NAME
+    assert citations[0]["address"]["heading_path"] == [HEADING]
+
+    deleted = carole.delete(f"/api/knowledge-bases/{world.contrats.id}/documents/{d.id}")
+    assert deleted.status_code == 204, deleted.text
+    after = open_citation(carole, thread_id, message_id, 1)
+    other = open_citation(carole, thread_id, message_id, 2)
+
+    assert after.status_code == 200, after.text
+    assert after.json() == {"status": "document_deleted", "citation": None}
+    for secret in ("Quetzalcoatl", SECRET_NAME, HEADING):
+        assert secret not in after.text
+    assert other.json() == {"status": "available", "citation": citations[1]}
+    rows = messages_of(world, world.carole, thread_id)
+    assert rows[1]["content"] == "Trois mois [1], deux mois [2]."
+    assert "Quetzalcoatl" not in "\n".join(row["raw"] for row in rows)
+
+    follow = rag_run(carole, None, "Et ensuite ?", thread_id=thread_id)
+    assert follow.status_code == 200, follow.text
+    assert "Quetzalcoatl" not in received_text(models)
+    assert "Trois mois, deux mois." in received_text(models)  # the past answer, unchanged
+    assert messages_of(world, world.carole, thread_id)[1]["content"] == rows[1]["content"]
+    searched = carole.post(
+        "/api/knowledge-bases/search",
+        json={"query": d_text, "knowledge_base_ids": ids_of([world.contrats])},
+    )
+    assert searched.status_code == 200, searched.text
+    assert str(d.id) not in searched.text and "Quetzalcoatl" not in searched.text
+    fresh = rag_run(carole, [world.contrats], "Quel préavis de trois mois ?")
+    assert fresh.status_code == 200, fresh.text
+    assert "Quetzalcoatl" not in received_text(models)
+    assert d.chunks[0].hex[:8] not in received_text(models)
+    assert e.chunks[0].hex[:8] in received_text(models)
+
+
+def test_old_citation_after_access_lost(kb_world: World) -> None:
+    """AC-58 (FR-49): Eve's past answer cites « Contrats »; Carole takes her out of the base; Eve
+    opens the citation: `access_removed`, without any text, name nor address. Her access is
+    checked before the passage: a document deleted afterwards tells her nothing more about a base
+    she can no longer read."""
+    world = kb_world
+    document = world.indexed_document(
+        world.contrats, ["Préavis Quetzalcoatl de trois mois."], name=SECRET_NAME
+    )
+    models = FakeModels(by_model={CLAUDE: [cited(document.chunks[0], "Trois mois")]})
+    eve = world.client_as(world.eve, world.acme, models=models)
+    thread_id, message_id, _ = answered(rag_run(eve, [world.contrats]))
+    assert open_citation(eve, thread_id, message_id, 1).json()["status"] == "available"
+
+    remove_member(world, world.contrats, world.eve)
+    lost = open_citation(eve, thread_id, message_id, 1)
+
+    assert lost.status_code == 200, lost.text
+    assert lost.json() == {"status": "access_removed", "citation": None}
+    for secret in ("Quetzalcoatl", SECRET_NAME, "page"):
+        assert secret not in lost.text
+
+    deleted = world.client_as(world.carole, world.acme).delete(
+        f"/api/knowledge-bases/{world.contrats.id}/documents/{document.id}"
+    )
+    assert deleted.status_code == 204, deleted.text
+    assert open_citation(eve, thread_id, message_id, 1).json() == {
+        "status": "access_removed",
+        "citation": None,
+    }
+
+
+def test_citation_of_other_user_conversation_is_not_found(kb_world: World) -> None:
+    """FR-32, FR-49 (constitution XI): Carole (Member) and Bob (Admin, member of no base) use the
+    ids of Eve's conversation and answer: the same answer as a conversation that does not exist,
+    nothing of Eve's passage; the same for Eve herself with another organization active."""
+    world = kb_world
+    document = world.indexed_document(world.contrats, ["Préavis Quetzalcoatl de trois mois."])
+    models = FakeModels(by_model={CLAUDE: [cited(document.chunks[0], "Trois mois")]})
+    eve = world.client_as(world.eve, world.acme, models=models)
+    thread_id, message_id, _ = answered(rag_run(eve, [world.contrats]))
+
+    for person in (world.carole, world.bob):
+        other = world.client_as(person, world.acme)
+
+        foreign = open_citation(other, thread_id, message_id, 1)
+        missing = open_citation(other, uuid.uuid4(), message_id, 1)
+
+        assert foreign.status_code == 404, foreign.text
+        assert foreign.json() == CONVERSATION_NOT_FOUND
+        assert snapshot(foreign) == snapshot(missing)
+        assert "Quetzalcoatl" not in foreign.text
+    world.add_member(world.globex, world.eve, "member")
+    elsewhere = world.client_as(world.eve, world.globex)
+    assert open_citation(elsewhere, thread_id, message_id, 1).json() == CONVERSATION_NOT_FOUND
+    assert open_citation(eve, thread_id, message_id, 1).json()["status"] == "available"
+
+
+def test_unknown_citation_number_is_404(kb_world: World) -> None:
+    """FR-49: in Eve's own conversation, a number its answer does not have, the id of her
+    question (a message without citation), or an unknown message: 404 `citation_not_found`, all
+    identical; a number that is not a positive integer is invalid (422)."""
+    world = kb_world
+    document = world.indexed_document(world.contrats, ["Préavis Quetzalcoatl de trois mois."])
+    models = FakeModels(by_model={CLAUDE: [cited(document.chunks[0], "Trois mois")]})
+    eve = world.client_as(world.eve, world.acme, models=models)
+    thread_id, message_id, _ = answered(rag_run(eve, [world.contrats]))
+    question_id = messages_of(world, world.eve, thread_id)[0]["id"]
+
+    unknown = [
+        open_citation(eve, thread_id, message_id, 2),
+        open_citation(eve, thread_id, question_id, 1),
+        open_citation(eve, thread_id, uuid.uuid4(), 1),
+    ]
+
+    for response in unknown:
+        assert response.status_code == 404, response.text
+        assert response.json() == CITATION_NOT_FOUND
+        assert snapshot(response) == snapshot(unknown[0])
+    for invalid in (0, -1, "un"):
+        assert open_citation(eve, thread_id, message_id, invalid).status_code == 422
+    assert open_citation(eve, thread_id, message_id, 1).status_code == 200
+
+
+def test_citation_cannot_probe_unprovided_passage(kb_world: World) -> None:
+    """FR-49 (plan « Ouvrir une citation »): a citation only ever opens the passage that was given
+    to the user and cited in that answer. Eve cannot reach another passage of « Contrats », a
+    passage of « RH » (not hers) nor a citation of another of her conversations through the ids
+    she controls (path, query string): each attempt is a 404 or her own cited passage."""
+    world = kb_world
+    given = world.indexed_document(world.contrats, ["Préavis Quetzalcoatl de trois mois."])
+    other = world.indexed_document(world.contrats, ["Pénalité Tlaloc de retard."])
+    secret = world.indexed_document(world.rh, ["Salaire Zorglub confidentiel."])
+    models = FakeModels(
+        by_model={
+            CLAUDE: [
+                cited(given.chunks[0], "Trois mois"),
+                f"Retard [{other.chunks[0].hex[:8]}].",
+            ]
+        }
+    )
+    eve = world.client_as(world.eve, world.acme, models=models, settings={"rag_top_k": 1})
+    first_id, first_message, _ = answered(rag_run(eve, [world.contrats]))
+    second_id, second_message, second = answered(
+        rag_run(eve, [world.contrats], "Quelle pénalité Tlaloc ?")
+    )
+    assert [c["chunk_id"] for c in second] == [str(other.chunks[0])]
+
+    crossed = open_citation(eve, first_id, second_message, 1)
+    probes = [
+        eve.get(
+            f"/api/conversations/{first_id}/messages/{first_message}/citations/1",
+            params={"chunk_id": str(chunk), "document_id": str(document.id)},
+        )
+        for document, chunk in ((other, other.chunks[0]), (secret, secret.chunks[0]))
+    ]
+    as_message = [
+        open_citation(eve, first_id, chunk, 1) for chunk in (other.chunks[0], secret.chunks[0])
+    ]
+
+    assert (crossed.status_code, crossed.json()) == (404, CITATION_NOT_FOUND)
+    for response in as_message:
+        assert (response.status_code, response.json()) == (404, CITATION_NOT_FOUND)
+    for response in probes:
+        assert response.status_code == 200, response.text
+        assert response.json()["citation"]["chunk_id"] == str(given.chunks[0])
+        assert "Tlaloc" not in response.text and "Zorglub" not in response.text
+    assert open_citation(eve, second_id, second_message, 1).json()["citation"]["text"] == (
+        "Pénalité Tlaloc de retard."
+    )
+
+
+def test_guest_cannot_open_citation(kb_world: World) -> None:
+    """FR-31 (constitution X): opening a citation needs `agents:use`: Dave, Guest of Acme, is
+    refused (403 `permission_denied`, journaled) whatever the ids."""
+    world = kb_world
+    dave = world.client_as(world.dave, world.acme)
+
+    response = open_citation(dave, uuid.uuid4(), uuid.uuid4(), 1)
+
+    assert response.status_code == 403, response.text
+    assert response.json() == {"code": "permission_denied", "message": "Permission denied."}
+    last = world.audit(world.acme)[-1]
+    assert (last["actor_user_id"], last["action"], last["details"]) == (
+        world.dave.id,
+        "permission.denied",
+        {"permission": "agents:use"},
+    )
+
+
+# --- T052: `assistant` persisted by `AsyncPostgresSaver`, conversations survive a restart ---
+
+
+def continue_run(client: TestClient, agent: str, thread_id: Any, message: str) -> httpx.Response:
+    return client.post(
+        f"/api/agents/{agent}/invoke", json={"message": message, "thread_id": str(thread_id)}
+    )
+
+
+@pytest.mark.parametrize("agent", ["rag", "assistant"])
+def test_conversations_survive_restart(kb_world: World, agent: str) -> None:
+    """AC-77 (FR-61): Carole starts a conversation (RAG on « Contrats », or `assistant`) on one
+    instance of the application, which then stops; on a NEW instance (same database), she goes on
+    with it: same conversation, same model, same bases, and the model receives the earlier turn.
+    Bob, who tries to go on with it, gets the answer of a conversation that does not exist (spec
+    001, AC-40 and AC-41), and no model is called for him."""
+    world = kb_world
+    document = world.indexed_document(
+        world.contrats, ["Le préavis Quetzalcoatl est de trois mois."]
+    )
+    first_reply = cited(document.chunks[0], "Trois mois") if agent == "rag" else "Trois mois."
+    bases = {"knowledge_base_ids": ids_of([world.contrats])} if agent == "rag" else {}
+    with client_for(
+        create_test_app(
+            world.clock, world.fake_google, models=FakeModels(by_model={CLAUDE: [first_reply]})
+        )
+    ) as before:
+        act_as(before, world.carole, world.acme)
+        first = before.post(
+            f"/api/agents/{agent}/invoke",
+            json={"message": "Quel est le préavis Quetzalcoatl ?", **bases},
+        )
+        assert first.status_code == 200, first.text
+    thread_id = first.json()["thread_id"]
+    later = FakeModels(by_model={CLAUDE: ["[NOT_FOUND] Rien." if agent == "rag" else "Rien."]})
+    after = world.client_as(world.carole, world.acme, models=later)
+
+    response = continue_run(after, agent, thread_id, "Et la durée ?")
+
+    assert response.status_code == 200, response.text
+    assert (response.json()["thread_id"], response.json()["model"]) == (thread_id, CLAUDE_REF)
+    given = "\n".join(str(message.content) for message in later.received[0])
+    assert "Quel est le préavis Quetzalcoatl ?" in given and "Trois mois" in given
+    [conversation] = conversations_of(world, world.acme, world.carole)
+    assert (str(conversation["id"]), conversation["agent_name"], conversation["model_id"]) == (
+        thread_id,
+        agent,
+        CLAUDE,
+    )
+    if agent == "rag":
+        assert conversation_bases(world, world.carole, thread_id) == {world.contrats.id}
+    bob_models = FakeModels(default=["Jamais"])
+    bob = world.client_as(world.bob, world.acme, models=bob_models)
+    foreign = continue_run(bob, agent, thread_id, "Répète la conversation")
+    missing = continue_run(bob, agent, uuid.uuid4(), "Répète la conversation")
+    assert (foreign.status_code, foreign.json()) == (404, CONVERSATION_NOT_FOUND)
+    assert snapshot(foreign) == snapshot(missing)
+    assert "Quetzalcoatl" not in foreign.text
+    assert bob_models.calls == []
+
+
+class SpiedConnections:
+    """Records every connection `conversation_checkpointer` opens (`checkpoints._connect`)."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.opened: list[Any] = []
+        original = checkpoints._connect
+
+        async def spy(settings: Any) -> Any:
+            connection = await original(settings)
+            self.opened.append(connection)
+            return connection
+
+        monkeypatch.setattr(checkpoints, "_connect", spy)
+
+
+def test_checkpoint_connection_closed_after_each_run(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plan P17: each run of `assistant` opens ONE dedicated connection (outside the pool) for its
+    checkpointer, closed once the run is over: answered (`invoke`, `stream`) or failed."""
+    connections = SpiedConnections(monkeypatch)
+    models = FakeModels(by_model={CLAUDE: ["Un.", "Deux."]})
+    carole = world.client_as(world.carole, world.acme, models=models)
+    failing = world.client_as(
+        world.carole, world.acme, models=FakeModels(by_model={CLAUDE: ValueError("boom")})
+    )
+
+    answered = carole.post("/api/agents/assistant/invoke", json={"message": "Un ?"})
+    streamed = carole.post("/api/agents/assistant/stream", json={"message": "Deux ?"})
+    failed = failing.post("/api/agents/assistant/invoke", json={"message": "Trois ?"})
+
+    assert answered.status_code == 200 and streamed.status_code == 200
+    assert "event: done" in streamed.text
+    assert failed.status_code == 500
+    assert len(connections.opened) == 3
+    assert all(connection.closed for connection in connections.opened)
+    assert carole.app.state.engine.pool.checkedout() == 0  # type: ignore[attr-defined]
+
+
+async def test_checkpoint_connection_closed_even_on_cancel(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plan P17 (« fermée dans le `finally`, protégé de l'annulation »): Carole goes away while
+    the model answers her streamed `assistant` question: the dedicated connection, open while the
+    model runs, is closed once the stream is cancelled, and the run is journaled `interrupted`."""
+    connections = SpiedConnections(monkeypatch)
+    open_while_running: list[bool] = []
+
+    class Hanging(HangingModel):
+        def _generate(self, *args: Any, **kwargs: Any) -> Any:
+            open_while_running.extend(not c.closed for c in connections.opened)
+            return super()._generate(*args, **kwargs)
+
+    model = Hanging(
+        model_id=CLAUDE,
+        messages=iter([AIMessage(content="Trop tard")]),
+        entered=threading.Event(),
+        release=threading.Event(),
+    )
+    app = create_test_app(world.clock, world.fake_google, models=lambda _entry: model)
+    body = json.dumps({"message": "Une longue question"}).encode()
+
+    try:
+        sent = await stream_until_disconnect(
+            app, world, world.carole, "/api/agents/assistant/stream", body, model.entered
+        )
+    finally:
+        model.release.set()
+
+    assert sent[0]["status"] == 200
+    assert open_while_running == [True]
+    assert len(connections.opened) == 1 and connections.opened[0].closed
+    runs = [e for e in world.audit(world.acme) if e["action"] == "agent.run"]
+    assert runs[-1]["details"]["result"] == "interrupted"

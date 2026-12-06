@@ -14,8 +14,15 @@ keeps its model for its whole life (FR-18); no other model is ever substituted (
 
 The request's transaction is committed BEFORE the model is called: by `db.release()` in
 `invoke`, by the end of the route function in `stream` (`RequestDbDep`, scope "function"). No
-database connection is held, and no row locked, while the model runs. The agents' checkpointer
+connection of the pool is held, and no row locked, while the model runs. The agents' checkpointer
 sees `{organization_id}/{user_id}/{conversation_id}`.
+
+Spec 004 (T052; FR-61, plan P17, R13): an agent whose memory is a checkpointer (`assistant`) gets,
+for each run, an `AsyncPostgresSaver` on a connection dedicated to that run, outside the pool, set
+on the user and the organization of the run, and closed once the run is over, also when it is
+cancelled (`app.agents.checkpoints`); its graph is copied with it, inside the error handling, and
+writes its checkpoints before each next step (`durability="sync"`). The conversations survive a
+restart of the server.
 
 Spec 004, the RAG agent (`AgentSpec.uses_knowledge_bases`; FR-46, FR-51, FR-54): its requests
 name their knowledge bases (`knowledge_base_ids`: 1 to `RAG_MAX_KNOWLEDGE_BASES` distinct ones, each
@@ -33,8 +40,8 @@ passage text) -> usage log entry with the RAG details (FR-67) -> `RunResponse.ra
 `conversation_knowledge_bases_fixed` for another set), the scope is recomputed (the bases readable
 now; partial access reported; none -> 409 `no_readable_knowledge_base`), the level checked again
 (409 `conversation_model_not_confidential`, no other model), and the last
-`RAG_HISTORY_TURNS` turns are sent back without their markers. Until T050, a stream of the RAG
-agent is refused (501 `not_implemented`) before any conversation is created and any model called.
+`RAG_HISTORY_TURNS` turns are sent back without their markers. A stream of the RAG agent (T050,
+FR-50) has every refusal before its first event, then its own events (below).
 
 GET  /agents                -> the agents (name, description)
 GET  /agents/{name}/models  -> the models usable for this agent in the active organization
@@ -47,6 +54,18 @@ POST /agents/{name}/stream  -> Server-Sent Events:
                                            not stream)
     event: tool      data: {"name": ..., "status": "start"|"end"}
     event: error     data: {"code": "model_unavailable"|"agent_error", "message": generic}
+    event: done      data: {}
+  for the RAG agent (spec 004, FR-50; plan « Événements SSE »), in this order:
+    event: metadata  (as above)
+    event: notice    data: {"code": "partial_access", "readable": N, "total": M}   (FR-47, if any)
+    event: step      data: {"name": "retrieval", "status": "start"}, then
+                           {"name": "retrieval", "status": "end", "passages": k, "documents": d}
+    event: step      data: {"name": "generation"}     (only when passages were found)
+    event: token     data: {"text": ...}              (the model's raw text, node `generate` only)
+    event: step      data: {"name": "verification"}
+    event: final     data: {"text", "outcome", "citations", "message_id"}: the VERIFIED answer,
+                           which replaces the streamed text (FR-45, AC-60)
+    event: error     (as above; no `final` then)
     event: done      data: {}
 
 An exception while the agent's graph is built or runs (constitution VIII, review m2) is logged on
@@ -61,6 +80,7 @@ exception's text. Any other exception is an agent error: 500 `agent_error`, or
 import json
 import logging
 from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Annotated, Any, NoReturn
@@ -74,6 +94,7 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sse_starlette.sse import EventSourceResponse
 
+from app.agents.checkpoints import conversation_checkpointer
 from app.agents.rag.context import RagContext
 from app.agents.registry import AgentRegistry, AgentSpec
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
@@ -85,7 +106,14 @@ from app.core.errors import ApiError
 from app.core.llm import Catalog, ModelEntry, ProviderErrorCategory, classify_provider_error
 from app.db.context import RequestDb, RequestDbDep, organization_transaction
 from app.ingestion.embedder import Embedder
-from app.schemas.agents import AgentInfo, PartialAccess, RagResult, RunRequest, RunResponse
+from app.schemas.agents import (
+    AgentInfo,
+    PartialAccess,
+    RagFinal,
+    RagResult,
+    RunRequest,
+    RunResponse,
+)
 from app.schemas.audit import AuditDetailValue
 from app.schemas.models import ModelRef, UsableModels
 from app.schemas.search import MAX_SEARCH_KNOWLEDGE_BASES, SearchQuery
@@ -454,14 +482,6 @@ async def _refuse_run(
     )
 
 
-def not_implemented(message: str) -> ApiError:
-    """A path of the RAG agent that is not there yet (T050: stream), refused before any
-    conversation is created and any model is called (plan, « Note après T047 »)."""
-    return ApiError(501, "not_implemented", message)
-
-
-RAG_STREAM_NOT_IMPLEMENTED = "Streaming is not available yet for this agent."
-
 # The question of a RAG run has the bound of the direct search (decision after T045).
 _RAG_QUESTION: TypeAdapter[str] = TypeAdapter(SearchQuery)
 
@@ -550,8 +570,8 @@ async def _prepare(
     -> the set of bases, if given, well formed (422) -> the conversation (404) -> its scope,
     recomputed (`_conversation_scope`: 409 if another set is named or no base is readable any
     more) -> its last turns -> rules -> `decide(…, conversation's model, confidential)` (409
-    `conversation_model_not_confidential`, no other model) -> released -> embedded. Until T050, a
-    stream is refused (501) once embedded, before anything is created."""
+    `conversation_model_not_confidential`, no other model) -> released -> embedded. Both modes
+    share this order: every refusal comes before a stream's first event."""
     spec = _agent_spec(request, name)
     settings: Settings = request.app.state.settings
     catalog: Catalog = request.app.state.catalog
@@ -611,8 +631,6 @@ async def _prepare(
     # `EMBEDDING_QUERY_TIMEOUT_SECONDS`); its search reads the memberships again in the SQL.
     await db.release()
     vector = await _embed_rag_question(request, ctx, clock, name, mode, decision, question)
-    if mode == "stream":
-        raise not_implemented(RAG_STREAM_NOT_IMPLEMENTED)
     if body.thread_id is None:
         engine: AsyncEngine = request.app.state.engine
         async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
@@ -724,6 +742,67 @@ async def _fail_invoke(
     return ApiError(500, "agent_error", AGENT_ERROR_MESSAGE)
 
 
+@asynccontextmanager
+async def _graph_for_run(
+    request: Request, ctx: OrgContext, name: str, entry: ModelEntry
+) -> AsyncIterator[Any]:
+    """The graph of (agent, model) for one run. With a `checkpointer` memory (`assistant`), a copy
+    of it with the run's own checkpointer: a dedicated connection, set on the run's user and
+    organization, closed when the block ends, whatever the end (`conversation_checkpointer`).
+    Entered inside the error handling: a graph that cannot be built, or a database that refuses
+    the connection, is an agent error like any other."""
+    graph = _registry(request).get(name, entry)
+    spec = _agent_spec(request, name)
+    if spec.persistence != "checkpointer":
+        yield graph
+        return
+    settings: Settings = request.app.state.settings
+    async with conversation_checkpointer(
+        settings, ctx.organization_id, ctx.principal.user_id
+    ) as saver:
+        yield graph.copy(update={"checkpointer": saver})
+
+
+def _rag_scope(rag: RagRun) -> RagRunUsage:
+    """What the usage log keeps of any RAG run, failed or interrupted included: its scope."""
+    return RagRunUsage(rag.knowledge_base_ids, partial_access=rag.partial_access is not None)
+
+
+def _rag_usage(rag: RagRun, state: dict[str, Any]) -> RagRunUsage:
+    """The usage of a completed RAG run (FR-67): its scope, the passages given to the model (their
+    documents), the citations kept and removed, the outcome. Never a text nor a name."""
+    return replace(
+        _rag_scope(rag),
+        passage_document_ids=[passage.document_id for passage in state.get("passages", [])],
+        citations_kept=len(state["citations"]),
+        citations_removed=state["citations_removed"],
+        outcome=state["outcome"],
+    )
+
+
+def _rag_input(rag: RagRun) -> dict[str, Any]:
+    return {"question": rag.question, "history": rag.history}
+
+
+async def _append_exchange(
+    ctx: OrgContext, request: Request, clock: Clock, run: PreparedRun, rag: RagRun, state: Any
+) -> UUID:
+    """The exchange of a finished RAG run, appended to the conversation's memory in a short
+    transaction (references of the citations only, never a passage text); the answer's id."""
+    engine: AsyncEngine = request.app.state.engine
+    async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
+        return await conversations.append_exchange(
+            tx,
+            run.thread_id,
+            question=rag.question,
+            answer=state["answer"],
+            outcome=state["outcome"],
+            citations=state["citations"],
+            partial_access=rag.partial_access,
+            now=clock.now(),
+        )
+
+
 async def _invoke_rag(
     name: str, ctx: OrgContext, clock: Clock, request: Request, run: PreparedRun, rag: RagRun
 ) -> RunResponse:
@@ -731,35 +810,17 @@ async def _invoke_rag(
     the past turns and a `RagContext` (no connection held while the model answers); then the
     exchange is appended to the conversation's memory, without any passage text, in a short
     transaction; then the usage log entry (FR-67). The answer is the verified one."""
-    scope = RagRunUsage(rag.knowledge_base_ids, partial_access=rag.partial_access is not None)
     try:
         agent = _registry(request).get(name, run.entry)
         state = await agent.ainvoke(
-            {"question": rag.question, "history": rag.history},
-            config=run.config,
-            context=_rag_context(request, ctx, rag),
+            _rag_input(rag), config=run.config, context=_rag_context(request, ctx, rag)
         )
-        engine: AsyncEngine = request.app.state.engine
-        async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
-            message_id = await conversations.append_exchange(
-                tx,
-                run.thread_id,
-                question=rag.question,
-                answer=state["answer"],
-                outcome=state["outcome"],
-                citations=state["citations"],
-                partial_access=rag.partial_access,
-                now=clock.now(),
-            )
+        message_id = await _append_exchange(ctx, request, clock, run, rag, state)
     except Exception as exc:
-        raise await _fail_invoke(exc, ctx, request, clock, name, run.entry, scope) from None
-    usage = replace(
-        scope,
-        passage_document_ids=[passage.document_id for passage in state.get("passages", [])],
-        citations_kept=len(state["citations"]),
-        citations_removed=state["citations_removed"],
-        outcome=state["outcome"],
-    )
+        raise await _fail_invoke(
+            exc, ctx, request, clock, name, run.entry, _rag_scope(rag)
+        ) from None
+    usage = _rag_usage(rag, state)
     await _record_run(ctx, request, clock, name, run.entry, "invoke", "completed", rag=usage)
     return RunResponse(
         thread_id=run.thread_id,
@@ -791,10 +852,12 @@ async def invoke(
     try:
         # Built inside the error handling: a graph that cannot be built for the decided model is
         # an agent error, logged and journaled like any other (review m2).
-        agent = _registry(request).get(name, run.entry)
-        result = await agent.ainvoke(
-            {"messages": [{"role": "user", "content": body.message}]}, config=run.config
-        )
+        async with _graph_for_run(request, ctx, name, run.entry) as agent:
+            result = await agent.ainvoke(
+                {"messages": [{"role": "user", "content": body.message}]},
+                config=run.config,
+                durability="sync",
+            )
         output = _text(result["messages"][-1])
     except Exception as exc:
         raise await _fail_invoke(exc, ctx, request, clock, name, run.entry) from None
@@ -814,8 +877,9 @@ async def stream(
     # Database work done here, before the response: the generator below never touches `db` (the
     # usage log is written by a transaction of its own, after the run).
     run = await _prepare(name, body, ctx, db, clock, request, "stream")
-    registry = _registry(request)
     metadata = {"thread_id": str(run.thread_id), "model": model_ref(run.entry).model_dump()}
+    if run.rag is not None:
+        return EventSourceResponse(_rag_events(name, ctx, clock, request, run, run.rag, metadata))
 
     async def events() -> AsyncIterator[dict[str, str]]:
         # Until the run ends, a cancellation (the client went away) or a closed generator leaves
@@ -825,34 +889,37 @@ async def stream(
         try:
             yield _sse("metadata", metadata)
             try:
-                # Built inside the error handling (review m2): a graph that cannot be built is an
-                # `error` event `agent_error`, journaled like any other failure of the run.
-                agent = registry.get(name, run.entry)
-                async for msg, meta in agent.astream(
-                    {"messages": [{"role": "user", "content": body.message}]},
-                    config=run.config,
-                    stream_mode="messages",
-                ):
-                    # Only the top-level agent's tokens are shown; sub-agent tokens
-                    # (nested namespaces) stay internal.
-                    if meta.get("checkpoint_ns", "").count("|") > 0:
-                        continue
-                    if isinstance(msg, AIMessageChunk):
-                        for chunk in msg.tool_call_chunks or []:
-                            if chunk.get("name"):
-                                yield _sse("tool", {"name": chunk["name"], "status": "start"})
-                        if text := _text(msg):
-                            yield _sse("token", {"text": text})
-                    elif isinstance(msg, AIMessage):
-                        # A whole message: the model did not stream (« Comportement de
-                        # l'agent »). LangGraph sends it only when no chunk of it was streamed:
-                        # never twice.
-                        for call in msg.tool_calls:
-                            yield _sse("tool", {"name": call["name"], "status": "start"})
-                        if text := _text(msg):
-                            yield _sse("token", {"text": text})
-                    elif isinstance(msg, ToolMessage):
-                        yield _sse("tool", {"name": msg.name, "status": "end"})
+                # Built inside the error handling (review m2): a graph that cannot be built, or a
+                # checkpointer that cannot connect, is an `error` event `agent_error`, journaled
+                # like any other failure of the run. The run's checkpointer connection is closed
+                # when this block ends, also by a cancellation (the client went away).
+                async with _graph_for_run(request, ctx, name, run.entry) as agent:
+                    async for msg, meta in agent.astream(
+                        {"messages": [{"role": "user", "content": body.message}]},
+                        config=run.config,
+                        stream_mode="messages",
+                        durability="sync",
+                    ):
+                        # Only the top-level agent's tokens are shown; sub-agent tokens
+                        # (nested namespaces) stay internal.
+                        if meta.get("checkpoint_ns", "").count("|") > 0:
+                            continue
+                        if isinstance(msg, AIMessageChunk):
+                            for chunk in msg.tool_call_chunks or []:
+                                if chunk.get("name"):
+                                    yield _sse("tool", {"name": chunk["name"], "status": "start"})
+                            if text := _text(msg):
+                                yield _sse("token", {"text": text})
+                        elif isinstance(msg, AIMessage):
+                            # A whole message: the model did not stream (« Comportement de
+                            # l'agent »). LangGraph sends it only when no chunk of it was streamed:
+                            # never twice.
+                            for call in msg.tool_calls:
+                                yield _sse("tool", {"name": call["name"], "status": "start"})
+                            if text := _text(msg):
+                                yield _sse("token", {"text": text})
+                        elif isinstance(msg, ToolMessage):
+                            yield _sse("tool", {"name": msg.name, "status": "end"})
                 result = "completed"
             except Exception as exc:
                 category = _report_failure(ctx, name, "stream", run.entry, exc)
@@ -870,3 +937,76 @@ async def stream(
 
 def _sse(event: str, data: dict[str, Any]) -> dict[str, str]:
     return {"event": event, "data": json.dumps(data)}
+
+
+def _generation_text(message: Any, meta: dict[str, Any]) -> str:
+    """The text of a fragment of the RAG graph's model: only from the node `generate` (the only one
+    that calls a model; any other fragment is dropped), "" for anything else."""
+    if meta.get("langgraph_node") != "generate" or not isinstance(
+        message, AIMessage | AIMessageChunk
+    ):
+        return ""
+    return _text(message)
+
+
+async def _rag_events(
+    name: str,
+    ctx: OrgContext,
+    clock: Clock,
+    request: Request,
+    run: PreparedRun,
+    rag: RagRun,
+    metadata: dict[str, Any],
+) -> AsyncIterator[dict[str, str]]:
+    """The events of a streamed RAG run (module docstring; plan « Événements SSE »). The graph,
+    built inside the error handling, streams its steps (`custom`), the fragments of its model
+    (`messages`, node `generate` only: no other node calls a model) and its state (`values`: the
+    last one is the final state). Once it is over, the exchange is appended to the conversation's
+    memory, then `final` gives the verified answer. Until then, a cancellation (the client went
+    away) leaves "interrupted": the `finally` journals it, with the run's scope, shielded from that
+    cancellation."""
+    result: RunResult = "interrupted"
+    category: ProviderErrorCategory | None = None
+    usage = _rag_scope(rag)
+    try:
+        yield _sse("metadata", metadata)
+        if rag.partial_access is not None:
+            yield _sse("notice", {"code": "partial_access", **rag.partial_access.model_dump()})
+        try:
+            agent = _registry(request).get(name, run.entry)
+            state: dict[str, Any] = {}
+            async for stream_mode, chunk in agent.astream(
+                _rag_input(rag),
+                config=run.config,
+                context=_rag_context(request, ctx, rag),
+                stream_mode=["messages", "custom", "values"],
+            ):
+                if stream_mode == "values":
+                    state = chunk
+                elif stream_mode == "custom":
+                    if chunk.get("event") == "step":
+                        yield _sse("step", chunk["data"])
+                elif text := _generation_text(*chunk):
+                    yield _sse("token", {"text": text})
+            message_id = await _append_exchange(ctx, request, clock, run, rag, state)
+            usage = _rag_usage(rag, state)
+            result = "completed"
+            final = RagFinal(
+                text=state["answer"],
+                outcome=state["outcome"],
+                citations=state["citations"],
+                message_id=message_id,
+            )
+            yield _sse("final", final.model_dump(mode="json"))
+        except Exception as exc:
+            category = _report_failure(ctx, name, "stream", run.entry, exc)
+            result = _failure_result(category)
+            code = "agent_error" if category is None else "model_unavailable"
+            message_text = AGENT_ERROR_MESSAGE if category is None else MODEL_UNAVAILABLE_MESSAGE
+            yield _sse("error", {"code": code, "message": message_text})
+        yield _sse("done", {})
+    finally:
+        with anyio.CancelScope(shield=True):
+            await _record_run(
+                ctx, request, clock, name, run.entry, "stream", result, category, usage
+            )

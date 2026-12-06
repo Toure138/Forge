@@ -242,16 +242,18 @@ def test_empty_past_answer_is_sent_as_a_fixed_text() -> None:
     assert [m.content for m in messages[2:7:2]] == [UNANSWERED_ANSWER, UNANSWERED_ANSWER, "Trois."]
 
 
-# The prompt's texts, fingerprinted: changing them without a new `RAG_PROMPT_VERSION` fails here
-# (a changed prompt is a new version, plan « Prompt système »). `UNANSWERED_ANSWER` joined them in
-# T049, under `rag-v1`, before any run of the version on a real model (plan, « Note après T049 »).
-PROMPT_FINGERPRINT = "22b3377e5e2e430184efc41e3aa16f9e65c27c778299920000b9b2f845e1d250"
+# The prompt's texts and its version, fingerprinted together: changing a text without a new
+# `RAG_PROMPT_VERSION` fails here (a changed prompt is a new version, plan « Prompt système »).
+# `rag-v2` (after T052): `UNANSWERED_ANSWER`, a text sent to the model, joined the prompt in T049;
+# the version changes with it (plan, « Note après T052 »).
+PROMPT_FINGERPRINT = "ec8e4c5350066ab28d353a6b486b1f0014b650db9b4f1287f4cda0412ff83129"
 
 
-def test_prompt_version_is_rag_v1() -> None:
-    assert RAG_PROMPT_VERSION == "rag-v1"
+def test_prompt_version_is_rag_v2() -> None:
+    assert RAG_PROMPT_VERSION == "rag-v2"
     texts = "\0".join(
         (
+            RAG_PROMPT_VERSION,
             SYSTEM_PROMPT,
             DATA_PREAMBLE,
             REMINDER,

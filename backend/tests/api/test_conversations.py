@@ -4,7 +4,9 @@ of a conversation that does not exist. `thread_id` is a server-made UUID; the ch
 `{organization_id}/{user_id}/{conversation_id}`.
 
 Several people share ONE application here (`act_as` switches the browser's identity), so that they
-share the agents' checkpointer: a missing ownership check would reach the other's checkpoint.
+share the agents' graphs: a missing ownership check would reach the other's checkpoint. Spec 004
+(T052): the checkpoints are in the database (`AsyncPostgresSaver`, one dedicated connection per
+run), read back here with the context of their key.
 """
 
 import itertools
@@ -15,15 +17,23 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
+from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg.rows import dict_row
 
 from app.auth.sessions import SESSION_COOKIE
 from app.core.llm import PLATFORM_CATALOG
 from app.main import create_app
-from tests.conftest import FakeToolModel, client_for, settings_for_tests
+from tests.conftest import (
+    FakeToolModel,
+    client_for,
+    database_url_from_env,
+    libpq_url,
+    settings_for_tests,
+)
 from tests.db.conftest import DEFAULT_MODEL_ID, insert, set_context
 from tests.factories import CSRF_HEADER, ORG_HEADER, Person, World
 
@@ -87,11 +97,27 @@ def add_conversation(world: World, org: uuid.UUID, person: Person, agent_name: s
 
 
 def checkpoint_messages(client: TestClient, thread_key: str) -> list[Any]:
-    """Messages the agent's checkpointer holds under `thread_key`."""
-    # The checkpointer is shared by every model's graph: the default model's graph reads it.
+    """Messages the agent's checkpoints hold in the database under `thread_key`, read as the API
+    reads them (spec 004, T052): a `PostgresSaver` on a connection of its own as `forge_app`, with
+    the context of the key's organization and user (none for a key that has not that form), so
+    that RLS applies as for the run that wrote them."""
     default = PLATFORM_CATALOG.require("anthropic:claude-opus-5-5")
     agent = client.app.state.registry.get("assistant", default)  # type: ignore[attr-defined]
-    state = agent.get_state({"configurable": {"thread_id": thread_key}})
+    parts = thread_key.split("/")
+    with psycopg.connect(
+        libpq_url(database_url_from_env("TEST_DATABASE_URL")),
+        autocommit=True,
+        prepare_threshold=0,
+        row_factory=dict_row,
+    ) as connection:
+        if len(parts) == 3:
+            connection.execute(
+                "SELECT set_config('app.organization_id', %s, false),"
+                " set_config('app.user_id', %s, false)",
+                parts[:2],
+            )
+        saved = agent.copy(update={"checkpointer": PostgresSaver(connection)})
+        state = saved.get_state({"configurable": {"thread_id": thread_key}})
     return list(state.values.get("messages", []))
 
 

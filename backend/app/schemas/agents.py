@@ -82,3 +82,15 @@ class RunResponse(BaseModel):
     # The RAG agent's result (spec 004): its outcome, verified citations, partial access and the
     # id of the stored answer; null for `assistant`.
     rag: RagResult | None = None
+
+
+class RagFinal(BaseModel):
+    """The data of the SSE `final` event of a streamed RAG run (FR-50, AC-60; plan « Événements
+    SSE »): the VERIFIED answer, which always replaces the streamed text ("" for `no_source` and
+    `no_documents`, without `[NOT_FOUND]` for `not_found`), its outcome, its citations and the id
+    of the stored answer. The partial access comes earlier, in a `notice` event."""
+
+    text: str
+    outcome: RagOutcome
+    citations: list[Citation]
+    message_id: UUID

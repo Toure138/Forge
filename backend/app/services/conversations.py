@@ -11,6 +11,15 @@ transaction of its own: the question and the displayed (verified) answer, its ou
 citations as REFERENCES only (`citation_reference`: number, passage, document, base, address) and
 its partial access. Never a passage text nor a document name (a CHECK of migration 0005 refuses
 any other key in a citation).
+
+Opening a citation (T051; FR-49, FR-63; plan « Ouvrir une citation »): `open_citation` reads ONE
+reference of an answer of the current user's conversation (`conversation_not_found` for any other
+conversation, `citation_not_found` for a message or a number its answer does not have), then checks
+it again at each opening: the base no longer readable by the user -> `access_removed`; the passage
+gone (document deleted, or no longer indexed) -> `document_deleted`; else `available`, with the
+text, the document's name and the address read NOW. Both refusals carry nothing of the passage.
+The access is checked first: a base the user can no longer read tells nothing of its documents.
+Only a passage the user was given, and that the answer cited, can ever be opened.
 """
 
 from collections.abc import Sequence
@@ -18,14 +27,16 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, insert, null, select, text
+from sqlalchemy import and_, func, insert, null, select, text
 
 from app.agents.rag.citations import strip_citation_markers
+from app.core.authz import OrgContext
 from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
 from app.schemas.agents import PartialAccess, RagOutcome
-from app.schemas.search import Citation
+from app.schemas.search import Citation, CitationView, PassageAddress
+from app.services import knowledge_bases
 
 
 def conversation_not_found() -> ApiError:
@@ -225,6 +236,117 @@ async def append_exchange(
         ],
     )
     return answer_id
+
+
+def citation_not_found() -> ApiError:
+    return ApiError(404, "citation_not_found", "Citation not found.")
+
+
+async def _require_own(db: RequestDb, conversation_id: UUID) -> None:
+    """404 `conversation_not_found` unless `conversation_id` is one of the current user's
+    conversations in the active organization: the same answer as one that does not exist."""
+    organization_id, user_id = _owner(db)
+    c = tables.conversations
+    statement = (
+        select(c.c.id)
+        .where(c.c.id == conversation_id)
+        .where(c.c.organization_id == organization_id)
+        .where(c.c.user_id == user_id)
+    )
+    if (await db.connection.execute(statement)).one_or_none() is None:
+        raise conversation_not_found()
+
+
+async def _stored_reference(
+    db: RequestDb, conversation_id: UUID, message_id: UUID, n: int
+) -> dict[str, Any]:
+    """The reference `n` of the answer `message_id` of the current user's conversation
+    (`citation_reference`); 404 `citation_not_found` for a message of another conversation, a
+    question, or a number the answer does not have."""
+    organization_id, user_id = _owner(db)
+    m = tables.conversation_messages
+    statement = (
+        select(m.c.citations)
+        .where(m.c.id == message_id)
+        .where(m.c.conversation_id == conversation_id)
+        .where(m.c.organization_id == organization_id)
+        .where(m.c.user_id == user_id)
+        .where(m.c.role == "assistant")
+    )
+    citations = (await db.connection.execute(statement)).scalar_one_or_none()
+    for reference in citations or []:
+        if reference["n"] == n:
+            found: dict[str, Any] = reference
+            return found
+    raise citation_not_found()
+
+
+async def _passage_now(db: RequestDb, reference: dict[str, Any]) -> Any:
+    """The referenced passage as it is now, with its document's name, if it still exists in an
+    `indexed` document of the same base (the organization's: explicit filter, RLS underneath);
+    None otherwise."""
+    organization_id, _ = _owner(db)
+    c, d = tables.chunks, tables.documents
+    statement = (
+        select(
+            c.c.text,
+            c.c.heading_path,
+            c.c.page_start,
+            c.c.page_end,
+            c.c.location_kind,
+            d.c.name,
+        )
+        .select_from(
+            c.join(
+                d,
+                and_(
+                    d.c.organization_id == c.c.organization_id,
+                    d.c.knowledge_base_id == c.c.knowledge_base_id,
+                    d.c.id == c.c.document_id,
+                ),
+            )
+        )
+        .where(c.c.id == UUID(reference["chunk_id"]))
+        .where(c.c.document_id == UUID(reference["document_id"]))
+        .where(c.c.knowledge_base_id == UUID(reference["knowledge_base_id"]))
+        .where(c.c.organization_id == organization_id)
+        .where(d.c.status == "indexed")
+    )
+    return (await db.connection.execute(statement)).one_or_none()
+
+
+async def open_citation(
+    db: RequestDb, ctx: OrgContext, conversation_id: UUID, message_id: UUID, n: int
+) -> CitationView:
+    """Citation `n` of the answer `message_id` of the current user's conversation, checked again
+    now (module docstring: access first, then the passage)."""
+    await _require_own(db, conversation_id)
+    reference = await _stored_reference(db, conversation_id, message_id, n)
+    knowledge_base_id = UUID(reference["knowledge_base_id"])
+    if not await knowledge_bases.readable_now(db, ctx, [knowledge_base_id]):
+        return CitationView(status="access_removed", citation=None)
+    passage = await _passage_now(db, reference)
+    if passage is None:
+        return CitationView(status="document_deleted", citation=None)
+    return CitationView(
+        status="available",
+        citation=Citation(
+            n=n,
+            chunk_id=UUID(reference["chunk_id"]),
+            document_id=UUID(reference["document_id"]),
+            document_name=passage.name,
+            knowledge_base_id=knowledge_base_id,
+            address=PassageAddress.model_validate(
+                {
+                    "location_kind": passage.location_kind,
+                    "page_start": passage.page_start,
+                    "page_end": passage.page_end,
+                    "heading_path": list(passage.heading_path),
+                }
+            ),
+            text=passage.text,
+        ),
+    )
 
 
 def checkpoint_key(organization_id: UUID, user_id: UUID, conversation_id: UUID) -> str:

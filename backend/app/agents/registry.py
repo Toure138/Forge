@@ -5,9 +5,12 @@ REQUIRED_CAPABILITIES and `build(model, checkpointer)`, then register it in AGEN
 
 Spec 004 (plan « Changements pour assistant »): a spec also says whether the agent works on
 knowledge bases (`uses_knowledge_bases`: the routes then require them, and refuse them otherwise)
-and how a conversation keeps its memory (`persistence`): `checkpointer` (the graph's state, by the
-shared checkpointer) or `messages` (written by the route; the graph is compiled WITHOUT any
-checkpointer, since its state holds passage texts that no memory may keep, FR-62).
+and how a conversation keeps its memory (`persistence`): `checkpointer` (the graph's state, by an
+`AsyncPostgresSaver` that the route gives each run, on a connection of its own: T052,
+`app.agents.checkpoints`) or `messages` (written by the route; the graph never gets any
+checkpointer, since its state holds passage texts that no memory may keep, FR-62). The registry
+compiles every graph WITHOUT a checkpointer: the route copies it with the run's
+(`graph.copy(update={"checkpointer": saver})`).
 
 Agents never build or choose a model (FR-30): the registry receives a model factory
 (`ModelEntry -> BaseChatModel`, `app.core.llm.factory.get_chat_model` in production) and the entry
@@ -20,7 +23,6 @@ from typing import Any, Literal
 
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.checkpoint.memory import InMemorySaver
 
 from app.agents.assistant import graph as assistant
 from app.agents.rag import graph as rag
@@ -65,11 +67,8 @@ AGENTS: dict[str, AgentSpec] = {
 class AgentRegistry:
     """Builds each model once per model id and each agent once per (agent, model id), lazily."""
 
-    def __init__(self, models: ModelFactory, checkpointer: BaseCheckpointSaver | None = None):
+    def __init__(self, models: ModelFactory):
         self._models = models
-        # In-memory, shared by every graph: a conversation keeps its model, so one checkpoint key
-        # never changes graph. Conversations are lost on restart (persistence: spec 004).
-        self._checkpointer = checkpointer or InMemorySaver()
         self._built_models: dict[str, BaseChatModel] = {}
         self._compiled: dict[tuple[str, str], Any] = {}
 
@@ -90,12 +89,12 @@ class AgentRegistry:
         return AGENTS.get(name)
 
     def get(self, name: str, entry: ModelEntry) -> Any:
-        """The compiled graph of agent `name` on the model of `entry`. KeyError: unknown agent."""
+        """The compiled graph of agent `name` on the model of `entry`, without any checkpointer.
+        KeyError: unknown agent."""
         spec = AGENTS[name]
         key = (name, entry.id)
         if key not in self._compiled:
-            checkpointer = self._checkpointer if spec.persistence == "checkpointer" else None
-            self._compiled[key] = spec.build(self._model(entry), checkpointer)
+            self._compiled[key] = spec.build(self._model(entry), None)
         return self._compiled[key]
 
     def _model(self, entry: ModelEntry) -> BaseChatModel:

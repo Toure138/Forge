@@ -13,6 +13,7 @@ from app.api.routes import (
     agents,
     audit,
     auth,
+    conversations,
     documents,
     health,
     invitations,
@@ -137,6 +138,7 @@ def create_app(
     app.include_router(audit.router, prefix="/api")
     app.include_router(model_rules.router, prefix="/api")
     app.include_router(agents.router, prefix="/api")
+    app.include_router(conversations.router, prefix="/api")
     # `/knowledge-bases/search` before `/knowledge-bases/{kb_id}` (plan « Contrat API », RP20).
     app.include_router(search.router, prefix="/api")
     app.include_router(knowledge_bases.router, prefix="/api")

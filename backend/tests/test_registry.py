@@ -1,8 +1,10 @@
 """Agent registry, agent x model (spec 003, T008; plan P10, FR-20, FR-30)."""
 
-import pytest
-from langgraph.checkpoint.memory import InMemorySaver
+import inspect
 
+import pytest
+
+from app.agents import registry as registry_module
 from app.agents.assistant import graph as assistant
 from app.agents.registry import AGENTS, AgentRegistry
 from tests.fakes.catalog import TEST_CATALOG
@@ -37,17 +39,16 @@ def test_registry_builds_nothing_until_asked() -> None:
     assert models.built == []
 
 
-def test_checkpointer_shared_across_models() -> None:
-    checkpointer = InMemorySaver()
-    registry = AgentRegistry(FakeModels(), checkpointer=checkpointer)
+def test_assistant_compiled_without_checkpointer() -> None:
+    """Spec 004 (FR-61, plan P17): the registry compiles every graph WITHOUT a checkpointer, and
+    takes none (no more shared `InMemorySaver`, lost on restart): each run of `assistant` copies
+    its graph with a checkpointer of its own, on a dedicated connection
+    (`app.agents.checkpoints.conversation_checkpointer`)."""
+    registry = AgentRegistry(FakeModels())
     for entry in (CLAUDE, GEMINI):
-        assert registry.get("assistant", entry).checkpointer is checkpointer
-    default = AgentRegistry(FakeModels())
-    assert (
-        default.get("assistant", CLAUDE).checkpointer
-        is default.get("assistant", GEMINI).checkpointer
-    )
-    assert isinstance(default.get("assistant", CLAUDE).checkpointer, InMemorySaver)
+        assert registry.get("assistant", entry).checkpointer is None
+    assert list(inspect.signature(AgentRegistry).parameters) == ["models"]
+    assert "InMemorySaver" not in inspect.getsource(registry_module)
 
 
 def test_assistant_requires_tool_calls() -> None:
@@ -80,18 +81,17 @@ def test_rag_requires_no_capability() -> None:
 
 
 def test_agent_specs_declare_knowledge_bases_and_persistence() -> None:
-    """Spec 004 (plan « Changements pour assistant »): `assistant` keeps its checkpointer and has
-    no knowledge base; `rag` works on knowledge bases and keeps its memory as messages, so it is
-    compiled WITHOUT any checkpointer (its state holds passage texts, FR-62)."""
+    """Spec 004 (plan « Changements pour assistant »): `assistant` keeps its memory by a
+    checkpointer (given per run by the route, T052) and has no knowledge base; `rag` works on
+    knowledge bases and keeps its memory as messages, so it never gets any checkpointer (its state
+    holds passage texts, FR-62)."""
     assert AGENTS["assistant"].uses_knowledge_bases is False
     assert AGENTS["assistant"].persistence == "checkpointer"
     assert AGENTS["rag"].uses_knowledge_bases is True
     assert AGENTS["rag"].persistence == "messages"
     assert [spec.name for spec in AgentRegistry(FakeModels()).list()] == ["assistant", "rag"]
 
-    checkpointer = InMemorySaver()
-    registry = AgentRegistry(FakeModels(), checkpointer=checkpointer)
-    assert registry.get("assistant", CLAUDE).checkpointer is checkpointer
+    registry = AgentRegistry(FakeModels())
     assert registry.get("rag", CLAUDE).checkpointer is None
     assert registry.get("rag", CLAUDE) is registry.get("rag", CLAUDE)
     assert registry.get("rag", GEMINI) is not registry.get("rag", CLAUDE)
