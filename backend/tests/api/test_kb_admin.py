@@ -5,9 +5,10 @@ members volet: an Owner or Admin of the organization who is not a member gets th
 audited), AC-16 (delete, designate a base Owner, change the level without being a member, still
 without reading), AC-17 (adding oneself: audited « admin access », mention seen by the members),
 AC-18 (no management of the other members), AC-19 (a Member of the organization gets the answer of
-a base that does not exist). Fixture `kb_world`: « Contrats » (Acme: Carole owner, Eve reader),
-« RH » (Acme, confidential: Alice owner), « Ventes » (Globex: Gina owner). Bob is Admin of Acme and
-a member of no base.
+a base that does not exist). T054: AC-15 (the reading volet: documents, statuses, search, RAG,
+download) and AC-17 (once added, Bob reads and questions the base). Fixture `kb_world`:
+« Contrats » (Acme: Carole owner, Eve reader), « RH » (Acme, confidential: Alice owner),
+« Ventes » (Globex: Gina owner). Bob is Admin of Acme and a member of no base.
 """
 
 import uuid
@@ -20,8 +21,11 @@ from fastapi.routing import iter_route_contexts
 from app.auth.dependencies import Principal
 from app.core.authz import OrgContext, Role, permissions_for
 from app.services import knowledge_bases
+from tests.api.test_search import SpyEmbedder
 from tests.conftest import RequestDbFactory, create_test_app
-from tests.factories import Person, World
+from tests.db.conftest import DEFAULT_MODEL_ID
+from tests.factories import IndexedDocument, Person, World
+from tests.fakes.models import FakeModels
 
 KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
@@ -30,6 +34,11 @@ NOT_A_MEMBER = {
     "message": "You are not a member of this knowledge base.",
 }
 ADMINISTRATION = "/api/knowledge-bases/administration"
+CLAUDE = DEFAULT_MODEL_ID
+SEARCH = "/api/knowledge-bases/search"
+# A recognizable document of « RH » (T054): none of it may reach someone who cannot read « RH ».
+RH_DOCUMENT_NAME = "Salaires-Quetzalcoatl.pdf"
+RH_PASSAGE = "Grille Zorglub des salaires de direction."
 
 
 def entries_since(world: World, org: uuid.UUID, before: list[dict[str, Any]]) -> list[Any]:
@@ -72,6 +81,25 @@ def members_of(world: World, org: uuid.UUID, kb_id: uuid.UUID) -> dict[uuid.UUID
         kb_id,
     )
     return {row["user_id"]: row["role"] for row in rows}
+
+
+def rh_document(world: World) -> IndexedDocument:
+    """An indexed document of « RH », with its original, and Claude permitted for confidential
+    bases in Acme: a RAG run on « RH » could go through for whoever may read it, so that a refusal
+    can only come from the membership (T054)."""
+    world.execute(
+        world.acme,
+        "UPDATE organizations SET confidential_model_ids = %s WHERE id = %s",
+        [CLAUDE],
+        world.acme,
+    )
+    document = world.indexed_document(world.rh, [RH_PASSAGE], name=RH_DOCUMENT_NAME)
+    world.original(document)
+    return document
+
+
+def citing(document: IndexedDocument) -> str:
+    return f"La grille est fixée [{document.chunks[0].hex[:8]}]."
 
 
 def base_exists(world: World, org: uuid.UUID, kb_id: uuid.UUID) -> bool:
@@ -359,10 +387,12 @@ def test_admin_self_add_is_audited_and_visible(kb_world: World) -> None:
     log has a distinct « admin access » event (Bob, « RH », date); Alice sees « Bob — reader —
     added as administrator » with the date. The mention stays when his role changes (R12)."""
     world = kb_world
+    document = rh_document(world)
     world.clock.advance(minutes=5)
     added_at = world.now
     before = world.audit(world.acme)
-    bob = world.client_as(world.bob, world.acme)
+    models = FakeModels(by_model={CLAUDE: [citing(document)]})
+    bob = world.client_as(world.bob, world.acme, models=models)
     rh = f"/api/knowledge-bases/{world.rh.id}"
 
     response = bob.post(f"{rh}/members", json={"email": world.bob.email, "role": "reader"})
@@ -390,6 +420,31 @@ def test_admin_self_add_is_audited_and_visible(kb_world: World) -> None:
     readable = bob.get(rh)
     assert readable.status_code == 200, readable.text
     assert (readable.json()["my_role"], readable.json()["permissions"]) == ("reader", ["kb:read"])
+    # T054 (AC-17): now a member, Bob reads « RH » (documents, original) and questions it (direct
+    # search, RAG agent, opening of the citation).
+    listed = bob.get(f"{rh}/documents")
+    assert listed.status_code == 200, listed.text
+    assert [d["name"] for d in listed.json()["items"]] == [RH_DOCUMENT_NAME]
+    original = bob.get(f"{rh}/documents/{document.id}/original")
+    assert original.status_code == 200, original.text
+    searched = bob.post(
+        SEARCH, json={"query": RH_PASSAGE, "knowledge_base_ids": [str(world.rh.id)]}
+    )
+    assert searched.status_code == 200, searched.text
+    assert [hit["text"] for hit in searched.json()["hits"]] == [RH_PASSAGE]
+    asked = bob.post(
+        "/api/agents/rag/invoke",
+        json={"message": "Quelle grille ?", "knowledge_base_ids": [str(world.rh.id)]},
+    )
+    assert asked.status_code == 200, asked.text
+    assert asked.json()["output"] == "La grille est fixée [1]."
+    assert models.calls == [CLAUDE]
+    rag = asked.json()["rag"]
+    opened = bob.get(
+        f"/api/conversations/{asked.json()['thread_id']}/messages/{rag['message_id']}/citations/1"
+    )
+    assert opened.json() == {"status": "available", "citation": rag["citations"][0]}
+    assert rag["citations"][0]["text"] == RH_PASSAGE
 
     alice = world.client_as(world.alice, world.acme)
     assert alice.get(f"{rh}/members").json() == [
@@ -604,6 +659,56 @@ def test_admin_non_member_read_is_explicit_403_and_audited(kb_world: World, what
 
     assert (response.status_code, response.json()) == (403, NOT_A_MEMBER)
     assert "RH" not in response.text
+    assert entries_since(world, world.acme, before) == [
+        (
+            world.bob.id,
+            "knowledge_base.access_denied",
+            "denied",
+            "knowledge_base",
+            str(world.rh.id),
+            {"permission": "kb:read"},
+        )
+    ]
+
+
+# --- AC-15 (T054): reading the content of a base without being a member of it ---
+
+# The opening of a citation (`citation` in tasks.md) is not tried here: see the Journal of
+# specs/004-bases-de-connaissances/tasks.md (2026-12-06), a decision is pending.
+ADMIN_READS = ["documents", "statuses", "search", "rag", "download"]
+
+
+@pytest.mark.parametrize("what", ADMIN_READS)
+def test_admin_non_member_cannot_read(kb_world: World, what: str) -> None:
+    """AC-15 (FR-13): Bob, Admin of Acme, not a member of « RH » (which holds an indexed document
+    with a recognizable name and text, and its original; a RAG run on it could go through), tries
+    to list its documents, to see their statuses (the counts the view polls), to search it, to
+    start a RAG conversation on it, to download the original: the explicit refusal « you are not
+    a member of this base », audited `knowledge_base.access_denied` (Bob, « RH », `kb:read`); no
+    model is built or called, no question embedded, nothing of « RH » in the answer."""
+    world = kb_world
+    document = rh_document(world)
+    models, embedder = FakeModels(by_model={CLAUDE: [citing(document)]}), SpyEmbedder()
+    bob = world.client_as(world.bob, world.acme, models=models, embedder=embedder)
+    before = world.audit(world.acme)
+    rh, ids = f"/api/knowledge-bases/{world.rh.id}", [str(world.rh.id)]
+
+    if what == "documents":
+        response = bob.get(f"{rh}/documents")
+    elif what == "statuses":
+        response = bob.get(f"{rh}/documents", params={"limit": 1})
+    elif what == "search":
+        response = bob.post(SEARCH, json={"query": RH_PASSAGE, "knowledge_base_ids": ids})
+    elif what == "rag":
+        body = {"message": RH_PASSAGE, "knowledge_base_ids": ids, "model_id": CLAUDE}
+        response = bob.post("/api/agents/rag/invoke", json=body)
+    else:
+        response = bob.get(f"{rh}/documents/{document.id}/original")
+
+    assert (response.status_code, response.json()) == (403, NOT_A_MEMBER)
+    for secret in (RH_DOCUMENT_NAME, "Quetzalcoatl", "Zorglub", '"RH"', str(document.id)):
+        assert secret not in response.text
+    assert (models.calls, models.built, embedder.queries) == ([], [], [])
     assert entries_since(world, world.acme, before) == [
         (
             world.bob.id,

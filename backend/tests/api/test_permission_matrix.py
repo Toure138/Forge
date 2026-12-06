@@ -1,15 +1,21 @@
-"""AC-27 (FR-23) and spec 003 AC-12 (FR-13): every cell of the role matrix, through the API.
+"""AC-27 (FR-23), spec 003 AC-12 (FR-13) and spec 004 AC-6 (FR-65): every cell of the role
+matrix, through the API.
 
-The matrix is the specs' tables (spec 001 FR-23, extended by spec 003 FR-13), copied AS IS below
-(not computed from `app/core/authz.py`): each row is tried by one or more API actions, by a user
-holding each role. ✅ → 2xx, ❌ → 403
-`permission_denied`.
+The matrix is the specs' tables (spec 001 FR-23, extended by spec 003 FR-13 and spec 004 FR-65),
+copied AS IS below (not computed from `app/core/authz.py`): each row is tried by one or more API
+actions, by a user holding each role. ✅ → 2xx, ❌ → 403 `permission_denied`; on a knowledge base
+the actor is not a member of (spec 004), ❌ is the refusal of that base (plan « Réponses de
+refus »): 404 `knowledge_base_not_found` for a Member of the organization (FR-4), 403
+`not_a_knowledge_base_member` for an Owner or an Admin (FR-13), 403 `permission_denied` for a
+Guest (no `knowledge_bases:use` nor `agents:use`).
 
 The world is rebuilt for each case (empty database, then one organization with the acting user,
-one target of each role and one pending invitation of each role), so no case depends on another.
-To keep the suite fast (96 cases), the cases share ONE application, started once for the module,
-and each world is written in a single transaction by `build_case` (local to this file): only the
-acting user gets a session, and the browser switches to it.
+one target of each role, one pending invitation of each role, and three knowledge bases owned by
+the target Owner: « Mine », where the actor is a reader, « Other » and « Secret », confidential,
+where the actor is not a member), so no case depends on another. To keep the suite fast (168
+cases), the cases share ONE application, started once for the module, and each world is written in
+a single transaction by `build_case` (local to this file): only the acting user gets a session,
+and the browser switches to it.
 """
 
 import uuid
@@ -53,8 +59,25 @@ FR_13 = """
   | **Gérer les modèles de l'organisation** : autoriser, retirer, désigner le modèle par défaut | ✅ | ✅ | ❌ | ❌ |
 """  # noqa: E501
 
+# specs/004-bases-de-connaissances/spec.md, FR-65, copied as is (rows added to the matrix).
+FR_65 = """
+  | Action | Propriétaire | Admin | Membre | Invité |
+  |---|:-:|:-:|:-:|:-:|
+  | Créer une base de connaissances, être membre d'une base | ✅ | ✅ | ✅ | ❌ |
+  | Utiliser l'agent RAG intégré (sur les bases dont on est membre) | ✅ | ✅ | ✅ | ❌ |
+  | Voir toutes les bases (métadonnées, FR-10) et les gérer : supprimer, désigner un Propriétaire de base, s'y ajouter soi-même | ✅ | ✅ | ❌ | ❌ |
+  | Changer le niveau de confidentialité de n'importe quelle base, dans les deux sens, même sans en être membre (FR-55) | ✅ | ✅ | ❌ | ❌ |
+  | Lire le contenu d'une base dont on n'est pas membre | ❌ | ❌ | ❌ | ❌ |
+  | Choisir les modèles permis pour les bases confidentielles | ✅ | ✅ | ❌ | ❌ |
+"""  # noqa: E501
+
 ROLES = ("owner", "admin", "member", "guest")  # the table's columns, in order
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
+KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
+NOT_A_MEMBER = {
+    "code": "not_a_knowledge_base_member",
+    "message": "You are not a member of this knowledge base.",
+}
 
 
 def parse_matrix(table: str) -> dict[str, dict[str, bool]]:
@@ -71,13 +94,14 @@ def parse_matrix(table: str) -> dict[str, dict[str, bool]]:
     return matrix
 
 
-MATRIX = parse_matrix(FR_23) | parse_matrix(FR_13)
+MATRIX = parse_matrix(FR_23) | parse_matrix(FR_13) | parse_matrix(FR_65)
 
 
 @dataclass(frozen=True)
 class Case:
     """The world of one case: `actor` holds the role under test in `org`; `targets[role]` is
-    another member holding `role`; `invitations[role]` is a pending invitation for `role`."""
+    another member holding `role`; `invitations[role]` is a pending invitation for `role`;
+    `bases[name]` is a knowledge base (spec 004, `build_case`)."""
 
     org: uuid.UUID
     actor: uuid.UUID
@@ -85,6 +109,7 @@ class Case:
     csrf_token: str
     targets: dict[str, uuid.UUID]
     invitations: dict[str, uuid.UUID]
+    bases: dict[str, uuid.UUID]
 
 
 Action = Callable[[TestClient, Case], httpx.Response]
@@ -108,6 +133,43 @@ def invite(role: str) -> Action:
 
 def revoke(role: str) -> Action:
     return lambda c, case: c.delete(f"/api/organization/invitations/{case.invitations[role]}")
+
+
+# Spec 004: the actor's address (`_user`) and the address of the target Member.
+ACTOR_EMAIL = "actor@acme.example"
+TARGET_MEMBER_EMAIL = "target-member@acme.example"
+
+
+def base_path(base: str, suffix: str = "") -> Action:
+    return lambda c, case: c.get(f"/api/knowledge-bases/{case.bases[base]}{suffix}")
+
+
+def start_rag(base: str) -> Action:
+    """A RAG run on `base`; « Mine » has no document: the run ends `no_documents`, without
+    calling any model (AC-54), so the shared application needs no scripted reply."""
+    return lambda c, case: c.post(
+        "/api/agents/rag/invoke",
+        json={"message": "Quel est le préavis ?", "knowledge_base_ids": [str(case.bases[base])]},
+    )
+
+
+def search(base: str) -> Action:
+    return lambda c, case: c.post(
+        "/api/knowledge-bases/search",
+        json={"query": "Quel est le préavis ?", "knowledge_base_ids": [str(case.bases[base])]},
+    )
+
+
+def add_to_other(email: str, role: str) -> Action:
+    return lambda c, case: c.post(
+        f"/api/knowledge-bases/{case.bases['other']}/members", json={"email": email, "role": role}
+    )
+
+
+def set_level(base: str, level: str) -> Action:
+    return lambda c, case: c.put(
+        f"/api/knowledge-bases/{case.bases[base]}/level", json={"level": level}
+    )
 
 
 # The API actions that try each row of the matrix (labels exactly as in FR_23).
@@ -173,7 +235,78 @@ ACTIONS: dict[str, dict[str, Action]] = {
             },
         ),
     },
+    # spec 004, FR-65
+    "Créer une base de connaissances, être membre d'une base": {
+        "create_knowledge_base": lambda c, _: c.post(
+            "/api/knowledge-bases", json={"name": "Juridique", "level": "standard"}
+        ),
+        "list_my_knowledge_bases": lambda c, _: c.get("/api/knowledge-bases"),
+        # The actor is a reader of « Mine »: even with that row, a Guest is refused (FR-6, FR-9
+        # never leave one to a Guest; the organization's permission is checked first).
+        "read_a_base_as_member": base_path("mine"),
+    },
+    "Utiliser l'agent RAG intégré (sur les bases dont on est membre)": {
+        "start_rag_on_my_base": start_rag("mine"),
+    },
+    "Voir toutes les bases (métadonnées, FR-10) et les gérer : supprimer, désigner un "
+    "Propriétaire de base, s'y ajouter soi-même": {
+        "list_all_bases": lambda c, _: c.get("/api/knowledge-bases/administration"),
+        "delete_any_base": lambda c, case: c.delete(f"/api/knowledge-bases/{case.bases['other']}"),
+        "designate_base_owner": add_to_other(TARGET_MEMBER_EMAIL, "owner"),
+        "add_oneself": add_to_other(ACTOR_EMAIL, "reader"),
+    },
+    "Changer le niveau de confidentialité de n'importe quelle base, dans les deux sens, même "
+    "sans en être membre (FR-55)": {
+        "level_to_confidential": set_level("other", "confidential"),
+        "level_to_standard": set_level("secret", "standard"),
+    },
+    "Lire le contenu d'une base dont on n'est pas membre": {
+        "list_documents": base_path("other", "/documents"),
+        "search": search("other"),
+        "start_rag": start_rag("other"),
+        "download_original": lambda c, case: c.get(
+            f"/api/knowledge-bases/{case.bases['other']}/documents/{uuid.uuid4()}/original"
+        ),
+    },
+    "Choisir les modèles permis pour les bases confidentielles": {
+        "permit_models_for_confidential": lambda c, _: c.put(
+            "/api/organization/models",
+            json={
+                "allowed_model_ids": [DEFAULT_MODEL_ID],
+                "default_model_id": DEFAULT_MODEL_ID,
+                "confidential_model_ids": [DEFAULT_MODEL_ID],
+            },
+        ),
+    },
 }
+
+# Spec 004: the actions on a knowledge base the actor is not a member of, refused with the answer
+# of that base (plan « Réponses de refus »).
+ACTIONS_ON_ANOTHER_BASE = frozenset(
+    {
+        "delete_any_base",
+        "designate_base_owner",
+        "add_oneself",
+        "level_to_confidential",
+        "level_to_standard",
+        "list_documents",
+        "search",
+        "start_rag",
+        "download_original",
+    }
+)
+
+
+def refusal(role: str, action: str) -> tuple[int, dict[str, str]]:
+    """❌: 403 `permission_denied`, except on a base the actor is not a member of, where the
+    organization permission is held: the base does not exist for a Member (FR-4), an Owner or an
+    Admin knows it and is told so (FR-13)."""
+    if action not in ACTIONS_ON_ANOTHER_BASE or role == "guest":
+        return 403, PERMISSION_DENIED
+    if role == "member":
+        return 404, KB_NOT_FOUND
+    return 403, NOT_A_MEMBER
+
 
 CASES = [
     (role, label, name) for label, actions in ACTIONS.items() for name in actions for role in ROLES
@@ -182,8 +315,10 @@ CASES = [
 
 def test_every_row_of_the_matrix_is_tried() -> None:
     assert list(ACTIONS) == list(MATRIX)
-    assert len(MATRIX) == 12  # 9 rows of spec 001, 3 of spec 003
+    assert len(MATRIX) == 18  # 9 rows of spec 001, 3 of spec 003, 6 of spec 004
     assert all(ACTIONS[label] for label in MATRIX)
+    assert len(CASES) == len(set(CASES)) == 168  # 42 actions, 4 roles
+    assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE
 
 
 # --- one application for the module; one world per case ---
@@ -222,10 +357,46 @@ def _user(conn: psycopg.Connection, key: str, now: datetime) -> uuid.UUID:
     return user
 
 
+def _knowledge_base(
+    conn: psycopg.Connection,
+    org: uuid.UUID,
+    name: str,
+    level: str,
+    members: dict[uuid.UUID, str],
+    now: datetime,
+) -> uuid.UUID:
+    """A knowledge base of `org` and its members ({user: base role}); the first one created it."""
+    base = uuid.uuid4()
+    row = {
+        "id": base,
+        "organization_id": org,
+        "name": name,
+        "level": level,
+        "created_by": next(iter(members)),
+        "created_at": now,
+        "updated_at": now,
+    }
+    insert(conn, "knowledge_bases", row)
+    for user, role in members.items():
+        member = {
+            "organization_id": org,
+            "knowledge_base_id": base,
+            "user_id": user,
+            "role": role,
+            "added_as_admin_at": None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        insert(conn, "knowledge_base_members", member)
+    return base
+
+
 def build_case(conn: psycopg.Connection, role: str, now: datetime) -> Case:
-    """Acme with the actor (`role`), one other member of each role and one pending invitation of
-    each role, in one transaction. Two Owners at least: leaving or demoting an Owner never meets
-    the last-Owner rule (FR-28), which is not what this matrix is about."""
+    """Acme with the actor (`role`), one other member of each role, one pending invitation of
+    each role and three knowledge bases owned by the target Owner (« Mine »: the actor is a
+    reader; « Other » and « Secret », confidential: the actor is not a member), in one
+    transaction. Two Owners at least: leaving or demoting an Owner never meets the last-Owner
+    rule (FR-28), which is not what this matrix is about."""
     actor = _user(conn, "actor", now)
     session_token, csrf_token = new_token(), new_token()
     session = {
@@ -266,8 +437,16 @@ def build_case(conn: psycopg.Connection, role: str, now: datetime) -> Case:
             "status": "pending",
         }
         insert(conn, "invitations", row)
+    owner = targets["owner"]
+    bases = {
+        "mine": _knowledge_base(
+            conn, org, "Mine", "standard", {owner: "owner", actor: "reader"}, now
+        ),
+        "other": _knowledge_base(conn, org, "Other", "standard", {owner: "owner"}, now),
+        "secret": _knowledge_base(conn, org, "Secret", "confidential", {owner: "owner"}, now),
+    }
     conn.commit()
-    return Case(org, actor, session_token, csrf_token, targets, invitations)
+    return Case(org, actor, session_token, csrf_token, targets, invitations, bases)
 
 
 @pytest.mark.parametrize(
@@ -292,5 +471,4 @@ def test_role_permission_matrix(
     if MATRIX[label][role]:
         assert 200 <= response.status_code < 300, (response.status_code, response.text)
     else:
-        assert response.status_code == 403, (response.status_code, response.text)
-        assert response.json() == PERMISSION_DENIED
+        assert (response.status_code, response.json()) == refusal(role, action), response.text

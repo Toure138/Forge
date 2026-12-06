@@ -3,8 +3,10 @@
 « RH » (Acme, confidential: Alice owner), « Ventes » (Globex: Gina owner).
 
 AC-1 (the creator is the sole base Owner; no level, no base), AC-2 (a Guest cannot create a base,
-audited), AC-3 (names are not unique, nothing reveals the other base), AC-4 (my bases only),
-FR-66 (every change is in the organization's audit log, with its author).
+audited), AC-3 (names are not unique, nothing reveals the other base), AC-4 (my bases only; T054:
+for a Member of the organization who is not a member, every action on the base gets the answer of
+a base that does not exist), FR-66 (every change is in the organization's audit log, with its
+author).
 """
 
 import logging
@@ -21,9 +23,11 @@ from app.auth.dependencies import Principal
 from app.core.authz import OrgContext, Role, permissions_for
 from app.services import knowledge_bases
 from app.services.storage import OriginalStore
+from tests.api.test_search import SpyEmbedder
 from tests.conftest import RequestDbFactory
 from tests.db.conftest import DEFAULT_MODEL_ID, insert, set_context
 from tests.factories import Person, World
+from tests.fakes.models import FakeModels
 
 KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
@@ -257,6 +261,54 @@ def test_my_bases_exclude_others(kb_world: World) -> None:
     ]
     assert (bob.status_code, bob.json()) == (200, [])
     assert [b["id"] for b in gina.json()] == [str(world.ventes.id)]
+
+
+NONEXISTENT_ACTIONS = ["list", "documents", "search", "start_rag", "download"]
+
+
+@pytest.mark.parametrize("action", NONEXISTENT_ACTIONS)
+def test_non_member_sees_base_as_nonexistent(kb_world: World, action: str) -> None:
+    """AC-4 (FR-4), T054: Eve, Member of Acme, is not a member of « RH », which holds an indexed
+    document (recognizable name and text) and its original. Listing her bases, « RH » is not
+    there. With the id of « RH », listing its documents, searching it, starting a RAG
+    conversation on it, downloading its original: each request gets exactly the answer (status,
+    body, headers) of a base that does not exist; nothing of « RH » is in it, no model is built or
+    called, no question is embedded, and nothing goes to Acme's audit log (platform log only,
+    R19)."""
+    world = kb_world
+    secret_name, secret_text = "Licenciements-Zorglub.pdf", "Plan social Ornithorynque"
+    document = world.indexed_document(world.rh, [secret_text], name=secret_name)
+    world.original(document)
+    models, embedder = FakeModels(default=["Jamais"]), SpyEmbedder()
+    eve = world.client_as(world.eve, world.acme, models=models, embedder=embedder)
+    before = world.audit(world.acme)
+
+    def attempt(kb_id: uuid.UUID) -> Any:
+        base = f"/api/knowledge-bases/{kb_id}"
+        if action == "documents":
+            return eve.get(f"{base}/documents")
+        if action == "search":
+            body = {"query": secret_text, "knowledge_base_ids": [str(kb_id)]}
+            return eve.post("/api/knowledge-bases/search", json=body)
+        if action == "start_rag":
+            body = {"message": secret_text, "knowledge_base_ids": [str(kb_id)]}
+            return eve.post("/api/agents/rag/invoke", json=body)
+        return eve.get(f"{base}/documents/{document.id}/original")
+
+    if action == "list":
+        response = eve.get("/api/knowledge-bases")
+        assert response.status_code == 200, response.text
+        assert [base["id"] for base in response.json()] == [str(world.contrats.id)]
+        assert str(world.rh.id) not in response.text and '"RH"' not in response.text
+    else:
+        response, unknown = attempt(world.rh.id), attempt(uuid.uuid4())
+        assert (response.status_code, response.json()) == (404, KB_NOT_FOUND)
+        assert response.content == unknown.content
+        assert response.headers.multi_items() == unknown.headers.multi_items()
+    for secret in (secret_name, "Zorglub", "Ornithorynque", str(document.id)):
+        assert secret not in response.text
+    assert (models.calls, models.built, embedder.queries) == ([], [], [])
+    assert world.audit(world.acme) == before
 
 
 def test_get_base_returns_my_permissions(kb_world: World) -> None:

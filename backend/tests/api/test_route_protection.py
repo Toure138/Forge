@@ -204,7 +204,8 @@ def test_model_routes_declare_expected_permissions() -> None:
         assert declared_permissions(route.dependant) == permissions, name
 
 
-# Spec 004: the routes of the knowledge bases, completed by each task that adds one.
+# Spec 004: the 17 new routes of the plan (« Contrat API », « Routes nouvelles »), completed by each
+# task that added one: the 16 routes of the knowledge bases and the opening of a citation (T051).
 # name -> (method, path, permissions declared, `administer` path open)
 KNOWLEDGE_BASE_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
     "list_my_knowledge_bases": ("GET", "/api/knowledge-bases", {"knowledge_bases:use"}, False),
@@ -302,15 +303,30 @@ KNOWLEDGE_BASE_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
         {"knowledge_bases:use", "kb:manage"},
         False,
     ),
+    # T051 (FR-49): the conversation must be the user's, and the base of the passage readable now
+    # (checked by the service at each opening, plan « Note après T052 »).
+    "open_citation": (
+        "GET",
+        "/api/conversations/{conversation_id}/messages/{message_id}/citations/{n}",
+        {"agents:use"},
+        False,
+    ),
 }
 
 
 def test_knowledge_base_routes_declare_expected_permissions() -> None:
-    """Spec 004 (plan « Contrat API »): each base route declares exactly its permission, through
-    `require` or `require_kb`, and opens the « administer » path only where the plan says so."""
+    """AC-79 (FR-65; plan « Contrat API »): the 17 new routes of spec 004 exist, no other route
+    under `/knowledge-bases` or `/conversations`, and each one declares exactly its permission,
+    through `require` or `require_kb`, opening the « administer » path only where the plan says
+    so."""
+    assert len(KNOWLEDGE_BASE_ROUTES) == 17
     routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
-    kb_routes = {name for name, r in routes.items() if "/knowledge-bases" in r.path}
-    assert kb_routes == set(KNOWLEDGE_BASE_ROUTES)
+    spec_004_routes = {
+        name
+        for name, r in routes.items()
+        if r.path.startswith(("/api/knowledge-bases", "/api/conversations"))
+    }
+    assert spec_004_routes == set(KNOWLEDGE_BASE_ROUTES)
     for name, (method, path, permissions, administer) in KNOWLEDGE_BASE_ROUTES.items():
         route = routes[name]
         assert (set(route.methods), route.path) == ({method}, path), name
