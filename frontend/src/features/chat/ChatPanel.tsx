@@ -1,10 +1,15 @@
-import { type FormEvent, useState } from 'react'
-import type { AgentInfo, Permission } from '../../lib/api'
-import { messageFor } from '../../lib/errors'
+import { type FormEvent, type ReactNode, useState } from 'react'
+import type { AgentInfo, Permission, RagFinal, RagStep } from '../../lib/api'
+import { OUTCOME_MESSAGES, messageFor, partialAccessMessage } from '../../lib/errors'
 import { modelRefLabel } from '../../lib/models'
+import { useKnowledgeBases } from '../knowledge-bases/useKnowledgeBases'
+import { AnswerText } from './AnswerText'
+import { Citations } from './Citations'
+import { KnowledgeBasePicker } from './KnowledgeBasePicker'
 import { ModelPicker } from './ModelPicker'
 import { useAgents } from './useAgents'
-import { useChat } from './useChat'
+import { type ChatMessage, RAG_AGENT, type RagAnswer, useChat } from './useChat'
+import { useCitationViewer } from './useCitationViewer'
 import { canStartConversation, useUsableModels } from './useUsableModels'
 
 const NO_SHARED_AGENT = "Aucun agent ne vous est partagé pour l'instant."
@@ -62,7 +67,11 @@ function AgentChat({ orgId }: { orgId: string }) {
         ))}
       </select>
       {/* Another agent: another conversation (the thread id is per agent on the server). */}
-      <Conversation key={agent} orgId={orgId} agent={agent} />
+      {agent === RAG_AGENT ? (
+        <RagConversation key={agent} orgId={orgId} agent={agent} />
+      ) : (
+        <Conversation key={agent} orgId={orgId} agent={agent} />
+      )}
     </div>
   )
 }
@@ -75,58 +84,151 @@ function pickAgent(agents: AgentInfo[], selected: string | null): string {
 }
 
 function Conversation({ orgId, agent }: { orgId: string; agent: string }) {
-  const { messages, isStreaming, error, forbidden, model, send, reset } = useChat(orgId, agent)
+  const chat = useChat(orgId, agent)
   const usable = useUsableModels(orgId, agent)
-  const [input, setInput] = useState('')
 
-  if (forbidden) return <NoSharedAgent />
+  if (chat.forbidden) return <NoSharedAgent />
 
   // Started once the server gave the conversation its model; a refused first message does not
   // start it, so another model may still be chosen.
-  const started = model !== null
+  const started = chat.model !== null
   const canSend = started || canStartConversation(usable.state, usable.selected)
+
+  const onNew = () => {
+    chat.reset()
+    usable.reload()
+  }
+
+  return (
+    <ConversationLayout
+      orgId={orgId}
+      agent={agent}
+      chat={chat}
+      header={
+        chat.model !== null ? (
+          <p className="text-sm text-slate-600">Modèle : {modelRefLabel(chat.model)}</p>
+        ) : (
+          <ModelPicker
+            state={usable.state}
+            selected={usable.selected}
+            onSelect={usable.select}
+            disabled={chat.isStreaming}
+          />
+        )
+      }
+      canSend={canSend}
+      onSend={(text) => chat.send(text, started ? undefined : { modelId: usable.selected ?? undefined })}
+      onNew={onNew}
+    />
+  )
+}
+
+/**
+ * A conversation with the RAG agent (spec 004, FR-46, FR-70): its bases are chosen among mine
+ * before the first message, then the model among those usable for these bases; both stay fixed
+ * for the whole conversation. « Nouveau » asks for both again.
+ */
+function RagConversation({ orgId, agent }: { orgId: string; agent: string }) {
+  const chat = useChat(orgId, agent)
+  const bases = useKnowledgeBases(orgId)
+  const [chosen, setChosen] = useState<string[]>([])
+  const usable = useUsableModels(orgId, agent, chosen)
+
+  if (chat.forbidden) return <NoSharedAgent />
+
+  const started = chat.model !== null
+  const canSend =
+    started || (chosen.length > 0 && canStartConversation(usable.state, usable.selected))
+
+  const onNew = () => {
+    chat.reset()
+    setChosen([])
+    usable.reload()
+    void bases.reload()
+  }
+
+  // The names of the chosen bases, in the order of my bases (plain text).
+  const names =
+    bases.state.status === 'ready'
+      ? bases.state.bases.filter((b) => chosen.includes(b.id)).map((b) => b.name)
+      : []
+
+  return (
+    <ConversationLayout
+      orgId={orgId}
+      agent={agent}
+      chat={chat}
+      header={
+        chat.model !== null ? (
+          <div className="space-y-0.5 text-sm text-slate-600">
+            <p className="break-all">Bases : {names.join(', ')}</p>
+            <p>Modèle : {modelRefLabel(chat.model)}</p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <KnowledgeBasePicker
+              state={bases.state}
+              selected={chosen}
+              onChange={setChosen}
+              disabled={chat.isStreaming}
+            />
+            <ModelPicker
+              state={usable.state}
+              selected={usable.selected}
+              onSelect={usable.select}
+              disabled={chat.isStreaming}
+            />
+          </div>
+        )
+      }
+      canSend={canSend}
+      onSend={(text) =>
+        chat.send(
+          text,
+          started ? undefined : { modelId: usable.selected ?? undefined, knowledgeBaseIds: chosen },
+        )
+      }
+      onNew={onNew}
+    />
+  )
+}
+
+interface LayoutProps {
+  orgId: string
+  agent: string
+  chat: ReturnType<typeof useChat>
+  header: ReactNode
+  canSend: boolean
+  onSend: (text: string) => Promise<void>
+  onNew: () => void
+}
+
+function ConversationLayout({ orgId, agent, chat, header, canSend, onSend, onNew }: LayoutProps) {
+  const { messages, isStreaming, error, model } = chat
+  const [input, setInput] = useState('')
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
     const text = input.trim()
     if (!text || isStreaming || !canSend) return
     setInput('')
-    void send(text, started ? undefined : (usable.selected ?? undefined))
-  }
-
-  const onNew = () => {
-    reset()
-    usable.reload()
+    void onSend(text)
   }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      {model !== null ? (
-        <p className="text-sm text-slate-600">Modèle : {modelRefLabel(model)}</p>
-      ) : (
-        <ModelPicker
-          state={usable.state}
-          selected={usable.selected}
-          onSelect={usable.select}
-          disabled={isStreaming}
-        />
-      )}
+      {header}
       <div className="min-h-64 flex-1 space-y-3 overflow-y-auto" aria-live="polite">
         {messages.length === 0 && (
           <p className="text-sm text-slate-400">Envoie un message à l'agent « {agent} ».</p>
         )}
         {messages.map((m, i) => (
-          <div
+          <Message
             key={i}
-            className={`max-w-[80%] rounded-lg px-4 py-2 whitespace-pre-wrap ${
-              m.role === 'user' ? 'ml-auto bg-indigo-600 text-white' : 'bg-slate-100 text-slate-900'
-            }`}
-          >
-            {m.tools && m.tools.length > 0 && (
-              <div className="mb-1 text-xs text-slate-500">🔧 {m.tools.join(', ')}</div>
-            )}
-            {m.content || (isStreaming && i === messages.length - 1 ? '…' : '')}
-          </div>
+            orgId={orgId}
+            message={m}
+            pending={isStreaming && i === messages.length - 1}
+          />
         ))}
       </div>
       {error !== null && (
@@ -153,6 +255,122 @@ function Conversation({ orgId, agent }: { orgId: string; agent: string }) {
           Nouveau
         </button>
       </form>
+    </div>
+  )
+}
+
+const BUBBLE = 'max-w-[80%] rounded-lg px-4 py-2 whitespace-pre-wrap'
+
+function Message({
+  orgId,
+  message,
+  pending,
+}: {
+  orgId: string
+  message: ChatMessage
+  pending: boolean
+}) {
+  switch (message.kind) {
+    case 'user':
+      return <div className={`${BUBBLE} ml-auto bg-indigo-600 text-white`}>{message.content}</div>
+    case 'assistant':
+      return (
+        <div className={`${BUBBLE} bg-slate-100 text-slate-900`}>
+          {message.tools.length > 0 && (
+            <div className="mb-1 text-xs text-slate-500">🔧 {message.tools.join(', ')}</div>
+          )}
+          {message.content || (pending ? '…' : '')}
+        </div>
+      )
+    case 'rag':
+      // A run refused before its stream, or failed without any step: nothing to show.
+      if (
+        message.answer.status === 'failed' &&
+        message.steps.length === 0 &&
+        message.partialAccess === null
+      ) {
+        return null
+      }
+      return (
+        <div className={`${BUBBLE} space-y-2 bg-slate-100 text-slate-900`}>
+          {message.steps.length > 0 && (
+            <ol aria-label="Étapes" className="space-y-0.5 text-xs text-slate-500">
+              {message.steps.map((step, i) => (
+                <li key={i}>{stepLabel(step)}</li>
+              ))}
+            </ol>
+          )}
+          {message.partialAccess !== null && (
+            <p role="status" className="text-sm text-amber-700">
+              {partialAccessMessage(message.partialAccess)}
+            </p>
+          )}
+          <RagAnswerView orgId={orgId} answer={message.answer} />
+        </div>
+      )
+  }
+}
+
+function plural(count: number, one: string, many: string): string {
+  return `${count} ${count > 1 ? many : one}`
+}
+
+/** FR-50: what the run is doing, in French (« 6 passages trouvés dans 2 documents »). */
+function stepLabel(step: RagStep): string {
+  switch (step.name) {
+    case 'retrieval':
+      if (step.status === 'start') return 'Recherche dans les documents…'
+      if (step.passages === 0) return 'Aucun passage trouvé'
+      return `${plural(step.passages, 'passage trouvé', 'passages trouvés')} dans ${plural(step.documents, 'document', 'documents')}`
+    case 'generation':
+      return 'Génération de la réponse…'
+    case 'verification':
+      return 'Vérification des citations…'
+  }
+}
+
+/**
+ * The answer as the user may see it: the draft while it streams (plain text, its raw markers
+ * included), then ONLY the verified answer (AC-60); nothing of the draft after a failure.
+ */
+function RagAnswerView({ orgId, answer }: { orgId: string; answer: RagAnswer }) {
+  switch (answer.status) {
+    case 'streaming':
+      return answer.draft === '' ? <p>…</p> : <AnswerText text={answer.draft} />
+    case 'failed':
+      return null
+    case 'verified':
+      return (
+        <VerifiedAnswer orgId={orgId} final={answer.final} conversationId={answer.conversationId} />
+      )
+  }
+}
+
+function VerifiedAnswer({
+  orgId,
+  final,
+  conversationId,
+}: {
+  orgId: string
+  final: RagFinal
+  conversationId: string
+}) {
+  const viewer = useCitationViewer(orgId, conversationId, final.message_id)
+  // FR-45, FR-48: no answer at all, its message instead ("" from the server).
+  if (final.outcome === 'no_source' || final.outcome === 'no_documents') {
+    return <p>{OUTCOME_MESSAGES[final.outcome]}</p>
+  }
+  if (final.text.trim() === '') return <p>{OUTCOME_MESSAGES.not_found}</p>
+  return (
+    <div>
+      <AnswerText
+        text={final.text}
+        citationNumbers={final.citations.map((c) => c.n)}
+        onCite={viewer.open}
+      />
+      {final.citations.length > 0 && (
+        <Citations orgId={orgId} citations={final.citations} viewer={viewer} />
+      )}
     </div>
   )
 }

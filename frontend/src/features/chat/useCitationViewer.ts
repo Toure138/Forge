@@ -1,0 +1,118 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ApiError, type CitationView, downloadOriginal, openCitation } from '../../lib/api'
+
+/** The citation shown under the list, one at a time. */
+export type OpenedCitation =
+  | { n: number; status: 'loading' }
+  | { n: number; status: 'ready'; view: CitationView }
+  /** A refusal (403 `not_a_knowledge_base_member`, 404...): its code, translated by the view. */
+  | { n: number; status: 'error'; code: string }
+
+export interface CitationViewer {
+  opened: OpenedCitation | null
+  /** Asks the server again at EVERY call (FR-49): rights are checked at each opening. */
+  open: (n: number) => void
+  close: () => void
+}
+
+function codeOf(error: unknown): string {
+  return error instanceof ApiError ? error.code : 'unknown'
+}
+
+/**
+ * The citations of one stored answer (`messageId`) of the conversation `conversationId`: opening
+ * citation n always calls `GET …/citations/{n}`, never a cache (FR-49), so a document deleted or
+ * an access removed since the answer shows as such, without any text. A late answer of an older
+ * opening is dropped.
+ */
+export function useCitationViewer(
+  orgId: string,
+  conversationId: string,
+  messageId: string,
+): CitationViewer {
+  const [opened, setOpened] = useState<OpenedCitation | null>(null)
+  const latest = useRef(0)
+
+  useEffect(
+    () => () => {
+      latest.current += 1
+    },
+    [],
+  )
+
+  const open = useCallback(
+    (n: number) => {
+      latest.current += 1
+      const request = latest.current
+      setOpened({ n, status: 'loading' })
+      openCitation(orgId, conversationId, messageId, n).then(
+        (view) => {
+          if (latest.current === request) setOpened({ n, status: 'ready', view })
+        },
+        (error: unknown) => {
+          if (latest.current === request) setOpened({ n, status: 'error', code: codeOf(error) })
+        },
+      )
+    },
+    [orgId, conversationId, messageId],
+  )
+
+  const close = useCallback(() => {
+    latest.current += 1
+    setOpened(null)
+  }, [])
+
+  return { opened, open, close }
+}
+
+/**
+ * Saves `blob` as a file named `name` (FR-60): through a local `download` link to an object URL,
+ * created, clicked, removed, then revoked. The original is never shown by the application.
+ */
+export function saveBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.rel = 'noopener'
+  link.hidden = true
+  document.body.append(link)
+  try {
+    link.click()
+  } finally {
+    link.remove()
+    // After the current task: the browser has started reading the blob by then.
+    window.setTimeout(() => URL.revokeObjectURL(url), 0)
+  }
+}
+
+export type DownloadState = { status: 'idle' } | { status: 'downloading' } | { status: 'error'; code: string }
+
+/** The download of an original (`kb:read`, checked by the server), saved as a file. */
+export function useOriginalDownload(orgId: string) {
+  const [state, setState] = useState<DownloadState>({ status: 'idle' })
+  const mounted = useRef(true)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  const download = useCallback(
+    async (kbId: string, documentId: string, name: string) => {
+      setState({ status: 'downloading' })
+      try {
+        const blob = await downloadOriginal(orgId, kbId, documentId)
+        saveBlob(blob, name)
+        if (mounted.current) setState({ status: 'idle' })
+      } catch (error) {
+        if (mounted.current) setState({ status: 'error', code: codeOf(error) })
+      }
+    },
+    [orgId],
+  )
+
+  return { state, download }
+}

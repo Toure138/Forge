@@ -3,6 +3,7 @@ import type {
   ActiveOrganization,
   CatalogModel,
   Invitation,
+  KnowledgeBaseSummary,
   Member,
   Permission,
   Role,
@@ -111,4 +112,33 @@ export const USABLE_DEFAULT_ONLY: UsableModels = {
   default_model_id: OPUS_MODEL.id,
   confidential_scope: false,
   not_permitted_for_confidential: [],
+}
+/** The local model (spec 004): the only one Acme permits for confidential bases (AC-84). */
+export const QWEN_MODEL: CatalogModel = {
+  ...OPUS_MODEL,
+  id: 'ollama:qwen3:1.7b',
+  provider: 'ollama',
+  display_name: 'Qwen3 1.7B (local)',
+  description: 'Modèle local, exécuté sur la plateforme.',
+  capabilities: ['streaming'],
+  context_window: 32_768,
+  pricing: 'platform',
+  cost: null,
+  data_destination: 'platform',
+}
+
+/** Alice's bases in Acme (spec 004): « RH » is confidential, « Contrats » standard. */
+export const KB_RH: KnowledgeBaseSummary = {
+  id: '3d0c5b8e-1f2a-4c6d-8e9f-0a1b2c3d4e5f',
+  name: 'RH',
+  level: 'confidential',
+  my_role: 'owner',
+  document_count: 4,
+}
+export const KB_CONTRATS: KnowledgeBaseSummary = {
+  id: '7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d',
+  name: 'Contrats',
+  level: 'standard',
+  my_role: 'reader',
+  document_count: 12,
 }

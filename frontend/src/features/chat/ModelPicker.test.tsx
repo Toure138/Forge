@@ -2,6 +2,7 @@ import { act, render, renderHook, screen, waitFor, within } from '@testing-libra
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CatalogModel, UsableModels } from '../../lib/api'
+import { messageFor } from '../../lib/errors'
 import { apiError, callsTo, json, mockFetch } from '../../test/fetch'
 import { ModelPicker } from './ModelPicker'
 import { canStartConversation, useUsableModels } from './useUsableModels'
@@ -54,8 +55,14 @@ const usable = (models: CatalogModel[], defaultId: string | null): UsableModels 
 })
 
 /** The picker as the chat uses it: the hook's state, and sending blocked without a model. */
-function Harness({ agent = 'assistant' }: { agent?: string }) {
-  const { state, selected, select } = useUsableModels(ORG, agent)
+function Harness({
+  agent = 'assistant',
+  knowledgeBaseIds,
+}: {
+  agent?: string
+  knowledgeBaseIds?: readonly string[]
+}) {
+  const { state, selected, select } = useUsableModels(ORG, agent, knowledgeBaseIds)
   return (
     <div>
       <ModelPicker state={state} selected={selected} onSelect={select} />
@@ -206,8 +213,123 @@ describe('ModelPicker', () => {
       status: 'ready',
       models: [GEMINI],
       defaultModelId: GEMINI.id,
+      confidentialScope: false,
+      notPermittedForConfidential: [],
     })
     expect(result.current.selected).toBe(GEMINI.id)
     expect(callsTo(spy, 'GET /api/agents/assistant/models')).toHaveLength(2)
+  })
+
+  describe('agent RAG (spec 004)', () => {
+    const RAG_MODELS = 'GET /api/agents/rag/models'
+    /** A scope holding the confidential base « RH »: only the local model is permitted. */
+    const confidential = (models: CatalogModel[], left: CatalogModel[]): UsableModels => ({
+      models,
+      default_model_id: null,
+      confidential_scope: true,
+      not_permitted_for_confidential: left,
+    })
+
+    it('aucune base choisie : aucun appel, envoi bloqué', () => {
+      const spy = mockFetch({})
+      render(<Harness agent="rag" knowledgeBaseIds={[]} />)
+
+      expect(screen.getByText("Choisissez d'abord les bases de la conversation.")).toBeInTheDocument()
+      expect(screen.queryByRole('combobox', { name: 'Modèle' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Envoyer' })).toBeDisabled()
+      expect(spy).not.toHaveBeenCalled()
+    })
+
+    it("explication : Claude n'est pas permis pour les bases confidentielles", async () => {
+      const spy = mockFetch({ [RAG_MODELS]: json(confidential([QWEN], [OPUS, GEMINI])) })
+      render(<Harness agent="rag" knowledgeBaseIds={['kb-rh', 'kb-contrats']} />)
+
+      // The only permitted model is the choice, shown without a select (AC-84).
+      expect(await screen.findByText('Qwen3 1.7B (local)')).toBeInTheDocument()
+      expect(screen.queryByRole('combobox', { name: 'Modèle' })).not.toBeInTheDocument()
+      expect(details()).toHaveTextContent(
+        "Vos messages restent sur l'infrastructure de la plateforme.",
+      )
+      const why = screen.getByRole('list', { name: 'Modèles non permis pour ces bases' })
+      expect(within(why).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+        "Claude Opus 5.5 n'est pas permis pour les bases confidentielles dans votre organisation.",
+        "Gemini 3.5 Flash n'est pas permis pour les bases confidentielles dans votre organisation.",
+      ])
+      expect(screen.queryByText(NO_DEFAULT)).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled()
+      const [call] = callsTo(spy, RAG_MODELS)
+      expect(call.query.getAll('knowledge_base_ids')).toEqual(['kb-rh', 'kb-contrats'])
+      expect(call.headers.get('X-Organization-Id')).toBe(ORG)
+    })
+
+    it('aucun modèle permis : contacter un administrateur', async () => {
+      // AC-68: none of the allowed models is permitted for the confidential bases.
+      mockFetch({ [RAG_MODELS]: json(confidential([], [OPUS])) })
+      render(<Harness agent="rag" knowledgeBaseIds={['kb-rh']} />)
+
+      expect(await screen.findByText(messageFor('no_confidential_model'))).toBeInTheDocument()
+      expect(
+        screen.getByText(
+          "Aucun modèle n'est permis pour les bases confidentielles dans votre organisation. Contactez un administrateur.",
+        ),
+      ).toBeInTheDocument()
+      expect(screen.queryByText(NO_MODEL)).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Envoyer' })).toBeDisabled()
+    })
+
+    it('portée confidentielle sans aucun modèle utilisable : message de la 003', async () => {
+      // Nothing is usable at all, permitted or not: the confidentiality is not the reason.
+      mockFetch({ [RAG_MODELS]: json(confidential([], [])) })
+      render(<Harness agent="rag" knowledgeBaseIds={['kb-rh']} />)
+
+      expect(await screen.findByText(NO_MODEL)).toBeInTheDocument()
+      expect(screen.queryByText(messageFor('no_confidential_model'))).not.toBeInTheDocument()
+    })
+
+    it('bases standard : aucune explication', async () => {
+      mockFetch({ [RAG_MODELS]: json(usable([OPUS, QWEN], OPUS.id)) })
+      render(<Harness agent="rag" knowledgeBaseIds={['kb-contrats']} />)
+
+      expect(await screen.findByRole('combobox', { name: 'Modèle' })).toHaveValue(OPUS.id)
+      expect(
+        screen.queryByRole('list', { name: 'Modèles non permis pour ces bases' }),
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText(/pas permis/)).not.toBeInTheDocument()
+    })
+
+    it('useUsableModels recharge la liste quand les bases changent', async () => {
+      const spy = mockFetch({
+        [RAG_MODELS]: [
+          json(usable([OPUS, QWEN], OPUS.id)),
+          json(confidential([QWEN], [OPUS])),
+        ],
+      })
+      const { result, rerender } = renderHook(
+        ({ ids }: { ids: readonly string[] }) => useUsableModels(ORG, 'rag', ids),
+        { initialProps: { ids: [] as readonly string[] } },
+      )
+
+      expect(result.current.state).toEqual({ status: 'needs_bases' })
+      expect(result.current.selected).toBeNull()
+      rerender({ ids: ['kb-contrats'] })
+      await waitFor(() => expect(result.current.state.status).toBe('ready'))
+      expect(result.current.selected).toBe(OPUS.id)
+
+      rerender({ ids: ['kb-contrats', 'kb-rh'] })
+      await waitFor(() =>
+        expect(result.current.state).toMatchObject({ status: 'ready', confidentialScope: true }),
+      )
+      // Claude is no longer usable: the local model, the only one left, is chosen.
+      expect(result.current.selected).toBe(QWEN.id)
+      expect(callsTo(spy, RAG_MODELS).map((c) => c.query.getAll('knowledge_base_ids'))).toEqual([
+        ['kb-contrats'],
+        ['kb-contrats', 'kb-rh'],
+      ])
+
+      // Back to no base: nothing is asked, nothing can start.
+      rerender({ ids: [] })
+      expect(result.current.state).toEqual({ status: 'needs_bases' })
+      expect(callsTo(spy, RAG_MODELS)).toHaveLength(2)
+    })
   })
 })
