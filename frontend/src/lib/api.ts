@@ -483,6 +483,8 @@ export type StreamEvent =
   | { type: 'done' }
 
 const MODEL_PROVIDERS: readonly ModelProvider[] = ['anthropic', 'google_genai', 'openai', 'ollama']
+const RAG_OUTCOMES: readonly RagOutcome[] = ['answered', 'not_found', 'no_source', 'no_documents']
+const LOCATION_KINDS: readonly LocationKind[] = ['page', 'slide', 'sheet', 'none']
 
 // --- Errors ----------------------------------------------------------------------------------
 
@@ -490,16 +492,25 @@ const MODEL_PROVIDERS: readonly ModelProvider[] = ['anthropic', 'google_genai', 
  * A refused or failed call. `code` is the backend's `ErrorBody.code`, or one of the client codes:
  * `validation_error` (FastAPI 422), `network_error` (status 0), `http_error` (unexpected body).
  * `message` is for developers only: the UI shows `messageFor(code)` (lib/errors.ts, FR-47).
+ * `existingDocument`: the document a refused upload duplicates (`duplicate_content`, AC-28), read
+ * from `ErrorBody.existing_document`; null for any other error.
  */
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
+  readonly existingDocument: ExistingDocument | null
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    existingDocument: ExistingDocument | null = null,
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.existingDocument = existingDocument
   }
 }
 
@@ -526,8 +537,14 @@ type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 interface RequestOptions {
   method?: Method
   orgId?: string
+  /** A JSON body. */
   body?: unknown
-  query?: Record<string, string | number | undefined>
+  /** A raw body (an uploaded file), sent as is with `Content-Type: application/octet-stream`. */
+  file?: Blob
+  /** More headers (never `Content-Type`, `X-CSRF-Token` nor `X-Organization-Id`). */
+  headers?: Record<string, string>
+  /** An array is repeated (`?k=a&k=b`); `undefined` is left out. */
+  query?: Record<string, string | number | readonly string[] | undefined>
   signal?: AbortSignal
 }
 
@@ -539,6 +556,14 @@ function isAbort(error: unknown): boolean {
   return isObject(error) && error.name === 'AbortError'
 }
 
+function toExistingDocument(value: unknown): ExistingDocument | null {
+  if (!isObject(value)) return null
+  const { id: documentId, name } = value
+  return typeof documentId === 'string' && typeof name === 'string'
+    ? { id: documentId, name }
+    : null
+}
+
 async function toApiError(res: Response): Promise<ApiError> {
   let body: unknown = null
   try {
@@ -548,7 +573,9 @@ async function toApiError(res: Response): Promise<ApiError> {
   }
   if (isObject(body) && typeof body.code === 'string') {
     const message = typeof body.message === 'string' ? body.message : ''
-    return new ApiError(res.status, body.code, message)
+    const existing =
+      body.code === 'duplicate_content' ? toExistingDocument(body.existing_document) : null
+    return new ApiError(res.status, body.code, message, existing)
   }
   if (res.status === 422) return new ApiError(422, 'validation_error', 'Validation error.')
   return new ApiError(res.status, 'http_error', `HTTP ${res.status}`)
@@ -556,15 +583,18 @@ async function toApiError(res: Response): Promise<ApiError> {
 
 async function request(path: string, options: RequestOptions = {}): Promise<Response> {
   const method = options.method ?? 'GET'
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string> = { ...options.headers }
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
+  if (options.file !== undefined) headers['Content-Type'] = 'application/octet-stream'
   if (method !== 'GET' && csrfToken !== null) headers['X-CSRF-Token'] = csrfToken
   if (options.orgId !== undefined) headers['X-Organization-Id'] = options.orgId
 
   let url = `${BASE}${path}`
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(options.query ?? {})) {
-    if (value !== undefined) query.set(key, String(value))
+    if (value === undefined) continue
+    if (typeof value === 'object') for (const item of value) query.append(key, item)
+    else query.set(key, String(value))
   }
   if (query.size > 0) url += `?${query.toString()}`
 
@@ -573,7 +603,7 @@ async function request(path: string, options: RequestOptions = {}): Promise<Resp
     res = await fetch(url, {
       method,
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.file ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
       credentials: 'same-origin',
       signal: options.signal,
     })
@@ -715,9 +745,21 @@ export function listAgents(orgId: string): Promise<AgentInfo[]> {
   return requestJson('/agents', { orgId })
 }
 
-/** The models usable for `agent` in the active organization (allowed, available, compatible). */
-export function listUsableModels(orgId: string, agent: string): Promise<UsableModels> {
-  return requestJson(`/agents/${id(agent)}/models`, { orgId })
+/**
+ * The models usable for `agent` in the active organization (allowed, available, compatible).
+ * `knowledgeBaseIds` (spec 004): the bases of a new RAG conversation, repeated in the query
+ * (required for `rag`: 422 `knowledge_bases_required`; refused for any other agent: 422
+ * `knowledge_bases_not_supported`); the first unreadable base refuses the whole list (404, 403).
+ */
+export function listUsableModels(
+  orgId: string,
+  agent: string,
+  knowledgeBaseIds?: readonly string[],
+): Promise<UsableModels> {
+  return requestJson(`/agents/${id(agent)}/models`, {
+    orgId,
+    query: { knowledge_base_ids: knowledgeBaseIds },
+  })
 }
 
 function toModelRef(value: unknown): ModelRef | null {
@@ -726,6 +768,69 @@ function toModelRef(value: unknown): ModelRef | null {
   if (typeof modelId !== 'string' || typeof displayName !== 'string') return null
   const known = MODEL_PROVIDERS.find((p) => p === provider)
   return known === undefined ? null : { id: modelId, display_name: displayName, provider: known }
+}
+
+/** An integer >= `min` (a count or a number of the contract). */
+function isCount(value: unknown, min = 0): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min
+}
+
+/** The step of a `step` event, rebuilt without any other field; null when malformed. */
+function toRagStep(payload: Record<string, unknown>): RagStep | null {
+  const { name, status, passages, documents } = payload
+  if (name === 'generation' || name === 'verification') return { name }
+  if (name !== 'retrieval') return null
+  if (status === 'start') return { name, status }
+  // Every document found has at least one of the passages.
+  return status === 'end' && isCount(passages) && isCount(documents) && documents <= passages
+    ? { name, status, passages, documents }
+    : null
+}
+
+/** Mirror of `PassageAddress` and of its rule: both pages or none, from 1, in order. */
+function toPassageAddress(value: unknown): PassageAddress | null {
+  if (!isObject(value)) return null
+  const { location_kind: kind, page_start: start, page_end: end, heading_path: path } = value
+  const locationKind = LOCATION_KINDS.find((k) => k === kind)
+  if (locationKind === undefined) return null
+  if (!Array.isArray(path) || !path.every((title) => typeof title === 'string')) return null
+  const address = { location_kind: locationKind, heading_path: path.map(String) }
+  if (start === null && end === null) return { ...address, page_start: null, page_end: null }
+  return isCount(start, 1) && isCount(end, start)
+    ? { ...address, page_start: start, page_end: end }
+    : null
+}
+
+/** Mirror of `Citation`, rebuilt without any other field; null when malformed. */
+function toCitation(value: unknown): Citation | null {
+  if (!isObject(value)) return null
+  const { n, chunk_id, document_id, document_name, knowledge_base_id, text } = value
+  const address = toPassageAddress(value.address)
+  if (
+    !isCount(n, 1) ||
+    typeof chunk_id !== 'string' ||
+    typeof document_id !== 'string' ||
+    typeof document_name !== 'string' ||
+    typeof knowledge_base_id !== 'string' ||
+    typeof text !== 'string' ||
+    address === null
+  ) {
+    return null
+  }
+  return { n, chunk_id, document_id, document_name, knowledge_base_id, address, text }
+}
+
+/** Mirror of `RagFinal`: a single malformed citation makes the whole event malformed. */
+function toRagFinal(payload: Record<string, unknown>): RagFinal | null {
+  const { text, outcome, citations, message_id: messageId } = payload
+  const known = RAG_OUTCOMES.find((o) => o === outcome)
+  if (typeof text !== 'string' || known === undefined || typeof messageId !== 'string') return null
+  if (!Array.isArray(citations)) return null
+  const read = citations.map(toCitation)
+  const valid = read.filter((c): c is Citation => c !== null)
+  return valid.length === read.length
+    ? { text, outcome: known, citations: valid, message_id: messageId }
+    : null
 }
 
 /** A typed event, or `null` for an unknown event or a malformed payload (ignored). */
@@ -752,6 +857,21 @@ function toStreamEvent(event: string, data: string): StreamEvent | null {
         ? { type: 'tool', name, status }
         : null
     }
+    case 'step': {
+      const step = toRagStep(payload)
+      return step === null ? null : { type: 'step', step }
+    }
+    case 'notice': {
+      const { code, readable, total } = payload
+      if (code !== 'partial_access' || !isCount(total, 1)) return null
+      return isCount(readable) && readable <= total
+        ? { type: 'notice', code, readable, total }
+        : null
+    }
+    case 'final': {
+      const final = toRagFinal(payload)
+      return final === null ? null : { type: 'final', ...final }
+    }
     case 'error':
       return {
         type: 'error',
@@ -770,24 +890,59 @@ export interface StreamOptions {
   threadId?: string
   /** Model of a NEW conversation, among the usable models; omit for the organization's default. */
   modelId?: string
+  /**
+   * Spec 004: the bases of a NEW conversation with the RAG agent (1 to 10, distinct); for a next
+   * message, omit them (or give the same set: 409 `conversation_knowledge_bases_fixed` otherwise).
+   */
+  knowledgeBaseIds?: readonly string[]
+}
+
+function runRequest(
+  message: string,
+  { threadId, modelId, knowledgeBaseIds }: StreamOptions,
+): RunRequest {
+  const body: RunRequest = { message }
+  if (threadId !== undefined) body.thread_id = threadId
+  if (modelId !== undefined) body.model_id = modelId
+  if (knowledgeBaseIds !== undefined) body.knowledge_base_ids = [...knowledgeBaseIds]
+  return body
+}
+
+/**
+ * Runs `agent` once and returns its whole answer (`rag`: the verified answer, its citations and
+ * the stored answer's id). Same body and same refusals as `streamAgent`.
+ */
+export function invokeAgent(
+  orgId: string,
+  agent: string,
+  message: string,
+  options: StreamOptions = {},
+  signal?: AbortSignal,
+): Promise<RunResponse> {
+  return requestJson(`/agents/${id(agent)}/invoke`, {
+    method: 'POST',
+    orgId,
+    body: runRequest(message, options),
+    signal,
+  })
 }
 
 /**
  * Runs `agent` and yields its SSE events. Refusals (401, 403 `permission_denied` /
  * `model_not_allowed`, 404 `agent_not_found` / `conversation_not_found`, 409 model refusals,
- * 422...) are JSON errors thrown as `ApiError` before the stream opens; the `error` event is for
- * failures while the agent runs. `model_id` / `thread_id` are sent only when given.
+ * 422...; for `rag`, the refusals of its bases and 503 `embedding_model_unavailable` too) are JSON
+ * errors thrown as `ApiError` before the stream opens; the `error` event is for failures while
+ * the agent runs. `model_id` / `thread_id` / `knowledge_base_ids` are sent only when given. A
+ * malformed event (`step`, `notice` and `final` of the RAG agent included) is ignored.
  */
 export async function* streamAgent(
   orgId: string,
   agent: string,
   message: string,
-  { threadId, modelId }: StreamOptions = {},
+  options: StreamOptions = {},
   signal?: AbortSignal,
 ): AsyncGenerator<StreamEvent> {
-  const body: RunRequest = { message }
-  if (threadId !== undefined) body.thread_id = threadId
-  if (modelId !== undefined) body.model_id = modelId
+  const body = runRequest(message, options)
   const res = await request(`/agents/${id(agent)}/stream`, {
     method: 'POST',
     orgId,
@@ -799,4 +954,216 @@ export async function* streamAgent(
     const event = toStreamEvent(msg.event, msg.data)
     if (event !== null) yield event
   }
+}
+
+// --- Knowledge bases (spec 004, in the active organization) ----------------------------------
+//
+// Refusals: 404 `knowledge_base_not_found` for a base of another organization, that does not
+// exist, or that a Member of the organization does not belong to (identical answers); 403
+// `not_a_knowledge_base_member` for an Owner or Admin of the organization who is not a member; 403
+// `permission_denied` for a member without the base permission, and for a Guest.
+
+/** My bases, with my role, their level and their number of documents (`knowledge_bases:use`). */
+export function listKnowledgeBases(orgId: string): Promise<KnowledgeBaseSummary[]> {
+  return requestJson('/knowledge-bases', { orgId })
+}
+
+/** Creates a base, of which I become the only Owner; the level has no default (FR-55). */
+export function createKnowledgeBase(
+  orgId: string,
+  name: string,
+  level: KnowledgeBaseLevel,
+): Promise<KnowledgeBaseDetail> {
+  const body: KnowledgeBaseCreate = { name, level }
+  return requestJson('/knowledge-bases', { method: 'POST', orgId, body })
+}
+
+/** Every base of the organization, metadata only (`knowledge_bases:administer`, FR-10). */
+export function listKnowledgeBasesForAdministration(
+  orgId: string,
+): Promise<KnowledgeBaseAdminItem[]> {
+  return requestJson('/knowledge-bases/administration', { orgId })
+}
+
+export function getKnowledgeBase(orgId: string, kbId: string): Promise<KnowledgeBaseDetail> {
+  return requestJson(`/knowledge-bases/${id(kbId)}`, { orgId })
+}
+
+export function renameKnowledgeBase(
+  orgId: string,
+  kbId: string,
+  name: string,
+): Promise<KnowledgeBaseDetail> {
+  const body: KnowledgeBaseRename = { name }
+  return requestJson(`/knowledge-bases/${id(kbId)}`, { method: 'PATCH', orgId, body })
+}
+
+/**
+ * `kb:manage`, or `knowledge_bases:administer`: a member gets the base's detail, an administrator
+ * who is not a member its administration view (FR-13: never « my role » nor any document).
+ */
+export function changeKnowledgeBaseLevel(
+  orgId: string,
+  kbId: string,
+  level: KnowledgeBaseLevel,
+): Promise<KnowledgeBaseDetail | KnowledgeBaseAdminItem> {
+  const body: KnowledgeBaseLevelUpdate = { level }
+  return requestJson(`/knowledge-bases/${id(kbId)}/level`, { method: 'PUT', orgId, body })
+}
+
+/** Deletes the base, its documents, their originals and passages (FR-3). */
+export function deleteKnowledgeBase(orgId: string, kbId: string): Promise<void> {
+  return requestVoid(`/knowledge-bases/${id(kbId)}`, { method: 'DELETE', orgId })
+}
+
+export function listKnowledgeBaseMembers(
+  orgId: string,
+  kbId: string,
+): Promise<KnowledgeBaseMember[]> {
+  return requestJson(`/knowledge-bases/${id(kbId)}/members`, { orgId })
+}
+
+/**
+ * Adds a member by email: 409 `already_a_member`; 422 `member_not_eligible`, the same answer for
+ * a Guest, an unknown address and a person of another organization (FR-6).
+ */
+export function addKnowledgeBaseMember(
+  orgId: string,
+  kbId: string,
+  email: string,
+  role: KnowledgeBaseRole,
+): Promise<KnowledgeBaseMember> {
+  const body: KnowledgeBaseMemberAdd = { email, role }
+  return requestJson(`/knowledge-bases/${id(kbId)}/members`, { method: 'POST', orgId, body })
+}
+
+/** 404 `member_not_found`; 409 `last_knowledge_base_owner`. */
+export function changeKnowledgeBaseMemberRole(
+  orgId: string,
+  kbId: string,
+  userId: string,
+  role: KnowledgeBaseRole,
+): Promise<KnowledgeBaseMember> {
+  const body: KnowledgeBaseMemberUpdate = { role }
+  return requestJson(`/knowledge-bases/${id(kbId)}/members/${id(userId)}`, {
+    method: 'PUT',
+    orgId,
+    body,
+  })
+}
+
+/** 409 `last_knowledge_base_owner`. */
+export function removeKnowledgeBaseMember(
+  orgId: string,
+  kbId: string,
+  userId: string,
+): Promise<void> {
+  return requestVoid(`/knowledge-bases/${id(kbId)}/members/${id(userId)}`, {
+    method: 'DELETE',
+    orgId,
+  })
+}
+
+// --- Documents (spec 004) ----------------------------------------------------------------------
+
+export interface DocumentPageOptions {
+  /** `next_before` of the previous page. */
+  before?: string
+  /** 1 to 100 (50 by default). */
+  limit?: number
+}
+
+/** Newest first, with the counts of every status in the whole base (`kb:read`). */
+export function listDocuments(
+  orgId: string,
+  kbId: string,
+  { before, limit }: DocumentPageOptions = {},
+): Promise<DocumentPage> {
+  return requestJson(`/knowledge-bases/${id(kbId)}/documents`, { orgId, query: { before, limit } })
+}
+
+/**
+ * Uploads ONE file (`kb:write`): the body is the file itself (`application/octet-stream`), its
+ * name in `X-File-Name` (UTF-8, percent-encoded by `encodeURIComponent`), and the number of files
+ * of the whole upload in `X-Upload-Batch-Size` (a folder is a series of such requests, R2). Returns
+ * the document `pending`. Refusals: 409 `duplicate_name` / `duplicate_content` (with
+ * `existingDocument`) / `storage_full`, 411, 413 `file_too_large`, 415 `unsupported_format`, 422
+ * `file_type_mismatch` / `invalid_text_file` / `invalid_file_name` / `too_many_files`. `signal`
+ * cancels the transfer (the abort is rethrown as is, never an `ApiError`).
+ */
+export function uploadDocument(
+  orgId: string,
+  kbId: string,
+  file: File,
+  batchSize: number,
+  signal?: AbortSignal,
+): Promise<Document> {
+  return requestJson(`/knowledge-bases/${id(kbId)}/documents`, {
+    method: 'POST',
+    orgId,
+    file,
+    headers: {
+      // `File.name` is a USVString (no lone surrogate): `encodeURIComponent` cannot throw.
+      'X-File-Name': encodeURIComponent(file.name),
+      'X-Upload-Batch-Size': String(batchSize),
+    },
+    signal,
+  })
+}
+
+/** `kb:write`: 404 `document_not_found`. */
+export function deleteDocument(orgId: string, kbId: string, documentId: string): Promise<void> {
+  return requestVoid(`/knowledge-bases/${id(kbId)}/documents/${id(documentId)}`, {
+    method: 'DELETE',
+    orgId,
+  })
+}
+
+/**
+ * The original file, as a `Blob` (`kb:read`): the server always sends it as an attachment of type
+ * `application/octet-stream`, never to be shown inline. 404 `document_not_found` when it was
+ * deleted, or destroyed for a dangerous content.
+ */
+export async function downloadOriginal(
+  orgId: string,
+  kbId: string,
+  documentId: string,
+): Promise<Blob> {
+  const res = await request(`/knowledge-bases/${id(kbId)}/documents/${id(documentId)}/original`, {
+    orgId,
+  })
+  return res.blob()
+}
+
+// --- Search and citations (spec 004) -----------------------------------------------------------
+
+/**
+ * Direct search (FR-40, `knowledge_bases:use` and `kb:read` on each base): a POST, so that the
+ * query never goes in a URL. 503 `embedding_model_unavailable` when the local models are down.
+ */
+export function searchKnowledgeBases(
+  orgId: string,
+  search: SearchRequest,
+  signal?: AbortSignal,
+): Promise<SearchResults> {
+  return requestJson('/knowledge-bases/search', { method: 'POST', orgId, body: search, signal })
+}
+
+/**
+ * Opens citation `n` of one of my answers (FR-49): rights are checked again at EVERY call (never
+ * cached here). `available` (with the passage, read at this instant), `document_deleted` or
+ * `access_removed` (no text). An Owner or Admin of the organization who is not a member of the
+ * base gets 403 `not_a_knowledge_base_member`, thrown as an `ApiError` like any refusal (Note
+ * après T054); 404 `conversation_not_found` / `citation_not_found`.
+ */
+export function openCitation(
+  orgId: string,
+  conversationId: string,
+  messageId: string,
+  n: number,
+): Promise<CitationView> {
+  return requestJson(
+    `/conversations/${id(conversationId)}/messages/${id(messageId)}/citations/${id(String(n))}`,
+    { orgId },
+  )
 }
