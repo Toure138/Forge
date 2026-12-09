@@ -1,7 +1,9 @@
 """Infrastructure tests (spec 001, AC-56 / AC-57): the real scripts against a real container.
 
-Opt-in with RUN_INFRA=1 (`tests/conftest.py` skips them otherwise; about a minute, not part of
-`check.ps1`, plan R8).
+The tests that drive Docker are marked `infra`, one by one: opt-in with RUN_INFRA=1
+(`tests/conftest.py` skips them otherwise; about a minute, not part of `check.ps1`, plan R8). The
+static readings of `dev.ps1` (spec 004, T072) start nothing: they are not marked and run in the
+normal suite.
 
 They NEVER touch the developer's `forge` project: every docker and script call runs with
 COMPOSE_PROJECT_NAME=forge-smoke and POSTGRES_PORT=5434, and the `forge-smoke` project (container
@@ -28,8 +30,6 @@ from sqlalchemy.engine import make_url
 
 from tests.conftest import BACKEND_DIR, REPO_ROOT, libpq_url
 from tests.db.conftest import insert, organization_rules, set_context
-
-pytestmark = pytest.mark.infra
 
 SMOKE_PROJECT = "forge-smoke"
 SMOKE_PORT = 5434
@@ -281,6 +281,7 @@ def compose_config(*args: str) -> str:
     return completed.stdout
 
 
+@pytest.mark.infra
 def test_ollama_service_is_opt_in_and_loopback_only() -> None:
     """Spec 003 FR-2 (local model hosted by the platform), plan « Modèle local et environnement »:
     the `ollama` service only exists under the `local-llm` profile (so `docker compose up -d
@@ -303,6 +304,7 @@ def test_ollama_service_is_opt_in_and_loopback_only() -> None:
     assert "ollama" in config["volumes"]
 
 
+@pytest.mark.infra
 def test_db_up_creates_and_migrates_database(smoke: SmokeProject) -> None:
     """AC-56 (database part, R8): on a machine without the database, the launch command creates
     it and brings its structure up to date."""
@@ -330,6 +332,7 @@ def test_db_up_creates_and_migrates_database(smoke: SmokeProject) -> None:
     assert [d[0] for d in databases] == ["forge", "forge_test"]
 
 
+@pytest.mark.infra
 def test_data_persists_across_restart_and_reset_wipes_it(smoke: SmokeProject) -> None:
     """AC-57: an organization survives stopping and relaunching the environment; the reset
     command (`db-reset.ps1`) removes it and leaves a migrated database."""
@@ -365,6 +368,7 @@ def test_data_persists_across_restart_and_reset_wipes_it(smoke: SmokeProject) ->
 # --- Spec 004, T003: forge_worker, forge_dispatcher and the vector extension ---------------
 
 
+@pytest.mark.infra
 def test_db_service_passes_worker_password(tmp_path: Path) -> None:
     """compose.yaml hands FORGE_WORKER_PASSWORD to the `db` container (read by the roles script
     through psql's \\getenv), and refuses to start without it, naming the variable (RP17)."""
@@ -462,6 +466,7 @@ def assert_knowledge_base_roles(smoke: SmokeProject, password: str) -> None:
         assert worker_session(database, password) == ("forge_worker", database)
 
 
+@pytest.mark.infra
 def test_knowledge_base_roles_script_is_idempotent(smoke: SmokeProject) -> None:
     """P16, RP17: the roles script creates forge_worker, forge_dispatcher and the vector
     extension on a fresh volume (image entrypoint), on a volume that predates spec 004 (replayed
@@ -508,6 +513,7 @@ def test_knowledge_base_roles_script_is_idempotent(smoke: SmokeProject) -> None:
     assert smoke.organization_exists(org)
 
 
+@pytest.mark.infra
 def test_dev_script_names_a_missing_worker_password(smoke: SmokeProject) -> None:
     """RP17: without FORGE_WORKER_PASSWORD, dev.ps1 stops with a message that names it."""
     smoke.env["FORGE_WORKER_PASSWORD"] = ""
@@ -515,3 +521,122 @@ def test_dev_script_names_a_missing_worker_password(smoke: SmokeProject) -> None
     assert result.returncode != 0, result.output
     assert "FORGE_WORKER_PASSWORD" in result.output
     assert not smoke.container_id()
+
+
+# --- Spec 004, T072: the embedding service and the worker windows (static reading of dev.ps1) ----
+#
+# The windows opened by `Start-Process` cannot be driven by a test (plan R17): these tests read the
+# script, start nothing, and run in the normal suite. The manual check is T081's.
+
+WORKER_COMMAND = "uv run python -m app.ingestion.worker"
+EMBEDDING_SERVICE_COMMAND = "uv run python -m app.ingestion.embedding_service"
+MODELS_CHECK_COMMAND = "uv run python -m app.ingestion.local_models check"
+MODELS_DOWNLOAD_COMMAND = "uv run python -m app.ingestion.local_models download"
+ROLES_REPLAY = f"docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 -f {KB_ROLES_SCRIPT}"
+
+
+def dev_script_code() -> list[str]:
+    """dev.ps1, line by line, comment lines blanked (an index is still a line number)."""
+    lines = DEV_SCRIPT.read_text(encoding="utf-8").splitlines()
+    return ["" if line.lstrip().startswith("#") else line.rstrip() for line in lines]
+
+
+def windows(code: list[str]) -> list[tuple[int, str]]:
+    """(index, line) of every window the script opens (`Start-Process`), in order."""
+    return [(index, line) for index, line in enumerate(code) if "Start-Process" in line]
+
+
+def backend_window(code: list[str], command: str) -> int:
+    """Index of the one window that runs `command` in backend/."""
+    found = [i for i, line in windows(code) if f"cd '$root\\backend'; {command}\"" in line]
+    assert len(found) == 1, f"one window must run `{command}` in backend/: {found}"
+    return found[0]
+
+
+def lines_with(code: list[str], text: str) -> list[int]:
+    return [index for index, line in enumerate(code) if text in line]
+
+
+def db_only_exit(code: list[str]) -> int:
+    """Index of the `exit 0` that ends a -DbOnly run (its `if` block is at the top level)."""
+    start = code.index("if ($DbOnly) {")
+    end = code.index("}", start)
+    exits = [i for i in range(start, end) if code[i].strip() == "exit 0"]
+    assert exits, "the -DbOnly block does not end the script"
+    return exits[0]
+
+
+def test_dev_script_starts_the_worker() -> None:
+    """AC-88, FR-75: the single command opens a worker window, after replaying the roles script
+    (P16) and migrating; it says clearly when the local models are missing, and the API and the
+    interface start anyway (their windows, like the others, are opened unconditionally)."""
+    code = dev_script_code()
+    worker = backend_window(code, WORKER_COMMAND)
+
+    replay = code.index(ROLES_REPLAY)
+    migrate = code.index("uv run alembic upgrade head")
+    assert replay < migrate < db_only_exit(code) < worker
+
+    # Missing models: the check runs and, when it fails, a message gives the download command.
+    [check] = lines_with(code, MODELS_CHECK_COMMAND)
+    warnings = [i for i in lines_with(code, MODELS_DOWNLOAD_COMMAND) if "Write-Host" in code[i]]
+    assert warnings, "no message gives the download command"
+    assert db_only_exit(code) < check < warnings[0]
+    assert any("-ne 0" in line for line in code[check : warnings[0]]), "message not conditional"
+
+    # Four windows (API, interface, embedding service, worker), all at the top level: none of
+    # them depends on the models or on the key.
+    opened = windows(code)
+    assert len(opened) == 4, opened
+    assert all(line == line.lstrip() for _, line in opened), "a window is opened under a condition"
+    assert any("$backend" in line and "\\backend'" in line for _, line in opened)
+    assert any("\\frontend'; pnpm dev" in line for _, line in opened)
+
+
+def test_dev_script_starts_the_embedding_service() -> None:
+    """Amended after T001 (P20): the embedding service has its own window, opened before the
+    worker's (the worker waits for it; it loads bge-m3 once)."""
+    code = dev_script_code()
+    assert backend_window(code, EMBEDDING_SERVICE_COMMAND) < backend_window(code, WORKER_COMMAND)
+
+
+def test_dev_script_db_only_does_not_start_worker() -> None:
+    """`-DbOnly` (db-reset.ps1, the infra tests) stops after the database, the roles script and
+    the migrations: no window, no worker, no embedding service, no model check."""
+    assert "DbOnly" in script_parameters(DEV_SCRIPT)
+    code = dev_script_code()
+    stop = db_only_exit(code)
+    assert code.index(ROLES_REPLAY) < stop
+    for command in (WORKER_COMMAND, EMBEDDING_SERVICE_COMMAND, MODELS_CHECK_COMMAND, "pnpm dev"):
+        assert all(index > stop for index in lines_with(code, command)), command
+    assert all(index > stop for index, _ in windows(code))
+
+
+STATIC_TESTS = frozenset(
+    {
+        "test_dev_script_starts_the_worker",
+        "test_dev_script_starts_the_embedding_service",
+        "test_dev_script_db_only_does_not_start_worker",
+        "test_only_static_readings_are_unmarked",
+    }
+)
+
+
+def test_only_static_readings_are_unmarked() -> None:
+    """The `infra` marker is set test by test (not on the module, since T072): every other test of
+    this module drives Docker or the scripts and must carry it, or it would run in the normal
+    suite and in `check.ps1`."""
+    tests = {name: item for name, item in globals().items() if name.startswith("test_")}
+    assert tests.keys() >= STATIC_TESTS
+    unmarked = [
+        name
+        for name, item in tests.items()
+        if name not in STATIC_TESTS
+        and not any(mark.name == "infra" for mark in getattr(item, "pytestmark", []))
+    ]
+    assert unmarked == []
+    assert not any(
+        mark.name == "infra"
+        for name in STATIC_TESTS
+        for mark in getattr(tests[name], "pytestmark", [])
+    )

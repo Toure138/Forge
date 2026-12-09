@@ -1,0 +1,7 @@
+# The generated documents are compared byte for byte (tests/test_corpus_inventory.py): git must
+# never convert their line endings (the root rule `* text=auto eol=lf` guesses text or binary).
+*.pdf binary
+*.png binary
+*.docx binary
+*.pptx binary
+*.xlsx binary

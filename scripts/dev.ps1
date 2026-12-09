@@ -1,9 +1,12 @@
-# Starts the dev environment: Postgres (Docker) + roles script + migrations, then the backend
-# (:8000) and the frontend (:5173) in two new windows.
+# Starts the dev environment: Postgres (Docker) + roles script + migrations, a check of the local
+# models, then four new windows: the backend (:8000), the frontend (:5173), the embedding service
+# and the ingestion worker (spec 004).
 # Usage (from repo root):  .\scripts\dev.ps1
-#   -DbOnly  stop after the database and migrations steps (no windows): used by db-reset.ps1
-#            and by the infra tests (backend/tests/infra).
-# Needs: Docker Desktop running, and a .env at the repo root (copy .env.example).
+#   -DbOnly  stop after the database and migrations steps (no model check, no windows): used by
+#            db-reset.ps1 and by the infra tests (backend/tests/infra).
+# Needs: Docker Desktop running, and a .env at the repo root (copy .env.example). To index
+# documents, also the local models (uv run python -m app.ingestion.local_models download, from
+# backend/) and EMBEDDING_SERVICE_KEY in .env.
 param([switch]$DbOnly)
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -60,9 +63,28 @@ if ($DbOnly) {
     exit 0
 }
 
-# 5. Backend and frontend. psycopg's async mode needs a selector event loop on Windows.
+# 5. Local models of spec 004 (Docling, OCR, bge-m3 in data/models): read from the disk only,
+#    nothing is loaded. Missing, they stop the embedding service and the worker only: the API and
+#    the interface start anyway.
+Write-Host 'Checking the local models (app.ingestion.local_models check)...' -ForegroundColor Cyan
+Push-Location (Join-Path $root 'backend')
+uv run python -m app.ingestion.local_models check
+$modelsExit = $LASTEXITCODE
+Pop-Location
+if ($modelsExit -ne 0) {
+    Write-Host "The local models are missing or incomplete (see above): the embedding service and the worker will stop in their windows, so no document gets indexed. Install them once from backend/ with 'uv run python -m app.ingestion.local_models download' (network needed, about 2.9 GB), then run this script again. The API and the interface start anyway." -ForegroundColor Yellow
+}
+
+# 6. Four windows, opened whatever the models and the key: backend, frontend, embedding service,
+#    then the worker (it waits for the service). psycopg's async mode needs a selector event loop
+#    on Windows. Without the models or EMBEDDING_SERVICE_KEY, the service and worker windows say
+#    what to install or to set in .env.
 $backend = 'uv run uvicorn app.main:app --reload --port 8000 --loop app.core.aio:selector_loop_factory'
 Start-Process powershell -ArgumentList '-NoExit', '-Command', "cd '$root\backend'; $backend"
 Start-Process powershell -ArgumentList '-NoExit', '-Command', "cd '$root\frontend'; pnpm dev"
-Write-Host 'Backend  : http://localhost:8000/docs'
-Write-Host 'Frontend : http://localhost:5173'
+Start-Process powershell -ArgumentList '-NoExit', '-Command', "cd '$root\backend'; uv run python -m app.ingestion.embedding_service"
+Start-Process powershell -ArgumentList '-NoExit', '-Command', "cd '$root\backend'; uv run python -m app.ingestion.worker"
+Write-Host 'Backend           : http://localhost:8000/docs'
+Write-Host 'Frontend          : http://localhost:5173'
+Write-Host 'Embedding service : its own window (loads bge-m3 once, about 3 s)'
+Write-Host 'Worker            : its own window (indexes the uploaded documents)'
