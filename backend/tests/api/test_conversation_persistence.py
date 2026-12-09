@@ -267,9 +267,10 @@ def test_deleted_document_citation_and_memory(kb_world: World) -> None:
 
 def test_old_citation_after_access_lost(kb_world: World) -> None:
     """AC-58 (FR-49): Eve's past answer cites « Contrats »; Carole takes her out of the base; Eve
-    opens the citation: `access_removed`, without any text, name nor address. Her access is
-    checked before the passage: a document deleted afterwards tells her nothing more about a base
-    she can no longer read."""
+    opens the citation: `access_removed`, without any text, name nor address, and nothing is
+    audited (a Member of the organization: only an Owner or Admin gets the audited refusal of
+    FR-13, decision (a) of 2026-12-09). Her access is checked before the passage: a document
+    deleted afterwards tells her nothing more about a base she can no longer read."""
     world = kb_world
     document = world.indexed_document(
         world.contrats, ["Préavis Quetzalcoatl de trois mois."], name=SECRET_NAME
@@ -280,10 +281,12 @@ def test_old_citation_after_access_lost(kb_world: World) -> None:
     assert open_citation(eve, thread_id, message_id, 1).json()["status"] == "available"
 
     remove_member(world, world.contrats, world.eve)
+    before = world.audit(world.acme)
     lost = open_citation(eve, thread_id, message_id, 1)
 
     assert lost.status_code == 200, lost.text
     assert lost.json() == {"status": "access_removed", "citation": None}
+    assert world.audit(world.acme) == before
     for secret in ("Quetzalcoatl", SECRET_NAME, "page"):
         assert secret not in lost.text
 

@@ -210,6 +210,23 @@ async def readable_now(
     return readable
 
 
+async def refuse_known_non_member(
+    db: RequestDb, ctx: OrgContext, knowledge_base_id: UUID, *, now: datetime
+) -> None:
+    """For a base that `readable_now` left out: an Owner or Admin of the organization who is not a
+    member of it (he knows the base, FR-10) gets the explicit refusal of FR-13, audited like at the
+    gate (`kb_access` « not_a_member », `_deny`: 403 `not_a_knowledge_base_member`,
+    `knowledge_base.access_denied` with `kb:read`); decision (a) of 2026-12-09, for the opening of
+    a citation. Anyone else, or a base that no longer exists, returns: the caller answers as it
+    would (`access_removed`)."""
+    row = await find_with_role(db, ctx.organization_id, knowledge_base_id, ctx.principal.user_id)
+    if row is None:
+        return
+    role = None if row.role is None else KnowledgeBaseRole(row.role)
+    if kb_access(ctx.permissions, role, "kb:read", administer=False) == "not_a_member":
+        await _deny(db, knowledge_base_id, "kb:read", member=False, now=now)
+
+
 CONFIDENTIAL_LEVEL: Final = "confidential"
 
 

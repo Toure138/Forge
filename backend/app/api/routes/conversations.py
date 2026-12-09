@@ -7,7 +7,9 @@ the conversation must be the current user's (`conversation_not_found` otherwise,
 as one that does not exist), the message one of its answers and `n` one of that answer's citations
 (`citation_not_found` otherwise). The rights are checked again at EVERY opening
 (`conversations.open_citation`): `available` with the passage's text, its document's name and its
-address read now; `document_deleted` or `access_removed`, without anything of the passage. Only a
+address read now; `document_deleted` or `access_removed`, without anything of the passage; for an
+Owner or Admin of the organization who is not a member of the base, 403
+`not_a_knowledge_base_member`, audited (FR-13, decision (a) of 2026-12-09). Only a
 passage given to the user, and cited by that answer, can be opened: no id of a passage is ever
 taken from the request.
 """
@@ -17,6 +19,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Path
 
+from app.api.dependencies import ClockDep
 from app.core.authz import OrgContext, require
 from app.db.context import RequestDbDep
 from app.schemas.search import CitationView
@@ -36,5 +39,8 @@ async def open_citation(
     n: Annotated[int, Path(ge=1, description="The number of the citation in the answer, from 1.")],
     ctx: Annotated[OrgContext, require("agents:use")],
     db: RequestDbDep,
+    clock: ClockDep,
 ) -> CitationView:
-    return await conversations.open_citation(db, ctx, conversation_id, message_id, n)
+    return await conversations.open_citation(
+        db, ctx, conversation_id, message_id, n, now=clock.now()
+    )

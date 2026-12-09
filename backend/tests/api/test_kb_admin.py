@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 from fastapi.routing import iter_route_contexts
+from fastapi.testclient import TestClient
 
 from app.auth.dependencies import Principal
 from app.core.authz import OrgContext, Role, permissions_for
@@ -673,9 +674,24 @@ def test_admin_non_member_read_is_explicit_403_and_audited(kb_world: World, what
 
 # --- AC-15 (T054): reading the content of a base without being a member of it ---
 
-# The opening of a citation (`citation` in tasks.md) is not tried here: see the Journal of
-# specs/004-bases-de-connaissances/tasks.md (2026-12-06), a decision is pending.
-ADMIN_READS = ["documents", "statuses", "search", "rag", "download"]
+ADMIN_READS = ["documents", "statuses", "search", "rag", "citation", "download"]
+
+
+def old_citation_of_rh(world: World, bob: TestClient) -> str:
+    """The path of a citation of « RH » in one of Bob's answers, given while he was a reader of
+    « RH » (he added himself); then Alice takes him out: an Admin who is no longer a member."""
+    rh = f"/api/knowledge-bases/{world.rh.id}"
+    added = bob.post(f"{rh}/members", json={"email": world.bob.email, "role": "reader"})
+    assert added.status_code == 201, added.text
+    body = {"message": "Quelle grille ?", "knowledge_base_ids": [str(world.rh.id)]}
+    asked = bob.post("/api/agents/rag/invoke", json=body)
+    assert asked.status_code == 200, asked.text
+    thread_id, message_id = asked.json()["thread_id"], asked.json()["rag"]["message_id"]
+    path = f"/api/conversations/{thread_id}/messages/{message_id}/citations/1"
+    assert bob.get(path).json()["status"] == "available"
+    removed = world.client_as(world.alice, world.acme).delete(f"{rh}/members/{world.bob.id}")
+    assert removed.status_code == 204, removed.text
+    return path
 
 
 @pytest.mark.parametrize("what", ADMIN_READS)
@@ -683,13 +699,17 @@ def test_admin_non_member_cannot_read(kb_world: World, what: str) -> None:
     """AC-15 (FR-13): Bob, Admin of Acme, not a member of « RH » (which holds an indexed document
     with a recognizable name and text, and its original; a RAG run on it could go through), tries
     to list its documents, to see their statuses (the counts the view polls), to search it, to
-    start a RAG conversation on it, to download the original: the explicit refusal « you are not
-    a member of this base », audited `knowledge_base.access_denied` (Bob, « RH », `kb:read`); no
-    model is built or called, no question embedded, nothing of « RH » in the answer."""
+    start a RAG conversation on it, to open again the citation of « RH » in one of his answers
+    (given while he was a reader, before Alice took him out: decision (a) of 2026-12-09), to
+    download the original: the explicit refusal « you are not a member of this base », audited
+    `knowledge_base.access_denied` (Bob, « RH », `kb:read`); no model is built or called, no
+    question embedded (beyond the old answer's), nothing of « RH » in the answer."""
     world = kb_world
     document = rh_document(world)
     models, embedder = FakeModels(by_model={CLAUDE: [citing(document)]}), SpyEmbedder()
     bob = world.client_as(world.bob, world.acme, models=models, embedder=embedder)
+    citation = old_citation_of_rh(world, bob) if what == "citation" else None
+    calls, built, queries = list(models.calls), list(models.built), list(embedder.queries)
     before = world.audit(world.acme)
     rh, ids = f"/api/knowledge-bases/{world.rh.id}", [str(world.rh.id)]
 
@@ -702,13 +722,16 @@ def test_admin_non_member_cannot_read(kb_world: World, what: str) -> None:
     elif what == "rag":
         body = {"message": RH_PASSAGE, "knowledge_base_ids": ids, "model_id": CLAUDE}
         response = bob.post("/api/agents/rag/invoke", json=body)
+    elif citation is not None:
+        response = bob.get(citation)
     else:
         response = bob.get(f"{rh}/documents/{document.id}/original")
 
     assert (response.status_code, response.json()) == (403, NOT_A_MEMBER)
     for secret in (RH_DOCUMENT_NAME, "Quetzalcoatl", "Zorglub", '"RH"', str(document.id)):
         assert secret not in response.text
-    assert (models.calls, models.built, embedder.queries) == ([], [], [])
+    assert (models.calls, models.built, embedder.queries) == (calls, built, queries)
+    assert calls == ([CLAUDE] if what == "citation" else [])
     assert entries_since(world, world.acme, before) == [
         (
             world.bob.id,
@@ -719,3 +742,26 @@ def test_admin_non_member_cannot_read(kb_world: World, what: str) -> None:
             {"permission": "kb:read"},
         )
     ]
+
+
+def test_admin_citation_of_deleted_base_is_access_removed(kb_world: World) -> None:
+    """Decision (a) of 2026-12-09, its limit: the audited refusal of FR-13 is for a base the
+    Admin knows and is not a member of. Once « RH » is deleted, Bob's old citation of it is
+    `access_removed` (FR-49), with nothing of the passage, and nothing more is audited."""
+    world = kb_world
+    document = rh_document(world)
+    bob = world.client_as(
+        world.bob, world.acme, models=FakeModels(by_model={CLAUDE: [citing(document)]})
+    )
+    citation = old_citation_of_rh(world, bob)
+    deleted = world.client_as(world.alice, world.acme).delete(f"/api/knowledge-bases/{world.rh.id}")
+    assert deleted.status_code == 204, deleted.text
+    before = world.audit(world.acme)
+
+    response = bob.get(citation)
+
+    assert (response.status_code, response.json()) == (
+        200,
+        {"status": "access_removed", "citation": None},
+    )
+    assert world.audit(world.acme) == before

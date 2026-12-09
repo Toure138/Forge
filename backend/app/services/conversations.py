@@ -15,7 +15,9 @@ any other key in a citation).
 Opening a citation (T051; FR-49, FR-63; plan « Ouvrir une citation »): `open_citation` reads ONE
 reference of an answer of the current user's conversation (`conversation_not_found` for any other
 conversation, `citation_not_found` for a message or a number its answer does not have), then checks
-it again at each opening: the base no longer readable by the user -> `access_removed`; the passage
+it again at each opening: the base no longer readable by the user -> `access_removed`, except
+for an Owner or Admin of the organization who is not a member of it: 403
+`not_a_knowledge_base_member`, audited (FR-13; decision (a) of 2026-12-09); the passage
 gone (document deleted, or no longer indexed) -> `document_deleted`; else `available`, with the
 text, the document's name and the address read NOW. Both refusals carry nothing of the passage.
 The access is checked first: a base the user can no longer read tells nothing of its documents.
@@ -316,7 +318,13 @@ async def _passage_now(db: RequestDb, reference: dict[str, Any]) -> Any:
 
 
 async def open_citation(
-    db: RequestDb, ctx: OrgContext, conversation_id: UUID, message_id: UUID, n: int
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    message_id: UUID,
+    n: int,
+    *,
+    now: datetime,
 ) -> CitationView:
     """Citation `n` of the answer `message_id` of the current user's conversation, checked again
     now (module docstring: access first, then the passage)."""
@@ -324,6 +332,7 @@ async def open_citation(
     reference = await _stored_reference(db, conversation_id, message_id, n)
     knowledge_base_id = UUID(reference["knowledge_base_id"])
     if not await knowledge_bases.readable_now(db, ctx, [knowledge_base_id]):
+        await knowledge_bases.refuse_known_non_member(db, ctx, knowledge_base_id, now=now)
         return CitationView(status="access_removed", citation=None)
     passage = await _passage_now(db, reference)
     if passage is None:

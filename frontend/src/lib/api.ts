@@ -422,7 +422,9 @@ export interface Citation {
   text: string
 }
 export type CitationStatus = 'available' | 'document_deleted' | 'access_removed'
-/** FR-49: `citation` (and its text) only when `available`. */
+/** FR-49: `citation` (and its text) only when `available`. An Owner or Admin of the organization
+ * who is not a member of the base gets the common error 403 `not_a_knowledge_base_member` instead
+ * (FR-13, decision of 2026-12-09). */
 export type CitationView =
   | { status: 'available'; citation: Citation }
   | { status: 'document_deleted' | 'access_removed'; citation: null }
