@@ -1,0 +1,73 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  ApiError,
+  type KnowledgeBaseLevel,
+  type KnowledgeBaseSummary,
+  createKnowledgeBase,
+  listKnowledgeBases,
+} from '../../lib/api'
+
+export type KnowledgeBasesState =
+  | { status: 'loading' }
+  | { status: 'error'; code: string }
+  | { status: 'ready'; bases: KnowledgeBaseSummary[] }
+
+/** The outcome of a creation: the base created, or the error to show (an `ApiError` or not). */
+export type CreateResult =
+  | { ok: true; base: KnowledgeBaseSummary }
+  | { ok: false; error: unknown }
+
+function codeOf(error: unknown): string {
+  return error instanceof ApiError ? error.code : 'unknown'
+}
+
+async function fetchBases(orgId: string): Promise<KnowledgeBasesState> {
+  try {
+    return { status: 'ready', bases: await listKnowledgeBases(orgId) }
+  } catch (error) {
+    return { status: 'error', code: codeOf(error) }
+  }
+}
+
+/** My bases in the active organization (`knowledge_bases:use`, FR-4, FR-68), and their creation. */
+export function useKnowledgeBases(orgId: string) {
+  const [state, setState] = useState<KnowledgeBasesState>({ status: 'loading' })
+
+  useEffect(() => {
+    let mounted = true
+    void fetchBases(orgId).then((next) => mounted && setState(next))
+    return () => {
+      mounted = false
+    }
+  }, [orgId])
+
+  /** Reloads the list (after an administration action that may change my memberships). */
+  const reload = useCallback(async () => {
+    setState(await fetchBases(orgId))
+  }, [orgId])
+
+  /** The level has no default (FR-55): the caller must have one chosen by the user. */
+  const create = useCallback(
+    async (name: string, level: KnowledgeBaseLevel): Promise<CreateResult> => {
+      try {
+        const detail = await createKnowledgeBase(orgId, name, level)
+        const base: KnowledgeBaseSummary = {
+          id: detail.id,
+          name: detail.name,
+          level: detail.level,
+          my_role: detail.my_role,
+          document_count: detail.document_count,
+        }
+        setState((prev) =>
+          prev.status === 'ready' ? { ...prev, bases: [...prev.bases, base] } : prev,
+        )
+        return { ok: true, base }
+      } catch (error) {
+        return { ok: false, error }
+      }
+    },
+    [orgId],
+  )
+
+  return { state, reload, create }
+}

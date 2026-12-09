@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import type { MyInvitation, OrganizationSummary } from './lib/api'
+import type { KnowledgeBaseSummary, MyInvitation, OrganizationSummary } from './lib/api'
 import { setCsrfToken } from './lib/api'
 import {
   type FetchCall,
@@ -28,6 +28,13 @@ const SESSION = {
 }
 const ACME: OrganizationSummary = { id: 'org-acme', name: 'Acme', role: 'admin' }
 const GLOBEX: OrganizationSummary = { id: 'org-globex', name: 'Globex', role: 'member' }
+const CONTRATS: KnowledgeBaseSummary = {
+  id: 'kb-contrats',
+  name: 'Contrats',
+  level: 'standard',
+  my_role: 'owner',
+  document_count: 3,
+}
 const INVITATION: MyInvitation = {
   id: 'inv-initech',
   organization_id: 'org-initech',
@@ -60,6 +67,8 @@ function backend(
     'GET /api/agents': json([{ name: 'assistant', description: 'General assistant' }]),
     'GET /api/agents/assistant/models': json(USABLE_DEFAULT_ONLY),
     'GET /api/organization/models': json(ORGANIZATION_MODELS),
+    'GET /api/knowledge-bases': json([CONTRATS]),
+    'GET /api/knowledge-bases/administration': json([]),
     ...extra,
   })
 }
@@ -120,7 +129,14 @@ describe('App', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Acme' })).toBeInTheDocument()
     expect(screen.getByText('Bob Martin')).toBeInTheDocument()
-    expect(tabNames()).toEqual(['Chat', 'Membres', 'Journal', 'Modèles', 'Organisation'])
+    expect(tabNames()).toEqual([
+      'Chat',
+      'Bases de connaissances',
+      'Membres',
+      'Journal',
+      'Modèles',
+      'Organisation',
+    ])
     await userEvent.click(screen.getByRole('tab', { name: 'Membres' }))
     expect(await screen.findByRole('table', { name: 'Membres' })).toBeInTheDocument()
 
@@ -130,17 +146,25 @@ describe('App', () => {
     )
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
-    expect(tabNames()).toEqual(['Chat', 'Organisation'])
+    expect(tabNames()).toEqual(['Chat', 'Bases de connaissances', 'Organisation'])
     expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByRole('table', { name: 'Membres' })).not.toBeInTheDocument()
     expect(localStorage.getItem('forge.activeOrganizationId')).toBe('org-globex')
   })
 
+  const ALL_TABS = [
+    'Chat',
+    'Bases de connaissances',
+    'Membres',
+    'Journal',
+    'Modèles',
+    'Organisation',
+  ]
   it.each([
-    ['member', ['Chat', 'Organisation']],
+    ['member', ['Chat', 'Bases de connaissances', 'Organisation']],
     ['guest', ['Chat', 'Organisation']],
-    ['admin', ['Chat', 'Membres', 'Journal', 'Modèles', 'Organisation']],
-    ['owner', ['Chat', 'Membres', 'Journal', 'Modèles', 'Organisation']],
+    ['admin', ALL_TABS],
+    ['owner', ALL_TABS],
   ] as const)('management tabs follow permissions [%s]', async (role, tabs) => {
     backend([{ ...ACME, role }])
     render(<App />)
@@ -173,6 +197,35 @@ describe('App', () => {
     expect(screen.queryByRole('tab', { name: 'Modèles' })).not.toBeInTheDocument()
     expect(screen.queryByRole('table', { name: 'Catalogue des modèles' })).not.toBeInTheDocument()
     expect(callsTo(spy, 'GET /api/organization/models')).toHaveLength(1)
+  })
+
+  it('onglet Bases de connaissances avec knowledge_bases:use, absent pour un Invité', async () => {
+    // Carole, Member of Acme (`knowledge_bases:use`), then Dave's view (Guest of Globex).
+    const spy = backend([{ ...ACME, role: 'member' }, { ...GLOBEX, role: 'guest' }])
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Bases de connaissances' }))
+
+    expect(
+      await screen.findByRole('tabpanel', { name: 'Bases de connaissances' }),
+    ).toBeInTheDocument()
+    expect(await screen.findByRole('row', { name: /Contrats/ })).toBeInTheDocument()
+    const [list] = callsTo(spy, 'GET /api/knowledge-bases')
+    expect(list.headers.get('X-Organization-Id')).toBe('org-acme')
+    // A Member does not administer the bases of the organization.
+    expect(callsTo(spy, 'GET /api/knowledge-bases/administration')).toHaveLength(0)
+
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Organisation' }),
+      'Globex (Invité)',
+    )
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Bases de connaissances' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: 'Mes bases' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+    expect(callsTo(spy, 'GET /api/knowledge-bases')).toHaveLength(1)
   })
 
   it('returns to login with session-ended message on 401', async () => {
@@ -245,6 +298,15 @@ describe('App', () => {
 
     for (let i = 0; i < 10 && document.activeElement !== chat; i++) await userEvent.tab()
     expect(chat).toHaveFocus()
+
+    await userEvent.keyboard('{ArrowRight}')
+    const bases = screen.getByRole('tab', { name: 'Bases de connaissances' })
+    expect(bases).toHaveFocus()
+    expect(bases).toHaveAttribute('aria-selected', 'true')
+    expect(
+      await screen.findByRole('tabpanel', { name: 'Bases de connaissances' }),
+    ).toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
 
     await userEvent.keyboard('{ArrowRight}')
     const members = screen.getByRole('tab', { name: 'Membres' })

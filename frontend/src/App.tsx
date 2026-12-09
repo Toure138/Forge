@@ -4,6 +4,7 @@ import { AuthProvider } from './features/auth/AuthProvider'
 import { LoginPage } from './features/auth/LoginPage'
 import { useAuth } from './features/auth/useAuth'
 import { ChatPanel } from './features/chat/ChatPanel'
+import { KnowledgeBasesPanel } from './features/knowledge-bases/KnowledgeBasesPanel'
 import { MembersPanel } from './features/members/MembersPanel'
 import { ModelsPanel } from './features/models/ModelsPanel'
 import { MyInvitations } from './features/organizations/MyInvitations'
@@ -90,7 +91,7 @@ function SignedIn({ user, logout }: { user: User; logout: () => Promise<void> })
           <OrganizationShell
             key={state.active.id}
             organization={state.active}
-            currentUserId={user.id}
+            currentUser={user}
             onChanged={() => refresh()}
           />
         </>
@@ -137,11 +138,13 @@ function Header({
   )
 }
 
-type TabId = 'chat' | 'members' | 'audit' | 'models' | 'organization'
+type TabId = 'chat' | 'knowledge-bases' | 'members' | 'audit' | 'models' | 'organization'
 
 /** Tabs of the shell; `permission` hides the tab without it (FR-44: the server stays the authority). */
 const TABS: readonly { id: TabId; label: string; permission: Permission | null }[] = [
   { id: 'chat', label: 'Chat', permission: null },
+  // Spec 004 (FR-68, AC-82): whoever may use knowledge bases; a Guest does not see it.
+  { id: 'knowledge-bases', label: 'Bases de connaissances', permission: 'knowledge_bases:use' },
   { id: 'members', label: 'Membres', permission: 'members:read' },
   { id: 'audit', label: 'Journal', permission: 'audit:read' },
   // FR-31: the Models screen, for whoever may manage the organization's models.
@@ -155,11 +158,11 @@ const TABS: readonly { id: TabId; label: string; permission: Permission | null }
  */
 function OrganizationShell({
   organization,
-  currentUserId,
+  currentUser,
   onChanged,
 }: {
   organization: ActiveOrganization
-  currentUserId: string
+  currentUser: User
   onChanged: () => void
 }) {
   const tabs = TABS.filter(
@@ -246,10 +249,16 @@ function OrganizationShell({
         {current === 'chat' && (
           <ChatPanel orgId={organization.id} permissions={organization.permissions} />
         )}
+        {current === 'knowledge-bases' && (
+          <KnowledgeBasesPanel
+            organization={organization}
+            currentUser={{ id: currentUser.id, email: currentUser.email }}
+          />
+        )}
         {current === 'members' && (
           <MembersPanel
             organization={organization}
-            currentUserId={currentUserId}
+            currentUserId={currentUser.id}
             onOwnRoleChanged={onChanged}
           />
         )}

@@ -34,10 +34,16 @@ export const INVITATION: Invitation = {
 }
 
 export const GUEST_PERMISSIONS: Permission[] = ['organization:leave', 'organization:read']
-export const MEMBER_PERMISSIONS: Permission[] = ['agents:use', ...GUEST_PERMISSIONS]
+// Spec 004 (FR-65): `knowledge_bases:use` from Member up, `knowledge_bases:administer` from Admin.
+export const MEMBER_PERMISSIONS: Permission[] = [
+  'agents:use',
+  'knowledge_bases:use',
+  ...GUEST_PERMISSIONS,
+]
 export const ADMIN_PERMISSIONS: Permission[] = [
   ...MEMBER_PERMISSIONS,
   'audit:read',
+  'knowledge_bases:administer',
   'members:manage',
   'members:read',
   'models:manage',
@@ -60,6 +66,12 @@ export const AS_OWNER: ActiveOrganization = {
   ...AS_ADMIN,
   role: 'owner',
   permissions: OWNER_PERMISSIONS,
+}
+/** Carole's view of Acme (Member). */
+export const AS_MEMBER: ActiveOrganization = {
+  ...AS_ADMIN,
+  role: 'member',
+  permissions: MEMBER_PERMISSIONS,
 }
 
 export const PERMISSIONS_OF: Readonly<Record<Role, Permission[]>> = {
