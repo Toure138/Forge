@@ -1,9 +1,20 @@
 import { act, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Document, DocumentPage, KnowledgeBaseDetail } from '../../lib/api'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  type Document,
+  type DocumentPage,
+  type KnowledgeBaseDetail,
+  type KnowledgeBaseMember,
+  type KnowledgeBasePermission,
+  type KnowledgeBaseSummary,
+  setCsrfToken,
+} from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { apiError, callsTo, json, mockFetch } from '../../test/fetch'
+import { AS_MEMBER, CAROLE } from '../../test/fixtures'
 import { KnowledgeBaseView } from './KnowledgeBaseView'
+import { KnowledgeBasesPanel } from './KnowledgeBasesPanel'
 
 const CONTRATS: KnowledgeBaseDetail = {
   id: 'kb-contrats',
@@ -27,14 +38,27 @@ const doc = (id: string, name: string, status: Document['status']): Document => 
   indexed_at: status === 'indexed' ? '2026-12-09T10:01:00Z' : null,
 })
 
-const page = (statuses: [Document['status'], Document['status']]): DocumentPage => {
-  const items = [doc('doc-a', 'Contrat-A.pdf', statuses[0]), doc('doc-b', 'Contrat-B.pdf', statuses[1])]
+const pageOf = (items: Document[]): DocumentPage => {
   const counts = { pending: 0, processing: 0, indexed: 0, error: 0 }
   for (const item of items) counts[item.status] += 1
   return { items, next_before: null, counts }
 }
 
+const page = (statuses: [Document['status'], Document['status']]): DocumentPage =>
+  pageOf([doc('doc-a', 'Contrat-A.pdf', statuses[0]), doc('doc-b', 'Contrat-B.pdf', statuses[1])])
+
+const MEMBER = (name: string, role: KnowledgeBaseMember['role']): KnowledgeBaseMember => ({
+  user_id: `u-${name.toLowerCase()}`,
+  name,
+  email: `${name.toLowerCase()}@acme.test`,
+  role,
+  added_as_admin_at: null,
+})
+const KB_MEMBERS = [MEMBER('Alice', 'owner'), MEMBER('Carole', 'editor'), MEMBER('Eve', 'reader')]
+
+const BASE = 'GET /api/knowledge-bases/kb-contrats'
 const LIST = 'GET /api/knowledge-bases/kb-contrats/documents'
+const MEMBERS = 'GET /api/knowledge-bases/kb-contrats/members'
 
 /** Lets the pending fetches and React updates settle, `ms` of fake time later. */
 async function advance(ms: number) {
@@ -46,8 +70,55 @@ async function advance(ms: number) {
 const statusOf = (name: string) =>
   within(screen.getByRole('row', { name: new RegExp(name) })).getAllByRole('cell')[3].textContent
 
+function renderView() {
+  const onBack = vi.fn()
+  const onGone = vi.fn()
+  const view = render(
+    <KnowledgeBaseView orgId="org-acme" kbId="kb-contrats" onBack={onBack} onGone={onGone} />,
+  )
+  return { ...view, onBack, onGone }
+}
+
+/** The base as seen with these permissions (the role shown decides nothing). */
+const as = (
+  permissions: KnowledgeBasePermission[],
+  my_role: KnowledgeBaseDetail['my_role'],
+): KnowledgeBaseDetail => ({ ...CONTRATS, my_role, permissions })
+
+const READER: KnowledgeBasePermission[] = ['kb:read']
+const EDITOR: KnowledgeBasePermission[] = ['kb:read', 'kb:write']
+
+/** What is offered on the screen of a base, read from its roles and labels. */
+function offered() {
+  return {
+    upload: screen.queryByRole('region', { name: 'Zone de dépôt' }) !== null,
+    filePicker: screen.queryByLabelText('Choisir des fichiers') !== null,
+    deletion: screen.queryAllByRole('button', { name: /^Supprimer / }).length > 0,
+    addMember: screen.queryByRole('form', { name: 'Ajouter un membre' }) !== null,
+    memberRoles: screen.queryAllByRole('combobox', { name: /^Rôle de / }).length > 0,
+    memberRemoval: screen.queryAllByRole('button', { name: /^Retirer / }).length > 0,
+    level: screen.queryByLabelText('Nouveau niveau') !== null,
+    search: screen.queryByRole('search', { name: 'Recherche directe' }) !== null,
+  }
+}
+
+async function openView(base: KnowledgeBaseDetail, routes: Parameters<typeof mockFetch>[0] = {}) {
+  const spy = mockFetch({
+    [BASE]: json(base),
+    [LIST]: json(page(['indexed', 'indexed'])),
+    [MEMBERS]: json(KB_MEMBERS),
+    ...routes,
+  })
+  const view = renderView()
+  await screen.findByRole('table', { name: 'Documents' })
+  await screen.findByRole('table', { name: 'Membres de la base' })
+  return { ...view, spy }
+}
+
+beforeEach(() => setCsrfToken('csrf-carole'))
 afterEach(() => {
   vi.useRealTimers()
+  setCsrfToken(null)
   vi.restoreAllMocks()
 })
 
@@ -55,7 +126,8 @@ describe('KnowledgeBaseView', () => {
   it('statuts mis à jour sans recharger', async () => {
     vi.useFakeTimers()
     const spy = mockFetch({
-      'GET /api/knowledge-bases/kb-contrats': json(CONTRATS),
+      [BASE]: json(CONTRATS),
+      [MEMBERS]: json(KB_MEMBERS),
       [LIST]: [
         json(page(['pending', 'pending'])),
         json(page(['processing', 'pending'])),
@@ -63,7 +135,7 @@ describe('KnowledgeBaseView', () => {
         json(page(['indexed', 'indexed'])),
       ],
     })
-    render(<KnowledgeBaseView orgId="org-acme" kbId="kb-contrats" />)
+    renderView()
     await advance(0)
 
     expect(screen.getByRole('heading', { name: 'Contrats' })).toBeInTheDocument()
@@ -93,16 +165,18 @@ describe('KnowledgeBaseView', () => {
     // Everything is indexed: no more requests.
     await advance(30_000)
     expect(callsTo(spy, LIST)).toHaveLength(4)
-    expect(callsTo(spy, 'GET /api/knowledge-bases/kb-contrats')).toHaveLength(1)
+    expect(callsTo(spy, BASE)).toHaveLength(1)
+    expect(callsTo(spy, MEMBERS)).toHaveLength(1)
   })
 
   it('rafraîchissement arrêté en quittant la base', async () => {
     vi.useFakeTimers()
     const spy = mockFetch({
-      'GET /api/knowledge-bases/kb-contrats': json(CONTRATS),
+      [BASE]: json(CONTRATS),
+      [MEMBERS]: json(KB_MEMBERS),
       [LIST]: json(page(['pending', 'indexed'])),
     })
-    const { unmount } = render(<KnowledgeBaseView orgId="org-acme" kbId="kb-contrats" />)
+    const { unmount } = renderView()
     await advance(0)
     await advance(3_000)
     expect(callsTo(spy, LIST)).toHaveLength(2)
@@ -115,14 +189,15 @@ describe('KnowledgeBaseView', () => {
   it('une erreur passagère ne coupe pas le rafraîchissement', async () => {
     vi.useFakeTimers()
     const spy = mockFetch({
-      'GET /api/knowledge-bases/kb-contrats': json(CONTRATS),
+      [BASE]: json(CONTRATS),
+      [MEMBERS]: json(KB_MEMBERS),
       [LIST]: [
         json(page(['pending', 'indexed'])),
         apiError(503, 'http_error'),
         json(page(['indexed', 'indexed'])),
       ],
     })
-    render(<KnowledgeBaseView orgId="org-acme" kbId="kb-contrats" />)
+    renderView()
     await advance(0)
     await advance(3_000)
 
@@ -139,14 +214,263 @@ describe('KnowledgeBaseView', () => {
     expect(callsTo(spy, LIST)).toHaveLength(3)
   })
 
-  it('base introuvable : message propre au code', async () => {
-    vi.useFakeTimers()
-    mockFetch({ 'GET /api/knowledge-bases/kb-contrats': apiError(404, 'knowledge_base_not_found') })
-    render(<KnowledgeBaseView orgId="org-acme" kbId="kb-contrats" />)
-    await advance(0)
+  it('Lectrice : ni dépôt, ni suppression, ni gestion des membres, recherche proposée', async () => {
+    const { spy } = await openView(as(READER, 'reader'))
 
-    expect(screen.getByRole('alert')).toHaveTextContent(messageFor('knowledge_base_not_found'))
+    expect(screen.getByRole('heading', { name: 'Contrats' })).toBeInTheDocument()
+    expect(offered()).toEqual({
+      upload: false,
+      filePicker: false,
+      deletion: false,
+      addMember: false,
+      memberRoles: false,
+      memberRemoval: false,
+      level: false,
+      search: true,
+    })
+    // She still sees the documents, their statuses, the members and the level.
+    expect(statusOf('Contrat-A')).toBe('Indexé')
+    expect(screen.getByRole('table', { name: 'Membres de la base' })).toHaveTextContent('Eve')
+    expect(screen.getByRole('region', { name: 'Niveau' })).toHaveTextContent(
+      'Niveau actuel : Standard',
+    )
+    expect(callsTo(spy, BASE)).toHaveLength(1)
+  })
+
+  it('selon les permissions de la base, jamais selon le rôle affiché', async () => {
+    // A role that says « owner » with the permissions of a Reader: the permissions decide.
+    await openView(as(READER, 'owner'))
+    expect(offered()).toEqual({
+      upload: false,
+      filePicker: false,
+      deletion: false,
+      addMember: false,
+      memberRoles: false,
+      memberRemoval: false,
+      level: false,
+      search: true,
+    })
+  })
+
+  it('Éditrice : dépôt et suppression, pas de gestion', async () => {
+    await openView(as(EDITOR, 'editor'))
+
+    expect(offered()).toEqual({
+      upload: true,
+      filePicker: true,
+      deletion: true,
+      addMember: false,
+      memberRoles: false,
+      memberRemoval: false,
+      level: false,
+      search: true,
+    })
+    expect(screen.getByText('Mon rôle : Éditeur')).toBeInTheDocument()
+  })
+
+  it('Propriétaire de base : tout est proposé', async () => {
+    await openView(CONTRATS)
+
+    expect(offered()).toEqual({
+      upload: true,
+      filePicker: true,
+      deletion: true,
+      addMember: true,
+      memberRoles: true,
+      memberRemoval: true,
+      level: true,
+      search: true,
+    })
+  })
+
+  it('après un dépôt, la liste des documents est relue', async () => {
+    const created = doc('doc-c', 'Contrat-C.pdf', 'pending')
+    const spy = mockFetch({
+      [BASE]: json(as(EDITOR, 'editor')),
+      [LIST]: [
+        json(page(['indexed', 'indexed'])),
+        json(pageOf([created, ...page(['indexed', 'indexed']).items])),
+      ],
+      [MEMBERS]: json(KB_MEMBERS),
+      'POST /api/knowledge-bases/kb-contrats/documents': json(created, 201),
+    })
+    renderView()
+    await screen.findByRole('table', { name: 'Documents' })
+    expect(callsTo(spy, LIST)).toHaveLength(1)
+
+    await userEvent.upload(
+      screen.getByLabelText('Choisir des fichiers'),
+      new File(['%PDF-1.7'], 'Contrat-C.pdf', { type: 'application/pdf' }),
+    )
+
+    expect(await screen.findByRole('row', { name: /Contrat-C\.pdf/ })).toBeInTheDocument()
+    expect(statusOf('Contrat-C')).toBe('En attente')
+    expect(callsTo(spy, 'POST /api/knowledge-bases/kb-contrats/documents')).toHaveLength(1)
+    expect(callsTo(spy, LIST)).toHaveLength(2)
+    expect(callsTo(spy, LIST)[1].query.has('before')).toBe(false)
+  })
+
+  it('la recherche porte sur cette base', async () => {
+    const { spy } = await openView(as(READER, 'reader'), {
+      'POST /api/knowledge-bases/search': json({ hits: [] }),
+    })
+
+    await userEvent.type(screen.getByLabelText('Rechercher dans les documents'), 'préavis')
+    await userEvent.click(screen.getByRole('button', { name: 'Rechercher' }))
+
+    await vi.waitFor(() =>
+      expect(screen.getByRole('status', { name: 'Recherche' })).toHaveTextContent(
+        'Aucun passage ne correspond à votre recherche.',
+      ),
+    )
+    expect(callsTo(spy, 'POST /api/knowledge-bases/search')[0].body).toEqual({
+      query: 'préavis',
+      knowledge_base_ids: ['kb-contrats'],
+    })
+  })
+
+  it('nom de base piégé affiché en texte brut, aucune requête', async () => {
+    const name = '<img src=x onerror=alert(1)> ![x](https://evil.test/pixel.png)'
+    const { container, spy } = await openView({ ...as(READER, 'reader'), name })
+
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(name)
+    expect(container.querySelector('img, a, script, iframe, object, embed')).toBeNull()
+    expect(spy).toHaveBeenCalledTimes(3)
+  })
+
+  it("erreur à l'ouverture : message propre au code, retour possible", async () => {
+    mockFetch({ [BASE]: apiError(503, 'http_error') })
+    const { onBack, onGone } = renderView()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(messageFor('http_error'))
     expect(screen.queryByText('Raw server message.')).not.toBeInTheDocument()
     expect(screen.queryByRole('table', { name: 'Documents' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Retour à mes bases' }))
+    expect(onBack).toHaveBeenCalledTimes(1)
+    expect(onGone).not.toHaveBeenCalled()
+  })
+})
+
+describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
+  const SUMMARY = (base: KnowledgeBaseDetail): KnowledgeBaseSummary => ({
+    id: base.id,
+    name: base.name,
+    level: base.level,
+    my_role: base.my_role,
+    document_count: base.document_count,
+  })
+  const RH: KnowledgeBaseSummary = {
+    id: 'kb-rh',
+    name: 'RH',
+    level: 'confidential',
+    my_role: 'reader',
+    document_count: 0,
+  }
+
+  function renderPanel() {
+    return render(
+      <KnowledgeBasesPanel
+        organization={AS_MEMBER}
+        currentUser={{ id: CAROLE.user_id, email: CAROLE.email }}
+      />,
+    )
+  }
+
+  it("ouverture d'une base depuis la liste, retour", async () => {
+    const spy = mockFetch({
+      'GET /api/knowledge-bases': json([SUMMARY(CONTRATS), RH]),
+      [BASE]: json(CONTRATS),
+      [LIST]: json(page(['indexed', 'indexed'])),
+      [MEMBERS]: json(KB_MEMBERS),
+    })
+    renderPanel()
+    await screen.findByRole('table', { name: 'Mes bases' })
+    expect(callsTo(spy, BASE)).toHaveLength(0)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Contrats' }))
+
+    // The screen of the base replaces the list; its heading takes the focus.
+    const heading = await screen.findByRole('heading', { name: 'Contrats' })
+    expect(heading).toHaveFocus()
+    expect(screen.queryByRole('table', { name: 'Mes bases' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Créer la base' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: 'Documents' })).toBeInTheDocument()
+    expect(callsTo(spy, BASE)[0].headers.get('X-Organization-Id')).toBe('org-acme')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retour à mes bases' }))
+
+    expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Contrats' })).not.toBeInTheDocument()
+    // My bases are read again (counts may have changed), the focus is back on the base left.
+    await vi.waitFor(() => expect(callsTo(spy, 'GET /api/knowledge-bases')).toHaveLength(2))
+    expect(screen.getByRole('button', { name: 'Contrats' })).toHaveFocus()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('base devenue inexistante : message, retour à la liste', async () => {
+    // Deleted while open: the next action finds it gone, the screen goes back to my bases.
+    const spy = mockFetch({
+      'GET /api/knowledge-bases': [json([SUMMARY(CONTRATS), RH]), json([RH])],
+      [BASE]: [json(CONTRATS), apiError(404, 'knowledge_base_not_found')],
+      [LIST]: json(page(['indexed', 'indexed'])),
+      [MEMBERS]: [json(KB_MEMBERS), apiError(404, 'knowledge_base_not_found')],
+      'DELETE /api/knowledge-bases/kb-contrats/members/u-eve': apiError(
+        404,
+        'knowledge_base_not_found',
+      ),
+    })
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
+    await screen.findByRole('table', { name: 'Membres de la base' })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retirer Eve de la base' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmer le retrait' }))
+
+    expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(messageFor('knowledge_base_not_found'))
+    expect(screen.queryByText('Raw server message.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Contrats' })).not.toBeInTheDocument()
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Contrats' })).not.toBeInTheDocument(),
+    )
+    expect(screen.getByRole('button', { name: 'RH' })).toBeInTheDocument()
+    expect(callsTo(spy, BASE)).toHaveLength(2)
+
+    // Opening another base clears the message.
+    vi.restoreAllMocks()
+    mockFetch({
+      'GET /api/knowledge-bases/kb-rh': json({
+        ...RH,
+        created_at: '2026-12-01T09:00:00Z',
+        permissions: ['kb:read'],
+      }),
+      'GET /api/knowledge-bases/kb-rh/documents': json(pageOf([])),
+      'GET /api/knowledge-bases/kb-rh/members': json(KB_MEMBERS),
+      'GET /api/knowledge-bases': json([RH]),
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'RH' }))
+    expect(await screen.findByRole('heading', { name: 'RH' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await screen.findByText('Aucun document dans cette base.')
+    await userEvent.click(screen.getByRole('button', { name: 'Retour à mes bases' }))
+    expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it("base introuvable à l'ouverture : message, retour à la liste", async () => {
+    mockFetch({
+      'GET /api/knowledge-bases': [json([SUMMARY(CONTRATS), RH]), json([RH])],
+      [BASE]: apiError(404, 'knowledge_base_not_found'),
+    })
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      messageFor('knowledge_base_not_found'),
+    )
+    expect(screen.getByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Contrats' })).not.toBeInTheDocument(),
+    )
   })
 })

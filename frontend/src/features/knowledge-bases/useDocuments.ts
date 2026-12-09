@@ -36,8 +36,10 @@ function inProgress(page: DocumentPage): boolean {
  * The documents of a base (`kb:read`), newest first, page by page (FR-28, FR-69). While a document
  * of the base is `pending` or `processing`, the page shown is read again every 3 s, then the
  * refresh stops (AC-83). A failed refresh keeps the last statuses and tries again 3 s later.
+ * Each new `refreshToken` (an upload is over) reads the newest page again, where the new
+ * documents are.
  */
-export function useDocuments(orgId: string, kbId: string) {
+export function useDocuments(orgId: string, kbId: string, refreshToken = 0) {
   const [state, setState] = useState<DocumentsState>({ status: 'loading' })
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -77,7 +79,7 @@ export function useDocuments(orgId: string, kbId: string) {
     return () => {
       active = false
     }
-  }, [orgId, kbId])
+  }, [orgId, kbId, refreshToken])
 
   // Automatic refresh: one timer at a time, re-armed by each new state, none once all are done.
   useEffect(() => {

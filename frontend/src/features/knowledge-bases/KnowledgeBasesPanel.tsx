@@ -1,8 +1,9 @@
-import { type FormEvent, useId, useState } from 'react'
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import type { ActiveOrganization, KnowledgeBaseLevel, KnowledgeBaseSummary } from '../../lib/api'
 import { errorMessage, messageFor } from '../../lib/errors'
 import { KB_ROLE_LABELS, LEVEL_LABELS } from '../../lib/knowledgeBases'
 import { AdminKnowledgeBasesPanel } from './AdminKnowledgeBasesPanel'
+import { KnowledgeBaseView } from './KnowledgeBaseView'
 import { type CreateResult, useKnowledgeBases } from './useKnowledgeBases'
 
 /** Same bounds as `KnowledgeBaseCreate.name` (backend, after stripping spaces). */
@@ -25,15 +26,46 @@ const cell = 'px-3 py-2 text-left align-middle'
  * Knowledge bases screen (FR-68, `knowledge_bases:use`): my bases with my role, their level and
  * their number of documents, and the creation of a base with a level chosen explicitly (FR-55);
  * with `knowledge_bases:administer`, the administration of every base (FR-10 to FR-12).
+ * A base of mine opens its own screen (FR-69), which replaces the list until « Retour à mes
+ * bases », or until the base is found gone (its message is then shown above my bases).
  * What is offered follows the permissions, never a role; the server stays the authority.
  */
 export function KnowledgeBasesPanel({ organization, currentUser }: Props) {
   const { state, reload, create } = useKnowledgeBases(organization.id)
+  const [openId, setOpenId] = useState<string | null>(null)
+  /** The base to give the focus back to, once back on the list. */
+  const [returnTo, setReturnTo] = useState<string | null>(null)
+  const [goneCode, setGoneCode] = useState<string | null>(null)
+
+  /** Back to the list, which is read again (counts, memberships); `code` when the base is gone. */
+  const close = (code: string | null) => {
+    setReturnTo(code === null ? openId : null)
+    setGoneCode(code)
+    setOpenId(null)
+    void reload()
+  }
+
+  if (openId !== null) {
+    return (
+      <KnowledgeBaseView
+        key={openId}
+        orgId={organization.id}
+        kbId={openId}
+        onBack={() => close(null)}
+        onGone={(code) => close(code)}
+      />
+    )
+  }
 
   return (
     <div className="space-y-8">
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">Mes bases</h2>
+        {goneCode !== null && (
+          <p role="alert" className="text-sm text-red-600">
+            {messageFor(goneCode)}
+          </p>
+        )}
         {state.status === 'loading' && (
           <p className="text-sm text-slate-500">Chargement des bases…</p>
         )}
@@ -45,7 +77,9 @@ export function KnowledgeBasesPanel({ organization, currentUser }: Props) {
         {state.status === 'ready' && state.bases.length === 0 && (
           <p className="text-sm text-slate-500">Aucune base pour l'instant.</p>
         )}
-        {state.status === 'ready' && state.bases.length > 0 && <MyBases bases={state.bases} />}
+        {state.status === 'ready' && state.bases.length > 0 && (
+          <MyBases bases={state.bases} focusId={returnTo} onOpen={setOpenId} />
+        )}
       </section>
       <CreateKnowledgeBaseForm onCreate={create} />
       {/* FR-10 to FR-12: for whoever may administer the bases (Owner, Admin), never by role. */}
@@ -60,7 +94,21 @@ export function KnowledgeBasesPanel({ organization, currentUser }: Props) {
   )
 }
 
-function MyBases({ bases }: { bases: KnowledgeBaseSummary[] }) {
+function MyBases({
+  bases,
+  focusId,
+  onOpen,
+}: {
+  bases: KnowledgeBaseSummary[]
+  /** The base whose screen was just left: its button gets the focus back, once. */
+  focusId: string | null
+  onOpen: (id: string) => void
+}) {
+  const returnRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    returnRef.current?.focus()
+  }, [])
+
   return (
     <div className="overflow-x-auto">
       <table aria-label="Mes bases" className="w-full text-sm">
@@ -75,8 +123,17 @@ function MyBases({ bases }: { bases: KnowledgeBaseSummary[] }) {
         <tbody>
           {bases.map((base) => (
             <tr key={base.id} className="border-b border-slate-100">
-              {/* Untrusted (FR-59): React text only. */}
-              <td className={cell}>{base.name}</td>
+              <td className={cell}>
+                <button
+                  type="button"
+                  ref={base.id === focusId ? returnRef : undefined}
+                  onClick={() => onOpen(base.id)}
+                  className="text-left font-medium text-indigo-700 underline-offset-2 hover:underline"
+                >
+                  {/* Untrusted (FR-59): React text only. */}
+                  {base.name}
+                </button>
+              </td>
               <td className={cell}>{KB_ROLE_LABELS[base.my_role]}</td>
               <td className={cell}>{LEVEL_LABELS[base.level]}</td>
               <td className={cell}>{base.document_count}</td>

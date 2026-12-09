@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, type KnowledgeBaseDetail, getKnowledgeBase } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
-import { KB_ROLE_LABELS, LEVEL_LABELS } from '../../lib/knowledgeBases'
+import { KB_ROLE_LABELS } from '../../lib/knowledgeBases'
 import { DocumentList } from './DocumentList'
+import { MembersSection } from './MembersSection'
+import { SearchPanel } from './SearchPanel'
+import { UploadZone } from './UploadZone'
 
 type ViewState =
   | { status: 'loading' }
@@ -12,51 +15,130 @@ type ViewState =
 interface Props {
   orgId: string
   kbId: string
+  /** « Retour à mes bases ». */
+  onBack: () => void
+  /** The base no longer exists for me (deleted, or I am no longer a member): its error code. */
+  onGone: (code: string) => void
 }
+
+/** The base is gone, or no longer mine: nothing on this screen can be shown any more. */
+function isGone(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError &&
+    (error.code === 'knowledge_base_not_found' || error.code === 'not_a_knowledge_base_member')
+  )
+}
+
+const button = 'rounded border border-slate-300 px-3 py-1.5 text-sm'
 
 /**
  * The screen of one base (FR-69). What it offers follows the base's `permissions` returned by the
- * server, never a role. For now it shows the documents only; the upload, the members, the level and
- * the direct search are mounted with T065.
+ * server, never a role (FR-72): the documents and the direct search with `kb:read`; the upload
+ * and the deletion with `kb:write`; the management of the members and of the level with
+ * `kb:manage` (inside `MembersSection`). The base is read again after a change of its members or
+ * of its level (my permissions may have changed); if it is gone, `onGone` takes the screen back to
+ * the list.
  */
-export function KnowledgeBaseView({ orgId, kbId }: Props) {
+export function KnowledgeBaseView({ orgId, kbId, onBack, onGone }: Props) {
   const [state, setState] = useState<ViewState>({ status: 'loading' })
+  const [uploads, setUploads] = useState(0)
+  const mounted = useRef(true)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const focused = useRef(false)
+  const onGoneRef = useRef(onGone)
+  useEffect(() => {
+    onGoneRef.current = onGone
+  })
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   useEffect(() => {
-    let mounted = true
+    let active = true
     getKnowledgeBase(orgId, kbId)
-      .then((base) => mounted && setState({ status: 'ready', base }))
-      .catch(
-        (error: unknown) =>
-          mounted &&
-          setState({ status: 'error', code: error instanceof ApiError ? error.code : 'unknown' }),
-      )
+      .then((base) => active && setState({ status: 'ready', base }))
+      .catch((error: unknown) => {
+        if (!active) return
+        if (isGone(error)) onGoneRef.current(error.code)
+        else setState({ status: 'error', code: error instanceof ApiError ? error.code : 'unknown' })
+      })
     return () => {
-      mounted = false
+      active = false
     }
   }, [orgId, kbId])
+
+  // The screen replaces the list: its heading takes the focus once, when it appears.
+  useEffect(() => {
+    if (state.status !== 'ready' || focused.current) return
+    focused.current = true
+    headingRef.current?.focus()
+  }, [state.status])
+
+  /** After a change of the members or of the level; another failure keeps what is shown. */
+  const reload = useCallback(async () => {
+    try {
+      const base = await getKnowledgeBase(orgId, kbId)
+      if (mounted.current) setState({ status: 'ready', base })
+    } catch (error) {
+      if (mounted.current && isGone(error)) onGoneRef.current(error.code)
+    }
+  }, [orgId, kbId])
+
+  const back = (
+    <button type="button" onClick={onBack} className={button}>
+      Retour à mes bases
+    </button>
+  )
 
   if (state.status === 'loading') {
     return <p className="text-sm text-slate-500">Chargement de la base…</p>
   }
   if (state.status === 'error') {
     return (
-      <p role="alert" className="text-sm text-red-600">
-        {messageFor(state.code)}
-      </p>
+      <div className="space-y-3">
+        <p role="alert" className="text-sm text-red-600">
+          {messageFor(state.code)}
+        </p>
+        {back}
+      </div>
     )
   }
   const { base } = state
+  const { permissions } = base
   return (
-    <div className="space-y-6">
-      <div>
-        {/* Untrusted (FR-59): React text only. */}
-        <h2 className="text-lg font-semibold">{base.name}</h2>
-        <p className="text-sm text-slate-500">
-          {`Niveau : ${LEVEL_LABELS[base.level]} · Mon rôle : ${KB_ROLE_LABELS[base.my_role]}`}
-        </p>
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          {/* Untrusted (FR-59): React text only. */}
+          <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold focus:outline-none">
+            {base.name}
+          </h2>
+          <p className="text-sm text-slate-500">{`Mon rôle : ${KB_ROLE_LABELS[base.my_role]}`}</p>
+        </div>
+        {back}
       </div>
-      <DocumentList orgId={orgId} kbId={kbId} permissions={base.permissions} />
+      {permissions.includes('kb:write') && (
+        <UploadZone orgId={orgId} kbId={kbId} onUploaded={() => setUploads((n) => n + 1)} />
+      )}
+      <DocumentList
+        orgId={orgId}
+        kbId={kbId}
+        permissions={permissions}
+        refreshToken={uploads}
+      />
+      {permissions.includes('kb:read') && (
+        <SearchPanel orgId={orgId} knowledgeBaseIds={[kbId]} />
+      )}
+      <MembersSection
+        orgId={orgId}
+        kbId={kbId}
+        level={base.level}
+        permissions={permissions}
+        onChanged={() => void reload()}
+      />
     </div>
   )
 }

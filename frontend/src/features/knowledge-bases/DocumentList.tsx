@@ -15,6 +15,8 @@ interface Props {
   kbId: string
   /** Mine in this base (`KnowledgeBaseDetail.permissions`): never a role. */
   permissions: KnowledgeBasePermission[]
+  /** Changed by the parent after an upload: the newest page is read again. */
+  refreshToken?: number
 }
 
 const cell = 'px-3 py-2 text-left align-top'
@@ -29,8 +31,12 @@ const COUNT_ORDER: readonly DocumentStatus[] = ['indexed', 'processing', 'pendin
  * Names come from the users' files (untrusted, AC-27, AC-75): React text only, never markup, a
  * link nor an image. Deletion (`kb:write`) asks for a confirmation.
  */
-export function DocumentList({ orgId, kbId, permissions }: Props) {
-  const { state, busy, actionError, older, newer, remove } = useDocuments(orgId, kbId)
+export function DocumentList({ orgId, kbId, permissions, refreshToken = 0 }: Props) {
+  const { state, busy, actionError, older, newer, remove } = useDocuments(
+    orgId,
+    kbId,
+    refreshToken,
+  )
   const canDelete = permissions.includes('kb:write')
 
   return (
