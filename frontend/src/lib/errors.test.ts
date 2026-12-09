@@ -34,6 +34,8 @@ const MODEL_CODES = [
   'no_usable_model',
   'model_unavailable',
   'model_not_available',
+  // Models screen (spec 003, 422): its own message since spec 004 (T069).
+  'invalid_model_rules',
 ]
 
 describe('model error messages', () => {
@@ -57,6 +59,15 @@ describe('model error messages', () => {
     expect(messageFor('model_unavailable')).toBe(
       'Le modèle est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.',
     )
+  })
+
+  it('invalid_model_rules has its own message, which says the rules (spec 004, T069)', () => {
+    expect(messageFor('invalid_model_rules')).toBe(
+      'Ces règles ne sont pas valides : autorisez au moins un modèle, choisissez le modèle par défaut parmi eux, et ne permettez pour les bases confidentielles que des modèles autorisés.',
+    )
+    expect(
+      errorMessage({ code: 'invalid_model_rules', status: 422, message: 'Raw server message.' }),
+    ).toBe(messageFor('invalid_model_rules'))
   })
 
   it('model_unavailable can name the model', () => {

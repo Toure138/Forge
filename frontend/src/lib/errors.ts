@@ -45,6 +45,9 @@ const MESSAGES: Readonly<Record<string, string>> = {
     'Le modèle est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.',
   model_not_available:
     "Ce modèle n'est pas disponible : son fournisseur n'est pas configuré ou il a été retiré.",
+  // Models screen (422 of spec 003): the rules sent break an invariant the server re-checks.
+  invalid_model_rules:
+    'Ces règles ne sont pas valides : autorisez au moins un modèle, choisissez le modèle par défaut parmi eux, et ne permettez pour les bases confidentielles que des modèles autorisés.',
   // Knowledge bases and their members (spec 004). A base the user may not see is « introuvable »,
   // exactly like one that does not exist (FR-4).
   knowledge_base_not_found:

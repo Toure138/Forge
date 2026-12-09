@@ -81,6 +81,8 @@ const row = (name: RegExp) => within(table()).getByRole('row', { name })
 const allow = (name: string) => screen.getByRole('checkbox', { name: `Autoriser ${name}` })
 const byDefault = (name: string) =>
   screen.queryByRole('radio', { name: `Modèle par défaut : ${name}` })
+const permit = (name: string) =>
+  screen.queryByRole('checkbox', { name: `Permettre ${name} pour les bases confidentielles` })
 const save = () => screen.getByRole('button', { name: 'Enregistrer' })
 
 beforeEach(() => setCsrfToken('csrf-bob'))
@@ -302,8 +304,8 @@ describe('ModelsPanel', () => {
     })
   })
 
-  // Spec 004 (T042, RP8, RP9): the screen does not show the permitted models yet (T069), but it
-  // sends back those it received, minus a model removed from the allowed ones.
+  // Spec 004 (T042, RP8, RP9): the permitted models received are sent back as they are, minus a
+  // model removed from the allowed ones.
   it('renvoie les modèles permis pour le confidentiel, sauf un modèle retiré', async () => {
     const received = rules(
       [OPUS, GEMINI, GPT, { ...QWEN, allowed: true, confidential: true }],
@@ -315,7 +317,6 @@ describe('ModelsPanel', () => {
     })
     render(<ModelsPanel orgId={ORG} />)
     await screen.findByRole('table', { name: 'Catalogue des modèles' })
-    expect(screen.queryByText(/confidentiel/i)).not.toBeInTheDocument()
 
     await userEvent.click(allow('Gemini 3.5 Flash'))
     await userEvent.click(save())
@@ -334,5 +335,211 @@ describe('ModelsPanel', () => {
       default_model_id: OPUS.id,
       confidential_model_ids: [],
     })
+  })
+
+  // --- Spec 004, T069: models permitted for confidential knowledge bases (FR-71, AC-67) ---
+
+  it('colonne Permis pour les bases confidentielles, une case par modèle autorisé', async () => {
+    mockFetch({
+      'GET /api/organization/models': json(
+        rules(
+          [OPUS, GEMINI, { ...GPT, allowed: true }, { ...QWEN, allowed: true, confidential: true }],
+          OPUS.id,
+        ),
+      ),
+    })
+    render(<ModelsPanel orgId={ORG} />)
+    await screen.findByRole('table', { name: 'Catalogue des modèles' })
+
+    expect(
+      within(table()).getByRole('columnheader', { name: 'Permis pour les bases confidentielles' }),
+    ).toBeInTheDocument()
+    // Allowed models only (an allowed model that became unavailable included); none for Gemini.
+    expect(screen.getAllByRole('checkbox', { name: /pour les bases confidentielles$/ })).toHaveLength(
+      3,
+    )
+    expect(permit('Claude Opus 5.5')).not.toBeChecked()
+    expect(permit('GPT-5.5')).not.toBeChecked()
+    expect(permit('GPT-5.5')).toBeEnabled()
+    expect(permit('Qwen3 1.7B (local)')).toBeChecked()
+    expect(permit('Gemini 3.5 Flash')).not.toBeInTheDocument()
+    // Each box is in the row of its model.
+    expect(
+      within(row(/Qwen3 1.7B/)).getByRole('checkbox', { name: /bases confidentielles/ }),
+    ).toBe(permit('Qwen3 1.7B (local)'))
+
+    // Allowing a model shows its box; its data goes to Google: not permitted by default.
+    await userEvent.click(allow('Gemini 3.5 Flash'))
+    expect(permit('Gemini 3.5 Flash')).toBeInTheDocument()
+    expect(permit('Gemini 3.5 Flash')).not.toBeChecked()
+  })
+
+  it('un modèle local ajouté aux autorisés est permis d’emblée, sans avertissement', async () => {
+    const spy = mockFetch({
+      'GET /api/organization/models': json(INITIAL),
+      'PUT /api/organization/models': json(INITIAL),
+    })
+    render(<ModelsPanel orgId={ORG} />)
+    await screen.findByRole('table', { name: 'Catalogue des modèles' })
+
+    await userEvent.click(allow('Qwen3 1.7B (local)'))
+    expect(permit('Qwen3 1.7B (local)')).toBeChecked()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await userEvent.click(save())
+
+    await vi.waitFor(() => expect(callsTo(spy, 'PUT /api/organization/models')).toHaveLength(1))
+    expect(callsTo(spy, 'PUT /api/organization/models')[0].body).toEqual({
+      allowed_model_ids: [OPUS.id, QWEN.id],
+      default_model_id: OPUS.id,
+      confidential_model_ids: [QWEN.id],
+    })
+  })
+
+  it('avertissement avant de permettre un modèle dont les données partent chez un fournisseur', async () => {
+    const received = rules(
+      [OPUS, GEMINI, GPT, { ...QWEN, allowed: true, confidential: true }],
+      OPUS.id,
+    )
+    const spy = mockFetch({
+      'GET /api/organization/models': json(received),
+      'PUT /api/organization/models': json(
+        rules([{ ...OPUS, confidential: true }, GEMINI, GPT, { ...QWEN, allowed: true }], OPUS.id),
+      ),
+    })
+    render(<ModelsPanel orgId={ORG} />)
+    await screen.findByRole('table', { name: 'Catalogue des modèles' })
+
+    // The warning comes first: nothing is permitted until it is confirmed.
+    await userEvent.click(permit('Claude Opus 5.5') as HTMLElement)
+    const warning = screen.getByRole('alertdialog', {
+      name: 'Permettre Claude Opus 5.5 pour les bases confidentielles',
+    })
+    expect(warning).toHaveTextContent(
+      'Les passages des documents des bases confidentielles seront envoyés à Anthropic',
+    )
+    expect(warning).toHaveTextContent("Ils quitteront l'infrastructure de la plateforme.")
+    expect(permit('Claude Opus 5.5')).not.toBeChecked()
+    expect(save()).toBeDisabled()
+
+    // The focus goes to the warning; Escape cancels it, and the focus goes back to the box.
+    expect(warning).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(permit('Claude Opus 5.5')).toHaveFocus()
+
+    // Cancelled: nothing changes, and the focus goes back to the box.
+    await userEvent.click(permit('Claude Opus 5.5') as HTMLElement)
+    await userEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Annuler' }),
+    )
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(permit('Claude Opus 5.5')).not.toBeChecked()
+    expect(permit('Claude Opus 5.5')).toHaveFocus()
+    expect(save()).toBeDisabled()
+
+    // Confirmed: permitted in the draft.
+    await userEvent.click(permit('Claude Opus 5.5') as HTMLElement)
+    await userEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: 'Permettre pour les bases confidentielles',
+      }),
+    )
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(permit('Claude Opus 5.5')).toBeChecked()
+    expect(permit('Claude Opus 5.5')).toHaveFocus()
+
+    // A model whose data stays on the platform needs no warning, either way.
+    await userEvent.click(permit('Qwen3 1.7B (local)') as HTMLElement)
+    expect(permit('Qwen3 1.7B (local)')).not.toBeChecked()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await userEvent.click(permit('Qwen3 1.7B (local)') as HTMLElement)
+    expect(permit('Qwen3 1.7B (local)')).toBeChecked()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await userEvent.click(permit('Qwen3 1.7B (local)') as HTMLElement)
+    // Withdrawing a permission needs no warning either.
+    await userEvent.click(permit('Claude Opus 5.5') as HTMLElement)
+    expect(permit('Claude Opus 5.5')).not.toBeChecked()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await userEvent.click(permit('Claude Opus 5.5') as HTMLElement)
+    await userEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: 'Permettre pour les bases confidentielles',
+      }),
+    )
+
+    expect(callsTo(spy, 'PUT /api/organization/models')).toHaveLength(0)
+    await userEvent.click(save())
+    expect(await screen.findByRole('status')).toHaveTextContent('Règles enregistrées.')
+    expect(callsTo(spy, 'PUT /api/organization/models')[0].body).toEqual({
+      allowed_model_ids: [OPUS.id, QWEN.id],
+      default_model_id: OPUS.id,
+      confidential_model_ids: [OPUS.id],
+    })
+    // The server's answer is shown.
+    expect(permit('Claude Opus 5.5')).toBeChecked()
+    expect(permit('Qwen3 1.7B (local)')).not.toBeChecked()
+  })
+
+  it('modèle retiré des autorisés : case retirée', async () => {
+    const received = rules(
+      [
+        OPUS,
+        { ...GEMINI, allowed: true, confidential: true },
+        { ...GPT, allowed: true },
+        { ...QWEN, allowed: true, confidential: true },
+      ],
+      OPUS.id,
+    )
+    const spy = mockFetch({
+      'GET /api/organization/models': json(received),
+      'PUT /api/organization/models': json(received),
+    })
+    render(<ModelsPanel orgId={ORG} />)
+    await screen.findByRole('table', { name: 'Catalogue des modèles' })
+
+    await userEvent.click(allow('Gemini 3.5 Flash'))
+    await userEvent.click(allow('Qwen3 1.7B (local)'))
+    expect(permit('Gemini 3.5 Flash')).not.toBeInTheDocument()
+    expect(permit('Qwen3 1.7B (local)')).not.toBeInTheDocument()
+
+    // Allowed again: the permission was lost; only a local model is permitted again by default.
+    await userEvent.click(allow('Gemini 3.5 Flash'))
+    expect(permit('Gemini 3.5 Flash')).not.toBeChecked()
+    await userEvent.click(allow('Qwen3 1.7B (local)'))
+    expect(permit('Qwen3 1.7B (local)')).toBeChecked()
+
+    // A pending warning goes away with the box of its model.
+    await userEvent.click(permit('GPT-5.5') as HTMLElement)
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    await userEvent.click(allow('GPT-5.5'))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(permit('GPT-5.5')).not.toBeInTheDocument()
+
+    // Removed from the allowed models, Gemini leaves the permitted ones (no 422, RP8).
+    await userEvent.click(allow('Gemini 3.5 Flash'))
+    await userEvent.click(save())
+    await vi.waitFor(() => expect(callsTo(spy, 'PUT /api/organization/models')).toHaveLength(1))
+    expect(callsTo(spy, 'PUT /api/organization/models')[0].body).toEqual({
+      allowed_model_ids: [OPUS.id, QWEN.id],
+      default_model_id: OPUS.id,
+      confidential_model_ids: [QWEN.id],
+    })
+  })
+
+  it('message propre pour invalid_model_rules', async () => {
+    mockFetch({
+      'GET /api/organization/models': json(INITIAL),
+      'PUT /api/organization/models': apiError(422, 'invalid_model_rules'),
+    })
+    render(<ModelsPanel orgId={ORG} />)
+    await screen.findByRole('table', { name: 'Catalogue des modèles' })
+
+    await userEvent.click(allow('Gemini 3.5 Flash'))
+    await userEvent.click(save())
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Ces règles ne sont pas valides : autorisez au moins un modèle, choisissez le modèle par défaut parmi eux, et ne permettez pour les bases confidentielles que des modèles autorisés.",
+    )
+    expect(screen.queryByText('Raw server message.')).not.toBeInTheDocument()
   })
 })

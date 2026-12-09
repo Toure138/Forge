@@ -8,6 +8,25 @@
  * from_default_model_id, to_allowed_model_ids, to_default_model_id}` (lists joined by commas) ·
  * `agent.run {model_id, provider, mode, result}` (+ `category` for a provider error, `reason` for a
  * refusal; `model_id` and `provider` null for `no_usable_model`), target `agent` = its name.
+ *
+ * Spec 004 (FR-66, FR-67, plan « Journaux », read in backend/app/services and app/ingestion):
+ * `knowledge_base.created {name, level}` · `.renamed {from_name, to_name}` ·
+ * `.level_changed {from_level, to_level}` · `.deleted {name, level, document_count}` ·
+ * `.admin_access`, `.owner_designated`, `kb_member.added`, `.lost` `{user_id, role}` (or
+ * `{user_id, from_role, to_role}` through a role change) · `kb_member.role_changed {user_id,
+ * from_role, to_role}` · `kb_member.removed {user_id, role}` · refusals of the last base Owner add
+ * `reason: "last_knowledge_base_owner"` · `knowledge_base.ownerless {user_id}` ·
+ * `knowledge_base.access_denied {permission}` · `permission.denied {permission,
+ * knowledge_base_id}` on a base · `knowledge_base.search {knowledge_base_ids, passages,
+ * document_ids}` (no target) · `agent.run` of `rag` adds `{knowledge_base_ids, partial_access}`
+ * and, once completed, `{passages, document_ids, citations_kept, citations_removed, outcome}` ·
+ * `models.rules_updated` adds `{from_confidential_model_ids, to_confidential_model_ids}` (empty
+ * list = "") · `document.uploaded`, `.deleted` `{document_id, knowledge_base_id, media_type,
+ * size_bytes}` (target: the document) · `document.upload_rejected {knowledge_base_id, reason,
+ * media_type (null if not supported), size_bytes}` (target: the base) ·
+ * `document.rejected_dangerous` (the same as `uploaded`, plus `reason`; no actor: the worker).
+ * An entry about a document never shows anything but its id, type and size (and its base and a
+ * reason of a closed list): any other detail is dropped, whatever it is.
  */
 import type {
   AuditAction,
@@ -15,9 +34,17 @@ import type {
   AuditEvent,
   AuditOutcome,
   AuditTargetType,
+  KnowledgeBasePermission,
   ModelProvider,
   Permission,
 } from '../../lib/api'
+import { formatBytes } from '../../lib/format'
+import {
+  KB_ROLE_LABELS,
+  LEVEL_LABELS,
+  MEDIA_TYPE_LABELS,
+  OUTCOME_LABELS as RAG_OUTCOME_LABELS,
+} from '../../lib/knowledgeBases'
 import { PROVIDER_LABELS } from '../../lib/models'
 import { ROLE_LABELS, isRole } from '../../lib/roles'
 
@@ -35,24 +62,34 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'permission.denied': 'Permission refusée',
   'models.rules_updated': 'Règles de modèles modifiées',
   'agent.run': "Exécution d'agent",
-  // Spec 004: provisional labels (brought forward in T020; each action and its display in T070).
+  // Spec 004 (FR-66, FR-67).
   'knowledge_base.created': 'Base de connaissances créée',
   'knowledge_base.renamed': 'Base de connaissances renommée',
   'knowledge_base.level_changed': "Niveau d'une base modifié",
   'knowledge_base.deleted': 'Base de connaissances supprimée',
   'knowledge_base.admin_access': 'Accès administrateur à une base',
-  'knowledge_base.owner_designated': "Propriétaire d'une base désigné",
-  'knowledge_base.ownerless': 'Base sans propriétaire',
-  'knowledge_base.access_denied': 'Accès à une base refusé (non membre)',
-  'knowledge_base.search': 'Recherche dans des bases',
-  'kb_member.added': "Membre d'une base ajouté",
-  'kb_member.removed': "Membre d'une base retiré",
-  'kb_member.role_changed': 'Rôle dans une base modifié',
+  'knowledge_base.owner_designated': 'Propriétaire de base désigné par un administrateur',
+  'knowledge_base.ownerless': 'Base devenue sans propriétaire',
+  // Written for an Owner or Admin of the organization only (a Member gets « introuvable »).
+  'knowledge_base.access_denied': 'Accès refusé à une base (administrateur non membre)',
+  'knowledge_base.search': 'Recherche directe dans des bases',
+  'kb_member.added': 'Membre ajouté à une base',
+  'kb_member.removed': "Membre retiré d'une base",
+  'kb_member.role_changed': 'Rôle modifié dans une base',
   'kb_member.lost': "Adhésion à une base perdue (départ de l'organisation)",
   'document.uploaded': 'Document déposé',
-  'document.upload_rejected': 'Dépôt refusé',
-  'document.rejected_dangerous': 'Document refusé pour raison de sécurité',
+  'document.upload_rejected': 'Dépôt refusé par les contrôles de sécurité',
+  'document.rejected_dangerous': 'Document refusé pour contenu dangereux',
   'document.deleted': 'Document supprimé',
+}
+
+/** FR-12, AC-17: an administrator who gave themselves access to a base's content. */
+export const ADMIN_ACCESS_NOTE =
+  "Un administrateur s'est donné lui-même accès au contenu de cette base."
+
+/** Whether the entry is highlighted in the log (admin access to a base, FR-12). */
+export function isHighlighted(event: Pick<AuditEvent, 'action'>): boolean {
+  return event.action === 'knowledge_base.admin_access'
 }
 
 export const OUTCOME_LABELS: Readonly<Record<AuditOutcome, string>> = {
@@ -66,12 +103,12 @@ const TARGET_LABELS: Readonly<Record<AuditTargetType, string>> = {
   member: 'Membre',
   invitation: 'Invitation',
   agent: 'Agent',
-  // Spec 004: provisional labels (brought forward in T005; detailed display in T070).
+  // Spec 004: a base or a document, by id only (never a document name, FR-66).
   knowledge_base: 'Base de connaissances',
   document: 'Document',
 }
 
-const PERMISSION_LABELS: Readonly<Record<Permission, string>> = {
+const PERMISSION_LABELS: Readonly<Record<Permission | KnowledgeBasePermission, string>> = {
   'organization:read': "voir l'organisation",
   'organization:leave': "quitter l'organisation",
   'organization:rename': "renommer l'organisation",
@@ -83,9 +120,12 @@ const PERMISSION_LABELS: Readonly<Record<Permission, string>> = {
   'audit:read': 'consulter le journal',
   'models:read': 'voir les modèles',
   'models:manage': 'gérer les modèles',
-  // Spec 004: provisional labels (brought forward in T019; detailed display in T070).
+  // Spec 004: the organization's (FR-65), then a base's (FR-5).
   'knowledge_bases:use': 'utiliser les bases de connaissances',
   'knowledge_bases:administer': 'administrer les bases de connaissances',
+  'kb:read': 'lire le contenu de la base',
+  'kb:write': 'déposer ou supprimer des documents',
+  'kb:manage': 'gérer la base et ses membres',
 }
 
 const REASON_LABELS: Readonly<Record<string, string>> = {
@@ -96,6 +136,24 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   conversation_model_unavailable: 'modèle de la conversation plus utilisable',
   default_model_unavailable: 'modèle par défaut indisponible',
   no_usable_model: 'aucun modèle utilisable',
+  // Spec 004: refusals of a RAG run (FR-46, FR-47, FR-54, FR-56, R8).
+  model_not_confidential: 'modèle non permis pour les bases confidentielles',
+  conversation_model_not_confidential:
+    'modèle de la conversation non permis pour une base confidentielle',
+  no_confidential_model: 'aucun modèle permis pour les bases confidentielles',
+  embedding_model_unavailable: 'recherche dans les documents indisponible',
+  conversation_knowledge_bases_fixed: 'bases de la conversation non modifiables',
+  no_readable_knowledge_base: 'plus aucune base lisible dans la conversation',
+  // The last base Owner (FR-7).
+  last_knowledge_base_owner: 'dernier Propriétaire de base',
+  // Uploads refused (FR-16, FR-66) and the worker's refusal (FR-26): never the name itself.
+  invalid_file_name: 'nom de fichier refusé',
+  unsupported_format: 'format non pris en charge',
+  file_type_mismatch: "contenu qui ne correspond pas à l'extension",
+  invalid_text_file: 'fichier texte illisible',
+  file_name_control_character: 'caractère de contrôle dans le nom du fichier',
+  file_name_bidi_control: "caractère d'inversion du sens d'écriture dans le nom du fichier",
+  dangerous_content: 'contenu dangereux',
 }
 
 const MODE_LABELS: Readonly<Record<string, string>> = {
@@ -125,9 +183,13 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   refusal: 'refus du modèle',
 }
 
-/** Ids joined by commas (`AUDIT_ID_SEPARATOR` of the backend), shown separated by « , ». */
+/**
+ * Ids joined by commas (`AUDIT_ID_SEPARATOR` of the backend), shown separated by « , »; an empty
+ * list is the empty string (« aucun »).
+ */
 function idList(value: AuditDetailValue): string {
-  return typeof value === 'string' && value !== '' ? value.split(',').join(', ') : text(value)
+  if (value === '') return 'aucun'
+  return typeof value === 'string' ? value.split(',').join(', ') : text(value)
 }
 
 function isProvider(value: AuditDetailValue): value is ModelProvider {
@@ -144,8 +206,52 @@ function role(value: AuditDetailValue): string {
   return typeof value === 'string' && isRole(value) ? ROLE_LABELS[value] : text(value)
 }
 
+/** The actions about a base and its members: their roles are a base's roles (FR-5). */
+function isKnowledgeBaseAction(action: AuditAction): boolean {
+  return action.startsWith('knowledge_base.') || action.startsWith('kb_member.')
+}
+
+/** The actions about a document (FR-66): its id, type and size only. */
+function isDocumentAction(action: AuditAction): boolean {
+  return action.startsWith('document.')
+}
+
+/** The only details shown for a document action; anything else is dropped (FR-66). */
+const DOCUMENT_KEYS: ReadonlySet<string> = new Set([
+  'document_id',
+  'knowledge_base_id',
+  'media_type',
+  'size_bytes',
+  'reason',
+])
+
+function kbRole(value: AuditDetailValue): string {
+  return lookup(KB_ROLE_LABELS, value)
+}
+
+function mediaType(value: AuditDetailValue): string {
+  // `null`: the announced type is not a supported one (refused upload).
+  return value === null ? 'non reconnu' : lookup(MEDIA_TYPE_LABELS, value)
+}
+
+function size(value: AuditDetailValue): string {
+  return typeof value === 'number' ? formatBytes(value) : text(value)
+}
+
 function lookup(labels: Readonly<Record<string, string>>, value: AuditDetailValue): string {
   return typeof value === 'string' && Object.hasOwn(labels, value) ? labels[value] : text(value)
+}
+
+/**
+ * The author: a person's name; the platform for an entry written by the ingestion worker (no
+ * actor: `document.rejected_dangerous`); « Inconnu » for an account that no longer exists.
+ */
+export function actorLabel(event: Pick<AuditEvent, 'action' | 'actor'>): string {
+  if (event.actor.name !== null) return event.actor.name
+  if (event.actor.user_id === null && event.action === 'document.rejected_dangerous') {
+    return 'Plateforme (contrôle automatique)'
+  }
+  return 'Inconnu'
 }
 
 /** "Membre 1a2b3c4d": the type, and the start of the id (the full id is in the title). */
@@ -158,16 +264,30 @@ export function targetLabel(event: AuditEvent): string {
   return `${type} ${event.target_id.slice(0, 8)}`
 }
 
-/** The details as short French phrases, known keys first, in a stable order. */
-export function detailLines(details: AuditEvent['details']): string[] {
+export type AuditEntry = Pick<AuditEvent, 'action' | 'target_type' | 'target_id' | 'details'>
+
+/**
+ * The details of `event` as short French phrases, known keys first, in a stable order. The roles
+ * of a base action are a base's roles; an id equal to the target is not repeated. A document
+ * action shows only its document's id, type and size, its base and its reason (FR-66).
+ */
+export function detailLines(event: AuditEntry): string[] {
   const lines: string[] = []
-  const rest = { ...details }
+  const documentAction = isDocumentAction(event.action)
+  const rest = documentAction
+    ? Object.fromEntries(Object.entries(event.details).filter(([key]) => DOCUMENT_KEYS.has(key)))
+    : { ...event.details }
   const take = (key: string): AuditDetailValue | undefined => {
     if (!Object.hasOwn(rest, key)) return undefined
     const value = rest[key]
     delete rest[key]
     return value
   }
+  const isTarget = (type: AuditTargetType, value: AuditDetailValue | undefined) =>
+    event.target_type === type && value === event.target_id
+  const baseRoles = isKnowledgeBaseAction(event.action)
+  const roleOf = baseRoles ? kbRole : role
+  const roleWord = baseRoles ? 'Rôle dans la base' : 'Rôle'
 
   const fromName = take('from_name')
   const toName = take('to_name')
@@ -176,16 +296,29 @@ export function detailLines(details: AuditEvent['details']): string[] {
   }
   const name = take('name')
   if (name !== undefined) lines.push(`Nom : ${text(name)}`)
+  // The level of a base (FR-55), before and after (AC-16).
+  const fromLevel = take('from_level')
+  const toLevel = take('to_level')
+  if (fromLevel !== undefined || toLevel !== undefined) {
+    const before = lookup(LEVEL_LABELS, fromLevel ?? null)
+    lines.push(`Niveau : ${before} → ${lookup(LEVEL_LABELS, toLevel ?? null)}`)
+  }
+  const level = take('level')
+  if (level !== undefined) lines.push(`Niveau : ${lookup(LEVEL_LABELS, level)}`)
+  // The member of a base concerned (by id: the log has no name for them).
+  const userId = take('user_id')
+  if (userId !== undefined) lines.push(`Personne concernée : ${text(userId)}`)
   const fromRole = take('from_role')
   const toRole = take('to_role')
   if (fromRole !== undefined || toRole !== undefined) {
-    lines.push(`${role(fromRole ?? null)} → ${role(toRole ?? null)}`)
+    const change = `${roleOf(fromRole ?? null)} → ${roleOf(toRole ?? null)}`
+    lines.push(baseRoles ? `${roleWord} : ${change}` : change)
   }
   const single = take('role')
-  if (single !== undefined) lines.push(`Rôle : ${role(single)}`)
+  if (single !== undefined) lines.push(`${roleWord} : ${roleOf(single)}`)
   const permission = take('permission')
   if (permission !== undefined) lines.push(`Permission : ${lookup(PERMISSION_LABELS, permission)}`)
-  // Model rules, before and after (FR-15).
+  // Model rules, before and after (FR-15; spec 004, AC-67).
   const fromAllowed = take('from_allowed_model_ids')
   const toAllowed = take('to_allowed_model_ids')
   if (fromAllowed !== undefined || toAllowed !== undefined) {
@@ -195,6 +328,13 @@ export function detailLines(details: AuditEvent['details']): string[] {
   const toDefault = take('to_default_model_id')
   if (fromDefault !== undefined || toDefault !== undefined) {
     lines.push(`Modèle par défaut : ${text(fromDefault ?? null)} → ${text(toDefault ?? null)}`)
+  }
+  const fromConfidential = take('from_confidential_model_ids')
+  const toConfidential = take('to_confidential_model_ids')
+  if (fromConfidential !== undefined || toConfidential !== undefined) {
+    const before = idList(fromConfidential ?? null)
+    const after = idList(toConfidential ?? null)
+    lines.push(`Modèles permis pour les bases confidentielles : ${before} → ${after}`)
   }
   // An agent run (FR-29): model, provider, mode, result.
   const modelId = take('model_id')
@@ -209,6 +349,36 @@ export function detailLines(details: AuditEvent['details']): string[] {
   if (result !== undefined) lines.push(`Résultat : ${lookup(RESULT_LABELS, result)}`)
   const category = take('category')
   if (category !== undefined) lines.push(`Catégorie : ${lookup(CATEGORY_LABELS, category)}`)
+  // Usage of the bases (FR-67, AC-81): a RAG run or a direct search; ids and counts only.
+  const bases = take('knowledge_base_ids')
+  if (bases !== undefined) lines.push(`Bases : ${idList(bases)}`)
+  const partialAccess = take('partial_access')
+  if (partialAccess !== undefined) lines.push(`Accès partiel : ${text(partialAccess)}`)
+  const passages = take('passages')
+  if (passages !== undefined) lines.push(`Passages : ${text(passages)}`)
+  const documents = take('document_ids')
+  if (documents !== undefined) lines.push(`Documents : ${idList(documents)}`)
+  const kept = take('citations_kept')
+  if (kept !== undefined) lines.push(`Citations gardées : ${text(kept)}`)
+  const removed = take('citations_removed')
+  if (removed !== undefined) lines.push(`Citations retirées : ${text(removed)}`)
+  const outcome = take('outcome')
+  if (outcome !== undefined) lines.push(`Issue : ${lookup(RAG_OUTCOME_LABELS, outcome)}`)
+  // A document (FR-66): its id (the target, else a line), type and size; then its base.
+  const documentId = take('document_id')
+  if (documentId !== undefined && !isTarget('document', documentId)) {
+    lines.push(`Document : ${text(documentId)}`)
+  }
+  const media = take('media_type')
+  if (media !== undefined) lines.push(`Type : ${mediaType(media)}`)
+  const bytes = take('size_bytes')
+  if (bytes !== undefined) lines.push(`Taille : ${size(bytes)}`)
+  const base = take('knowledge_base_id')
+  if (base !== undefined && !isTarget('knowledge_base', base)) lines.push(`Base : ${text(base)}`)
+  const documentCount = take('document_count')
+  if (documentCount !== undefined) {
+    lines.push(`Documents supprimés avec la base : ${text(documentCount)}`)
+  }
   const reason = take('reason')
   if (reason !== undefined) lines.push(`Motif : ${lookup(REASON_LABELS, reason)}`)
   for (const [key, value] of Object.entries(rest)) lines.push(`${key} : ${text(value)}`)

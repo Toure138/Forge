@@ -254,8 +254,477 @@ describe('AuditLogPanel', () => {
   })
 })
 
+// --- Spec 004, T070: the new actions (FR-66), their details, and the usage log (FR-67) ---
+
+const KB_ID = '1a2b3c4d-0000-4000-8000-0000000000aa'
+const KB2_ID = '9f8e7d6c-0000-4000-8000-0000000000bb'
+const DOC_ID = '5e6f7a8b-0000-4000-8000-0000000000cc'
+const DOC2_ID = '0c0d0e0f-0000-4000-8000-0000000000dd'
+const BOB_ID = '22222222-2222-4222-8222-222222222222'
+// Recognizable canaries: never shown, even if a detail ever carried them.
+const CANARY_NAME = 'Contrat-Canari-Confidentiel.pdf'
+const CANARY_TEXT = 'TEXTE-CANARI-DU-DOCUMENT'
+
+/** Each action of spec 004, recopied from backend/app/schemas/audit.py, with its label. */
+const NEW_ACTION_LABELS = [
+  ['knowledge_base.created', 'Base de connaissances créée'],
+  ['knowledge_base.renamed', 'Base de connaissances renommée'],
+  ['knowledge_base.level_changed', "Niveau d'une base modifié"],
+  ['knowledge_base.deleted', 'Base de connaissances supprimée'],
+  ['knowledge_base.admin_access', 'Accès administrateur à une base'],
+  ['knowledge_base.owner_designated', 'Propriétaire de base désigné par un administrateur'],
+  ['knowledge_base.ownerless', 'Base devenue sans propriétaire'],
+  ['knowledge_base.access_denied', 'Accès refusé à une base (administrateur non membre)'],
+  ['knowledge_base.search', 'Recherche directe dans des bases'],
+  ['kb_member.added', 'Membre ajouté à une base'],
+  ['kb_member.removed', "Membre retiré d'une base"],
+  ['kb_member.role_changed', 'Rôle modifié dans une base'],
+  ['kb_member.lost', "Adhésion à une base perdue (départ de l'organisation)"],
+  ['document.uploaded', 'Document déposé'],
+  ['document.upload_rejected', 'Dépôt refusé par les contrôles de sécurité'],
+  ['document.rejected_dangerous', 'Document refusé pour contenu dangereux'],
+  ['document.deleted', 'Document supprimé'],
+] as const satisfies readonly (readonly [AuditEvent['action'], string])[]
+
+const PREVIOUS_ACTIONS = [
+  'organization.created',
+  'organization.renamed',
+  'invitation.created',
+  'invitation.accepted',
+  'invitation.declined',
+  'invitation.revoked',
+  'invitation.expired_on_use',
+  'member.role_changed',
+  'member.removed',
+  'member.left',
+  'permission.denied',
+  'models.rules_updated',
+  'agent.run',
+] as const
+
+const onBase = (id: number, fields: Partial<AuditEvent>): AuditEvent =>
+  event(id, { target_type: 'knowledge_base', target_id: KB_ID, ...fields })
+
+/** The entries of each document action, as the backend writes them (plus the canaries). */
+const DOCUMENT_ENTRIES: AuditEvent[] = [
+  event(44, {
+    action: 'document.uploaded',
+    target_type: 'document',
+    target_id: DOC_ID,
+    details: {
+      document_id: DOC_ID,
+      knowledge_base_id: KB_ID,
+      media_type: 'pdf',
+      size_bytes: 2_411_724,
+      name: CANARY_NAME,
+      file_name: CANARY_NAME,
+      text: CANARY_TEXT,
+    },
+  }),
+  onBase(43, {
+    action: 'document.upload_rejected',
+    outcome: 'denied',
+    details: {
+      knowledge_base_id: KB_ID,
+      reason: 'file_type_mismatch',
+      media_type: 'pdf',
+      size_bytes: 1234,
+      name: CANARY_NAME,
+    },
+  }),
+  onBase(42, {
+    action: 'document.upload_rejected',
+    outcome: 'denied',
+    details: {
+      knowledge_base_id: KB_ID,
+      reason: 'file_name_bidi_control',
+      media_type: null,
+      size_bytes: 512,
+      path: `dossier/${CANARY_NAME}`,
+    },
+  }),
+  event(41, {
+    actor: { user_id: null, name: null },
+    action: 'document.rejected_dangerous',
+    target_type: 'document',
+    target_id: DOC2_ID,
+    outcome: 'denied',
+    details: {
+      document_id: DOC2_ID,
+      knowledge_base_id: KB_ID,
+      media_type: 'docx',
+      size_bytes: 10 * 1024 * 1024,
+      reason: 'dangerous_content',
+      title: CANARY_TEXT,
+    },
+  }),
+  event(40, {
+    action: 'document.deleted',
+    target_type: 'document',
+    target_id: DOC_ID,
+    details: {
+      document_id: DOC_ID,
+      knowledge_base_id: KB_ID,
+      media_type: 'pdf',
+      size_bytes: 2_411_724,
+      original_name: CANARY_NAME,
+    },
+  }),
+]
+
+describe('AuditLogPanel (spec 004)', () => {
+  it('libellé de chaque action nouvelle', async () => {
+    // Exhaustive over the actions the backend writes: the 13 previous ones and the 17 new ones.
+    expect(Object.keys(ACTION_LABELS).sort()).toEqual(
+      [...PREVIOUS_ACTIONS, ...NEW_ACTION_LABELS.map(([action]) => action)].sort(),
+    )
+    const labels = Object.values(ACTION_LABELS)
+    expect(new Set(labels).size).toBe(labels.length)
+
+    mockFetch({
+      'GET /api/organization/audit': json({
+        items: NEW_ACTION_LABELS.map(([action], i) => onBase(100 - i, { action })),
+        next_before_id: null,
+      }),
+    })
+    render(<AuditLogPanel orgId="org-acme" />)
+    await screen.findByRole('table', { name: "Journal d'audit" })
+
+    const rows = within(table()).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(NEW_ACTION_LABELS.length)
+    NEW_ACTION_LABELS.forEach(([action, label], i) => {
+      const actionCell = within(rows[i]).getAllByRole('cell')[2]
+      expect(actionCell.textContent?.startsWith(label), action).toBe(true)
+      expect(rows[i]).not.toHaveTextContent(action)
+      // Only the admin access is highlighted.
+      expect(within(rows[i]).queryAllByRole('mark'), action).toHaveLength(
+        action === 'knowledge_base.admin_access' ? 1 : 0,
+      )
+    })
+  })
+
+  it('nom de base piégé : texte brut, sans élément ni requête', async () => {
+    const trap = '<img src="https://evil.example/x.png" onerror="alert(1)"><b>RH</b>'
+    const spy = mockFetch({
+      'GET /api/organization/audit': json({
+        items: [
+          onBase(70, {
+            action: 'knowledge_base.created',
+            details: { name: trap, level: 'standard' },
+          }),
+          onBase(69, {
+            action: 'knowledge_base.renamed',
+            details: { from_name: trap, to_name: 'RH' },
+          }),
+        ],
+        next_before_id: null,
+      }),
+    })
+    render(<AuditLogPanel orgId="org-acme" />)
+    await screen.findByRole('table', { name: "Journal d'audit" })
+
+    expect(table()).toHaveTextContent(`Nom : ${trap}`)
+    expect(table()).toHaveTextContent(`« ${trap} » → « RH »`)
+    expect(table().querySelector('img, b, a')).toBeNull()
+    expect(callsTo(spy, 'GET /api/organization/audit')).toHaveLength(1)
+  })
+
+  it("une entrée de document n'affiche que son identifiant, son type et sa taille", async () => {
+    mockFetch({
+      'GET /api/organization/audit': json({ items: DOCUMENT_ENTRIES, next_before_id: null }),
+    })
+    render(<AuditLogPanel orgId="org-acme" />)
+    await screen.findByRole('table', { name: "Journal d'audit" })
+
+    // Never a name nor a text, even when a detail carries one.
+    expect(table()).not.toHaveTextContent(/Canari|CANARI/)
+    expect(screen.queryByText(/Canari|CANARI/)).not.toBeInTheDocument()
+
+    const [uploaded, mismatch, badName, dangerous, deleted] = within(table())
+      .getAllByRole('row')
+      .slice(1)
+    expect(uploaded).toHaveTextContent('Document déposé')
+    // The document by its id (start shown, full id in the title), type and size.
+    const target = within(uploaded).getByText(`Document ${DOC_ID.slice(0, 8)}`)
+    expect(target).toHaveAttribute('title', DOC_ID)
+    expect(detailLines(DOCUMENT_ENTRIES[0])).toEqual([
+      'Type : PDF',
+      'Taille : 2,3 Mo',
+      `Base : ${KB_ID}`,
+    ])
+    expect(detailLines(DOCUMENT_ENTRIES[4])).toEqual([
+      'Type : PDF',
+      'Taille : 2,3 Mo',
+      `Base : ${KB_ID}`,
+    ])
+    expect(deleted).toHaveTextContent('Document supprimé')
+    expect(deleted).toHaveTextContent(`Document ${DOC_ID.slice(0, 8)}`)
+
+    // A refused upload created no document: the base is the target.
+    expect(mismatch).toHaveTextContent('Dépôt refusé par les contrôles de sécurité')
+    expect(mismatch).toHaveTextContent(`Base de connaissances ${KB_ID.slice(0, 8)}`)
+    expect(mismatch).toHaveTextContent('Refusé')
+    expect(detailLines(DOCUMENT_ENTRIES[1])).toEqual([
+      'Type : PDF',
+      'Taille : 1,2 Ko',
+      "Motif : contenu qui ne correspond pas à l'extension",
+    ])
+    expect(badName).toHaveTextContent(
+      "Motif : caractère d'inversion du sens d'écriture dans le nom du fichier",
+    )
+    expect(detailLines(DOCUMENT_ENTRIES[2])).toEqual([
+      'Type : non reconnu',
+      'Taille : 512 o',
+      "Motif : caractère d'inversion du sens d'écriture dans le nom du fichier",
+    ])
+
+    // Refused by the worker: no author, the platform's own check.
+    expect(dangerous).toHaveTextContent('Document refusé pour contenu dangereux')
+    expect(dangerous).toHaveTextContent('Plateforme (contrôle automatique)')
+    expect(dangerous).not.toHaveTextContent('Inconnu')
+    expect(detailLines(DOCUMENT_ENTRIES[3])).toEqual([
+      'Type : Word (DOCX)',
+      'Taille : 10 Mo',
+      `Base : ${KB_ID}`,
+      'Motif : contenu dangereux',
+    ])
+    for (const entry of DOCUMENT_ENTRIES) {
+      expect(detailLines(entry).join(' ')).not.toMatch(/Canari|CANARI|_/)
+    }
+  })
+
+  it('accès administrateur à une base mis en évidence', async () => {
+    mockFetch({
+      'GET /api/organization/audit': json({
+        items: [
+          onBase(52, {
+            action: 'knowledge_base.admin_access',
+            details: { user_id: BOB_ID, role: 'reader' },
+          }),
+          onBase(51, {
+            action: 'kb_member.added',
+            details: { user_id: CAROLE_ID, role: 'editor' },
+          }),
+          onBase(50, {
+            action: 'knowledge_base.admin_access',
+            details: { user_id: BOB_ID, from_role: 'reader', to_role: 'owner' },
+          }),
+        ],
+        next_before_id: null,
+      }),
+    })
+    render(<AuditLogPanel orgId="org-acme" />)
+    await screen.findByRole('table', { name: "Journal d'audit" })
+
+    const [selfAdded, added, selfOwner] = within(table()).getAllByRole('row').slice(1)
+    for (const row of [selfAdded, selfOwner]) {
+      expect(within(row).getByRole('mark')).toHaveTextContent('Accès administrateur à une base')
+      expect(row).toHaveTextContent(
+        "Un administrateur s'est donné lui-même accès au contenu de cette base.",
+      )
+      expect(row).toHaveTextContent('Bob')
+      expect(row).toHaveTextContent(`Base de connaissances ${KB_ID.slice(0, 8)}`)
+    }
+    expect(selfAdded).toHaveTextContent('Rôle dans la base : Lecteur')
+    expect(selfOwner).toHaveTextContent('Rôle dans la base : Lecteur → Propriétaire de base')
+    // An ordinary addition is not highlighted.
+    expect(within(added).queryByRole('mark')).not.toBeInTheDocument()
+    expect(added).not.toHaveTextContent('administrateur')
+    expect(added).toHaveTextContent('Rôle dans la base : Éditeur')
+  })
+
+  it('détails des actions sur les bases et leurs membres, sans clé brute', () => {
+    const lines = (fields: Partial<AuditEvent>) => detailLines(onBase(1, fields))
+    expect(
+      lines({ action: 'knowledge_base.created', details: { name: 'RH', level: 'confidential' } }),
+    ).toEqual(['Nom : RH', 'Niveau : Confidentiel'])
+    expect(
+      lines({
+        action: 'knowledge_base.renamed',
+        details: { from_name: 'RH', to_name: 'Ressources humaines' },
+      }),
+    ).toEqual(['« RH » → « Ressources humaines »'])
+    // AC-16: the level before and after.
+    expect(
+      lines({
+        action: 'knowledge_base.level_changed',
+        details: { from_level: 'standard', to_level: 'confidential' },
+      }),
+    ).toEqual(['Niveau : Standard → Confidentiel'])
+    expect(
+      lines({
+        action: 'knowledge_base.deleted',
+        details: { name: 'RH', level: 'standard', document_count: 3 },
+      }),
+    ).toEqual(['Nom : RH', 'Niveau : Standard', 'Documents supprimés avec la base : 3'])
+    expect(
+      lines({
+        action: 'knowledge_base.owner_designated',
+        details: { user_id: CAROLE_ID, role: 'owner' },
+      }),
+    ).toEqual([`Personne concernée : ${CAROLE_ID}`, 'Rôle dans la base : Propriétaire de base'])
+    expect(lines({ action: 'knowledge_base.ownerless', details: { user_id: CAROLE_ID } })).toEqual(
+      [`Personne concernée : ${CAROLE_ID}`],
+    )
+    expect(
+      lines({ action: 'knowledge_base.access_denied', details: { permission: 'kb:read' } }),
+    ).toEqual(['Permission : lire le contenu de la base'])
+    expect(
+      lines({
+        action: 'kb_member.role_changed',
+        details: { user_id: CAROLE_ID, from_role: 'editor', to_role: 'reader' },
+      }),
+    ).toEqual([`Personne concernée : ${CAROLE_ID}`, 'Rôle dans la base : Éditeur → Lecteur'])
+    // FR-9: the memberships lost on leaving the organization.
+    expect(
+      lines({ action: 'kb_member.lost', details: { user_id: CAROLE_ID, role: 'owner' } }),
+    ).toEqual([`Personne concernée : ${CAROLE_ID}`, 'Rôle dans la base : Propriétaire de base'])
+    // The refusal of the last base Owner (FR-7).
+    expect(
+      lines({
+        action: 'kb_member.removed',
+        outcome: 'denied',
+        details: { user_id: CAROLE_ID, role: 'owner', reason: 'last_knowledge_base_owner' },
+      }),
+    ).toEqual([
+      `Personne concernée : ${CAROLE_ID}`,
+      'Rôle dans la base : Propriétaire de base',
+      'Motif : dernier Propriétaire de base',
+    ])
+    // A refusal on a base (AC-7): the base's permission; the base is the target, not repeated.
+    expect(
+      lines({
+        action: 'permission.denied',
+        outcome: 'denied',
+        details: { permission: 'kb:write', knowledge_base_id: KB_ID },
+      }),
+    ).toEqual(['Permission : déposer ou supprimer des documents'])
+    expect(
+      lines({ action: 'permission.denied', details: { permission: 'kb:manage' } }),
+    ).toEqual(['Permission : gérer la base et ses membres'])
+    // The organization's roles stay the organization's.
+    expect(
+      detailLines(event(1, { action: 'member.left', details: { role: 'owner' } })),
+    ).toEqual(['Rôle : Propriétaire'])
+  })
+
+  it("journal d'usage : exécution RAG et recherche directe, sans contenu", async () => {
+    mockFetch({
+      'GET /api/organization/audit': json({
+        items: [
+          event(61, {
+            actor: { user_id: 'u-eve', name: 'Eve' },
+            action: 'agent.run',
+            target_type: 'agent',
+            target_id: 'rag',
+            details: {
+              model_id: 'ollama:qwen3:1.7b',
+              provider: 'ollama',
+              mode: 'stream',
+              result: 'completed',
+              knowledge_base_ids: `${KB_ID},${KB2_ID}`,
+              partial_access: true,
+              passages: 6,
+              document_ids: `${DOC_ID},${DOC2_ID}`,
+              citations_kept: 2,
+              citations_removed: 1,
+              outcome: 'answered',
+            },
+          }),
+          event(60, {
+            actor: { user_id: 'u-eve', name: 'Eve' },
+            action: 'knowledge_base.search',
+            target_type: null,
+            target_id: null,
+            details: { knowledge_base_ids: KB_ID, passages: 0, document_ids: '' },
+          }),
+        ],
+        next_before_id: null,
+      }),
+    })
+    render(<AuditLogPanel orgId="org-acme" />)
+    await screen.findByRole('table', { name: "Journal d'audit" })
+
+    const [run, search] = within(table()).getAllByRole('row').slice(1)
+    expect(run).toHaveTextContent('Agent rag')
+    expect(run).toHaveTextContent('Eve')
+    for (const line of [
+      'Modèle : ollama:qwen3:1.7b (Local (Ollama))',
+      'Résultat : terminée',
+      `Bases : ${KB_ID}, ${KB2_ID}`,
+      'Accès partiel : oui',
+      'Passages : 6',
+      `Documents : ${DOC_ID}, ${DOC2_ID}`,
+      'Citations gardées : 2',
+      'Citations retirées : 1',
+      'Issue : Réponse avec citations',
+    ]) {
+      expect(run).toHaveTextContent(line)
+    }
+    expect(search).toHaveTextContent('Recherche directe dans des bases')
+    expect(search).toHaveTextContent(`Bases : ${KB_ID}`)
+    expect(search).toHaveTextContent('Passages : 0')
+    expect(search).toHaveTextContent('Documents : aucun')
+    for (const row of [run, search]) expect(row).not.toHaveTextContent(/_ids|citations_|partial/)
+  })
+
+  it('règles de modèles : modèles permis pour les bases confidentielles avant et après (AC-67)', () => {
+    const rules = (from: string, to: string) =>
+      detailLines(
+        event(1, {
+          action: 'models.rules_updated',
+          details: {
+            from_allowed_model_ids: 'anthropic:claude-opus-5-5,ollama:qwen3:1.7b',
+            from_default_model_id: 'anthropic:claude-opus-5-5',
+            to_allowed_model_ids: 'anthropic:claude-opus-5-5,ollama:qwen3:1.7b',
+            to_default_model_id: 'anthropic:claude-opus-5-5',
+            from_confidential_model_ids: from,
+            to_confidential_model_ids: to,
+          },
+        }),
+      )
+    expect(rules('ollama:qwen3:1.7b', 'ollama:qwen3:1.7b,anthropic:claude-opus-5-5')).toContain(
+      'Modèles permis pour les bases confidentielles : ollama:qwen3:1.7b → ollama:qwen3:1.7b, anthropic:claude-opus-5-5',
+    )
+    // An empty list is the empty string (plan, note after T042).
+    expect(rules('', 'anthropic:claude-opus-5-5')).toContain(
+      'Modèles permis pour les bases confidentielles : aucun → anthropic:claude-opus-5-5',
+    )
+    expect(rules('anthropic:claude-opus-5-5', '').join(' ')).not.toMatch(/confidential|_/)
+  })
+
+  it('motif lisible de chaque refus écrit par le serveur', () => {
+    // Recopied from the backend: spec 001, refusals of a run (spec 003 and 004), base members,
+    // uploads (file_checks.FileCheckCode and the name threats), the worker.
+    const reasons = [
+      'last_owner',
+      'model_not_allowed',
+      'conversation_model_fixed',
+      'conversation_model_unavailable',
+      'default_model_unavailable',
+      'no_usable_model',
+      'model_not_confidential',
+      'conversation_model_not_confidential',
+      'no_confidential_model',
+      'embedding_model_unavailable',
+      'conversation_knowledge_bases_fixed',
+      'no_readable_knowledge_base',
+      'last_knowledge_base_owner',
+      'invalid_file_name',
+      'unsupported_format',
+      'file_type_mismatch',
+      'invalid_text_file',
+      'file_name_control_character',
+      'file_name_bidi_control',
+      'dangerous_content',
+    ]
+    const labels = reasons.map((reason) => detailLines(event(1, { details: { reason } }))[0])
+    for (const label of labels) expect(label).toMatch(/^Motif : [^_]+$/)
+    expect(new Set(labels).size).toBe(reasons.length)
+  })
+})
+
 describe('targetLabel', () => {
-  // Spec 004 (provisional labels, brought forward in T005; detailed display in T070).
   it.each([
     ['knowledge_base', 'Base de connaissances'],
     ['document', 'Document'],
@@ -266,25 +735,12 @@ describe('targetLabel', () => {
 })
 
 describe('detailLines', () => {
-  // Spec 004, T019: provisional labels of the new organization permissions (detailed display in
-  // T070).
   it.each([
     ['knowledge_bases:use', 'utiliser les bases de connaissances'],
     ['knowledge_bases:administer', 'administrer les bases de connaissances'],
   ] as const)('labels the refused permission %s', (permission, label) => {
-    expect(detailLines({ permission })).toEqual([`Permission : ${label}`])
-  })
-})
-
-describe('ACTION_LABELS', () => {
-  // Spec 004, T020: provisional labels of the new actions (each action and its display in T070).
-  it.each([
-    ['knowledge_base.created', 'Base de connaissances créée'],
-    ['knowledge_base.access_denied', 'Accès à une base refusé (non membre)'],
-    ['knowledge_base.admin_access', 'Accès administrateur à une base'],
-    ['kb_member.lost', "Adhésion à une base perdue (départ de l'organisation)"],
-    ['document.uploaded', 'Document déposé'],
-  ] as const)('labels %s', (action, label) => {
-    expect(ACTION_LABELS[action]).toBe(label)
+    expect(detailLines(event(1, { action: 'permission.denied', details: { permission } }))).toEqual(
+      [`Permission : ${label}`],
+    )
   })
 })

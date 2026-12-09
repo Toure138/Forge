@@ -1,11 +1,23 @@
 import { messageFor } from '../../lib/errors'
 import { formatDateTime } from '../../lib/format'
-import { ACTION_LABELS, OUTCOME_LABELS, detailLines, targetLabel } from './auditFormat'
+import {
+  ACTION_LABELS,
+  ADMIN_ACCESS_NOTE,
+  OUTCOME_LABELS,
+  actorLabel,
+  detailLines,
+  isHighlighted,
+  targetLabel,
+} from './auditFormat'
 import { useAuditLog } from './useAuditLog'
 
 const cell = 'px-3 py-2 text-left align-top'
 
-/** Read-only audit log of the active organization (FR-40, AC-48). */
+/**
+ * Read-only audit log of the active organization (FR-40, AC-48). Spec 004: the actions on the
+ * knowledge bases and the usage log (FR-66, FR-67); an admin access to a base is highlighted
+ * (FR-12). Every value is rendered as React text.
+ */
 export function AuditLogPanel({ orgId }: { orgId: string }) {
   const { state, loadOlder } = useAuditLog(orgId)
 
@@ -38,12 +50,30 @@ export function AuditLogPanel({ orgId }: { orgId: string }) {
             </thead>
             <tbody>
               {state.items.map((event) => (
-                <tr key={event.id} className="border-b border-slate-100">
+                <tr
+                  key={event.id}
+                  className={
+                    isHighlighted(event)
+                      ? 'border-b border-slate-100 bg-amber-50'
+                      : 'border-b border-slate-100'
+                  }
+                >
                   <td className={`${cell} whitespace-nowrap`}>
                     <time dateTime={event.occurred_at}>{formatDateTime(event.occurred_at)}</time>
                   </td>
-                  <td className={cell}>{event.actor.name ?? 'Inconnu'}</td>
-                  <td className={cell}>{ACTION_LABELS[event.action]}</td>
+                  <td className={cell}>{actorLabel(event)}</td>
+                  <td className={cell}>
+                    {isHighlighted(event) ? (
+                      <>
+                        <mark className="rounded bg-amber-200 px-1 font-semibold text-amber-950">
+                          {ACTION_LABELS[event.action]}
+                        </mark>
+                        <div className="text-xs text-amber-900">{ADMIN_ACCESS_NOTE}</div>
+                      </>
+                    ) : (
+                      ACTION_LABELS[event.action]
+                    )}
+                  </td>
                   <td className={cell} title={event.target_id ?? undefined}>
                     {targetLabel(event)}
                   </td>
@@ -60,8 +90,8 @@ export function AuditLogPanel({ orgId }: { orgId: string }) {
                       {OUTCOME_LABELS[event.outcome]}
                     </span>
                   </td>
-                  <td className={cell}>
-                    {detailLines(event.details).map((line) => (
+                  <td className={`${cell} wrap-anywhere`}>
+                    {detailLines(event).map((line) => (
                       <div key={line}>{line}</div>
                     ))}
                   </td>

@@ -1,5 +1,5 @@
-import { useId } from 'react'
-import type { OrganizationModel, ProviderState } from '../../lib/api'
+import { useEffect, useId, useRef } from 'react'
+import type { DataDestination, OrganizationModel, ProviderState } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import {
   CAPABILITY_LABELS,
@@ -18,16 +18,52 @@ const PROBLEMS: Readonly<Record<DraftProblem, string>> = {
   default_not_allowed: 'Choisissez le modèle par défaut parmi les modèles autorisés.',
 }
 
+/** Who receives the data of a model whose data leaves the platform (spec 004, FR-71). */
+const RECIPIENTS: Readonly<Record<Exclude<DataDestination, 'platform'>, string>> = {
+  anthropic: 'Anthropic',
+  google: 'Google',
+  openai: 'OpenAI',
+}
+
 /**
  * Models screen of the active organization (FR-31, `models:manage`): the whole catalog with each
  * model's state, provider, capabilities, context, cost and data destination; allow / remove,
  * choose the default, anomalies (FR-24); the providers' state, never any part of a key (AC-31).
  * « Enregistrer » sends the whole rules in one PUT. The server stays the authority.
+ *
+ * Spec 004 (FR-71, AC-67): « Permis pour les bases confidentielles », a box per allowed model;
+ * permitting a model whose data leaves the platform shows a warning first.
  */
 export function ModelsPanel({ orgId }: { orgId: string }) {
-  const { state, draft, dirty, saving, problem, saveError, saved, toggle, setDefault, save } =
-    useOrganizationModels(orgId)
+  const {
+    state,
+    draft,
+    dirty,
+    saving,
+    problem,
+    saveError,
+    saved,
+    pending,
+    toggle,
+    setDefault,
+    toggleConfidential,
+    confirmConfidential,
+    cancelConfidential,
+    save,
+  } = useOrganizationModels(orgId)
   const radioGroup = useId()
+  // The boxes of the confidential column, to give the focus back after the warning.
+  const boxes = useRef(new Map<string, HTMLInputElement>())
+  const pendingModel =
+    state.status === 'ready' && pending !== null
+      ? state.data.models.find((m) => m.id === pending)
+      : undefined
+  const closeWarning = (confirm: boolean) => {
+    const modelId = pending
+    if (confirm) confirmConfidential()
+    else cancelConfidential()
+    if (modelId !== null) boxes.current.get(modelId)?.focus()
+  }
 
   return (
     <section className="space-y-4">
@@ -61,6 +97,7 @@ export function ModelsPanel({ orgId }: { orgId: string }) {
                   <th className={cell}>Destination des données</th>
                   <th className={cell}>Autorisé</th>
                   <th className={cell}>Par défaut</th>
+                  <th className={cell}>Permis pour les bases confidentielles</th>
                 </tr>
               </thead>
               <tbody>
@@ -73,11 +110,25 @@ export function ModelsPanel({ orgId }: { orgId: string }) {
                     disabled={saving}
                     onToggle={() => toggle(model.id)}
                     onDefault={() => setDefault(model.id)}
+                    onConfidential={() => toggleConfidential(model.id)}
+                    confidentialRef={(element) => {
+                      if (element === null) boxes.current.delete(model.id)
+                      else boxes.current.set(model.id, element)
+                    }}
                   />
                 ))}
               </tbody>
             </table>
           </div>
+          {pendingModel !== undefined && pendingModel.data_destination !== 'platform' && (
+            <ConfidentialWarning
+              name={pendingModel.display_name}
+              recipient={RECIPIENTS[pendingModel.data_destination]}
+              disabled={saving}
+              onConfirm={() => closeWarning(true)}
+              onCancel={() => closeWarning(false)}
+            />
+          )}
           {problem !== null && (
             <p role="alert" className="text-sm text-red-600">
               {PROBLEMS[problem]}
@@ -114,6 +165,8 @@ function ModelRow({
   disabled,
   onToggle,
   onDefault,
+  onConfidential,
+  confidentialRef,
 }: {
   model: OrganizationModel
   draft: Draft
@@ -121,6 +174,8 @@ function ModelRow({
   disabled: boolean
   onToggle: () => void
   onDefault: () => void
+  onConfidential: () => void
+  confidentialRef: (element: HTMLInputElement | null) => void
 }) {
   const name = model.display_name
   const available = model.status === 'available'
@@ -170,7 +225,76 @@ function ModelRow({
           />
         )}
       </td>
+      <td className={cell}>
+        {/* Spec 004 (FR-71): an allowed model only; it leaves the list with the allowed ones. */}
+        {allowed && (
+          <input
+            ref={confidentialRef}
+            type="checkbox"
+            aria-label={`Permettre ${name} pour les bases confidentielles`}
+            checked={draft.confidential.has(model.id)}
+            disabled={disabled}
+            onChange={onConfidential}
+          />
+        )}
+      </td>
     </tr>
+  )
+}
+
+/**
+ * FR-71, AC-67: before a model whose data leaves the platform is permitted for confidential
+ * bases, say where their passages will go. Nothing changes until « Permettre » is chosen.
+ */
+function ConfidentialWarning({
+  name,
+  recipient,
+  disabled,
+  onConfirm,
+  onCancel,
+}: {
+  name: string
+  recipient: string
+  disabled: boolean
+  onConfirm: () => void
+  onCancel: () => void
+}) {
+  const textId = useId()
+  const dialog = useRef<HTMLDivElement>(null)
+  useEffect(() => dialog.current?.focus(), [name])
+  return (
+    <div
+      ref={dialog}
+      role="alertdialog"
+      tabIndex={-1}
+      aria-label={`Permettre ${name} pour les bases confidentielles`}
+      aria-describedby={textId}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onCancel()
+      }}
+      className="space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm"
+    >
+      <p id={textId} className="font-medium text-amber-900">
+        {`Les passages des documents des bases confidentielles seront envoyés à ${recipient} à chaque question posée avec ${name}. Ils quitteront l'infrastructure de la plateforme.`}
+      </p>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onConfirm}
+          className="rounded bg-amber-700 px-2 py-1 text-white disabled:opacity-50"
+        >
+          Permettre pour les bases confidentielles
+        </button>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded border border-slate-300 px-2 py-1"
+        >
+          Annuler
+        </button>
+      </div>
+    </div>
   )
 }
 
