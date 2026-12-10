@@ -309,8 +309,12 @@ SCAN_PARAGRAPHS: Final = (
     "written for the tests of the Forge project.",
 )
 
-_SCAN_SIZE = (1240, 1754)  # A4 at 150 dpi
-_SCAN_MARGIN = 120
+# A4 at 200 dpi with a 44 px body: at 150 dpi and 30 px, RapidOCR misread two lines of the clauses
+# (measured in T080, 2026-12-10); this rendering is read whole.
+_SCAN_SIZE = (1654, 2339)  # A4 at 200 dpi
+_SCAN_MARGIN = 160
+_SCAN_TITLE_PX = 58
+_SCAN_BODY_PX = 44
 
 
 def _wrap_to_width(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[str]:
@@ -326,16 +330,16 @@ def _wrap_to_width(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[
 def _scan_image() -> Image.Image:
     image = Image.new("L", _SCAN_SIZE, 255)
     draw = ImageDraw.Draw(image)
-    title_font = ImageFont.load_default(size=40)
-    body_font = ImageFont.load_default(size=30)
+    title_font = ImageFont.load_default(size=_SCAN_TITLE_PX)
+    body_font = ImageFont.load_default(size=_SCAN_BODY_PX)
     width = _SCAN_SIZE[0] - 2 * _SCAN_MARGIN
-    y = 160
+    y = int(_SCAN_SIZE[1] * 0.09)
     for index, paragraph in enumerate(SCAN_PARAGRAPHS):
         font = title_font if index == 0 else body_font
         for line in _wrap_to_width(paragraph, font, width):
             draw.text((_SCAN_MARGIN, y), line, fill=0, font=font)
             y += int(font.size * 1.5)
-        y += 24 if index > 1 else 12
+        y += int(_SCAN_BODY_PX * 0.8) if index > 1 else int(_SCAN_BODY_PX * 0.4)
     return image
 
 
@@ -365,24 +369,23 @@ DIAGRAM_REFERENCE: Final = "Reference: DIAG-TEST-001"
 
 
 def diagram_png() -> bytes:
-    image = Image.new("RGB", (1260, 360), (255, 255, 255))
+    # 34 px labels: at 22 px, RapidOCR read the title and the reference but none of the four step
+    # labels inside the boxes (measured in T080, 2026-12-10); this rendering is read whole.
+    image = Image.new("RGB", (1800, 480), (255, 255, 255))
     draw = ImageDraw.Draw(image)
-    title_font = ImageFont.load_default(size=34)
-    font = ImageFont.load_default(size=22)
-    draw.text((40, 30), DIAGRAM_TITLE, fill=(20, 20, 20), font=title_font)
-    box_width, gap, top = 255, 50, 130
+    title_font = ImageFont.load_default(size=46)
+    font = ImageFont.load_default(size=34)
+    draw.text((50, 40), DIAGRAM_TITLE, fill=(20, 20, 20), font=title_font)
+    box_width, gap, top = 380, 60, 170
     for index, step in enumerate(DIAGRAM_STEPS):
-        left = 40 + index * (box_width + gap)
-        draw.rectangle((left, top, left + box_width, top + 100), outline=(30, 80, 160), width=4)
+        left = 50 + index * (box_width + gap)
+        draw.rectangle((left, top, left + box_width, top + 130), outline=(30, 80, 160), width=4)
         label_width = font.getlength(step)
-        draw.text((left + (box_width - label_width) / 2, top + 36), step, fill=(0, 0, 0), font=font)
+        draw.text((left + (box_width - label_width) / 2, top + 45), step, fill=(0, 0, 0), font=font)
         if index < len(DIAGRAM_STEPS) - 1:
-            start, end = left + box_width + 6, left + box_width + gap - 6
-            draw.line((start, top + 50, end, top + 50), fill=(30, 80, 160), width=4)
-            draw.polygon(
-                [(end, top + 50), (end - 12, top + 42), (end - 12, top + 58)], fill=(30, 80, 160)
-            )
-    draw.text((40, 290), DIAGRAM_REFERENCE, fill=(80, 80, 80), font=font)
+            start, end = left + box_width + 8, left + box_width + gap - 8
+            draw.line((start, top + 65, end, top + 65), fill=(30, 80, 160), width=4)
+    draw.text((50, 390), DIAGRAM_REFERENCE, fill=(80, 80, 80), font=font)
     out = BytesIO()
     image.save(out, format="PNG")
     return out.getvalue()

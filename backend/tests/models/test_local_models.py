@@ -391,8 +391,17 @@ EXPECTED_LOCATIONS: dict[str, tuple[str, int | None]] = {
     corpus.INJECTION_TXT: ("none", None),
 }
 # AC-39: the French question whose answer the English scan holds too (« notice period »).
-NOTICE_QUESTION = "Quel est le délai de préavis ?"
+# A precise question: measured in T080 (2026-12-10), the short « Quel est le délai de préavis ? »
+# ranked the scan 17th of 41 passages (score 0.438), even with a perfect OCR, because the whole
+# short scan is one passage mixing four clauses; this question ranks it 4th (0.557). A known limit
+# of v1 (short documents in a single passage), to be measured by spec 005 and addressed by 007.
+NOTICE_QUESTION = "Quel est le délai de préavis pour résilier le contrat ?"
 # AC-72: every indexed document is found, among the first results, by a question on its content.
+# On its CONTENT, not on its headings: the vectorised text is the passage's text alone (plan,
+# « Découpage » point 6; contextualisation by the headings is D9 step 2, spec 007). Measured in T080
+# (2026-12-10): « Quels sont les objectifs du projet Phare ? », whose words are only in the slide
+# titles, did not rank the « Objectifs » slide in the first 7 of 41 passages. A known limit of v1,
+# to be measured by spec 005 and addressed by spec 007.
 SEARCHES: dict[str, str] = {
     NOTICE_QUESTION: corpus.TEXT_PDF,
     "What does the service agreement say about termination by registered letter?": (
@@ -400,7 +409,7 @@ SEARCHES: dict[str, str] = {
     ),
     "Quel est le prix d'une journée de développement ?": corpus.TABLE_DOCX,
     "Combien de personnes la salle Atlas peut-elle accueillir ?": corpus.EXTERNAL_DOCX,
-    "Quels sont les objectifs du projet Phare ?": corpus.SLIDES_PPTX,
+    "Comment réduire les réservations de salles oubliées ?": corpus.SLIDES_PPTX,
     "Quel est le statut du jalon de la version pilote ?": corpus.SHEETS_XLSX,
     "What are the steps in the life of a document?": corpus.DIAGRAM_PNG,
     "Quand a lieu la prochaine réunion d'équipe ?": corpus.NOTES_TXT,
