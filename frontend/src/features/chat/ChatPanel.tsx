@@ -22,17 +22,19 @@ interface Props {
 /**
  * Chat with the agents of the active organization. Without `agents:use` (Guest, FR-45), or when
  * the server refuses with 403, a clear message instead of an error, and no call to the server.
+ * The RAG agent is offered only with `knowledge_bases:use` (T086, a permission, never a role);
+ * the server stays the only protection.
  */
 export function ChatPanel({ orgId, permissions }: Props) {
   if (!permissions.includes('agents:use')) return <NoSharedAgent />
-  return <AgentChat orgId={orgId} />
+  return <AgentChat orgId={orgId} canUseBases={permissions.includes('knowledge_bases:use')} />
 }
 
 function NoSharedAgent() {
   return <p className="text-slate-600">{NO_SHARED_AGENT}</p>
 }
 
-function AgentChat({ orgId }: { orgId: string }) {
+function AgentChat({ orgId, canUseBases }: { orgId: string; canUseBases: boolean }) {
   const state = useAgents(orgId)
   const [selected, setSelected] = useState<string | null>(null)
 
@@ -47,10 +49,12 @@ function AgentChat({ orgId }: { orgId: string }) {
       </p>
     )
   }
-  if (state.agents.length === 0) {
+  // Without the permission, the RAG agent is neither offered nor opened, even if it was chosen.
+  const agents = canUseBases ? state.agents : state.agents.filter((a) => a.name !== RAG_AGENT)
+  if (agents.length === 0) {
     return <p className="text-sm text-slate-500">Aucun agent disponible.</p>
   }
-  const agent = pickAgent(state.agents, selected)
+  const agent = pickAgent(agents, selected)
 
   return (
     <div className="flex h-full flex-col gap-4">
@@ -60,7 +64,7 @@ function AgentChat({ orgId }: { orgId: string }) {
         value={agent}
         onChange={(e) => setSelected(e.target.value)}
       >
-        {state.agents.map((a) => (
+        {agents.map((a) => (
           <option key={a.name} value={a.name} title={a.description}>
             {a.name}
           </option>
@@ -366,7 +370,8 @@ function VerifiedAnswer({
       <AnswerText
         text={final.text}
         citationNumbers={final.citations.map((c) => c.n)}
-        onCite={viewer.open}
+        // T085: the citation takes the focus; closing it gives the focus back to this marker.
+        onCite={(n, marker) => viewer.open(n, { returnTo: marker, moveFocus: true })}
       />
       {final.citations.length > 0 && (
         <Citations orgId={orgId} citations={final.citations} viewer={viewer} />

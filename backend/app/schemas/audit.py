@@ -53,7 +53,9 @@ AuditDetailValue = str | int | bool | None
 
 
 class AuditActor(BaseModel):
-    """Who acted (null when unknown)."""
+    """A person of an entry: who acted (`actor`), or whom it is about (`subject`). `name` is null
+    when the log cannot name them (an account that no longer exists; for `subject`, also anyone
+    who is neither a member of the organization nor an author of its log)."""
 
     user_id: UUID | None
     name: str | None
@@ -68,6 +70,11 @@ class AuditEvent(BaseModel):
     target_id: str | None
     outcome: AuditOutcome
     details: dict[str, AuditDetailValue]
+    # Spec 004, T087: the person the entry is about, named like `actor`: the `user_id` of
+    # `details` (base members, Owners, `kb_member.lost`, `knowledge_base.ownerless`...), else the
+    # target of a `member` entry; null when the entry designates no one (a document entry, for
+    # one: FR-66). Additive: absent from older answers.
+    subject: AuditActor | None = None
 
 
 class AuditPage(BaseModel):

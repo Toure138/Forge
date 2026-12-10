@@ -145,6 +145,33 @@ export function useKbMembers(
     [orgId, kbId, run],
   )
 
+  /**
+   * T084: removing my own membership. After a success the base is no longer mine: nothing of it
+   * is read again (the server would refuse), `true` lets the caller leave the screen; `busy`
+   * stays until then. A refusal (the last Owner, FR-7) is shown like any other.
+   */
+  const leave = useCallback(
+    async (member: KnowledgeBaseMember): Promise<boolean> => {
+      setBusy(true)
+      setOutcome(null)
+      try {
+        await removeKnowledgeBaseMember(orgId, kbId, member.user_id)
+        return true
+      } catch (error) {
+        const next = await fetchMembers()
+        if (!mounted.current) return false
+        setOutcome({ scope: 'members', error: codeOf(error), notice: null })
+        setState(next)
+        setBusy(false)
+        if (error instanceof ApiError && error.code === 'knowledge_base_not_found') {
+          onChangedRef.current()
+        }
+        return false
+      }
+    },
+    [orgId, kbId, fetchMembers],
+  )
+
   /** FR-55: the caller asked for a confirmation; the level shown is the one the server returns. */
   const changeLevel = useCallback(
     (next: KnowledgeBaseLevel) =>
@@ -159,5 +186,5 @@ export function useKbMembers(
     [orgId, kbId, run],
   )
 
-  return { state, level, busy, outcome, add, changeRole, remove, changeLevel }
+  return { state, level, busy, outcome, add, changeRole, remove, leave, changeLevel }
 }

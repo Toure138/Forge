@@ -108,6 +108,22 @@ const resultTexts = () =>
     .getAllByRole('listitem')
     .map((li) => li.textContent)
 
+/** Dispatches `beforeunload` as the browser does: true when the page asks for a warning. */
+function leaveIsWarned(): boolean {
+  const event = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(event)
+  return event.defaultPrevented
+}
+
+/** A transfer that never ends, aborted like a real `fetch` when its signal is. */
+function neverAnswered(call: FetchCall): Promise<Response> {
+  return new Promise<Response>((_resolve, reject) => {
+    call.signal?.addEventListener('abort', () =>
+      reject(new DOMException('The operation was aborted.', 'AbortError')),
+    )
+  })
+}
+
 function renderZone(onUploaded = vi.fn()) {
   render(<UploadZone orgId="org-acme" kbId="kb-contrats" onUploaded={onUploaded} />)
   return onUploaded
@@ -381,6 +397,76 @@ describe('UploadZone', () => {
     )
     expect(results()).toHaveAttribute('aria-live', 'polite')
     expect(callsTo(spy, UPLOAD).map(sentName)).toEqual(['rapport.pdf'])
+  })
+
+  it('avertissement beforeunload pendant un transfert, retiré à la fin', async () => {
+    // T083: closing or reloading the tab while a file is being sent asks the browser to warn.
+    const pending: (() => void)[] = []
+    mockFetch({
+      [UPLOAD]: (call) =>
+        new Promise<Response>((resolve) => {
+          pending.push(() => resolve(created()(call) as Response))
+        }),
+    })
+    renderZone()
+    expect(leaveIsWarned()).toBe(false)
+
+    await userEvent.upload(screen.getByLabelText('Choisir des fichiers'), [
+      file('a.pdf'),
+      file('b.pdf'),
+    ])
+    await vi.waitFor(() => expect(pending).toHaveLength(2))
+
+    expect(leaveIsWarned()).toBe(true)
+    pending.shift()?.()
+    await vi.waitFor(() => expect(resultTexts()[0]).toBe('a.pdf : déposé, en attente de lecture.'))
+    // One file is still on its way: the warning stays.
+    expect(leaveIsWarned()).toBe(true)
+    pending.shift()?.()
+
+    expect(await screen.findByRole('status', { name: 'Bilan du dépôt' })).toHaveTextContent(
+      '2 fichiers déposés.',
+    )
+    expect(leaveIsWarned()).toBe(false)
+  })
+
+  it('aucun avertissement sans transfert en cours', async () => {
+    const spy = mockFetch({ [UPLOAD]: created() })
+    const { unmount } = render(
+      <UploadZone orgId="org-acme" kbId="kb-contrats" onUploaded={vi.fn()} />,
+    )
+    expect(leaveIsWarned()).toBe(false)
+
+    // A refused upload (nothing sent) and a finished one leave nothing behind.
+    drop(zone(), [fileEntry('', 'archive.zip')])
+    expect(await screen.findByRole('status', { name: 'Bilan du dépôt' })).toHaveTextContent(
+      '1 fichier refusé.',
+    )
+    expect(leaveIsWarned()).toBe(false)
+    await userEvent.upload(screen.getByLabelText('Choisir des fichiers'), [file('rapport.pdf')])
+    await vi.waitFor(() =>
+      expect(screen.getByRole('status', { name: 'Bilan du dépôt' })).toHaveTextContent(
+        '1 fichier déposé.',
+      ),
+    )
+    expect(callsTo(spy, UPLOAD)).toHaveLength(1)
+    expect(leaveIsWarned()).toBe(false)
+
+    unmount()
+    expect(leaveIsWarned()).toBe(false)
+  })
+
+  it('transfert annulé en quittant : avertissement retiré', async () => {
+    mockFetch({ [UPLOAD]: (call) => neverAnswered(call) })
+    const { unmount } = render(
+      <UploadZone orgId="org-acme" kbId="kb-contrats" onUploaded={vi.fn()} />,
+    )
+    await userEvent.upload(screen.getByLabelText('Choisir des fichiers'), [file('a.pdf')])
+    await vi.waitFor(() => expect(leaveIsWarned()).toBe(true))
+
+    unmount()
+
+    expect(leaveIsWarned()).toBe(false)
   })
 
   it("nom encodé dans l'en-tête, rien d'autre de l'arborescence", async () => {

@@ -8,6 +8,12 @@ and its actor is the current user; both come from the `RequestDb` context, never
 
 `details` is a flat mapping of scalars (roles, permission names, organization names): a structured
 value (a token payload, a cookie jar...) cannot be written by construction (FR-41).
+
+Reading names the author of each entry and, since spec 004 T087, the person it is about (its
+`subject`: `details["user_id"]`, else the target of a `member` entry), from `users`. A subject is
+named only if they are a member of the organization or an author of its log: the people its
+members list and its authors' names already show, never anyone else (an id from elsewhere keeps
+its id alone).
 """
 
 from collections.abc import Mapping
@@ -16,7 +22,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Final, get_args
 from uuid import UUID
 
-from sqlalchemy import insert, select
+from sqlalchemy import exists, insert, or_, select
 
 from app.db import tables
 from app.schemas.audit import AuditAction, AuditDetailValue, AuditOutcome, AuditTargetType
@@ -138,6 +144,42 @@ class AuditEntry:
     target_id: str | None
     outcome: AuditOutcome
     details: dict[str, AuditDetailValue]
+    subject_user_id: UUID | None = None
+    subject_name: str | None = None
+
+
+def subject_of(
+    target_type: str | None, target_id: str | None, details: Mapping[str, AuditDetailValue]
+) -> UUID | None:
+    """The person an entry is about: `details["user_id"]`, else the target of a `member` entry;
+    None if there is none or if it is not an id."""
+    raw = details.get("user_id")
+    if raw is None and target_type == "member":
+        raw = target_id
+    if not isinstance(raw, str):
+        return None
+    try:
+        return UUID(raw)
+    except ValueError:
+        return None
+
+
+async def _subject_names(
+    db: "RequestDb", organization_id: UUID, user_ids: set[UUID]
+) -> dict[UUID, str]:
+    """The names of `user_ids` that are members of the organization or authors of its log (both
+    read under RLS, filtered on the organization as well); anyone else is left out."""
+    if not user_ids:
+        return {}
+    u, m, a = tables.users, tables.memberships, tables.audit_events
+    is_member = exists().where(m.c.organization_id == organization_id, m.c.user_id == u.c.id)
+    is_author = exists().where(a.c.organization_id == organization_id, a.c.actor_user_id == u.c.id)
+    statement = (
+        select(u.c.id, u.c.name)
+        .where(u.c.id.in_(sorted(user_ids)))
+        .where(or_(is_member, is_author))
+    )
+    return {row.id: row.name for row in (await db.connection.execute(statement)).all()}
 
 
 async def list_events(
@@ -168,6 +210,11 @@ async def list_events(
     if before_id is not None:
         statement = statement.where(a.c.id < before_id)
     rows = (await db.connection.execute(statement)).all()
+    page = rows[:limit]
+    subjects = [subject_of(row.target_type, row.target_id, row.details) for row in page]
+    names = await _subject_names(
+        db, db.organization_id, {subject for subject in subjects if subject is not None}
+    )
     entries = [
         AuditEntry(
             id=row.id,
@@ -179,8 +226,10 @@ async def list_events(
             target_id=row.target_id,
             outcome=row.outcome,
             details=row.details,
+            subject_user_id=subject,
+            subject_name=None if subject is None else names.get(subject),
         )
-        for row in rows[:limit]
+        for row, subject in zip(page, subjects, strict=True)
     ]
     next_before_id = entries[-1].id if len(rows) > limit else None
     return entries, next_before_id

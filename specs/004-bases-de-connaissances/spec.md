@@ -1,7 +1,7 @@
 ---
 id: "004"
 title: Bases de connaissances — membres, dépôt sécurisé, indexation locale et RAG v1 avec citations
-status: in-progress   # draft → planned → ready → in-progress → review → done
+status: done   # draft → planned → ready → in-progress → review → done
 created: 2026-11-28
 owner: utilisateur
 ---

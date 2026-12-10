@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, type CitationView, downloadOriginal, openCitation } from '../../lib/api'
 
 /** The citation shown under the list, one at a time. */
@@ -8,11 +8,22 @@ export type OpenedCitation =
   /** A refusal (403 `not_a_knowledge_base_member`, 404...): its code, translated by the view. */
   | { n: number; status: 'error'; code: string }
 
+/** Where an opening comes from (T085). */
+export interface CitationOrigin {
+  /** The control that opened it: it gets the focus back when the citation is closed. */
+  returnTo: HTMLElement
+  /** The title of the citation takes the focus (a marker of the answer, far from the list). */
+  moveFocus: boolean
+}
+
 export interface CitationViewer {
   opened: OpenedCitation | null
   /** Asks the server again at EVERY call (FR-49): rights are checked at each opening. */
-  open: (n: number) => void
+  open: (n: number, origin?: CitationOrigin) => void
+  /** Closes the citation; the focus goes back to the control that opened it. */
   close: () => void
+  /** The title of the opened citation (`tabIndex={-1}`), focused when `moveFocus` asks for it. */
+  titleRef: RefObject<HTMLParagraphElement | null>
 }
 
 function codeOf(error: unknown): string {
@@ -23,7 +34,8 @@ function codeOf(error: unknown): string {
  * The citations of one stored answer (`messageId`) of the conversation `conversationId`: opening
  * citation n always calls `GET …/citations/{n}`, never a cache (FR-49), so a document deleted or
  * an access removed since the answer shows as such, without any text. A late answer of an older
- * opening is dropped.
+ * opening is dropped. T085: opened from a marker, the citation takes the focus (its title);
+ * closed, it gives the focus back to what opened it.
  */
 export function useCitationViewer(
   orgId: string,
@@ -32,6 +44,14 @@ export function useCitationViewer(
 ): CitationViewer {
   const [opened, setOpened] = useState<OpenedCitation | null>(null)
   const latest = useRef(0)
+  const titleRef = useRef<HTMLParagraphElement>(null)
+  const returnTo = useRef<HTMLElement | null>(null)
+  /** Incremented at each opening that moves the focus: the title is rendered by then. */
+  const [focusRequest, setFocusRequest] = useState(0)
+
+  useEffect(() => {
+    if (focusRequest > 0) titleRef.current?.focus()
+  }, [focusRequest])
 
   useEffect(
     () => () => {
@@ -41,9 +61,11 @@ export function useCitationViewer(
   )
 
   const open = useCallback(
-    (n: number) => {
+    (n: number, origin?: CitationOrigin) => {
       latest.current += 1
       const request = latest.current
+      returnTo.current = origin?.returnTo ?? null
+      if (origin?.moveFocus === true) setFocusRequest((count) => count + 1)
       setOpened({ n, status: 'loading' })
       openCitation(orgId, conversationId, messageId, n).then(
         (view) => {
@@ -60,9 +82,12 @@ export function useCitationViewer(
   const close = useCallback(() => {
     latest.current += 1
     setOpened(null)
+    const target = returnTo.current
+    returnTo.current = null
+    if (target?.isConnected === true) target.focus()
   }, [])
 
-  return { opened, open, close }
+  return { opened, open, close, titleRef }
 }
 
 /**

@@ -13,12 +13,18 @@ import { type ActionOutcome, useKbMembers } from './useKbMembers'
 interface Props {
   orgId: string
   kbId: string
+  /** The base's name, untrusted (FR-59): React text only. */
+  baseName: string
   /** The base's level when the screen was opened; the section then keeps the server's answer. */
   level: KnowledgeBaseLevel
   /** Mine in this base (`KnowledgeBaseDetail.permissions`): never a role. */
   permissions: KnowledgeBasePermission[]
+  /** The signed-in user: removing this member is leaving the base (T084). */
+  currentUserId: string
   /** After a change (my permissions or the level may have changed), or when the base is gone. */
   onChanged: () => void
+  /** I removed my own membership: the base is no longer mine (T084). */
+  onLeft: () => void
 }
 
 const cell = 'px-3 py-2 text-left align-middle'
@@ -49,12 +55,33 @@ const LEVEL_EFFECTS: Readonly<Record<KnowledgeBaseLevel, string>> = {
  * the mention of an organization Owner or Admin who added themselves (FR-12, AC-17). Managing the
  * members and changing the level are offered with `kb:manage` only, from the base's permissions,
  * never a role; the server stays the authority. Names and addresses are React text only.
+ * Removing my own membership has its own warning, then leaves the base (`onLeft`, T084).
  */
-export function MembersSection({ orgId, kbId, level: initialLevel, permissions, onChanged }: Props) {
+export function MembersSection({
+  orgId,
+  kbId,
+  baseName,
+  level: initialLevel,
+  permissions,
+  currentUserId,
+  onChanged,
+  onLeft,
+}: Props) {
   const kb = useKbMembers(orgId, kbId, initialLevel, onChanged)
   const { state, busy, outcome } = kb
   const canManage = permissions.includes('kb:manage')
   const headingId = useId()
+
+  /** My own membership: the screen is left once the server accepted it, and only then. */
+  const removeMember = (member: KnowledgeBaseMember) => {
+    if (member.user_id !== currentUserId) {
+      void kb.remove(member)
+      return
+    }
+    void kb.leave(member).then((left) => {
+      if (left) onLeft()
+    })
+  }
 
   return (
     <div className="space-y-6">
@@ -102,10 +129,11 @@ export function MembersSection({ orgId, kbId, level: initialLevel, permissions, 
                     // Each reading resets the row's local choices to what the server kept.
                     key={`${member.user_id}:${member.role}:${state.version}`}
                     member={member}
+                    leaving={member.user_id === currentUserId ? baseName : null}
                     canManage={canManage}
                     busy={busy}
                     onChangeRole={(role) => void kb.changeRole(member, role)}
-                    onRemove={() => void kb.remove(member)}
+                    onRemove={() => removeMember(member)}
                   />
                 ))}
               </tbody>
@@ -231,12 +259,15 @@ function LevelSection({
 
 function MemberRow({
   member,
+  leaving,
   canManage,
   busy,
   onChangeRole,
   onRemove,
 }: {
   member: KnowledgeBaseMember
+  /** The base's name when this member is me: removing it is leaving the base (T084). */
+  leaving: string | null
   canManage: boolean
   busy: boolean
   onChangeRole: (role: KnowledgeBaseRole) => void
@@ -294,10 +325,14 @@ function MemberRow({
           {confirming ? (
             <div
               role="alertdialog"
-              aria-label={`Retirer ${name} de la base`}
+              aria-label={leaving === null ? `Retirer ${name} de la base` : `Quitter la base ${leaving}`}
               className="space-y-2 rounded border border-red-200 bg-red-50 p-2"
             >
-              <p>{`${name} perdra immédiatement son accès aux documents de la base.`}</p>
+              <p>
+                {leaving === null
+                  ? `${name} perdra immédiatement son accès aux documents de la base.`
+                  : `Vous allez quitter la base « ${leaving} ». Vous n'y aurez plus accès, sauf si un Propriétaire de base vous y ajoute à nouveau.`}
+              </p>
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -308,7 +343,7 @@ function MemberRow({
                   }}
                   className="rounded bg-red-600 px-2 py-1 text-white disabled:opacity-50"
                 >
-                  Confirmer le retrait
+                  {leaving === null ? 'Confirmer le retrait' : 'Quitter la base'}
                 </button>
                 <button type="button" onClick={() => setConfirming(false)} className={button}>
                   Annuler

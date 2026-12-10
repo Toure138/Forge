@@ -27,7 +27,8 @@ const cell = 'px-3 py-2 text-left align-middle'
  * their number of documents, and the creation of a base with a level chosen explicitly (FR-55);
  * with `knowledge_bases:administer`, the administration of every base (FR-10 to FR-12).
  * A base of mine opens its own screen (FR-69), which replaces the list until « Retour à mes
- * bases », or until the base is found gone (its message is then shown above my bases).
+ * bases », or until the base is found gone (its message is then shown above my bases), or until
+ * I leave it by removing my own membership (T084: « Vous avez quitté la base … », not an error).
  * What is offered follows the permissions, never a role; the server stays the authority.
  */
 export function KnowledgeBasesPanel({ organization, currentUser }: Props) {
@@ -36,11 +37,17 @@ export function KnowledgeBasesPanel({ organization, currentUser }: Props) {
   /** The base to give the focus back to, once back on the list. */
   const [returnTo, setReturnTo] = useState<string | null>(null)
   const [goneCode, setGoneCode] = useState<string | null>(null)
+  /** T084: the name of the base I just left. */
+  const [leftName, setLeftName] = useState<string | null>(null)
 
-  /** Back to the list, which is read again (counts, memberships); `code` when the base is gone. */
-  const close = (code: string | null) => {
-    setReturnTo(code === null ? openId : null)
+  /**
+   * Back to the list, which is read again (counts, memberships); `code` when the base is gone,
+   * `left` when I left it. The focus goes back to the base only when it is still mine.
+   */
+  const close = ({ code = null, left = null }: { code?: string | null; left?: string | null }) => {
+    setReturnTo(code === null && left === null ? openId : null)
     setGoneCode(code)
+    setLeftName(left)
     setOpenId(null)
     void reload()
   }
@@ -51,8 +58,10 @@ export function KnowledgeBasesPanel({ organization, currentUser }: Props) {
         key={openId}
         orgId={organization.id}
         kbId={openId}
-        onBack={() => close(null)}
-        onGone={(code) => close(code)}
+        currentUserId={currentUser.id}
+        onBack={() => close({})}
+        onGone={(code) => close({ code })}
+        onLeft={(name) => close({ left: name })}
       />
     )
   }
@@ -64,6 +73,12 @@ export function KnowledgeBasesPanel({ organization, currentUser }: Props) {
         {goneCode !== null && (
           <p role="alert" className="text-sm text-red-600">
             {messageFor(goneCode)}
+          </p>
+        )}
+        {leftName !== null && (
+          // Untrusted (FR-59): React text only.
+          <p role="status" aria-label="Base quittée" className="text-sm text-green-700">
+            {`Vous avez quitté la base « ${leftName} ».`}
           </p>
         )}
         {state.status === 'loading' && (

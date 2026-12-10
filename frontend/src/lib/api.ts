@@ -129,6 +129,10 @@ export type AuditTargetType =
   | 'document'
 export type AuditOutcome = 'success' | 'denied' | 'error'
 export type AuditDetailValue = string | number | boolean | null
+/**
+ * A person of an entry: who acted (`actor`) or whom it is about (`subject`). `name` is null when
+ * the log cannot name them (show the id instead).
+ */
 export interface AuditActor {
   user_id: string | null
   name: string | null
@@ -142,6 +146,11 @@ export interface AuditEvent {
   target_id: string | null
   outcome: AuditOutcome
   details: Record<string, AuditDetailValue>
+  /**
+   * Spec 004 (T087): the person the entry is about (`details.user_id`, else the target of a
+   * `member` entry), named like `actor`; null or absent when it designates no one.
+   */
+  subject?: AuditActor | null
 }
 export interface AuditPage {
   /** Newest first. */

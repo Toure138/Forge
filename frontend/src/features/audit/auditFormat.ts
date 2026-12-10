@@ -27,6 +27,10 @@
  * `document.rejected_dangerous` (the same as `uploaded`, plus `reason`; no actor: the worker).
  * An entry about a document never shows anything but its id, type and size (and its base and a
  * reason of a closed list): any other detail is dropped, whatever it is.
+ *
+ * T087: `subject` names the person an entry is about (`details.user_id`, else the target of a
+ * `member` entry), like `actor`. Its name replaces their id where the id was shown; without a
+ * name (or without `subject`) the id stays. Never read for an entry about a document.
  */
 import type {
   AuditAction,
@@ -254,17 +258,40 @@ export function actorLabel(event: Pick<AuditEvent, 'action' | 'actor'>): string 
   return 'Inconnu'
 }
 
-/** "Membre 1a2b3c4d": the type, and the start of the id (the full id is in the title). */
+/**
+ * The name of the person `userId` designates in `event` (T087), or null: only when the server
+ * named them through `subject`, for this very id, and never for an entry about a document.
+ */
+function subjectName(
+  event: Pick<AuditEvent, 'action' | 'subject'>,
+  userId: AuditDetailValue | undefined,
+): string | null {
+  const subject = event.subject ?? null
+  if (subject === null || isDocumentAction(event.action)) return null
+  return typeof userId === 'string' && subject.user_id === userId ? subject.name : null
+}
+
+/**
+ * "Membre 1a2b3c4d": the type, and the start of the id (the full id is in the title); a member
+ * named by `subject` shows their name instead (T087).
+ */
 export function targetLabel(event: AuditEvent): string {
   if (event.target_type === null) return '—'
   const type = TARGET_LABELS[event.target_type]
   if (event.target_type === 'organization' || event.target_id === null) return type
+  if (event.target_type === 'member') {
+    const name = subjectName(event, event.target_id)
+    if (name !== null) return `${type} ${name}`
+  }
   // An agent is named (`assistant`), not identified by a UUID.
   if (event.target_type === 'agent') return `${type} ${event.target_id}`
   return `${type} ${event.target_id.slice(0, 8)}`
 }
 
-export type AuditEntry = Pick<AuditEvent, 'action' | 'target_type' | 'target_id' | 'details'>
+export type AuditEntry = Pick<
+  AuditEvent,
+  'action' | 'target_type' | 'target_id' | 'details' | 'subject'
+>
 
 /**
  * The details of `event` as short French phrases, known keys first, in a stable order. The roles
@@ -305,9 +332,11 @@ export function detailLines(event: AuditEntry): string[] {
   }
   const level = take('level')
   if (level !== undefined) lines.push(`Niveau : ${lookup(LEVEL_LABELS, level)}`)
-  // The member of a base concerned (by id: the log has no name for them).
+  // The person concerned: named by `subject` (T087), else by id.
   const userId = take('user_id')
-  if (userId !== undefined) lines.push(`Personne concernée : ${text(userId)}`)
+  if (userId !== undefined) {
+    lines.push(`Personne concernée : ${subjectName(event, userId) ?? text(userId)}`)
+  }
   const fromRole = take('from_role')
   const toRole = take('to_role')
   if (fromRole !== undefined || toRole !== undefined) {

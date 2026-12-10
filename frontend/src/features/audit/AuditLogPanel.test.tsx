@@ -724,6 +724,134 @@ describe('AuditLogPanel (spec 004)', () => {
   })
 })
 
+describe('AuditLogPanel — personne concernée (T087)', () => {
+  const GINA_ID = '77777777-7777-4777-8777-777777777777'
+  const named = (user_id: string, name: string | null) => ({ user_id, name })
+
+  it("nom de la personne concernée affiché, identifiant en repli", async () => {
+    const hostile = '<b>Carole</b> <img src=x onerror=alert(1)>'
+    const items: AuditEvent[] = [
+      // A member of a base, named by the server.
+      onBase(90, {
+        action: 'kb_member.added',
+        details: { user_id: CAROLE_ID, role: 'editor' },
+        subject: named(CAROLE_ID, 'Carole Dupont'),
+      }),
+      // A member of the organization (the target), named.
+      event(89, {
+        action: 'member.role_changed',
+        target_type: 'member',
+        target_id: CAROLE_ID,
+        details: { from_role: 'member', to_role: 'guest' },
+        subject: named(CAROLE_ID, 'Carole Dupont'),
+      }),
+      // Not named by the log: the id stays, in full in the details, its start in the target.
+      onBase(88, {
+        action: 'kb_member.removed',
+        details: { user_id: GINA_ID, role: 'reader' },
+        subject: named(GINA_ID, null),
+      }),
+      event(87, {
+        action: 'member.removed',
+        target_type: 'member',
+        target_id: GINA_ID,
+        details: { role: 'member' },
+        subject: named(GINA_ID, null),
+      }),
+      // A name is untrusted: React text only.
+      onBase(86, {
+        action: 'knowledge_base.ownerless',
+        details: { user_id: BOB_ID },
+        subject: named(BOB_ID, hostile),
+      }),
+    ]
+    const spy = mockFetch({
+      'GET /api/organization/audit': json({ items, next_before_id: null }),
+    })
+    render(<AuditLogPanel orgId="org-acme" />)
+    await screen.findByRole('table', { name: "Journal d'audit" })
+    const [added, roleChanged, removed, memberRemoved, ownerless] = within(table())
+      .getAllByRole('row')
+      .slice(1)
+
+    expect(added).toHaveTextContent('Personne concernée : Carole Dupont')
+    expect(added).not.toHaveTextContent(CAROLE_ID)
+    expect(detailLines(items[0])).toEqual([
+      'Personne concernée : Carole Dupont',
+      'Rôle dans la base : Éditeur',
+    ])
+
+    const target = within(roleChanged).getByText('Membre Carole Dupont')
+    expect(target).toHaveAttribute('title', CAROLE_ID)
+    expect(targetLabel(items[1])).toBe('Membre Carole Dupont')
+    expect(roleChanged).toHaveTextContent('Membre → Invité')
+
+    expect(removed).toHaveTextContent(`Personne concernée : ${GINA_ID}`)
+    expect(targetLabel(items[3])).toBe(`Membre ${GINA_ID.slice(0, 8)}`)
+    expect(memberRemoved).toHaveTextContent(`Membre ${GINA_ID.slice(0, 8)}`)
+
+    expect(ownerless).toHaveTextContent(`Personne concernée : ${hostile}`)
+    expect(table().querySelector('b, img, a')).toBeNull()
+    expect(callsTo(spy, 'GET /api/organization/audit')).toHaveLength(1)
+  })
+
+  it('sans subject : affichage inchangé', async () => {
+    const lost = onBase(80, {
+      action: 'kb_member.lost',
+      details: { user_id: CAROLE_ID, role: 'owner' },
+    })
+    const nullSubject: AuditEvent = { ...ROLE_CHANGED, id: 79, subject: null }
+    mockFetch({
+      'GET /api/organization/audit': json({
+        items: [lost, nullSubject, ROLE_CHANGED],
+        next_before_id: null,
+      }),
+    })
+    render(<AuditLogPanel orgId="org-acme" />)
+    await screen.findByRole('table', { name: "Journal d'audit" })
+
+    const [lostRow, nullRow, absentRow] = within(table()).getAllByRole('row').slice(1)
+    expect(lostRow).toHaveTextContent(`Personne concernée : ${CAROLE_ID}`)
+    expect(detailLines(lost)).toEqual([
+      `Personne concernée : ${CAROLE_ID}`,
+      'Rôle dans la base : Propriétaire de base',
+    ])
+    for (const row of [nullRow, absentRow]) {
+      expect(row).toHaveTextContent(`Membre ${CAROLE_ID.slice(0, 8)}`)
+      expect(row).toHaveTextContent('Membre → Invité')
+    }
+    expect(targetLabel(nullSubject)).toBe(`Membre ${CAROLE_ID.slice(0, 8)}`)
+  })
+
+  it('entrée de document : aucune personne', async () => {
+    // Even if an entry about a document ever carried a person, nothing of them is shown (FR-66).
+    const withPerson = DOCUMENT_ENTRIES.map((entry) => ({
+      ...entry,
+      details: { ...entry.details, user_id: GINA_ID },
+      subject: named(GINA_ID, 'Gina Rossi'),
+    }))
+    mockFetch({
+      'GET /api/organization/audit': json({ items: withPerson, next_before_id: null }),
+    })
+    render(<AuditLogPanel orgId="org-acme" />)
+    await screen.findByRole('table', { name: "Journal d'audit" })
+
+    expect(table()).not.toHaveTextContent(/Gina|Personne concernée/)
+    expect(table()).not.toHaveTextContent(GINA_ID)
+    withPerson.forEach((entry, i) => {
+      expect(detailLines(entry)).toEqual(detailLines(DOCUMENT_ENTRIES[i]))
+      expect(targetLabel(entry)).toBe(targetLabel(DOCUMENT_ENTRIES[i]))
+    })
+    const [uploaded] = within(table()).getAllByRole('row').slice(1)
+    expect(within(uploaded).getByText(`Document ${DOC_ID.slice(0, 8)}`)).toHaveAttribute(
+      'title',
+      DOC_ID,
+    )
+    expect(uploaded).toHaveTextContent('Type : PDF')
+    expect(uploaded).toHaveTextContent('Taille : 2,3 Mo')
+  })
+})
+
 describe('targetLabel', () => {
   it.each([
     ['knowledge_base', 'Base de connaissances'],

@@ -228,6 +228,74 @@ describe('App', () => {
     expect(callsTo(spy, 'GET /api/knowledge-bases')).toHaveLength(1)
   })
 
+  it("changement d'onglet pendant un dépôt : confirmation, Rester garde la base, Quitter change d'onglet", async () => {
+    // T083: leaving the Knowledge bases tab unmounts the base and cancels its transfers.
+    const upload = 'POST /api/knowledge-bases/kb-contrats/documents'
+    const spy = backend([{ ...ACME, role: 'member' }], {
+      'GET /api/knowledge-bases/kb-contrats': json({
+        ...CONTRATS,
+        created_at: '2026-12-01T09:00:00Z',
+        permissions: ['kb:manage', 'kb:read', 'kb:write'],
+      }),
+      'GET /api/knowledge-bases/kb-contrats/documents': json({
+        items: [],
+        next_before: null,
+        counts: { pending: 0, processing: 0, indexed: 0, error: 0 },
+      }),
+      'GET /api/knowledge-bases/kb-contrats/members': json([]),
+      [upload]: (call) =>
+        new Promise<Response>((_resolve, reject) => {
+          call.signal?.addEventListener('abort', () =>
+            reject(new DOMException('The operation was aborted.', 'AbortError')),
+          )
+        }),
+    })
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+    await userEvent.click(screen.getByRole('tab', { name: 'Bases de connaissances' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
+    await userEvent.upload(await screen.findByLabelText('Choisir des fichiers'), [
+      new File(['%PDF-1.7'], 'a.pdf', { type: 'application/pdf' }),
+    ])
+    await vi.waitFor(() => expect(callsTo(spy, upload)).toHaveLength(1))
+    const bases = screen.getByRole('tab', { name: 'Bases de connaissances' })
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+
+    const dialog = screen.getByRole('alertdialog', { name: 'Dépôts en cours' })
+    expect(dialog).toHaveTextContent(
+      'Des dépôts sont en cours. Quitter maintenant annule les fichiers qui ne sont pas encore envoyés.',
+    )
+    expect(within(dialog).getByRole('button', { name: 'Rester' })).toHaveFocus()
+    expect(bases).toHaveAttribute('aria-selected', 'true')
+
+    // Escape is « Rester »: the base stays, the focus goes back to the selected tab.
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Contrats' })).toBeInTheDocument()
+    expect(bases).toHaveFocus()
+    expect(callsTo(spy, upload)[0].signal?.aborted).toBe(false)
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Rester' }))
+    expect(screen.getByRole('heading', { name: 'Contrats' })).toBeInTheDocument()
+    expect(bases).toHaveFocus()
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Quitter quand même' }))
+
+    expect(await screen.findByRole('tabpanel', { name: 'Chat' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveFocus()
+    expect(screen.queryByRole('heading', { name: 'Contrats' })).not.toBeInTheDocument()
+    expect(callsTo(spy, upload)[0].signal?.aborted).toBe(true)
+
+    // Nothing in progress any more: the tabs change without a question.
+    await userEvent.click(screen.getByRole('tab', { name: 'Bases de connaissances' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Organisation' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('tabpanel', { name: 'Organisation' })).toBeInTheDocument()
+  })
+
   it('returns to login with session-ended message on 401', async () => {
     backend([ACME], { 'GET /api/organization/members': apiError(401, 'not_authenticated') })
     render(<App />)

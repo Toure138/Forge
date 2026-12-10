@@ -219,3 +219,30 @@ def test_audit_actor_may_be_unknown(world: World) -> None:
     [item] = read_audit(world)["items"]
     assert item["actor"] == {"user_id": None, "name": None}
     assert (item["target_type"], item["target_id"]) == (None, None)
+
+
+def test_audit_names_the_member_concerned(world: World) -> None:
+    """T087: an entry about a member of the organization (target `member`) names them like its
+    author: role changed, refused attempt on a member, member removed (Dave, removed, stays
+    named: he is an author of the log, through his refused reading); an entry about the
+    organization designates no one."""
+    alice = world.client_as(world.alice, world.acme)
+    assert alice.patch(
+        f"/api/organization/members/{world.carole.id}", json={"role": "guest"}
+    ).is_success
+    bob = world.client_as(world.bob, world.acme)
+    assert bob.delete(f"/api/organization/members/{world.alice.id}").status_code == 403
+    assert world.client_as(world.dave, world.acme).get("/api/organization/audit").status_code == 403
+    assert bob.delete(f"/api/organization/members/{world.dave.id}").status_code == 204
+
+    items = read_audit(world)["items"]
+
+    def person(who: Any) -> dict[str, str]:
+        return {"user_id": str(who.id), "name": who.name}
+
+    assert [(item["action"], item["subject"]) for item in reversed(items)] == [
+        ("member.role_changed", person(world.carole)),
+        ("permission.denied", person(world.alice)),
+        ("permission.denied", None),
+        ("member.removed", person(world.dave)),
+    ]

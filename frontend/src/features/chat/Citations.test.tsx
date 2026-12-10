@@ -94,6 +94,29 @@ describe('Citations', () => {
     expect(call.headers.get('X-Organization-Id')).toBe(ORG)
   })
 
+  it('ouverte depuis la liste : le focus reste sur son bouton, et y revient à la fermeture', async () => {
+    // T085: only a marker of the answer, far from the list, moves the focus to the citation.
+    mockFetch({ [route(1)]: json(available(1)) })
+    render(<Harness citations={[citation(1), citation(2)]} />)
+
+    await userEvent.click(toggle(1))
+    const opened = await region(1)
+    expect(toggle(1)).toHaveFocus()
+    expect(within(opened).getByText('Citation 1')).toHaveAttribute('tabindex', '-1')
+
+    await userEvent.click(within(opened).getByRole('button', { name: 'Fermer la citation 1' }))
+    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    expect(toggle(1)).toHaveFocus()
+    expect(toggle(1)).toHaveAttribute('aria-expanded', 'false')
+
+    await userEvent.keyboard('{Enter}')
+    await within(await region(1)).findByText("Texte relu à l'ouverture, passage 1.")
+    within(await region(1)).getByRole('button', { name: "Télécharger l'original" }).focus()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    expect(toggle(1)).toHaveFocus()
+  })
+
   it('chaque ouverture rappelle le serveur', async () => {
     // Eve lost her access to the base between two openings (FR-49): no cache.
     const spy = mockFetch({

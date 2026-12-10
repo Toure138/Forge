@@ -22,7 +22,9 @@ function label(name: string, address: string): string {
  * with the keyboard; opening it asks the server again (`viewer.open`), and shows the passage read
  * at that instant, its document and address, and « Télécharger l'original ». A deleted document
  * or a removed access shows its message without any text of the passage. Everything that comes
- * from the documents is untrusted (FR-59, AC-75): React text only.
+ * from the documents is untrusted (FR-59, AC-75): React text only. An opened citation is titled
+ * « Citation n » (focusable, T085) and closes with its « Fermer » button, Escape or its button in
+ * the list; the focus then goes back to what opened it.
  */
 export function Citations({ orgId, citations, viewer }: Props) {
   const baseId = useId()
@@ -39,13 +41,17 @@ export function Citations({ orgId, citations, viewer }: Props) {
               type="button"
               aria-expanded={isOpen}
               aria-controls={isOpen ? regionId : undefined}
-              onClick={() => (isOpen ? viewer.close() : viewer.open(c.n))}
+              onClick={(e) =>
+                isOpen
+                  ? viewer.close()
+                  : viewer.open(c.n, { returnTo: e.currentTarget, moveFocus: false })
+              }
               className="rounded px-1 text-left text-indigo-700 hover:bg-indigo-50 focus:outline-indigo-500"
             >
               <span className="font-medium">{`[${c.n}]`}</span>{' '}
               <span className="break-all">{label(c.document_name, formatAddress(c.address))}</span>
             </button>
-            {isOpen && <OpenedPanel id={regionId} orgId={orgId} opened={opened} />}
+            {isOpen && <OpenedPanel id={regionId} orgId={orgId} opened={opened} viewer={viewer} />}
           </li>
         )
       })}
@@ -53,14 +59,48 @@ export function Citations({ orgId, citations, viewer }: Props) {
   )
 }
 
-function OpenedPanel({ id, orgId, opened }: { id: string; orgId: string; opened: OpenedCitation }) {
+function OpenedPanel({
+  id,
+  orgId,
+  opened,
+  viewer,
+}: {
+  id: string
+  orgId: string
+  opened: OpenedCitation
+  viewer: CitationViewer
+}) {
+  const titleId = `${id}-title`
   return (
     <div
       id={id}
       role="region"
-      aria-label={`Citation ${opened.n}`}
+      aria-labelledby={titleId}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return
+        e.stopPropagation()
+        viewer.close()
+      }}
       className="mt-1 space-y-1 rounded-lg border border-slate-200 bg-white p-3 text-slate-900"
     >
+      <div className="flex items-start justify-between gap-2">
+        <p
+          id={titleId}
+          ref={viewer.titleRef}
+          tabIndex={-1}
+          className="text-xs font-semibold text-slate-500 focus:outline-indigo-500"
+        >
+          {`Citation ${opened.n}`}
+        </p>
+        <button
+          type="button"
+          onClick={viewer.close}
+          aria-label={`Fermer la citation ${opened.n}`}
+          className="rounded border border-slate-300 px-2 py-0.5 text-xs"
+        >
+          Fermer
+        </button>
+      </div>
       <OpenedContent orgId={orgId} opened={opened} />
     </div>
   )

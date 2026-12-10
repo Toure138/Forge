@@ -863,4 +863,110 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(screen.queryByText(/Le préavis est de 3 mois/)).not.toBeInTheDocument()
     await vi.waitFor(() => expect(callsTo(spy, KB_LIST)).toHaveLength(2))
   })
+
+  const agentOptions = () =>
+    within(screen.getByRole('combobox', { name: 'Agent' }))
+      .getAllByRole('option')
+      .map((o) => o.textContent)
+
+  it('sans knowledge_bases:use, rag absent du sélecteur', async () => {
+    // T086: agents:use without knowledge_bases:use (permissions, never a role).
+    const spy = ragBackend({})
+    render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
+    await screen.findByRole('combobox', { name: 'Agent' })
+
+    expect(agentOptions()).toEqual(['assistant'])
+    expect(screen.queryByRole('option', { name: 'rag' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Bases de la conversation' })).not.toBeInTheDocument()
+    expect(callsTo(spy, KB_LIST)).toHaveLength(0)
+    expect(callsTo(spy, RAG_MODELS)).toHaveLength(0)
+  })
+
+  it('avec knowledge_bases:use, rag présent ; assistant toujours présent', async () => {
+    ragBackend({})
+    render(<ChatPanel orgId={ORG} permissions={ALICE} />)
+    await screen.findByRole('combobox', { name: 'Agent' })
+
+    expect(agentOptions()).toEqual(['assistant', 'rag'])
+    expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('assistant')
+  })
+
+  it("permission retirée : la conversation rag n'est plus ouverte, assistant reste", async () => {
+    // The permissions of the active organization are read again (e.g. after a change of role).
+    const spy = ragBackend({ [RAG_STREAM]: ANSWERED })
+    const { rerender } = render(<ChatPanel orgId={ORG} permissions={ALICE} />)
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'rag')
+    await chooseBase('RH')
+    await screen.findByText('Qwen3 1.7B (local)')
+    await send('Quel préavis ?')
+    await screen.findByText(/Le préavis est de 3 mois/)
+
+    rerender(<ChatPanel orgId={ORG} permissions={MEMBER} />)
+
+    expect(agentOptions()).toEqual(['assistant'])
+    expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('assistant')
+    expect(screen.queryByText(/Le préavis est de 3 mois/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Bases : RH')).not.toBeInTheDocument()
+    expect(screen.getByText("Envoie un message à l'agent « assistant ».")).toBeInTheDocument()
+    expect(callsTo(spy, RAG_STREAM)).toHaveLength(1)
+  })
+
+  /** A verified answer with its marker [1], citation 1 answered by the server at each opening. */
+  async function answered() {
+    ragBackend({
+      [RAG_STREAM]: ANSWERED,
+      [citationRoute(1)]: json({ status: 'available', citation: CITATION_1 }),
+    })
+    await openRag()
+    await chooseBase('RH')
+    await screen.findByText('Qwen3 1.7B (local)')
+    await send('Quel préavis ?')
+    return screen.findByRole('button', { name: 'Ouvrir la citation 1' })
+  }
+
+  it('activer [n] place le focus sur la citation ouverte', async () => {
+    // T085: the citation opens under the answer, the focus goes to its title.
+    const marker = await answered()
+
+    await userEvent.click(marker)
+
+    const region = await screen.findByRole('region', { name: 'Citation 1' })
+    const title = within(region).getByText('Citation 1')
+    expect(title).toHaveFocus()
+    expect(title).toHaveAttribute('tabindex', '-1')
+    // Still there once the passage is read.
+    expect(await within(region).findByText(CITATION_1.text)).toBeInTheDocument()
+    expect(title).toHaveFocus()
+
+    // With the keyboard too, and again on the same citation.
+    marker.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(within(await screen.findByRole('region', { name: 'Citation 1' })).getByText('Citation 1')).toHaveFocus()
+  })
+
+  it('fermer la citation rend le focus au marqueur', async () => {
+    const marker = await answered()
+    const region = () => screen.findByRole('region', { name: 'Citation 1' })
+
+    // Escape, from inside the citation.
+    marker.focus()
+    await userEvent.keyboard('{Enter}')
+    await within(await region()).findByText(CITATION_1.text)
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    expect(marker).toHaveFocus()
+
+    // Its « Fermer » button.
+    await userEvent.keyboard('{Enter}')
+    await userEvent.click(within(await region()).getByRole('button', { name: 'Fermer la citation 1' }))
+    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    expect(marker).toHaveFocus()
+
+    // Its button in the list of citations.
+    await userEvent.click(marker)
+    await region()
+    await userEvent.click(screen.getByRole('button', { name: /^\[1\] Politique-conges\.pdf/ }))
+    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    expect(marker).toHaveFocus()
+  })
 })

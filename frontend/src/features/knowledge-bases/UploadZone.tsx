@@ -1,5 +1,6 @@
 import { type DragEvent, useId, useState } from 'react'
 import { ACCEPT_ATTRIBUTE } from '../../lib/knowledgeBases'
+import { useLeaveGuard } from '../../lib/leaveGuard'
 import {
   type UploadResult,
   type UploadStatus,
@@ -29,6 +30,7 @@ const picker =
  * Upload of files and folders (FR-14, FR-69, NFR Accessibilité): drag and drop of files AND
  * folders (walked recursively), doubled by a file picker and a folder picker (`webkitdirectory`),
  * both native controls usable with the keyboard. The result of each file is announced politely.
+ * While files are on their way, leaving is guarded (`useLeaveGuard`, T083).
  */
 export function UploadZone({ orgId, kbId, onUploaded }: Props) {
   const { state, upload } = useUpload(orgId, kbId, onUploaded)
@@ -36,6 +38,8 @@ export function UploadZone({ orgId, kbId, onUploaded }: Props) {
   const filesId = useId()
   const folderId = useId()
   const running = state.status === 'running'
+  // T083: leaving now would cancel the files not sent yet (native warning, in-app confirmation).
+  useLeaveGuard(running)
 
   const onDragOver = (e: DragEvent) => {
     e.preventDefault()

@@ -16,6 +16,8 @@ Fixture `kb_world`: « Contrats » (Acme: Carole owner, Eve reader), « RH » (A
 Alice owner), « Ventes » (Globex: Gina owner). The world itself is written without any audit.
 """
 
+import json
+import uuid
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
@@ -78,18 +80,26 @@ def entry(
     outcome: str,
     at: datetime,
     details: dict[str, Any],
+    subject: Person | None = None,
 ) -> dict[str, Any]:
-    """An item of `AuditPage`: author, action, target, result, date, details."""
+    """An item of `AuditPage`: author, action, target, result, date, details, and the person the
+    entry is about (T087), named like its author."""
     target_type, target_id = target
     return {
         "occurred_at": stamp(at),
-        "actor": {"user_id": str(person.id), "name": person.name},
+        "actor": named(person),
         "action": action,
         "target_type": target_type,
         "target_id": target_id,
         "outcome": outcome,
         "details": details,
+        "subject": None if subject is None else named(subject),
     }
+
+
+def named(person: Person) -> dict[str, Any]:
+    """A person as the log shows an author or the person concerned: id and name."""
+    return {"user_id": str(person.id), "name": person.name}
 
 
 def test_audit_sequence_without_document_names(kb_world: World) -> None:
@@ -169,6 +179,7 @@ def test_audit_sequence_without_document_names(kb_world: World) -> None:
             "success",
             moments[1],
             {"user_id": str(world.eve.id), "role": "reader"},
+            world.eve,
         ),
         entry(
             world.carole,
@@ -177,6 +188,7 @@ def test_audit_sequence_without_document_names(kb_world: World) -> None:
             "success",
             moments[2],
             {"user_id": str(world.eve.id), "from_role": "reader", "to_role": "editor"},
+            world.eve,
         ),
         entry(
             world.bob,
@@ -185,6 +197,7 @@ def test_audit_sequence_without_document_names(kb_world: World) -> None:
             "success",
             moments[3],
             {"user_id": str(world.bob.id), "role": "reader"},
+            world.bob,
         ),
         entry(
             world.eve,
@@ -372,3 +385,164 @@ def test_member_cannot_read_usage_log(kb_world: World) -> None:
             {"permission": "audit:read"},
         )
     ] * len(answers)
+
+
+# --- T087 (review.md, UX 5): the person an entry is about, named like its author ---
+
+
+def subjects_on(response: httpx.Response, target_id: str) -> list[tuple[str, Any]]:
+    """(action, person concerned) of the entries on `target_id`, oldest first."""
+    items = reversed(response.json()["items"])
+    return [(item["action"], item["subject"]) for item in items if item["target_id"] == target_id]
+
+
+def write_entry(world: World, action: str, kb: str, details: dict[str, Any]) -> None:
+    """An entry of Acme's log written straight into the table (as `forge_app`, under Acme), by
+    Bob, about base `kb`: for details no action of the application writes."""
+    world.execute(
+        world.acme,
+        "INSERT INTO audit_events (organization_id, occurred_at, actor_user_id, action,"
+        " target_type, target_id, outcome, details)"
+        " VALUES (%s, %s, %s, %s, 'knowledge_base', %s, 'success', %s::jsonb)",
+        world.acme,
+        world.now,
+        world.bob.id,
+        action,
+        kb,
+        json.dumps(details),
+    )
+
+
+def test_audit_names_the_person_concerned(kb_world: World) -> None:
+    """T087: an entry whose details designate a person (`user_id`) names them like its author:
+    member added, role changed (made base Owner), removed, membership lost on leaving the
+    organization, base left without Owner, base Owner designated by an Admin; and the
+    organization's `member.removed` names its member. Eve, removed from Acme, stays named: she is
+    an author of Acme's log (she renamed the base), which the author's name already shows."""
+    world = kb_world
+    carole = world.client_as(world.carole, world.acme)
+    created = carole.post("/api/knowledge-bases", json={"name": "Atlas", "level": "standard"})
+    assert created.status_code == 201, created.text
+    kb = created.json()["id"]
+    members = f"/api/knowledge-bases/{kb}/members"
+    added = carole.post(members, json={"email": world.eve.email, "role": "reader"})
+    assert added.status_code == 201, added.text
+    assert carole.put(f"{members}/{world.eve.id}", json={"role": "owner"}).status_code == 200
+    assert carole.delete(f"{members}/{world.carole.id}").status_code == 204
+    eve = world.client_as(world.eve, world.acme)
+    assert eve.patch(f"/api/knowledge-bases/{kb}", json={"name": "Atlas 2"}).status_code == 200
+    bob = world.client_as(world.bob, world.acme)
+    assert bob.delete(f"/api/organization/members/{world.eve.id}").status_code == 204
+    designated = bob.post(members, json={"email": world.carole.email, "role": "owner"})
+    assert designated.status_code == 201, designated.text
+
+    response = read_log(world)
+
+    assert subjects_on(response, kb) == [
+        ("knowledge_base.created", None),
+        ("kb_member.added", named(world.eve)),
+        ("kb_member.role_changed", named(world.eve)),
+        ("kb_member.removed", named(world.carole)),
+        ("knowledge_base.renamed", None),
+        ("kb_member.lost", named(world.eve)),
+        ("knowledge_base.ownerless", named(world.eve)),
+        ("knowledge_base.owner_designated", named(world.carole)),
+    ]
+    assert subjects_on(response, str(world.contrats.id)) == [("kb_member.lost", named(world.eve))]
+    assert subjects_on(response, str(world.eve.id)) == [("member.removed", named(world.eve))]
+    # The person concerned adds a name, never an address nor anything else.
+    for item in response.json()["items"]:
+        assert item["subject"] is None or set(item["subject"]) == {"user_id", "name"}
+    assert world.eve.email not in response.text and world.carole.email not in response.text
+
+
+def test_audit_unknown_person_keeps_their_id(kb_world: World) -> None:
+    """T087: a person the log cannot name (an account that no longer exists) keeps their id
+    alone; a `user_id` that is not an id designates no one (no error)."""
+    world = kb_world
+    kb = str(world.contrats.id)
+    ghost = str(uuid.uuid4())
+    write_entry(world, "kb_member.lost", kb, {"user_id": ghost, "role": "reader"})
+    write_entry(world, "kb_member.lost", kb, {"user_id": "not-an-id", "role": "reader"})
+
+    response = read_log(world)
+
+    malformed, unknown = response.json()["items"][:2]
+    assert (unknown["subject"], unknown["details"]) == (
+        {"user_id": ghost, "name": None},
+        {"user_id": ghost, "role": "reader"},
+    )
+    assert (malformed["subject"], malformed["details"]) == (
+        None,
+        {"user_id": "not-an-id", "role": "reader"},
+    )
+
+
+def test_audit_names_no_one_beyond_what_its_authors_show(kb_world: World) -> None:
+    """T087: the log names a person concerned only if they are a member of the organization or
+    an author of its log (whom the author's name already shows). Gina, Owner of Globex and an
+    author of Globex's log, designated by an entry of Acme's log (written straight into the table:
+    no action does it), keeps her id alone, while Eve (Acme) is named on the same page."""
+    world = kb_world
+    gina = world.client_as(world.gina, world.globex)
+    assert gina.patch("/api/organization", json={"name": "Globex SA"}).status_code == 200
+    assert world.gina.id in {row["actor_user_id"] for row in world.audit(world.globex)}
+    kb = str(world.contrats.id)
+    write_entry(world, "kb_member.added", kb, {"user_id": str(world.gina.id), "role": "reader"})
+    write_entry(world, "kb_member.added", kb, {"user_id": str(world.eve.id), "role": "reader"})
+
+    response = read_log(world)
+
+    items = response.json()["items"]
+    assert [item["subject"] for item in items[:2]] == [
+        named(world.eve),
+        {"user_id": str(world.gina.id), "name": None},
+    ]
+    assert world.gina.name not in response.text and world.gina.email not in response.text
+    # Whoever is named as concerned is already visible as a member or as an author.
+    visible = set(world.roles(world.acme)) | {
+        row["actor_user_id"] for row in world.audit(world.acme)
+    }
+    for item in items:
+        if item["subject"] is not None and item["subject"]["name"] is not None:
+            assert uuid.UUID(item["subject"]["user_id"]) in visible
+
+
+def test_document_entries_unchanged_and_name_no_one(kb_world: World) -> None:
+    """T087 keeps FR-66: an entry about a document still holds its ids, type, size (and reason),
+    designates no person and names no document."""
+    world = kb_world
+    carole = world.client_as(world.carole, world.acme)
+    kb = str(world.contrats.id)
+    uploaded = upload(carole, kb, UPLOADED_NAME, UPLOADED_TEXT)
+    assert uploaded.status_code == 201, uploaded.text
+    document = uploaded.json()["id"]
+    dangerous = files.exe(3)
+    assert upload(carole, kb, REJECTED_NAME, dangerous).status_code == 422
+    assert carole.delete(f"/api/knowledge-bases/{kb}/documents/{document}").status_code == 204
+
+    response = read_log(world)
+
+    on_documents = [
+        (item["action"], item["subject"], item["details"])
+        for item in reversed(response.json()["items"])
+        if item["action"].startswith("document.")
+    ]
+    size = len(UPLOADED_TEXT)
+    doc = {"document_id": document, "knowledge_base_id": kb, "media_type": "txt"}
+    assert on_documents == [
+        ("document.uploaded", None, doc | {"size_bytes": size}),
+        (
+            "document.upload_rejected",
+            None,
+            {
+                "knowledge_base_id": kb,
+                "reason": "file_type_mismatch",
+                "media_type": "pdf",
+                "size_bytes": len(dangerous),
+            },
+        ),
+        ("document.deleted", None, doc | {"size_bytes": size}),
+    ]
+    for secret in AUDIT_SECRETS:
+        assert secret not in response.text, secret

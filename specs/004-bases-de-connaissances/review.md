@@ -200,3 +200,11 @@ Une fois T082 faite, la spec peut passer en `done` sans nouvelle revue du code.
 
 - **005** : reprendre le rang de l'interlangue avec une question courte (AC-39), la latence à 100 000 passages (m1) et la qualité du modèle local avec une mémoire suffisante (m2).
 - **007** : contextualisation des passages par leurs titres. AC-72 a montré qu'une diapositive dont les mots ne sont que dans les titres n'est pas retrouvée.
+
+## Suite de la revue (2026-12-11) : APPROUVÉ
+
+- **Verdict final : APPROUVÉ.** La réserve P1 est levée par T082 : les deux contraintes de `conversation_messages` étaient déjà identiques dans `forge` et `forge_test`, schémas identiques (`pg_dump --schema-only`), `alembic upgrade head` sans action, « Fin de phase 2 » cochée ; aucun downgrade exécuté.
+- **D1** : ADR-0005 accepté par l'utilisateur (2026-12-10), ligne de statut corrigée (m3).
+- **Points UX** : faits à la demande de l'utilisateur (T083 à T087), en TDD, sans changement de critère d'acceptation : avertissement pendant un dépôt, retrait de soi, focus sur la citation, agent `rag` masqué sans `knowledge_bases:use`, personne concernée nommée dans le journal d'audit (nommée seulement si membre de l'organisation ou auteur d'une entrée de son journal ; garde vue rouge).
+- **Vérification** : `.\scripts\check.ps1` ALL CHECKS PASSED (pytest 2354 réussis, 38 sautés ; vitest 353).
+- **Restent à l'utilisateur, sans bloquer `done`** : D2 (relecture du corpus fictif) et D4 (relecture des décisions Q1 à Q5).

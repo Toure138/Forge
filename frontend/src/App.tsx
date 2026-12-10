@@ -5,6 +5,7 @@ import { LoginPage } from './features/auth/LoginPage'
 import { useAuth } from './features/auth/useAuth'
 import { ChatPanel } from './features/chat/ChatPanel'
 import { KnowledgeBasesPanel } from './features/knowledge-bases/KnowledgeBasesPanel'
+import { LeaveUploadsDialog } from './features/knowledge-bases/LeaveUploadsDialog'
 import { MembersPanel } from './features/members/MembersPanel'
 import { ModelsPanel } from './features/models/ModelsPanel'
 import { MyInvitations } from './features/organizations/MyInvitations'
@@ -14,6 +15,7 @@ import { OrganizationSwitcher } from './features/organizations/OrganizationSwitc
 import { useOrganizations } from './features/organizations/useOrganizations'
 import type { ActiveOrganization, Permission, User } from './lib/api'
 import { errorMessage, messageFor } from './lib/errors'
+import { LeaveGuardProvider, useLeaveGuardScope } from './lib/leaveGuard'
 import { ROLE_LABELS } from './lib/roles'
 
 export default function App() {
@@ -155,6 +157,8 @@ const TABS: readonly { id: TabId; label: string; permission: Permission | null }
 /**
  * Everything that belongs to the active organization. Keyed by its id in the parent: switching
  * organization remounts it, so no state (conversation, member list) passes from one to the other.
+ * Another tab unmounts the current one: while an upload is on its way in it, the change is
+ * confirmed first (T083).
  */
 function OrganizationShell({
   organization,
@@ -170,14 +174,23 @@ function OrganizationShell({
   )
   const [selected, setSelected] = useState<TabId>('chat')
   const current = tabs.some((t) => t.id === selected) ? selected : 'chat'
+  /** T083: the tab asked for while an upload is on its way in the current one. */
+  const [pending, setPending] = useState<TabId | null>(null)
+  const guard = useLeaveGuardScope()
   const tabRefs = useRef(new Map<TabId, HTMLButtonElement>())
   const baseId = useId()
   const tabId = (id: TabId) => `${baseId}-tab-${id}`
   const panelId = (id: TabId) => `${baseId}-panel-${id}`
 
-  const select = (id: TabId) => {
+  const show = (id: TabId) => {
+    setPending(null)
     setSelected(id)
     tabRefs.current.get(id)?.focus()
+  }
+
+  const select = (id: TabId) => {
+    if (id !== current && guard.blocked) setPending(id)
+    else show(id)
   }
 
   // WAI-ARIA tabs pattern: arrows, Home and End move and select (automatic activation).
@@ -239,6 +252,15 @@ function OrganizationShell({
           </button>
         ))}
       </div>
+      {pending !== null && (
+        <LeaveUploadsDialog
+          onStay={() => {
+            setPending(null)
+            tabRefs.current.get(current)?.focus()
+          }}
+          onLeave={() => show(pending)}
+        />
+      )}
       <div
         role="tabpanel"
         id={panelId(current)}
@@ -246,27 +268,29 @@ function OrganizationShell({
         tabIndex={0}
         className="min-h-0 flex-1 focus:outline-none"
       >
-        {current === 'chat' && (
-          <ChatPanel orgId={organization.id} permissions={organization.permissions} />
-        )}
-        {current === 'knowledge-bases' && (
-          <KnowledgeBasesPanel
-            organization={organization}
-            currentUser={{ id: currentUser.id, email: currentUser.email }}
-          />
-        )}
-        {current === 'members' && (
-          <MembersPanel
-            organization={organization}
-            currentUserId={currentUser.id}
-            onOwnRoleChanged={onChanged}
-          />
-        )}
-        {current === 'audit' && <AuditLogPanel orgId={organization.id} />}
-        {current === 'models' && <ModelsPanel orgId={organization.id} />}
-        {current === 'organization' && (
-          <OrganizationSettings organization={organization} onChanged={onChanged} />
-        )}
+        <LeaveGuardProvider value={guard.report}>
+          {current === 'chat' && (
+            <ChatPanel orgId={organization.id} permissions={organization.permissions} />
+          )}
+          {current === 'knowledge-bases' && (
+            <KnowledgeBasesPanel
+              organization={organization}
+              currentUser={{ id: currentUser.id, email: currentUser.email }}
+            />
+          )}
+          {current === 'members' && (
+            <MembersPanel
+              organization={organization}
+              currentUserId={currentUser.id}
+              onOwnRoleChanged={onChanged}
+            />
+          )}
+          {current === 'audit' && <AuditLogPanel orgId={organization.id} />}
+          {current === 'models' && <ModelsPanel orgId={organization.id} />}
+          {current === 'organization' && (
+            <OrganizationSettings organization={organization} onChanged={onChanged} />
+          )}
+        </LeaveGuardProvider>
       </div>
     </main>
   )

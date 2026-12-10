@@ -52,10 +52,12 @@ describe('AnswerText', () => {
     await userEvent.tab()
     expect(first).toHaveFocus()
     await userEvent.keyboard('{Enter}')
-    expect(onCite).toHaveBeenLastCalledWith(1)
+    // The marker activated is given too: closing the citation gives it the focus back (T085).
+    expect(onCite).toHaveBeenLastCalledWith(1, first)
 
-    await userEvent.click(screen.getByRole('button', { name: 'Ouvrir la citation 2' }))
-    expect(onCite).toHaveBeenLastCalledWith(2)
+    const second = screen.getByRole('button', { name: 'Ouvrir la citation 2' })
+    await userEvent.click(second)
+    expect(onCite).toHaveBeenLastCalledWith(2, second)
     expect(onCite).toHaveBeenCalledTimes(2)
   })
 

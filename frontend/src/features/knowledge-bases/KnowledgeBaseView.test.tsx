@@ -11,7 +11,7 @@ import {
   setCsrfToken,
 } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
-import { apiError, callsTo, json, mockFetch } from '../../test/fetch'
+import { type FetchCall, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
 import { AS_MEMBER, CAROLE } from '../../test/fixtures'
 import { KnowledgeBaseView } from './KnowledgeBaseView'
 import { KnowledgeBasesPanel } from './KnowledgeBasesPanel'
@@ -59,6 +59,26 @@ const KB_MEMBERS = [MEMBER('Alice', 'owner'), MEMBER('Carole', 'editor'), MEMBER
 const BASE = 'GET /api/knowledge-bases/kb-contrats'
 const LIST = 'GET /api/knowledge-bases/kb-contrats/documents'
 const MEMBERS = 'GET /api/knowledge-bases/kb-contrats/members'
+const UPLOAD = 'POST /api/knowledge-bases/kb-contrats/documents'
+
+const LEAVE_WARNING =
+  'Des dépôts sont en cours. Quitter maintenant annule les fichiers qui ne sont pas encore envoyés.'
+
+const pdf = (name: string) => new File(['%PDF-1.7'], name, { type: 'application/pdf' })
+
+/** A transfer that never ends, aborted like a real `fetch` when its signal is. */
+function neverAnswered(call: FetchCall): Promise<Response> {
+  return new Promise<Response>((_resolve, reject) => {
+    call.signal?.addEventListener('abort', () =>
+      reject(new DOMException('The operation was aborted.', 'AbortError')),
+    )
+  })
+}
+
+const resultTexts = () =>
+  within(screen.getByRole('list', { name: 'Résultat du dépôt' }))
+    .getAllByRole('listitem')
+    .map((li) => li.textContent)
 
 /** Lets the pending fetches and React updates settle, `ms` of fake time later. */
 async function advance(ms: number) {
@@ -73,10 +93,18 @@ const statusOf = (name: string) =>
 function renderView() {
   const onBack = vi.fn()
   const onGone = vi.fn()
+  const onLeft = vi.fn()
   const view = render(
-    <KnowledgeBaseView orgId="org-acme" kbId="kb-contrats" onBack={onBack} onGone={onGone} />,
+    <KnowledgeBaseView
+      orgId="org-acme"
+      kbId="kb-contrats"
+      currentUserId={CAROLE.user_id}
+      onBack={onBack}
+      onGone={onGone}
+      onLeft={onLeft}
+    />,
   )
-  return { ...view, onBack, onGone }
+  return { ...view, onBack, onGone, onLeft }
 }
 
 /** The base as seen with these permissions (the role shown decides nothing). */
@@ -455,6 +483,157 @@ describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Retour à mes bases' }))
     expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('Retour à mes bases pendant un transfert : confirmation, Rester garde la vue, Quitter revient à la liste', async () => {
+    // T083: three files, two on their way, one queued.
+    const spy = mockFetch({
+      'GET /api/knowledge-bases': json([SUMMARY(CONTRATS), RH]),
+      [BASE]: json(CONTRATS),
+      [LIST]: json(page(['indexed', 'indexed'])),
+      [MEMBERS]: json(KB_MEMBERS),
+      [UPLOAD]: (call) => neverAnswered(call),
+    })
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
+    await screen.findByRole('table', { name: 'Documents' })
+    await userEvent.upload(screen.getByLabelText('Choisir des fichiers'), [
+      pdf('a.pdf'),
+      pdf('b.pdf'),
+      pdf('c.pdf'),
+    ])
+    await vi.waitFor(() => expect(callsTo(spy, UPLOAD)).toHaveLength(2))
+
+    const back = screen.getByRole('button', { name: 'Retour à mes bases' })
+    await userEvent.click(back)
+
+    const dialog = screen.getByRole('alertdialog', { name: 'Dépôts en cours' })
+    expect(dialog).toHaveAccessibleDescription(LEAVE_WARNING)
+    expect(dialog).toHaveTextContent(LEAVE_WARNING)
+    // « Rester » is the default: it has the focus.
+    expect(within(dialog).getByRole('button', { name: 'Rester' })).toHaveFocus()
+    expect(within(dialog).getByRole('button', { name: 'Quitter quand même' })).toBeInTheDocument()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Rester' }))
+
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Contrats' })).toBeInTheDocument()
+    expect(back).toHaveFocus()
+    expect(callsTo(spy, UPLOAD).every((c) => c.signal?.aborted === false)).toBe(true)
+    expect(resultTexts()).toContain("c.pdf : en attente d'envoi.")
+
+    await userEvent.click(back)
+    await userEvent.click(screen.getByRole('button', { name: 'Quitter quand même' }))
+
+    expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Contrats' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    // The transfers in progress are cancelled, the queued file is never sent.
+    expect(callsTo(spy, UPLOAD).map((c) => c.signal?.aborted)).toEqual([true, true])
+    expect(callsTo(spy, UPLOAD)).toHaveLength(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('Échap = Rester, focus rendu au bouton', async () => {
+    const spy = mockFetch({
+      'GET /api/knowledge-bases': json([SUMMARY(CONTRATS), RH]),
+      [BASE]: json(CONTRATS),
+      [LIST]: json(page(['indexed', 'indexed'])),
+      [MEMBERS]: json(KB_MEMBERS),
+      [UPLOAD]: (call) => neverAnswered(call),
+    })
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
+    await screen.findByRole('table', { name: 'Documents' })
+    await userEvent.upload(screen.getByLabelText('Choisir des fichiers'), [pdf('a.pdf')])
+    await vi.waitFor(() => expect(callsTo(spy, UPLOAD)).toHaveLength(1))
+
+    const back = screen.getByRole('button', { name: 'Retour à mes bases' })
+    back.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(screen.getByRole('button', { name: 'Rester' })).toHaveFocus()
+
+    await userEvent.keyboard('{Escape}')
+
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Contrats' })).toBeInTheDocument()
+    expect(back).toHaveFocus()
+    expect(callsTo(spy, UPLOAD)[0].signal?.aborted).toBe(false)
+  })
+
+  it('aucune confirmation sans transfert en cours', async () => {
+    const created = doc('doc-c', 'Contrat-C.pdf', 'pending')
+    mockFetch({
+      'GET /api/knowledge-bases': json([SUMMARY(CONTRATS), RH]),
+      [BASE]: json(CONTRATS),
+      [LIST]: json(page(['indexed', 'indexed'])),
+      [MEMBERS]: json(KB_MEMBERS),
+      [UPLOAD]: json(created, 201),
+    })
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
+    await screen.findByRole('table', { name: 'Documents' })
+    // An upload over: the files are with the server, nothing to lose.
+    await userEvent.upload(screen.getByLabelText('Choisir des fichiers'), [pdf('Contrat-C.pdf')])
+    await screen.findByRole('status', { name: 'Bilan du dépôt' })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retour à mes bases' }))
+
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
+  })
+
+  it("après retrait de soi : liste et message dédié, sans message d'erreur", async () => {
+    // T084: Carole, one of the two Owners of « Contrats », removes her own membership.
+    const spy = mockFetch({
+      'GET /api/knowledge-bases': [json([SUMMARY(CONTRATS), RH]), json([RH])],
+      [BASE]: json(CONTRATS),
+      [LIST]: json(page(['indexed', 'indexed'])),
+      [MEMBERS]: json([MEMBER('Alice', 'owner'), MEMBER('Carole', 'owner')]),
+      'DELETE /api/knowledge-bases/kb-contrats/members/u-carole': noContent(),
+    })
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
+    await screen.findByRole('table', { name: 'Membres de la base' })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retirer Carole de la base' }))
+    const confirm = screen.getByRole('alertdialog', { name: 'Quitter la base Contrats' })
+    expect(confirm).toHaveTextContent(
+      "Vous allez quitter la base « Contrats ». Vous n'y aurez plus accès, sauf si un Propriétaire de base vous y ajoute à nouveau.",
+    )
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Quitter la base' }))
+
+    expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Base quittée' })).toHaveTextContent(
+      'Vous avez quitté la base « Contrats ».',
+    )
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(messageFor('not_a_knowledge_base_member'))).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Contrats' })).not.toBeInTheDocument()
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Contrats' })).not.toBeInTheDocument(),
+    )
+    // Neither the base nor its members are read again after leaving it.
+    expect(callsTo(spy, BASE)).toHaveLength(1)
+    expect(callsTo(spy, MEMBERS)).toHaveLength(1)
+
+    // Opening another base clears the message.
+    vi.restoreAllMocks()
+    mockFetch({
+      'GET /api/knowledge-bases/kb-rh': json({
+        ...RH,
+        created_at: '2026-12-01T09:00:00Z',
+        permissions: ['kb:read'],
+      }),
+      'GET /api/knowledge-bases/kb-rh/documents': json(pageOf([])),
+      'GET /api/knowledge-bases/kb-rh/members': json(KB_MEMBERS),
+      'GET /api/knowledge-bases': json([RH]),
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'RH' }))
+    await screen.findByText('Aucun document dans cette base.')
+    await userEvent.click(screen.getByRole('button', { name: 'Retour à mes bases' }))
+    expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: 'Base quittée' })).not.toBeInTheDocument()
   })
 
   it("base introuvable à l'ouverture : message, retour à la liste", async () => {

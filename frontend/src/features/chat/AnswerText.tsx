@@ -5,7 +5,8 @@ interface Props {
   text: string
   /** The numbers of the verified citations: a marker `[n]` among them refers to citation n. */
   citationNumbers?: readonly number[]
-  onCite?: (n: number) => void
+  /** `marker`: the button activated, which gets the focus back when the citation closes (T085). */
+  onCite?: (n: number, marker: HTMLButtonElement) => void
 }
 
 /** One marker per citation once verified (`[1][2]`, plan « Note après T049 »). */
@@ -24,7 +25,7 @@ export function AnswerText({ text, citationNumbers = [], onCite }: Props) {
 function withMarkers(
   text: string,
   numbers: readonly number[],
-  onCite: ((n: number) => void) | undefined,
+  onCite: ((n: number, marker: HTMLButtonElement) => void) | undefined,
 ): ReactNode[] {
   if (onCite === undefined || numbers.length === 0) return [text]
   const parts: ReactNode[] = []
@@ -38,7 +39,7 @@ function withMarkers(
         key={match.index}
         type="button"
         aria-label={`Ouvrir la citation ${n}`}
-        onClick={() => onCite(n)}
+        onClick={(e) => onCite(n, e.currentTarget)}
         className="mx-0.5 rounded px-0.5 align-super text-xs font-medium text-indigo-700 underline decoration-dotted hover:bg-indigo-50 focus:outline-indigo-500"
       >
         {match[0]}

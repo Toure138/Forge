@@ -59,22 +59,32 @@ const DETAIL = (level: KnowledgeBaseLevel): KnowledgeBaseDetail => ({
   permissions: OWNER,
 })
 
+/** `me`: the signed-in user; by default someone who is not in the lists of these tests. */
 function renderSection(
   permissions: KnowledgeBasePermission[],
   level: KnowledgeBaseLevel = 'standard',
+  me = 'u-someone',
 ) {
   const onChanged = vi.fn()
+  const onLeft = vi.fn()
   const view = render(
     <MembersSection
       orgId="org-acme"
       kbId="kb-rh"
+      baseName="RH"
       level={level}
       permissions={permissions}
+      currentUserId={me}
       onChanged={onChanged}
+      onLeft={onLeft}
     />,
   )
-  return { ...view, onChanged }
+  return { ...view, onChanged, onLeft }
 }
+
+const SELF_WARNING =
+  "Vous allez quitter la base « RH ». Vous n'y aurez plus accès, sauf si un Propriétaire de base vous y ajoute à nouveau."
+
 
 const table = () => screen.getByRole('table', { name: 'Membres de la base' })
 const row = (name: string) => within(table()).getByRole('row', { name: new RegExp(name) })
@@ -237,6 +247,92 @@ describe('MembersSection', () => {
     )
     expect(row('Alice')).toBeInTheDocument()
     expect(onChanged).not.toHaveBeenCalled()
+  })
+
+  it('retrait de soi : confirmation propre', async () => {
+    // T084: Alice, Owner of the base, removes her own membership (another Owner remains).
+    const spy = mockFetch({
+      [MEMBERS]: json([ALICE, { ...BOB, role: 'owner' }]),
+      [`DELETE ${BASE}/members/u-alice`]: noContent(),
+    })
+    const { onChanged, onLeft } = renderSection(OWNER, 'standard', 'u-alice')
+    await screen.findByRole('table', { name: 'Membres de la base' })
+
+    await userEvent.click(within(row('Alice')).getByRole('button', { name: 'Retirer Alice de la base' }))
+
+    const confirm = screen.getByRole('alertdialog', { name: 'Quitter la base RH' })
+    expect(confirm).toHaveTextContent(SELF_WARNING)
+    expect(confirm).not.toHaveTextContent('perdra immédiatement son accès')
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(callsTo(spy, `DELETE ${BASE}/members/u-alice`)).toHaveLength(0)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retirer Alice de la base' }))
+    await userEvent.click(
+      within(screen.getByRole('alertdialog', { name: 'Quitter la base RH' })).getByRole('button', {
+        name: 'Quitter la base',
+      }),
+    )
+
+    await vi.waitFor(() => expect(onLeft).toHaveBeenCalledTimes(1))
+    const [removal] = callsTo(spy, `DELETE ${BASE}/members/u-alice`)
+    expect(removal.headers.get('X-CSRF-Token')).toBe('csrf-alice')
+    // The base is no longer mine: nothing of it is read again, no error is shown.
+    expect(callsTo(spy, MEMBERS)).toHaveLength(1)
+    expect(onChanged).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('retrait de soi refusé : message du refus, la base reste ouverte', async () => {
+    const spy = mockFetch({
+      [MEMBERS]: json([ALICE, BOB]),
+      [`DELETE ${BASE}/members/u-alice`]: apiError(409, 'last_knowledge_base_owner'),
+    })
+    const { onChanged, onLeft } = renderSection(OWNER, 'standard', 'u-alice')
+    await screen.findByRole('table', { name: 'Membres de la base' })
+
+    await userEvent.click(within(row('Alice')).getByRole('button', { name: 'Retirer Alice de la base' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Quitter la base' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      messageFor('last_knowledge_base_owner'),
+    )
+    expect(screen.queryByText('Raw server message.')).not.toBeInTheDocument()
+    await vi.waitFor(() => expect(callsTo(spy, MEMBERS)).toHaveLength(2))
+    expect(row('Alice')).toBeInTheDocument()
+    expect(onLeft).not.toHaveBeenCalled()
+    expect(onChanged).not.toHaveBeenCalled()
+  })
+
+  it("retrait d'un autre membre : inchangé", async () => {
+    // Alice is the signed-in user; removing Carole is the usual removal.
+    const spy = mockFetch({
+      [MEMBERS]: [json([ALICE, CAROLE]), json([ALICE])],
+      [`DELETE ${BASE}/members/u-carole`]: noContent(),
+    })
+    const { onChanged, onLeft } = renderSection(OWNER, 'standard', 'u-alice')
+    await screen.findByRole('table', { name: 'Membres de la base' })
+
+    await userEvent.click(
+      within(row('Carole')).getByRole('button', { name: 'Retirer Carole de la base' }),
+    )
+    const confirm = screen.getByRole('alertdialog', { name: 'Retirer Carole de la base' })
+    expect(confirm).toHaveTextContent(
+      'Carole perdra immédiatement son accès aux documents de la base.',
+    )
+    expect(confirm).not.toHaveTextContent('Vous allez quitter')
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Confirmer le retrait' }))
+
+    await vi.waitFor(() =>
+      expect(within(table()).queryByRole('row', { name: /Carole/ })).not.toBeInTheDocument(),
+    )
+    expect(callsTo(spy, `DELETE ${BASE}/members/u-carole`)).toHaveLength(1)
+    expect(callsTo(spy, MEMBERS)).toHaveLength(2)
+    expect(screen.getByRole('status', { name: 'Membres' })).toHaveTextContent(
+      'Carole a été retiré de la base.',
+    )
+    expect(onChanged).toHaveBeenCalledTimes(1)
+    expect(onLeft).not.toHaveBeenCalled()
   })
 
   it('changement de niveau confirmé', async () => {
