@@ -7,7 +7,7 @@ Légende :
 - Chaque tâche suit le TDD (constitution II) : **1.** écrire les tests listés sous « Tests d'abord » ; **2.** les lancer et les voir échouer pour la bonne raison ; **3.** écrire le code ; **4.** tests verts, puis `ruff format`, `ruff check`, `mypy` (ou `pnpm lint`, `pnpm typecheck`, `pnpm test`) ; **5.** cocher. Quand un test est une garde (introspection, analyse de code, isolation déjà assurée par le RLS, matrice sur des routes existantes), on le voit d'abord échouer sur un cas négatif synthétique ou par une mutation temporaire, notée dans le Journal.
 - Sous-agent : `backend-engineer`, `agent-engineer`, `frontend-engineer`, ou « orchestrateur » pour les tâches `docs`, les pointes qui demandent l'accord de l'utilisateur et les vérifications réelles (cf. `/spec-implement`).
 - Tous les chemins backend sont relatifs à `backend/`, tous les chemins frontend à `frontend/`, sauf mention contraire (`../` = racine du dépôt).
-- Références : [spec.md](spec.md), [plan.md](plan.md), [ADR-0005](../../docs/adr/0005-ingestion-stockage-et-conversations.md) (**proposé**), [ADR-0002](../../docs/adr/0002-architecture-rag-multi-organisations.md), [ADR-0003](../../docs/adr/0003-persistance-et-contexte-de-securite.md), [ADR-0004](../../docs/adr/0004-passerelle-modeles.md).
+- Références : [spec.md](spec.md), [plan.md](plan.md), [ADR-0005](../../docs/adr/0005-ingestion-stockage-et-conversations.md) (**accepté** le 2026-12-10, à la revue), [ADR-0002](../../docs/adr/0002-architecture-rag-multi-organisations.md), [ADR-0003](../../docs/adr/0003-persistance-et-contexte-de-securite.md), [ADR-0004](../../docs/adr/0004-passerelle-modeles.md).
 
 **Conventions héritées des specs 001 et 003** (Journaux de [001](../001-organisations-auth-rbac/tasks.md) et [003](../003-passerelle-modeles/tasks.md)), à respecter dans toutes les tâches :
 
@@ -732,6 +732,52 @@ Objectif : le corpus entièrement fictif et recensé, le worker lancé par la co
   - Fin : l'utilisateur valide ; la spec peut passer en `review`.
 
 - [x] **Fin de phase 12** : `.\scripts\check.ps1` vert de bout en bout, `RUN_INFRA=1` vert, AC-89 vert, contrôle manuel validé.
+
+---
+
+## Phase 13 : Suites de la revue (2026-12-10)
+
+Objectif : lever la seule réserve de `review.md` (P1, base `forge` locale) et faire les cinq améliorations d'interface en suspens, à la demande de l'utilisateur (« Les faire maintenant »), avant le passage en `done`. Aucune ne change un critère d'acceptation ; chacune a ses tests. Ordre : T082 (orchestrateur) ; T083 à T086 (frontend, séquentielles : fichiers voisins de `features/knowledge-bases/` et du chat) ; T087 (backend puis frontend, contrat API).
+
+- [ ] **T082** `infra` — Réparer la base `forge` locale (P1 de `review.md`)
+  - Sous-agent : orchestrateur, avec l'utilisateur (Docker Desktop démarré par lui) · Dépend de : — · Couvre : « Fin de phase 2 »
+  - Décision de l'utilisateur (2026-12-10) : `alembic downgrade 0004` puis `alembic upgrade head` sur `forge` (les conversations de `forge`, fictives, issues de T081, sont perdues ; organisation, utilisateurs, bases et documents restent).
+  - Étapes : lire d'abord, en lecture seule, les définitions de `ck_conversation_messages_citations` et `ck_conversation_messages_partial_access` dans `forge` et `forge_test` (`pg_get_constraintdef`, aucun contenu de table) ; si elles diffèrent, downgrade puis upgrade ; comparer ensuite les schémas `forge` et `forge_test` (`pg_dump --schema-only`, sans données) : identiques.
+  - Fichiers : Journal ; « Fin de phase 2 » cochée.
+  - Fin : schémas identiques, `alembic current` = `0005`.
+
+- [ ] **T083** `frontend` — Avertir avant de quitter pendant un dépôt (review.md, point UX 1 ; T062 (a), T065 (d))
+  - Sous-agent : `frontend-engineer` · Dépend de : —
+  - Comportement : tant qu'au moins un transfert de `UploadZone` est en cours, (1) fermer ou recharger l'onglet déclenche l'avertissement natif du navigateur (`beforeunload`), retiré dès que plus rien n'est en cours ; (2) « Retour à mes bases » (et tout changement d'onglet de l'application qui démonte la vue) demande une confirmation accessible : « Des dépôts sont en cours. Quitter maintenant annule les fichiers qui ne sont pas encore envoyés. » avec « Rester » (par défaut, focus) et « Quitter quand même ». Les fichiers déjà acceptés par le serveur ne sont pas concernés.
+  - Tests d'abord (`UploadZone.test.tsx`, `KnowledgeBaseView.test.tsx`) : « avertissement beforeunload pendant un transfert, retiré à la fin » ; « Retour à mes bases pendant un transfert : confirmation, Rester garde la vue, Quitter revient à la liste » ; « aucun avertissement sans transfert en cours » ; « Échap = Rester, focus rendu au bouton ».
+  - Fin : verts ; `pnpm lint`, `pnpm build`.
+
+- [ ] **T084** `frontend` — Se retirer soi-même d'une base : avertissement et message dédié (review.md, point UX 2 ; T065 (c))
+  - Sous-agent : `frontend-engineer` · Dépend de : T083
+  - Comportement : dans `MembersSection`, retirer **sa propre** adhésion affiche une confirmation propre (« Vous allez quitter la base « nom ». Vous n'y aurez plus accès, sauf si un Propriétaire de base vous y ajoute à nouveau. ») ; après succès, retour à « Mes bases » avec le message « Vous avez quitté la base « nom ». » (en texte React, zone `status`), au lieu de « Cette base de connaissances est introuvable… ».
+  - Tests d'abord (`MembersSection.test.tsx`, `KnowledgeBaseView.test.tsx` ou `KnowledgeBasesPanel.test.tsx`) : « retrait de soi : confirmation propre » ; « après retrait de soi : liste et message dédié, sans message d'erreur » ; « retrait d'un autre membre : inchangé ».
+  - Fin : verts.
+
+- [ ] **T085** `frontend` — Focus sur la citation ouverte (review.md, point UX 3 ; T068 (b))
+  - Sous-agent : `frontend-engineer` · Dépend de : T084
+  - Comportement : activer un marqueur `[n]` ouvre la citation **et y amène le focus** (titre de la citation, `tabIndex={-1}`) ; la fermer rend le focus au marqueur activé.
+  - Tests d'abord (tests du chat RAG existants) : « activer [n] place le focus sur la citation ouverte » ; « fermer la citation rend le focus au marqueur ».
+  - Fin : verts.
+
+- [ ] **T086** `frontend` — Masquer l'agent `rag` sans `knowledge_bases:use` (review.md, point UX 4 ; T068 (a))
+  - Sous-agent : `frontend-engineer` · Dépend de : T085
+  - Comportement : le sélecteur d'agent ne propose pas `rag` quand les permissions de l'organisation active ne contiennent pas `knowledge_bases:use` (permission, jamais nom de rôle) ; une conversation `rag` existante n'est pas ouverte dans ce cas. Le serveur reste la seule protection (refus inchangés).
+  - Tests d'abord : « sans knowledge_bases:use, rag absent du sélecteur » ; « avec knowledge_bases:use, rag présent » ; « assistant toujours présent ».
+  - Fin : verts.
+
+- [ ] **T087** `backend` puis `frontend` — Noms des personnes concernées dans le journal d'audit (review.md, point UX 5 ; T070 (b))
+  - Sous-agent : `backend-engineer` puis `frontend-engineer` · Dépend de : T086 (frontend)
+  - Comportement : la lecture du journal d'audit joint le nom (et l'adresse, comme pour l'auteur) de chaque personne désignée par un `user_id` des métadonnées d'une entrée (membre de base ajouté, retiré, changé de rôle, perte d'adhésion, Propriétaire désigné, base sans Propriétaire), **de la même façon que pour l'auteur** ; une personne introuvable garde son identifiant. L'interface affiche le nom (texte React), l'identifiant en repli. Aucun nom de document ni contenu n'est ajouté (FR-67 inchangée).
+  - Tests d'abord : backend (tests de la route d'audit) : « personne concernée nommée », « personne introuvable : identifiant seul », « aucune personne d'une autre organisation lisible au-delà de ce que montre déjà l'auteur », « entrée de document inchangée (identifiants, type, taille) » ; frontend (`AuditLogPanel.test.tsx`) : « nom de la personne concernée affiché, identifiant en repli ».
+  - Contrat : schéma Pydantic d'audit et `frontend/src/lib/api.ts` dans la même tâche.
+  - Fin : verts ; `check.ps1` vert.
+
+- [ ] **Fin de phase 13** : `.\scripts\check.ps1` vert ; la spec passe en `done`.
 
 ---
 

@@ -1,6 +1,6 @@
 # Plan technique : spec 004 — Bases de connaissances, dépôt sécurisé, indexation locale et RAG v1 avec citations
 
-> Le comment. Écrit après validation de `spec.md` (décisions Q1 à Q5 intégrées, aucun marqueur). Décisions structurantes : [ADR-0002](../../docs/adr/0002-architecture-rag-multi-organisations.md) (accepté), [ADR-0003](../../docs/adr/0003-persistance-et-contexte-de-securite.md) (accepté), [ADR-0004](../../docs/adr/0004-passerelle-modeles.md) (accepté) et [ADR-0005](../../docs/adr/0005-ingestion-stockage-et-conversations.md) (**proposé** : l'utilisateur a délégué l'implémentation, mais l'acceptation formelle de l'ADR se fait à la relecture de ce plan).
+> Le comment. Écrit après validation de `spec.md` (décisions Q1 à Q5 intégrées, aucun marqueur). Décisions structurantes : [ADR-0002](../../docs/adr/0002-architecture-rag-multi-organisations.md) (accepté), [ADR-0003](../../docs/adr/0003-persistance-et-contexte-de-securite.md) (accepté), [ADR-0004](../../docs/adr/0004-passerelle-modeles.md) (accepté) et [ADR-0005](../../docs/adr/0005-ingestion-stockage-et-conversations.md) (**accepté** le 2026-12-10, à la revue de la spec 004 ; proposé jusque-là).
 >
 > Branche `feat/004-bases-de-connaissances`, partie de la spec 003 (en revue). Versions vérifiées le 2026-11-30 sur PyPI, sur l'index CPU de PyTorch et sur Hugging Face, ou dans l'environnement installé ; **rien n'a été installé**.
 >

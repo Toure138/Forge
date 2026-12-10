@@ -1,8 +1,8 @@
 # ADR-0005 : Ingestion des documents, stockage des originaux et persistance des conversations
 
-- **Statut** : proposé (à accepter à la relecture du plan de la spec 004)
+- **Statut** : accepté (2026-12-10, à la revue de la spec 004, décision de l'utilisateur)
 - **Date** : 2026-11-30 ; **amendé le 2026-12-01** après la pointe technique T001 (décision 6, décision 2 précisée), à la demande de l'utilisateur ; **complété le 2026-12-10** (T078) : versions résolues, mesures de T001 et T002, décision sur le repli, résultats de la vérification 5 bis
-- **Proposition (2026-12-10)** : passer cet ADR à « accepté » à la revue de la spec 004 (`/spec-verify 004`). Les phases 1 à 11 sont implémentées selon ses décisions, avec les précisions de la section « Résultats de la pointe et de l'implémentation ». Le changement de statut reste une décision de l'utilisateur (RP19 de `tasks.md`) ; il n'est pas fait ici.
+- **Acceptation (2026-12-10)** : proposé le 2026-12-10 (T078), accepté par l'utilisateur à la revue de la spec 004 (`/spec-verify 004`). Les phases 1 à 12 sont implémentées selon ses décisions, avec les précisions de la section « Résultats de la pointe et de l'implémentation » ; les vérifications réelles de T080 les confirment.
 - **Spec liée** : specs/004-bases-de-connaissances
 - **Précise** : ADR-0002 (D5, D6, D7, D8, D14) et ADR-0003 (persistance des conversations, laissée ouverte). Ne remet en cause aucune décision de l'ADR-0002, sauf un point de D6 : la file de tâches n'est **pas** procrastinate (la bibliothèque y était « visée, à confirmer dans la spec »).
 
