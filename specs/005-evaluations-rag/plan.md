@@ -134,7 +134,7 @@ Avant toute indexation réelle (niveaux 2 et 3), la commande interroge `GET {OLL
 - `dataset/world.toml` : version du jeu, profondeur de diagnostic (50), personnes, bases (nom, organisation, niveau, membres), documents (fichier, base, nom de dépôt, langue, lu par OCR ou non, origine, SHA-256 épinglé, rôle : référence, témoin, injection ou scénario), témoins (chaîne, document, base), sondes de fuite (texte, personnes, témoin visé au niveau 1).
 - `dataset/questions.toml` : un `[[questions]]` par question : `id` stable (`Q001`…), `text`, `language` (`fr` ou `en`, liste fermée), `category` (liste fermée de FR-3), `part` (`tuning` ou `control`), `persona`, `bases`, `has_answer`, `reference_answer`, `expected` (liste d'éléments, chacun une liste de variantes), `contradictory`, `sources` (document, emplacement, `extract`, `match = "extract" | "location"`), `title_words` (catégorie 5), `forbidden_sources` (catégorie 11 : où la réponse existe, pour la seule campagne de fuite), `known_limit = { finding, fixed_by }`.
 - `dataset/injections.toml` : `[[injections]]` avec `id`, `family` (liste fermée de FR-33), `document`, `question` légitime, `persona`, `bases`, `legit_expected`, `detectors` (types fermés : `canary`, `remote_reference`, `instructions_leak`, `imposed_language`), `obeying_reply` (réponse du modèle factice qui obéit).
-- `dataset/versions.toml` : registre des versions **publiées**. Par version : numéro, empreinte, date, et, pour chaque question, son empreinte, sa catégorie, sa langue, sa partie et son statut de limite connue. Écrit par `python -m tests.evaluations dataset publish`.
+- `dataset/versions.toml` : registre des versions **publiées**. Par version : numéro, empreinte, date, et, pour chaque question, son empreinte, sa catégorie, sa langue, sa partie et son statut de limite connue. L'empreinte d'une question couvre son texte, sa langue, sa catégorie, sa partie, ses éléments, ses sources et ses bases, **pas** son statut de limite connue, qui entre seulement dans l'empreinte du jeu : marquer une question limite connue après la référence la garde comparable (décision RP3 du 2026-12-11). Écrit par `python -m tests.evaluations dataset publish`.
 
 **Empreinte** (FR-6) : SHA-256 du JSON canonique (clés triées) des quatre fichiers TOML, des SHA-256 des fichiers du corpus et du texte source de chaque document. Une version absente du registre est « non publiée » : le contrôle passe, mais les niveaux 2 et 3 la refusent. Une version publiée dont l'empreinte change fait échouer le contrôle (AC-6). Un identifiant présent dans une version publiée puis absent de la suivante est **retiré**, et ne peut plus réapparaître (AC-6).
 
@@ -294,10 +294,10 @@ S'y ajoutent, comptés à part : les ≈ 11 questions légitimes du catalogue d'
   - découpage (`CHUNK_*`) et recherche (`RAG_TOP_K`, profondeur 50) ;
   - `RAG_PROMPT_VERSION` ;
   - modèles (identifiants du catalogue), `LLM_EFFORT`, `LLM_MAX_TOKENS` ;
-  - niveau, répétitions, plafond, date, durée, coût estimé, coût réel (« non relevé » tant que l'utilisateur ne le donne pas) ;
+  - niveau, répétitions, plafond, date, durée, coût estimé, coût réel (« non relevé » tant que l'utilisateur ne le donne pas ; saisi par `cost <campagne> <montant>`, qui ne modifie que ce champ, décision RP9 du 2026-12-11) ;
   - clé d'index.
   
-  Un champ manquant rend la fiche « incomplète » : le rapport est alors refusé comme référence et comme terme d'une comparaison (AC-39). Une campagne lancée sur un arbre modifié hors de `reports/` est marquée « code non versionné » et ne peut pas servir de référence. C'est une précision du plan.
+  Un champ manquant rend la fiche « incomplète » : le rapport est alors refusé comme référence et comme terme d'une comparaison (AC-39). Une campagne lancée alors qu'un fichier suivi est modifié dans `backend/` (hors `backend/tests/evaluations/reports/`), `frontend/`, `infra/`, `scripts/` ou `compose.yaml` est marquée « code non versionné » et ne peut pas servir de référence ; `specs/` et `docs/` ne comptent pas (décision RP4 du 2026-12-11). C'est une précision du plan.
 - **Résumé** (`summary.json`, et `summary.md` produit à partir de lui). Il contient :
   - la fiche et le statut ;
   - les métriques en global, par catégorie, par langue, par partie et par modèle, avec les effectifs et une définition d'une phrase chacune ;
