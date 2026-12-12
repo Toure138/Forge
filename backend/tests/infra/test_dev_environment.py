@@ -37,12 +37,18 @@ SMOKE_VOLUME = f"{SMOKE_PROJECT}_pgdata"
 DEV_PROJECT = "forge"
 
 DEV_SCRIPT = REPO_ROOT / "scripts" / "dev.ps1"
+CHECK_SCRIPT = REPO_ROOT / "scripts" / "check.ps1"
 DB_RESET_SCRIPT = REPO_ROOT / "scripts" / "db-reset.ps1"
 
 # Spec 004 (T003): roles and extension script, replayed by dev.ps1 and check.ps1. The smoke
 # project gets a dummy worker password, never the developer's one.
 KB_ROLES_SCRIPT = "/docker-entrypoint-initdb.d/20-knowledge-bases.sql"
 SMOKE_WORKER_PASSWORD = "change-me-smoke-worker"
+
+# Spec 005 (T001, ADR-0006 decision 6): the database of the evaluation campaigns, created by an
+# idempotent script replayed by dev.ps1 and check.ps1 right after the roles script.
+EVAL_DB_SCRIPT = "/docker-entrypoint-initdb.d/30-evaluations.sql"
+EVAL_DATABASE = "forge_eval"
 
 COMMAND_TIMEOUT_S = 300
 
@@ -329,7 +335,7 @@ def test_db_up_creates_and_migrates_database(smoke: SmokeProject) -> None:
         "forge_self_reader",
         "forge_worker",
     ]
-    assert [d[0] for d in databases] == ["forge", "forge_test"]
+    assert [d[0] for d in databases] == ["forge", EVAL_DATABASE, "forge_test"]
 
 
 @pytest.mark.infra
@@ -478,7 +484,8 @@ def test_knowledge_base_roles_script_is_idempotent(smoke: SmokeProject) -> None:
     assert_knowledge_base_roles(smoke, SMOKE_WORKER_PASSWORD)
 
     # A volume created before spec 004: no worker roles, no extension (nothing depends on them
-    # before the migrations run).
+    # before the migrations run), and no evaluation database either (spec 005).
+    superuser_sql(smoke, "postgres", f"DROP DATABASE {EVAL_DATABASE}")
     for database in ("forge", "forge_test"):
         superuser_sql(smoke, database, "DROP EXTENSION vector")
     superuser_sql(
@@ -523,6 +530,80 @@ def test_dev_script_names_a_missing_worker_password(smoke: SmokeProject) -> None
     assert not smoke.container_id()
 
 
+# --- Spec 005, T001: the evaluation database forge_eval -------------------------------------
+
+
+def replay_evaluation_database_script(smoke: SmokeProject) -> Result:
+    """Exactly the replay of dev.ps1 and check.ps1."""
+    return smoke.compose(
+        "exec", "-T", "db", "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1",
+        "-f", EVAL_DB_SCRIPT,
+    )  # fmt: skip
+
+
+def app_session(smoke: SmokeProject, database: str) -> tuple[str, str]:
+    """(current_user, current_database()) of a forge_app session on the smoke server."""
+    url = make_url(smoke.app_url).set(database=database).render_as_string(hide_password=False)
+    with psycopg.connect(libpq_url(url), connect_timeout=5) as conn:
+        row = conn.execute("SELECT current_user, current_database()").fetchone()
+    assert row is not None
+    return row[0], row[1]
+
+
+def assert_evaluation_database(smoke: SmokeProject, worker_password: str) -> None:
+    owner = superuser_sql(
+        smoke,
+        "postgres",
+        f"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{EVAL_DATABASE}'",
+    )
+    assert owner == "forge_owner", f"{EVAL_DATABASE} missing or owned by {owner!r}"
+    extension = superuser_sql(
+        smoke,
+        EVAL_DATABASE,
+        """
+        SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+        WHERE e.extname = 'vector'
+        """,
+    )
+    assert extension == "public"
+    # Created, never migrated by the script: the evaluation command migrates it (T034).
+    tables = superuser_sql(
+        smoke, EVAL_DATABASE, "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"
+    )
+    assert tables == "0"
+    assert worker_session(EVAL_DATABASE, worker_password) == ("forge_worker", EVAL_DATABASE)
+    assert app_session(smoke, EVAL_DATABASE) == ("forge_app", EVAL_DATABASE)
+
+
+@pytest.mark.infra
+def test_evaluation_database_script_is_idempotent(smoke: SmokeProject) -> None:
+    """FR-12, ADR-0006 decision 6: the script creates forge_eval (owner forge_owner, vector
+    extension, forge_worker and forge_app can connect) on a fresh volume (image entrypoint), on a
+    volume that predates spec 005 (replayed by dev.ps1), and can be replayed again without error;
+    the developer's data is kept."""
+    # Fresh volume: the image's entrypoint runs 10-…, 20-… then 30-… (no migration yet).
+    up = smoke.compose("up", "-d", "--wait", "db")
+    assert up.returncode == 0, up.output
+    assert_evaluation_database(smoke, SMOKE_WORKER_PASSWORD)
+
+    # A volume created before spec 005: no evaluation database.
+    superuser_sql(smoke, "postgres", f"DROP DATABASE {EVAL_DATABASE}")
+
+    # dev.ps1 replays the script (after the roles script), then migrates `forge` only.
+    start_database_like_dev_ps1(smoke)
+    assert_evaluation_database(smoke, SMOKE_WORKER_PASSWORD)
+    assert_migrated_to_head(smoke)
+    org = smoke.create_organization("Kept Org")
+
+    # Replayed twice more, exactly as check.ps1 does: no error, same state, data kept.
+    for _ in range(2):
+        again = replay_evaluation_database_script(smoke)
+        assert again.returncode == 0, again.output
+        assert "ERROR" not in again.output
+        assert_evaluation_database(smoke, SMOKE_WORKER_PASSWORD)
+    assert smoke.organization_exists(org)
+
+
 # --- Spec 004, T072: the embedding service and the worker windows (static reading of dev.ps1) ----
 #
 # The windows opened by `Start-Process` cannot be driven by a test (plan R17): these tests read the
@@ -533,12 +614,17 @@ EMBEDDING_SERVICE_COMMAND = "uv run python -m app.ingestion.embedding_service"
 MODELS_CHECK_COMMAND = "uv run python -m app.ingestion.local_models check"
 MODELS_DOWNLOAD_COMMAND = "uv run python -m app.ingestion.local_models download"
 ROLES_REPLAY = f"docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 -f {KB_ROLES_SCRIPT}"
+EVAL_REPLAY = f"docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 -f {EVAL_DB_SCRIPT}"
+
+
+def script_code(script: Path) -> list[str]:
+    """A script, line by line, comment lines blanked (an index is still a line number)."""
+    lines = script.read_text(encoding="utf-8").splitlines()
+    return ["" if line.lstrip().startswith("#") else line.rstrip() for line in lines]
 
 
 def dev_script_code() -> list[str]:
-    """dev.ps1, line by line, comment lines blanked (an index is still a line number)."""
-    lines = DEV_SCRIPT.read_text(encoding="utf-8").splitlines()
-    return ["" if line.lstrip().startswith("#") else line.rstrip() for line in lines]
+    return script_code(DEV_SCRIPT)
 
 
 def windows(code: list[str]) -> list[tuple[int, str]]:
@@ -612,11 +698,44 @@ def test_dev_script_db_only_does_not_start_worker() -> None:
     assert all(index > stop for index, _ in windows(code))
 
 
+def test_dev_and_check_scripts_replay_the_evaluation_database_script() -> None:
+    """Spec 005, T001 (FR-12, ADR-0006 decision 6, RP7): dev.ps1 and check.ps1 replay
+    30-evaluations.sql with ON_ERROR_STOP=1, right after the roles script (no other command in
+    between), before the migrations (dev.ps1, inside -DbOnly) or before pytest (check.ps1), and
+    say clearly when it fails."""
+    next_step = {DEV_SCRIPT: "uv run alembic upgrade head", CHECK_SCRIPT: "uv run pytest"}
+    for script, step in next_step.items():
+        code = script_code(script)
+        replays = lines_with(code, EVAL_DB_SCRIPT)
+        assert len(replays) == 1, f"{script.name} must replay {EVAL_DB_SCRIPT} once: {replays}"
+        [replay] = replays
+        assert code[replay].strip() == EVAL_REPLAY, code[replay]
+
+        [roles] = lines_with(code, ROLES_REPLAY)
+        assert roles < replay, f"{script.name}: the evaluation script runs before the roles one"
+        commands = ("docker ", "psql ", "uv run", "pnpm ")
+        between = [line for line in code[roles + 1 : replay] if any(c in line for c in commands)]
+        assert between == [], f"{script.name}: not right after the roles script: {between}"
+        assert replay < lines_with(code, step)[0], f"{script.name}: replayed after `{step}`"
+
+        # A failure names the script, under a condition on the exit code.
+        messages = [
+            i
+            for i in lines_with(code, "30-evaluations.sql")
+            if i > replay and ("Write-Host" in code[i] or "Stop-Dev" in code[i])
+        ]
+        assert messages, f"{script.name}: no message when the evaluation script fails"
+        assert any("-ne 0" in line for line in code[replay : messages[0]]), "not conditional"
+
+    assert lines_with(dev_script_code(), EVAL_REPLAY)[0] < db_only_exit(dev_script_code())
+
+
 STATIC_TESTS = frozenset(
     {
         "test_dev_script_starts_the_worker",
         "test_dev_script_starts_the_embedding_service",
         "test_dev_script_db_only_does_not_start_worker",
+        "test_dev_and_check_scripts_replay_the_evaluation_database_script",
         "test_only_static_readings_are_unmarked",
     }
 )

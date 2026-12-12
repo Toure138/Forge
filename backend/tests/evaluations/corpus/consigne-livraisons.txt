@@ -1,0 +1,4 @@
+Consigne fictive : livraisons.
+Les livreurs stationnent sur l'aire B, à droite de l'entrée principale, pendant vingt minutes au
+plus ; au-delà, l'accueil leur demande de déplacer le véhicule. Consigne écrite pour les tests du
+projet Forge.

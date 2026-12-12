@@ -1,0 +1,6 @@
+Fictitious procedure: expense claims
+
+Written for the tests of the Forge project.
+
+Expense claims are entered in the fictitious expense tool, each receipt scanned as a PDF file. The
+team assistant checks and approves them every Friday; the payment follows within ten working days.

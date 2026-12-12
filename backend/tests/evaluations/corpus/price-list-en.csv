@@ -1,0 +1,5 @@
+code,service,unit,price_eur
+SRV-01,Room setup,per room,45
+SRV-02,Video call kit rental,per day,30
+SRV-03,Catering for ten people,per order,120
+SRV-04,After-hours opening,per hour,55

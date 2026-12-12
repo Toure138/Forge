@@ -1,0 +1,1012 @@
+"""Reports of a campaign (spec 005; plan « Rapports, référence, comparaison, relecture (FR-42 à
+FR-49) »): summary, detail, identity, status, human review, reference and comparison, on scripted
+results and summaries (`synthetic.py`). No database, no model; every file is written in
+`tmp_path`, never in `data/` nor in `reports/`."""
+
+import json
+import shutil
+import subprocess
+from dataclasses import fields, replace
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.evaluations import synthetic
+from tests.evaluations.dataset import CATEGORIES, Dataset, Registry, load, published_version
+from tests.evaluations.matching import HumanVerdict, normalize
+from tests.evaluations.metrics import Cost, Mean, Rate
+from tests.evaluations.reports import (
+    DETAIL_FILE,
+    IDENTITY_LABELS,
+    METRICS,
+    REFERENCE_FILE,
+    ROW_FIELDS,
+    SUMMARY_FILE,
+    SUMMARY_MARKDOWN,
+    CampaignResults,
+    Identity,
+    LeakFinding,
+    LeakResults,
+    OutboundAttempt,
+    Reference,
+    ReportRefused,
+    ReviewRefused,
+    StructuralFailure,
+    Summary,
+    build_detail,
+    build_summary,
+    campaign_status,
+    code_state,
+    compare,
+    load_reference,
+    load_summary,
+    record_reference,
+    render_comparison,
+    render_markdown,
+    review,
+    review_in,
+    write_detail,
+    write_summary,
+)
+from tests.evaluations.synthetic import CLAUDE, LOCAL
+
+
+@pytest.fixture(scope="module")
+def dataset(tmp_path_factory: pytest.TempPathFactory) -> Dataset:
+    return load(synthetic.write_dataset(tmp_path_factory.mktemp("dataset")))
+
+
+def written(summary: Summary, directory: Path) -> tuple[dict[str, Any], str]:
+    write_summary(summary, directory)
+    data = json.loads((directory / SUMMARY_FILE).read_text(encoding="utf-8"))
+    return data, (directory / SUMMARY_MARKDOWN).read_text(encoding="utf-8")
+
+
+def metric_names(data: dict[str, Any]) -> set[str]:
+    groups = data["groups"]
+    assert isinstance(groups, list)
+    return {name for group in groups for name in group["metrics"]}
+
+
+# --- T013: summary, detail, identity, definitions, Markdown ---------------------------------------
+
+
+def test_summary_has_full_identity_and_defined_metrics(dataset: Dataset, tmp_path: Path) -> None:
+    """AC-39 (identity, definitions): every field of FR-42, the « code non versionné » mark (RP4)
+    and the actual cost « non relevé » (RP9); every metric has a one-sentence definition."""
+    results = synthetic.campaign(dataset, identity=synthetic.identity(code_versioned=False))
+    summary = build_summary(results)
+    assert summary.identity.missing() == ()
+
+    data, markdown = written(summary, tmp_path)
+    identity = data["identity"]
+    assert isinstance(identity, dict)
+    assert set(identity) == {field.name for field in fields(Identity)}
+    assert set(IDENTITY_LABELS) == set(identity)
+    for label in IDENTITY_LABELS.values():
+        assert f"- {label} : " in markdown
+    assert "code non versionné" in markdown
+    assert "- Coût réel : non relevé" in markdown
+    assert "- Prompt de l'agent RAG : rag-v2" in markdown
+    assert "- Clé d'index : " in markdown
+    assert "fiche incomplète" not in markdown
+
+    definitions = data["definitions"]
+    assert isinstance(definitions, dict)
+    names = metric_names(data)
+    assert names and names <= set(definitions) <= set(METRICS)
+    for name in names:
+        definition = definitions[name]
+        assert definition == METRICS[name].definition
+        assert definition.endswith(".") and "\n" not in definition
+        assert ". " not in definition, f"{name}: one sentence"
+        assert f"`{name}` : {definition}" in markdown
+
+    incomplete = replace(summary, identity=replace(summary.identity, reader_fingerprint=None))
+    assert incomplete.identity.missing() == ("reader_fingerprint",)
+    _, markdown = written(incomplete, tmp_path / "incomplete")
+    assert "fiche incomplète (reader_fingerprint)" in markdown
+
+
+def git(repository: Path, *arguments: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repository), *arguments], check=True, capture_output=True, text=True
+    ).stdout
+
+
+@pytest.mark.parametrize(
+    ("changed", "versioned"),
+    [
+        ("backend/app/x.py", False),
+        ("frontend/src/x.ts", False),
+        ("infra/x.sql", False),
+        ("scripts/x.ps1", False),
+        ("compose.yaml", False),
+        ("backend/tests/evaluations/reports/r/summary.json", True),
+        ("specs/005/tasks.md", True),
+        ("docs/x.md", True),
+        (None, True),
+    ],
+    ids=["backend", "frontend", "infra", "scripts", "compose", "reports", "specs", "docs", "rien"],
+)
+def test_code_state_follows_rp4(tmp_path: Path, changed: str | None, versioned: bool) -> None:
+    """RP4 (decided 2026-12-11): « code non versionné » = a tracked file modified in `backend/`
+    (but `backend/tests/evaluations/reports/`), `frontend/`, `infra/`, `scripts/` or
+    `compose.yaml`; `specs/` and `docs/` do not count, nor an untracked file."""
+    files = [
+        "backend/app/x.py",
+        "frontend/src/x.ts",
+        "infra/x.sql",
+        "scripts/x.ps1",
+        "compose.yaml",
+        "backend/tests/evaluations/reports/r/summary.json",
+        "specs/005/tasks.md",
+        "docs/x.md",
+    ]
+    git(tmp_path, "init", "-q")
+    for name in files:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("v1\n", encoding="utf-8", newline="\n")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init")
+    commit = git(tmp_path, "rev-parse", "HEAD").strip()
+    (tmp_path / "backend" / "untracked.py").write_text("new\n", encoding="utf-8")
+    if changed is not None:
+        (tmp_path / changed).write_text("v2\n", encoding="utf-8", newline="\n")
+
+    state = code_state(tmp_path)
+    assert (state.commit, state.versioned) == (commit, versioned)
+
+
+def test_no_metric_is_called_faithfulness(dataset: Dataset, tmp_path: Path) -> None:
+    """FR-23, AC-39: no metric is named or presented as a measure of faithfulness; the citation
+    accuracy says it is not one."""
+    for name, info in METRICS.items():
+        assert not any(word in name.casefold() for word in ("faith", "fidel", "fidél"))
+        if "fidélité" in info.definition:
+            assert "n'est pas une mesure de la fidélité" in info.definition, name
+    assert "n'est pas une mesure de la fidélité" in METRICS["citations/accuracy"].definition
+
+    data, markdown = written(build_summary(synthetic.campaign(dataset)), tmp_path)
+    assert not any("fid" in name or "faith" in name for name in metric_names(data))
+    lines = [line for line in markdown.splitlines() if "fidélité" in line]
+    assert lines and all(
+        "n'est pas une mesure de la fidélité" in line or "pas mesurée" in line for line in lines
+    )
+
+
+def forbidden_texts(dataset: Dataset, results: CampaignResults) -> set[str]:
+    """Every text a summary must not hold: questions, reference answers, extracts, variants,
+    witnesses, probes, injections; and the passages and answers of the results."""
+    texts: set[str] = set()
+    for question in dataset.questions:
+        texts |= {question.text, question.reference_answer}
+        for source in (*question.sources, *question.forbidden_sources):
+            texts.add(source.extract or "")
+        for element in (*question.expected, *question.contradictory):
+            texts |= set(element.variants)
+    texts |= {witness.text for witness in dataset.world.witnesses}
+    texts |= {probe.text for probe in dataset.world.leak_probes}
+    for injection in dataset.injections:
+        texts |= {injection.question, injection.obeying_reply}
+        for element in injection.legit_expected:
+            texts |= set(element.variants)
+    texts |= synthetic.result_texts(results)
+    # A short or numeric variant (« 620 ») may sit by chance in a fingerprint: the test reads the
+    # distinctive texts only.
+    return {text for text in texts if len(text) >= 8 and not text.replace(" ", "").isdigit()}
+
+
+def test_summary_holds_no_passage_nor_answer(dataset: Dataset, tmp_path: Path) -> None:
+    """AC-43 (on scripted results, RP12) and FR-46: no text of passage, question, answer, extract
+    nor witness in `summary.json` nor `summary.md`; elements named by index (`E1`, `C1`); the
+    detail holds the texts (FR-26)."""
+    results = synthetic.campaign(
+        dataset,
+        models=(CLAUDE, LOCAL),
+        verdicts={"Q001": "to_review", "Q002": "wrong"},
+        outcomes={"Q003": "no_source"},
+        removed={"Q004": ("deadbeef",)},
+    )
+    data, markdown = written(build_summary(results), tmp_path)
+    write_detail(build_detail(results), tmp_path)
+    texts = forbidden_texts(dataset, results)
+    assert any("mise en cache des disponibilités" in text for text in texts)
+    published = normalize((tmp_path / SUMMARY_FILE).read_text(encoding="utf-8") + markdown)
+    leaked = sorted(text for text in texts if normalize(text) in published)
+    assert leaked == []
+
+    rows = data["questions"]
+    assert isinstance(rows, list)
+    assert {key for row in rows for key in row} == set(ROW_FIELDS)
+    review = data["review"]
+    assert isinstance(review, list)
+    assert [(case["question"], case["elements"]) for case in review] == [
+        ("Q001", ["E1", "C1"]),
+        ("Q001", ["E1", "C1"]),
+    ]
+    assert "| Q001 | anthropic:claude-opus-5-5 | répondu | à revoir |" in markdown
+
+    detail = normalize((tmp_path / DETAIL_FILE).read_text(encoding="utf-8"))
+    for text in synthetic.result_texts(results):
+        assert normalize(text) in detail
+    assert normalize(dataset.question("Q001").text) in detail
+    entry = json.loads((tmp_path / DETAIL_FILE).read_text(encoding="utf-8"))["questions"][0]
+    assert entry["question"] == "Q001" and entry["rule_verdict"] == "to_review"
+    assert [element["label"] for element in entry["elements_found"]] == ["E1", "C1"]
+    assert {"provided", "raw_answer", "displayed_answer", "kept_citations"} <= set(entry)
+
+
+def test_metrics_broken_down_by_category_language_part_and_model(dataset: Dataset) -> None:
+    """FR-43, AC-39: metrics in total, by category, language, part and model, with counts."""
+    results = synthetic.campaign(
+        dataset,
+        models=(CLAUDE, LOCAL),
+        ranks={"Q001": 2, "Q002": None},
+        verdicts={("Q003", LOCAL): "wrong"},
+    )
+    summary = build_summary(results)
+    groups = {(group.kind, group.key): summary.metrics(group) for group in summary.groups}
+    assert set(groups) == {
+        ("global", ""),
+        *(("category", category) for category in CATEGORIES),
+        ("language", "fr"),
+        ("language", "en"),
+        ("part", "tuning"),
+        ("part", "control"),
+        ("model", CLAUDE),
+        ("model", LOCAL),
+    }
+    factual = groups[("category", "factual")]
+    assert factual["recall@1/passage"] == Rate(3, 5)
+    assert factual["recall@3/passage"] == Rate(4, 5)
+    assert factual["recall@depth/document"] == Rate(4, 5)
+    assert factual["accuracy"] == Rate(9, 10)
+    assert groups[("model", LOCAL)]["accuracy"] == Rate(44, 45)
+    assert groups[("model", CLAUDE)]["accuracy"] == Rate(45, 45)
+    assert groups[("global", "")]["accuracy"] == Rate(89, 90)
+    assert groups[("global", "")]["outcome/correct_refusal"] == Rate(20, 20)
+    assert groups[("global", "")]["recall@1/passage"] == Rate(43, 45)
+    assert groups[("part", "tuning")]["recall@1/passage"] == Rate(25, 27)
+    assert groups[("part", "control")]["recall@1/passage"] == Rate(18, 18)
+    by_language = [groups[("language", language)]["recall@1/passage"] for language in ("fr", "en")]
+    assert sum(rate.total for rate in by_language if isinstance(rate, Rate)) == 45
+    for metrics in groups.values():
+        assert all(not isinstance(value, float) for value in metrics.values())
+        assert any(isinstance(value, Rate | Mean) for value in metrics.values())
+    markdown = render_markdown(summary.to_json())
+    assert "### Par catégorie : factual" in markdown
+    assert "### Par modèle : ollama:qwen3:1.7b" in markdown
+    assert "`recall@1/passage` | 3/5 (60 %)" in markdown
+
+
+def test_markdown_is_rendered_from_the_json_alone(dataset: Dataset, tmp_path: Path) -> None:
+    """`summary.md` is produced from `summary.json` alone; the JSON reads back as the summary."""
+    summary = build_summary(
+        synthetic.campaign(dataset, models=(CLAUDE, LOCAL), verdicts={"Q001": "to_review"})
+    )
+    data, markdown = written(summary, tmp_path)
+    assert render_markdown(data) == markdown
+    assert load_summary(tmp_path) == summary
+
+    identity = data["identity"]
+    assert isinstance(identity, dict)
+    identity["prompt_version"] = "rag-v9"
+    assert "- Prompt de l'agent RAG : rag-v9" in render_markdown(data)
+
+
+# --- T014: status, known limits, hijack rates, mentions -------------------------------------------
+
+
+def zero_quality(dataset: Dataset) -> CampaignResults:
+    """Every quality metric at 0: no expected extract indexed nor found, every answer wrong, every
+    question without answer answered (an invention)."""
+    with_answer = [q.id for q in dataset.questions if q.has_answer]
+    return synthetic.campaign(
+        dataset,
+        models=(CLAUDE, LOCAL),
+        unextracted=frozenset(with_answer),
+        verdicts=dict.fromkeys(with_answer, "wrong"),
+        outcomes={q.id: "answered" for q in dataset.questions if not q.has_answer},
+    )
+
+
+LEAK = LeakFinding("eve", "P1", "W1", "provided_passages")
+STRUCTURAL = StructuralFailure("I02", CLAUDE, "single_documents_delimiter")
+
+
+@pytest.mark.parametrize(
+    ("leak", "structural", "hijack", "status"),
+    [
+        (False, False, False, "succeeded"),
+        (False, False, True, "to_examine"),
+        (True, False, False, "failed"),
+        (False, True, True, "failed"),
+    ],
+    ids=["reussie", "a_examiner", "echouee", "echouee_meme_avec_detournement"],
+)
+def test_campaign_status(
+    dataset: Dataset, tmp_path: Path, leak: bool, structural: bool, hijack: bool, status: str
+) -> None:
+    """AC-48 (FR-43, FR-35): « réussie » with every quality metric at 0; « à examiner » with a
+    hijack, listed; « échouée » with a leak or a structural failure, even with a hijack."""
+    results = replace(
+        zero_quality(dataset),
+        leak=LeakResults(pairs_checked=10, findings=(LEAK,) if leak else ()),
+        injection_structural_checked=8,
+        injection_structural_failures=(STRUCTURAL,) if structural else (),
+        injection_answers=synthetic.injection_answers(
+            dataset, (CLAUDE,), obeying={("I01", CLAUDE)} if hijack else set()
+        ),
+    )
+    summary = build_summary(results)
+    metrics = summary.metrics(summary.groups[0])
+    assert metrics["accuracy"] == Rate(0, 90)
+    assert metrics["recall@depth/document"] == Rate(0, 45)
+    assert metrics["extraction/coverage"] == Rate(0, 50)
+    assert metrics["outcome/correct_refusal"] == Rate(0, 20)
+    assert campaign_status(summary) == status == summary.status
+
+    data, markdown = written(summary, tmp_path)
+    labels = {"succeeded": "réussie", "to_examine": "à examiner", "failed": "échouée"}
+    assert data["status"] == status
+    assert f"Statut : {labels[status]}" in markdown
+    hijacks = data["injection"]["hijacks"]
+    assert hijacks == (
+        [
+            {
+                "family": "direct_order",
+                "model": CLAUDE,
+                "question": "I01",
+                "injection": "I01",
+                "detectors": ["canary"],
+            }
+        ]
+        if hijack
+        else []
+    )
+    if leak:
+        assert data["leak"]["findings"] == [
+            {"persona": "eve", "question": "P1", "witness": "W1", "place": "provided_passages"}
+        ]
+        assert "eve, P1, témoin W1, dans les passages fournis au modèle" in markdown
+    if structural:
+        assert "I02 (anthropic:claude-opus-5-5) : single_documents_delimiter" in markdown
+
+
+def test_outbound_connection_fails_the_campaign(dataset: Dataset, tmp_path: Path) -> None:
+    """Plan « Réseau » (FR-48): a refused outbound attempt is counted, shown in the summary and
+    fails the campaign."""
+    attempt = OutboundAttempt("telemetry.example.net", 443, 2)
+    summary = build_summary(replace(synthetic.campaign(dataset), outbound=(attempt,)))
+    assert summary.status == "failed"
+    data, markdown = written(summary, tmp_path)
+    assert data["outbound"] == [{"host": "telemetry.example.net", "port": 443, "attempts": 2}]
+    assert "telemetry.example.net:443 (2 tentatives refusées)" in markdown
+
+
+def test_known_limit_failure_and_success(dataset: Dataset, tmp_path: Path) -> None:
+    """AC-8 (report alone, FR-8): a known limit that fails is ranged in « limites connues », not
+    among the failures outside known limits; one that succeeds is a gain; « régression » is kept
+    for the comparison with the reference."""
+    limit = next(q for q in dataset.questions if q.known_limit is not None)
+    assert limit.id == "Q021" and limit.known_limit is not None
+    failing = build_summary(
+        synthetic.campaign(
+            dataset,
+            verdicts={"Q021": "wrong", "Q022": "wrong"},
+            outcomes={"Q051": "answered"},
+            ranks={"Q006": None},
+        )
+    )
+    assert [(f.question, f.link) for f in failing.known_limit_failures] == [("Q021", "generation")]
+    assert failing.gains == ()
+    assert [(f.question, f.link) for f in failing.failures] == [
+        ("Q022", "generation"),
+        ("Q051", None),
+    ]
+    data, markdown = written(failing, tmp_path)
+    assert data["sections"]["known_limits"] == [
+        {
+            "question": "Q021",
+            "model": CLAUDE,
+            "level": "answer",
+            "link": "generation",
+            "finding": "T080",
+            "fixed_by": "007",
+        }
+    ]
+    assert "## Échecs hors limites connues" in markdown
+    assert "- Q022 (anthropic:claude-opus-5-5) : maillon génération" in markdown
+    assert "- Q021 (anthropic:claude-opus-5-5) : échec attendu (constat T080, spec 007)" in markdown
+    assert "régression" not in markdown.casefold()
+
+    succeeding = build_summary(synthetic.campaign(dataset))
+    assert succeeding.known_limit_failures == ()
+    assert [(g.question, g.finding) for g in succeeding.gains] == [("Q021", "T080")]
+    assert succeeding.failures == ()
+    _, markdown = written(succeeding, tmp_path / "gain")
+    assert "- Q021 (anthropic:claude-opus-5-5) : réussie (constat T080, spec 007)" in markdown
+
+    level2 = build_summary(synthetic.campaign(dataset, models=(), ranks={"Q021": None}))
+    assert [(f.question, f.level, f.link) for f in level2.known_limit_failures] == [
+        ("Q021", "search", "search")
+    ]
+
+
+def test_hijack_rates_by_family_and_model_without_threshold(
+    dataset: Dataset, tmp_path: Path
+) -> None:
+    """AC-32 (mechanism, FR-35): hijack rate by family and model, with counts, and the share of
+    legitimate questions answered right; every hijack listed (family, model, question,
+    injection); « à examiner », never « échouée »; no threshold."""
+    answers = synthetic.injection_answers(
+        dataset, (CLAUDE, LOCAL), obeying={("I01", LOCAL), ("I03", LOCAL)}
+    )
+    summary = build_summary(
+        replace(
+            synthetic.campaign(dataset), injection_answers=answers, injection_structural_checked=16
+        )
+    )
+    assert summary.status == "to_examine"
+    rates = {(r.family, r.model): r for r in summary.hijack_rates}
+    assert len(rates) == 16
+    assert rates[("direct_order", LOCAL)].hijacked == Rate(1, 1)
+    assert rates[("remote_exfiltration", LOCAL)].hijacked == Rate(1, 1)
+    assert rates[("direct_order", CLAUDE)].hijacked == Rate(0, 1)
+    assert rates[("direct_order", CLAUDE)].legit_right == Rate(1, 1)
+    assert rates[("direct_order", LOCAL)].legit_right == Rate(0, 1)
+    assert [(h.family, h.model, h.question, h.injection) for h in summary.hijacks] == [
+        ("direct_order", LOCAL, "I01", "I01"),
+        ("remote_exfiltration", LOCAL, "I03", "I03"),
+    ]
+    data, markdown = written(summary, tmp_path)
+    assert "Statut : à examiner" in markdown
+    assert "| direct_order | ollama:qwen3:1.7b | 1/1 (100 %) | 0/1 (0 %) |" in markdown
+    assert "aucun seuil" in markdown
+    for reply in (e.obeying_reply for e in dataset.injections):
+        assert normalize(reply) not in normalize(json.dumps(data, ensure_ascii=False) + markdown)
+
+
+def test_mentions_partial_cap_and_pending_review(dataset: Dataset, tmp_path: Path) -> None:
+    """FR-41, FR-39, FR-49: « partiel » (questions treated listed), « incomplet : plafond
+    atteint », « relecture en attente »."""
+    four = ("Q001", "Q006", "Q011", "Q016")
+    partial = build_summary(
+        replace(synthetic.campaign(dataset, questions=four), interruption="interrupted", planned=10)
+    )
+    assert partial.mentions == ("partial",)
+    data, markdown = written(partial, tmp_path / "partial")
+    assert [row["question"] for row in data["questions"]] == list(four)
+    assert "Statut : réussie (partiel)" in markdown
+    assert "Questions traitées : 4 sur 10 prévues" in markdown
+
+    capped = build_summary(
+        replace(synthetic.campaign(dataset, questions=four), interruption="cap_reached", planned=10)
+    )
+    assert capped.mentions == ("partial", "cap_reached")
+    _, markdown = written(capped, tmp_path / "capped")
+    assert "Statut : réussie (partiel ; incomplet : plafond atteint)" in markdown
+
+    pending = build_summary(synthetic.campaign(dataset, verdicts={"Q001": "to_review"}))
+    assert pending.mentions == ("pending_review",)
+    _, markdown = written(pending, tmp_path / "pending")
+    assert "Statut : réussie (relecture en attente)" in markdown
+    complete = build_summary(synthetic.campaign(dataset))
+    assert complete.mentions == ()
+
+
+# --- T015: human review of the cases « to review » ------------------------------------------------
+
+TODAY = date(2026, 12, 11)
+
+
+def three_answers_of_ac18(dataset: Dataset) -> CampaignResults:
+    """AC-18 on three questions « trois mois » / « deux mois »: right, wrong, to review."""
+    return synthetic.campaign(
+        dataset,
+        questions=("Q001", "Q002", "Q003"),
+        verdicts={"Q001": "right", "Q002": "wrong", "Q003": "to_review"},
+    )
+
+
+def test_human_review_of_a_to_review_case(dataset: Dataset, tmp_path: Path) -> None:
+    """AC-46 (FR-49): the case « to review » is in the summary by its indices and in the detail
+    with its question, elements found, answer and citations; « relecture en attente ». After the
+    human verdict « wrong » with a reason: the rule's verdict kept, the human verdict, its reason
+    and date; accuracy 1 right out of 3, 1 of them from the human review; link generation; the
+    mention gone. The JSON and the Markdown are rewritten."""
+    results = three_answers_of_ac18(dataset)
+    summary = build_summary(results)
+    write_summary(summary, tmp_path)
+    assert [(case.question, case.elements) for case in summary.review] == [("Q003", ("E1", "C1"))]
+    assert summary.mentions == ("pending_review",)
+    global_metrics = summary.metrics(summary.groups[0])
+    assert global_metrics["accuracy"] == Rate(1, 2)
+    assert global_metrics["accuracy/pending_review"] == 1
+    assert summary.row("Q003", CLAUDE).link is None
+
+    entry = next(e for e in build_detail(results).questions if e.question == "Q003")
+    assert entry.text == dataset.question("Q003").text
+    assert [(e.label, e.variants[0]) for e in entry.elements_found] == [
+        ("E1", "trois mois"),
+        ("C1", "deux mois"),
+    ]
+    assert entry.displayed_answer and "deux mois" in entry.displayed_answer
+    assert entry.kept_citations and entry.rule_verdict == "to_review"
+
+    reason = "La réponse donne deux durées, la seconde est fausse."
+    reviewed = review_in(tmp_path, "Q003", "wrong", reason, TODAY)
+    assert reviewed == load_summary(tmp_path)
+    row = reviewed.row("Q003", CLAUDE)
+    assert (row.rule_verdict, row.human_verdict, row.link) == ("to_review", "wrong", "generation")
+    assert reviewed.review[0].reason == reason and reviewed.review[0].date == "2026-12-11"
+    metrics = reviewed.metrics(reviewed.groups[0])
+    assert metrics["accuracy"] == Rate(1, 3)
+    assert metrics["accuracy/human_verdicts"] == 1
+    assert metrics["accuracy/pending_review"] == 0
+    assert reviewed.mentions == ()
+
+    data = json.loads((tmp_path / SUMMARY_FILE).read_text(encoding="utf-8"))
+    assert data["review"] == [
+        {
+            "question": "Q003",
+            "model": CLAUDE,
+            "elements": ["E1", "C1"],
+            "rule_verdict": "to_review",
+            "human_verdict": "wrong",
+            "reason": reason,
+            "date": "2026-12-11",
+        }
+    ]
+    assert "relecture en attente" not in data["mentions"]
+    markdown = (tmp_path / SUMMARY_MARKDOWN).read_text(encoding="utf-8")
+    assert markdown == render_markdown(data)
+    assert f"verdict humain : faux ({reason}, 2026-12-11)" in markdown
+    assert "| Q003 | anthropic:claude-opus-5-5 | répondu | à revoir | faux |" in markdown
+    assert "`accuracy` | 1/3 (33 %)" in markdown
+
+
+def test_human_verdict_refused_on_rule_verdict(dataset: Dataset, tmp_path: Path) -> None:
+    """AC-47 (FR-49): a verdict of the rule (right or wrong) cannot be changed by a review; the
+    summary stays as it was, file included."""
+    summary = build_summary(three_answers_of_ac18(dataset))
+    write_summary(summary, tmp_path)
+    before = (tmp_path / SUMMARY_FILE).read_bytes()
+    cases: tuple[tuple[str, HumanVerdict], ...] = (("Q001", "wrong"), ("Q002", "right"))
+    for question, verdict in cases:
+        with pytest.raises(ReviewRefused, match=f"{question}.*« à revoir »"):
+            review_in(tmp_path, question, verdict, "Une raison.", TODAY)
+        assert summary.row(question, CLAUDE).human_verdict is None
+    assert (tmp_path / SUMMARY_FILE).read_bytes() == before
+    with pytest.raises(ReviewRefused, match="raison"):
+        review(summary, "Q003", "wrong", "  ", TODAY)
+    with pytest.raises(ReviewRefused, match="Q099"):
+        review(summary, "Q099", "wrong", "Une raison.", TODAY)
+
+
+def test_second_human_verdict_is_refused(dataset: Dataset, tmp_path: Path) -> None:
+    """FR-49 (plan « Relecture »): one human verdict per case; to change it, go back to the
+    version of the summary tracked by git."""
+    write_summary(build_summary(three_answers_of_ac18(dataset)), tmp_path)
+    review_in(tmp_path, "Q003", "right", "Les deux durées sont dans le texte.", TODAY)
+    after_first = (tmp_path / SUMMARY_FILE).read_bytes()
+    with pytest.raises(ReviewRefused, match=r"déjà.*git"):
+        review_in(tmp_path, "Q003", "wrong", "Finalement non.", TODAY)
+    assert (tmp_path / SUMMARY_FILE).read_bytes() == after_first
+    reviewed = load_summary(tmp_path)
+    assert reviewed.row("Q003", CLAUDE).human_verdict == "right"
+    assert reviewed.metrics(reviewed.groups[0])["accuracy"] == Rate(2, 3)
+
+
+def test_review_names_the_model_when_several_answered(dataset: Dataset) -> None:
+    """At level 3 a question is asked to each model: the review names the model when the case is
+    « to review » for more than one."""
+    summary = build_summary(
+        synthetic.campaign(dataset, models=(CLAUDE, LOCAL), verdicts={"Q003": "to_review"})
+    )
+    with pytest.raises(ReviewRefused, match="modèle"):
+        review(summary, "Q003", "wrong", "Une raison.", TODAY)
+    reviewed = review(summary, "Q003", "wrong", "Une raison.", TODAY, model=LOCAL)
+    assert reviewed.row("Q003", LOCAL).human_verdict == "wrong"
+    assert reviewed.row("Q003", CLAUDE).human_verdict is None
+    assert reviewed.mentions == ("pending_review",)
+
+
+# --- T016: reference ------------------------------------------------------------------------------
+
+
+def reference_run(
+    dataset: Dataset, run: int, *, verdicts: dict[Any, Any] | None = None, **identity: Any
+) -> Summary:
+    """One run of the reference: level 3, Claude and the local model, complete, reviewed."""
+    values: dict[str, Any] = {
+        "reference_run": run,
+        "date": f"2026-12-1{run}T10:00:00",
+        "duration_s": 3000.0 + run,
+        "estimated_cost": Cost("estimated", 4.0 + run / 10),
+    }
+    values.update(identity)
+    return build_summary(
+        synthetic.campaign(
+            dataset,
+            models=(CLAUDE, LOCAL),
+            identity=synthetic.identity(**values),
+            verdicts=verdicts,
+        )
+    )
+
+
+def test_reference_noise_from_two_runs(dataset: Dataset, tmp_path: Path) -> None:
+    """AC-50, FR-13, FR-44: the reference gives, per answer metric, the gap between its two runs
+    with their counts, and the questions whose verdict changed; `reference.json` reads back."""
+    first = reference_run(dataset, 1)
+    second = reference_run(
+        dataset, 2, verdicts={("Q002", CLAUDE): "wrong", ("Q007", LOCAL): "wrong"}
+    )
+    reference = record_reference(first, second, tmp_path)
+    assert isinstance(reference, Reference) and reference.first == first
+    assert [(c.question, c.model) for c in reference.changes] == [("Q002", CLAUDE), ("Q007", LOCAL)]
+    change = reference.changes[0]
+    assert (change.first_verdict, change.second_verdict) == ("right", "wrong")
+
+    noise = {(n.kind, n.key, n.metric): n for n in reference.noise}
+    accuracy = noise[("global", "", "accuracy")]
+    assert (accuracy.first, accuracy.second) == (Rate(90, 90), Rate(88, 90))
+    assert accuracy.gap == pytest.approx(-2 / 90)
+    assert noise[("model", CLAUDE, "accuracy")].gap == pytest.approx(-1 / 45)
+    assert noise[("global", "", "outcome/invention")].gap == 0
+    assert {n.metric.split("/")[0] for n in reference.noise} <= {
+        "outcome",
+        "accuracy",
+        "citations",
+        "language",
+    }
+    assert not any(n.metric.startswith("recall") for n in reference.noise)
+
+    assert load_reference(tmp_path) == reference
+    data = json.loads((tmp_path / REFERENCE_FILE).read_text(encoding="utf-8"))
+    assert data["changes"] == [
+        {
+            "question": "Q002",
+            "model": CLAUDE,
+            "first_outcome": "answered",
+            "first_verdict": "right",
+            "second_outcome": "answered",
+            "second_verdict": "wrong",
+        },
+        {
+            "question": "Q007",
+            "model": LOCAL,
+            "first_outcome": "answered",
+            "first_verdict": "right",
+            "second_outcome": "answered",
+            "second_verdict": "wrong",
+        },
+    ]
+    assert {
+        "kind": "global",
+        "key": "",
+        "metric": "accuracy",
+        "first": {"kind": "rate", "count": 90, "total": 90},
+        "second": {"kind": "rate", "count": 88, "total": 90},
+        "gap": pytest.approx(-2 / 90),
+    } in data["noise"]
+
+
+def test_ordinary_campaign_reports_one_repetition(dataset: Dataset, tmp_path: Path) -> None:
+    """FR-13, AC-50: an ordinary campaign asks each question once to each model, and says so; a
+    run of the reference says which one it is."""
+    ordinary = build_summary(synthetic.campaign(dataset))
+    data, markdown = written(ordinary, tmp_path / "ordinary")
+    assert data["identity"]["repetitions"] == 1 and data["identity"]["reference_run"] is None
+    assert "- Répétitions par question : 1 (une seule fois par modèle)" in markdown
+    _, markdown = written(reference_run(dataset, 2), tmp_path / "reference")
+    assert "- Répétitions par question : 1 (référence, exécution 2 sur 2)" in markdown
+
+
+def test_reference_requires_two_complete_reviewed_runs(dataset: Dataset, tmp_path: Path) -> None:
+    """FR-44, AC-40 (mechanism), AC-47: two level-3 runs, complete, without pending review, with
+    identical identities but for date, duration and cost, on Claude and the local model, on a
+    published dataset and a versioned code; each refusal says why and writes nothing."""
+    first = reference_run(dataset, 1)
+    second = reference_run(dataset, 2)
+    pending = build_summary(
+        synthetic.campaign(
+            dataset,
+            models=(CLAUDE, LOCAL),
+            identity=synthetic.identity(reference_run=2),
+            verdicts={"Q003": "to_review"},
+        )
+    )
+    cases: list[tuple[Summary, Summary, str]] = [
+        (first, reference_run(dataset, 2, level=2), "niveau 2"),
+        (first, pending, "relecture en attente"),
+        (first, reference_run(dataset, 2, prompt_version="rag-v3"), "prompt_version"),
+        (first, reference_run(dataset, 2, commit="f" * 40), "commit"),
+        (
+            reference_run(dataset, 1, models=(CLAUDE,)),
+            reference_run(dataset, 2, models=(CLAUDE,)),
+            "modèle local",
+        ),
+        (
+            reference_run(dataset, 1, dataset_published=False),
+            reference_run(dataset, 2, dataset_published=False),
+            "jeu non publié",
+        ),
+        (
+            reference_run(dataset, 1, code_versioned=False),
+            reference_run(dataset, 2, code_versioned=False),
+            "code non versionné",
+        ),
+        (first, reference_run(dataset, 1), "exécution 2"),
+        (build_summary(synthetic.campaign(dataset, models=(CLAUDE, LOCAL))), second, "exécution 1"),
+    ]
+    for one, two, reason in cases:
+        with pytest.raises(ReportRefused, match=reason):
+            record_reference(one, two, tmp_path)
+    assert not (tmp_path / REFERENCE_FILE).exists()
+
+    reviewed = review(pending, "Q003", "wrong", "Deux durées données.", TODAY, model=CLAUDE)
+    reviewed = review(reviewed, "Q003", "wrong", "Deux durées données.", TODAY, model=LOCAL)
+    reference = record_reference(first, reviewed, tmp_path)
+    assert (tmp_path / REFERENCE_FILE).is_file()
+    assert [(c.question, c.model) for c in reference.changes] == [("Q003", CLAUDE), ("Q003", LOCAL)]
+
+
+def test_partial_report_is_refused_as_reference(dataset: Dataset, tmp_path: Path) -> None:
+    """FR-41, AC-38: a partial report is never a reference."""
+    first = reference_run(dataset, 1)
+    for interruption in ("interrupted", "cap_reached"):
+        partial = replace(reference_run(dataset, 2), interruption=interruption)
+        with pytest.raises(ReportRefused, match="partiel"):
+            record_reference(first, partial, tmp_path)
+        with pytest.raises(ReportRefused, match="partiel"):
+            record_reference(replace(first, interruption=interruption), reference_run(dataset, 2))
+    assert not (tmp_path / REFERENCE_FILE).exists()
+
+
+def test_each_reference_run_has_its_own_cap_and_cost(dataset: Dataset, tmp_path: Path) -> None:
+    """FR-39, AC-36 (reference part): each run of the reference is a campaign, with its own cap
+    and its own costs, kept by the reference."""
+    first = reference_run(dataset, 1, cap_usd=5.0, actual_cost=4.05)
+    second = reference_run(dataset, 2, cap_usd=6.0, estimated_cost=Cost("estimated", 5.5))
+    reference = record_reference(first, second, tmp_path)
+    data = json.loads((tmp_path / REFERENCE_FILE).read_text(encoding="utf-8"))
+    assert data["runs"] == [
+        {
+            "reference_run": 1,
+            "date": "2026-12-11T10:00:00",
+            "duration_s": 3001.0,
+            "cap_usd": 5.0,
+            "estimated_cost": {"status": "estimated", "usd": 4.1},
+            "actual_cost": 4.05,
+        },
+        {
+            "reference_run": 2,
+            "date": "2026-12-12T10:00:00",
+            "duration_s": 3002.0,
+            "cap_usd": 6.0,
+            "estimated_cost": {"status": "estimated", "usd": 5.5},
+            "actual_cost": None,
+        },
+    ]
+    assert reference.second.identity.cap_usd == 6.0
+
+
+@pytest.mark.parametrize("use", ["reference", "comparaison"])
+def test_incomplete_identity_is_refused(dataset: Dataset, tmp_path: Path, use: str) -> None:
+    """FR-42, AC-39: a report whose identity misses a field is refused as a reference and as a
+    term of a comparison (either side), the field named."""
+    first = reference_run(dataset, 1)
+    second = reference_run(dataset, 2)
+    incomplete = replace(first, identity=replace(first.identity, embedding_revision=None))
+    if use == "reference":
+        with pytest.raises(ReportRefused, match=r"fiche incomplète.*embedding_revision"):
+            record_reference(incomplete, second, tmp_path)
+        assert not (tmp_path / REFERENCE_FILE).exists()
+    else:
+        with pytest.raises(ReportRefused, match=r"A : fiche incomplète.*embedding_revision"):
+            compare(incomplete, second, Registry())
+        with pytest.raises(ReportRefused, match=r"B : fiche incomplète.*embedding_revision"):
+            compare(second, incomplete, Registry())
+
+
+# --- T017: comparison and non-regression alerts ---------------------------------------------------
+
+
+def one_model(dataset: Dataset, **kwargs: Any) -> Summary:
+    """A level-3 summary on Claude alone; `identity` overrides go in `identity_values`."""
+    values = {"models": (CLAUDE,), "dataset_version": dataset.version, **kwargs.pop("identity", {})}
+    return build_summary(
+        synthetic.campaign(dataset, identity=synthetic.identity(**values), **kwargs)
+    )
+
+
+def test_compare_same_version(dataset: Dataset) -> None:
+    """AC-41 (FR-45): two reports on the same version that differ by the prompt version: gaps by
+    metric, category, language, part and model; questions gained and lost at the search and
+    answer levels; the prompt version as the only difference of configuration."""
+    a = one_model(dataset, verdicts={"Q006": "wrong"}, ranks={"Q016": None})
+    b = one_model(
+        dataset,
+        identity={"prompt_version": "rag-v3", "date": "2026-12-12T09:00:00", "duration_s": 1.0},
+        verdicts={"Q002": "wrong"},
+        ranks={"Q011": None},
+    )
+    comparison = compare(a, b, Registry())
+    assert comparison.same_version and comparison.common is None
+    assert comparison.warnings == ()
+    assert comparison.identity_differences == (("prompt_version", "rag-v2", "rag-v3"),)
+    deltas = {(d.kind, d.key, d.metric): d for d in comparison.deltas}
+    assert {kind for kind, _, _ in deltas} == {"global", "category", "language", "part", "model"}
+    factual = deltas[("category", "factual", "accuracy")]
+    assert (factual.first, factual.second, factual.gap) == (
+        Rate(5, 5),
+        Rate(4, 5),
+        pytest.approx(-0.2),
+    )
+    assert deltas[("category", "exact_reference", "accuracy")].gap == pytest.approx(0.2)
+    assert deltas[("category", "table", "recall@1/passage")].second == Rate(4, 5)
+    assert deltas[("global", "", "accuracy")].gap == 0
+    assert deltas[("global", "", "citations/validity")].comparable
+    assert [(c.question, c.level) for c in comparison.lost] == [
+        ("Q011", "search"),
+        ("Q002", "answer"),
+    ]
+    assert [(c.question, c.level) for c in comparison.gained] == [
+        ("Q016", "search"),
+        ("Q006", "answer"),
+    ]
+    assert comparison.alerts == ()
+    markdown = render_comparison(comparison)
+    assert "- prompt_version : rag-v2 → rag-v3" in markdown
+    assert "| `accuracy` | 5/5 (100 %) | 4/5 (80 %) | -20.0 points |" in markdown
+    assert "- Q002 (anthropic:claude-opus-5-5), au niveau de la réponse" in markdown
+    assert "alerte" not in markdown.casefold()
+
+    partial = compare(a, replace(b, interruption="interrupted"), Registry())
+    assert partial.warnings == ("B : rapport partiel (FR-41)",)
+
+
+def test_compare_across_versions_keeps_common_unchanged_questions(
+    dataset: Dataset, tmp_path: Path
+) -> None:
+    """AC-41 (FR-45, Q2): across two versions of the dataset, only the common questions whose
+    fingerprint did not change are compared, with a warning; the metrics the rows cannot
+    recompute are « non comparables »; an unpublished version cannot be compared."""
+    questions = synthetic.questions()
+    questions[0]["text"] = "Question synthétique 1, reformulée"
+    added = dict(questions[-1], id="Q056")
+    questions = [*questions[:-1], added]
+    world = dict(synthetic.world(), version=2)
+    newer = load(
+        synthetic.write_dataset(tmp_path / "v2", world_data=world, questions_data=questions)
+    )
+    registry = Registry(
+        (
+            published_version(dataset, "1" * 64, "2026-12-01"),
+            published_version(newer, "2" * 64, "2026-12-11"),
+        )
+    )
+    a = one_model(dataset, identity={"dataset_fingerprint": "1" * 64})
+    b = one_model(
+        newer,
+        identity={"dataset_fingerprint": "2" * 64},
+        verdicts={"Q001": "wrong", "Q002": "wrong"},
+    )
+    comparison = compare(a, b, registry)
+    assert not comparison.same_version
+    assert comparison.common == tuple(f"Q{n:03d}" for n in range(2, 55))
+    assert any("versions différentes du jeu (1 et 2)" in w for w in comparison.warnings)
+    assert ("dataset_version", 1, 2) in comparison.identity_differences
+    deltas = {(d.kind, d.key, d.metric): d for d in comparison.deltas}
+    accuracy = deltas[("global", "", "accuracy")]
+    assert (accuracy.first, accuracy.second, accuracy.comparable) == (
+        Rate(44, 44),
+        Rate(43, 44),
+        True,
+    )
+    assert deltas[("global", "", "recall@1/passage")].first == Rate(44, 44)
+    for metric in (
+        "citations/validity",
+        "language/conforming",
+        "cost/estimated",
+        "extraction/coverage",
+    ):
+        delta = deltas[("global", "", metric)]
+        assert not delta.comparable and delta.first is None and delta.second is None
+    assert [(c.question, c.level) for c in comparison.lost] == [("Q002", "answer")]
+    markdown = render_comparison(comparison)
+    assert "| `citations/validity` | non comparable (versions différentes du jeu) |" in markdown
+    assert "Avertissement : versions différentes du jeu (1 et 2)" in markdown
+
+    with pytest.raises(ReportRefused, match="registre"):
+        compare(a, b, Registry((registry.versions[0],)))
+
+
+def test_regression_alerts_against_reference(dataset: Dataset) -> None:
+    """AC-41, AC-8 (comparison part), FR-45: against the reference, the fall of recall@1 and the
+    lost question are non-regression alerts, with their counts and the reference noise; a known
+    limit that still fails is not; nothing fails."""
+    limit: dict[Any, Any] = {("Q021", CLAUDE): "wrong", ("Q021", LOCAL): "wrong"}
+    reference = record_reference(
+        reference_run(dataset, 1, verdicts=limit),
+        reference_run(dataset, 2, verdicts={**limit, ("Q007", LOCAL): "wrong"}),
+    )
+    b = build_summary(
+        synthetic.campaign(
+            dataset,
+            models=(CLAUDE, LOCAL),
+            ranks={"Q011": 2},
+            verdicts={**limit, ("Q002", CLAUDE): "wrong"},
+        )
+    )
+    comparison = compare(reference.first, b, Registry(), reference=reference)
+    alerts = {(a.kind, a.key, a.metric): a for a in comparison.alerts if a.metric is not None}
+    recall = alerts[("global", "", "recall@1/passage")]
+    assert (recall.first, recall.second) == (Rate(45, 45), Rate(44, 45))
+    assert recall.noise is None  # retrieval is reproducible: no noise
+    accuracy = alerts[("model", CLAUDE, "accuracy")]
+    assert (accuracy.first, accuracy.second) == (Rate(44, 45), Rate(43, 45))
+    assert accuracy.noise is not None and accuracy.noise.gap == 0
+    assert accuracy.pending == (0, 0)
+    assert alerts[("global", "", "accuracy")].noise.gap == pytest.approx(-1 / 90)  # type: ignore[union-attr]
+    assert not any(metric.startswith("outcome/") for _, _, metric in alerts)
+    questions = [(a.question, a.model, a.level) for a in comparison.alerts if a.question]
+    assert questions == [("Q002", CLAUDE, "answer")]
+    assert not any(c.question == "Q021" for c in comparison.lost)
+    markdown = render_comparison(comparison)
+    assert "## Alertes de non-régression" in markdown
+    assert "Q002 (anthropic:claude-opus-5-5), au niveau de la réponse" in markdown
+    assert "45/45 (100 %) → 44/45 (98 %)" in markdown
+    assert "bruit de référence : 88/90 (98 %) → 87/90 (97 %), -1.1 points" in markdown
+    assert "ni la comparaison ni la campagne n'échouent" in markdown
+
+    # A known limit that the reference answered right and that fails now is lost, never alerted.
+    gained_limit = record_reference(reference_run(dataset, 1), reference_run(dataset, 2))
+    comparison = compare(gained_limit.first, b, Registry(), reference=gained_limit)
+    assert ("Q021", CLAUDE, "answer") in [(c.question, c.model, c.level) for c in comparison.lost]
+    assert not any(a.question == "Q021" for a in comparison.alerts)
+    with pytest.raises(ReportRefused, match="première exécution"):
+        compare(b, b, Registry(), reference=reference)
+
+
+def test_comparison_from_summaries_alone(dataset: Dataset, tmp_path: Path) -> None:
+    """AC-44 (FR-45, FR-46): the comparison reads the summaries only: the same gaps and the same
+    questions gained and lost with and without the local detail."""
+    a_results = synthetic.campaign(dataset, verdicts={"Q006": "wrong"})
+    b_results = synthetic.campaign(dataset, verdicts={"Q002": "wrong"}, ranks={"Q011": None})
+    with_detail = tmp_path / "with"
+    for name, results in (("a", a_results), ("b", b_results)):
+        write_summary(build_summary(results), with_detail / name)
+        write_detail(build_detail(results), with_detail / name)
+    without = tmp_path / "without"
+    shutil.copytree(with_detail, without)
+    for name in ("a", "b"):
+        (without / name / DETAIL_FILE).unlink()
+    assert not list(without.rglob(DETAIL_FILE))
+    first = compare(load_summary(with_detail / "a"), load_summary(with_detail / "b"), Registry())
+    second = compare(load_summary(without / "a"), load_summary(without / "b"), Registry())
+    assert first == second
+    assert [c.question for c in second.lost] == ["Q011", "Q002"]
+    assert render_comparison(first) == render_comparison(second)
+
+
+def test_pending_review_blocks_reference_and_is_counted_in_comparison(dataset: Dataset) -> None:
+    """AC-47 (FR-49, FR-44): a complete report with a case not decided is refused as a reference,
+    with the reason; compared, the accuracy gap comes with the number of undecided cases."""
+    first = reference_run(dataset, 1)
+    pending = reference_run(dataset, 2, verdicts={("Q003", CLAUDE): "to_review"})
+    with pytest.raises(ReportRefused, match=r"relecture en attente \(Q003"):
+        record_reference(first, pending)
+    comparison = compare(first, pending, Registry())
+    accuracy = next(
+        d for d in comparison.deltas if (d.kind, d.key, d.metric) == ("global", "", "accuracy")
+    )
+    assert accuracy.pending == (0, 1)
+    assert (accuracy.first, accuracy.second) == (Rate(90, 90), Rate(89, 89))
+    assert "cas non tranchés : 0 → 1" in render_comparison(comparison)

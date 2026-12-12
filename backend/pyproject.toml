@@ -73,6 +73,13 @@ markers = [
 
 [tool.mypy]
 python_version = "3.12"
-packages = ["app"]
+# Spec 005: the evaluation tool (tests.evaluations) is checked like app/.
+packages = ["app", "tests.evaluations"]
 ignore_missing_imports = true
 check_untyped_defs = true
+
+# The other test modules it imports (conftest, fakes, helpers of spec 004) are followed for their
+# types, without reporting their own errors.
+[[tool.mypy.overrides]]
+module = ["tests", "tests.*"]
+follow_imports = "silent"

@@ -49,6 +49,18 @@ if ($rolesExit -ne 0) {
     Stop-Dev 'The roles script failed: is FORGE_WORKER_PASSWORD set in .env? See the output above.'
 }
 
+# 3b. Database of the evaluation campaigns of spec 005 (forge_eval, vector, CONNECT for
+#     forge_worker): idempotent, replayed right after the roles script. Never migrated here: the
+#     evaluation command migrates it before each campaign.
+Write-Host 'Replaying the evaluation database script (infra/postgres/initdb/30-evaluations.sql)...' -ForegroundColor Cyan
+Push-Location $root
+docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 -f /docker-entrypoint-initdb.d/30-evaluations.sql
+$evalExit = $LASTEXITCODE
+Pop-Location
+if ($evalExit -ne 0) {
+    Stop-Dev 'The evaluation database script (infra/postgres/initdb/30-evaluations.sql) failed: see the output above.'
+}
+
 # 4. Migrations (as forge_owner, DATABASE_OWNER_URL from .env).
 Write-Host 'Applying migrations (alembic upgrade head)...' -ForegroundColor Cyan
 Push-Location (Join-Path $root 'backend')

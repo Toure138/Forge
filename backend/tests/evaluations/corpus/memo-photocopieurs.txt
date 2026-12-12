@@ -1,0 +1,4 @@
+Mémo fictif : photocopieurs.
+Le code d'impression personnel compte six chiffres ; il se réinitialise auprès de l'assistance
+informatique, au poste 4500. Les bacs de papier recyclé sont remplis chaque lundi matin. Mémo écrit
+pour les tests du projet Forge.

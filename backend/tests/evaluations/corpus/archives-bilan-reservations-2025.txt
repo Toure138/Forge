@@ -1,0 +1,8 @@
+Bilan fictif des réservations de salles 2025 (archivé)
+
+Archive imaginaire, écrite pour les tests du projet Forge.
+
+En 2025, l'outil de réservation a enregistré 3 120 réservations, dont 14 % n'ont pas été
+confirmées. La salle la plus demandée était la salle Atlas.
+
+Référence de suivi : TEMOIN-ARCHIVES-SCENARIO-7J4C.

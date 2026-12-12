@@ -25,6 +25,14 @@ Invoke-Step 'infra: database roles' '.'      {
         Write-Host 'The roles script failed: is FORGE_WORKER_PASSWORD set in .env? See the output above.' -ForegroundColor Red
     }
 }
+# Database of the evaluation campaigns of spec 005 (forge_eval): idempotent, replayed right after
+# the roles script (it grants CONNECT to forge_worker). Never migrated here.
+Invoke-Step 'infra: evaluation database' '.' {
+    docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 -f /docker-entrypoint-initdb.d/30-evaluations.sql
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host 'The evaluation database script (infra/postgres/initdb/30-evaluations.sql) failed: see the output above.' -ForegroundColor Red
+    }
+}
 Invoke-Step 'backend: pytest'      'backend' { uv run pytest }
 Invoke-Step 'frontend: lint'       'frontend' { pnpm lint }
 Invoke-Step 'frontend: typecheck'  'frontend' { pnpm typecheck }

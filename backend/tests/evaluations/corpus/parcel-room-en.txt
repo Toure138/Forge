@@ -1,0 +1,3 @@
+Fictitious notice: parcel room.
+Parcels are kept in room P-12, on the ground floor, for ten working days, then returned to the
+sender. Notice written for the tests of the Forge project.

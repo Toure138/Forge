@@ -149,6 +149,54 @@ def test_vector_extension_in_forge_and_forge_test(pg_app: psycopg.Connection) ->
             assert conn.execute("SELECT '[1,2,3]'::vector(3)::text").fetchone() == ("[1,2,3]",)
 
 
+# --- Spec 005, T001: the database of the evaluation campaigns (RP7) -------------------------
+# Created by infra/postgres/initdb/30-evaluations.sql (replayed by dev.ps1 and check.ps1, right
+# after 20-…). Not migrated here: the evaluation command migrates it before each campaign.
+
+EVALUATION_DATABASE = "forge_eval"
+
+
+def test_evaluation_database_exists_with_vector_and_worker_access(
+    pg_app: psycopg.Connection,
+) -> None:
+    """FR-12, ADR-0006 decision 6: `forge_eval` lives in the same Postgres container, belongs to
+    forge_owner, has the vector extension, and the API and worker roles can open a session on it
+    with the test URLs, the database name replaced (no new environment variable)."""
+    owner = pg_app.execute(
+        "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = %s",
+        (EVALUATION_DATABASE,),
+    ).fetchone()
+    assert owner is not None, (
+        f"database {EVALUATION_DATABASE} is missing: run .\\scripts\\check.ps1 (or dev.ps1), which "
+        "replays infra/postgres/initdb/30-evaluations.sql"
+    )
+    assert owner == ("forge_owner",)
+    for role in ("forge_app", "forge_worker"):
+        allowed = pg_app.execute(
+            "SELECT has_database_privilege(%s, %s, 'CONNECT')", (role, EVALUATION_DATABASE)
+        ).fetchone()
+        assert allowed == (True,), role
+
+    # Real sessions, as a campaign opens them.
+    sessions = {"TEST_DATABASE_URL": "forge_app", "TEST_DATABASE_WORKER_URL": "forge_worker"}
+    for variable, role in sessions.items():
+        url = make_url(database_url_from_env(variable)).set(database=EVALUATION_DATABASE)
+        with psycopg.connect(
+            libpq_url(url.render_as_string(hide_password=False)), connect_timeout=5
+        ) as conn:
+            identity = conn.execute("SELECT current_user, current_database()").fetchone()
+            assert identity == (role, EVALUATION_DATABASE)
+            row = conn.execute(
+                """
+                SELECT n.nspname FROM pg_extension e
+                JOIN pg_namespace n ON n.oid = e.extnamespace
+                WHERE e.extname = 'vector'
+                """
+            ).fetchone()
+            assert row == ("public",), f"extension vector missing in {EVALUATION_DATABASE}"
+            assert conn.execute("SELECT '[1,2,3]'::vector(3)::text").fetchone() == ("[1,2,3]",)
+
+
 # --- T004: RLS and minimal grants of forge_app (migration 0002) ----------------------------
 
 # Global tables (constitution X whitelist): no organization, hence no RLS.
