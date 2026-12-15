@@ -2226,6 +2226,31 @@ def test_indexing_ends_before_first_local_model_call(
     assert events[-1] == "space_emptied"
 
 
+def test_real_campaign_records_memory_of_each_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plan, risk R3: the memory read at the start of phase A and before each model of phase B is
+    kept in the summary (JSON and Markdown), with its step, threshold and source, so that the
+    first campaign confirms or corrects the deduced threshold of the local model."""
+    log = PhaseLog()
+    stub_phases(monkeypatch, log)
+    run = run_fake_level(plan_of(3), tmp_path, log)
+
+    data = json.loads((run.summary_directory / "summary.json").read_text(encoding="utf-8"))
+    steps = [(record["step"], record["model"]) for record in data["memory"]]
+    assert steps == [
+        (REUSABLE.phase_a_step, None),
+        ("remote_model", CLAUDE.id),
+        ("local_model", LOCAL.id),
+    ]
+    for record in data["memory"]:
+        assert record["gib"] == MEMORY.gib and record["source"] == MEMORY.source
+        assert record["threshold"] == MEMORY_THRESHOLDS[record["step"]]
+    markdown = (run.summary_directory / "summary.md").read_text(encoding="utf-8")
+    assert "## Mémoire" in markdown
+    assert f"{LOCAL.id} : 8.0 Gio disponibles (seuil 3.5 Gio" in markdown
+
+
 @pytest.mark.parametrize("level", [1, 2, 3])
 def test_phase_order_for_each_level(
     level: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest

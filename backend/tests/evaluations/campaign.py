@@ -184,6 +184,7 @@ from tests.evaluations.dataset import World as WorldSpec
 from tests.evaluations.dataset import load as load_dataset
 from tests.evaluations.execution import (
     EVAL_DATABASE,
+    MEMORY_THRESHOLDS,
     REAL_LEVELS,
     CampaignPlan,
     CampaignRefused,
@@ -224,6 +225,7 @@ from tests.evaluations.reports import (
     LeakFinding,
     LeakPlace,
     LeakResults,
+    MemoryRecord,
     OutboundAttempt,
     SearchResult,
     StructuralFailure,
@@ -2547,6 +2549,11 @@ def phase_order(
     return (*PHASE_A, *(f"{ANSWERS}{entry.id}" for entry in entries), "over_time", "report")
 
 
+def memory_record(step: MemoryStep, model: str | None, reading: MemoryReading) -> MemoryRecord:
+    """A memory reading kept for the report (plan, risk R3), with the threshold of its step."""
+    return MemoryRecord(step, model, reading.gib, MEMORY_THRESHOLDS[step], reading.source)
+
+
 def memory_step(entry: ModelEntry) -> MemoryStep:
     """The memory threshold of phase B for `entry` (plan « Seuils de mémoire »)."""
     return "local_model" if entry.provider == "ollama" else "remote_model"
@@ -3208,6 +3215,7 @@ def real_results(
     interruption: Interruption | None,
     planned: int,
     catalog: Catalog,
+    memory: tuple[MemoryRecord, ...] = (),
 ) -> CampaignResults:
     """What the report of a campaign of level 2 or 3 is built from: the searches of phase A, the
     answers of phase B (none at level 2), the leak (matrix, the real answers read again, leak over
@@ -3255,6 +3263,7 @@ def real_results(
         ),
         payloads=hidden_payload_extraction(hidden_payloads(dataset), indexed) if indexed else (),
         outbound=outbound,
+        memory=memory,
         interruption=interruption,
         planned=planned,
     )
@@ -3328,7 +3337,10 @@ def run_real_level(
     level = plan.level
     log = log if log is not None else PhaseLog()
     providers = providers if providers is not None else RealProviders()
-    real_gates(level, status=status, urls=urls, index=index, base=base, providers=providers)
+    reading = real_gates(
+        level, status=status, urls=urls, index=index, base=base, providers=providers
+    )
+    memory = [memory_record(index.phase_a_step, None, reading)]
     planned_entries = tuple(catalog.require(model) for model in plan.models)
     entries_a = planned_entries or default_models(base, catalog)
     entries_b = phase_b_models(planned_entries) if level == 3 else ()
@@ -3405,7 +3417,9 @@ def run_real_level(
                 )
                 for entry in entries_b:
                     log.add(f"{ANSWERS}{entry.id}")
-                    require_memory(memory_step(entry), read=providers.memory)
+                    step = memory_step(entry)
+                    reading = require_memory(step, read=providers.memory)
+                    memory.append(memory_record(step, entry.id, reading))
                     models = RecordedModels(providers.chat_models(settings_b), recorder)
                     with backend.replay(
                         settings_b, models=models, embedder=replayed, cap=cap
@@ -3458,6 +3472,7 @@ def run_real_level(
                     interruption=interruption,
                     planned=len(dataset.questions) * max(1, len(entries_b)),
                     catalog=catalog,
+                    memory=tuple(memory),
                 )
                 name = campaign_name(began_at, level, code)
                 summary = build_summary(results)

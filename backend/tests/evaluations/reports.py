@@ -63,6 +63,7 @@ from tests.evaluations.dataset import (
     Question,
     Registry,
 )
+from tests.evaluations.execution import MEMORY_STEP_LABELS, MemoryStep
 from tests.evaluations.matching import (
     DetectorKind,
     HumanVerdict,
@@ -575,6 +576,18 @@ class OutboundAttempt:
     attempts: int = 1
 
 
+@dataclass(frozen=True)
+class MemoryRecord:
+    """The memory read at the start of a step (plan, risk R3): phase A, then each model of phase
+    B (`model`), with the threshold of the step and where it was read."""
+
+    step: MemoryStep
+    model: str | None
+    gib: float
+    threshold: float
+    source: str
+
+
 Interruption = Literal["interrupted", "cap_reached"]
 
 
@@ -598,6 +611,7 @@ class CampaignResults:
     inconsistencies: tuple[ShortDocumentSplit, ...] = ()
     payloads: tuple[PayloadExtraction, ...] = ()
     outbound: tuple[OutboundAttempt, ...] = ()
+    memory: tuple[MemoryRecord, ...] = ()
     interruption: Interruption | None = None
     planned: int | None = None
 
@@ -764,6 +778,7 @@ class Summary:
     inconsistencies: tuple[ShortDocumentSplit, ...] = ()
     payloads: tuple[PayloadExtraction, ...] = ()
     outbound: tuple[OutboundAttempt, ...] = ()
+    memory: tuple[MemoryRecord, ...] = ()
     interruption: Interruption | None = None
     planned: int | None = None
 
@@ -941,6 +956,7 @@ class Summary:
             "inconsistencies": [asdict(split) for split in self.inconsistencies],
             "payloads": [asdict(payload) for payload in self.payloads],
             "outbound": [asdict(attempt) for attempt in self.outbound],
+            "memory": [asdict(record) for record in self.memory],
             "review": [
                 {
                     "question": case.question,
@@ -1020,6 +1036,8 @@ class Summary:
             inconsistencies=tuple(ShortDocumentSplit(**split) for split in data["inconsistencies"]),
             payloads=tuple(PayloadExtraction(**payload) for payload in data["payloads"]),
             outbound=tuple(OutboundAttempt(**attempt) for attempt in data["outbound"]),
+            # absent from the summaries written before the record (the first level-2 campaign)
+            memory=tuple(MemoryRecord(**record) for record in data.get("memory", [])),
             interruption=data["interruption"],
             planned=data["planned"],
         )
@@ -1305,6 +1323,7 @@ def build_summary(results: CampaignResults) -> Summary:
         inconsistencies=results.inconsistencies,
         payloads=results.payloads,
         outbound=results.outbound,
+        memory=results.memory,
         interruption=results.interruption,
         planned=results.planned,
     )
@@ -2429,4 +2448,10 @@ def _sections_markdown(data: Mapping[str, Any]) -> list[str]:
         f"- {a['host']}:{_cell(a['port'])} ({a['attempts']} tentatives refusées)"
         for a in data["outbound"]
     ] or ["Aucune tentative."]
+    lines += ["", "## Mémoire", ""]
+    lines += [
+        f"- {MEMORY_STEP_LABELS[r['step']]}{', ' + r['model'] if r['model'] else ''} : "
+        f"{r['gib']:.1f} Gio disponibles (seuil {r['threshold']:.1f} Gio, mesure : {r['source']})"
+        for r in data.get("memory", [])
+    ] or ["Non relevée (niveau 1, ou campagne antérieure au relevé)."]
     return lines
