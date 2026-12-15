@@ -551,7 +551,7 @@ def report_command(
             load_summary(summary_directory(name, reports_dir, details_dir))
             for name in (arguments.first, arguments.second)
         )
-        recorded = record_reference(first, second, reports_dir)
+        recorded = record_reference(first, second, reports_dir, repository=BACKEND_DIR.parent)
         out(f"Référence enregistrée : {reference_path}")
         out(f"Terme des comparaisons : {arguments.first} (première exécution)")
         out(

@@ -55,11 +55,11 @@ L'ADR-0002 laissait ouvert le choix d'un outil d'observabilité ou d'évaluation
   - le code de confirmation ne distingue pas un humain d'un agent : la garantie est procédurale, comme pour `RUN_LIVE=1` ;
   - le plafond n'est tenu qu'à l'erreur d'estimation d'un appel près ;
   - la durée de la recherche de l'agent n'est pas mesurée directement (c'est celle de la recherche de diagnostic) ;
-  - le seuil de mémoire du modèle local est déduit et à confirmer ;
+  - le seuil de mémoire du modèle local (3,5 Gio), d'abord déduit, est confirmé par les deux campagnes de la référence (3,88 et 4,13 Gio disponibles, `qwen3:1.7b` chargé à 3,4 Gio) ; il reste propre à ce poste et à ce modèle ;
   - le cache de `data/evaluations/cache/` peut grossir et se vide à la main ;
   - la capture dépend de la propagation des *callbacks* de LangChain, surveillée par le contrôle de fidélité.
 - **Ce que ça engage pour la suite** :
-  - la 007 (recherche hybride, reranking) et la 008 se mesurent contre la référence enregistrée ;
+  - la 007 (recherche hybride, reranking) et la 008 se mesurent contre la référence enregistrée (`reports/reference.json`, 2026-12-16 : Claude Opus 5.5 et `qwen3:1.7b`) ;
   - la profondeur de diagnostic (50) correspond aux candidats prévus pour le reranking en D9 ;
   - un changement de prompt, de découpage ou de modèle d'embeddings se voit dans la fiche d'identité et dans la clé d'index ;
   - un outil d'observabilité, une évaluation de charge (100 000 passages) ou un LLM-juge demanderont une spec et un ADR dédiés.

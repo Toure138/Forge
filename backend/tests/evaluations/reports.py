@@ -148,6 +148,23 @@ def code_state(repository: Path) -> CodeState:
     return CodeState(commit, not changed)
 
 
+def same_code(first: str, second: str, repository: Path) -> bool:
+    """Whether two commits of `repository` hold the same code in the sense of RP4: no change
+    between them under `CODE_PATHS`, but `CODE_EXCLUDED` (a versioned summary or a spec committed
+    between two runs does not count). An unknown commit counts as a change."""
+    if first == second:
+        return True
+    result = subprocess.run(
+        [
+            *("git", "-C", str(repository), "diff", "--quiet", first, second, "--"),
+            *CODE_PATHS,
+            f":(exclude){CODE_EXCLUDED}",
+        ],
+        capture_output=True,
+    )
+    return result.returncode == 0
+
+
 # --- Identity (FR-42) -----------------------------------------------------------------------------
 
 
@@ -1511,8 +1528,12 @@ def _pending(summary: Summary) -> list[str]:
     ]
 
 
-def reference_refusals(first: Summary, second: Summary) -> list[str]:
-    """FR-44, AC-40, AC-47, AC-38: why the two runs cannot be recorded as the reference."""
+def reference_refusals(
+    first: Summary, second: Summary, *, repository: Path | None = None
+) -> list[str]:
+    """FR-44, AC-40, AC-47, AC-38: why the two runs cannot be recorded as the reference. With
+    `repository`, two different commits are accepted when they hold the same code (`same_code`,
+    RP4; decided 2026-12-16 at T057); without it, the commits must be equal."""
     reasons: list[str] = []
     for number, summary in enumerate((first, second), start=1):
         name = f"exécution {number}"
@@ -1544,9 +1565,15 @@ def reference_refusals(first: Summary, second: Summary) -> list[str]:
                 f"{name} : modèles {', '.join(models) or 'aucun'} ; Claude et le modèle local "
                 "sont exigés (FR-44)"
             )
-    differences = identity_differences(
-        first.identity, second.identity, ignored=REFERENCE_FREE_FIELDS
-    )
+    ignored = set(REFERENCE_FREE_FIELDS)
+    commits = (first.identity.commit, second.identity.commit)
+    if (
+        repository is not None
+        and None not in commits
+        and same_code(str(commits[0]), str(commits[1]), repository)
+    ):
+        ignored.add("commit")
+    differences = identity_differences(first.identity, second.identity, ignored=ignored)
     if differences:
         reasons.append(
             "fiches différentes hors date, durée et coût : "
@@ -1682,11 +1709,16 @@ class Reference:
 
 
 def record_reference(
-    summary_1: Summary, summary_2: Summary, directory: Path | None = None
+    summary_1: Summary,
+    summary_2: Summary,
+    directory: Path | None = None,
+    *,
+    repository: Path | None = None,
 ) -> Reference:
     """FR-44: the two runs recorded as the reference, written to `directory/reference.json` when
-    a directory is given; refused (nothing written) with every reason otherwise."""
-    reasons = reference_refusals(summary_1, summary_2)
+    a directory is given; refused (nothing written) with every reason otherwise. `repository`
+    lets two commits without code change form a reference (`reference_refusals`)."""
+    reasons = reference_refusals(summary_1, summary_2, repository=repository)
     if reasons:
         raise ReportRefused(reasons)
     reference = Reference(summary_1, summary_2)

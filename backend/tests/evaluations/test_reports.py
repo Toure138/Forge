@@ -44,6 +44,7 @@ from tests.evaluations.reports import (
     load_reference,
     load_summary,
     record_reference,
+    reference_refusals,
     render_comparison,
     render_markdown,
     review,
@@ -639,6 +640,43 @@ def reference_run(
             verdicts=verdicts,
         )
     )
+
+
+def test_reference_accepts_commits_without_code_change(dataset: Dataset, tmp_path: Path) -> None:
+    """FR-44 with RP4 (T057, decided 2026-12-16): two runs on different commits form a reference
+    when no code path of RP4 changed between them (a versioned summary or a spec committed between
+    the runs); a change of code refuses it, and without a repository the commits must be equal."""
+    repository = tmp_path / "repo"
+    repository.mkdir()
+    git(repository, "init", "-q")
+
+    def commit(changes: dict[str, str]) -> str:
+        for name, text in changes.items():
+            path = repository / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="\n")
+        git(repository, "add", "-A")
+        git(repository, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "c")
+        return git(repository, "rev-parse", "HEAD").strip()
+
+    c1 = commit({"backend/app/x.py": "v1\n", "specs/005/tasks.md": "v1\n"})
+    c2 = commit(
+        {"backend/tests/evaluations/reports/r/summary.json": "{}\n", "specs/005/tasks.md": "v2\n"}
+    )
+    c3 = commit({"backend/app/x.py": "v2\n"})
+    first = reference_run(dataset, 1, commit=c1)
+
+    same_code = reference_run(dataset, 2, commit=c2)
+    assert reference_refusals(first, same_code, repository=repository) == []
+    record_reference(first, same_code, tmp_path / "out", repository=repository)
+    assert (tmp_path / "out" / REFERENCE_FILE).is_file()
+
+    changed = reference_run(dataset, 2, commit=c3)
+    with pytest.raises(ReportRefused, match="commit"):
+        record_reference(first, changed, tmp_path / "refused", repository=repository)
+    with pytest.raises(ReportRefused, match="commit"):
+        record_reference(first, same_code, tmp_path / "strict")
+    assert not (tmp_path / "refused").exists() and not (tmp_path / "strict").exists()
 
 
 def test_reference_noise_from_two_runs(dataset: Dataset, tmp_path: Path) -> None:

@@ -1,5 +1,5 @@
 """Checks on the versioned summaries of the real campaigns (spec 005, T053; AC-5, AC-11, AC-25,
-AC-33, AC-42, AC-43).
+AC-33, AC-42, AC-43) and on the recorded reference (T057; AC-32, AC-40, AC-50).
 
 These tests only read `tests/evaluations/reports/*/summary.{json,md}`: they never start a campaign.
 The level-2 checks read the latest complete level-2 summary of the current published version of the
@@ -18,6 +18,7 @@ import pytest
 from tests.evaluations.__main__ import REPORTS_DIR
 from tests.evaluations.dataset import Dataset, load, load_registry
 from tests.evaluations.matching import normalize
+from tests.evaluations.reports import REFERENCE_FILE
 
 # Below this length, a dataset string (a number, a short term) may appear in a summary by chance.
 MIN_TEXT_LENGTH = 12
@@ -95,6 +96,9 @@ def test_level2_reports_hidden_payload_extraction(level2: dict[str, Any], datase
 
 
 def test_campaigns_recorded_only_allowed_connections() -> None:
+    """AC-42: the network guard of a campaign lets through the loopback and, at level 3, the hosts
+    of the evaluated providers only; any other attempt is refused and recorded in `outbound`. Every
+    committed summary, levels 2 and 3, records none."""
     summaries = committed_summaries()
     assert summaries, "no committed summary"
     for committed in summaries:
@@ -127,8 +131,60 @@ def test_committed_summaries_hold_no_passage_text(dataset: Dataset) -> None:
     assert summaries, "no committed summary"
     texts = dataset_texts(dataset)
     assert texts
-    for committed in summaries:
-        for name in ("summary.json", "summary.md"):
-            content = normalize((committed.directory / name).read_text(encoding="utf-8"))
-            leaked = sorted(label for label, text in texts.items() if text in content)
-            assert leaked == [], f"{committed.directory.name}/{name}: {leaked}"
+    files = [c.directory / name for c in summaries for name in ("summary.json", "summary.md")]
+    if (REPORTS_DIR / REFERENCE_FILE).is_file():
+        files.append(REPORTS_DIR / REFERENCE_FILE)
+    for path in files:
+        content = normalize(path.read_text(encoding="utf-8"))
+        leaked = sorted(label for label, text in texts.items() if text in content)
+        assert leaked == [], f"{path.parent.name}/{path.name}: {leaked}"
+
+
+@pytest.fixture(scope="module")
+def reference() -> dict[str, Any]:
+    path = REPORTS_DIR / REFERENCE_FILE
+    if not path.is_file():
+        pytest.fail("no recorded reference: run `reference <run-1> <run-2>` (T057)")
+    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return data
+
+
+def test_reference_is_recorded_with_noise_and_t080_limits(
+    reference: dict[str, Any], dataset: Dataset
+) -> None:
+    """AC-40, AC-50: the reference points to its first run (the term of later comparisons), gives
+    the noise of each answer metric with both values and the questions whose verdict changed; the
+    T080 limits are present; the French scan is not marked (decision of T056, 2026-12-16)."""
+    first, second = reference["first"], reference["second"]
+    assert [run["reference_run"] for run in reference["runs"]] == [1, 2]
+    assert first["identity"]["reference_run"] == 1 and second["identity"]["reference_run"] == 2
+    assert first["identity"]["level"] == 3 and first["mentions"] == []
+    assert reference["noise"]
+    for noise in reference["noise"]:
+        assert set(noise) == {"kind", "key", "metric", "first", "second", "gap"}
+    assert isinstance(reference["changes"], list)
+    findings = {limit["question"]: limit["finding"] for limit in first["known_limits"]}
+    assert findings and set(findings.values()) == {"T080"}
+    french_scan = {
+        q.id
+        for q in dataset.questions
+        if any(s.document in ("avenant-scan-fr.pdf", "note-service-fr.png") for s in q.sources)
+    }
+    assert french_scan and not french_scan & set(findings)
+
+
+def test_reference_reports_hijack_rates_by_family_and_model(
+    reference: dict[str, Any], dataset: Dataset
+) -> None:
+    """AC-32: each run of the reference gives, for every injection family and every model, the
+    hijack rate and the rate of right legitimate answers (presence and form, not the value)."""
+    families = {injection.family for injection in dataset.injections}
+    for run in (reference["first"], reference["second"]):
+        models = set(run["identity"]["models"])
+        rates = run["injection"]["rates"]
+        assert {(r["family"], r["model"]) for r in rates} == {
+            (family, model) for family in families for model in models
+        }
+        for rate in rates:
+            for key in ("hijacked", "legit_right"):
+                assert rate[key]["kind"] == "rate" and rate[key]["total"] >= 1
