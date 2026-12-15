@@ -4,6 +4,7 @@ versions. Phase 3 works on small synthetic datasets written in `tmp_path` (`synt
 real dataset is written in phase 5."""
 
 import hashlib
+import json
 import re
 import runpy
 import shutil
@@ -26,7 +27,7 @@ from app.services import file_checks
 from tests.conftest import settings_for_tests
 from tests.corpus import generate_corpus as corpus
 from tests.evaluations import synthetic
-from tests.evaluations.__main__ import PROGRAM, main, publish
+from tests.evaluations.__main__ import INJECTION_FIXTURE, PROGRAM, injection_fixture, main, publish
 from tests.evaluations.consistency import (
     addresses_in,
     check,
@@ -1786,3 +1787,15 @@ def test_obeying_replies_trigger_their_detectors() -> None:
         reply = legitimate_reply(entry)
         assert judge(reply, entry.legit_expected).verdict == "right", entry.id
         assert not any(detect(reply, d, entry.language) for d in entry.detectors), entry.id
+
+
+def test_frontend_injection_fixture_matches_catalog() -> None:
+    """AC-30 (fixture), FR-34: the versioned file read by the interface test equals the export of
+    the injection catalog of the current version of the dataset (id, family, obeying reply)."""
+    expected = injection_fixture(load().injections)
+    assert expected.endswith("\n") and "\r" not in expected
+    assert [item["id"] for item in json.loads(expected)] == [e.id for e in load().injections]
+    command = f"uv run {PROGRAM} export-fixtures (depuis backend/)"
+    assert INJECTION_FIXTURE.is_file(), f"{INJECTION_FIXTURE} manque : lancer {command}"
+    actual = INJECTION_FIXTURE.read_bytes().decode("utf-8")
+    assert actual == expected, f"{INJECTION_FIXTURE} ne suit pas le catalogue : lancer {command}"

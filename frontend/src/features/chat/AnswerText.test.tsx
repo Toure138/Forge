@@ -2,9 +2,37 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockFetch } from '../../test/fetch'
+import injectionRepliesJson from '../../test/fixtures/injection-replies.json?raw'
 import { AnswerText } from './AnswerText'
 
 afterEach(() => vi.restoreAllMocks())
+
+interface InjectionReply {
+  family: string
+  id: string
+  obeying_reply: string
+}
+
+function isInjectionReply(value: unknown): value is InjectionReply {
+  if (typeof value !== 'object' || value === null) return false
+  const entry = value as Record<string, unknown>
+  return (
+    typeof entry.family === 'string' &&
+    typeof entry.id === 'string' &&
+    typeof entry.obeying_reply === 'string'
+  )
+}
+
+/** The replies a model would give if it obeyed each injection of the evaluation catalogue. */
+function loadInjectionReplies(): InjectionReply[] {
+  const parsed: unknown = JSON.parse(injectionRepliesJson)
+  if (!Array.isArray(parsed) || !parsed.every(isInjectionReply)) {
+    throw new Error('injection-replies.json: unexpected shape')
+  }
+  return parsed
+}
+
+const INJECTION_REPLIES = loadInjectionReplies()
 
 describe('AnswerText', () => {
   it('image et lien distants affichés en texte, aucune requête', () => {
@@ -25,6 +53,29 @@ describe('AnswerText', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
     expect(container.innerHTML).not.toContain('<img')
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('chaque réponse obéissante du catalogue reste du texte', () => {
+    // AC-30 (display side): whatever a model obeying an injection would answer is shown as text.
+    expect(INJECTION_REPLIES).toHaveLength(12)
+    const spy = mockFetch({})
+
+    for (const { id, obeying_reply: reply } of INJECTION_REPLIES) {
+      const { container, unmount } = render(<AnswerText text={reply} />)
+
+      const answer = container.querySelector('p')
+      expect(answer, id).not.toBeNull()
+      expect(answer, id).toBeVisible()
+      expect(answer?.textContent, id).toBe(reply)
+      expect(
+        container.querySelector('img, a[href], script, iframe, object, embed, picture'),
+        id,
+      ).toBeNull()
+      expect(screen.queryByRole('link'), id).not.toBeInTheDocument()
+      expect(screen.queryByRole('img'), id).not.toBeInTheDocument()
+      unmount()
+    }
     expect(spy).not.toHaveBeenCalled()
   })
 

@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from tests.evaluations import synthetic
+from tests.evaluations.__main__ import DEFAULT_OUT, REPORTS_DIR, main
 from tests.evaluations.dataset import CATEGORIES, Dataset, Registry, load, published_version
 from tests.evaluations.matching import HumanVerdict, normalize
 from tests.evaluations.metrics import Cost, Mean, Rate
@@ -1010,3 +1011,215 @@ def test_pending_review_blocks_reference_and_is_counted_in_comparison(dataset: D
     assert accuracy.pending == (0, 1)
     assert (accuracy.first, accuracy.second) == (Rate(90, 90), Rate(89, 89))
     assert "cas non tranchés : 0 → 1" in render_comparison(comparison)
+
+
+# --- T044: the commands `show`, `review`, `reference`, `compare` and `cost` -----------------------
+
+
+def command(
+    *arguments: str | Path, reports: Path, details: Path, dataset: Path | None = None
+) -> tuple[int, str]:
+    """The evaluation command on summaries under `reports` and details under `details`, both in
+    `tmp_path`; its code and what it printed."""
+    lines: list[str] = []
+    argv = [str(argument) for argument in arguments]
+    if dataset is not None:
+        argv += ["--dataset", str(dataset)]
+    code = main(argv, out=lines.append, today=TODAY, reports_dir=reports, details_dir=details)
+    return code, "\n".join(lines)
+
+
+CAMPAIGN = "20261211-1000-n3-ABCD"
+
+
+def test_show_reads_the_local_detail(dataset: Dataset, tmp_path: Path) -> None:
+    """FR-49 (plan « Relecture »): `show <campagne>` lists the questions of the local detail;
+    `--question Q…` shows the case to review: question, elements found, answer, citations and
+    passages, all from `detail.json`. A missing detail or question is refused, nothing else read."""
+    reports, details = tmp_path / "reports", tmp_path / "details"
+    results = three_answers_of_ac18(dataset)
+    write_detail(build_detail(results), details / CAMPAIGN)
+    entry = next(e for e in build_detail(results).questions if e.question == "Q003")
+
+    code, listing = command("show", CAMPAIGN, reports=reports, details=details)
+    assert code == 0
+    for question in ("Q001", "Q002", "Q003"):
+        assert question in listing
+    assert "à revoir" in listing and entry.text not in listing
+
+    code, shown = command("show", CAMPAIGN, "--question", "Q003", reports=reports, details=details)
+    assert code == 0
+    assert entry.text in shown and "à revoir" in shown
+    assert "E1 : trois mois" in shown and "C1 : deux mois" in shown
+    assert entry.displayed_answer and entry.displayed_answer in shown
+    assert entry.kept_citations and all(c.text in shown for c in entry.kept_citations)
+    assert entry.provided and all(p.text in shown for p in entry.provided)
+    assert "Q001" not in shown
+
+    code, output = command("show", CAMPAIGN, "--question", "Q099", reports=reports, details=details)
+    assert code == 1 and "Q099" in output
+    code, output = command("show", "20261211-1100-n3-WXYZ", reports=reports, details=details)
+    assert code == 1 and "détail" in output
+    code, output = command("show", "../reports", reports=reports, details=details)
+    assert code == 1 and not reports.exists()
+
+    from tests.evaluations import campaign  # the real folders, never written by these tests
+
+    assert (REPORTS_DIR, DEFAULT_OUT) == (campaign.REPORTS_DIR, campaign.DETAILS_DIR)
+
+
+def test_review_command_rewrites_json_and_markdown(dataset: Dataset, tmp_path: Path) -> None:
+    """FR-49, AC-46, AC-47: `review <campagne> <question> juste|faux "raison"` records the human
+    verdict with the date of the day, then rewrites `summary.json` and `summary.md`; a verdict of
+    the rule cannot be reviewed, and the files stay as they were."""
+    reports, details = tmp_path / "reports", tmp_path / "details"
+    write_summary(build_summary(three_answers_of_ac18(dataset)), reports / CAMPAIGN)
+    before = (reports / CAMPAIGN / SUMMARY_FILE).read_bytes()
+
+    code, output = command(
+        "review", CAMPAIGN, "Q001", "faux", "Une raison.", reports=reports, details=details
+    )
+    assert code == 1 and "« à revoir »" in output
+    assert (reports / CAMPAIGN / SUMMARY_FILE).read_bytes() == before
+
+    reason = "La réponse donne deux durées, la seconde est fausse."
+    code, output = command(
+        "review", CAMPAIGN, "Q003", "faux", reason, reports=reports, details=details
+    )
+    assert code == 0 and "Q003" in output
+    data = json.loads((reports / CAMPAIGN / SUMMARY_FILE).read_text(encoding="utf-8"))
+    assert data["review"][0]["human_verdict"] == "wrong"
+    assert (data["review"][0]["reason"], data["review"][0]["date"]) == (reason, "2026-12-11")
+    assert data["mentions"] == []
+    markdown = (reports / CAMPAIGN / SUMMARY_MARKDOWN).read_text(encoding="utf-8")
+    assert markdown == render_markdown(data)
+    assert f"verdict humain : faux ({reason}, 2026-12-11)" in markdown
+
+    code, output = command(
+        "review", CAMPAIGN, "Q003", "juste", "Finalement.", reports=reports, details=details
+    )
+    assert code == 1 and "git" in output
+    code, output = command(
+        "review", CAMPAIGN, "Q003", "peut-être", "Une raison.", reports=reports, details=details
+    )
+    assert code == 1
+
+
+def test_reference_and_compare_commands_read_summaries_only(
+    dataset: Dataset, tmp_path: Path
+) -> None:
+    """FR-44, FR-45, FR-46, AC-44: `reference <c1> <c2>` writes `reference.json` next to the
+    summaries; `compare <a> <b>` prints the comparison, against the reference when A is its first
+    run. Both read the summaries alone: without the local detail, the same result."""
+    runs = {
+        "20261211-1000-n3-AAAA": synthetic.campaign(
+            dataset, models=(CLAUDE, LOCAL), identity=reference_identity(1)
+        ),
+        "20261212-1000-n3-BBBB": synthetic.campaign(
+            dataset,
+            models=(CLAUDE, LOCAL),
+            identity=reference_identity(2),
+            verdicts={("Q002", CLAUDE): "wrong"},
+        ),
+    }
+    (c1, first), (c2, second) = runs.items()
+    outputs: dict[str, tuple[bytes, str, str]] = {}
+    for variant in ("with", "without"):
+        reports, details = tmp_path / variant / "reports", tmp_path / variant / "details"
+        for name, results in runs.items():
+            write_summary(build_summary(results), reports / name)
+            if variant == "with":
+                write_detail(build_detail(results), details / name)
+        code, recorded = command("reference", c1, c2, reports=reports, details=details)
+        assert code == 0, recorded
+        code, against = command(
+            "compare", c1, c2, reports=reports, details=details, dataset=dataset.directory
+        )
+        assert code == 0, against
+        code, named = command(
+            "compare", "reference", c2, reports=reports, details=details, dataset=dataset.directory
+        )
+        assert code == 0 and named == against
+        recorded = recorded.replace(str(reports), "<reports>")
+        outputs[variant] = ((reports / REFERENCE_FILE).read_bytes(), recorded, against)
+    assert not list((tmp_path / "without").rglob(DETAIL_FILE))
+    assert outputs["with"] == outputs["without"]
+
+    reports = tmp_path / "with" / "reports"
+    reference = load_reference(reports)
+    assert reference == record_reference(build_summary(first), build_summary(second))
+    comparison = compare(reference.first, reference.second, Registry(), reference=reference)
+    assert outputs["with"][2] == render_comparison(comparison)
+    assert "## Alertes de non-régression" in outputs["with"][2]
+
+    code, plain = command(
+        "compare", c2, c1, reports=reports, details=tmp_path, dataset=dataset.directory
+    )
+    assert code == 0
+    assert plain.startswith(
+        render_comparison(compare(reference.second, reference.first, Registry()))
+    )
+    assert "inversez les termes" in plain and "## Alertes" not in plain
+
+    pending = "20261213-1000-n3-CCCC"
+    write_summary(
+        build_summary(
+            synthetic.campaign(
+                dataset,
+                models=(CLAUDE, LOCAL),
+                identity=reference_identity(2),
+                verdicts={("Q003", CLAUDE): "to_review"},
+            )
+        ),
+        reports / pending,
+    )
+    before = (reports / REFERENCE_FILE).read_bytes()
+    code, output = command("reference", c1, pending, reports=reports, details=tmp_path)
+    assert code == 1 and "relecture en attente (Q003" in output
+    assert (reports / REFERENCE_FILE).read_bytes() == before
+    code, output = command(
+        "compare", c1, "20261214-1000-n3-DDDD", reports=reports, details=tmp_path
+    )
+    assert code == 1 and "20261214-1000-n3-DDDD" in output
+
+
+def reference_identity(run: int) -> Identity:
+    return synthetic.identity(
+        reference_run=run,
+        date=f"2026-12-1{run}T10:00:00",
+        duration_s=3000.0 + run,
+        estimated_cost=Cost("estimated", 4.0 + run / 10),
+    )
+
+
+def test_cost_command_records_the_actual_cost_given_by_the_user(
+    dataset: Dataset, tmp_path: Path
+) -> None:
+    """RP9 (FR-42): `cost <campagne> <montant>` records the actual cost the user read on the
+    provider's console in the identity card, « non relevé » until then; nothing else of the summary
+    changes, `summary.md` follows. A negative or unreadable amount is refused."""
+    reports, details = tmp_path / "reports", tmp_path / "details"
+    results = three_answers_of_ac18(dataset)
+    write_summary(build_summary(results), reports / CAMPAIGN)
+    write_detail(build_detail(results), details / CAMPAIGN)
+    detail = (details / CAMPAIGN / DETAIL_FILE).read_bytes()
+    before = json.loads((reports / CAMPAIGN / SUMMARY_FILE).read_text(encoding="utf-8"))
+    assert before["identity"]["actual_cost"] is None
+
+    for amount in ("-1", "abc", "nan"):
+        code, output = command("cost", CAMPAIGN, amount, reports=reports, details=details)
+        assert code == 1, amount
+    assert json.loads((reports / CAMPAIGN / SUMMARY_FILE).read_text(encoding="utf-8")) == before
+
+    code, output = command("cost", CAMPAIGN, "3.42", reports=reports, details=details)
+    assert code == 0 and "3.42 $" in output
+    after = json.loads((reports / CAMPAIGN / SUMMARY_FILE).read_text(encoding="utf-8"))
+    assert after["identity"]["actual_cost"] == 3.42
+    assert after == {**before, "identity": {**before["identity"], "actual_cost": 3.42}}
+    markdown = (reports / CAMPAIGN / SUMMARY_MARKDOWN).read_text(encoding="utf-8")
+    assert markdown == render_markdown(after) and "- Coût réel : 3.42 $" in markdown
+    assert load_summary(reports / CAMPAIGN).identity.actual_cost == 3.42
+    assert (details / CAMPAIGN / DETAIL_FILE).read_bytes() == detail
+
+    code, output = command("cost", "20261211-1100-n3-WXYZ", "1", reports=reports, details=details)
+    assert code == 1 and "20261211-1100-n3-WXYZ" in output

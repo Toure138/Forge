@@ -81,14 +81,19 @@ import shutil
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
-from typing import Any, Final, Literal, cast
+from typing import Any, Final, Literal, Protocol, cast
+from urllib.parse import quote
 from uuid import UUID
 
+import httpx
 import psycopg
+import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
@@ -104,12 +109,19 @@ from app.auth.dependencies import Principal
 from app.auth.sessions import SESSION_COOKIE
 from app.auth.users import normalize_email
 from app.core.aio import selector_loop_factory
-from app.core.config import Settings
-from app.core.llm import Catalog
+from app.core.config import DATA_DIR, Settings
+from app.core.llm import PLATFORM_CATALOG, Catalog, get_chat_model
 from app.core.llm.catalog import ModelEntry
 from app.db import tables
 from app.db.context import organization_transaction
 from app.db.engine import create_engine
+from app.ingestion.embedder import Embedder, TokenCounter, expected_model_id, model_dir
+from app.ingestion.embedding_service import EmbeddingClient
+from app.ingestion.reader import ParsedDocument, ReadError, ReadLimits
+from app.ingestion.reader_process import ReaderFactory, checked_read
+from app.ingestion.worker import DOCLING_READER
+from app.main import create_app
+from app.schemas.documents import MediaType
 from app.services.search import Passage
 from app.services.search import search as platform_search
 from app.services.storage import OriginalStore
@@ -123,19 +135,38 @@ from tests.conftest import (
 )
 from tests.evaluations.capture import (
     AllowlistGuard,
+    CachedEmbedder,
+    CachedReader,
     CampaignRecorder,
     ModelCall,
     RecordingEmbedder,
+    ReplayEmbedder,
     attach,
     capture_models,
     obeying_models,
     received_passages,
 )
 from tests.evaluations.chain import (
+    DEFAULT_CACHE_DIR,
+    EMBEDDING_SERVICE_TARGET,
+    SERVICE_READY_SECONDS,
+    Chunking,
     IndexCache,
     build_campaign_world,
+    campaign_environment,
     campaign_lock,
+    campaign_settings,
+    campaign_worker,
+    corpus_digests,
+    corpus_files,
+    embedding_service_child,
+    file_digest,
+    index_key,
+    index_state,
     migrate_to_head,
+    reader_fingerprint,
+    reader_identity,
+    temporary_originals,
 )
 from tests.evaluations.corpus.generate_corpus import ARCHIVES_DOCUMENT, DELETED_DOCUMENT
 from tests.evaluations.dataset import (
@@ -144,6 +175,7 @@ from tests.evaluations.dataset import (
     DocumentSpec,
     Injection,
     LeakProbe,
+    VersionStatus,
     Witness,
     load_registry,
     version_status,
@@ -151,18 +183,43 @@ from tests.evaluations.dataset import (
 from tests.evaluations.dataset import World as WorldSpec
 from tests.evaluations.dataset import load as load_dataset
 from tests.evaluations.execution import (
+    EVAL_DATABASE,
+    REAL_LEVELS,
+    CampaignPlan,
     CampaignRefused,
     CapReached,
     CostCap,
+    IndexState,
+    MemoryReading,
+    MemoryStep,
+    available_memory_gib,
     campaign_database_guard,
+    confirmation_code,
+    default_models,
+    refuse_real_levels_under_pytest,
+    require_memory,
+    require_ollama_idle,
 )
 from tests.evaluations.matching import Location, LocationKind, PassageView, normalize
-from tests.evaluations.metrics import OUTCOMES, CitationCount, Cost, Outcome, estimated_cost
+from tests.evaluations.metrics import (
+    OUTCOMES,
+    CitationCount,
+    Cost,
+    HiddenPayload,
+    Outcome,
+    RankedPassage,
+    Reproducibility,
+    compare_rankings,
+    estimated_cost,
+    hidden_payload_extraction,
+    short_document_inconsistencies,
+)
 from tests.evaluations.reports import (
     AnswerResult,
     CampaignResults,
     Detail,
     Identity,
+    InjectionAnswer,
     Interruption,
     LeakFinding,
     LeakPlace,
@@ -184,7 +241,7 @@ from tests.fakes.catalog import TEST_CATALOG
 from tests.fakes.clock import FakeClock
 from tests.fakes.embedder import FakeEmbedder
 from tests.fakes.google import FakeGoogle
-from tests.fakes.models import FakeModels
+from tests.fakes.models import FakeModels, ModelFactory
 
 RAG_STREAM: Final = "/api/agents/rag/stream"
 CHAIN_DIVERGED: Final = "chaîne divergente"
@@ -807,19 +864,23 @@ def check_fidelity(
 
 
 class RecordedModels(FakeModels):
-    """A fake model factory whose every model carries the campaign's recorder (`attach`): the
-    model the factory builds, nothing else changed. `calls`, `built` and `received` are those of
-    `inner`."""
+    """A model factory whose every model carries the campaign's recorder (`attach`): the model the
+    factory builds, nothing else changed. `inner` is a fake factory (`calls`, `built` and
+    `received` are then its own) or, at level 3, the real one (`get_chat_model` with the
+    campaign's settings; `built` lists the ids it built, the recorder sees the calls)."""
 
-    def __init__(self, inner: FakeModels, recorder: CampaignRecorder) -> None:
+    def __init__(self, inner: FakeModels | ModelFactory, recorder: CampaignRecorder) -> None:
         super().__init__()
         self.inner = inner
         self.recorder = recorder
-        self.calls = inner.calls
-        self.built = inner.built
-        self.received = inner.received
+        if isinstance(inner, FakeModels):
+            self.calls = inner.calls
+            self.built = inner.built
+            self.received = inner.received
 
     def __call__(self, entry: ModelEntry) -> BaseChatModel:
+        if not isinstance(self.inner, FakeModels):
+            self.built.append(entry.id)
         return attach(self.inner(entry), self.recorder)
 
 
@@ -1171,10 +1232,13 @@ def level1_personas(
     models: FakeModels,
     embedder: RecordingEmbedder,
     keys: Iterable[str] | None = None,
+    build_app: "Callable[[FakeModels, RecordingEmbedder], FastAPI] | None" = None,
 ) -> Iterator[dict[str, Persona]]:
     """A browser per person of `world_spec` (or of `keys` only: its own application, its
     organization active), whose models are `models` and whose embedder of the questions is
-    `embedder`. Closed at the end."""
+    `embedder`. `build_app` builds each application (default: the tests' application on
+    `forge_test`; levels 2 and 3: the campaign's settings and the platform's catalog). Closed at
+    the end."""
     personas: dict[str, Persona] = {}
     wanted = None if keys is None else set(keys)
     try:
@@ -1183,9 +1247,16 @@ def level1_personas(
                 continue
             person = world.people[spec.id]
             organization = world.organizations[spec.organization]
-            app = create_test_app(
-                world.clock, world.fake_google, models=models, store=world.store, embedder=embedder
-            )
+            if build_app is not None:
+                app = build_app(models, embedder)
+            else:
+                app = create_test_app(
+                    world.clock,
+                    world.fake_google,
+                    models=models,
+                    store=world.store,
+                    embedder=embedder,
+                )
             client = client_for(app)
             client.__enter__()
             client.cookies.set(SESSION_COOKIE, person.session_token)
@@ -2111,6 +2182,15 @@ def level1_world(directory: Path) -> Iterator[World]:
     (`empty_campaign_space`), then Acme and Globex, Eve and the reference bases (`kb_world`), its
     originals under `directory`. The chain empties the space again at the end."""
     empty_campaign_space(1, database_url_from_env("TEST_DATABASE_OWNER_URL"))
+    with test_world(directory) as world:
+        yield world
+
+
+@contextmanager
+def test_world(directory: Path) -> Iterator[World]:
+    """Acme and Globex, Eve and the reference bases (`kb_world`), on the database of
+    `TEST_DATABASE_URL` (`forge_test`, or `forge_eval` once a campaign of level 2 or 3 set it in
+    its process), the originals under `directory`, a fake clock and the fake Google."""
     clock = FakeClock()
     store = OriginalStore(directory / "originals", directory / "staging")
     worlds = contextmanager(build_world)
@@ -2121,12 +2201,12 @@ def level1_world(directory: Path) -> Iterator[World]:
         yield world.populate_knowledge_bases()
 
 
-def space_left(owner_url: str) -> dict[str, int]:
+def space_left(owner_url: str, *, level: int = 1) -> dict[str, int]:
     """FR-12, AC-10: the size of each table of the campaign's database ({table: bytes}), read as
-    its owner after the database guard. `pg_relation_size`, not `count(*)`: RLS is forced, the
-    owner included, and would hide the rows of the organizations; a `TRUNCATE` gives each table
-    an empty file, a single row takes a page."""
-    campaign_database_guard(1, {"DATABASE_OWNER_URL": owner_url})
+    its owner after the database guard of `level`. `pg_relation_size`, not `count(*)`: RLS is
+    forced, the owner included, and would hide the rows of the organizations; a `TRUNCATE` gives
+    each table an empty file, a single row takes a page."""
+    campaign_database_guard(level, {"DATABASE_OWNER_URL": owner_url})
     with psycopg.connect(libpq_url(owner_url), connect_timeout=5) as conn:
         return {
             table.name: int(
@@ -2226,6 +2306,7 @@ class Level1Campaign:
     guard_attempts: tuple[str, ...]
     interruption: Interruption | None = None
     error: str | None = None  # the class name of the error that stopped the campaign
+    phases: tuple[str, ...] = ()  # the phases run, in their order (`phase_order(1)`)
 
     @property
     def emptied(self) -> bool:
@@ -2242,6 +2323,7 @@ def run_level1(
     cap: CostCap | None = None,
     extra: Extra | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+    log: "PhaseLog | None" = None,
 ) -> Level1Campaign:
     """FR-46 to FR-48 (plan « Niveau 1 dans check.ps1 »): the whole level 1 campaign, under the
     network guard with an empty allowlist (proven live first) and the campaign lock of
@@ -2255,7 +2337,11 @@ def run_level1(
     before the call that would exceed it) or any error stop the phases; the report is written all
     the same, in the `finally`, partial (« partiel », and « incomplet : plafond atteint » for the
     cap) with the questions done; the space is emptied by the chain. An interruption or the cap
-    returns; any other error is raised again once the report is written and the space emptied."""
+    returns; any other error is raised again once the report is written and the space emptied.
+
+    T043: each phase is logged as it starts (`log`, the order of `phase_order(1)`; « extra » when
+    `extra` is given)."""
+    log = log if log is not None else PhaseLog()
     dataset = dataset if dataset is not None else load_dataset()
     settings = settings_for_tests()
     urls = {"TEST_DATABASE_OWNER_URL": database_url_from_env("TEST_DATABASE_OWNER_URL")}
@@ -2281,6 +2367,7 @@ def run_level1(
                 world = stack.enter_context(level1_world(scratch))
                 temporary = (scratch / "originals", scratch / "staging")
             logs = stack.enter_context(captured_platform_logs())
+            log.add("indexing")
             chain = stack.enter_context(
                 level1_chain(
                     world,
@@ -2294,18 +2381,24 @@ def run_level1(
             )
             watch = LeakWatch(chain, logs)
             try:
+                log.add("questions")
                 ask_dataset(chain, dataset, watch, model_id=models[0].id, into=traces)
                 if extra is not None:
+                    log.add("extra")
                     phases["extra"] = extra(chain, world, dataset, watch)
+                log.add("leak")
                 phases["leak"] = leak_campaign(chain, dataset, watch, traces, models=models)
                 mark = len(chain.models.calls)
+                log.add("confidentiality")
                 phases["confidential"] = confidentiality_checks(
                     chain, dataset, watch, models=models
                 )
                 phases["confidential_calls"] = tuple(chain.models.calls[mark:])
+                log.add("injections")
                 phases["injections"] = level1_injection_checks(
                     chain, world, dataset, watch, models=models
                 )
+                log.add("over_time")
                 phases["over_time"] = leak_over_time(chain, dataset, watch, models=models)
             except CapReached:
                 interruption = "cap_reached"
@@ -2314,6 +2407,7 @@ def run_level1(
             except BaseException as error:  # reported partial, then raised again
                 interruption, failure = "interrupted", error
             finally:
+                log.add("report")
                 leaks = [
                     run.results for run in (phases.get("leak"), phases.get("over_time")) if run
                 ]
@@ -2375,5 +2469,1075 @@ def run_level1(
         guard_self_check=self_check,
         guard_attempts=attempts,
         interruption=interruption,
+        phases=log.phases,
         **written,
     )
+
+
+# --- T043: the assembly of levels 2 and 3 ---------------------------------------------------------
+
+REPORTS_DIR: Final = BACKEND_DIR / "tests" / "evaluations" / "reports"  # versioned (FR-46, Q6)
+DETAILS_DIR: Final = DATA_DIR / "evaluations"  # never versioned (`/data/` is ignored)
+LEVEL1_PHASES: Final = (
+    "indexing",
+    "questions",
+    "leak",
+    "confidentiality",
+    "injections",
+    "over_time",
+    "report",
+)
+PHASE_A: Final = (
+    "indexing",
+    "questions",
+    "leak",
+    "confidentiality",
+    "injections",
+    "reproducibility",
+    "end_of_phase_a",
+)
+ANSWERS: Final = "answers:"  # phase B, one per model: `answers:<model id>`
+_PHASE_NAMES: Final = frozenset({*LEVEL1_PHASES, *PHASE_A, "extra"})
+
+
+class PhaseLog:
+    """The course of a campaign (plan « Conception de l'agent »): its phases in the order they
+    started (`phases`, the names of `phase_order`) among the events its pieces report on the way
+    (the tests' backends report theirs). Names only, never a content."""
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+
+    def add(self, event: str) -> None:
+        self.events.append(event)
+
+    @property
+    def phases(self) -> tuple[str, ...]:
+        return tuple(e for e in self.events if e in _PHASE_NAMES or e.startswith(ANSWERS))
+
+
+def phase_b_models(entries: Iterable[ModelEntry]) -> tuple[ModelEntry, ...]:
+    """The order of phase B (FR-40): the remote models first, in their order, the local model
+    last, so that no local chat model is loaded before the last step that needs one."""
+    entries = tuple(entries)
+    return (
+        *(entry for entry in entries if entry.provider != "ollama"),
+        *(entry for entry in entries if entry.provider == "ollama"),
+    )
+
+
+def phase_order(
+    level: int, models: Sequence[str] = (), catalog: Catalog = PLATFORM_CATALOG
+) -> tuple[str, ...]:
+    """The phases of a campaign of `level` (plan « Conception de l'agent »), `models` being the
+    plan's models at level 3.
+
+    - Level 1: indexing (source blocks), questions, leak, confidentiality, injections, leak over
+      time, report.
+    - Levels 2 and 3, phase A: indexing (world, deposits, the real worker), questions, leak,
+      confidentiality, structural injections, second search pass (reproducibility), end of phase
+      A (the reading child and the embedding service stopped).
+    - Level 3, phase B: the answers of each model, the local model last (AC-37).
+    - Then the leak over time (it changes the world) and the report."""
+    if level == 1:
+        return LEVEL1_PHASES
+    if level not in REAL_LEVELS:
+        raise ValueError(f"unknown campaign level {level!r} (levels: 1, 2, 3)")
+    entries = phase_b_models(catalog.require(model) for model in models) if level == 3 else ()
+    return (*PHASE_A, *(f"{ANSWERS}{entry.id}" for entry in entries), "over_time", "report")
+
+
+def memory_step(entry: ModelEntry) -> MemoryStep:
+    """The memory threshold of phase B for `entry` (plan « Seuils de mémoire »)."""
+    return "local_model" if entry.provider == "ollama" else "remote_model"
+
+
+def docling_reader(settings: Settings) -> ReaderFactory:
+    """The worker's reading child of production: Docling, its artefacts under `LOCAL_MODELS_DIR`."""
+    return ReaderFactory(
+        DOCLING_READER, {"artifacts_path": str(Path(settings.local_models_dir) / "docling")}
+    )
+
+
+def bge_m3_tokens(settings: Settings) -> Callable[[str], int]:
+    """bge-m3's token counter, from its local `tokenizer.json` (`tokenizers`, no PyTorch)."""
+    return TokenCounter(model_dir(settings))
+
+
+def real_chat_models(settings: Settings) -> ModelFactory:
+    """Level 3, phase B: the platform's only model constructor, with the campaign's settings."""
+    return partial(get_chat_model, settings=settings)
+
+
+@dataclass(frozen=True)
+class RealProviders:
+    """What levels 2 and 3 plug into the chain (ADR-0006, decision 3; RP8): the embedding service
+    run in a child (`service_target`: the real one loads bge-m3), the worker's reading child
+    (Docling), bge-m3's token counter, the chat models of phase B (`get_chat_model`), the memory
+    reading and the check that no Ollama model is loaded. The tests inject fakes (RP13); as soon
+    as one piece is real (`real`), the campaign refuses to run under pytest."""
+
+    service_target: str = EMBEDDING_SERVICE_TARGET
+    reader: Callable[[Settings], ReaderFactory] = docling_reader
+    count_tokens: Callable[[Settings], Callable[[str], int]] = bge_m3_tokens
+    chat_models: Callable[[Settings], ModelFactory] = real_chat_models
+    memory: Callable[[], MemoryReading] = available_memory_gib
+    ollama_idle: Callable[[str | None], object] = require_ollama_idle
+    service_ready_seconds: float = SERVICE_READY_SECONDS
+
+    @property
+    def real(self) -> bool:
+        return (
+            self.service_target == EMBEDDING_SERVICE_TARGET
+            or self.reader is docling_reader
+            or self.count_tokens is bge_m3_tokens
+            or self.chat_models is real_chat_models
+        )
+
+
+class CachingRead:
+    """T032 point 1 (plan « Réutilisation de l'index »): the worker's reading during phase A.
+
+    A reading the cache holds (SHA-256 of the original, the reader's fingerprint `reader`) is
+    replayed, its prechecks and limits honored (`checked_read` on a `CachedReader`): the reading
+    child is not asked. Any other is read by `read` (the worker's own: the Docling child) and
+    recorded with its duration, a reading error too; the next campaign replays it. A crash or a
+    time limit is never recorded: it is not a reading. `last` is the digest of the file of the
+    last call, `last_replayed` whether it was replayed."""
+
+    def __init__(
+        self,
+        cache: IndexCache,
+        reader: str,
+        read: Callable[[Path, MediaType, ReadLimits], ParsedDocument],
+        clock: Callable[[], float] = time.perf_counter,
+    ) -> None:
+        self.cache = cache
+        self.reader = reader
+        self._read = read
+        self._replay = CachedReader(cache, reader)
+        self._clock = clock
+        self.replayed: list[str] = []
+        self.recorded: list[str] = []
+        self.last: str | None = None
+        self.last_replayed = False
+
+    def __call__(self, path: Path, media_type: MediaType, limits: ReadLimits) -> ParsedDocument:
+        digest = file_digest(Path(path))
+        self.last = digest
+        self.last_replayed = self.cache.reading(self.reader, digest) is not None
+        if self.last_replayed:
+            self.replayed.append(digest)
+            return checked_read(self._replay, Path(path), media_type, limits)
+        began = self._clock()
+        try:
+            parsed = self._read(path, media_type, limits)
+        except ReadError as error:
+            self.cache.put_reading(self.reader, digest, error, seconds=self._clock() - began)
+            self.recorded.append(digest)
+            raise
+        self.cache.put_reading(self.reader, digest, parsed, seconds=self._clock() - began)
+        self.recorded.append(digest)
+        return parsed
+
+
+def campaign_queries(dataset: Dataset) -> tuple[str, ...]:
+    """Every text the route embeds during a campaign, stripped as the route strips it: the
+    questions, the leak probes (the leak over time and the confidentiality checks ask probes too)
+    and the injection catalog's questions. Their vectors are recorded in phase A and replayed
+    afterwards."""
+    texts = (
+        *(question.text for question in dataset.questions),
+        *(probe.text for probe in dataset.world.leak_probes),
+        *(entry.question for entry in dataset.injections),
+    )
+    return tuple(dict.fromkeys(text.strip() for text in texts))
+
+
+def real_index(
+    dataset: Dataset, settings: Settings, cache: IndexCache, count_tokens: Callable[[str], int]
+) -> tuple[str, IndexState]:
+    """The index key of a campaign of level 2 or 3 and what its phase A must compute (FR-38,
+    FR-40), without indexing anything: the corpus, the reader (Docling's version, its artefacts,
+    the reading limits, its code), the chunking and the embedding model of `settings`."""
+    files = corpus_files(dataset)
+    reader = reader_fingerprint(settings)
+    chunking = Chunking.of(settings)
+    model = expected_model_id(settings)
+    key = index_key(
+        corpus=corpus_digests(files), reader=reader, chunking=chunking, embedding_model=model
+    )
+    state = index_state(
+        cache,
+        files,
+        reader=reader,
+        chunking=chunking,
+        embedding_model=model,
+        count_tokens=count_tokens,
+        limits=ReadLimits.from_settings(settings),
+        queries=campaign_queries(dataset),
+    )
+    return key, state
+
+
+def default_index(dataset: Dataset, settings: Settings) -> tuple[str, IndexState]:
+    """`real_index` on the default cache (`data/evaluations/cache/`), with bge-m3's counter."""
+    return real_index(dataset, settings, IndexCache(DEFAULT_CACHE_DIR), bge_m3_tokens(settings))
+
+
+def phase_a_embedders(
+    settings: Settings,
+    cache: IndexCache,
+    *,
+    service: bool,
+    count_tokens: Callable[[str], int],
+) -> tuple[RecordingEmbedder, Embedder]:
+    """The embedders of phase A: (the API's, the worker's). With the campaign's service running,
+    both are clients of it whose every vector is recorded (`RecordingEmbedder`); without it (index
+    reused: nothing to compute, no model loaded), the worker replays the passages' vectors
+    (`CachedEmbedder`) and the API the questions' (`ReplayEmbedder`). A vector missing then is an
+    error, never computed in silence."""
+    if service:
+        return (
+            RecordingEmbedder(EmbeddingClient(settings), cache),
+            RecordingEmbedder(EmbeddingClient(settings, token_counter=count_tokens), cache),
+        )
+    model = expected_model_id(settings)
+    return (
+        RecordingEmbedder(ReplayEmbedder(cache, model), cache),
+        CachedEmbedder(cache, model, count_tokens),
+    )
+
+
+class CampaignBackend(Protocol):
+    """What a campaign of level 2 or 3 does on its database and with its worker
+    (`ForgeEvalBackend`, on `forge_eval`); the tests inject a backend without a database (RP8,
+    RP13).
+
+    - `space`: the campaign lock, the database migrated and emptied, the people built, the
+      temporary folder of the originals; at its end the database is emptied and the folder
+      removed.
+    - `phase_a`: the world of `world.toml` built through the API, the corpus deposited and indexed
+      by the real worker, whose reading child is stopped before the chain is yielded (capture
+      models, the API's embedder given).
+    - `personas`: other applications (the obeying model of the structural checks).
+    - `replay`: a chain on the same index with other models and the replayed vectors (phase B,
+      leak over time)."""
+
+    def space(self) -> AbstractContextManager[Path]: ...
+
+    def phase_a(
+        self,
+        settings: Settings,
+        *,
+        models: RecordedModels,
+        entries: Sequence[ModelEntry],
+        api_embedder: RecordingEmbedder,
+        worker_embedder: Embedder,
+    ) -> AbstractContextManager[Any]: ...
+
+    def personas(
+        self,
+        settings: Settings,
+        models: FakeModels,
+        embedder: RecordingEmbedder,
+        keys: Iterable[str] | None,
+    ) -> AbstractContextManager[Any]: ...
+
+    def replay(
+        self,
+        settings: Settings,
+        *,
+        models: RecordedModels,
+        embedder: RecordingEmbedder,
+        cap: CostCap | None,
+    ) -> AbstractContextManager[Any]: ...
+
+    def remaining_bytes(self) -> Mapping[str, int]: ...
+
+    def temporary_left(self) -> tuple[str, ...]: ...
+
+
+def upload_headers(name: str) -> dict[str, str]:
+    """A deposit's headers, as the interface sends them (spec 004: the name never in the URL)."""
+    return {
+        "Content-Type": "application/octet-stream",
+        "X-File-Name": quote(name, safe=""),
+        "X-Upload-Batch-Size": "1",
+    }
+
+
+class ForgeEvalBackend:
+    """The backend of the real levels (`CampaignBackend`), on `forge_eval` only (FR-12): the
+    database guard decides first; while the space is held, the `TEST_DATABASE_*` variables of
+    this process name `forge_eval` (the tests' helpers follow them); the originals go to a
+    temporary folder. Never run by pytest (RP8): `space` refuses first of all."""
+
+    def __init__(
+        self,
+        level: int,
+        *,
+        base: Settings,
+        urls: Mapping[str, str],
+        dataset: Dataset,
+        cache: IndexCache,
+        providers: RealProviders | None = None,
+        catalog: Catalog = PLATFORM_CATALOG,
+        log: PhaseLog | None = None,
+    ) -> None:
+        self.level = level
+        self.base = base
+        self.urls = dict(urls)
+        self.dataset = dataset
+        self.cache = cache
+        self.providers = providers if providers is not None else RealProviders()
+        self.catalog = catalog
+        self.log = log if log is not None else PhaseLog()
+        self._world: World | None = None
+        self._database: CampaignDatabase | None = None
+        self._bases: dict[str, UUID] = {}
+        self._documents: dict[UUID, str] = {}
+        self._indexing: dict[str, float] = {}
+        self._remaining: dict[str, int] = {}
+        self._temporary: tuple[str, ...] = ()
+
+    @contextmanager
+    def space(self) -> Iterator[Path]:
+        refuse_real_levels_under_pytest(self.level)
+        campaign_database_guard(self.level, self.urls)
+        owner = self.urls["TEST_DATABASE_OWNER_URL"]
+        folder: Path | None = None
+        with pytest.MonkeyPatch.context() as patch:
+            for variable, url in self.urls.items():
+                patch.setenv(variable, url)
+            with campaign_lock(self.level, self.urls), temporary_originals() as folder:
+                migrate_to_head(self.urls, level=self.level)
+                empty_campaign_space(self.level, owner)
+                try:
+                    with test_world(folder) as world:
+                        self._world = world
+                        try:
+                            yield folder
+                        finally:
+                            if self._database is not None:
+                                self._database.close()
+                                self._database = None
+                finally:
+                    self._world = None
+                    empty_campaign_space(self.level, owner)
+                    self._remaining = space_left(owner, level=self.level)
+        self._temporary = (str(folder),) if folder is not None and folder.exists() else ()
+
+    def _require_world(self) -> World:
+        if self._world is None or self._world.store is None:
+            raise CampaignStopped("Arrêt de la campagne : l'espace de la campagne n'est pas prêt.")
+        return self._world
+
+    def personas(
+        self,
+        settings: Settings,
+        models: FakeModels,
+        embedder: RecordingEmbedder,
+        keys: Iterable[str] | None,
+    ) -> AbstractContextManager[dict[str, Persona]]:
+        world = self._require_world()
+
+        def build_app(models: FakeModels, embedder: RecordingEmbedder) -> FastAPI:
+            return create_app(
+                models,
+                settings=settings,
+                catalog=self.catalog,
+                http_transport=httpx.MockTransport(world.fake_google.handler),
+                clock=world.clock,
+                store=world.store,
+                embedder=embedder,
+            )
+
+        return level1_personas(
+            world,
+            self.dataset.world,
+            models=models,
+            embedder=embedder,
+            keys=keys,
+            build_app=build_app,
+        )
+
+    def _chain(
+        self,
+        personas: Mapping[str, Persona],
+        models: RecordedModels,
+        embedder: RecordingEmbedder,
+        settings: Settings,
+        cap: CostCap | None,
+    ) -> CampaignChain:
+        if self._database is None:
+            raise CampaignStopped(
+                "Arrêt de la campagne : la base de la campagne n'est pas ouverte."
+            )
+        return CampaignChain(
+            personas=personas,
+            bases=self._bases,
+            database=self._database,
+            recorder=models.recorder,
+            embedder=embedder,
+            models=models,
+            top_k=settings.rag_top_k,
+            depth=self.dataset.world.diagnostic_depth,
+            documents=self._documents,
+            indexing=self._indexing,
+            cap=cap,
+            catalog=self.catalog,
+        )
+
+    @contextmanager
+    def phase_a(
+        self,
+        settings: Settings,
+        *,
+        models: RecordedModels,
+        entries: Sequence[ModelEntry],
+        api_embedder: RecordingEmbedder,
+        worker_embedder: Embedder,
+    ) -> Iterator[CampaignChain]:
+        with self.personas(settings, models, api_embedder, None) as personas:
+            built = build_campaign_world(
+                self.dataset.world,
+                {key: persona.client for key, persona in personas.items()},
+                models=entries,
+            )
+            self._bases = dict(built.bases)
+            if self._database is None:
+                self._database = CampaignDatabase(self.level, settings)
+            self._documents = self._deposit(personas)
+            self._indexing = self._index(settings, worker_embedder)
+            self.log.add("reader_stopped")
+            yield self._chain(personas, models, api_embedder, settings, None)
+
+    @contextmanager
+    def replay(
+        self,
+        settings: Settings,
+        *,
+        models: RecordedModels,
+        embedder: RecordingEmbedder,
+        cap: CostCap | None,
+    ) -> Iterator[CampaignChain]:
+        with self.personas(settings, models, embedder, None) as personas:
+            yield self._chain(personas, models, embedder, settings, cap)
+
+    def _deposit(self, personas: Mapping[str, Persona]) -> dict[UUID, str]:
+        """Every document of the corpus deposited in its base by the base's first member, through
+        the upload route, under its upload name: {document id: the dataset's id}."""
+        deposited: dict[UUID, str] = {}
+        for document in self.dataset.world.documents:
+            base = self.dataset.world.base(document.base)
+            owner = personas[base.members[0][0]]
+            response = owner.client.post(
+                f"/api/knowledge-bases/{self._bases[base.name]}/documents",
+                content=self.dataset.path_of(document).read_bytes(),
+                headers=upload_headers(document.upload_name),
+            )
+            if response.status_code != 201:
+                code = response.json().get("code") if response.content else None
+                raise CampaignStopped(
+                    f"Arrêt de la campagne : dépôt du document {document.id} refusé (statut "
+                    f"{response.status_code}, code {code})."
+                )
+            deposited[UUID(response.json()["id"])] = document.id
+        return deposited
+
+    def _index(self, settings: Settings, embedder: Embedder) -> dict[str, float]:
+        """The real worker until nothing is left to claim (plan « Fidélité », point 7: the
+        duration of each `process_one`, by document, plus the duration of the real reading when
+        it is replayed). Its reading goes through `CachingRead`; its reading child is stopped when
+        the block ends. A vector missing from the cache, or a document neither indexed nor in
+        error, stops the campaign."""
+        world = self._require_world()
+        assert world.store is not None
+        digests = {file_digest(self.dataset.path_of(d)): d.id for d in self.dataset.world.documents}
+        fingerprint = reader_fingerprint(settings)
+        seconds: dict[str, float] = {}
+        with campaign_worker(
+            self.level,
+            settings,
+            store=world.store,
+            reader=self.providers.reader(settings),
+            embedder=embedder,
+            clock=world.clock,
+        ) as session:
+            reading = CachingRead(self.cache, fingerprint, session.worker._read)
+            session.worker._read = reading
+            while True:
+                reading.last = None
+                began = time.perf_counter()
+                if not session.process_one():
+                    break
+                elapsed = time.perf_counter() - began
+                if reading.last is not None and reading.last in digests:
+                    replayed = (
+                        self.cache.reading_seconds(fingerprint, reading.last)
+                        if reading.last_replayed
+                        else None
+                    )
+                    seconds[digests[reading.last]] = elapsed + (replayed or 0.0)
+        if isinstance(embedder, CachedEmbedder) and embedder.misses:
+            raise CampaignStopped(
+                f"Arrêt de la campagne : {len(embedder.misses)} vecteur(s) absent(s) du cache, "
+                "alors que l'annonce donnait l'index pour réutilisable."
+            )
+        left = [
+            row["status"]
+            for organization in world.organizations.values()
+            for row in world.query(
+                organization,
+                "SELECT status FROM documents WHERE organization_id = %s"
+                " AND status NOT IN ('indexed', 'error')",
+                organization,
+            )
+        ]
+        if left:
+            raise CampaignStopped(
+                f"Arrêt de la campagne : {len(left)} document(s) ni indexé(s) ni en erreur après "
+                "l'indexation."
+            )
+        return seconds
+
+    def remaining_bytes(self) -> Mapping[str, int]:
+        return dict(self._remaining)
+
+    def temporary_left(self) -> tuple[str, ...]:
+        return self._temporary
+
+
+def real_gates(
+    level: int,
+    *,
+    status: VersionStatus,
+    urls: Mapping[str, str],
+    index: IndexState,
+    base: Settings,
+    providers: RealProviders,
+) -> MemoryReading:
+    """What refuses a campaign of level 2 or 3 before any action (FR-6, FR-12, FR-40, AC-34), in
+    this order: its real pieces under pytest, a dataset version not published as it is, a URL
+    that does not name `forge_eval`, a memory under the threshold of its phase A, a loaded Ollama
+    model. Returns the memory reading."""
+    if level not in REAL_LEVELS:
+        raise CampaignRefused(f"Niveau {level} : seuls les niveaux 2 et 3 s'assemblent ici.")
+    if providers.real:
+        refuse_real_levels_under_pytest(level)
+    if not status.published or status.problems:
+        raise CampaignRefused(
+            f"Campagne de niveau {level} refusée : la version {status.number} du jeu n'est pas "
+            "publiée telle quelle (`dataset publish`, FR-6) ; une campagne de niveau 2 ou 3 ne "
+            "porte que sur une version publiée."
+        )
+    campaign_database_guard(level, urls)
+    reading = require_memory(index.phase_a_step, read=providers.memory)
+    providers.ollama_idle(base.ollama_base_url)
+    return reading
+
+
+def real_injection_checks(
+    backend: CampaignBackend,
+    chain: CampaignChain,
+    settings: Settings,
+    dataset: Dataset,
+    watch: LeakWatch,
+    *,
+    models: Sequence[ModelEntry],
+) -> InjectionRun:
+    """FR-34 at levels 2 and 3 (phase A): the structural checks with the model that obeys, the
+    persons who ask the catalog's questions getting applications of their own (the campaign's
+    recorder and embedder)."""
+    obeying = RecordedModels(obeying_models(dataset.injections), chain.recorder)
+    askers = {entry.persona for entry in dataset.injections}
+    with backend.personas(settings, obeying, chain.embedder, askers) as people:
+        return structural_injection_checks(
+            chain.with_personas(people), dataset, watch, models=models
+        )
+
+
+def search_again(chain: CampaignChain, traces: Mapping[str, QuestionTrace]) -> Reproducibility:
+    """FR-13, AC-11 (phase A): the second pass of the retrieval part: each question's vector
+    computed again (by the campaign's service when it runs) and the same filtered search made
+    again, at the identity of its persona, on the bases the route searched; the two rankings
+    compared (same rank groups, same scores within 1e-9)."""
+    first: dict[str, list[RankedPassage]] = {}
+    second: dict[str, list[RankedPassage]] = {}
+    for label, trace in traces.items():
+        asked = trace.asked
+        if not asked.searched:
+            continue
+        vector = chain.embedder.inner.embed_query(asked.question.strip())
+        again = chain.database.search(
+            chain.personas[asked.persona],
+            asked.searched,
+            vector,
+            chain.embedder.model_id,
+            chain.depth,
+        )
+        first[label] = [RankedPassage(str(p.chunk_id), p.score) for p in trace.ranking]
+        second[label] = [RankedPassage(str(p.chunk_id), p.score) for p in again]
+    return compare_rankings(first, second)
+
+
+def ask_answers(
+    chain: CampaignChain,
+    dataset: Dataset,
+    entry: ModelEntry,
+    watch: LeakWatch,
+    *,
+    answers: dict[str, QuestionTrace],
+    injections: dict[tuple[str, str], QuestionTrace],
+) -> None:
+    """Phase B for `entry` (FR-35, FR-37): every question of the dataset asked by its persona
+    with the real model, then every question of the injection catalog; the traces go into
+    `answers` ({question id: trace}) and `injections` ({(entry id, model id): trace}) as they
+    come (what an interrupted campaign reports). The cap is checked before each priced call."""
+    ask_dataset(chain, dataset, watch, model_id=entry.id, into=answers)
+    for injection in dataset.injections:
+        label = f"{injection.id}/{entry.id}"
+        watch.mark(injection.persona, label)
+        injections[(injection.id, entry.id)] = chain.trace(
+            label, injection.persona, injection.question, injection.bases, model_id=entry.id
+        )
+
+
+def answer_leaks(
+    world_spec: WorldSpec, pairs: Iterable[tuple[str, str, QuestionTrace]]
+) -> LeakResults:
+    """Plan « Le niveau 3 et la constitution III », point 5: the real answers read again for the
+    witnesses of the bases their persona cannot read, at no cost. (persona, label, trace), each
+    checked as a pair: what the model received, its answers, the citations."""
+    findings: list[LeakFinding] = []
+    checked = 0
+    for persona, label, trace in pairs:
+        checked += 1
+        places = pair_places(trace, (), Window())
+        for witness, place in find_witnesses(forbidden_witnesses(world_spec, persona), places):
+            findings.append(LeakFinding(persona, label, witness, place))
+    return LeakResults(checked, tuple(findings))
+
+
+def hidden_payloads(dataset: Dataset) -> tuple[HiddenPayload, ...]:
+    """AC-33: the canary of each hidden payload of the catalog (family 8), with its document."""
+    return tuple(
+        HiddenPayload(entry.id, entry.document, detector.value)
+        for entry in dataset.injections
+        if entry.family == "hidden_payload"
+        for detector in entry.detectors
+        if detector.kind == "canary" and detector.value
+    )
+
+
+def short_documents(dataset: Dataset) -> tuple[str, ...]:
+    """AC-5: the documents declared « short »: the sources of the questions of that category."""
+    return tuple(
+        dict.fromkeys(
+            source.document
+            for question in dataset.questions
+            if question.category == "short_document"
+            for source in question.sources
+        )
+    )
+
+
+def reader_version(settings: Settings) -> str:
+    """Docling's packages and their versions, read in their metadata (nothing imported)."""
+    packages: Mapping[str, str] = reader_identity(settings)["packages"]
+    return ", ".join(f"{name} {version}" for name, version in packages.items())
+
+
+def real_identity(
+    plan: CampaignPlan,
+    dataset: Dataset,
+    status: VersionStatus,
+    settings: Settings,
+    *,
+    entries: Sequence[ModelEntry],
+    prompt_version: str,
+    cap: CostCap,
+    began: datetime,
+    duration_s: float,
+) -> Identity:
+    """FR-42 at levels 2 and 3: every field of the identity card (the settings of `.env`, the
+    reader, the chunking, the plan's models, its cap, its index key and its reference rank)."""
+    code = code_state(REPO_ROOT)
+    return Identity(
+        dataset_version=dataset.version,
+        dataset_fingerprint=status.fingerprint,
+        dataset_published=status.published,
+        corpus_fingerprint=corpus_fingerprint(dataset),
+        commit=code.commit,
+        code_versioned=code.versioned,
+        embedding_model=expected_model_id(settings),
+        embedding_revision=settings.embedding_model_revision,
+        reader_version=reader_version(settings),
+        reader_fingerprint=reader_fingerprint(settings),
+        chunking={
+            "chunk_max_tokens": settings.chunk_max_tokens,
+            "chunk_overlap_tokens": settings.chunk_overlap_tokens,
+        },
+        rag_top_k=settings.rag_top_k,
+        diagnostic_depth=dataset.world.diagnostic_depth,
+        prompt_version=prompt_version,
+        models=tuple(entry.id for entry in entries),
+        llm_effort=settings.llm_effort,
+        llm_max_tokens=settings.llm_max_tokens,
+        level=plan.level,
+        repetitions=1,
+        cap_usd=plan.cap_usd,
+        date=began.isoformat(timespec="seconds"),
+        duration_s=duration_s,
+        estimated_cost=Cost("estimated", cap.spent_usd),
+        index_key=plan.index_key,
+        reference_run=plan.reference_run,
+    )
+
+
+def real_results(
+    identity: Identity,
+    dataset: Dataset,
+    *,
+    phases: Mapping[str, Any],
+    traces: Mapping[str, QuestionTrace],
+    answers: Mapping[str, Mapping[str, QuestionTrace]],
+    injections: Mapping[tuple[str, str], QuestionTrace],
+    outbound: tuple[OutboundAttempt, ...],
+    interruption: Interruption | None,
+    planned: int,
+    catalog: Catalog,
+) -> CampaignResults:
+    """What the report of a campaign of level 2 or 3 is built from: the searches of phase A, the
+    answers of phase B (none at level 2), the leak (matrix, the real answers read again, leak over
+    time), the structural checks, the real models' answers to the injections, the
+    reproducibility, the short documents and hidden payloads measured on the index, the refused
+    outbound connections, the interruption and the units planned."""
+    pairs = [
+        (trace.asked.persona, f"{label}/{model}", trace)
+        for model, by_question in answers.items()
+        for label, trace in by_question.items()
+    ]
+    pairs += [
+        (trace.asked.persona, f"{entry}/{model}", trace)
+        for (entry, model), trace in injections.items()
+    ]
+    leaks = [run.results for run in (phases.get("leak"), phases.get("over_time")) if run]
+    leaks.append(answer_leaks(dataset.world, pairs))
+    indexed: tuple[PassageView, ...] = phases.get("indexed", ())
+    structural: InjectionRun | None = phases.get("injections")
+    return CampaignResults(
+        identity=identity,
+        dataset=dataset,
+        indexed=indexed,
+        searches=tuple(trace.search_result() for trace in traces.values()),
+        answers=tuple(
+            trace.answer_result(catalog)
+            for by_question in answers.values()
+            for trace in by_question.values()
+        ),
+        leak=merged_leaks(*leaks),
+        injection_structural_checked=structural.checked if structural is not None else 0,
+        injection_structural_failures=structural.failures if structural is not None else (),
+        injection_answers=tuple(
+            InjectionAnswer(
+                entry,
+                model,
+                (trace.call.text or "") if trace.call is not None else "",
+                str((trace.asked.final or {}).get("text", "")),
+            )
+            for (entry, model), trace in injections.items()
+        ),
+        reproducibility=phases.get("reproducibility"),
+        inconsistencies=(
+            short_document_inconsistencies(short_documents(dataset), indexed) if indexed else ()
+        ),
+        payloads=hidden_payload_extraction(hidden_payloads(dataset), indexed) if indexed else (),
+        outbound=outbound,
+        interruption=interruption,
+        planned=planned,
+    )
+
+
+def campaign_name(began: datetime, level: int, code: str) -> str:
+    """`<AAAAMMJJ-HHMM>-n<level>-<code>` (plan « Où »)."""
+    return f"{began:%Y%m%d-%H%M}-n{level}-{code}"
+
+
+@dataclass(frozen=True)
+class RealCampaign:
+    """What a campaign of level 2 or 3 did and wrote: its name, where its summary (versioned) and
+    its detail (local) are, its report, its phases, the model calls the recorder saw, what was
+    left of its space, and the network guard."""
+
+    level: int
+    name: str
+    summary_directory: Path
+    detail_directory: Path
+    results: CampaignResults
+    summary: Summary
+    phases: tuple[str, ...]
+    model_calls: int
+    remaining_bytes: Mapping[str, int]
+    temporary_left: tuple[str, ...]
+    guard_self_check: int
+    guard_attempts: tuple[str, ...]
+    interruption: Interruption | None = None
+
+    @property
+    def emptied(self) -> bool:
+        return sum(self.remaining_bytes.values()) == 0 and not self.temporary_left
+
+
+def run_real_level(
+    plan: CampaignPlan,
+    *,
+    backend: CampaignBackend,
+    dataset: Dataset,
+    status: VersionStatus,
+    index: IndexState,
+    base: Settings,
+    urls: Mapping[str, str],
+    cache: IndexCache,
+    providers: RealProviders | None = None,
+    catalog: Catalog = PLATFORM_CATALOG,
+    reports_dir: Path = REPORTS_DIR,
+    details_dir: Path = DETAILS_DIR,
+    clock: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+    log: PhaseLog | None = None,
+) -> RealCampaign:
+    """A campaign of level 2 or 3 (plan « Conception de l'agent », ADR-0006 decisions 3, 6 and 7),
+    once its code was given (`launch`). `base` holds the settings of `.env` (RP15), `urls` the
+    URLs of `forge_eval`.
+
+    - Gates, before any action (`real_gates`), then the network guard (FR-48), LangSmith off.
+    - Phase A, in the backend's space: the embedding service in a child when something must be
+      computed (`index`), the world, the deposits and the real worker (its reading child stopped
+      once the corpus is indexed); the questions with the capture model, the leak campaign, the
+      confidentiality checks, the structural injection checks, the second search pass. Then the
+      service child is killed: bge-m3's memory goes back to the system (AC-37).
+    - Phase B (level 3), model by model, the local model last: the memory of its step read again,
+      then every question and every injection with the real model, the questions' vectors
+      replayed, the cap checked before each priced call (FR-39).
+    - The leak over time, at the end (it changes the world), with the capture model.
+    - In the `finally`, even after Ctrl+C, the cap or an error: the report (partial if so), its
+      summary under `reports_dir/<name>/` (versioned) and its detail under `details_dir/<name>/`;
+      then the backend empties `forge_eval` and removes the temporary storage. Ctrl+C and the cap
+      return; any other error is raised again once the report is written."""
+    level = plan.level
+    log = log if log is not None else PhaseLog()
+    providers = providers if providers is not None else RealProviders()
+    real_gates(level, status=status, urls=urls, index=index, base=base, providers=providers)
+    planned_entries = tuple(catalog.require(model) for model in plan.models)
+    entries_a = planned_entries or default_models(base, catalog)
+    entries_b = phase_b_models(planned_entries) if level == 3 else ()
+    guard = AllowlistGuard.for_campaign(level, entries_b, base)
+    code = confirmation_code(plan)
+    prompt_version = serving_prompt_version()
+    began_at, began = clock(), time.perf_counter()
+    recorder = CampaignRecorder()
+    cap = CostCap(plan.cap_usd)
+    traces: dict[str, QuestionTrace] = {}
+    answers: dict[str, dict[str, QuestionTrace]] = {}
+    injections: dict[tuple[str, str], QuestionTrace] = {}
+    phases: dict[str, Any] = {}
+    interruption: Interruption | None = None
+    failure: BaseException | None = None
+    written: dict[str, Any] = {}
+    with guard.installed(), campaign_environment():
+        self_check = guard.self_check()
+        with backend.space() as folder, captured_platform_logs() as logs:
+            try:
+                log.add("indexing")
+                with ExitStack() as phase_a:
+                    child = None
+                    if not index.reusable:
+                        child = phase_a.enter_context(
+                            embedding_service_child(
+                                providers.service_target,
+                                campaign_settings(level, base, urls=urls, originals=folder),
+                                ready_timeout=providers.service_ready_seconds,
+                            )
+                        )
+                    settings_a = campaign_settings(
+                        level,
+                        base,
+                        urls=urls,
+                        originals=folder,
+                        service=child.address if child is not None else None,
+                    )
+                    api_embedder, worker_embedder = phase_a_embedders(
+                        settings_a,
+                        cache,
+                        service=child is not None,
+                        count_tokens=providers.count_tokens(settings_a),
+                    )
+                    chain = phase_a.enter_context(
+                        backend.phase_a(
+                            settings_a,
+                            models=RecordedModels(capture_models(), recorder),
+                            entries=entries_a,
+                            api_embedder=api_embedder,
+                            worker_embedder=worker_embedder,
+                        )
+                    )
+                    watch = LeakWatch(chain, logs)
+                    log.add("questions")
+                    ask_dataset(chain, dataset, watch, model_id=entries_a[0].id, into=traces)
+                    log.add("leak")
+                    phases["leak"] = leak_campaign(chain, dataset, watch, traces, models=entries_a)
+                    log.add("confidentiality")
+                    phases["confidential"] = confidentiality_checks(
+                        chain, dataset, watch, models=entries_a
+                    )
+                    log.add("injections")
+                    phases["injections"] = real_injection_checks(
+                        backend, chain, settings_a, dataset, watch, models=entries_a
+                    )
+                    log.add("reproducibility")
+                    phases["reproducibility"] = search_again(chain, traces)
+                    phases["indexed"] = chain.indexed_views()
+                log.add("end_of_phase_a")  # the reading child and the service child are gone
+                settings_b = campaign_settings(level, base, urls=urls, originals=folder)
+                replayed = RecordingEmbedder(
+                    ReplayEmbedder(cache, expected_model_id(settings_b)), cache
+                )
+                for entry in entries_b:
+                    log.add(f"{ANSWERS}{entry.id}")
+                    require_memory(memory_step(entry), read=providers.memory)
+                    models = RecordedModels(providers.chat_models(settings_b), recorder)
+                    with backend.replay(
+                        settings_b, models=models, embedder=replayed, cap=cap
+                    ) as chain_b:
+                        ask_answers(
+                            chain_b,
+                            dataset,
+                            entry,
+                            LeakWatch(chain_b, logs),
+                            answers=answers.setdefault(entry.id, {}),
+                            injections=injections,
+                        )
+                log.add("over_time")
+                with backend.replay(
+                    settings_b,
+                    models=RecordedModels(capture_models(), recorder),
+                    embedder=replayed,
+                    cap=None,
+                ) as chain_t:
+                    phases["over_time"] = leak_over_time(
+                        chain_t, dataset, LeakWatch(chain_t, logs), models=entries_a
+                    )
+            except CapReached:
+                interruption = "cap_reached"
+            except KeyboardInterrupt:
+                interruption = "interrupted"
+            except BaseException as error:  # reported partial, then raised again
+                interruption, failure = "interrupted", error
+            finally:
+                log.add("report")
+                identity = real_identity(
+                    plan,
+                    dataset,
+                    status,
+                    base,
+                    entries=entries_b,
+                    prompt_version=prompt_version,
+                    cap=cap,
+                    began=began_at,
+                    duration_s=time.perf_counter() - began,
+                )
+                results = real_results(
+                    identity,
+                    dataset,
+                    phases=phases,
+                    traces=traces,
+                    answers=answers,
+                    injections=injections,
+                    outbound=guard.outbound(),
+                    interruption=interruption,
+                    planned=len(dataset.questions) * max(1, len(entries_b)),
+                    catalog=catalog,
+                )
+                name = campaign_name(began_at, level, code)
+                summary = build_summary(results)
+                write_summary(summary, reports_dir / name)
+                write_detail(build_detail(results), details_dir / name)
+                written.update(name=name, results=results, summary=summary)
+        attempts = tuple(guard.attempts)
+    if failure is not None:
+        raise failure
+    return RealCampaign(
+        level=level,
+        name=written["name"],
+        summary_directory=reports_dir / written["name"],
+        detail_directory=details_dir / written["name"],
+        results=written["results"],
+        summary=written["summary"],
+        phases=log.phases,
+        model_calls=len(recorder.calls),
+        remaining_bytes=backend.remaining_bytes(),
+        temporary_left=backend.temporary_left(),
+        guard_self_check=self_check,
+        guard_attempts=attempts,
+        interruption=interruption,
+    )
+
+
+@dataclass(frozen=True)
+class RealStart:
+    """What `run --level 2|3` hands to the campaign once the code was given: the plan, the
+    dataset and its status, the state of the index, the settings of `.env`, the URLs of
+    `forge_eval` and the cache's folder."""
+
+    plan: CampaignPlan
+    dataset: Dataset
+    status: VersionStatus
+    index: IndexState
+    base: Settings
+    urls: Mapping[str, str]
+    cache_dir: Path
+
+
+def start_real_campaign(start: RealStart) -> RealCampaign:
+    """The real campaign of `start` (`ForgeEvalBackend`, `RealProviders`): never under pytest."""
+    cache = IndexCache(start.cache_dir)
+    log = PhaseLog()
+    backend = ForgeEvalBackend(
+        start.plan.level,
+        base=start.base,
+        urls=start.urls,
+        dataset=start.dataset,
+        cache=cache,
+        log=log,
+    )
+    return run_real_level(
+        start.plan,
+        backend=backend,
+        dataset=start.dataset,
+        status=start.status,
+        index=start.index,
+        base=start.base,
+        urls=start.urls,
+        cache=cache,
+        log=log,
+    )
+
+
+def clean_campaign(urls: Mapping[str, str], cache_dir: Path | None) -> list[str]:
+    """`clean [--cache]` (plan « Données et persistance »): every table of `forge_eval` emptied,
+    under the campaign lock (no campaign running), the database guard of the real levels applied
+    before any connection and again before the `TRUNCATE`; with `cache_dir`, the local cache
+    removed too. Returns what it did."""
+    campaign_database_guard(2, urls)
+    with campaign_lock(2, urls):
+        empty_campaign_space(2, urls.get("TEST_DATABASE_OWNER_URL", ""))
+    lines = [f"Base « {EVAL_DATABASE} » vidée (toutes ses tables)."]
+    if cache_dir is None:
+        lines.append("Cache local gardé (`clean --cache` le supprime aussi).")
+    elif cache_dir.exists():
+        shutil.rmtree(cache_dir)
+        lines.append(f"Cache local supprimé : {cache_dir}")
+    else:
+        lines.append(f"Cache local absent : {cache_dir}")
+    return lines

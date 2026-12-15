@@ -21,7 +21,7 @@ import sys
 import tempfile
 import uuid
 from collections.abc import Callable, Iterator
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +29,7 @@ import psycopg
 import pytest
 from alembic import command as alembic_command
 from alembic.script import ScriptDirectory
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import SystemMessage
 from langchain_core.tracers.context import _tracing_v2_is_enabled
 from langsmith.utils import tracing_is_enabled
@@ -47,7 +48,7 @@ from app.ingestion.embedder import Embedder, expected_model_id
 from app.ingestion.embedding_service import EmbeddingClient
 from app.ingestion.reader import Block as ReadBlock
 from app.ingestion.reader import DocumentReader, ParsedDocument, ReadError, ReadLimits
-from app.ingestion.reader_process import decode_reply, encode_parsed
+from app.ingestion.reader_process import ReaderFactory, decode_reply, encode_parsed
 from app.services.search import Passage
 from tests.api.test_documents_upload import upload
 from tests.conftest import (
@@ -61,7 +62,19 @@ from tests.conftest import (
     database_url_from_env,
     settings_for_tests,
 )
-from tests.evaluations import chain, execution, synthetic
+from tests.evaluations import campaign, chain, execution, synthetic
+from tests.evaluations.__main__ import RealTools, main
+from tests.evaluations.campaign import (
+    InjectionRun,
+    LeakRun,
+    OverTimeRun,
+    PhaseLog,
+    RealCampaign,
+    RealProviders,
+    phase_order,
+    run_level1,
+    run_real_level,
+)
 from tests.evaluations.capture import (
     CAPTURE_START_WORDS,
     TRACING_DISABLED,
@@ -104,6 +117,7 @@ from tests.evaluations.chain import (
     reader_identity,
     temporary_originals,
 )
+from tests.evaluations.dataset import BACKEND_DIR, VersionStatus, load_registry, version_status
 from tests.evaluations.dataset import load as load_dataset
 from tests.evaluations.execution import (
     DEFAULT_CAP_USD,
@@ -141,8 +155,17 @@ from tests.evaluations.execution import (
     require_memory,
     require_ollama_idle,
 )
-from tests.evaluations.metrics import Cost, estimated_cost
-from tests.evaluations.reports import SUMMARY_FILE, OutboundAttempt, build_summary, write_summary
+from tests.evaluations.metrics import Cost, Reproducibility, estimated_cost
+from tests.evaluations.reports import (
+    DETAIL_FILE,
+    SUMMARY_FILE,
+    SUMMARY_MARKDOWN,
+    LeakResults,
+    OutboundAttempt,
+    build_summary,
+    load_summary,
+    write_summary,
+)
 from tests.factories import World
 from tests.fakes.catalog import TEST_KEYS
 from tests.fakes.embedder import FakeEmbedder
@@ -1971,3 +1994,554 @@ def test_campaign_database_is_migrated_to_head(
     with connect_test_database("TEST_DATABASE_OWNER_URL") as conn:
         version = conn.execute("SELECT version_num FROM alembic_version").fetchone()
     assert version is not None and version[0] == head
+
+
+# --- Assembly of levels 2 and 3, commands `plan`, `run --level 2|3`, `clean` (T043) ---------------
+
+T043_DAY = date(2026, 12, 12)
+SERVICE_CHILD_NAME = "forge-eval-embeddings"  # `chain.embedding_service_child`
+T043_STARTED = datetime(2026, 12, 12, 10, 30, tzinfo=UTC)
+PUBLISHED = VersionStatus(1, "d" * 64, True, "2026-12-12", ())
+EVAL_URLS = eval_database_urls(TEST_URLS)  # never connected to: the backend below has no database
+
+
+def plan_of(level: int, *models: str, settings: Settings | None = None) -> CampaignPlan:
+    return plan_campaign(
+        CampaignRequest(level=level, models=models),
+        settings=settings or settings_for_tests(),
+        catalog=PLATFORM_CATALOG,
+        dataset_fingerprint=PUBLISHED.fingerprint,
+        index_key=INDEX_KEY,
+        today=T043_DAY,
+    )
+
+
+class FakeChain:
+    """What the phases of a campaign get from the backend below: the application's models (the
+    phase B step calls them), no index."""
+
+    def __init__(self, models: Any) -> None:
+        self.models = models
+        self.indexing: dict[str, float] = {}
+
+    def indexed_views(self) -> tuple[Any, ...]:
+        return ()
+
+
+class FakeBackend:
+    """A backend of levels 2 and 3 without a database nor a worker (RP8, RP13): it logs what it
+    does. Its phase A embeds one question through the campaign's embedding service when one runs
+    (the service is alive then), and ends by stopping its reading child."""
+
+    def __init__(self, log: PhaseLog, folder: Path) -> None:
+        self.log = log
+        self.folder = folder
+        self.entered = False
+        self.phase_a_settings: list[Settings] = []
+
+    @contextlib.contextmanager
+    def space(self) -> Iterator[Path]:
+        self.entered = True
+        self.log.add("space_ready")
+        try:
+            yield self.folder
+        finally:
+            self.log.add("space_emptied")
+
+    @contextlib.contextmanager
+    def phase_a(
+        self,
+        settings: Settings,
+        *,
+        models: Any,
+        entries: Any,
+        api_embedder: Any,
+        worker_embedder: Any,
+    ) -> Iterator[Any]:
+        self.phase_a_settings.append(settings)
+        self.log.add("reader_started")
+        if settings.embedding_service_key is not None:
+            assert len(api_embedder.embed_query("Question fictive de la phase A ?")) == 1024
+            self.log.add("vector_computed_by_the_service")
+        self.log.add("reader_stopped")  # the worker is closed once the corpus is indexed
+        yield FakeChain(models)
+
+    @contextlib.contextmanager
+    def personas(self, settings: Settings, models: Any, embedder: Any, keys: Any) -> Iterator[Any]:
+        yield {}
+
+    @contextlib.contextmanager
+    def replay(self, settings: Settings, *, models: Any, embedder: Any, cap: Any) -> Iterator[Any]:
+        yield FakeChain(models)
+
+    def remaining_bytes(self) -> dict[str, int]:
+        return {}
+
+    def temporary_left(self) -> tuple[str, ...]:
+        return ()
+
+
+class ModelCallLog(BaseCallbackHandler):
+    """Logs each call of a chat model, with whether the campaign's embedding service still
+    answers at that moment and whether a service child is still alive."""
+
+    def __init__(self, log: PhaseLog, model_id: str, service_up: Callable[[], bool]) -> None:
+        self.log = log
+        self.model_id = model_id
+        self.service_up = service_up
+        self.seen: list[tuple[str, bool, bool]] = []
+
+    def on_chat_model_start(self, serialized: Any, messages: Any, **kwargs: Any) -> None:
+        children = [p for p in multiprocessing.active_children() if p.name == SERVICE_CHILD_NAME]
+        self.seen.append((self.model_id, self.service_up(), bool(children)))
+        self.log.add(f"call:{self.model_id}")
+
+
+def stub_phases(
+    monkeypatch: pytest.MonkeyPatch, log: PhaseLog, *, interrupt: str | None = None
+) -> None:
+    """The phases that question the chain, replaced by steps that log (no database): the
+    assembly alone is under test. The phase B step calls the model of its entry once."""
+
+    def step(name: str, result: Callable[..., Any]) -> Callable[..., Any]:
+        def run(*args: Any, **kwargs: Any) -> Any:
+            log.add(f"step:{name}")
+            if name == interrupt:
+                raise KeyboardInterrupt
+            return result(*args, **kwargs)
+
+        return run
+
+    def answers(chain: Any, dataset: Any, entry: Any, watch: Any, **kwargs: Any) -> None:
+        chain.models(entry).invoke("Question fictive ?")
+
+    stubs = {
+        "ask_dataset": step("questions", lambda *a, **k: {}),
+        "leak_campaign": step("leak", lambda *a, **k: LeakRun(LeakResults(), {}, {})),
+        "confidentiality_checks": step("confidentiality", lambda *a, **k: {}),
+        "level1_injection_checks": step("injections", lambda *a, **k: InjectionRun(0, (), {})),
+        "real_injection_checks": step("injections", lambda *a, **k: InjectionRun(0, (), {})),
+        "search_again": step("reproducibility", lambda *a, **k: Reproducibility(0, ())),
+        "ask_answers": step("answers", answers),
+        "leak_over_time": step("over_time", lambda *a, **k: OverTimeRun(LeakResults(), {}, {}, {})),
+    }
+    for name, stub in stubs.items():
+        monkeypatch.setattr(campaign, name, stub)
+
+
+def fake_providers(
+    log: PhaseLog, calls: list[ModelCallLog], service_up: Callable[[], bool]
+) -> RealProviders:
+    """Fake providers (RP13): the level 1 embedding service child, a scripted reader, fake chat
+    models whose calls are logged, a simulated memory and an Ollama with nothing loaded."""
+
+    def chat_models(settings: Settings) -> Callable[[Any], Any]:
+        fake = FakeModels(default=["Réponse fictive."])
+
+        def build(entry: Any) -> Any:
+            model = fake(entry)
+            handler = ModelCallLog(log, entry.id, service_up)
+            calls.append(handler)
+            model.callbacks = [handler]
+            return model
+
+        return build
+
+    def memory() -> MemoryReading:
+        log.add("memory_read")
+        return MEMORY
+
+    def ollama_idle(base_url: str | None) -> tuple[str, ...]:
+        log.add("ollama_checked")
+        return ()
+
+    return RealProviders(
+        service_target=FAKE_EMBEDDING_SERVICE_TARGET,
+        reader=lambda settings: ReaderFactory("tests.fakes.reader:create_scripted"),
+        count_tokens=lambda settings: FakeEmbedder().count_tokens,
+        chat_models=chat_models,
+        memory=memory,
+        ollama_idle=ollama_idle,
+    )
+
+
+def run_fake_level(
+    plan: CampaignPlan,
+    tmp_path: Path,
+    log: PhaseLog,
+    *,
+    index: IndexState = REUSABLE,
+    calls: list[ModelCallLog] | None = None,
+    started: datetime = T043_STARTED,
+    backend: FakeBackend | None = None,
+) -> RealCampaign:
+    backend = backend or FakeBackend(log, tmp_path / "space")
+
+    def service_up() -> bool:
+        if not backend.phase_a_settings:
+            return False
+        return EmbeddingClient(backend.phase_a_settings[0]).available()
+
+    return run_real_level(
+        plan,
+        backend=backend,
+        dataset=load_dataset(),
+        status=PUBLISHED,
+        index=index,
+        base=settings_for_tests(),
+        urls=EVAL_URLS,
+        cache=IndexCache(tmp_path / "cache"),
+        providers=fake_providers(log, [] if calls is None else calls, service_up),
+        reports_dir=tmp_path / "reports",
+        details_dir=tmp_path / "data" / "evaluations",
+        clock=lambda: started,
+        log=log,
+    )
+
+
+def test_indexing_ends_before_first_local_model_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-37, FR-40 (RP13): the level 3 assembly with fake providers injected, without a
+    database: phase A runs with the campaign's embedding service in a child (it computes a vector
+    then) and ends by stopping the reading child; the service child is killed at the end of phase
+    A; only then does phase B call a model, the local model last, after a memory reading."""
+    log = PhaseLog()
+    stub_phases(monkeypatch, log)
+    calls: list[ModelCallLog] = []
+    plan = plan_of(3)
+    assert plan.models == (CLAUDE.id, LOCAL.id)
+    index = IndexState(passages_to_embed=5)  # vectors to compute: the service runs in phase A
+    run = run_fake_level(plan, tmp_path, log, index=index, calls=calls)
+
+    events = log.events
+    assert "vector_computed_by_the_service" in events
+    first_local = events.index(f"call:{LOCAL.id}")
+    assert events.index("reader_stopped") < events.index("end_of_phase_a") < first_local
+    assert events.index(f"call:{CLAUDE.id}") < events.index(f"answers:{LOCAL.id}") < first_local
+    assert "memory_read" in events[events.index(f"answers:{LOCAL.id}") : first_local]
+    seen = {model: (up, alive) for handler in calls for model, up, alive in handler.seen}
+    assert seen == {CLAUDE.id: (False, False), LOCAL.id: (False, False)}  # service gone
+    assert run.interruption is None and run.phases == phase_order(3, plan.models)
+    assert events[-1] == "space_emptied"
+
+
+@pytest.mark.parametrize("level", [1, 2, 3])
+def test_phase_order_for_each_level(
+    level: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """Plan « Conception » (the course of a campaign): level 1 asks, then leaks, confidentiality,
+    injections and the leak over time; levels 2 and 3 add the indexing first, the second search
+    pass, the end of phase A (children stopped), then, at level 3, the answers of each model (the
+    local model last, a named model before it), the leak over time at the end, and the report."""
+    log = PhaseLog()
+    stub_phases(monkeypatch, log)
+    if level == 1:
+        world = request.getfixturevalue("kb_world")
+        run1 = run_level1(tmp_path / "out", world=world, documents=(), log=log)
+        assert run1.phases == phase_order(1) and run1.interruption is None
+        steps = [event for event in log.events if event.startswith("step:")]
+        assert steps == [
+            "step:questions",
+            "step:leak",
+            "step:confidentiality",
+            "step:injections",
+            "step:over_time",
+        ]
+        return
+    plan = plan_of(level, *(("gemini",) if level == 3 else ()))
+    run = run_fake_level(plan, tmp_path, log)
+    expected = phase_order(level, plan.models)
+    assert run.phases == expected
+    if level == 3:
+        answers = [phase for phase in expected if phase.startswith("answers:")]
+        assert answers == [f"answers:{CLAUDE.id}", f"answers:{GEMINI.id}", f"answers:{LOCAL.id}"]
+    else:
+        assert not [phase for phase in expected if phase.startswith("answers:")]
+    assert expected[-2:] == ("over_time", "report")
+    assert "ollama_checked" in log.events[: log.events.index("space_ready")]  # before any action
+
+
+@dataclasses.dataclass
+class ToolCalls:
+    names: list[str] = dataclasses.field(default_factory=list)
+    started: list[Any] = dataclasses.field(default_factory=list)
+
+
+def fake_tools(calls: ToolCalls, tmp_path: Path) -> RealTools:
+    """The command's tools without `.env`, Docling, bge-m3, Ollama nor database: the tests' own
+    settings, the real dataset, a reusable index, a simulated memory, a spy as the campaign."""
+
+    def named(name: str, value: Any) -> Callable[..., Any]:
+        def tool(*args: Any, **kwargs: Any) -> Any:
+            calls.names.append(name)
+            return value
+
+        return tool
+
+    def start(start: Any) -> Any:
+        calls.started.append(start)
+        raise AssertionError("the campaign must not start")
+
+    return RealTools(
+        settings=named("settings", settings_for_tests()),
+        dataset=load_dataset,
+        index=named("index", (INDEX_KEY, REUSABLE)),
+        memory=named("memory", MEMORY),
+        ollama=named("ollama", ()),
+        test_urls=named("test_urls", TEST_URLS),
+        start=start,
+        clean=campaign.clean_campaign,
+        cache_dir=tmp_path / "cache",
+    )
+
+
+def test_run_command_refuses_a_wrong_or_stale_code_before_any_action(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_connection: list[str]
+) -> None:
+    """AC-35, FR-38: `run --level 3` recomputes the plan and refuses a code absent, different or
+    of another day before any action: the announcement is shown again, nothing is indexed, no
+    model is built, no database is touched. Under pytest the real levels are refused first of
+    all, before anything is read."""
+    built: list[object] = []
+    monkeypatch.setattr(factory, "get_chat_model", lambda *a, **k: built.append(a))
+    calls = ToolCalls()
+    tools = fake_tools(calls, tmp_path)
+    dataset = load_dataset()
+    status = version_status(dataset, load_registry(dataset.directory))
+    plan = plan_campaign(
+        CampaignRequest(level=3),
+        settings=settings_for_tests(),
+        catalog=PLATFORM_CATALOG,
+        dataset_fingerprint=status.fingerprint,
+        index_key=INDEX_KEY,
+        today=T043_DAY,
+    )
+    code = confirmation_code(plan)
+    yesterday = confirmation_code(dataclasses.replace(plan, day=T043_DAY - timedelta(days=1)))
+
+    # Under pytest (no environment injected): refused before the settings are even read.
+    lines: list[str] = []
+    for command in (["plan", "--level", "3"], ["run", "--level", "2", "--confirm", code]):
+        assert main(command, out=lines.append, today=T043_DAY, tools=tools) == 1
+    assert calls.names == [] and "pytest" in "\n".join(lines)
+
+    for given in (None, "00000000", yesterday, code[:7]):
+        lines = []
+        argv = ["run", "--level", "3", *(["--confirm", given] if given is not None else [])]
+        assert main(argv, out=lines.append, today=T043_DAY, tools=tools, environ={}) == 1
+        text = "\n".join(lines)
+        assert "Code absent, différent ou périmé" in text
+        assert execution.NOTHING_DONE in text and f"Code de confirmation : {code}" in text
+        assert f"{CLAUDE.id}" in text and "Coût estimé" in text
+    assert calls.started == [] and built == [] and no_connection == []
+
+    lines = []
+    assert (
+        main(["plan", "--level", "3"], out=lines.append, today=T043_DAY, tools=tools, environ={})
+        == 0
+    )
+    assert f"Code de confirmation : {code}" in "\n".join(lines)
+    # With the code of this very campaign, it starts (the spy refuses to go further).
+    with pytest.raises(AssertionError, match="must not start"):
+        main(["run", "--level", "3", "--confirm", code], tools=tools, environ={}, today=T043_DAY)
+    (started,) = calls.started
+    assert started.plan == plan and started.urls == EVAL_URLS
+    assert built == [] and no_connection == []
+
+
+def test_real_reports_go_to_reports_and_details_to_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plan « Où » (Q6, FR-46): a campaign of level 2 or 3 is named `<AAAAMMJJ-HHMM>-n<level>-
+    <code>`; its summary goes under `ev/reports/` (versioned), partial included, its detail under
+    `data/evaluations/` (never versioned). Folders injected here."""
+    assert campaign.REPORTS_DIR == BACKEND_DIR / "tests" / "evaluations" / "reports"
+    assert campaign.DETAILS_DIR == DATA_DIR / "evaluations"
+    log = PhaseLog()
+    stub_phases(monkeypatch, log)
+    plan = plan_of(2)
+    run = run_fake_level(plan, tmp_path, log)
+    name = f"20261212-1030-n2-{confirmation_code(plan)}"
+    assert run.name == name and run.interruption is None
+    reports, details = tmp_path / "reports", tmp_path / "data" / "evaluations"
+    assert sorted(p.name for p in (reports / name).iterdir()) == [SUMMARY_FILE, SUMMARY_MARKDOWN]
+    assert [p.name for p in (details / name).iterdir()] == [DETAIL_FILE]
+    summary = load_summary(reports / name)
+    assert summary.identity.level == 2 and summary.identity.index_key == INDEX_KEY
+    assert summary.interruption is None and run.emptied
+
+    # Interrupted (Ctrl+C during the leak campaign): a partial summary, versioned all the same.
+    log = PhaseLog()
+    stub_phases(monkeypatch, log, interrupt="leak")
+    plan = plan_of(3)
+    later = datetime(2026, 12, 12, 11, 5, tzinfo=UTC)
+    run = run_fake_level(plan, tmp_path, log, started=later)
+    name = f"20261212-1105-n3-{confirmation_code(plan)}"
+    assert run.name == name and run.interruption == "interrupted"
+    partial = load_summary(reports / name)
+    assert "partial" in partial.mentions and partial.planned == 60 * 2
+    assert (details / name / DETAIL_FILE).is_file() and not (reports / name / DETAIL_FILE).exists()
+    assert not [p for p in log.events if p.startswith("answers:")]  # phase B never began
+    assert log.events[-1] == "space_emptied"
+
+
+class RecordedConnection:
+    """A psycopg connection that records what it is asked and executes nothing."""
+
+    def __init__(self, conninfo: str, statements: list[tuple[str | None, str]]) -> None:
+        self.database = make_url(conninfo).database
+        self.statements = statements
+
+    def __enter__(self) -> "RecordedConnection":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def execute(self, query: Any, params: Any = None) -> "RecordedConnection":
+        self.statements.append((self.database, query if isinstance(query, str) else repr(query)))
+        return self
+
+    def fetchone(self) -> tuple[bool]:
+        return (True,)
+
+    def close(self) -> None:
+        return None
+
+
+def test_clean_empties_the_campaign_database_and_optionally_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_connection: list[str]
+) -> None:
+    """Plan « Données et persistance »: `clean` empties `forge_eval` (under the campaign lock, the
+    database guard applied before the `TRUNCATE`) and, with `--cache`, removes the local cache;
+    under pytest it is refused like the real levels."""
+    with pytest.raises(DatabaseRefused):
+        campaign.clean_campaign(with_database(EVAL_URLS, "forge"), None)
+    with pytest.raises(DatabaseRefused):
+        campaign.clean_campaign(TEST_URLS, None)  # forge_test is never the campaigns' database
+    assert no_connection == []
+    calls = ToolCalls()
+    tools = fake_tools(calls, tmp_path)
+    refused: list[str] = []
+    assert main(["clean"], out=refused.append, tools=tools) == 1  # under pytest
+    assert no_connection == [] and calls.names == [] and "pytest" in "\n".join(refused)
+
+    statements: list[tuple[str | None, str]] = []
+    monkeypatch.setattr(psycopg, "connect", lambda info, **k: RecordedConnection(info, statements))
+    cache = tmp_path / "cache"
+    IndexCache(cache).put_vector("modele@rev", "texte fictif", [0.5, 0.5])
+    for argv, kept in ((["clean"], True), (["clean", "--cache"], False)):
+        statements.clear()
+        lines: list[str] = []
+        assert main(argv, out=lines.append, tools=tools, environ={}) == 0
+        assert {database for database, _ in statements} == {EVAL_DATABASE}
+        texts = [text for _, text in statements]
+        lock = next(i for i, t in enumerate(texts) if "pg_try_advisory_lock" in t)
+        truncate = next(i for i, t in enumerate(texts) if "TRUNCATE" in t)
+        unlock = next(i for i, t in enumerate(texts) if "pg_advisory_unlock" in t)
+        assert lock < truncate < unlock
+        assert cache.exists() == kept
+        assert "forge_eval" in "\n".join(lines)
+
+
+def test_real_campaign_refuses_before_any_action(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_connection: list[str]
+) -> None:
+    """FR-6, FR-12, FR-40, AC-34: before any action (the backend's space never entered), a
+    campaign of level 2 or 3 refuses an unpublished dataset, a database other than `forge_eval`,
+    a memory under the threshold of phase A and a loaded Ollama model; under pytest its real
+    pieces (the real embedding service, the real models, the backend on `forge_eval`) refuse to
+    run."""
+    log = PhaseLog()
+    backend = FakeBackend(log, tmp_path / "space")
+    providers = fake_providers(log, [], lambda: False)
+    base: dict[str, Any] = {
+        "backend": backend,
+        "dataset": load_dataset(),
+        "status": PUBLISHED,
+        "index": REUSABLE,
+        "base": settings_for_tests(),
+        "urls": EVAL_URLS,
+        "cache": IndexCache(tmp_path / "cache"),
+        "providers": providers,
+        "reports_dir": tmp_path / "reports",
+        "details_dir": tmp_path / "details",
+    }
+    loaded = dataclasses.replace(providers, ollama_idle=require_ollama_idle)
+    monkeypatch.setattr(execution, "loaded_ollama_models", lambda url: ("qwen3:1.7b",))
+    low = dataclasses.replace(providers, memory=simulated(3.9))
+    cases: list[tuple[dict[str, Any], type[Exception], str]] = [
+        ({"status": dataclasses.replace(PUBLISHED, published=False)}, CampaignRefused, "publi"),
+        ({"urls": TEST_URLS}, DatabaseRefused, "forge_eval"),
+        (
+            {
+                "providers": low,
+                "index": IndexState(documents_to_read=(DocumentToRead("x", "scan"),)),
+            },
+            MemoryTooLow,
+            "4.0 Gio",
+        ),
+        ({"providers": loaded}, OllamaModelLoaded, "qwen3:1.7b"),
+        ({"providers": RealProviders()}, CampaignRefused, "pytest"),
+    ]
+    for change, error, message in cases:
+        with pytest.raises(error, match=message):
+            run_real_level(plan_of(3), **(base | change))
+    assert not backend.entered and log.phases == () and no_connection == []
+    assert not (tmp_path / "reports").exists()
+    real = campaign.ForgeEvalBackend(
+        2,
+        base=settings_for_tests(),
+        urls=EVAL_URLS,
+        dataset=load_dataset(),
+        cache=IndexCache(tmp_path / "cache"),
+    )
+    with pytest.raises(CampaignRefused, match="pytest"), real.space():
+        pass
+    assert no_connection == []
+
+
+def test_real_readings_are_recorded_in_the_cache(tmp_path: Path) -> None:
+    """T032 point 1, plan « Réutilisation de l'index »: during phase A the worker's reading (the
+    Docling child) goes through `CachingRead`: a reading in the cache is replayed (the child is
+    never asked), any other is read by the child and recorded with its duration, a reading error
+    too; the next campaign replays them all."""
+    cache = IndexCache(tmp_path / "cache")
+    files, readings = small_corpus(tmp_path / "corpus")
+    settings = settings_for_tests()
+    reader = reader_fingerprint(settings)
+    contrat, note = files
+    cache.put_reading(reader, corpus_digests([note])[note.file], readings[note.file])
+    protected = tmp_path / "corpus" / "protege.txt"
+    protected.write_text("texte fictif protégé", encoding="utf-8")
+    asked: list[str] = []
+
+    def child(path: Path, media_type: Any, limits: ReadLimits) -> ParsedDocument:
+        asked.append(Path(path).name)
+        if Path(path).name == "protege.txt":
+            raise ReadError("password_protected")
+        return readings[Path(path).name]
+
+    reading = campaign.CachingRead(cache, reader, child)
+    assert reading(contrat.path, "txt", LIMITS) == readings[contrat.file]
+    assert reading(note.path, "txt", LIMITS) == readings[note.file]
+    with pytest.raises(ReadError, match="password_protected"):
+        reading(protected, "txt", LIMITS)
+    assert asked == ["contrat.txt", "protege.txt"]  # the note was replayed
+    assert reading.replayed == [corpus_digests([note])[note.file]]
+    digest = corpus_digests([contrat])[contrat.file]
+    assert cache.reading(reader, digest) == readings[contrat.file]
+    assert cache.reading_seconds(reader, digest) is not None
+    stored = cache.reading(reader, chain.sha256_hex(protected.read_bytes()))
+    assert isinstance(stored, ReadError) and stored.reason == "password_protected"
+    state = index_state(
+        cache,
+        files,
+        reader=reader,
+        chunking=Chunking.of(settings),
+        embedding_model=FakeEmbedder().model_id,
+        count_tokens=FakeEmbedder().count_tokens,
+        limits=LIMITS,
+    )
+    assert state.documents_to_read == ()  # the next campaign reads nothing again

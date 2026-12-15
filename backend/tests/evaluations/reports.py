@@ -44,6 +44,7 @@ No metric is a measure of faithfulness (FR-23, spec 008).
 """
 
 import json
+import math
 import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
@@ -1423,6 +1424,26 @@ def review_in(
     summary = review(load_summary(directory), question_id, verdict, reason, today, model=model)
     write_summary(summary, directory)
     return summary
+
+
+# --- Actual cost (FR-42, RP9) ---------------------------------------------------------------------
+
+
+def record_actual_cost(directory: Path, amount: float) -> float | None:
+    """RP9: the actual cost given by the user (USD, read on the provider's console) put in the
+    identity of the summary of `directory`; only this field of `summary.json` changes (the JSON is
+    edited as it is, never rebuilt), then `summary.md` is rendered again. Returns the previous
+    value (None: « non relevé »). A negative or non-finite amount is refused, nothing written."""
+    if not math.isfinite(amount) or amount < 0:
+        raise ValueError(f"coût réel « {amount} » : un montant positif ou nul, en dollars")
+    data = json.loads((directory / SUMMARY_FILE).read_text(encoding="utf-8"))
+    previous = data["identity"].get("actual_cost")
+    data["identity"]["actual_cost"] = amount
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    (directory / SUMMARY_FILE).write_text(text, encoding="utf-8", newline="\n")
+    markdown = render_markdown(json.loads(text))
+    (directory / SUMMARY_MARKDOWN).write_text(markdown, encoding="utf-8", newline="\n")
+    return cast(float | None, previous)
 
 
 # --- Reference (FR-13, FR-44) ---------------------------------------------------------------------
