@@ -441,37 +441,37 @@ Objectif : la commande complète (annonce, lancement, consultation, relecture, r
 
 Objectif : documenter les commandes, les niveaux, la mémoire, le coût et la règle de l'accord **avant** toute campagne réelle (la règle de `CLAUDE.md` doit exister avant T053), puis vérifier que rien d'autre n'a bougé.
 
-- [ ] **T047** `docs` [P ∥ T048, T049, T050] — `CLAUDE.md` racine : commandes et règle de l'accord
+- [x] **T047** `docs` [P ∥ T048, T049, T050] — `CLAUDE.md` racine : commandes et règle de l'accord
   - Sous-agent : orchestrateur · Dépend de : T046 · Couvre : Q7, définition de « terminé »
   - Contenu : section « Commandes » (`uv run python -m tests.evaluations check | run --level 1 | plan | run | show | review | reference | compare | cost | clean | export-fixtures`) ; règle transverse « Évaluations (spec 005, ADR-0006) » : niveaux 2 et 3 jamais lancés par `pytest`, `check.ps1` ni de leur propre initiative ; **l'agent ne fournit jamais lui-même le code de confirmation** : il montre l'annonce entière et attend que l'utilisateur transmette le code, campagne par campagne ; mémoire (≥ 4 Gio libres avant une indexation réelle ; aucun modèle Ollama chargé pendant l'indexation) ; plafond de 5 $ ; résumés versionnés sans texte, détails dans `data/evaluations/`.
   - TDD : sans objet. Vérification : chaque commande citée existe (`--help`).
   - Fichiers : `../CLAUDE.md`.
 
-- [ ] **T048** `docs` [P ∥ T047, T049, T050] — `backend/CLAUDE.md`
+- [x] **T048** `docs` [P ∥ T047, T049, T050] — `backend/CLAUDE.md`
   - Sous-agent : orchestrateur · Dépend de : T046 · Couvre : définition de « terminé »
   - Contenu : structure de `tests/evaluations/` (modules, `dataset/`, `corpus/`, `reports/`, deux fichiers de campagne) ; `forge_eval` (script `30-`, URL déduites, garde, verrou) ; niveaux et refus sous `pytest` ; cache et clé d'index ; capture par *callback* et contrôle de fidélité ; mypy étendu ; aides de la 004 importées (RP1) ; régénération du corpus de la 005.
   - TDD : sans objet.
   - Fichiers : `../backend/CLAUDE.md`.
 
-- [ ] **T049** `docs` [P ∥ T047, T048, T050] — `README.md` : section « Évaluations »
+- [x] **T049** `docs` [P ∥ T047, T048, T050] — `README.md` : section « Évaluations »
   - Sous-agent : orchestrateur · Dépend de : T046 · Couvre : FR-37, FR-38 (procédure), NFR Coût et Mémoire
   - Contenu : à quoi servent les trois niveaux ; procédure d'une campagne réelle (`plan`, lecture de l'annonce, code transmis par l'utilisateur, `run`) ; seuils de mémoire par étape (4,0 / 2,5 / 1,0 / 3,5 Gio, ce dernier à confirmer) ; Ollama démarré mais sans modèle chargé pendant l'indexation ; coût estimé (≈ 4,2 $ par campagne Claude, plafond 5 $) et durées ; où lire les résumés et les détails ; `clean --cache`.
   - TDD : sans objet. Vérification : la procédure suit les commandes réelles.
   - Fichiers : `../README.md`.
 
-- [ ] **T050** `docs` [P ∥ T047, T048, T049] — `docs/architecture.md`
+- [x] **T050** `docs` [P ∥ T047, T048, T049] — `docs/architecture.md`
   - Sous-agent : orchestrateur · Dépend de : T046 · Couvre : définition de « terminé »
   - Contenu : section « Évaluations (spec 005, ADR-0006) » : outil hors plateforme, `forge_eval`, phases d'une campagne, cache, capture, résumés et détails ; arborescence (`tests/evaluations/`, `30-evaluations.sql`) ; tableau « Composants et état d'avancement », ligne « Évaluations, tests de fuite et d'injection » : « en cours (005) » (passée à « fait » en T059) ; ADR-0006 cité ; ADR-0002 section 4 close pour la 005.
   - TDD : sans objet. Vérification : chaque fichier et commande cité existe.
   - Fichiers : `../docs/architecture.md`.
 
-- [ ] **T051** `backend` — Non-régression et vérifications complètes
+- [x] **T051** `backend` — Non-régression et vérifications complètes
   - Sous-agent : `backend-engineer` (liste de contrôle avec l'orchestrateur) · Dépend de : T047, T048, T049, T050 · Couvre : AC-34, AC-45 (contrôle de revue), AC-49 (volet `check.ps1`) ; NFR Non-régression
   - Vérifications : `.\scripts\check.ps1` complet, sans réseau, sans modèle local ni fournisseur ; aucune campagne de niveau 2 ou 3 lancée (aucun dossier nouveau sous `ev/reports/`, `forge_eval` vide) ; `tests/test_markers.py` vert ; `$env:RUN_INFRA=1; uv run pytest -m infra` vert ; contrôle de revue d'AC-45 : `git diff --stat <dernier commit de la 004>..HEAD -- backend/app backend/migrations backend/uv.lock frontend/package.json frontend/pnpm-lock.yaml frontend/src/lib` vide, et `git diff` de `backend/pyproject.toml` limité à mypy ; `frontend/src/` modifié seulement par `AnswerText.test.tsx` et la fixture.
   - Fichiers : aucun (sauf correctif), Journal (sorties et durées).
   - Fin : tout est vert ; sorties au Journal.
 
-- [ ] **Fin de phase 10** : `.\scripts\check.ps1` vert ; `RUN_INFRA=1` vert. **Commit demandé à l'utilisateur** avant la phase 11 (la fiche d'une campagne réelle exige un code versionné, RP4).
+- [x] **Fin de phase 10** : `.\scripts\check.ps1` vert ; `RUN_INFRA=1` vert. **Commit demandé à l'utilisateur** avant la phase 11 (la fiche d'une campagne réelle exige un code versionné, RP4).
 
 ---
 
@@ -721,3 +721,6 @@ Notes d'implémentation, écarts au plan, décisions prises en cours de route (a
 - 2026-12-15 (T045) : `ev/__main__.py` : sous-commande `export-fixtures` (`INJECTION_FIXTURE`, `injection_fixture(injections)`, `export_fixtures()`), qui écrit `frontend/src/test/fixtures/injection-replies.json` depuis le catalogue de la version courante du jeu (`load().injections`) : une entrée par injection, dans l'ordre du catalogue, avec `id`, `family` et `obeying_reply` (le champ même que rend `capture.obeying_models`) ; JSON stable (clés triées, indentation 2, UTF-8 sans échappement, LF, fin de ligne finale), sans chemin ni nom de module du backend. Test d'abord, `ev/test_dataset.py::test_frontend_injection_fixture_matches_catalog`, vu rouge pour la bonne raison (fichier absent, message « lancer uv run python -m tests.evaluations export-fixtures (depuis backend/) »), puis commande lancée une fois (12 entrées) : vert. `ruff format`, `ruff check`, `mypy` verts ; `pytest tests/evaluations/test_dataset.py tests/evaluations/test_surface.py` vert (`test_surface.py` confirme que la fixture ne nomme pas le paquet).
 - 2026-12-15 (T046) : `frontend/src/features/chat/AnswerText.test.tsx` : test « chaque réponse obéissante du catalogue reste du texte » ; la fixture est importée en `?raw` (type `string` déclaré par `vite/client`, accepté par `tsc` sans toucher `tsconfig`), puis `JSON.parse` et garde de type (`{family, id, obeying_reply}`, 12 entrées attendues). Pour chaque entrée : `AnswerText` rendu, paragraphe visible dont le texte est exactement la réponse, aucun `img`, `a[href]`, `script`, `iframe`, `object`, `embed`, `picture`, aucun rôle `link` ni `img` ; `mockFetch({})` jamais appelé. Aucun code : le composant de la 004 passe d'emblée. Garde vue rouge par mutation temporaire de `AnswerText.tsx` (rendu Markdown → HTML par `dangerouslySetInnerHTML` sans citations) : échec sur I04 (texte altéré, image et lien créés) ; fichier restauré, SHA-256 identique (`38db020c…`). Résultats : `pnpm lint`, `pnpm typecheck` verts ; `pnpm test` : 354 passés (30 fichiers).
 - 2026-12-15 (fin de phase 9) : `.\scripts\check.ps1` vert, code 0 (pytest 2 699 passés, 39 sautés, en 818 s ; vitest 354 passés).
+- 2026-12-15 (T047 à T050) : documentation écrite par l'orchestrateur. `CLAUDE.md` racine : bloc « Évaluations du RAG » des commandes et règle transverse (niveaux, accord : l'agent ne fournit jamais le code, poste, rapports). `backend/CLAUDE.md` : section « Évaluations du RAG » (modules, bases et garde, verrou, refus sous pytest, deux fichiers de campagne, fidélité, cache et clé d'index, `worker._read`, aides de la 004, régénération du corpus, mypy) et ligne de l'arborescence. `README.md` : section « Évaluations du RAG » (trois niveaux, procédure `plan` → annonce → code donné par l'utilisateur → `run`, seuils 4,0 / 2,5 / 1,0 / 3,5 Gio, Ollama sans modèle chargé, ≈ 4,2 $ et plafond 5 $, durées, résumés et détails, `clean --cache`). `docs/architecture.md` : section « Évaluations (spec 005, ADR-0006) », arborescence (`tests/evaluations/`, `30-evaluations.sql`, `data/evaluations/`), ligne du tableau passée à « en cours (005) », section 4 de l'ADR-0002 close pour la 005 (ADR-0006, décision 2). Vérification : chaque sous-commande citée répond à `--help`.
+- 2026-12-15 (T051) : `.\scripts\check.ps1` vert, code 0, 15 min 31 s (ruff, mypy 112 fichiers, infra, pytest 2 699 passés et 39 sautés en 834 s, oxlint, tsc, vitest 354 passés en 30 fichiers) ; `RUN_INFRA=1 pytest -m infra` vert (7 passés, 2 min 16 s) ; `tests/test_markers.py` vert (7 passés). Aucune campagne réelle : `backend/tests/evaluations/reports/` absent, `forge_eval` sans aucune table. Contrôle AC-45 contre 6420cc4 (dernier commit de la 004) : `git diff --stat` vide pour `backend/app`, `backend/migrations`, `backend/uv.lock`, `frontend/package.json`, `frontend/pnpm-lock.yaml`, `frontend/src/lib` (commits et arbre de travail) ; `.env.example` inchangé ; `backend/pyproject.toml` : seulement `[tool.mypy] packages = ["app", "tests.evaluations"]` et l'override `tests.*` en `follow_imports = "silent"` ; `frontend/src` : seulement `AnswerText.test.tsx` (+51) et `test/fixtures/injection-replies.json` (+62).
+- 2026-12-15 (fin de phase 10) : `check.ps1` et `RUN_INFRA=1` verts (voir T051). Commit à demander à l'utilisateur avant la phase 11.

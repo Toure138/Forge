@@ -87,6 +87,33 @@ Remove-Item Env:RUN_MODELS, Env:RUN_LIVE -ErrorAction SilentlyContinue        # 
 
 Mémoire disponible à prévoir au départ, **sans modèle Ollama chargé** : ≈ 2,5 Gio pour le service d'embeddings seul (ou les tests du lecteur et de bge-m3), ≈ 4 Gio pour les tests `models` d'indexation du corpus, qui chargent bge-m3 et l'enfant Docling ensemble. Le test du modèle local de `test_rag_live.py` indexe d'abord, puis interroge `qwen3:1.7b` : démarre Ollama seulement pour lui.
 
+## Évaluations du RAG
+
+Un outil de test (spec 005, [ADR-0006](docs/adr/0006-evaluations-rag.md)) mesure le RAG sur un jeu de questions de référence et un corpus fictif : la recherche (sources attendues dans les premiers résultats), l'exactitude des réponses, la validité des citations, le taux de « pas de source », les fuites entre bases et organisations et la résistance aux injections. Ce n'est pas une fonction de la plateforme : aucune route, table ni écran. Les commandes se lancent depuis `backend/`.
+
+| Niveau | Ce qui tourne | Base | Coût | Quand |
+|---|---|---|---|---|
+| 1 | faux lecteur, faux embeddings, faux modèles, sans réseau | `forge_test` | gratuit, ≈ 1 min | à chaque `check.ps1` |
+| 2 | vrais Docling, OCR et bge-m3 ; réponses par faux modèles | `forge_eval` | gratuit, ≈ 6 min d'indexation (moins si le cache est utilisé) | à la main, avec accord |
+| 3 | niveau 2 + vrais modèles de conversation (Claude et le modèle local par défaut ; `--models` en ajoute) | `forge_eval` | payant : ≈ 4,2 $ par campagne Claude, plafond 5 $ | à la main, avec accord |
+
+Les niveaux 2 et 3 ne tournent jamais sous `pytest` ni dans `check.ps1`, et jamais sur la base `forge`.
+
+**Procédure d'une campagne réelle**
+
+```powershell
+uv run python -m tests.evaluations check                      # le jeu est cohérent (et publié : `dataset publish` après relecture)
+uv run python -m tests.evaluations plan --level 3 [--cap 5] [--reference 1|2]
+#   → annonce : questions, modèles, durée, mémoire, coût estimé, plafond, et un code de confirmation
+uv run python -m tests.evaluations run --level 3 [mêmes options] --confirm <code>
+```
+
+Lis l'annonce en entier avant de donner le code : c'est ton accord, propre à cette campagne et à ces paramètres, valable le jour même. Une clé de fournisseur dans `.env` ne vaut jamais accord, et Claude Code ne fournit jamais ce code à ta place. Le plafond arrête la campagne avant l'appel qui le dépasserait (à l'erreur d'estimation d'un appel près). Après la campagne, relève le coût réel sur la console du fournisseur : `cost <campagne> <montant>`.
+
+**Mémoire et durée.** La campagne vérifie la mémoire libre au début de chaque étape : ≈ 4,0 Gio pour une indexation réelle (Docling et bge-m3 ensemble), ≈ 2,5 Gio si seules les lectures sont rejouées depuis le cache, ≈ 1,0 Gio si tout est rejoué ou pour un modèle distant, ≈ 3,5 Gio pour le modèle local (seuil déduit, à confirmer à la première campagne). Ollama peut être démarré, mais **aucun modèle ne doit être chargé** pendant l'indexation : le modèle local n'est appelé qu'après. Comptes ≈ 15 s par question pour Claude, de 30 à 120 s pour le modèle local, soit de 40 min à plus de 2 h par campagne avec lui.
+
+**Résultats.** Le résumé (métriques, verdicts, fiche de la campagne, sans aucun texte de passage, de question ni de réponse) est versionné dans `backend/tests/evaluations/reports/<campagne>/`. Le détail (réponses, passages, citations) reste sur le poste, dans `data/evaluations/`, jamais versionné : `show <campagne> [--question Q]` le lit. Les réponses « à revoir » se tranchent par `review`, deux exécutions forment la référence par `reference`, et `compare` compare deux résumés. `clean` vide `forge_eval` ; `clean --cache` supprime aussi le cache des lectures et des vecteurs (`data/evaluations/cache/`), ce qui force la prochaine indexation réelle.
+
 ## Modèles
 
 Le catalogue des modèles est dans le code (`backend/app/core/llm/catalog.py`). Un fournisseur est **configuré** quand sa clé (pour le modèle local, son URL) est posée dans `.env`. Ses modèles deviennent alors « disponibles » dans l'onglet **Modèles** (Propriétaire et Admin), où chaque organisation choisit ceux qu'elle autorise, son modèle par défaut, et ceux qui sont **permis pour les bases confidentielles**. Un modèle nouvellement disponible n'est autorisé nulle part tant qu'un Admin ne l'a pas coché.

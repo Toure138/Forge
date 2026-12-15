@@ -56,6 +56,16 @@ uv run ruff format . ; uv run ruff check --fix . ; uv run mypy
 $env:LANGGRAPH_CLI_NO_ANALYTICS="1"; $env:LANGGRAPH_NO_VERSION_CHECK="true"; uv run langgraph dev   # LangGraph Studio, sans statistique ni appel à pypi.org
 uv add <pkg>                      # jamais pip install
 
+# Évaluations du RAG (dans backend/ ; spec 005, ADR-0006)
+uv run python -m tests.evaluations check             # cohérence du jeu (version, effectifs, erreurs nommées)
+uv run python -m tests.evaluations run --level 1     # campagne gratuite (faux modèles, forge_test) : aussi dans check.ps1
+uv run python -m tests.evaluations plan --level 2|3 [--models …] [--cap 5] [--reference 1|2]   # annonce + code de confirmation
+uv run python -m tests.evaluations run --level 2|3 … --confirm <code donné par l'utilisateur>   # campagne réelle (forge_eval)
+uv run python -m tests.evaluations show|review|reference|compare|cost …   # détail, relecture, référence, comparaison, coût réel
+uv run python -m tests.evaluations clean [--cache]   # vide forge_eval (et le cache des lectures et vecteurs)
+uv run python -m tests.evaluations dataset publish   # publie la version du jeu (après relecture de l'utilisateur)
+uv run python -m tests.evaluations export-fixtures   # réponses obéissantes pour le test de l'interface
+
 # Frontend (dans frontend/)
 pnpm dev | pnpm test | pnpm lint | pnpm build
 pnpm add <pkg>                    # jamais npm ou yarn
@@ -86,3 +96,8 @@ Ne déclare jamais une tâche terminée sans avoir lancé les vérifications. Si
   - **Filtrage avant le modèle** : la recherche filtre l'appartenance aux bases **dans la requête SQL**, avant tout passage donné au modèle ; `decide()` reçoit la confidentialité calculée sur les seuls niveaux des bases lisibles ; l'agent `rag` n'a aucun outil et traite tout texte de document comme une donnée délimitée.
   - **Texte brut** : l'interface affiche réponses, passages et noms en texte React, jamais en HTML, jamais en image ni en lien construits depuis le serveur. Aucun journal ne contient de nom de document, de passage, de question ni de réponse.
   - **Modèles locaux** : seul le service d'embeddings charge bge-m3 ; l'API et le worker n'importent jamais `torch` ni `sentence_transformers`. Les tests injectent `FakeReader` et `FakeEmbedder`. Aucun téléchargement de modèle sans l'accord de l'utilisateur.
+- **Évaluations du RAG** (spec 005, ADR-0006) : un outil de test (`backend/tests/evaluations/`), jamais une fonction de la plateforme (aucune route, table, écran ni dépendance).
+  - **Niveaux** : le niveau 1 (faux modèles, sans réseau) tourne dans `check.ps1`. Les niveaux 2 (vrais lecteur et bge-m3) et 3 (vrais modèles de conversation, payant) ne sont **jamais** lancés par `pytest`, par `check.ps1` ni de la propre initiative de l'agent ; ils tournent sur la base dédiée `forge_eval`, jamais sur `forge`.
+  - **Accord** : `plan` affiche l'annonce (questions, modèles, durée, mémoire, coût, plafond) et un code de confirmation. **L'agent ne fournit jamais lui-même ce code** : il montre l'annonce entière et attend que l'utilisateur transmette le code dans son propre message, campagne par campagne. Une clé de fournisseur configurée ne vaut jamais accord.
+  - **Poste** : au moins 4 Gio libres avant une indexation réelle ; aucun modèle Ollama chargé pendant l'indexation ; plafond de 5 $ par campagne, sauf plafond fixé par l'utilisateur.
+  - **Rapports** : le résumé (sans aucun texte de passage, de question ni de réponse) est versionné dans `backend/tests/evaluations/reports/` ; le détail reste dans `data/evaluations/`, jamais versionné.

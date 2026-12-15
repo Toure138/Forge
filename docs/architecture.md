@@ -61,7 +61,7 @@ La spec 004 est implémentée ; ses vérifications avec les vrais modèles (`RUN
 
 | Chemin | Rôle |
 |---|---|
-| `compose.yaml`, `infra/postgres/initdb/` | Postgres 18 + pgvector en local ; `10-roles-and-databases.sql` crée `forge_owner`, `forge_app`, `forge_self_reader` et les bases `forge`, `forge_test` ; `20-knowledge-bases.sql` (idempotent, rejoué par `dev.ps1` et `check.ps1`) crée `forge_worker`, `forge_dispatcher` et l'extension `vector` ; service `ollama` optionnel (profil `local-llm`) |
+| `compose.yaml`, `infra/postgres/initdb/` | Postgres 18 + pgvector en local ; `10-roles-and-databases.sql` crée `forge_owner`, `forge_app`, `forge_self_reader` et les bases `forge`, `forge_test` ; `20-knowledge-bases.sql` (idempotent, rejoué par `dev.ps1` et `check.ps1`) crée `forge_worker`, `forge_dispatcher` et l'extension `vector` ; `30-evaluations.sql` (idempotent, rejoué de même) crée la base `forge_eval` des évaluations ; service `ollama` optionnel (profil `local-llm`) |
 | `backend/migrations/` | Alembic : tables (0001), RLS forcé, droits minimaux, fonctions `SECURITY DEFINER` (0002), règles de modèles et modèle des conversations (0003), bases, membres, documents, tâches, passages, modèles permis pour le confidentiel et `app_claim_ingestion_job` (0004), mémoire des conversations et tables du checkpointer (0005) |
 | `backend/app/core/` | configuration, paquet `llm/` (catalogue, fabrique de modèles, classement des erreurs de fournisseur), `authz.py` (rôles → permissions, rôles de base → `kb:*`, `require`, `require_kb`), horloge, erreurs, journal de sécurité et masquage des clés, boucle selector |
 | `backend/app/auth/` | fournisseur d'identité Google (OIDC), demandes de connexion, sessions, utilisateurs, dépendance de session |
@@ -75,10 +75,11 @@ La spec 004 est implémentée ; ses vérifications avec les vrais modèles (`RUN
 | `backend/app/api/routes/` | routes FastAPI, montées sous `/api` |
 | `backend/app/schemas/` | modèles Pydantic des requêtes et réponses (contrat API) |
 | `backend/tests/` | tests avec faux modèles, `FakeReader`, `FakeEmbedder`, catalogue de test, faux serveur de fournisseur, faux Google et vraie base `forge_test` ; `tests/corpus/` (corpus fictif recensé) ; `tests/models/` (`RUN_MODELS=1`) ; `tests/infra/` (`RUN_INFRA=1`) ; `tests/live/` (`RUN_LIVE=1`) |
+| `backend/tests/evaluations/` | outil d'évaluation du RAG (spec 005) : modules, jeu (`dataset/`), corpus (`corpus/`), résumés versionnés (`reports/`) ; jamais importé par `app/` |
 | `frontend/src/lib/` | client API typé, messages d'erreur, rôles (affichage), libellés des modèles et des bases (`knowledgeBases.ts`), formats, parseur SSE |
 | `frontend/src/features/<feature>/` | `auth`, `organizations`, `members`, `audit`, `models`, `chat`, `knowledge-bases` : composants, hooks et tests |
 | `scripts/` | `dev.ps1` (base + rôles + migrations + contrôle des modèles locaux + quatre fenêtres), `check.ps1` (toutes les vérifications), `db-reset.ps1` (réinitialiser la base locale) |
-| `data/` (ignoré par git) | `originals/`, `staging/` (originaux et transit des dépôts), `models/` (Docling, RapidOCR, bge-m3) |
+| `data/` (ignoré par git) | `originals/`, `staging/` (originaux et transit des dépôts), `models/` (Docling, RapidOCR, bge-m3), `evaluations/` (détails des campagnes et cache) |
 | `specs/` · `docs/adr/` | specs SDD · Architecture Decision Records |
 
 ## API
@@ -208,6 +209,15 @@ Les tokens produits par les sous-agents (namespaces imbriqués) ne sont pas diff
 - **Citations** (`citations.py`, fonction pure) : le modèle cite l'identifiant court (8 caractères hexadécimaux) d'un passage fourni. `verify` ne garde une citation que si le passage a été fourni pour cette question, sans ambiguïté, et est encore citable (existe, `indexed`, base encore lisible) ; les autres marqueurs candidats sont retirés et comptés. Renumérotation `[1]`, `[2]`… Issues : `answered`, `not_found` (réponse commençant par `[NOT_FOUND]`), `no_source` (aucune citation valide : réponse vide, l'interface affiche son message), `no_documents`.
 - **Conversation RAG** : bases choisies au premier message (1 à 10), fixes ensuite ; périmètre recalculé à chaque message (bases encore lisibles, accès partiel signalé) ; historique de `RAG_HISTORY_TURNS` tours sans passage ancien. Ouvrir une citation relit, à chaque fois, l'accès puis le passage.
 
+## Évaluations (spec 005, ADR-0006)
+
+- **Hors plateforme** : `backend/tests/evaluations/` est un outil de test lancé par `uv run python -m tests.evaluations`. Il pilote la vraie chaîne (API, worker, service d'embeddings, agent `rag`) sans rien ajouter à `app/` : aucune route, table, migration, dépendance ni écran ([ADR-0006](adr/0006-evaluations-rag.md)).
+- **Trois niveaux** : 1 avec les faux modèles sur `forge_test`, dans `check.ps1` ; 2 avec les vrais lecteur et bge-m3 ; 3 avec, en plus, les vrais modèles de conversation. Les niveaux 2 et 3 tournent sur la base dédiée `forge_eval`, jamais sous `pytest`, après une annonce (`plan`) et un code de confirmation donné par l'utilisateur. Une campagne a un plafond de coût et vérifie la mémoire libre avant chaque étape.
+- **Phases d'une campagne** : verrou consultatif sur `forge_eval`, migration et remise à zéro ; phase A : monde de test créé par l'API, indexation par le worker (lectures et vecteurs rejoués depuis un cache adressé par contenu quand la clé d'index est la même), recherche, matrice de fuite avec témoins, injections ; phase B : questions posées à chaque modèle, le modèle local en dernier, après l'arrêt de l'indexation.
+- **Mesure** : un *callback* LangChain posé sur le modèle construit par `get_chat_model()` capte les passages fournis et la réponse ; une recherche de diagnostic (`services/search.py`, profondeur 50) donne les rangs et doit retrouver exactement les passages captés, sinon la campagne s'arrête.
+- **Résultats** : un résumé sans aucun texte de document, de question ni de réponse, versionné dans `tests/evaluations/reports/` ; le détail dans `data/evaluations/`, jamais versionné. Relecture humaine, référence (deux exécutions) et comparaison lisent ces fichiers.
+- **Aucun outil d'observabilité** : ADR-0006 (décision 2) clôt pour la 005 la question laissée ouverte par la section 4 de l'ADR-0002. Une campagne force `LANGSMITH_TRACING=false` et refuse toute connexion sortante autre que la boucle locale et, au niveau 3, les hôtes des fournisseurs évalués.
+
 ## Flux principaux
 
 - **Connexion** : `GET /auth/login` crée une demande de connexion à usage unique (cookie `forge_login`, 10 min) et redirige vers Google. Google renvoie sur `/auth/callback`. Le serveur consomme la demande, compare le `state`, échange le code (PKCE) et valide l'ID token (signature, audience, émetteur, expiration selon l'horloge, nonce, email vérifié). Il crée alors une **nouvelle** session, hachée en base, révoque celle que présentait le navigateur, et redirige vers l'interface. Le navigateur ne reçoit jamais de jeton Google.
@@ -273,7 +283,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Lecture des documents (Docling + OCR) | D7 | 004 | **fait (004)** |
 | Embeddings bge-m3 locaux, pgvector | D5, D8 | 004 | **fait (004)** : service d'embeddings, seul détenteur de bge-m3 (ADR-0005, décision 6) |
 | RAG v1 avec citations | D9, D10 | 004 | **fait (004)** : recherche dense seule, découpage structuré |
-| Évaluations, tests de fuite et d'injection | D13 | 005 | à faire |
+| Évaluations, tests de fuite et d'injection | D13 | 005 | **en cours (005)** : outil de test hors plateforme (ADR-0006) |
 | Connecteur Drive, synchro quotidienne, intersection des droits | D4, D6 | 006 | à faire |
 | Recherche hybride, reranking, contextualisation | D8, D9 | 007 | à faire |
 | Agent RAG (graphe fixe) et Agent Analyste (deepagents) | D10 | 008 | à faire |
