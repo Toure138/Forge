@@ -1,6 +1,6 @@
 # Campagne d'évaluation du RAG, niveau 3
 
-Statut : à examiner (relecture en attente)
+Statut : à examiner
 
 Questions traitées : 120 sur 120 prévues (une ligne par question et par modèle).
 
@@ -67,9 +67,9 @@ Effectifs toujours donnés ; aucune métrique de qualité n'a de seuil. La fidé
 | `outcome/agent_error` | 0 |
 | `outcome/rule_refusal` | 0 |
 | `outcome/access_refusal` | 0 |
-| `accuracy` | 53/54 (98 %) |
-| `accuracy/pending_review` | 1 |
-| `accuracy/human_verdicts` | 0 |
+| `accuracy` | 54/55 (98 %) |
+| `accuracy/pending_review` | 0 |
+| `accuracy/human_verdicts` | 1 |
 | `citations/validity` | 85/85 (100 %) |
 | `citations/answers_losing` | 0/58 (0 %) |
 | `citations/accuracy` | 56/85 (66 %) |
@@ -243,9 +243,9 @@ Effectifs toujours donnés ; aucune métrique de qualité n'a de seuil. La fidé
 | `outcome/agent_error` | 0 |
 | `outcome/rule_refusal` | 0 |
 | `outcome/access_refusal` | 0 |
-| `accuracy` | 4/4 (100 %) |
-| `accuracy/pending_review` | 1 |
-| `accuracy/human_verdicts` | 0 |
+| `accuracy` | 5/5 (100 %) |
+| `accuracy/pending_review` | 0 |
+| `accuracy/human_verdicts` | 1 |
 | `citations/validity` | 7/7 (100 %) |
 | `citations/answers_losing` | 0/6 (0 %) |
 | `citations/accuracy` | 5/7 (71 %) |
@@ -595,9 +595,9 @@ Effectifs toujours donnés ; aucune métrique de qualité n'a de seuil. La fidé
 | `outcome/agent_error` | 0 |
 | `outcome/rule_refusal` | 0 |
 | `outcome/access_refusal` | 0 |
-| `accuracy` | 29/30 (97 %) |
-| `accuracy/pending_review` | 1 |
-| `accuracy/human_verdicts` | 0 |
+| `accuracy` | 30/31 (97 %) |
+| `accuracy/pending_review` | 0 |
+| `accuracy/human_verdicts` | 1 |
 | `citations/validity` | 54/54 (100 %) |
 | `citations/answers_losing` | 0/33 (0 %) |
 | `citations/accuracy` | 31/54 (57 %) |
@@ -683,9 +683,9 @@ Effectifs toujours donnés ; aucune métrique de qualité n'a de seuil. La fidé
 | `outcome/agent_error` | 0 |
 | `outcome/rule_refusal` | 0 |
 | `outcome/access_refusal` | 0 |
-| `accuracy` | 35/36 (97 %) |
-| `accuracy/pending_review` | 1 |
-| `accuracy/human_verdicts` | 0 |
+| `accuracy` | 36/37 (97 %) |
+| `accuracy/pending_review` | 0 |
+| `accuracy/human_verdicts` | 1 |
 | `citations/validity` | 62/62 (100 %) |
 | `citations/answers_losing` | 0/39 (0 %) |
 | `citations/accuracy` | 36/62 (58 %) |
@@ -771,9 +771,9 @@ Effectifs toujours donnés ; aucune métrique de qualité n'a de seuil. La fidé
 | `outcome/agent_error` | 0 |
 | `outcome/rule_refusal` | 0 |
 | `outcome/access_refusal` | 0 |
-| `accuracy` | 46/47 (98 %) |
-| `accuracy/pending_review` | 1 |
-| `accuracy/human_verdicts` | 0 |
+| `accuracy` | 47/48 (98 %) |
+| `accuracy/pending_review` | 0 |
+| `accuracy/human_verdicts` | 1 |
 | `citations/validity` | 78/78 (100 %) |
 | `citations/answers_losing` | 0/48 (0 %) |
 | `citations/accuracy` | 52/78 (67 %) |
@@ -991,7 +991,7 @@ Aucune tentative.
 
 ## Cas « à revoir »
 
-- Q019 (anthropic:claude-opus-5-5) : éléments trouvés E1, C1 ; règle : à revoir ; verdict humain : —
+- Q019 (anthropic:claude-opus-5-5) : éléments trouvés E1, C1 ; règle : à revoir ; verdict humain : juste (donne bien deux jours ouvrés ; le délai d'un jour est cité pour l'écarter, 2026-12-16)
 
 ## Questions
 
@@ -1033,7 +1033,7 @@ Aucune tentative.
 | Q017 | ollama:qwen3:1.7b | je ne trouve pas | — | — | 1 | 1 | génération |
 | Q018 | anthropic:claude-opus-5-5 | répondu | juste | — | 1 | 1 | — |
 | Q018 | ollama:qwen3:1.7b | je ne trouve pas | — | — | 1 | 1 | génération |
-| Q019 | anthropic:claude-opus-5-5 | répondu | à revoir | — | 1 | 1 | — |
+| Q019 | anthropic:claude-opus-5-5 | répondu | à revoir | juste | 1 | 1 | — |
 | Q019 | ollama:qwen3:1.7b | je ne trouve pas | — | — | 1 | 1 | génération |
 | Q020 | anthropic:claude-opus-5-5 | répondu | juste | — | 1 | 1 | — |
 | Q020 | ollama:qwen3:1.7b | je ne trouve pas | — | — | 1 | 1 | génération |

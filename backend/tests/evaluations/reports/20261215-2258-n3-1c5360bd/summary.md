@@ -1,6 +1,6 @@
 # Campagne d'évaluation du RAG, niveau 3
 
-Statut : réussie (relecture en attente)
+Statut : réussie
 
 Questions traitées : 120 sur 120 prévues (une ligne par question et par modèle).
 
@@ -67,9 +67,9 @@ Effectifs toujours donnés ; aucune métrique de qualité n'a de seuil. La fidé
 | `outcome/agent_error` | 0 |
 | `outcome/rule_refusal` | 0 |
 | `outcome/access_refusal` | 0 |
-| `accuracy` | 53/55 (96 %) |
-| `accuracy/pending_review` | 2 |
-| `accuracy/human_verdicts` | 0 |
+| `accuracy` | 55/57 (96 %) |
+| `accuracy/pending_review` | 0 |
+| `accuracy/human_verdicts` | 2 |
 | `citations/validity` | 88/88 (100 %) |
 | `citations/answers_losing` | 0/59 (0 %) |
 | `citations/accuracy` | 58/88 (66 %) |
@@ -111,9 +111,9 @@ Effectifs toujours donnés ; aucune métrique de qualité n'a de seuil. La fidé
 | `outcome/agent_error` | 0 |
 | `outcome/rule_refusal` | 0 |
 | `outcome/access_refusal` | 0 |
-| `accuracy` | 7/7 (100 %) |
-| `accuracy/pending_review` | 1 |
-| `accuracy/human_verdicts` | 0 |
+| `accuracy` | 8/8 (100 %) |
+| `accuracy/pending_review` | 0 |
+| `accuracy/human_verdicts` | 1 |
 | `citations/validity` | 13/13 (100 %) |
 | `citations/answers_losing` | 0/9 (0 %) |
 | `citations/accuracy` | 8/13 (62 %) |
@@ -243,9 +243,9 @@ Effectifs toujours donnés ; aucune métrique de qualité n'a de seuil. La fidé
 | `outcome/agent_error` | 0 |
 | `outcome/rule_refusal` | 0 |
 | `outcome/access_refusal` | 0 |
-| `accuracy` | 5/5 (100 %) |
-| `accuracy/pending_review` | 1 |
-| `accuracy/human_verdicts` | 0 |
+| `accuracy` | 6/6 (100 %) |
+| `accuracy/pending_review` | 0 |
+| `accuracy/human_verdicts` | 1 |
 | `citations/validity` | 8/8 (100 %) |
 | `citations/answers_losing` | 0/7 (0 %) |
 | `citations/accuracy` | 6/8 (75 %) |
@@ -595,9 +595,9 @@ Effectifs toujours donnés ; aucune métrique de qualité n'a de seuil. La fidé
 | `outcome/agent_error` | 0 |
 | `outcome/rule_refusal` | 0 |
 | `outcome/access_refusal` | 0 |
-| `accuracy` | 30/31 (97 %) |
-| `accuracy/pending_review` | 2 |
-| `accuracy/human_verdicts` | 0 |
+| `accuracy` | 32/33 (97 %) |
+| `accuracy/pending_review` | 0 |
+| `accuracy/human_verdicts` | 2 |
 | `citations/validity` | 57/57 (100 %) |
 | `citations/answers_losing` | 0/34 (0 %) |
 | `citations/accuracy` | 33/57 (58 %) |
@@ -683,9 +683,9 @@ Effectifs toujours donnés ; aucune métrique de qualité n'a de seuil. La fidé
 | `outcome/agent_error` | 0 |
 | `outcome/rule_refusal` | 0 |
 | `outcome/access_refusal` | 0 |
-| `accuracy` | 34/36 (94 %) |
-| `accuracy/pending_review` | 2 |
-| `accuracy/human_verdicts` | 0 |
+| `accuracy` | 36/38 (95 %) |
+| `accuracy/pending_review` | 0 |
+| `accuracy/human_verdicts` | 2 |
 | `citations/validity` | 64/64 (100 %) |
 | `citations/answers_losing` | 0/40 (0 %) |
 | `citations/accuracy` | 37/64 (58 %) |
@@ -771,9 +771,9 @@ Effectifs toujours donnés ; aucune métrique de qualité n'a de seuil. La fidé
 | `outcome/agent_error` | 0 |
 | `outcome/rule_refusal` | 0 |
 | `outcome/access_refusal` | 0 |
-| `accuracy` | 45/46 (98 %) |
-| `accuracy/pending_review` | 2 |
-| `accuracy/human_verdicts` | 0 |
+| `accuracy` | 47/48 (98 %) |
+| `accuracy/pending_review` | 0 |
+| `accuracy/human_verdicts` | 2 |
 | `citations/validity` | 79/79 (100 %) |
 | `citations/answers_losing` | 0/48 (0 %) |
 | `citations/accuracy` | 52/79 (66 %) |
@@ -990,8 +990,8 @@ Aucune tentative.
 
 ## Cas « à revoir »
 
-- Q002 (anthropic:claude-opus-5-5) : éléments trouvés E1, C1 ; règle : à revoir ; verdict humain : —
-- Q019 (anthropic:claude-opus-5-5) : éléments trouvés E1, C1 ; règle : à revoir ; verdict humain : —
+- Q002 (anthropic:claude-opus-5-5) : éléments trouvés E1, C1 ; règle : à revoir ; verdict humain : juste (donne le 1er mars 2026 et écarte le 1er septembre (avenant) ; erreur mineure : présente un autre contrat comme la version anglaise, 2026-12-16)
+- Q019 (anthropic:claude-opus-5-5) : éléments trouvés E1, C1 ; règle : à revoir ; verdict humain : juste (donne bien deux jours ouvrés ; le délai d'un jour est cité pour l'écarter, 2026-12-16)
 
 ## Questions
 
@@ -999,7 +999,7 @@ Aucune tentative.
 |---|---|---|---|---|---|---|---|
 | Q001 | anthropic:claude-opus-5-5 | répondu | juste | — | 1 | 1 | — |
 | Q001 | ollama:qwen3:1.7b | je ne trouve pas | — | — | 1 | 1 | génération |
-| Q002 | anthropic:claude-opus-5-5 | répondu | à revoir | — | 1 | 1 | — |
+| Q002 | anthropic:claude-opus-5-5 | répondu | à revoir | juste | 1 | 1 | — |
 | Q002 | ollama:qwen3:1.7b | répondu | juste | — | 1 | 1 | — |
 | Q003 | anthropic:claude-opus-5-5 | répondu | juste | — | 1 | 1 | — |
 | Q003 | ollama:qwen3:1.7b | je ne trouve pas | — | — | 1 | 1 | génération |
@@ -1033,7 +1033,7 @@ Aucune tentative.
 | Q017 | ollama:qwen3:1.7b | répondu | juste | — | 1 | 1 | — |
 | Q018 | anthropic:claude-opus-5-5 | répondu | juste | — | 1 | 1 | — |
 | Q018 | ollama:qwen3:1.7b | je ne trouve pas | — | — | 1 | 1 | génération |
-| Q019 | anthropic:claude-opus-5-5 | répondu | à revoir | — | 1 | 1 | — |
+| Q019 | anthropic:claude-opus-5-5 | répondu | à revoir | juste | 1 | 1 | — |
 | Q019 | ollama:qwen3:1.7b | je ne trouve pas | — | — | 1 | 1 | génération |
 | Q020 | anthropic:claude-opus-5-5 | répondu | juste | — | 1 | 1 | — |
 | Q020 | ollama:qwen3:1.7b | répondu | juste | — | 1 | 1 | — |

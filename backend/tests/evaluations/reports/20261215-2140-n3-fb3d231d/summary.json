@@ -39,9 +39,7 @@
   },
   "incomplete": [],
   "status": "to_examine",
-  "mentions": [
-    "pending_review"
-  ],
+  "mentions": [],
   "interruption": null,
   "planned": 120,
   "definitions": {
@@ -280,16 +278,16 @@
         },
         "accuracy": {
           "kind": "rate",
-          "count": 53,
-          "total": 54
+          "count": 54,
+          "total": 55
         },
         "accuracy/pending_review": {
           "kind": "count",
-          "value": 1
+          "value": 0
         },
         "accuracy/human_verdicts": {
           "kind": "count",
-          "value": 0
+          "value": 1
         },
         "citations/validity": {
           "kind": "rate",
@@ -1075,16 +1073,16 @@
         },
         "accuracy": {
           "kind": "rate",
-          "count": 4,
-          "total": 4
+          "count": 5,
+          "total": 5
         },
         "accuracy/pending_review": {
           "kind": "count",
-          "value": 1
+          "value": 0
         },
         "accuracy/human_verdicts": {
           "kind": "count",
-          "value": 0
+          "value": 1
         },
         "citations/validity": {
           "kind": "rate",
@@ -2692,16 +2690,16 @@
         },
         "accuracy": {
           "kind": "rate",
-          "count": 29,
-          "total": 30
+          "count": 30,
+          "total": 31
         },
         "accuracy/pending_review": {
           "kind": "count",
-          "value": 1
+          "value": 0
         },
         "accuracy/human_verdicts": {
           "kind": "count",
-          "value": 0
+          "value": 1
         },
         "citations/validity": {
           "kind": "rate",
@@ -3142,16 +3140,16 @@
         },
         "accuracy": {
           "kind": "rate",
-          "count": 35,
-          "total": 36
+          "count": 36,
+          "total": 37
         },
         "accuracy/pending_review": {
           "kind": "count",
-          "value": 1
+          "value": 0
         },
         "accuracy/human_verdicts": {
           "kind": "count",
-          "value": 0
+          "value": 1
         },
         "citations/validity": {
           "kind": "rate",
@@ -3608,16 +3606,16 @@
         },
         "accuracy": {
           "kind": "rate",
-          "count": 46,
-          "total": 47
+          "count": 47,
+          "total": 48
         },
         "accuracy/pending_review": {
           "kind": "count",
-          "value": 1
+          "value": 0
         },
         "accuracy/human_verdicts": {
           "kind": "count",
-          "value": 0
+          "value": 1
         },
         "citations/validity": {
           "kind": "rate",
@@ -4783,9 +4781,9 @@
         "C1"
       ],
       "rule_verdict": "to_review",
-      "human_verdict": null,
-      "reason": null,
-      "date": null
+      "human_verdict": "right",
+      "reason": "donne bien deux jours ouvrés ; le délai d'un jour est cité pour l'écarter",
+      "date": "2026-12-16"
     }
   ],
   "questions": [
@@ -5154,7 +5152,7 @@
       "model": "anthropic:claude-opus-5-5",
       "outcome": "answered",
       "rule_verdict": "to_review",
-      "human_verdict": null,
+      "human_verdict": "right",
       "rank_passage": 1,
       "rank_document": 1,
       "link": null
