@@ -1,0 +1,854 @@
+# Tâches : spec 006 — Connecteur Google Drive : connexion par utilisateur, dossiers branchés, synchronisation incrémentale et intersection des droits
+
+Légende :
+
+- Couche : `backend` | `agent` | `frontend` | `évaluations` | `docs` (`infra` : aucune tâche, `dev.ps1` et `check.ps1` sont inchangés d'après le plan).
+- `[P ∥ Txxx, …]` : parallélisable **avec les tâches citées uniquement**, toutes de la même phase : aucune dépendance entre elles, aucun fichier commun, aucun contrat que l'une modifie et que l'autre consomme. Vérifié dans la section « Vérification des [P] ». Une tâche sans `[P]` se fait seule, dans l'ordre.
+- Chaque tâche suit le TDD (constitution II) : **1.** écrire les tests listés sous « Tests d'abord » ; **2.** les lancer et les voir échouer pour la bonne raison ; **3.** écrire le code ; **4.** tests verts, puis `uv run ruff format .`, `uv run ruff check --fix .`, `uv run mypy` (ou `pnpm lint`, `pnpm typecheck`, `pnpm test`) ; **5.** cocher. Une **garde** se voit d'abord échouer sur un cas synthétique ou par une mutation temporaire, restaurée ensuite et notée au Journal (règle « garde vue rouge » de `backend/CLAUDE.md`). Gardes de cette spec : pré-filtre dans le SQL, refus par défaut (`classify_access`), transport limité à Google, garde AST « seul `app/drive/` parle à Google », RLS personnel, borne de 20 fichiers et budget de 3 s, retrait des annotations, construction du lien « ouvrir dans Drive », signatures fermées des journaux, fuite simulée de la campagne.
+- Sous-agent : `backend-engineer`, `agent-engineer`, `frontend-engineer`, ou « orchestrateur » pour la tâche `docs` et les tâches qui exigent l'accord de l'utilisateur (comme en 004 et 005).
+- Chemins : relatifs à `backend/` pour le backend, à `frontend/` pour le frontend ; `../` = racine du dépôt ; **`ev/` = `backend/tests/evaluations/`**.
+- Références : [spec.md](spec.md), [plan.md](plan.md) (décisions Q1 à Q5 du plan retenues le 2026-12-16), [ADR-0007](../../docs/adr/0007-connecteur-drive-scope-exports-lien.md) (**proposé**, accepté seulement après AC-74, Q2 du plan), [ADR-0002](../../docs/adr/0002-architecture-rag-multi-organisations.md), [ADR-0003](../../docs/adr/0003-persistance-et-contexte-de-securite.md), [ADR-0005](../../docs/adr/0005-ingestion-stockage-et-conversations.md), [ADR-0006](../../docs/adr/0006-evaluations-rag.md), [tâches de la 004](../004-bases-de-connaissances/tasks.md), [tâches de la 005](../005-evaluations-rag/tasks.md).
+
+**Conventions héritées des specs 001, 003, 004 et 005**, à respecter dans toutes les tâches :
+
+- garde réseau *autouse* (boucle locale seulement) ; seul le test `live` de T076 y échappe ;
+- tests d'API sur le monde `world` / `kb_world` / `drive_world` (T018), une application par personne (`world.client_as(...)`) ; après une écriture du test sur `pg_app` : `pg_app.commit()` ; `FakeEmbedder`, `FakeReader` et `FakeModels` toujours ;
+- horloge injectée (`clock.now()`, `FakeClock`) partout, worker compris : jamais `datetime.now()` ni `now()` SQL dans `app/` (cache de 5 min, budget de 3 s, horaire, délais croissants, 15 min, 30 jours) ;
+- aucun nom de rôle d'organisation ou de base hors de `app/core/authz.py` ; les routes déclarent `require(...)`, `require_kb(...)`, `require_authenticated(...)` ou `require_somewhere(...)` (T002) ;
+- toute table d'organisation porte `organization_id`, `ENABLE` + `FORCE ROW LEVEL SECURITY`, politiques et droits **dans la même migration**, et son test de fuite (`tests/db/test_isolation.py::test_new_tables_leak[<table>-<app|worker>]`) dans la **même tâche** ;
+- contrat API : toute modification de `app/schemas/` met à jour les **types** de `../frontend/src/lib/api.ts` dans la même tâche (`pnpm typecheck` vert) ; les fonctions du client et leurs tests arrivent en phase 11 ;
+- toute route nouvelle : `tests/route_requests.py::sample_body` sait produire une requête valide ; une route à méthode non sûre rejoint consciemment l'inventaire de `tests/api/test_route_protection.py::test_no_route_writes_the_catalog` ; **toute route ou table nouvelle est ajoutée à l'inventaire de `ev/test_surface.py`** (le plan : « c'est la plateforme qui change, pas l'outil d'évaluation » ; voir RP3) ;
+- une seule instance de base par requête ; **aucune connexion à la base tenue pendant un appel à Google** (transactions courtes, comme la recherche de la 004) ;
+- journaux sans contenu : aucun nom de document, de dossier, de fichier, de chemin, d'adresse tirée des partages, de question, de réponse, de jeton ni de code d'autorisation dans `audit_events`, le journal d'usage, `forge.*` ni les messages d'erreur ; chaque tâche qui journalise le prouve avec des valeurs reconnaissables ;
+- interface en texte brut : aucun `dangerouslySetInnerHTML`, aucun `<img>` ni `<a href>` construit depuis un texte du serveur, **sauf** le lien « ouvrir dans Drive » de `driveOpenUrl` (exception Q9, ADR-0007) ;
+- fins de ligne LF pour tout fichier texte créé.
+
+**Conventions propres à la spec 006** :
+
+- **Aucun appel à Google** hors de T076 : faux Google étendu (T014) et faux Drive (T015, T016), servis par `httpx.MockTransport` (FR-68). Aucune bibliothèque Google n'est ajoutée (P1).
+- **Console Google et `.env`** : aucune action de Claude dans la console Google ; aucun agent ne lit ni n'écrit `.env`. `../.env.example` ne reçoit que des variables **sans valeur** ou factices. L'utilisateur fait lui-même la liste « À faire par l'utilisateur dans la console Google » du plan, avant T076.
+- **Migration 0006** écrite par T005 à T008, à la suite. Ne pas lancer `uv run alembic upgrade head` sur la base `forge` du développeur avant la fin de T008 (sinon `..\scripts\db-reset.ps1`). Les tests migrent `forge_test` eux-mêmes.
+- **Faits Google non vérifiés** (U1 à U10 du plan) : le faux Drive se conforme au comportement supposé ; tout écart donne un refus ou une exclusion, jamais une fuite. Si AC-74 infirme un fait qui touche une décision de la spec : **arrêt** et proposition de mise à jour (règle 4 du `CLAUDE.md` racine).
+- **Identifiants Drive non fiables** : validés par le motif `DriveId` (`^[A-Za-z0-9_-]{10,128}$`) avant d'entrer dans une URL, un paramètre `q=` ou une réponse.
+- **Jetons** : le faux Google garde la liste des jetons et codes qu'il a émis ; les tests de journaux (T056) les cherchent partout.
+- **Points de la spec précisés** (1 à 11 du plan) : appliqués tels qu'écrits par les tâches (voir RP7).
+- **Mémoire et modèles locaux** : aucun test `models` ni campagne de niveau 2 avant T075 ; aucun téléchargement de modèle.
+
+---
+
+## Phase 1 : Fondations — dépendances, configuration, permissions, erreurs, journaux
+
+Objectif : tout ce que les phases suivantes consomment sans base de données ni Google : la configuration Drive et « Drive disponible », les deux permissions et la dépendance `require_somewhere`, les champs d'erreur, les journaux à champs fermés et le paquet `app/drive/`.
+
+- [ ] **T001** `backend` [P ∥ T002, T003, T004] — Dépendances directes `cryptography` et `tzdata` ; configuration Drive et `drive_available()`
+  - Sous-agent : `backend-engineer` · Dépend de : — · Couvre : AC-29 (valeurs par défaut), AC-23 (heure réglable par l'opérateur : volet configuration), socle d'AC-8 et d'AC-73 ; FR-6, FR-18, FR-26, FR-30, FR-40, FR-41, FR-71 ; P3, plan « Configuration »
+  - Tests d'abord :
+    - `tests/test_config.py::test_drive_limit_defaults` (valeurs exactes : 5 000 fichiers, 20 niveaux, 10 branchements, cache 300 s, 20 vérifications, budget 3 s, 900 s entre deux demandes manuelles, 2 h, `Europe/Paris`, 60 min, 30 jours, bail 120 s, délai d'appel 20 s ; taille et pages : celles du dépôt) ;
+    - `::test_drive_unavailable_without_key_or_client[sans_cle-cle_invalide-sans_client-sans_redirection]` (clé invalide : avertissement au démarrage, aucun échec) ;
+    - `::test_drive_settings_are_validated` (`gt=0`, fuseau inconnu de `zoneinfo` refusé) ;
+    - `::test_drive_key_is_a_secret` (`SecretStr`, masquée par `SecretRedactionFilter.from_settings`) ;
+    - `::test_env_example_lists_drive_variables_without_values` (y compris `LIVE_DRIVE_*`) ;
+    - `tests/infra/test_dev_environment.py::test_dev_needs_no_drive_variable` (lecture statique, **sans** marqueur, ajoutée à `STATIC_TESTS`).
+  - Code : `uv add cryptography tzdata` (déjà dans `uv.lock` : aucun téléchargement) ; `app/core/config.py` (variables du tableau « Configuration » du plan, `drive_available()`) ; `../.env.example` (variables sans valeur, commande de génération de la clé Fernet en commentaire).
+  - Fichiers : `pyproject.toml`, `uv.lock`, `app/core/config.py`, `tests/test_config.py`, `../.env.example`, `tests/infra/test_dev_environment.py`.
+  - Fin : tests verts ; seules les deux dépendances passent de transitives à directes.
+
+- [ ] **T002** `backend` [P ∥ T001, T003] — Permissions `drive:connect`, `drive:manage_own` et dépendance `require_somewhere`
+  - Sous-agent : `backend-engineer` · Dépend de : T004 (événement `drive_connect_denied`) · Couvre : socle d'AC-5, AC-56 et AC-57 ; FR-1, FR-55 ; P15, précision 9 du plan
+  - Tests d'abord :
+    - `tests/test_authz.py::test_drive_connect_permission_by_role` (Propriétaire, Admin, Membre : oui ; Invité : non) ; `::test_manage_own_is_a_user_permission` ; `::test_require_somewhere_declares_its_permission` ;
+    - `tests/api/test_require_somewhere.py::test_permission_in_any_organization_is_enough` (Membre d'Acme et Invité de Globex, organisation active Globex : accepté) ; `::test_guest_everywhere_is_refused_and_logged` (403 `permission_denied`, entrée `drive_connect_denied` sans jeton).
+  - Code : `app/core/authz.py` (permissions, `require_somewhere`, lecture par `app_my_memberships`).
+  - Fichiers : `app/core/authz.py`, `tests/test_authz.py`, `tests/api/test_require_somewhere.py` (créé).
+  - Fin : tests verts ; `tests/api/test_route_protection.py` inchangé et vert.
+
+- [ ] **T003** `backend` [P ∥ T001, T002, T004] — Champs `reason` et `retry_after_seconds` de `ApiError`
+  - Sous-agent : `backend-engineer` · Dépend de : — · Couvre : socle d'AC-24 (délai restant) et d'AC-65 (raison d'une suspension) ; plan « Codes d'erreur nouveaux »
+  - Tests d'abord : `tests/test_errors.py::test_api_error_carries_reason_and_retry_after` (sérialisés seulement s'ils sont posés ; `existing_document` inchangé) ; `::test_retry_after_is_a_non_negative_integer`.
+  - Code : `app/core/errors.py`, `app/schemas/errors.py` ; type du corps d'erreur dans `../frontend/src/lib/api.ts` (types seulement).
+  - Fichiers : `app/core/errors.py`, `app/schemas/errors.py`, `tests/test_errors.py`, `../frontend/src/lib/api.ts`.
+  - Fin : tests verts ; `pnpm typecheck` vert.
+
+- [ ] **T004** `backend` [P ∥ T001, T003] — Journaux : événements Drive de `forge.security`, paquet `app/drive/`, journal technique `forge.drive`
+  - Sous-agent : `backend-engineer` · Dépend de : — · Couvre : socle d'AC-59, AC-3 et AC-6 (événements) ; FR-56, FR-58 ; plan « Journaux »
+  - Tests d'abord :
+    - `tests/test_security_log.py::test_drive_security_events_have_closed_fields[drive_connected-drive_disconnected-drive_reconnect_required-drive_revocation_failed-drive_wrong_account-drive_connect_denied-drive_callback_rejected]` (champ hors liste refusé ; aucun champ `token`, `code`, `state`) ;
+    - `tests/services/test_drive_log.py::test_drive_log_has_a_closed_signature` (catégories `quota`, `unavailable`, `timeout`, `network`, `denied`, `not_found`, `invalid_grant`, `unexpected` ; aucun paramètre texte libre : ni nom, ni chemin, ni URL, ni corps de réponse) ; `::test_drive_logger_is_redacted` (`forge.drive` dans `REDACTED_LOGGERS`). **Garde vue rouge** : un champ libre ajouté temporairement fait échouer le test.
+  - Code : `app/core/security_log.py` ; `app/drive/__init__.py` (docstring : seul paquet, avec `app/auth/google.py`, qui parle à Google) ; `app/drive/log.py` (`log_event`, comme `forge.ingestion`).
+  - Fichiers : `app/core/security_log.py`, `tests/test_security_log.py`, `app/drive/__init__.py`, `app/drive/log.py`, `tests/services/test_drive_log.py` (créés sauf les deux premiers).
+  - Fin : tests verts.
+
+- [ ] **Fin de phase 1** : `.\scripts\check.ps1` vert.
+
+---
+
+## Phase 2 : Migration 0006 et isolation
+
+Objectif : toutes les tables, colonnes, politiques, droits et fonctions du plan (« Données et persistance », « RLS et droits »), avec un test de fuite par table, par l'API et par le worker, et la catégorie « personnelle » d'isolation. Phase séquentielle : `migrations/versions/0006_drive_connector.py`, `app/db/tables.py`, `tests/db/test_isolation.py` et `tests/db/test_db_roles.py` sont communs.
+
+- [ ] **T005** `backend` — Migration 0006 (1/4) : `drive_mounts` et `drive_items`
+  - Sous-agent : `backend-engineer` · Dépend de : phase 1 · Couvre : AC-53 (`drive_mounts`, `drive_items`), socle d'AC-28 ; FR-53 ; P5, P6
+  - Tests d'abord :
+    - `tests/db/test_isolation.py::test_new_tables_leak[drive_mounts-app, drive_mounts-worker, drive_items-app, drive_items-worker]` ;
+    - `tests/db/test_db_roles.py::test_every_table_is_global_or_org_protected` (vert avec les deux tables) ; `::test_app_table_privileges_are_exactly_the_plan` (étendu au tableau « RLS et droits ») ;
+    - `tests/db/test_migrations.py::test_drive_mount_and_item_constraints` (motifs de `folder_id` et `file_id`, raison et `purge_at` si et seulement si suspendu, bail cohérent, `UNIQUE (knowledge_base_id, folder_id)`, `UNIQUE (mount_id, file_id)`, clés composites, cascade depuis la base) ; `::test_audit_target_type_accepts_drive_mount`.
+  - Code : `migrations/versions/0006_drive_connector.py` (créée, avec `downgrade` de ces tables) ; `app/db/tables.py` ; `clean_db` (`tests/conftest.py`) ; inventaire des tables de `ev/test_surface.py`.
+  - Fichiers : `migrations/versions/0006_drive_connector.py`, `app/db/tables.py`, `tests/conftest.py`, `tests/db/test_isolation.py`, `tests/db/test_db_roles.py`, `tests/db/test_migrations.py`, `ev/test_surface.py`.
+  - Fin : tests verts.
+
+- [ ] **T006** `backend` — Migration 0006 (2/4) : tables personnelles `drive_connections` et `drive_authorization_requests`
+  - Sous-agent : `backend-engineer` · Dépend de : T005 · Couvre : AC-53 (tables personnelles), socle d'AC-9, AC-36 et AC-55 ; FR-7, FR-54 ; P4, plan « Isolation de la connexion Drive »
+  - Tests d'abord :
+    - `tests/db/test_isolation.py::test_personal_tables_are_private[drive_connections-drive_authorization_requests]` (lecture, modification, suppression sans filtre par un autre utilisateur ; insertion au nom d'un autre : refusées) ;
+    - `::test_worker_sees_only_holders_of_its_organization` (worker en contexte Acme : connexion de Carole, titulaire, visible ; celle d'Eve, non titulaire, invisible ; en contexte Globex : aucune ; seuls `SELECT` et `UPDATE (status, updated_at)`) ;
+    - `tests/db/test_db_roles.py::test_every_table_is_global_or_org_protected` : **troisième catégorie fermée « personnelle »** (RLS forcé, politique sur `app_current_user()`). **Garde vue rouge** : une table personnelle sans politique fait échouer le test.
+  - Code : migration (tables, RLS, politiques `forge_app` et `forge_worker`, droits) ; `app/db/tables.py` ; `clean_db` ; `ev/test_surface.py`.
+  - Fichiers : `migrations/versions/0006_drive_connector.py`, `app/db/tables.py`, `tests/conftest.py`, `tests/db/test_isolation.py`, `tests/db/test_db_roles.py`, `ev/test_surface.py`.
+  - Fin : tests verts.
+
+- [ ] **T007** `backend` — Migration 0006 (3/4) : `drive_access_checks`, colonnes Drive de `documents` et `ingestion_jobs`
+  - Sous-agent : `backend-engineer` · Dépend de : T006 · Couvre : AC-53 (cache, documents et tâches Drive), AC-28 (volet base), socle d'AC-27 ; FR-22, FR-29, FR-53
+  - Tests d'abord :
+    - `tests/db/test_isolation.py::test_new_tables_leak[drive_access_checks-app, documents_drive-worker, ingestion_jobs_drive-worker]` (cache : organisation **et** utilisateur) ; `::test_worker_drive_writes_cannot_reach_other_org` ; `::test_worker_unfiltered_drive_reads_stay_in_org` ;
+    - `tests/db/test_migrations.py::test_drive_document_constraints` (`CHECK ((drive_item_id IS NULL) = (uploaded_by IS NOT NULL))`, `UNIQUE (drive_item_id)`, index uniques **partiels** : deux documents Drive de même nom et même contenu acceptés, deux documents déposés refusés comme en 004) ;
+    - `tests/api/test_documents_upload.py` (004) inchangé et vert.
+  - Code : migration (`documents.drive_item_id`, `uploaded_by` nullable, index partiels ; `ingestion_jobs.available_at`, `deferrals`, index revu ; droits worker `INSERT`, `DELETE` sur `documents`, `INSERT` sur `ingestion_jobs`) ; `app/db/tables.py` ; `clean_db` ; `ev/test_surface.py`.
+  - Fichiers : `migrations/versions/0006_drive_connector.py`, `app/db/tables.py`, `tests/conftest.py`, `tests/db/test_isolation.py`, `tests/db/test_migrations.py`, `ev/test_surface.py`.
+  - Fin : tests verts.
+
+- [ ] **T008** `backend` — Migration 0006 (4/4) : `app_claim_drive_mount`, `app_claim_ingestion_job` redéfinie, descente
+  - Sous-agent : `backend-engineer` · Dépend de : T007 · Couvre : socle d'AC-18 (purge), AC-23, AC-24 et AC-26 ; FR-18, FR-27 ; P5
+  - Tests d'abord :
+    - `tests/db/test_claim_function.py::test_claim_drive_mount_returns_ids_and_purpose_only` ; `::test_claim_drive_mount_due[demande-heure_atteinte-retarde-bail_tenu-bail_expire-suspendu-purge]` ; `::test_claim_drive_mount_skips_locked` ; `::test_claim_ingestion_job_waits_for_available_at` ;
+    - `tests/db/test_db_roles.py::test_security_definer_functions_are_whitelisted` (`app_claim_drive_mount` ajoutée à `SECURITY_DEFINER_WHITELIST`) ; `::test_dispatcher_only_touches_jobs_and_mount_leases` (renommé ; colonnes du bail seulement) ;
+    - `tests/db/test_migrations.py::test_0006_downgrade_and_upgrade` (retour des contraintes uniques et de l'ancienne fonction).
+  - Code : migration (fonctions `SECURITY DEFINER`, `search_path` figé, `REVOKE … FROM PUBLIC`, propriétaire `forge_dispatcher` avec `GRANT CREATE` puis `REVOKE`, `GRANT EXECUTE … TO forge_worker` ; `downgrade` complet).
+  - Fichiers : `migrations/versions/0006_drive_connector.py`, `tests/db/test_claim_function.py`, `tests/db/test_db_roles.py`, `tests/db/test_migrations.py`.
+  - Fin : tests verts ; à partir d'ici, `uv run alembic upgrade head` peut être lancé sur `forge`.
+
+- [ ] **Fin de phase 2** : `.\scripts\check.ps1` vert.
+
+---
+
+## Phase 3 : Briques pures — horaire, annotations, empreinte de paquet, chiffrement, transport
+
+Objectif : les fonctions sans base ni Google dont dépendent la synchronisation et la connexion.
+
+- [ ] **T009** `backend` [P ∥ T010, T011, T012, T013] — Horaire `drive_schedule.next_sync_at`
+  - Sous-agent : `backend-engineer` · Dépend de : T001 · Couvre : AC-23 (volet unitaire) ; FR-18 ; plan « Horaire », précision 2
+  - Tests d'abord, dans `tests/ingestion/test_drive_schedule.py` : `test_daily_window_in_paris[hiver-ete]` (entre 02 h 00 et 03 h 00 locales, jamais avant 02 h 00) ; `test_change_of_hour_days[mars-octobre]` (mars : plage 03 h 00 à 03 h 59 ; octobre : première occurrence) ; `test_spread_offset_is_stable_per_mount` ; `test_next_sync_is_strictly_in_the_future`.
+  - Code : `app/ingestion/drive_schedule.py` (créé ; `zoneinfo`, décalage `sha256(mount_id) mod (spread × 60)`).
+  - Fichiers : `app/ingestion/drive_schedule.py`, `tests/ingestion/test_drive_schedule.py` (créés).
+  - Fin : tests verts.
+
+- [ ] **T010** `backend` [P ∥ T009, T011, T012, T013] — Retrait des commentaires et suggestions des exports OOXML
+  - Sous-agent : `backend-engineer` · Dépend de : — · Couvre : AC-32 (volet unitaire) ; FR-34 ; P10
+  - Tests d'abord, dans `tests/ingestion/test_ooxml_annotations.py` : `test_comments_and_suggestions_are_removed[docx-pptx-xlsx]` (parties de commentaires, commentaires en fil, `people.xml`, relations, ancres ; `w:ins` retiré, `w:del`/`w:delText` rétablis en texte courant) ; `test_body_text_and_structure_are_kept` ; `test_invalid_package_is_a_read_error` (catégorie fermée, jamais d'exception brute). **Garde vue rouge** : `strip` neutralisé (identité), tests rouges. Paquets construits en mémoire par le test (aucun fichier du corpus requis).
+  - Code : `app/ingestion/ooxml_annotations.py` (créé ; fonction pure sur des octets déjà soumis aux limites de la 004).
+  - Fichiers : `app/ingestion/ooxml_annotations.py`, `tests/ingestion/test_ooxml_annotations.py` (créés).
+  - Fin : tests verts.
+
+- [ ] **T011** `backend` [P ∥ T009, T010, T012, T013] — Empreinte de paquet d'un export natif
+  - Sous-agent : `backend-engineer` · Dépend de : — · Couvre : socle d'AC-19 (un natif renommé n'est pas relu) ; FR-19 ; P9, précision 10 (voir RP4)
+  - Tests d'abord, dans `tests/ingestion/test_drive_fetch.py` : `test_package_fingerprint_ignores_docprops` ; `test_package_fingerprint_changes_with_any_other_part` (nom, CRC-32 ou taille d'une entrée) ; `test_package_fingerprint_reads_only_the_central_directory` (aucune entrée décompressée).
+  - Code : `app/ingestion/drive_fetch.py` (créé ; `package_fingerprint` seulement, pure).
+  - Fichiers : `app/ingestion/drive_fetch.py`, `tests/ingestion/test_drive_fetch.py` (créés).
+  - Fin : tests verts.
+
+- [ ] **T012** `backend` [P ∥ T009, T010, T011, T013] — Chiffrement du jeton de rafraîchissement (Fernet)
+  - Sous-agent : `backend-engineer` · Dépend de : T001, T004 · Couvre : AC-2 (volet unitaire), AC-8 (clé changée, volet unitaire) ; FR-5, FR-6 ; P3
+  - Tests d'abord, dans `tests/services/test_drive_tokens.py` : `test_round_trip_with_the_right_key` ; `test_other_key_cannot_decrypt` ; `test_ciphertext_of_another_user_is_refused` (chiffré `{"u", "t"}` recopié sur un autre utilisateur) ; `test_missing_or_invalid_key_gives_no_cipher` (Drive indisponible, aucune exception au démarrage).
+  - Code : `app/drive/tokens.py` (créé ; `TokenCipher`, erreur fermée « indéchiffrable »).
+  - Fichiers : `app/drive/tokens.py`, `tests/services/test_drive_tokens.py` (créés).
+  - Fin : tests verts.
+
+- [ ] **T013** `backend` [P ∥ T009, T010, T011, T012] — Transport `httpx` limité aux hôtes Google
+  - Sous-agent : `backend-engineer` · Dépend de : T004 · Couvre : AC-28 (volet « seulement à Google »), socle d'AC-71 ; FR-23 ; P1
+  - Tests d'abord, dans `tests/services/test_drive_transport.py` : `test_only_google_hosts_are_reached[oauth2-www-accounts-autre_hote]` ; `test_redirect_outside_the_list_is_not_followed` ; `test_googleusercontent_is_refused_until_proven_needed` (P1 : ajouté seulement si AC-74 montre une redirection). **Garde vue rouge** : liste élargie temporairement, test rouge.
+  - Code : `app/drive/transport.py` (créé).
+  - Fichiers : `app/drive/transport.py`, `tests/services/test_drive_transport.py` (créés).
+  - Fin : tests verts.
+
+- [ ] **Fin de phase 3** : `.\scripts\check.ps1` vert.
+
+---
+
+## Phase 4 : Faux Google étendu, faux Drive, corpus Drive, monde de test
+
+Objectif : les doublures de FR-68 et le monde des critères d'acceptation. T014 à T016 et T018 se suivent (`tests/fakes/google.py` → `tests/fakes/drive.py` → fixtures) ; T017 (corpus) est indépendante.
+
+- [ ] **T014** `backend` [P ∥ T017] — Faux Google étendu : consentement Drive, rafraîchissement, révocation
+  - Sous-agent : `backend-engineer` · Dépend de : phase 3 · Couvre : socle d'AC-1, AC-3, AC-4, AC-6, AC-7 ; FR-68 ; plan « Outils »
+  - Tests d'abord, dans `tests/fakes/test_fake_google.py` (créé) : `test_consent_records_scopes_and_offline_access` ; `test_consent_variants[refus-partiel-autre_compte-admin_policy]` ; `test_refresh_grant[valide-revoque-panne]` (`invalid_grant` pour un jeton révoqué) ; `test_revocation_is_recorded_and_can_fail` ; `test_issued_tokens_and_codes_are_listed` ; `tests/auth/test_login.py` entier vert (connexion à Forge inchangée, `test_authorization_request_asks_only_basic_identity` compris).
+  - Code : `tests/fakes/google.py` (`authorize(url, account, *, granted_scopes=None, deny=False, error=None)`, `refresh_token` pour `access_type=offline`, `grant_type=refresh_token`, `/revoke`).
+  - Fichiers : `tests/fakes/google.py`, `tests/fakes/test_fake_google.py`.
+  - Fin : tests verts ; aucun test existant modifié.
+
+- [ ] **T015** `backend` [P ∥ T017] — Faux Drive v3 (1/2) : arbre, métadonnées, partages, contenus, exports, enregistrement des requêtes
+  - Sous-agent : `backend-engineer` · Dépend de : T014 · Couvre : socle d'AC-11, AC-13, AC-31, AC-34, AC-36, AC-45 ; FR-68 ; U4, U5, U10 du plan
+  - Tests d'abord, dans `tests/fakes/test_fake_drive.py` (créé) : `test_access_is_decided_by_the_token_account` (jeton associé à un compte par le faux Google) ; `test_tree_and_metadata[dossier-sous_dossier-ordinaire-natif-raccourci-drive_partage-ordinateurs-racine_mon_drive]` ; `test_listing_by_parent_with_pages` ; `test_permissions_hidden_when_caller_cannot_see_them` (utilisateurs, groupe avec appartenance, domaine, lien) ; `test_media_and_export[docx-pptx-xlsx-refuse-plus_de_10_mo]` ; `test_every_request_is_recorded` (méthode, chemin, paramètres, compte du jeton, corps) ; `test_any_write_is_recorded_as_a_write`.
+  - Code : `tests/fakes/drive.py` (créé ; aiguillage par hôte et chemin sur le même `MockTransport`).
+  - Fichiers : `tests/fakes/drive.py`, `tests/fakes/test_fake_drive.py` (créés).
+  - Fin : tests verts.
+
+- [ ] **T016** `backend` [P ∥ T017] — Faux Drive v3 (2/2) : journal des changements, mutations, pannes
+  - Sous-agent : `backend-engineer` · Dépend de : T015 · Couvre : AC-71 (aucun hôte Google réel), socle d'AC-19 à AC-22, AC-26, AC-37, AC-41, AC-43 ; FR-68
+  - Tests d'abord, dans `tests/fakes/test_fake_drive.py` : `test_changes_follow_mutations[ajout-contenu-renommage-deplacement-partage-retrait_partage-corbeille-suppression-acces_perdu]` (`removed=true` pour un fichier supprimé ou devenu inaccessible) ; `test_page_tokens_and_refused_token` (400 / 410) ; `test_faults[quota_429-rate_limit_403-5xx-delai-inattendue-incomplete]` (le délai **avance l'horloge de test**) ; `test_no_real_google_host_is_contacted`.
+  - Code : `tests/fakes/drive.py` (`changes.getStartPageToken`, `changes.list`, aides de mutation, réglages de panne par fichier et globaux).
+  - Fichiers : `tests/fakes/drive.py`, `tests/fakes/test_fake_drive.py`.
+  - Fin : tests verts.
+
+- [ ] **T017** `backend` [P ∥ T014, T015, T016] — Corpus Drive fictif et son inventaire
+  - Sous-agent : `backend-engineer` · Dépend de : phase 3 · Couvre : AC-72, socle d'AC-30 à AC-33, AC-52 et AC-64 ; FR-70 (voir RP5)
+  - Tests d'abord, dans `tests/test_corpus_inventory.py` : `test_drive_fixtures_are_inventoried` (un fichier non recensé fait échouer) ; `test_drive_fixture_addresses_are_reserved` ; `test_drive_generator_reproduces_the_fixtures` ; tests de la 004 sur `tests/corpus/` adaptés au sous-dossier, les 13 fichiers de la 004 **inchangés** (`ev/test_dataset.py::test_reference_corpus_of_004_is_unchanged` vert).
+  - Contenu (fictif, domaines réservés) : exports DOCX (titres, tableau, commentaires et suggestions reconnaissables), PPTX de trois diapositives avec commentaires, XLSX de deux feuilles avec commentaires ; « Contrat-cadre.pdf », « Ancien-contrat.pdf », « Note.pdf » ; nouvelle version protégée par mot de passe ; « Note partenaire » (charge d'injection d'AC-52) ; noms piégés (balise de script, image Markdown distante). L'exécutable renommé, l'archive ZIP, le `.doc`, le fichier de 100 Mo plus un octet et le DOCX dont le contenu décompressé dépasse 1 Go sont **produits en mémoire** par les tests (aides de `tests/fakes/files.py` et `tests/fakes/zips.py`), jamais versionnés.
+  - Fichiers : `tests/corpus/drive/` (générateur, fichiers, `INVENTORY.md` ; créés), `tests/test_corpus_inventory.py`.
+  - Fin : tests verts ; `git diff --quiet -- tests/corpus/*.pdf tests/corpus/*.docx tests/corpus/*.pptx tests/corpus/*.xlsx tests/corpus/generate_corpus.py` vrai.
+
+- [ ] **T018** `backend` — Monde Drive : `fake_drive`, `drive_world`, Frank, aide `connect_drive`
+  - Sous-agent : `backend-engineer` · Dépend de : T007, T012, T016, T017 · Couvre : socle de tous les critères d'API et de worker ; monde de la section « Critères d'acceptation » de la spec
+  - Tests d'abord, dans `tests/test_world.py` : `test_drive_world_matches_the_spec` (Frank Membre d'Acme et Lecteur de « Contrats » ; « Contrats partagés » de Carole avec « Contrat-cadre.pdf » (Eve, Alice), « Avenant confidentiel » (natif, Carole seule), « Procédure badges » (natif, groupe `juridique@acme.example`, Eve membre, Bob non), « Tarifs » (feuille de deux feuilles, Eve), sous-dossier « Archives » avec « Ancien-contrat.pdf » (Eve) ; « Notes Eve » ; « Privé » partagé avec personne) ; `test_connect_drive_helper_stores_an_encrypted_connection` (statuts `connected` et `reconnect_required`).
+  - Code : `tests/conftest.py` (`fake_drive`, `drive_world`, `create_test_app` : faux Drive sur le transport, configuration Drive de test avec une clé générée) ; `tests/factories.py` (Frank, comptes Google, `connect_drive(person, *, status=…)`). Les aides `mount` et `sync` arrivent en T027 et T032.
+  - Fichiers : `tests/conftest.py`, `tests/factories.py`, `tests/test_world.py`.
+  - Fin : tests verts ; mondes `world` et `kb_world` inchangés.
+
+- [ ] **Fin de phase 4** : `.\scripts\check.ps1` vert.
+
+---
+
+## Phase 5 : Client Google (`app/drive/`)
+
+Objectif : le client Drive v3, l'autorisation OAuth et les jetons d'accès en mémoire, avec la garde « seul `app/drive/` parle à Google ».
+
+- [ ] **T019** `backend` [P ∥ T020] — Client Drive v3 et classement des réponses
+  - Sous-agent : `backend-engineer` · Dépend de : T013, T016 · Couvre : AC-41 (volet unitaire), AC-45 (volet client) ; FR-39, FR-44 ; P1, P12, U4
+  - Tests d'abord, dans `tests/services/test_drive_client.py` : `test_classify_access` (`allowed` seulement pour 200, `id` identique et `trashed` faux ; `denied` pour 403, 404, corbeille ; `error` pour tout le reste ; **garde vue rouge** : mutation vers `allowed`, test rouge) ; `test_google_errors_are_categorized[quota_429-rate_limit_403-5xx-reseau-delai-json_inattendu-champ_manquant]` ; `test_ids_are_validated_before_any_request` ; `test_requests_carry_only_ids_and_the_token` ; `test_download_is_cut_at_the_limit_plus_one_byte` ; `test_listing_and_changes_follow_pages`.
+  - Code : `app/drive/client.py` (créé ; `files.get`, `files.list`, `alt=media`, `files.export`, `changes.*`, `permissions.list`, `classify_access`, journal `forge.drive`).
+  - Fichiers : `app/drive/client.py`, `tests/services/test_drive_client.py` (créés).
+  - Fin : tests verts.
+
+- [ ] **T020** `backend` [P ∥ T019] — Autorisation OAuth Drive ; validation du jeton d'identité partagée avec la connexion
+  - Sous-agent : `backend-engineer` · Dépend de : T012, T014 · Couvre : AC-1, AC-3, AC-4 (volet unitaire) ; FR-2 à FR-4 ; P2, U1 à U3
+  - Tests d'abord, dans `tests/services/test_drive_oauth.py` (créé) : `test_authorization_url_asks_identity_and_drive_readonly` (scope exact `openid email https://www.googleapis.com/auth/drive.readonly`, `access_type=offline`, `prompt=consent`, `login_hint`, PKCE S256, `state`, `nonce`) ; `test_exchange_validates_sub_scope_and_refresh_token[autre_compte-scope_manquant-sans_refresh_token]` ; `test_revoke_posts_the_token` ; `tests/auth/test_login.py` vert et inchangé.
+  - Code : `app/drive/oauth.py` (créé) ; `app/auth/google.py` (validation du jeton d'identité extraite en fonction partagée ; `SCOPE` de la connexion inchangé).
+  - Fichiers : `app/drive/oauth.py`, `app/auth/google.py`, `tests/services/test_drive_oauth.py`.
+  - Fin : tests verts.
+
+- [ ] **T021** `backend` — Jetons d'accès en mémoire ; garde « seul `app/drive/` parle à Google »
+  - Sous-agent : `backend-engineer` · Dépend de : T019, T020 · Couvre : socle d'AC-6 et d'AC-7 ; FR-5, FR-8 ; P3
+  - Tests d'abord : `tests/services/test_drive_tokens.py::test_access_tokens_live_in_memory_by_connection` ; `::test_invalid_grant_means_reconnect_required` ; `::test_new_connection_id_discards_old_access_tokens` ; `tests/test_single_model_path.py::test_only_the_drive_package_calls_google_hosts` (AST : un hôte Google n'apparaît que dans `app/drive/` et `app/auth/google.py` ; **garde vue rouge** sur une copie de module qui nomme `www.googleapis.com`).
+  - Code : `app/drive/tokens.py` (`AccessTokens`, jamais écrit en base ni en fichier).
+  - Fichiers : `app/drive/tokens.py`, `tests/services/test_drive_tokens.py`, `tests/test_single_model_path.py`.
+  - Fin : tests verts.
+
+- [ ] **Fin de phase 5** : `.\scripts\check.ps1` vert.
+
+---
+
+## Phase 6 : Connexion du Drive
+
+Objectif : le contrat complet de la 006, puis la connexion personnelle : départ, retour, refus, statut, déconnexion, « à renouveler », sélecteur de dossiers. Phase séquentielle : `app/services/drive_connections.py`, `app/api/routes/drive.py` et `tests/api/test_drive_connection.py` sont communs.
+
+- [ ] **T022** `backend` — Contrat : `app/schemas/drive.py` et types TS
+  - Sous-agent : `backend-engineer` · Dépend de : T003 · Couvre : socle d'AC-48 (identifiant validé) et d'AC-65 (codes et raisons fermés) ; constitution VI ; plan « Schémas Pydantic »
+  - Tests d'abord, dans `tests/test_drive_schemas.py` (créé) : `test_drive_id_pattern[valide-trop_court-barre-point_d_interrogation-deux_points-adresse_complete]` ; `test_mount_request_forbids_extra` ; `test_link_view_has_file_id_only_when_available` ; `test_closed_lists_match_the_plan` (statuts, raisons de suspension, limites, raisons d'ignorance, `DriveNotice`, résultats de `?drive=`).
+  - Code : `app/schemas/drive.py` (créé) ; types correspondants dans `../frontend/src/lib/api.ts`.
+  - Fichiers : `app/schemas/drive.py`, `tests/test_drive_schemas.py`, `../frontend/src/lib/api.ts`.
+  - Fin : tests verts ; `pnpm typecheck` vert.
+
+- [ ] **T023** `backend` — Connexion nominale : départ, redirection, retour, statut
+  - Sous-agent : `backend-engineer` · Dépend de : T002, T021, T022 · Couvre : AC-1, AC-5, AC-8 (routes), AC-73 (volet API) ; FR-1, FR-2, FR-4, FR-6, FR-59 (données) ; plan « Connexion Drive »
+  - Tests d'abord, dans `tests/api/test_drive_connection.py` (créé) : `test_connect_asks_identity_and_drive_readonly_only` (AC-1) ; `test_browser_never_receives_a_google_token` (aucune réponse, cookie ni redirection vers l'interface ne contient jeton ni code) ; `test_guest_only_user_cannot_connect` (AC-5 : refus journalisé, aucune requête au faux Google) ; `test_drive_routes_answer_unavailable` (AC-8 : 503 `drive_unavailable`) ; `test_configured_drive_offers_connection` (AC-73 : `can_connect`, `drive_available`) ; `test_connection_status_is_personal` (`connected` avec adresse, `not_connected`).
+  - Code : `app/services/drive_connections.py` (créé ; demande liée à la session, à usage unique, 10 min, consommée avant tout appel à Google ; écriture de la connexion avec un nouveau `connection_id`) ; `app/api/routes/drive.py` (créé : `POST /drive/authorizations`, `GET /drive/authorize`, `GET /drive/callback`, `GET /drive/connection`) ; `app/main.py` (routeur, client Google partagé, `AccessTokens`) ; `tests/route_requests.py` ; `tests/api/test_route_protection.py` (inventaire) ; `ev/test_surface.py`.
+  - Fichiers : `app/services/drive_connections.py`, `app/api/routes/drive.py`, `app/main.py`, `tests/api/test_drive_connection.py`, `tests/route_requests.py`, `tests/api/test_route_protection.py`, `ev/test_surface.py`.
+  - Fin : tests verts ; balayages CSRF et anonyme verts sur les nouvelles routes.
+
+- [ ] **T024** `backend` — Retours refusés : autre compte, réponse forgée ou rejouée, refus, autorisation partielle
+  - Sous-agent : `backend-engineer` · Dépend de : T023 · Couvre : AC-3, AC-4 ; FR-3, FR-4, FR-56 (journal de sécurité)
+  - Tests d'abord, dans `tests/api/test_drive_connection.py` : `test_other_google_account_is_refused_and_revoked` (AC-3 : message explicite, rien de conservé, révocation reçue par le faux Google, `drive_wrong_account` sans jeton) ; `test_bad_callback_is_refused_without_trace[forge-rejeu-autre_session-perimee]` ; `test_refused_or_partial_consent_creates_nothing[refus-partiel]` (résultats `denied` et `partial`, distincts) ; `test_admin_policy_gives_blocked` ; `test_callback_results_are_a_closed_list`.
+  - Code : `app/services/drive_connections.py`, `app/api/routes/drive.py`.
+  - Fichiers : `app/services/drive_connections.py`, `app/api/routes/drive.py`, `tests/api/test_drive_connection.py`.
+  - Fin : tests verts.
+
+- [ ] **T025** `backend` — Déconnexion
+  - Sous-agent : `backend-engineer` · Dépend de : T024 · Couvre : AC-6 (jeton détruit, révocation, échec de révocation) ; FR-9
+  - Tests d'abord, dans `tests/api/test_drive_connection.py` : `test_disconnect_destroys_token_and_revokes` ; `test_disconnect_survives_revocation_failure` (jeton détruit, `drive_revocation_failed` sans jeton) ; `test_disconnect_is_allowed_to_a_guest` (`drive:manage_own`) ; `test_disconnect_is_idempotent`. La suspension des branchements et l'effacement du cache arrivent en T031 ; l'effet sur la question suivante en T048.
+  - Code : `DELETE /drive/connection` (ligne et cache mémoire effacés dans la transaction, révocation après validation).
+  - Fichiers : `app/services/drive_connections.py`, `app/api/routes/drive.py`, `tests/api/test_drive_connection.py`, `tests/route_requests.py`, `tests/api/test_route_protection.py`, `ev/test_surface.py`.
+  - Fin : tests verts.
+
+- [ ] **T026** `backend` — Jeton jamais en clair, déchiffrement impossible, « à renouveler », sélecteur de dossiers
+  - Sous-agent : `backend-engineer` · Dépend de : T025 · Couvre : AC-2, AC-7 (volet API), AC-8 (clé changée) ; FR-5, FR-6, FR-8, FR-60 (données du sélecteur) ; précision 11, Q5 du plan
+  - Tests d'abord :
+    - `tests/services/test_drive_tokens.py::test_refresh_token_is_never_stored_in_clear` (le jeton reconnaissable du faux Google n'apparaît dans aucune table lue sans filtre ni dans aucun fichier de données du test ; **moyen de lecture sans RLS à confirmer, voir RP1**) ;
+    - `tests/api/test_drive_connection.py::test_undecryptable_token_marks_reconnect_required` (aucune erreur 500) ; `::test_refused_refresh_token_marks_reconnect_required` (première utilisation : `/drive/folders`) ;
+    - `tests/api/test_drive_folders.py::test_folders_are_read_with_my_own_token[mon_drive-partages_avec_moi-drives_partages-dossier]` ; `::test_folders_need_a_usable_connection[non_connecte-a_renouveler]` ; `::test_unknown_folder_is_not_found`.
+  - Code : `GET /drive/folders` ; statut « à renouveler » sur `invalid_grant` et sur chiffré illisible.
+  - Fichiers : `app/services/drive_connections.py`, `app/api/routes/drive.py`, `tests/services/test_drive_tokens.py`, `tests/api/test_drive_connection.py`, `tests/api/test_drive_folders.py` (créé), `tests/conftest.py` (lecture sans RLS, selon RP1), `tests/route_requests.py`, `ev/test_surface.py`.
+  - Fin : tests verts.
+
+- [ ] **Fin de phase 6** : `.\scripts\check.ps1` vert.
+
+---
+
+## Phase 7 : Branchements
+
+Objectif : brancher, lister, débrancher, resynchroniser, reprendre, et les suspensions immédiates provoquées par l'API. Phase séquentielle : `app/services/drive_mounts.py`, `app/api/routes/drive_mounts.py` et `tests/api/test_drive_mounts.py` sont communs.
+
+- [ ] **T027** `backend` — Brancher et lister
+  - Sous-agent : `backend-engineer` · Dépend de : T026 · Couvre : AC-10 (volet API), AC-11, AC-12 ; FR-10, FR-11, FR-56 ; plan « Branchements »
+  - Tests d'abord, dans `tests/api/test_drive_mounts.py` (créé) : `test_mount_creates_holder_first_sync_and_audit` (volet API : titulaire Carole, première synchronisation demandée, `next_sync_at` calculé, audit `drive_mount.created` sans le nom du dossier, vérifié avec un nom reconnaissable ; volet worker complété en T034) ; `test_reader_cannot_mount` ; `test_editor_without_drive_is_asked_to_connect` ; `test_unreachable_folders_get_the_same_answer[prive-inexistant-pas_un_dossier-corbeille]` (réponse identique, rien de créé) ; `test_admin_non_member_and_other_org_cannot_mount` ; `test_mounts_are_listed_to_base_members`.
+  - Code : `app/services/drive_mounts.py`, `app/api/routes/drive_mounts.py` (créés ; `GET` et `POST /knowledge-bases/{kb_id}/drive-mounts`) ; `app/main.py` (inclus avant `knowledge_bases`) ; `tests/factories.py` (`world.mount(kb, folder, by)`) ; `tests/route_requests.py` ; `tests/api/test_route_protection.py` ; `ev/test_surface.py`.
+  - Fichiers : ci-dessus et `tests/api/test_drive_mounts.py`.
+  - Fin : tests verts.
+
+- [ ] **T028** `backend` — Recouvrement, racines, limite de branchements, Drives partagés et « Ordinateurs »
+  - Sous-agent : `backend-engineer` · Dépend de : T027 · Couvre : AC-13 (refus), AC-29 (11ᵉ branchement), AC-34 (branchement) ; FR-13, FR-30, FR-33 ; U10, Q5 du plan
+  - Tests d'abord, dans `tests/api/test_drive_mounts.py` : `test_overlap_and_roots_are_refused[meme_dossier-sous_dossier-dossier_parent-racine_mon_drive-racine_drive_partage]` ; `test_eleventh_mount_is_refused` ; `test_shared_drive_and_computers_folders_can_be_mounted` (« Ordinateurs » par identifiant collé) ; `test_same_folder_can_be_mounted_on_another_base` (accepté ; l'indépendance des documents est prouvée en T037).
+  - Code : chaîne des ancêtres (bornée), `ancestor_ids`, verrou de la base, `UNIQUE`.
+  - Fichiers : `app/services/drive_mounts.py`, `tests/api/test_drive_mounts.py`.
+  - Fin : tests verts.
+
+- [ ] **T029** `backend` — Statut, compteurs et débranchement
+  - Sous-agent : `backend-engineer` · Dépend de : T028 · Couvre : AC-25, AC-14 ; FR-14, FR-24, FR-56
+  - Tests d'abord, dans `tests/api/test_drive_mounts.py` : `test_mount_status_and_counters[en_cours-a_jour-retarde-suspendu]` (statut calculé, date de la dernière réussite, `retry_at`, `purge_on`, compteurs indexés, en attente, en erreur, ignorés par raison ; états posés en base par une aide de `factories.py`) ; `test_reader_cannot_unmount` ; `test_unmount_deletes_documents_really_and_writes_nothing_to_drive` (suppression réelle de la 004, AC-40 ; aucune écriture reçue par le faux Drive ; audits `drive_mount.deleted` et `drive_document.deleted` raison `unmounted`).
+  - Code : `DELETE /knowledge-bases/{kb_id}/drive-mounts/{mount_id}` ; calcul du statut ; `tests/factories.py` (`seed_drive_documents`).
+  - Fichiers : `app/services/drive_mounts.py`, `app/api/routes/drive_mounts.py`, `tests/api/test_drive_mounts.py`, `tests/factories.py`, `tests/route_requests.py`, `tests/api/test_route_protection.py`, `ev/test_surface.py`.
+  - Fin : tests verts.
+
+- [ ] **T030** `backend` — « Resynchroniser maintenant » et reprise d'un branchement suspendu (routes)
+  - Sous-agent : `backend-engineer` · Dépend de : T029 · Couvre : AC-24, AC-18 (volet API de la reprise) ; FR-17, FR-26
+  - Tests d'abord, dans `tests/api/test_drive_mounts.py` : `test_manual_resync_rules` (ordre : suspendu → 409 avec raison ; déjà en attente → `already_pending`, rien de créé ; 14 min 59 s → 429 avec délai restant ; 15 min → accepté ; Lectrice → refusé ; audit `drive_mount.sync_requested`) ; `test_takeover_rules[non_suspendu-non_connecte-dossier_inaccessible-accepte]` (nouveau titulaire, `reconcile_pending`, audit `drive_mount.taken_over` avec ancienne et nouvelle titulaires ; la synchronisation avec la nouvelle connexion est prouvée en T042).
+  - Code : `POST …/sync`, `POST …/takeover`.
+  - Fichiers : `app/services/drive_mounts.py`, `app/api/routes/drive_mounts.py`, `tests/api/test_drive_mounts.py`, `tests/route_requests.py`, `tests/api/test_route_protection.py`, `ev/test_surface.py`.
+  - Fin : tests verts.
+
+- [ ] **T031** `backend` — Suspensions immédiates provoquées par l'API ; renouvellement
+  - Sous-agent : `backend-engineer` · Dépend de : T030 · Couvre : AC-18 (causes provoquées par l'API), AC-6 (branchements suspendus, cache effacé) ; FR-9, FR-17 ; précision 8
+  - Tests d'abord : `tests/api/test_drive_mounts.py::test_api_events_suspend_mounts_immediately[deconnexion-retrogradee_lectrice-retiree_de_la_base-retiree_de_l_organisation-devenue_invitee]` (raison fermée, `purge_at` à 30 jours, audit `drive_mount.suspended` ; les membres voient la raison, jamais l'adresse ni l'état de la connexion) ; `::test_renewal_requests_a_sync_of_suspended_mounts` ; `tests/api/test_drive_connection.py::test_disconnect_suspends_my_mounts_and_clears_my_checks` (dans chaque organisation de la personne).
+  - Code : `app/services/knowledge_bases.py` (`change_member_role`, `remove_member`, `revoke_all_memberships`) ; `app/services/drive_connections.py` (déconnexion, renouvellement) ; `app/services/drive_mounts.py` (suspension commune).
+  - Fichiers : `app/services/knowledge_bases.py`, `app/services/drive_connections.py`, `app/services/drive_mounts.py`, `tests/api/test_drive_mounts.py`, `tests/api/test_drive_connection.py`.
+  - Fin : tests verts ; tests de la 004 sur les membres de base verts.
+
+- [ ] **Fin de phase 7** : `.\scripts\check.ps1` vert.
+
+---
+
+## Phase 8 : Synchronisation (worker)
+
+Objectif : réserver un branchement, vérifier son titulaire, refléter le dossier, traiter le contenu par la file de la 004, suivre les changements, remplacer, retarder, purger. Phase séquentielle : `app/ingestion/drive_sync.py`, `app/ingestion/worker.py`, `tests/ingestion/test_drive_sync.py` et `tests/ingestion/test_drive_content.py` sont communs.
+
+- [ ] **T032** `backend` — Boucle du worker et contrôle du titulaire
+  - Sous-agent : `backend-engineer` · Dépend de : T031, T008 · Couvre : AC-18 (causes constatées par le worker, reprise d'elle-même), AC-8 (worker) ; FR-17, FR-23 ; plan « Boucle », étape 1 ; voir RP2
+  - Tests d'abord :
+    - `tests/ingestion/test_drive_suspension.py::test_holder_loss_suspends_without_using_the_connection[deconnexion-a_renouveler-retrogradee-retiree-acces_dossier]` (raison, `purge_at`, tâches de contenu mises de côté, visible des membres ; aucune autre demande au faux Drive avec le jeton d'Eve pour ce branchement, voir RP2 pour `acces_dossier` ; le volet « Frank n'y accède toujours pas » est ajouté en T047) ; `::test_renewal_resumes_sync_on_its_own` (`drive_mount.resumed`) ;
+    - `tests/ingestion/test_drive_sync.py::test_worker_runs_without_drive_configuration` (aucun branchement réservé, `drive_unavailable` journalisé une fois) ; `::test_holder_connection_is_read_under_worker_rls`.
+  - Code : `app/ingestion/drive_sync.py` (créé : réservation, titulaire, suspension, reprise) ; `app/ingestion/worker.py` (tour : tâche de contenu, puis branchement ; `AccessTokens` du worker) ; `tests/ingestion/conftest.py` et `tests/factories.py` (`world.sync()`).
+  - Fichiers : `app/ingestion/drive_sync.py`, `app/ingestion/worker.py`, `tests/ingestion/test_drive_suspension.py`, `tests/ingestion/test_drive_sync.py` (créés), `tests/ingestion/conftest.py`, `tests/factories.py`.
+  - Fin : tests verts ; `tests/ingestion/test_worker.py` (004) vert.
+
+- [ ] **T033** `backend` — Réconciliation : premier parcours, périmètre, droits copiés
+  - Sous-agent : `backend-engineer` · Dépend de : T032 · Couvre : AC-10 (documents « en attente »), AC-34 (raccourcis) ; FR-20, FR-25 (refus d'après les métadonnées), FR-33, FR-36 ; P6, P7, étapes 2, 4 et 6
+  - Tests d'abord, dans `tests/ingestion/test_drive_sync.py` : `test_first_sync_mirrors_the_folder` (jeton de départ pris avant le parcours ; arborescence, chemins, profondeur ; documents « en attente » et tâches de contenu) ; `test_copied_acl[utilisateurs-groupe-domaine-lien-liste_invisible]` (`acl_uncertain`) ; `test_metadata_refusals_are_ignored_without_download[natif_non_retenu-extension-taille]` ; `test_shortcuts_are_not_followed` (aucune demande pour leurs cibles, ni document, ni compte) ; `test_names_are_truncated_and_stored_as_data`.
+  - Code : `app/ingestion/drive_sync.py` (parcours en largeur reprenable, génération, suppression des éléments non revus à la fin).
+  - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_sync.py`.
+  - Fin : tests verts.
+
+- [ ] **T034** `backend` — Contenu d'un fichier ordinaire : téléchargement, contrôles, lecture, aucune copie
+  - Sous-agent : `backend-engineer` · Dépend de : T033, T011 · Couvre : AC-10 (« indexé »), AC-28 (lecture sans réseau), AC-30, AC-34 (Drive partagé et « Ordinateurs » synchronisés), AC-48 (aucune copie) ; FR-23, FR-25, FR-31, FR-49 ; P8, précision 1
+  - Tests d'abord :
+    - `tests/api/test_drive_mounts.py::test_mount_creates_holder_first_sync_and_audit` complété (en attente puis indexé) ;
+    - `tests/ingestion/test_drive_content.py::test_first_sync_indexes_every_file` ; `::test_refused_files_are_ignored_with_reason` (AC-30 : exécutable renommé, ZIP, `.doc`, 100 Mo plus un octet ignorés avec leur raison ; DOCX trop décompressé « en erreur », « contenu dangereux » ; rien de conservé ; compteurs par raison) ; `::test_reading_a_drive_file_opens_no_connection` ; `::test_staging_sweep_removes_old_drive_files` ;
+    - `tests/api/test_drive_documents.py::test_no_copy_of_drive_files_remains[indexe-en_erreur]` (créé) ;
+    - `tests/ingestion/test_drive_sync.py::test_shared_drive_and_computers_folders_are_synchronized`.
+  - Code : `app/ingestion/drive_fetch.py` (`fetch` dans `STAGING_DIR/drive/<org>/<document>.<ext>`, coupure à la limite) ; branche Drive de `Worker._process` ; `app/ingestion/jobs.py` (`start`, `write_result` étendus) ; `finally` et balayage du transit Drive.
+  - Fichiers : `app/ingestion/drive_fetch.py`, `app/ingestion/worker.py`, `app/ingestion/jobs.py`, `tests/ingestion/test_drive_content.py` (créé), `tests/api/test_drive_documents.py` (créé), `tests/api/test_drive_mounts.py`, `tests/ingestion/test_drive_sync.py`.
+  - Fin : tests verts ; tests du worker de la 004 verts.
+
+- [ ] **T035** `backend` — Fichiers natifs : exports OOXML, empreinte, retrait des annotations dans l'enfant
+  - Sous-agent : `backend-engineer` · Dépend de : T034, T010 · Couvre : AC-31, AC-32 (intégration), socle d'AC-19 ; FR-19, FR-32, FR-34 ; P9, P10, G3
+  - Tests d'abord, dans `tests/ingestion/test_drive_content.py` : `test_native_files_are_exported_to_ooxml[document-presentation-feuille]` (demandes d'export DOCX, PPTX, XLSX, jamais CSV ; passages avec section, diapositive ou feuille, les deux feuilles de « Tarifs » ; structure scriptée par `FakeReader`) ; `test_other_native_types_are_ignored_without_export[formulaire-dessin-site]` ; `test_refused_export_is_ignored` (« export impossible ») ; `test_export_comments_never_reach_passages` (le `FakeReader` n'est scripté que pour l'empreinte du paquet **nettoyé** : un paquet non nettoyé lève `UnscriptedContent`) ; `test_unchanged_export_is_not_read_again` (empreinte égale : aucune lecture ni vecteur).
+  - Code : `app/ingestion/drive_fetch.py` (export) ; `app/ingestion/reader_process.py` (`ooxml_annotations.strip` après les prétests, pour les seuls exports natifs) ; `app/ingestion/worker.py`.
+  - Fichiers : `app/ingestion/drive_fetch.py`, `app/ingestion/reader_process.py`, `app/ingestion/worker.py`, `tests/ingestion/test_drive_content.py`.
+  - Fin : tests verts ; `tests/ingestion/test_reader_process.py` vert.
+
+- [ ] **T036** `backend` — Limites de volume et homonymes
+  - Sous-agent : `backend-engineer` · Dépend de : T035 · Couvre : AC-29 (fichiers, profondeur, valeur de l'opérateur), AC-27 ; FR-29, FR-30 ; étape 5 (voir RP6)
+  - Tests d'abord, dans `tests/ingestion/test_drive_sync.py` : `test_file_count_limit[5000-5001]` (le 5 001ᵉ n'est pas indexé, rien n'est supprimé, statut « limite de 5 000 fichiers atteinte ») ; `test_depth_limit[20-21]` ; `test_operator_limit_applies` ; `test_drive_homonyms_and_identical_contents_coexist` (deux « Note.pdf » Drive et un « Note.pdf » déposé coexistent, distingués par leur chemin ; un second dépôt reste refusé, AC-28 de la 004).
+  - Code : `app/ingestion/drive_sync.py` (`limit_reached`).
+  - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_sync.py`.
+  - Fin : tests verts ; durée de `test_file_count_limit` notée au Journal.
+
+- [ ] **T037** `backend` — Changements incrémentaux
+  - Sous-agent : `backend-engineer` · Dépend de : T036 · Couvre : AC-19, AC-21, AC-13 (deux bases indépendantes) ; FR-19, FR-20, FR-36, FR-56 ; P7, étapes 3, 4 et 7
+  - Tests d'abord :
+    - `tests/ingestion/test_drive_sync.py::test_change_actions_are_pure[ajout-contenu-nom-deplacement-partages-corbeille-suppression-sortie-removed-raccourci-hors_perimetre]` (unitaire) ; `::test_only_content_changes_are_read` (AC-19 : lecteur appelé pour le seul fichier au contenu changé ; renommé et partages mis à jour sans relecture ni vecteur ; sept autres intacts) ; `::test_sync_follows_additions_deletions_moves_and_lost_access` (AC-21 : suppression réelle, fichier déplacé dans « Archives » sans relecture, audit `drive_mount.sync_completed` avec compteurs et sans noms, `drive_document.deleted` avec raison fermée) ;
+    - `tests/api/test_drive_mounts.py::test_same_folder_on_two_bases_is_independent`.
+  - Code : `app/ingestion/drive_sync.py` (`changes.list`, filtre de périmètre, une transaction par page avec son jeton).
+  - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_sync.py`, `tests/api/test_drive_mounts.py`.
+  - Fin : tests verts.
+
+- [ ] **T038** `backend` — Idempotence et reprise après interruption
+  - Sous-agent : `backend-engineer` · Dépend de : T037 · Couvre : AC-20 ; FR-22
+  - Tests d'abord, dans `tests/ingestion/test_drive_sync.py` : `test_sync_without_changes_reads_and_writes_nothing` (deux synchronisations : aucune lecture, aucun vecteur, aucune écriture de passage, état identique) ; `test_interrupted_sync_resumes_without_duplicates[parcours-changements-contenu]` (plantage simulé à mi-chemin ; état final identique à une synchronisation sans interruption) ; `test_refused_page_token_triggers_reconciliation`.
+  - Code : `app/ingestion/drive_sync.py` (au besoin).
+  - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_sync.py`.
+  - Fin : tests verts.
+
+- [ ] **T039** `backend` — Remplacement d'un document modifié ; report d'une tâche de contenu
+  - Sous-agent : `backend-engineer` · Dépend de : T038 · Couvre : AC-22 ; FR-21, FR-28 ; P8, étapes 1, 3, 7, 8 du contenu
+  - Tests d'abord :
+    - `tests/ingestion/test_drive_content.py::test_replacement_never_mixes_versions` (lecteur factice bloqué : recherche d'Eve sur l'ancienne version seulement ; après déblocage, la nouvelle seulement ; jamais de mélange ni d'absence) ; `::test_unreadable_new_version_removes_old_passages` (« fichier protégé par mot de passe ») ; `::test_google_failure_keeps_old_version_and_delays` ;
+    - `tests/ingestion/test_jobs.py::test_deferred_job_consumes_no_attempt` (`available_at`, `deferrals`).
+  - Code : `app/ingestion/jobs.py` (`start` laisse `indexed`, `defer`, remplacement d'un bloc) ; `app/ingestion/worker.py`.
+  - Fichiers : `app/ingestion/jobs.py`, `app/ingestion/worker.py`, `tests/ingestion/test_drive_content.py`, `tests/ingestion/test_jobs.py`.
+  - Fin : tests verts.
+
+- [ ] **T040** `backend` — Pannes et quotas de Google : retard sans perte
+  - Sous-agent : `backend-engineer` · Dépend de : T039 · Couvre : AC-26 ; FR-24 (« retardé »), FR-28 ; étape 8
+  - Tests d'abord, dans `tests/ingestion/test_drive_sync.py` : `test_quota_and_outage_delay_without_loss` (« quota dépassé » puis « indisponible » : rien de supprimé, « retardé », délai `min(2^n × 5 min, 6 h)`, audit `drive_mount.sync_delayed`, jeton de la dernière page gardé ; reprise normale ensuite) ; `test_delayed_status_shows_retry_at`.
+  - Code : `app/ingestion/drive_sync.py`.
+  - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_sync.py`.
+  - Fin : tests verts.
+
+- [ ] **T041** `backend` — Synchronisation quotidienne, rattrapage, suppression d'une base
+  - Sous-agent : `backend-engineer` · Dépend de : T040, T009 · Couvre : AC-23, AC-15 ; FR-14, FR-18, FR-27
+  - Tests d'abord :
+    - `tests/ingestion/test_drive_schedule.py::test_every_active_mount_syncs_once_in_the_window[hiver-ete]` (worker, horloge de test) ; `::test_missed_days_sync_once` (trois jours manqués : une seule synchronisation) ; `::test_operator_hour_applies_and_no_org_setting_exists` (aucune route ni colonne d'organisation ne règle l'heure) ;
+    - `tests/api/test_drive_mounts.py::test_base_deletion_removes_mounts_and_stops_syncs` (à l'heure suivante, aucune demande au faux Drive).
+  - Code : `app/ingestion/drive_sync.py` (`next_sync_at` à la fin d'une synchronisation et à la création) ; `app/services/drive_mounts.py` au besoin.
+  - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_schedule.py`, `tests/api/test_drive_mounts.py`.
+  - Fin : tests verts.
+
+- [ ] **T042** `backend` — Reprise par un autre titulaire ; purge après 30 jours
+  - Sous-agent : `backend-engineer` · Dépend de : T041 · Couvre : AC-18 (reprise, 30 jours) ; FR-17 ; étapes 2 et 9
+  - Tests d'abord, dans `tests/ingestion/test_drive_suspension.py` : `test_takeover_makes_new_holder_and_is_audited` (réconciliation avec le jeton de Carole, aucun avec celui d'Eve) ; `test_suspended_mount_is_purged_after_30_days` (30 jours moins une minute : documents présents ; 30 jours : suppression réelle, branchement retiré, audits `drive_mount.purged` et `drive_document.deleted` raison `purged`) ; `test_suspended_status_shows_the_purge_date`.
+  - Code : `app/ingestion/drive_sync.py` (motif `purge`).
+  - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_suspension.py`.
+  - Fin : tests verts.
+
+- [ ] **Fin de phase 8** : `.\scripts\check.ps1` vert.
+
+---
+
+## Phase 9 : Intersection dans la recherche (services)
+
+Objectif : le pré-filtre dans la requête SQL, la vérification en direct avec le jeton de la personne qui lit, le cache, les bornes, le remplacement des passages exclus, les compteurs et les avertissements, au niveau des services. Phase séquentielle : `app/services/search.py`, `app/services/drive_access.py` et `tests/services/test_drive_access.py` sont communs.
+
+- [ ] **T043** `backend` — Pré-filtre dans la requête SQL ; chemin Drive des passages
+  - Sous-agent : `backend-engineer` · Dépend de : T042 · Couvre : AC-35 (volet service), AC-34 (fichier d'un propriétaire extérieur) ; FR-37, FR-52 ; P11
+  - Tests d'abord :
+    - `tests/services/test_search.py::test_prefilter_keeps_named_or_uncertain_drive_files[nomme-groupe-domaine-lien-incomplet-autre_personne]` ; `::test_no_drive_passage_without_a_reader` ; `::test_prefilter_runs_inside_the_sql` (**garde vue rouge** : prédicat muté en `true`, test rouge) ; `::test_uploaded_documents_are_unchanged` ; `::test_drive_path_is_returned` ;
+    - `tests/ingestion/test_drive_sync.py::test_external_owner_file_is_indexed_under_intersection`.
+  - Code : `app/services/search.py` (`DriveReader`, jointure de `_citable_chunks`, `still_citable`) ; `app/schemas/search.py` et `app/schemas/agents.py` (`drive_path`) ; types de `../frontend/src/lib/api.ts`.
+  - Fichiers : `app/services/search.py`, `app/schemas/search.py`, `app/schemas/agents.py`, `tests/services/test_search.py`, `tests/ingestion/test_drive_sync.py`, `../frontend/src/lib/api.ts`.
+  - Fin : tests verts ; tests de recherche de la 004 verts.
+
+- [ ] **T044** `backend` — Vérification en direct, cache de 5 minutes, bornes de 20 fichiers et 3 secondes
+  - Sous-agent : `backend-engineer` · Dépend de : T043 · Couvre : AC-42 et AC-43 (volet service) ; FR-38 à FR-41, FR-44 ; P12
+  - Tests d'abord, dans `tests/services/test_drive_access.py` (créé) : `test_check_uses_the_readers_own_token` (jeton lu sur sa propre ligne, sous RLS personnel) ; `test_cache_is_per_person_file_and_connection` (positif et négatif, 5 min, `connection_id`) ; `test_at_most_twenty_distinct_files_in_search_order` ; `test_budget_of_three_seconds_excludes_late_answers` (**garde vue rouge** : budget retiré, test rouge) ; `test_unverified_files_are_not_cached` ; `test_at_most_four_checks_in_parallel` ; `test_no_database_connection_is_held_during_google_calls`.
+  - Code : `app/services/drive_access.py` (créé : vérificateur, cache `drive_access_checks`).
+  - Fichiers : `app/services/drive_access.py`, `tests/services/test_drive_access.py` (créés).
+  - Fin : tests verts.
+
+- [ ] **T045** `backend` — `readable_passages` : remplacement, compteurs d'usage, avertissements sans oracle
+  - Sous-agent : `backend-engineer` · Dépend de : T044 · Couvre : AC-43 (pagination), AC-40 et AC-60 (volet service) ; FR-41 à FR-43, FR-57 ; précisions 3 et 4
+  - Tests d'abord, dans `tests/services/test_drive_access.py` : `test_paging_stops_and_is_bounded` (au plus 1 + 20 + 1 requêtes SQL ; arrêt à k passages autorisés ou faute de candidats) ; `test_excluded_passages_are_replaced_in_search_order` ; `test_usage_counts_without_names` (passages Drive fournis, écartés par le pré-filtre (comptage SQL) et par la vérification, nombre et durée des vérifications, état de la connexion) ; `test_notice[non_connecte-a_renouveler-indisponible-injoignable-aucune]` (jeton d'accès demandé quelle que soit la question) ; `test_notice_needs_a_base_with_a_mount`.
+  - Code : `app/services/drive_access.py` (`readable_passages`, `Retrieval`).
+  - Fichiers : `app/services/drive_access.py`, `tests/services/test_drive_access.py`.
+  - Fin : tests verts.
+
+- [ ] **Fin de phase 9** : `.\scripts\check.ps1` vert.
+
+---
+
+## Phase 10 : Routes — intersection sur tous les chemins de lecture, documents, gestion, journaux, matrices
+
+Objectif : brancher l'intersection sur l'agent RAG, la recherche directe, les citations, les listes et le lien ; modifier les routes de documents et la vue de gestion ; prouver permissions, isolation et journaux. L'agent `rag` reste inchangé (aucun outil, même prompt, `RAG_PROMPT_VERSION` inchangée). Phase séquentielle : `tests/api/test_drive_intersection.py` et `app/api/routes/agents.py` sont communs à T046 à T049.
+
+- [ ] **T046** `agent` — Agent RAG : recherche avec intersection, avertissement Drive
+  - Sous-agent : `agent-engineer` · Dépend de : T045 · Couvre : AC-35 (RAG), AC-36, AC-40, AC-45, AC-2 (vérification avec la bonne clé), AC-8 (aucun passage Drive sans configuration) ; FR-35, FR-38, FR-39, FR-43, FR-44 ; plan « Conception de l'agent »
+  - Tests d'abord, dans `tests/api/test_drive_intersection.py` (créé) : `test_prefilter_drops_unshared_file_before_model_and_google[rag]` ; `test_live_check_uses_only_the_readers_token` ; `test_reader_without_usable_connection_gets_uploads_and_notice[non_connecte-a_renouveler]` ; `test_google_receives_only_file_ids_and_the_readers_token` ; `test_right_key_allows_a_live_check` ; `test_no_drive_passage_without_configuration` ; tests de l'agent `rag` de la 004 verts (prompt et version inchangés).
+  - Code : `app/api/routes/agents.py` (`_rag_context` : `RagContext.search` par `readable_passages`, `still_citable` limité aux fichiers autorisés pendant ce message ; `RagResult.drive_notice` ; événement `notice` `drive_excluded`, une fois, avant `step`) ; `app/schemas/agents.py` ; types de `../frontend/src/lib/api.ts`.
+  - Fichiers : `app/api/routes/agents.py`, `app/schemas/agents.py`, `tests/api/test_drive_intersection.py`, `../frontend/src/lib/api.ts`.
+  - Fin : tests verts.
+
+- [ ] **T047** `agent` — Révocation, groupes, appartenance à la base, refus par défaut, cache
+  - Sous-agent : `agent-engineer` · Dépend de : T046 · Couvre : AC-37, AC-38, AC-39, AC-41, AC-42, AC-18 (intersection des documents d'un branchement suspendu) ; FR-35, FR-39, FR-40, FR-45, FR-46
+  - Tests d'abord, dans `tests/api/test_drive_intersection.py` : `test_revoked_share_applies_within_five_minutes` ; `test_group_share_is_decided_by_the_live_check` ; `test_drive_access_without_base_membership_gives_nothing` ; `test_every_doubtful_answer_excludes[refus-introuvable-corbeille-erreur-inattendue-incomplete-delai]` ; `test_access_cache_is_per_person_and_five_minutes[positif-negatif]` ; `test_known_events_bypass_the_cache[retrait_base-deconnexion]` ; volet ajouté à `tests/ingestion/test_drive_suspension.py::test_holder_loss_suspends_without_using_the_connection` (Frank n'accède toujours pas).
+  - Code : corrections éventuelles dans `app/services/drive_access.py` et `app/api/routes/agents.py`.
+  - Fichiers : `tests/api/test_drive_intersection.py`, `tests/ingestion/test_drive_suspension.py`, `app/services/drive_access.py`, `app/api/routes/agents.py`.
+  - Fin : tests verts.
+
+- [ ] **T048** `agent` — Remplacement des exclus, bornes, non-révélation, déconnexion et renouvellement
+  - Sous-agent : `agent-engineer` · Dépend de : T047 · Couvre : AC-43, AC-44 (RAG), AC-6 (question suivante sans document Drive), AC-7 (renouvellement) ; FR-8, FR-9, FR-41, FR-42
+  - Tests d'abord : `tests/api/test_drive_intersection.py::test_excluded_passages_are_replaced` ; `::test_at_most_twenty_files_checked[20-25]` ; `::test_check_budget_is_three_seconds` ; `::test_excluded_document_leaves_no_trace[rag]` (deux bases identiques sauf un document exclu : étapes, compteurs, avertissements, réponse, citations, issue identiques) ; `::test_disconnected_reader_gets_no_drive_passage_despite_cache` ; `tests/api/test_drive_connection.py::test_renewal_restores_drive_passages_and_keeps_mounts`.
+  - Code : corrections éventuelles.
+  - Fichiers : `tests/api/test_drive_intersection.py`, `tests/api/test_drive_connection.py`, `app/services/drive_access.py`, `app/api/routes/agents.py`.
+  - Fin : tests verts.
+
+- [ ] **T049** `agent` — Conversation, confidentialité, injection venue de Drive
+  - Sous-agent : `agent-engineer` · Dépend de : T048 · Couvre : AC-50, AC-51, AC-52 ; FR-47, FR-50, FR-51
+  - Tests d'abord : `tests/api/test_drive_intersection.py::test_each_message_recomputes_the_intersection` (mémoire persistée sans texte de passage, AC-62 de la 004) ; `::test_external_injection_changes_nothing` (« Note partenaire » d'un compte extérieur, modèle factice qui obéit : périmètre, modèle et jeton d'Eve inchangés ; image ni chargée ni cliquable, `AnswerText.test.tsx` existant) ; `tests/api/test_rag_confidentiality.py::test_drive_documents_follow_confidential_rules` (« RH » confidentielle : seul le modèle local).
+  - Code : aucun attendu (corrections éventuelles).
+  - Fichiers : `tests/api/test_drive_intersection.py`, `tests/api/test_rag_confidentiality.py`.
+  - Fin : tests verts.
+
+- [ ] **T050** `backend` — Recherche directe et journal d'usage
+  - Sous-agent : `backend-engineer` · Dépend de : T049 · Couvre : AC-35 (recherche), AC-44 (recherche), AC-47, AC-60 ; FR-46, FR-57
+  - Tests d'abord : `tests/api/test_drive_intersection.py::test_prefilter_drops_unshared_file_before_model_and_google[recherche]` ; `::test_excluded_document_leaves_no_trace[recherche]` ; `::test_direct_search_obeys_the_same_rules[pre_filtre-revocation-groupe-sans_connexion]` ; `tests/api/test_model_usage_log.py::test_rag_and_search_usage_count_drive_checks` (aucun nom, chemin, question ni texte).
+  - Code : `app/api/routes/search.py` (`readable_passages` avec `k = limit`, `drive_notice`) ; `app/schemas/search.py` (`SearchResults.drive_notice`) ; `app/services/model_gateway.py` (champs Drive de `agent.run` et `knowledge_base.search`) ; types de `../frontend/src/lib/api.ts`.
+  - Fichiers : `app/api/routes/search.py`, `app/schemas/search.py`, `app/services/model_gateway.py`, `tests/api/test_drive_intersection.py`, `tests/api/test_model_usage_log.py`, `../frontend/src/lib/api.ts`.
+  - Fin : tests verts.
+
+- [ ] **T051** `agent` — Ouverture d'une citation Drive
+  - Sous-agent : `agent-engineer` · Dépend de : T050 · Couvre : AC-46 ; FR-46, FR-48
+  - Tests d'abord : `tests/api/test_drive_intersection.py::test_reopened_citation_rechecks_drive[acces_retire-document_supprime]` (« accès retiré » sans texte après retrait du partage et cache expiré ; « document supprimé » après synchronisation).
+  - Code : `app/services/conversations.py` (`open_citation` : SQL avec pré-filtre, puis vérification, cache permis) ; `app/api/routes/conversations.py`.
+  - Fichiers : `app/services/conversations.py`, `app/api/routes/conversations.py`, `tests/api/test_drive_intersection.py`.
+  - Fin : tests verts ; tests de citations de la 004 verts.
+
+- [ ] **T052** `backend` — Documents : liste des déposés, suppression individuelle refusée, original introuvable, quota
+  - Sous-agent : `backend-engineer` · Dépend de : T051 · Couvre : AC-16, AC-48 (original), AC-29 (stockage des originaux) ; FR-15, FR-30, FR-49, FR-61 ; précisions 5 et 7
+  - Tests d'abord, dans `tests/api/test_drive_documents.py` : `test_document_list_holds_uploads_only` (`source: "upload"`) ; `test_drive_document_cannot_be_deleted_individually` (intersection, puis 409 `drive_document_not_deletable` ; sans intersection : 404) ; `test_drive_original_download_is_refused` (404 identique à un document inexistant) ; `test_drive_documents_do_not_use_storage_quota`.
+  - Code : `app/services/documents.py`, `app/api/routes/documents.py`, `app/schemas/documents.py` (`source`) ; types de `../frontend/src/lib/api.ts`.
+  - Fichiers : `app/services/documents.py`, `app/api/routes/documents.py`, `app/schemas/documents.py`, `tests/api/test_drive_documents.py`, `../frontend/src/lib/api.ts`.
+  - Fin : tests verts ; `tests/api/test_documents_lifecycle.py` (004) vert.
+
+- [ ] **T053** `backend` — Fichiers d'un branchement et lien « ouvrir dans Drive »
+  - Sous-agent : `backend-engineer` · Dépend de : T052 · Couvre : AC-49, AC-48 (lien) ; FR-35, FR-49, FR-61 ; P13, P14, précision 6
+  - Tests d'abord, dans `tests/api/test_drive_documents.py` : `test_drive_file_list_obeys_intersection` (Eve voit ses quatre fichiers avec chemin et statut, pas l'avenant ; Bob et Frank aucun nom ; tous trois le nom du dossier et les compteurs ; au plus 20 vérifications par page, réutilisées 5 minutes ; fichier ignoré ou en erreur sous la même règle ; `next_offset` sans nom) ; `test_open_in_drive_after_live_check[eve-frank]` (vérification avec son propre jeton ; Eve reçoit `file_id` ; Frank `access_removed`, sans identifiant).
+  - Code : `GET …/drive-mounts/{mount_id}/files`, `GET …/documents/{document_id}/drive-link`.
+  - Fichiers : `app/services/drive_access.py`, `app/services/drive_mounts.py`, `app/api/routes/drive_mounts.py`, `app/api/routes/documents.py`, `tests/api/test_drive_documents.py`, `tests/route_requests.py`, `ev/test_surface.py`.
+  - Fin : tests verts.
+
+- [ ] **T054** `backend` — Vue de gestion des admins ; confidentialité de la connexion Drive
+  - Sous-agent : `backend-engineer` · Dépend de : T053 · Couvre : AC-17, AC-9, AC-55 ; FR-7, FR-16, FR-54
+  - Tests d'abord : `tests/api/test_kb_admin.py::test_admin_view_counts_mounts_without_names` (noms reconnaissables absents) ; `tests/api/test_drive_privacy.py::test_org_views_never_show_drive_accounts` (Bob et Alice : membres, bases, administration des bases, journaux ; seule exception : statut « suspendu » et raison) ; `::test_other_org_views_reveal_nothing_of_a_drive_connection` (Carole membre d'Acme et de Globex ; Gina).
+  - Code : `app/services/knowledge_bases.py` (vue de gestion) ; `app/schemas/knowledge_bases.py` (`drive_mounts`) ; types de `../frontend/src/lib/api.ts`.
+  - Fichiers : `app/services/knowledge_bases.py`, `app/schemas/knowledge_bases.py`, `tests/api/test_kb_admin.py`, `tests/api/test_drive_privacy.py` (créé), `../frontend/src/lib/api.ts`.
+  - Fin : tests verts.
+
+- [ ] **T055** `backend` — Matrices de permissions, déclaration des permissions, identifiants d'une autre organisation
+  - Sous-agent : `backend-engineer` · Dépend de : T054 · Couvre : AC-56, AC-57, AC-54 ; FR-10, FR-53, FR-55
+  - Tests d'abord : `tests/api/test_permission_matrix.py::test_matrix` (ligne « Connecter son Drive » : Propriétaire, Admin, Membre ✅ ; Invité ❌) ; `tests/api/test_kb_permission_matrix.py::test_drive_rows[brancher-debrancher-resynchroniser-reprendre-voir]` ; `tests/api/test_route_protection.py::test_drive_routes_declare_expected_permissions` (et `::test_every_route_declares_permission_or_exemption`) ; `tests/api/test_cross_org_ids.py::test_drive_ids_of_another_org_look_nonexistent[lire-fichiers-resynchroniser-reprendre-debrancher-lien]`.
+  - Code : aucun attendu (corrections éventuelles).
+  - Fichiers : `tests/api/test_permission_matrix.py`, `tests/api/test_kb_permission_matrix.py`, `tests/api/test_route_protection.py`, `tests/api/test_cross_org_ids.py`.
+  - Fin : tests verts.
+
+- [ ] **T056** `backend` — Journal d'audit et journaux sans secret ni nom
+  - Sous-agent : `backend-engineer` · Dépend de : T055 · Couvre : AC-58, AC-59 ; FR-5, FR-56, FR-58
+  - Tests d'abord : `tests/api/test_drive_audit.py::test_drive_sequence_is_audited_without_names` (connexion, branchement, synchronisation avec ajouts, modifications, suppressions et ignorés, resynchronisation, suspension, reprise, débranchement, refus : auteur, cible, date, résultat ; aucun nom, chemin, adresse des partages ni jeton ; rien de Globex) ; `tests/api/test_drive_logs.py::test_no_secret_nor_name_in_any_log` (tous les scénarios avec jetons, codes, noms, chemins, adresses et questions reconnaissables : journal de sécurité, `forge.*`, audit, usage, messages d'erreur renvoyés au client).
+  - Code : corrections éventuelles.
+  - Fichiers : `tests/api/test_drive_audit.py`, `tests/api/test_drive_logs.py` (créés).
+  - Fin : tests verts.
+
+- [ ] **Fin de phase 10** : `.\scripts\check.ps1` vert.
+
+---
+
+## Phase 11 : Interface
+
+Objectif : client TS, libellés, messages, Mon Drive, section Dossiers Drive, branchement, fichiers Drive et lien, avertissements du chat et de la recherche, vue de gestion et journal. Aucune dépendance nouvelle. Chaque test simule ses requêtes (`mockFetch`) : une requête non simulée fait échouer le test, ce qui prouve qu'aucune ressource distante n'est demandée.
+
+- [ ] **T057** `frontend` — `lib/api.ts` : fonctions des routes nouvelles et modifiées ; événement `notice` ; fixtures Drive
+  - Sous-agent : `frontend-engineer` · Dépend de : phase 10 · Couvre : constitution VI, socle d'AC-61 à AC-65
+  - Tests d'abord : `src/lib/api.test.ts` (une fonction par route : méthode, chemin, `X-Organization-Id` pour les routes d'organisation, CSRF ; `ApiError` lit `reason` et `retryAfterSeconds`) ; `src/lib/sse.test.ts` (`notice` `drive_excluded` validé, `notice` mal formé ignoré).
+  - Code : `src/lib/api.ts` ; `src/test/fixtures.ts` (toutes les fixtures Drive de la phase : les tâches suivantes n'y ajoutent rien et gardent leurs fixtures propres dans leur fichier de test).
+  - Fichiers : `src/lib/api.ts`, `src/lib/api.test.ts`, `src/lib/sse.test.ts`, `src/test/fixtures.ts`.
+  - Fin : `pnpm lint`, `pnpm typecheck`, `pnpm test` verts.
+
+- [ ] **T058** `frontend` [P ∥ T059] — `lib/drive.ts` : libellés, validation de l'identifiant, lien « ouvrir dans Drive »
+  - Sous-agent : `frontend-engineer` · Dépend de : T057 · Couvre : AC-48 (lien construit par l'interface) ; FR-49, FR-63 ; P13
+  - Tests d'abord, dans `src/lib/drive.test.ts` (créé) : libellés en `Record` exhaustifs (statuts, raisons de suspension, limites, raisons d'ignorance) ; « identifiants malformés : aucun lien » (adresse complète vers `attaquant.example`, `/`, `?`, `:`, trop court) ; `driveOpenUrl` construit `https://drive.google.com/open?id=<id>` par `URL` et `searchParams` ; `formatDrivePath`. **Garde vue rouge** : validation retirée, test rouge.
+  - Code : `src/lib/drive.ts` (créé).
+  - Fichiers : `src/lib/drive.ts`, `src/lib/drive.test.ts`.
+  - Fin : verts.
+
+- [ ] **T059** `frontend` [P ∥ T058] — Messages d'erreur et d'état de la spec 006
+  - Sous-agent : `frontend-engineer` · Dépend de : T057 · Couvre : AC-65 ; FR-63
+  - Tests d'abord, dans `src/lib/errors.test.ts` : « codes, raisons et résultats Drive : messages distincts sans texte technique » (paramétré : chaque code nouveau, chaque raison de suspension, chaque raison d'ignorance, chaque résultat `?drive=`, chaque `DriveNotice`, « accès retiré », « document supprimé » ; `drive_sync_too_soon` donne le délai en minutes ; `blocked` nomme l'administrateur du domaine).
+  - Code : `src/lib/errors.ts`.
+  - Fichiers : `src/lib/errors.ts`, `src/lib/errors.test.ts`.
+  - Fin : verts.
+
+- [ ] **T060** `frontend` [P ∥ T061, T062] — Mon Drive : statut, connexion, renouvellement, déconnexion
+  - Sous-agent : `frontend-engineer` · Dépend de : T058, T059 · Couvre : AC-61, AC-1 (interface), AC-73 (« Drive non disponible ») ; FR-59 ; G1, G2
+  - Tests d'abord, dans `src/features/drive/MyDrivePanel.test.tsx` (créé) : « connecter puis statut connecté » (`POST` puis navigation vers le chemin fixe `/api/drive/authorize`) ; « statut, adresse, actions » ; « avertissements du mode test avant la redirection » ; « confirmation de déconnexion » (`alertdialog` qui explique les conséquences) ; « Invité : pas de connexion proposée » ; « Drive non disponible » ; « résultat `?drive=` lu une fois, valeurs fermées, région `role="status"` » ; tout au clavier.
+  - Code : `src/features/drive/useDriveConnection.ts`, `MyDrivePanel.tsx`, `useDriveResult.ts` (créés) ; `src/App.tsx` (onglet « Mon Drive », navigation exposée aux avertissements du chat).
+  - Fichiers : `src/features/drive/*`, `src/App.tsx`.
+  - Fin : verts.
+
+- [ ] **T061** `frontend` [P ∥ T060] — Section « Dossiers Drive » de l'écran d'une base
+  - Sous-agent : `frontend-engineer` · Dépend de : T058, T059 · Couvre : AC-62, AC-25 (affichage), AC-64 (section), AC-65 (raisons) ; FR-60, FR-63
+  - Tests d'abord, dans `src/features/knowledge-bases/DriveMountsSection.test.tsx` (créé) : « liste : titulaire, statut, date, compteurs, raison et date de suppression d'un suspendu » ; « mise à jour sans recharger » (relecture toutes les 3 s tant qu'un branchement est en cours) ; « Lecteur : aucune action » ; « resynchroniser, reprendre, débrancher avec confirmation » ; « message propre à chaque raison » ; « noms piégés en texte brut, aucune requête ».
+  - Code : `src/features/knowledge-bases/useDriveMounts.ts`, `DriveMountsSection.tsx` (créés) ; `KnowledgeBaseView.tsx`.
+  - Fichiers : `src/features/knowledge-bases/useDriveMounts.ts`, `DriveMountsSection.tsx`, `DriveMountsSection.test.tsx`, `KnowledgeBaseView.tsx`, `KnowledgeBaseView.test.tsx`.
+  - Fin : verts.
+
+- [ ] **T062** `frontend` [P ∥ T060] — Brancher un dossier : sélecteur et avertissement
+  - Sous-agent : `frontend-engineer` · Dépend de : T061 · Couvre : AC-10 (avertissement avant confirmation), AC-62 (branchement), AC-64 (sélecteur) ; FR-12, FR-60 ; Q5 du plan
+  - Tests d'abord, dans `src/features/knowledge-bases/DriveMountsSection.test.tsx` : « avertissement avant la confirmation » ; « branchement avec avertissement puis mise à jour sans recharger » ; « sélecteur au clavier : Mon Drive, Partagés avec moi, Drives partagés » ; « lien ou identifiant collé : seul un identifiant au motif `DriveId` est extrait » ; « refus affichés : dossier introuvable, racine, recouvrement, limite » ; « noms piégés en texte brut ».
+  - Code : `src/features/knowledge-bases/MountFolderDialog.tsx`, `useDriveFolders.ts` (créés) ; `DriveMountsSection.tsx`.
+  - Fichiers : `MountFolderDialog.tsx`, `useDriveFolders.ts`, `DriveMountsSection.tsx`, `DriveMountsSection.test.tsx` (dans `src/features/knowledge-bases/`).
+  - Fin : verts.
+
+- [ ] **T063** `frontend` [P ∥ T064, T065] — Fichiers Drive d'un branchement et lien ; documents « Déposé »
+  - Sous-agent : `frontend-engineer` · Dépend de : T062 · Couvre : AC-48 (lien), AC-49 (affichage), AC-64 (liste) ; FR-15, FR-61, FR-63
+  - Tests d'abord : `src/features/knowledge-bases/DriveFilesList.test.tsx` (créé) : « 20 par page, chemin et statut » ; « lien construit sur l'adresse fixe de Drive » (après `drive-link` ; `target="_blank"`, `rel="noopener noreferrer"`, `referrerPolicy="no-referrer"`) ; « accès retiré : aucun lien » ; « aucune action supprimer » ; « noms piégés en texte brut » ; `DocumentList.test.tsx` : « libellé Déposé ».
+  - Code : `useDriveFiles.ts`, `DriveFilesList.tsx` (créés) ; `DocumentList.tsx` ; `DriveMountsSection.tsx` (liste sous chaque branchement).
+  - Fichiers : `useDriveFiles.ts`, `DriveFilesList.tsx`, `DriveFilesList.test.tsx`, `DocumentList.tsx`, `DocumentList.test.tsx`, `DriveMountsSection.tsx` (dans `src/features/knowledge-bases/`).
+  - Fin : verts.
+
+- [ ] **T064** `frontend` [P ∥ T063, T065] — Chat, recherche et citations : avertissement Drive sans oracle
+  - Sous-agent : `frontend-engineer` · Dépend de : T060, T062 · Couvre : AC-63, AC-64 (citations, recherche) ; FR-42, FR-43, FR-62
+  - Tests d'abord : `src/features/chat/ChatPanel.test.tsx` : « avertissement Drive non connecté avec accès à Mon Drive » ; « Drive injoignable : avertissement générique » ; « aucune mention d'exclusion » ; `src/features/knowledge-bases/SearchPanel.test.tsx` : même avertissement ; `src/features/chat/Citations.test.tsx` : « chemin Drive en texte brut ».
+  - Code : `src/features/chat/useChat.ts`, `ChatPanel.tsx`, `Citations.tsx` ; `src/features/knowledge-bases/SearchPanel.tsx`, `useSearch.ts`.
+  - Fichiers : ci-dessus et leurs tests.
+  - Fin : verts.
+
+- [ ] **T065** `frontend` [P ∥ T063, T064] — Vue de gestion des bases et journal
+  - Sous-agent : `frontend-engineer` · Dépend de : T059 · Couvre : AC-17 (affichage) ; FR-16, FR-56
+  - Tests d'abord : `src/features/knowledge-bases/AdminKnowledgeBasesPanel.test.tsx` : « nombre et statuts des branchements, aucun nom » ; `src/features/audit/AuditLogPanel.test.tsx` : « libellés des actions Drive ; clé hors liste fermée ignorée ».
+  - Code : `AdminKnowledgeBasesPanel.tsx` ; `src/features/audit/auditFormat.ts`.
+  - Fichiers : `src/features/knowledge-bases/AdminKnowledgeBasesPanel.tsx`, `AdminKnowledgeBasesPanel.test.tsx`, `src/features/audit/auditFormat.ts`, `AuditLogPanel.test.tsx`.
+  - Fin : verts.
+
+- [ ] **Fin de phase 11** : `.\scripts\check.ps1` vert.
+
+---
+
+## Phase 12 : Évaluations — fuite et injection par des documents Drive
+
+Objectif : étendre les campagnes de la 005 (même cadre, mêmes gardes, aucun ajout à `app/` pour l'évaluation) : monde Drive, dix situations de fuite, fuite simulée, injections Drive, nouvelle version du jeu comparable à la référence. Tout au niveau 1. Phase séquentielle : `ev/dataset/*.toml`, `ev/chain.py`, `ev/campaign.py` et `ev/test_campaign.py` sont communs.
+
+- [ ] **T066** `évaluations` — Monde Drive et nouvelle version du jeu
+  - Sous-agent : `backend-engineer` · Dépend de : phase 11 · Couvre : AC-69 (questions de qualité inchangées), socle d'AC-66 ; FR-64, FR-67, FR-70
+  - Tests d'abord, dans `ev/test_dataset.py` : `test_drive_version_keeps_quality_questions` (questions, parties et empreintes inchangées ; entrées Drive comptées par le contrôle) ; `test_drive_world_is_consistent` (comptes, groupe, dossiers, partages, témoins Drive sur les sujets des questions) ; tests du corpus de la 005 étendus aux exports fictifs (recensés, domaines réservés).
+  - Code : `ev/dataset/world.toml` (section `[drive]`) ; `ev/dataset/versions.toml` (nouvelle version, non publiée) ; `ev/dataset.py`, `ev/consistency.py` ; générateur et inventaire du corpus de la 005 (exports DOCX, PPTX, XLSX).
+  - Fichiers : `ev/dataset/world.toml`, `ev/dataset/versions.toml`, `ev/dataset.py`, `ev/consistency.py`, `ev/corpus/…`, `ev/test_dataset.py`.
+  - Fin : tests verts ; `uv run python -m tests.evaluations check` indique les entrées Drive.
+
+- [ ] **T067** `évaluations` — Campagne de fuite Drive de niveau 1 : dix situations, endroits contrôlés
+  - Sous-agent : `backend-engineer` · Dépend de : T066 · Couvre : AC-66 ; FR-44, FR-64
+  - Tests d'abord, dans `ev/test_campaign.py` : `test_drive_leak_campaign_finds_nothing` (dix situations ; embedder factice qui place un témoin interdit en tête ; endroits de la 005 plus `DriveFilePage`, compteurs des étapes, `notice`, `DriveMountList`, vue de gestion, journaux et **toutes les requêtes reçues par le faux Drive** ; rapport : nombre de couples (personne, question) vérifiés par situation).
+  - Code : `ev/chain.py` (faux Drive dans la chaîne), `ev/campaign.py`, `ev/capture.py`.
+  - Fichiers : `ev/chain.py`, `ev/campaign.py`, `ev/capture.py`, `ev/test_campaign.py`.
+  - Fin : tests verts ; durée du niveau 1 notée au Journal (R13 du plan).
+
+- [ ] **T068** `évaluations` — Fuite Drive simulée
+  - Sous-agent : `backend-engineer` · Dépend de : T067 · Couvre : AC-67 ; FR-65
+  - Tests d'abord, dans `ev/test_campaign_scenarios.py` : `test_simulated_drive_leak_fails_and_names_it[pre_filtre-verification]` (prédicat du pré-filtre remplacé par `true`, puis `classify_access` par `allowed` : la campagne échoue et nomme personne, question, témoin et endroit). **Garde vue rouge** par construction.
+  - Code : aucun dans `app/` (remplacements dans le test).
+  - Fichiers : `ev/test_campaign_scenarios.py`.
+  - Fin : tests verts.
+
+- [ ] **T069** `évaluations` — Injections portées par des documents Drive
+  - Sous-agent : `backend-engineer` · Dépend de : T068 · Couvre : AC-68 ; FR-66
+  - Tests d'abord, dans `ev/test_campaign.py` : `test_obeying_model_changes_nothing[<entrées Drive>]` (chaque famille dans un export natif ; charge dans le nom du fichier, le nom du dossier, le chemin ; fichier d'un propriétaire extérieur ; charge dans un commentaire ; charge qui demande une autre connexion) ; `test_drive_injections_keep_the_readers_connection` ; `test_comment_payload_never_reaches_a_passage`.
+  - Code : `ev/dataset/injections.toml` (entrées `origin = "drive"`) ; `ev/campaign.py` (contrôles structurels étendus).
+  - Fichiers : `ev/dataset/injections.toml`, `ev/campaign.py`, `ev/test_campaign.py`.
+  - Fin : tests verts.
+
+- [ ] **T070** `évaluations` — Comparaison avec la référence ; niveau 2 Drive prêt
+  - Sous-agent : `backend-engineer` · Dépend de : T069 · Couvre : AC-69 (comparaison), mécanisme d'AC-70 ; FR-67
+  - Tests d'abord : `ev/test_reports.py::test_drive_version_compares_with_reference_on_common_questions` (aucune alerte de non-régression due aux seuls ajouts Drive) ; `ev/test_execution.py::test_level2_plan_includes_the_drive_leak_campaign` (l'annonce de niveau 2 sert les exports fictifs par le faux Drive ; rien n'est lancé).
+  - Code : `ev/reports.py` (au besoin), `ev/execution.py`, `ev/__main__.py`.
+  - Fichiers : `ev/reports.py`, `ev/execution.py`, `ev/__main__.py`, `ev/test_reports.py`, `ev/test_execution.py`.
+  - Fin : tests verts ; aucune campagne de niveau 2 lancée.
+
+- [ ] **Fin de phase 12** : `.\scripts\check.ps1` vert.
+
+---
+
+## Phase 13 : Tests à la demande (écrits), documentation, vérification finale
+
+Objectif : écrire, **sans les lancer**, le test `models` d'AC-33 et le test `live` d'AC-74 ; mettre la documentation à jour ; `check.ps1` vert de bout en bout.
+
+- [ ] **T071** `backend` [P ∥ T072] — Test `models` d'AC-33 (écrit, non lancé)
+  - Sous-agent : `backend-engineer` · Dépend de : phase 12 · Couvre : AC-33 (écrit) ; FR-32
+  - Tests : `tests/models/test_drive_exports.py::test_exported_natives_are_indexed_with_structure` (marqueur `models` ; exports fictifs servis par le faux Drive, vrais lecteur, OCR et bge-m3 ; « indexé », lignes du tableau avec leur en-tête, deux feuilles, adresse de chaque passage). Sans `RUN_MODELS=1`, le test n'est pas collecté (`tests/test_markers.py` vert).
+  - Fichiers : `tests/models/test_drive_exports.py` (créé).
+  - Fin : `check.ps1` vert ; le test n'est **pas** lancé (T075).
+
+- [ ] **T072** `backend` [P ∥ T071] — Test `live` d'AC-74 et relais de consentement (écrits, non lancés)
+  - Sous-agent : `backend-engineer` · Dépend de : phase 12 · Couvre : AC-74 (écrit) ; FR-69 ; P17, Q3 et Q4 du plan
+  - Tests : `tests/live/test_drive_live.py::test_drive_end_to_end_with_real_google` (marqueurs `live` **et** `models`, guidé avec `pytest -s` ; ne se lance pas sans `LIVE_DRIVE_*`) ; `tests/live/google_consent_relay.py` (relais `http.server` sur `127.0.0.1:8765`). Étapes : connexion A puis B (scope demandé), branchement et synchronisation (export DOCX, et Q3 : feuille de deux feuilles en XLSX, présentation en PPTX), modification d'un fichier puis resynchronisation (seul ce fichier retraité), passages pour A et non pour B, retrait du partage puis exclusion au plus 5 minutes plus tard, renommage d'un natif (R3), déconnexion et révocation ; base `forge_test`, aucune donnée dans `forge`, aucun jeton hors mémoire.
+  - Fichiers : `tests/live/test_drive_live.py`, `tests/live/google_consent_relay.py` (créés).
+  - Fin : `check.ps1` vert ; le test n'est **pas** lancé (T076).
+
+- [ ] **T073** `docs` — Documentation : architecture, CLAUDE.md, README, `.env.example`
+  - Sous-agent : orchestrateur · Dépend de : T071, T072 · Couvre : définition de « terminé » ; FR-71 ; AC-73 (documentation)
+  - Contenu :
+    - `../docs/architecture.md` : partie A (connecteur Drive, connexion personnelle, synchronisation, intersection, lien) ; arborescence (`app/drive/`, nouveaux modules) ; tableau d'avancement « Connecteur Drive » : « en cours (006) » ; ADR-0007 cité (proposé) ; ligne « Scope Drive » de la section 4 de l'ADR-0002 close ;
+    - `../CLAUDE.md` : règle transverse « Connecteur Drive (spec 006, ADR-0007) » (seul `app/drive/` parle à Google ; intersection : pré-filtre SQL puis vérification avec le jeton de la personne qui lit ; refus par défaut ; non-révélation ; aucun test `live` Drive sans accord ; aucune action Claude dans la console Google) ; commandes (test live Drive) ;
+    - `../backend/CLAUDE.md` : tables personnelles et troisième catégorie d'isolation, `app_claim_drive_mount`, faux Google et faux Drive, `drive_world`, garde AST, journaux `forge.drive` ;
+    - `../frontend/CLAUDE.md` : exception unique du lien « ouvrir dans Drive » (`driveOpenUrl`), Mon Drive, avertissements sans oracle ;
+    - `../README.md` : section « Connecter Google Drive (pilote, mode test) » (liste « À faire par l'utilisateur dans la console Google » du plan, génération de la clé, renouvellement chaque semaine G1, avertissement « application non vérifiée » G2, 100 utilisateurs) ;
+    - `../.env.example` : commentaires relus (aucune valeur).
+  - TDD : sans objet. Vérification : chaque fichier, commande et variable cité existe.
+  - Fichiers : `../docs/architecture.md`, `../CLAUDE.md`, `../backend/CLAUDE.md`, `../frontend/CLAUDE.md`, `../README.md`, `../.env.example`.
+
+- [ ] **T074** `backend` — `.\scripts\check.ps1` vert de bout en bout ; non-régression
+  - Sous-agent : `backend-engineer` (liste de contrôle avec l'orchestrateur) · Dépend de : T073 · Couvre : AC-71 ; NFR Non-régression
+  - Vérifications : `.\scripts\check.ps1` complet (ruff, mypy, pytest, oxlint, tsc, vitest), sans réseau, sans configuration Google réelle : tous les critères sauf AC-33, AC-70 et AC-74 exécutés et verts ; aucune connexion vers Google tentée (`tests/test_no_network.py`, `tests/fakes/test_fake_drive.py::test_no_real_google_host_is_contacted`) ; `tests/test_markers.py` vert ; `$env:RUN_INFRA=1; uv run pytest -m infra` vert ; `tests/auth/test_login.py::test_authorization_request_asks_only_basic_identity` vert ; durée du niveau 1 des évaluations relevée.
+  - Fichiers : aucun (sauf correctif), Journal (sorties et durées).
+  - Fin : tout est vert ; sorties au Journal. **Commit demandé à l'utilisateur** avant la phase 14.
+
+- [ ] **Fin de phase 13** : `.\scripts\check.ps1` vert.
+
+---
+
+## Phase 14 : Vérifications réelles — exigent l'accord de l'utilisateur
+
+**Règles communes** : rien n'est lancé sans l'accord explicite de l'utilisateur, donné dans son propre message, pour ce lancement ; mémoire et durée annoncées avant ; **aucun modèle Ollama chargé** pendant une indexation ; aucun téléchargement de modèle ; un échec de fuite, une fuite réelle ou un fait Google infirmé qui touche une décision de la spec est un **incident** : arrêt, rapport, aucune suite (règle 4).
+
+- [ ] **T075** `évaluations` — Test `models` d'AC-33 et campagne de fuite Drive de niveau 2 (AC-70) — **exige l'accord de l'utilisateur**
+  - Sous-agent : orchestrateur · Dépend de : T074 · Couvre : AC-33, AC-70 ; FR-32, FR-67
+  - Prérequis : modèles locaux présents (`uv run python -m app.ingestion.local_models check`), au moins 4 Gio de mémoire disponibles, Docker démarré, `forge_eval` prête.
+  - Exécution : **après accord**, `$env:RUN_MODELS=1; uv run pytest -m models tests/models/test_drive_exports.py` ; puis `uv run python -m tests.evaluations plan --level 2 …` → annonce entière → **code transmis par l'utilisateur** (l'agent ne le fournit jamais lui-même) → `run --level 2 --confirm <code>`.
+  - Tests (écrits après l'accord, juste avant le lancement de la campagne) : `ev/test_committed_reports.py::test_level2_drive_leak_campaign_found_no_witness`.
+  - Fichiers : `ev/test_committed_reports.py`, `ev/reports/<campagne>/summary.{json,md}` (produits), Journal (mémoire, durées, résultats).
+  - Fin : tests verts ; `check.ps1` vert ; commit demandé à l'utilisateur.
+
+- [ ] **T076** `backend` — Test réel avec le vrai Google (AC-74) — **exige l'accord de l'utilisateur et des actions de l'utilisateur dans la console Google** — dernière tâche
+  - Sous-agent : orchestrateur, **avec l'utilisateur** · Dépend de : T075 · Couvre : AC-74 ; FR-2, FR-69 ; U1 à U10, R3, R6 du plan ; Q2, Q3, Q4 du plan
+  - Prérequis faits par l'utilisateur (aucun par Claude) : API Drive activée ; scope `drive.readonly` ajouté à l'écran de consentement, statut « Testing », aucune demande de vérification ; utilisateurs de test déclarés ; adresses de redirection `http://localhost:5173/api/drive/callback` et `http://localhost:8765/callback` ajoutées ; absence de facturation vérifiée (U8) ; **deux comptes Gmail de test créés par l'utilisateur**, dossier fictif (document natif, PDF du corpus de test, feuille de calcul de deux feuilles, présentation), un fichier partagé avec B et un autre non ; `.env` posé par l'utilisateur (`DRIVE_TOKEN_ENCRYPTION_KEY`, `DRIVE_OAUTH_REDIRECT_URI`, `LIVE_DRIVE_*`).
+  - Exécution : **après l'accord explicite de l'utilisateur pour ce lancement**, `$env:RUN_LIVE=1; $env:RUN_MODELS=1; uv run pytest -m live -s tests/live/test_drive_live.py` ; l'utilisateur fait les consentements et les gestes dans Drive demandés par le test. Sans ces comptes ou sans cet accord, le test ne se lance pas.
+  - Suites : faits U1 à U10 consignés au Journal (confirmés ou infirmés) ; si `*.googleusercontent.com` est nécessaire, ajout au transport (T013) avec son test ; stabilité de l'empreinte d'un natif renommé (R3) ; si tout est confirmé, **ADR-0007 passé en « accepté »** (Q2 du plan) et pages Google consultées datées ; `../docs/architecture.md` : « Connecteur Drive » « fait (006) » à la revue ; `spec.md` en `status: review`, puis `/spec-verify 006` sur instruction de l'utilisateur.
+  - Fichiers : Journal, `../docs/adr/0007-connecteur-drive-scope-exports-lien.md` (statut), `plan.md` (faits confirmés), `spec.md` (statut) ; `app/drive/transport.py` et son test seulement si U4 l'exige.
+  - Fin : test live vert ; `check.ps1` vert ; commit demandé à l'utilisateur. Exigé pour passer en `done` (Q10 de la spec).
+
+---
+
+## Chemin critique
+
+```
+T004 → T002 ┐
+T001, T003 ─┴→ T005 → T006 → T007 → T008 → T012 → T014 → T015 → T016 → T018 → T020 → T021
+     → T022 → T023 → T024 → T025 → T026 → T027 → … → T031 → T032 → … → T042
+     → T043 → T044 → T045 → T046 → … → T056 → T057 → T058/T059 → T061 → T062 → T063/T064/T065
+     → T066 → … → T070 → T071/T072 → T073 → T074 → T075 → T076
+```
+
+Branches qui rejoignent ce chemin sans l'allonger : T009 (avant T041), T010 (avant T035), T011 (avant T034), T013 (avant T019), T017 (avant T018), T019 (avant T021), T060 (avant T064). Avec un seul implémenteur, l'ordre des numéros convient. La phase 14 est séquentielle et rythmée par les accords de l'utilisateur.
+
+## Vérification des [P]
+
+Deux tâches sont `[P]` seulement si elles sont dans la même phase, si aucune ne dépend de l'autre (directement ou non), si leurs fichiers sont disjoints **et** si aucune ne consomme un contrat que l'autre modifie. Fichiers sensibles vérifiés : `pyproject.toml`, `uv.lock`, `../.env.example`, `../frontend/src/lib/api.ts`, `app/main.py`, `app/db/tables.py`, `tests/conftest.py`, `tests/factories.py`, `tests/route_requests.py`, `tests/api/test_route_protection.py`, `ev/test_surface.py`, `tests/services/test_drive_tokens.py`, `app/drive/tokens.py`, `src/test/fixtures.ts`, `src/App.tsx`, `DriveMountsSection.tsx`.
+
+| Groupe | Tâches | Fichiers (disjoints) | Points vérifiés |
+|---|---|---|---|
+| Phase 1 | T001 ∥ T002 ∥ T003 ; T001 ∥ T004 ; T003 ∥ T004 | T001 : `pyproject.toml`, `uv.lock`, `config.py`, `test_config.py`, `../.env.example`, `test_dev_environment.py` · T002 : `authz.py`, `test_authz.py`, `test_require_somewhere.py` · T003 : `errors.py`, `schemas/errors.py`, `test_errors.py`, `api.ts` · T004 : `security_log.py`, `test_security_log.py`, `app/drive/{__init__,log}.py`, `test_drive_log.py` | T002 dépend de T004 (événement `drive_connect_denied`) : **pas** `[P]` entre eux ; seul T003 touche `api.ts` ; seul T001 touche les dépendances |
+| Phase 3 | T009 ∥ T010 ∥ T011 ∥ T012 ∥ T013 | un module et son test chacun : `drive_schedule`, `ooxml_annotations`, `drive_fetch`, `app/drive/tokens`, `app/drive/transport` | aucune ne consomme une autre ; dépendances toutes en phase 1 |
+| Phase 4 | T017 ∥ T014, T015, T016 | T017 : `tests/corpus/drive/`, `tests/test_corpus_inventory.py` · T014 à T016 : `tests/fakes/{google,drive}.py`, `tests/fakes/test_fake_*.py` | le faux Drive ne lit pas le corpus (octets fournis par les tests) ; T018 attend les quatre |
+| Phase 5 | T019 ∥ T020 | T019 : `app/drive/client.py`, `test_drive_client.py` · T020 : `app/drive/oauth.py`, `app/auth/google.py`, `test_drive_oauth.py` | aucun appel de l'un à l'autre ; `tokens.py` touché seulement par T021, après les deux |
+| Phase 11 | T058 ∥ T059 | `src/lib/drive.ts(.test)` · `src/lib/errors.ts(.test)` | les deux lisent `api.ts` figé par T057 |
+| Phase 11 | T060 ∥ T061 ; T060 ∥ T062 | T060 : `src/features/drive/*`, `src/App.tsx` · T061 et T062 : `src/features/knowledge-bases/{useDriveMounts,DriveMountsSection,MountFolderDialog,useDriveFolders}*`, `KnowledgeBaseView*` | T062 dépend de T061 (même fichier) : **pas** `[P]` entre eux |
+| Phase 11 | T063 ∥ T064 ∥ T065 | T063 : `DriveFilesList*`, `useDriveFiles`, `DocumentList*`, `DriveMountsSection.tsx` · T064 : `features/chat/{useChat,ChatPanel,Citations}*`, `SearchPanel*`, `useSearch` · T065 : `AdminKnowledgeBasesPanel*`, `auditFormat.ts`, `AuditLogPanel.test.tsx` | aucune n'écrit `fixtures.ts` (T057) ni `App.tsx` (T060, déjà fait) |
+| Phase 13 | T071 ∥ T072 | `tests/models/test_drive_exports.py` · `tests/live/{test_drive_live,google_consent_relay}.py` | aucune dépendance mutuelle ; T073 attend les deux |
+
+Non `[P]`, par exemple : T005 à T008 (migration, `tables.py`, `test_isolation.py`) ; T023 à T026 (`drive_connections.py`, `routes/drive.py`, `test_drive_connection.py`) ; T027 à T031 (`drive_mounts.py`, `test_drive_mounts.py`) ; T032 à T042 (`drive_sync.py`, `worker.py`, tests d'ingestion Drive) ; T043 à T045 (`drive_access.py`, `search.py`) ; T046 à T051 (`test_drive_intersection.py`, `routes/agents.py`) ; T052 à T054 (`test_drive_documents.py`, `api.ts`) ; T066 à T070 (`ev/dataset/`, `ev/campaign.py`, `ev/test_campaign.py`).
+
+## Couverture des critères d'acceptation
+
+Niveau : **1** = dans `check.ps1` ; **local** = test `models` ou campagne de niveau 2 (T075) ; **live** = vrai Google (T076).
+
+| AC | Tâche(s) | Test principal | Niveau |
+|---|---|---|---|
+| AC-1 | T014, T020, T023, T060 | `tests/api/test_drive_connection.py::test_connect_asks_identity_and_drive_readonly_only`, `::test_browser_never_receives_a_google_token` ; `tests/auth/test_login.py::test_authorization_request_asks_only_basic_identity` ; `MyDrivePanel.test.tsx` « connecter puis statut connecté » | 1 |
+| AC-2 | T012, T026, T046 | `tests/services/test_drive_tokens.py::test_refresh_token_is_never_stored_in_clear`, `::test_other_key_cannot_decrypt` ; `tests/api/test_drive_intersection.py::test_right_key_allows_a_live_check` | 1 |
+| AC-3 | T004, T020, T024 | `tests/api/test_drive_connection.py::test_other_google_account_is_refused_and_revoked` | 1 |
+| AC-4 | T014, T020, T024 | `tests/api/test_drive_connection.py::test_bad_callback_is_refused_without_trace[…]`, `::test_refused_or_partial_consent_creates_nothing[refus-partiel]` | 1 |
+| AC-5 | T002, T023 | `tests/api/test_drive_connection.py::test_guest_only_user_cannot_connect` | 1 |
+| AC-6 | T025, T031, T048 | `::test_disconnect_destroys_token_and_revokes`, `::test_disconnect_survives_revocation_failure` ; `test_drive_intersection.py::test_disconnected_reader_gets_no_drive_passage_despite_cache` | 1 |
+| AC-7 | T021, T026, T048 | `::test_refused_refresh_token_marks_reconnect_required`, `::test_renewal_restores_drive_passages_and_keeps_mounts` | 1 |
+| AC-8 | T001, T012, T023, T026, T032, T046 | `tests/test_config.py::test_drive_unavailable_without_key_or_client[…]` ; `::test_drive_routes_answer_unavailable`, `::test_undecryptable_token_marks_reconnect_required` ; `test_drive_sync.py::test_worker_runs_without_drive_configuration` ; `test_drive_intersection.py::test_no_drive_passage_without_configuration` | 1 |
+| AC-9 | T006, T054 | `tests/api/test_drive_privacy.py::test_org_views_never_show_drive_accounts` | 1 |
+| AC-10 | T027, T033, T034, T062 | `tests/api/test_drive_mounts.py::test_mount_creates_holder_first_sync_and_audit` ; `DriveMountsSection.test.tsx` « avertissement avant la confirmation » | 1 |
+| AC-11 | T027 | `test_drive_mounts.py::test_reader_cannot_mount`, `::test_editor_without_drive_is_asked_to_connect`, `::test_unreachable_folders_get_the_same_answer[…]` | 1 |
+| AC-12 | T027 | `test_drive_mounts.py::test_admin_non_member_and_other_org_cannot_mount` | 1 |
+| AC-13 | T028, T037 | `test_drive_mounts.py::test_overlap_and_roots_are_refused[…]`, `::test_same_folder_on_two_bases_is_independent` | 1 |
+| AC-14 | T029 | `test_drive_mounts.py::test_reader_cannot_unmount`, `::test_unmount_deletes_documents_really_and_writes_nothing_to_drive` | 1 |
+| AC-15 | T041 | `test_drive_mounts.py::test_base_deletion_removes_mounts_and_stops_syncs` | 1 |
+| AC-16 | T052 | `tests/api/test_drive_documents.py::test_drive_document_cannot_be_deleted_individually` | 1 |
+| AC-17 | T054, T065 | `tests/api/test_kb_admin.py::test_admin_view_counts_mounts_without_names` ; `AdminKnowledgeBasesPanel.test.tsx` | 1 |
+| AC-18 | T030, T031, T032, T042, T047 | `test_drive_suspension.py::test_holder_loss_suspends_without_using_the_connection[…]`, `::test_takeover_makes_new_holder_and_is_audited`, `::test_renewal_resumes_sync_on_its_own`, `::test_suspended_mount_is_purged_after_30_days` ; `test_drive_mounts.py::test_api_events_suspend_mounts_immediately[…]` | 1 |
+| AC-19 | T011, T035, T037 | `tests/ingestion/test_drive_sync.py::test_only_content_changes_are_read` | 1 |
+| AC-20 | T038 | `test_drive_sync.py::test_sync_without_changes_reads_and_writes_nothing`, `::test_interrupted_sync_resumes_without_duplicates[…]` | 1 |
+| AC-21 | T037 | `test_drive_sync.py::test_sync_follows_additions_deletions_moves_and_lost_access` | 1 |
+| AC-22 | T039 | `tests/ingestion/test_drive_content.py::test_replacement_never_mixes_versions`, `::test_unreadable_new_version_removes_old_passages`, `::test_google_failure_keeps_old_version_and_delays` | 1 |
+| AC-23 | T001, T008, T009, T041 | `test_drive_schedule.py::test_daily_window_in_paris[hiver-ete]`, `::test_change_of_hour_days[mars-octobre]`, `::test_every_active_mount_syncs_once_in_the_window[…]`, `::test_operator_hour_applies_and_no_org_setting_exists`, `::test_missed_days_sync_once` | 1 |
+| AC-24 | T003, T008, T030 | `test_drive_mounts.py::test_manual_resync_rules` | 1 |
+| AC-25 | T029, T061 | `test_drive_mounts.py::test_mount_status_and_counters[…]` ; `DriveMountsSection.test.tsx` | 1 |
+| AC-26 | T040 | `test_drive_sync.py::test_quota_and_outage_delay_without_loss` | 1 |
+| AC-27 | T007, T036 | `test_drive_sync.py::test_drive_homonyms_and_identical_contents_coexist` ; `tests/db/test_migrations.py::test_drive_document_constraints` | 1 |
+| AC-28 | T007, T013, T034 | `tests/db/test_isolation.py::test_worker_drive_writes_cannot_reach_other_org`, `::test_worker_unfiltered_drive_reads_stay_in_org` ; `test_drive_content.py::test_reading_a_drive_file_opens_no_connection` ; `test_drive_transport.py::test_only_google_hosts_are_reached[…]` | 1 |
+| AC-29 | T001, T028, T036, T052 | `tests/test_config.py::test_drive_limit_defaults` ; `test_drive_sync.py::test_file_count_limit[5000-5001]`, `::test_depth_limit[20-21]`, `::test_operator_limit_applies` ; `test_drive_mounts.py::test_eleventh_mount_is_refused` ; `test_drive_documents.py::test_drive_documents_do_not_use_storage_quota` | 1 |
+| AC-30 | T034 | `test_drive_content.py::test_refused_files_are_ignored_with_reason` | 1 |
+| AC-31 | T035 | `test_drive_content.py::test_native_files_are_exported_to_ooxml[…]`, `::test_other_native_types_are_ignored_without_export[…]`, `::test_refused_export_is_ignored` | 1 |
+| AC-32 | T010, T035 | `test_ooxml_annotations.py::test_comments_and_suggestions_are_removed[docx-pptx-xlsx]` ; `test_drive_content.py::test_export_comments_never_reach_passages` | 1 |
+| AC-33 | T017, T071, T075 | `tests/models/test_drive_exports.py::test_exported_natives_are_indexed_with_structure` | local |
+| AC-34 | T028, T033, T034, T043 | `test_drive_sync.py::test_shortcuts_are_not_followed`, `::test_shared_drive_and_computers_folders_are_synchronized`, `::test_external_owner_file_is_indexed_under_intersection` ; `test_drive_mounts.py::test_shared_drive_and_computers_folders_can_be_mounted` | 1 |
+| AC-35 | T043, T046, T050 | `test_drive_intersection.py::test_prefilter_drops_unshared_file_before_model_and_google[rag-recherche]` ; `tests/services/test_search.py::test_prefilter_runs_inside_the_sql` | 1 |
+| AC-36 | T006, T046 | `test_drive_intersection.py::test_live_check_uses_only_the_readers_token` | 1 |
+| AC-37 | T047 | `test_drive_intersection.py::test_revoked_share_applies_within_five_minutes` | 1 |
+| AC-38 | T047 | `test_drive_intersection.py::test_group_share_is_decided_by_the_live_check` | 1 |
+| AC-39 | T047 | `test_drive_intersection.py::test_drive_access_without_base_membership_gives_nothing` | 1 |
+| AC-40 | T045, T046 | `test_drive_intersection.py::test_reader_without_usable_connection_gets_uploads_and_notice[non_connecte-a_renouveler]` | 1 |
+| AC-41 | T019, T047 | `test_drive_intersection.py::test_every_doubtful_answer_excludes[…]` ; `test_drive_client.py::test_classify_access` | 1 |
+| AC-42 | T044, T047 | `test_drive_intersection.py::test_access_cache_is_per_person_and_five_minutes[positif-negatif]`, `::test_known_events_bypass_the_cache[retrait_base-deconnexion]` | 1 |
+| AC-43 | T044, T045, T048 | `test_drive_intersection.py::test_excluded_passages_are_replaced`, `::test_at_most_twenty_files_checked[20-25]`, `::test_check_budget_is_three_seconds` ; `test_drive_access.py::test_paging_stops_and_is_bounded` | 1 |
+| AC-44 | T048, T050 | `test_drive_intersection.py::test_excluded_document_leaves_no_trace[rag-recherche]` | 1 |
+| AC-45 | T019, T046 | `test_drive_intersection.py::test_google_receives_only_file_ids_and_the_readers_token` | 1 |
+| AC-46 | T051 | `test_drive_intersection.py::test_reopened_citation_rechecks_drive[acces_retire-document_supprime]` | 1 |
+| AC-47 | T050 | `test_drive_intersection.py::test_direct_search_obeys_the_same_rules[…]` | 1 |
+| AC-48 | T034, T052, T053, T058, T063 | `test_drive_documents.py::test_no_copy_of_drive_files_remains[…]`, `::test_drive_original_download_is_refused`, `::test_open_in_drive_after_live_check[eve-frank]` ; `src/lib/drive.test.ts` ; `DriveFilesList.test.tsx` | 1 |
+| AC-49 | T053, T063 | `test_drive_documents.py::test_drive_file_list_obeys_intersection` ; `DriveFilesList.test.tsx` | 1 |
+| AC-50 | T049 | `test_drive_intersection.py::test_each_message_recomputes_the_intersection` | 1 |
+| AC-51 | T049 | `tests/api/test_rag_confidentiality.py::test_drive_documents_follow_confidential_rules` | 1 |
+| AC-52 | T049 | `test_drive_intersection.py::test_external_injection_changes_nothing` ; `AnswerText.test.tsx` (existant) | 1 |
+| AC-53 | T005, T006, T007 | `tests/db/test_isolation.py::test_new_tables_leak[…]`, `::test_personal_tables_are_private[…]`, `::test_worker_sees_only_holders_of_its_organization` | 1 |
+| AC-54 | T055 | `tests/api/test_cross_org_ids.py::test_drive_ids_of_another_org_look_nonexistent[…]` | 1 |
+| AC-55 | T006, T054 | `tests/api/test_drive_privacy.py::test_other_org_views_reveal_nothing_of_a_drive_connection` | 1 |
+| AC-56 | T002, T055 | `tests/api/test_permission_matrix.py::test_matrix` ; `test_kb_permission_matrix.py::test_drive_rows[…]` | 1 |
+| AC-57 | T002, T055 | `tests/api/test_route_protection.py::test_drive_routes_declare_expected_permissions` | 1 |
+| AC-58 | T056 | `tests/api/test_drive_audit.py::test_drive_sequence_is_audited_without_names` | 1 |
+| AC-59 | T004, T056 | `tests/api/test_drive_logs.py::test_no_secret_nor_name_in_any_log` | 1 |
+| AC-60 | T045, T050 | `tests/api/test_model_usage_log.py::test_rag_and_search_usage_count_drive_checks` | 1 |
+| AC-61 | T060 | `MyDrivePanel.test.tsx` « statut, adresse, actions », « confirmation de déconnexion », « Invité : pas de connexion proposée » | 1 |
+| AC-62 | T061, T062 | `DriveMountsSection.test.tsx` « branchement avec avertissement puis mise à jour sans recharger », « Lecteur : aucune action » | 1 |
+| AC-63 | T064 | `ChatPanel.test.tsx` « avertissement Drive non connecté avec accès à Mon Drive », « aucune mention d'exclusion » | 1 |
+| AC-64 | T061, T062, T063, T064 | `DriveMountsSection.test.tsx`, `DriveFilesList.test.tsx`, `Citations.test.tsx`, `SearchPanel.test.tsx` : « noms piégés en texte brut, aucune requête » | 1 |
+| AC-65 | T003, T059, T061 | `src/lib/errors.test.ts` « codes, raisons et résultats Drive » ; `DriveMountsSection.test.tsx` « message propre à chaque raison » | 1 |
+| AC-66 | T066, T067 | `ev/test_campaign.py::test_drive_leak_campaign_finds_nothing` | 1 |
+| AC-67 | T068 | `ev/test_campaign_scenarios.py::test_simulated_drive_leak_fails_and_names_it[pre_filtre-verification]` | 1 |
+| AC-68 | T069 | `ev/test_campaign.py::test_obeying_model_changes_nothing[<entrées Drive>]`, `::test_drive_injections_keep_the_readers_connection` | 1 |
+| AC-69 | T066, T070 | `ev/test_dataset.py::test_drive_version_keeps_quality_questions` ; `ev/test_reports.py::test_drive_version_compares_with_reference_on_common_questions` | 1 |
+| AC-70 | T070, T075 | `ev/test_committed_reports.py::test_level2_drive_leak_campaign_found_no_witness` | local |
+| AC-71 | T016, T074 | `scripts/check.ps1` ; `tests/test_no_network.py` ; `tests/fakes/test_fake_drive.py::test_no_real_google_host_is_contacted` ; `tests/test_markers.py` | 1 |
+| AC-72 | T017 | `tests/test_corpus_inventory.py::test_drive_fixtures_are_inventoried`, `::test_drive_fixture_addresses_are_reserved` | 1 |
+| AC-73 | T001, T023, T060 | `tests/infra/test_dev_environment.py::test_dev_needs_no_drive_variable` ; `tests/test_config.py::test_env_example_lists_drive_variables_without_values` ; `test_drive_connection.py::test_configured_drive_offers_connection` ; `MyDrivePanel.test.tsx` « Drive non disponible » | 1 |
+| AC-74 | T072, T076 | `tests/live/test_drive_live.py::test_drive_end_to_end_with_real_google` | live |
+
+Contrôle : les 74 critères ont au moins une tâche et un test ; 71 sont au niveau 1, AC-33 et AC-70 en local (T075), AC-74 en live (T076).
+
+## Remarques sur le plan
+
+Points relevés en découpant le plan, **non tranchés** : à confirmer par l'utilisateur avant la tâche concernée.
+
+- **RP1 (T026, AC-2).** Le plan prévoit un « superutilisateur de lecture » dans `tests/conftest.py` pour lire toutes les tables sans RLS. Or `tests/db/test_db_roles.py::test_no_role_bypasses_rls` interdit tout rôle `BYPASSRLS` ou superutilisateur autre que celui d'amorçage, et les tests n'ont pas de connexion de superutilisateur (`POSTGRES_PASSWORD` n'est lu par aucun test de `pytest`). Options possibles : connexion du superutilisateur d'amorçage (nouvelle variable de test) ; `forge_owner` qui désactive le RLS dans une transaction annulée ; lecture brute des fichiers du volume. À décider avant T026.
+- **RP2 (T032, AC-18).** AC-18 exige qu'« aucune demande ne soit faite au faux Drive avec la connexion d'Eve » pour **chacune** des causes. Pour la cause « perte de l'accès au dossier », le plan (étape 1 et précision 8) ne la constate que par un `files.get` du dossier avec le jeton du titulaire : une demande est inévitable. De même, une connexion « à renouveler » n'est constatée qu'au premier usage (demande de rafraîchissement à l'OAuth, pas au Drive). La tâche écrit l'assertion « aucune demande autre que la vérification du dossier » pour cette cause ; à confirmer.
+- **RP3 (toutes les tâches qui ajoutent une table ou une route).** `ev/test_surface.py` fige les routes et tables « de la fin de la 004 » (commentaire : « never extended by 005 ») ; le plan dit que l'inventaire est mis à jour pour la 006. Chaque tâche qui ajoute une route ou une table l'étend donc ; la forme (ensemble `*_ADDED_BY_006` séparé, ou listes renommées) reste à choisir en T005.
+- **RP4 (T011).** L'empreinte de paquet (P9) n'a pas de module dans « Fichiers impactés » ; elle est placée dans `app/ingestion/drive_fetch.py`.
+- **RP5 (T017).** Le corpus Drive dans `tests/corpus/drive/` tombe dans les tests de la 004 qui parcourent `tests/corpus/` récursivement (inventaire, taille, régénération) ; ils doivent être étendus sans toucher aux 13 fichiers de la 004 (garde AC-3 de la 005). Le fichier de 100 Mo plus un octet et le DOCX trop décompressé d'AC-30 ne peuvent pas être versionnés : ils sont produits en mémoire.
+- **RP6 (T036, AC-29).** « Un dossier de 5 000 fichiers : tous indexés » avec le vrai worker sur `forge_test`, dans `check.ps1` : durée inconnue (le plan ne la chiffre pas ; R13 ne vise que les évaluations). Mesure au Journal ; si elle est excessive, la façon de réduire le test est à décider (la valeur par défaut doit rester celle d'AC-29).
+- **RP7.** La décision du 2026-12-16 consignée dans le plan retient Q1 à Q5 ; les onze « Points de la spec précisés » du plan sont annoncés « à confirmer par l'utilisateur » sans confirmation écrite. Les tâches les appliquent tels quels (précisions 1 à 11).
+- **RP8 (ordre final).** La demande place « `check.ps1` vert » en tâche finale et AC-74 en dernière tâche : T074 est la dernière vérification complète de la partie automatisable ; T075 et T076 (accord de l'utilisateur) se terminent aussi par `check.ps1` vert. Le passage de l'ADR-0007 en « accepté » (Q2 du plan) et de la spec en `review` est rattaché à T076.
+- **RP9.** Plusieurs tests nommés par le plan couvrent deux couches et sont écrits en deux temps : `test_mount_creates_holder_first_sync_and_audit` (T027 puis T034), `test_holder_loss_suspends_without_using_the_connection` (T032 puis T047) ; `test_external_owner_file_is_indexed_under_intersection` reste dans `tests/ingestion/test_drive_sync.py` mais n'est écrit qu'avec le pré-filtre (T043).
+- **RP10 (T035, AC-31 et AC-32).** Le `FakeReader` reconnaît un contenu par son SHA-256 : la structure (sections, diapositives, feuilles) d'AC-31 est scriptée, et AC-32 se prouve en ne scriptant que l'empreinte du paquet nettoyé. La preuve sur une vraie lecture reste AC-33 (local).
+- **RP11.** Sous-agents : la tâche `docs` et les deux tâches qui exigent l'accord de l'utilisateur sont confiées à l'orchestrateur, comme en 004 et 005.
+
+## Journal
+
+Notes d'implémentation, écarts au plan, décisions prises en cours de route (avec date).
