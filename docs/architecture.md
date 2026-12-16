@@ -283,7 +283,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Lecture des documents (Docling + OCR) | D7 | 004 | **fait (004)** |
 | Embeddings bge-m3 locaux, pgvector | D5, D8 | 004 | **fait (004)** : service d'embeddings, seul détenteur de bge-m3 (ADR-0005, décision 6) |
 | RAG v1 avec citations | D9, D10 | 004 | **fait (004)** : recherche dense seule, découpage structuré |
-| Évaluations, tests de fuite et d'injection | D13 | 005 | **en cours (005)** : outil de test hors plateforme (ADR-0006) |
+| Évaluations, tests de fuite et d'injection | D13 | 005 | **fait (005)** : outil de test hors plateforme (ADR-0006), référence enregistrée le 2026-12-16 |
 | Connecteur Drive, synchro quotidienne, intersection des droits | D4, D6 | 006 | à faire |
 | Recherche hybride, reranking, contextualisation | D8, D9 | 007 | à faire |
 | Agent RAG (graphe fixe) et Agent Analyste (deepagents) | D10 | 008 | à faire |
