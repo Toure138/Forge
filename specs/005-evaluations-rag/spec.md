@@ -1,7 +1,7 @@
 ---
 id: "005"
 title: Évaluations du RAG — jeu de référence, métriques, campagnes de fuite et d'injection
-status: review  # draft → planned → ready → in-progress → review → done
+status: done  # draft → planned → ready → in-progress → review → done
 created: 2026-12-10
 owner: utilisateur
 ---
