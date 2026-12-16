@@ -93,6 +93,14 @@ class ReconnectRequired(Exception):
         super().__init__()
 
 
+class ConnectionGone(Exception):
+    """The connection was disconnected while (or before) a token was asked for it: it serves
+    nobody any more. Closed: it carries nothing."""
+
+    def __init__(self) -> None:
+        super().__init__()
+
+
 @dataclass(frozen=True)
 class _Held:
     connection_id: UUID
@@ -105,13 +113,19 @@ class AccessTokens:
     a new connection (renewal, another grant) never gets the token of the old one. A token is
     served while it stays valid at least `MIN_VALIDITY` more (injected clock), and renewed
     otherwise. Google unreachable is the `DriveError` of `DriveOAuth.refresh` (« Drive
-    unreachable »); `invalid_grant` is `ReconnectRequired`, and the token is dropped."""
+    unreachable »); `invalid_grant` is `ReconnectRequired`, and the token is dropped.
+
+    After `disconnect`, a `connection_id` never gets a token again (`ConnectionGone`), not even
+    the one a renewal in progress brings back, nor for a reader that read the row just before: the
+    identifiers are never reused, so remembering them is enough (a few bytes per
+    disconnection, for the life of the process)."""
 
     def __init__(self, oauth: "DriveOAuth", clock: Clock) -> None:
         self.oauth = oauth
         self._clock = clock
         self._held: dict[UUID, _Held] = {}
         self._locks: dict[UUID, asyncio.Lock] = {}
+        self._gone: set[UUID] = set()  # connection ids disconnected in this process
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(<{len(self._held)} tokens hidden>)"
@@ -120,14 +134,29 @@ class AccessTokens:
         return user_id in self._held
 
     def remember(self, user_id: UUID, connection_id: UUID, access: AccessToken) -> None:
-        """Keep the first access token of a new connection (given at the exchange)."""
-        self._held[user_id] = _Held(connection_id, access)
+        """Keep the first access token of a new connection (given at the exchange), unless it was
+        disconnected meanwhile."""
+        if connection_id not in self._gone:
+            self._held[user_id] = _Held(connection_id, access)
 
     def forget(self, user_id: UUID) -> None:
-        """Drop the user's token (disconnection, connection « to be renewed »)."""
+        """Drop the user's token (connection « to be renewed », token refused by Drive)."""
         self._held.pop(user_id, None)
 
+    def disconnect(self, user_id: UUID, connection_id: UUID) -> None:
+        """The connection no longer exists (its row is deleted and committed): drop its token and
+        never give nor keep another one for it (FR-9)."""
+        self._gone.add(connection_id)
+        held = self._held.get(user_id)
+        if held is not None and held.connection_id == connection_id:
+            self.forget(user_id)
+
+    def _check_not_gone(self, connection_id: UUID) -> None:
+        if connection_id in self._gone:
+            raise ConnectionGone()
+
     def _usable(self, user_id: UUID, connection_id: UUID) -> str | None:
+        self._check_not_gone(connection_id)
         held = self._held.get(user_id)
         if held is None:
             return None
@@ -140,7 +169,7 @@ class AccessTokens:
 
     async def get(self, user_id: UUID, connection_id: UUID, refresh_token: str) -> str:
         """A valid access token of the connection `connection_id` of `user_id`, renewed with
-        `refresh_token` when needed."""
+        `refresh_token` when needed. `ConnectionGone` once it is disconnected."""
         token = self._usable(user_id, connection_id)
         if token is not None:
             return token
@@ -152,7 +181,9 @@ class AccessTokens:
             try:
                 access = await self.oauth.refresh(refresh_token)
             except InvalidGrant:
+                self._check_not_gone(connection_id)  # revoked by the disconnection itself
                 self.forget(user_id)
                 raise ReconnectRequired() from None
+            self._check_not_gone(connection_id)  # disconnected while Google answered
             self.remember(user_id, connection_id, access)
             return access.token

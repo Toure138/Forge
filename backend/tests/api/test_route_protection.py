@@ -366,6 +366,9 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/knowledge-bases/{kb_id}/documents"),  # a document, never the catalog
         ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"),
         ("POST", "/api/knowledge-bases/search"),  # reads passages, writes the usage log only
+        # spec 006: the person's own Drive connection, never the catalog
+        ("POST", "/api/drive/authorizations"),
+        ("DELETE", "/api/drive/connection"),
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")

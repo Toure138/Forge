@@ -7,8 +7,8 @@ Cloud Logging in the target (ADR-0002 D14).
 `security_event` has a closed signature (name, user id, organization id, reason), and names and
 reasons come from closed lists: a token, a cookie, a code or an email cannot be passed by mistake.
 
-`RedactQueryFilter` hides the query string of `/api/auth/*` in uvicorn's access log (the callback
-URL carries Google's `code` and the `state`). `create_app` installs it.
+`RedactQueryFilter` hides the query string of `/api/auth/*` and `/api/drive/*` in uvicorn's access
+log (the callback URLs carry Google's `code` and the `state`). `create_app` installs it.
 
 `SecretRedactionFilter` (spec 003, FR-27, defence in depth) replaces every configured secret of
 `Settings` (the providers' keys, Google's client secret, the encryption key of the Drive tokens)
@@ -114,11 +114,13 @@ def security_event(
     )
 
 
-_AUTH_QUERY = re.compile(r"^(/api/auth/[^?\s]*)\?\S*$")
+_AUTH_QUERY = re.compile(r"^(/api/(?:auth|drive)/[^?\s]*)\?\S*$")
 
 
 class RedactQueryFilter(logging.Filter):
-    """Replace the query string of `/api/auth/*` paths in access-log records by `?[redacted]`."""
+    """Replace the query string of `/api/auth/*` and `/api/drive/*` paths in access-log records by
+    `?[redacted]`: Google's `code` and the `state` of both callbacks, the folder identifiers of
+    the Drive picker (spec 006)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple):

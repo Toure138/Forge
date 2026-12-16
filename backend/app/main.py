@@ -15,6 +15,7 @@ from app.api.routes import (
     auth,
     conversations,
     documents,
+    drive,
     health,
     invitations,
     knowledge_bases,
@@ -33,8 +34,10 @@ from app.core.llm.factory import ModelFactory
 from app.core.security_log import RedactQueryFilter, install_secret_redaction
 from app.db.engine import create_engine
 from app.drive.log import warn_if_drive_unavailable
+from app.drive.transport import GoogleOnlyTransport
 from app.ingestion.embedder import Embedder
 from app.ingestion.embedding_service import EmbeddingClient
+from app.services.drive_connections import DriveConnections
 from app.services.storage import OriginalStore
 
 GOOGLE_TIMEOUT = httpx.Timeout(10.0)
@@ -42,7 +45,8 @@ GOOGLE_TIMEOUT = httpx.Timeout(10.0)
 
 def install_access_log_redaction() -> None:
     """uvicorn's access log would print `/api/auth/callback?code=…&state=…`: hide the query string
-    of `/api/auth/*` (FR-41). Idempotent; done at startup, after uvicorn configured its loggers."""
+    of `/api/auth/*` (FR-41) and `/api/drive/*` (spec 006). Idempotent; done at startup, after
+    uvicorn configured its loggers."""
     access_logger = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, RedactQueryFilter) for f in access_logger.filters):
         access_logger.addFilter(RedactQueryFilter())
@@ -82,9 +86,10 @@ def create_app(
 
     `app.state` holds `settings`, `catalog`, `clock`, `http_transport`, `store` and `embedder` from
     creation,
-    and `engine`, `identity_provider` (Google, through an `httpx.AsyncClient` on `http_transport`)
-    and `registry` while the lifespan runs. No model is built at startup: the registry builds each
-    one on first use; the lifespan purges the old staging files of the store (plan P3).
+    and `engine`, `identity_provider` (Google, through an `httpx.AsyncClient` on `http_transport`),
+    `drive` (everyone's Drive connection, spec 006, through its own client limited to Google's
+    hosts) and `registry` while the lifespan runs. No model is built at startup: the registry
+    builds each one on first use; the lifespan purges the old staging files of the store (plan P3).
     """
     settings = settings or get_settings()
     catalog = catalog or PLATFORM_CATALOG
@@ -103,11 +108,19 @@ def create_app(
         await anyio.to_thread.run_sync(app.state.store.purge_staging, app.state.clock.now())
         app.state.engine = create_engine(settings)
         google_http = httpx.AsyncClient(transport=http_transport, timeout=GOOGLE_TIMEOUT)
+        drive_http = httpx.AsyncClient(
+            transport=GoogleOnlyTransport(http_transport),
+            timeout=httpx.Timeout(settings.drive_request_timeout_seconds),
+        )
         try:
+            app.state.drive = DriveConnections(
+                app.state.engine, settings, drive_http, app.state.clock
+            )
             app.state.identity_provider = GoogleOIDCProvider(settings, google_http, app.state.clock)
             app.state.registry = AgentRegistry(model_factory)
             yield
         finally:
+            await drive_http.aclose()
             await google_http.aclose()
             await app.state.engine.dispose()
 
@@ -145,6 +158,7 @@ def create_app(
     app.include_router(search.router, prefix="/api")
     app.include_router(knowledge_bases.router, prefix="/api")
     app.include_router(documents.router, prefix="/api")
+    app.include_router(drive.router, prefix="/api")
     return app
 
 

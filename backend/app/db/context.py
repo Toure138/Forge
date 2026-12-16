@@ -126,6 +126,16 @@ async def request_transaction(engine: AsyncEngine) -> AsyncIterator[RequestDb]:
 
 
 @asynccontextmanager
+async def user_transaction(engine: AsyncEngine, principal: "Principal") -> AsyncIterator[RequestDb]:
+    """A short transaction of its own on the person's own data (spec 006: their Drive connection,
+    written after Google answered), outside the request's, long committed: the user is set as in
+    a request, with no organization. COMMIT at the end, ROLLBACK on exception."""
+    async with request_transaction(engine) as db:
+        await db.set_user(principal.user_id, principal.email_normalized)
+        yield db
+
+
+@asynccontextmanager
 async def organization_transaction(
     engine: AsyncEngine, principal: "Principal", organization_id: UUID
 ) -> AsyncIterator[RequestDb]:
@@ -133,8 +143,7 @@ async def organization_transaction(
     AFTER the model answered, when the request's transaction is long committed). The context is
     set as in a request (`app.user_id`, `app.user_email`, `app.organization_id`, transaction-
     local): COMMIT at the end, ROLLBACK on exception."""
-    async with request_transaction(engine) as db:
-        await db.set_user(principal.user_id, principal.email_normalized)
+    async with user_transaction(engine, principal) as db:
         await db.set_organization(organization_id)
         yield db
 

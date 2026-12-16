@@ -13,7 +13,9 @@ import asyncio
 import socket
 import sys
 import tempfile
-from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+import time
+import uuid
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any
@@ -230,6 +232,103 @@ def create_test_worker_engine(**options: Any) -> AsyncEngine:
     RLS, every query under the organization of its job), built like the API's."""
     url = database_url_from_env("TEST_DATABASE_WORKER_URL")
     return create_engine(Settings(_env_file=None, database_url=url), **options)
+
+
+# --- Every row of the database, without any role that bypasses RLS (spec 006, AC-2, RP1) ---
+
+# Alembic's own table (one row, the schema's revision): neither forge_app nor forge_worker may read
+# it. It has no RLS: its owner, `forge_owner`, reads it whole (`read_migration_tool_tables`).
+MIGRATION_TOOL_TABLES = frozenset({"alembic_version"})
+
+Context = tuple[uuid.UUID | None, str | None, uuid.UUID | None]  # user id, email, organization
+RowsByTable = dict[str, dict[str, str]]  # table -> {position of the row (ctid): its text}
+
+
+def read_every_context(contexts: Iterable[Context]) -> RowsByTable:
+    """The rows that `forge_app`, then `forge_worker`, see without any filter under each of
+    `contexts`, put together by position. A `bytea` value is in hexadecimal in the text of a row.
+    A table that neither role may read is absent from the result."""
+    contexts = list(contexts)
+    found: RowsByTable = {}
+    for variable in ("TEST_DATABASE_URL", "TEST_DATABASE_WORKER_URL"):
+        with connect_test_database(variable) as conn:
+            names = conn.execute(
+                "SELECT c.relname FROM pg_class c WHERE c.relkind IN ('r', 'p')"
+                " AND c.relnamespace = 'public'::regnamespace"
+                " AND has_table_privilege(c.oid, 'SELECT') ORDER BY c.relname"
+            ).fetchall()
+            conn.commit()
+            for user_id, email, organization_id in contexts:
+                for setting, value in (
+                    ("app.user_id", user_id),
+                    ("app.user_email", email),
+                    ("app.organization_id", organization_id),
+                ):
+                    if value is not None:
+                        conn.execute("SELECT set_config(%s, %s, true)", (setting, str(value)))
+                for (name,) in names:
+                    query = sql.SQL("SELECT t.ctid::text, t::text FROM {} t")
+                    rows = conn.execute(query.format(sql.Identifier(name))).fetchall()
+                    found.setdefault(name, {}).update(dict(rows))
+                conn.commit()
+    return found
+
+
+def read_migration_tool_tables() -> RowsByTable:
+    """The rows of `MIGRATION_TOOL_TABLES`, as their owner `forge_owner`."""
+    with connect_test_database("TEST_DATABASE_OWNER_URL") as conn:
+        return {
+            name: dict(
+                conn.execute(
+                    sql.SQL("SELECT t.ctid::text, t::text FROM {} t").format(sql.Identifier(name))
+                ).fetchall()
+            )
+            for name in MIGRATION_TOOL_TABLES
+        }
+
+
+def live_row_counts(*open_connections: psycopg.Connection) -> dict[str, int]:
+    """The live rows of each table, seen by anybody or not, as Postgres counts them: ANALYZE as
+    `forge_owner` (it reads every page of tables this small, so the count is exact), then
+    `pg_stat_user_tables.n_live_tup`. Another session may still hold counts of its past writes,
+    which would be added after the ANALYZE: the test's `open_connections` hand theirs over first,
+    and every other session of the platform's roles must be closed (checked, 10 s at most)."""
+    for connection in open_connections:
+        connection.execute("SELECT pg_stat_force_next_flush()")
+        connection.commit()
+    kept = [connection.info.backend_pid for connection in open_connections]
+    with connect_test_database("TEST_DATABASE_OWNER_URL") as conn:
+        conn.autocommit = True
+        deadline = time.monotonic() + 10
+        while others := conn.execute(
+            "SELECT count(*) FROM pg_stat_activity a JOIN pg_roles r ON r.oid = a.usesysid"
+            " WHERE a.datname = current_database() AND r.rolname LIKE 'forge%%'"
+            " AND a.pid <> pg_backend_pid() AND a.pid <> ALL (%s)",
+            (kept,),
+        ).fetchone():
+            if others[0] == 0:
+                break
+            if time.monotonic() > deadline:
+                pytest.fail(f"{others[0]} other session(s) on forge_test: counts not exact")
+            time.sleep(0.05)
+        names = conn.execute(
+            "SELECT relname FROM pg_stat_user_tables WHERE schemaname = 'public'"
+        ).fetchall()
+        for (name,) in names:
+            conn.execute(sql.SQL("ANALYZE {}").format(sql.Identifier(name)))
+        counts = conn.execute(
+            "SELECT relname, n_live_tup FROM pg_stat_user_tables WHERE schemaname = 'public'"
+        ).fetchall()
+    return {name: count for name, count in counts}
+
+
+def unseen_rows(found: RowsByTable, live: Mapping[str, int]) -> dict[str, tuple[int, int]]:
+    """{table: (rows read, live rows)} wherever both differ: what a reading did not see."""
+    return {
+        name: (len(found.get(name, {})), count)
+        for name, count in live.items()
+        if len(found.get(name, {})) != count
+    }
 
 
 RequestDbFactory = Callable[[], AbstractAsyncContextManager[RequestDb]]

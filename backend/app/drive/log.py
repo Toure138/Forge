@@ -56,6 +56,7 @@ DriveOperation = Literal[
     "files.media",
     "changes.getStartPageToken",
     "changes.list",
+    "drives.list",
     "permissions.list",
     "oauth.token",
     "oauth.revoke",

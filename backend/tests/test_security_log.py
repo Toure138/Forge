@@ -203,6 +203,23 @@ def test_redact_filter_masks_auth_query_strings() -> None:
         assert f"GET {path} HTTP" in untouched.getMessage()
 
 
+def test_redact_filter_masks_drive_query_strings() -> None:
+    """Spec 006 (FR-5, FR-58): Google's answer to the Drive authorization carries a code and the
+    `state`, and the folder picker a Drive identifier."""
+    for path, query in (
+        ("/api/drive/callback", "code=4%2F0Secret-code&state=the-state-value"),
+        ("/api/drive/folders", "location=folder&id=1Secret-folder-id"),
+    ):
+        record = access_record(f"{path}?{query}")
+        assert RedactQueryFilter().filter(record) is True
+        message = record.getMessage()
+        assert f"{path}?[redacted]" in message
+        assert "ecret-" not in message and "the-state-value" not in message
+    untouched = access_record("/api/drivex?code=1")
+    RedactQueryFilter().filter(untouched)
+    assert "GET /api/drivex?code=1 HTTP" in untouched.getMessage()
+
+
 def test_security_logger_name() -> None:
     assert security_log.logger.name == "forge.security"
 

@@ -249,35 +249,35 @@ Objectif : le client Drive v3, l'autorisation OAuth et les jetons d'accès en m�
 
 Objectif : le contrat complet de la 006, puis la connexion personnelle : départ, retour, refus, statut, déconnexion, « à renouveler », sélecteur de dossiers. Phase séquentielle : `app/services/drive_connections.py`, `app/api/routes/drive.py` et `tests/api/test_drive_connection.py` sont communs.
 
-- [ ] **T022** `backend` — Contrat : `app/schemas/drive.py` et types TS
+- [x] **T022** `backend` — Contrat : `app/schemas/drive.py` et types TS
   - Sous-agent : `backend-engineer` · Dépend de : T003 · Couvre : socle d'AC-48 (identifiant validé) et d'AC-65 (codes et raisons fermés) ; constitution VI ; plan « Schémas Pydantic »
   - Tests d'abord, dans `tests/test_drive_schemas.py` (créé) : `test_drive_id_pattern[valide-trop_court-barre-point_d_interrogation-deux_points-adresse_complete]` ; `test_mount_request_forbids_extra` ; `test_link_view_has_file_id_only_when_available` ; `test_closed_lists_match_the_plan` (statuts, raisons de suspension, limites, raisons d'ignorance, `DriveNotice`, résultats de `?drive=`).
   - Code : `app/schemas/drive.py` (créé) ; types correspondants dans `../frontend/src/lib/api.ts`.
   - Fichiers : `app/schemas/drive.py`, `tests/test_drive_schemas.py`, `../frontend/src/lib/api.ts`.
   - Fin : tests verts ; `pnpm typecheck` vert.
 
-- [ ] **T023** `backend` — Connexion nominale : départ, redirection, retour, statut
+- [x] **T023** `backend` — Connexion nominale : départ, redirection, retour, statut
   - Sous-agent : `backend-engineer` · Dépend de : T002, T021, T022 · Couvre : AC-1, AC-5, AC-8 (routes), AC-73 (volet API) ; FR-1, FR-2, FR-4, FR-6, FR-59 (données) ; plan « Connexion Drive »
   - Tests d'abord, dans `tests/api/test_drive_connection.py` (créé) : `test_connect_asks_identity_and_drive_readonly_only` (AC-1) ; `test_browser_never_receives_a_google_token` (aucune réponse, cookie ni redirection vers l'interface ne contient jeton ni code) ; `test_guest_only_user_cannot_connect` (AC-5 : refus journalisé, aucune requête au faux Google) ; `test_drive_routes_answer_unavailable` (AC-8 : 503 `drive_unavailable`) ; `test_configured_drive_offers_connection` (AC-73 : `can_connect`, `drive_available`) ; `test_connection_status_is_personal` (`connected` avec adresse, `not_connected`).
   - Code : `app/services/drive_connections.py` (créé ; demande liée à la session, à usage unique, 10 min, consommée avant tout appel à Google ; écriture de la connexion avec un nouveau `connection_id`) ; `app/api/routes/drive.py` (créé : `POST /drive/authorizations`, `GET /drive/authorize`, `GET /drive/callback`, `GET /drive/connection`) ; `app/main.py` (routeur, client Google partagé, `AccessTokens`) ; `tests/route_requests.py` ; `tests/api/test_route_protection.py` (inventaire) ; `ev/test_surface.py`.
   - Fichiers : `app/services/drive_connections.py`, `app/api/routes/drive.py`, `app/main.py`, `tests/api/test_drive_connection.py`, `tests/route_requests.py`, `tests/api/test_route_protection.py`, `ev/test_surface.py`.
   - Fin : tests verts ; balayages CSRF et anonyme verts sur les nouvelles routes.
 
-- [ ] **T024** `backend` — Retours refusés : autre compte, réponse forgée ou rejouée, refus, autorisation partielle
+- [x] **T024** `backend` — Retours refusés : autre compte, réponse forgée ou rejouée, refus, autorisation partielle
   - Sous-agent : `backend-engineer` · Dépend de : T023 · Couvre : AC-3, AC-4 ; FR-3, FR-4, FR-56 (journal de sécurité)
   - Tests d'abord, dans `tests/api/test_drive_connection.py` : `test_other_google_account_is_refused_and_revoked` (AC-3 : message explicite, rien de conservé, révocation reçue par le faux Google, `drive_wrong_account` sans jeton) ; `test_bad_callback_is_refused_without_trace[forge-rejeu-autre_session-perimee]` ; `test_refused_or_partial_consent_creates_nothing[refus-partiel]` (résultats `denied` et `partial`, distincts) ; `test_admin_policy_gives_blocked` ; `test_callback_results_are_a_closed_list`.
   - Code : `app/services/drive_connections.py`, `app/api/routes/drive.py`.
   - Fichiers : `app/services/drive_connections.py`, `app/api/routes/drive.py`, `tests/api/test_drive_connection.py`.
   - Fin : tests verts.
 
-- [ ] **T025** `backend` — Déconnexion
+- [x] **T025** `backend` — Déconnexion
   - Sous-agent : `backend-engineer` · Dépend de : T024 · Couvre : AC-6 (jeton détruit, révocation, échec de révocation) ; FR-9
   - Tests d'abord, dans `tests/api/test_drive_connection.py` : `test_disconnect_destroys_token_and_revokes` ; `test_disconnect_survives_revocation_failure` (jeton détruit, `drive_revocation_failed` sans jeton) ; `test_disconnect_is_allowed_to_a_guest` (`drive:manage_own`) ; `test_disconnect_is_idempotent`. La suspension des branchements et l'effacement du cache arrivent en T031 ; l'effet sur la question suivante en T048.
   - Code : `DELETE /drive/connection` (ligne et cache mémoire effacés dans la transaction, révocation après validation).
   - Fichiers : `app/services/drive_connections.py`, `app/api/routes/drive.py`, `tests/api/test_drive_connection.py`, `tests/route_requests.py`, `tests/api/test_route_protection.py`, `ev/test_surface.py`.
   - Fin : tests verts.
 
-- [ ] **T026** `backend` — Jeton jamais en clair, déchiffrement impossible, « à renouveler », sélecteur de dossiers
+- [x] **T026** `backend` — Jeton jamais en clair, déchiffrement impossible, « à renouveler », sélecteur de dossiers
   - Sous-agent : `backend-engineer` · Dépend de : T025 · Couvre : AC-2, AC-7 (volet API), AC-8 (clé changée) ; FR-5, FR-6, FR-8, FR-60 (données du sélecteur) ; précision 11, Q5 du plan
   - Tests d'abord :
     - `tests/services/test_drive_tokens.py::test_refresh_token_is_never_stored_in_clear` (le jeton reconnaissable du faux Google n'apparaît dans aucune table lue sans filtre ni dans aucun fichier de données du test ; **moyen de lecture sans RLS à confirmer, voir RP1**) ;
@@ -287,7 +287,7 @@ Objectif : le contrat complet de la 006, puis la connexion personnelle : départ
   - Fichiers : `app/services/drive_connections.py`, `app/api/routes/drive.py`, `tests/services/test_drive_tokens.py`, `tests/api/test_drive_connection.py`, `tests/api/test_drive_folders.py` (créé), `tests/conftest.py` (lecture sans RLS, selon RP1), `tests/route_requests.py`, `ev/test_surface.py`.
   - Fin : tests verts.
 
-- [ ] **Fin de phase 6** : `.\scripts\check.ps1` vert.
+- [x] **Fin de phase 6** : `.\scripts\check.ps1` vert (2026-12-16 : 3 089 passed, 39 skipped ; vitest 354).
 
 ---
 
@@ -932,3 +932,27 @@ Doublures, corpus et monde de test, puis le client Google de `app/drive/`. Chaqu
 6. **OAuth** : méthodes nommées `consent_url` et `exchange_code`, et non `authorization_url` et `exchange` : la garde de la 001 (`tests/auth/test_login_paths.py::test_no_fake_identity_provider_in_app_package`) tient toute classe qui a ces deux méthodes pour un fournisseur d'identité. `exchange_code` révoque lui-même le jeton reçu avant de refuser (le plan le place dans la route) : aucun jeton refusé ne sort de `oauth.py`. Un rafraîchissement dont le scope ne contient plus Drive lecture seule est `InvalidGrant`.
 7. **Jetons d'accès** : « Google injoignable » est la `DriveError` du rafraîchissement, sans exception dédiée.
 8. **Tests en plus** : `test_answers_that_are_not_failures` (T019) ; `test_exchange_gives_the_grant`, `test_exchange_refuses_an_invalid_id_token`, `test_refresh_gives_an_access_token_or_invalid_grant`, `test_refresh_without_drive_scope_is_invalid_grant` (T020) ; les deux tests du détecteur (T021) ; `test_kb_world_has_no_frank_and_no_drive` (T018).
+
+### 2026-12-16 — Phase 6 (T022 à T026)
+
+Le contrat complet de la 006, puis la connexion personnelle et le sélecteur de dossiers. Tests vus rouges (module, route ou méthode absents) avant le code ; le test d'AC-2 a été écrit après le chiffrement (T012) et vu rouge par mutation. Aucune dépendance ajoutée.
+
+- **T022** : `app/schemas/drive.py` et types de `frontend/src/lib/api.ts`. Tests : `tests/test_drive_schemas.py` (16 cas).
+- **T023** : `app/services/drive_connections.py` (`DriveConnections`), `app/api/routes/drive.py`, `app/main.py` (client HTTP réservé à Google). La demande est liée à la session et consommée avant tout appel à Google ; aucune connexion de base n'est tenue pendant ces appels. Tests de la tâche dans `tests/api/test_drive_connection.py`, et en plus : `test_authorization_cookie_is_protected`, `test_permission_is_checked_again_when_google_answers`, `test_renewing_replaces_the_connection`, `test_no_connection_is_held_while_google_answers`, `test_google_unreachable_at_the_departure`.
+- **T024** : résultats `wrong_account`, `expired`, `denied`, `partial`, `blocked`, `error`. Tests de la tâche, et en plus : `test_failed_revocation_of_a_refused_authorization_is_logged`, `test_answer_for_another_person_is_refused`, `tests/test_security_log.py::test_redact_filter_masks_drive_query_strings`.
+- **T025** : `DELETE /api/drive/connection`. Course corrigée dans `AccessTokens` : `disconnect(user_id, connection_id)` marque la connexion comme disparue, et un rafraîchissement encore en cours ne remet plus son jeton en mémoire. Tests de la tâche, et en plus : `test_disconnect_is_possible_when_the_token_cannot_be_read`, `test_no_connection_is_held_during_the_revocation` ; `tests/services/test_drive_tokens.py::test_disconnection_during_a_refresh_keeps_no_token`, `::test_late_refresh_of_an_old_connection_leaves_the_new_one`, `::test_disconnected_connection_never_gets_a_token_again`.
+- **T026** (voir « Point réglé » ci-dessous) : `GET /api/drive/folders`, statut « à renouveler », lecture de toutes les tables sans rôle nouveau (`tests/conftest.py` : `read_every_context`, `live_row_counts`, `unseen_rows`). Tests : `tests/api/test_drive_folders.py` (25 cas) ; les deux tests « à renouveler » de la tâche et `test_disconnection_during_a_call_to_google` dans `test_drive_connection.py` ; `tests/services/test_drive_tokens.py::test_refresh_token_is_never_stored_in_clear` ; `tests/services/test_drive_client.py::test_folder_lists_follow_pages_up_to_the_limit`, `::test_folder_lists_validate_ids_before_any_request` (4 cas). **Garde vue rouge** : chiffrement remplacé par le texte en clair (greffon temporaire hors du dépôt) → le test d'AC-2 trouve le jeton en hexadécimal et échoue. Le test vérifie aussi à chaque passage qu'une lecture limitée aux contextes d'une seule personne laisse des lignes non vues.
+- Vérifications : tests ciblés (fichiers ci-dessus, `tests/auth`, protection des routes, matrice des permissions, audit, surface, `test_require_somewhere.py`, `test_world.py`, `test_authz.py`, `test_request_db.py`, `test_app_factory.py`, `test_model_schemas.py`, `test_single_model_path.py`) : 828 réussis en 5 min 39 s ; `ruff format`, `ruff check`, `mypy`, `pnpm typecheck`, `pnpm lint` verts. `check.ps1` vert ensuite : 3 089 passed, 39 skipped ; vitest 354.
+
+**Point réglé (RP1, AC-2)** : `alembic_version` (table d'Alembic, une ligne, la révision du schéma, sans RLS) n'est lisible ni par `forge_app` ni par `forge_worker`. Elle est lue par son propriétaire, `forge_owner` (`read_migration_tool_tables`), rôle que le test utilise déjà pour `ANALYZE` : toutes les lignes de toutes les tables sont lues, comptes de Postgres à l'appui, sans exclusion, sans rôle nouveau et sans changement de la spec.
+
+Écarts au découpage (à confirmer à la revue) :
+
+1. **Journal d'accès d'uvicorn** : `RedactQueryFilter` couvre aussi `/api/drive/` ; sans cela, le `code` et le `state` de Google y seraient écrits.
+2. **Fichiers hors liste** : `app/core/authz.py` (`holds_somewhere`), `app/db/context.py` (`user_transaction`), `app/core/security_log.py`, `app/drive/client.py` (`list_folders`, `list_shared_drives`), `app/drive/log.py` (opération `drives.list`), `app/drive/tokens.py`. `tests/route_requests.py` n'a pas eu à changer.
+3. **Permission revérifiée au retour** : `drive:connect` perdue entre le départ et le retour → résultat `error` et `drive_connect_denied`.
+4. **Résultats regroupés** : réponse forgée, rejouée, d'une autre session ou périmée → `expired` ; autorisation sans jeton de rafraîchissement → `partial`.
+5. **Renouvellement** : l'ancien jeton de rafraîchissement n'est pas révoqué, car Google retirerait l'autorisation entière, nouvelle connexion comprise (non vérifié contre le vrai Google).
+6. **401 de Drive** : le jeton en mémoire est abandonné et l'appel refait une seule fois, pour constater un retrait dès la première utilisation.
+7. **`drive_revocation_failed`** est aussi journalisé quand la révocation d'une autorisation refusée échoue, ou quand le jeton à révoquer est illisible.
+8. **Schémas nommés en plus du plan** : `DriveMountHolder`, `DriveSyncRequest`, `DriveSyncRequestStatus`, `DriveCallbackResult`, `DriveFolderLocation`.

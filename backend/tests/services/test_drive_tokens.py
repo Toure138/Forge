@@ -9,20 +9,39 @@ renewed », never an internal error. A missing or invalid key gives no cipher: D
 available, and nothing fails at startup.
 """
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 import pytest
 from cryptography.fernet import Fernet
 
+from app.db import tables
 from app.drive.client import DriveError
-from app.drive.oauth import DriveOAuth
-from app.drive.tokens import AccessTokens, ReconnectRequired, TokenCipher, UndecryptableToken
+from app.drive.oauth import AccessToken, DriveOAuth
+from app.drive.tokens import (
+    AccessTokens,
+    ConnectionGone,
+    ReconnectRequired,
+    TokenCipher,
+    UndecryptableToken,
+)
 from app.drive.transport import GoogleOnlyTransport
-from tests.conftest import settings_for_tests
+from tests.conftest import (
+    DRIVE_TEST_KEY,
+    MIGRATION_TOOL_TABLES,
+    live_row_counts,
+    read_every_context,
+    read_migration_tool_tables,
+    settings_for_tests,
+    unseen_rows,
+)
+from tests.db.conftest import set_context
+from tests.factories import World
 from tests.fakes.clock import FakeClock
 from tests.fakes.google import (
     ACCESS_TOKEN_LIFETIME,
@@ -224,3 +243,164 @@ async def test_new_connection_id_discards_old_access_tokens(access_tokens: Token
     # Back with the old connection id (a stale reader): no token of the new one either.
     again = await t.tokens.get(EVE, old_connection, t.grant.refresh_token)
     assert again not in (old, new)
+
+
+@dataclass
+class SlowRefresh:
+    """`DriveOAuth.refresh`, whose answer is held back until `resume` is set."""
+
+    started: asyncio.Event
+    resume: asyncio.Event
+
+
+@pytest.fixture
+def slow_refresh(access_tokens: Tokens, monkeypatch: pytest.MonkeyPatch) -> SlowRefresh:
+    slow = SlowRefresh(asyncio.Event(), asyncio.Event())
+    real = access_tokens.tokens.oauth.refresh
+
+    async def refresh(refresh_token: str) -> AccessToken:
+        access = await real(refresh_token)  # Google answered: the token exists
+        slow.started.set()
+        await slow.resume.wait()
+        return access
+
+    monkeypatch.setattr(access_tokens.tokens.oauth, "refresh", refresh)
+    return slow
+
+
+async def test_disconnection_during_a_refresh_keeps_no_token(
+    access_tokens: Tokens, slow_refresh: SlowRefresh
+) -> None:
+    """FR-9 (T025): the person disconnects while a request of theirs waits for a new access
+    token: the token that arrives afterwards is neither given nor put back in memory."""
+    t, connection = access_tokens, uuid.uuid4()
+    request = asyncio.create_task(t.tokens.get(EVE, connection, t.grant.refresh_token))
+    await slow_refresh.started.wait()
+
+    t.tokens.disconnect(EVE, connection)
+    slow_refresh.resume.set()
+
+    with pytest.raises(ConnectionGone) as gone:
+        await request
+    assert gone.value.args == ()
+    assert EVE not in t.tokens
+
+
+async def test_late_refresh_of_an_old_connection_leaves_the_new_one(
+    access_tokens: Tokens, slow_refresh: SlowRefresh
+) -> None:
+    """Disconnected then connected again during the same refresh: the late token of the old
+    connection does not take the place of the new one's."""
+    t, old, new = access_tokens, uuid.uuid4(), uuid.uuid4()
+    request = asyncio.create_task(t.tokens.get(EVE, old, t.grant.refresh_token))
+    await slow_refresh.started.wait()
+    t.tokens.disconnect(EVE, old)
+    first = AccessToken("first-token-of-the-new-connection", t.clock.now() + ACCESS_TOKEN_LIFETIME)
+    t.tokens.remember(EVE, new, first)
+    slow_refresh.resume.set()
+
+    with pytest.raises(ConnectionGone):
+        await request
+    assert await t.tokens.get(EVE, new, "unused") == first.token
+    assert t.refreshes() == 1
+
+
+async def test_disconnected_connection_never_gets_a_token_again(access_tokens: Tokens) -> None:
+    """A reader that still holds the row read just before the disconnection, and the callback that
+    has just written it: nothing is asked of Google, nothing is kept."""
+    t, connection = access_tokens, uuid.uuid4()
+    token = await t.tokens.get(EVE, connection, t.grant.refresh_token)
+    t.tokens.disconnect(EVE, connection)
+    assert EVE not in t.tokens
+
+    t.tokens.remember(EVE, connection, AccessToken(token, t.clock.now() + ACCESS_TOKEN_LIFETIME))
+    assert EVE not in t.tokens
+    with pytest.raises(ConnectionGone):
+        await t.tokens.get(EVE, connection, t.grant.refresh_token)
+    assert t.refreshes() == 1
+
+
+# --- AC-2: nothing in clear in what the platform stores (T026; RP1) ---
+
+
+def test_refresh_token_is_never_stored_in_clear(
+    drive_world: World, fake_google: FakeGoogle, tmp_path: Path
+) -> None:
+    """AC-2 (FR-5): after Carole connected her Drive, the refresh token, the access and ID
+    tokens, the code and the verifier are in no row of any table, nor in any data file.
+
+    No role bypasses RLS (decision of 2026-12-16): every table is read under each person and
+    organization, as `forge_app` then `forge_worker`, and Postgres's own counts of live rows prove
+    that no row was missed. With the right key, the connection works; with another, the token
+    cannot be read."""
+    world = drive_world
+    # Rows visible in some contexts only: to one person, to one organization, to the worker.
+    stored = world.indexed_document(world.contrats, ["Clause de résiliation"], name="Contrat.pdf")
+    original = world.original(stored)
+    world.document(world.ventes, "Tarifs.pdf")
+    world.add_invitation(world.globex, "invitee@example.com", "member", world.gina)
+    eve = world.client_as(world.eve, world.acme, replies=["Bonjour"])
+    said = eve.post("/api/agents/assistant/invoke", json={"message": "Bonjour"})
+    assert said.status_code == 200, said.text
+    alice = world.client_as(world.alice, world.acme)
+    assert alice.post("/api/drive/authorizations").status_code == 204  # still in progress
+    world.connect_drive(world.gina)
+
+    carole = world.client_as(world.carole, world.acme)
+    assert carole.post("/api/drive/authorizations").status_code == 204
+    sent = carole.get("/api/drive/authorize", follow_redirects=False)
+    consent = fake_google.consent(sent.headers["location"], world.google_account(world.carole))
+    back = carole.get("/api/drive/callback", params=consent, follow_redirects=False)
+    assert back.headers["location"].endswith("/?drive=connected")
+    refresh_token = fake_google.issued_refresh_tokens[-1]
+    # With the right key, another process reads Carole's Drive from what is stored.
+    other_process = world.client_as(world.carole, world.acme)
+    folders = other_process.get("/api/drive/folders", params={"location": "my_drive"})
+    assert [f["name"] for f in folders.json()["folders"]] == ["Contrats partagés", "Privé"]
+    secrets = fake_google.issued_secrets()
+    assert refresh_token in secrets and len(secrets) == 7
+
+    world.close()  # the applications' sessions end: Postgres's counts are final
+    people: list[tuple[uuid.UUID | None, str | None]] = [(None, None)]
+    people += [(p.id, p.email) for p in world.people.values()]
+    contexts = [
+        (user_id, email, organization_id)
+        for user_id, email in people
+        for organization_id in (None, *world.organizations.values())
+    ]
+    rows = read_every_context(contexts)
+    live = live_row_counts(world.conn)
+
+    # Coverage: every live row of every table was read, Alembic's own table by its owner.
+    assert set(rows) == set(tables.metadata.tables)
+    assert set(live) - set(rows) == MIGRATION_TOOL_TABLES
+    rows |= read_migration_tool_tables()
+    assert unseen_rows(rows, live) == {}
+    for name in ("drive_connections", "conversations", "checkpoints", "chunks", "ingestion_jobs"):
+        assert live[name] > 0, name
+    # The proof itself, seen red: without Gina nor Globex, rows are missed and it is noticed.
+    partial = read_every_context([c for c in contexts if c[0] == world.carole.id])
+    assert {"drive_connections", "conversations", "drive_authorization_requests"} <= set(
+        unseen_rows(partial, live)
+    )
+
+    everything = "\n".join(text for table in rows.values() for text in table.values())
+    for secret in secrets:
+        assert secret not in everything
+        assert secret.encode().hex() not in everything  # a `bytea` column, read in hexadecimal
+    # The search does find what is stored: the ciphertext, which another key cannot open.
+    set_context(world.conn, user=world.carole.id)
+    (ciphertext,) = world.conn.execute(
+        "SELECT refresh_token_ciphertext FROM drive_connections"
+    ).fetchone() or (b"",)
+    world.conn.commit()
+    assert bytes(ciphertext).hex() in everything
+    assert cipher_with(DRIVE_TEST_KEY).decrypt(world.carole.id, ciphertext) == refresh_token
+    with pytest.raises(UndecryptableToken):
+        cipher_with(Fernet.generate_key().decode()).decrypt(world.carole.id, ciphertext)
+
+    files = [path for path in tmp_path.rglob("*") if path.is_file()]
+    assert original in files
+    for path in files:
+        content = path.read_bytes()
+        assert [s for s in secrets if s.encode() in content] == [], path

@@ -116,7 +116,16 @@ TABLES_AT_END_OF_004 = frozenset(
 # Spec 006 (connecteur Drive): what the platform adds after the end of 004, listed apart so that
 # the frozen lists above keep saying what 005 found (RP3 of the tasks of 006). Each task of 006
 # that adds a route or a table extends these sets; the evaluation adds none.
-ROUTES_ADDED_BY_006: frozenset[tuple[str, str]] = frozenset()
+ROUTES_ADDED_BY_006: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("POST", "/api/drive/authorizations"),
+        ("GET", "/api/drive/authorize"),
+        ("GET", "/api/drive/callback"),
+        ("DELETE", "/api/drive/connection"),
+        ("GET", "/api/drive/connection"),
+        ("GET", "/api/drive/folders"),
+    }
+)
 TABLES_ADDED_BY_006 = frozenset(
     {
         "drive_access_checks",

@@ -351,3 +351,34 @@ async def test_listing_and_changes_follow_pages(setup: Setup) -> None:
     permissions = await client.list_permissions(shared.id, page_size=2)
     emails = {p.get("emailAddress") for p in permissions}
     assert emails == {EVE.email} | {f"lecteur{n}@acme.example" for n in range(4)}
+
+
+# --- the folder picker (T026) ---
+
+
+async def test_folder_lists_follow_pages_up_to_the_limit(setup: Setup) -> None:
+    """Folders only, with their identifier and name, page after page, cut at the limit."""
+    drive, client = setup.drive, setup.client()
+    root = drive.add_folder("Racine", owner=EVE.email)
+    names = [f"Dossier {n}" for n in range(5)]
+    for name in names:
+        drive.add_folder(name, parent=root.id)
+    drive.add_file("Note.txt", parent=root.id, content=b"x")
+    drive.add_shared_drive("Équipe", members={EVE.email: "reader"})
+
+    setup.sent.clear()
+    found = await client.list_folders(root.id, limit=1_000, page_size=2)
+    assert [f["name"] for f in found] == names
+    assert len(setup.sent) == 3
+    assert len(await client.list_folders(root.id, limit=3, page_size=2)) == 3
+    assert [d["name"] for d in await client.list_shared_drives(limit=1_000)] == ["Équipe"]
+
+
+@pytest.mark.parametrize("bad", ["root", "x' or '1'='1", "../about", ""])
+async def test_folder_lists_validate_ids_before_any_request(setup: Setup, bad: str) -> None:
+    setup.sent.clear()
+    with pytest.raises(InvalidDriveId):
+        await setup.client().list_folders(bad, limit=10)
+    with pytest.raises(InvalidDriveId):
+        await setup.client().list_folders(FILE_ID, limit=10, drive_id=bad)
+    assert setup.sent == []

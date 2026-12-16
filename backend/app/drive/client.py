@@ -2,11 +2,12 @@
 FR-39, FR-44).
 
 `DriveClient` reads Drive with ONE person's access token: `files.get`, `files.list` by parent,
-`files.get?alt=media`, `files.export`, `changes.getStartPageToken`, `changes.list` and
-`permissions.list`. It never writes (only GET requests), and a request carries nothing but Drive
-identifiers, the fields asked for, page tokens and the bearer token: never a name, a path or an
-email. Every identifier is checked against `DriveId` BEFORE it enters a URL or a `q=`
-(`InvalidDriveId`); `root` (« My Drive ») is the one alias `get_file` accepts.
+`files.get?alt=media`, `files.export`, `changes.getStartPageToken`, `changes.list`,
+`permissions.list` and `drives.list` (the folder picker). It never writes (only GET requests), and
+a request carries nothing but Drive identifiers, the fields asked for, page tokens and the bearer
+token: never a name, a path or an email. Every identifier is checked against `DriveId` BEFORE it
+enters a URL or a `q=` (`InvalidDriveId`); `root` (« My Drive ») is the one alias `get_file`
+accepts.
 
 Answers are untrusted: a body that is not the expected JSON, or that lacks a field, is the
 category `unexpected`. Failures of Google are closed categories (`DriveErrorCategory`): `quota`
@@ -47,12 +48,17 @@ FILE_FIELDS: Final = (
     "shortcutDetails(targetId,targetMimeType),permissions(type,emailAddress,domain,role)"
 )
 ACCESS_FIELDS: Final = "id,trashed"
+FOLDER_TYPE: Final = "application/vnd.google-apps.folder"
+FOLDER_FIELDS: Final = "id,mimeType,trashed,driveId"
 PERMISSION_FIELDS: Final = "nextPageToken,permissions(type,emailAddress,domain,role)"
 CHANGE_FIELDS: Final = (
     f"nextPageToken,newStartPageToken,changes(fileId,removed,driveId,time,file({FILE_FIELDS}))"
 )
 MAX_PAGE_SIZE: Final = 1_000
 PERMISSION_PAGE_SIZE: Final = 100
+SHARED_DRIVE_PAGE_SIZE: Final = 100  # the maximum of `drives.list`
+# The folder picker: pages read for one list, whatever Google answers (a page may be short).
+MAX_PICKER_PAGES: Final = 10
 _REQUIRED_FILE_KEYS: Final = ("id", "name", "mimeType")
 _RATE_LIMIT_REASONS: Final = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
 _DRIVE_ID: Final = re.compile(DRIVE_ID_PATTERN)
@@ -311,6 +317,60 @@ class DriveClient:
         body = await self._get_json("files.list", "/files", params)
         files = self._expect_files("files.list", body.get("files"))
         return FilePage(files, self._expect_token("files.list", body.get("nextPageToken")))
+
+    async def list_folders(
+        self,
+        parent_id: str | None,
+        *,
+        limit: int,
+        drive_id: str | None = None,
+        page_size: int = MAX_PAGE_SIZE,
+    ) -> list[dict[str, Any]]:
+        """The folders inside `parent_id`, or shared with the caller (`parent_id=None`), not in
+        the trash: `id` and `name` only, at most `limit`."""
+        if parent_id is None:
+            place = "sharedWithMe = true"
+        else:
+            place = f"'{_checked_id(parent_id)}' in parents"
+        params = {
+            "q": f"{place} and mimeType = '{FOLDER_TYPE}' and trashed = false",
+            "fields": "nextPageToken,files(id,name,mimeType)",
+            "pageSize": str(page_size),
+            "supportsAllDrives": "true",
+            "includeItemsFromAllDrives": "true",
+        }
+        if drive_id is not None:
+            params |= {"corpora": "drive", "driveId": _checked_id(drive_id)}
+        found: list[dict[str, Any]] = []
+        for _ in range(MAX_PICKER_PAGES):
+            body = await self._get_json("files.list", "/files", params)
+            found += self._expect_files("files.list", body.get("files"))
+            page_token = self._expect_token("files.list", body.get("nextPageToken"))
+            if page_token is None or len(found) >= limit:
+                break
+            params["pageToken"] = page_token
+        return found[:limit]
+
+    async def list_shared_drives(self, *, limit: int) -> list[dict[str, Any]]:
+        """The shared drives the caller belongs to: `id` and `name`, at most `limit`."""
+        params = {
+            "fields": "nextPageToken,drives(id,name)",
+            "pageSize": str(SHARED_DRIVE_PAGE_SIZE),
+        }
+        found: list[dict[str, Any]] = []
+        for _ in range(MAX_PICKER_PAGES):
+            body = await self._get_json("drives.list", "/drives", params)
+            drives = body.get("drives")
+            if not isinstance(drives, list) or not all(
+                isinstance(d, dict) and "id" in d and "name" in d for d in drives
+            ):
+                raise self._fail("drives.list", "unexpected", 200)
+            found += drives
+            page_token = self._expect_token("drives.list", body.get("nextPageToken"))
+            if page_token is None or len(found) >= limit:
+                break
+            params["pageToken"] = page_token
+        return found[:limit]
 
     async def list_permissions(
         self, file_id: str, *, page_size: int = PERMISSION_PAGE_SIZE

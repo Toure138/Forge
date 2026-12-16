@@ -278,13 +278,23 @@ SOMEWHERE_DENIAL_EVENTS: Final[dict[OrganizationPermission, SecurityEventName]] 
 }
 
 
+async def holds_somewhere(db: RequestDb, permission: OrganizationPermission) -> bool:
+    """Whether the current user holds `permission` in at least one of their organizations: their
+    memberships are read through `app_my_memberships()` (their own, nothing else), the
+    permissions of each role through `permissions_for` (read at each call)."""
+    # `app.services.organizations` imports this module: imported here, once this one is loaded.
+    from app.services import organizations
+
+    memberships = await organizations.list_mine(db)
+    return any(permission in permissions_for(m.role) for m in memberships)
+
+
 def require_somewhere(permission: OrganizationPermission) -> Any:
     """Route dependency for a personal action that an organization permission allows (spec 006,
     plan P15, precision 9): a valid session (401) and, on an unsafe method, the CSRF token (403),
     then `permission` among the permissions of the user's role in AT LEAST ONE of their
-    organizations, whatever the active one (`X-Organization-Id` is not read). The memberships are
-    read at each request through `app_my_memberships()` (the user's own, nothing else), the
-    permissions of each role through `permissions_for` (read at each call).
+    organizations, whatever the active one (`X-Organization-Id` is not read), checked at each
+    request (`holds_somewhere`).
 
     Refused: 403 `permission_denied`, logged on the platform log (`SOMEWHERE_DENIAL_EVENTS`): the
     action belongs to no organization. Returns the `Principal`.
@@ -293,12 +303,9 @@ def require_somewhere(permission: OrganizationPermission) -> Any:
     if permission not in SOMEWHERE_DENIAL_EVENTS:
         raise ValueError(f"{permission!r} is not a permission that require_somewhere checks")
     denial_event = SOMEWHERE_DENIAL_EVENTS[permission]
-    # `app.services.organizations` imports this module: imported here, once this one is loaded.
-    from app.services import organizations
 
     async def check(principal: CurrentSessionDep, db: RequestDbDep) -> Principal:
-        memberships = await organizations.list_mine(db)
-        if not any(permission in permissions_for(m.role) for m in memberships):
+        if not await holds_somewhere(db, permission):
             security_event(denial_event, user_id=principal.user_id)
             raise permission_denied()
         return principal

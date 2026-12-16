@@ -441,6 +441,115 @@ export type CitationView =
   | { status: 'available'; citation: Citation }
   | { status: 'document_deleted' | 'access_removed'; citation: null }
 
+/** `app/schemas/drive.py` (spec 006). Names, paths and addresses come from Google: plain text only. */
+/** Pattern `^[A-Za-z0-9_-]{10,128}$`, checked by the server and again before any link is built. */
+export type DriveId = string
+export type DriveConnectionState = 'connected' | 'reconnect_required' | 'not_connected'
+/** Value of `?drive=` after the Drive authorization: a closed list, any other value is ignored. */
+export type DriveCallbackResult =
+  | 'connected'
+  | 'denied'
+  | 'partial'
+  | 'wrong_account'
+  | 'blocked'
+  | 'expired'
+  | 'error'
+/** My own connection (FR-8): nobody else ever sees it. */
+export interface DriveConnection {
+  state: DriveConnectionState
+  /** `null` exactly when `state` is `not_connected`. */
+  email: string | null
+  /** I hold `drive:connect` in at least one organization, whatever the active one. */
+  can_connect: boolean
+  /** Drive is configured on this installation (FR-6). */
+  drive_available: boolean
+}
+export type DriveFolderLocation = 'my_drive' | 'shared_with_me' | 'shared_drives' | 'folder'
+export interface DriveFolder {
+  id: DriveId
+  name: string
+  kind: 'folder' | 'shared_drive'
+}
+/** My own folders, at most 1,000, sorted by name. */
+export interface DriveFolderList {
+  folders: DriveFolder[]
+}
+/** Body of `POST /api/knowledge-bases/{kb_id}/drive-mounts`. */
+export interface DriveMountRequest {
+  folder_id: DriveId
+}
+export type DriveMountStatus = 'syncing' | 'up_to_date' | 'delayed' | 'suspended'
+export type DriveSuspensionReason =
+  | 'holder_connection_unusable'
+  | 'holder_not_editor'
+  | 'holder_left_organization'
+  | 'holder_lost_folder_access'
+export type DriveLimit = 'files' | 'depth'
+export type DriveSkipReason =
+  | 'unsupported_format'
+  | 'file_type_mismatch'
+  | 'file_too_large'
+  | 'export_failed'
+export interface DriveMountHolder {
+  user_id: string
+  name: string
+}
+export interface DriveMountCounts {
+  indexed: number
+  pending: number
+  error: number
+  /** A reason without any file may be absent. */
+  ignored: Partial<Record<DriveSkipReason, number>>
+}
+export interface DriveMount {
+  id: string
+  folder_name: string
+  holder: DriveMountHolder
+  status: DriveMountStatus
+  /** Only when `suspended`. */
+  suspension_reason: DriveSuspensionReason | null
+  /** Only when `suspended`: the planned deletion, a date without time (`YYYY-MM-DD`). */
+  purge_on: string | null
+  last_success_at: string | null
+  retry_at: string | null
+  limit_reached: DriveLimit | null
+  counts: DriveMountCounts
+  created_at: string
+}
+export interface DriveMountList {
+  mounts: DriveMount[]
+  max_mounts: number
+}
+/** Answer (202) to `POST …/drive-mounts/{mount_id}/sync`. */
+export interface DriveSyncRequest {
+  status: 'requested' | 'already_pending'
+}
+/** Why Drive documents are left out for me (FR-42, FR-43): never how many, nor which ones. */
+export type DriveNotice =
+  | 'drive_not_connected'
+  | 'drive_reconnect_required'
+  | 'drive_unreachable'
+  | 'drive_unavailable'
+export interface DriveFile {
+  item_id: string
+  /** `null` for an ignored file. */
+  document_id: string | null
+  name: string
+  path: string[]
+  status: DocumentStatus | 'ignored'
+  error_reason: DocumentErrorReason | null
+  skip_reason: DriveSkipReason | null
+}
+export interface DriveFilePage {
+  files: DriveFile[]
+  next_offset: number | null
+  drive_notice: DriveNotice | null
+}
+/** The interface builds « open in Drive » itself from `file_id` (ADR-0007): never an address. */
+export type DriveLinkView =
+  | { status: 'available'; file_id: DriveId }
+  | { status: 'access_removed' | 'document_deleted'; file_id: null }
+
 /** `app/schemas/errors.py` */
 export interface ExistingDocument {
   id: string
