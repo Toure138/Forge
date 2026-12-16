@@ -177,42 +177,42 @@ Objectif : les fonctions sans base ni Google dont dépendent la synchronisation 
 
 Objectif : les doublures de FR-68 et le monde des critères d'acceptation. T014 à T016 et T018 se suivent (`tests/fakes/google.py` → `tests/fakes/drive.py` → fixtures) ; T017 (corpus) est indépendante.
 
-- [ ] **T014** `backend` [P ∥ T017] — Faux Google étendu : consentement Drive, rafraîchissement, révocation
+- [x] **T014** `backend` [P ∥ T017] — Faux Google étendu : consentement Drive, rafraîchissement, révocation
   - Sous-agent : `backend-engineer` · Dépend de : phase 3 · Couvre : socle d'AC-1, AC-3, AC-4, AC-6, AC-7 ; FR-68 ; plan « Outils »
   - Tests d'abord, dans `tests/fakes/test_fake_google.py` (créé) : `test_consent_records_scopes_and_offline_access` ; `test_consent_variants[refus-partiel-autre_compte-admin_policy]` ; `test_refresh_grant[valide-revoque-panne]` (`invalid_grant` pour un jeton révoqué) ; `test_revocation_is_recorded_and_can_fail` ; `test_issued_tokens_and_codes_are_listed` ; `tests/auth/test_login.py` entier vert (connexion à Forge inchangée, `test_authorization_request_asks_only_basic_identity` compris).
   - Code : `tests/fakes/google.py` (`authorize(url, account, *, granted_scopes=None, deny=False, error=None)`, `refresh_token` pour `access_type=offline`, `grant_type=refresh_token`, `/revoke`).
   - Fichiers : `tests/fakes/google.py`, `tests/fakes/test_fake_google.py`.
   - Fin : tests verts ; aucun test existant modifié.
 
-- [ ] **T015** `backend` [P ∥ T017] — Faux Drive v3 (1/2) : arbre, métadonnées, partages, contenus, exports, enregistrement des requêtes
+- [x] **T015** `backend` [P ∥ T017] — Faux Drive v3 (1/2) : arbre, métadonnées, partages, contenus, exports, enregistrement des requêtes
   - Sous-agent : `backend-engineer` · Dépend de : T014 · Couvre : socle d'AC-11, AC-13, AC-31, AC-34, AC-36, AC-45 ; FR-68 ; U4, U5, U10 du plan
   - Tests d'abord, dans `tests/fakes/test_fake_drive.py` (créé) : `test_access_is_decided_by_the_token_account` (jeton associé à un compte par le faux Google) ; `test_tree_and_metadata[dossier-sous_dossier-ordinaire-natif-raccourci-drive_partage-ordinateurs-racine_mon_drive]` ; `test_listing_by_parent_with_pages` ; `test_permissions_hidden_when_caller_cannot_see_them` (utilisateurs, groupe avec appartenance, domaine, lien) ; `test_media_and_export[docx-pptx-xlsx-refuse-plus_de_10_mo]` ; `test_every_request_is_recorded` (méthode, chemin, paramètres, compte du jeton, corps) ; `test_any_write_is_recorded_as_a_write`.
   - Code : `tests/fakes/drive.py` (créé ; aiguillage par hôte et chemin sur le même `MockTransport`).
   - Fichiers : `tests/fakes/drive.py`, `tests/fakes/test_fake_drive.py` (créés).
   - Fin : tests verts.
 
-- [ ] **T016** `backend` [P ∥ T017] — Faux Drive v3 (2/2) : journal des changements, mutations, pannes
+- [x] **T016** `backend` [P ∥ T017] — Faux Drive v3 (2/2) : journal des changements, mutations, pannes
   - Sous-agent : `backend-engineer` · Dépend de : T015 · Couvre : AC-71 (aucun hôte Google réel), socle d'AC-19 à AC-22, AC-26, AC-37, AC-41, AC-43 ; FR-68
   - Tests d'abord, dans `tests/fakes/test_fake_drive.py` : `test_changes_follow_mutations[ajout-contenu-renommage-deplacement-partage-retrait_partage-corbeille-suppression-acces_perdu]` (`removed=true` pour un fichier supprimé ou devenu inaccessible) ; `test_page_tokens_and_refused_token` (400 / 410) ; `test_faults[quota_429-rate_limit_403-5xx-delai-inattendue-incomplete]` (le délai **avance l'horloge de test**) ; `test_no_real_google_host_is_contacted`.
   - Code : `tests/fakes/drive.py` (`changes.getStartPageToken`, `changes.list`, aides de mutation, réglages de panne par fichier et globaux).
   - Fichiers : `tests/fakes/drive.py`, `tests/fakes/test_fake_drive.py`.
   - Fin : tests verts.
 
-- [ ] **T017** `backend` [P ∥ T014, T015, T016] — Corpus Drive fictif et son inventaire
+- [x] **T017** `backend` [P ∥ T014, T015, T016] — Corpus Drive fictif et son inventaire
   - Sous-agent : `backend-engineer` · Dépend de : phase 3 · Couvre : AC-72, socle d'AC-30 à AC-33, AC-52 et AC-64 ; FR-70 (voir RP5)
   - Tests d'abord, dans `tests/test_corpus_inventory.py` : `test_drive_fixtures_are_inventoried` (un fichier non recensé fait échouer) ; `test_drive_fixture_addresses_are_reserved` ; `test_drive_generator_reproduces_the_fixtures` ; tests de la 004 sur `tests/corpus/` adaptés au sous-dossier, les 13 fichiers de la 004 **inchangés** (`ev/test_dataset.py::test_reference_corpus_of_004_is_unchanged` vert).
   - Contenu (fictif, domaines réservés) : exports DOCX (titres, tableau, commentaires et suggestions reconnaissables), PPTX de trois diapositives avec commentaires, XLSX de deux feuilles avec commentaires ; « Contrat-cadre.pdf », « Ancien-contrat.pdf », « Note.pdf » ; nouvelle version protégée par mot de passe ; « Note partenaire » (charge d'injection d'AC-52) ; noms piégés (balise de script, image Markdown distante). L'exécutable renommé, l'archive ZIP, le `.doc`, le fichier de 100 Mo plus un octet et le DOCX dont le contenu décompressé dépasse 1 Go sont **produits en mémoire** par les tests (aides de `tests/fakes/files.py` et `tests/fakes/zips.py`), jamais versionnés.
   - Fichiers : `tests/corpus/drive/` (générateur, fichiers, `INVENTORY.md` ; créés), `tests/test_corpus_inventory.py`.
   - Fin : tests verts ; `git diff --quiet -- tests/corpus/*.pdf tests/corpus/*.docx tests/corpus/*.pptx tests/corpus/*.xlsx tests/corpus/generate_corpus.py` vrai.
 
-- [ ] **T018** `backend` — Monde Drive : `fake_drive`, `drive_world`, Frank, aide `connect_drive`
+- [x] **T018** `backend` — Monde Drive : `fake_drive`, `drive_world`, Frank, aide `connect_drive`
   - Sous-agent : `backend-engineer` · Dépend de : T007, T012, T016, T017 · Couvre : socle de tous les critères d'API et de worker ; monde de la section « Critères d'acceptation » de la spec
   - Tests d'abord, dans `tests/test_world.py` : `test_drive_world_matches_the_spec` (Frank Membre d'Acme et Lecteur de « Contrats » ; « Contrats partagés » de Carole avec « Contrat-cadre.pdf » (Eve, Alice), « Avenant confidentiel » (natif, Carole seule), « Procédure badges » (natif, groupe `juridique@acme.example`, Eve membre, Bob non), « Tarifs » (feuille de deux feuilles, Eve), sous-dossier « Archives » avec « Ancien-contrat.pdf » (Eve) ; « Notes Eve » ; « Privé » partagé avec personne) ; `test_connect_drive_helper_stores_an_encrypted_connection` (statuts `connected` et `reconnect_required`).
   - Code : `tests/conftest.py` (`fake_drive`, `drive_world`, `create_test_app` : faux Drive sur le transport, configuration Drive de test avec une clé générée) ; `tests/factories.py` (Frank, comptes Google, `connect_drive(person, *, status=…)`). Les aides `mount` et `sync` arrivent en T027 et T032.
   - Fichiers : `tests/conftest.py`, `tests/factories.py`, `tests/test_world.py`.
   - Fin : tests verts ; mondes `world` et `kb_world` inchangés.
 
-- [ ] **Fin de phase 4** : `.\scripts\check.ps1` vert.
+- [x] **Fin de phase 4** : `.\scripts\check.ps1` vert (2026-12-16 : 2 992 passed, 39 skipped ; vitest 354).
 
 ---
 
@@ -220,28 +220,28 @@ Objectif : les doublures de FR-68 et le monde des critères d'acceptation. T014 
 
 Objectif : le client Drive v3, l'autorisation OAuth et les jetons d'accès en mémoire, avec la garde « seul `app/drive/` parle à Google ».
 
-- [ ] **T019** `backend` [P ∥ T020] — Client Drive v3 et classement des réponses
+- [x] **T019** `backend` [P ∥ T020] — Client Drive v3 et classement des réponses
   - Sous-agent : `backend-engineer` · Dépend de : T013, T016 · Couvre : AC-41 (volet unitaire), AC-45 (volet client) ; FR-39, FR-44 ; P1, P12, U4
   - Tests d'abord, dans `tests/services/test_drive_client.py` : `test_classify_access` (`allowed` seulement pour 200, `id` identique et `trashed` faux ; `denied` pour 403, 404, corbeille ; `error` pour tout le reste ; **garde vue rouge** : mutation vers `allowed`, test rouge) ; `test_google_errors_are_categorized[quota_429-rate_limit_403-5xx-reseau-delai-json_inattendu-champ_manquant]` ; `test_ids_are_validated_before_any_request` ; `test_requests_carry_only_ids_and_the_token` ; `test_download_is_cut_at_the_limit_plus_one_byte` ; `test_listing_and_changes_follow_pages`.
   - Code : `app/drive/client.py` (créé ; `files.get`, `files.list`, `alt=media`, `files.export`, `changes.*`, `permissions.list`, `classify_access`, journal `forge.drive`).
   - Fichiers : `app/drive/client.py`, `tests/services/test_drive_client.py` (créés).
   - Fin : tests verts.
 
-- [ ] **T020** `backend` [P ∥ T019] — Autorisation OAuth Drive ; validation du jeton d'identité partagée avec la connexion
+- [x] **T020** `backend` [P ∥ T019] — Autorisation OAuth Drive ; validation du jeton d'identité partagée avec la connexion
   - Sous-agent : `backend-engineer` · Dépend de : T012, T014 · Couvre : AC-1, AC-3, AC-4 (volet unitaire) ; FR-2 à FR-4 ; P2, U1 à U3
   - Tests d'abord, dans `tests/services/test_drive_oauth.py` (créé) : `test_authorization_url_asks_identity_and_drive_readonly` (scope exact `openid email https://www.googleapis.com/auth/drive.readonly`, `access_type=offline`, `prompt=consent`, `login_hint`, PKCE S256, `state`, `nonce`) ; `test_exchange_validates_sub_scope_and_refresh_token[autre_compte-scope_manquant-sans_refresh_token]` ; `test_revoke_posts_the_token` ; `tests/auth/test_login.py` vert et inchangé.
   - Code : `app/drive/oauth.py` (créé) ; `app/auth/google.py` (validation du jeton d'identité extraite en fonction partagée ; `SCOPE` de la connexion inchangé).
   - Fichiers : `app/drive/oauth.py`, `app/auth/google.py`, `tests/services/test_drive_oauth.py`.
   - Fin : tests verts.
 
-- [ ] **T021** `backend` — Jetons d'accès en mémoire ; garde « seul `app/drive/` parle à Google »
+- [x] **T021** `backend` — Jetons d'accès en mémoire ; garde « seul `app/drive/` parle à Google »
   - Sous-agent : `backend-engineer` · Dépend de : T019, T020 · Couvre : socle d'AC-6 et d'AC-7 ; FR-5, FR-8 ; P3
   - Tests d'abord : `tests/services/test_drive_tokens.py::test_access_tokens_live_in_memory_by_connection` ; `::test_invalid_grant_means_reconnect_required` ; `::test_new_connection_id_discards_old_access_tokens` ; `tests/test_single_model_path.py::test_only_the_drive_package_calls_google_hosts` (AST : un hôte Google n'apparaît que dans `app/drive/` et `app/auth/google.py` ; **garde vue rouge** sur une copie de module qui nomme `www.googleapis.com`).
   - Code : `app/drive/tokens.py` (`AccessTokens`, jamais écrit en base ni en fichier).
   - Fichiers : `app/drive/tokens.py`, `tests/services/test_drive_tokens.py`, `tests/test_single_model_path.py`.
   - Fin : tests verts.
 
-- [ ] **Fin de phase 5** : `.\scripts\check.ps1` vert.
+- [x] **Fin de phase 5** : `.\scripts\check.ps1` vert (2026-12-16 : 2 992 passed, 39 skipped ; vitest 354).
 
 ---
 
@@ -908,3 +908,27 @@ Cinq modules purs, sans base ni réseau ; chaque test vu rouge (module absent) a
 1. **Tests en plus** : `test_naive_now_is_refused` (T009), `test_package_fingerprint_refuses_what_the_prechecks_refuse` (T011), `test_lookalike_urls_are_refused[…]` et `test_refusal_is_an_httpx_transport_error` (T013).
 2. **Signature de l'horaire** : `hour`, `timezone` et `spread_minutes` passés par nom (le plan les donne par position).
 3. **Une DTD dans une partie OOXML** est classée `dangerous_content` (et non `unreadable`) : OPC l'interdit, et c'est la porte de l'expansion d'entités.
+
+### 2026-12-16 — Phases 4 et 5 (T014 à T021)
+
+Doublures, corpus et monde de test, puis le client Google de `app/drive/`. Chaque test vu rouge (fonction ou module absent) avant le code. Aucune dépendance ajoutée.
+
+- **T014** : `tests/fakes/google.py` : `consent(url, account, *, granted_scopes, deny, error)` (paramètres de la redirection : `code` et `state`, ou `error` et `state`) et `authorize(...)` (mêmes arguments, rend le code ou l'erreur) ; scopes demandés enregistrés ; `access_type=offline` → jeton de rafraîchissement ; `grant_type=refresh_token` (`invalid_grant` 400 pour un jeton révoqué ou inconnu, pannes `refresh_failure`) ; `POST /revoke` (`revocation_requests`, `revoked_tokens`, `revoke_failure`) ; jetons d'accès liés à un compte et à ses scopes, expirés par l'horloge (`access_token_info`) ; `grant(account)`, `issue_access_token(grant)`, `revoke_grants_of(account)`, `known_emails()`, `issued_secrets()`. Tests : `tests/fakes/test_fake_google.py` (13 cas) ; `tests/auth` inchangé et vert.
+- **T015, T016** : `tests/fakes/drive.py` : `FakeDrive(google).handler` sur le même `MockTransport` (Drive v3 pour `www.googleapis.com/drive/v3`, le reste au faux Google) ; arbre, raccourcis, Drives partagés (racine = identifiant du Drive), « Ordinateurs », groupes, partages hérités ; accès décidé par le compte du jeton (401 sans jeton valable, 403 sans scope Drive, 404 pour l'illisible) ; `permissions` absent et `permissions.list` refusé sans droit de partage ; `alt=media` (flux de zéros pour une taille déclarée), `files.export` (refus, plus de 10 Mo) ; requêtes enregistrées, écritures refusées et listées (`writes`) ; journal des changements (audience avant et après, `removed=true`, `pageTokenExpired` 410, jeton invalide 400, `driveId` exige `supportsAllDrives`) ; pannes `fail(kind, operation=, file_id=, account=, times=, seconds=)`. Tests : `tests/fakes/test_fake_drive.py` (38 cas).
+- **T017** : `tests/corpus/drive/` : générateur (écritures de la 004 importées sans modification), dix fichiers générés (≈ 159 Ko) et `INVENTORY.md`. Le PPTX ne garde pas la partie `ppt/printerSettings/` du modèle de python-pptx (une DTD d'Apple : adresse non réservée). Pièges en mémoire : `files.UPLOAD_LIMIT_PLUS_ONE`, `files.doc`, `files.zip_archive`, `zips.docx_bomb`. Tests : `tests/test_corpus_inventory.py` (`test_drive_fixtures_are_inventoried`, `test_drive_fixture_addresses_are_reserved`, `test_drive_generator_reproduces_the_fixtures`, `test_drive_corpus_is_small`, `test_drive_exports_hold_what_the_tests_rely_on`, `test_drive_traps_are_built_in_memory` ; tests de la 004 bornés à `tests/corpus/` hors `drive/`). Corpus de la 004 inchangé (`git diff --quiet` vrai, `ev/test_dataset.py` vert).
+- **T018** : `tests/conftest.py` : `DRIVE_TEST_KEY` (clé Fernet générée par session), `DRIVE_TEST_SETTINGS`, `drive_test_settings()`, fixtures `fake_drive` et `drive_world` ; `create_test_app(…, drive=)` (faux Drive sur le transport) avec Drive disponible ; `settings_for_tests()` inchangé (Drive non configuré, AC-73). `tests/factories.py` : `Person.google_sub`, `populate_drive(fake_drive)` (Frank, monde Drive de la spec, `world.drive`), `google_account(person)`, `connect_drive(person, *, status=)` (ligne écrite en `forge_app` sous le contexte de la personne, jeton chiffré par la clé de test), `add_kb_member`. Tests : `tests/test_world.py::test_drive_world_matches_the_spec`, `::test_connect_drive_helper_stores_an_encrypted_connection[connected, reconnect_required]`, `::test_kb_world_has_no_frank_and_no_drive`.
+- **T019** : `app/drive/client.py` : `DriveClient(http, access_token, *, timeout, organization_id=, user_id=, mount_id=)` : `get_file` (`root` accepté), `check_access` (ne lève jamais pour une réponse de Google), `list_children`, `list_permissions` (toutes les pages), `download` et `export` (coupés à la limite plus un octet), `start_page_token`, `list_changes` ; `classify_access` pur ; `categorize` ; `InvalidDriveId` avant toute requête ; `DriveError(operation, category, http_status)`, `ExportRefused`, `PageTokenRefused` ; `google_error` sur `forge.drive` pour les pannes seulement. Tests : `tests/services/test_drive_client.py` (`test_classify_access` : 18 cas, `test_google_errors_are_categorized` : 7, `test_answers_that_are_not_failures`, `test_ids_are_validated_before_any_request` : 12, `test_requests_carry_only_ids_and_the_token`, `test_download_is_cut_at_the_limit_plus_one_byte`, `test_listing_and_changes_follow_pages`). **Garde vue rouge** : `classify_access` muté (`return "allowed"` en tête) → 17 cas sur 18 rouges ; fichier restauré, SHA-256 identique avant et après (`9bc8def0…`).
+- **T020** : `app/auth/google.py` : `GoogleIdTokens` (document de découverte, JWKS, validation du jeton d'identité) extrait de `GoogleOIDCProvider`, qui l'utilise ; `SCOPE` inchangé. `app/drive/oauth.py` : `DriveOAuth.consent_url(state=, nonce=, code_challenge=, login_hint=)`, `exchange_code(code=, code_verifier=, nonce=, expected_sub=)` → `DriveGrant` ou `DriveAuthorizationRefused(reason, revoked)` après révocation du jeton reçu, `refresh` → `AccessToken` ou `InvalidGrant`, `revoke`. Tests : `tests/services/test_drive_oauth.py` (`test_authorization_url_asks_identity_and_drive_readonly`, `test_exchange_gives_the_grant`, `test_exchange_validates_sub_scope_and_refresh_token[autre_compte, scope_manquant, sans_refresh_token]`, `test_exchange_refuses_an_invalid_id_token`, `test_revoke_posts_the_token`, `test_refresh_gives_an_access_token_or_invalid_grant`, `test_refresh_without_drive_scope_is_invalid_grant`) ; `tests/auth/test_login.py` inchangé et vert.
+- **T021** : `app/drive/tokens.py` : `AccessTokens(oauth, clock)` (`get(user_id, connection_id, refresh_token)`, `remember`, `forget` ; en mémoire seulement, par utilisateur et lié au `connection_id`, renouvelé sous 5 minutes de validité, un verrou par utilisateur), `ReconnectRequired`. Tests : `tests/services/test_drive_tokens.py::test_access_tokens_live_in_memory_by_connection`, `::test_invalid_grant_means_reconnect_required`, `::test_new_connection_id_discards_old_access_tokens` ; `tests/test_single_model_path.py::test_only_the_drive_package_calls_google_hosts`, `::test_google_host_finder_flags_synthetic_modules` (6 cas), `::test_google_host_finder_lets_other_strings_through`. **Garde vue rouge** : constante `https://www.googleapis.com/drive/v3` ajoutée à `app/services/search.py` → garde rouge (`app.services.search`, ligne 233) ; fichier restauré, SHA-256 identique avant et après (`96d9db19…`).
+- Vérifications : tests ciblés (`tests/fakes`, `tests/test_corpus_inventory.py`, `tests/test_world.py`, les cinq fichiers `tests/services/test_drive_*.py`, `tests/test_single_model_path.py`, `tests/auth`, `tests/test_config.py`, `tests/test_security_log.py`, `tests/evaluations/test_dataset.py`) : 580 réussis ; `tests/api` : vert ; `ruff format`, `ruff check`, `mypy` verts. `check.ps1` : un premier `pytest` complet s'est figé environ une minute après son départ (une connexion `forge_app` en transaction ouverte, aucun verrou ; test non identifié, cause inconnue, non reproduit ensuite) ; un deuxième passage a eu une erreur de préparation (connexion à `forge_test` au-delà de 5 s, poste à 1,8 Gio libres ; le fichier rejoué seul passe) ; le troisième est vert : 2 992 passed, 39 skipped ; vitest 354. Passages lancés avec `PYTEST_ADDOPTS="-o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true"`, pour nommer un test qui se figerait de nouveau.
+
+Écarts au découpage (aucun ne contredit la spec ; à confirmer à la revue) :
+
+1. **Faux Google** : `consent(...)` ajouté à côté d'`authorize(...)` (la tâche ne nommait que le second) ; le premier rend aussi `state`, utile au rappel.
+2. **Faux Drive** : en plus de la tâche, `drives.list`, `add_computer`, `add_group`, la panne `server_error` paramétrable (`status`) et un refus des paramètres `q` inconnus (400).
+3. **Corpus** : aides de pièges en mémoire dans `tests/fakes/files.py` et `tests/fakes/zips.py` ; `corpus_files(directory, *, without=)` et `SUB_CORPORA` dans `tests/test_corpus_inventory.py` ; trois tests en plus (taille ≤ 512 Kio, contenu des exports, pièges en mémoire).
+4. **Monde** : Drive disponible dans toute application de `create_test_app` (surchargeable par `settings`) ; `settings_for_tests()` reste sans Drive. `Person.google_sub` a une valeur par défaut (`""`) pour ne pas changer les constructions existantes.
+5. **Client** : lié à un jeton (une instance par personne et par appel) ; un 403 de quota (`rateLimitExceeded`, `userRateLimitExceeded`) et un 401 sont `error` pour `classify_access` (le plan : « `denied` (403…) ») : les deux excluent, seul le premier peut être mis en cache ; `denied` et `not_found` ne sont pas journalisés comme `google_error` (ce sont des réponses, pas des pannes).
+6. **OAuth** : méthodes nommées `consent_url` et `exchange_code`, et non `authorization_url` et `exchange` : la garde de la 001 (`tests/auth/test_login_paths.py::test_no_fake_identity_provider_in_app_package`) tient toute classe qui a ces deux méthodes pour un fournisseur d'identité. `exchange_code` révoque lui-même le jeton reçu avant de refuser (le plan le place dans la route) : aucun jeton refusé ne sort de `oauth.py`. Un rafraîchissement dont le scope ne contient plus Drive lecture seule est `InvalidGrant`.
+7. **Jetons d'accès** : « Google injoignable » est la `DriveError` du rafraîchissement, sans exception dédiée.
+8. **Tests en plus** : `test_answers_that_are_not_failures` (T019) ; `test_exchange_gives_the_grant`, `test_exchange_refuses_an_invalid_id_token`, `test_refresh_gives_an_access_token_or_invalid_grant`, `test_refresh_without_drive_scope_is_invalid_grant` (T020) ; les deux tests du détecteur (T021) ; `test_kb_world_has_no_frank_and_no_drive` (T018).

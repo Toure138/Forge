@@ -24,6 +24,7 @@ import psycopg
 import pytest
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
+from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
@@ -44,6 +45,7 @@ from app.main import create_app
 from app.services.storage import OriginalStore
 from tests.fakes.catalog import TEST_CATALOG, TEST_KEYS
 from tests.fakes.clock import FakeClock
+from tests.fakes.drive import FakeDrive
 from tests.fakes.embedder import FakeEmbedder
 from tests.fakes.google import CLIENT_ID, CLIENT_SECRET, GMAIL_ACCOUNT, FakeGoogle, GoogleAccount
 from tests.fakes.models import FakeModels, fake_models
@@ -261,6 +263,16 @@ TEST_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 UNUSED_STORE_DIR = Path(tempfile.gettempdir()) / "forge-tests-unused-store"
 
 
+# Spec 006 (T018): the Drive configuration of the test applications (`create_test_app`): a key
+# generated for this test session (never the operator's), and the redirect URI of the Drive
+# callback on the test origin. `settings_for_tests()` alone keeps Drive unconfigured (AC-73).
+DRIVE_TEST_KEY = Fernet.generate_key().decode()
+DRIVE_TEST_SETTINGS: dict[str, Any] = {
+    "drive_token_encryption_key": DRIVE_TEST_KEY,
+    "drive_oauth_redirect_uri": f"{TEST_BASE_URL}/api/drive/callback",
+}
+
+
 def settings_for_tests(**overrides: Any) -> Settings:
     """Application settings for tests: never read from `.env`; `forge_test` database; `Secure`
     cookies as in production (the test client talks https); the four model providers configured
@@ -280,6 +292,12 @@ def settings_for_tests(**overrides: Any) -> Settings:
         "staging_dir": UNUSED_STORE_DIR / "staging",
     }
     return Settings(_env_file=None, **(values | overrides))
+
+
+def drive_test_settings(**overrides: Any) -> Settings:
+    """The settings of a test application (`create_test_app`): `settings_for_tests()` with Drive
+    available (`DRIVE_TEST_SETTINGS`)."""
+    return settings_for_tests(**(DRIVE_TEST_SETTINGS | overrides))
 
 
 @pytest.fixture
@@ -318,6 +336,13 @@ def fake_google(clock: FakeClock) -> FakeGoogle:
     return FakeGoogle(clock)
 
 
+@pytest.fixture
+def fake_drive(fake_google: FakeGoogle) -> FakeDrive:
+    """Spec 006: the fake Drive v3 (`tests/fakes/drive.py`), on the same transport as the fake
+    Google (its access tokens, its clock); empty until a test or `drive_world` fills it."""
+    return FakeDrive(fake_google)
+
+
 def create_test_app(
     clock: FakeClock,
     fake_google: FakeGoogle,
@@ -326,20 +351,24 @@ def create_test_app(
     catalog: Catalog | None = None,
     store: OriginalStore | None = None,
     embedder: Embedder | None = None,
+    drive: FakeDrive | None = None,
     **settings: Any,
 ) -> FastAPI:
     """Application on `forge_test`, with the fake Google, the fake clock, fake models (`models`,
     or every model answering `replies`), the test catalog (`TEST_CATALOG` by default), the
     store of the originals `store` (default: the test settings' directories, outside `data/`;
     the `world` gives each test its own, in `tmp_path`) and the embedder of the questions
-    (spec 004, T040; default: a `FakeEmbedder()`, never the client of the real service)."""
+    (spec 004, T040; default: a `FakeEmbedder()`, never the client of the real service).
+    Spec 006: Drive is available (`DRIVE_TEST_SETTINGS`, overridable through `settings`), and
+    the fake Drive `drive`, when given, answers the Drive API on the same transport."""
     if models is not None and replies:
         raise ValueError("give either `replies` or `models`, not both")
+    handler = drive.handler if drive is not None else fake_google.handler
     return create_app(
         models if models is not None else fake_models(*replies),
-        settings=settings_for_tests(**settings),
+        settings=drive_test_settings(**settings),
         catalog=catalog or TEST_CATALOG,
-        http_transport=httpx.MockTransport(fake_google.handler),
+        http_transport=httpx.MockTransport(handler),
         clock=clock,
         store=store,
         embedder=embedder if embedder is not None else FakeEmbedder(),
@@ -379,6 +408,16 @@ def kb_world(world: Any) -> Any:
     `world.indexed_document(…)`, `world.worker_query(…)` / `world.worker_execute(…)`: see
     `tests/factories.py`. The default `world` is unchanged (RP7)."""
     return world.populate_knowledge_bases()
+
+
+@pytest.fixture
+def drive_world(kb_world: Any, fake_drive: FakeDrive) -> Any:
+    """Spec 006 (T018): the `kb_world` above, plus Frank (Member of Acme, Reader of « Contrats »,
+    nothing shared with him in Drive) and the fake Drive of the spec's « Critères d'acceptation »
+    (`world.drive`: Carole's « Contrats partagés » and « Privé », Eve's « Notes Eve »), served to
+    every application of the world. Nobody is connected: `world.connect_drive(person)`.
+    `world` and `kb_world` are unchanged (RP7)."""
+    return kb_world.populate_drive(fake_drive)
 
 
 @pytest.fixture

@@ -314,6 +314,27 @@ def exe(seed: int = 0) -> bytes:
     return header + b"\x00" * 48 + f"Fake executable, not runnable. {_label(seed)}".encode("ascii")
 
 
+# --- Files a Drive folder may hold, refused before any reading (spec 006, T017; AC-30, RP5) ---
+
+# A file of the upload limit plus one byte (`Settings.upload_max_file_bytes` default + 1): Drive
+# only DECLARES its size (`size`); the fake Drive streams it on demand, it is never built here.
+UPLOAD_LIMIT_PLUS_ONE = 104_857_600 + 1
+
+
+def doc(seed: int = 0) -> bytes:
+    """An old binary Word file (`.doc`): the OLE2 compound file signature and filler."""
+    return bytes.fromhex("D0CF11E0A1B11AE1") + b"\x00" * 24 + _seed_bytes(seed, 32)
+
+
+def zip_archive(seed: int = 0) -> bytes:
+    """A plain ZIP archive (not an OOXML package): one text entry."""
+    out = BytesIO()
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        info = zipfile.ZipInfo("lisez-moi.txt", date_time=(2026, 1, 1, 0, 0, 0))
+        archive.writestr(info, f"{_label(seed)} dans une archive.\n".encode())
+    return out.getvalue()
+
+
 GENERATORS: dict[str, Callable[[int], bytes]] = {
     "pdf": pdf,
     "png": png,

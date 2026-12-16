@@ -4,11 +4,16 @@ An AST scan of `app/`: the provider packages are imported only under `app/core/l
 `get_chat_model` is referenced only by the application factory (`app/main.py`) and LangGraph
 Studio (`app/agents/studio.py`); `init_chat_model` is never used; the decision of the model of a
 run (`model_gateway.decide`) is referenced only by the agent routes (T024, plan RP4).
+
+Spec 006 (T021, P1): a Google host (`*.googleapis.com`, `*.google.com`, `*.googleusercontent.com`)
+is named, in a string of the code, only under `app/drive/` and in `app/auth/google.py` (the
+sign-in): no other module talks to Google.
 """
 
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -386,3 +391,78 @@ def test_api_and_worker_never_import_torch(tmp_path: Path) -> None:
     )
     assert completed.returncode == 0, completed.stderr[-4000:]
     assert json.loads(completed.stdout.strip().splitlines()[-1]) == []
+
+
+# --- spec 006 (T021, P1): only `app/drive/` (and the sign-in) talks to Google ---
+
+GOOGLE_HOST = re.compile(
+    r"(?i)(?<![a-z0-9-])(?:[a-z0-9-]+\.)*(?:googleapis|googleusercontent|google)\.com(?![a-z0-9-])"
+)
+GOOGLE_MODULES = frozenset({"app.auth.google"})
+GOOGLE_PACKAGE = ("app", "drive")
+
+
+def google_host_lines(source: str) -> list[int]:
+    """Lines of the string constants (f-string parts and docstrings included) that name a Google
+    host."""
+    return sorted(
+        {
+            node.lineno
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and GOOGLE_HOST.search(node.value)
+        }
+    )
+
+
+def google_host_violations(modules: list[tuple[str, str]]) -> dict[str, list[int]]:
+    return {
+        module: lines
+        for module, source in modules
+        if module not in GOOGLE_MODULES
+        and tuple(module.split("."))[: len(GOOGLE_PACKAGE)] != GOOGLE_PACKAGE
+        and (lines := google_host_lines(source))
+    }
+
+
+SYNTHETIC_GOOGLE_HOSTS = [
+    'DRIVE = "https://www.googleapis.com/drive/v3"',
+    'url = f"https://oauth2.googleapis.com/{path}"',
+    'HOST = "WWW.GOOGLEAPIS.COM"',
+    '"""Reads a file at drive.google.com."""',
+    'links = ["https://lh3.googleusercontent.com/a/photo"]',
+    'def f():\n    return "accounts.google.com"',
+]
+
+
+@pytest.mark.parametrize("source", SYNTHETIC_GOOGLE_HOSTS)
+def test_google_host_finder_flags_synthetic_modules(source: str) -> None:
+    """Garde vue rouge: a copy of a module outside `app/drive/` that names a Google host is
+    flagged (see also the Journal of T021: mutation of `app/services/search.py`)."""
+    assert google_host_violations([("app.services.copy_of_search", source)]) == {
+        "app.services.copy_of_search": [1 if "def f" not in source else 2]
+    }
+    assert google_host_violations([("app.drive.copy", source)]) == {}
+
+
+def test_google_host_finder_lets_other_strings_through() -> None:
+    for source in (
+        'NAME = "google"',
+        'x = "notgoogle.company"',
+        'y = "https://example.com/googleapis"',
+        'z = "google_api_key"',
+        "import langchain_google_genai",
+    ):
+        assert google_host_lines(source) == [], source
+
+
+def test_only_the_drive_package_calls_google_hosts() -> None:
+    """P1: Google's hosts are named only by `app/drive/` and the sign-in to Forge."""
+    sources = _sources()
+    assert google_host_violations(sources) == {}
+    # The scan does see them where they are.
+    found = {module for module, source in sources if google_host_lines(source)}
+    assert {"app.drive.client", "app.drive.oauth", "app.drive.transport", "app.auth.google"} <= (
+        found
+    )

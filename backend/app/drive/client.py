@@ -1,0 +1,457 @@
+"""Drive API v3 client and classification of Google's answers (spec 006, plan P1, P12, U4;
+FR-39, FR-44).
+
+`DriveClient` reads Drive with ONE person's access token: `files.get`, `files.list` by parent,
+`files.get?alt=media`, `files.export`, `changes.getStartPageToken`, `changes.list` and
+`permissions.list`. It never writes (only GET requests), and a request carries nothing but Drive
+identifiers, the fields asked for, page tokens and the bearer token: never a name, a path or an
+email. Every identifier is checked against `DriveId` BEFORE it enters a URL or a `q=`
+(`InvalidDriveId`); `root` (« My Drive ») is the one alias `get_file` accepts.
+
+Answers are untrusted: a body that is not the expected JSON, or that lacks a field, is the
+category `unexpected`. Failures of Google are closed categories (`DriveErrorCategory`): `quota`
+(429, 403 `rateLimitExceeded` / `userRateLimitExceeded`), `unavailable` (5xx), `timeout`,
+`network` (a refused host included), `denied` (401, 403), `not_found` (404), `unexpected`
+(anything else). They are logged on `forge.drive` (`google_error`: operation, category, HTTP
+status) without any identifier of a file, token or text of the answer.
+
+`classify_access` is the live check's rule (P12): only a frank yes (200, the same `id`,
+`trashed` false) allows; 403, 404 and the trash deny; everything else is an error, which
+excludes too. Nothing but `allowed` ever keeps a passage.
+"""
+
+import logging
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, BinaryIO, Final, Literal
+from uuid import UUID
+
+import httpx
+
+from app.db.tables import DRIVE_ID_PATTERN
+from app.drive.log import DriveErrorCategory, DriveOperation, log_event
+
+DRIVE_API: Final = "https://www.googleapis.com/drive/v3"
+MY_DRIVE_ROOT: Final = "root"  # `files.get("root")`: the root of the caller's « My Drive »
+
+# The export formats of the native files the platform indexes (U5).
+DOCX_EXPORT: Final = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+PPTX_EXPORT: Final = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+XLSX_EXPORT: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+EXPORT_TYPES: Final = frozenset({DOCX_EXPORT, PPTX_EXPORT, XLSX_EXPORT})
+
+# The fields of a file the platform reads (sync, mount, live check).
+FILE_FIELDS: Final = (
+    "id,name,mimeType,parents,trashed,driveId,size,md5Checksum,modifiedTime,version,"
+    "shortcutDetails(targetId,targetMimeType),permissions(type,emailAddress,domain,role)"
+)
+ACCESS_FIELDS: Final = "id,trashed"
+PERMISSION_FIELDS: Final = "nextPageToken,permissions(type,emailAddress,domain,role)"
+CHANGE_FIELDS: Final = (
+    f"nextPageToken,newStartPageToken,changes(fileId,removed,driveId,time,file({FILE_FIELDS}))"
+)
+MAX_PAGE_SIZE: Final = 1_000
+PERMISSION_PAGE_SIZE: Final = 100
+_REQUIRED_FILE_KEYS: Final = ("id", "name", "mimeType")
+_RATE_LIMIT_REASONS: Final = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
+_DRIVE_ID: Final = re.compile(DRIVE_ID_PATTERN)
+_LOGGED_CATEGORIES: Final = frozenset({"quota", "unavailable", "timeout", "network", "unexpected"})
+
+AccessDecision = Literal["allowed", "denied", "error", "reconnect_required"]
+
+
+class InvalidDriveId(ValueError):
+    """A value that does not have the form of a Drive identifier: refused before any request.
+    Its message never repeats the value."""
+
+    def __init__(self) -> None:
+        super().__init__("not a Drive identifier")
+
+
+class DriveError(Exception):
+    """A call to Google without a usable answer: the operation, a closed category and the HTTP
+    status (None for a network failure or a timeout). The message names nothing else."""
+
+    def __init__(
+        self,
+        operation: DriveOperation,
+        category: DriveErrorCategory,
+        http_status: int | None = None,
+        *,
+        reason: str | None = None,
+    ) -> None:
+        super().__init__(f"{operation}: {category}")
+        self.operation: DriveOperation = operation
+        self.category: DriveErrorCategory = category
+        self.http_status = http_status
+        self.reason = reason  # Google's error reason, for decisions only (never logged)
+
+
+class ExportRefused(DriveError):
+    """Google answered an export with a refusal (not a failure): « export impossible »
+    (FR-32), never retried."""
+
+
+class PageTokenRefused(DriveError):
+    """`changes.list` refused the page token (400, 410): the mount must be reconciled."""
+
+
+@dataclass(frozen=True)
+class FilePage:
+    """One page of `files.list`: the files (untrusted dictionaries) and the next page token."""
+
+    files: list[dict[str, Any]]
+    next_page_token: str | None
+
+
+@dataclass(frozen=True)
+class ChangesPage:
+    """One page of `changes.list`; the last page has `new_start_page_token`."""
+
+    changes: list[dict[str, Any]]
+    next_page_token: str | None
+    new_start_page_token: str | None
+
+
+def is_drive_id(value: object) -> bool:
+    return isinstance(value, str) and _DRIVE_ID.fullmatch(value) is not None
+
+
+def _checked_id(value: str) -> str:
+    if not is_drive_id(value):
+        raise InvalidDriveId()
+    return value
+
+
+def _error_reason(payload: Any) -> str | None:
+    """The first `errors[].reason` of a Drive error body, if any."""
+    if not isinstance(payload, Mapping):
+        return None
+    error = payload.get("error")
+    errors = error.get("errors") if isinstance(error, Mapping) else None
+    if isinstance(errors, list) and errors and isinstance(errors[0], Mapping):
+        reason = errors[0].get("reason")
+        return reason if isinstance(reason, str) else None
+    return None
+
+
+def categorize(status: int, payload: Any = None) -> DriveErrorCategory:
+    """The closed category of a non-200 answer of Google."""
+    if status == 429 or (status == 403 and _error_reason(payload) in _RATE_LIMIT_REASONS):
+        return "quota"
+    if 500 <= status <= 599:
+        return "unavailable"
+    if status == 404:
+        return "not_found"
+    if status in (401, 403):
+        return "denied"
+    return "unexpected"
+
+
+def classify_access(file_id: str, status: int, payload: Any) -> AccessDecision:
+    """The live check of one file (P12, pure): `allowed` only for 200 with the same `id` and
+    `trashed` false; `denied` for 403 (other than a rate limit), 404 and the trash; `error`
+    for anything else (other status, unexpected JSON, missing or ill-typed field)."""
+    if status == 200:
+        if not isinstance(payload, Mapping):
+            return "error"
+        trashed = payload.get("trashed")
+        if payload.get("id") != file_id or not isinstance(trashed, bool):
+            return "error"
+        return "denied" if trashed else "allowed"
+    if status == 404 or (status == 403 and categorize(status, payload) == "denied"):
+        return "denied"
+    return "error"
+
+
+def _json(response: httpx.Response) -> Any:
+    try:
+        return response.json()
+    except ValueError:  # not JSON (json.JSONDecodeError and UnicodeDecodeError included)
+        return None
+
+
+class DriveClient:
+    """Drive v3 with one person's access token. `http` is an `httpx.AsyncClient` built on
+    `GoogleOnlyTransport`; `timeout` bounds each call (`DRIVE_REQUEST_TIMEOUT_SECONDS`); the
+    Forge identifiers only label the log records."""
+
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        access_token: str,
+        *,
+        timeout: float,
+        organization_id: UUID | None = None,
+        user_id: UUID | None = None,
+        mount_id: UUID | None = None,
+    ) -> None:
+        self._http = http
+        self._headers = {"Authorization": f"Bearer {access_token}"}
+        self._timeout = httpx.Timeout(timeout)
+        self._organization_id = organization_id
+        self._user_id = user_id
+        self._mount_id = mount_id
+
+    def __repr__(self) -> str:
+        return "DriveClient(access_token=[redacted])"
+
+    # --- plumbing ---
+
+    def _fail(
+        self,
+        operation: DriveOperation,
+        category: DriveErrorCategory,
+        http_status: int | None = None,
+        *,
+        reason: str | None = None,
+        error: type[DriveError] = DriveError,
+    ) -> DriveError:
+        if category in _LOGGED_CATEGORIES:
+            log_event(
+                "google_error",
+                level=logging.WARNING,
+                operation=operation,
+                category=category,
+                http_status=http_status,
+                organization_id=self._organization_id,
+                user_id=self._user_id,
+                mount_id=self._mount_id,
+            )
+        return error(operation, category, http_status, reason=reason)
+
+    async def _get(
+        self, operation: DriveOperation, path: str, params: Mapping[str, str]
+    ) -> httpx.Response:
+        try:
+            return await self._http.get(
+                f"{DRIVE_API}{path}", params=params, headers=self._headers, timeout=self._timeout
+            )
+        except httpx.TimeoutException:
+            raise self._fail(operation, "timeout") from None
+        except httpx.TransportError:  # network, refused host (`HostNotAllowed`)
+            raise self._fail(operation, "network") from None
+
+    async def _get_json(
+        self, operation: DriveOperation, path: str, params: Mapping[str, str]
+    ) -> dict[str, Any]:
+        response = await self._get(operation, path, params)
+        payload = _json(response)
+        if response.status_code != 200:
+            status = response.status_code
+            raise self._fail(
+                operation, categorize(status, payload), status, reason=_error_reason(payload)
+            )
+        if not isinstance(payload, dict):
+            raise self._fail(operation, "unexpected", 200)
+        return payload
+
+    def _expect_files(self, operation: DriveOperation, files: Any) -> list[dict[str, Any]]:
+        if not isinstance(files, list) or not all(
+            isinstance(f, dict) and all(k in f for k in _REQUIRED_FILE_KEYS) for f in files
+        ):
+            raise self._fail(operation, "unexpected", 200)
+        return files
+
+    def _expect_token(self, operation: DriveOperation, value: Any) -> str | None:
+        if value is None or isinstance(value, str):
+            return value
+        raise self._fail(operation, "unexpected", 200)
+
+    # --- files ---
+
+    async def get_file(self, file_id: str, *, fields: str = FILE_FIELDS) -> dict[str, Any]:
+        """`files.get` (shared drives included). `file_id` may be `root`."""
+        if file_id != MY_DRIVE_ROOT:
+            _checked_id(file_id)
+        params = {"fields": fields, "supportsAllDrives": "true"}
+        body = await self._get_json("files.get", f"/files/{file_id}", params)
+        if fields == FILE_FIELDS and not all(k in body for k in (*_REQUIRED_FILE_KEYS, "trashed")):
+            raise self._fail("files.get", "unexpected", 200)
+        return body
+
+    async def check_access(self, file_id: str) -> AccessDecision:
+        """The live check of one file with this token (P12): never raises for Google's answer."""
+        _checked_id(file_id)
+        params = {"fields": ACCESS_FIELDS, "supportsAllDrives": "true"}
+        try:
+            response = await self._get("files.get", f"/files/{file_id}", params)
+        except DriveError:
+            return "error"
+        payload = _json(response)
+        decision = classify_access(file_id, response.status_code, payload)
+        if decision == "error":
+            status = response.status_code
+            category = categorize(status, payload) if status != 200 else "unexpected"
+            self._fail("files.get", category, status)
+        return decision
+
+    async def list_children(
+        self,
+        folder_id: str,
+        *,
+        page_token: str | None = None,
+        page_size: int = MAX_PAGE_SIZE,
+        drive_id: str | None = None,
+    ) -> FilePage:
+        """One page of the files of a folder that are not in the trash (`files.list`)."""
+        _checked_id(folder_id)
+        params = {
+            "q": f"'{folder_id}' in parents and trashed = false",
+            "fields": f"nextPageToken,files({FILE_FIELDS})",
+            "pageSize": str(page_size),
+            "supportsAllDrives": "true",
+            "includeItemsFromAllDrives": "true",
+        }
+        if drive_id is not None:
+            params |= {"corpora": "drive", "driveId": _checked_id(drive_id)}
+        if page_token is not None:
+            params["pageToken"] = page_token
+        body = await self._get_json("files.list", "/files", params)
+        files = self._expect_files("files.list", body.get("files"))
+        return FilePage(files, self._expect_token("files.list", body.get("nextPageToken")))
+
+    async def list_permissions(
+        self, file_id: str, *, page_size: int = PERMISSION_PAGE_SIZE
+    ) -> list[dict[str, Any]]:
+        """Every share of a file (`permissions.list`, all pages)."""
+        _checked_id(file_id)
+        found: list[dict[str, Any]] = []
+        page_token: str | None = None
+        while True:
+            params = {
+                "fields": PERMISSION_FIELDS,
+                "pageSize": str(page_size),
+                "supportsAllDrives": "true",
+            }
+            if page_token is not None:
+                params["pageToken"] = page_token
+            body = await self._get_json("permissions.list", f"/files/{file_id}/permissions", params)
+            permissions = body.get("permissions")
+            if not isinstance(permissions, list) or not all(
+                isinstance(p, dict) and isinstance(p.get("type"), str) for p in permissions
+            ):
+                raise self._fail("permissions.list", "unexpected", 200)
+            found += permissions
+            page_token = self._expect_token("permissions.list", body.get("nextPageToken"))
+            if page_token is None:
+                return found
+
+    # --- contents ---
+
+    async def _stream(
+        self,
+        operation: DriveOperation,
+        path: str,
+        params: Mapping[str, str],
+        sink: BinaryIO,
+        max_bytes: int,
+    ) -> int:
+        """Write the body into `sink`, at most `max_bytes + 1` bytes (one more than the limit
+        tells the caller the content is too large, without reading the rest)."""
+        written = 0
+        try:
+            async with self._http.stream(
+                "GET",
+                f"{DRIVE_API}{path}",
+                params=params,
+                headers=self._headers,
+                timeout=self._timeout,
+            ) as response:
+                if response.status_code != 200:
+                    await response.aread()
+                    payload = _json(response)
+                    status = response.status_code
+                    category = categorize(status, payload)
+                    refused = operation == "files.export" and category in (
+                        "denied",
+                        "not_found",
+                        "unexpected",
+                    )
+                    raise self._fail(
+                        operation,
+                        category,
+                        status,
+                        reason=_error_reason(payload),
+                        error=ExportRefused if refused and status != 401 else DriveError,
+                    )
+                async for chunk in response.aiter_bytes():
+                    room = max_bytes + 1 - written
+                    sink.write(chunk[:room])
+                    written += min(len(chunk), room)
+                    if written > max_bytes:
+                        break
+        except httpx.TimeoutException:
+            raise self._fail(operation, "timeout") from None
+        except httpx.TransportError:
+            raise self._fail(operation, "network") from None
+        return written
+
+    async def download(self, file_id: str, sink: BinaryIO, *, max_bytes: int) -> int:
+        """The content of an ordinary file (`alt=media`) into `sink`; returns the bytes written,
+        at most `max_bytes + 1`."""
+        _checked_id(file_id)
+        params = {"alt": "media", "supportsAllDrives": "true"}
+        return await self._stream("files.media", f"/files/{file_id}", params, sink, max_bytes)
+
+    async def export(self, file_id: str, mime_type: str, sink: BinaryIO, *, max_bytes: int) -> int:
+        """The export of a native file (`files.export`) into `sink`, at most `max_bytes + 1`
+        bytes. A refusal of Google is `ExportRefused`; a failure is `DriveError`."""
+        _checked_id(file_id)
+        if mime_type not in EXPORT_TYPES:
+            raise ValueError("not an export type of the platform")
+        params = {"mimeType": mime_type}
+        return await self._stream(
+            "files.export", f"/files/{file_id}/export", params, sink, max_bytes
+        )
+
+    # --- changes ---
+
+    async def start_page_token(self, *, drive_id: str | None = None) -> str:
+        """The current page token of the change log (of a shared drive with `drive_id`)."""
+        params = {"supportsAllDrives": "true"}
+        if drive_id is not None:
+            params["driveId"] = _checked_id(drive_id)
+        body = await self._get_json("changes.getStartPageToken", "/changes/startPageToken", params)
+        token = body.get("startPageToken")
+        if not isinstance(token, str) or not token:
+            raise self._fail("changes.getStartPageToken", "unexpected", 200)
+        return token
+
+    async def list_changes(
+        self, page_token: str, *, drive_id: str | None = None, page_size: int = MAX_PAGE_SIZE
+    ) -> ChangesPage:
+        """One page of the change log from `page_token` (`removed` changes included). A refused
+        token (400, 410) is `PageTokenRefused`."""
+        params = {
+            "pageToken": page_token,
+            "pageSize": str(page_size),
+            "includeRemoved": "true",
+            "supportsAllDrives": "true",
+            "includeItemsFromAllDrives": "true",
+            "fields": CHANGE_FIELDS,
+        }
+        if drive_id is not None:
+            params["driveId"] = _checked_id(drive_id)
+        response = await self._get("changes.list", "/changes", params)
+        payload = _json(response)
+        status = response.status_code
+        if status in (400, 410):
+            raise self._fail("changes.list", "unexpected", status, error=PageTokenRefused)
+        if status != 200:
+            raise self._fail(
+                "changes.list", categorize(status, payload), status, reason=_error_reason(payload)
+            )
+        if not isinstance(payload, dict):
+            raise self._fail("changes.list", "unexpected", 200)
+        changes = payload.get("changes")
+        if not isinstance(changes, list) or not all(
+            isinstance(c, dict) and isinstance(c.get("fileId"), str) for c in changes
+        ):
+            raise self._fail("changes.list", "unexpected", 200)
+        next_token = self._expect_token("changes.list", payload.get("nextPageToken"))
+        new_start = self._expect_token("changes.list", payload.get("newStartPageToken"))
+        if (next_token is None) == (new_start is None):
+            raise self._fail("changes.list", "unexpected", 200)
+        return ChangesPage(changes, next_token, new_start)

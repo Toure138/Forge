@@ -3,17 +3,31 @@
 and the worker (status, passages) would write them.
 
 `populate()` is not modified (RP7): the default `world` keeps exactly its people and memberships.
+
+Spec 006 (T018): `drive_world` = `kb_world`, plus Frank (Member of Acme, Reader of « Contrats »)
+and the fake Drive of the spec's « Critères d'acceptation »; `world.connect_drive(person)`.
 """
 
+import io
 import uuid
 from typing import Any
 
+import httpx
+import openpyxl
 import psycopg
 import pytest
+from psycopg.rows import dict_row
 
 from app.db import tables
-from tests.factories import Block, World
+from app.drive.tokens import TokenCipher
+from tests.conftest import drive_test_settings
+from tests.corpus.drive import generate_corpus as corpus
+from tests.corpus.drive.generate_corpus import ACCOUNTS, LEGAL_GROUP
+from tests.db.conftest import set_context
+from tests.factories import Block, Person, World
+from tests.fakes.drive import DOCUMENT, DOCX, DRIVE_API, SPREADSHEET, XLSX, DriveItem, FakeDrive
 from tests.fakes.embedder import FakeEmbedder
+from tests.fakes.google import DRIVE_READONLY, FakeGoogle
 
 # Base roles, as test data (their meaning lives in `app/core/authz.py`; the CHECK constraint of
 # `knowledge_base_members` only accepts `tables.KNOWLEDGE_BASE_ROLE_VALUES`).
@@ -325,3 +339,155 @@ def test_worker_execute_runs_as_forge_worker(kb_world: World) -> None:
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         world.worker_execute(world.acme, "DELETE FROM knowledge_bases")
     assert len(world.worker_query(world.acme, "SELECT id FROM documents")) == 1
+
+
+# --- spec 006 (T018): the Drive world ---
+
+
+def readers_among(world: World, item: DriveItem) -> set[str]:
+    """The people of the world who can open `item` in the fake Drive."""
+    drive = world.fake_drive
+    assert drive is not None
+    return {key for key, person in world.people.items() if drive.can_read(person.email, item)}
+
+
+def drive_connection_rows(world: World, person: Person) -> list[dict[str, Any]]:
+    """`drive_connections` as `forge_app` under `person`'s context (personal RLS)."""
+    with world.conn.cursor(row_factory=dict_row) as cursor:
+        set_context(world.conn, user=person.id)
+        rows = cursor.execute("SELECT * FROM drive_connections").fetchall()
+    world.conn.commit()
+    return rows
+
+
+def test_kb_world_has_no_frank_and_no_drive(kb_world: World) -> None:
+    """RP7: `kb_world` keeps its people; the fake Drive is `drive_world`'s."""
+    assert "frank" not in kb_world.people
+    assert kb_world.fake_drive is None
+
+
+def test_drive_world_matches_the_spec(drive_world: World, fake_drive: FakeDrive) -> None:
+    """The world of the spec's « Critères d'acceptation »: Frank, Member of Acme and Reader of
+    « Contrats », nothing shared with him; Carole's « Contrats partagés » and « Privé », Eve's
+    « Notes Eve », with the shares of the spec, the bytes of the Drive corpus."""
+    world = drive_world
+    assert world.fake_drive is fake_drive
+    frank = world.frank
+    assert frank.email == ACCOUNTS["frank"]
+    assert world.role_of(world.acme, frank) == "member"
+    assert world.role_of(world.globex, frank) is None
+    assert base_members(world, world.contrats) == {
+        world.carole.id: KB_OWNER,
+        world.eve.id: KB_READER,
+        frank.id: KB_READER,
+    }
+    assert world.client_as(frank, world.acme).get("/api/organization").status_code == 200
+
+    # Every person has a Google account: their Forge sub and email.
+    for person in world.people.values():
+        account = world.google_account(person)
+        assert (account.sub, account.email) == (person.google_sub, person.email)
+    assert len({p.google_sub for p in world.people.values()}) == len(world.people)
+
+    d = world.drive
+    shared = d.shared_folder
+    assert (shared.name, shared.owner, shared.is_folder) == (
+        "Contrats partagés",
+        ACCOUNTS["carole"],
+        True,
+    )
+    children = {i.name: i for i in fake_drive.items.values() if i.parents == [shared.id]}
+    assert set(children) == {
+        "Contrat-cadre.pdf",
+        "Avenant confidentiel",
+        "Procédure badges",
+        "Tarifs",
+        "Archives",
+    }
+    assert children["Archives"] is d.archives and d.archives.is_folder
+    assert d.old_contract.parents == [d.archives.id]
+    assert d.old_contract.name == "Ancien-contrat.pdf"
+
+    # Contents: the versioned Drive corpus (PDF as such, native files by their exports).
+    assert d.framework_contract.content == corpus.read(corpus.CONTRACT_PDF)
+    assert d.old_contract.content == corpus.read(corpus.OLD_CONTRACT_PDF)
+    assert d.amendment.mime_type == DOCUMENT
+    assert d.amendment.exports == {DOCX: corpus.read(corpus.AMENDMENT_DOCX)}
+    assert d.badges.mime_type == DOCUMENT
+    assert d.badges.exports == {DOCX: corpus.read(corpus.BADGES_DOCX)}
+    assert d.tariffs.mime_type == SPREADSHEET
+    assert d.tariffs.exports == {XLSX: corpus.read(corpus.TARIFFS_XLSX)}
+    workbook = openpyxl.load_workbook(io.BytesIO(d.tariffs.exports[XLSX]))
+    assert len(workbook.sheetnames) == 2
+
+    # Shares (Frank and Dave are never readers; Bob is not in the legal group).
+    assert fake_drive.groups == {LEGAL_GROUP: {ACCOUNTS["eve"]}}
+    assert readers_among(world, shared) == {"carole"}
+    assert readers_among(world, d.framework_contract) == {"carole", "eve", "alice"}
+    assert readers_among(world, d.amendment) == {"carole"}
+    assert readers_among(world, d.badges) == {"carole", "eve"}
+    assert readers_among(world, d.tariffs) == {"carole", "eve"}
+    assert readers_among(world, d.archives) == {"carole"}
+    assert readers_among(world, d.old_contract) == {"carole", "eve"}
+    assert (d.eve_notes.name, d.eve_notes.owner) == ("Notes Eve", ACCOUNTS["eve"])
+    assert readers_among(world, d.eve_notes) == {"eve"}
+    assert (d.private_folder.name, d.private_folder.owner) == ("Privé", ACCOUNTS["carole"])
+    assert readers_among(world, d.private_folder) == {"carole"}
+    assert not any(fake_drive.can_read(frank.email, item) for item in fake_drive.items.values())
+
+    # Nobody is connected yet, and the world asked nothing of Drive.
+    assert all(drive_connection_rows(world, p) == [] for p in world.people.values())
+    assert fake_drive.requests == []
+
+
+@pytest.mark.parametrize("status", ["connected", "reconnect_required"])
+def test_connect_drive_helper_stores_an_encrypted_connection(
+    drive_world: World, fake_google: FakeGoogle, status: str
+) -> None:
+    """`world.connect_drive(person, status=…)`: the row the Drive callback would write (personal,
+    under the user's RLS), with a refresh token of the fake Google, encrypted with the test key;
+    the world's applications have Drive available with the same key."""
+    world = drive_world
+    eve = world.eve
+    connection = world.connect_drive(eve, status=status)
+
+    rows = drive_connection_rows(world, eve)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["user_id"] == eve.id
+    assert row["connection_id"] == connection.connection_id
+    assert (row["google_sub"], row["google_email"]) == (eve.google_sub, eve.email)
+    assert row["status"] == status
+    assert row["granted_at"] == row["updated_at"] == world.now
+
+    # The refresh token is the fake Google's (an offline grant of Eve, Drive read-only) and is
+    # stored encrypted only.
+    grant = connection.grant
+    assert grant.account == world.google_account(eve)
+    assert DRIVE_READONLY in grant.scopes
+    assert grant.refresh_token in fake_google.issued_refresh_tokens
+    ciphertext = bytes(row["refresh_token_ciphertext"])
+    assert grant.refresh_token.encode() not in ciphertext
+    cipher = TokenCipher.from_settings(drive_test_settings())
+    assert cipher is not None
+    assert cipher.decrypt(eve.id, ciphertext) == grant.refresh_token
+
+    # Personal: nobody else sees it, and a second connection replaces the first one.
+    assert drive_connection_rows(world, world.carole) == []
+    again = world.connect_drive(eve)
+    rows = drive_connection_rows(world, eve)
+    assert [(r["connection_id"], r["status"]) for r in rows] == [(again.connection_id, "connected")]
+    assert again.connection_id != connection.connection_id
+
+    # The applications of the world talk to the fake Drive, with Drive available.
+    client = world.client_as(eve, world.acme)
+    assert client.app.state.settings.drive_available() is True  # type: ignore[attr-defined]
+    token = fake_google.issue_access_token(again.grant)
+    transport = client.app.state.http_transport  # type: ignore[attr-defined]
+    with httpx.Client(transport=transport) as http:
+        response = http.get(
+            f"{DRIVE_API}/files/{world.drive.framework_contract.id}",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert response.status_code == 200, response.text
+    assert response.json()["id"] == world.drive.framework_contract.id

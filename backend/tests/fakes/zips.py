@@ -133,3 +133,11 @@ def with_extra_entries(
         for name, data in (inner or {}).items():
             archive.writestr(name, data)
     return out.getvalue()
+
+
+def docx_bomb(limit: int, seed: int = 0) -> bytes:
+    """A small, valid DOCX whose main part claims `limit + 1` bytes once decompressed (spec 006,
+    AC-30: « contenu décompressé de plus de 1 Go »): refused before reading, never inflated."""
+    from tests.fakes import files
+
+    return with_lying_size(files.docx(seed), "word/document.xml", limit + 1)

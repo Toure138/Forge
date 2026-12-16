@@ -36,6 +36,30 @@ name, status=…, reason=…)`, `world.indexed_document(kb, blocks)` (one passag
 of `FakeEmbedder`). `world.worker_query` / `world.worker_execute` read and write as `forge_worker`.
 `world.original(document)` puts a document's original in `world.store` (the `OriginalStore` of
 the test, in `tmp_path`, shared by every `client_as` application unless `store=` is given).
+
+Spec 006 (fixture `drive_world`, T018): the `kb_world`, plus `populate_drive(fake_drive)`: Frank
+(`world.frank`), Member of Acme and Reader of « Contrats », and the fake Drive of the spec's
+« Critères d'acceptation » (`world.drive`, files of `tests/corpus/drive/`):
+
+| Item | Owner | Also readable by |
+|---|---|---|
+| « Contrats partagés » (folder)               | Carole | — |
+| ├ « Contrat-cadre.pdf »                      | Carole | Eve, Alice |
+| ├ « Avenant confidentiel » (Google document) | Carole | — |
+| ├ « Procédure badges » (Google document)     | Carole | group juridique@acme.example (Eve) |
+| ├ « Tarifs » (Google spreadsheet, 2 sheets)  | Carole | Eve |
+| └ « Archives » (folder)                      | Carole | — |
+|   └ « Ancien-contrat.pdf »                   | Carole | Eve |
+| « Notes Eve » (folder)                       | Eve    | — |
+| « Privé » (folder)                           | Carole | — |
+
+Bob is not in the group juridique@acme.example.
+
+Every person has a Google account (`world.google_account(person)`: their Forge `google_sub` and
+email). `world.connect_drive(person, status=…)` writes the Drive connection the callback would
+write: an offline grant of the fake Google, its refresh token encrypted with the test key
+(`DRIVE_TEST_SETTINGS` of `tests/conftest.py`). Every `client_as` application talks to the fake
+Drive (which hands sign-in requests to the fake Google).
 """
 
 import asyncio
@@ -62,11 +86,14 @@ from app.core.aio import selector_loop_factory
 from app.core.llm import Catalog
 from app.db import tables
 from app.db.context import RequestDb, request_transaction
+from app.drive.tokens import TokenCipher
 from app.services.storage import OriginalStore
+from tests.corpus.drive import generate_corpus as drive_corpus
 from tests.db.conftest import DEFAULT_MODEL_ID, insert, organization_rules, set_context
 from tests.fakes.clock import FakeClock
+from tests.fakes.drive import DOCUMENT, DOCX, SPREADSHEET, XLSX, DriveItem, FakeDrive
 from tests.fakes.embedder import FakeEmbedder
-from tests.fakes.google import FakeGoogle
+from tests.fakes.google import FakeGoogle, GoogleAccount, OfflineGrant
 from tests.fakes.models import FakeModels
 
 ORG_HEADER = "X-Organization-Id"
@@ -83,6 +110,7 @@ class Person:
     email: str
     session_token: str
     csrf_token: str
+    google_sub: str = ""  # spec 006: the `sub` of their Google account (`users.google_sub`)
 
 
 DEFAULT_PEOPLE = (
@@ -109,6 +137,11 @@ REFERENCE_BASES = (
     ("Ventes", "Globex", "standard", {"gina": "owner"}),
 )
 REFERENCE_BASE_ATTRIBUTES = {"Contrats": "contrats", "RH": "rh", "Ventes": "ventes"}
+
+# Spec 006 (`populate_drive`, fixture `drive_world`).
+DRIVE_PEOPLE = (("frank", "Frank Garnier", drive_corpus.ACCOUNTS["frank"]),)
+DRIVE_MEMBERSHIPS = {"Acme": {"frank": "member"}}
+DRIVE_BASE_MEMBERS = {"Contrats": {"frank": "reader"}}
 
 # File extension → `documents.media_type` (FR-15; mirror of the upload's list, plan « Dépôt »).
 MEDIA_TYPES_BY_EXTENSION = {
@@ -156,6 +189,30 @@ class Block:
 
 
 @dataclass(frozen=True)
+class DriveWorldItems:
+    """The items of the fake Drive of the spec's « Critères d'acceptation » (`world.drive`)."""
+
+    shared_folder: DriveItem  # « Contrats partagés »
+    framework_contract: DriveItem  # « Contrat-cadre.pdf »
+    amendment: DriveItem  # « Avenant confidentiel »
+    badges: DriveItem  # « Procédure badges »
+    tariffs: DriveItem  # « Tarifs »
+    archives: DriveItem  # « Archives »
+    old_contract: DriveItem  # « Ancien-contrat.pdf »
+    eve_notes: DriveItem  # « Notes Eve »
+    private_folder: DriveItem  # « Privé »
+
+
+@dataclass(frozen=True)
+class DriveConnection:
+    """A Drive connection written by `world.connect_drive`: its id and the fake Google's grant
+    (`grant.refresh_token`, `fake_google.issue_access_token(grant)`)."""
+
+    connection_id: uuid.UUID
+    grant: OfflineGrant
+
+
+@dataclass(frozen=True)
 class IndexedDocument:
     """An indexed test document and its passages (identifiers in `ordinal` order)."""
 
@@ -186,8 +243,10 @@ def _run_in_transaction[T](work: Callable[[RequestDb], Awaitable[T]]) -> T:
 
 def _create_people(
     specs: Sequence[tuple[str, str, str]], now: datetime
-) -> list[tuple[User, NewSession]]:
-    async def work(db: RequestDb) -> list[tuple[User, NewSession]]:
+) -> list[tuple[User, NewSession, str]]:
+    """Each person signed in once: their user, a session and their Google `sub`."""
+
+    async def work(db: RequestDb) -> list[tuple[User, NewSession, str]]:
         created = []
         for key, name, email in specs:
             identity = VerifiedIdentity(
@@ -198,7 +257,8 @@ def _create_people(
                 picture=None,
             )
             user = await upsert_user(db, identity, now=now)
-            created.append((user, await create_session(db, user.id, now=now)))
+            session = await create_session(db, user.id, now=now)
+            created.append((user, session, identity.sub))
         return created
 
     return _run_in_transaction(work)
@@ -227,6 +287,9 @@ class World:
     contrats: KnowledgeBase
     rh: KnowledgeBase
     ventes: KnowledgeBase
+    # Spec 006 (`populate_drive`, fixture `drive_world` only).
+    frank: Person
+    drive: DriveWorldItems
 
     def __init__(
         self,
@@ -251,6 +314,8 @@ class World:
         # uploaded with: (organization, content), for `original`.
         self.store = store
         self._uploads: dict[uuid.UUID, tuple[uuid.UUID, bytes]] = {}
+        # Spec 006: the fake Drive of the world's applications (`populate_drive`), else none.
+        self.fake_drive: FakeDrive | None = None
 
     # --- building ---
 
@@ -281,13 +346,60 @@ class World:
             setattr(self, REFERENCE_BASE_ATTRIBUTES[name], kb)
         return self
 
+    def populate_drive(self, fake_drive: FakeDrive) -> "World":
+        """Spec 006 (`drive_world`, on a `kb_world`): Frank and the fake Drive (module docstring).
+        Nothing is audited, nobody is connected, and nothing is asked of the fake Drive."""
+        self.add_people(*DRIVE_PEOPLE)
+        for org_name, members in DRIVE_MEMBERSHIPS.items():
+            for key, role in members.items():
+                self.add_member(self.organizations[org_name], self.people[key], role)
+        for base_name, base_members in DRIVE_BASE_MEMBERS.items():
+            for key, role in base_members.items():
+                self.add_kb_member(self.kbs[base_name], self.people[key], role)
+        self.fake_drive = fake_drive
+        self.drive = _build_spec_drive(fake_drive)
+        return self
+
+    def google_account(self, person: Person) -> GoogleAccount:
+        """`person`'s Google account in the fake Google: their Forge `sub` and email."""
+        return GoogleAccount(sub=person.google_sub, email=person.email, name=person.name)
+
+    def connect_drive(self, person: Person, *, status: str = "connected") -> DriveConnection:
+        """The Drive connection the callback would write for `person` (`status`: « connected » or
+        « reconnect_required »), replacing theirs: an offline grant of the fake Google (identity
+        and Drive read-only), its refresh token encrypted with the test key, a new
+        `connection_id`; as `forge_app` under `person`'s context (personal RLS)."""
+        from tests.conftest import drive_test_settings  # avoid an import cycle
+
+        cipher = TokenCipher.from_settings(drive_test_settings())
+        assert cipher is not None
+        grant = self.fake_google.grant(self.google_account(person))
+        connection = DriveConnection(uuid.uuid4(), grant)
+        row = {
+            "user_id": person.id,
+            "connection_id": connection.connection_id,
+            "google_sub": person.google_sub,
+            "google_email": person.email,
+            "refresh_token_ciphertext": cipher.encrypt(person.id, grant.refresh_token),
+            "status": status,
+            "granted_at": self.now,
+            "updated_at": self.now,
+        }
+        with _transaction(self.conn):
+            set_context(self.conn, user=person.id)
+            self.conn.execute("DELETE FROM drive_connections WHERE user_id = %s", (person.id,))
+            insert(self.conn, "drive_connections", row)
+        return connection
+
     def add_people(self, *specs: tuple[str, str, str]) -> list[Person]:
         """Users created by the sign-in services, each with a fresh valid session."""
         people = []
-        for (key, _, _), (user, session) in zip(
+        for (key, _, _), (user, session, sub) in zip(
             specs, _create_people(specs, self.now), strict=True
         ):
-            person = Person(key, user.id, user.name, user.email, session.token, session.csrf_token)
+            person = Person(
+                key, user.id, user.name, user.email, session.token, session.csrf_token, sub
+            )
             self._set_person(person)
             people.append(person)
         return people
@@ -411,6 +523,19 @@ class World:
                 insert(self.conn, "knowledge_base_members", row)
         self.kbs[name] = kb
         return kb
+
+    def add_kb_member(self, kb: KnowledgeBase, person: Person, role: str) -> None:
+        """A member added to an existing base (as `forge_app` under its organization)."""
+        row = {
+            "organization_id": kb.organization_id,
+            "knowledge_base_id": kb.id,
+            "user_id": person.id,
+            "role": role,
+            "added_as_admin_at": None,
+            "created_at": self.now,
+            "updated_at": self.now,
+        }
+        self._write(kb.organization_id, "knowledge_base_members", row)
 
     def document(
         self,
@@ -741,6 +866,7 @@ class World:
             catalog=catalog,
             store=store or self.store,
             embedder=embedder if embedder is not None else self.embedder,
+            drive=self.fake_drive,
             **dict(settings or {}),
         )
         client = client_for(app)
@@ -759,6 +885,52 @@ class World:
         if self._worker_conn is not None:
             self._worker_conn.close()
             self._worker_conn = None
+
+
+def _build_spec_drive(drive: FakeDrive) -> DriveWorldItems:
+    """The fake Drive of the spec's « Critères d'acceptation » (module docstring)."""
+    accounts = drive_corpus.ACCOUNTS
+    carole, eve, alice = accounts["carole"], accounts["eve"], accounts["alice"]
+    read = drive_corpus.read
+    drive.add_group(drive_corpus.LEGAL_GROUP, members=[eve])
+
+    shared = drive.add_folder("Contrats partagés", owner=carole)
+    contract = drive.add_file(
+        "Contrat-cadre.pdf", parent=shared.id, content=read(drive_corpus.CONTRACT_PDF)
+    )
+    drive.share(contract.id, user=eve)
+    drive.share(contract.id, user=alice)
+    amendment = drive.add_file(
+        "Avenant confidentiel",
+        parent=shared.id,
+        mime_type=DOCUMENT,
+        exports={DOCX: read(drive_corpus.AMENDMENT_DOCX)},
+    )
+    badges = drive.add_file(
+        "Procédure badges",
+        parent=shared.id,
+        mime_type=DOCUMENT,
+        exports={DOCX: read(drive_corpus.BADGES_DOCX)},
+    )
+    drive.share(badges.id, group=drive_corpus.LEGAL_GROUP)
+    tariffs = drive.add_file(
+        "Tarifs",
+        parent=shared.id,
+        mime_type=SPREADSHEET,
+        exports={XLSX: read(drive_corpus.TARIFFS_XLSX)},
+    )
+    drive.share(tariffs.id, user=eve)
+    archives = drive.add_folder("Archives", parent=shared.id)
+    old_contract = drive.add_file(
+        "Ancien-contrat.pdf", parent=archives.id, content=read(drive_corpus.OLD_CONTRACT_PDF)
+    )
+    drive.share(old_contract.id, user=eve)
+
+    eve_notes = drive.add_folder("Notes Eve", owner=eve)
+    private = drive.add_folder("Privé", owner=carole)
+    return DriveWorldItems(
+        shared, contract, amendment, badges, tariffs, archives, old_contract, eve_notes, private
+    )
 
 
 @contextmanager
