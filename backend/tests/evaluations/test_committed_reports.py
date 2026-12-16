@@ -149,6 +149,33 @@ def reference() -> dict[str, Any]:
     return data
 
 
+def _verdict_changes(
+    first: list[dict[str, Any]], second: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The (question, model) pairs whose outcome or final verdict differs between the two runs,
+    recomputed from the rows of each run (the human verdict prevails over the rule)."""
+
+    def final(row: dict[str, Any]) -> str | None:
+        return row["human_verdict"] or row["rule_verdict"]
+
+    seconds = {(row["question"], row["model"]): row for row in second}
+    changes = []
+    for row in first:
+        other = seconds.get((row["question"], row["model"]))
+        if other is not None and (row["outcome"], final(row)) != (other["outcome"], final(other)):
+            changes.append(
+                {
+                    "question": row["question"],
+                    "model": row["model"],
+                    "first_outcome": row["outcome"],
+                    "first_verdict": final(row),
+                    "second_outcome": other["outcome"],
+                    "second_verdict": final(other),
+                }
+            )
+    return changes
+
+
 def test_reference_is_recorded_with_noise_and_t080_limits(
     reference: dict[str, Any], dataset: Dataset
 ) -> None:
@@ -162,9 +189,12 @@ def test_reference_is_recorded_with_noise_and_t080_limits(
     assert reference["noise"]
     for noise in reference["noise"]:
         assert set(noise) == {"kind", "key", "metric", "first", "second", "gap"}
-    assert isinstance(reference["changes"], list)
     findings = {limit["question"]: limit["finding"] for limit in first["known_limits"]}
     assert findings and set(findings.values()) == {"T080"}
+    marked = {q.id: q.category for q in dataset.questions if q.known_limit is not None}
+    assert set(findings) == set(marked)
+    assert {"titles_only", "short_document", "cross_fr_en"} <= set(marked.values())
+    assert reference["changes"] == _verdict_changes(first["questions"], second["questions"])
     french_scan = {
         q.id
         for q in dataset.questions
