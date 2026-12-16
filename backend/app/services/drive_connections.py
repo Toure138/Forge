@@ -16,6 +16,10 @@ Authorization, in three requests of the browser:
 tokens in memory and the cipher. None of its calls to Google happens inside a transaction: the
 routes commit and release theirs first, and a result is written in a short transaction of its
 own (`user_transaction`).
+
+The mounts follow the connection of their holder, in each of their organizations (FR-17): suspended
+once it is destroyed, to be synchronized once it is renewed. One transaction per organization
+(RLS): the failure of one neither stops the others nor undoes what was done to the connection.
 """
 
 import hmac
@@ -29,6 +33,7 @@ from uuid import UUID, uuid4
 import httpx
 from sqlalchemy import delete, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as upsert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.auth.dependencies import Principal
@@ -39,7 +44,7 @@ from app.core.config import Settings
 from app.core.errors import ApiError
 from app.core.security_log import security_event
 from app.db import tables
-from app.db.context import RequestDb, user_transaction
+from app.db.context import RequestDb, organization_transaction, user_transaction
 from app.drive.client import (
     FOLDER_FIELDS,
     FOLDER_TYPE,
@@ -47,6 +52,7 @@ from app.drive.client import (
     DriveClient,
     DriveError,
     is_drive_id,
+    is_refusal,
 )
 from app.drive.log import log_event
 from app.drive.oauth import (
@@ -69,6 +75,7 @@ from app.schemas.drive import (
     DriveFolder,
     DriveFolderLocation,
 )
+from app.services import drive_suspensions, organizations
 
 AUTHORIZATION_TTL: Final = timedelta(minutes=10)
 # What the person is told of each refusal of `DriveOAuth.exchange_code`. Without offline access
@@ -148,13 +155,25 @@ def _connection(row: Any) -> Connection | None:
     )
 
 
-async def read_mine(db: RequestDb) -> Connection | None:
-    """The current user's connection, or None."""
+async def read_mine(db: RequestDb, *, lock: bool = False) -> Connection | None:
+    """The current user's connection, or None. `lock`: `FOR SHARE`, so that it can be neither
+    deleted nor replaced before the end of the transaction."""
     c = tables.drive_connections
     statement = select(
         c.c.connection_id, c.c.google_email, c.c.status, c.c.refresh_token_ciphertext
     ).where(c.c.user_id == _current_user(db))
+    if lock:
+        statement = statement.with_for_update(read=True)
     return _connection((await db.connection.execute(statement)).one_or_none())
+
+
+def check_usable(connection: Connection | None) -> Connection:
+    """409 `drive_not_connected` or `drive_reconnect_required` unless `connection` can be used."""
+    if connection is None:
+        raise drive_not_connected()
+    if connection.status != "connected":
+        raise drive_reconnect_required()
+    return connection
 
 
 async def delete_mine(db: RequestDb) -> Connection | None:
@@ -295,21 +314,34 @@ def _folders(
     return sorted(folders, key=lambda f: (f.name.casefold(), f.id))
 
 
+async def open_folder(
+    drive: DriveClient, folder_id: str, *, fields: str = FOLDER_FIELDS
+) -> dict[str, Any]:
+    """The folder `folder_id` as Drive shows it to the person; `drive_folder_not_found` when it is
+    unknown, not accessible, in the trash, or not a folder (FR-11). `fields` holds at least
+    `id,mimeType,trashed`."""
+    try:
+        folder = await drive.get_file(folder_id, fields=fields)
+    except DriveError as error:
+        if is_refusal(error):
+            raise drive_folder_not_found() from None
+        raise
+    if folder.get("id") != folder_id or "mimeType" not in folder or "trashed" not in folder:
+        raise DriveError("files.get", "unexpected", 200)
+    if folder["mimeType"] != FOLDER_TYPE or folder["trashed"] is not False:
+        raise drive_folder_not_found()
+    return folder
+
+
 async def _folders_in(drive: DriveClient, folder_id: str) -> list[DriveFolder]:
     """The folders of a folder the person can open; otherwise `drive_folder_not_found`."""
+    drive_id = (await open_folder(drive, folder_id)).get("driveId")
     try:
-        folder = await drive.get_file(folder_id, fields=FOLDER_FIELDS)
-        if "mimeType" not in folder or "trashed" not in folder:
-            raise DriveError("files.get", "unexpected", 200)
-        if folder["mimeType"] != FOLDER_TYPE or folder["trashed"] is not False:
-            raise drive_folder_not_found()
-        drive_id = folder.get("driveId")
         entries = await drive.list_folders(
             folder_id, limit=MAX_FOLDERS, drive_id=drive_id if is_drive_id(drive_id) else None
         )
     except DriveError as error:
-        refused = error.category == "denied" and error.http_status == 403
-        if refused or error.category == "not_found":
+        if is_refusal(error):
             raise drive_folder_not_found() from None
         raise
     return _folders(entries, "folder")
@@ -381,23 +413,74 @@ class DriveConnections:
             AccessToken(grant.access_token, grant.access_expires_at),
         )
         security_event("drive_connected", user_id=principal.user_id)
+        await self._in_each_organization(principal, self._synchronize_again)
         return "connected"
 
     async def disconnect(self, db: RequestDb, principal: Principal) -> None:
         """Destroy the person's connection now, then ask Google to revoke the authorization
-        (FR-9). The row and the token in memory go first, committed: a failure of Google never
-        keeps them. Nothing happens when there is no connection. `db` is released."""
+        (FR-9) and suspend the mounts the person holds (FR-17). The row and the token in memory
+        go first, committed: a failure of Google, or of what follows, never keeps them. Without
+        a connection, only the mounts a previous disconnection could not suspend are left to do.
+        `db` is released."""
         user_id = principal.user_id
         connection = await delete_mine(db)
         self.tokens.forget(user_id)
         await db.release()
-        if connection is None:
+        if connection is not None:
+            # Once more, after the commit: a request that read the row before it gets no token.
+            self.tokens.disconnect(user_id, connection.connection_id)
+            security_event("drive_disconnected", user_id=user_id)
+            if not await self._revoke(user_id, connection):
+                security_event("drive_revocation_failed", user_id=user_id)
+        await self._in_each_organization(principal, self._stop_mounts)
+
+    async def _in_each_organization(
+        self, principal: Principal, act: Callable[[RequestDb, UUID], Awaitable[None]]
+    ) -> None:
+        """`act(db, user id)` in a transaction of its own per organization of the person. A
+        failure of the database is logged, without its text, and the next organization is done.
+        An organization the person has left is not among them: their mounts there were suspended
+        by the departure."""
+        user_id = principal.user_id
+        try:
+            async with user_transaction(self._engine, principal) as db:
+                mine = [organization.id for organization in await organizations.list_mine(db)]
+        except SQLAlchemyError:
+            log_event("mounts_not_updated", level=logging.ERROR, user_id=user_id)
             return
-        # Once more, after the commit: a request that read the row before it gets no token.
-        self.tokens.disconnect(user_id, connection.connection_id)
-        security_event("drive_disconnected", user_id=user_id)
-        if not await self._revoke(user_id, connection):
-            security_event("drive_revocation_failed", user_id=user_id)
+        for organization_id in mine:
+            try:
+                async with organization_transaction(self._engine, principal, organization_id) as db:
+                    await act(db, user_id)
+            except SQLAlchemyError:
+                log_event(
+                    "mounts_not_updated",
+                    level=logging.ERROR,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                )
+
+    async def _stop_mounts(self, db: RequestDb, user_id: UUID) -> None:
+        """The mounts of a destroyed connection are suspended and the person's access checks in
+        the organization forgotten (FR-39); unless the person has connected again meanwhile."""
+        if await read_mine(db, lock=True) is not None:
+            return
+        await drive_suspensions.suspend(
+            db,
+            holder_id=user_id,
+            reason="holder_connection_unusable",
+            settings=self._settings,
+            now=self._clock.now(),
+        )
+        k = tables.drive_access_checks
+        await db.connection.execute(
+            delete(k).where(k.c.organization_id == db.organization_id).where(k.c.user_id == user_id)
+        )
+
+    async def _synchronize_again(self, db: RequestDb, user_id: UUID) -> None:
+        await drive_suspensions.request_sync_of_suspended(
+            db, holder_id=user_id, now=self._clock.now()
+        )
 
     async def _revoke(self, user_id: UUID, connection: Connection) -> bool:
         """Ask Google to revoke the refresh token of a destroyed connection; False when it could
@@ -475,6 +558,25 @@ class DriveConnections:
                 self.tokens.forget(principal.user_id)
                 renewed = True
 
+    async def answer[T](
+        self,
+        principal: Principal,
+        connection: Connection | None,
+        use: Callable[[DriveClient], Awaitable[T]],
+    ) -> T:
+        """`read`, for a route: what prevents it is the API's refusal (409 `drive_not_connected`,
+        `drive_reconnect_required`, 503 `drive_unreachable`), never what Google said."""
+        if connection is None:
+            raise drive_not_connected()
+        try:
+            return await self.read(principal, connection, use)
+        except ReconnectRequired:
+            raise drive_reconnect_required() from None
+        except ConnectionGone:
+            raise drive_not_connected() from None
+        except DriveError:
+            raise drive_unreachable() from None
+
     async def list_folders(
         self,
         principal: Principal,
@@ -498,13 +600,4 @@ class DriveConnections:
                 raise ValueError("the location « folder » needs an identifier")
             return await _folders_in(drive, folder_id)
 
-        if connection is None:
-            raise drive_not_connected()
-        try:
-            return await self.read(principal, connection, use)
-        except ReconnectRequired:
-            raise drive_reconnect_required() from None
-        except ConnectionGone:
-            raise drive_not_connected() from None
-        except DriveError:
-            raise drive_unreachable() from None
+        return await self.answer(principal, connection, use)

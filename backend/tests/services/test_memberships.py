@@ -11,10 +11,11 @@ import pytest
 from sqlalchemy import text
 
 from app.core.authz import Role, permissions_for
+from app.core.config import Settings
 from app.core.errors import ApiError
 from app.db.context import RequestDb
 from app.services import audit, knowledge_bases, memberships
-from tests.conftest import RequestDbFactory
+from tests.conftest import RequestDbFactory, settings_for_tests
 from tests.db.conftest import NOW, TwoOrgs, insert, insert_user, org_row, set_context
 from tests.factories import Person, World
 
@@ -73,7 +74,12 @@ async def test_concurrent_owner_demotions_keep_one_owner(
             await db.set_user(actor, f"{actor}@example.com")
             await db.set_organization(two_orgs.acme)
             await memberships.change_role(
-                db, permissions=OWNER_PERMISSIONS, user_id=target, role=Role.ADMIN, now=NOW
+                db,
+                permissions=OWNER_PERMISSIONS,
+                user_id=target,
+                role=Role.ADMIN,
+                settings=settings_for_tests(),
+                now=NOW,
             )
 
     results = await asyncio.gather(demote(alice, bob), demote(bob, alice), return_exceptions=True)
@@ -119,8 +125,10 @@ async def test_kb_revocation_in_same_transaction(
     revoked_inside: list[int] = []
     real_revoke = knowledge_bases.revoke_all_memberships
 
-    async def spy_revoke(db: RequestDb, user_id: uuid.UUID, now: datetime) -> None:
-        await real_revoke(db, user_id, now)
+    async def spy_revoke(
+        db: RequestDb, user_id: uuid.UUID, now: datetime, *, settings: Settings
+    ) -> None:
+        await real_revoke(db, user_id, now, settings=settings)
         rows = await db.connection.execute(
             text("SELECT count(*) FROM knowledge_base_members WHERE user_id = :u"),
             {"u": user_id},
@@ -137,6 +145,7 @@ async def test_kb_revocation_in_same_transaction(
     monkeypatch.setattr(knowledge_bases, "revoke_all_memberships", spy_revoke)
     monkeypatch.setattr(audit, "record", failing_record)
     actor = world.eve if operation == "leave" else world.alice
+    settings = settings_for_tests()
 
     with pytest.raises(RuntimeError, match="after the revocation"):
         async with request_db_factory() as db:
@@ -144,12 +153,19 @@ async def test_kb_revocation_in_same_transaction(
             await db.set_organization(world.acme)
             owner = permissions_for(Role.OWNER)
             if operation == "remove":
-                await memberships.remove(db, permissions=owner, user_id=world.eve.id, now=NOW)
+                await memberships.remove(
+                    db, permissions=owner, user_id=world.eve.id, settings=settings, now=NOW
+                )
             elif operation == "leave":
-                await memberships.leave(db, now=NOW)
+                await memberships.leave(db, settings=settings, now=NOW)
             else:
                 await memberships.change_role(
-                    db, permissions=owner, user_id=world.eve.id, role=Role.GUEST, now=NOW
+                    db,
+                    permissions=owner,
+                    user_id=world.eve.id,
+                    role=Role.GUEST,
+                    settings=settings,
+                    now=NOW,
                 )
 
     assert revoked_inside == [0]  # the revocation did happen, in that transaction

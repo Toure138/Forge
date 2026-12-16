@@ -28,6 +28,12 @@
  * An entry about a document never shows anything but its id, type and size (and its base and a
  * reason of a closed list): any other detail is dropped, whatever it is.
  *
+ * Spec 006 (FR-56), target: the mount. `drive_mount.created {knowledge_base_id, folder_id,
+ * holder_id}` · `.deleted {knowledge_base_id, document_count}` · `.suspended {knowledge_base_id, holder_id,
+ * reason}` · `.taken_over {knowledge_base_id, previous_holder_id, holder_id}` · `.sync_requested
+ * {knowledge_base_id}` · `drive_document.deleted {document_id, mount_id, reason}`. Identifiers,
+ * counters and closed reasons only: any other detail is dropped.
+ *
  * T087: `subject` names the person an entry is about (`details.user_id`, else the target of a
  * `member` entry), like `actor`. Its name replaces their id where the id was shown; without a
  * name (or without `subject`) the id stays. Never read for an entry about a document.
@@ -85,6 +91,13 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'document.upload_rejected': 'Dépôt refusé par les contrôles de sécurité',
   'document.rejected_dangerous': 'Document refusé pour contenu dangereux',
   'document.deleted': 'Document supprimé',
+  // Spec 006 (FR-56).
+  'drive_mount.created': 'Dossier Drive branché',
+  'drive_mount.deleted': 'Dossier Drive débranché',
+  'drive_mount.suspended': 'Branchement Drive suspendu',
+  'drive_mount.taken_over': 'Branchement Drive repris',
+  'drive_mount.sync_requested': 'Synchronisation Drive demandée',
+  'drive_document.deleted': 'Document Drive supprimé',
 }
 
 /** FR-12, AC-17: an administrator who gave themselves access to a base's content. */
@@ -162,6 +175,12 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   file_name_control_character: 'caractère de contrôle dans le nom du fichier',
   file_name_bidi_control: "caractère d'inversion du sens d'écriture dans le nom du fichier",
   dangerous_content: 'contenu dangereux',
+  // Spec 006: why a mount is suspended (FR-17), why a Drive document is deleted (FR-56).
+  holder_connection_unusable: 'connexion Drive du titulaire inutilisable',
+  holder_not_editor: 'titulaire sans droit de dépôt sur la base',
+  holder_left_organization: "titulaire parti de l'organisation",
+  holder_lost_folder_access: 'titulaire sans accès au dossier',
+  unmounted: 'dossier débranché',
 }
 
 const MODE_LABELS: Readonly<Record<string, string>> = {
@@ -233,6 +252,29 @@ const DOCUMENT_KEYS: ReadonlySet<string> = new Set([
   'reason',
 ])
 
+/** The actions about a Drive mount or one of its files (spec 006, FR-56). */
+function isDriveAction(action: AuditAction): boolean {
+  return action.startsWith('drive_')
+}
+
+/** The only details shown for a Drive action; anything else is dropped (FR-56). */
+const DRIVE_KEYS: ReadonlySet<string> = new Set([
+  'knowledge_base_id',
+  'mount_id',
+  'document_id',
+  'folder_id',
+  'previous_holder_id',
+  'holder_id',
+  'document_count',
+  'reason',
+])
+
+/** The closed list of details of an entry about a document, or null: every detail is shown. */
+function shownKeys(action: AuditAction): ReadonlySet<string> | null {
+  if (isDocumentAction(action)) return DOCUMENT_KEYS
+  return isDriveAction(action) ? DRIVE_KEYS : null
+}
+
 function kbRole(value: AuditDetailValue): string {
   return lookup(KB_ROLE_LABELS, value)
 }
@@ -300,14 +342,15 @@ export type AuditEntry = Pick<
 /**
  * The details of `event` as short French phrases, known keys first, in a stable order. The roles
  * of a base action are a base's roles; an id equal to the target is not repeated. A document
- * action shows only its document's id, type and size, its base and its reason (FR-66).
+ * action shows only its document's id, type and size, its base and its reason (FR-66); a Drive
+ * action, only `DRIVE_KEYS`.
  */
 export function detailLines(event: AuditEntry): string[] {
   const lines: string[] = []
-  const documentAction = isDocumentAction(event.action)
-  const rest = documentAction
-    ? Object.fromEntries(Object.entries(event.details).filter(([key]) => DOCUMENT_KEYS.has(key)))
-    : { ...event.details }
+  const keys = shownKeys(event.action)
+  const rest = Object.fromEntries(
+    Object.entries(event.details).filter(([key]) => keys === null || keys.has(key)),
+  )
   const take = (key: string): AuditDetailValue | undefined => {
     if (!Object.hasOwn(rest, key)) return undefined
     const value = rest[key]
@@ -408,9 +451,23 @@ export function detailLines(event: AuditEntry): string[] {
   if (bytes !== undefined) lines.push(`Taille : ${size(bytes)}`)
   const base = take('knowledge_base_id')
   if (base !== undefined && !isTarget('knowledge_base', base)) lines.push(`Base : ${text(base)}`)
+  // A Drive mount: its holder, before and after a takeover, and its folder, by id.
+  const previousHolder = take('previous_holder_id')
+  const holder = take('holder_id')
+  if (holder !== undefined) {
+    const before = previousHolder === undefined ? '' : `${text(previousHolder)} → `
+    lines.push(`Titulaire : ${before}${text(holder)}`)
+  }
+  const folder = take('folder_id')
+  if (folder !== undefined) lines.push(`Dossier : ${text(folder)}`)
+  const mount = take('mount_id')
+  if (mount !== undefined && !isTarget('drive_mount', mount)) {
+    lines.push(`Branchement : ${text(mount)}`)
+  }
   const documentCount = take('document_count')
   if (documentCount !== undefined) {
-    lines.push(`Documents supprimés avec la base : ${text(documentCount)}`)
+    const deletedWith = isDriveAction(event.action) ? 'le branchement' : 'la base'
+    lines.push(`Documents supprimés avec ${deletedWith} : ${text(documentCount)}`)
   }
   const reason = take('reason')
   if (reason !== undefined) lines.push(`Motif : ${lookup(REASON_LABELS, reason)}`)

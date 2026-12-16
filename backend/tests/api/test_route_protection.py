@@ -314,20 +314,58 @@ KNOWLEDGE_BASE_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
 }
 
 
+# Spec 006 (plan « Contrat API »): the routes of the Drive mounts of a base, completed by each task
+# that adds one. « administer » never opens them: managing a base gives neither the right to
+# mount a folder nor the right to read (FR-16).
+DRIVE_MOUNT_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
+    "list_drive_mounts": (
+        "GET",
+        "/api/knowledge-bases/{kb_id}/drive-mounts",
+        {"knowledge_bases:use", "kb:read"},
+        False,
+    ),
+    "create_drive_mount": (
+        "POST",
+        "/api/knowledge-bases/{kb_id}/drive-mounts",
+        {"knowledge_bases:use", "kb:write"},
+        False,
+    ),
+    "delete_drive_mount": (
+        "DELETE",
+        "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}",
+        {"knowledge_bases:use", "kb:write"},
+        False,
+    ),
+    "sync_drive_mount": (
+        "POST",
+        "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/sync",
+        {"knowledge_bases:use", "kb:write"},
+        False,
+    ),
+    "take_over_drive_mount": (
+        "POST",
+        "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/takeover",
+        {"knowledge_bases:use", "kb:write"},
+        False,
+    ),
+}
+
+
 def test_knowledge_base_routes_declare_expected_permissions() -> None:
     """AC-79 (FR-65; plan « Contrat API »): the 17 new routes of spec 004 exist, no other route
     under `/knowledge-bases` or `/conversations`, and each one declares exactly its permission,
     through `require` or `require_kb`, opening the « administer » path only where the plan says
-    so."""
+    so. Spec 006 adds the routes of the Drive mounts, listed apart (`DRIVE_MOUNT_ROUTES`)."""
     assert len(KNOWLEDGE_BASE_ROUTES) == 17
     routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
-    spec_004_routes = {
+    base_routes = {
         name
         for name, r in routes.items()
         if r.path.startswith(("/api/knowledge-bases", "/api/conversations"))
     }
-    assert spec_004_routes == set(KNOWLEDGE_BASE_ROUTES)
-    for name, (method, path, permissions, administer) in KNOWLEDGE_BASE_ROUTES.items():
+    expected = KNOWLEDGE_BASE_ROUTES | DRIVE_MOUNT_ROUTES
+    assert base_routes == set(expected)
+    for name, (method, path, permissions, administer) in expected.items():
         route = routes[name]
         assert (set(route.methods), route.path) == ({method}, path), name
         assert declared_permissions(route.dependant) == permissions, name
@@ -369,6 +407,11 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         # spec 006: the person's own Drive connection, never the catalog
         ("POST", "/api/drive/authorizations"),
         ("DELETE", "/api/drive/connection"),
+        # spec 006: the Drive folders mounted on a base, never the catalog
+        ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts"),
+        ("DELETE", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}"),
+        ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/sync"),
+        ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/takeover"),
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")

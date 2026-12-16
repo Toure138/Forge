@@ -124,6 +124,11 @@ ROUTES_ADDED_BY_006: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/drive/connection"),
         ("GET", "/api/drive/connection"),
         ("GET", "/api/drive/folders"),
+        ("GET", "/api/knowledge-bases/{kb_id}/drive-mounts"),
+        ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts"),
+        ("DELETE", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}"),
+        ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/sync"),
+        ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/takeover"),
     }
 )
 TABLES_ADDED_BY_006 = frozenset(

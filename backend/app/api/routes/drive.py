@@ -24,11 +24,11 @@ These routes belong to the person: none reads `X-Organization-Id`.
 import hmac
 from typing import Annotated, Final
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 
-from app.api.dependencies import ClockDep, SettingsDep
+from app.api.dependencies import ClockDep, DriveDep, SettingsDep
 from app.auth.dependencies import Principal
 from app.core.authz import holds_somewhere, require_authenticated, require_somewhere
 from app.core.clock import Clock
@@ -61,12 +61,6 @@ _GOOGLE_ERRORS: Final[dict[str, DriveCallbackResult]] = {
 }
 
 
-def _drive(request: Request) -> DriveConnections:
-    drive: DriveConnections = request.app.state.drive
-    return drive
-
-
-DriveDep = Annotated[DriveConnections, Depends(_drive)]
 OwnDrive = Annotated[Principal, require_authenticated("drive:manage_own")]
 
 

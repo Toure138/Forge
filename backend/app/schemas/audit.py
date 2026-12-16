@@ -43,6 +43,13 @@ AuditAction = Literal[
     "document.upload_rejected",
     "document.rejected_dangerous",
     "document.deleted",
+    # spec 006 (FR-56, plan « Journaux »): a mount and its files by identifiers, never by name
+    "drive_mount.created",
+    "drive_mount.deleted",
+    "drive_mount.suspended",
+    "drive_mount.sync_requested",
+    "drive_mount.taken_over",
+    "drive_document.deleted",
 ]
 # Mirror the CHECK constraints of `audit_events` (migrations 0003 and 0004, `app/db/tables.py`).
 AuditTargetType = Literal[

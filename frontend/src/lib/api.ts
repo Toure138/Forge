@@ -122,6 +122,13 @@ export type AuditAction =
   | 'document.upload_rejected'
   | 'document.rejected_dangerous'
   | 'document.deleted'
+  // Spec 006 (FR-56): a Drive mount and its files by identifiers, never by name.
+  | 'drive_mount.created'
+  | 'drive_mount.deleted'
+  | 'drive_mount.suspended'
+  | 'drive_mount.taken_over'
+  | 'drive_mount.sync_requested'
+  | 'drive_document.deleted'
 export type AuditTargetType =
   | 'organization'
   | 'member'

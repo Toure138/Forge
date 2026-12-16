@@ -58,8 +58,13 @@ Bob is not in the group juridique@acme.example.
 Every person has a Google account (`world.google_account(person)`: their Forge `google_sub` and
 email). `world.connect_drive(person, status=…)` writes the Drive connection the callback would
 write: an offline grant of the fake Google, its refresh token encrypted with the test key
-(`DRIVE_TEST_SETTINGS` of `tests/conftest.py`). Every `client_as` application talks to the fake
-Drive (which hands sign-in requests to the fake Google).
+(`DRIVE_TEST_SETTINGS` of `tests/conftest.py`). `world.mount(kb, folder, by, **overrides)` writes
+the mount the API would write (T027), `world.seed_drive_documents(mount, SeededFile(…), …)` the
+files and documents the worker would write (T029): nothing asked of the fake Drive, nothing
+audited.
+
+Every `client_as` application talks to the fake Drive (which hands sign-in requests to the fake
+Google).
 """
 
 import asyncio
@@ -210,6 +215,40 @@ class DriveConnection:
 
     connection_id: uuid.UUID
     grant: OfflineGrant
+
+
+@dataclass(frozen=True)
+class Mount:
+    """A Drive folder mounted on a base of the test world (`world.mount`)."""
+
+    id: uuid.UUID
+    knowledge_base: KnowledgeBase
+    folder_id: str
+    folder_name: str
+
+
+@dataclass(frozen=True)
+class SeededFile:
+    """A file of a mount to seed (`world.seed_drive_documents`): the status of its document, or
+    « ignored » (no document); `reason`: the error reason, or the reason it is ignored. `blocks`:
+    passages of an indexed document. `stale`: indexed, its new version still to be read. `file`:
+    the file of the fake Drive it is (default: an identifier of its own)."""
+
+    name: str
+    status: str = "indexed"
+    reason: str | None = None
+    blocks: tuple["str | Block", ...] = ()
+    stale: bool = False
+    file: DriveItem | None = None
+
+
+@dataclass(frozen=True)
+class SeededItem:
+    """What `world.seed_drive_documents` wrote: the item and its document, if any."""
+
+    item_id: uuid.UUID
+    file_id: str
+    document_id: uuid.UUID | None
 
 
 @dataclass(frozen=True)
@@ -390,6 +429,145 @@ class World:
             self.conn.execute("DELETE FROM drive_connections WHERE user_id = %s", (person.id,))
             insert(self.conn, "drive_connections", row)
         return connection
+
+    def forget_drive(self, person: Person) -> None:
+        """Delete `person`'s Drive connection, under their own context (personal RLS)."""
+        with _transaction(self.conn):
+            set_context(self.conn, user=person.id)
+            self.conn.execute("DELETE FROM drive_connections WHERE user_id = %s", (person.id,))
+
+    def mount(self, kb: KnowledgeBase, folder: DriveItem, by: Person, **overrides: Any) -> Mount:
+        """`folder` mounted on `kb` by `by`, its holder, as the API writes it (`forge_app` under
+        the organization's context): active, first synchronization requested, to be reconciled.
+        `overrides`: other columns of `drive_mounts` (state, dates, lease…)."""
+        assert self.fake_drive is not None
+        mount = Mount(uuid.uuid4(), kb, folder.id, folder.name)
+        row = {
+            "id": mount.id,
+            "organization_id": kb.organization_id,
+            "knowledge_base_id": kb.id,
+            "folder_id": folder.id,
+            "drive_id": folder.drive_id,
+            "folder_name": folder.name,
+            "ancestor_ids": [ancestor.id for ancestor in self.fake_drive.ancestors(folder)],
+            "holder_user_id": by.id,
+            "created_by": by.id,
+            "created_at": self.now,
+            "state": "active",
+            "reconcile_pending": True,
+            "reconcile_generation": 0,
+            "next_sync_at": self.now + timedelta(days=1),
+            "sync_requested_at": self.now,
+            "delay_count": 0,
+        }
+        self._write(kb.organization_id, "drive_mounts", row | overrides)
+        return mount
+
+    def follow_folder(self, mount: Mount, folder: DriveItem) -> None:
+        """`folder` in the mirror of `mount`, as a synchronization writes it (`forge_worker`)."""
+        org = mount.knowledge_base.organization_id
+        row = {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "mount_id": mount.id,
+            "file_id": folder.id,
+            "kind": "folder",
+            "parent_file_id": mount.folder_id,
+            "depth": 1,
+            "name": folder.name,
+            "path": [mount.folder_name],
+            "mime_type": folder.mime_type,
+            "acl_emails": [],
+            "acl_uncertain": False,
+            "listed": True,
+            "seen_generation": 1,
+            "updated_at": self.now,
+        }
+        conn = self.worker_connection()
+        with _transaction(conn):
+            set_context(conn, org=org)
+            insert(conn, "drive_items", row)
+
+    def seed_drive_documents(self, mount: Mount, *files: SeededFile) -> list[SeededItem]:
+        """The files of `mount` as the worker leaves them: the item, its document (unless ignored)
+        and, while its content waits or is processed, its job; one transaction per file, as
+        `forge_worker` under the organization's context."""
+        return [self._seed_drive_document(mount, file) for file in files]
+
+    def _seed_drive_document(self, mount: Mount, file: SeededFile) -> SeededItem:
+        kb, now = mount.knowledge_base, self.now
+        org = kb.organization_id
+        ignored = file.status == "ignored"
+        if not ignored and file.status not in tables.DOCUMENT_STATUS_VALUES:
+            raise ValueError(f"unknown status {file.status!r}")
+        item_id, file_id = uuid.uuid4(), file.file.id if file.file else f"1seed{uuid.uuid4().hex}"
+        waits = file.status in ("pending", "processing")
+        item = {
+            "id": item_id,
+            "organization_id": org,
+            "mount_id": mount.id,
+            "file_id": file_id,
+            "kind": "file",
+            "parent_file_id": mount.folder_id,
+            "depth": 1,
+            "name": file.name,
+            "path": [mount.folder_name],
+            "mime_type": file.file.mime_type if file.file else "application/pdf",
+            "size_bytes": 1024,
+            "remote_version": "v2" if file.stale else "v1",
+            "indexed_version": None if waits or ignored else "v1",
+            "acl_emails": [],
+            "acl_uncertain": True,
+            "skip_reason": file.reason if ignored else None,
+            "listed": False,
+            "seen_generation": 1,
+            "updated_at": now,
+        }
+        document_id = None if ignored else uuid.uuid4()
+        conn = self.worker_connection()
+        with _transaction(conn):
+            set_context(conn, org=org)
+            insert(conn, "drive_items", item)
+            if document_id is not None:
+                document = {
+                    "id": document_id,
+                    "organization_id": org,
+                    "knowledge_base_id": kb.id,
+                    "name": file.name,
+                    "name_key": unicodedata.normalize("NFC", file.name).lower(),
+                    "media_type": "pdf",
+                    "size_bytes": 1024,
+                    "sha256": hashlib.sha256(document_id.bytes).hexdigest(),
+                    "status": file.status,
+                    "error_reason": file.reason,
+                    "page_count": None,
+                    "uploaded_by": None,
+                    "created_at": now,
+                    "updated_at": now,
+                    "indexed_at": now if file.status == "indexed" else None,
+                    "drive_item_id": item_id,
+                }
+                insert(conn, "documents", document)
+        if document_id is not None and file.blocks:
+            blocks = [b if isinstance(b, Block) else Block(b) for b in file.blocks]
+            self._write_index(kb, document_id, blocks, self.embedder, page_count=None)
+        if document_id is not None and (waits or file.stale):
+            job = {
+                "id": uuid.uuid4(),
+                "organization_id": org,
+                "document_id": document_id,
+                "attempts": 0,
+                "created_at": now,
+            }
+            with _transaction(conn):
+                set_context(conn, org=org)
+                insert(conn, "ingestion_jobs", job)
+        return SeededItem(item_id, file_id, document_id)
+
+    def mounts(self, org: uuid.UUID) -> dict[uuid.UUID, dict[str, Any]]:
+        """The rows of `drive_mounts` of `org`, by id."""
+        rows = self.query(org, "SELECT * FROM drive_mounts WHERE organization_id = %s", org)
+        return {row["id"]: row for row in rows}
 
     def add_people(self, *specs: tuple[str, str, str]) -> list[Person]:
         """Users created by the sign-in services, each with a fresh valid session."""

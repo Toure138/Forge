@@ -97,7 +97,10 @@ async def rename_organization(
     "/organization/leave", name="leave_organization", status_code=204, response_class=Response
 )
 async def leave_organization(
-    _: Annotated[OrgContext, require("organization:leave")], db: RequestDbDep, clock: ClockDep
+    _: Annotated[OrgContext, require("organization:leave")],
+    db: RequestDbDep,
+    settings: SettingsDep,
+    clock: ClockDep,
 ) -> Response:
-    await memberships.leave(db, now=clock.now())
+    await memberships.leave(db, settings=settings, now=clock.now())
     return Response(status_code=204)

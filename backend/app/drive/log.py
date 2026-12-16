@@ -32,6 +32,9 @@ DriveLogEvent = Literal[
     "mount_purged",
     # The refresh token of a connection was refused by Google, or could not be decrypted.
     "connection_unusable",
+    # The mounts of a person could not follow the end or the renewal of their connection (API):
+    # the worker finds it out at the next synchronization.
+    "mounts_not_updated",
     # The transport refused a host outside Google's list, or a redirect outside it.
     "host_refused",
 ]

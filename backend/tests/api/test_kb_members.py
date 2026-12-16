@@ -25,7 +25,7 @@ from app.core.authz import (
 )
 from app.core.errors import ApiError
 from app.services import knowledge_bases
-from tests.conftest import RequestDbFactory
+from tests.conftest import RequestDbFactory, settings_for_tests
 from tests.factories import KnowledgeBase, Person, World
 
 KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
@@ -439,10 +439,17 @@ async def test_concurrent_owner_changes_keep_one_base_owner(
             ctx = kb_context(actor, projets, owner)
             if action == "demote":
                 await knowledge_bases.change_member_role(
-                    db, ctx, user_id=target.id, role=KnowledgeBaseRole.READER, now=world.now
+                    db,
+                    ctx,
+                    user_id=target.id,
+                    role=KnowledgeBaseRole.READER,
+                    settings=settings_for_tests(),
+                    now=world.now,
                 )
             else:
-                await knowledge_bases.remove_member(db, ctx, user_id=target.id, now=world.now)
+                await knowledge_bases.remove_member(
+                    db, ctx, user_id=target.id, settings=settings_for_tests(), now=world.now
+                )
 
     results = await asyncio.gather(
         change(world.carole, world.eve), change(world.eve, world.carole), return_exceptions=True

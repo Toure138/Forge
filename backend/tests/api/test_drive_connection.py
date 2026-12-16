@@ -7,7 +7,9 @@ browser back to the callback with the parameters Google puts on the redirect.
 """
 
 import logging
+import uuid
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any, get_args
 from urllib.parse import parse_qs, urlsplit
 
@@ -16,13 +18,15 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
+from sqlalchemy.exc import OperationalError
 
 from app.drive.oauth import RefusalReason
 from app.schemas.drive import DriveCallbackResult
+from app.services import drive_suspensions
 from app.services.drive_connections import REFUSAL_RESULTS
 from tests.conftest import TEST_BASE_URL
-from tests.db.conftest import set_context
-from tests.factories import Person, World
+from tests.db.conftest import insert, set_context
+from tests.factories import Mount, Person, World
 from tests.fakes.google import AUTHORIZATION_ENDPOINT, DRIVE_READONLY, FakeGoogle, GoogleAccount
 
 AUTH_COOKIE = "forge_drive_auth"
@@ -644,6 +648,175 @@ def test_no_connection_is_held_during_the_revocation(
     clients.append(world.client_as(world.carole, world.acme))
     assert clients[0].delete("/api/drive/connection").status_code == 204
     assert seen == [(0, 0)]
+
+
+# --- T031: the mounts and the checks of the person who disconnects ---
+
+
+def add_check(world: World, org: uuid.UUID, person: Person, connection_id: uuid.UUID) -> None:
+    """A decision of a live access check kept for `person` (the cache of FR-39)."""
+    row = {
+        "organization_id": org,
+        "user_id": person.id,
+        "connection_id": connection_id,
+        "file_id": world.drive.framework_contract.id,
+        "allowed": True,
+        "checked_at": world.now,
+    }
+    with world.conn.transaction():
+        set_context(world.conn, org=org, user=person.id)
+        insert(world.conn, "drive_access_checks", row)
+
+
+def checks_of(world: World, org: uuid.UUID, person: Person) -> int:
+    with world.conn.transaction():
+        set_context(world.conn, org=org, user=person.id)
+        rows = world.conn.execute("SELECT 1 FROM drive_access_checks").fetchall()
+    return len(rows)
+
+
+def carole_in_both_organizations(world: World) -> tuple[Mount, Mount]:
+    """Carole, connected, also an Editor of « Ventes » (Globex): a mount of hers in each."""
+    world.add_member(world.globex, world.carole, "member")
+    world.add_kb_member(world.ventes, world.carole, "editor")
+    connection = world.connect_drive(world.carole)
+    for org in (world.acme, world.globex):
+        add_check(world, org, world.carole, connection.connection_id)
+    folder = world.drive.shared_folder
+    return (
+        world.mount(world.contrats, folder, world.carole),
+        world.mount(world.ventes, folder, world.carole),
+    )
+
+
+def suspensions(world: World, org: uuid.UUID) -> list[tuple[uuid.UUID, str]]:
+    return [
+        (e["actor_user_id"], e["target_id"])
+        for e in world.audit(org)
+        if e["action"] == "drive_mount.suspended"
+    ]
+
+
+def test_disconnect_suspends_my_mounts_and_clears_my_checks(drive_world: World) -> None:
+    """AC-6 (FR-9, FR-17): in each of Carole's organizations, her mounts are suspended and her
+    access checks deleted; in an organization she already left, nothing is hers to change;
+    nobody else's mount nor check moves."""
+    world = drive_world
+    acme, globex = carole_in_both_organizations(world)
+    left_org = world.add_organization("Initech")
+    world.add_member(left_org, world.alice, "owner")
+    left_base = world.kb("Anciens", left_org, members={world.alice: "owner"})
+    left = world.mount(
+        left_base,
+        world.drive.shared_folder,
+        world.carole,
+        state="suspended",
+        suspension_reason="holder_left_organization",
+        suspended_at=world.now - timedelta(days=3),
+        purge_at=world.now + timedelta(days=27),
+    )
+    eve = world.connect_drive(world.eve)
+    add_check(world, world.acme, world.eve, eve.connection_id)
+    eve_s = world.mount(world.contrats, world.drive.eve_notes, world.eve)
+    before = world.mounts(left_org)
+    world.clock.advance(minutes=1)
+
+    # No active organization: the disconnection is personal.
+    assert world.client_as(world.carole).delete("/api/drive/connection").status_code == 204
+
+    for org, mounted in ((world.acme, acme), (world.globex, globex)):
+        row = world.mounts(org)[mounted.id]
+        assert (row["state"], row["suspension_reason"], row["suspended_at"], row["purge_at"]) == (
+            "suspended",
+            "holder_connection_unusable",
+            world.now,
+            world.now + timedelta(days=30),
+        )
+        assert checks_of(world, org, world.carole) == 0
+        assert suspensions(world, org) == [(world.carole.id, str(mounted.id))]
+    assert world.mounts(left_org) == before
+    assert before[left.id]["suspension_reason"] == "holder_left_organization"
+    assert suspensions(world, left_org) == []
+    assert world.mounts(world.acme)[eve_s.id]["state"] == "active"
+    assert checks_of(world, world.acme, world.eve) == 1
+
+
+def test_disconnect_survives_a_suspension_that_fails(
+    drive_world: World,
+    fake_google: FakeGoogle,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FR-9: the database fails while the mounts of one organization are being suspended: the
+    token is destroyed and revoked all the same, the other organization is done, the failure is
+    logged without content; disconnecting again finishes the work."""
+    world = drive_world
+    acme, globex = carole_in_both_organizations(world)
+    suspend = drive_suspensions.suspend
+
+    async def failing(db: Any, **arguments: Any) -> None:
+        if db.organization_id == world.acme:
+            raise OperationalError("UPDATE drive_mounts", {}, Exception("ZEBULON-7731"))
+        await suspend(db, **arguments)
+
+    monkeypatch.setattr(drive_suspensions, "suspend", failing)
+    caplog.set_level(logging.DEBUG)
+    carole = world.client_as(world.carole, world.acme)
+
+    assert carole.delete("/api/drive/connection").status_code == 204
+
+    assert connection_rows(world, world.carole) == []
+    assert len(fake_google.revoked_tokens) == 1
+    assert world.mounts(world.acme)[acme.id]["state"] == "active"
+    assert checks_of(world, world.acme, world.carole) == 1
+    assert world.mounts(world.globex)[globex.id]["state"] == "suspended"
+    assert [r.getMessage() for r in caplog.records if r.name == "forge.drive"] == [
+        f"mounts_not_updated organization_id={world.acme} user_id={world.carole.id}"
+    ]
+    assert "ZEBULON" not in logged_by_the_platform(caplog)
+
+    monkeypatch.setattr(drive_suspensions, "suspend", suspend)
+    assert carole.delete("/api/drive/connection").status_code == 204
+    assert world.mounts(world.acme)[acme.id]["state"] == "suspended"
+    assert checks_of(world, world.acme, world.carole) == 0
+    assert len(suspensions(world, world.globex)) == 1
+    assert len(fake_google.revocation_requests) == 1
+
+
+def test_reconnecting_meanwhile_keeps_the_mounts(
+    drive_world: World, fake_google: FakeGoogle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Carole has connected again in another window before her mounts are suspended: they have a
+    usable holder, nothing is suspended."""
+    world = drive_world
+    acme, globex = carole_in_both_organizations(world)
+    answer = fake_google.handler
+
+    def reconnect_then_answer(request: httpx.Request) -> httpx.Response:
+        world.connect_drive(world.carole)
+        return answer(request)
+
+    monkeypatch.setattr(fake_google, "handler", reconnect_then_answer)
+    carole = world.client_as(world.carole, world.acme)
+    assert carole.delete("/api/drive/connection").status_code == 204
+    assert world.mounts(world.acme)[acme.id]["state"] == "active"
+    assert world.mounts(world.globex)[globex.id]["state"] == "active"
+
+
+def test_connection_survives_a_sync_request_that_fails(
+    drive_world: World, fake_google: FakeGoogle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The connection is written: what fails afterwards does not undo it."""
+    world = drive_world
+    world.connect_drive(world.carole, status="reconnect_required")
+
+    async def failing(db: Any, **arguments: Any) -> None:
+        raise OperationalError("UPDATE drive_mounts", {}, Exception("down"))
+
+    monkeypatch.setattr(drive_suspensions, "request_sync_of_suspended", failing)
+    carole = world.client_as(world.carole, world.acme)
+    assert connect(carole, fake_google, world.google_account(world.carole)) == "connected"
+    assert carole.get("/api/drive/connection").json()["state"] == "connected"
 
 
 # --- T026: « to be renewed » ---

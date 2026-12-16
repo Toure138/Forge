@@ -16,6 +16,7 @@ from app.api.routes import (
     conversations,
     documents,
     drive,
+    drive_mounts,
     health,
     invitations,
     knowledge_bases,
@@ -156,6 +157,7 @@ def create_app(
     app.include_router(conversations.router, prefix="/api")
     # `/knowledge-bases/search` before `/knowledge-bases/{kb_id}` (plan « Contrat API », RP20).
     app.include_router(search.router, prefix="/api")
+    app.include_router(drive_mounts.router, prefix="/api")
     app.include_router(knowledge_bases.router, prefix="/api")
     app.include_router(documents.router, prefix="/api")
     app.include_router(drive.router, prefix="/api")

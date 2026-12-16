@@ -1,10 +1,11 @@
 """Organization audit log (plan, « Journalisation »; FR-38, FR-40, FR-41).
 
-`record` (and `record_without_id`, for `forge_worker`, which may INSERT but not SELECT) is the ONLY
-way the application writes to `audit_events` (the table is append-only for `forge_app`: SELECT and
-INSERT only; `test_no_route_mutates_audit` checks the code). `list_events`
-reads it, a page at a time. The entry belongs to the active organization of the request
-and its actor is the current user; both come from the `RequestDb` context, never from the caller.
+`record` (and `record_each`, for many entries at once, and `record_without_id`, for `forge_worker`,
+which may INSERT but not SELECT) is the ONLY way the application writes to `audit_events` (the
+table is append-only for `forge_app`: SELECT and INSERT only; `test_no_route_mutates_audit` checks
+the code). `list_events` reads it, a page at a time. The entry belongs to the active organization
+of the request and its actor is the current user; both come from the `RequestDb` context, never
+from the caller.
 
 `details` is a flat mapping of scalars (roles, permission names, organization names): a structured
 value (a token payload, a cookie jar...) cannot be written by construction (FR-41).
@@ -16,7 +17,7 @@ members list and its authors' names already show, never anyone else (an id from 
 its id alone).
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Final, get_args
@@ -105,6 +106,34 @@ async def record(
     statement = insert(tables.audit_events).values(row).returning(tables.audit_events.c.id)
     event_id: int = (await db.connection.execute(statement)).scalar_one()
     return event_id
+
+
+async def record_each(
+    db: "RequestDb",
+    *,
+    action: AuditAction,
+    outcome: AuditOutcome,
+    now: datetime,
+    target_type: AuditTargetType | None,
+    target_id: str | None,
+    details: Iterable[Mapping[str, AuditDetailValue]],
+) -> None:
+    """One entry per mapping of `details`, about the same target, in one round trip: an operation
+    that deletes thousands of documents writes as many entries (spec 006, FR-56)."""
+    rows = [
+        _entry(
+            db,
+            action=action,
+            outcome=outcome,
+            now=now,
+            target_type=target_type,
+            target_id=target_id,
+            details=one,
+        )
+        for one in details
+    ]
+    if rows:
+        await db.connection.execute(insert(tables.audit_events).inline(), rows)
 
 
 async def record_without_id(

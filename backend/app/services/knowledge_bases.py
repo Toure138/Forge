@@ -65,11 +65,12 @@ from app.core.authz import (
     permission_denied,
     permissions_for,
 )
+from app.core.config import Settings
 from app.core.errors import ApiError
 from app.core.security_log import security_event
 from app.db import tables
 from app.db.context import RequestDb
-from app.services import audit
+from app.services import audit, drive_suspensions
 
 
 async def find_with_role(
@@ -620,7 +621,13 @@ def _member_row(ctx: KbContext, user_id: UUID) -> Any:
 
 
 async def change_member_role(
-    db: RequestDb, ctx: KbContext, *, user_id: UUID, role: KnowledgeBaseRole, now: datetime
+    db: RequestDb,
+    ctx: KbContext,
+    *,
+    user_id: UUID,
+    role: KnowledgeBaseRole,
+    settings: Settings,
+    now: datetime,
 ) -> KbMemberInfo:
     """Give `role` to the member `user_id` (FR-8): 404 `member_not_found` if not a member; 409
     `last_knowledge_base_owner` if the last base Owner would lose the role (refusal audited);
@@ -629,7 +636,10 @@ async def change_member_role(
     Through `knowledge_bases:administer`, only `owner` may be given (FR-11, 403 otherwise, before
     anything is read): to another member, a designation (`knowledge_base.owner_designated`); to
     oneself, admin access (FR-12: `knowledge_base.admin_access`, and the mention is set unless
-    the membership already has one)."""
+    the membership already has one).
+
+    A role that no longer writes suspends at once the Drive mounts the member holds on the base
+    (spec 006, FR-17)."""
     await _require_member_management(db, ctx, "change_role", role=role, now=now)
     await _lock_base(db, ctx, share=True)
     owners = await _lock_owners(db, ctx)
@@ -669,13 +679,30 @@ async def change_member_role(
             target_id=str(ctx.knowledge_base_id),
             details=roles,
         )
+        if "kb:write" not in kb_permissions_for(role):
+            await _suspend_mounts_held(db, ctx, user_id, settings, now=now)
     return await _get_member(db, ctx, user_id)
 
 
-async def remove_member(db: RequestDb, ctx: KbContext, *, user_id: UUID, now: datetime) -> None:
+async def _suspend_mounts_held(
+    db: RequestDb, ctx: KbContext, user_id: UUID, settings: Settings, *, now: datetime
+) -> None:
+    await drive_suspensions.suspend(
+        db,
+        holder_id=user_id,
+        reason="holder_not_editor",
+        knowledge_base_id=ctx.knowledge_base_id,
+        settings=settings,
+        now=now,
+    )
+
+
+async def remove_member(
+    db: RequestDb, ctx: KbContext, *, user_id: UUID, settings: Settings, now: datetime
+) -> None:
     """Remove the member `user_id` from the base (FR-8): 404 `member_not_found` if not a member;
     409 `last_knowledge_base_owner` for the last base Owner (refusal audited);
-    `kb_member.removed`."""
+    `kb_member.removed`. The Drive mounts they hold on the base are suspended (spec 006)."""
     await _lock_base(db, ctx, share=True)
     owners = await _lock_owners(db, ctx)
     current = await _lock_member(db, ctx, user_id)
@@ -703,17 +730,28 @@ async def remove_member(db: RequestDb, ctx: KbContext, *, user_id: UUID, now: da
         target_id=str(ctx.knowledge_base_id),
         details=details,
     )
+    await _suspend_mounts_held(db, ctx, user_id, settings, now=now)
 
 
 # --- leaving the organization (T026) ---
 
 
-async def revoke_all_memberships(db: RequestDb, user_id: UUID, now: datetime) -> None:
+async def revoke_all_memberships(
+    db: RequestDb, user_id: UUID, now: datetime, *, settings: Settings
+) -> None:
     """FR-9: remove every base membership of `user_id` in the active organization, in the
     caller's transaction; `kb_member.lost` per base (`user_id`, `role`), then
     `knowledge_base.ownerless` for each base they were the last base Owner of. The bases are
     locked `FOR SHARE` then their Owners `FOR UPDATE`, by id, as the member operations do: a
-    concurrent change of base Owner is serialized with this one."""
+    concurrent change of base Owner is serialized with this one. Then every Drive mount they hold
+    in the organization is suspended (spec 006, FR-17), whatever bases they were a member of."""
+    await _revoke_base_memberships(db, user_id, now)
+    await drive_suspensions.suspend(
+        db, holder_id=user_id, reason="holder_left_organization", settings=settings, now=now
+    )
+
+
+async def _revoke_base_memberships(db: RequestDb, user_id: UUID, now: datetime) -> None:
     organization_id = db.organization_id
     if organization_id is None:
         raise RuntimeError("revoking base memberships needs the active organization")

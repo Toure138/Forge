@@ -104,7 +104,14 @@ def _valid_sample(annotation: Any) -> Any:
 
 # The first one matching a string's `pattern` is used. `ModelId` (spec 003): the platform default
 # model, so that a list of one id with that id as default is valid (`OrganizationModelsUpdate`).
-_STRING_CANDIDATES = ("x", "user@example.com", "2026-11-24T12:00:00Z", "anthropic:claude-opus-5-5")
+# `DriveId` (spec 006): the identifier of no folder.
+_STRING_CANDIDATES = (
+    "x",
+    "user@example.com",
+    "2026-11-24T12:00:00Z",
+    "anthropic:claude-opus-5-5",
+    "1sampleFolder0001",
+)
 
 
 def _sample(schema: dict[str, Any], defs: dict[str, Any]) -> Any:

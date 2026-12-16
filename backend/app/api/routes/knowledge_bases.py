@@ -28,7 +28,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Response
 
-from app.api.dependencies import ClockDep, StoreDep
+from app.api.dependencies import ClockDep, SettingsDep, StoreDep
 from app.core.authz import (
     KbContext,
     KnowledgeBaseRole,
@@ -218,10 +218,16 @@ async def change_knowledge_base_member_role(
     body: KnowledgeBaseMemberUpdate,
     ctx: Annotated[KbContext, require_kb("kb:manage", administer=True)],
     db: RequestDbDep,
+    settings: SettingsDep,
     clock: ClockDep,
 ) -> KnowledgeBaseMember:
     info = await knowledge_bases.change_member_role(
-        db, ctx, user_id=user_id, role=KnowledgeBaseRole(body.role), now=clock.now()
+        db,
+        ctx,
+        user_id=user_id,
+        role=KnowledgeBaseRole(body.role),
+        settings=settings,
+        now=clock.now(),
     )
     return _member(info)
 
@@ -236,7 +242,10 @@ async def remove_knowledge_base_member(
     user_id: UUID,
     ctx: Annotated[KbContext, require_kb("kb:manage")],
     db: RequestDbDep,
+    settings: SettingsDep,
     clock: ClockDep,
 ) -> Response:
-    await knowledge_bases.remove_member(db, ctx, user_id=user_id, now=clock.now())
+    await knowledge_bases.remove_member(
+        db, ctx, user_id=user_id, settings=settings, now=clock.now()
+    )
     return Response(status_code=204)

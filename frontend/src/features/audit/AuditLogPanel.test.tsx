@@ -265,7 +265,7 @@ const BOB_ID = '22222222-2222-4222-8222-222222222222'
 const CANARY_NAME = 'Contrat-Canari-Confidentiel.pdf'
 const CANARY_TEXT = 'TEXTE-CANARI-DU-DOCUMENT'
 
-/** Each action of spec 004, recopied from backend/app/schemas/audit.py, with its label. */
+/** Each action of specs 004 and 006, recopied from backend/app/schemas/audit.py, with its label. */
 const NEW_ACTION_LABELS = [
   ['knowledge_base.created', 'Base de connaissances créée'],
   ['knowledge_base.renamed', 'Base de connaissances renommée'],
@@ -284,6 +284,12 @@ const NEW_ACTION_LABELS = [
   ['document.upload_rejected', 'Dépôt refusé par les contrôles de sécurité'],
   ['document.rejected_dangerous', 'Document refusé pour contenu dangereux'],
   ['document.deleted', 'Document supprimé'],
+  ['drive_mount.created', 'Dossier Drive branché'],
+  ['drive_mount.deleted', 'Dossier Drive débranché'],
+  ['drive_mount.suspended', 'Branchement Drive suspendu'],
+  ['drive_mount.taken_over', 'Branchement Drive repris'],
+  ['drive_mount.sync_requested', 'Synchronisation Drive demandée'],
+  ['drive_document.deleted', 'Document Drive supprimé'],
 ] as const satisfies readonly (readonly [AuditEvent['action'], string])[]
 
 const PREVIOUS_ACTIONS = [
@@ -374,7 +380,8 @@ const DOCUMENT_ENTRIES: AuditEvent[] = [
 
 describe('AuditLogPanel (spec 004)', () => {
   it('libellé de chaque action nouvelle', async () => {
-    // Exhaustive over the actions the backend writes: the 13 previous ones and the 17 new ones.
+    // Exhaustive over the actions the backend writes: the 13 previous ones, the 17 of spec 004
+    // and the 6 of spec 006.
     expect(Object.keys(ACTION_LABELS).sort()).toEqual(
       [...PREVIOUS_ACTIONS, ...NEW_ACTION_LABELS.map(([action]) => action)].sort(),
     )
@@ -427,6 +434,64 @@ describe('AuditLogPanel (spec 004)', () => {
     expect(table()).toHaveTextContent(`« ${trap} » → « RH »`)
     expect(table().querySelector('img, b, a')).toBeNull()
     expect(callsTo(spy, 'GET /api/organization/audit')).toHaveLength(1)
+  })
+
+  it("une entrée Drive n'affiche que des identifiants, un compteur et un motif", () => {
+    const onMount = (action: AuditEvent['action'], details: AuditEvent['details']) =>
+      detailLines(
+        event(60, {
+          action,
+          target_type: 'drive_mount',
+          target_id: 'mount-1',
+          details: { ...details, folder_name: CANARY_NAME, path: CANARY_TEXT },
+        }),
+      )
+    expect(
+      onMount('drive_mount.created', {
+        knowledge_base_id: KB_ID,
+        folder_id: '1folder',
+        holder_id: 'user-1',
+      }),
+    ).toEqual([`Base : ${KB_ID}`, 'Titulaire : user-1', 'Dossier : 1folder'])
+    expect(
+      onMount('drive_mount.deleted', { knowledge_base_id: KB_ID, document_count: 2 }),
+    ).toEqual([`Base : ${KB_ID}`, 'Documents supprimés avec le branchement : 2'])
+    expect(
+      onMount('drive_mount.taken_over', {
+        knowledge_base_id: KB_ID,
+        previous_holder_id: 'user-1',
+        holder_id: 'user-2',
+      }),
+    ).toEqual([`Base : ${KB_ID}`, 'Titulaire : user-1 → user-2'])
+    expect(onMount('drive_mount.sync_requested', { knowledge_base_id: KB_ID })).toEqual([
+      `Base : ${KB_ID}`,
+    ])
+    expect(
+      onMount('drive_document.deleted', {
+        document_id: DOC_ID,
+        mount_id: 'mount-1',
+        reason: 'unmounted',
+      }),
+    ).toEqual([`Document : ${DOC_ID}`, 'Motif : dossier débranché'])
+  })
+
+  it.each([
+    ['holder_connection_unusable', 'connexion Drive du titulaire inutilisable'],
+    ['holder_not_editor', 'titulaire sans droit de dépôt sur la base'],
+    ['holder_left_organization', "titulaire parti de l'organisation"],
+    ['holder_lost_folder_access', 'titulaire sans accès au dossier'],
+  ])('motif de suspension %s', (reason, label) => {
+    const suspended = event(61, {
+      action: 'drive_mount.suspended',
+      target_type: 'drive_mount',
+      target_id: 'mount-1',
+      details: { knowledge_base_id: KB_ID, holder_id: 'user-1', reason },
+    })
+    expect(detailLines(suspended)).toEqual([
+      `Base : ${KB_ID}`,
+      'Titulaire : user-1',
+      `Motif : ${label}`,
+    ])
   })
 
   it("une entrée de document n'affiche que son identifiant, son type et sa taille", async () => {

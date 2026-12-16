@@ -284,16 +284,22 @@ SPEC_001_003_AUDIT_ACTIONS = {
     "models.rules_updated",
     "agent.run",
 }
+# Spec 006, plan « Journaux » (FR-56): the actions the API writes (phase 7).
+DRIVE_AUDIT_ACTIONS = {
+    "drive_mount.created",
+    "drive_mount.deleted",
+    "drive_mount.suspended",
+    "drive_mount.taken_over",
+    "drive_mount.sync_requested",
+    "drive_document.deleted",
+}
 
 
 def test_audit_literals_include_knowledge_base_actions() -> None:
     """Spec 004 (FR-66): the actions of the plan, exactly, and the target types `knowledge_base`
     and `document`, in mirror of `ck_audit_events_target_type` (migration 0004)."""
-    assert set(get_args(audit.AuditAction)) == (
-        SPEC_001_003_AUDIT_ACTIONS | KNOWLEDGE_BASE_AUDIT_ACTIONS
-    )
-    assert len(get_args(audit.AuditAction)) == len(
-        SPEC_001_003_AUDIT_ACTIONS | KNOWLEDGE_BASE_AUDIT_ACTIONS
-    )
+    known = SPEC_001_003_AUDIT_ACTIONS | KNOWLEDGE_BASE_AUDIT_ACTIONS | DRIVE_AUDIT_ACTIONS
+    assert set(get_args(audit.AuditAction)) == known
+    assert len(get_args(audit.AuditAction)) == len(known)
     assert {"knowledge_base", "document"} <= set(get_args(audit.AuditTargetType))
     assert get_args(audit.AuditTargetType) == tables.AUDIT_TARGET_TYPE_VALUES

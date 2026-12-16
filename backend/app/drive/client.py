@@ -171,6 +171,14 @@ def classify_access(file_id: str, status: int, payload: Any) -> AccessDecision:
     return "error"
 
 
+def is_refusal(error: DriveError) -> bool:
+    """Whether Google answered that this person cannot see the file (404, or 403 other than a rate
+    limit), as opposed to a failure."""
+    return error.category == "not_found" or (
+        error.category == "denied" and error.http_status == 403
+    )
+
+
 def _json(response: httpx.Response) -> Any:
     try:
         return response.json()

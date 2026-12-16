@@ -295,42 +295,42 @@ Objectif : le contrat complet de la 006, puis la connexion personnelle : départ
 
 Objectif : brancher, lister, débrancher, resynchroniser, reprendre, et les suspensions immédiates provoquées par l'API. Phase séquentielle : `app/services/drive_mounts.py`, `app/api/routes/drive_mounts.py` et `tests/api/test_drive_mounts.py` sont communs.
 
-- [ ] **T027** `backend` — Brancher et lister
+- [x] **T027** `backend` — Brancher et lister
   - Sous-agent : `backend-engineer` · Dépend de : T026 · Couvre : AC-10 (volet API), AC-11, AC-12 ; FR-10, FR-11, FR-56 ; plan « Branchements »
   - Tests d'abord, dans `tests/api/test_drive_mounts.py` (créé) : `test_mount_creates_holder_first_sync_and_audit` (volet API : titulaire Carole, première synchronisation demandée, `next_sync_at` calculé, audit `drive_mount.created` sans le nom du dossier, vérifié avec un nom reconnaissable ; volet worker complété en T034) ; `test_reader_cannot_mount` ; `test_editor_without_drive_is_asked_to_connect` ; `test_unreachable_folders_get_the_same_answer[prive-inexistant-pas_un_dossier-corbeille]` (réponse identique, rien de créé) ; `test_admin_non_member_and_other_org_cannot_mount` ; `test_mounts_are_listed_to_base_members`.
   - Code : `app/services/drive_mounts.py`, `app/api/routes/drive_mounts.py` (créés ; `GET` et `POST /knowledge-bases/{kb_id}/drive-mounts`) ; `app/main.py` (inclus avant `knowledge_bases`) ; `tests/factories.py` (`world.mount(kb, folder, by)`) ; `tests/route_requests.py` ; `tests/api/test_route_protection.py` ; `ev/test_surface.py`.
   - Fichiers : ci-dessus et `tests/api/test_drive_mounts.py`.
   - Fin : tests verts.
 
-- [ ] **T028** `backend` — Recouvrement, racines, limite de branchements, Drives partagés et « Ordinateurs »
+- [x] **T028** `backend` — Recouvrement, racines, limite de branchements, Drives partagés et « Ordinateurs »
   - Sous-agent : `backend-engineer` · Dépend de : T027 · Couvre : AC-13 (refus), AC-29 (11ᵉ branchement), AC-34 (branchement) ; FR-13, FR-30, FR-33 ; U10, Q5 du plan
   - Tests d'abord, dans `tests/api/test_drive_mounts.py` : `test_overlap_and_roots_are_refused[meme_dossier-sous_dossier-dossier_parent-racine_mon_drive-racine_drive_partage]` ; `test_eleventh_mount_is_refused` ; `test_shared_drive_and_computers_folders_can_be_mounted` (« Ordinateurs » par identifiant collé) ; `test_same_folder_can_be_mounted_on_another_base` (accepté ; l'indépendance des documents est prouvée en T037).
   - Code : chaîne des ancêtres (bornée), `ancestor_ids`, verrou de la base, `UNIQUE`.
   - Fichiers : `app/services/drive_mounts.py`, `tests/api/test_drive_mounts.py`.
   - Fin : tests verts.
 
-- [ ] **T029** `backend` — Statut, compteurs et débranchement
+- [x] **T029** `backend` — Statut, compteurs et débranchement
   - Sous-agent : `backend-engineer` · Dépend de : T028 · Couvre : AC-25, AC-14 ; FR-14, FR-24, FR-56
   - Tests d'abord, dans `tests/api/test_drive_mounts.py` : `test_mount_status_and_counters[en_cours-a_jour-retarde-suspendu]` (statut calculé, date de la dernière réussite, `retry_at`, `purge_on`, compteurs indexés, en attente, en erreur, ignorés par raison ; états posés en base par une aide de `factories.py`) ; `test_reader_cannot_unmount` ; `test_unmount_deletes_documents_really_and_writes_nothing_to_drive` (suppression réelle de la 004, AC-40 ; aucune écriture reçue par le faux Drive ; audits `drive_mount.deleted` et `drive_document.deleted` raison `unmounted`).
   - Code : `DELETE /knowledge-bases/{kb_id}/drive-mounts/{mount_id}` ; calcul du statut ; `tests/factories.py` (`seed_drive_documents`).
   - Fichiers : `app/services/drive_mounts.py`, `app/api/routes/drive_mounts.py`, `tests/api/test_drive_mounts.py`, `tests/factories.py`, `tests/route_requests.py`, `tests/api/test_route_protection.py`, `ev/test_surface.py`.
   - Fin : tests verts.
 
-- [ ] **T030** `backend` — « Resynchroniser maintenant » et reprise d'un branchement suspendu (routes)
+- [x] **T030** `backend` — « Resynchroniser maintenant » et reprise d'un branchement suspendu (routes)
   - Sous-agent : `backend-engineer` · Dépend de : T029 · Couvre : AC-24, AC-18 (volet API de la reprise) ; FR-17, FR-26
   - Tests d'abord, dans `tests/api/test_drive_mounts.py` : `test_manual_resync_rules` (ordre : suspendu → 409 avec raison ; déjà en attente → `already_pending`, rien de créé ; 14 min 59 s → 429 avec délai restant ; 15 min → accepté ; Lectrice → refusé ; audit `drive_mount.sync_requested`) ; `test_takeover_rules[non_suspendu-non_connecte-dossier_inaccessible-accepte]` (nouveau titulaire, `reconcile_pending`, audit `drive_mount.taken_over` avec ancienne et nouvelle titulaires ; la synchronisation avec la nouvelle connexion est prouvée en T042).
   - Code : `POST …/sync`, `POST …/takeover`.
   - Fichiers : `app/services/drive_mounts.py`, `app/api/routes/drive_mounts.py`, `tests/api/test_drive_mounts.py`, `tests/route_requests.py`, `tests/api/test_route_protection.py`, `ev/test_surface.py`.
   - Fin : tests verts.
 
-- [ ] **T031** `backend` — Suspensions immédiates provoquées par l'API ; renouvellement
+- [x] **T031** `backend` — Suspensions immédiates provoquées par l'API ; renouvellement
   - Sous-agent : `backend-engineer` · Dépend de : T030 · Couvre : AC-18 (causes provoquées par l'API), AC-6 (branchements suspendus, cache effacé) ; FR-9, FR-17 ; précision 8
   - Tests d'abord : `tests/api/test_drive_mounts.py::test_api_events_suspend_mounts_immediately[deconnexion-retrogradee_lectrice-retiree_de_la_base-retiree_de_l_organisation-devenue_invitee]` (raison fermée, `purge_at` à 30 jours, audit `drive_mount.suspended` ; les membres voient la raison, jamais l'adresse ni l'état de la connexion) ; `::test_renewal_requests_a_sync_of_suspended_mounts` ; `tests/api/test_drive_connection.py::test_disconnect_suspends_my_mounts_and_clears_my_checks` (dans chaque organisation de la personne).
   - Code : `app/services/knowledge_bases.py` (`change_member_role`, `remove_member`, `revoke_all_memberships`) ; `app/services/drive_connections.py` (déconnexion, renouvellement) ; `app/services/drive_mounts.py` (suspension commune).
   - Fichiers : `app/services/knowledge_bases.py`, `app/services/drive_connections.py`, `app/services/drive_mounts.py`, `tests/api/test_drive_mounts.py`, `tests/api/test_drive_connection.py`.
   - Fin : tests verts ; tests de la 004 sur les membres de base verts.
 
-- [ ] **Fin de phase 7** : `.\scripts\check.ps1` vert.
+- [x] **Fin de phase 7** : `.\scripts\check.ps1` vert (2026-12-16 : 3 170 passed, 39 skipped ; vitest 359).
 
 ---
 
@@ -956,3 +956,27 @@ Le contrat complet de la 006, puis la connexion personnelle et le sélecteur de 
 6. **401 de Drive** : le jeton en mémoire est abandonné et l'appel refait une seule fois, pour constater un retrait dès la première utilisation.
 7. **`drive_revocation_failed`** est aussi journalisé quand la révocation d'une autorisation refusée échoue, ou quand le jeton à révoquer est illisible.
 8. **Schémas nommés en plus du plan** : `DriveMountHolder`, `DriveSyncRequest`, `DriveSyncRequestStatus`, `DriveCallbackResult`, `DriveFolderLocation`.
+
+### 2026-12-16 — Phase 7 (T027 à T031)
+
+Les branchements, côté API : lister, brancher, débrancher, resynchroniser, reprendre, et les suspensions immédiates. Tests vus rouges avant le code, sauf `test_a_role_that_still_writes_suspends_nothing`, `test_connection_survives_a_sync_request_that_fails` et `test_reconnecting_meanwhile_keeps_the_mounts`, qui gardent un comportement déjà en place ou écrit en même temps. Aucune dépendance ajoutée.
+
+- **T027, T028** : `app/services/drive_mounts.py`, `app/api/routes/drive_mounts.py`. Drive est lu d'abord, sans connexion de base ; l'écriture revérifie ensuite, sous le verrou de la base, le droit, la connexion, le recouvrement et la limite. Tests de la tâche, et en plus : `test_google_failure_creates_nothing`, `test_mount_needs_drive_to_be_configured`, `test_unusable_folder_names_are_stored_safely`, `test_everything_is_checked_again_after_google`, `test_no_connection_is_held_while_drive_answers`, `test_followed_folder_is_an_overlap_for_someone_who_cannot_see_above_it`, `test_same_folder_can_be_mounted_on_another_base`, `test_ancestors_are_read_up_to_the_depth_limit`.
+- **T029** : statut et compteurs calculés à la lecture ; `DELETE …/drive-mounts/{mount_id}` ; `audit.record_each` (une entrée par document, en un envoi) ; `world.seed_drive_documents`. En plus : `test_syncing_tells_any_work_under_way`, `test_unknown_mounts_get_the_same_answer`.
+- **T030** : `POST …/sync` et `POST …/takeover`. En plus : les cas `a_renouveler` et `lectrice` de `test_takeover_rules`, `test_takeover_is_checked_again_after_google`, `test_sync_and_takeover_of_unknown_mounts`.
+- **T031** : `app/services/drive_suspensions.py` (créé), appelé par les changements de membres et par la déconnexion ; une transaction par organisation à la déconnexion et au renouvellement. En plus : le cas `depart` de `test_api_events_suspend_mounts_immediately`, `test_leaving_without_any_base_suspends_the_mounts`, `test_disconnect_survives_a_suspension_that_fails`, et les trois tests cités plus haut.
+- **Audit** : `drive_mount.created`, `.deleted`, `.suspended`, `.taken_over`, `.sync_requested` et `drive_document.deleted`, dans le contrat Pydantic, `api.ts` et `auditFormat.ts` (libellés ; clé hors liste fermée ignorée), avec leurs tests.
+- Vérifications : tests ciblés, lancés en cinq séries (branchements, connexion, dossiers, surface, protection des routes, matrices des permissions, audit, membres, bases, isolation, `tests/services`…) : 216, 252, 99, 133 et 521 réussis, aucun échec ; `ruff format`, `ruff check`, `mypy` (128 fichiers), `pnpm typecheck`, `pnpm lint` verts ; vitest de `src/features/audit` : 27 réussis.
+
+**Point ouvert (statut « retardé », avant T041)** : le plan (« Statut ») calcule `syncing` avant `delayed`, dès qu'une synchronisation est demandée. Or l'étape 8 de la boucle ne vide pas `sync_requested_at` : après une panne de Google pendant la première synchronisation, une synchronisation manuelle ou une reprise, le statut resterait « en cours », alors que FR-28 et AC-26 exigent « retardé » ; de même tant qu'un contenu attend derrière la panne. Le code suit le plan à la lettre. Mise à jour proposée, à décider : `suspended` ; `syncing` si le bail est tenu ; `delayed` si `delayed_until > now` ; `syncing` si une synchronisation est demandée ou un contenu attend ; sinon `up_to_date`.
+
+Écarts au découpage (à confirmer à la revue) :
+
+1. **Recouvrement plus large que le plan** : est aussi refusé un dossier dont un ancêtre est branché sur la base ou suivi par un de ses branchements. Limite restante : si aucun des deux jetons ne montre le lien entre deux dossiers (ou avant la première synchronisation du dossier parent), le recouvrement n'est pas vu au branchement ; l'effet est un doublon, pas une fuite.
+2. **Contenu à lire** : `forge_app` ne peut pas lire `ingestion_jobs` ; le statut le déduit des documents « en attente » ou « en traitement », et des documents indexés dont la version Drive a changé.
+3. **`already_pending`** ne vaut que pour une synchronisation du dossier (demandée, due ou en cours), pas pour un contenu encore en file.
+4. **Suspension commune dans `drive_suspensions.py`**, et non dans `drive_mounts.py`, qui importe déjà `knowledge_bases` et `drive_connections` (cycle). `settings` est passé aux services de membres pour `DRIVE_SUSPENDED_RETENTION_DAYS`.
+5. **Bail retiré** à la suspension et à la reprise : le worker (phase 8) devra vérifier son jeton de bail à chaque écriture. Les tâches de contenu d'un branchement suspendu ne sont pas mises de côté par l'API (aucun droit sur elles) : c'est au worker.
+6. **Déconnexion** : une suspension qui échoue est journalisée (`mounts_not_updated`, sans contenu) et n'empêche ni la destruction du jeton ni les autres organisations ; une nouvelle déconnexion, même sans connexion, finit le travail.
+7. **Détails d'audit** : `folder_id` et `holder_id` dans `drive_mount.created`, `document_count` dans `drive_mount.deleted`.
+8. **Fichiers hors liste** : `app/api/dependencies.py` (`DriveDep`), `app/drive/client.py` (`is_refusal`), `app/drive/log.py`, `app/services/audit.py`, `app/services/memberships.py`, les routes de membres, d'organisation et de bases, et les libellés d'audit de l'interface, prévus en T065.
