@@ -568,9 +568,9 @@ Relevés à l'écriture du plan, à confirmer par l'utilisateur ; la spec n'est 
 
 ## Questions pour l'utilisateur
 
-Aucune n'est tranchée par ce plan. Une recommandation est donnée pour chacune.
+**Décision (2026-12-16)** : l'utilisateur retient la recommandation de chaque question, Q1 à Q5 : canal temporel non réduit en 006 (à rouvrir sur mesure), ADR-0007 « proposé » jusqu'à AC-74, AC-74 étendu à une feuille de calcul de deux feuilles et une présentation natives, test live guidé (relais `localhost:8765`, `forge_test`, `live` + `models`), dossiers « Ordinateurs » branchés par lien ou identifiant collé.
 
-| # | Question | Options | Recommandation |
+| # | Question | Options | Recommandation (retenue) |
 |---|---|---|---|
 | Q1 | **Canal temporel** (spec, Risques : « le plan DOIT dire s'il le réduit ») | (a) ne pas le réduire en 006 ; (b) durée plancher : toute recherche sur une base avec branchement attend au moins la durée du budget de vérification (≈ 3 s) avant de rendre ses passages | (a) : le signal est faible (il ne porte que sur des fichiers qui passent le pré-filtre), et (b) ajoute 3 s à chaque question pour tout le monde. À rouvrir si la mesure du journal d'usage montre un écart exploitable. |
 | Q2 | **Statut de l'ADR-0007** | proposé (à accepter à la revue de la 006, comme l'ADR-0005) ou accepté avec ce plan (comme l'ADR-0006) | proposé jusqu'à AC-74, puisque plusieurs faits Google (U1 à U10) ne seront confirmés qu'à ce moment. |
