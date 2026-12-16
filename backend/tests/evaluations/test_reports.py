@@ -16,6 +16,7 @@ import pytest
 from tests.evaluations import synthetic
 from tests.evaluations.__main__ import DEFAULT_OUT, REPORTS_DIR, main
 from tests.evaluations.dataset import CATEGORIES, Dataset, Registry, load, published_version
+from tests.evaluations.execution import Measures
 from tests.evaluations.matching import HumanVerdict, normalize
 from tests.evaluations.metrics import Cost, Mean, Rate
 from tests.evaluations.reports import (
@@ -43,6 +44,7 @@ from tests.evaluations.reports import (
     compare,
     load_reference,
     load_summary,
+    measures_from_summaries,
     record_reference,
     reference_refusals,
     render_comparison,
@@ -640,6 +642,43 @@ def reference_run(
             verdicts=verdicts,
         )
     )
+
+
+def test_measures_come_from_latest_complete_level3_summaries(
+    dataset: Dataset, tmp_path: Path
+) -> None:
+    """Plan « Annonce » (fixed 2026-12-16 after T055): `plan` estimates the tokens per call of a
+    model from the latest complete level-3 summary holding it (mean over its reported answers);
+    a level-2 or partial summary does not count; nothing measured gives empty measures."""
+    reports = tmp_path / "reports"
+    assert measures_from_summaries(reports) == Measures()
+
+    def run(name: str, *, day: int, **identity: Any) -> dict[str, Any]:
+        values: dict[str, Any] = {"date": f"2026-12-{day:02d}T10:00:00", **identity}
+        summary = build_summary(
+            synthetic.campaign(
+                dataset, models=(CLAUDE, LOCAL), identity=synthetic.identity(**values)
+            )
+        )
+        data, _ = written(summary, reports / name)
+        return data
+
+    run("older", day=10)  # synthetic answers: 1 000 tokens in, 500 out
+    newer = run("newer", day=12)
+    for group in newer["groups"]:
+        if group["kind"] == "model" and group["key"] == CLAUDE:
+            reported = len(group["questions"]) - group["metrics"]["tokens/unreported"]["value"]
+            group["metrics"]["tokens/input"]["value"] = 1_500 * reported
+            group["metrics"]["tokens/output"]["value"] = 175 * reported
+    (reports / "newer" / SUMMARY_FILE).write_text(json.dumps(newer), encoding="utf-8")
+    run("level2", day=14, level=2, models=())
+    partial = run("partial", day=15)
+    partial["interruption"] = "cap_reached"
+    (reports / "partial" / SUMMARY_FILE).write_text(json.dumps(partial), encoding="utf-8")
+
+    measures = measures_from_summaries(reports)
+    assert measures.input_tokens == {CLAUDE: 1_500, LOCAL: 1_000}
+    assert measures.output_tokens == {CLAUDE: 175, LOCAL: 500}
 
 
 def test_reference_accepts_commits_without_code_change(dataset: Dataset, tmp_path: Path) -> None:

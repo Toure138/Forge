@@ -120,6 +120,7 @@ from tests.evaluations.reports import (
     compare,
     load_reference,
     load_summary,
+    measures_from_summaries,
     record_actual_cost,
     record_reference,
     render_comparison,
@@ -228,6 +229,8 @@ class RealTools:
     start: "Callable[[RealStart], Any]"
     clean: Callable[[Mapping[str, str], Path | None], list[str]]
     cache_dir: Path
+    # what earlier campaigns measured (`measures_from_summaries`); the tests measure nothing
+    measures: Callable[[], Measures] = Measures
 
 
 def _memory() -> MemoryReading | None:
@@ -279,6 +282,7 @@ def real_tools() -> RealTools:
         start=campaign.start_real_campaign,
         clean=campaign.clean_campaign,
         cache_dir=DEFAULT_CACHE_DIR,
+        measures=lambda: measures_from_summaries(REPORTS_DIR),
     )
 
 
@@ -322,7 +326,7 @@ def real_command(
         index=index,
         memory=tools.memory(),
         ollama_loaded=tools.ollama(settings.ollama_base_url),
-        measures=Measures(),
+        measures=tools.measures(),
     )
     if arguments.command == "plan":
         out(announcement.text)

@@ -63,7 +63,7 @@ from tests.evaluations.dataset import (
     Question,
     Registry,
 )
-from tests.evaluations.execution import MEMORY_STEP_LABELS, MemoryStep
+from tests.evaluations.execution import MEMORY_STEP_LABELS, Measures, MemoryStep
 from tests.evaluations.matching import (
     DetectorKind,
     HumanVerdict,
@@ -1727,6 +1727,39 @@ def record_reference(
         text = json.dumps(reference.to_json(), ensure_ascii=False, indent=2) + "\n"
         (directory / REFERENCE_FILE).write_text(text, encoding="utf-8", newline="\n")
     return reference
+
+
+def measures_from_summaries(reports_dir: Path) -> Measures:
+    """What earlier campaigns measured, for the announcement of `plan` (plan « Annonce »): for each
+    model, the tokens per call (mean over its reported answers, rounded up) of the latest complete
+    level-3 summary under `reports_dir` that holds it. A level-2 or partial summary does not count.
+    The summaries keep the duration of a campaign, not of each model: durations stay unmeasured."""
+    latest: dict[str, tuple[str, int, int]] = {}
+    for path in sorted(reports_dir.glob(f"*/{SUMMARY_FILE}")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        identity = data["identity"]
+        if identity.get("level") != 3 or data.get("interruption") is not None:
+            continue
+        day = str(identity.get("date"))
+        for group in data["groups"]:
+            if group["kind"] != "model":
+                continue
+            metrics = group["metrics"]
+            reported = len(group["questions"]) - int(metrics["tokens/unreported"]["value"])
+            if reported <= 0:
+                continue
+            model = str(group["key"])
+            if model in latest and latest[model][0] >= day:
+                continue
+            latest[model] = (
+                day,
+                math.ceil(int(metrics["tokens/input"]["value"]) / reported),
+                math.ceil(int(metrics["tokens/output"]["value"]) / reported),
+            )
+    return Measures(
+        input_tokens={model: value[1] for model, value in latest.items()},
+        output_tokens={model: value[2] for model, value in latest.items()},
+    )
 
 
 def load_reference(directory: Path) -> Reference:

@@ -308,7 +308,7 @@ MEMORY_STEP_LABELS: Final[Mapping[MemoryStep, str]] = {
     "vectors_only": "phase A avec lecture rejouée et vecteurs à calculer (bge-m3 seul)",
     "replayed": "phase A entièrement rejouée (aucun modèle chargé)",
     "remote_model": "phase B avec un modèle distant",
-    "local_model": "phase B avec le modèle local (seuil déduit, à confirmer)",
+    "local_model": "phase B avec le modèle local (seuil mesuré sur ce poste)",
 }
 
 # Durations of spec 004 (T080), used when nothing was measured: reading, start of the service.
