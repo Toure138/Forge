@@ -46,7 +46,13 @@ AuditAction = Literal[
 ]
 # Mirror the CHECK constraints of `audit_events` (migrations 0003 and 0004, `app/db/tables.py`).
 AuditTargetType = Literal[
-    "organization", "member", "invitation", "agent", "knowledge_base", "document"
+    "organization",
+    "member",
+    "invitation",
+    "agent",
+    "knowledge_base",
+    "document",
+    "drive_mount",  # spec 006
 ]
 AuditOutcome = Literal["success", "denied", "error"]
 AuditDetailValue = str | int | bool | None

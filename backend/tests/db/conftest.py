@@ -60,6 +60,14 @@ ORG_TABLES: dict[str, str] = {
     "knowledge_bases": "organization_id",
     "knowledge_base_members": "organization_id",
     "documents": "organization_id",
+    # Spec 006 (migration 0006): a mounted Drive folder (forge_app writes it), and the mirror of
+    # its tree, written by the worker only (forge_app: SELECT): inserted as forge_worker by
+    # `two_orgs`; the generic tests of `forge_app` (which insert) skip it.
+    "drive_mounts": "organization_id",
+    "drive_items": "organization_id",
+    # The live checks of a reader's Drive access, cached 5 minutes: organization AND user, like
+    # `conversations` (plan P12).
+    "drive_access_checks": "organization_id",
     # forge_app may only INSERT a job (with its document): the generic tests of `forge_app`
     # (`test_isolation.py`, which read the tables) skip it; `test_new_tables_leak` covers it.
     "ingestion_jobs": "organization_id",
@@ -77,9 +85,18 @@ ORG_TABLES: dict[str, str] = {
     "checkpoint_writes": "organization_id",
 }
 CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
+# Spec 006 (ADR-0007, decision 4): the « personal » tables, a third closed category besides the
+# global and the organization ones. A row belongs to a person, not to an organization: no
+# `organization_id`, RLS forced, the policy of forge_app is `user_id = app_current_user()`.
+PERSONAL_TABLES = ("drive_connections", "drive_authorization_requests")
 # Tables the generic tests of `forge_app` cannot exercise (it may not INSERT, or not SELECT, or
 # the organization column is generated).
-APP_GENERIC_EXCLUDED = {"ingestion_jobs", "chunks", *CHECKPOINT_TABLES}
+APP_GENERIC_EXCLUDED = {"ingestion_jobs", "chunks", "drive_items", *CHECKPOINT_TABLES}
+
+
+def drive_id(prefix: str = "f") -> str:
+    """A fresh Drive identifier, of the `DriveId` form (`^[A-Za-z0-9_-]{10,128}$`)."""
+    return f"{prefix}{uuid.uuid4().hex}"
 
 
 def thread_key(org: uuid.UUID, user: uuid.UUID, conversation: uuid.UUID) -> str:
@@ -230,6 +247,65 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "embedding_model": EMBEDDING_MODEL,
             "created_at": NOW,
         },
+        # Spec 006 (migration 0006).
+        "drive_mounts": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "knowledge_base_id": uuid.uuid4(),  # a real base: pass `knowledge_base_id=`
+            "folder_id": drive_id("d"),
+            "drive_id": None,
+            "folder_name": "Contrats partagés",
+            "ancestor_ids": [],
+            "holder_user_id": user,
+            "created_by": user,
+            "created_at": NOW,
+            "state": "active",
+            "suspension_reason": None,
+            "suspended_at": None,
+            "purge_at": None,
+            "page_token": None,
+            "reconcile_pending": True,
+            "reconcile_generation": 0,
+            "last_success_at": None,
+            "next_sync_at": NOW + timedelta(days=1),
+            "sync_requested_at": NOW,
+            "last_manual_request_at": None,
+            "delayed_until": None,
+            "delay_count": 0,
+            "limit_reached": None,
+            "sync_lease_token": None,
+            "sync_lease_expires_at": None,
+        },
+        "drive_items": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "mount_id": uuid.uuid4(),  # a real mount: pass `mount_id=`
+            "file_id": drive_id(),
+            "kind": "file",
+            "parent_file_id": drive_id("d"),
+            "depth": 1,
+            "name": "Contrat Dupont.pdf",
+            "path": ["Contrats partagés"],
+            "mime_type": "application/pdf",
+            "size_bytes": 1024,
+            "remote_version": "9e107d9d372bb6826bd81d3542a419d6",
+            "indexed_version": None,
+            "content_fingerprint": None,
+            "acl_emails": ["alice@example.com"],
+            "acl_uncertain": False,
+            "skip_reason": None,
+            "listed": False,
+            "seen_generation": 1,
+            "updated_at": NOW,
+        },
+        "drive_access_checks": {
+            "organization_id": org,
+            "user_id": user,
+            "connection_id": uuid.uuid4(),
+            "file_id": drive_id(),
+            "allowed": True,
+            "checked_at": NOW,
+        },
         # Migration 0005. A real conversation of `user`: pass `conversation_id=` (or `thread_id=`).
         "conversation_knowledge_bases": {
             "organization_id": org,
@@ -282,6 +358,34 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
     return rows[table] | overrides
 
 
+def personal_row(table: str, user: uuid.UUID, **overrides: Any) -> dict[str, Any]:
+    """A valid row of personal table `table` (spec 006), belonging to `user`."""
+    seed = uuid.uuid4()
+    rows: dict[str, dict[str, Any]] = {
+        "drive_connections": {
+            "user_id": user,
+            "connection_id": uuid.uuid4(),
+            "google_sub": f"sub-{user}",
+            "google_email": f"drive-{seed.hex[:8]}@example.com",
+            "refresh_token_ciphertext": b"gAAAAA-not-a-real-token-" + seed.bytes,
+            "status": "connected",
+            "granted_at": NOW,
+            "updated_at": NOW,
+        },
+        "drive_authorization_requests": {
+            "token_hash": hashlib.sha256(seed.bytes).digest(),
+            "user_id": user,
+            "session_token_hash": hashlib.sha256(seed.bytes + b"session").digest(),
+            "state": f"state-{seed.hex}",
+            "nonce": f"nonce-{seed.hex}",
+            "code_verifier": f"verifier-{seed.hex}",
+            "created_at": NOW,
+            "expires_at": NOW + timedelta(minutes=10),
+        },
+    }
+    return rows[table] | overrides
+
+
 def citation(**overrides: Any) -> dict[str, Any]:
     """A stored citation: references and address only (plan « Conversations et mémoire »)."""
     return {
@@ -296,6 +400,24 @@ def citation(**overrides: Any) -> dict[str, Any]:
             "heading_path": ["Contrat"],
         },
     } | overrides
+
+
+def drive_document_row(
+    org: uuid.UUID, knowledge_base: uuid.UUID, item: uuid.UUID, **overrides: Any
+) -> dict[str, Any]:
+    """A pending Drive document (spec 006): no uploader, its Drive item instead (a real item of
+    the organization: `item`), the provisional zero digest of a file not yet read."""
+    row = document_row(org, uuid.uuid4())
+    return (
+        row
+        | {
+            "knowledge_base_id": knowledge_base,
+            "uploaded_by": None,
+            "drive_item_id": item,
+            "sha256": "0" * 64,
+        }
+        | overrides
+    )
 
 
 def document_row(org: uuid.UUID, user: uuid.UUID) -> dict[str, Any]:
@@ -328,7 +450,8 @@ class TwoOrgs:
     one knowledge base per organization, whose only member is the organization's owner, and one
     pending document in that base with its ingestion job and one passage (written by the
     worker); one conversation of the owner, with one base, one RAG message and one row of each
-    checkpoint table."""
+    checkpoint table; spec 006: one Drive folder mounted on the base (held by the owner) and one
+    item of its mirror (written by the worker)."""
 
     acme: uuid.UUID
     globex: uuid.UUID
@@ -344,10 +467,14 @@ class TwoOrgs:
     globex_chunk: uuid.UUID
     acme_conversation: uuid.UUID
     globex_conversation: uuid.UUID
+    acme_mount: uuid.UUID
+    globex_mount: uuid.UUID
+    acme_item: uuid.UUID
+    globex_item: uuid.UUID
 
 
 # Organization tables written by forge_worker only (forge_app may not INSERT there).
-WORKER_WRITTEN_TABLES = {"chunks"}
+WORKER_WRITTEN_TABLES = {"chunks", "drive_items"}
 
 
 @pytest.fixture
@@ -358,6 +485,8 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
     documents: dict[uuid.UUID, uuid.UUID] = {}
     chunks: dict[uuid.UUID, uuid.UUID] = {}
     conversations: dict[uuid.UUID, uuid.UUID] = {}
+    mounts: dict[uuid.UUID, uuid.UUID] = {}
+    items: dict[uuid.UUID, uuid.UUID] = {}
     with connect_test_database("TEST_DATABASE_URL") as conn:
         alice = insert_user(conn, "Alice")
         gina = insert_user(conn, "Gina")
@@ -374,8 +503,10 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
                     invitations[org] = row["id"]
                 if table == "knowledge_bases":
                     bases[org] = row["id"]
-                if table in ("knowledge_base_members", "documents"):
+                if table in ("knowledge_base_members", "documents", "drive_mounts"):
                     row["knowledge_base_id"] = bases[org]
+                if table == "drive_mounts":
+                    mounts[org] = row["id"]
                 if table == "documents":
                     documents[org] = row["id"]
                 if table == "ingestion_jobs":
@@ -398,6 +529,9 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
             )
             chunks[org] = chunk["id"]
             insert(worker, "chunks", chunk)
+            item = org_row("drive_items", org, owner, mount_id=mounts[org])
+            items[org] = item["id"]
+            insert(worker, "drive_items", item)
             worker.commit()
     yield TwoOrgs(
         acme,
@@ -414,4 +548,8 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
         chunks[globex],
         conversations[acme],
         conversations[globex],
+        mounts[acme],
+        mounts[globex],
+        items[acme],
+        items[globex],
     )

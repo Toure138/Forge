@@ -21,17 +21,21 @@ from psycopg.types.json import Jsonb
 from sqlalchemy import create_engine, pool
 
 from app.db.tables import metadata
-from tests.conftest import database_url_from_env
+from tests.conftest import connect_test_database, database_url_from_env
 from tests.db.conftest import (
     CHECKPOINT_TABLES,
     EMBEDDING_DIMENSION,
+    PERSONAL_TABLES,
     TwoOrgs,
     citation,
     document_row,
+    drive_document_row,
+    drive_id,
     insert,
     insert_user,
     org_row,
     organization_rules,
+    personal_row,
     set_context,
     thread_key,
     vector_literal,
@@ -58,6 +62,12 @@ EXPECTED_TABLES = {
     "checkpoints",
     "checkpoint_blobs",
     "checkpoint_writes",
+    # Spec 006 (migration 0006).
+    "drive_mounts",
+    "drive_items",
+    "drive_connections",
+    "drive_authorization_requests",
+    "drive_access_checks",
 }
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
@@ -140,8 +150,12 @@ def base_row(table: str) -> dict[str, Any]:
                 "checkpoints",
                 "checkpoint_blobs",
                 "checkpoint_writes",
+                "drive_mounts",
+                "drive_items",
+                "drive_access_checks",
             )
         },
+        **{table: personal_row(table, user) for table in PERSONAL_TABLES},
     }
     return rows[table]
 
@@ -1101,3 +1115,390 @@ def test_conversation_rows_belong_to_the_conversation_owner(
         with pytest.raises(errors.ForeignKeyViolation, match="conversations"):
             insert(pg_app, table, row)
         pg_app.rollback()
+
+
+# --- Spec 006: migration 0006_drive_connector (1/4: mounts and the mirror of their folders) ----
+
+# Identifiers that come from Drive are untrusted: the `DriveId` form only (plan P13, ADR-0007).
+DRIVE_IDS_ACCEPTED = ["a" * 10, "A" * 128, "1AbC-_9xYz", drive_id()]
+DRIVE_IDS_REFUSED = [
+    "a" * 9,
+    "a" * 129,
+    "",
+    "abc/def/ghij",
+    "abc def ghij",
+    "abcdefghij'",
+    "é" * 12,
+]
+SUSPENSION_REASONS = (
+    "holder_connection_unusable",
+    "holder_not_editor",
+    "holder_left_organization",
+    "holder_lost_folder_access",
+)
+SKIP_REASONS = ("unsupported_format", "file_type_mismatch", "file_too_large", "export_failed")
+
+
+def suspended(reason: str = "holder_not_editor") -> dict[str, Any]:
+    return {
+        "state": "suspended",
+        "suspension_reason": reason,
+        "suspended_at": NOW,
+        "purge_at": NOW + timedelta(days=30),
+    }
+
+
+# Each case: the TEMP table, rows accepted, rows refused by a CHECK.
+DRIVE_CHECKS: dict[str, tuple[str, list[dict[str, Any]], list[dict[str, Any]]]] = {
+    "mount_folder_id": (
+        "drive_mounts",
+        [{"folder_id": value} for value in DRIVE_IDS_ACCEPTED],
+        [{"folder_id": value} for value in DRIVE_IDS_REFUSED],
+    ),
+    "mount_drive_id": (
+        "drive_mounts",
+        [{"drive_id": value} for value in [None, *DRIVE_IDS_ACCEPTED]],
+        [{"drive_id": value} for value in DRIVE_IDS_REFUSED],
+    ),
+    # A reason and a purge date if and only if suspended (FR-17, Q2); a closed reason.
+    "mount_state": (
+        "drive_mounts",
+        [{"state": "active"}, *(suspended(reason) for reason in SUSPENSION_REASONS)],
+        [
+            {"state": "paused"},
+            {"state": "Active"},
+            suspended("holder_gone"),
+            suspended() | {"suspension_reason": None},
+            suspended() | {"purge_at": None},
+            suspended() | {"suspended_at": None},
+            {"suspension_reason": "holder_not_editor"},
+            {"purge_at": NOW},
+            {"suspended_at": NOW},
+        ],
+    ),
+    # A lease has both its token and its expiry, or neither.
+    "mount_lease": (
+        "drive_mounts",
+        [
+            {"sync_lease_token": None, "sync_lease_expires_at": None},
+            {"sync_lease_token": uuid.uuid4(), "sync_lease_expires_at": NOW},
+        ],
+        [
+            {"sync_lease_token": uuid.uuid4(), "sync_lease_expires_at": None},
+            {"sync_lease_token": None, "sync_lease_expires_at": NOW},
+        ],
+    ),
+    "mount_counters": (
+        "drive_mounts",
+        [{"limit_reached": value} for value in (None, "files", "depth")]
+        + [{"delay_count": 3, "reconcile_generation": 7}],
+        [
+            {"limit_reached": "size"},
+            {"delay_count": -1},
+            {"reconcile_generation": -1},
+            {"folder_name": "x" * 256},
+        ],
+    ),
+    "item_file_id": (
+        "drive_items",
+        [{"file_id": value} for value in DRIVE_IDS_ACCEPTED]
+        + [{"parent_file_id": value} for value in [None, *DRIVE_IDS_ACCEPTED]],
+        [{"file_id": value} for value in DRIVE_IDS_REFUSED]
+        + [{"parent_file_id": value} for value in DRIVE_IDS_REFUSED],
+    ),
+    # A closed reason, for a file only (a folder is listed or not, never « ignored »).
+    "item_kind_and_skip": (
+        "drive_items",
+        [{"kind": "folder", "listed": True, "size_bytes": None}, {"kind": "file"}]
+        + [{"skip_reason": reason} for reason in SKIP_REASONS],
+        [
+            {"kind": "shortcut"},
+            {"kind": "File"},
+            {"skip_reason": "too_big"},
+            {"kind": "folder", "skip_reason": "unsupported_format"},
+        ],
+    ),
+    "item_counters": (
+        "drive_items",
+        [{"depth": 0}, {"depth": 20}, {"size_bytes": 0}, {"seen_generation": 0}],
+        [{"depth": -1}, {"size_bytes": -1}, {"seen_generation": -1}],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(DRIVE_CHECKS))
+def test_drive_mount_and_item_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection, case: str
+) -> None:
+    """P5, P6: identifiers of the `DriveId` form, closed states and reasons, a reason and a purge
+    date if and only if suspended, a coherent lease, no negative counter."""
+    table, accepted, refused = DRIVE_CHECKS[case]
+    temp = TempTable(pg_owner, table)
+    for row in accepted:
+        assert not temp.rejects(Exception, row), row
+    for row in refused:
+        assert temp.rejects(errors.CheckViolation, row), row
+
+
+def test_drive_mount_and_item_uniqueness(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """A folder is mounted once per base (`UNIQUE (knowledge_base_id, folder_id)`), and may be on
+    two bases; a Drive file is one item per mount (`UNIQUE (mount_id, file_id)`, FR-22), and may
+    be in two mounts."""
+    mounts = TempTable(pg_owner, "drive_mounts")
+    base, folder = uuid.uuid4(), drive_id("d")
+    first = {"knowledge_base_id": base, "folder_id": folder}
+    assert mounts.rejects(errors.UniqueViolation, first, first | {"id": uuid.uuid4()})
+    elsewhere = {"knowledge_base_id": uuid.uuid4(), "folder_id": folder, "id": uuid.uuid4()}
+    assert not mounts.rejects(Exception, first, elsewhere)
+
+    items = TempTable(pg_owner, "drive_items")
+    mount, file = uuid.uuid4(), drive_id()
+    item = {"mount_id": mount, "file_id": file}
+    assert items.rejects(errors.UniqueViolation, item, item | {"id": uuid.uuid4()})
+    other_mount = {"mount_id": uuid.uuid4(), "file_id": file, "id": uuid.uuid4()}
+    assert not items.rejects(Exception, item, other_mount)
+
+
+def test_drive_mounts_and_items_follow_their_base(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection
+) -> None:
+    """Composite foreign keys: a mount is in its base's organization, an item in its mount's
+    (even under the right organization id, another organization's base or mount is refused);
+    deleting a base deletes its mounts and their items (CASCADE), nothing of Globex."""
+    acme = two_orgs.acme
+    mount = org_row("drive_mounts", acme, two_orgs.alice, knowledge_base_id=two_orgs.globex_kb)
+    set_context(pg_app, org=acme, user=two_orgs.alice)
+    with pytest.raises(errors.ForeignKeyViolation, match="knowledge_bases"):
+        insert(pg_app, "drive_mounts", mount)
+    pg_app.rollback()
+
+    item = org_row("drive_items", acme, two_orgs.alice, mount_id=two_orgs.globex_mount)
+    set_context(pg_worker, org=acme)
+    with pytest.raises(errors.ForeignKeyViolation, match="drive_mounts"):
+        insert(pg_worker, "drive_items", item)
+    pg_worker.rollback()
+
+    set_context(pg_app, org=acme, user=two_orgs.alice)
+    pg_app.execute("DELETE FROM knowledge_bases WHERE id = %s", (two_orgs.acme_kb,))
+    assert pg_app.execute("SELECT id FROM drive_mounts").fetchall() == []
+    assert pg_app.execute("SELECT id FROM drive_items").fetchall() == []
+    pg_app.commit()
+
+    set_context(pg_app, org=two_orgs.globex, user=two_orgs.gina)
+    assert pg_app.execute("SELECT id FROM drive_mounts").fetchall() == [(two_orgs.globex_mount,)]
+    assert pg_app.execute("SELECT id FROM drive_items").fetchall() == [(two_orgs.globex_item,)]
+    pg_app.rollback()
+
+
+def test_audit_target_type_accepts_drive_mount(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """Plan « Journaux »: the audit entries of a mount (`drive_mount.*`) target it."""
+    audit = TempTable(pg_owner, "audit_events")
+    assert not audit.rejects(
+        Exception, {"action": "drive_mount.created", "target_type": "drive_mount"}
+    )
+    for target in ("organization", "member", "invitation", "agent", "knowledge_base", "document"):
+        assert not audit.rejects(Exception, {"target_type": target}), target
+    for refused in ("drive_item", "drive_connection", "Drive_mount"):
+        assert audit.rejects(errors.CheckViolation, {"target_type": refused}), refused
+
+
+# --- Spec 006: migration 0006 (2/4: personal tables) ------------------------------------------
+
+
+def test_drive_connection_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """One connection per person (primary key `user_id`), a generation identifier of its own
+    (`UNIQUE (connection_id)`), a closed status (P3, FR-8)."""
+    connections = TempTable(pg_owner, "drive_connections")
+    for status in ("connected", "reconnect_required"):
+        assert not connections.rejects(Exception, {"status": status}), status
+    for status in ("not_connected", "Connected", ""):
+        assert connections.rejects(errors.CheckViolation, {"status": status}), status
+    user = {"user_id": uuid.uuid4()}
+    assert connections.rejects(errors.UniqueViolation, user, user)
+    generation = {"connection_id": uuid.uuid4()}
+    assert connections.rejects(
+        errors.UniqueViolation, generation, generation | {"user_id": uuid.uuid4()}
+    )
+    for missing in ("refresh_token_ciphertext", "google_email", "google_sub", "connection_id"):
+        assert connections.rejects(errors.NotNullViolation, {missing: None}), missing
+
+
+# --- Spec 006: migration 0006 (3/4: cached checks, Drive documents and jobs) ------------------
+
+
+def test_drive_document_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """FR-22, FR-29, AC-27: a document is uploaded (an uploader, no Drive item) or comes from
+    Drive (a Drive item, no uploader), never both nor neither; one document per Drive item. The
+    rule « one name and one content per base » of the 004 applies to uploaded documents only
+    (partial unique indexes): two Drive documents of one base may share their name and their
+    content, and a Drive document never blocks an upload."""
+    documents = TempTable(pg_owner, "documents")
+    org, base, user = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    uploaded = {"organization_id": org, "knowledge_base_id": base, "uploaded_by": user}
+
+    def from_drive(**overrides: Any) -> dict[str, Any]:
+        return {
+            "organization_id": org,
+            "knowledge_base_id": base,
+            "uploaded_by": None,
+            "drive_item_id": uuid.uuid4(),
+            "id": uuid.uuid4(),
+        } | overrides
+
+    assert not documents.rejects(Exception, uploaded | {"drive_item_id": None})
+    assert not documents.rejects(Exception, from_drive())
+    for bad in (
+        uploaded | {"drive_item_id": uuid.uuid4()},
+        {"uploaded_by": None, "drive_item_id": None},
+    ):
+        assert documents.rejects(errors.CheckViolation, bad), bad
+
+    item = uuid.uuid4()
+    assert documents.rejects(
+        errors.UniqueViolation, from_drive(drive_item_id=item), from_drive(drive_item_id=item)
+    )
+
+    same = {"name_key": "contrat.pdf", "sha256": "0" * 64}
+    assert not documents.rejects(Exception, from_drive(**same), from_drive(**same))
+    assert not documents.rejects(Exception, uploaded | same, from_drive(**same))
+    # The 004 rule is unchanged for uploads: same name, or same content, in one base.
+    first = uploaded | {"name_key": "contrat.pdf", "sha256": "a" * 64}
+    for duplicate in ({"name_key": "contrat.pdf"}, {"sha256": "a" * 64}):
+        second = uploaded | {"id": uuid.uuid4()} | duplicate
+        assert documents.rejects(errors.UniqueViolation, first, second), duplicate
+
+    unique_indexes = pg_owner.execute(
+        """
+        SELECT c.relname, pg_get_expr(i.indpred, i.indrelid) FROM pg_index i
+        JOIN pg_class c ON c.oid = i.indexrelid
+        WHERE i.indrelid = 'documents'::regclass AND i.indisunique AND NOT i.indisprimary
+        """
+    ).fetchall()
+    assert sorted(unique_indexes) == [
+        ("uq_documents_drive_item_id", None),
+        ("uq_documents_knowledge_base_id_name_key", "(drive_item_id IS NULL)"),
+        ("uq_documents_knowledge_base_id_sha256", "(drive_item_id IS NULL)"),
+        ("uq_documents_organization_id_id", None),
+        ("uq_documents_organization_id_knowledge_base_id_id", None),
+    ]
+
+
+def test_ingestion_job_deferral_columns(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """Plan P8: a deferred job carries the instant it becomes available again (none: available)
+    and the number of its deferrals, 0 by default (the 004 code enqueues without it)."""
+    jobs = TempTable(pg_owner, "ingestion_jobs")
+    assert not jobs.rejects(Exception, {"available_at": NOW, "deferrals": 4})
+    assert jobs.rejects(errors.CheckViolation, {"deferrals": -1})
+    with pg_owner.transaction(force_rollback=True):
+        jobs.insert()
+        stored = pg_owner.execute("SELECT available_at, deferrals FROM tmp_ingestion_jobs")
+        assert stored.fetchall() == [(None, 0)]
+    pg_owner.rollback()
+
+
+def test_drive_access_check_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """One cached decision per (organization, reader, file); a file id of the `DriveId` form."""
+    checks = TempTable(pg_owner, "drive_access_checks")
+    key = {"organization_id": uuid.uuid4(), "user_id": uuid.uuid4(), "file_id": drive_id()}
+    assert checks.rejects(errors.UniqueViolation, key, key | {"allowed": False})
+    assert not checks.rejects(Exception, key, key | {"user_id": uuid.uuid4()})
+    for value in DRIVE_IDS_REFUSED:
+        assert checks.rejects(errors.CheckViolation, {"file_id": value}), value
+
+
+# --- Spec 006: migration 0006 (4/4: claim functions, downgrade) -------------------------------
+
+
+def function_source(conn: psycopg.Connection, name: str) -> str | None:
+    row = conn.execute("SELECT prosrc FROM pg_proc WHERE proname = %s", (name,)).fetchone()
+    return row[0] if row else None
+
+
+def unique_constraints(conn: psycopg.Connection, table: str) -> set[str]:
+    rows = conn.execute(
+        "SELECT conname FROM pg_constraint WHERE conrelid = %s::regclass AND contype = 'u'",
+        (table,),
+    ).fetchall()
+    return {row[0] for row in rows}
+
+
+DRIVE_TABLES = {
+    "drive_mounts",
+    "drive_items",
+    "drive_connections",
+    "drive_authorization_requests",
+    "drive_access_checks",
+}
+
+
+def test_0006_downgrade_and_upgrade(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+) -> None:
+    """The downgrade of 0006 removes the Drive tables and the Drive documents (with their
+    passages and jobs: they have no uploader), brings back the unique constraints of 0004 on the
+    documents, `uploaded_by NOT NULL` and the claim function of 0004 (without `available_at`),
+    keeps an audit entry of a mount (its target type comes back NOT VALID); the upgrade brings
+    0006 back whole."""
+    acme = two_orgs.acme
+    drive_document = drive_document_row(acme, two_orgs.acme_kb, two_orgs.acme_item)
+    with connect_test_database("TEST_DATABASE_WORKER_URL") as worker:
+        set_context(worker, org=acme)
+        insert(worker, "documents", drive_document)
+    set_context(pg_app, org=acme, user=two_orgs.alice)
+    audit = org_row("audit_events", acme, two_orgs.alice, target_type="drive_mount", target_id="m")
+    insert(pg_app, "audit_events", audit)
+    pg_app.commit()
+    assert "available_at" in (function_source(pg_owner, "app_claim_ingestion_job") or "")
+    pg_owner.rollback()
+
+    alembic_command.downgrade(migrated_db, "0005")
+    try:
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - DRIVE_TABLES) | {"alembic_version"}
+        assert function_source(pg_owner, "app_claim_drive_mount") is None
+        old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
+        assert "lease_expires_at" in old_claim and "available_at" not in old_claim
+        assert {
+            "uq_documents_knowledge_base_id_name_key",
+            "uq_documents_knowledge_base_id_sha256",
+        } <= unique_constraints(pg_owner, "documents")
+        columns = table_columns(pg_owner, "public", "documents")
+        assert "drive_item_id" not in columns
+        assert columns["uploaded_by"][1] == "NO"
+        assert {"available_at", "deferrals"}.isdisjoint(
+            table_columns(pg_owner, "public", "ingestion_jobs")
+        )
+        pg_owner.rollback()
+        set_context(pg_app, org=acme, user=two_orgs.alice)
+        assert pg_app.execute("SELECT id FROM documents").fetchall() == [(two_orgs.acme_document,)]
+        assert pg_app.execute(
+            "SELECT target_type FROM audit_events WHERE target_id = 'm'"
+        ).fetchall() == [("drive_mount",)]
+        with pytest.raises(errors.CheckViolation, match="ck_audit_events_target_type"):
+            insert(pg_app, "audit_events", audit | {"target_id": "m2"})
+    finally:
+        pg_app.rollback()  # no lock held by forge_app while the migration runs
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+
+    assert public_tables(pg_owner) == EXPECTED_TABLES | {"alembic_version"}
+    assert "available_at" in (function_source(pg_owner, "app_claim_ingestion_job") or "")
+    assert function_source(pg_owner, "app_claim_drive_mount") is not None
+    assert "uq_documents_knowledge_base_id_name_key" not in unique_constraints(
+        pg_owner, "documents"
+    )
+    pg_owner.rollback()

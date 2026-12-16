@@ -4,9 +4,11 @@ The schema itself is created by the Alembic migrations (`migrations/versions/`),
 RLS, policies and grants. These objects are what the code queries with; a test checks that they
 match the migrated schema.
 
-Scopes (constitution X): `users`, `sessions` and `login_requests` are global; every other table
-belongs to an organization (`organization_id`, or `id` for `organizations`) and is protected by
-RLS (migration 0002 for spec 001, and the migration that creates each later table).
+Scopes (constitution X): `users`, `sessions` and `login_requests` are global;
+`drive_connections` and `drive_authorization_requests` are personal (spec 006, ADR-0007: RLS on
+the current user, no organization); every other table belongs to an organization
+(`organization_id`, or `id` for `organizations`) and is protected by RLS (migration 0002 for
+spec 001, and the migration that creates each later table).
 
 No timestamp has a server default: dates come from the injected clock (`now` passed by services),
 so that expirations are testable and never decided by the database's `now()`.
@@ -15,6 +17,7 @@ so that expirations are testable and never decided by the database's `now()`.
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     Computed,
@@ -60,6 +63,7 @@ AUDIT_TARGET_TYPE_VALUES = (
     "agent",
     "knowledge_base",
     "document",
+    "drive_mount",  # spec 006 (migration 0006)
 )
 # Knowledge bases (spec 004). The base roles mirror `authz.KnowledgeBaseRole` (same rule as
 # `ROLE_VALUES`, checked by `tests/test_authz.py` from T019 on).
@@ -97,6 +101,26 @@ EMBEDDING_DIMENSION = 1024
 MESSAGE_ROLE_VALUES = ("user", "assistant")
 RAG_OUTCOME_VALUES = ("answered", "not_found", "no_source", "no_documents")
 
+# Drive connector (spec 006, migration 0006): mirrors of the literals of `app/schemas/drive.py`.
+# Every identifier that comes from Drive has the `DriveId` form (plan P13, ADR-0007).
+DRIVE_ID_PATTERN = "^[A-Za-z0-9_-]{10,128}$"
+DRIVE_MOUNT_STATE_VALUES = ("active", "suspended")
+DRIVE_SUSPENSION_REASON_VALUES = (
+    "holder_connection_unusable",
+    "holder_not_editor",
+    "holder_left_organization",
+    "holder_lost_folder_access",
+)
+DRIVE_LIMIT_VALUES = ("files", "depth")
+DRIVE_ITEM_KIND_VALUES = ("folder", "file")
+DRIVE_SKIP_REASON_VALUES = (
+    "unsupported_format",
+    "file_type_mismatch",
+    "file_too_large",
+    "export_failed",
+)
+DRIVE_CONNECTION_STATUS_VALUES = ("connected", "reconnect_required")
+
 # Model rules of an organization (spec 003, FR-10): 1 to 50 allowed models, the default among them.
 MAX_ALLOWED_MODELS = 50
 
@@ -107,6 +131,11 @@ def _in(column: str, values: tuple[str, ...]) -> str:
 
 def _ts(name: str, *, nullable: bool = False) -> Column[object]:
     return Column(name, DateTime(timezone=True), nullable=nullable)
+
+
+def _drive_id(column: str, *, nullable: bool = False) -> str:
+    check = f"{column} ~ '{DRIVE_ID_PATTERN}'"
+    return f"{column} IS NULL OR {check}" if nullable else check
 
 
 users = Table(
@@ -310,22 +339,31 @@ documents = Table(
     Column("status", Text, nullable=False),
     Column("error_reason", Text),
     Column("page_count", Integer),
-    # Who uploaded it: a user (not a membership), so the document stays when they leave.
-    Column("uploaded_by", Uuid, ForeignKey("users.id"), nullable=False),
+    # Who uploaded it: a user (not a membership), so the document stays when they leave. None
+    # for a Drive document (spec 006), which has its Drive item instead.
+    Column("uploaded_by", Uuid, ForeignKey("users.id")),
     _ts("created_at"),
     _ts("updated_at"),
     _ts("indexed_at", nullable=True),
+    # Spec 006 (migration 0006): the Drive file a document comes from; one document per file.
+    Column("drive_item_id", Uuid, unique=True),
     # Targets of the composite foreign keys: a row that points at a document carries the
     # document's organization (jobs), and its base too (chunks).
     UniqueConstraint("organization_id", "id"),
     UniqueConstraint("organization_id", "knowledge_base_id", "id"),
-    # FR-21, AC-28: duplicates are refused within a base, never across bases.
-    UniqueConstraint("knowledge_base_id", "name_key"),
-    UniqueConstraint("knowledge_base_id", "sha256"),
     ForeignKeyConstraint(
         ["organization_id", "knowledge_base_id"],
         ["knowledge_bases.organization_id", "knowledge_bases.id"],
         ondelete="CASCADE",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "drive_item_id"],
+        ["drive_items.organization_id", "drive_items.id"],
+        ondelete="CASCADE",
+    ),
+    # Uploaded (an uploader) or from Drive (an item), never both nor neither.
+    CheckConstraint(
+        "(drive_item_id IS NULL) = (uploaded_by IS NOT NULL)", name="uploaded_by_or_drive_item"
     ),
     CheckConstraint("char_length(name) BETWEEN 1 AND 255", name="name_length"),
     CheckConstraint(_in("media_type", MEDIA_TYPE_VALUES), name="media_type"),
@@ -347,6 +385,22 @@ Index(
     documents.c.created_at.desc(),
     documents.c.id,
 )
+# FR-21, AC-28: duplicates are refused within a base, never across bases; for uploaded
+# documents only (spec 006, FR-29: two Drive files of one folder may share a name or a content).
+Index(
+    "uq_documents_knowledge_base_id_name_key",
+    documents.c.knowledge_base_id,
+    documents.c.name_key,
+    unique=True,
+    postgresql_where=documents.c.drive_item_id.is_(None),
+)
+Index(
+    "uq_documents_knowledge_base_id_sha256",
+    documents.c.knowledge_base_id,
+    documents.c.sha256,
+    unique=True,
+    postgresql_where=documents.c.drive_item_id.is_(None),
+)
 
 # Ingestion queue (plan P1): one job per document, created in the upload's transaction. Reserved
 # by the worker through `app_claim_ingestion_job` only (migration 0004, owner forge_dispatcher).
@@ -360,6 +414,10 @@ ingestion_jobs = Table(
     Column("lease_token", Uuid),
     _ts("lease_expires_at", nullable=True),
     _ts("created_at"),
+    # Spec 006 (plan P8): a deferred job waits until `available_at` (None: available now), and
+    # counts its deferrals (a failure of Google consumes no attempt).
+    _ts("available_at", nullable=True),
+    Column("deferrals", Integer, nullable=False, server_default=text("0")),
     ForeignKeyConstraint(
         ["organization_id", "document_id"],
         ["documents.organization_id", "documents.id"],
@@ -367,11 +425,14 @@ ingestion_jobs = Table(
     ),
     CheckConstraint("attempts >= 0", name="attempts"),
     CheckConstraint("(lease_token IS NULL) = (lease_expires_at IS NULL)", name="lease"),
-    # Jobs never reserved, oldest first (an expired lease is found by the same query).
+    CheckConstraint("deferrals >= 0", name="deferrals"),
+    # Jobs never reserved, oldest first (an expired lease is found by the same query); a
+    # deferred job is skipped until `available_at`.
     Index(
-        "ix_ingestion_jobs_created_at_id",
+        "ix_ingestion_jobs_created_at_id_available_at",
         "created_at",
         "id",
+        "available_at",
         postgresql_where=text("lease_expires_at IS NULL"),
     ),
 )
@@ -424,6 +485,170 @@ chunks = Table(
         postgresql_ops={"embedding": "vector_cosine_ops"},
     ),
     Index("ix_chunks_organization_id_knowledge_base_id", "organization_id", "knowledge_base_id"),
+)
+
+# --- Drive connector (spec 006, migration 0006) ------------------------------------------------
+
+# A Drive folder mounted on a knowledge base (plan P5): its schedule, its lease (taken through
+# `app_claim_drive_mount` only), its holder and its state. A reason, a suspension date and a
+# purge date are given if and only if it is suspended.
+drive_mounts = Table(
+    "drive_mounts",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("knowledge_base_id", Uuid, nullable=False),
+    Column("folder_id", Text, nullable=False),
+    Column("drive_id", Text),  # the shared drive of the folder, if any
+    Column("folder_name", Text, nullable=False),
+    Column("ancestor_ids", ARRAY(Text), nullable=False),
+    # A user, not a membership: a holder who leaves the organization suspends the mount (FR-17).
+    Column("holder_user_id", Uuid, ForeignKey("users.id"), nullable=False),
+    Column("created_by", Uuid, ForeignKey("users.id"), nullable=False),
+    _ts("created_at"),
+    Column("state", Text, nullable=False),
+    Column("suspension_reason", Text),
+    _ts("suspended_at", nullable=True),
+    _ts("purge_at", nullable=True),
+    Column("page_token", Text),  # where the changes journal of Drive resumes
+    Column("reconcile_pending", Boolean, nullable=False),
+    Column("reconcile_generation", Integer, nullable=False),
+    _ts("last_success_at", nullable=True),
+    _ts("next_sync_at"),
+    _ts("sync_requested_at", nullable=True),
+    _ts("last_manual_request_at", nullable=True),
+    _ts("delayed_until", nullable=True),
+    Column("delay_count", Integer, nullable=False),
+    Column("limit_reached", Text),
+    Column("sync_lease_token", Uuid),
+    _ts("sync_lease_expires_at", nullable=True),
+    # Target of the composite foreign keys: a row that points at a mount carries its organization.
+    UniqueConstraint("organization_id", "id"),
+    UniqueConstraint("knowledge_base_id", "folder_id"),
+    ForeignKeyConstraint(
+        ["organization_id", "knowledge_base_id"],
+        ["knowledge_bases.organization_id", "knowledge_bases.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint(_drive_id("folder_id"), name="folder_id"),
+    CheckConstraint(_drive_id("drive_id", nullable=True), name="drive_id"),
+    CheckConstraint("char_length(folder_name) <= 255", name="folder_name"),
+    CheckConstraint(
+        f"{_in('state', DRIVE_MOUNT_STATE_VALUES)} "
+        "AND (state = 'suspended') = (suspension_reason IS NOT NULL) "
+        "AND (state = 'suspended') = (suspended_at IS NOT NULL) "
+        "AND (state = 'suspended') = (purge_at IS NOT NULL) "
+        "AND (suspension_reason IS NULL OR "
+        f"{_in('suspension_reason', DRIVE_SUSPENSION_REASON_VALUES)})",
+        name="state",
+    ),
+    CheckConstraint("(sync_lease_token IS NULL) = (sync_lease_expires_at IS NULL)", name="lease"),
+    CheckConstraint(
+        f"limit_reached IS NULL OR {_in('limit_reached', DRIVE_LIMIT_VALUES)}",
+        name="limit_reached",
+    ),
+    CheckConstraint("reconcile_generation >= 0 AND delay_count >= 0", name="counters"),
+    # The worker's policy on the Drive connections: the mounts a user holds in an organization.
+    Index("ix_drive_mounts_organization_id_holder_user_id", "organization_id", "holder_user_id"),
+)
+
+# The mirror of a mounted folder (plan P6): one row per folder and per file of its scope, with
+# the copied permissions and the closed reason of an ignored file. Written by the worker only.
+drive_items = Table(
+    "drive_items",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("mount_id", Uuid, nullable=False),
+    Column("file_id", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("parent_file_id", Text),
+    Column("depth", Integer, nullable=False),
+    Column("name", Text, nullable=False),  # data from Drive, never shown as anything but text
+    Column("path", ARRAY(Text), nullable=False),
+    Column("mime_type", Text, nullable=False),
+    Column("size_bytes", BigInteger),
+    Column("remote_version", Text),
+    Column("indexed_version", Text),
+    Column("content_fingerprint", Text),
+    Column("acl_emails", ARRAY(Text), nullable=False),
+    Column("acl_uncertain", Boolean, nullable=False),
+    Column("skip_reason", Text),
+    Column("listed", Boolean, nullable=False),  # folders: their content has been listed
+    Column("seen_generation", Integer, nullable=False),
+    _ts("updated_at"),
+    UniqueConstraint("organization_id", "id"),
+    # FR-22: a Drive file never gives two documents of a mount.
+    UniqueConstraint("mount_id", "file_id"),
+    ForeignKeyConstraint(
+        ["organization_id", "mount_id"],
+        ["drive_mounts.organization_id", "drive_mounts.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint(_drive_id("file_id"), name="file_id"),
+    CheckConstraint(_drive_id("parent_file_id", nullable=True), name="parent_file_id"),
+    CheckConstraint(_in("kind", DRIVE_ITEM_KIND_VALUES), name="kind"),
+    CheckConstraint(
+        "skip_reason IS NULL OR "
+        f"(kind = 'file' AND {_in('skip_reason', DRIVE_SKIP_REASON_VALUES)})",
+        name="skip_reason",
+    ),
+    CheckConstraint(
+        "depth >= 0 AND seen_generation >= 0 AND (size_bytes IS NULL OR size_bytes >= 0)",
+        name="counters",
+    ),
+    Index("ix_drive_items_mount_id_parent_file_id", "mount_id", "parent_file_id"),
+    Index("ix_drive_items_mount_id_path", "mount_id", "path"),
+)
+
+# The decision of a live check of a reader's access to a Drive file (plan P12), kept
+# `DRIVE_ACCESS_CACHE_SECONDS` for the same connection generation; organization AND user.
+drive_access_checks = Table(
+    "drive_access_checks",
+    metadata,
+    Column("organization_id", Uuid, ForeignKey("organizations.id"), nullable=False),
+    Column("user_id", Uuid, ForeignKey("users.id"), nullable=False),
+    Column("connection_id", Uuid, nullable=False),
+    Column("file_id", Text, nullable=False),
+    Column("allowed", Boolean, nullable=False),
+    _ts("checked_at"),
+    PrimaryKeyConstraint("organization_id", "user_id", "file_id"),
+    CheckConstraint(_drive_id("file_id"), name="file_id"),
+)
+
+# Personal tables (spec 006, ADR-0007 decision 4): a third scope, besides the global and the
+# organization tables. A row belongs to a person, not to an organization (no `organization_id`);
+# RLS is forced and the policy of forge_app is `user_id = app_current_user()`.
+
+# The Drive connection of a person (FR-7): one per person; `connection_id` names its generation.
+# The refresh token is stored encrypted only (Fernet, plan P3); access tokens are never written.
+drive_connections = Table(
+    "drive_connections",
+    metadata,
+    Column("user_id", Uuid, ForeignKey("users.id"), primary_key=True),
+    Column("connection_id", Uuid, nullable=False, unique=True),
+    Column("google_sub", Text, nullable=False),
+    Column("google_email", Text, nullable=False),
+    Column("refresh_token_ciphertext", LargeBinary, nullable=False),
+    Column("status", Text, nullable=False),
+    _ts("granted_at"),
+    _ts("updated_at"),
+    CheckConstraint(_in("status", DRIVE_CONNECTION_STATUS_VALUES), name="status"),
+)
+
+# An authorization in progress (plan P2): bound to the person and her session (hashes only),
+# single use, 10 minutes.
+drive_authorization_requests = Table(
+    "drive_authorization_requests",
+    metadata,
+    Column("token_hash", LargeBinary, primary_key=True),
+    Column("user_id", Uuid, ForeignKey("users.id"), nullable=False, index=True),
+    Column("session_token_hash", LargeBinary, nullable=False),
+    Column("state", Text, nullable=False),
+    Column("nonce", Text, nullable=False),
+    Column("code_verifier", Text, nullable=False),
+    _ts("created_at"),
+    _ts("expires_at"),
 )
 
 # --- Conversation persistence (spec 004, migration 0005) --------------------------------------

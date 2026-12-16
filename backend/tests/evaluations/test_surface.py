@@ -2,9 +2,11 @@
 
 No file of the platform (`app/`, `migrations/`, `../frontend/src/`) imports or names
 `tests.evaluations`; the routes of `create_app` and the tables of `tables.metadata` are exactly
-those of the end of spec 004 (lists frozen below); no direct dependency on an observability or
-evaluation tool is declared by `pyproject.toml` nor `../frontend/package.json`. The review check
-of AC-45 (`git diff --stat` since the end of 004) completes this test (T051).
+those of the end of spec 004 (lists frozen below), plus those that spec 006 adds to the platform
+(listed apart: the platform changes, not the evaluation tool; plan of 006, RP3); no direct
+dependency on an observability or evaluation tool is declared by `pyproject.toml` nor
+`../frontend/package.json`. The review check of AC-45 (`git diff --stat` since the end of 004)
+completes this test (T051).
 """
 
 import json
@@ -111,6 +113,20 @@ TABLES_AT_END_OF_004 = frozenset(
     }
 )
 
+# Spec 006 (connecteur Drive): what the platform adds after the end of 004, listed apart so that
+# the frozen lists above keep saying what 005 found (RP3 of the tasks of 006). Each task of 006
+# that adds a route or a table extends these sets; the evaluation adds none.
+ROUTES_ADDED_BY_006: frozenset[tuple[str, str]] = frozenset()
+TABLES_ADDED_BY_006 = frozenset(
+    {
+        "drive_access_checks",
+        "drive_authorization_requests",
+        "drive_connections",
+        "drive_items",
+        "drive_mounts",
+    }
+)
+
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
 # not a direct one and is allowed.
@@ -191,17 +207,19 @@ def test_evaluation_stays_out_of_the_platform() -> None:
     )
 
     routes = route_inventory(inventory_app())
-    assert routes == ROUTES_AT_END_OF_004, (
-        "the routes differ from those of the end of spec 004 (FR-47, AC-45): "
-        f"added {sorted(routes - ROUTES_AT_END_OF_004)}, "
-        f"removed {sorted(ROUTES_AT_END_OF_004 - routes)}"
+    expected_routes = ROUTES_AT_END_OF_004 | ROUTES_ADDED_BY_006
+    assert routes == expected_routes, (
+        "the routes differ from those of the end of spec 004 and of spec 006 (FR-47, AC-45): "
+        f"added {sorted(routes - expected_routes)}, "
+        f"removed {sorted(expected_routes - routes)}"
     )
 
     names = table_names(tables.metadata)
-    assert names == TABLES_AT_END_OF_004, (
-        "the tables differ from those of the end of spec 004 (FR-47, AC-45): "
-        f"added {sorted(names - TABLES_AT_END_OF_004)}, "
-        f"removed {sorted(TABLES_AT_END_OF_004 - names)}"
+    expected_tables = TABLES_AT_END_OF_004 | TABLES_ADDED_BY_006
+    assert names == expected_tables, (
+        "the tables differ from those of the end of spec 004 and of spec 006 (FR-47, AC-45): "
+        f"added {sorted(names - expected_tables)}, "
+        f"removed {sorted(expected_tables - names)}"
     )
 
     tools = observability_dependencies(PYPROJECT, PACKAGE_JSON)

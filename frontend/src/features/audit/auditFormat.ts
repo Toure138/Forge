@@ -110,6 +110,8 @@ const TARGET_LABELS: Readonly<Record<AuditTargetType, string>> = {
   // Spec 004: a base or a document, by id only (never a document name, FR-66).
   knowledge_base: 'Base de connaissances',
   document: 'Document',
+  // Spec 006: a Drive mount, by id only (never a folder name).
+  drive_mount: 'Dossier Drive branché',
 }
 
 const PERMISSION_LABELS: Readonly<Record<Permission | KnowledgeBasePermission, string>> = {

@@ -16,11 +16,15 @@ from tests.db.conftest import (
     APP_GENERIC_EXCLUDED,
     CHECKPOINT_TABLES,
     DEFAULT_MODEL_ID,
+    NOW,
     ORG_TABLES,
+    PERSONAL_TABLES,
     TwoOrgs,
+    drive_document_row,
     insert,
     insert_user,
     org_row,
+    personal_row,
     set_context,
     thread_key,
     vector_literal,
@@ -60,10 +64,14 @@ WRITES = {
         "knowledge_base_id = knowledge_base_id", can_update=False, can_delete=False
     ),
     "conversation_messages": Writes("content = 'hacked'", can_update=False, can_delete=False),
+    # Spec 006 (migration 0006): the API mounts, unmounts and takes over a Drive folder, and
+    # caches the live checks of a reader's access (organization AND user).
+    "drive_mounts": Writes("folder_name = 'hacked'", can_update=True, can_delete=True),
+    "drive_access_checks": Writes("allowed = false", can_update=True, can_delete=True),
 }
-# `ingestion_jobs` (forge_app may only INSERT there), `chunks` (forge_app may only SELECT) and
-# the checkpoint tables (generated organization column): these tests skip them; their isolation
-# is proven by `test_new_tables_leak[<table>-app]` and `[<table>-worker]`.
+# `ingestion_jobs` (forge_app may only INSERT there), `chunks` and `drive_items` (forge_app may
+# only SELECT) and the checkpoint tables (generated organization column): these tests skip them;
+# their isolation is proven by `test_new_tables_leak[<table>-app]` and `[<table>-worker]`.
 assert WRITES.keys() == ORG_TABLES.keys() - APP_GENERIC_EXCLUDED
 
 TABLES = sorted(WRITES)
@@ -369,10 +377,12 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("knowledge_bases", "app"): Access("name = 'hacked'", can_insert=True, can_delete=True),
     ("knowledge_base_members", "app"): Access("role = 'reader'", can_insert=True, can_delete=True),
     ("documents", "app"): Access(None, can_insert=True, can_delete=True),
-    ("documents", "worker"): Access("status = 'processing'", can_insert=False, can_delete=False),
+    # Spec 006: the worker also creates the document of a Drive file and deletes it (FR-21).
+    ("documents", "worker"): Access("status = 'processing'", can_insert=True, can_delete=True),
     ("ingestion_jobs", "app"): Access(None, can_insert=True, can_delete=False, can_select=False),
+    # Spec 006: the worker also enqueues the content job of a Drive file.
     ("ingestion_jobs", "worker"): Access(
-        "attempts = attempts + 1", can_insert=False, can_delete=True
+        "attempts = attempts + 1", can_insert=True, can_delete=True
     ),
     # Passages: read by the API (search), written and replaced by the worker only.
     ("chunks", "app"): Access(None, can_insert=False, can_delete=False),
@@ -393,7 +403,30 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("checkpoint_writes", "app"): Access(
         "channel = 'hacked'", can_insert=True, can_delete=True, owner_only=True
     ),
+    # Spec 006 (migration 0006, plan « RLS et droits »). A mount: created, unmounted and taken
+    # over by the API; its schedule, lease, state and holder changed by the worker, which purges
+    # it but never creates one. Its mirror: written by the worker only, read by the API.
+    ("drive_mounts", "app"): Access("folder_name = 'hacked'", can_insert=True, can_delete=True),
+    ("drive_mounts", "worker"): Access(
+        "delay_count = delay_count + 1", can_insert=False, can_delete=True
+    ),
+    ("drive_items", "app"): Access(None, can_insert=False, can_delete=False),
+    ("drive_items", "worker"): Access("name = 'hacked'", can_insert=True, can_delete=True),
+    # A reader's cached checks: hers only, in her organization (plan P12).
+    ("drive_access_checks", "app"): Access(
+        "allowed = false", can_insert=True, can_delete=True, owner_only=True
+    ),
+    # The documents and jobs of Drive files, written by the worker (T007): a Drive document (no
+    # uploader, a Drive item) or its job, attached to Globex, is refused like any other.
+    ("documents_drive", "worker"): Access(
+        "status = 'processing'", can_insert=True, can_delete=True
+    ),
+    ("ingestion_jobs_drive", "worker"): Access(
+        "deferrals = deferrals + 1", can_insert=True, can_delete=True
+    ),
 }
+# Variants of a table: the same table, a row of another kind (spec 006: a Drive document).
+TABLE_VARIANTS = {"documents_drive": "documents", "ingestion_jobs_drive": "ingestion_jobs"}
 ROLE_URLS = {"app": "TEST_DATABASE_URL", "worker": "TEST_DATABASE_WORKER_URL"}
 
 
@@ -404,6 +437,11 @@ def role_connection(role: str) -> psycopg.Connection:
 def globex_row(two_orgs: TwoOrgs, table: str) -> dict[str, object]:
     """A row of `table` attached to Globex (its real base or document when the table needs
     one)."""
+    if table == "documents_drive":
+        return drive_document_row(two_orgs.globex, two_orgs.globex_kb, two_orgs.globex_item)
+    if table == "ingestion_jobs_drive":
+        job = org_row("ingestion_jobs", two_orgs.globex, two_orgs.gina)
+        return job | {"document_id": insert_globex_drive_document(two_orgs), "deferrals": 2}
     row = conversation_row(table, two_orgs.globex, two_orgs.gina, two_orgs.globex_conversation)
     if "knowledge_base_id" in row and table != "conversation_knowledge_bases":
         row["knowledge_base_id"] = two_orgs.globex_kb
@@ -411,6 +449,8 @@ def globex_row(two_orgs: TwoOrgs, table: str) -> dict[str, object]:
         row["user_id"] = insert_globex_member(two_orgs)
     if "document_id" in row:
         row["document_id"] = insert_globex_document(two_orgs)  # one job per document
+    if "mount_id" in row:
+        row["mount_id"] = two_orgs.globex_mount
     return row
 
 
@@ -440,6 +480,15 @@ def insert_globex_document(two_orgs: TwoOrgs) -> uuid.UUID:
     return document["id"]
 
 
+def insert_globex_drive_document(two_orgs: TwoOrgs) -> uuid.UUID:
+    """The Drive document of Globex's item (which has none yet), written by the worker."""
+    document = drive_document_row(two_orgs.globex, two_orgs.globex_kb, two_orgs.globex_item)
+    with role_connection("worker") as conn:
+        set_context(conn, org=two_orgs.globex)
+        insert(conn, "documents", document)
+    return document["id"]
+
+
 def insert_globex_member(two_orgs: TwoOrgs) -> uuid.UUID:
     """A second member of Globex (who is not yet a member of Globex's base)."""
     with role_connection("app") as conn:
@@ -456,6 +505,7 @@ def test_new_tables_leak(two_orgs: TwoOrgs, table: str, role: str) -> None:
     access = NEW_TABLE_ACCESS[(table, role)]
     acme, globex = two_orgs.acme, two_orgs.globex
     to_globex = globex_row(two_orgs, table)
+    table = TABLE_VARIANTS.get(table, table)
     # Globex's rows, as seen by a role that may read them (the worker for the jobs).
     observer = role if access.can_select else "worker"
 
@@ -752,3 +802,309 @@ def test_worker_audit_is_append_only_in_its_org(
         )
         assert [row[0] for row in written.fetchall()] == expected
         pg_app.rollback()
+
+
+# --- Spec 006: personal tables (FR-7, FR-54, AC-53, ADR-0007 decision 4) ----------------------
+# A Drive connection, and an authorization in progress, belong to a person, not to an
+# organization: only RLS on `user_id = app_current_user()` stands between Eve's request and
+# Carole's row. Every query below is written WITHOUT a user filter, on purpose.
+
+PERSONAL_UPDATES = {
+    # The API replaces the connection (new token, new generation) and marks it « to renew ».
+    "drive_connections": "status = 'reconnect_required'",
+    # An authorization request is created, then consumed (deleted): never updated.
+    "drive_authorization_requests": None,
+}
+assert PERSONAL_UPDATES.keys() == set(PERSONAL_TABLES)
+
+
+def personal_owners(conn: psycopg.Connection, table: str) -> list[uuid.UUID]:
+    query = sql.SQL("SELECT user_id FROM {}").format(sql.Identifier(table))
+    return [row[0] for row in conn.execute(query).fetchall()]
+
+
+@pytest.mark.parametrize("table", PERSONAL_TABLES)
+def test_personal_tables_are_private(
+    clean_db: None, pg_app: psycopg.Connection, table: str
+) -> None:
+    """In Eve's request (forge_app), unfiltered reads, updates and deletes see and touch Eve's row
+    only; inserting a row in Carole's name, or moving Eve's row to Carole, is refused; without a
+    user context nothing is visible; Carole's row never changes. The organization of the context
+    changes nothing (the row has none)."""
+    carole, eve = insert_user(pg_app, "Carole"), insert_user(pg_app, "Eve")
+    pg_app.commit()
+    for user in (carole, eve):
+        set_context(pg_app, user=user)
+        insert(pg_app, table, personal_row(table, user))
+        pg_app.commit()
+
+    def caroles_rows() -> list[tuple[object, ...]]:
+        set_context(pg_app, user=carole)
+        rows = fingerprint(pg_app, table)
+        pg_app.rollback()
+        return rows
+
+    before = caroles_rows()
+    assert len(before) == 1
+    update_set = PERSONAL_UPDATES[table]
+    for org in (None, uuid.uuid4()):
+        set_context(pg_app, user=eve, org=org)
+        assert personal_owners(pg_app, table) == [eve]
+        pg_app.rollback()
+
+        update = sql.SQL("UPDATE {} SET " + (update_set or "user_id = user_id")).format(
+            sql.Identifier(table)
+        )
+        set_context(pg_app, user=eve, org=org)
+        if update_set is None:
+            with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+                pg_app.execute(update)
+        else:
+            assert pg_app.execute(update).rowcount == 1  # Eve's row only
+            aimed = sql.SQL("UPDATE {} SET " + update_set + " WHERE user_id = %s")
+            assert pg_app.execute(aimed.format(sql.Identifier(table)), (carole,)).rowcount == 0
+        pg_app.rollback()
+
+        set_context(pg_app, user=eve, org=org)
+        delete = sql.SQL("DELETE FROM {}").format(sql.Identifier(table))
+        assert pg_app.execute(delete).rowcount == 1  # Eve's row only
+        pg_app.rollback()
+        set_context(pg_app, user=eve, org=org)
+        aimed_delete = sql.SQL("DELETE FROM {} WHERE user_id = %s").format(sql.Identifier(table))
+        assert pg_app.execute(aimed_delete, (carole,)).rowcount == 0
+        pg_app.rollback()
+
+        # A row in Carole's name, and Eve's row moved to Carole.
+        set_context(pg_app, user=eve, org=org)
+        with pytest.raises(errors.InsufficientPrivilege, match="row-level security"):
+            insert(pg_app, table, personal_row(table, carole))
+        pg_app.rollback()
+        set_context(pg_app, user=eve, org=org)
+        move = sql.SQL("UPDATE {} SET user_id = %s").format(sql.Identifier(table))
+        expected = "permission denied" if update_set is None else "row-level security"
+        with pytest.raises(errors.InsufficientPrivilege, match=expected):
+            pg_app.execute(move, (carole,))
+        pg_app.rollback()
+
+    with connect_test_database("TEST_DATABASE_URL") as fresh:  # never had any context
+        assert personal_owners(fresh, table) == []
+        with pytest.raises(errors.InsufficientPrivilege, match="row-level security"):
+            insert(fresh, table, personal_row(table, eve))
+        fresh.rollback()
+
+    assert caroles_rows() == before
+
+
+def test_worker_sees_only_holders_of_its_organization(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection
+) -> None:
+    """Plan « Isolation de la connexion Drive », point 2: the worker, under Acme's context, sees
+    the connection of Carole, who holds a mount of Acme, and not Eve's (she holds none); under
+    Globex's context (whose mount is held by Gina, without a connection), none; without a
+    context, none. It may only read them and change their `status` and `updated_at`; it never
+    sees an authorization request."""
+    acme, globex = two_orgs.acme, two_orgs.globex
+    carole, eve = insert_user(pg_app, "Carole"), insert_user(pg_app, "Eve")
+    pg_app.commit()
+    set_context(pg_app, org=acme, user=two_orgs.alice)
+    for member in (carole, eve):
+        insert(pg_app, "memberships", org_row("memberships", acme, member, role="member"))
+    pg_app.execute(
+        "UPDATE drive_mounts SET holder_user_id = %s WHERE id = %s", (carole, two_orgs.acme_mount)
+    )
+    pg_app.commit()
+    connections = {}
+    for user in (carole, eve):
+        row = personal_row("drive_connections", user)
+        connections[user] = row["connection_id"]
+        set_context(pg_app, user=user)
+        insert(pg_app, "drive_connections", row)
+        insert(
+            pg_app,
+            "drive_authorization_requests",
+            personal_row("drive_authorization_requests", user),
+        )
+        pg_app.commit()
+
+    set_context(pg_worker, org=acme)
+    rows = pg_worker.execute("SELECT user_id, connection_id FROM drive_connections").fetchall()
+    assert rows == [(carole, connections[carole])]
+    by_id = pg_worker.execute("SELECT user_id FROM drive_connections WHERE user_id = %s", (eve,))
+    assert by_id.fetchall() == []
+    changed = pg_worker.execute(
+        "UPDATE drive_connections SET status = 'reconnect_required', updated_at = %s", (NOW,)
+    )
+    assert changed.rowcount == 1  # Carole's only
+    pg_worker.rollback()
+
+    for statement in (
+        "UPDATE drive_connections SET refresh_token_ciphertext = 'x'::bytea",
+        "UPDATE drive_connections SET google_email = 'hacked@example.com'",
+        "UPDATE drive_connections SET user_id = user_id",
+        "DELETE FROM drive_connections",
+        "SELECT user_id FROM drive_authorization_requests",
+        "DELETE FROM drive_authorization_requests",
+    ):
+        set_context(pg_worker, org=acme)
+        with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+            pg_worker.execute(statement)
+        pg_worker.rollback()
+    set_context(pg_worker, org=acme)
+    with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+        insert(pg_worker, "drive_connections", personal_row("drive_connections", carole))
+    pg_worker.rollback()
+
+    set_context(pg_worker, org=globex)
+    assert pg_worker.execute("SELECT user_id FROM drive_connections").fetchall() == []
+    assert pg_worker.execute("UPDATE drive_connections SET status = status").rowcount == 0
+    pg_worker.rollback()
+    assert pg_worker.execute("SELECT user_id FROM drive_connections").fetchall() == []
+    pg_worker.rollback()
+
+    # The holder changes: the worker of Acme now sees Eve's connection, and no longer Carole's.
+    set_context(pg_app, org=acme, user=two_orgs.alice)
+    pg_app.execute("UPDATE drive_mounts SET holder_user_id = %s", (eve,))
+    pg_app.commit()
+    set_context(pg_worker, org=acme)
+    rows = pg_worker.execute("SELECT user_id FROM drive_connections").fetchall()
+    assert rows == [(eve,)]
+    pg_worker.rollback()
+
+
+# --- Spec 006: Drive documents and jobs, written by the worker (AC-28, AC-53, T007) ----------
+
+
+def add_drive_documents(two_orgs: TwoOrgs) -> dict[uuid.UUID, uuid.UUID]:
+    """The Drive document of each organization's item, and its content job, written by the
+    worker under the organization's context (as a synchronization does). {org: document}."""
+    documents: dict[uuid.UUID, uuid.UUID] = {}
+    items = {two_orgs.acme: two_orgs.acme_item, two_orgs.globex: two_orgs.globex_item}
+    bases = {two_orgs.acme: two_orgs.acme_kb, two_orgs.globex: two_orgs.globex_kb}
+    with role_connection("worker") as worker:
+        for org, item in items.items():
+            set_context(worker, org=org)
+            document = drive_document_row(org, bases[org], item)
+            insert(worker, "documents", document)
+            job = org_row("ingestion_jobs", org, uuid.uuid4(), document_id=document["id"])
+            insert(worker, "ingestion_jobs", job | {"available_at": NOW, "deferrals": 1})
+            worker.commit()
+            documents[org] = document["id"]
+    return documents
+
+
+def test_worker_drive_writes_cannot_reach_other_org(
+    two_orgs: TwoOrgs, pg_worker: psycopg.Connection
+) -> None:
+    """AC-28 (database side): under Acme's context, the worker cannot create a Drive document or
+    a job in Globex: attached to Globex (RLS WITH CHECK), or under Acme's id but pointing at
+    Globex's Drive item, base or document (composite foreign keys); nor without any context. It
+    cannot delete Globex's documents, named by their id."""
+    acme, globex = two_orgs.acme, two_orgs.globex
+    documents = add_drive_documents(two_orgs)
+    # A free item (no document yet) in each organization, and a Globex Drive document without
+    # a job: a refusal below is then the one under test, not a uniqueness.
+    other_item = org_row("drive_items", acme, two_orgs.alice, mount_id=two_orgs.acme_mount)
+    globex_free = org_row("drive_items", globex, two_orgs.gina, mount_id=two_orgs.globex_mount)
+    globex_used = org_row("drive_items", globex, two_orgs.gina, mount_id=two_orgs.globex_mount)
+    jobless = drive_document_row(globex, two_orgs.globex_kb, globex_used["id"])
+    for org, rows in (
+        (acme, (("drive_items", other_item),)),
+        (
+            globex,
+            (("drive_items", globex_free), ("drive_items", globex_used), ("documents", jobless)),
+        ),
+    ):
+        set_context(pg_worker, org=org)
+        for table, row in rows:
+            insert(pg_worker, table, row)
+        pg_worker.commit()
+
+    def drive_document(**overrides: object) -> dict[str, object]:
+        return drive_document_row(acme, two_orgs.acme_kb, other_item["id"], **overrides)
+
+    refusals: tuple[tuple[str, dict[str, object], str], ...] = (
+        (
+            "documents",
+            drive_document_row(globex, two_orgs.globex_kb, two_orgs.globex_item),
+            "row-level security",
+        ),
+        ("documents", drive_document(drive_item_id=globex_free["id"]), "foreign key"),
+        ("documents", drive_document(knowledge_base_id=two_orgs.globex_kb), "foreign key"),
+        (
+            "ingestion_jobs",
+            org_row("ingestion_jobs", globex, two_orgs.gina, document_id=jobless["id"]),
+            "row-level security",
+        ),
+        (
+            "ingestion_jobs",
+            org_row("ingestion_jobs", acme, two_orgs.alice, document_id=jobless["id"]),
+            "foreign key",
+        ),
+    )
+    for table, row, expected in refusals:
+        set_context(pg_worker, org=acme)
+        with pytest.raises(psycopg.Error, match=expected):
+            insert(pg_worker, table, row)
+        pg_worker.rollback()
+    # No context at all.
+    with pytest.raises(errors.InsufficientPrivilege, match="row-level security"):
+        insert(pg_worker, "documents", drive_document())
+    pg_worker.rollback()
+    # Globex's Drive document, named by its id: out of reach.
+    set_context(pg_worker, org=acme)
+    deleted = pg_worker.execute("DELETE FROM documents WHERE id = %s", (documents[globex],))
+    assert deleted.rowcount == 0
+    pg_worker.commit()
+    # The same document, in its own organization, base and item: accepted.
+    set_context(pg_worker, org=acme)
+    insert(pg_worker, "documents", drive_document())
+    pg_worker.commit()
+
+    with role_connection("worker") as reader:
+        for org, expected_count in ((acme, 3), (globex, 3)):
+            set_context(reader, org=org)
+            assert len(org_values(reader, "documents")) == expected_count, org
+            reader.rollback()
+
+
+def test_worker_unfiltered_drive_reads_stay_in_org(
+    two_orgs: TwoOrgs, pg_worker: psycopg.Connection
+) -> None:
+    """AC-28 (database side): the worker, under the organization of the mount or job it handles,
+    reads and changes without any filter only that organization's mounts, Drive items, Drive
+    documents and their jobs; Globex's, named by their id, are not there; without a context,
+    nothing is."""
+    documents = add_drive_documents(two_orgs)
+    mounts = {two_orgs.acme: two_orgs.acme_mount, two_orgs.globex: two_orgs.globex_mount}
+    items = {two_orgs.acme: two_orgs.acme_item, two_orgs.globex: two_orgs.globex_item}
+    for org, document in documents.items():
+        other = next(o for o in documents if o != org)
+        set_context(pg_worker, org=org)
+        rows = pg_worker.execute(
+            "SELECT m.organization_id, m.id, i.id, d.id, j.organization_id, j.deferrals "
+            "FROM drive_mounts m JOIN drive_items i ON i.mount_id = m.id "
+            "JOIN documents d ON d.drive_item_id = i.id "
+            "JOIN ingestion_jobs j ON j.document_id = d.id"
+        ).fetchall()
+        assert rows == [(org, mounts[org], items[org], document, org, 1)]
+        for table, other_id in (
+            ("documents", documents[other]),
+            ("drive_items", items[other]),
+            ("drive_mounts", mounts[other]),
+        ):
+            query = sql.SQL("SELECT id FROM {} WHERE id = %s").format(sql.Identifier(table))
+            assert pg_worker.execute(query, (other_id,)).fetchall() == [], table
+        drive_documents = "SELECT id FROM documents WHERE drive_item_id IS NOT NULL"
+        assert pg_worker.execute(drive_documents).fetchall() == [(document,)]
+        assert pg_worker.execute("UPDATE drive_items SET acl_uncertain = true").rowcount == 1
+        assert pg_worker.execute("UPDATE drive_mounts SET delay_count = 1").rowcount == 1
+        assert pg_worker.execute("UPDATE ingestion_jobs SET deferrals = 2").rowcount == 2
+        assert (
+            pg_worker.execute("DELETE FROM documents WHERE drive_item_id IS NOT NULL").rowcount == 1
+        )
+        assert pg_worker.execute("DELETE FROM drive_mounts").rowcount == 1
+        pg_worker.rollback()
+
+    for table in ("drive_mounts", "drive_items", "documents", "ingestion_jobs"):
+        assert org_values(pg_worker, table) == [], table
+    pg_worker.rollback()

@@ -86,7 +86,7 @@ Objectif : tout ce que les phases suivantes consomment sans base de données ni 
 
 Objectif : toutes les tables, colonnes, politiques, droits et fonctions du plan (« Données et persistance », « RLS et droits »), avec un test de fuite par table, par l'API et par le worker, et la catégorie « personnelle » d'isolation. Phase séquentielle : `migrations/versions/0006_drive_connector.py`, `app/db/tables.py`, `tests/db/test_isolation.py` et `tests/db/test_db_roles.py` sont communs.
 
-- [ ] **T005** `backend` — Migration 0006 (1/4) : `drive_mounts` et `drive_items`
+- [x] **T005** `backend` — Migration 0006 (1/4) : `drive_mounts` et `drive_items`
   - Sous-agent : `backend-engineer` · Dépend de : phase 1 · Couvre : AC-53 (`drive_mounts`, `drive_items`), socle d'AC-28 ; FR-53 ; P5, P6
   - Tests d'abord :
     - `tests/db/test_isolation.py::test_new_tables_leak[drive_mounts-app, drive_mounts-worker, drive_items-app, drive_items-worker]` ;
@@ -96,7 +96,7 @@ Objectif : toutes les tables, colonnes, politiques, droits et fonctions du plan 
   - Fichiers : `migrations/versions/0006_drive_connector.py`, `app/db/tables.py`, `tests/conftest.py`, `tests/db/test_isolation.py`, `tests/db/test_db_roles.py`, `tests/db/test_migrations.py`, `ev/test_surface.py`.
   - Fin : tests verts.
 
-- [ ] **T006** `backend` — Migration 0006 (2/4) : tables personnelles `drive_connections` et `drive_authorization_requests`
+- [x] **T006** `backend` — Migration 0006 (2/4) : tables personnelles `drive_connections` et `drive_authorization_requests`
   - Sous-agent : `backend-engineer` · Dépend de : T005 · Couvre : AC-53 (tables personnelles), socle d'AC-9, AC-36 et AC-55 ; FR-7, FR-54 ; P4, plan « Isolation de la connexion Drive »
   - Tests d'abord :
     - `tests/db/test_isolation.py::test_personal_tables_are_private[drive_connections-drive_authorization_requests]` (lecture, modification, suppression sans filtre par un autre utilisateur ; insertion au nom d'un autre : refusées) ;
@@ -106,7 +106,7 @@ Objectif : toutes les tables, colonnes, politiques, droits et fonctions du plan 
   - Fichiers : `migrations/versions/0006_drive_connector.py`, `app/db/tables.py`, `tests/conftest.py`, `tests/db/test_isolation.py`, `tests/db/test_db_roles.py`, `ev/test_surface.py`.
   - Fin : tests verts.
 
-- [ ] **T007** `backend` — Migration 0006 (3/4) : `drive_access_checks`, colonnes Drive de `documents` et `ingestion_jobs`
+- [x] **T007** `backend` — Migration 0006 (3/4) : `drive_access_checks`, colonnes Drive de `documents` et `ingestion_jobs`
   - Sous-agent : `backend-engineer` · Dépend de : T006 · Couvre : AC-53 (cache, documents et tâches Drive), AC-28 (volet base), socle d'AC-27 ; FR-22, FR-29, FR-53
   - Tests d'abord :
     - `tests/db/test_isolation.py::test_new_tables_leak[drive_access_checks-app, documents_drive-worker, ingestion_jobs_drive-worker]` (cache : organisation **et** utilisateur) ; `::test_worker_drive_writes_cannot_reach_other_org` ; `::test_worker_unfiltered_drive_reads_stay_in_org` ;
@@ -116,7 +116,7 @@ Objectif : toutes les tables, colonnes, politiques, droits et fonctions du plan 
   - Fichiers : `migrations/versions/0006_drive_connector.py`, `app/db/tables.py`, `tests/conftest.py`, `tests/db/test_isolation.py`, `tests/db/test_migrations.py`, `ev/test_surface.py`.
   - Fin : tests verts.
 
-- [ ] **T008** `backend` — Migration 0006 (4/4) : `app_claim_drive_mount`, `app_claim_ingestion_job` redéfinie, descente
+- [x] **T008** `backend` — Migration 0006 (4/4) : `app_claim_drive_mount`, `app_claim_ingestion_job` redéfinie, descente
   - Sous-agent : `backend-engineer` · Dépend de : T007 · Couvre : socle d'AC-18 (purge), AC-23, AC-24 et AC-26 ; FR-18, FR-27 ; P5
   - Tests d'abord :
     - `tests/db/test_claim_function.py::test_claim_drive_mount_returns_ids_and_purpose_only` ; `::test_claim_drive_mount_due[demande-heure_atteinte-retarde-bail_tenu-bail_expire-suspendu-purge]` ; `::test_claim_drive_mount_skips_locked` ; `::test_claim_ingestion_job_waits_for_available_at` ;
@@ -126,7 +126,7 @@ Objectif : toutes les tables, colonnes, politiques, droits et fonctions du plan 
   - Fichiers : `migrations/versions/0006_drive_connector.py`, `tests/db/test_claim_function.py`, `tests/db/test_db_roles.py`, `tests/db/test_migrations.py`.
   - Fin : tests verts ; à partir d'ici, `uv run alembic upgrade head` peut être lancé sur `forge`.
 
-- [ ] **Fin de phase 2** : `.\scripts\check.ps1` vert.
+- [x] **Fin de phase 2** : `.\scripts\check.ps1` vert (2026-12-16 : 2 870 passed, 39 skipped ; vitest 354 ; cible d'audit `drive_mount` ajoutée au contrat Pydantic et à `api.ts`).
 
 ---
 
@@ -134,42 +134,42 @@ Objectif : toutes les tables, colonnes, politiques, droits et fonctions du plan 
 
 Objectif : les fonctions sans base ni Google dont dépendent la synchronisation et la connexion.
 
-- [ ] **T009** `backend` [P ∥ T010, T011, T012, T013] — Horaire `drive_schedule.next_sync_at`
+- [x] **T009** `backend` [P ∥ T010, T011, T012, T013] — Horaire `drive_schedule.next_sync_at`
   - Sous-agent : `backend-engineer` · Dépend de : T001 · Couvre : AC-23 (volet unitaire) ; FR-18 ; plan « Horaire », précision 2
   - Tests d'abord, dans `tests/ingestion/test_drive_schedule.py` : `test_daily_window_in_paris[hiver-ete]` (entre 02 h 00 et 03 h 00 locales, jamais avant 02 h 00) ; `test_change_of_hour_days[mars-octobre]` (mars : plage 03 h 00 à 03 h 59 ; octobre : première occurrence) ; `test_spread_offset_is_stable_per_mount` ; `test_next_sync_is_strictly_in_the_future`.
   - Code : `app/ingestion/drive_schedule.py` (créé ; `zoneinfo`, décalage `sha256(mount_id) mod (spread × 60)`).
   - Fichiers : `app/ingestion/drive_schedule.py`, `tests/ingestion/test_drive_schedule.py` (créés).
   - Fin : tests verts.
 
-- [ ] **T010** `backend` [P ∥ T009, T011, T012, T013] — Retrait des commentaires et suggestions des exports OOXML
+- [x] **T010** `backend` [P ∥ T009, T011, T012, T013] — Retrait des commentaires et suggestions des exports OOXML
   - Sous-agent : `backend-engineer` · Dépend de : — · Couvre : AC-32 (volet unitaire) ; FR-34 ; P10
   - Tests d'abord, dans `tests/ingestion/test_ooxml_annotations.py` : `test_comments_and_suggestions_are_removed[docx-pptx-xlsx]` (parties de commentaires, commentaires en fil, `people.xml`, relations, ancres ; `w:ins` retiré, `w:del`/`w:delText` rétablis en texte courant) ; `test_body_text_and_structure_are_kept` ; `test_invalid_package_is_a_read_error` (catégorie fermée, jamais d'exception brute). **Garde vue rouge** : `strip` neutralisé (identité), tests rouges. Paquets construits en mémoire par le test (aucun fichier du corpus requis).
   - Code : `app/ingestion/ooxml_annotations.py` (créé ; fonction pure sur des octets déjà soumis aux limites de la 004).
   - Fichiers : `app/ingestion/ooxml_annotations.py`, `tests/ingestion/test_ooxml_annotations.py` (créés).
   - Fin : tests verts.
 
-- [ ] **T011** `backend` [P ∥ T009, T010, T012, T013] — Empreinte de paquet d'un export natif
+- [x] **T011** `backend` [P ∥ T009, T010, T012, T013] — Empreinte de paquet d'un export natif
   - Sous-agent : `backend-engineer` · Dépend de : — · Couvre : socle d'AC-19 (un natif renommé n'est pas relu) ; FR-19 ; P9, précision 10 (voir RP4)
   - Tests d'abord, dans `tests/ingestion/test_drive_fetch.py` : `test_package_fingerprint_ignores_docprops` ; `test_package_fingerprint_changes_with_any_other_part` (nom, CRC-32 ou taille d'une entrée) ; `test_package_fingerprint_reads_only_the_central_directory` (aucune entrée décompressée).
   - Code : `app/ingestion/drive_fetch.py` (créé ; `package_fingerprint` seulement, pure).
   - Fichiers : `app/ingestion/drive_fetch.py`, `tests/ingestion/test_drive_fetch.py` (créés).
   - Fin : tests verts.
 
-- [ ] **T012** `backend` [P ∥ T009, T010, T011, T013] — Chiffrement du jeton de rafraîchissement (Fernet)
+- [x] **T012** `backend` [P ∥ T009, T010, T011, T013] — Chiffrement du jeton de rafraîchissement (Fernet)
   - Sous-agent : `backend-engineer` · Dépend de : T001, T004 · Couvre : AC-2 (volet unitaire), AC-8 (clé changée, volet unitaire) ; FR-5, FR-6 ; P3
   - Tests d'abord, dans `tests/services/test_drive_tokens.py` : `test_round_trip_with_the_right_key` ; `test_other_key_cannot_decrypt` ; `test_ciphertext_of_another_user_is_refused` (chiffré `{"u", "t"}` recopié sur un autre utilisateur) ; `test_missing_or_invalid_key_gives_no_cipher` (Drive indisponible, aucune exception au démarrage).
   - Code : `app/drive/tokens.py` (créé ; `TokenCipher`, erreur fermée « indéchiffrable »).
   - Fichiers : `app/drive/tokens.py`, `tests/services/test_drive_tokens.py` (créés).
   - Fin : tests verts.
 
-- [ ] **T013** `backend` [P ∥ T009, T010, T011, T012] — Transport `httpx` limité aux hôtes Google
+- [x] **T013** `backend` [P ∥ T009, T010, T011, T012] — Transport `httpx` limité aux hôtes Google
   - Sous-agent : `backend-engineer` · Dépend de : T004 · Couvre : AC-28 (volet « seulement à Google »), socle d'AC-71 ; FR-23 ; P1
   - Tests d'abord, dans `tests/services/test_drive_transport.py` : `test_only_google_hosts_are_reached[oauth2-www-accounts-autre_hote]` ; `test_redirect_outside_the_list_is_not_followed` ; `test_googleusercontent_is_refused_until_proven_needed` (P1 : ajouté seulement si AC-74 montre une redirection). **Garde vue rouge** : liste élargie temporairement, test rouge.
   - Code : `app/drive/transport.py` (créé).
   - Fichiers : `app/drive/transport.py`, `tests/services/test_drive_transport.py` (créés).
   - Fin : tests verts.
 
-- [ ] **Fin de phase 3** : `.\scripts\check.ps1` vert.
+- [x] **Fin de phase 3** : `.\scripts\check.ps1` vert (2026-12-16 : 2 870 passed, 39 skipped ; vitest 354 ; cible d'audit `drive_mount` ajoutée au contrat Pydantic et à `api.ts`).
 
 ---
 
@@ -871,3 +871,40 @@ Ordre suivi : T004, T002, T001, T003 (T002 consomme l'événement `drive_connect
 2. **T001 touche `app/main.py`** (une ligne et un import) : l'avertissement au démarrage pour une clé invalide (`warn_if_drive_unavailable`, dans `app/drive/log.py`, événement `drive_unavailable configuration=<raison fermée>`) est émis par le *lifespan*. Il n'est émis que si une valeur propre à Drive (clé ou adresse de retour) est posée : une installation sans Drive démarre sans message (AC-73). Le worker l'émettra en T032.
 3. **`LIVE_DRIVE_*`** ne sont pas des champs de `Settings` (lus par le seul test live, comme `TEST_DATABASE_*`) ; ils figurent dans `.env.example`. `DRIVE_OAUTH_REDIRECT_URI` y a la valeur locale du plan (non secrète).
 4. **`drive_reconnect_required`** n'a pas de raison (le plan n'en donne pas) ; si T026 veut distinguer « refusé par Google » de « indéchiffrable », il faudra une liste fermée de plus.
+
+### 2026-12-16 — Phase 2 (T005 à T008)
+
+Migration `migrations/versions/0006_drive_connector.py` écrite en quatre parties, une par tâche ; avant chaque reprise de la migration, `forge_test` (et lui seul) a été redescendu en 0005. La base `forge` du développeur n'a pas été touchée : `uv run alembic upgrade head` peut maintenant y être lancé. Chaque test vu rouge pour la bonne raison (table, colonne ou fonction absente) avant le code.
+
+- **T005** : `drive_mounts`, `drive_items`, droits et politiques `forge_app` et `forge_worker`, `drive_mount` ajouté aux types de cible de l'audit ; `app/db/tables.py` ; `tests/db/conftest.py` (lignes d'organisation des deux tables, `TwoOrgs` gagne un branchement et un élément par organisation). Tests : `tests/db/test_isolation.py::test_new_tables_leak[drive_mounts-app, drive_mounts-worker, drive_items-app, drive_items-worker]` ; `tests/db/test_db_roles.py::test_every_table_is_global_or_org_protected`, `::test_app_table_privileges_are_exactly_the_plan` (étendu, droits par colonne compris) ; `tests/db/test_migrations.py::test_drive_mount_and_item_constraints[×8]`, `::test_drive_mount_and_item_uniqueness`, `::test_drive_mounts_and_items_follow_their_base`, `::test_audit_target_type_accepts_drive_mount`.
+- **T006** : `drive_connections`, `drive_authorization_requests`, troisième catégorie « personnelle » (RLS forcé, politique `app_personal_isolation` `user_id = app_current_user()`), politique worker `worker_holder_connections` (titulaire d'un branchement de l'organisation courante), `SELECT` et `UPDATE (status, updated_at)` seulement. Tests : `test_isolation.py::test_personal_tables_are_private[drive_connections, drive_authorization_requests]`, `::test_worker_sees_only_holders_of_its_organization` ; `test_db_roles.py::test_every_table_is_global_or_org_protected` (catégorie personnelle) ; `test_migrations.py::test_drive_connection_constraints`. **Garde vue rouge** : trois tables synthétiques dans le test (sans politique, politique trop large, politique correcte) : les deux premières font échouer `unprotected_tables`, la troisième passe.
+- **T007** : `drive_access_checks` (organisation **et** utilisateur), `documents.drive_item_id` (FK composite, `UNIQUE`, `CHECK ((drive_item_id IS NULL) = (uploaded_by IS NOT NULL))`), `uploaded_by` nullable, index uniques partiels `WHERE drive_item_id IS NULL` ; `ingestion_jobs.available_at`, `deferrals` ; droits worker `INSERT`, `DELETE` sur `documents`, `INSERT` sur `ingestion_jobs`. Tests : `test_isolation.py::test_new_tables_leak[drive_access_checks-app, documents_drive-worker, ingestion_jobs_drive-worker]`, `::test_worker_drive_writes_cannot_reach_other_org`, `::test_worker_unfiltered_drive_reads_stay_in_org` ; `test_migrations.py::test_drive_document_constraints`, `::test_ingestion_job_deferral_columns`, `::test_drive_access_check_constraints` ; `tests/api/test_documents_upload.py` inchangé et vert.
+- **T008** : `app_claim_drive_mount(p_now, p_lease_seconds)` et `app_claim_ingestion_job` redéfinie (`available_at`), `SECURITY DEFINER`, `search_path` figé, `REVOKE … FROM PUBLIC`, propriétaire `forge_dispatcher` (`GRANT CREATE` juste avant, `REVOKE` juste après), `GRANT EXECUTE` à `forge_worker` ; `downgrade` complet. Tests : `tests/db/test_claim_function.py::test_claim_ingestion_job_waits_for_available_at`, `::test_claim_drive_mount_due[demande, heure_atteinte, heure_pas_atteinte, retarde, retard_fini, bail_tenu, bail_expire, suspendu, suspendu_pas_du, purge]`, `::test_claim_drive_mount_oldest_due_first`, `::test_claim_drive_mount_skips_locked`, `::test_claim_drive_mount_returns_ids_and_purpose_only` ; `test_db_roles.py::test_security_definer_functions_are_whitelisted` (liste étendue), `::test_dispatcher_only_touches_jobs_and_mount_leases` (renommé) ; `test_migrations.py::test_0006_downgrade_and_upgrade`.
+- **RP3 tranché** : `tests/evaluations/test_surface.py` garde les listes figées de la 004 et ajoute deux ensembles séparés, `ROUTES_ADDED_BY_006` (vide pour l'instant) et `TABLES_ADDED_BY_006` (les cinq tables) ; chaque tâche qui ajoute une route l'y inscrit.
+
+Écarts au plan (aucun ne le contredit ; à confirmer à la revue) :
+
+1. **Droits du répartiteur plus étroits** : `forge_dispatcher` lit `drive_mounts` **par colonne** (identifiant, organisation, `purge_at`, `next_sync_at`, `sync_requested_at`, `delayed_until`, bail) et n'écrit que les deux colonnes du bail, avec une politique `dispatcher_claim` ; le plan disait « `SELECT`, `UPDATE` (colonnes du bail) ».
+2. **Contraintes ajoutées** : `char_length(folder_name) <= 255`, `skip_reason` réservé aux fichiers, motif aussi sur `drive_id` et `parent_file_id`, compteurs non négatifs, `limit_reached` dans (`files`, `depth`).
+3. **Index ajoutés** : `drive_mounts (organization_id, holder_user_id)` (politique worker des connexions, perte du titulaire) et `drive_authorization_requests (user_id)`. L'index de la file s'appelle `ix_ingestion_jobs_created_at_id_available_at`.
+4. **Noms gardés** : les index uniques partiels de `documents` portent les noms des anciennes contraintes (`uq_documents_knowledge_base_id_name_key`, `uq_documents_knowledge_base_id_sha256`).
+5. **Descente** : les documents Drive sont supprimés (RLS `NO FORCE` le temps de ce `DELETE`, puis `FORCE`) avant le retour de `uploaded_by NOT NULL` et des contraintes uniques.
+6. **Fonction de réservation** : la colonne rendue s'appelle `mount_id` (le plan : `id`) ; « plus ancien d'abord » = échéance la plus ancienne (`purge_at` pour une purge, sinon `LEAST(sync_requested_at, next_sync_at)`), puis l'identifiant.
+7. **Fichiers** : `tests/conftest.py::clean_db` n'a pas changé (il vide déjà toutes les tables de `metadata`) ; `infra/postgres/initdb/` n'a pas changé (aucun rôle nouveau).
+
+### 2026-12-16 — Phase 3 (T009 à T013)
+
+Cinq modules purs, sans base ni réseau ; chaque test vu rouge (module absent) avant le code. Aucune dépendance ajoutée (bibliothèque standard, `cryptography` et `httpx` déjà directes).
+
+- **T009** : `app/ingestion/drive_schedule.py` : `next_sync_at(now, mount_id, *, hour, timezone, spread_minutes)` et `spread_offset(mount_id, spread_minutes)` (`sha256(mount_id.bytes)` modulo `spread × 60` secondes) ; l'heure locale est résolue par `zoneinfo` avec `fold = 0`, puis le décalage s'ajoute en temps écoulé ; `now` sans fuseau refusé. Tests : `tests/ingestion/test_drive_schedule.py::test_daily_window_in_paris[hiver, ete]`, `::test_change_of_hour_days[mars, octobre]` (28 mars 2027 : 03 h 00 à 03 h 59 CEST ; 31 octobre 2027 : 02 h 00 à 02 h 59 CEST, première occurrence), `::test_spread_offset_is_stable_per_mount`, `::test_next_sync_is_strictly_in_the_future` (jours manqués : un seul instant), `::test_naive_now_is_refused`.
+- **T010** : `app/ingestion/ooxml_annotations.py` : `strip(package: bytes) -> bytes`. Parties d'annotations trouvées par le type de la relation qui y mène (dernier segment : `comments`, `commentsExtended`, `commentsIds`, `commentsExtensible`, `people`, `commentAuthors`, `authors`, `threadedComment`, `person`) et par leur nom usuel ; retirées avec leurs `_rels`, les relations vers elles, leurs `Override` et les éléments qui citent une relation retirée (`p188:commentRel`). Dans les parties Word : ancres, `w:ins`, `w:moveTo` et marques de déplacement retirés ; `w:del`, `w:moveFrom` déballés, `w:delText` → `w:t`, `w:delInstrText` → `w:instrText`. Les parties non modifiées sont recopiées octet pour octet ; les parties réécrites gardent leurs préfixes (tous déclarés sur la racine : `mc:Ignorable` reste valide). Analyse par `expat` directement (les préfixes, et le refus d'une DTD avant toute entité) : une DTD est `dangerous_content`, tout autre échec `unreadable`, jamais l'exception de la bibliothèque. Les feuilles `vmlDrawing` d'Excel sont gardées (elles ne portent pas le texte des commentaires). Tests : `tests/ingestion/test_ooxml_annotations.py::test_comments_and_suggestions_are_removed[docx, pptx, xlsx]`, `::test_body_text_and_structure_are_kept`, `::test_invalid_package_is_a_read_error[pas_un_paquet, paquet_tronque, sans_content_types, xml_invalide, dtd, dtd_externe]`. **Garde vue rouge** : `strip` neutralisé (`return package` en tête) → les 10 tests rouges ; fichier restauré, SHA-256 identique avant et après (`625267d6…`), puis nettoyé par `ruff format`.
+- **T011** : `app/ingestion/drive_fetch.py` : `package_fingerprint(path, *, max_entries)` (SHA-256 des triplets nom, CRC-32, taille déclarée, triés par nom, hors `docProps/` sans distinction de casse ; enregistrements de fin d'abord par `zip_directory`, comme les prétests de la 004 : trop d'entrées → `dangerous_content`, illisible → `unreadable`). Tests : `tests/ingestion/test_drive_fetch.py::test_package_fingerprint_ignores_docprops` (ordre et compression sans effet), `::test_package_fingerprint_changes_with_any_other_part[nom, crc, taille, entree_ajoutee, entree_retiree]`, `::test_package_fingerprint_reads_only_the_central_directory` (`ZipFile.open` et `ZipFile.read` remplacés par une erreur), `::test_package_fingerprint_refuses_what_the_prechecks_refuse`.
+- **T012** : `app/drive/tokens.py` : `TokenCipher.from_settings(settings)` (None si la clé manque ou n'est pas une clé Fernet ; ne dépend que de la clé), `encrypt(user_id, refresh_token) -> bytes`, `decrypt(user_id, ciphertext) -> str` ; charge utile `{"u", "t"}` ; `UndecryptableToken`, sans argument ni cause chaînée, pour une autre clé, un autre utilisateur ou une charge utile qui n'est pas la nôtre ; représentation sans la clé. Tests : `tests/services/test_drive_tokens.py::test_round_trip_with_the_right_key`, `::test_other_key_cannot_decrypt`, `::test_ciphertext_of_another_user_is_refused`, `::test_missing_or_invalid_key_gives_no_cipher[sans_cle, cle_vide, cle_invalide, cle_trop_courte]`.
+- **T013** : `app/drive/transport.py` : `GOOGLE_HOSTS` (trois hôtes), `GoogleOnlyTransport(inner)` (https, hôte de la liste, port par défaut ; sinon `host_refused` en `WARNING` sur `forge.drive`, sans hôte ni URL, et `HostNotAllowed`, une `httpx.TransportError`) ; chaque saut d'une redirection passe par le transport, donc une redirection hors liste n'est jamais suivie. Tests : `tests/services/test_drive_transport.py::test_only_google_hosts_are_reached[oauth2, www, accounts, autre_hote]`, `::test_lookalike_urls_are_refused[http, autre_port, suffixe, prefixe, domaine_nu, identifiants, chemin, adresse]`, `::test_redirect_outside_the_list_is_not_followed`, `::test_googleusercontent_is_refused_until_proven_needed`, `::test_refusal_is_an_httpx_transport_error`. **Garde vue rouge** : liste élargie à `evil.example` et à un hôte `googleusercontent.com` → 6 tests rouges ; fichier restauré, SHA-256 identique avant et après (`2af5c1b6…`).
+- Vérifications (phases 2 et 3) : `tests/db`, `tests/evaluations/test_surface.py`, les cinq fichiers de la phase 3, `tests/services/test_drive_log.py`, `tests/test_config.py`, `tests/api/test_documents_upload.py`, `tests/ingestion/test_archive_limits.py` : 464 réussis ; `tests/ingestion/test_jobs.py`, `tests/ingestion/test_worker.py`, `tests/test_world.py` (fonction de réservation des tâches redéfinie) : 47 réussis ; `ruff format`, `ruff check`, `mypy` verts. `check.ps1` non lancé : « Fin de phase 2 » et « Fin de phase 3 » restent à cocher.
+
+Écarts au découpage :
+
+1. **Tests en plus** : `test_naive_now_is_refused` (T009), `test_package_fingerprint_refuses_what_the_prechecks_refuse` (T011), `test_lookalike_urls_are_refused[…]` et `test_refusal_is_an_httpx_transport_error` (T013).
+2. **Signature de l'horaire** : `hour`, `timezone` et `spread_minutes` passés par nom (le plan les donne par position).
+3. **Une DTD dans une partie OOXML** est classée `dangerous_content` (et non `unreadable`) : OPC l'interdit, et c'est la porte de l'expansion d'entités.

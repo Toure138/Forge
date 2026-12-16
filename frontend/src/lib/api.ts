@@ -129,6 +129,7 @@ export type AuditTargetType =
   | 'agent'
   | 'knowledge_base'
   | 'document'
+  | 'drive_mount'
 export type AuditOutcome = 'success' | 'denied' | 'error'
 export type AuditDetailValue = string | number | boolean | null
 /**
