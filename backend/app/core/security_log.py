@@ -11,8 +11,9 @@ reasons come from closed lists: a token, a cookie, a code or an email cannot be 
 URL carries Google's `code` and the `state`). `create_app` installs it.
 
 `SecretRedactionFilter` (spec 003, FR-27, defence in depth) replaces every configured secret of
-`Settings` (the providers' keys, Google's client secret) by `[redacted]` in the records of
-`forge.agents` and `forge.security`: message, arguments and exception text. The code never logs a
+`Settings` (the providers' keys, Google's client secret, the encryption key of the Drive tokens)
+by `[redacted]` in the records of `forge.agents`, `forge.security` and `forge.drive` (spec 006):
+message, arguments and exception text. The code never logs a
 key in the first place; this filter is the net under that rule. `create_app` installs it.
 """
 
@@ -38,6 +39,15 @@ SecurityEventName = Literal[
     # organization is not a member of (all answered 404); an Owner or Admin who is not a member is
     # refused in the organization's audit log instead (FR-13).
     "knowledge_base_access_denied",
+    # Spec 006 (FR-56, plan « Journaux »): the Drive connection, a datum of the person, belongs to
+    # no organization. Never a token, an authorization code nor a `state` (closed fields).
+    "drive_connected",
+    "drive_disconnected",
+    "drive_reconnect_required",
+    "drive_revocation_failed",
+    "drive_wrong_account",
+    "drive_connect_denied",
+    "drive_callback_rejected",
 ]
 LoginFailureReason = Literal[
     "email_not_verified",
@@ -49,12 +59,16 @@ LoginFailureReason = Literal[
     "cancelled",
 ]
 SessionRejectionReason = Literal["unknown", "revoked", "idle_expired", "absolute_expired"]
-SecurityReason = LoginFailureReason | SessionRejectionReason
+# Spec 006: the results of `/drive/callback` that refuse a connection (`wrong_account` has its own
+# event, `drive_wrong_account`).
+DriveCallbackRejectionReason = Literal["denied", "partial", "blocked", "expired", "error"]
+SecurityReason = LoginFailureReason | SessionRejectionReason | DriveCallbackRejectionReason
 
 # Reasons allowed per event; an event absent from this table takes no reason.
 _REASONS: Final[dict[str, frozenset[str]]] = {
     "login_failed": frozenset(get_args(LoginFailureReason)),
     "session_rejected": frozenset(get_args(SessionRejectionReason)),
+    "drive_callback_rejected": frozenset(get_args(DriveCallbackRejectionReason)),
 }
 _NAMES: Final = frozenset(get_args(SecurityEventName))
 _WARNINGS: Final = frozenset(
@@ -63,6 +77,10 @@ _WARNINGS: Final = frozenset(
         "session_rejected",
         "organization_access_denied",
         "knowledge_base_access_denied",
+        "drive_revocation_failed",
+        "drive_wrong_account",
+        "drive_connect_denied",
+        "drive_callback_rejected",
     }
 )
 
@@ -112,9 +130,9 @@ class RedactQueryFilter(logging.Filter):
 
 
 REDACTED: Final = "[redacted]"
-# The loggers of the application that may carry a provider's text (`forge.agents`) or a
-# security event (`forge.security`).
-REDACTED_LOGGERS: Final = ("forge.agents", "forge.security")
+# The loggers of the application that may carry a provider's text (`forge.agents`), a security
+# event (`forge.security`) or a Google error of the Drive connector (`forge.drive`, spec 006).
+REDACTED_LOGGERS: Final = ("forge.agents", "forge.security", "forge.drive")
 
 
 class SecretRedactionFilter(logging.Filter):
@@ -175,7 +193,7 @@ def _secret_values(settings: Settings) -> list[str]:
 
 
 def install_secret_redaction(settings: Settings) -> None:
-    """Install the filter on `forge.agents` and `forge.security`. Idempotent: a second start adds
+    """Install the filter on the `REDACTED_LOGGERS`. Idempotent: a second start adds
     its secrets to the filter already there instead of stacking another one."""
     secrets = _secret_values(settings)
     for name in REDACTED_LOGGERS:

@@ -7,6 +7,7 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
     "anyio>=4.0",
+    "cryptography>=50.0.2",
     "deepagents>=0.7.41",
     "docling>=2.155.0",
     "docling-core>=2.108.0",
@@ -30,6 +31,7 @@ dependencies = [
     "tokenizers>=0.23.3",
     "torch>=2.15.0",
     "torchvision>=0.29.2",
+    "tzdata>=2026.6",
     "uvicorn[standard]>=0.54.0",
 ]
 

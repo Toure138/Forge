@@ -34,10 +34,17 @@ ADMIN_PERMISSIONS = sorted(
         "models:manage",
         "knowledge_bases:use",
         "knowledge_bases:administer",
+        "drive:connect",  # spec 006 (P15, FR-55)
     ]
 )
 MEMBER_PERMISSIONS = sorted(
-    ["organization:read", "organization:leave", "agents:use", "knowledge_bases:use"]
+    [
+        "organization:read",
+        "organization:leave",
+        "agents:use",
+        "knowledge_bases:use",
+        "drive:connect",
+    ]
 )
 OWNER_PERMISSIONS = [
     *ADMIN_PERMISSIONS,

@@ -40,7 +40,7 @@ Légende :
 
 Objectif : tout ce que les phases suivantes consomment sans base de données ni Google : la configuration Drive et « Drive disponible », les deux permissions et la dépendance `require_somewhere`, les champs d'erreur, les journaux à champs fermés et le paquet `app/drive/`.
 
-- [ ] **T001** `backend` [P ∥ T002, T003, T004] — Dépendances directes `cryptography` et `tzdata` ; configuration Drive et `drive_available()`
+- [x] **T001** `backend` [P ∥ T002, T003, T004] — Dépendances directes `cryptography` et `tzdata` ; configuration Drive et `drive_available()`
   - Sous-agent : `backend-engineer` · Dépend de : — · Couvre : AC-29 (valeurs par défaut), AC-23 (heure réglable par l'opérateur : volet configuration), socle d'AC-8 et d'AC-73 ; FR-6, FR-18, FR-26, FR-30, FR-40, FR-41, FR-71 ; P3, plan « Configuration »
   - Tests d'abord :
     - `tests/test_config.py::test_drive_limit_defaults` (valeurs exactes : 5 000 fichiers, 20 niveaux, 10 branchements, cache 300 s, 20 vérifications, budget 3 s, 900 s entre deux demandes manuelles, 2 h, `Europe/Paris`, 60 min, 30 jours, bail 120 s, délai d'appel 20 s ; taille et pages : celles du dépôt) ;
@@ -53,7 +53,7 @@ Objectif : tout ce que les phases suivantes consomment sans base de données ni 
   - Fichiers : `pyproject.toml`, `uv.lock`, `app/core/config.py`, `tests/test_config.py`, `../.env.example`, `tests/infra/test_dev_environment.py`.
   - Fin : tests verts ; seules les deux dépendances passent de transitives à directes.
 
-- [ ] **T002** `backend` [P ∥ T001, T003] — Permissions `drive:connect`, `drive:manage_own` et dépendance `require_somewhere`
+- [x] **T002** `backend` [P ∥ T001, T003] — Permissions `drive:connect`, `drive:manage_own` et dépendance `require_somewhere`
   - Sous-agent : `backend-engineer` · Dépend de : T004 (événement `drive_connect_denied`) · Couvre : socle d'AC-5, AC-56 et AC-57 ; FR-1, FR-55 ; P15, précision 9 du plan
   - Tests d'abord :
     - `tests/test_authz.py::test_drive_connect_permission_by_role` (Propriétaire, Admin, Membre : oui ; Invité : non) ; `::test_manage_own_is_a_user_permission` ; `::test_require_somewhere_declares_its_permission` ;
@@ -62,14 +62,14 @@ Objectif : tout ce que les phases suivantes consomment sans base de données ni 
   - Fichiers : `app/core/authz.py`, `tests/test_authz.py`, `tests/api/test_require_somewhere.py` (créé).
   - Fin : tests verts ; `tests/api/test_route_protection.py` inchangé et vert.
 
-- [ ] **T003** `backend` [P ∥ T001, T002, T004] — Champs `reason` et `retry_after_seconds` de `ApiError`
+- [x] **T003** `backend` [P ∥ T001, T002, T004] — Champs `reason` et `retry_after_seconds` de `ApiError`
   - Sous-agent : `backend-engineer` · Dépend de : — · Couvre : socle d'AC-24 (délai restant) et d'AC-65 (raison d'une suspension) ; plan « Codes d'erreur nouveaux »
   - Tests d'abord : `tests/test_errors.py::test_api_error_carries_reason_and_retry_after` (sérialisés seulement s'ils sont posés ; `existing_document` inchangé) ; `::test_retry_after_is_a_non_negative_integer`.
   - Code : `app/core/errors.py`, `app/schemas/errors.py` ; type du corps d'erreur dans `../frontend/src/lib/api.ts` (types seulement).
   - Fichiers : `app/core/errors.py`, `app/schemas/errors.py`, `tests/test_errors.py`, `../frontend/src/lib/api.ts`.
   - Fin : tests verts ; `pnpm typecheck` vert.
 
-- [ ] **T004** `backend` [P ∥ T001, T003] — Journaux : événements Drive de `forge.security`, paquet `app/drive/`, journal technique `forge.drive`
+- [x] **T004** `backend` [P ∥ T001, T003] — Journaux : événements Drive de `forge.security`, paquet `app/drive/`, journal technique `forge.drive`
   - Sous-agent : `backend-engineer` · Dépend de : — · Couvre : socle d'AC-59, AC-3 et AC-6 (événements) ; FR-56, FR-58 ; plan « Journaux »
   - Tests d'abord :
     - `tests/test_security_log.py::test_drive_security_events_have_closed_fields[drive_connected-drive_disconnected-drive_reconnect_required-drive_revocation_failed-drive_wrong_account-drive_connect_denied-drive_callback_rejected]` (champ hors liste refusé ; aucun champ `token`, `code`, `state`) ;
@@ -78,7 +78,7 @@ Objectif : tout ce que les phases suivantes consomment sans base de données ni 
   - Fichiers : `app/core/security_log.py`, `tests/test_security_log.py`, `app/drive/__init__.py`, `app/drive/log.py`, `tests/services/test_drive_log.py` (créés sauf les deux premiers).
   - Fin : tests verts.
 
-- [ ] **Fin de phase 1** : `.\scripts\check.ps1` vert.
+- [x] **Fin de phase 1** : `.\scripts\check.ps1` vert (2026-12-16 : 2 768 passed, 39 skipped ; vitest 354).
 
 ---
 
@@ -854,3 +854,20 @@ Points relevés en découpant le plan, **non tranchés** : à confirmer par l'ut
 ## Journal
 
 Notes d'implémentation, écarts au plan, décisions prises en cours de route (avec date).
+
+### 2026-12-16 — Phase 1 (T004, T002, T001, T003)
+
+Ordre suivi : T004, T002, T001, T003 (T002 consomme l'événement `drive_connect_denied` de T004). Chaque test vu rouge pour la bonne raison avant le code.
+
+- **T004** : `app/core/security_log.py` (sept événements Drive, raison fermée `DriveCallbackRejectionReason` = `denied`, `partial`, `blocked`, `expired`, `error` pour `drive_callback_rejected` seulement ; refus et échec de révocation en `WARNING` ; `forge.drive` ajouté à `REDACTED_LOGGERS`) ; `app/drive/__init__.py` ; `app/drive/log.py` (`log_event` à signature fermée : identifiants `UUID`, `Literal` fermés `DriveLogEvent`, `DriveErrorCategory`, `DriveOperation`, `DriveConfigurationIssue`, compteurs et durée `int`). Tests : `tests/test_security_log.py::test_drive_security_events_have_closed_fields[×7]` (et `::test_security_event_has_closed_field_list` étendu aux événements Drive) ; `tests/services/test_drive_log.py::test_drive_log_has_a_closed_signature`, `::test_free_text_parameter_is_detected`, `::test_drive_logger_is_redacted`. **Garde vue rouge** : paramètre `file_name: str | None` ajouté temporairement à `log_event` → `assert ['file_name'] == []` ; fichier restauré, SHA-256 identique avant et après (`4e96a326…`).
+- **T002** : `app/core/authz.py` (`drive:connect` pour Propriétaire, Admin, Membre ; `drive:manage_own` permission de toute session ; `require_somewhere(perm)` : session, CSRF, puis la permission dans au moins une organisation lue par `app_my_memberships()` via `organizations.list_mine`, sinon 403 `permission_denied` et `drive_connect_denied` au journal plateforme ; n'accepte que les permissions de `SOMEWHERE_DENIAL_EVENTS`). Tests : `tests/test_authz.py::test_drive_connect_permission_by_role[×4]`, `::test_manage_own_is_a_user_permission`, `::test_require_somewhere_declares_its_permission` ; `tests/api/test_require_somewhere.py::test_permission_in_any_organization_is_enough[globex-acme-none]`, `::test_guest_everywhere_is_refused_and_logged`, `::test_user_without_organization_is_refused`, `::test_csrf_and_session_come_first`.
+- **T001** : `uv add --offline cryptography tzdata` (aucun téléchargement ; seules ces deux dépendances passent de transitives à directes, versions 50.0.2 et 2026.6 inchangées dans `uv.lock`) ; `app/core/config.py` (variables du tableau « Configuration », `drive_sync_hour` entre 0 et 23, fuseau validé par `zoneinfo`, clé `SecretStr`, chaîne vide = absente ; `drive_configuration_issue()`, `drive_available()`, `drive_is_configured()`) ; `../.env.example` (section ajoutée en fin de fichier, aucune ligne existante modifiée ; clé et `LIVE_DRIVE_ACCOUNT_*`, `LIVE_DRIVE_FOLDER_ID` sans valeur ; commande Fernet en commentaire). Tests : `tests/test_config.py::test_drive_limit_defaults`, `::test_drive_settings_are_read_from_env`, `::test_drive_available_with_client_redirect_and_valid_key`, `::test_drive_unavailable_without_key_or_client[sans_cle-cle_vide-cle_invalide-sans_client-sans_secret_client-sans_redirection]`, `::test_unconfigured_drive_starts_silently`, `::test_drive_settings_are_validated[×11]`, `::test_drive_sync_hour_is_an_hour_of_the_day[-1-24]`, `::test_drive_timezone_must_be_known_to_zoneinfo[×5]`, `::test_drive_key_is_a_secret`, `::test_env_example_lists_drive_variables_without_values` ; `tests/infra/test_dev_environment.py::test_dev_needs_no_drive_variable` (statique, dans `STATIC_TESTS`, vu rouge sur deux lignes synthétiques dans le test : `dev.ps1` et `check.ps1` ne contiennent déjà aucune variable Drive).
+- **T003** : `app/core/errors.py` (`reason=`, `retry_after_seconds=` : entier non négatif, `bool` refusé), `app/schemas/errors.py` (`reason: str | None`, `retry_after_seconds` strict `ge=0`, sérialisés seulement s'ils sont posés), type `ErrorBody` de `../frontend/src/lib/api.ts`. Tests : `tests/test_errors.py::test_api_error_carries_reason_and_retry_after`, `::test_retry_after_is_a_non_negative_integer[-1-1.5-60-True]`.
+- Vérifications : tests ciblés de la phase et voisins (configuration, autorisation, organisations, membres, protection des routes, matrice, audit, fabrique d'application, chemin unique) : 638 réussis, 7 sautés (tests `infra` Docker) ; `ruff format`, `ruff check`, `mypy` verts ; `pnpm typecheck` vert ; `vitest` de `src/features/audit` vert. `check.ps1` non lancé (lancé par l'utilisateur).
+
+Écarts au découpage (le plan n'est pas en cause) :
+
+1. **T002 touche plus de fichiers que listé.** `drive:connect` est une permission d'organisation (P15) : `app/schemas/common.py::Permission` doit la refléter (`test_schema_literals_match_authz`, et la route `GET /organization` valide sa réponse), donc aussi `Permission` de `../frontend/src/lib/api.ts` (règle du contrat), le `Record` exhaustif `PERMISSION_LABELS` de `../frontend/src/features/audit/auditFormat.ts` (« connecter son Drive », sinon `tsc` échoue) et les listes copiées de `tests/api/test_organizations.py` et `tests/api/test_members.py`.
+2. **T001 touche `app/main.py`** (une ligne et un import) : l'avertissement au démarrage pour une clé invalide (`warn_if_drive_unavailable`, dans `app/drive/log.py`, événement `drive_unavailable configuration=<raison fermée>`) est émis par le *lifespan*. Il n'est émis que si une valeur propre à Drive (clé ou adresse de retour) est posée : une installation sans Drive démarre sans message (AC-73). Le worker l'émettra en T032.
+3. **`LIVE_DRIVE_*`** ne sont pas des champs de `Settings` (lus par le seul test live, comme `TEST_DATABASE_*`) ; ils figurent dans `.env.example`. `DRIVE_OAUTH_REDIRECT_URI` y a la valeur locale du plan (non secrète).
+4. **`drive_reconnect_required`** n'a pas de raison (le plan n'en donne pas) ; si T026 veut distinguer « refusé par Google » de « indéchiffrable », il faudra une liste fermée de plus.

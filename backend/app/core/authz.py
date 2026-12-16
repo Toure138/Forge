@@ -6,9 +6,10 @@ mentions of role names are mirrors checked by `test_schema_literals_match_authz`
 `tests/test_authz.py` (`app/schemas/common.py` for the API contract, `app/db/tables.py` for the
 CHECK constraint) and the "at least one Owner" business invariant (`app/services/memberships.py`).
 
-Route dependencies: `require_authenticated(perm)` (any valid session) and `require(perm)` (a
-permission in the active organization, `X-Organization-Id`). Each one carries
-`__forge_permission__`, which the route-protection test looks for (FR-25).
+Route dependencies: `require_authenticated(perm)` (any valid session), `require(perm)` (a
+permission in the active organization, `X-Organization-Id`) and, since spec 006,
+`require_somewhere(perm)` (a permission in at least one of the user's organizations). Each one
+carries `__forge_permission__`, which the route-protection test looks for (FR-25).
 
 Spec 004 adds the knowledge base roles (`KnowledgeBaseRole`, `KB_ROLE_PERMISSIONS`: FR-5), whose
 names have a meaning here only too (mirrors: `app/schemas/knowledge_bases.py`,
@@ -29,7 +30,7 @@ from sqlalchemy import select
 from app.auth.dependencies import CurrentSessionDep, Principal
 from app.core.clock import Clock
 from app.core.errors import ApiError
-from app.core.security_log import security_event
+from app.core.security_log import SecurityEventName, security_event
 from app.db import tables
 from app.db.context import RequestDb, RequestDbDep
 
@@ -49,6 +50,9 @@ UserPermission = Literal[
     "organization:list",
     "organization:create",
     "invitation:respond",
+    # Spec 006 (plan P15): see and disconnect one's own Drive connection, a datum of the person
+    # (FR-7), still possible once one may no longer connect (FR-9).
+    "drive:manage_own",
 ]
 
 # Granted by a role, inside the active organization only (obtained through a membership).
@@ -69,6 +73,9 @@ OrganizationPermission = Literal[
     # Spec 004 (FR-10 to FR-12, FR-55): see every base (metadata only), delete one, designate its
     # Owner, add oneself, change its level, without being a member. Never a read of its content.
     "knowledge_bases:administer",
+    # Spec 006 (FR-1, FR-55): connect one's Drive. Required in at least one organization of the
+    # user, whatever the active one (`require_somewhere`, precision 9 of the plan).
+    "drive:connect",
 ]
 
 # Granted by a base role, inside one knowledge base only (obtained through a base membership).
@@ -109,6 +116,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "models:manage",
             "knowledge_bases:use",
             "knowledge_bases:administer",
+            "drive:connect",
         }
     ),
     Role.ADMIN: frozenset(
@@ -123,10 +131,17 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "models:manage",
             "knowledge_bases:use",
             "knowledge_bases:administer",
+            "drive:connect",
         }
     ),
     Role.MEMBER: frozenset(
-        {"organization:read", "organization:leave", "agents:use", "knowledge_bases:use"}
+        {
+            "organization:read",
+            "organization:leave",
+            "agents:use",
+            "knowledge_bases:use",
+            "drive:connect",
+        }
     ),
     Role.GUEST: frozenset({"organization:read", "organization:leave"}),
 }
@@ -252,6 +267,43 @@ def require_authenticated(permission: UserPermission) -> Any:
         return principal
 
     check.__name__ = f"require_authenticated_{permission.replace(':', '_')}"
+    return Depends(declare_permission(check, permission))
+
+
+# --- a permission in at least one organization (spec 006) ---
+
+# The permissions `require_somewhere` accepts, and the platform security event of a refusal.
+SOMEWHERE_DENIAL_EVENTS: Final[dict[OrganizationPermission, SecurityEventName]] = {
+    "drive:connect": "drive_connect_denied",
+}
+
+
+def require_somewhere(permission: OrganizationPermission) -> Any:
+    """Route dependency for a personal action that an organization permission allows (spec 006,
+    plan P15, precision 9): a valid session (401) and, on an unsafe method, the CSRF token (403),
+    then `permission` among the permissions of the user's role in AT LEAST ONE of their
+    organizations, whatever the active one (`X-Organization-Id` is not read). The memberships are
+    read at each request through `app_my_memberships()` (the user's own, nothing else), the
+    permissions of each role through `permissions_for` (read at each call).
+
+    Refused: 403 `permission_denied`, logged on the platform log (`SOMEWHERE_DENIAL_EVENTS`): the
+    action belongs to no organization. Returns the `Principal`.
+
+    Usage: `principal: Annotated[Principal, require_somewhere("drive:connect")]`."""
+    if permission not in SOMEWHERE_DENIAL_EVENTS:
+        raise ValueError(f"{permission!r} is not a permission that require_somewhere checks")
+    denial_event = SOMEWHERE_DENIAL_EVENTS[permission]
+    # `app.services.organizations` imports this module: imported here, once this one is loaded.
+    from app.services import organizations
+
+    async def check(principal: CurrentSessionDep, db: RequestDbDep) -> Principal:
+        memberships = await organizations.list_mine(db)
+        if not any(permission in permissions_for(m.role) for m in memberships):
+            security_event(denial_event, user_id=principal.user_id)
+            raise permission_denied()
+        return principal
+
+    check.__name__ = f"require_somewhere_{permission.replace(':', '_')}"
     return Depends(declare_permission(check, permission))
 
 

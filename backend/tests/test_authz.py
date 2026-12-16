@@ -32,6 +32,8 @@ ORG_PERMISSIONS = {
     # spec 004 (plan, « Permissions d'organisation (FR-65) »)
     "knowledge_bases:use",
     "knowledge_bases:administer",
+    # spec 006 (plan P15, FR-1, FR-55)
+    "drive:connect",
 }
 USER_PERMISSIONS = {
     "session:read",
@@ -39,6 +41,8 @@ USER_PERMISSIONS = {
     "organization:list",
     "organization:create",
     "invitation:respond",
+    # spec 006 (plan P15): see and disconnect one's own Drive connection, whatever one's roles
+    "drive:manage_own",
 }
 
 # Permissions inside a knowledge base (spec 004, plan « Permissions de base (FR-5) »).
@@ -47,10 +51,16 @@ KB_PERMISSIONS = {"kb:read", "kb:write", "kb:manage"}
 # Plan, « Rôles → permissions » (spec 001), extended by the plan of spec 003 (« Autorisation »):
 # `models:read` and `models:manage` for Owner and Admin only; `agents:use` unchanged. Spec 004
 # (FR-65): `knowledge_bases:use` for Owner, Admin and Member; `knowledge_bases:administer` for
-# Owner and Admin.
+# Owner and Admin. Spec 006 (P15, FR-55): `drive:connect` for Owner, Admin and Member.
 EXPECTED_ROLE_PERMISSIONS = {
     "guest": {"organization:read", "organization:leave"},
-    "member": {"organization:read", "organization:leave", "agents:use", "knowledge_bases:use"},
+    "member": {
+        "organization:read",
+        "organization:leave",
+        "agents:use",
+        "knowledge_bases:use",
+        "drive:connect",
+    },
     "admin": {
         "organization:read",
         "organization:leave",
@@ -62,6 +72,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "models:manage",
         "knowledge_bases:use",
         "knowledge_bases:administer",
+        "drive:connect",
     },
     "owner": ORG_PERMISSIONS,
 }
@@ -300,6 +311,41 @@ def test_require_authenticated_refuses_organization_permission() -> None:
     """An organization permission needs a membership: `require(...)`, never a bare session."""
     with pytest.raises(ValueError, match="every signed-in user"):
         authz.require_authenticated("members:manage")  # type: ignore[arg-type]
+
+
+# --- spec 006 (T002): Drive permissions and `require_somewhere` ---
+
+
+@pytest.mark.parametrize(
+    ("role", "allowed"),
+    [("owner", True), ("admin", True), ("member", True), ("guest", False)],
+)
+def test_drive_connect_permission_by_role(role: str, allowed: bool) -> None:
+    """FR-1, FR-55 (plan P15): « Connecter son Drive » : Owner, Admin, Member ✅ ; Guest ❌. An
+    organization permission, obtained through a role only."""
+    assert "drive:connect" in authz.ORGANIZATION_PERMISSIONS
+    assert ("drive:connect" in authz.permissions_for(Role(role))) is allowed
+
+
+def test_manage_own_is_a_user_permission() -> None:
+    """P15: seeing and disconnecting one's own Drive connection is a permission of every
+    signed-in user (still possible once one may no longer connect), never an organization's."""
+    assert "drive:manage_own" in authz.USER_PERMISSIONS
+    assert "drive:manage_own" not in authz.ORGANIZATION_PERMISSIONS
+    assert authz.declared_permission(
+        authz.require_authenticated("drive:manage_own").dependency
+    ) == ("drive:manage_own")
+
+
+def test_require_somewhere_declares_its_permission() -> None:
+    """Precision 9 of the plan: `require_somewhere` declares the organization permission it
+    requires in at least one of the user's organizations (route-protection test, AC-57), and
+    takes only a permission whose refusal has a platform security event."""
+    marker = authz.require_somewhere("drive:connect")
+    assert authz.declared_permission(marker.dependency) == "drive:connect"
+    for permission in ("members:read", "session:read", "kb:read", "drive:manage_own"):
+        with pytest.raises(ValueError):
+            authz.require_somewhere(permission)  # type: ignore[arg-type]
 
 
 def test_changing_role_definition_changes_behavior(

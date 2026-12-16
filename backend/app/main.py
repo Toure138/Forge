@@ -32,6 +32,7 @@ from app.core.llm import PLATFORM_CATALOG, Catalog, get_chat_model
 from app.core.llm.factory import ModelFactory
 from app.core.security_log import RedactQueryFilter, install_secret_redaction
 from app.db.engine import create_engine
+from app.drive.log import warn_if_drive_unavailable
 from app.ingestion.embedder import Embedder
 from app.ingestion.embedding_service import EmbeddingClient
 from app.services.storage import OriginalStore
@@ -97,6 +98,7 @@ def create_app(
         validate_platform_default_model(catalog, settings)
         install_access_log_redaction()
         install_secret_redaction(settings)  # spec 003, FR-27: no key in our logs
+        warn_if_drive_unavailable(settings)  # spec 006, FR-6: never fails the startup
         # Spec 004 (plan P3): the staging files of uploads cut short by a stop, older than an hour.
         await anyio.to_thread.run_sync(app.state.store.purge_staging, app.state.clock.now())
         app.state.engine = create_engine(settings)

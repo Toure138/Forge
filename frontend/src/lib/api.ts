@@ -30,6 +30,8 @@ export type Permission =
   // Spec 004 (FR-65)
   | 'knowledge_bases:use'
   | 'knowledge_bases:administer'
+  // Spec 006 (FR-1, FR-55)
+  | 'drive:connect'
 
 /** `app/schemas/auth.py` : `UserOut`, `SessionOut` */
 export interface User {
@@ -449,6 +451,12 @@ export interface ErrorBody {
   message: string
   /** Only on `duplicate_content` (spec 004, AC-28): the document already in the base. */
   existing_document?: ExistingDocument
+  /** Spec 006, only when set: a value of a closed list that refines `code` (the reason of a
+   *  suspended Drive mount, `drive_mount_suspended`). */
+  reason?: string
+  /** Spec 006, only when set: whole seconds (>= 0) before the action is allowed again
+   *  (`drive_sync_too_soon`). */
+  retry_after_seconds?: number
 }
 
 /** `code` of an SSE `error` event (spec 003). */

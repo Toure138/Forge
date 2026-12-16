@@ -730,8 +730,33 @@ def test_dev_and_check_scripts_replay_the_evaluation_database_script() -> None:
     assert lines_with(dev_script_code(), EVAL_REPLAY)[0] < db_only_exit(dev_script_code())
 
 
+# --- Spec 006, T001 (AC-73, FR-71): Drive is optional, no script needs its configuration ---
+
+DRIVE_VARIABLE_PREFIXES = ("DRIVE_", "LIVE_DRIVE_")
+
+
+def drive_variables(code: list[str]) -> list[tuple[int, str]]:
+    """(index, line) of every code line that names a Drive setting (comments are blanked)."""
+    return [
+        (index, line)
+        for index, line in enumerate(code)
+        if any(prefix in line.upper() for prefix in DRIVE_VARIABLE_PREFIXES)
+    ]
+
+
+def test_dev_needs_no_drive_variable() -> None:
+    """AC-73: without any Drive configuration, `dev.ps1` and `check.ps1` start everything (Drive
+    is then « not available »): neither script reads, requires nor checks a Drive variable. The
+    guard is first seen red on a synthetic script line."""
+    assert drive_variables(["$env:DRIVE_TOKEN_ENCRYPTION_KEY = ''"]) != []
+    assert drive_variables(["if (-not $env:LIVE_DRIVE_ACCOUNT_A) { exit 1 }"]) != []
+    for script in (DEV_SCRIPT, CHECK_SCRIPT):
+        assert drive_variables(script_code(script)) == [], script.name
+
+
 STATIC_TESTS = frozenset(
     {
+        "test_dev_needs_no_drive_variable",
         "test_dev_script_starts_the_worker",
         "test_dev_script_starts_the_embedding_service",
         "test_dev_script_db_only_does_not_start_worker",

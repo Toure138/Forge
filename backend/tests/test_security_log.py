@@ -50,6 +50,7 @@ def test_security_event_has_closed_field_list(caplog: pytest.LogCaptureFixture) 
         "session_rejected",
         "organization_access_denied",
         "knowledge_base_access_denied",  # spec 004 (R19)
+        *DRIVE_SECURITY_EVENTS,  # spec 006 (FR-56)
     }
     assert set(get_args(LoginFailureReason)) == {
         "email_not_verified",
@@ -101,6 +102,79 @@ def test_security_event_has_closed_field_list(caplog: pytest.LogCaptureFixture) 
 def test_security_event_refuses_values_outside_closed_lists(name: str, reason: str | None) -> None:
     with pytest.raises(ValueError):
         security_event(name, reason=reason)  # type: ignore[arg-type]
+
+
+# --- spec 006 (T004, FR-56, AC-59): Drive events of the platform log ---
+
+# Plan « Journaux », copied: the platform log of the Drive connection.
+DRIVE_SECURITY_EVENTS = (
+    "drive_connected",
+    "drive_disconnected",
+    "drive_reconnect_required",
+    "drive_revocation_failed",
+    "drive_wrong_account",
+    "drive_connect_denied",
+    "drive_callback_rejected",
+)
+# The closed reasons of `drive_callback_rejected`: the results of `/drive/callback` that refuse
+# (plan « Routes nouvelles »), `wrong_account` excepted, which has its own event.
+DRIVE_CALLBACK_REJECTIONS = {"denied", "partial", "blocked", "expired", "error"}
+# A recognizable token, code and state: none of them can reach a security record.
+CANARIES = {
+    "token": "canary-drive-refresh-token-0123456789",
+    "code": "canary-drive-authorization-code-0123",
+    "state": "canary-drive-state-0123456789abcdef",
+}
+
+
+@pytest.mark.parametrize("name", DRIVE_SECURITY_EVENTS)
+def test_drive_security_events_have_closed_fields(
+    name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """FR-56, AC-59: each Drive event of `forge.security` takes the closed fields of
+    `security_event` only (no `token`, `code` nor `state` parameter: passing one is refused), a
+    reason from a closed list for `drive_callback_rejected` only, and its record carries exactly
+    `name`, `user_id`, `organization_id` and `reason`."""
+    assert name in get_args(SecurityEventName)
+    parameters = set(inspect.signature(security_event).parameters)
+    assert parameters == {"name", "user_id", "organization_id", "reason"}
+    assert not parameters & set(CANARIES)
+
+    user_id = uuid.uuid4()
+    for field, value in CANARIES.items():
+        with pytest.raises(TypeError):
+            security_event(name, user_id=user_id, **{field: value})  # type: ignore[arg-type, call-arg]
+
+    takes_reason = name == "drive_callback_rejected"
+    assert set(get_args(security_log.DriveCallbackRejectionReason)) == DRIVE_CALLBACK_REJECTIONS
+    with pytest.raises(ValueError):
+        security_event(name, user_id=user_id, reason="because")  # type: ignore[arg-type]
+    if takes_reason:
+        with pytest.raises(ValueError):
+            security_event(name, user_id=user_id)  # a rejection always says why
+    else:
+        with pytest.raises(ValueError):
+            security_event(name, user_id=user_id, reason="denied")  # type: ignore[arg-type]
+
+    reason = "expired" if takes_reason else None
+    with caplog.at_level(logging.INFO, logger="forge.security"):
+        security_event(name, user_id=user_id, reason=reason)  # type: ignore[arg-type]
+    [record] = [r for r in caplog.records if r.name == "forge.security"]
+    assert record.security_event == {  # type: ignore[attr-defined]
+        "name": name,
+        "user_id": str(user_id),
+        "organization_id": None,
+        "reason": reason,
+    }
+    text = f"{record.getMessage()} {record.__dict__!r}"
+    assert [value for value in CANARIES.values() if value in text] == []
+    warnings = {
+        "drive_connect_denied",
+        "drive_wrong_account",
+        "drive_callback_rejected",
+        "drive_revocation_failed",
+    }
+    assert record.levelno == (logging.WARNING if name in warnings else logging.INFO)
 
 
 def access_record(path: str) -> logging.LogRecord:

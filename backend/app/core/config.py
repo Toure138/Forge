@@ -6,6 +6,7 @@ clear message where it is needed (at startup for the database, at login for Goog
 """
 
 import ipaddress
+import zoneinfo
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -19,6 +20,12 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 DATA_DIR = REPO_ROOT / "data"
 # The embedding service's HMAC key (spec 004, P20): at least this many characters.
 EMBEDDING_SERVICE_KEY_MIN_LENGTH = 32
+
+# Why Drive is not available on this installation (spec 006, FR-6): a closed list, logged at
+# startup instead of a value.
+DriveConfigurationIssue = Literal[
+    "missing_client", "missing_redirect_uri", "missing_key", "invalid_key"
+]
 
 
 class Settings(BaseSettings):
@@ -121,11 +128,56 @@ class Settings(BaseSettings):
     embedding_query_timeout_seconds: float = Field(default=10, gt=0)
     """How long the API waits for the vector of a question."""
 
-    @field_validator("embedding_service_key", mode="before")
+    # --- Google Drive connector (spec 006, plan « Configuration ») ---
+    # Drive is « available » with the Google client above, the redirect URI and a valid Fernet key
+    # (`drive_available`). A missing or invalid value never fails the startup (FR-6, AC-73): the
+    # application logs the closed issue and Drive is « not available ».
+    drive_token_encryption_key: SecretStr | None = None
+    """Fernet key of the refresh tokens (D4); its generation command is in `.env.example`."""
+    drive_oauth_redirect_uri: str | None = None
+    """Redirect URI of the Drive authorization, declared at Google (never derived from `Host`)."""
+    # Daily synchronization (FR-18, Q4): at this hour of this timezone, plus a fixed offset per
+    # mount within the spread.
+    drive_sync_hour: int = Field(default=2, ge=0, le=23)
+    drive_sync_timezone: str = "Europe/Paris"
+    drive_sync_spread_minutes: int = Field(default=60, gt=0)
+    drive_manual_sync_min_interval_seconds: int = Field(default=900, gt=0)  # FR-26
+    # Live access checks (FR-40, FR-41, Q5): cache, files checked and time budget per question.
+    drive_access_cache_seconds: int = Field(default=300, gt=0)
+    drive_max_checks_per_question: int = Field(default=20, gt=0)
+    drive_check_budget_seconds: float = Field(default=3, gt=0)
+    # Volume limits (FR-30, Q8); the size and pages of a file are those of an upload.
+    drive_max_files_per_mount: int = Field(default=5_000, gt=0)
+    drive_max_folder_depth: int = Field(default=20, gt=0)
+    drive_max_mounts_per_base: int = Field(default=10, gt=0)
+    drive_suspended_retention_days: int = Field(default=30, gt=0)  # FR-17, Q2
+    drive_sync_lease_seconds: int = Field(default=120, gt=0)
+    drive_request_timeout_seconds: float = Field(default=20, gt=0)
+    """Timeout of one call to Google."""
+
+    @field_validator(
+        "embedding_service_key",
+        "drive_token_encryption_key",
+        "drive_oauth_redirect_uri",
+        mode="before",
+    )
     @classmethod
     def _empty_key_is_absent(cls, value: Any) -> Any:
         # `EMBEDDING_SERVICE_KEY=` (empty) in `.env` means "not set", as for the provider keys.
         return None if value == "" else value
+
+    @field_validator("drive_sync_timezone")
+    @classmethod
+    def _known_timezone(cls, value: str) -> str:
+        # `tzdata` provides the timezone database where the system has none (Windows).
+        try:
+            zoneinfo.ZoneInfo(value)
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+            raise ValueError(
+                "DRIVE_SYNC_TIMEZONE must be an IANA timezone known to zoneinfo, "
+                "such as Europe/Paris."
+            ) from None
+        return value
 
     @field_validator("embedding_service_host")
     @classmethod
@@ -160,6 +212,35 @@ class Settings(BaseSettings):
                 "(otherwise the chunker would never move forward)."
             )
         return self
+
+    def drive_configuration_issue(self) -> DriveConfigurationIssue | None:
+        """Why Drive is not available (FR-6), or None when it is: the Google client, the redirect
+        URI and a valid Fernet key are all needed. The key is checked, never shown."""
+        if not self.google_client_id or self.google_client_secret is None:
+            return "missing_client"
+        if not self.drive_oauth_redirect_uri:
+            return "missing_redirect_uri"
+        if self.drive_token_encryption_key is None:
+            return "missing_key"
+        # Imported here: most processes never need it (the reading child, the embedding service).
+        from cryptography.fernet import Fernet
+
+        try:
+            Fernet(self.drive_token_encryption_key.get_secret_value())
+        except ValueError:  # not 32 url-safe base64-encoded bytes (binascii.Error included)
+            return "invalid_key"
+        return None
+
+    def drive_available(self) -> bool:
+        """Whether Drive can be connected and used on this installation (FR-6, AC-73)."""
+        return self.drive_configuration_issue() is None
+
+    def drive_is_configured(self) -> bool:
+        """Whether the operator set a Drive-specific value (key or redirect URI): then a missing
+        or invalid one deserves a warning at startup; otherwise Drive is simply not used."""
+        return (
+            self.drive_token_encryption_key is not None or self.drive_oauth_redirect_uri is not None
+        )
 
     def require_database_url(self) -> str:
         """The API database URL, or a clear error if it is missing."""

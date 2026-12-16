@@ -5,13 +5,19 @@ Every `Settings` here is built with `_env_file=None`: the developer's `.env` mus
 outcome. Environment variables that would interfere are removed with `monkeypatch`.
 """
 
+import logging
 import re
 from pathlib import Path
 
 import pytest
+from cryptography.fernet import Fernet
 from pydantic import SecretStr, ValidationError
 
 from app.core.config import Settings
+from app.core.security_log import SecretRedactionFilter
+from app.main import create_app
+from tests.conftest import client_for, settings_for_tests
+from tests.fakes.models import fake_models
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -77,6 +83,41 @@ KNOWLEDGE_BASE_SETTINGS = (
 # A recognizable key of the right length (the plan asks for at least 32 characters).
 EMBEDDING_KEY = "canary-embedding-0123456789abcdef-xyz"
 
+# --- spec 006 (T001): Drive connector ---
+# Plan « Configuration » (FR-18, FR-26, FR-30, FR-40, FR-41, FR-17; Q2, Q4, Q5, Q8 of the spec),
+# copied, not computed from `config.py`.
+DRIVE_DEFAULTS: dict[str, int | str] = {
+    "drive_max_files_per_mount": 5_000,
+    "drive_max_folder_depth": 20,
+    "drive_max_mounts_per_base": 10,
+    "drive_access_cache_seconds": 300,
+    "drive_max_checks_per_question": 20,
+    "drive_check_budget_seconds": 3,
+    "drive_manual_sync_min_interval_seconds": 900,
+    "drive_sync_hour": 2,
+    "drive_sync_timezone": "Europe/Paris",
+    "drive_sync_spread_minutes": 60,
+    "drive_suspended_retention_days": 30,
+    "drive_sync_lease_seconds": 120,
+    "drive_request_timeout_seconds": 20,
+}
+DRIVE_POSITIVE_SETTINGS = tuple(
+    field
+    for field, value in DRIVE_DEFAULTS.items()
+    if isinstance(value, int) and field != "drive_sync_hour"
+)
+DRIVE_SETTINGS = ("drive_token_encryption_key", "drive_oauth_redirect_uri", *DRIVE_DEFAULTS)
+# Read by the live test of AC-74 only (never by `Settings`).
+LIVE_DRIVE_VARIABLES = (
+    "LIVE_DRIVE_ACCOUNT_A",
+    "LIVE_DRIVE_ACCOUNT_B",
+    "LIVE_DRIVE_FOLDER_ID",
+    "LIVE_DRIVE_RELAY_PORT",
+)
+DRIVE_REDIRECT_URI = "http://localhost:5173/api/drive/callback"
+# A recognizable invalid key: not 32 url-safe base64 bytes.
+INVALID_DRIVE_KEY = "canary-not-a-fernet-key-0123456789"
+
 
 @pytest.fixture(autouse=True)
 def _no_settings_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -90,6 +131,7 @@ def _no_settings_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "OIDC_CLOCK_SKEW_SECONDS",
         *(name.upper() for name in PROVIDER_SETTINGS),
         *(name.upper() for name in KNOWLEDGE_BASE_SETTINGS),
+        *(name.upper() for name in DRIVE_SETTINGS),
     ):
         monkeypatch.delenv(var, raising=False)
 
@@ -412,3 +454,160 @@ def test_env_example_lists_knowledge_base_settings() -> None:
     assert key.startswith("change-me-")
     assert len(key) >= 32
     Settings(_env_file=None, embedding_service_key=key)  # the placeholder is a valid value
+
+
+# --- spec 006 (T001): Drive connector ---
+
+
+def drive_key() -> str:
+    return Fernet.generate_key().decode()
+
+
+def configured_drive(**overrides: object) -> Settings:
+    """Settings where Drive is available: Google client, redirect URI and a valid key."""
+    values: dict[str, object] = {
+        "google_client_id": "client-id",
+        "google_client_secret": "client-secret",
+        "drive_oauth_redirect_uri": DRIVE_REDIRECT_URI,
+        "drive_token_encryption_key": drive_key(),
+    }
+    return Settings(_env_file=None, **(values | overrides))  # type: ignore[arg-type]
+
+
+def test_drive_limit_defaults() -> None:
+    """AC-29 (default values, decision RP6), AC-23 (hour of the operator): the Drive settings and
+    their exact defaults; the size of a file and its pages are those of an upload (FR-30)."""
+    settings = Settings(_env_file=None)
+    assert {field: getattr(settings, field) for field in DRIVE_DEFAULTS} == DRIVE_DEFAULTS
+    assert settings.upload_max_file_bytes == PLATFORM_LIMITS["upload_max_file_bytes"]
+    assert settings.read_max_pages == PLATFORM_LIMITS["read_max_pages"]
+    assert not [name for name in Settings.model_fields if "drive" in name and "max_file_b" in name]
+    assert settings.drive_token_encryption_key is None
+    assert settings.drive_oauth_redirect_uri is None
+    assert settings.drive_available() is False  # nothing configured: Drive is not available
+
+
+def test_drive_settings_are_read_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """AC-23, AC-29: the operator sets an hour, a timezone or a limit in the environment."""
+    monkeypatch.setenv("DRIVE_SYNC_HOUR", "4")
+    monkeypatch.setenv("DRIVE_SYNC_TIMEZONE", "America/Montreal")
+    monkeypatch.setenv("DRIVE_MAX_FILES_PER_MOUNT", "5")
+    settings = Settings(_env_file=None)
+    assert (settings.drive_sync_hour, settings.drive_sync_timezone) == (4, "America/Montreal")
+    assert settings.drive_max_files_per_mount == 5
+    assert settings.drive_max_folder_depth == DRIVE_DEFAULTS["drive_max_folder_depth"]
+
+
+def test_drive_available_with_client_redirect_and_valid_key() -> None:
+    settings = configured_drive()
+    assert settings.drive_available() is True
+    assert settings.drive_configuration_issue() is None
+
+
+@pytest.mark.parametrize(
+    ("case", "overrides", "issue"),
+    [
+        ("sans_cle", {"drive_token_encryption_key": None}, "missing_key"),
+        ("cle_vide", {"drive_token_encryption_key": ""}, "missing_key"),
+        ("cle_invalide", {"drive_token_encryption_key": INVALID_DRIVE_KEY}, "invalid_key"),
+        ("sans_client", {"google_client_id": None}, "missing_client"),
+        ("sans_secret_client", {"google_client_secret": None}, "missing_client"),
+        ("sans_redirection", {"drive_oauth_redirect_uri": None}, "missing_redirect_uri"),
+    ],
+    ids=lambda value: value if isinstance(value, str) else "",
+)
+def test_drive_unavailable_without_key_or_client(
+    case: str, overrides: dict[str, object], issue: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """FR-6, AC-8 (configuration): Drive is available only with the Google client, the redirect
+    URI and a valid encryption key. A missing or invalid value never fails: `Settings` builds,
+    Drive is « not available », and the application starts with a warning that names the closed
+    issue, never the value."""
+    settings = configured_drive(**overrides)
+    assert settings.drive_available() is False
+    assert settings.drive_configuration_issue() == issue
+
+    app_settings = settings_for_tests(
+        drive_oauth_redirect_uri=settings.drive_oauth_redirect_uri,
+        drive_token_encryption_key=settings.drive_token_encryption_key,
+        **{k: v for k, v in overrides.items() if k.startswith("google_")},
+    )
+    caplog.set_level(logging.INFO, logger="forge.drive")
+    with client_for(create_app(fake_models(), settings=app_settings)) as client:
+        assert client.get("/api/health").status_code == 200
+    records = [r for r in caplog.records if r.name == "forge.drive"]
+    assert [(r.levelno, r.getMessage()) for r in records] == [
+        (logging.WARNING, f"drive_unavailable configuration={issue}")
+    ]
+    for record in records:
+        assert INVALID_DRIVE_KEY not in f"{record.getMessage()} {record.__dict__!r}"
+
+
+def test_unconfigured_drive_starts_silently(caplog: pytest.LogCaptureFixture) -> None:
+    """AC-73: nothing of Drive configured is the normal case of an installation without Drive: no
+    warning at startup."""
+
+    caplog.set_level(logging.INFO, logger="forge.drive")
+    with client_for(create_app(fake_models(), settings=settings_for_tests())):
+        pass
+    assert [r for r in caplog.records if r.name == "forge.drive"] == []
+
+
+@pytest.mark.parametrize("field", DRIVE_POSITIVE_SETTINGS)
+def test_drive_settings_are_validated(field: str) -> None:
+    """Every Drive limit, duration and count is > 0 (pydantic, `gt=0`)."""
+    for value in (0, -1):
+        with pytest.raises(ValidationError, match=field):
+            Settings(_env_file=None, **{field: value})
+
+
+@pytest.mark.parametrize("hour", [-1, 24])
+def test_drive_sync_hour_is_an_hour_of_the_day(hour: int) -> None:
+    with pytest.raises(ValidationError, match="drive_sync_hour"):
+        Settings(_env_file=None, drive_sync_hour=hour)
+    assert Settings(_env_file=None, drive_sync_hour=0).drive_sync_hour == 0
+    assert Settings(_env_file=None, drive_sync_hour=23).drive_sync_hour == 23
+
+
+@pytest.mark.parametrize("timezone", ["Europe/Atlantis", "Paris", "", "../etc/passwd", "UTC+2"])
+def test_drive_timezone_must_be_known_to_zoneinfo(timezone: str) -> None:
+    """FR-18: an unknown timezone is refused at startup (`zoneinfo`, with `tzdata` on Windows)."""
+    with pytest.raises(ValidationError, match="drive_sync_timezone"):
+        Settings(_env_file=None, drive_sync_timezone=timezone)
+    for known in ("Europe/Paris", "UTC", "America/Montreal"):
+        assert Settings(_env_file=None, drive_sync_timezone=known).drive_sync_timezone == known
+
+
+def test_drive_key_is_a_secret() -> None:
+    """D4, FR-5: the encryption key of the Drive tokens is a `SecretStr`, never shown, and masked
+    in the logs by the redaction filter built from the settings."""
+
+    key = drive_key()
+    settings = configured_drive(drive_token_encryption_key=key)
+    assert isinstance(settings.drive_token_encryption_key, SecretStr)
+    assert settings.drive_token_encryption_key.get_secret_value() == key
+    for text in (repr(settings), str(settings), settings.model_dump_json()):
+        assert key not in text
+    redaction = SecretRedactionFilter.from_settings(settings)
+    record = logging.LogRecord("forge.drive", logging.ERROR, __file__, 1, f"key={key}", (), None)
+    redaction.filter(record)
+    assert key not in record.getMessage() and "[redacted]" in record.getMessage()
+
+
+def test_env_example_lists_drive_variables_without_values() -> None:
+    """AC-73, FR-71: every Drive setting and the live test's variables are documented in
+    `.env.example`; the key and the live test's accounts and folder have no value (the key's
+    generation command is given in a comment); the redirect URI is the local one."""
+    for field in DRIVE_SETTINGS:
+        assert env_example_values(field.upper()), f"{field.upper()} is missing from .env.example"
+    for name in LIVE_DRIVE_VARIABLES:
+        assert env_example_values(name), f"{name} is missing from .env.example"
+    assert env_example_values("DRIVE_TOKEN_ENCRYPTION_KEY") == [""]
+    for name in ("LIVE_DRIVE_ACCOUNT_A", "LIVE_DRIVE_ACCOUNT_B", "LIVE_DRIVE_FOLDER_ID"):
+        assert env_example_values(name) == [""], name
+    assert env_example_values("DRIVE_OAUTH_REDIRECT_URI") == [DRIVE_REDIRECT_URI]
+    assert env_example_values("LIVE_DRIVE_RELAY_PORT") == ["8765"]
+    for field, default in DRIVE_DEFAULTS.items():
+        assert env_example_values(field.upper()) == [str(default)], field
+    text = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+    assert "Fernet.generate_key()" in text

@@ -127,6 +127,8 @@ const PERMISSION_LABELS: Readonly<Record<Permission | KnowledgeBasePermission, s
   // Spec 004: the organization's (FR-65), then a base's (FR-5).
   'knowledge_bases:use': 'utiliser les bases de connaissances',
   'knowledge_bases:administer': 'administrer les bases de connaissances',
+  // Spec 006 (FR-55).
+  'drive:connect': 'connecter son Drive',
   'kb:read': 'lire le contenu de la base',
   'kb:write': 'déposer ou supprimer des documents',
   'kb:manage': 'gérer la base et ses membres',

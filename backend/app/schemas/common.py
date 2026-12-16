@@ -24,4 +24,5 @@ Permission = Literal[
     "models:manage",
     "knowledge_bases:use",
     "knowledge_bases:administer",
+    "drive:connect",  # spec 006 (FR-1, FR-55)
 ]

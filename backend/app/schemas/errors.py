@@ -1,6 +1,7 @@
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ExistingDocument(BaseModel):
@@ -18,8 +19,15 @@ class ErrorBody(BaseModel):
     short generic English text that never carries internal details. `existing_document` is only
     present (never null) on `duplicate_content` (spec 004): the interface needs the name of the
     document already in the base.
+
+    Spec 006 (plan « Codes d'erreur nouveaux »), present only when set (never null): `reason`, a
+    value of a closed list that refines the code (the reason of a suspended Drive mount,
+    `drive_mount_suspended`), and `retry_after_seconds`, the whole seconds left before the action
+    is allowed again (`drive_sync_too_soon`).
     """
 
     code: str
     message: str
     existing_document: ExistingDocument | None = None
+    reason: str | None = None
+    retry_after_seconds: Annotated[int, Field(ge=0, strict=True)] | None = None
