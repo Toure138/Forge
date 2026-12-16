@@ -13,7 +13,7 @@ Ce document a deux parties :
 
 État après la spec 004 (bases de connaissances, dépôt sécurisé, indexation locale, RAG v1 avec citations), sur le socle des specs 001 (organisations, connexion Google, rôles, isolation) et 003 (passerelle modèles). Décisions : [ADR-0002](adr/0002-architecture-rag-multi-organisations.md) D1 à D3, D5 à D11 et D15, [ADR-0003](adr/0003-persistance-et-contexte-de-securite.md), [ADR-0004](adr/0004-passerelle-modeles.md), [ADR-0005](adr/0005-ingestion-stockage-et-conversations.md) (**accepté** le 2026-12-10, à la revue de la spec 004). Les diagrammes détaillés sont dans les plans des specs [001](../specs/001-organisations-auth-rbac/plan.md) (connexion, requête dans une organisation, modèle de données), [003](../specs/003-passerelle-modeles/plan.md) (catalogue, décision, journal d'usage) et [004](../specs/004-bases-de-connaissances/plan.md) (graphe RAG, worker, permissions de base, tables et droits).
 
-La spec 004 est implémentée ; ses vérifications avec les vrais modèles (`RUN_MODELS`, `RUN_LIVE`), le passage `RUN_INFRA` et le contrôle manuel au navigateur restent à faire avant sa revue.
+La spec 004 est terminée (`done`, revue approuvée le 2026-12-11) : vérifications avec les vrais modèles (`RUN_MODELS`, `RUN_LIVE`), passage `RUN_INFRA` et contrôle manuel au navigateur faits (T079 à T081). La spec 005 (évaluations du RAG, [ADR-0006](adr/0006-evaluations-rag.md)) est terminée elle aussi (`done`, revue approuvée le 2026-12-16).
 
 ```
 ┌──────────────────────────── frontend (Vite :5173) ─────────────────────────────┐
@@ -291,7 +291,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Accès de support de l'opérateur, suppression d'organisation | D3 | à définir | à faire |
 | Déploiement GCP | D14 | 010 | à faire |
 
-« fait (004) » : le code et ses tests sont sur la branche de la spec 004. Les vérifications avec les vrais modèles (Docling, bge-m3, Claude, modèle local) et la revue de la spec restent à faire (tâches T079 à T081 de la spec 004).
+« fait (004) » et « fait (005) » : le code, ses tests, les vérifications avec les vrais modèles et la revue de la spec sont faits ; les deux specs attendent leur fusion dans `main` (branches `feat/004-bases-de-connaissances` et `feat/005-evaluations-rag`).
 
 ## Ce qui va changer dans le socle actuel
 
