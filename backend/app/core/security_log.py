@@ -137,6 +137,18 @@ REDACTED: Final = "[redacted]"
 REDACTED_LOGGERS: Final = ("forge.agents", "forge.security", "forge.drive")
 
 
+# The HTTP clients: at INFO, `httpx` writes the full address of each request (spec 006: with the
+# identifiers of Drive files and folders), and `httpcore` its steps at DEBUG.
+HTTP_CLIENT_LOGGERS: Final = ("httpx", "httpcore")
+
+
+def hide_request_addresses() -> None:
+    """Keep only the warnings of the HTTP clients, whatever the level of the other logs (spec 006,
+    FR-58). Called by the API and by the worker when they start."""
+    for name in HTTP_CLIENT_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 class SecretRedactionFilter(logging.Filter):
     """Replace each of `secrets` by `[redacted]` in a record: its message, its arguments (an
     argument that is not a string, e.g. an exception, is replaced by its redacted text when that

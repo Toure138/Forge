@@ -32,7 +32,11 @@ from app.core.config import Settings, get_settings
 from app.core.errors import add_error_handlers
 from app.core.llm import PLATFORM_CATALOG, Catalog, get_chat_model
 from app.core.llm.factory import ModelFactory
-from app.core.security_log import RedactQueryFilter, install_secret_redaction
+from app.core.security_log import (
+    RedactQueryFilter,
+    hide_request_addresses,
+    install_secret_redaction,
+)
 from app.db.engine import create_engine
 from app.drive.log import warn_if_drive_unavailable
 from app.drive.transport import GoogleOnlyTransport
@@ -103,6 +107,7 @@ def create_app(
         # At startup, not at import: `app = create_app()` must import with any `.env`.
         validate_platform_default_model(catalog, settings)
         install_access_log_redaction()
+        hide_request_addresses()
         install_secret_redaction(settings)  # spec 003, FR-27: no key in our logs
         warn_if_drive_unavailable(settings)  # spec 006, FR-6: never fails the startup
         # Spec 004 (plan P3): the staging files of uploads cut short by a stop, older than an hour.

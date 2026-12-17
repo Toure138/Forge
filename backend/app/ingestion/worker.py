@@ -67,6 +67,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.aio import ensure_selector_event_loop, selector_loop_factory
 from app.core.clock import Clock, SystemClock
 from app.core.config import Settings, get_settings
+from app.core.security_log import hide_request_addresses
 from app.db import tables
 from app.db.context import worker_transaction
 from app.db.engine import create_engine
@@ -824,6 +825,7 @@ def main(settings: Settings | None = None) -> int:
             file=sys.stderr,
         )
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    hide_request_addresses()
     try:
         return asyncio.run(serve(settings, embedder=embedder), loop_factory=selector_loop_factory)
     except KeyboardInterrupt:

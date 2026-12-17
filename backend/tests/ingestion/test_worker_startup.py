@@ -11,12 +11,14 @@ the client of the embedding service, with bge-m3's local tokenizer to count toke
 
 import ast
 import json
+import logging
 import os
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from app.core.aio import selector_loop_factory
@@ -173,6 +175,27 @@ def test_worker_main_uses_embedding_client_and_never_imports_torch(
     error = capsys.readouterr().err
     assert DOWNLOAD_COMMAND in error
     assert "Traceback" not in error
+
+
+def test_worker_never_logs_the_address_of_a_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Spec 006 (plan « Journaux », FR-58): the worker logs at INFO, the level at which `httpx`
+    writes the full address of each request, with the identifiers of Drive files: not its logs."""
+    root = tmp_path / "models"
+    write_t001_layout(root)
+    _write_tokenizer(model_dir(settings_for_tests(local_models_dir=root)))
+    for name in ("httpx", "httpcore"):
+        monkeypatch.setattr(logging.getLogger(name), "level", logging.NOTSET)
+        logging.getLogger(name).manager._clear_cache()  # type: ignore[attr-defined]
+    monkeypatch.setattr(worker_module.asyncio, "run", lambda coroutine, **_: coroutine.close() or 0)
+    caplog.set_level(logging.INFO)  # what `basicConfig` sets in the worker's own process
+
+    assert worker_module.main(settings_for_tests(local_models_dir=root)) == 0
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200))) as http:
+        http.get("https://www.googleapis.com/drive/v3/files/IDENTIFIANT-ZORGLUB?q=parents")
+
+    assert "ZORGLUB" not in caplog.text and "googleapis" not in caplog.text
 
 
 def test_worker_warns_without_embedding_service_key(
