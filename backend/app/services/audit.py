@@ -34,6 +34,19 @@ if TYPE_CHECKING:
 AUDIT_ACTIONS: Final = frozenset(get_args(AuditAction))
 AUDIT_OUTCOMES: Final = frozenset(get_args(AuditOutcome))
 AUDIT_TARGET_TYPES: Final = frozenset(get_args(AuditTargetType))
+# What Drive did for a question (spec 006, FR-57), kept in the usage entries for the operator of the
+# platform only: no reader of the organization's log ever gets it, since it would tell who
+# connected their Drive (FR-54), or that documents were left out (FR-42).
+OPERATOR_ONLY_DETAILS: Final = frozenset(
+    {
+        "drive_passages",
+        "drive_prefiltered",
+        "drive_excluded_live",
+        "drive_checks",
+        "drive_checks_ms",
+        "drive_connection",
+    }
+)
 
 
 def check_details(details: Mapping[str, AuditDetailValue] | None) -> dict[str, AuditDetailValue]:
@@ -215,7 +228,8 @@ async def list_events(
     db: "RequestDb", *, limit: int, before_id: int | None = None
 ) -> tuple[list[AuditEntry], int | None]:
     """A page of the active organization's audit log, newest first: up to `limit` entries older
-    than `before_id`, and the `before_id` of the next page (None on the last one)."""
+    than `before_id`, and the `before_id` of the next page (None on the last one). Without
+    `OPERATOR_ONLY_DETAILS`."""
     if db.organization_id is None:
         raise RuntimeError("reading the audit log needs an active organization (set_organization)")
     a, u = tables.audit_events, tables.users
@@ -254,7 +268,7 @@ async def list_events(
             target_type=row.target_type,
             target_id=row.target_id,
             outcome=row.outcome,
-            details=row.details,
+            details={k: v for k, v in row.details.items() if k not in OPERATOR_ONLY_DETAILS},
             subject_user_id=subject,
             subject_name=None if subject is None else names.get(subject),
         )

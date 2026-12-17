@@ -25,7 +25,6 @@ from urllib.parse import quote
 import httpx
 from fastapi.testclient import TestClient
 
-from tests.api.test_search import NO_DRIVE
 from tests.db.conftest import DEFAULT_MODEL_ID
 from tests.factories import Person, World
 from tests.fakes import files
@@ -342,14 +341,12 @@ def test_usage_log_for_rag_and_search_without_content(kb_world: World) -> None:
         "citations_kept": 1,
         "citations_removed": 1,
         "outcome": "answered",
-        **NO_DRIVE,
     }
     [search] = usage_items(response, "knowledge_base.search")
     assert (search["actor"], search["outcome"]) == (eve_actor, "success")
     assert {k: v for k, v in search["details"].items() if k != "document_ids"} == {
         "knowledge_base_ids": kb,
         "passages": 2,
-        **NO_DRIVE,
     }
     assert sorted(search["details"]["document_ids"].split(",")) == sorted(
         [str(near.id), str(far.id)]

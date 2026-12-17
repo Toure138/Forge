@@ -533,32 +533,20 @@ describe('AuditLogPanel (spec 004)', () => {
     expect(table()).not.toHaveTextContent(CANARY_TEXT)
   })
 
-  it.each([
-    ['usable', 'utilisable ou non nécessaire'],
-    ['not_connected', 'non connectée'],
-    ['reconnect_required', 'à renouveler'],
-    ['unavailable', 'Drive non disponible sur cette installation'],
-  ])("journal d'usage : champs Drive en français, aucune clé brute [%s]", (connection, label) => {
+  it("journal d'usage : aucune information Drive affichée, même reçue", () => {
     const drive = {
       drive_passages: 2,
       drive_prefiltered: 3,
       drive_excluded_live: 1,
       drive_checks: 4,
       drive_checks_ms: 420,
-      drive_connection: connection,
+      drive_connection: 'usable',
     }
-    const expected = [
-      'Passages venus de Drive : 2',
-      'Documents Drive écartés par les droits copiés : 3',
-      'Documents Drive écartés par la vérification en direct : 1',
-      'Vérifications dans Drive : 4 (420 ms)',
-      `Connexion Drive de la personne : ${label}`,
-    ]
     for (const action of ['agent.run', 'knowledge_base.search'] as const) {
       const lines = detailLines(
         event(63, { action, target_type: null, target_id: null, details: { passages: 6, ...drive } }),
       )
-      expect(lines).toEqual(['Passages : 6', ...expected])
+      expect(lines).toEqual(['Passages : 6'])
     }
   })
 

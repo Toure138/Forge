@@ -14,6 +14,7 @@ from langchain_core.exceptions import ModelConnectionError
 from langchain_core.messages import AIMessage
 
 from app.auth.sessions import SESSION_COOKIE
+from app.services import audit
 from tests.api.test_conversations import sse_events
 from tests.api.test_model_choice import CLAUDE_REF, INJECTION, answer, run
 from tests.api.test_model_rules import CLAUDE, GEMINI, OPENAI, set_rules
@@ -227,9 +228,10 @@ async def test_interrupted_stream_is_logged(world: World) -> None:
 
 def test_rag_and_search_usage_count_drive_checks(drive_world: World) -> None:
     """AC-60, FR-57: a RAG run and a direct search of Eve, which gave Drive passages and left Drive
-    documents out (one by the filter of the SQL, one by Google): Bob, Admin, reads for each the
-    Drive passages given, the documents left out by each, the checks and their time, and whether
-    Eve's connection was usable; no name, path, question nor text."""
+    documents out (one by the filter of the SQL, one by Google): each entry holds, for the operator
+    of the platform, the Drive passages given, the documents left out by each, the checks and
+    their time, and whether Eve's connection was usable; no name, path, question nor text. The
+    organization's log gives none of it, to Bob (Admin) nor to Alice (Owner) (FR-42, FR-54)."""
     from tests.api.test_drive_intersection import QUESTION, index_drive, nobody_file
 
     world = drive_world
@@ -254,13 +256,8 @@ def test_rag_and_search_usage_count_drive_checks(drive_world: World) -> None:
     )
 
     assert (ran.status_code, searched.status_code) == (200, 200)
-    page = world.client_as(world.bob, world.acme).get("/api/organization/audit")
-    assert page.status_code == 200, page.text
-    entries = {
-        e["action"]: e["details"]
-        for e in page.json()["items"]
-        if e["action"] in ("agent.run", "knowledge_base.search")
-    }
+    runs = ("agent.run", "knowledge_base.search")
+    entries = {e["action"]: e["details"] for e in world.audit(world.acme) if e["action"] in runs}
     rag_checks = {"drive_checks": 3, "drive_checks_ms": 300}
     search_checks = {"drive_checks": 0, "drive_checks_ms": 0}  # the answers of the RAG run, kept
     for action, checks in (("agent.run", rag_checks), ("knowledge_base.search", search_checks)):
@@ -272,6 +269,15 @@ def test_rag_and_search_usage_count_drive_checks(drive_world: World) -> None:
             **checks,
             "drive_connection": "usable",
         }, action
-    written = page.text
+        assert {k for k in details if k.startswith("drive_")} == audit.OPERATOR_ONLY_DETAILS
+    for reader in (world.bob, world.alice):
+        page = world.client_as(reader, world.acme).get("/api/organization/audit")
+        assert page.status_code == 200, page.text
+        shown = {e["action"]: e["details"] for e in page.json()["items"] if e["action"] in runs}
+        assert shown == {
+            action: {k: v for k, v in details.items() if not k.startswith("drive_")}
+            for action, details in entries.items()
+        }
+    written = json.dumps([*entries.values()], default=str) + page.text
     for word in ("ZORGLUB", "Direction", "Contrats partagés", "Contrat-cadre", QUESTION):
         assert word not in written
