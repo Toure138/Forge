@@ -440,7 +440,7 @@
 |---|---|---|
 | Outil d'observabilité (Langfuse auto-hébergé ou LangSmith) | Il dépend du besoin réel des évaluations. LangSmith en SaaS ferait sortir le contenu des documents. | spec Évaluations |
 | Plein texte Postgres ou vecteurs creux bge-m3 | À trancher **par la mesure**, pas par l'intuition | spec Recherche hybride |
-| Scope Drive (lecture complète ou `drive.file`) | Il dépend des règles Google en vigueur et du public visé | spec Drive |
+| Scope Drive (lecture complète ou `drive.file`) | Il dépend des règles Google en vigueur et du public visé | spec Drive : `drive.readonly` en mode test ([ADR-0007](0007-connecteur-drive-scope-exports-lien.md), proposé) |
 | Résumés contextuels générés par LLM | Ils ont un coût et un gain à mesurer | spec Recherche hybride |
 | Agent de synchro sur le poste local | Le dépôt couvre le besoin. À faire seulement si un client refuse Drive. | spec dédiée, si besoin |
 | Droits par document à l'intérieur d'une base | Trop fin pour démarrer. Les droits par base suffisent tant qu'aucun cas réel ne l'exige. | spec dédiée, si besoin |

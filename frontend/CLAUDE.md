@@ -6,7 +6,7 @@ React 19 · TypeScript (strict) · Vite 8 · Tailwind v4 · Vitest + Testing Lib
 ```
 src/
 ├── App.tsx                       coquille : AuthProvider → LoginPage | NoOrganizationScreen | zone d'organisation
-│                                 (sélecteur, onglets Chat · Bases de connaissances · Membres · Journal · Modèles ·
+│                                 (sélecteur, onglets Chat · Bases de connaissances · Mon Drive · Membres · Journal · Modèles ·
 │                                 Organisation selon les permissions ; Bases exige knowledge_bases:use, Modèles
 │                                 models:manage), zone remontée avec key={organisation active}
 ├── lib/api.ts                    client typé du backend (miroir exact de backend/app/schemas) : request() (JSON, corps brut,
@@ -19,6 +19,8 @@ src/
 │                                 formatContextWindow, modelRefLabel (« Gemini 3.5 Flash · Google »)
 ├── lib/knowledgeBases.ts         libellés des niveaux, rôles de base, statuts, raisons d'erreur, issues, formats (Record
 │                                 exhaustifs) ; ACCEPTED_EXTENSIONS, ACCEPT_ATTRIBUTE, isAcceptedFileName, formatAddress
+├── lib/drive.ts                  libellés Drive (spec 006), formatDrivePath, isDriveId, driveOpenUrl (seul lien construit
+│                                 depuis une donnée de Drive), parseFolderInput ; lib/driveNavigation.ts (aller à « Mon Drive »)
 ├── lib/roles.ts                  libellés des rôles, canManageRole, manageableRoles (miroir d'authz.py, affichage seulement)
 ├── lib/format.ts                 dates, formatBytes
 ├── lib/leaveGuard.ts             useLeaveGuard(active) (beforeunload + signal aux portées englobantes),
@@ -37,6 +39,8 @@ src/
 │                                 KnowledgeBaseView (une base, blocs selon ses permissions kb:*), useDocuments + DocumentList,
 │                                 useUpload + UploadZone, useKbMembers + MembersSection (membres et niveau),
 │                                 useSearch + SearchPanel (recherche directe), LeaveUploadsDialog (« Dépôts en cours »)
+├── features/drive/               useDriveConnection + MyDrivePanel (« Mon Drive »), useDriveResult (retour `?drive=`),
+│                                 OpenInDrive, DriveNoticeBanner, ConfirmDialog, DriveErrorAlert
 ├── features/chat/                useAgents, useChat (messages user / assistant / rag), ChatPanel (liste des agents ; parcours
 │                                 assistant, ou RagConversation pour rag, dans ConversationLayout), useUsableModels,
 │                                 ModelPicker, KnowledgeBasePicker, AnswerText, Citations, useCitationViewer
@@ -82,6 +86,14 @@ En dev, Vite redirige `/api/*` vers `http://localhost:8000` (`vite.config.ts`). 
 - **Focus des citations** (T085) : un marqueur `[n]` ouvre la citation et place le focus sur son titre « Citation n » (`tabIndex={-1}`, `useCitationViewer.titleRef`) ; la fermer (bouton « Fermer », Échap, ou son bouton dans la liste) rend le focus au contrôle qui l'a ouverte (`open(n, { returnTo, moveFocus })`). Ouverte depuis la liste, le focus reste sur le bouton de la liste.
 - **Règle du `final` absent** : le texte diffusé par `token` est un **brouillon** non vérifié (avec ses marqueurs). `final` le remplace toujours. Un flux qui se termine sans `final` valide (erreur, événement mal formé ou absent) passe le message à `failed` : le brouillon est effacé et `agent_error` s'affiche (ou le code de l'`error` reçu). Un `final` reçu sans `metadata` valide est ignoré (ses citations ne pourraient pas s'ouvrir).
 - **Journal** (`auditFormat.ts`) : un libellé par action, exhaustif sur `AuditAction` (`ACTION_LABELS`, sans clé brute). `detailLines(event)` reçoit l'entrée entière (action, cible, détails) : rôles de base pour `knowledge_base.*` et `kb_member.*`, rôles d'organisation sinon ; niveaux, permissions de base, modèles permis pour le confidentiel, journal d'usage, motifs fermés des refus. **Entrée de document** (`document.*`) : seules les clés `document_id`, `knowledge_base_id`, `media_type`, `size_bytes` et `reason` sont lues, toute autre clé est ignorée, quelle qu'elle soit (aucun nom de fichier ne peut s'afficher). Seule `knowledge_base.admin_access` est mise en évidence (`isHighlighted`). **Personne concernée** (T087) : `AuditEvent.subject` (`{user_id, name}`, même forme que `actor`, nom seul) nomme la personne de `details.user_id` (« Personne concernée : nom ») ou la cible d'une entrée `member` (« Membre nom », identifiant complet en `title`), seulement si son `user_id` est bien cet identifiant ; `name` nul ou `subject` absent : l'identifiant reste. Jamais lu pour une entrée `document.*`. Texte React.
+
+## Connecteur Drive (spec 006, ADR-0007)
+- **Un seul lien** construit depuis une donnée de Drive : « Ouvrir dans Drive » (`OpenInDrive`). Le serveur vérifie l'accès et rend un identifiant ; `driveOpenUrl` le valide et le pose sur l'adresse fixe de Drive ; `target="_blank"`, `rel="noopener noreferrer"`, `referrerPolicy="no-referrer"`. Un identifiant mal formé ne donne aucun lien.
+- **Texte brut** : noms, chemins et adresses venus de Google sont du texte React.
+- **Aucun oracle** : ne jamais dire ni laisser deviner qu'un fichier est exclu, même devant une liste vide. Le seul avertissement est `DriveNoticeBanner`, une raison fermée indépendante de la question.
+- **Mon Drive** appartient à la personne, pas à l'organisation : l'onglet demande `drive:connect`, ou une connexion restante à couper. La connexion à Google se fait par un `POST`, puis la navigation vers l'adresse fixe `/api/drive/authorize`, jamais vers une adresse reçue.
+- **Fichiers d'un branchement** : demandés seulement au clic (une page coûte jusqu'à 20 vérifications chez Google).
+- **Journal** : les champs `drive_*` d'une entrée d'usage ne sont jamais affichés (`OPERATOR_ONLY_DETAILS`).
 
 ## Règles
 - `pnpm add` uniquement. Pas de routeur ni de bibliothèque de cache de requêtes : hooks et contexte suffisent (constitution VII).

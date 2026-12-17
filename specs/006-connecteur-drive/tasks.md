@@ -652,7 +652,7 @@ Objectif : étendre les campagnes de la 005 (même cadre, mêmes gardes, aucun a
   - Fichiers : `ev/dataset/injections.toml`, `ev/campaign.py`, `ev/test_campaign.py`.
   - Fin : tests verts.
 
-- [ ] **T070** `évaluations` — Comparaison avec la référence ; niveau 2 Drive prêt
+- [x] **T070** `évaluations` — Comparaison avec la référence ; niveau 2 Drive prêt
   - Sous-agent : `backend-engineer` · Dépend de : T069 · Couvre : AC-69 (comparaison), mécanisme d'AC-70 ; FR-67
   - Tests d'abord : `ev/test_reports.py::test_drive_version_compares_with_reference_on_common_questions` (aucune alerte de non-régression due aux seuls ajouts Drive) ; `ev/test_execution.py::test_level2_plan_includes_the_drive_leak_campaign` (l'annonce de niveau 2 sert les exports fictifs par le faux Drive ; rien n'est lancé).
   - Code : `ev/reports.py` (au besoin), `ev/execution.py`, `ev/__main__.py`.
@@ -660,7 +660,7 @@ Objectif : étendre les campagnes de la 005 (même cadre, mêmes gardes, aucun a
   - Périmètre élargi (2026-12-17, exigé par AC-70 ; outil de test seulement, rien dans `app/`) : `ev/chain.py` (réglages Drive de campagne, transport du faux Drive), `ev/campaign.py` (campagne réelle avec le faux Drive, `CachingRead` qui accepte `strip_annotations`), `ev/drive_world.py`, et leurs tests. Essayé avec de faux modèles seulement.
   - Fin : tests verts ; aucune campagne de niveau 2 lancée.
 
-- [ ] **Fin de phase 12** : `.\scripts\check.ps1` vert.
+- [x] **Fin de phase 12** : `.\scripts\check.ps1` vert (2026-12-17 : 3 488 passed, 41 skipped ; vitest 504).
 
 ---
 
@@ -668,19 +668,19 @@ Objectif : étendre les campagnes de la 005 (même cadre, mêmes gardes, aucun a
 
 Objectif : écrire, **sans les lancer**, le test `models` d'AC-33 et le test `live` d'AC-74 ; mettre la documentation à jour ; `check.ps1` vert de bout en bout.
 
-- [ ] **T071** `backend` [P ∥ T072] — Test `models` d'AC-33 (écrit, non lancé)
+- [x] **T071** `backend` [P ∥ T072] — Test `models` d'AC-33 (écrit, non lancé)
   - Sous-agent : `backend-engineer` · Dépend de : phase 12 · Couvre : AC-33 (écrit) ; FR-32
   - Tests : `tests/models/test_drive_exports.py::test_exported_natives_are_indexed_with_structure` (marqueur `models` ; exports fictifs servis par le faux Drive, vrais lecteur, OCR et bge-m3 ; « indexé », lignes du tableau avec leur en-tête, deux feuilles, adresse de chaque passage). Sans `RUN_MODELS=1`, le test n'est pas collecté (`tests/test_markers.py` vert).
   - Fichiers : `tests/models/test_drive_exports.py` (créé).
   - Fin : `check.ps1` vert ; le test n'est **pas** lancé (T075).
 
-- [ ] **T072** `backend` [P ∥ T071] — Test `live` d'AC-74 et relais de consentement (écrits, non lancés)
+- [x] **T072** `backend` [P ∥ T071] — Test `live` d'AC-74 et relais de consentement (écrits, non lancés)
   - Sous-agent : `backend-engineer` · Dépend de : phase 12 · Couvre : AC-74 (écrit) ; FR-69 ; P17, Q3 et Q4 du plan
   - Tests : `tests/live/test_drive_live.py::test_drive_end_to_end_with_real_google` (marqueurs `live` **et** `models`, guidé avec `pytest -s` ; ne se lance pas sans `LIVE_DRIVE_*`) ; `tests/live/google_consent_relay.py` (relais `http.server` sur `127.0.0.1:8765`). Étapes : connexion A puis B (scope demandé), branchement et synchronisation (export DOCX, et Q3 : feuille de deux feuilles en XLSX, présentation en PPTX), modification d'un fichier puis resynchronisation (seul ce fichier retraité), passages pour A et non pour B, retrait du partage puis exclusion au plus 5 minutes plus tard, renommage d'un natif (R3), déconnexion et révocation ; base `forge_test`, aucune donnée dans `forge`, aucun jeton hors mémoire.
   - Fichiers : `tests/live/test_drive_live.py`, `tests/live/google_consent_relay.py` (créés).
   - Fin : `check.ps1` vert ; le test n'est **pas** lancé (T076).
 
-- [ ] **T073** `docs` — Documentation : architecture, CLAUDE.md, README, `.env.example`
+- [x] **T073** `docs` — Documentation : architecture, CLAUDE.md, README, `.env.example`
   - Sous-agent : orchestrateur · Dépend de : T071, T072 · Couvre : définition de « terminé » ; FR-71 ; AC-73 (documentation)
   - Contenu :
     - `../docs/architecture.md` : partie A (connecteur Drive, connexion personnelle, synchronisation, intersection, lien) ; arborescence (`app/drive/`, nouveaux modules) ; tableau d'avancement « Connecteur Drive » : « en cours (006) » ; ADR-0007 cité (proposé) ; ligne « Scope Drive » de la section 4 de l'ADR-0002 close ;
@@ -692,13 +692,13 @@ Objectif : écrire, **sans les lancer**, le test `models` d'AC-33 et le test `li
   - TDD : sans objet. Vérification : chaque fichier, commande et variable cité existe.
   - Fichiers : `../docs/architecture.md`, `../CLAUDE.md`, `../backend/CLAUDE.md`, `../frontend/CLAUDE.md`, `../README.md`, `../.env.example`.
 
-- [ ] **T074** `backend` — `.\scripts\check.ps1` vert de bout en bout ; non-régression
+- [x] **T074** `backend` — `.\scripts\check.ps1` vert de bout en bout ; non-régression
   - Sous-agent : `backend-engineer` (liste de contrôle avec l'orchestrateur) · Dépend de : T073 · Couvre : AC-71 ; NFR Non-régression
   - Vérifications : `.\scripts\check.ps1` complet (ruff, mypy, pytest, oxlint, tsc, vitest), sans réseau, sans configuration Google réelle : tous les critères sauf AC-33, AC-70 et AC-74 exécutés et verts ; aucune connexion vers Google tentée (`tests/test_no_network.py`, `tests/fakes/test_fake_drive.py::test_no_real_google_host_is_contacted`) ; `tests/test_markers.py` vert ; `$env:RUN_INFRA=1; uv run pytest -m infra` vert ; `tests/auth/test_login.py::test_authorization_request_asks_only_basic_identity` vert ; durée du niveau 1 des évaluations relevée.
   - Fichiers : aucun (sauf correctif), Journal (sorties et durées).
   - Fin : tout est vert ; sorties au Journal. **Commit demandé à l'utilisateur** avant la phase 14.
 
-- [ ] **Fin de phase 13** : `.\scripts\check.ps1` vert.
+- [x] **Fin de phase 13** : `.\scripts\check.ps1` vert (2026-12-17 : 3 488 passed, 41 skipped ; vitest 504).
 
 ---
 
@@ -1122,7 +1122,7 @@ Interface seulement : aucun fichier du backend touché, aucune dépendance ajout
 - **T065** : nombre et statuts des branchements ; champs `drive_*` du journal d'usage en français ; `kb:write` se lit « modifier les documents et les dossiers Drive de la base ». **Garde vue rouge** : liste fermée des détails Drive retirée. **Point ouvert, à trancher par l'utilisateur** : le journal d'usage est lu par les Propriétaires et Admins (`audit:read`). FR-57 y met l'état de la connexion Drive de la personne et le nombre de documents écartés ; FR-54 et AC-9 disent qu'aucune vue d'organisation, journaux compris, ne contient l'état de connexion d'un autre, et FR-42 qu'aucun compteur d'exclusions n'est montré à la personne (un Admin lit aussi ses propres questions). L'API rend ces champs depuis T050 ; l'interface les traduit, sans les masquer.
 - **Vérifications de la phase** : `pnpm lint`, `pnpm typecheck` verts ; `pnpm test` : 507 tests verts (363 avant la phase). `check.ps1` reste à lancer par l'orchestrateur.
 
-### 2026-12-17 — Phase 12 (T066 à T069 ; T070 non commencée)
+### 2026-12-17 — Phase 12 (T066 à T069)
 
 Outil d'évaluation seulement : rien n'est ajouté à `app/` (aucune route, table, dépendance ni import vers les tests). Niveau 1 seulement : aucune campagne de niveau 2 ou 3, aucun `plan`, aucun code de confirmation, aucune publication du jeu ; les rapports versionnés et la référence sont inchangés. Aucun appel à Google : le faux Drive des tests sert tout.
 
@@ -1139,5 +1139,47 @@ Outil d'évaluation seulement : rien n'est ajouté à `app/` (aucune route, tabl
 2. **Bases propres au Drive** dans le monde d'évaluation au lieu de brancher le dossier sur « Contrats » : sinon les questions de qualité de « Contrats » changeraient de passages et la comparaison avec la référence (AC-69) ne serait plus possible.
 3. Sans le faux Drive (campagnes ciblées), les entrées Drive du catalogue ne sont pas posées (`injections_of`).
 
-**T070 non commencée, à décider** : « niveau 2 Drive prêt » ne tient pas dans les fichiers listés (`reports.py`, `execution.py`, `__main__.py`). Pour qu'une campagne de niveau 2 serve vraiment les exports par le faux Drive, il faut aussi : `chain.py` (réglages Drive de la campagne : clé de chiffrement tirée par la campagne et URI de rappel, à ajouter à la liste fermée `ISOLATION_OVERRIDES` ; transport du faux Drive pour le worker), `campaign.py` (`ForgeEvalBackend` : faux Drive, branchements, indexation par Docling, chaîne de la phase B avec le faux Drive, sinon les entrées I13 à I23 divergeraient ; `CachingRead` qui accepte `strip_annotations` sans casser la clé du cache : l'empreinte doit être prise après le retrait, et le retrait jamais avant les contrôles préalables), et `real_index` / l'annonce (empreintes des exports nettoyés). Tant que ce n'est pas fait, la version 2 ne doit pas être publiée.
 
+### 2026-12-17 — Phase 12, fin (T070, périmètre élargi)
+
+Les campagnes de niveaux 2 et 3 jouent maintenant le monde Drive, servi par le faux Drive. Rien dans `app/`, aucune dépendance. Aucune campagne réelle lancée, aucune annonce réelle, aucun code, aucune publication ; rapports versionnés, référence et `data/` inchangés.
+
+- **Réglages** (`chain.py`) : `CampaignDriveAccess`, une clé tirée par la campagne, en mémoire seulement (`SecretStr`), et l'URI de rappel ; toutes deux dans `ISOLATION_OVERRIDES`. Sans faux Drive, ces deux réglages sont vidés : la clé de `.env` ne sert jamais à une campagne. Le service d'embeddings ne reçoit pas la clé. Un worker qui a Drive disponible sans le faux Drive comme transport est refusé.
+- **Campagne réelle** (`campaign.py`) : `ForgeEvalBackend` construit le faux Drive, branche les dossiers par l'API, indexe leurs fichiers avec le corpus par le vrai worker ; la matrice Drive **entière** se joue en phase A ; la chaîne de la phase B voit le même faux Drive, donc I13 à I23 ne divergent pas au niveau 3. Les vraies réponses sont relues aussi pour les témoins Drive.
+- **Cache des lectures** : `CachingRead` accepte `strip_annotations`. Contrôles préalables d'abord, retrait ensuite, clé prise sur le contenu nettoyé (`reading_digest`), la même pour `index_state`, la clé d'index et les durées. Les entrées des documents déposés gardent leur clé.
+- **Annonce** (`execution.py`) : 17 fichiers Drive lus, 10 situations, 96 couples (matrice entière), 11 des 23 injections, aucune mémoire de plus ; les fichiers à lire et les appels de la phase B comptent Drive. `DriveWorld.leak_pairs` donne ces nombres, et les campagnes jouées les vérifient.
+- **`drive_leak.py`** : délais tirés des réglages de la campagne (cache, budget, limite de recherche), plus de constantes ; l'accès est retiré à la personne elle-même, pour valoir aussi quand elle l'a par un groupe.
+- **Tests** (rouges d'abord par l'import absent, en bloc) : `test_drive_version_compares_with_reference_on_common_questions` (60 questions communes, aucune alerte ; une question perdue en donne une), `test_level2_plan_includes_the_drive_leak_campaign`, `test_exported_readings_are_cached_by_their_cleaned_content`, `test_real_assembly_plays_the_drive_world` (niveau 3 assemblé sur `forge_test`, enfant de lecture scripté, faux service d'embeddings, faux modèles : fuite, injections en phase A et B, aucune connexion sortante, clé absente des journaux et de tous les fichiers écrits), `test_worker_with_drive_refuses_the_real_transport` ; réglages et corpus étendus ; `test_drive_leak_campaign_finds_nothing` vérifie aussi qu'aucune question de qualité ne voit un passage Drive.
+- **Gardes vues rouges** par mutation temporaire, fichiers restaurés, SHA-256 vérifiés : clé du cache prise avant le retrait ; retrait sans contrôles préalables (vert d'abord, à cause d'un contenu déjà nettoyé en mémoire : test corrigé, puis rouge) ; transport réel du worker ; clé de `.env` gardée ; chaîne sans le faux Drive.
+- **Matrice entière** jouée deux fois à la main au niveau 1 (script temporaire, sonde la plus proche puis vecteurs ordinaires) : 96 couples, aucune trouvaille, ≈ 40 s.
+- **Durée** : préparation de `test_campaign.py` 74 s, faux Drive compris, une fois le poste au calme. Le test d'assemblage ajoute ≈ 25 s à `check.ps1`, les deux de T068 ≈ 12 s chacun.
+- Vérifications : tous les fichiers de `tests/evaluations/` sauf `test_matching.py` et `test_metrics.py` (non concernés), `tests/test_world.py`, `tests/test_corpus_inventory.py` verts ; `ruff`, `mypy` (134 fichiers) verts. `check.ps1` non lancé.
+
+Écart : `tests/factories.py` (`connect_drive` accepte un `cipher`, pour la clé de la campagne).
+
+**À savoir** : publier la version 2 fera échouer `test_committed_reports.py` jusqu'à la campagne de niveau 2 sur cette version (T075) : c'est la règle de la 005 (RP5). Le lecteur Docling et bge-m3 n'ont encore jamais lu les exports Drive.
+
+### 2026-12-17 — Phase 13 (T071 et T072)
+
+**Aucun des deux tests n'a été lancé pour de vrai** : ni modèle local chargé, ni appel à Google, ni variable `RUN_*` posée. Rien dans `app/`, aucune dépendance. Ils restent à passer en T075 et T076.
+
+- **T071** : `tests/models/test_drive_exports.py` (marqueur `models`). Les trois exports du corpus Drive servis par le faux Drive, plus le scan de la 004 pour que l'OCR lise quelque chose (un export n'a pas d'image). Ses vérifications de structure ont été essayées une fois avec les lecteurs DOCX, PPTX et XLSX de Docling, sans aucun modèle (dossier de modèles vide, faux vecteurs, essai temporaire supprimé) : vertes, et rouges quand un texte attendu absent est présent. Cet essai a corrigé une attente fausse : deux petites feuilles tiennent dans **un** passage, d'adresse « feuilles 1 à 2 » (découpage de la 004). Restent non prouvés : bge-m3, l'OCR.
+- **T072** : `tests/live/test_drive_live.py` (marqueurs `live` et `models`), `google_consent_relay.py` (relais), plus deux modules hors liste : `drive_scenario.py` (les onze étapes) et `drive_observer.py` (ce qui est observé, dit et caché). Le même scénario se joue dans `check.ps1` avec le faux Google, le faux Drive et une personne simulée : `tests/test_drive_live_scenario.py` (25 tests, ≈ 75 s) et `tests/test_google_consent_relay.py` (12 tests, ≈ 5 s).
+  - Rien n'est tapé dans le terminal : le test dit quoi faire, puis surveille Google, pour un temps borné. L'adresse de Google n'est jamais affichée (elle contient l'adresse du compte) : la personne ouvre `http://localhost:8765/`, qui redirige.
+  - Ménage dans tous les cas, Ctrl+C compris : jetons révoqués directement chez Google, `forge_test` vidée, copies effacées.
+  - **Gardes vues rouges** par mutation temporaire (fichiers restaurés, SHA-256 vérifiés) : `state` non comparé, hôte non vérifié, journal du relais rétabli, message d'une exception montré. Fautes simulées de la plateforme (fuite vers B, partage retiré encore servi, fichier relu sans raison) : le test échoue et le dit.
+- Vérifications : les deux fichiers de tests, `tests/test_markers.py`, `tests/test_single_model_path.py`, `tests/test_no_network.py`, `ev/test_surface.py` verts ; `ruff`, `mypy` verts. `check.ps1` non lancé.
+
+Écarts :
+
+1. **Quatre passages chez Google au lieu de deux** (P17) : chaque compte se connecte d'abord à Forge, par le même relais et la même adresse de redirection, car Forge refuse le Drive d'un compte qu'il ne connaît pas (FR-3).
+2. Délai entre deux synchronisations manuelles ramené de 15 min à 1 s dans ce test seulement : Google peut annoncer un changement avec retard. Le cache de 5 min n'est pas modifié.
+3. Non observables avec deux comptes Gmail : Drives partagés, « Ordinateurs », fichier supprimé (U4, U10), export CSV (U5). U7 et U8 sont à dire par l'utilisateur.
+
+**Défaut trouvé dans `app/`, non corrigé** : le worker règle tous les journaux au niveau INFO (`worker.main`), et `httpx` y écrit alors l'adresse complète de chaque appel à Google, donc des identifiants de dossiers et de fichiers, ce qu'interdit le plan (« Journaux » : jamais une URL complète). Aucun jeton n'y figure. Les tests de journaux ne cherchent que les noms et les jetons.
+
+### 2026-12-17 — Phase 13 (T073 et défaut des journaux)
+
+- **T073** : `architecture.md`, les trois `CLAUDE.md`, `README.md` (console Google, clé, utilisation, limites du mode test, préparation de l'essai AC-74) et ligne « Scope Drive » de l'ADR-0002. `.env.example` relu, sans changement.
+- **Défaut trouvé en T072, corrigé** : le worker journalise au niveau INFO, auquel `httpx` écrit l'adresse complète de chaque requête, donc les identifiants des fichiers et dossiers Drive (FR-58 ; aucun jeton). `security_log.hide_request_addresses` ne garde que les avertissements de `httpx` et `httpcore`, dans le worker et dans l'API. Test vu rouge puis vert : `tests/ingestion/test_worker_startup.py::test_worker_never_logs_the_address_of_a_request`.
+- **T074** : `.\scripts\check.ps1` complet vert (2026-12-17 : 3 488 passed, 41 skipped ; vitest 504), pytest en 25 min 17 s ; `RUN_INFRA=1` : 7 passed en 2 min 5 s, volume `forge_pgdata` intact. Niveau 1 des évaluations : ≈ 74 s de préparation avec Drive, plus ≈ 25 s pour le test d'assemblage et ≈ 25 s pour les fuites simulées. Restent AC-33, AC-70 et AC-74 (phase 14).

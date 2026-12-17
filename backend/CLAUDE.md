@@ -36,6 +36,8 @@ app/
 │                          readable_now, confidential_scope, vue de gestion), documents (dépôt en flux, liste, original, suppression),
 │                          file_checks (signatures, texte, noms), zip_directory, storage (OriginalStore, journal forge.storage),
 │                          search (recherche filtrée dans le SQL, still_citable, embed_question, journal forge.search)
+├── drive/                 spec 006, SEUL accès à Google Drive : oauth.py, tokens.py (TokenCipher, AccessTokens), client.py
+│                          (DriveClient), transport.py (GoogleOnlyTransport), log.py (forge.drive, champs fermés)
 ├── ingestion/             worker.py (python -m app.ingestion.worker, rôle forge_worker), jobs.py (réservation, bail, écriture
 │                          tout ou rien), reader.py (DocumentReader, ParsedDocument, ReadError), reader_process.py (enfant spawn),
 │                          docling_reader.py, archive_limits.py, sentences.py, chunker.py, embedder.py (Embedder, TokenCounter,
@@ -57,7 +59,8 @@ app/
 migrations/                Alembic (env.py synchrone, rôle forge_owner) : 0001 tables, 0002 RLS + droits + SECURITY DEFINER,
                            0003 règles de modèles (organizations) et conversations.model_id, 0004 bases, membres, documents,
                            ingestion_jobs, chunks, confidential_model_ids, app_claim_ingestion_job, 0005 conversation_knowledge_bases,
-                           conversation_messages, checkpoints / checkpoint_blobs / checkpoint_writes
+                           conversation_messages, checkpoints / checkpoint_blobs / checkpoint_writes, 0006 tables Drive et
+                           app_claim_drive_mount, 0007 rôles des titulaires lus par le worker
 tests/
 ├── conftest.py            fixtures pg_owner / pg_app / pg_worker, migrated_db, clean_db, clock, fake_google, world, kb_world,
 │                          member_client(*replies), make_client(*replies) (anonyme), settings_for_tests (TEST_KEYS, les quatre
@@ -148,6 +151,15 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Marqueur `infra`** : posé **test par test** (`@pytest.mark.infra`), jamais au module, dans `tests/infra/test_dev_environment.py` : les lectures statiques de `scripts/dev.ps1` (fenêtres du service et du worker, `-DbOnly`) n'ont pas de marqueur et tournent dans `check.ps1`. `test_only_static_readings_are_unmarked` échoue si un nouveau test n'est ni statique ni marqué.
 - **Corpus** (`tests/corpus/`) : fichiers entièrement fictifs (Acme, Globex, `example.com`), chacun recensé dans `INVENTORY.md` avec son origine (`tests/test_corpus_inventory.py` : fichier non recensé, taille bornée à 2 Mio). Les fichiers sont générés de façon déterministe : `uv run python -m tests.corpus.generate_corpus` (depuis `backend/`) les reproduit octet pour octet dans l'environnement de `uv.lock` ; une montée de version de Pillow, python-docx, python-pptx, openpyxl ou pypdf peut demander de les régénérer (`test_generator_reproduces_the_corpus` donne la commande). `.gitattributes` du corpus garde PDF, PNG et paquets OOXML en `binary`. Les constantes (`TEXT_PDF`, `SCANNED_PDF`, `SCAN_REFERENCE`, `INJECTION_TXT`…) servent aux tests `models` et `live`.
 - **Garde vue rouge** : un test de garde (introspection, analyse de code, isolation déjà assurée par le RLS) se voit d'abord échouer sur un cas synthétique ou par une mutation temporaire du code, restaurée et vérifiée ensuite (empreinte), notée au Journal de la tâche.
+
+## Connecteur Drive (spec 006, ADR-0007)
+- **Hôtes de Google** : nommés seulement sous `app/drive/` et dans `app/auth/google.py` (`tests/test_single_model_path.py::test_only_the_drive_package_calls_google_hosts`). Tout passe par `GoogleOnlyTransport`.
+- **Tables personnelles** : `drive_connections` et `drive_authorization_requests` n'ont pas d'`organization_id` ; RLS forcé sur `app_current_user()`. Troisième catégorie du test `test_every_table_is_global_or_org_protected`, avec les tables globales et celles d'organisation. Aucune requête d'organisation ne les joint.
+- **Jetons** : jeton de rafraîchissement chiffré, jetons d'accès en mémoire du processus seulement. Jamais dans un journal, une réponse ni une exception.
+- **Lire un document Drive** : `drive_access.readable_passages` (une question) ou `FileAccess.may_read` (un fichier). `search.search` sans `DriveReader` ne rend **aucun** passage Drive : c'est le défaut voulu. Les connexions à la base sont rendues avant tout appel à Google.
+- **Worker** : tâches de contenu d'abord, puis un branchement. Toute écriture d'une synchronisation passe par `_Lease.write()`, qui abandonne si le bail a changé. Les droits du titulaire sont relus avant chaque téléchargement. Un refus sur un fichier (403, 404) n'est pas une panne.
+- **Journaux** : jamais de nom, de chemin, d'adresse ni de jeton. Les six champs `drive_*` du journal d'usage sont pour l'opérateur : `audit.OPERATOR_ONLY_DETAILS` les retire de `GET /organization/audit`.
+- **Tests** : fixture `drive_world` (le `kb_world` plus Frank, un faux Drive et des dossiers de référence), `world.connect_drive(person)`, `world.mount(kb, folder, by)`, `world.sync()` ; `tests/fakes/google.py` et `tests/fakes/drive.py` (`fail(...)` simule une panne, `requests` garde tout ce que Google reçoit) ; corpus fictif `tests/corpus/drive/`.
 
 ## Évaluations du RAG (spec 005, ADR-0006)
 Un outil de test, hors plateforme : `uv run python -m tests.evaluations <commande>` (voir le `CLAUDE.md` racine). Aucune route, table, dépendance ni import depuis `app/` (`tests/evaluations/test_surface.py`, routes et tables figées).

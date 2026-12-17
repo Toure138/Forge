@@ -12,7 +12,7 @@ Plateforme de développement d'agents IA multi-organisations : **FastAPI + LangG
   3. sur l'**écran de consentement OAuth**, en mode « Test », ajouter les adresses Google qui pourront se connecter, 100 au maximum ;
   4. reporter l'ID et le secret dans `.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`).
 
-  Seule l'identité de base est demandée (`openid email profile`), sans aucun accès à Drive. Sans client OAuth, l'application démarre, mais la page de connexion indique que la connexion est indisponible.
+  Pour se connecter à Forge, seule l'identité de base est demandée (`openid email profile`), sans aucun accès à Drive. Brancher des dossiers Drive est facultatif et demande une autorisation séparée : voir « Connecter Google Drive ». Sans client OAuth, l'application démarre, mais la page de connexion indique que la connexion est indisponible.
 - **De la place disque** pour les bases de connaissances : environ 4 Gio (paquets Python de lecture et d'embeddings, modèles locaux), voir « Bases de connaissances ».
 
 ## Démarrage
@@ -86,6 +86,67 @@ Remove-Item Env:RUN_MODELS, Env:RUN_LIVE -ErrorAction SilentlyContinue        # 
 ```
 
 Mémoire disponible à prévoir au départ, **sans modèle Ollama chargé** : ≈ 2,5 Gio pour le service d'embeddings seul (ou les tests du lecteur et de bge-m3), ≈ 4 Gio pour les tests `models` d'indexation du corpus, qui chargent bge-m3 et l'enfant Docling ensemble. Le test du modèle local de `test_rag_live.py` indexe d'abord, puis interroge `qwen3:1.7b` : démarre Ollama seulement pour lui.
+
+## Connecter Google Drive (pilote, mode test)
+
+Facultatif. Chaque personne connecte **son propre** Drive, en lecture seule ; un Éditeur branche ensuite un dossier sur une base. Un document venu de Drive n'apparaît qu'aux membres de la base qui peuvent **aussi** ouvrir ce fichier dans Drive. Forge ne modifie rien dans Drive et ne garde aucune copie des fichiers : seulement le texte extrait, découpé en passages.
+
+> Le connecteur n'a pas encore été essayé avec le vrai Google. N'utilise que des **comptes de test et des fichiers fictifs** tant que cet essai (spec 006, AC-74) n'est pas fait.
+
+### Dans la console Google Cloud (à faire toi-même)
+
+Dans le projet qui sert déjà à la connexion :
+
+1. **Activer l'API Google Drive.**
+2. Google Auth Platform, accès aux données : ajouter le scope `https://www.googleapis.com/auth/drive.readonly`. Laisser le statut **« Testing »** et ne pas demander de vérification.
+3. Public : déclarer comme **utilisateurs de test** les comptes qui connecteront leur Drive.
+4. Identifiants, client OAuth existant : ajouter l'URI de redirection `http://localhost:5173/api/drive/callback`.
+5. Vérifier, dans la page des quotas de l'API Drive, qu'aucune facturation n'est attachée.
+
+### Dans `.env` (à faire toi-même)
+
+```powershell
+# depuis backend/ : génère la clé qui chiffre les autorisations Drive
+uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Reporte-la dans `DRIVE_TOKEN_ENCRYPTION_KEY`, garde `DRIVE_OAUTH_REDIRECT_URI=http://localhost:5173/api/drive/callback`, puis redémarre l'API et le worker. Ne partage jamais cette clé. Si elle change, chacun devra reconnecter son Drive.
+
+### Utilisation
+
+1. Onglet **Mon Drive** : « Connecter ». Google affiche « application non vérifiée » : c'est normal en mode test.
+2. Dans une base, section **Dossiers Drive** : « Brancher un dossier ». Le nom du dossier sera visible par tous les membres de la base.
+3. Le worker lit le dossier, puis le relit chaque nuit. « Resynchroniser » le fait tout de suite, au plus une fois toutes les 15 minutes.
+
+### Limites du mode test
+
+- **Chaque connexion est à renouveler tous les 7 jours** : Google y met fin. Les dossiers branchés par cette personne sont alors suspendus, et reprennent après le renouvellement.
+- **100 utilisateurs** au plus au total.
+- Un dossier suspendu depuis 30 jours est débranché, et ses documents sont supprimés de la base.
+- Un partage retiré dans Drive s'applique dans Forge en 5 minutes au plus.
+
+### Test avec le vrai Google
+
+À lancer à la main, devant un navigateur. Le test te guide : il dit quoi faire, surveille Google et n'affiche jamais de jeton ni d'adresse. À la fin, et même après un échec, il révoque les autorisations et vide `forge_test`. Il ne modifie rien dans Drive.
+
+**Préparer**
+
+1. Console Google : les étapes ci-dessus, plus l'URI de redirection `http://localhost:8765/callback`.
+2. Créer **deux comptes Gmail réservés à ce test** (A et B), déclarés comme utilisateurs de test. Ne les connecte jamais à ton Forge de développement : la révocation finale couperait aussi cette connexion.
+3. Dans le Drive de A, créer un dossier avec **exactement quatre fichiers fictifs** : un document Google, une feuille de calcul Google avec **deux feuilles remplies**, une présentation Google et un PDF (par exemple `backend/tests/corpus/drive/contrat-cadre.pdf`).
+4. Partager **un seul** de ces fichiers avec B, par son adresse exacte. Ne partage ni le dossier, ni un lien.
+5. Facultatif : dans le document, un commentaire `COMMENTAIRE-DRIVE-FICTIF` et une suggestion `SUGGESTION-DRIVE-FICTIVE`. Le test vérifiera qu'ils ne sont jamais indexés.
+6. Dans `.env` : `LIVE_DRIVE_ACCOUNT_A`, `LIVE_DRIVE_ACCOUNT_B` et `LIVE_DRIVE_FOLDER_ID` (la fin de l'adresse du dossier dans Drive, sans le reste).
+7. Docker démarré, modèles locaux installés, 4 Gio de mémoire libre, aucun modèle Ollama chargé, aucun autre `pytest` en cours, et deux fenêtres de navigation privée, une par compte.
+
+**Lancer**, depuis `backend/` :
+
+```powershell
+$env:RUN_LIVE=1; $env:RUN_MODELS=1; uv run pytest -m live -s tests/live/test_drive_live.py
+Remove-Item Env:RUN_MODELS, Env:RUN_LIVE -ErrorAction SilentlyContinue
+```
+
+Le test te demandera d'ouvrir `http://localhost:8765/` quatre fois (connexion à Forge puis à Drive, pour A et pour B), d'ajouter une phrase au document, de renommer la présentation, puis de retirer l'accès de B. Après ce retrait, une attente de 5 minutes est normale.
 
 ## Évaluations du RAG
 
