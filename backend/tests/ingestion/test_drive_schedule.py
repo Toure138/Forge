@@ -16,7 +16,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.ingestion.drive_schedule import next_sync_at, spread_offset
+from app.db import tables
+from app.ingestion.drive_schedule import next_sync_at, retry_delay, spread_offset
+from tests.factories import World
+from tests.fakes.drive import FakeDrive
+from tests.ingestion.test_drive_sync import carole_mounts
 
 PARIS = ZoneInfo("Europe/Paris")
 MOUNTS = [uuid.uuid5(uuid.NAMESPACE_URL, f"forge-test-mount-{n}") for n in range(200)]
@@ -114,6 +118,86 @@ def test_next_sync_is_strictly_in_the_future() -> None:
     assert schedule(late, mount_id) == first + timedelta(days=6)
     # A `now` in another timezone means the same instant.
     assert schedule(first.astimezone(PARIS), mount_id) == first + timedelta(days=1)
+
+
+@pytest.mark.parametrize(
+    "start", [datetime(2026, 1, 12, 11, tzinfo=UTC), datetime(2026, 7, 13, 11, tzinfo=UTC)]
+)
+def test_every_active_mount_syncs_once_in_the_window(
+    drive_world: World, fake_drive: FakeDrive, start: datetime
+) -> None:
+    """AC-23, FR-18: in winter and in summer, each mount is synchronized once a day between 02:00
+    and 03:00 in Paris, and not at any other time."""
+    world = drive_world
+    fake_drive.share(world.drive.shared_folder.id, user=world.eve.email)
+    mounts = [carole_mounts(world, world.drive.private_folder)]
+    mounts += [
+        world.mount(kb, world.drive.shared_folder, world.carole)
+        for kb in (world.contrats, world.kb("Projets", world.acme, members={world.carole: "owner"}))
+    ]
+    world.clock.advance(seconds=(start - world.now).total_seconds())
+    assert world.sync() == 3  # the first synchronizations, at once
+    window = datetime(start.year, start.month, start.day, 2, tzinfo=PARIS) + timedelta(days=1)
+    for day in range(2):
+        opens = (window + timedelta(days=day)).astimezone(UTC)
+        assert _successes(world, opens - timedelta(seconds=1)) == []
+        assert _successes(world, opens + timedelta(hours=1)) == sorted(m.id for m in mounts)
+        assert _successes(world, opens + timedelta(hours=12)) == []
+
+
+def _successes(world: World, at: datetime) -> list[uuid.UUID]:
+    """The mounts that a worker, running at `at`, synchronizes."""
+    world.clock.advance(seconds=(at - world.now).total_seconds())
+    world.sync()
+    rows = world.mounts(world.acme)
+    return sorted(mount for mount, row in rows.items() if row["last_success_at"] == at)
+
+
+def test_missed_days_sync_once(drive_world: World, fake_drive: FakeDrive) -> None:
+    """AC-23: the worker was stopped for three days: one synchronization, at once, then the next
+    one in the next window."""
+    world = drive_world
+    mount = carole_mounts(world, world.drive.private_folder)
+    world.sync()
+    world.clock.advance(days=3)
+
+    assert world.sync() == 1
+
+    row = world.mounts(world.acme)[mount.id]
+    assert row["last_success_at"] == world.now
+    assert world.now < row["next_sync_at"] <= world.now + timedelta(days=1)
+    done = [e for e in world.audit(world.acme) if e["action"] == "drive_mount.sync_completed"]
+    assert len(done) == 2
+
+
+def test_operator_hour_applies_and_no_org_setting_exists(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """FR-18: the hour is the operator's (here 05:00 in Lisbon); no route nor column of an
+    organization, a base or a mount sets it."""
+    world = drive_world
+    mount = carole_mounts(world, world.drive.private_folder)
+    world.sync(drive_sync_hour=5, drive_sync_timezone="Europe/Lisbon", drive_sync_spread_minutes=1)
+    due = world.mounts(world.acme)[mount.id]["next_sync_at"].astimezone(ZoneInfo("Europe/Lisbon"))
+    assert (due.hour, due.minute) == (5, 0)
+
+    for table in ("organizations", "knowledge_bases", "drive_mounts"):
+        columns = set(tables.metadata.tables[table].columns.keys())
+        assert not [c for c in columns if "hour" in c or "timezone" in c or "schedule" in c], table
+    schema = world.client_as(world.alice, world.acme).app.openapi()  # type: ignore[attr-defined]
+    written = {
+        name: {*definition.get("properties", {})}
+        for name, definition in schema["components"]["schemas"].items()
+        if "Drive" in name or "Organization" in name or "KnowledgeBase" in name
+    }
+    assert written
+    assert not {p for names in written.values() for p in names if "hour" in p or "timezone" in p}
+
+
+def test_retry_delay_grows_up_to_six_hours() -> None:
+    """FR-28, AC-26: min(2^n x 5 min, 6 h), after n failures in a row."""
+    minutes = [retry_delay(n).total_seconds() / 60 for n in (0, 1, 2, 6, 7, 5_000)]
+    assert minutes == [5, 10, 20, 320, 360, 360]
 
 
 def test_naive_now_is_refused() -> None:

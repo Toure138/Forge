@@ -1,23 +1,29 @@
 """The mirror of a mounted Drive folder: what Google says of a file, and what is written of it
 (spec 006, plan « Synchronisation », steps 4 and 6; FR-19 to FR-21, FR-25, FR-29, FR-33, FR-36).
 
-`read_entry` and `copied_shares` are pure: they turn the untrusted dictionary of Google into a
-checked `Entry`. A shortcut gives none: it is neither followed, recorded nor counted (FR-33). A
-file whose metadata already tell that an upload would refuse it has its reason, and no document.
+`read_entry`, `copied_shares`, `action_for` and `effects` are pure: they turn the untrusted
+dictionary of Google into a checked `Entry`, and into what must be done of it. A shortcut gives
+nothing: it is neither followed, recorded nor counted (FR-33). A file whose metadata already tell
+that an upload would refuse it has its reason, and no document.
 
-`apply` writes one page of entries in the caller's transaction, which holds the mount. It is
-idempotent: a file is found by its Drive identifier (`UNIQUE (mount_id, file_id)`), never by its
-name (FR-29), and only what changed is written. Documents are locked before items, as everywhere
-in the worker.
+`apply` writes the entries found in one folder, in the caller's transaction, which holds the
+mount. It is idempotent: a file is found by its Drive identifier (`UNIQUE (mount_id, file_id)`),
+never by its name (FR-29), and only what changed is written. Documents are locked before items,
+as everywhere in the worker.
+
+`seen_generation` tells who is still in the folder: the mount's generation, or an older one for
+what a walk did not find, and for what the journal said to have left (`leave`). The latter is
+deleted at the end of the synchronization only: the journal may tell the new place of a file
+before the new folder it is in.
 """
 
-from collections.abc import Sequence
+from collections.abc import Container, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import ColumnElement, and_, delete, func, insert, select, update
+from sqlalchemy import ColumnElement, and_, case, delete, exists, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as upsert
 
 from app.auth.users import normalize_email
@@ -155,7 +161,93 @@ def read_entry(file: dict[str, Any], *, max_file_bytes: int) -> Entry | None:
     )
 
 
+# --- what a change asks for (pure) ---
+
+
+@dataclass(frozen=True)
+class Put:
+    """The file or folder is in one of these folders of the scope: to be recorded as it is now
+    (its shares still to be read)."""
+
+    entry: Entry
+    parents: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Leave:
+    """The file is no longer found in the scope. The journal does not tell why: a file deleted
+    for good and one the holder can no longer open are the same `removed`."""
+
+    file_id: str
+
+
+@dataclass(frozen=True)
+class Delete:
+    """The file was put in the trash of Drive."""
+
+    file_id: str
+
+
+def action_for(
+    change: dict[str, Any], *, known: bool, folders: Container[str], max_file_bytes: int
+) -> Put | Leave | Delete | None:
+    """Step 4 of the plan, for one change of the journal. `known`: the file is in the mirror;
+    `folders`: the folders of the scope. None: the change does not concern the mount, or does not
+    say anything usable (a doubt never deletes)."""
+    file_id = change["fileId"]
+    if change.get("removed") is True:
+        return Leave(file_id) if known else None
+    file = change.get("file")
+    if not isinstance(file, dict) or file.get("id") != file_id:
+        return None
+    if file.get("trashed") is True:
+        return Delete(file_id) if known else None
+    entry = read_entry(file, max_file_bytes=max_file_bytes)
+    if entry is None:
+        return None
+    parents = file.get("parents")
+    inside = tuple(p for p in parents if p in folders) if isinstance(parents, list) else ()
+    if not inside:
+        return Leave(file_id) if known else None
+    return Put(entry, inside)
+
+
+Effect = Literal["add", "place", "shares", "content"]
+
+
+def effects(item: Any, entry: Entry, parent: "Folder") -> set[Effect]:
+    """What `entry`, found in `parent`, changes to its row `item` (None: a new file). Only
+    « content » makes a file be read (FR-19)."""
+    if item is None:
+        return {"add"}
+    found: set[Effect] = set()
+    if _differs(item, {"name": entry.name, **_place(parent)}):
+        found.add("place")
+    if entry.kind == "folder":
+        return found
+    if _differs(item, _shares(entry)):
+        found.add("shares")
+    if entry.version != item.remote_version:
+        found.add("content")
+    return found
+
+
+def _place(parent: "Folder") -> dict[str, Any]:
+    return {
+        "parent_file_id": parent.file_id,
+        "depth": parent.depth + 1,
+        "path": [*parent.path, parent.name],
+    }
+
+
+def _shares(entry: Entry) -> dict[str, Any]:
+    return {"acl_emails": list(entry.shares.emails), "acl_uncertain": entry.shares.uncertain}
+
+
 # --- what is written ---
+
+
+DeletionReason = Literal["removed_in_drive", "out_of_scope", "content_refused", "purged"]
 
 
 @dataclass(frozen=True)
@@ -166,6 +258,14 @@ class Scope:
     knowledge_base_id: UUID
     mount_id: UUID
     generation: int
+
+
+@dataclass(frozen=True)
+class Limits:
+    """FR-30: the files of a mount, ignored ones included, and the depth of its folders."""
+
+    files: int
+    depth: int
 
 
 @dataclass(frozen=True)
@@ -199,7 +299,7 @@ async def record_deletions(
     db: RequestDb,
     scope: Scope,
     document_ids: Sequence[UUID],
-    reason: Literal["out_of_scope", "content_refused"],
+    reason: DeletionReason,
     *,
     now: datetime,
 ) -> None:
@@ -218,20 +318,158 @@ async def record_deletions(
     )
 
 
+async def lock_documents(db: RequestDb, scope: Scope) -> None:
+    """Every document of the mount, before any of its items: what follows may touch them in any
+    order, next to a worker that indexes one of them."""
+    await db.connection.execute(
+        select(_documents.c.id)
+        .join(_items, _items.c.id == _documents.c.drive_item_id)
+        .where(_documents.c.organization_id == scope.organization_id, of_mount(scope))
+        .order_by(_documents.c.id)
+        .with_for_update(of=_documents)
+    )
+
+
+async def folders_in_scope(
+    db: RequestDb, scope: Scope, file_ids: Sequence[str]
+) -> dict[str, Folder]:
+    rows = await db.connection.execute(
+        select(_items.c.file_id, _items.c.name, _items.c.depth, _items.c.path)
+        .where(of_mount(scope), _items.c.file_id.in_(file_ids))
+        .where(_items.c.kind == "folder", _items.c.seen_generation == scope.generation)
+    )
+    return {row.file_id: Folder(row.file_id, row.name, row.depth, tuple(row.path)) for row in rows}
+
+
+def _subtree(scope: Scope, file_ids: Sequence[str]) -> Any:
+    """The identifiers of these items and of all that is recorded below them."""
+    below = (
+        select(_items.c.file_id)
+        .where(of_mount(scope), _items.c.file_id.in_(file_ids))
+        .cte("below", recursive=True)
+    )
+    child = _items.alias()
+    return below.union(
+        select(child.c.file_id)
+        .join(below, child.c.parent_file_id == below.c.file_id)
+        .where(child.c.organization_id == scope.organization_id)
+        .where(child.c.mount_id == scope.mount_id)
+    )
+
+
+async def is_below(db: RequestDb, scope: Scope, file_id: str, top: str) -> bool:
+    """Whether `file_id` is recorded in `top`, or is `top`."""
+    below = _subtree(scope, [top])
+    found: bool = (
+        await db.connection.execute(select(exists().where(below.c.file_id == file_id)))
+    ).scalar_one()
+    return found
+
+
+async def leave(db: RequestDb, scope: Scope, file_ids: Sequence[str]) -> None:
+    """These items and all that is below them are no longer found in the scope. They are taken
+    out of their folder too: it may come back without them."""
+    if not file_ids:
+        return
+    below = _subtree(scope, file_ids)
+    await db.connection.execute(
+        update(_items)
+        .where(of_mount(scope), _items.c.file_id.in_(select(below.c.file_id)))
+        .values(seen_generation=scope.generation - 1)
+    )
+    await db.connection.execute(
+        update(_items)
+        .where(of_mount(scope), _items.c.file_id.in_(file_ids))
+        .values(parent_file_id=None)
+    )
+
+
+async def remove_below(
+    db: RequestDb, scope: Scope, file_ids: Sequence[str], counters: Counters, *, now: datetime
+) -> None:
+    """These items, put in the trash, and all that is below them."""
+    if file_ids:
+        rows = await db.connection.execute(select(_subtree(scope, file_ids).c.file_id))
+        which = _items.c.file_id.in_(list(rows.scalars()))
+        await remove(db, scope, which, "removed_in_drive", counters, now=now)
+
+
+async def remove(
+    db: RequestDb,
+    scope: Scope,
+    which: ColumnElement[bool],
+    reason: DeletionReason,
+    counters: Counters,
+    *,
+    now: datetime,
+) -> None:
+    """FR-20: these items of the mount leave the base for good, with their documents and their
+    passages."""
+    ids = select(_items.c.id).where(of_mount(scope), which)
+    deleted = await db.connection.execute(
+        delete(_documents)
+        .where(_documents.c.organization_id == scope.organization_id)
+        .where(_documents.c.drive_item_id.in_(ids))
+        .returning(_documents.c.id)
+    )
+    document_ids = list(deleted.scalars())
+    await db.connection.execute(delete(_items).where(of_mount(scope), which))
+    counters.deleted += len(document_ids)
+    await record_deletions(db, scope, document_ids, reason, now=now)
+
+
+async def rename_root(
+    db: RequestDb, scope: Scope, folder_id: str, name: str, *, limits: Limits, now: datetime
+) -> None:
+    """The mounted folder has another name: so has the path of everything in it."""
+    changed = await db.connection.execute(
+        update(_items)
+        .where(of_mount(scope), _items.c.file_id == folder_id, _items.c.name != name)
+        .values(name=name, updated_at=now)
+    )
+    if changed.rowcount:
+        await _carry(db, scope, folder_id, limits, now)
+
+
+async def _carry(
+    db: RequestDb, scope: Scope, folder_id: str, limits: Limits, now: datetime
+) -> None:
+    """The folder has another name or place: the path and the depth of what is below it follow.
+    A folder now too deep is no longer listed (FR-30), what it holds stays."""
+    i, child = _items, _items.alias()
+    below = (
+        select(i.c.file_id, i.c.name, i.c.depth, i.c.path)
+        .where(of_mount(scope), i.c.file_id == folder_id)
+        .cte("below", recursive=True)
+    )
+    below = below.union_all(
+        select(
+            child.c.file_id,
+            child.c.name,
+            below.c.depth + 1,
+            func.array_append(below.c.path, below.c.name),
+        )
+        .join(below, child.c.parent_file_id == below.c.file_id)
+        .where(child.c.organization_id == scope.organization_id)
+        .where(child.c.mount_id == scope.mount_id)
+    )
+    too_deep = and_(i.c.listed, below.c.depth > limits.depth)
+    await db.connection.execute(
+        update(i)
+        .where(of_mount(scope), i.c.file_id == below.c.file_id)
+        .where(or_(i.c.depth != below.c.depth, i.c.path != below.c.path, too_deep))
+        .values(
+            depth=below.c.depth,
+            path=below.c.path,
+            listed=and_(i.c.listed, below.c.depth <= limits.depth),
+            updated_at=now,
+        )
+    )
+
+
 async def put_root(db: RequestDb, scope: Scope, folder_id: str, name: str, now: datetime) -> None:
     """The mounted folder itself: the first one to list."""
-    values = {
-        "kind": "folder",
-        "depth": 0,
-        "name": name,
-        "path": [],
-        "mime_type": FOLDER_TYPE,
-        "acl_emails": [],
-        "acl_uncertain": False,
-        "listed": False,
-        "seen_generation": scope.generation,
-        "updated_at": now,
-    }
+    seen = {"name": name, "listed": False, "seen_generation": scope.generation}
     await db.connection.execute(
         upsert(_items)
         .values(
@@ -239,9 +477,20 @@ async def put_root(db: RequestDb, scope: Scope, folder_id: str, name: str, now: 
             organization_id=scope.organization_id,
             mount_id=scope.mount_id,
             file_id=folder_id,
-            **values,
+            kind="folder",
+            depth=0,
+            path=[],
+            mime_type=FOLDER_TYPE,
+            acl_emails=[],
+            acl_uncertain=False,
+            updated_at=now,
+            **seen,
         )
-        .on_conflict_do_update(index_elements=[_items.c.mount_id, _items.c.file_id], set_=values)
+        .on_conflict_do_update(
+            index_elements=[_items.c.mount_id, _items.c.file_id],
+            set_=seen
+            | {"updated_at": case((_items.c.name != name, now), else_=_items.c.updated_at)},
+        )
     )
 
 
@@ -252,12 +501,13 @@ async def apply(
     entries: Sequence[Entry],
     counters: Counters,
     *,
-    max_files: int,
+    limits: Limits,
     now: datetime,
 ) -> bool:
     """The entries found in `parent`, written: new ones inserted, the others brought up to date,
     all of them seen at this generation. False when a new file was left out, the mount already
-    holding `max_files` files, ignored ones included (FR-30)."""
+    holding as many files as it may (FR-30); nothing new is added in a folder too deep to be
+    listed."""
     found = {entry.file_id: entry for entry in entries}
     if not found:
         return True
@@ -283,13 +533,15 @@ async def apply(
             select(_items).where(of_mount(scope), _items.c.file_id.in_(found))
         )
     }
-    page = _Page(scope, parent, counters, now)
-    room = max_files - await _count_files(db, scope)
+    page = _Page(scope, parent, counters, limits, now)
+    room = limits.files - await count_files(db, scope)
     whole = True
     for file_id, entry in found.items():
         item = known.get(file_id)
         if item is not None:
             await page.update(db, item, documents.get(item.id), entry)
+        elif parent.depth > limits.depth:
+            continue
         elif entry.kind == "folder":
             page.add(entry)
         elif room > 0:
@@ -301,13 +553,14 @@ async def apply(
     if known:
         await connection.execute(
             update(_items)
-            .where(of_mount(scope), _items.c.file_id.in_(known))
+            .where(of_mount(scope), _items.c.file_id.in_(known.keys() - page.misplaced))
+            .where(_items.c.seen_generation != scope.generation)
             .values(seen_generation=scope.generation)
         )
     return whole
 
 
-async def _count_files(db: RequestDb, scope: Scope) -> int:
+async def count_files(db: RequestDb, scope: Scope) -> int:
     count: int = (
         await db.connection.execute(
             select(func.count()).select_from(_items).where(of_mount(scope), _items.c.kind == "file")
@@ -319,23 +572,21 @@ async def _count_files(db: RequestDb, scope: Scope) -> int:
 class _Page:
     """The rows of one page, gathered, then inserted together."""
 
-    def __init__(self, scope: Scope, parent: Folder, counters: Counters, now: datetime) -> None:
+    def __init__(
+        self, scope: Scope, parent: Folder, counters: Counters, limits: Limits, now: datetime
+    ) -> None:
         self._scope = scope
         self._parent = parent
         self._counters = counters
+        self._limits = limits
+        # Folders recorded above the one they were found in, which moved since it was recorded:
+        # left as they are, the journal will tell.
+        self.misplaced: set[str] = set()
         self._now = now
         self._items: list[dict[str, Any]] = []
         self._documents: list[dict[str, Any]] = []
         self._jobs: list[dict[str, Any]] = []
         self._refused: list[UUID] = []
-
-    def _place(self) -> dict[str, Any]:
-        parent = self._parent
-        return {
-            "parent_file_id": parent.file_id,
-            "depth": parent.depth + 1,
-            "path": [*parent.path, parent.name],
-        }
 
     def add(self, entry: Entry) -> None:
         item_id = uuid4()
@@ -356,7 +607,7 @@ class _Page:
                 "listed": False,
                 "seen_generation": self._scope.generation,
                 "updated_at": self._now,
-                **self._place(),
+                **_place(self._parent),
             }
         )
         self._add_document(item_id, entry)
@@ -397,27 +648,24 @@ class _Page:
         )
 
     async def update(self, db: RequestDb, item: Any, document: Any, entry: Entry) -> None:
+        changes = effects(item, entry, self._parent)
+        place = {"name": entry.name, **_place(self._parent)}
         if entry.kind == "folder":
-            await self._change(db, item, {"name": entry.name, **self._place()})
+            await self._update_folder(db, item, place, moved="place" in changes)
             return
         if _refused_before(item, entry):
             entry = replace(entry, media_type=None, skip_reason=item.skip_reason)
-        place = {"name": entry.name, **self._place()}
-        shares = {
-            "acl_emails": list(entry.shares.emails),
-            "acl_uncertain": entry.shares.uncertain,
-        }
         content = {
             "mime_type": entry.mime_type,
             "size_bytes": entry.size_bytes,
             "remote_version": entry.version,
             "skip_reason": entry.skip_reason,
         }
-        self._counters.moved += _differs(item, place)
-        self._counters.shares_updated += _differs(item, shares)
+        self._counters.moved += "place" in changes
+        self._counters.shares_updated += "shares" in changes
         if entry.skip_reason is not None:
             content |= {"indexed_version": None, "content_fingerprint": None}
-        await self._change(db, item, place | shares | content)
+        await self._change(db, item, place | _shares(entry) | content)
         if entry.media_type is None:
             if document is not None:
                 await self._refuse(db, document)
@@ -425,6 +673,22 @@ class _Page:
             self._add_document(item.id, entry)
         else:
             await self._update_document(db, item, document, entry)
+
+    async def _update_folder(
+        self, db: RequestDb, item: Any, place: dict[str, Any], *, moved: bool
+    ) -> None:
+        if item.parent_file_id != self._parent.file_id and await is_below(
+            db, self._scope, self._parent.file_id, item.file_id
+        ):
+            self.misplaced.add(item.file_id)
+            return
+        if item.seen_generation != self._scope.generation and item.listed:
+            # It had left, with all it holds, and is back: listed again, so is what it holds.
+            place |= {"listed": False}
+        await self._change(db, item, place)
+        if moved:
+            self._counters.moved += 1
+            await _carry(db, self._scope, item.file_id, self._limits, self._now)
 
     async def _change(self, db: RequestDb, item: Any, values: dict[str, Any]) -> None:
         if _differs(item, values):

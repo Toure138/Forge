@@ -10,6 +10,7 @@ import io
 import logging
 import os
 import socket
+import threading
 import zipfile
 from collections.abc import Mapping
 from datetime import timedelta
@@ -19,7 +20,7 @@ import httpx
 import pytest
 
 from app.ingestion import ooxml_annotations
-from app.ingestion.reader import Block, ParsedDocument
+from app.ingestion.reader import Block, ParsedDocument, ReadError
 from app.ingestion.reader_process import ReaderFactory
 from app.schemas.search import LocationKind
 from tests.corpus.drive import generate_corpus as corpus
@@ -38,7 +39,7 @@ from tests.fakes.drive import (
     DriveItem,
     FakeDrive,
 )
-from tests.fakes.reader import Answer, FakeReader, connects, simple_document
+from tests.fakes.reader import Answer, FakeReader, blocked, connects, simple_document
 from tests.ingestion.conftest import (
     run_worker_until_idle,
     wait_until,
@@ -48,6 +49,7 @@ from tests.ingestion.conftest import (
 from tests.ingestion.test_drive_sync import (
     carole_mounts,
     documents_of,
+    due_tomorrow,
     items_of,
     read_contents,
     reconcile,
@@ -329,6 +331,136 @@ def test_reading_a_drive_file_opens_no_connection(
         with pytest.raises(TimeoutError):
             listener.accept()
     assert states(world, mount) == {item.id: ("indexed", None)}
+
+
+def test_replacement_never_mixes_versions(drive_world: World, fake_drive: FakeDrive) -> None:
+    """AC-22, FR-21: while the new version is read, Eve finds the old one only; then the new one
+    only. Never both, never none."""
+    world = drive_world
+    old, new = files.pdf(1), files.pdf(2)
+    (item,) = private_folder(world, fake_drive, {"a.pdf": old})
+    carole_mounts(world, world.drive.private_folder)
+    texts = {
+        old: [f"Ancienne clause {i}" for i in range(3)],
+        new: [f"Nouvelle clause {i}" for i in range(4)],
+    }
+    parsed = {
+        content: ParsedDocument(
+            blocks=tuple(
+                block
+                for page, text in enumerate(lines, start=1)
+                for block in (
+                    Block(kind="heading", text=f"Titre {page}", page=page, level=1),
+                    Block(kind="paragraph", text=text, page=page),
+                )
+            ),
+            page_count=len(lines),
+            location_kind="page",
+        )
+        for content, lines in texts.items()
+    }
+    run_worker_until_idle(world, reader=FakeReader({sha256(old): parsed[old]}))
+    eve = world.client_as(world.eve, world.acme)
+
+    def found() -> set[str]:
+        body = {"query": "clause", "knowledge_base_ids": [str(world.contrats.id)]}
+        response = eve.post("/api/knowledge-bases/search", json=body)
+        assert response.status_code == 200, response.text
+        return {hit["text"] for hit in response.json()["hits"]}
+
+    versions = [found()]
+    assert len(versions[0]) == 3 and "Ancienne" in "".join(versions[0])
+    fake_drive.set_content(item.id, new)
+    due_tomorrow(world)
+    eve = world.client_as(world.eve, world.acme)
+    release = threading.Event()
+    reader = FakeReader({sha256(new): blocked(release, parsed[new])})
+    with worker_in_background(world, reader=reader):
+        wait_until(lambda: len(reader.calls) == 1)
+        assert found() == versions[0]
+        release.set()
+        wait_until(lambda: versions.append(found()) or versions[-1] != versions[0])
+
+    assert len(versions[-1]) == 4 and "Ancienne" not in "".join(versions[-1])
+    assert {frozenset(v) for v in versions} == {frozenset(versions[0]), frozenset(versions[-1])}
+
+
+def test_unreadable_new_version_removes_old_passages(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """AC-22: the new version asks for a password: the document is in error with that reason, and
+    the passages of the old version leave the base."""
+    world = drive_world
+    old, new = files.pdf(1), files.pdf(2)
+    (item,) = private_folder(world, fake_drive, {"a.pdf": old})
+    mount = carole_mounts(world, world.drive.private_folder)
+    run_worker_until_idle(world, reader=FakeReader(script(old)))
+    assert passages(world, mount) == {item.id: ["Texte 0"]}
+    fake_drive.set_content(item.id, new)
+    due_tomorrow(world)
+
+    reader = FakeReader({sha256(new): ReadError("password_protected")})
+    run_worker_until_idle(world, reader=reader)
+
+    assert states(world, mount) == {item.id: ("error", "password_protected")}
+    assert passages(world, mount) == {}
+
+
+def test_google_failure_keeps_old_version_and_delays(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """AC-26, FR-28: Google fails during a download: the old version stays, no attempt is consumed,
+    and the whole mount waits: no other content of it asks Google for anything before the delay.
+    A file that keeps failing then waits on its own, and the others are read."""
+    world = drive_world
+    old = [files.pdf(i) for i in range(3)]
+    new = [files.pdf(10 + i) for i in range(3)]
+    items = private_folder(world, fake_drive, {f"{i}.pdf": c for i, c in enumerate(old)})
+    mount = carole_mounts(world, world.drive.private_folder)
+    run_worker_until_idle(world, reader=FakeReader(script(*old)))
+    for item, content in zip(items, new, strict=True):
+        fake_drive.set_content(item.id, content)
+    due_tomorrow(world)
+    world.sync()
+    fake_drive.clear_requests()
+    fake_drive.fail("quota_429", operation="files.media", times=1)
+    reader = FakeReader({sha256(c): simple_document(f"Nouveau {i}") for i, c in enumerate(new)})
+
+    assert run_worker_until_idle(world, reader=reader) == 1
+
+    assert len(read_contents(fake_drive)) == 1
+    retry_at = world.now + timedelta(minutes=5)
+    row = world.mounts(world.acme)[mount.id]
+    assert (row["state"], row["delayed_until"], row["delay_count"]) == ("active", retry_at, 1)
+    jobs = world.worker_query(world.acme, "SELECT * FROM ingestion_jobs")
+    assert {job["attempts"] for job in jobs} == {0}
+    assert min(job["available_at"] for job in jobs) == retry_at
+    assert passages(world, mount) == {f.id: [f"Texte {i}"] for i, f in enumerate(items)}
+    (delayed,) = (e for e in world.audit(world.acme) if e["action"] == "drive_mount.sync_delayed")
+    assert (delayed["actor_user_id"], delayed["target_id"]) == (None, str(mount.id))
+    assert delayed["details"]["knowledge_base_id"] == str(world.contrats.id)
+
+    # A job that could be taken meanwhile does not ask Google either.
+    world.worker_execute(world.acme, "UPDATE ingestion_jobs SET available_at = NULL")
+    fake_drive.clear_requests()
+    assert run_worker_until_idle(world, reader=reader) == 3
+    assert (fake_drive.requests, reader.calls) == ([], [])
+
+    # One file keeps failing: the two others are read while it waits.
+    failing = fake_drive.fail("server_error", operation="files.media", file_id=items[0].id)
+    with worker_session(world, reader=reader) as session:
+        for _ in range(12):
+            world.clock.advance(minutes=5)
+            session.until_idle()
+    expected = {items[0].id: ["Texte 0"], items[1].id: ["Nouveau 1"], items[2].id: ["Nouveau 2"]}
+    assert passages(world, mount) == expected
+
+    failing.times = 0
+    world.clock.advance(hours=6)
+    run_worker_until_idle(world, reader=reader)
+    assert passages(world, mount) == expected | {items[0].id: ["Nouveau 0"]}
+    row = world.mounts(world.acme)[mount.id]
+    assert (row["delayed_until"], row["delay_count"]) == (None, 0)
 
 
 def test_staging_sweep_removes_old_drive_files(drive_world: World) -> None:

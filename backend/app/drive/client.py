@@ -514,9 +514,11 @@ class DriveClient:
         if not isinstance(payload, dict):
             raise self._fail("changes.list", "unexpected", 200)
         changes = payload.get("changes")
-        if not isinstance(changes, list) or not all(
-            isinstance(c, dict) and isinstance(c.get("fileId"), str) for c in changes
-        ):
+        if not isinstance(changes, list) or not all(isinstance(c, dict) for c in changes):
+            raise self._fail("changes.list", "unexpected", 200)
+        # A change of a shared drive itself (its name, its members) concerns no file.
+        changes = [c for c in changes if "fileId" in c or not isinstance(c.get("driveId"), str)]
+        if not all(isinstance(c.get("fileId"), str) for c in changes):
             raise self._fail("changes.list", "unexpected", 200)
         next_token = self._expect_token("changes.list", payload.get("nextPageToken"))
         new_start = self._expect_token("changes.list", payload.get("newStartPageToken"))

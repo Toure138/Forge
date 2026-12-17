@@ -381,7 +381,7 @@ Objectif : réserver un branchement, vérifier son titulaire, refléter le dossi
   - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_sync.py`.
   - Fin : tests verts.
 
-- [ ] **T037** `backend` — Changements incrémentaux
+- [x] **T037** `backend` — Changements incrémentaux
   - Sous-agent : `backend-engineer` · Dépend de : T036 · Couvre : AC-19, AC-21, AC-13 (deux bases indépendantes) ; FR-19, FR-20, FR-36, FR-56 ; P7, étapes 3, 4 et 7
   - Tests d'abord :
     - `tests/ingestion/test_drive_sync.py::test_change_actions_are_pure[ajout-contenu-nom-deplacement-partages-corbeille-suppression-sortie-removed-raccourci-hors_perimetre]` (unitaire) ; `::test_only_content_changes_are_read` (AC-19 : lecteur appelé pour le seul fichier au contenu changé ; renommé et partages mis à jour sans relecture ni vecteur ; sept autres intacts) ; `::test_sync_follows_additions_deletions_moves_and_lost_access` (AC-21 : suppression réelle, fichier déplacé dans « Archives » sans relecture, audit `drive_mount.sync_completed` avec compteurs et sans noms, `drive_document.deleted` avec raison fermée) ;
@@ -390,14 +390,14 @@ Objectif : réserver un branchement, vérifier son titulaire, refléter le dossi
   - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_sync.py`, `tests/api/test_drive_mounts.py`.
   - Fin : tests verts.
 
-- [ ] **T038** `backend` — Idempotence et reprise après interruption
+- [x] **T038** `backend` — Idempotence et reprise après interruption
   - Sous-agent : `backend-engineer` · Dépend de : T037 · Couvre : AC-20 ; FR-22
   - Tests d'abord, dans `tests/ingestion/test_drive_sync.py` : `test_sync_without_changes_reads_and_writes_nothing` (deux synchronisations : aucune lecture, aucun vecteur, aucune écriture de passage, état identique) ; `test_interrupted_sync_resumes_without_duplicates[parcours-changements-contenu]` (plantage simulé à mi-chemin ; état final identique à une synchronisation sans interruption) ; `test_refused_page_token_triggers_reconciliation`.
   - Code : `app/ingestion/drive_sync.py` (au besoin).
   - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_sync.py`.
   - Fin : tests verts.
 
-- [ ] **T039** `backend` — Remplacement d'un document modifié ; report d'une tâche de contenu
+- [x] **T039** `backend` — Remplacement d'un document modifié ; report d'une tâche de contenu
   - Sous-agent : `backend-engineer` · Dépend de : T038 · Couvre : AC-22 ; FR-21, FR-28 ; P8, étapes 1, 3, 7, 8 du contenu
   - Tests d'abord :
     - `tests/ingestion/test_drive_content.py::test_replacement_never_mixes_versions` (lecteur factice bloqué : recherche d'Eve sur l'ancienne version seulement ; après déblocage, la nouvelle seulement ; jamais de mélange ni d'absence) ; `::test_unreadable_new_version_removes_old_passages` (« fichier protégé par mot de passe ») ; `::test_google_failure_keeps_old_version_and_delays` ;
@@ -406,14 +406,14 @@ Objectif : réserver un branchement, vérifier son titulaire, refléter le dossi
   - Fichiers : `app/ingestion/jobs.py`, `app/ingestion/worker.py`, `tests/ingestion/test_drive_content.py`, `tests/ingestion/test_jobs.py`.
   - Fin : tests verts.
 
-- [ ] **T040** `backend` — Pannes et quotas de Google : retard sans perte
+- [x] **T040** `backend` — Pannes et quotas de Google : retard sans perte
   - Sous-agent : `backend-engineer` · Dépend de : T039 · Couvre : AC-26 ; FR-24 (« retardé »), FR-28 ; étape 8
   - Tests d'abord, dans `tests/ingestion/test_drive_sync.py` : `test_quota_and_outage_delay_without_loss` (« quota dépassé » puis « indisponible » : rien de supprimé, « retardé », délai `min(2^n × 5 min, 6 h)`, audit `drive_mount.sync_delayed`, jeton de la dernière page gardé ; reprise normale ensuite) ; `test_delayed_status_shows_retry_at`.
   - Code : `app/ingestion/drive_sync.py`.
   - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_sync.py`.
   - Fin : tests verts.
 
-- [ ] **T041** `backend` — Synchronisation quotidienne, rattrapage, suppression d'une base
+- [x] **T041** `backend` — Synchronisation quotidienne, rattrapage, suppression d'une base
   - Sous-agent : `backend-engineer` · Dépend de : T040, T009 · Couvre : AC-23, AC-15 ; FR-14, FR-18, FR-27
   - Tests d'abord :
     - `tests/ingestion/test_drive_schedule.py::test_every_active_mount_syncs_once_in_the_window[hiver-ete]` (worker, horloge de test) ; `::test_missed_days_sync_once` (trois jours manqués : une seule synchronisation) ; `::test_operator_hour_applies_and_no_org_setting_exists` (aucune route ni colonne d'organisation ne règle l'heure) ;
@@ -422,14 +422,14 @@ Objectif : réserver un branchement, vérifier son titulaire, refléter le dossi
   - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_schedule.py`, `tests/api/test_drive_mounts.py`.
   - Fin : tests verts.
 
-- [ ] **T042** `backend` — Reprise par un autre titulaire ; purge après 30 jours
+- [x] **T042** `backend` — Reprise par un autre titulaire ; purge après 30 jours
   - Sous-agent : `backend-engineer` · Dépend de : T041 · Couvre : AC-18 (reprise, 30 jours) ; FR-17 ; étapes 2 et 9
   - Tests d'abord, dans `tests/ingestion/test_drive_suspension.py` : `test_takeover_makes_new_holder_and_is_audited` (réconciliation avec le jeton de Carole, aucun avec celui d'Eve) ; `test_suspended_mount_is_purged_after_30_days` (30 jours moins une minute : documents présents ; 30 jours : suppression réelle, branchement retiré, audits `drive_mount.purged` et `drive_document.deleted` raison `purged`) ; `test_suspended_status_shows_the_purge_date`.
   - Code : `app/ingestion/drive_sync.py` (motif `purge`).
   - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_suspension.py`.
   - Fin : tests verts.
 
-- [ ] **Fin de phase 8** : `.\scripts\check.ps1` vert.
+- [x] **Fin de phase 8** : `.\scripts\check.ps1` vert (2026-12-17 : 3 270 passed, 39 skipped ; vitest 363).
 
 ---
 
@@ -1033,3 +1033,29 @@ Le worker synchronise les dossiers branchés et lit leur contenu. Tests vus roug
 2. **Fichiers hors liste** : `app/services/documents.py` (défaut 1), `app/drive/client.py` (`user_id` public), `app/schemas/audit.py` et les libellés d'audit de l'interface.
 3. **Raison `out_of_scope`** pour tout élément qu'un parcours complet ne retrouve plus : le parcours ne distingue pas suppression, corbeille et perte d'accès.
 4. **Dossiers trop profonds** : ce qui était déjà enregistré sous eux est gardé tel quel, car une limite ne supprime rien (FR-30).
+
+
+### 2026-12-17 — Phase 8, suite (T037 à T042)
+
+Le worker suit les changements de Drive au lieu de tout relire chaque jour, reprend après une interruption, attend quand Google est en panne et purge les branchements suspendus. Aucune dépendance ajoutée, aucun vrai appel à Google. Tests vus rouges avant le code, sauf ceux dont le comportement était déjà en place (verts dès leur première exécution) : `test_same_folder_on_two_bases_is_independent`, `test_sync_without_changes_reads_and_writes_nothing[changements]`, `test_refused_page_token_triggers_reconciliation`, `test_replacement_never_mixes_versions` (son premier échec venait d'une erreur du test), `test_unreadable_new_version_removes_old_passages`, `test_delayed_status_shows_retry_at`, les tests de T041, `test_takeover_makes_new_holder_and_is_audited` et `test_suspended_status_shows_the_purge_date`.
+
+- **T037** : journal des changements (`changes.list`), une transaction par page avec son jeton ; décisions pures `drive_mirror.action_for` et `effects`. Tests de la tâche, et en plus : `test_folder_changes_follow_the_whole_subtree`, `test_folder_lost_while_changes_are_read_deletes_nothing`, `test_freed_place_under_the_file_limit_is_used`, `test_sub_folder_refused_after_its_first_page_leaves_whole`, `test_a_change_of_a_shared_drive_itself_is_skipped`.
+- **T038** : un parcours complet sans changement n'écrit plus rien (la date de la racine était réécrite à chaque fois). Tests de la tâche.
+- **T039** : `jobs.defer` remplace `jobs.put_off`. Tests de la tâche.
+- **T040** : délai croissant `drive_schedule.retry_delay`, commun à la synchronisation et aux contenus, audit `drive_mount.sync_delayed`, remise à zéro au succès. Tests de la tâche, et `test_retry_delay_grows_up_to_six_hours`.
+- **T041** : aucun code nouveau, seulement les tests.
+- **T042** : purge réelle, revérifiée dans la transaction sous le bail. Tests de la tâche, et `test_purge_is_checked_again_under_the_lease`.
+- **Audit** : `drive_mount.sync_delayed` et `drive_mount.purged`, raisons `removed_in_drive` et `purged`, dans le contrat Pydantic, `api.ts` et `auditFormat.ts`.
+- Les tests de T037 ont été vus rouges en bloc (fonctions absentes du module), pas un par un.
+- **Gardes vues rouges par mutation temporaire** de `drive_sync.py`, restaurée (empreinte identique) : état et date de purge relus sous le bail ; sortie de tout le sous-arbre d'un dossier refusé.
+- Vérifications : tests ciblés seulement, aucun échec au dernier passage : fichiers Drive de l'ingestion, `test_jobs.py`, `test_worker.py`, `test_worker_startup.py`, `tests/services`, branchements, connexion, documents Drive, dépôt, audit, `tests/db/test_isolation.py` et `test_db_roles.py`, `test_model_schemas.py`, `test_single_model_path.py` ; `ruff format`, `ruff check`, `mypy` (130 fichiers), `pnpm typecheck`, `pnpm lint` verts ; vitest de `src/features/audit` : 31 réussis. `check.ps1` non lancé.
+
+**À savoir avant la suite** :
+
+1. **Raison `holder_lost_access` jamais écrite** : le journal de Google donne le même « retiré » pour une suppression définitive et pour une perte d'accès. Ces deux cas et la sortie du dossier sont notés `out_of_scope` ; la corbeille est notée `removed_in_drive`. Le plan (« Journaux ») cite encore `holder_lost_access`.
+2. **Fichier qui échoue toujours** : dès son deuxième échec de suite, il attend au-delà du délai du branchement, pour que les autres fichiers passent avant lui.
+3. **Compteurs d'audit** : après une interruption ou un retard, ils ne portent que sur la partie reprise.
+4. **Purge** : faite par le worker seulement si Drive est configuré sur l'installation.
+5. **Vrai Drive** : toujours à ne pas brancher avant la phase 9.
+
+Écart au découpage (à confirmer à la revue) : fichiers hors liste `app/ingestion/drive_mirror.py`, `app/ingestion/drive_schedule.py` (`retry_delay`), `app/drive/client.py` (un changement du Drive partagé lui-même ne bloque plus la lecture du journal), `app/schemas/audit.py` et les libellés d'audit de l'interface.

@@ -30,9 +30,9 @@
  *
  * Spec 006 (FR-56), target: the mount. `drive_mount.created {knowledge_base_id, folder_id,
  * holder_id}` · `.deleted {knowledge_base_id, document_count}` · `.suspended {knowledge_base_id, holder_id,
- * reason}` · `.resumed {knowledge_base_id, holder_id}` · `.taken_over {knowledge_base_id,
- * previous_holder_id, holder_id}` · `.sync_requested {knowledge_base_id}` · `.sync_completed
- * {knowledge_base_id}` and the counters of `SYNC_COUNTERS` and `IGNORED_COUNTERS` ·
+ * reason}` · `.purged` (the same as `.deleted`) · `.resumed {knowledge_base_id, holder_id}` · `.taken_over {knowledge_base_id,
+ * previous_holder_id, holder_id}` · `.sync_requested {knowledge_base_id}` · `.sync_completed`,
+ * `.sync_delayed {knowledge_base_id}` and the counters of `SYNC_COUNTERS` and `IGNORED_COUNTERS` ·
  * `drive_document.deleted {document_id, mount_id, reason}`. Identifiers, counters and closed
  * reasons only: any other detail is dropped.
  *
@@ -99,6 +99,8 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'drive_mount.suspended': 'Branchement Drive suspendu',
   'drive_mount.resumed': 'Branchement Drive réactivé',
   'drive_mount.sync_completed': 'Synchronisation Drive terminée',
+  'drive_mount.sync_delayed': 'Synchronisation Drive retardée',
+  'drive_mount.purged': 'Branchement Drive retiré après suspension',
   'drive_mount.taken_over': 'Branchement Drive repris',
   'drive_mount.sync_requested': 'Synchronisation Drive demandée',
   'drive_document.deleted': 'Document Drive supprimé',
@@ -185,8 +187,10 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   holder_left_organization: "titulaire parti de l'organisation",
   holder_lost_folder_access: 'titulaire sans accès au dossier',
   unmounted: 'dossier débranché',
-  out_of_scope: 'fichier sorti du dossier ou devenu illisible pour le titulaire',
+  removed_in_drive: 'fichier mis à la corbeille dans Drive',
+  out_of_scope: 'fichier sorti du dossier ou devenu introuvable pour le titulaire',
   content_refused: 'nouvelle version refusée',
+  purged: 'branchement suspendu depuis trop longtemps',
 }
 
 const MODE_LABELS: Readonly<Record<string, string>> = {
@@ -262,6 +266,12 @@ const DOCUMENT_KEYS: ReadonlySet<string> = new Set([
 function isDriveAction(action: AuditAction): boolean {
   return action.startsWith('drive_')
 }
+
+/** Actions with the counters of a synchronization, whole or interrupted. */
+const SYNC_ACTIONS: ReadonlySet<string> = new Set([
+  'drive_mount.sync_completed',
+  'drive_mount.sync_delayed',
+])
 
 /** What a synchronization did (spec 006, FR-56), in this order. */
 const SYNC_COUNTERS: Readonly<Record<string, string>> = {
@@ -495,7 +505,7 @@ export function detailLines(event: AuditEntry): string[] {
     const deletedWith = isDriveAction(event.action) ? 'le branchement' : 'la base'
     lines.push(`Documents supprimés avec ${deletedWith} : ${text(documentCount)}`)
   }
-  if (event.action === 'drive_mount.sync_completed') {
+  if (SYNC_ACTIONS.has(event.action)) {
     const counted = (labels: Readonly<Record<string, string>>) =>
       Object.entries(labels).flatMap(([key, label]) => {
         const count = take(key)

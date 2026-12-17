@@ -10,7 +10,7 @@ Rules:
   use the bases of the organization and write to this one, and the connection must be usable
   and open the folder: otherwise the mount is suspended with a closed reason, its content jobs
   wait for the purge date, and nothing else is asked of Google. The same check precedes the
-  reading of every content (`content_client`).
+  reading of every content (`content_access`).
 - **Never a transaction during a call to Google.** What Google says is read first, then written
   in a short transaction.
 - **The walk** (P7). A reconciliation lists the whole folder, breadth first, from a start token of
@@ -18,6 +18,16 @@ Rules:
   is marked « listed » with its last one: after an interruption, the walk goes on from there. What
   it did not find (an older generation) is deleted at its end only, once the holder is known to
   still open the folder.
+- **The journal** (FR-19). Afterwards, only the changes since the last token are read; one that
+  concerns neither a file of the mirror nor a folder of the scope is dropped. Each page is
+  written with its next token in one transaction, then the folders that came in are walked. What
+  is in the trash is deleted at once, what left otherwise at the end, as after a walk; in both
+  cases the folder is opened again before, since its own loss tells the same of all it holds. A
+  token Google refuses, or a place freed under the file limit (FR-30: no change tells the files
+  that were left out), asks for a new walk.
+- **A failure of Google** (FR-28), during a synchronization or the reading of a content, deletes
+  nothing and delays the whole mount, longer each time in a row: neither its synchronization nor
+  any of its contents asks Google for anything before then. A refusal (403, 404) is not one.
 - **Lease.** Every one of these transactions locks the mount and finds the lease of this
   synchronization on it, or gives up (`_LeaseLost`, nothing written): the API takes the lease
   back when it suspends a mount or when someone takes it over. It is extended as the work goes.
@@ -36,7 +46,7 @@ from typing import Any, Final, Literal, get_args
 from uuid import UUID
 
 import httpx
-from sqlalchemy import ColumnElement, and_, delete, exists, func, select, text, update
+from sqlalchemy import ColumnElement, delete, exists, func, or_, select, text, true, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.authz import KnowledgeBaseRole, Role, kb_permissions_for, permissions_for
@@ -46,7 +56,13 @@ from app.core.errors import ApiError
 from app.core.security_log import security_event
 from app.db import tables
 from app.db.context import RequestDb, worker_transaction
-from app.drive.client import DriveClient, DriveError, is_refusal
+from app.drive.client import (
+    FOLDER_TYPE,
+    DriveClient,
+    DriveError,
+    PageTokenRefused,
+    is_refusal,
+)
 from app.drive.log import log_event
 from app.drive.oauth import DriveOAuth
 from app.drive.tokens import (
@@ -57,15 +73,22 @@ from app.drive.tokens import (
     UndecryptableToken,
 )
 from app.ingestion import drive_mirror
-from app.ingestion.drive_mirror import Counters, Entry, Folder, Scope
-from app.ingestion.drive_schedule import next_sync_at
+from app.ingestion.drive_mirror import (
+    Counters,
+    Delete,
+    Entry,
+    Folder,
+    Leave,
+    Limits,
+    Put,
+    Scope,
+)
+from app.ingestion.drive_schedule import next_sync_at, retry_delay
 from app.schemas.drive import DriveLimit, DriveSkipReason, DriveSuspensionReason
 from app.services import audit, drive_connections
 from app.services.drive_mounts import FOLDER_NAME_MAX, clean_name
 
 LEASE_RENEW_SECONDS: Final = 30
-# After a failure of Google, before anything is asked again (T040: a growing delay).
-RETRY_DELAY: Final = timedelta(minutes=5)
 FOLDER_FIELDS: Final = "id,name,mimeType,trashed"
 
 _CLAIM = text(
@@ -108,6 +131,8 @@ class _Mount:
     page_token: str | None
     reconcile_pending: bool
     reconcile_generation: int
+    delayed_until: datetime | None
+    delay_count: int
 
     @property
     def scope(self) -> Scope:
@@ -130,6 +155,15 @@ class OpenFolder:
     name: str
 
 
+@dataclass(frozen=True)
+class ContentAccess:
+    """A content of the mount may be read with `client`. `after_failure`: the mount was delayed, to
+    be told `recovered` once Google has given it."""
+
+    client: DriveClient
+    after_failure: bool
+
+
 def _is_mount(mount: _Mount) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
     return _mounts.c.organization_id == mount.organization_id, _mounts.c.id == mount.id
 
@@ -150,6 +184,8 @@ async def _read_mount(db: RequestDb, mount_id: UUID) -> _Mount | None:
                 m.c.page_token,
                 m.c.reconcile_pending,
                 m.c.reconcile_generation,
+                m.c.delayed_until,
+                m.c.delay_count,
             )
             .where(m.c.organization_id == db.organization_id)
             .where(m.c.id == mount_id)
@@ -194,8 +230,11 @@ async def _read_holder(db: RequestDb, mount: _Mount) -> _HolderConnection | Driv
     return _HolderConnection(connection.connection_id, bytes(connection.refresh_token_ciphertext))
 
 
-async def _make_jobs_available(db: RequestDb, mount: _Mount, at: datetime) -> None:
-    """The content jobs of the mount wait until `at`."""
+async def _make_jobs_available(
+    db: RequestDb, mount: _Mount, at: datetime, *, at_least: bool = False
+) -> None:
+    """The content jobs of the mount wait until `at` (`at_least`: those that wait longer still
+    do)."""
     of_mount = (
         select(_documents.c.id)
         .join(_items, _items.c.id == _documents.c.drive_item_id)
@@ -203,17 +242,15 @@ async def _make_jobs_available(db: RequestDb, mount: _Mount, at: datetime) -> No
         .where(_items.c.organization_id == mount.organization_id)
         .where(_items.c.mount_id == mount.id)
     )
+    available_at = _jobs.c.available_at
+    others = or_(available_at.is_(None), available_at < at)
     await db.connection.execute(
         update(_jobs)
         .where(_jobs.c.organization_id == mount.organization_id)
         .where(_jobs.c.document_id.in_(of_mount))
-        .where(_jobs.c.available_at.is_distinct_from(at))
+        .where(others if at_least else available_at.is_distinct_from(at))
         .values(available_at=at)
     )
-
-
-def _unseen(scope: Scope) -> ColumnElement[bool]:
-    return and_(drive_mirror.of_mount(scope), _items.c.seen_generation < scope.generation)
 
 
 async def _totals(db: RequestDb, scope: Scope) -> dict[str, int]:
@@ -301,17 +338,16 @@ class DriveSync:
         self._http = http
         self._clock = clock
         self._tokens = AccessTokens(DriveOAuth(settings, http, clock), clock)
+        self._limits = Limits(settings.drive_max_files_per_mount, settings.drive_max_folder_depth)
 
     # --- one synchronization ---
 
     async def sync_one(self) -> bool:
-        """Reserve and synchronize one due mount; False when there is none. A failure of Google
-        deletes nothing: the mount is tried again later."""
+        """Reserve and synchronize one due mount, or purge it (FR-17); False when there is none. A
+        failure of Google deletes nothing: the mount is tried again later."""
         claimed = await self._claim()
         if claimed is None:
             return False
-        if claimed.purpose == "purge":  # T042; until then, the lease is left to expire
-            return True
         async with worker_transaction(self._engine, claimed.organization_id) as db:
             mount = await _read_mount(db, claimed.mount_id)
         if mount is None:
@@ -323,15 +359,19 @@ class DriveSync:
             clock=self._clock,
             seconds=self._settings.drive_sync_lease_seconds,
         )
-        log_event("sync_started", organization_id=mount.organization_id, mount_id=mount.id)
+        counters = Counters()
         try:
-            await self._synchronize(mount, lease)
+            if claimed.purpose == "purge":
+                await self._purge(mount, lease)
+            else:
+                log_event("sync_started", organization_id=mount.organization_id, mount_id=mount.id)
+                await self._synchronize(mount, lease, counters)
         except _LeaseLost:
             pass  # what the API or the other worker did stands
         except DriveError as error:
             if error.http_status == 401:
                 self._tokens.forget(mount.holder_user_id)
-            await self._try_later(mount, lease)
+            await self._try_later(mount, lease, counters)
         return True
 
     async def _claim(self) -> ClaimedMount | None:
@@ -349,7 +389,7 @@ class DriveSync:
             return None
         return ClaimedMount(row.mount_id, row.organization_id, row.lease_token, row.purpose)
 
-    async def _synchronize(self, mount: _Mount, lease: _Lease) -> None:
+    async def _synchronize(self, mount: _Mount, lease: _Lease, counters: Counters) -> None:
         folder = await self._open(mount)
         if not isinstance(folder, OpenFolder):
             async with lease.write() as db:
@@ -357,22 +397,43 @@ class DriveSync:
             return
         if mount.state == "suspended" and not await self._resume(mount, lease):
             return
-        counters = Counters()
-        # Until the changes journal is read (T037), every synchronization walks the folder; a walk
-        # that was interrupted goes on.
-        if not mount.reconcile_pending or mount.page_token is None:
+        if mount.page_token is None:
             mount = await self._begin_walk(mount, folder, lease)
-        await self._walk(mount, folder.client, lease, counters)
-        if await self._has_unseen(mount):
-            # An empty list is also what Google answers about a folder the holder has just lost.
-            reopened = await self._open(mount)
-            if not isinstance(reopened, OpenFolder):
-                async with lease.write() as db:
-                    await self._stop(db, mount, reopened)
-                return
-        async with lease.write() as db:
-            await self._delete_unseen(db, mount, counters)
-            await self._finish(db, mount, counters)
+        elif not mount.reconcile_pending:
+            try:
+                lost = await self._follow(mount, folder, lease, counters)
+            except PageTokenRefused:
+                mount = await self._begin_walk(mount, folder, lease)
+            else:
+                if lost is not None:
+                    async with lease.write() as db:
+                        await self._stop(db, mount, lost)
+                    return
+        # The whole folder, or what a walk that was interrupted left, or the folders that came in.
+        whole = False
+        while not whole:
+            too_deep = await self._walk(mount, folder.client, lease, counters)
+            if await self._has_unseen(mount):
+                # An empty list is also what Google answers about a folder the holder has just lost.
+                reopened = await self._open(mount)
+                if not isinstance(reopened, OpenFolder):
+                    async with lease.write() as db:
+                        await self._stop(db, mount, reopened)
+                    return
+            async with lease.write() as db:
+                await drive_mirror.remove(
+                    db,
+                    mount.scope,
+                    _items.c.seen_generation < mount.reconcile_generation,
+                    "out_of_scope",
+                    counters,
+                    now=self._clock.now(),
+                )
+                whole = await self._settle_limit(db, mount, too_deep=too_deep)
+                if whole:
+                    await self._finish(db, mount, counters)
+            if not whole:
+                mount = await self._begin_walk(mount, folder, lease)
         log_event("sync_completed", organization_id=mount.organization_id, mount_id=mount.id)
 
     async def _finish(self, db: RequestDb, mount: _Mount, counters: Counters) -> None:
@@ -385,11 +446,21 @@ class DriveSync:
         # The holder has the rights and Google answers: nothing holds the contents back any more
         # (the API, which takes a mount over, cannot touch the jobs set aside before).
         await _make_jobs_available(db, mount, now)
+        await self._record_sync(db, mount, "drive_mount.sync_completed", counters)
+
+    async def _record_sync(
+        self,
+        db: RequestDb,
+        mount: _Mount,
+        action: Literal["drive_mount.sync_completed", "drive_mount.sync_delayed"],
+        counters: Counters,
+    ) -> None:
+        """FR-56: what the synchronization did, and where the mount is, in numbers only."""
         await audit.record_without_id(
             db,
-            action="drive_mount.sync_completed",
-            outcome="success",
-            now=now,
+            action=action,
+            outcome="success" if action == "drive_mount.sync_completed" else "error",
+            now=self._clock.now(),
             target_type="drive_mount",
             target_id=str(mount.id),
             details={
@@ -399,7 +470,199 @@ class DriveSync:
             },
         )
 
-    # --- the walk of the whole folder ---
+    async def _settle_limit(self, db: RequestDb, mount: _Mount, *, too_deep: bool) -> bool:
+        """What the limits hold back now (FR-30). False when there is room again for files that were
+        left out: only a walk finds them."""
+        reached = (
+            await db.connection.execute(select(_mounts.c.limit_reached).where(*_is_mount(mount)))
+        ).scalar_one()
+        if reached == "files":
+            return await drive_mirror.count_files(db, mount.scope) >= self._limits.files
+        if reached == "depth" and not too_deep:
+            await db.connection.execute(
+                update(_mounts).where(*_is_mount(mount)).values(limit_reached=None)
+            )
+        return True
+
+    # --- the purge ---
+
+    async def _purge(self, mount: _Mount, lease: _Lease) -> None:
+        """Step 9 (FR-17): suspended for too long, the mount leaves the base for good with its
+        documents, their passages and their jobs. Whether it still has to is read again in the
+        transaction that deletes, which holds the mount: a takeover comes before or after it."""
+        now = self._clock.now()
+        async with lease.write() as db:
+            current = await _read_mount(db, mount.id)
+            due = current is not None and current.purge_at is not None and current.purge_at <= now
+            if current is None or current.state != "suspended" or not due:
+                await db.connection.execute(
+                    update(_mounts)
+                    .where(*_is_mount(mount))
+                    .values(sync_lease_token=None, sync_lease_expires_at=None)
+                )
+                return
+            await drive_mirror.lock_documents(db, mount.scope)
+            counters = Counters()
+            await drive_mirror.remove(db, mount.scope, true(), "purged", counters, now=now)
+            await db.connection.execute(delete(_mounts).where(*_is_mount(mount)))
+            await audit.record_without_id(
+                db,
+                action="drive_mount.purged",
+                outcome="success",
+                now=now,
+                target_type="drive_mount",
+                target_id=str(mount.id),
+                details={
+                    "knowledge_base_id": str(mount.knowledge_base_id),
+                    "document_count": counters.deleted,
+                },
+            )
+        log_event("mount_purged", organization_id=mount.organization_id, mount_id=mount.id)
+
+    # --- the changes since the last synchronization ---
+
+    async def _follow(
+        self, mount: _Mount, folder: OpenFolder, lease: _Lease, counters: Counters
+    ) -> DriveSuspensionReason | None:
+        """Read the journal up to now (steps 3 and 4). The reason to suspend the mount when the
+        folder itself turns out to be lost: what the journal then tells is not written."""
+        async with lease.write() as db:
+            await drive_mirror.rename_root(
+                db,
+                mount.scope,
+                mount.folder_id,
+                folder.name,
+                limits=self._limits,
+                now=self._clock.now(),
+            )
+            await db.connection.execute(
+                update(_mounts)
+                .where(*_is_mount(mount))
+                .where(_mounts.c.folder_name != folder.name)
+                .values(folder_name=folder.name)
+            )
+        page_token = mount.page_token
+        while page_token is not None:
+            await lease.keep_alive()
+            page = await folder.client.list_changes(page_token, drive_id=mount.drive_id)
+            puts, left, trashed = await self._read_changes(
+                mount, folder.client, page.changes, lease
+            )
+            if trashed:
+                reopened = await self._open(mount)
+                if not isinstance(reopened, OpenFolder):
+                    return reopened
+            async with lease.write() as db:
+                if puts or left or trashed:
+                    await self._write_changes(db, mount, puts, left, trashed, counters)
+                await db.connection.execute(
+                    update(_mounts)
+                    .where(*_is_mount(mount))
+                    .values(page_token=page.next_page_token or page.new_start_page_token)
+                )
+            page_token = page.next_page_token
+        return None
+
+    async def _read_changes(
+        self, mount: _Mount, client: DriveClient, changes: list[dict[str, Any]], lease: _Lease
+    ) -> tuple[list[Put], list[str], list[str]]:
+        """What the changes of a page ask for: the files and folders to record, with their shares,
+        those that left, those in the trash. The mounted folder itself is seen by `_open`."""
+        changes = [c for c in changes if c["fileId"] != mount.folder_id]
+        files = [c["file"] for c in changes if isinstance(c.get("file"), dict)]
+        ids = {c["fileId"] for c in changes}
+        parents = {
+            parent
+            for file in files
+            if isinstance(file.get("parents"), list)
+            for parent in file["parents"]
+            if isinstance(parent, str)
+        }
+        async with worker_transaction(self._engine, mount.organization_id) as db:
+            rows = (
+                await db.connection.execute(
+                    select(_items.c.file_id, _items.c.kind)
+                    .where(drive_mirror.of_mount(mount.scope))
+                    .where(_items.c.file_id.in_(ids | parents))
+                )
+            ).all()
+        known = {row.file_id for row in rows}
+        # A folder of this page may be the new parent of another file of this page.
+        folders = {row.file_id for row in rows if row.kind == "folder"} | {
+            change["fileId"]
+            for change in changes
+            if isinstance(change.get("file"), dict)
+            and change["file"].get("mimeType") == FOLDER_TYPE
+        }
+        puts, left, trashed = [], [], []
+        for change in changes:
+            action = drive_mirror.action_for(
+                change,
+                known=change["fileId"] in known,
+                folders=folders,
+                max_file_bytes=self._settings.upload_max_file_bytes,
+            )
+            if isinstance(action, Put):
+                entry = await self._with_shares(client, action.entry, change["file"], lease)
+                puts.append(replace(action, entry=entry))
+            elif isinstance(action, Leave):
+                left.append(action.file_id)
+            elif isinstance(action, Delete):
+                trashed.append(action.file_id)
+        return puts, left, trashed
+
+    async def _write_changes(
+        self,
+        db: RequestDb,
+        mount: _Mount,
+        puts: list[Put],
+        left: list[str],
+        trashed: list[str],
+        counters: Counters,
+    ) -> None:
+        scope = mount.scope
+        await drive_mirror.lock_documents(db, scope)
+        # The folders first, each once the one it is in has its place.
+        homeless = [put for put in puts if put.entry.kind == "folder"]
+        placed = True
+        while placed:
+            placed = False
+            for put in list(homeless):
+                parent = await self._parent_of(db, scope, put)
+                if parent is not None and not await drive_mirror.is_below(
+                    db, scope, parent.file_id, put.entry.file_id
+                ):
+                    await self._apply(db, mount, parent, [put.entry], counters)
+                    homeless.remove(put)
+                    placed = True
+        # Then the files, folder by folder. What is in no folder of the scope has left it.
+        by_parent: dict[Folder, list[Entry]] = {}
+        for put in puts:
+            if put.entry.kind == "file":
+                parent = await self._parent_of(db, scope, put)
+                if parent is None:
+                    homeless.append(put)
+                else:
+                    by_parent.setdefault(parent, []).append(put.entry)
+        for parent, entries in by_parent.items():
+            await self._apply(db, mount, parent, entries, counters)
+        await drive_mirror.leave(db, scope, left + [put.entry.file_id for put in homeless])
+        await drive_mirror.remove_below(db, scope, trashed, counters, now=self._clock.now())
+
+    async def _parent_of(self, db: RequestDb, scope: Scope, put: Put) -> Folder | None:
+        folders = await drive_mirror.folders_in_scope(db, scope, put.parents)
+        return next((folders[parent] for parent in put.parents if parent in folders), None)
+
+    async def _apply(
+        self, db: RequestDb, mount: _Mount, parent: Folder, entries: list[Entry], counters: Counters
+    ) -> None:
+        whole = await drive_mirror.apply(
+            db, mount.scope, parent, entries, counters, limits=self._limits, now=self._clock.now()
+        )
+        if not whole:
+            await self._limit(db, mount, "files")
+
+    # --- the walk of the folders that are not listed yet ---
 
     async def _begin_walk(self, mount: _Mount, folder: OpenFolder, lease: _Lease) -> _Mount:
         """A new generation. The journal's token is asked first: what changes during the walk is
@@ -433,14 +696,15 @@ class DriveSync:
 
     async def _walk(
         self, mount: _Mount, client: DriveClient, lease: _Lease, counters: Counters
-    ) -> None:
+    ) -> bool:
+        """Whether folders too deep are left (FR-30)."""
         while (folder := await self._next_folder(mount)) is not None:
-            if folder.depth > self._settings.drive_max_folder_depth:
+            if folder.depth > self._limits.depth:
                 # The nearest to the top comes first: every folder left is as deep (FR-30).
                 async with lease.write() as db:
                     await self._limit(db, mount, "depth")
                     await self._keep_below(db, mount)
-                return
+                return True
             page_token: str | None = None
             while True:
                 await lease.keep_alive()
@@ -451,26 +715,18 @@ class DriveSync:
                 except DriveError as error:
                     if folder.depth == 0 or not is_refusal(error):
                         raise
-                    await self._forget_folder(mount, folder, lease)
+                    async with lease.write() as db:  # no longer of the scope (FR-20)
+                        await drive_mirror.leave(db, mount.scope, [folder.file_id])
                     break
                 page_token = page.next_page_token
                 entries = await self._read_entries(mount, client, page.files, lease)
                 async with lease.write() as db:
-                    whole = await drive_mirror.apply(
-                        db,
-                        mount.scope,
-                        folder,
-                        entries,
-                        counters,
-                        max_files=self._settings.drive_max_files_per_mount,
-                        now=self._clock.now(),
-                    )
-                    if not whole:
-                        await self._limit(db, mount, "files")
+                    await self._apply(db, mount, folder, entries, counters)
                     if page_token is None:
-                        await self._mark(db, mount, folder, listed=True)
+                        await self._mark_listed(db, mount, folder)
                 if page_token is None:
                     break
+        return False
 
     async def _next_folder(self, mount: _Mount) -> Folder | None:
         """The folder to list: seen by this walk, not listed yet, the nearest to the top."""
@@ -499,14 +755,19 @@ class DriveSync:
             )
             if entry is None or entry.file_id == mount.folder_id:
                 continue
-            if entry.kind == "file":
-                permissions = file.get("permissions")
-                if permissions is None:
-                    await lease.keep_alive()
-                    permissions = await _list_shares(client, entry.file_id)
-                entry = replace(entry, shares=drive_mirror.copied_shares(permissions))
-            entries.append(entry)
+            entries.append(await self._with_shares(client, entry, file, lease))
         return entries
+
+    async def _with_shares(
+        self, client: DriveClient, entry: Entry, file: dict[str, Any], lease: _Lease
+    ) -> Entry:
+        if entry.kind == "folder":
+            return entry
+        permissions = file.get("permissions")
+        if permissions is None:
+            await lease.keep_alive()
+            permissions = await _list_shares(client, entry.file_id)
+        return replace(entry, shares=drive_mirror.copied_shares(permissions))
 
     async def _limit(self, db: RequestDb, mount: _Mount, limit: DriveLimit) -> None:
         """The mount is not whole any more (FR-30). One reason is shown, the number of files
@@ -541,42 +802,25 @@ class DriveSync:
             .values(seen_generation=mount.reconcile_generation)
         )
 
-    async def _mark(self, db: RequestDb, mount: _Mount, folder: Folder, **values: Any) -> None:
+    async def _mark_listed(self, db: RequestDb, mount: _Mount, folder: Folder) -> None:
         await db.connection.execute(
             update(_items)
             .where(drive_mirror.of_mount(mount.scope), _items.c.file_id == folder.file_id)
-            .values(**values)
+            .values(listed=True)
         )
-
-    async def _forget_folder(self, mount: _Mount, folder: Folder, lease: _Lease) -> None:
-        """A sub-folder the holder can no longer open: no longer of the scope (FR-20)."""
-        async with lease.write() as db:
-            await self._mark(
-                db, mount, folder, listed=True, seen_generation=mount.reconcile_generation - 1
-            )
 
     async def _has_unseen(self, mount: _Mount) -> bool:
         async with worker_transaction(self._engine, mount.organization_id) as db:
             unseen: bool = (
-                await db.connection.execute(select(exists().where(_unseen(mount.scope))))
+                await db.connection.execute(
+                    select(
+                        exists()
+                        .where(drive_mirror.of_mount(mount.scope))
+                        .where(_items.c.seen_generation < mount.reconcile_generation)
+                    )
+                )
             ).scalar_one()
         return unseen
-
-    async def _delete_unseen(self, db: RequestDb, mount: _Mount, counters: Counters) -> None:
-        """FR-20: what the walk did not find leaves the base for good, with its passages."""
-        unseen = select(_items.c.id).where(_unseen(mount.scope))
-        deleted = await db.connection.execute(
-            delete(_documents)
-            .where(_documents.c.organization_id == mount.organization_id)
-            .where(_documents.c.drive_item_id.in_(unseen))
-            .returning(_documents.c.id)
-        )
-        document_ids = list(deleted.scalars())
-        await db.connection.execute(delete(_items).where(_unseen(mount.scope)))
-        counters.deleted += len(document_ids)
-        await drive_mirror.record_deletions(
-            db, mount.scope, document_ids, "out_of_scope", now=self._clock.now()
-        )
 
     def _released(self, mount: _Mount, now: datetime) -> dict[str, Any]:
         """What ends a synchronization, whatever its outcome: the next one is tomorrow's."""
@@ -595,27 +839,74 @@ class DriveSync:
             "sync_lease_expires_at": None,
         }
 
-    async def _try_later(self, mount: _Mount, lease: _Lease) -> None:
-        """Google failed: what is written stays, the rest waits."""
+    # --- a failure of Google ---
+
+    async def _try_later(self, mount: _Mount, lease: _Lease, counters: Counters) -> None:
+        """Google failed during a synchronization: what is written stays, the rest waits."""
         try:
             async with lease.write() as db:
+                current = await _read_mount(db, mount.id)
+                if current is not None:
+                    await self._delay(db, current, counters)
                 await db.connection.execute(
                     update(_mounts)
                     .where(*_is_mount(mount))
-                    .values(
-                        delayed_until=self._clock.now() + RETRY_DELAY,
-                        sync_lease_token=None,
-                        sync_lease_expires_at=None,
-                    )
+                    .values(sync_lease_token=None, sync_lease_expires_at=None)
                 )
         except _LeaseLost:
-            return
+            pass
+
+    async def delay(self, organization_id: UUID, mount_id: UUID) -> datetime:
+        """Google failed on a content of the mount. Returns when to ask for it again."""
+        async with worker_transaction(self._engine, organization_id) as db:
+            mount = await self._lock(db, organization_id, mount_id)
+            if mount is None:
+                return self._clock.now()  # its document is gone too: the job ends by itself
+            if mount.purge_at is not None:
+                return mount.purge_at
+            return await self._delay(db, mount, Counters())
+
+    async def recovered(self, organization_id: UUID, mount_id: UUID) -> None:
+        """Google gave a content of a mount whose delay is over: the next failure is the first of
+        a row."""
+        async with worker_transaction(self._engine, organization_id) as db:
+            await db.connection.execute(
+                update(_mounts)
+                .where(_mounts.c.organization_id == organization_id, _mounts.c.id == mount_id)
+                .where(_mounts.c.delayed_until <= self._clock.now())
+                .values(delayed_until=None, delay_count=0)
+            )
+
+    async def _delay(self, db: RequestDb, mount: _Mount, counters: Counters) -> datetime:
+        """Step 8, on the locked mount: it and its content jobs wait. One already delayed (by
+        another content, meanwhile) keeps its date: one failure counts once."""
+        now = self._clock.now()
+        if mount.delayed_until is not None and mount.delayed_until > now:
+            return mount.delayed_until
+        until = now + retry_delay(mount.delay_count)
+        await db.connection.execute(
+            update(_mounts)
+            .where(*_is_mount(mount))
+            .values(delayed_until=until, delay_count=mount.delay_count + 1)
+        )
+        await _make_jobs_available(db, mount, until, at_least=True)
+        await self._record_sync(db, mount, "drive_mount.sync_delayed", counters)
         log_event(
             "sync_delayed",
             level=logging.WARNING,
             organization_id=mount.organization_id,
             mount_id=mount.id,
         )
+        return until
+
+    async def _lock(self, db: RequestDb, organization_id: UUID, mount_id: UUID) -> _Mount | None:
+        """The mount as it is now, held until the end of the transaction."""
+        await db.connection.execute(
+            select(_mounts.c.id)
+            .where(_mounts.c.organization_id == organization_id, _mounts.c.id == mount_id)
+            .with_for_update()
+        )
+        return await _read_mount(db, mount_id)
 
     # --- the holder ---
 
@@ -657,26 +948,26 @@ class DriveSync:
                     raise DriveError("files.get", "unexpected", 200)
                 return OpenFolder(client, clean_name(name, max_length=FOLDER_NAME_MAX))
 
-    async def content_client(
+    async def content_access(
         self, organization_id: UUID, mount_id: UUID
-    ) -> DriveClient | datetime | None:
-        """The client that may read the contents of the mount now, checked before each of them
-        (precision 8). Otherwise, when to look at it again: its purge date, once it is suspended
-        (here, if its holder just lost their rights). None: it is gone."""
+    ) -> ContentAccess | datetime | None:
+        """What may read the contents of the mount now, checked before each of them (precision
+        8). Otherwise, when to look at it again: the end of its delay, without asking Google for
+        anything, or its purge date, once it is suspended (here, if its holder just lost their
+        rights). None: it is gone."""
         async with worker_transaction(self._engine, organization_id) as db:
             mount = await _read_mount(db, mount_id)
         if mount is None:
             return None
         if mount.purge_at is not None:
             return mount.purge_at
+        if mount.delayed_until is not None and mount.delayed_until > self._clock.now():
+            return mount.delayed_until
         folder = await self._open(mount)
         if isinstance(folder, OpenFolder):
-            return folder.client
+            return ContentAccess(folder.client, after_failure=mount.delay_count > 0)
         async with worker_transaction(self._engine, organization_id) as db:
-            await db.connection.execute(
-                select(_mounts.c.id).where(*_is_mount(mount)).with_for_update()
-            )
-            current = await _read_mount(db, mount_id)
+            current = await self._lock(db, organization_id, mount_id)
             if current is None:
                 return None
             if current.purge_at is not None:

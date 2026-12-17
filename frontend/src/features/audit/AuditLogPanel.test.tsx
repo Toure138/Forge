@@ -289,6 +289,8 @@ const NEW_ACTION_LABELS = [
   ['drive_mount.suspended', 'Branchement Drive suspendu'],
   ['drive_mount.resumed', 'Branchement Drive réactivé'],
   ['drive_mount.sync_completed', 'Synchronisation Drive terminée'],
+  ['drive_mount.sync_delayed', 'Synchronisation Drive retardée'],
+  ['drive_mount.purged', 'Branchement Drive retiré après suspension'],
   ['drive_mount.taken_over', 'Branchement Drive repris'],
   ['drive_mount.sync_requested', 'Synchronisation Drive demandée'],
   ['drive_document.deleted', 'Document Drive supprimé'],
@@ -459,6 +461,12 @@ describe('AuditLogPanel (spec 004)', () => {
       onMount('drive_mount.deleted', { knowledge_base_id: KB_ID, document_count: 2 }),
     ).toEqual([`Base : ${KB_ID}`, 'Documents supprimés avec le branchement : 2'])
     expect(
+      onMount('drive_mount.purged', { knowledge_base_id: KB_ID, document_count: 2 }),
+    ).toEqual([`Base : ${KB_ID}`, 'Documents supprimés avec le branchement : 2'])
+    expect(
+      onMount('drive_mount.sync_delayed', { knowledge_base_id: KB_ID, added: 3, deleted: 0 }),
+    ).toEqual([`Base : ${KB_ID}`, 'Fichiers : 3 ajoutés'])
+    expect(
       onMount('drive_mount.taken_over', {
         knowledge_base_id: KB_ID,
         previous_holder_id: 'user-1',
@@ -500,8 +508,10 @@ describe('AuditLogPanel (spec 004)', () => {
   })
 
   it.each([
-    ['out_of_scope', 'fichier sorti du dossier ou devenu illisible pour le titulaire'],
+    ['removed_in_drive', 'fichier mis à la corbeille dans Drive'],
+    ['out_of_scope', 'fichier sorti du dossier ou devenu introuvable pour le titulaire'],
     ['content_refused', 'nouvelle version refusée'],
+    ['purged', 'branchement suspendu depuis trop longtemps'],
   ])('motif de suppression %s', (reason, label) => {
     const deleted = event(62, {
       action: 'drive_document.deleted',

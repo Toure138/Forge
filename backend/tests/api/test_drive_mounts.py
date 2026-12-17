@@ -23,6 +23,7 @@ from app.ingestion import ooxml_annotations
 from app.ingestion.drive_schedule import next_sync_at
 from tests.api.test_drive_connection import connect
 from tests.factories import KnowledgeBase, Mount, Person, SeededFile, World
+from tests.fakes import files
 from tests.fakes.drive import FakeDrive
 from tests.fakes.google import FakeGoogle
 from tests.fakes.reader import FakeReader, simple_document
@@ -500,6 +501,59 @@ def test_shared_drive_and_computers_folders_can_be_mounted(
     rows = {row["folder_id"]: row for row in world.mounts(world.acme).values()}
     assert (rows[in_team.id]["drive_id"], rows[in_team.id]["ancestor_ids"]) == (team.id, [team.id])
     assert (rows[computer.id]["drive_id"], rows[computer.id]["ancestor_ids"]) == (None, [])
+
+
+def test_same_folder_on_two_bases_is_independent(drive_world: World, fake_drive: FakeDrive) -> None:
+    """AC-13: each mount of the same folder has its own documents and follows Drive by itself;
+    unmounting one leaves those of the other."""
+    world, drive = drive_world, drive_world.drive
+    projets = world.kb("Projets", world.acme, members={world.carole: "owner"})
+    world.connect_drive(world.carole)
+    mounted = [
+        world.mount(kb, drive.shared_folder, world.carole) for kb in (world.contrats, projets)
+    ]
+    world.sync()
+    world.clock.advance(days=1)
+    world.renew_sessions()
+    fake_drive.trash(drive.tariffs.id)
+    world.sync()
+
+    rows = world.query(world.acme, "SELECT id, knowledge_base_id FROM documents")
+    per_base = [
+        {r["id"] for r in rows if r["knowledge_base_id"] == m.knowledge_base.id} for m in mounted
+    ]
+    assert [len(ids) for ids in per_base] == [4, 4]
+    assert not per_base[0] & per_base[1]
+
+    carole = world.client_as(world.carole, world.acme)
+    assert carole.delete(mount_path(mounted[0])).status_code == 204
+    left = {r["id"] for r in world.query(world.acme, "SELECT id FROM documents")}
+    assert left == per_base[1]
+
+
+def test_base_deletion_removes_mounts_and_stops_syncs(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """AC-15 (FR-14): the base is deleted, its mounts and their documents with it; the next day, the
+    worker asks Google for nothing."""
+    world = drive_world
+    world.connect_drive(world.carole)
+    mounted = world.mount(world.contrats, world.drive.private_folder, world.carole)
+    fake_drive.add_file("a.pdf", parent=world.drive.private_folder.id, content=files.pdf(1))
+    world.sync()
+    assert len(world.query(world.acme, "SELECT id FROM documents")) == 1
+    carole = world.client_as(world.carole, world.acme)
+
+    deleted = carole.delete(f"/api/knowledge-bases/{world.contrats.id}")
+
+    assert deleted.status_code == 204, deleted.text
+    assert mounted.id not in world.mounts(world.acme)
+    for table in ("drive_items", "documents", "ingestion_jobs"):
+        assert world.worker_query(world.acme, f"SELECT 1 FROM {table}") == [], table
+    fake_drive.clear_requests()
+    world.clock.advance(days=1)
+    assert world.sync() == 0
+    assert fake_drive.requests == []
 
 
 def test_same_folder_can_be_mounted_on_another_base(drive_world: World) -> None:

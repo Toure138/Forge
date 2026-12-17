@@ -28,7 +28,7 @@ Rules:
 - **Drive documents** (spec 006). `start` tells where the content is (`DriveSource`); an indexed
   document stays so while its new version is read (FR-21). Whatever the outcome, it is written
   with the version that was read: when Drive had another one meanwhile, the job stays, for a
-  new pass. `refuse` deletes a document whose content an upload would refuse; `put_off` gives
+  new pass. `refuse` deletes a document whose content an upload would refuse; `defer` gives
   a job back without consuming its attempt.
 """
 
@@ -45,6 +45,7 @@ from app.db import tables
 from app.db.context import worker_transaction
 from app.ingestion.chunker import ChunkDraft
 from app.ingestion.drive_mirror import read_media_type
+from app.ingestion.drive_schedule import retry_delay
 from app.schemas.documents import DocumentErrorReason, MediaType
 from app.schemas.drive import DriveSkipReason
 from app.services import audit, storage
@@ -392,19 +393,32 @@ async def unchanged(
         return "written"
 
 
-async def put_off(engine: AsyncEngine, job: ClaimedJob, until: datetime, *, now: datetime) -> None:
+async def defer(
+    engine: AsyncEngine, job: ClaimedJob, until: datetime, *, now: datetime, failed: bool = False
+) -> None:
     """Give the job back until `until`, its attempt not counted: nothing was read of the document
-    (spec 006: suspended mount, failure of Google). Nothing changes if the lease was lost."""
+    (spec 006: suspended or delayed mount, failure of Google). Nothing changes if the lease was
+    lost. `failed`: Google failed on this very content, and `until` is when its mount is tried
+    again; from its second failure in a row, it comes after that, so that a file that always fails
+    does not hold the others back."""
     async with worker_transaction(engine, job.organization_id) as db:
         if await _lock_document(db.connection, job) is None:
             return
         if not await _holds_lease(db.connection, job):
             return
+        deferrals = (
+            await db.connection.execute(select(_jobs.c.deferrals).where(_job_filter(job)))
+        ).scalar_one()
+        if failed:
+            if deferrals:
+                until += retry_delay(deferrals - 1)
+            deferrals += 1
         await db.connection.execute(
             update(_jobs)
             .where(_job_filter(job))
             .values(
                 available_at=until,
+                deferrals=deferrals,
                 attempts=func.greatest(_jobs.c.attempts - 1, 0),
                 lease_token=None,
                 lease_expires_at=None,
@@ -475,7 +489,7 @@ async def _settle(
     fingerprint: str | None = None,
 ) -> bool:
     """Write in the mirror the version that was dealt with. False when Drive has another one
-    since: the job is then free again, its attempts forgotten."""
+    since: the job is then free again, its attempts and its failures forgotten."""
     current = (
         await connection.execute(
             update(_items)
@@ -491,7 +505,7 @@ async def _settle(
     await connection.execute(
         update(_jobs)
         .where(_job_filter(job))
-        .values(attempts=0, lease_token=None, lease_expires_at=None)
+        .values(attempts=0, deferrals=0, lease_token=None, lease_expires_at=None)
     )
     return False
 

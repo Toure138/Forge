@@ -13,6 +13,7 @@ and its job, as `forge_app`); `world.worker_query` reads as `forge_worker`, `wor
 
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -377,6 +378,42 @@ async def test_release_lease_makes_job_claimable_now(kb_world: World, engine: As
     assert (again.job_id, again.attempts) == (job.job_id, 2)
     assert again.lease_token != job.lease_token
     assert await jobs.renew_lease(engine, job, now=T0, lease_seconds=60) == "lease_lost"
+
+
+async def test_deferred_job_consumes_no_attempt(kb_world: World, engine: AsyncEngine) -> None:
+    """FR-28 (spec 006): a job given back for later waits until its date, its attempt not counted.
+    After a failure of Google, its own failures count too: from the second one, it comes back
+    after the others of its mount, later each time."""
+    world = kb_world
+    document = world.document(world.contrats, "Contrat.pdf")
+    until = T0 + timedelta(minutes=5)
+
+    await jobs.defer(engine, await claim_and_start(world, engine), until, now=T0)
+
+    row = job_row(world, world.acme, document)
+    assert row is not None
+    assert (row["attempts"], row["deferrals"], row["available_at"]) == (0, 0, until)
+    assert (row["lease_token"], row["lease_expires_at"]) == (None, None)
+    doc = document_row(world, world.acme, document)
+    assert doc is not None and doc["status"] == "pending"
+    with pytest.raises(AssertionError):
+        await claim(engine, until - timedelta(seconds=1))
+
+    for failures, minutes in ((1, 0), (2, 5), (3, 10)):
+        job = await claim(engine, until)
+        assert job.attempts == 1
+        await jobs.defer(engine, job, until, now=until, failed=True)
+        row = job_row(world, world.acme, document)
+        assert row is not None
+        expected = until + timedelta(minutes=minutes)
+        assert (row["attempts"], row["deferrals"]) == (0, failures)
+        assert row["available_at"] == expected
+        until = expected
+
+    job = await claim(engine, until)
+    await jobs.defer(engine, replace(job, lease_token=uuid.uuid4()), until, now=until)
+    row = job_row(world, world.acme, document)
+    assert row is not None and row["lease_token"] == job.lease_token  # not its lease: unchanged
 
 
 async def test_fail_sets_closed_reason_and_drops_job(kb_world: World, engine: AsyncEngine) -> None:

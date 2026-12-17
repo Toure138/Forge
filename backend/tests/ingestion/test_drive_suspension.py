@@ -10,10 +10,12 @@ import uuid
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from cryptography.fernet import Fernet
 
+from app.ingestion.drive_sync import ClaimedMount, DriveSync
 from tests.api.test_drive_connection import connect, connection_rows
 from tests.api.test_drive_mounts import listed, set_base_role
 from tests.factories import Mount, SeededFile, SeededItem, World
@@ -181,3 +183,165 @@ def test_renewal_resumes_sync_on_its_own(drive_world: World, fake_drive: FakeDri
 def waiting_job_available(world: World, item: SeededItem) -> bool:
     available_at = waiting_job(world, item)["available_at"]
     return available_at is None or available_at <= world.now
+
+
+# --- T042: takeover, purge ---
+
+
+def test_takeover_makes_new_holder_and_is_audited(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """AC-18: Eve left the organization; Carole takes the mount over: the folder is reconciled with
+    her token, never Eve's, which is still valid at Google, and its documents are kept."""
+    world = drive_world
+    folder = world.drive.eve_notes
+    fake_drive.share(folder.id, user=world.carole.email)
+    mount, indexed, _ = eve_mounts_her_notes(world)
+    _remove_from_organization(world)
+    world.sync()
+    world.connect_drive(world.carole)
+    carole = world.client_as(world.carole, world.acme)
+    added = fake_drive.add_file("C.pdf", parent=folder.id)
+    fake_drive.clear_requests()
+
+    path = f"/api/knowledge-bases/{world.contrats.id}/drive-mounts/{mount.id}/takeover"
+    answer = carole.post(path)
+    assert answer.status_code == 200, answer.text
+    assert world.sync() == 1
+
+    row = world.mounts(world.acme)[mount.id]
+    assert (row["state"], row["holder_user_id"]) == ("active", world.carole.id)
+    assert row["last_success_at"] == world.now
+    assert {r.account for r in fake_drive.requests} == {world.carole.email}
+    assert "files.list" in {r.operation for r in fake_drive.requests}
+    assert indexed.document_id in documents(world)
+    assert len(documents(world)) == 3  # A, B and C
+    assert added.id in {r["file_id"] for r in world.query(world.acme, "SELECT * FROM drive_items")}
+    (taken,) = (e for e in world.audit(world.acme) if e["action"] == "drive_mount.taken_over")
+    assert taken["actor_user_id"] == world.carole.id
+    assert taken["details"] == {
+        "knowledge_base_id": str(world.contrats.id),
+        "previous_holder_id": str(world.eve.id),
+        "holder_id": str(world.carole.id),
+    }
+
+
+def test_suspended_status_shows_the_purge_date(drive_world: World) -> None:
+    """AC-18 (FR-17, FR-24): what the worker suspended is shown with the day of its purge, in
+    Paris."""
+    world = drive_world
+    eve_mounts_her_notes(world)
+    _remove_from_organization(world)
+    world.sync()
+
+    (shown,) = listed(world.client_as(world.frank, world.acme), world.contrats)
+
+    assert (shown["status"], shown["suspension_reason"]) == (
+        "suspended",
+        "holder_left_organization",
+    )
+    expected = (world.now + RETENTION).astimezone(ZoneInfo("Europe/Paris")).date()
+    assert shown["purge_on"] == expected.isoformat()
+
+
+def suspended_for_30_days(world: World) -> tuple[Mount, SeededItem, SeededItem]:
+    """The mount of Eve, who left; one minute is left before its purge."""
+    seeded = eve_mounts_her_notes(world)
+    _remove_from_organization(world)
+    world.sync()
+    world.clock.advance(days=30, minutes=-1)
+    world.sync()
+    return seeded
+
+
+def test_suspended_mount_is_purged_after_30_days(
+    drive_world: World, fake_drive: FakeDrive, caplog: pytest.LogCaptureFixture
+) -> None:
+    """AC-18, FR-17: one minute before, everything is there; after 30 days, the mount, its mirror,
+    its documents and their passages are gone for good, each one audited. Another mount and a
+    deposited document stay. Nothing is asked of Google."""
+    world = drive_world
+    caplog.set_level(logging.DEBUG)
+    kept = world.indexed_document(world.contrats, ["Déposé"]).id
+    fake_drive.share(world.drive.shared_folder.id, user=world.carole.email)
+    world.connect_drive(world.carole)
+    other = world.mount(world.contrats, world.drive.shared_folder, world.carole)
+    (other_document,) = world.seed_drive_documents(other, SeededFile("D.pdf", blocks=("Autre",)))
+    world.execute(
+        world.acme,
+        "UPDATE drive_mounts SET sync_requested_at = NULL, next_sync_at = %s WHERE id = %s",
+        world.now + timedelta(days=60),
+        other.id,
+    )
+    mount, indexed, waiting = suspended_for_30_days(world)
+    purged = {indexed.document_id, waiting.document_id}
+    assert purged < documents(world)
+    fake_drive.clear_requests()
+    world.clock.advance(minutes=1)
+
+    assert world.sync() == 1
+
+    assert set(world.mounts(world.acme)) == {other.id}
+    assert documents(world) == {kept, other_document.document_id}
+    items = world.query(world.acme, "SELECT mount_id FROM drive_items")
+    assert {row["mount_id"] for row in items} == {other.id}
+    chunks = world.query(world.acme, "SELECT DISTINCT document_id FROM chunks")
+    assert {row["document_id"] for row in chunks} == {kept, other_document.document_id}
+    assert world.worker_query(world.acme, "SELECT 1 FROM ingestion_jobs") == []
+    assert fake_drive.requests == []
+
+    audit = world.audit(world.acme)
+    (entry,) = (e for e in audit if e["action"] == "drive_mount.purged")
+    assert (entry["actor_user_id"], entry["target_id"]) == (None, str(mount.id))
+    assert entry["details"] == {"knowledge_base_id": str(world.contrats.id), "document_count": 2}
+    deleted = [e["details"] for e in audit if e["action"] == "drive_document.deleted"]
+    assert deleted == [
+        {"document_id": document, "mount_id": str(mount.id), "reason": "purged"}
+        for document in sorted(map(str, purged))
+    ]
+    written = repr(audit) + "".join(f"{r.getMessage()} {r.__dict__!r}" for r in caplog.records)
+    assert "mount_purged" in written
+    assert not [name for name in ("Notes Eve", "A.pdf", world.eve.email) if name in written]
+
+
+@pytest.mark.parametrize("meanwhile", ["reprise", "date_reportee", "bail_perdu"])
+def test_purge_is_checked_again_under_the_lease(
+    drive_world: World, monkeypatch: pytest.MonkeyPatch, meanwhile: str
+) -> None:
+    """Between the claim and the purge, the mount is taken over, its date moves, or another worker
+    has its lease: nothing is deleted."""
+    world = drive_world
+    mount, _, _ = suspended_for_30_days(world)
+    world.clock.advance(minutes=1)
+    before = documents(world)
+    changes: dict[str, tuple[str, Any]] = {
+        "reprise": (
+            "state = 'active', suspension_reason = NULL, suspended_at = NULL, purge_at = %s",
+            None,
+        ),
+        "date_reportee": ("purge_at = %s", world.now + timedelta(days=1)),
+        "bail_perdu": ("sync_lease_token = %s", uuid.uuid4()),
+    }
+    claim = DriveSync._claim
+    claims = 0
+
+    async def claimed_then_changed(self: DriveSync) -> ClaimedMount | None:
+        nonlocal claims
+        claimed = await claim(self)
+        claims += 1
+        if claims == 1:
+            assert claimed is not None and claimed.purpose == "purge"
+            column, value = changes[meanwhile]
+            world.execute(world.acme, f"UPDATE drive_mounts SET {column}", value)
+            return claimed
+        return None  # only the purge matters here
+
+    monkeypatch.setattr(DriveSync, "_claim", claimed_then_changed)
+
+    assert world.sync() == 1
+
+    assert documents(world) == before
+    assert mount.id in world.mounts(world.acme)
+    assert "drive_mount.purged" not in actions(world)
+    lease = world.mounts(world.acme)[mount.id]["sync_lease_token"]
+    assert (lease is not None) == (meanwhile == "bail_perdu")

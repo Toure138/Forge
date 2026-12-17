@@ -8,17 +8,29 @@ due mounts without reading any content: their documents stay « pending ».
 
 import hashlib
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
+from app.ingestion import drive_mirror
+from app.ingestion.drive_mirror import Delete, Folder, Leave, Put
 from tests.api.test_documents_upload import DUPLICATE_NAME, upload
+from tests.api.test_drive_mounts import listed
 from tests.corpus.drive.generate_corpus import ACCOUNTS, LEGAL_GROUP, TRAPPED_NAMES
 from tests.factories import Mount, World
 from tests.fakes import files
-from tests.fakes.drive import DOCUMENT, FORM, DriveItem, DriveRequest, FakeDrive
+from tests.fakes.drive import (
+    DOCUMENT,
+    FORM,
+    SHORTCUT,
+    DriveItem,
+    DriveRequest,
+    FakeDrive,
+    not_found,
+)
 from tests.fakes.reader import FakeReader, simple_document
 from tests.ingestion.conftest import run_worker_until_idle, worker_session
 
@@ -529,3 +541,539 @@ def test_drive_homonyms_and_identical_contents_coexist(
     carole = world.client_as(world.carole, world.acme)
     again = upload(carole, world.contrats, "Note.pdf", content)
     assert (again.status_code, again.json()) == (409, DUPLICATE_NAME)
+
+
+# --- T037: the changes journal ---
+
+FOLDER_A = Folder("folder-aaaa", "A", 1, ("Racine",))
+FOLDER_B = Folder("folder-bbbb", "B", 1, ("Racine",))
+
+
+def google_file(**changed: Any) -> dict[str, Any]:
+    """A file of A as the journal gives it."""
+    permission = {"type": "user", "emailAddress": "eve@acme.example", "role": "reader"}
+    file = {
+        **{"id": "file-000001", "name": "Note.pdf", "mimeType": "application/pdf"},
+        **{"parents": [FOLDER_A.file_id], "trashed": False, "size": "10", "md5Checksum": "v1"},
+        "permissions": [permission],
+    }
+    return file | changed
+
+
+def recorded(**changed: Any) -> SimpleNamespace:
+    """The row of that file, up to date."""
+    row = {
+        **{"file_id": "file-000001", "kind": "file", "name": "Note.pdf", "skip_reason": None},
+        **{"mime_type": "application/pdf", "size_bytes": 10, "remote_version": "v1"},
+        **{"parent_file_id": FOLDER_A.file_id, "depth": 2, "path": ["Racine", "A"]},
+        **{"acl_emails": ["eve@acme.example"], "acl_uncertain": False},
+    }
+    return SimpleNamespace(**(row | changed))
+
+
+@pytest.mark.parametrize(
+    ("change", "known", "expected"),
+    [
+        ({"file": google_file()}, False, {"add"}),
+        ({"file": google_file(md5Checksum="v2")}, True, {"content"}),
+        ({"file": google_file(name="Autre.pdf")}, True, {"place"}),
+        ({"file": google_file(parents=[FOLDER_B.file_id])}, True, {"place"}),
+        ({"file": google_file(permissions=[{"type": "anyone"}])}, True, {"shares"}),
+        ({"file": google_file(trashed=True)}, True, Delete("file-000001")),
+        ({"removed": True}, True, Leave("file-000001")),
+        ({"file": google_file(parents=["folder-zzzz"])}, True, Leave("file-000001")),
+        ({"removed": True}, False, None),
+        ({"file": google_file(mimeType=SHORTCUT)}, False, None),
+        ({"file": google_file(parents=["folder-zzzz"])}, False, None),
+    ],
+    ids=[
+        *("ajout", "contenu", "nom", "deplacement", "partages", "corbeille", "suppression"),
+        *("sortie", "removed", "raccourci", "hors_perimetre"),
+    ],
+)
+def test_change_actions_are_pure(change: dict[str, Any], known: bool, expected: Any) -> None:
+    """Step 4 of the plan: what a change of the journal asks for, without any reading of a file
+    for a new name, a new place or new shares."""
+    folders = {folder.file_id: folder for folder in (FOLDER_A, FOLDER_B)}
+    action = drive_mirror.action_for(
+        {"fileId": "file-000001", "removed": False} | change,
+        known=known,
+        folders=folders,
+        max_file_bytes=1_000,
+    )
+    if not isinstance(action, Put):
+        assert action == expected
+        return
+    assert "file" in change
+    shares = drive_mirror.copied_shares(change["file"]["permissions"])
+    entry = drive_mirror.replace(action.entry, shares=shares)
+    row = recorded() if known else None
+    assert drive_mirror.effects(row, entry, folders[action.parents[0]]) == expected
+
+
+def due_tomorrow(world: World) -> None:
+    """The next daily synchronization."""
+    world.clock.advance(days=1)
+    world.renew_sessions()
+
+
+def test_only_content_changes_are_read(drive_world: World, fake_drive: FakeDrive) -> None:
+    """AC-19: of ten files, one has a new content, another a new name, a third other shares: only
+    the first is asked for, read and embedded; the seven others are not rewritten."""
+    world, folder = drive_world, drive_world.drive.private_folder
+    contents = [files.pdf(i) for i in range(11)]
+    answers = {
+        hashlib.sha256(c).hexdigest(): simple_document(f"{i}") for i, c in enumerate(contents)
+    }
+    items = [
+        fake_drive.add_file(f"{i}.pdf", parent=folder.id, content=contents[i]) for i in range(10)
+    ]
+    edited, renamed, shared, *others = items
+    mount = carole_mounts(world, folder)
+    run_worker_until_idle(world, reader=FakeReader(answers))
+    before, rows = documents_of(world, mount), items_of(world, mount)
+    due_tomorrow(world)
+    fake_drive.set_content(edited.id, contents[10])
+    fake_drive.rename(renamed.id, "Nouveau nom.pdf")
+    fake_drive.share(shared.id, user=world.frank.email)
+    fake_drive.clear_requests()
+
+    reader = FakeReader(answers)
+    run_worker_until_idle(world, reader=reader)
+
+    assert [digest for digest, _ in reader.calls] == [hashlib.sha256(contents[10]).hexdigest()]
+    assert [r.file_id for r in read_contents(fake_drive)] == [edited.id]
+    assert "files.list" not in {r.operation for r in fake_drive.requests}
+    after, updated = documents_of(world, mount), items_of(world, mount)
+    assert after[edited.id]["indexed_at"] == world.now
+    assert after[renamed.id]["name"] == "Nouveau nom.pdf"
+    assert after[renamed.id]["indexed_at"] == before[renamed.id]["indexed_at"]
+    assert world.frank.email in updated[shared.id]["acl_emails"]
+    assert after[shared.id] == before[shared.id]
+    for other in others:
+        assert (after[other.id], updated[other.id]) == (before[other.id], rows[other.id])
+    done = completed(world)
+    assert [done[key] for key in ("added", "modified", "moved", "shares_updated", "deleted")] == [
+        *(0, 1, 1, 1, 0)
+    ]
+
+
+def test_sync_follows_additions_deletions_moves_and_lost_access(
+    drive_world: World, fake_drive: FakeDrive, caplog: pytest.LogCaptureFixture
+) -> None:
+    """AC-21, FR-56: what left the folder leaves the base for good, with the closed reason the
+    journal tells; a file that moved inside it stays the same document."""
+    world, folder = drive_world, drive_world.drive.private_folder
+    caplog.set_level(logging.DEBUG)
+    contents = [files.pdf(i) for i in range(9)]
+    answers = {hashlib.sha256(c).hexdigest(): simple_document() for c in contents}
+    archives = fake_drive.add_folder("Archives", parent=folder.id)
+    outside = fake_drive.add_folder("Ailleurs", owner=world.carole.email)
+    trashed, deleted, gone, moved, lost, kept = (
+        fake_drive.add_file(f"ZEBULON-{i}.pdf", parent=folder.id, content=contents[i])
+        for i in range(6)
+    )
+    mount = carole_mounts(world, folder)
+    run_worker_until_idle(world, reader=FakeReader(answers))
+    before = documents_of(world, mount)
+    due_tomorrow(world)
+    added = fake_drive.add_file("Ajout.pdf", parent=folder.id, content=contents[6])
+    below = fake_drive.add_file("Dessous.pdf", parent=archives.id, content=contents[7])
+    new_folder = fake_drive.add_folder("Nouveau", parent=archives.id)
+    deep = fake_drive.add_file("Profond.pdf", parent=new_folder.id, content=contents[8])
+    fake_drive.trash(trashed.id)
+    fake_drive.delete(deleted.id)
+    fake_drive.move(gone.id, outside.id)
+    fake_drive.move(moved.id, archives.id)
+    fake_drive.revoke_access(lost.id, world.carole.email)
+
+    reader = FakeReader(answers)
+    run_worker_until_idle(world, reader=reader)
+
+    after = documents_of(world, mount)
+    assert set(after) == {f.id for f in (moved, kept, added, below, deep)}
+    assert {d["status"] for d in after.values()} == {"indexed"}
+    assert len(reader.calls) == 3
+    assert after[moved.id]["id"] == before[moved.id]["id"]
+    assert after[moved.id]["indexed_at"] == before[moved.id]["indexed_at"]
+    assert items_of(world, mount)[moved.id]["path"] == [folder.name, "Archives"]
+    assert items_of(world, mount)[deep.id]["path"] == [folder.name, "Archives", "Nouveau"]
+    chunks = world.worker_query(world.acme, "SELECT DISTINCT document_id FROM chunks")
+    assert {c["document_id"] for c in chunks} == {d["id"] for d in after.values()}
+
+    audit = world.audit(world.acme)
+    reasons = {
+        e["details"]["document_id"]: e["details"]["reason"]
+        for e in audit
+        if e["action"] == "drive_document.deleted"
+    }
+    assert reasons == {
+        str(before[trashed.id]["id"]): "removed_in_drive",
+        **{str(before[f.id]["id"]): "out_of_scope" for f in (deleted, gone, lost)},
+    }
+    done = completed(world)
+    assert (done["added"], done["moved"], done["deleted"]) == (3, 1, 4)
+    written = repr(audit) + "".join(f"{r.getMessage()} {r.__dict__!r}" for r in caplog.records)
+    assert not [name for name in ("ZEBULON", "Archives", "Ailleurs") if name in written]
+
+
+def test_folder_changes_follow_the_whole_subtree(drive_world: World, fake_drive: FakeDrive) -> None:
+    """FR-20: folders renamed, moved, crossed, brought in, taken out. Each file keeps its document
+    and is not read again as long as it stays somewhere in the folder, whatever the order in
+    which the journal tells it."""
+    world, folder = drive_world, drive_world.drive.private_folder
+    outer = fake_drive.add_folder("Dehors", parent=folder.id)
+    inner = fake_drive.add_folder("Dedans", parent=outer.id)
+    leaving = fake_drive.add_folder("Partant", parent=folder.id)
+    note, other, left = (
+        fake_drive.add_file(f"{i}.pdf", parent=parent.id, content=files.pdf(i))
+        for i, parent in enumerate((inner, outer, leaving))
+    )
+    elsewhere = fake_drive.add_folder("Ailleurs", owner=world.carole.email)
+    coming = fake_drive.add_folder("Entrant", parent=elsewhere.id)
+    came = fake_drive.add_file("3.pdf", parent=coming.id, content=files.pdf(3))
+    mount = carole_mounts(world, folder)
+    world.sync()
+    before = documents_of(world, mount)
+
+    due_tomorrow(world)
+    # « Dedans » now holds « Dehors », itself in a new folder; the journal tells « Dehors » first.
+    fake_drive.move(inner.id, folder.id)
+    fake_drive.move(outer.id, inner.id)
+    new = fake_drive.add_folder("Nouveau", parent=folder.id)
+    fake_drive.move(inner.id, new.id)
+    fake_drive.rename(folder.id, "Privé renommé")
+    fake_drive.move(leaving.id, elsewhere.id)
+    fake_drive.move(coming.id, folder.id)
+
+    for page_size in (None, 1):  # the whole journal at once, then change by change
+        if page_size:
+            due_tomorrow(world)
+            fake_drive.move(inner.id, folder.id)
+            fake_drive.rename(new.id, "Encore")
+            fake_drive.move(new.id, inner.id)
+            fake_drive.move(outer.id, new.id)
+            fake_drive.rename(inner.id, "Dedans 2")
+        world.sync(drive_handler=paged(fake_drive, page_size))
+        after = documents_of(world, mount)
+        assert set(after) == {note.id, other.id, came.id}
+        assert after[note.id]["id"] == before[note.id]["id"]
+        assert after[other.id]["id"] == before[other.id]["id"]
+        for item_id, row in items_of(world, mount).items():
+            chain = [f.name for f in reversed(fake_drive.ancestors(fake_drive.item(item_id)))]
+            assert row["path"] == chain[1:], item_id  # without « My Drive »
+            assert row["depth"] == len(row["path"])
+    assert left.id not in items_of(world, mount)
+
+
+def paged(fake_drive: FakeDrive, size: int | None) -> Any:
+    """The fake Drive, its lists cut in pages of `size`."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if size is not None and "pageSize" in request.url.params:
+            url = request.url.copy_set_param("pageSize", str(size))
+            request = httpx.Request(request.method, url, headers=request.headers)
+        return fake_drive.handler(request)
+
+    return handler
+
+
+def test_folder_lost_while_changes_are_read_deletes_nothing(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """FR-17: the folder itself is lost, or put in the trash, once it was opened: the journal then
+    tells the end of every file. The mount is suspended, its documents stay."""
+    world, folder = drive_world, drive_world.drive.shared_folder
+    mount = carole_mounts(world, folder)
+    world.sync()
+    before = documents_of(world, mount)
+    due_tomorrow(world)
+
+    def lose(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/changes"):
+            fake_drive.trash(folder.id)
+            fake_drive.revoke_access(drive_world.drive.archives.id, world.carole.email)
+        return fake_drive.handler(request)
+
+    world.sync(drive_handler=lose)
+
+    assert documents_of(world, mount) == before
+    row = world.mounts(world.acme)[mount.id]
+    assert (row["state"], row["suspension_reason"]) == ("suspended", "holder_lost_folder_access")
+
+
+def test_freed_place_under_the_file_limit_is_used(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """FR-30: a file left out by the limit is in no later change: once a place is free, the folder
+    is walked again and the file is added."""
+    world, folder = drive_world, drive_world.drive.private_folder
+    first, second, third = (
+        fake_drive.add_file(f"{i}.pdf", parent=folder.id, content=files.pdf(i)) for i in range(3)
+    )
+    mount = carole_mounts(world, folder)
+    world.sync(drive_max_files_per_mount=2)
+    assert (set(documents_of(world, mount)), limit_reached(world, mount)) == (
+        {first.id, second.id},
+        "files",
+    )
+    due_tomorrow(world)
+    fake_drive.trash(first.id)
+
+    assert world.sync(drive_max_files_per_mount=2) == 1
+
+    assert set(documents_of(world, mount)) == {second.id, third.id}
+    assert limit_reached(world, mount) is None
+
+
+def test_sub_folder_refused_after_its_first_page_leaves_whole(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """FR-20: Google refuses the second page of a sub-folder: what its first page gave, sub-folders
+    included, leaves with it, even though this walk saw it."""
+    world, folder = drive_world, drive_world.drive.private_folder
+    kept = fake_drive.add_file("Reste.pdf", parent=folder.id, content=files.pdf(0))
+    sub = fake_drive.add_folder("Perdu", parent=folder.id)
+    below = fake_drive.add_folder("0 dessous", parent=sub.id)
+    for i, parent in enumerate((below, sub, sub), start=1):
+        fake_drive.add_file(f"{i}.pdf", parent=parent.id, content=files.pdf(i))
+    mount = carole_mounts(world, folder)
+    world.sync()
+    assert len(documents_of(world, mount)) == 4
+    reconcile(world)
+    one_by_one = paged(fake_drive, 1)
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        if sub.id in params.get("q", "") and params.get("pageToken") == "page-2":
+            return not_found(sub.id)
+        answer: httpx.Response = one_by_one(request)
+        return answer
+
+    world.sync(drive_handler=refuse)
+
+    assert set(documents_of(world, mount)) == {kept.id}
+    assert set(items_of(world, mount)) == {folder.id, kept.id}
+
+
+# --- T038: idempotence, resuming ---
+
+
+def whole_state(world: World, mount: Mount) -> dict[str, list[dict[str, Any]]]:
+    """Every row of the mirror, of the documents and of their passages; not the generation, which
+    only tells which walk saw a file last."""
+    org = mount.knowledge_base.organization_id
+    state = {
+        table: world.worker_query(org, f"SELECT * FROM {table} ORDER BY id")
+        for table in ("drive_items", "documents", "chunks", "ingestion_jobs")
+    }
+    for row in state["drive_items"]:
+        del row["seen_generation"]
+    return state
+
+
+@pytest.mark.parametrize("walk", [False, True], ids=["changements", "parcours"])
+def test_sync_without_changes_reads_and_writes_nothing(
+    drive_world: World, fake_drive: FakeDrive, walk: bool
+) -> None:
+    """AC-20: a second synchronization finds everything as it is, by the journal or by a whole
+    walk: no content asked for, no vector, no row changed."""
+    world, folder = drive_world, drive_world.drive.private_folder
+    sub = fake_drive.add_folder("Sous-dossier", parent=folder.id)
+    contents = [files.pdf(i) for i in range(3)]
+    for i, (parent, content) in enumerate(zip((folder, folder, sub), contents, strict=True)):
+        fake_drive.add_file(f"{i}.pdf", parent=parent.id, content=content)
+    fake_drive.add_file("ignoré.exe", parent=sub.id, content=files.exe())
+    mount = carole_mounts(world, folder)
+    answers = {hashlib.sha256(c).hexdigest(): simple_document() for c in contents}
+    run_worker_until_idle(world, reader=FakeReader(answers))
+    before = whole_state(world, mount)
+    assert len(before["chunks"]) == 3
+    due_tomorrow(world)
+    if walk:
+        reconcile(world)
+    fake_drive.clear_requests()
+
+    reader = FakeReader({})
+    assert run_worker_until_idle(world, reader=reader) == 1  # the mount, no content
+
+    assert (reader.calls, read_contents(fake_drive)) == ([], [])
+    assert whole_state(world, mount) == before
+    done = completed(world)
+    assert not any(done[key] for key in ("added", "modified", "moved", "shares_updated", "deleted"))
+
+
+class Killed(BaseException):
+    """The worker is stopped right there: nothing of it runs any more."""
+
+
+@pytest.mark.parametrize("stage", ["parcours", "changements", "contenu"])
+def test_interrupted_sync_resumes_without_duplicates(
+    drive_world: World, fake_drive: FakeDrive, stage: str
+) -> None:
+    """AC-20: the worker dies at the third page of a walk, at the third page of changes, or in the
+    middle of the contents: the next one goes on, and nothing is lost, doubled or read twice."""
+    world, folder = drive_world, drive_world.drive.private_folder
+    sub = fake_drive.add_folder("Sous-dossier", parent=folder.id)
+    contents = [files.pdf(i) for i in range(7)]
+    answers = {hashlib.sha256(c).hexdigest(): simple_document(f"{c!r}") for c in contents}
+    items = [
+        fake_drive.add_file(f"{i}.pdf", parent=(folder, sub)[i % 2].id, content=contents[i])
+        for i in range(4)
+    ]
+    mount = carole_mounts(world, folder)
+    pages = paged(fake_drive, 1)
+    first, second = FakeReader(answers), FakeReader(answers)
+    read = 4
+    if stage == "changements":
+        run_worker_until_idle(world, reader=FakeReader(answers), drive_handler=pages)
+        due_tomorrow(world)
+        fake_drive.trash(items.pop(0).id)
+        fake_drive.set_content(items[0].id, contents[4])
+        items += [
+            fake_drive.add_file(f"{i}.pdf", parent=sub.id, content=contents[i]) for i in (5, 6)
+        ]
+        read = 3
+    operation = {"parcours": "/files", "changements": "/changes", "contenu": "media"}[stage]
+    asked = 0
+
+    def dies(request: httpx.Request) -> httpx.Response:
+        nonlocal asked
+        told = request.url.params.get("alt") or request.url.path
+        asked += told.endswith(operation)
+        if asked == 3:
+            raise Killed()
+        answer: httpx.Response = pages(request)
+        return answer
+
+    with pytest.raises(Killed):
+        run_worker_until_idle(world, reader=first, drive_handler=dies)
+    world.clock.advance(hours=1)  # the leases are over
+    run_worker_until_idle(world, reader=second, drive_handler=pages)
+
+    documents = documents_of(world, mount)
+    assert {i: d["status"] for i, d in documents.items()} == {f.id: "indexed" for f in items}
+    assert len(first.calls) + len(second.calls) == read
+    state = whole_state(world, mount)
+    assert len(state["chunks"]) == len(items)
+    assert state["ingestion_jobs"] == []
+    deletions = [e for e in world.audit(world.acme) if e["action"] == "drive_document.deleted"]
+    assert len(deletions) == (stage == "changements")
+    # A synchronization without interruption finds nothing to change.
+    reconcile(world)
+    run_worker_until_idle(world, reader=FakeReader({}))
+    assert whole_state(world, mount) == state
+
+
+def test_refused_page_token_triggers_reconciliation(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """P7: Google no longer knows the token of the journal: the whole folder is walked, from a new
+    token, and only what changed is written."""
+    world, folder = drive_world, drive_world.drive.private_folder
+    kept, gone = (
+        fake_drive.add_file(f"{i}.pdf", parent=folder.id, content=files.pdf(i)) for i in range(2)
+    )
+    mount = carole_mounts(world, folder)
+    world.sync()
+    before = documents_of(world, mount)
+    old_token = world.mounts(world.acme)[mount.id]["page_token"]
+    due_tomorrow(world)
+    fake_drive.trash(gone.id)
+    added = fake_drive.add_file("2.pdf", parent=folder.id, content=files.pdf(2))
+    fake_drive.expire_page_tokens()
+
+    assert world.sync() == 1
+
+    after = documents_of(world, mount)
+    assert set(after) == {kept.id, added.id}
+    assert after[kept.id]["id"] == before[kept.id]["id"]
+    row = world.mounts(world.acme)[mount.id]
+    assert (row["state"], row["reconcile_pending"]) == ("active", False)
+    assert row["page_token"] not in (None, old_token)
+    assert row["last_success_at"] == world.now
+
+
+# --- T040: failures and quotas of Google ---
+
+
+def delays(world: World) -> list[dict[str, Any]]:
+    audit = world.audit(world.acme)
+    return [e["details"] for e in audit if e["action"] == "drive_mount.sync_delayed"]
+
+
+def test_quota_and_outage_delay_without_loss(drive_world: World, fake_drive: FakeDrive) -> None:
+    """AC-26, FR-28: quota exceeded at the second page of changes, then Google unreachable: nothing
+    is deleted, what was written stays with its page token, and the mount waits longer each time.
+    Then the synchronization goes on from there, and the delay starts again from its beginning."""
+    world, folder = drive_world, drive_world.drive.private_folder
+    gone, kept = (
+        fake_drive.add_file(f"{i}.pdf", parent=folder.id, content=files.pdf(i)) for i in range(2)
+    )
+    mount = carole_mounts(world, folder)
+    world.sync()
+    assert delays(world) == []
+    due_tomorrow(world)
+    added = fake_drive.add_file("2.pdf", parent=folder.id, content=files.pdf(2))
+    fake_drive.trash(gone.id)
+    pages, asked = paged(fake_drive, 1), 0
+
+    def over_quota(request: httpx.Request) -> httpx.Response:
+        nonlocal asked
+        asked += request.url.path.endswith("/changes")
+        if asked == 2:
+            fake_drive.fail("quota_429", times=1)
+        answer: httpx.Response = pages(request)
+        return answer
+
+    assert world.sync(drive_handler=over_quota) == 1
+
+    def check(count: int, minutes: int) -> None:
+        row = world.mounts(world.acme)[mount.id]
+        assert (row["state"], row["delay_count"]) == ("active", count)
+        assert row["delayed_until"] == world.now + timedelta(minutes=minutes)
+        assert (row["sync_lease_token"], row["page_token"]) == (None, token)
+        assert set(documents_of(world, mount)) == {gone.id, kept.id, added.id}
+        assert len(delays(world)) == count
+        fake_drive.clear_requests()
+        assert world.sync() == 0  # not before the delay
+        assert fake_drive.requests == []
+
+    token = world.mounts(world.acme)[mount.id]["page_token"]
+    check(1, 5)
+    details = delays(world)[0]
+    assert details["knowledge_base_id"] == str(world.contrats.id)
+    assert (details["added"], details["deleted"], details["in_error"]) == (1, 0, 0)
+
+    world.clock.advance(minutes=5)
+    fake_drive.fail("network")
+    assert world.sync() == 1
+    check(2, 10)
+
+    fake_drive.clear_faults()
+    world.clock.advance(minutes=10)
+    assert world.sync() == 1
+    assert set(documents_of(world, mount)) == {kept.id, added.id}
+    row = world.mounts(world.acme)[mount.id]
+    assert (row["delayed_until"], row["delay_count"]) == (None, 0)
+    assert row["last_success_at"] == world.now
+    assert completed(world)["deleted"] == 1
+
+
+def test_delayed_status_shows_retry_at(drive_world: World, fake_drive: FakeDrive) -> None:
+    """AC-26 (FR-24): during the first synchronization already, Eve sees « delayed » and when Google
+    is asked again; then « up to date »."""
+    world, folder = drive_world, drive_world.drive.private_folder
+    carole_mounts(world, folder)
+    fake_drive.fail("server_error", operation="files.list", times=1)
+    world.sync()
+    eve = world.client_as(world.eve, world.acme)
+
+    (shown,) = listed(eve, world.contrats)
+    assert (shown["status"], shown["last_success_at"]) == ("delayed", None)
+    assert datetime.fromisoformat(shown["retry_at"]) == world.now + timedelta(minutes=5)
+
+    world.clock.advance(minutes=5)
+    world.sync()
+    (shown,) = listed(eve, world.contrats)
+    assert (shown["status"], shown["retry_at"]) == ("up_to_date", None)

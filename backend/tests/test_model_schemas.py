@@ -294,6 +294,8 @@ DRIVE_AUDIT_ACTIONS = {
     "drive_mount.sync_requested",
     "drive_mount.resumed",
     "drive_mount.sync_completed",
+    "drive_mount.sync_delayed",
+    "drive_mount.purged",
     "drive_document.deleted",
 }
 

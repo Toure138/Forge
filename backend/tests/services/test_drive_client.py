@@ -356,6 +356,23 @@ async def test_listing_and_changes_follow_pages(setup: Setup) -> None:
 # --- the folder picker (T026) ---
 
 
+@pytest.mark.parametrize("other", [{"driveId": "0AShared"}, {"kind": "drive#change"}])
+async def test_a_change_of_a_shared_drive_itself_is_skipped(
+    setup: Setup, other: dict[str, str]
+) -> None:
+    """Its name or its members changed: no file is concerned, and the journal is still read."""
+    change = {"fileId": "1Known", "removed": True}
+    body = {"changes": [other, change], "newStartPageToken": "8"}
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=body))
+    async with httpx.AsyncClient(transport=transport) as http:
+        client = DriveClient(http, "token", timeout=5)
+        if "driveId" in other:
+            assert (await client.list_changes("7")).changes == [change]
+        else:  # anything else is not an answer of Google that can be followed
+            with pytest.raises(DriveError):
+                await client.list_changes("7")
+
+
 async def test_folder_lists_follow_pages_up_to_the_limit(setup: Setup) -> None:
     """Folders only, with their identifier and name, page after page, cut at the limit."""
     drive, client = setup.drive, setup.client()

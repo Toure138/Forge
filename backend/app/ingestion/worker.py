@@ -27,7 +27,7 @@ gives the job back (`attempts` grows at every claim, up to the limit); a crashed
 `reader_crashed`.
 
 Spec 006: the content of a Drive document is not stored; it is fetched first, with the token of
-the holder of its mount (`drive_sync.content_client`, `drive_fetch`), read from the staging area
+the holder of its mount (`drive_sync.content_access`, `drive_fetch`), read from the staging area
 like an original, and its copy removed whatever happens. When no content waits, the worker
 synchronizes one due mount (`drive_sync`). Drive and its network are never in the reading child.
 
@@ -75,7 +75,8 @@ from app.drive.log import log_event as log_drive_event
 from app.drive.transport import GoogleOnlyTransport
 from app.ingestion import drive_fetch, jobs, local_models
 from app.ingestion.chunker import ChunkDraft, chunk
-from app.ingestion.drive_sync import RETRY_DELAY, DriveSync
+from app.ingestion.drive_schedule import retry_delay
+from app.ingestion.drive_sync import ContentAccess, DriveSync
 from app.ingestion.embedder import Embedder, EmbeddingUnavailable, TokenCounter, model_dir
 from app.ingestion.embedding_service import EmbeddingClient
 from app.ingestion.reader import DocumentReader, ParsedDocument, ReadError, ReadLimits
@@ -176,11 +177,13 @@ class _DeadlineExceeded(Exception):
 
 
 class _PutOff(Exception):
-    """The content of a Drive document cannot be fetched before `until`."""
+    """The content of a Drive document cannot be fetched before `until`. `failed`: Google was
+    asked for it, and failed."""
 
-    def __init__(self, until: datetime) -> None:
+    def __init__(self, until: datetime, *, failed: bool = False) -> None:
         super().__init__()
         self.until = until
+        self.failed = failed
 
 
 class _MalformedVectors(Exception):
@@ -362,7 +365,9 @@ class Worker:
             else:
                 await self._index_from_drive(job, media_type, begun, started.drive)
         except _PutOff as later:
-            await jobs.put_off(self.engine, job, later.until, now=self.clock.now())
+            await jobs.defer(
+                self.engine, job, later.until, now=self.clock.now(), failed=later.failed
+            )
             _log("put_off", job, media_type=media_type)
         except _Abandoned as abandoned:
             await self._abandon(job, abandoned.outcome, media_type)
@@ -390,24 +395,25 @@ class Worker:
     ) -> None:
         """Fetch the content of a Drive document, then index it like an original. Its copy never
         outlives this call (FR-49). Nothing is fetched unless the mount is active and its holder
-        may still write to the base (FR-17); a failure of Google consumes no attempt (FR-28)."""
+        may still write to the base (FR-17); a failure of Google consumes no attempt and delays the
+        whole mount (FR-28): nothing else of it is asked for before then."""
         if self.drive is None:
-            raise _PutOff(begun + RETRY_DELAY)
+            raise _PutOff(begun + retry_delay(0))
         lease = _Lease(self, job)
         path = drive_fetch.staging_path(
             self.store.staging, job.organization_id, job.document_id, media_type
         )
-        client = None
+        access = None
         try:
-            client = await self.drive.content_client(job.organization_id, source.mount_id)
-            if client is None:
+            access = await self.drive.content_access(job.organization_id, source.mount_id)
+            if access is None:
                 raise _Abandoned("document_deleted")
-            if isinstance(client, datetime):
-                raise _PutOff(client)
+            if isinstance(access, datetime):
+                raise _PutOff(access)
             content = await self._while_leased(
                 lease,
                 drive_fetch.fetch(
-                    client,
+                    access.client,
                     source,
                     path,
                     media_type,
@@ -415,6 +421,8 @@ class Worker:
                     max_archive_entries=self.settings.read_max_archive_entries,
                 ),
             )
+            if access.after_failure:
+                await self.drive.recovered(job.organization_id, source.mount_id)
             if content.fingerprint is not None and (
                 content.fingerprint == source.indexed_fingerprint
             ):
@@ -436,9 +444,10 @@ class Worker:
         except DriveError as error:
             if is_refusal(error):  # this file, not Google: retried, then in error
                 raise
-            if error.http_status == 401 and client is not None and not isinstance(client, datetime):
-                self.drive.forget_token(client)
-            raise _PutOff(self.clock.now() + RETRY_DELAY) from None
+            if error.http_status == 401 and isinstance(access, ContentAccess):
+                self.drive.forget_token(access.client)
+            until = await self.drive.delay(job.organization_id, source.mount_id)
+            raise _PutOff(until, failed=True) from None
         finally:
             await anyio.to_thread.run_sync(drive_fetch.discard, path)
 

@@ -1,4 +1,5 @@
-"""When a Drive mount syncs next (spec 006, plan « Horaire », précision 2; FR-18, AC-23).
+"""When a Drive mount syncs next (spec 006, plan « Horaire », précision 2; FR-18, AC-23), and how
+long it waits after a failure of Google (FR-28, AC-26).
 
 Pure: the clock is passed in, nothing is read from the database or the environment. Every mount
 syncs once a day at `DRIVE_SYNC_HOUR` local time (`DRIVE_SYNC_TIMEZONE`), plus a fixed offset of
@@ -14,6 +15,8 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 _SECONDS_PER_DAY = 24 * 60 * 60
+_FIRST_RETRY = timedelta(minutes=5)
+_LONGEST_RETRY = timedelta(hours=6)
 
 
 @cache
@@ -28,6 +31,13 @@ def spread_offset(mount_id: UUID, spread_minutes: int) -> timedelta:
         raise ValueError("spread_minutes must be positive")
     digest = hashlib.sha256(mount_id.bytes).digest()
     return timedelta(seconds=int.from_bytes(digest, "big") % (spread_minutes * 60))
+
+
+def retry_delay(failures: int) -> timedelta:
+    """How long to wait before asking Google again, after `failures` earlier failures in a row:
+    min(2^n x 5 min, 6 h)."""
+    # 2^7 x 5 min is already over 6 h: no need for the huge powers of a long outage.
+    return min(_FIRST_RETRY * 2 ** min(failures, 7), _LONGEST_RETRY)
 
 
 def next_sync_at(
