@@ -403,14 +403,17 @@ class World:
         """`person`'s Google account in the fake Google: their Forge `sub` and email."""
         return GoogleAccount(sub=person.google_sub, email=person.email, name=person.name)
 
-    def connect_drive(self, person: Person, *, status: str = "connected") -> DriveConnection:
+    def connect_drive(
+        self, person: Person, *, status: str = "connected", cipher: TokenCipher | None = None
+    ) -> DriveConnection:
         """The Drive connection the callback would write for `person` (`status`: « connected » or
         « reconnect_required »), replacing theirs: an offline grant of the fake Google (identity
-        and Drive read-only), its refresh token encrypted with the test key, a new
-        `connection_id`; as `forge_app` under `person`'s context (personal RLS)."""
+        and Drive read-only), its refresh token encrypted with the test key (or
+        by `cipher`), a new `connection_id`; as `forge_app` under `person`'s context (personal
+        RLS)."""
         from tests.conftest import drive_test_settings  # avoid an import cycle
 
-        cipher = TokenCipher.from_settings(drive_test_settings())
+        cipher = cipher or TokenCipher.from_settings(drive_test_settings())
         assert cipher is not None
         grant = self.fake_google.grant(self.google_account(person))
         connection = DriveConnection(uuid.uuid4(), grant)

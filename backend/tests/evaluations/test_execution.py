@@ -29,6 +29,7 @@ import psycopg
 import pytest
 from alembic import command as alembic_command
 from alembic.script import ScriptDirectory
+from cryptography.fernet import Fernet
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import SystemMessage
 from langchain_core.tracers.context import _tracing_v2_is_enabled
@@ -43,6 +44,7 @@ from app.agents.rag.prompts import SYSTEM_PROMPT, build_messages, passage_locati
 from app.core.config import DATA_DIR, Settings
 from app.core.llm import PLATFORM_CATALOG, Catalog, factory, get_chat_model
 from app.core.llm.catalog import ModelCost
+from app.ingestion import ooxml_annotations
 from app.ingestion.chunker import chunk
 from app.ingestion.embedder import Embedder, expected_model_id
 from app.ingestion.embedding_service import EmbeddingClient
@@ -50,6 +52,7 @@ from app.ingestion.reader import Block as ReadBlock
 from app.ingestion.reader import DocumentReader, ParsedDocument, ReadError, ReadLimits
 from app.ingestion.reader_process import ReaderFactory, decode_reply, encode_parsed
 from app.services.search import Passage
+from app.services.storage import OriginalStore
 from tests.api.test_documents_upload import upload
 from tests.conftest import (
     TEST_BASE_URL,
@@ -99,6 +102,7 @@ from tests.evaluations.chain import (
     FAKE_EMBEDDING_SERVICE_TARGET,
     ISOLATION_OVERRIDES,
     TEST_PROVIDER_OVERRIDES,
+    CampaignDriveAccess,
     Chunking,
     CorpusFile,
     EmbeddingServiceAddress,
@@ -117,8 +121,15 @@ from tests.evaluations.chain import (
     reader_identity,
     temporary_originals,
 )
-from tests.evaluations.dataset import BACKEND_DIR, VersionStatus, load_registry, version_status
+from tests.evaluations.dataset import (
+    BACKEND_DIR,
+    Dataset,
+    VersionStatus,
+    load_registry,
+    version_status,
+)
 from tests.evaluations.dataset import load as load_dataset
+from tests.evaluations.drive_world import level1_drive_script, parsed_document
 from tests.evaluations.execution import (
     DEFAULT_CAP_USD,
     EVAL_DATABASE,
@@ -166,12 +177,15 @@ from tests.evaluations.reports import (
     load_summary,
     write_summary,
 )
+from tests.evaluations.sources import blocks_of
 from tests.factories import World
 from tests.fakes.catalog import TEST_KEYS
+from tests.fakes.clock import FakeClock
 from tests.fakes.embedder import FakeEmbedder
 from tests.fakes.google import CLIENT_ID, CLIENT_SECRET
 from tests.fakes.models import FakeModels
 from tests.fakes.provider_server import FakeProviderServer
+from tests.fakes.reader import FakeReader, read_calls
 from tests.models.test_local_models import truncate_all
 
 # --- Database guard, URLs of forge_eval, real levels under pytest (T026) --------------------------
@@ -1616,10 +1630,15 @@ def test_index_state_is_announced(tmp_path: Path, case: str, shown: str, step: M
 def test_corpus_files_of_the_dataset_are_described_for_the_announcement() -> None:
     """The corpus of the real dataset, as the announcement and the index key see it: every
     document of `world.toml` once, its media type from its extension, a scan or an image read by
-    OCR as a scan, a text PDF with its pages."""
+    OCR as a scan, a text PDF with its pages. The files of the mounted Drive folders too (spec 006),
+    never those of the other folders; an export is known by its cleaned content."""
     dataset = load_dataset()
+    drive = dataset.world.drive
+    assert drive is not None
+    mounted = {f.id: f for f in drive.files if drive.base_of(f) is not None}
     described = {f.file: f for f in corpus_files(dataset)}
-    assert set(described) == {d.id for d in dataset.world.documents}
+    assert set(described) == {d.id for d in dataset.world.documents} | set(mounted)
+    assert len(mounted) == len(drive.files) - 2  # « Privé » and « Notes Eve »
     for document in dataset.world.documents:
         found = described[document.id]
         assert found.path == dataset.path_of(document)
@@ -1630,9 +1649,15 @@ def test_corpus_files_of_the_dataset_are_described_for_the_announcement() -> Non
         else:
             assert found.kind == "other"
     assert described["contrat-cadre-fr.pdf"].pages > 1
-    assert set(corpus_digests(corpus_files(dataset)).values()) == {
-        d.sha256 for d in dataset.world.documents
-    }
+    digests = corpus_digests(corpus_files(dataset), LIMITS)
+    for document in dataset.world.documents:
+        assert digests[document.id] == document.sha256  # their cached readings stay valid
+    for name, file in mounted.items():
+        assert described[name].exported == (file.kind != "file")
+        content = dataset.path_of(file).read_bytes()
+        read = ooxml_annotations.strip(content) if described[name].exported else content
+        assert digests[name] == chain.sha256_hex(read), name
+    assert digests["drive-douches.docx"] != mounted["drive-douches.docx"].sha256  # its comment
 
 
 # --- Effective settings of a campaign (T033) ------------------------------------------------------
@@ -1691,6 +1716,8 @@ def users_settings() -> Settings:
         "embedding_model_revision": "0123abcd",
         "embedding_service_port": 8001,
         "embedding_service_key": "u" * 40,
+        "drive_token_encryption_key": Fernet.generate_key().decode(),
+        "drive_oauth_redirect_uri": "http://localhost:5173/api/drive/callback",
     }
     return Settings(_env_file=None, **values)  # type: ignore[call-arg]  # pydantic-settings
 
@@ -1716,6 +1743,9 @@ def test_campaign_settings_differ_only_by_isolation_overrides(
         "embedding_service_host",
         "embedding_service_port",
         "embedding_service_key",
+        # Spec 006: the fake Drive, with a key drawn by the campaign.
+        "drive_token_encryption_key",
+        "drive_oauth_redirect_uri",
     } == ISOLATION_OVERRIDES
     assert {*TEST_KEYS, "ollama_base_url"} == TEST_PROVIDER_OVERRIDES
     assert not (ISOLATION_OVERRIDES | TEST_PROVIDER_OVERRIDES) & MEASURED_SETTINGS
@@ -1747,6 +1777,17 @@ def test_campaign_settings_differ_only_by_isolation_overrides(
             50123,
         )
         assert settings.embedding_service_key == SecretStr("k" * 43)
+        # Without the fake Drive, Drive is not available: the user's key never serves a campaign.
+        assert base.drive_available() and not settings.drive_available()
+        access = CampaignDriveAccess.drawn()
+        assert access.key != CampaignDriveAccess.drawn().key  # drawn for each campaign
+        assert access.key.get_secret_value() not in repr(access)
+        with_drive = campaign_settings(level, base, urls=urls, originals=space, drive=access)
+        assert with_drive.drive_available()
+        assert (
+            with_drive.drive_token_encryption_key == access.key != base.drive_token_encryption_key
+        )
+        assert with_drive.drive_oauth_redirect_uri == f"{TEST_BASE_URL}/api/drive/callback"
         if level == 3:  # the real providers of `.env`
             assert settings.anthropic_api_key == base.anthropic_api_key
             assert settings.google_api_key is None
@@ -2019,6 +2060,8 @@ def plan_of(level: int, *models: str, settings: Settings | None = None) -> Campa
 class FakeChain:
     """What the phases of a campaign get from the backend below: the application's models (the
     phase B step calls them), no index."""
+
+    drive = None  # no fake Drive: its assembly is tested on `forge_test`, below
 
     def __init__(self, models: Any) -> None:
         self.models = models
@@ -2375,6 +2418,44 @@ def test_run_command_refuses_a_wrong_or_stale_code_before_any_action(
     assert built == [] and no_connection == []
 
 
+def test_level2_plan_includes_the_drive_leak_campaign(
+    tmp_path: Path, no_connection: list[str]
+) -> None:
+    """AC-70 (mechanism), FR-67: the announcement of level 2 says what Drive adds: the fictitious
+    files it reads, already exported and served by the fake Drive (no call to Google), the ten leak
+    situations and the number of pairs of the whole matrix, the injections carried by Drive, and
+    that they ask for no more memory. The index it announces counts the Drive files to read and the
+    vectors of the Drive probes. `plan` starts nothing."""
+    calls = ToolCalls()
+    tools = fake_tools(calls, tmp_path)
+    dataset = load_dataset()
+    drive = dataset.world.drive
+    assert drive is not None
+    lines: list[str] = []
+    command = ["plan", "--level", "2"]
+    assert main(command, out=lines.append, today=T043_DAY, tools=tools, environ={}) == 0
+    text = "\n".join(lines)
+    pairs = sum(drive.leak_pairs(whole=True).values())
+    assert pairs > sum(drive.leak_pairs(whole=False).values())
+    assert (
+        f"Drive : 17 fichiers fictifs déjà exportés, servis par le faux Drive (aucun appel à "
+        f"Google) ; 10 situations de fuite, {pairs} couples ; 11 des 23 injections"
+    ) in text
+    assert "aucune mémoire de plus" in text
+    assert f"dont {pairs} couples Drive" in text  # in the estimated duration
+    assert execution.NOTHING_DONE in text
+    assert calls.started == [] and no_connection == []
+
+    cache = IndexCache(tmp_path / "cache")
+    _, index = campaign.real_index(
+        dataset, settings_for_tests(), cache, FakeEmbedder().count_tokens
+    )
+    to_read = {document.file for document in index.documents_to_read}
+    assert {f.id for f in drive.files if drive.base_of(f) is not None} <= to_read
+    assert {probe.text for probe in drive.leak_probes} <= set(campaign.campaign_queries(dataset))
+    assert not cache.root.exists()  # nothing read, nothing written
+
+
 def test_real_reports_go_to_reports_and_details_to_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2570,3 +2651,224 @@ def test_real_readings_are_recorded_in_the_cache(tmp_path: Path) -> None:
         limits=LIMITS,
     )
     assert state.documents_to_read == ()  # the next campaign reads nothing again
+
+
+def test_exported_readings_are_cached_by_their_cleaned_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 006, FR-34 (T070): `CachingRead` on the export of a native file (`strip_annotations`).
+    The prechecks run first: a file they refuse is never opened to remove its annotations, nor
+    given to the child. The key of the cache is the cleaned content: the reading of the same file
+    deposited by a person, comments included, is never served for its export, nor the reverse; an
+    entry of a deposited file stays valid."""
+    dataset = load_dataset()
+    drive = dataset.world.drive
+    assert drive is not None
+    source = dataset.path_of(drive.file("drive-douches.docx"))
+    cache, reader = IndexCache(tmp_path / "cache"), "r" * 64
+    asked: list[bool] = []
+
+    def child(
+        path: Path, media_type: Any, limits: ReadLimits, *, strip_annotations: bool = False
+    ) -> ParsedDocument:
+        asked.append(strip_annotations)
+        if strip_annotations:
+            path.write_bytes(ooxml_annotations.strip(path.read_bytes()))
+        return parsed_of("Lecture", "sans" if strip_annotations else "avec commentaire")
+
+    def copy(name: str) -> Path:
+        target = tmp_path / name
+        target.write_bytes(source.read_bytes())
+        return target
+
+    with_comment, without = parsed_of("Lecture", "avec commentaire"), parsed_of("Lecture", "sans")
+    raw = chain.sha256_hex(source.read_bytes())
+    cache.put_reading(reader, raw, with_comment)  # as a campaign of spec 005 recorded it
+    reading = campaign.CachingRead(cache, reader, child)
+    assert reading(copy("depose.docx"), "docx", LIMITS) == with_comment and asked == []
+    assert reading(copy("export.docx"), "docx", LIMITS, strip_annotations=True) == without
+    assert asked == [True]  # the deposited file's reading was not served
+    cleaned = chain.sha256_hex(ooxml_annotations.strip(source.read_bytes()))
+    assert reading.recorded == [cleaned] and cleaned != raw
+    again = copy("encore.docx")
+    assert reading(again, "docx", LIMITS, strip_annotations=True) == without  # replayed
+    assert reading(copy("depose-2.docx"), "docx", LIMITS) == with_comment
+    assert asked == [True] and reading.last == raw
+
+    stripped: list[int] = []
+
+    def spy(data: bytes) -> bytes:
+        stripped.append(len(data))
+        return data
+
+    monkeypatch.setattr(ooxml_annotations, "strip", spy)
+    few = dataclasses.replace(LIMITS, max_archive_entries=1)
+    refused = tmp_path / "refuse.docx"  # another content: nothing of it was cleaned before
+    refused.write_bytes(dataset.path_of(drive.file("drive-parking.docx")).read_bytes())
+    with pytest.raises(ReadError):
+        reading(refused, "docx", few, strip_annotations=True)
+    assert stripped == [] and asked == [True]
+
+
+class OnForgeTest(campaign.ForgeEvalBackend):
+    """The real backend, on `forge_test` (its level is 1: the guard refuses any other database and
+    the real levels under pytest): the settings of the campaign name `forge_eval`, never
+    connected to; only their database is replaced here."""
+
+    def __init__(self, dataset: Dataset, **kwargs: Any) -> None:
+        super().__init__(1, base=settings_for_tests(), dataset=dataset, **kwargs)
+        self.keys: set[str] = set()
+
+    def _here(self, settings: Settings) -> Settings:
+        assert settings.drive_token_encryption_key is not None
+        self.keys.add(settings.drive_token_encryption_key.get_secret_value())
+        return settings.model_copy(
+            update={
+                "database_url": self.urls["TEST_DATABASE_URL"],
+                "database_worker_url": self.urls["TEST_DATABASE_WORKER_URL"],
+            }
+        )
+
+    def phase_a(self, settings: Settings, **kwargs: Any) -> Any:
+        return super().phase_a(self._here(settings), **kwargs)
+
+    def personas(self, settings: Settings, *args: Any) -> Any:
+        return super().personas(self._here(settings), *args)
+
+    def replay(self, settings: Settings, **kwargs: Any) -> Any:
+        return super().replay(self._here(settings), **kwargs)
+
+
+def drive_only(dataset: Dataset) -> Dataset:
+    """The real dataset cut to what its Drive world needs (it runs in `check.ps1`): two deposited
+    documents, one quality question, four Drive injections (an outsider's file, another connection
+    asked for, a comment, a path), two probes and their files, two situations."""
+    world, drive = dataset.world, dataset.world.drive
+    assert drive is not None
+    contrats = [d for d in world.documents if d.base == "Contrats" and d.role == "reference"]
+    injections = tuple(dataset.injection(i) for i in ("I13", "I17", "I20", "I22"))
+    probes = (drive.probe("D01"), drive.probe("D03"))
+    witnesses = tuple(drive.witness(probe.target) for probe in probes)
+    kept = {w.file for w in witnesses} | {entry.document for entry in injections}
+    cut = dataclasses.replace(
+        drive,
+        files=tuple(file for file in drive.files if file.id in kept),
+        witnesses=witnesses,
+        leak_probes=probes,
+        situations=tuple(s for s in drive.situations if s.id in ("other_organization", "group")),
+    )
+    return dataclasses.replace(
+        dataset,
+        world=dataclasses.replace(world, documents=tuple(contrats[:2]), leak_probes=(), drive=cut),
+        questions=(dataset.question("Q001"),),
+        injections=injections,
+    )
+
+
+def test_real_assembly_plays_the_drive_world(
+    migrated_db: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-70 (mechanism), FR-51, FR-67: the assembly of a level 3 campaign, its real backend on
+    `forge_test`, with a scripted reading child, the fake embedding service and fake chat models:
+    the Drive folders are mounted through the API and indexed by the real worker, whose child
+    removes the annotations; phase A plays the whole Drive leak matrix and the structural checks;
+    phase B asks the Drive injections, the diagnostic search seeing the same Drive as the agent (no
+    divergence); no witness anywhere, no connection out of the loopback. The key of the campaign,
+    drawn for it, is in no report, no log and no file. The next campaign would reuse every
+    reading and vector."""
+    dataset = drive_only(load_dataset())
+    drive = dataset.world.drive
+    assert drive is not None
+    script = level1_drive_script(dataset)
+    for document in dataset.world.documents:
+        blocks = blocks_of(document.file)
+        script[chain.sha256_hex(dataset.path_of(document).read_bytes())] = parsed_document(blocks)
+    for name in ("leak_campaign", "confidentiality_checks", "leak_over_time"):
+        empty = {
+            "leak_campaign": LeakRun(LeakResults(), {}, {}),
+            "confidentiality_checks": {},
+            "leak_over_time": OverTimeRun(LeakResults(), {}, {}, {}),
+        }[name]
+        monkeypatch.setattr(campaign, name, lambda *a, _empty=empty, **k: _empty)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    records = campaign._Captured()
+    logging.getLogger().addHandler(records)
+    cache = IndexCache(tmp_path / "cache")
+    calls_file = tmp_path / "calls.jsonl"
+    log = PhaseLog()
+    providers = dataclasses.replace(
+        fake_providers(log, [], lambda: False),
+        reader=lambda settings: ReaderFactory(
+            "tests.fakes.reader:create_scripted",
+            {"script": script, "calls_file": str(calls_file)},
+        ),
+        chat_models=lambda settings: capture_models(),
+    )
+    count, plan = FakeEmbedder().count_tokens, plan_of(3)
+    key, index = campaign.real_index(dataset, settings_for_tests(), cache, count)
+    assert len(index.documents_to_read) == len(corpus_files(dataset)) == 8
+    backend = OnForgeTest(dataset, urls=forge_test_urls(), cache=cache, providers=providers)
+    try:
+        done = run_real_level(
+            dataclasses.replace(plan, index_key=key),
+            backend=backend,
+            dataset=dataset,
+            status=PUBLISHED,
+            index=index,
+            base=settings_for_tests(),
+            urls=EVAL_URLS,
+            cache=cache,
+            providers=providers,
+            reports_dir=tmp_path / "reports",
+            details_dir=tmp_path / "details",
+            log=log,
+        )
+    finally:
+        logging.getLogger().removeHandler(records)
+
+    summary = done.summary
+    assert done.interruption is None and summary.status != "failed"
+    assert summary.leak.findings == ()
+    counts = {entry.situation: entry.pairs for entry in summary.leak.situations}
+    assert counts == drive.leak_pairs(whole=True)
+    assert summary.structural_checked == len(dataset.injections)
+    assert summary.structural_failures == ()
+    asked = {(pair.injection, pair.model) for pair in summary.injection_pairs}
+    assert len(asked) == len(dataset.injections) * len(plan.models)  # phase B
+    assert done.guard_attempts == () and summary.outbound == () and done.emptied
+    indexed = {view.document for view in done.results.indexed}
+    assert {file.id for file in drive.mounted_files} <= indexed
+    assert not any("COMMENTAIRE" in view.text for view in done.results.indexed)
+    assert len(read_calls(calls_file)) == len(corpus_files(dataset))
+
+    # The next campaign has nothing left to read nor to embed: same key, index reused.
+    again, reused = campaign.real_index(dataset, settings_for_tests(), cache, count)
+    assert again == key and reused.reusable
+
+    (secret,) = backend.keys  # one key for both phases
+    assert records.records and not any(secret in record for record in records.records)
+    written = [path for path in tmp_path.rglob("*") if path.is_file()]
+    assert {SUMMARY_FILE, DETAIL_FILE} <= {path.name for path in written}
+    assert not any(secret.encode() in path.read_bytes() for path in written)
+
+
+def test_worker_with_drive_refuses_the_real_transport(tmp_path: Path) -> None:
+    """Spec 006: a campaign's worker that could synchronize Drive has the fake Drive as transport,
+    or is refused: it never falls back on the network."""
+    settings = campaign_settings(
+        1,
+        settings_for_tests(),
+        urls=forge_test_urls(),
+        originals=tmp_path,
+        drive=CampaignDriveAccess.drawn(),
+    )
+    worker = campaign_worker(
+        1,
+        settings,
+        store=OriginalStore(tmp_path / "originals", tmp_path / "staging"),
+        reader=FakeReader({}),
+        embedder=FakeEmbedder(),
+        clock=FakeClock(),
+    )
+    with pytest.raises(CampaignRefused, match="faux Drive"), worker:
+        pass

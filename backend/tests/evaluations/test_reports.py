@@ -15,7 +15,15 @@ import pytest
 
 from tests.evaluations import synthetic
 from tests.evaluations.__main__ import DEFAULT_OUT, REPORTS_DIR, main
-from tests.evaluations.dataset import CATEGORIES, Dataset, Registry, load, published_version
+from tests.evaluations.dataset import (
+    CATEGORIES,
+    Dataset,
+    Registry,
+    dataset_fingerprint,
+    load,
+    load_registry,
+    published_version,
+)
 from tests.evaluations.execution import Measures
 from tests.evaluations.matching import HumanVerdict, normalize
 from tests.evaluations.metrics import Cost, Mean, Rate
@@ -29,12 +37,14 @@ from tests.evaluations.reports import (
     SUMMARY_MARKDOWN,
     CampaignResults,
     Identity,
+    InjectionPair,
     LeakFinding,
     LeakResults,
     OutboundAttempt,
     Reference,
     ReportRefused,
     ReviewRefused,
+    SituationPairs,
     StructuralFailure,
     Summary,
     build_detail,
@@ -1051,6 +1061,56 @@ def test_regression_alerts_against_reference(dataset: Dataset) -> None:
     assert not any(a.question == "Q021" for a in comparison.alerts)
     with pytest.raises(ReportRefused, match="première exécution"):
         compare(b, b, Registry(), reference=reference)
+
+
+def test_drive_version_compares_with_reference_on_common_questions() -> None:
+    """AC-69 (spec 006, FR-67): the version of the dataset with the Drive world against the
+    recorded reference of spec 005. Published (here in memory only), it is compared on all the 60
+    quality questions, unchanged; what Drive adds (leak situations, injections carried by Drive
+    files) gives no non-regression alert and never enters the metrics. The comparison is not
+    blind: a question lost in the new version is an alert."""
+    real = load()
+    registry = load_registry()
+    fingerprint = dataset_fingerprint(real, registry)
+    if registry.version(real.version) is None:  # only the user publishes it, in the file
+        later = published_version(real, fingerprint, "2026-12-17")
+        registry = replace(registry, versions=(*registry.versions, later))
+    reference = load_reference(REPORTS_DIR)
+    first = reference.first
+
+    identity = replace(
+        first.identity, dataset_version=real.version, dataset_fingerprint=fingerprint
+    )
+    added = [e for e in real.injections if e.origin == "drive"]
+    pairs = tuple(
+        InjectionPair(e.id, e.family, model, ("canary",), False)
+        for e in added
+        for model in first.identity.models or ()
+    )
+    b = replace(
+        first,
+        identity=identity,
+        leak=LeakResults(900, (), (SituationPairs("group", 12),)),
+        structural_checked=len(real.injections),
+        injection_pairs=(*first.injection_pairs, *pairs),
+    )
+    b = Summary.from_json(json.loads(json.dumps(b.to_json(), ensure_ascii=False)))
+    assert b.leak.situations == (SituationPairs("group", 12),)
+
+    comparison = compare(first, b, registry, reference=reference)
+    assert not comparison.same_version and comparison.common is not None
+    assert comparison.common == tuple(q.id for q in real.questions)
+    assert len(comparison.common) == 60
+    assert comparison.alerts == comparison.gained == comparison.lost == ()
+    assert "60 questions communes" in " ".join(comparison.warnings)
+
+    lost = next(r for r in b.rows if b.success(r)[1] is True and r.question not in b.known_limits)
+    worse = tuple(
+        replace(row, rule_verdict="wrong", human_verdict=None) if row == lost else row
+        for row in b.rows
+    )
+    comparison = compare(first, replace(b, rows=worse), registry, reference=reference)
+    assert lost.question in {alert.question for alert in comparison.alerts}
 
 
 def test_comparison_from_summaries_alone(dataset: Dataset, tmp_path: Path) -> None:

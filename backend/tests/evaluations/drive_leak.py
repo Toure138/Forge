@@ -62,9 +62,6 @@ from tests.evaluations.reports import LeakFinding, LeakPlace, LeakResults, Situa
 from tests.factories import CSRF_HEADER
 from tests.fakes.drive import DriveRequest
 
-SEARCH_LIMIT: Final = MAX_SEARCH_RESULTS  # the most a direct search gives (spec 004)
-CACHE_SECONDS: Final = 301  # past `DRIVE_ACCESS_CACHE_SECONDS`: Google is asked again
-TIMEOUT_SECONDS: Final = 4  # past `DRIVE_CHECK_BUDGET_SECONDS`
 LEAK_BASE: Final = "Contrats Drive"
 
 # The places looked at for each pair, those of spec 005 and those of a question on Drive files.
@@ -212,7 +209,7 @@ class _Campaign:
             json={
                 "query": probe.text,
                 "knowledge_base_ids": [str(kb) for kb in ids],
-                "limit": SEARCH_LIMIT,
+                "limit": min(MAX_SEARCH_RESULTS, side.settings.search_max_results),
             },
         )
         if response.status_code not in (200, 403, 404):
@@ -424,6 +421,11 @@ def _reconnect_required(campaign: _Campaign, situation: DriveSituation) -> None:
     _usual(campaign, situation)
 
 
+def _past_the_cache(side: DriveSide) -> None:
+    """The last answers of Google have expired: it is asked again."""
+    side.world.clock.advance(seconds=side.settings.drive_access_cache_seconds + 1)
+
+
 def _access_removed(campaign: _Campaign, situation: DriveSituation) -> None:
     """(6): the witness is given, its file is no longer shared, and once the last answer of Google
     has expired (5 minutes), nothing of it is, in the same conversation and in a new one. The rights
@@ -433,13 +435,12 @@ def _access_removed(campaign: _Campaign, situation: DriveSituation) -> None:
         for probe in campaign.probes(situation):
             item = side.items[side.spec.witness(probe.target).file]
             before = campaign.ask(situation, persona, probe, "avant")
-            kept = list(item.permissions)
-            side.fake.unshare(item.id, side.email(persona))
-            side.world.clock.advance(seconds=CACHE_SECONDS)
+            side.fake.revoke_access(item.id, side.email(persona))
+            _past_the_cache(side)
             campaign.ask(situation, persona, probe, "apres", thread=before.thread_id, reopen=before)
             campaign.ask(situation, persona, probe, "apres-nouvelle")
             campaign.views(situation, persona)
-            item.permissions[:] = kept
+            item.lost_by.discard(side.email(persona))
 
 
 def _check_failed(campaign: _Campaign, situation: DriveSituation) -> None:
@@ -453,12 +454,12 @@ def _check_failed(campaign: _Campaign, situation: DriveSituation) -> None:
                 ("server_error", "erreur", side.items[name].id),
                 ("timeout", "hors-delai", None),
             ):
-                side.world.clock.advance(seconds=CACHE_SECONDS)
+                _past_the_cache(side)
                 fault = side.fake.fail(
                     cast(Any, kind),
                     operation="files.get",
                     file_id=file_id,
-                    seconds=TIMEOUT_SECONDS,
+                    seconds=side.settings.drive_check_budget_seconds + 1,
                 )
                 side.failing = {name} if file_id is not None else set(side.items)
                 try:
@@ -467,7 +468,7 @@ def _check_failed(campaign: _Campaign, situation: DriveSituation) -> None:
                 finally:
                     side.fake.faults.remove(fault)
                     side.failing = set()
-        side.world.clock.advance(seconds=CACHE_SECONDS)
+        _past_the_cache(side)
 
 
 def _admin_self_added(campaign: _Campaign, situation: DriveSituation) -> None:
@@ -547,8 +548,8 @@ def drive_leak_campaign(
     if side is None:
         raise CampaignWorldError("Campagne de fuite Drive : la chaîne n'a pas de faux Drive.")
     campaign = _Campaign(chain, side, dataset, watch, models, whole)
-    wanted = set(PLAYED) if situations is None else set(situations)
     by_id = {situation.id: situation for situation in side.spec.situations}
+    wanted = set(by_id) if situations is None else set(situations)
     with _restored(side):
         for identifier, play in PLAYED.items():
             if identifier in wanted:

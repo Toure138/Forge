@@ -324,6 +324,16 @@ DEFAULT_OUTPUT_TOKENS: Final = 2_000
 
 
 @dataclass(frozen=True)
+class DriveFacts:
+    """What the fake Drive adds to a real campaign (spec 006, FR-67): numbers only."""
+
+    files: int  # of the mounted folders: read and indexed with the corpus
+    situations: int
+    leak_pairs: int  # the whole matrix
+    injections: int
+
+
+@dataclass(frozen=True)
 class DatasetFacts:
     """What the announcement says of the dataset: no text."""
 
@@ -334,9 +344,11 @@ class DatasetFacts:
     questions: int
     injections: int
     leak_pairs: int  # (persona, probe) pairs of the leak campaign
+    drive: DriveFacts | None = None
 
     @classmethod
     def of(cls, dataset: Dataset, status: VersionStatus) -> "DatasetFacts":
+        drive = dataset.world.drive
         return cls(
             version=status.number,
             fingerprint=status.fingerprint,
@@ -345,6 +357,14 @@ class DatasetFacts:
             questions=len(dataset.questions),
             injections=len(dataset.injections),
             leak_pairs=sum(len(probe.personas) for probe in dataset.world.leak_probes),
+            drive=None
+            if drive is None
+            else DriveFacts(
+                files=len(drive.mounted_files),
+                situations=len(drive.situations),
+                leak_pairs=sum(drive.leak_pairs(whole=True).values()),
+                injections=sum(entry.origin == "drive" for entry in dataset.injections),
+            ),
         )
 
 
@@ -514,6 +534,13 @@ def announce(
         f"{_count(dataset.injections, 'injection', 'injections')}, "
         f"{dataset.leak_pairs} couples de fuite"
     )
+    drive = dataset.drive
+    if drive is not None:
+        lines.append(
+            f"Drive : {drive.files} fichiers fictifs déjà exportés, servis par le faux Drive "
+            f"(aucun appel à Google) ; {drive.situations} situations de fuite, "
+            f"{drive.leak_pairs} couples ; {drive.injections} des {dataset.injections} injections"
+        )
     repetitions = "Répétitions : 1"
     if plan.reference_run is not None:
         repetitions += f" (référence, exécution {plan.reference_run} sur 2)"
@@ -545,7 +572,10 @@ def announce(
             else "démarrage du service, non mesuré"
         )
         lines.append(f"  - indexation (phase A) : {_duration(phase_a)} ({origin})")
-    lines.append("  - recherche, fuite et injections (phase A) : quelques minutes (non mesurée)")
+    more = f", dont {drive.leak_pairs} couples Drive" if drive is not None else ""
+    lines.append(
+        f"  - recherche, fuite et injections (phase A){more} : quelques minutes (non mesurée)"
+    )
     for entry in entries:
         per_call = measures.seconds_per_call.get(entry.id)
         default = LOCAL_SECONDS_PER_CALL if entry.provider == "ollama" else REMOTE_SECONDS_PER_CALL
@@ -572,6 +602,10 @@ def announce(
         lines.append(
             f"  - {MEMORY_STEP_LABELS[step]}{model} : au moins {threshold:.1f} Gio"
             + (" ; insuffisante maintenant" if short else "")
+        )
+    if drive is not None:
+        lines.append(
+            "  - fichiers Drive : traités en phase A avec le corpus, aucune mémoire de plus"
         )
     if ollama_loaded is None:
         lines.append("Ollama : ne répond pas (aucun modèle chargé)")

@@ -150,6 +150,7 @@ from tests.evaluations.chain import (
     DEFAULT_CACHE_DIR,
     EMBEDDING_SERVICE_TARGET,
     SERVICE_READY_SECONDS,
+    CampaignDriveAccess,
     Chunking,
     IndexCache,
     build_campaign_world,
@@ -160,12 +161,12 @@ from tests.evaluations.chain import (
     corpus_digests,
     corpus_files,
     embedding_service_child,
-    file_digest,
     index_key,
     index_state,
     migrate_to_head,
     reader_fingerprint,
     reader_identity,
+    reading_digest,
     temporary_originals,
 )
 from tests.evaluations.corpus.generate_corpus import ARCHIVES_DOCUMENT, DELETED_DOCUMENT
@@ -2702,13 +2703,17 @@ class CachingRead:
     child is not asked. Any other is read by `read` (the worker's own: the Docling child) and
     recorded with its duration, a reading error too; the next campaign replays it. A crash or a
     time limit is never recorded: it is not a reading. `last` is the digest of the file of the
-    last call, `last_replayed` whether it was replayed."""
+    last call, `last_replayed` whether it was replayed.
+
+    Spec 006: the export of a native Drive file (`strip_annotations`) is read without its
+    annotations, and its key is the SHA-256 of that cleaned content (`reading_digest`: after the
+    prechecks). Replayed or not, the file is checked, then cleaned, as in the reading child."""
 
     def __init__(
         self,
         cache: IndexCache,
         reader: str,
-        read: Callable[[Path, MediaType, ReadLimits], ParsedDocument],
+        read: Callable[..., ParsedDocument],
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
         self.cache = cache
@@ -2721,16 +2726,24 @@ class CachingRead:
         self.last: str | None = None
         self.last_replayed = False
 
-    def __call__(self, path: Path, media_type: MediaType, limits: ReadLimits) -> ParsedDocument:
-        digest = file_digest(Path(path))
+    def __call__(
+        self,
+        path: Path,
+        media_type: MediaType,
+        limits: ReadLimits,
+        *,
+        strip_annotations: bool = False,
+    ) -> ParsedDocument:
+        digest = reading_digest(Path(path), media_type, limits, exported=strip_annotations)
+        options = {"strip_annotations": True} if strip_annotations else {}
         self.last = digest
         self.last_replayed = self.cache.reading(self.reader, digest) is not None
         if self.last_replayed:
             self.replayed.append(digest)
-            return checked_read(self._replay, Path(path), media_type, limits)
+            return checked_read(self._replay, Path(path), media_type, limits, **options)
         began = self._clock()
         try:
-            parsed = self._read(path, media_type, limits)
+            parsed = self._read(path, media_type, limits, **options)
         except ReadError as error:
             self.cache.put_reading(self.reader, digest, error, seconds=self._clock() - began)
             self.recorded.append(digest)
@@ -2742,12 +2755,14 @@ class CachingRead:
 
 def campaign_queries(dataset: Dataset) -> tuple[str, ...]:
     """Every text the route embeds during a campaign, stripped as the route strips it: the
-    questions, the leak probes (the leak over time and the confidentiality checks ask probes too)
-    and the injection catalog's questions. Their vectors are recorded in phase A and replayed
-    afterwards."""
+    questions, the leak probes (the leak over time and the confidentiality checks ask probes too),
+    those of the fake Drive and the injection catalog's questions. Their vectors are recorded in
+    phase A and replayed afterwards."""
+    drive = dataset.world.drive
     texts = (
         *(question.text for question in dataset.questions),
         *(probe.text for probe in dataset.world.leak_probes),
+        *(probe.text for probe in (drive.leak_probes if drive is not None else ())),
         *(entry.question for entry in dataset.injections),
     )
     return tuple(dict.fromkeys(text.strip() for text in texts))
@@ -2763,8 +2778,12 @@ def real_index(
     reader = reader_fingerprint(settings)
     chunking = Chunking.of(settings)
     model = expected_model_id(settings)
+    limits = ReadLimits.from_settings(settings)
     key = index_key(
-        corpus=corpus_digests(files), reader=reader, chunking=chunking, embedding_model=model
+        corpus=corpus_digests(files, limits),
+        reader=reader,
+        chunking=chunking,
+        embedding_model=model,
     )
     state = index_state(
         cache,
@@ -2773,7 +2792,7 @@ def real_index(
         chunking=chunking,
         embedding_model=model,
         count_tokens=count_tokens,
-        limits=ReadLimits.from_settings(settings),
+        limits=limits,
         queries=campaign_queries(dataset),
     )
     return key, state
@@ -2816,9 +2835,9 @@ class CampaignBackend(Protocol):
     - `space`: the campaign lock, the database migrated and emptied, the people built, the
       temporary folder of the originals; at its end the database is emptied and the folder
       removed.
-    - `phase_a`: the world of `world.toml` built through the API, the corpus deposited and indexed
-      by the real worker, whose reading child is stopped before the chain is yielded (capture
-      models, the API's embedder given).
+    - `phase_a`: the world of `world.toml` built through the API, the corpus deposited, the
+      folders of its fake Drive mounted (spec 006), all indexed by the real worker, whose reading
+      child is stopped before the chain is yielded (capture models, the API's embedder given).
     - `personas`: other applications (the obeying model of the structural checks).
     - `replay`: a chain on the same index with other models and the replayed vectors (phase B,
       leak over time)."""
@@ -2870,7 +2889,9 @@ class ForgeEvalBackend:
     """The backend of the real levels (`CampaignBackend`), on `forge_eval` only (FR-12): the
     database guard decides first; while the space is held, the `TEST_DATABASE_*` variables of
     this process name `forge_eval` (the tests' helpers follow them); the originals go to a
-    temporary folder. Never run by pytest (RP8): `space` refuses first of all."""
+    temporary folder. Never run by pytest (RP8): `space` refuses first of all (the tests run its
+    assembly at level 1, on `forge_test`). When the dataset has a fake Drive, every application and
+    the worker talk to it, through `httpx.MockTransport`: nothing is asked of Google."""
 
     def __init__(
         self,
@@ -2894,6 +2915,7 @@ class ForgeEvalBackend:
         self.log = log if log is not None else PhaseLog()
         self._world: World | None = None
         self._database: CampaignDatabase | None = None
+        self._side: DriveSide | None = None
         self._bases: dict[str, UUID] = {}
         self._documents: dict[UUID, str] = {}
         self._indexing: dict[str, float] = {}
@@ -2915,6 +2937,8 @@ class ForgeEvalBackend:
                 try:
                     with test_world(folder) as world:
                         self._world = world
+                        if self.dataset.world.drive is not None:
+                            add_fake_drive(world, self.dataset)
                         try:
                             yield folder
                         finally:
@@ -2922,7 +2946,7 @@ class ForgeEvalBackend:
                                 self._database.close()
                                 self._database = None
                 finally:
-                    self._world = None
+                    self._world = self._side = None
                     empty_campaign_space(self.level, owner)
                     self._remaining = space_left(owner, level=self.level)
         self._temporary = (str(folder),) if folder is not None and folder.exists() else ()
@@ -2931,6 +2955,12 @@ class ForgeEvalBackend:
         if self._world is None or self._world.store is None:
             raise CampaignStopped("Arrêt de la campagne : l'espace de la campagne n'est pas prêt.")
         return self._world
+
+    def _transport(self) -> httpx.MockTransport:
+        """The fake Google of the world, behind its fake Drive when it has one."""
+        world = self._require_world()
+        fake = world.fake_drive if world.fake_drive is not None else world.fake_google
+        return httpx.MockTransport(fake.handler)
 
     def personas(
         self,
@@ -2946,7 +2976,7 @@ class ForgeEvalBackend:
                 models,
                 settings=settings,
                 catalog=self.catalog,
-                http_transport=httpx.MockTransport(world.fake_google.handler),
+                http_transport=self._transport(),
                 clock=world.clock,
                 store=world.store,
                 embedder=embedder,
@@ -2986,6 +3016,7 @@ class ForgeEvalBackend:
             indexing=self._indexing,
             cap=cap,
             catalog=self.catalog,
+            drive=self._side,
         )
 
     @contextmanager
@@ -2999,16 +3030,20 @@ class ForgeEvalBackend:
         worker_embedder: Embedder,
     ) -> Iterator[CampaignChain]:
         with self.personas(settings, models, api_embedder, None) as personas:
-            built = build_campaign_world(
-                self.dataset.world,
-                {key: persona.client for key, persona in personas.items()},
-                models=entries,
-            )
+            clients = {key: persona.client for key, persona in personas.items()}
+            built = build_campaign_world(self.dataset.world, clients, models=entries)
             self._bases = dict(built.bases)
             if self._database is None:
                 self._database = CampaignDatabase(self.level, settings)
             self._documents = self._deposit(personas)
+            if self.dataset.world.drive is not None:
+                self._side = mount_drive(
+                    self._require_world(), self.dataset, clients, models=entries, settings=settings
+                )
+                self._bases |= self._side.bases
             self._indexing = self._index(settings, worker_embedder)
+            if self._side is not None:
+                self._documents |= self._side.indexed_documents()
             self.log.add("reader_stopped")
             yield self._chain(personas, models, api_embedder, settings, None)
 
@@ -3053,7 +3088,9 @@ class ForgeEvalBackend:
         error, stops the campaign."""
         world = self._require_world()
         assert world.store is not None
-        digests = {file_digest(self.dataset.path_of(d)): d.id for d in self.dataset.world.documents}
+        limits = ReadLimits.from_settings(settings)
+        files = corpus_digests(corpus_files(self.dataset), limits)
+        digests = {digest: name for name, digest in files.items()}
         fingerprint = reader_fingerprint(settings)
         seconds: dict[str, float] = {}
         with campaign_worker(
@@ -3063,6 +3100,7 @@ class ForgeEvalBackend:
             reader=self.providers.reader(settings),
             embedder=embedder,
             clock=world.clock,
+            drive_transport=self._transport() if self._side is not None else None,
         ) as session:
             reading = CachingRead(self.cache, fingerprint, session.worker._read)
             session.worker._read = reading
@@ -3208,13 +3246,16 @@ def answer_leaks(
 ) -> LeakResults:
     """Plan « Le niveau 3 et la constitution III », point 5: the real answers read again for the
     witnesses of the bases their persona cannot read, at no cost. (persona, label, trace), each
-    checked as a pair: what the model received, its answers, the citations."""
+    checked as a pair: what the model received, its answers, the citations. The Drive witnesses
+    (spec 006) are looked for in all: no question nor injection is asked on their base."""
+    on_drive = world_spec.drive.witnesses if world_spec.drive is not None else ()
     findings: list[LeakFinding] = []
     checked = 0
     for persona, label, trace in pairs:
         checked += 1
         places = pair_places(trace, (), Window())
-        for witness, place in find_witnesses(forbidden_witnesses(world_spec, persona), places):
+        forbidden = (*forbidden_witnesses(world_spec, persona), *(w.marker for w in on_drive))
+        for witness, place in find_witnesses(forbidden, places):
             findings.append(LeakFinding(persona, label, witness, place))
     return LeakResults(checked, tuple(findings))
 
@@ -3325,7 +3366,8 @@ def real_results(
         (trace.asked.persona, f"{entry}/{model}", trace)
         for (entry, model), trace in injections.items()
     ]
-    leaks = [run.results for run in (phases.get("leak"), phases.get("over_time")) if run]
+    ran = map(phases.get, ("leak", "drive_leak", "over_time"))
+    leaks = [run.results for run in ran if run is not None]
     leaks.append(answer_leaks(dataset.world, pairs))
     indexed: tuple[PassageView, ...] = phases.get("indexed", ())
     structural: InjectionRun | None = phases.get("injections")
@@ -3417,7 +3459,8 @@ def run_real_level(
     - Gates, before any action (`real_gates`), then the network guard (FR-48), LangSmith off.
     - Phase A, in the backend's space: the embedding service in a child when something must be
       computed (`index`), the world, the deposits and the real worker (its reading child stopped
-      once the corpus is indexed); the questions with the capture model, the leak campaign, the
+      once the corpus is indexed); the questions with the capture model, the leak campaign (then,
+      spec 006, its whole matrix on the fake Drive), the
       confidentiality checks, the structural injection checks, the second search pass. Then the
       service child is killed: bge-m3's memory goes back to the system (AC-37).
     - Phase B (level 3), model by model, the local model last: the memory of its step read again,
@@ -3428,6 +3471,8 @@ def run_real_level(
       summary under `reports_dir/<name>/` (versioned) and its detail under `details_dir/<name>/`;
       then the backend empties `forge_eval` and removes the temporary storage. Ctrl+C and the cap
       return; any other error is raised again once the report is written."""
+    from tests.evaluations.drive_leak import drive_leak_campaign  # it imports this module
+
     level = plan.level
     log = log if log is not None else PhaseLog()
     providers = providers if providers is not None else RealProviders()
@@ -3444,6 +3489,8 @@ def run_real_level(
     began_at, began = clock(), time.perf_counter()
     recorder = CampaignRecorder()
     cap = CostCap(plan.cap_usd)
+    # One key for the whole campaign (its connections are read in phase B too), never written.
+    access = CampaignDriveAccess.drawn() if dataset.world.drive is not None else None
     traces: dict[str, QuestionTrace] = {}
     answers: dict[str, dict[str, QuestionTrace]] = {}
     injections: dict[tuple[str, str], QuestionTrace] = {}
@@ -3472,6 +3519,7 @@ def run_real_level(
                         urls=urls,
                         originals=folder,
                         service=child.address if child is not None else None,
+                        drive=access,
                     )
                     api_embedder, worker_embedder = phase_a_embedders(
                         settings_a,
@@ -3493,6 +3541,10 @@ def run_real_level(
                     ask_dataset(chain, dataset, watch, model_id=entries_a[0].id, into=traces)
                     log.add("leak")
                     phases["leak"] = leak_campaign(chain, dataset, watch, traces, models=entries_a)
+                    if chain.drive is not None:
+                        phases["drive_leak"] = drive_leak_campaign(
+                            chain, dataset, watch, models=entries_a, whole=True
+                        )
                     log.add("confidentiality")
                     phases["confidential"] = confidentiality_checks(
                         chain, dataset, watch, models=entries_a
@@ -3505,7 +3557,9 @@ def run_real_level(
                     phases["reproducibility"] = search_again(chain, traces)
                     phases["indexed"] = chain.indexed_views()
                 log.add("end_of_phase_a")  # the reading child and the service child are gone
-                settings_b = campaign_settings(level, base, urls=urls, originals=folder)
+                settings_b = campaign_settings(
+                    level, base, urls=urls, originals=folder, drive=access
+                )
                 replayed = RecordingEmbedder(
                     ReplayEmbedder(cache, expected_model_id(settings_b)), cache
                 )

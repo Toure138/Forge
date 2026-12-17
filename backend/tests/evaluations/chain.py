@@ -43,6 +43,7 @@ the package metadata.
 """
 
 import asyncio
+import functools
 import hashlib
 import importlib
 import importlib.metadata
@@ -64,12 +65,14 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final, cast
 from uuid import UUID
 
+import httpx
 import psycopg
 import pypdfium2
 import pytest
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy.pool import NullPool
@@ -79,7 +82,7 @@ from app.core.clock import Clock
 from app.core.config import DATA_DIR, EMBEDDING_SERVICE_KEY_MIN_LENGTH, Settings
 from app.core.llm.catalog import ModelEntry
 from app.db.engine import create_engine
-from app.ingestion import local_models
+from app.ingestion import local_models, ooxml_annotations
 from app.ingestion.archive_limits import precheck
 from app.ingestion.chunker import chunk
 from app.ingestion.embedder import Embedder, expected_model_id
@@ -99,7 +102,13 @@ from app.schemas.documents import MediaType
 from app.services.storage import OriginalStore
 from tests.conftest import TEST_BASE_URL, TEST_OLLAMA_BASE_URL, libpq_url
 from tests.evaluations.capture import LIVE_LEVEL, TRACING_DISABLED, clear_tracing_cache
-from tests.evaluations.dataset import BACKEND_DIR, Dataset, DocumentSpec, ResolvedModelRules
+from tests.evaluations.dataset import (
+    BACKEND_DIR,
+    Dataset,
+    DocumentSpec,
+    DriveFile,
+    ResolvedModelRules,
+)
 from tests.evaluations.dataset import World as WorldSpec
 from tests.evaluations.execution import (
     CampaignRefused,
@@ -254,13 +263,15 @@ class IndexCache:
 class CorpusFile:
     """A file of the corpus as the index sees it: its name (how the dataset designates it), its
     path, its media type (from its extension, as the upload checks it), how long it takes to read
-    (`kind`) and its pages (PDF; 1 otherwise)."""
+    (`kind`) and its pages (PDF; 1 otherwise). `exported`: the export of a native file of the
+    fake Drive, read without its annotations (spec 006, FR-34)."""
 
     file: str
     path: Path
     media_type: MediaType
     kind: ReadingKind
     pages: int = 1
+    exported: bool = False
 
 
 def _pdf_pages(path: Path) -> int:
@@ -288,14 +299,54 @@ def corpus_file(dataset: Dataset, document: DocumentSpec) -> CorpusFile:
     return CorpusFile(document.id, path, media_type, kind, pages)
 
 
+def drive_corpus_file(dataset: Dataset, file: DriveFile) -> CorpusFile:
+    path = dataset.path_of(file)
+    media_type = cast(MediaType, MEDIA_TYPES_BY_EXTENSION[path.suffix.lower()])
+    kind: ReadingKind = "text_pdf" if media_type == "pdf" else "other"
+    pages = _pdf_pages(path) if media_type == "pdf" else 1
+    return CorpusFile(file.id, path, media_type, kind, pages, exported=file.kind != "file")
+
+
 def corpus_files(dataset: Dataset) -> tuple[CorpusFile, ...]:
-    """Every document of the dataset's world, in the order of `world.toml`."""
-    return tuple(corpus_file(dataset, document) for document in dataset.world.documents)
+    """Every document of the dataset's world, in the order of `world.toml`, then the files of the
+    mounted folders of its fake Drive (spec 006): what a campaign reads."""
+    drive = dataset.world.drive
+    return (
+        *(corpus_file(dataset, document) for document in dataset.world.documents),
+        *(drive_corpus_file(dataset, file) for file in (drive.mounted_files if drive else ())),
+    )
 
 
-def corpus_digests(files: Iterable[CorpusFile]) -> dict[str, str]:
-    """{file: SHA-256 of its content}."""
-    return {file.file: file_digest(file.path) for file in files}
+@functools.lru_cache(maxsize=128)
+def _cleaned_digest(content: bytes) -> str:
+    return sha256_hex(ooxml_annotations.strip(content))
+
+
+def reading_digest(
+    path: Path, media_type: MediaType, limits: ReadLimits, *, exported: bool = False
+) -> str:
+    """What a reading is cached under: the SHA-256 of the content the reader is given. For an
+    export, the content without its annotations, as `checked_read` leaves it: the reading of the
+    same file with its comments is another entry. The prechecks come first (`ReadError`), as in the
+    reading child: a package they refuse is never opened to be cleaned."""
+    if not exported:
+        return file_digest(path)
+    precheck(path, media_type, limits)
+    return _cleaned_digest(Path(path).read_bytes())
+
+
+def corpus_digests(files: Iterable[CorpusFile], limits: ReadLimits | None = None) -> dict[str, str]:
+    """{file: SHA-256 of the content its reader is given}; `limits`: those of the prechecks, which
+    an export needs (`reading_digest`)."""
+    digests = {}
+    for file in files:
+        if not file.exported:
+            digests[file.file] = file_digest(file.path)
+            continue
+        if limits is None:
+            raise ValueError(f"{file.file} is an export: its prechecks need the reading limits")
+        digests[file.file] = reading_digest(file.path, file.media_type, limits, exported=True)
+    return digests
 
 
 def code_digests(names: Iterable[str]) -> dict[str, str]:
@@ -407,7 +458,8 @@ def index_state(
             precheck(file.path, file.media_type, limits)
         except ReadError:
             continue
-        reading = cache.reading(reader, file_digest(file.path))
+        digest = reading_digest(file.path, file.media_type, limits, exported=file.exported)
+        reading = cache.reading(reader, digest)
         if reading is None:
             to_read.append(DocumentToRead(file.file, file.kind, file.pages))
             continue
@@ -442,6 +494,8 @@ ISOLATION_OVERRIDES: Final = frozenset(
         "embedding_service_host",  # the campaign's own service (`embedding_service_child`)
         "embedding_service_port",
         "embedding_service_key",
+        "drive_token_encryption_key",  # the fake Drive (`CampaignDriveAccess`), never Google
+        "drive_oauth_redirect_uri",
     }
 )
 # Below level 3 no real chat model is built: the providers are those of the tests, recognizable
@@ -466,6 +520,25 @@ class EmbeddingServiceAddress:
         }
 
 
+@dataclass(frozen=True)
+class CampaignDriveAccess:
+    """What makes Drive available to a campaign with a fake Drive (spec 006): a key drawn for this
+    campaign, which encrypts the fake refresh tokens, and the redirect URI of the test origin. In
+    memory only: never written, never in a report nor a log (a `SecretStr`)."""
+
+    key: SecretStr
+
+    @classmethod
+    def drawn(cls) -> "CampaignDriveAccess":
+        return cls(SecretStr(Fernet.generate_key().decode("ascii")))
+
+    def overrides(self) -> dict[str, Any]:
+        return {
+            "drive_token_encryption_key": self.key,
+            "drive_oauth_redirect_uri": f"{TEST_BASE_URL}/api/drive/callback",
+        }
+
+
 def campaign_settings(
     level: int,
     base: Settings,
@@ -473,13 +546,15 @@ def campaign_settings(
     urls: Mapping[str, str],
     originals: Path,
     service: EmbeddingServiceAddress | None = None,
+    drive: CampaignDriveAccess | None = None,
 ) -> Settings:
     """FR-10: the settings of a campaign of `level`: `base` (`Settings()` at levels 2 and 3, the
     tests' settings at level 1) plus the isolation overrides only: the database URLs of `urls`
     (`TEST_DATABASE_URL`, `TEST_DATABASE_WORKER_URL`; refused by the database guard unless they
     name the database of the level), the folders under `originals`, the fake Google, https,
-    the address and key of `service` and, below level 3, the test providers. Validated again as
-    `Settings` (a key too short is refused)."""
+    the address and key of `service` and, below level 3, the test providers. Drive is available
+    with `drive` only: the user's own key and redirect URI never serve a campaign. Validated again
+    as `Settings` (a key too short is refused)."""
     expected_database(level)
     used = {var: urls.get(var, "") for var in ("TEST_DATABASE_URL", "TEST_DATABASE_WORKER_URL")}
     campaign_database_guard(level, used)
@@ -493,7 +568,11 @@ def campaign_settings(
         "oidc_redirect_uri": f"{TEST_BASE_URL}/api/auth/callback",
         "app_base_url": TEST_BASE_URL,
         "cookie_secure": True,
+        "drive_token_encryption_key": None,
+        "drive_oauth_redirect_uri": None,
     }
+    if drive is not None:
+        overrides |= drive.overrides()
     if service is not None:
         overrides |= service.overrides()
     if level != LIVE_LEVEL:
@@ -638,6 +717,7 @@ def campaign_worker(
     clock: Clock,
     poll_seconds: float | None = None,
     tick_seconds: float = TICK_SECONDS,
+    drive_transport: httpx.AsyncBaseTransport | None = None,
 ) -> Iterator[WorkerSession]:
     """FR-10, FR-40: the production `Worker`, on the campaign's database as `forge_worker`
     (`settings.database_worker_url`, refused by the database guard unless it names the database of
@@ -645,7 +725,12 @@ def campaign_worker(
     reader and embedder given: `CachedReader` (run in a thread of this process) and
     `CachedEmbedder` when phase A is replayed; a `ReaderFactory` (the Docling child, `spawn`) for
     a real reading. Driven step by step (`until_idle`); closed at the end (its reading child, if
-    any, stopped; its engine disposed)."""
+    any, stopped; its engine disposed). `drive_transport`: the fake Drive (spec 006), without which
+    a worker that has Drive available is refused: it would ask Google."""
+    if settings.drive_available() and drive_transport is None:
+        raise CampaignRefused(
+            "Worker de la campagne refusé : Drive est disponible sans le faux Drive."
+        )
     url = settings.database_worker_url or ""
     campaign_database_guard(level, {"DATABASE_WORKER_URL": url})
     runner: Runner = "process" if isinstance(reader, ReaderFactory) else "inline"
@@ -665,6 +750,7 @@ def campaign_worker(
                 runner=runner,
                 poll_seconds=poll_seconds,
                 tick_seconds=tick_seconds,
+                drive_transport=drive_transport,
             )
 
         worker = loop.run(build())

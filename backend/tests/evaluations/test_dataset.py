@@ -1833,14 +1833,14 @@ def test_frontend_injection_fixture_matches_catalog() -> None:
 
 
 def test_drive_version_keeps_quality_questions() -> None:
-    """AC-69 (FR-67): the version with the Drive world is a new, unpublished one; its quality
+    """AC-69 (FR-67): the version with the Drive world is a new one; its quality
     questions, their parts and their fingerprints are those of the published version the
     reference was measured on, none added nor removed; the check passes and shows the Drive
     entries apart."""
     dataset, registry = load(), load_registry()
     published = registry.version(1)
     assert published is not None
-    assert dataset.version == 2 and registry.version(2) is None
+    assert dataset.version == 2 and published.number == 1
 
     now = [
         (q.id, question_fingerprint(q), q.category, q.language, q.part) for q in dataset.questions

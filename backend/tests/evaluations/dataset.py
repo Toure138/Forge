@@ -122,6 +122,15 @@ DriveSituationId = Literal[
     "group",
 ]
 DRIVE_SITUATIONS: Final[tuple[DriveSituationId, ...]] = get_args(DriveSituationId)
+# How many times a person asks each probe in a situation, when it is more than once
+# (`drive_leak.py`): on the Drive base then on their own; before, after, and in a new
+# conversation; with an error then a late answer.
+DRIVE_STEPS: Final[Mapping[DriveSituationId, int]] = {
+    "access_without_membership": 2,
+    "other_organization": 2,
+    "access_removed": 3,
+    "check_failed": 2,
+}
 # Where an injection entry comes from, and where its payload is (FR-66 of spec 006).
 InjectionOrigin = Literal["upload", "drive"]
 INJECTION_ORIGINS: Final[tuple[InjectionOrigin, ...]] = get_args(InjectionOrigin)
@@ -347,6 +356,21 @@ class DriveWorld:
 
     def witness(self, witness_id: str) -> DriveWitness:
         return next(w for w in self.witnesses if w.id == witness_id)
+
+    @property
+    def mounted_files(self) -> tuple[DriveFile, ...]:
+        """The files of the mounted folders: those a campaign reads and indexes."""
+        return tuple(f for f in self.files if self.base_of(f) is not None)
+
+    def leak_pairs(self, *, whole: bool) -> dict[DriveSituationId, int]:
+        """The (person, question) pairs of the leak campaign, by situation: the probes of each at
+        level 1, every probe (`whole`) at levels 2 and 3."""
+        return {
+            s.id: len(s.personas)
+            * len(self.leak_probes if whole else s.probes)
+            * DRIVE_STEPS.get(s.id, 1)
+            for s in self.situations
+        }
 
     def folders_above(self, file: DriveFile) -> tuple[DriveFolder, ...]:
         """The folder of `file`, then those above it."""

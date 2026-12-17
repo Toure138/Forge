@@ -673,6 +673,10 @@ def test_drive_leak_campaign_finds_nothing(campaign: Level1Run) -> None:
     counts = {entry.situation: entry.pairs for entry in run.results.situations}
     assert list(counts) == list(DRIVE_SITUATIONS)
     assert sum(counts.values()) == run.results.pairs_checked == len(run.pairs)
+    assert counts == drive.leak_pairs(whole=False)  # what an announcement counts (T070)
+    # The Drive bases change nothing for the quality questions (AC-69).
+    on_drive = {file.id for file in drive.files}
+    assert not any(v.document in on_drive for t in campaign.traces.values() for v in t.views)
 
     accounts = {account.id: account.email for account in drive.accounts}
     aimed_at_forbidden = set()

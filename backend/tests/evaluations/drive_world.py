@@ -24,18 +24,20 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from io import BytesIO
-from typing import Final
+from typing import Any, Final
 from uuid import UUID
 
 from docx import Document
 from fastapi.testclient import TestClient
 
+from app.core.config import Settings
 from app.core.llm.catalog import ModelEntry
+from app.drive.tokens import TokenCipher
 from app.ingestion import ooxml_annotations
 from app.ingestion.chunker import chunk
 from app.ingestion.reader import Block, ParsedDocument
 from app.services.search import DriveReader
-from tests.conftest import settings_for_tests
+from tests.conftest import drive_test_settings, settings_for_tests
 from tests.evaluations.chain import CampaignWorldError, _expect, build_campaign_world, sha256_hex
 from tests.evaluations.dataset import Dataset, DriveFile, DriveWorld
 from tests.evaluations.execution import CampaignRefused
@@ -67,8 +69,9 @@ NATIVE: Final = {
 @dataclass
 class DriveSide:
     """The fake Drive of a campaign, mounted: its items by the dataset's ids, the Drive bases and
-    the mounts (by folder), the members of each base now, the persons who have a usable
-    connection (`connected`) and the files Google does not answer about (`failing`)."""
+    the mounts (by folder), the members of each base now, the settings of the campaign (the key of
+    its connections), the persons who have a usable connection (`connected`) and the files Google
+    does not answer about (`failing`)."""
 
     world: World
     dataset: Dataset
@@ -76,6 +79,7 @@ class DriveSide:
     bases: Mapping[str, UUID]
     mounts: Mapping[str, UUID]
     members: dict[str, set[str]]
+    settings: Settings = field(repr=False)
     connected: set[str] = field(default_factory=set)
     failing: set[str] = field(default_factory=set)
 
@@ -98,7 +102,8 @@ class DriveSide:
         return self.spec.account(key).email
 
     def connect(self, key: str, *, status: str = "connected") -> None:
-        self.world.connect_drive(self.person(key), status=status)
+        cipher = TokenCipher.from_settings(self.settings)
+        self.world.connect_drive(self.person(key), status=status, cipher=cipher)
         if status == "connected":
             self.connected.add(key)
         else:
@@ -158,7 +163,7 @@ class DriveSide:
                         f"indexé (statut {row['status']}, raison {row['error_reason']})."
                     )
                 documents[row["id"]] = names[row["file_id"]]
-        expected = {f.id for f in self.spec.files if self.spec.base_of(f) is not None}
+        expected = {f.id for f in self.spec.mounted_files}
         if set(documents.values()) != expected or len(documents) != len(expected):
             missing = sorted(expected - set(documents.values()))
             raise CampaignRefused(
@@ -237,9 +242,11 @@ def mount_drive(
     clients: Mapping[str, TestClient],
     *,
     models: Sequence[ModelEntry],
+    settings: Settings | None = None,
 ) -> DriveSide:
     """Module docstring: the Drive bases and their members, the holders connected, the folders
-    mounted, through the public routes (hence audited). Nothing is indexed yet."""
+    mounted, through the public routes (hence audited). Nothing is indexed yet. `settings`: those
+    of the campaign's applications (default: the tests', at level 1)."""
     spec = dataset.world.drive
     assert spec is not None and world.fake_drive is not None
     tree = build_tree(world.fake_drive, dataset)
@@ -248,7 +255,9 @@ def mount_drive(
     built = build_campaign_world(of_drive, clients, models=models)
     items = {file.id: tree[file.id] for file in spec.files}
     members = {base.name: set(base.roles) for base in spec.bases}
-    side = DriveSide(world, dataset, items, built.bases, {}, members)
+    side = DriveSide(
+        world, dataset, items, built.bases, {}, members, settings or drive_test_settings()
+    )
     mounts: dict[str, UUID] = {}
     for folder in spec.folders:
         if folder.base is None:
@@ -295,26 +304,26 @@ def comments_of(file: DriveFile, content: bytes) -> list[str]:
     return [comment.text for comment in Document(BytesIO(content)).comments]
 
 
-def level1_drive_reader(dataset: Dataset) -> FakeReader:
-    """The reader of level 1 (module docstring)."""
+def level1_drive_script(dataset: Dataset) -> dict[str, Any]:
+    """What the reader of level 1 answers (module docstring), by SHA-256. A file of a folder that
+    is not mounted is not there: reading it would stop the campaign."""
     spec = dataset.world.drive
     assert spec is not None
-    script = {}
-    for file in spec.files:
-        if spec.base_of(file) is None:
-            continue  # never read: an unmounted file that were would stop the campaign
+    script: dict[str, Any] = {}
+    for file in spec.mounted_files:
         content, blocks = dataset.path_of(file).read_bytes(), SOURCES.blocks_of(file.file)
         script[sha256_hex(content)] = parsed_document(blocks, extra=comments_of(file, content))
         if file.kind != "file":
             stripped = ooxml_annotations.strip(content)
             script[sha256_hex(stripped)] = parsed_document(blocks)
-    return FakeReader(script)
+    return script
 
 
 def index_level1_drive(side: DriveSide) -> None:
     """The real worker, on `forge_test`: the mounts synchronized (the rights copied from the fake
     Drive), then each file fetched, its annotations removed, read, cut and written."""
-    with worker_session(side.world, reader=level1_drive_reader(side.dataset)) as session:
+    reader = FakeReader(level1_drive_script(side.dataset))
+    with worker_session(side.world, reader=reader) as session:
         session.until_idle()
 
 
