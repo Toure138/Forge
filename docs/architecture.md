@@ -285,7 +285,9 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | RAG v1 avec citations | D9, D10 | 004 | **fait (004)** : recherche dense seule, découpage structuré |
 | Évaluations, tests de fuite et d'injection | D13 | 005 | **fait (005)** : outil de test hors plateforme (ADR-0006), référence enregistrée le 2026-12-16 |
 | Connecteur Drive, synchro quotidienne, intersection des droits | D4, D6 | 006 | à faire |
-| Recherche hybride, reranking, contextualisation | D8, D9 | 007 | à faire |
+| Recherche hybride (vecteurs et mots exacts) | D8, D9 | 007 | à faire |
+| Reranking | D9 | 010 (juste après la 007) | à faire |
+| Contextualisation des passages | D9 | 011 (juste après la 010) | à faire |
 | Agent RAG (graphe fixe) et Agent Analyste (deepagents) | D10 | 008 | à faire |
 | Agents en configuration, partage, accès partiel, audit | D12 | 009 | à faire |
 | Accès de support de l'opérateur, suppression d'organisation | D3 | à définir | à faire |
@@ -306,7 +308,7 @@ Ce tableau dit ce qui sera remplacé dans l'existant, et quand, pour que personn
 | ~~`decide()` ignore la confidentialité des données~~ | Modèles permis selon le niveau de confidentialité de la base interrogée | 004 : **fait** |
 | Deux niveaux de confidentialité (`standard`, `confidential`) et une seule liste de modèles permis pour le confidentiel | Niveaux et règles plus fins si une spec le demande | à définir |
 | Le dépôt est le seul moyen d'alimenter une base | Connecteur Drive, synchro quotidienne, intersection des droits | 006 |
-| Recherche dense seule (pgvector, HNSW), découpage structuré sans contextualisation | Recherche hybride, reranking, contextualisation | 007 |
+| Recherche dense seule (pgvector, HNSW), découpage structuré sans contextualisation | Recherche hybride, reranking, contextualisation | 007, 010, 011 |
 | Agent `rag` v1 : graphe fixe, une recherche par question | Agent RAG robuste et Agent Analyste (deepagents) | 008 |
 | `AGENTS` : dictionnaire Python codé en dur | Types d'agents dans le code + agents configurés en base par les utilisateurs | 009 |
 | Invité sans aucun accès aux agents ni aux bases | Accès aux agents partagés avec lui | 009 |

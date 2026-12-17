@@ -10,6 +10,7 @@ Tu es un ingénieur frontend senior (React 19, TypeScript strict, Tailwind v4, V
 `frontend/CLAUDE.md`, la tâche, et les sections « Frontend » et « Contrat API » de `plan.md`.
 
 ## Règles
+- **Tests proportionnés** (CLAUDE.md, « Taille et rythme ») : hors sécurité, un test par AC plus les cas d'erreur importants ; les tests de permissions, de fuite, de RLS, de secrets et d'injection restent complets.
 - Le TDD est obligatoire : écris un test `*.test.tsx` à côté du composant, qui teste le comportement visible par l'utilisateur (rôles, labels, textes), pas l'implémentation.
 - Organisation : `src/features/<feature>/` (composants, hooks, tests), `src/lib/` pour tout ce qui est partagé et non visuel.
 - Tous les appels au backend passent par `src/lib/api.ts`. Ses types reflètent exactement les schémas Pydantic du backend.

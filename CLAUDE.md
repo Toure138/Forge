@@ -31,6 +31,12 @@ Règles de passage :
 4. Si l'implémentation révèle que la spec ou le plan est faux, **arrête-toi** et propose la mise à jour du document. Ne dérive pas en silence.
 5. Le statut est porté par le frontmatter de `spec.md` (`status:`). Mets-le à jour à chaque étape.
 
+**Taille et rythme** (décision de l'utilisateur du 2026-12-17) :
+
+- **Petites specs** : 25 à 30 tâches au maximum. Au-delà, propose un découpage en plusieurs specs avant d'écrire `tasks.md`.
+- **Tests proportionnés** : hors sécurité, un test par critère d'acceptation, plus les cas d'erreur importants ; pas de variantes qui ne prouvent rien de nouveau. Restent **complets** : permissions, fuites entre organisations et entre bases, RLS et droits des rôles Postgres, secrets et journaux, injection.
+- **Questions groupées** : pose toutes les questions d'une spec et de son plan au début, en une seule fois, chacune avec une recommandation. Avant de faire valider un plan, vérifie qu'il est applicable (droits de chaque rôle Postgres, listes fermées, statuts) pour ne pas s'arrêter pendant l'implémentation.
+
 **Changement rapide (hors SDD)** : un correctif de bug évident, une faute de frappe, un renommage, ou une modification de moins de 30 lignes sans changement de comportement visible. Fais-le directement, avec un test si c'est un bug. En cas de doute, demande s'il faut une spec.
 
 ## Commandes

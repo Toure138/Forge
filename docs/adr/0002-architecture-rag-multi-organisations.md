@@ -465,6 +465,8 @@
 | 009 | Création et partage d'agents dans l'UI, accès partiel, quotas, audit | plateforme multi-agents |
 | 010 | Déploiement GCP | cloud, secrets, CI/CD |
 
+*Amendement du 2026-12-17* : la spec 007 est coupée en trois petites specs, faites dans cet ordre : **007** recherche hybride, **010** reranking, **011** contextualisation, puis 008 et 009. Les numéros 008 et 009 ne changent pas, pour garder valides les références existantes. Chaque gain est ainsi mesuré séparément avec la 005.
+
 **Pourquoi cet ordre.** La sécurité d'abord (001), parce qu'elle est très difficile à ajouter après coup. Les bases de connaissances avec dépôt (004), avant Drive (006), pour apprendre une chose à la fois. Les évaluations (005) **avant** les optimisations (007), sinon on optimise à l'aveugle.
 
 ---
