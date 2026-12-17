@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError, type SearchHit, searchKnowledgeBases } from '../../lib/api'
+import { ApiError, type DriveNotice, type SearchHit, searchKnowledgeBases } from '../../lib/api'
 
 export type SearchState =
   | { status: 'idle' }
   | { status: 'loading' }
   | { status: 'error'; code: string }
-  | { status: 'ready'; hits: SearchHit[] }
+  /** `driveNotice` (spec 006, FR-43): the Drive documents are left out, whatever the query. */
+  | { status: 'ready'; hits: SearchHit[]; driveNotice: DriveNotice | null }
 
 /**
  * Direct search (FR-40): passages of the given bases, nearest first, without any agent nor
@@ -32,12 +33,14 @@ export function useSearch(orgId: string) {
       current.current = controller
       setState({ status: 'loading' })
       try {
-        const { hits } = await searchKnowledgeBases(
+        const { hits, drive_notice: driveNotice } = await searchKnowledgeBases(
           orgId,
           { query, knowledge_base_ids: knowledgeBaseIds },
           controller.signal,
         )
-        if (current.current === controller) setState({ status: 'ready', hits })
+        if (current.current === controller) {
+          setState({ status: 'ready', hits, driveNotice })
+        }
       } catch (error) {
         if (current.current !== controller || controller.signal.aborted) return
         setState({ status: 'error', code: error instanceof ApiError ? error.code : 'unknown' })

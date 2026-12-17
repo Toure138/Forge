@@ -4,6 +4,9 @@ import { AuthProvider } from './features/auth/AuthProvider'
 import { LoginPage } from './features/auth/LoginPage'
 import { useAuth } from './features/auth/useAuth'
 import { ChatPanel } from './features/chat/ChatPanel'
+import { MyDrivePanel } from './features/drive/MyDrivePanel'
+import { type MyDrive, useDriveConnection } from './features/drive/useDriveConnection'
+import { useDriveResult } from './features/drive/useDriveResult'
 import { KnowledgeBasesPanel } from './features/knowledge-bases/KnowledgeBasesPanel'
 import { LeaveUploadsDialog } from './features/knowledge-bases/LeaveUploadsDialog'
 import { MembersPanel } from './features/members/MembersPanel'
@@ -13,7 +16,8 @@ import { NoOrganizationScreen } from './features/organizations/NoOrganizationScr
 import { OrganizationSettings } from './features/organizations/OrganizationSettings'
 import { OrganizationSwitcher } from './features/organizations/OrganizationSwitcher'
 import { useOrganizations } from './features/organizations/useOrganizations'
-import type { ActiveOrganization, Permission, User } from './lib/api'
+import type { ActiveOrganization, DriveCallbackResult, Permission, User } from './lib/api'
+import { OpenMyDriveProvider } from './lib/driveNavigation'
 import { errorMessage, messageFor } from './lib/errors'
 import { LeaveGuardProvider, useLeaveGuardScope } from './lib/leaveGuard'
 import { ROLE_LABELS } from './lib/roles'
@@ -67,6 +71,7 @@ function Failure({ message, onRetry }: { message: string; onRetry: () => void })
 /** No organization → FR-17 screen; otherwise the organization's shell. */
 function SignedIn({ user, logout }: { user: User; logout: () => Promise<void> }) {
   const { state, switchTo, refresh } = useOrganizations()
+  const { result: driveResult, clear: clearDriveResult } = useDriveResult()
 
   return (
     <div className="mx-auto flex min-h-screen max-w-5xl flex-col">
@@ -75,7 +80,10 @@ function SignedIn({ user, logout }: { user: User; logout: () => Promise<void> })
           <OrganizationSwitcher
             organizations={state.organizations}
             activeId={state.active.id}
-            onSwitch={switchTo}
+            onSwitch={(id) => {
+              clearDriveResult()
+              switchTo(id)
+            }}
             disabled={state.switching}
           />
         )}
@@ -84,7 +92,12 @@ function SignedIn({ user, logout }: { user: User; logout: () => Promise<void> })
       {state.status === 'error' && (
         <Failure message={messageFor(state.code)} onRetry={() => refresh()} />
       )}
-      {state.status === 'none' && <NoOrganizationScreen onChanged={refresh} />}
+      {state.status === 'none' && (
+        <>
+          <NoOrganizationScreen onChanged={refresh} />
+          <RemainingDrive result={driveResult} onAction={clearDriveResult} />
+        </>
+      )}
       {state.status === 'ready' && (
         <>
           <div className="px-6 pt-4">
@@ -95,9 +108,34 @@ function SignedIn({ user, logout }: { user: User; logout: () => Promise<void> })
             organization={state.active}
             currentUser={user}
             onChanged={() => refresh()}
+            driveResult={driveResult}
+            onDriveResultSeen={clearDriveResult}
           />
         </>
       )}
+    </div>
+  )
+}
+
+/** Whether « Mon Drive » has something for me: I may connect, or I have a connection left. */
+function hasDrive({ state }: MyDrive): boolean {
+  if (state.status !== 'ready') return false
+  return state.connection.can_connect || state.connection.state !== 'not_connected'
+}
+
+/** Without any organization, a Drive connection can still be disconnected (spec 006, FR-9). */
+function RemainingDrive({
+  result,
+  onAction,
+}: {
+  result: DriveCallbackResult | null
+  onAction: () => void
+}) {
+  const drive = useDriveConnection()
+  if (!hasDrive(drive)) return null
+  return (
+    <div className="p-6">
+      <MyDrivePanel drive={drive} result={result} onAction={onAction} />
     </div>
   )
 }
@@ -140,13 +178,15 @@ function Header({
   )
 }
 
-type TabId = 'chat' | 'knowledge-bases' | 'members' | 'audit' | 'models' | 'organization'
+type TabId = 'chat' | 'knowledge-bases' | 'drive' | 'members' | 'audit' | 'models' | 'organization'
 
 /** Tabs of the shell; `permission` hides the tab without it (FR-44: the server stays the authority). */
 const TABS: readonly { id: TabId; label: string; permission: Permission | null }[] = [
   { id: 'chat', label: 'Chat', permission: null },
   // Spec 004 (FR-68, AC-82): whoever may use knowledge bases; a Guest does not see it.
   { id: 'knowledge-bases', label: 'Bases de connaissances', permission: 'knowledge_bases:use' },
+  // Spec 006 (FR-59): my own Drive; also shown without the permission when a connection is left.
+  { id: 'drive', label: 'Mon Drive', permission: 'drive:connect' },
   { id: 'members', label: 'Membres', permission: 'members:read' },
   { id: 'audit', label: 'Journal', permission: 'audit:read' },
   // FR-31: the Models screen, for whoever may manage the organization's models.
@@ -158,21 +198,30 @@ const TABS: readonly { id: TabId; label: string; permission: Permission | null }
  * Everything that belongs to the active organization. Keyed by its id in the parent: switching
  * organization remounts it, so no state (conversation, member list) passes from one to the other.
  * Another tab unmounts the current one: while an upload is on its way in it, the change is
- * confirmed first (T083).
+ * confirmed first (T083). Back from Google (`driveResult`), « Mon Drive » is open with its result.
  */
 function OrganizationShell({
   organization,
   currentUser,
   onChanged,
+  driveResult,
+  onDriveResultSeen,
 }: {
   organization: ActiveOrganization
   currentUser: User
   onChanged: () => void
+  driveResult: DriveCallbackResult | null
+  onDriveResultSeen: () => void
 }) {
+  const [selected, setSelected] = useState<TabId>(driveResult === null ? 'chat' : 'drive')
+  const drive = useDriveConnection()
   const tabs = TABS.filter(
-    (t) => t.permission === null || organization.permissions.includes(t.permission),
+    (t) =>
+      t.permission === null ||
+      organization.permissions.includes(t.permission) ||
+      // Kept while it is open: the last connection of a Guest may just have been disconnected.
+      (t.id === 'drive' && (selected === 'drive' || hasDrive(drive))),
   )
-  const [selected, setSelected] = useState<TabId>('chat')
   const current = tabs.some((t) => t.id === selected) ? selected : 'chat'
   /** T083: the tab asked for while an upload is on its way in the current one. */
   const [pending, setPending] = useState<TabId | null>(null)
@@ -184,6 +233,8 @@ function OrganizationShell({
 
   const show = (id: TabId) => {
     setPending(null)
+    if (id === 'drive') void drive.reload() // may have changed since: refused by Google (FR-8)
+    else onDriveResultSeen()
     setSelected(id)
     tabRefs.current.get(id)?.focus()
   }
@@ -269,14 +320,19 @@ function OrganizationShell({
         className="min-h-0 flex-1 focus:outline-none"
       >
         <LeaveGuardProvider value={guard.report}>
-          {current === 'chat' && (
-            <ChatPanel orgId={organization.id} permissions={organization.permissions} />
-          )}
-          {current === 'knowledge-bases' && (
-            <KnowledgeBasesPanel
-              organization={organization}
-              currentUser={{ id: currentUser.id, email: currentUser.email }}
-            />
+          <OpenMyDriveProvider value={() => select('drive')}>
+            {current === 'chat' && (
+              <ChatPanel orgId={organization.id} permissions={organization.permissions} />
+            )}
+            {current === 'knowledge-bases' && (
+              <KnowledgeBasesPanel
+                organization={organization}
+                currentUser={{ id: currentUser.id, email: currentUser.email }}
+              />
+            )}
+          </OpenMyDriveProvider>
+          {current === 'drive' && (
+            <MyDrivePanel drive={drive} result={driveResult} onAction={onDriveResultSeen} />
           )}
           {current === 'members' && (
             <MembersPanel

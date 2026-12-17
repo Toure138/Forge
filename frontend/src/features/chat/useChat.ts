@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ApiError,
+  type DriveNotice,
   type ModelRef,
   type PartialAccess,
   type RagFinal,
@@ -34,6 +35,8 @@ export type ChatMessage =
       steps: RagStep[]
       /** FR-47: some bases of the conversation are no longer readable. */
       partialAccess: PartialAccess | null
+      /** Spec 006 (FR-43): the Drive documents are left out for me, whatever the question. */
+      driveNotice: DriveNotice | null
       answer: RagAnswer
     }
 
@@ -56,9 +59,9 @@ function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | 
     case 'step':
       return { ...m, steps: [...m.steps, ev.step] }
     case 'notice':
-      // The Drive notice (spec 006) is shown by the interface of phase 11.
-      if (ev.code !== 'partial_access') return m
-      return { ...m, partialAccess: { readable: ev.readable, total: ev.total } }
+      return ev.code === 'drive_excluded'
+        ? { ...m, driveNotice: ev.reason }
+        : { ...m, partialAccess: { readable: ev.readable, total: ev.total } }
     case 'token':
       return m.answer.status === 'streaming'
         ? { ...m, answer: { status: 'streaming', draft: m.answer.draft + ev.text } }
@@ -127,7 +130,13 @@ export function useChat(orgId: string, agent: string) {
         ...prev,
         { kind: 'user', content: text },
         rag
-          ? { kind: 'rag', steps: [], partialAccess: null, answer: { status: 'streaming', draft: '' } }
+          ? {
+              kind: 'rag',
+              steps: [],
+              partialAccess: null,
+              driveNotice: null,
+              answer: { status: 'streaming', draft: '' },
+            }
           : { kind: 'assistant', content: '', tools: [] },
       ])
       const abort = new AbortController()

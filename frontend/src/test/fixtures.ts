@@ -2,6 +2,12 @@
 import type {
   ActiveOrganization,
   CatalogModel,
+  DriveConnection,
+  DriveFile,
+  DriveFilePage,
+  DriveFolder,
+  DriveMount,
+  DriveMountList,
   Invitation,
   KnowledgeBaseSummary,
   Member,
@@ -36,8 +42,10 @@ export const INVITATION: Invitation = {
 
 export const GUEST_PERMISSIONS: Permission[] = ['organization:leave', 'organization:read']
 // Spec 004 (FR-65): `knowledge_bases:use` from Member up, `knowledge_bases:administer` from Admin.
+// Spec 006 (FR-55): `drive:connect` from Member up.
 export const MEMBER_PERMISSIONS: Permission[] = [
   'agents:use',
+  'drive:connect',
   'knowledge_bases:use',
   ...GUEST_PERMISSIONS,
 ]
@@ -141,4 +149,82 @@ export const KB_CONTRATS: KnowledgeBaseSummary = {
   level: 'standard',
   my_role: 'reader',
   document_count: 12,
+}
+
+// --- Google Drive (spec 006) -------------------------------------------------------------------
+
+/** Carole's connection: the address is the one of her own Google account. */
+export const DRIVE_CONNECTED: DriveConnection = {
+  state: 'connected',
+  email: CAROLE.email,
+  can_connect: true,
+  drive_available: true,
+}
+export const DRIVE_TO_RENEW: DriveConnection = { ...DRIVE_CONNECTED, state: 'reconnect_required' }
+export const DRIVE_NOT_CONNECTED: DriveConnection = {
+  ...DRIVE_CONNECTED,
+  state: 'not_connected',
+  email: null,
+}
+/** Dave, Guest everywhere: may not connect a Drive (AC-5, AC-61). */
+export const DRIVE_GUEST: DriveConnection = { ...DRIVE_NOT_CONNECTED, can_connect: false }
+
+/** What anyone who can write in a Drive folder may choose as a name (AC-64, FR-63). */
+export const HOSTILE_NAME =
+  '<script>alert(1)</script> ![x](https://attaquant.example/vol.png) <img src="https://attaquant.example/i.png"> <a href="https://attaquant.example">clic</a>'
+
+/** « Contrats partagés », mounted by Carole on « Contrats » and up to date. */
+export const DRIVE_MOUNT: DriveMount = {
+  id: 'b1d2c3e4-5f60-4a7b-8c9d-0e1f2a3b4c5d',
+  folder_name: 'Contrats partagés',
+  holder: { user_id: CAROLE.user_id, name: CAROLE.name },
+  status: 'up_to_date',
+  suspension_reason: null,
+  purge_on: null,
+  last_success_at: '2026-12-16T02:14:00Z',
+  retry_at: null,
+  limit_reached: null,
+  counts: { indexed: 4, pending: 0, error: 0, ignored: {} },
+  created_at: '2026-12-15T10:00:00Z',
+}
+/** « Notes Eve », suspended: its holder's connection can no longer be used (FR-17). */
+export const DRIVE_MOUNT_SUSPENDED: DriveMount = {
+  ...DRIVE_MOUNT,
+  id: 'c2e3d4f5-6071-4b8c-9d0e-1f2a3b4c5d6e',
+  folder_name: 'Notes Eve',
+  holder: { user_id: 'u-eve', name: 'Eve' },
+  status: 'suspended',
+  suspension_reason: 'holder_connection_unusable',
+  purge_on: '2027-01-15',
+}
+export const driveMounts = (...mounts: DriveMount[]): DriveMountList => ({
+  mounts,
+  max_mounts: 10,
+})
+
+export const DRIVE_FILE: DriveFile = {
+  item_id: 'd3f4e506-7182-4c9d-8e1f-2a3b4c5d6e7f',
+  document_id: 'e4051617-8293-4dae-9f20-3b4c5d6e7f80',
+  name: 'Contrat-cadre.pdf',
+  path: ['Contrats partagés'],
+  status: 'indexed',
+  error_reason: null,
+  skip_reason: null,
+}
+export const driveFiles = (
+  files: DriveFile[],
+  more: Partial<Omit<DriveFilePage, 'files'>> = {},
+): DriveFilePage => ({ files, next_offset: null, drive_notice: null, ...more })
+
+/** An identifier with the shape of Drive's (`DriveId`). */
+export const DRIVE_FILE_ID = '1AbC_dEf-GhIjKlMnOpQrStUv'
+export const DRIVE_FOLDER: DriveFolder = {
+  id: '1FolderContratsPartages',
+  name: 'Contrats partagés',
+  kind: 'folder',
+}
+export const SHARED_DRIVE: DriveFolder = {
+  id: '0AServiceJuridique9PVA',
+  name: 'Service juridique',
+  kind: 'shared_drive',
 }

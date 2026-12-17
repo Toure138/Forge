@@ -1,7 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiError, callsTo, json, mockFetch, noContent, sse } from '../test/fetch'
 import {
+  DRIVE_CONNECTED,
+  DRIVE_FILE,
+  DRIVE_FILE_ID,
+  DRIVE_FOLDER,
+  DRIVE_MOUNT,
+  driveFiles,
+  driveMounts,
+} from '../test/fixtures'
+import {
   ApiError,
+  DRIVE_AUTHORIZE_URL,
   LOGIN_URL,
   type CatalogModel,
   type Citation,
@@ -20,12 +30,17 @@ import {
   addKnowledgeBaseMember,
   changeKnowledgeBaseLevel,
   changeKnowledgeBaseMemberRole,
+  createDriveMount,
   createKnowledgeBase,
   createOrganization,
   deleteDocument,
+  deleteDriveMount,
   deleteKnowledgeBase,
+  disconnectDrive,
   downloadOriginal,
   getActiveOrganization,
+  getDriveConnection,
+  getDriveLink,
   getKnowledgeBase,
   getOrganizationModels,
   getSession,
@@ -33,6 +48,9 @@ import {
   leaveOrganization,
   listAuditEvents,
   listDocuments,
+  listDriveFiles,
+  listDriveFolders,
+  listDriveMounts,
   listKnowledgeBaseMembers,
   listKnowledgeBases,
   listKnowledgeBasesForAdministration,
@@ -46,7 +64,10 @@ import {
   searchKnowledgeBases,
   setCsrfToken,
   setOnUnauthenticated,
+  startDriveAuthorization,
   streamAgent,
+  syncDriveMount,
+  takeOverDriveMount,
   updateOrganizationModels,
   uploadDocument,
 } from './api'
@@ -789,5 +810,127 @@ describe('api client: knowledge bases (spec 004)', () => {
     await expect(
       streamAgent(ORG, 'rag', 'Q', { threadId: 't-1', knowledgeBaseIds: [KB2] }).next(),
     ).rejects.toMatchObject({ status: 409, code: 'conversation_knowledge_bases_fixed' })
+  })
+})
+
+describe('api client: Google Drive (spec 006)', () => {
+  const mounts = `/api/knowledge-bases/${KB}/drive-mounts`
+  const mount = `${mounts}/${DRIVE_MOUNT.id}`
+  const link = { status: 'available', file_id: DRIVE_FILE_ID }
+
+  it('one function per route of a base: method, path, X-Organization-Id and CSRF', async () => {
+    const cases: RouteCase[] = [
+      {
+        key: `GET ${mounts}`,
+        call: () => listDriveMounts(ORG, KB),
+        answer: json(driveMounts(DRIVE_MOUNT)),
+        result: driveMounts(DRIVE_MOUNT),
+      },
+      {
+        key: `POST ${mounts}`,
+        call: () => createDriveMount(ORG, KB, DRIVE_FOLDER.id),
+        answer: json(DRIVE_MOUNT, 201),
+        result: DRIVE_MOUNT,
+        body: { folder_id: DRIVE_FOLDER.id },
+      },
+      {
+        key: `DELETE ${mount}`,
+        call: () => deleteDriveMount(ORG, KB, DRIVE_MOUNT.id),
+        answer: noContent(),
+        result: undefined,
+      },
+      {
+        key: `POST ${mount}/sync`,
+        call: () => syncDriveMount(ORG, KB, DRIVE_MOUNT.id),
+        answer: json({ status: 'requested' }, 202),
+        result: { status: 'requested' },
+      },
+      {
+        key: `POST ${mount}/takeover`,
+        call: () => takeOverDriveMount(ORG, KB, DRIVE_MOUNT.id),
+        answer: json(DRIVE_MOUNT),
+        result: DRIVE_MOUNT,
+      },
+      {
+        key: `GET ${mount}/files`,
+        call: () => listDriveFiles(ORG, KB, DRIVE_MOUNT.id),
+        answer: json(driveFiles([DRIVE_FILE])),
+        result: driveFiles([DRIVE_FILE]),
+      },
+      {
+        key: `GET /api/knowledge-bases/${KB}/documents/${DOC}/drive-link`,
+        call: () => getDriveLink(ORG, KB, DOC),
+        answer: json(link),
+        result: link,
+      },
+    ]
+    const spy = mockFetch(Object.fromEntries(cases.map((c) => [c.key, c.answer])))
+    setCsrfToken('csrf-1')
+
+    for (const c of cases) {
+      expect(await c.call(), c.key).toEqual(c.result)
+      const [call] = callsTo(spy, c.key)
+      expect(call.headers.get('X-Organization-Id'), c.key).toBe(ORG)
+      expect(call.headers.get('X-CSRF-Token'), c.key).toBe(c.key.startsWith('GET ') ? null : 'csrf-1')
+      expect(call.body, c.key).toEqual(c.body)
+      expect([...call.query.keys()], c.key).toEqual([])
+    }
+    expect(spy).toHaveBeenCalledTimes(cases.length)
+
+    await listDriveFiles(ORG, KB, DRIVE_MOUNT.id, { offset: 20, limit: 20 })
+    expect(Object.fromEntries(callsTo(spy, `GET ${mount}/files`)[1].query)).toEqual({
+      offset: '20',
+      limit: '20',
+    })
+  })
+
+  it('my own connection and folders belong to no organization', async () => {
+    const spy = mockFetch({
+      'GET /api/drive/connection': json(DRIVE_CONNECTED),
+      'POST /api/drive/authorizations': noContent(),
+      'DELETE /api/drive/connection': noContent(),
+      'GET /api/drive/folders': json({ folders: [DRIVE_FOLDER] }),
+    })
+    setCsrfToken('csrf-1')
+
+    expect(await getDriveConnection()).toEqual(DRIVE_CONNECTED)
+    expect(await startDriveAuthorization()).toBeUndefined()
+    expect(await disconnectDrive()).toBeUndefined()
+    expect(await listDriveFolders('my_drive')).toEqual({ folders: [DRIVE_FOLDER] })
+    await listDriveFolders('folder', DRIVE_FOLDER.id)
+
+    for (const call of spy.mock.calls.map(([, init]) => new Headers(init?.headers))) {
+      expect(call.has('X-Organization-Id')).toBe(false)
+    }
+    for (const key of ['POST /api/drive/authorizations', 'DELETE /api/drive/connection']) {
+      expect(callsTo(spy, key)[0].headers.get('X-CSRF-Token')).toBe('csrf-1')
+    }
+    expect(
+      callsTo(spy, 'GET /api/drive/folders').map((c) => Object.fromEntries(c.query)),
+    ).toEqual([{ location: 'my_drive' }, { location: 'folder', id: DRIVE_FOLDER.id }])
+    // The browser navigates to this fixed address of Forge, never to one given by an answer.
+    expect(DRIVE_AUTHORIZE_URL).toBe('/api/drive/authorize')
+  })
+
+  it('ApiError reads reason and retryAfterSeconds, only when well formed', async () => {
+    const refusal = (body: object) => json({ message: 'Raw server message.', ...body }, 409)
+    mockFetch({
+      [`POST ${mount}/sync`]: [
+        refusal({ code: 'drive_mount_suspended', reason: 'holder_not_editor' }),
+        refusal({ code: 'drive_sync_too_soon', retry_after_seconds: 540 }),
+        refusal({ code: 'drive_sync_too_soon', retry_after_seconds: '540', reason: 7 }),
+        refusal({ code: 'drive_sync_too_soon', retry_after_seconds: -1 }),
+      ],
+    })
+    const refused = () => syncDriveMount(ORG, KB, DRIVE_MOUNT.id).catch((e: unknown) => e)
+
+    expect(await refused()).toMatchObject({
+      code: 'drive_mount_suspended',
+      reason: 'holder_not_editor',
+      retryAfterSeconds: null,
+    })
+    expect(await refused()).toMatchObject({ reason: null, retryAfterSeconds: 540 })
+    expect(await refused()).toMatchObject({ reason: null, retryAfterSeconds: null })
+    expect(await refused()).toMatchObject({ retryAfterSeconds: null })
   })
 })

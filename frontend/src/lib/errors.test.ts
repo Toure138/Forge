@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   CITATION_STATUS_MESSAGES,
+  DRIVE_NOTICE_MESSAGES,
+  DRIVE_RESULT_MESSAGES,
   GENERIC_ERROR,
   OUTCOME_MESSAGES,
   PROCESSING_ERROR_MESSAGES,
+  SKIP_REASON_MESSAGES,
+  SUSPENSION_MESSAGES,
   errorMessage,
   messageFor,
   partialAccessMessage,
@@ -291,5 +295,124 @@ describe('message propre à chaque code, raison et issue de la spec 004', () => 
       expect(errorMessage(error)).toBe(messageFor(code))
       expect(errorMessage(error)).not.toContain('acme-secret')
     }
+  })
+})
+
+// --- Spec 006 (AC-65, FR-63) -------------------------------------------------------------------
+
+// Every new error code of the plan (« Codes d'erreur nouveaux »), in its order.
+const DRIVE_CODES = [
+  'drive_unavailable',
+  'drive_unreachable',
+  'drive_not_connected',
+  'drive_reconnect_required',
+  'drive_folder_not_found',
+  'drive_root_not_allowed',
+  'drive_mount_overlap',
+  'drive_mount_limit',
+  'drive_mount_not_found',
+  'drive_mount_suspended',
+  'drive_mount_not_suspended',
+  'drive_sync_too_soon',
+  'drive_document_not_deletable',
+]
+// Recopied from backend/app/schemas/drive.py: a value added or forgotten fails here.
+const DRIVE_LISTS: [string, Readonly<Record<string, string>>, string[]][] = [
+  [
+    'raisons de suspension',
+    SUSPENSION_MESSAGES,
+    [
+      'holder_connection_unusable',
+      'holder_not_editor',
+      'holder_left_organization',
+      'holder_lost_folder_access',
+    ],
+  ],
+  [
+    "raisons d'un fichier ignoré",
+    SKIP_REASON_MESSAGES,
+    ['unsupported_format', 'file_type_mismatch', 'file_too_large', 'export_failed'],
+  ],
+  [
+    'résultats de ?drive=',
+    DRIVE_RESULT_MESSAGES,
+    ['connected', 'denied', 'partial', 'wrong_account', 'blocked', 'expired', 'error'],
+  ],
+  [
+    'avertissements',
+    DRIVE_NOTICE_MESSAGES,
+    ['drive_not_connected', 'drive_reconnect_required', 'drive_unreachable', 'drive_unavailable'],
+  ],
+]
+
+describe('codes, raisons et résultats Drive : messages distincts sans texte technique', () => {
+  it.each(DRIVE_CODES)('code %s', (code) => {
+    expectHumanMessage(messageFor(code))
+    const raw = 'HttpError 403 https://www.googleapis.com/drive/v3/files/1Secret acme-secret'
+    const error = Object.assign(new Error(raw), { code, status: 409 })
+    expect(errorMessage(error)).toBe(messageFor(code))
+  })
+
+  it.each(DRIVE_LISTS)('%s', (_name, messages, values) => {
+    expect(Object.keys(messages).sort()).toEqual([...values].sort())
+    for (const message of Object.values(messages)) expectHumanMessage(message)
+  })
+
+  it('every message is its own, also against those of the previous specs', () => {
+    const all = [
+      ...DRIVE_CODES.map((code) => messageFor(code)),
+      ...DRIVE_LISTS.flatMap(([, messages]) => Object.values(messages)),
+      messageFor('drive_sync_too_soon', { retryAfterSeconds: 540 }),
+      ...spec004Messages(),
+      ...[...BACKEND_CODES, ...CLIENT_CODES, ...MODEL_CODES].map((c) => messageFor(c)),
+    ]
+    expect(new Set(all).size).toBe(all.length)
+  })
+
+  it('drive_sync_too_soon gives the delay in whole minutes, never less than one', () => {
+    const after = (retryAfterSeconds: number | null) =>
+      errorMessage({ code: 'drive_sync_too_soon', status: 429, retryAfterSeconds })
+    expect(after(540)).toBe('Vous pourrez relancer la synchronisation dans 9 min.')
+    expect(after(541)).toBe('Vous pourrez relancer la synchronisation dans 10 min.')
+    expect(after(3)).toBe('Vous pourrez relancer la synchronisation dans 1 min.')
+    expect(after(null)).toBe(messageFor('drive_sync_too_soon'))
+  })
+
+  it('drive_mount_suspended says its reason; an unknown one stays general', () => {
+    const suspended = (reason: string | null) =>
+      errorMessage({ code: 'drive_mount_suspended', status: 409, reason })
+    for (const [reason, message] of Object.entries(SUSPENSION_MESSAGES)) {
+      expect(suspended(reason)).toBe(message)
+    }
+    expect(suspended('quota')).toBe(messageFor('drive_mount_suspended'))
+    expect(suspended('constructor')).toBe(messageFor('drive_mount_suspended'))
+    expect(suspended(null)).toBe(messageFor('drive_mount_suspended'))
+  })
+
+  it('the messages of the spec and of the plan, word for word', () => {
+    expect(messageFor('drive_folder_not_found')).toBe('Dossier introuvable ou inaccessible.')
+    expect(messageFor('drive_document_not_deletable')).toBe(
+      'Ce document vient de Drive : retirez-le du dossier dans Drive (puis resynchronisez), ou débranchez le dossier.',
+    )
+    expect(DRIVE_RESULT_MESSAGES.blocked).toBe(
+      "L'administrateur de votre domaine Google n'autorise pas Forge à accéder à Drive.",
+    )
+    // FR-43: the only thing said of the Drive documents left out, whatever the question.
+    expect(DRIVE_NOTICE_MESSAGES.drive_not_connected).toBe(
+      'Les documents venus de Drive ne sont pas pris en compte : connectez votre Drive.',
+    )
+    expect(DRIVE_NOTICE_MESSAGES.drive_reconnect_required).toBe(
+      'Les documents venus de Drive ne sont pas pris en compte : renouvelez la connexion de votre Drive.',
+    )
+    for (const message of Object.values(DRIVE_NOTICE_MESSAGES)) {
+      expect(message).toMatch(/^Les documents venus de Drive ne sont pas pris en compte : /)
+      expect(message).not.toMatch(/\d|certains|exclu|masqué|caché/i)
+    }
+  })
+
+  it("« accès retiré » ne dit pas lequel des deux droits manque (base ou Drive)", () => {
+    expect(CITATION_STATUS_MESSAGES.access_removed).toBe(
+      "Accès retiré : vous n'avez plus accès à ce document.",
+    )
   })
 })

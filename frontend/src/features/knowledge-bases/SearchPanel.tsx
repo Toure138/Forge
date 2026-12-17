@@ -1,7 +1,8 @@
 import { type FormEvent, useId, useState } from 'react'
 import type { SearchHit } from '../../lib/api'
+import { formatPassageSource } from '../../lib/drive'
 import { messageFor } from '../../lib/errors'
-import { formatAddress } from '../../lib/knowledgeBases'
+import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
 import { type SearchState, useSearch } from './useSearch'
 
 interface Props {
@@ -85,6 +86,9 @@ export function SearchPanel({ orgId, knowledgeBaseIds }: Props) {
       <p role="status" aria-live="polite" aria-label="Recherche" className="text-sm text-slate-600">
         {summary(state)}
       </p>
+      {state.status === 'ready' && state.driveNotice !== null && (
+        <DriveNoticeBanner notice={state.driveNotice} />
+      )}
       {state.status === 'ready' && state.hits.length > 0 && (
         <ol aria-label="Résultats de la recherche" className="space-y-3">
           {state.hits.map((hit) => (
@@ -110,7 +114,7 @@ function summary(state: SearchState): string {
 }
 
 function Hit({ hit }: { hit: SearchHit }) {
-  const address = formatAddress(hit.address)
+  const address = formatPassageSource(hit)
   return (
     <li className="space-y-1 rounded-lg border border-slate-200 p-3">
       <p className="flex flex-wrap gap-2 text-sm">
@@ -118,7 +122,7 @@ function Hit({ hit }: { hit: SearchHit }) {
         {/* Untrusted (FR-19, FR-59): React text only. */}
         <span className="break-all">{hit.document_name}</span>
       </p>
-      {address !== '' && <p className="text-xs text-slate-500">{address}</p>}
+      {address !== '' && <p className="text-xs break-words text-slate-500">{address}</p>}
       <p className="text-xs text-slate-500">{`Score de proximité : ${SCORE.format(hit.score)}`}</p>
       <p className="whitespace-pre-wrap text-sm">{hit.text}</p>
     </li>

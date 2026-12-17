@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useState } from 'react'
 import type { AgentInfo, Permission, RagFinal, RagStep } from '../../lib/api'
 import { OUTCOME_MESSAGES, messageFor, partialAccessMessage } from '../../lib/errors'
 import { modelRefLabel } from '../../lib/models'
+import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
 import { useKnowledgeBases } from '../knowledge-bases/useKnowledgeBases'
 import { AnswerText } from './AnswerText'
 import { Citations } from './Citations'
@@ -291,7 +292,8 @@ function Message({
       if (
         message.answer.status === 'failed' &&
         message.steps.length === 0 &&
-        message.partialAccess === null
+        message.partialAccess === null &&
+        message.driveNotice === null
       ) {
         return null
       }
@@ -309,6 +311,7 @@ function Message({
               {partialAccessMessage(message.partialAccess)}
             </p>
           )}
+          {message.driveNotice !== null && <DriveNoticeBanner notice={message.driveNotice} />}
           <RagAnswerView orgId={orgId} answer={message.answer} />
         </div>
       )

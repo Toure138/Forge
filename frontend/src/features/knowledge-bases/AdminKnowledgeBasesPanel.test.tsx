@@ -74,6 +74,42 @@ afterEach(() => {
 })
 
 describe('AdminKnowledgeBasesPanel', () => {
+  it('nombre et statuts des branchements, aucun nom', async () => {
+    // AC-17 (FR-16). Were the server to send a name by mistake, it would not be shown either.
+    const mounted = {
+      ...CONTRATS,
+      drive_mounts: {
+        count: 4,
+        statuses: { up_to_date: 2, syncing: 0, delayed: 1, suspended: 1 },
+        folder_names: ['Licenciements 2026'],
+        mounts: [{ folder_name: 'Licenciements 2026', holder: { name: 'Titulaire secret' } }],
+      },
+    }
+    const one = {
+      ...ARCHIVES,
+      drive_mounts: {
+        count: 1,
+        statuses: { up_to_date: 0, syncing: 1, delayed: 0, suspended: 0 },
+      },
+    }
+    const none = { ...CONTRATS, id: 'kb-rh', name: 'RH' }
+    mockFetch({ 'GET /api/knowledge-bases/administration': json([mounted, one, none]) })
+    renderAdmin()
+
+    expect(await screen.findByRole('listitem', { name: 'Contrats' })).toHaveTextContent(
+      'Dossiers Drive branchés : 4 (À jour : 2, Retardé : 1, Suspendu : 1)',
+    )
+    expect(base('Archives')).toHaveTextContent(
+      'Dossiers Drive branchés : 1 (Synchronisation en cours : 1)',
+    )
+    expect(within(base('RH')).getByText('Dossiers Drive branchés : 0')).toBeInTheDocument()
+    expect(document.body.innerHTML).not.toMatch(/Licenciements|secret/)
+    // Managing is neither mounting nor reading: no action on the folders is offered here.
+    expect(
+      screen.queryByRole('button', { name: /Brancher|Resynchroniser|Reprendre|fichiers/ }),
+    ).not.toBeInTheDocument()
+  })
+
   it('toutes les bases, badge sans propriétaire, aucun nom de document', async () => {
     const spy = mockFetch({
       'GET /api/knowledge-bases/administration': json([CONTRATS, ARCHIVES]),

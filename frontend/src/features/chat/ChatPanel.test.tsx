@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -8,7 +8,13 @@ import {
   type UsableModels,
   setCsrfToken,
 } from '../../lib/api'
-import { OUTCOME_MESSAGES, messageFor, partialAccessMessage } from '../../lib/errors'
+import { OpenMyDriveProvider } from '../../lib/driveNavigation'
+import {
+  DRIVE_NOTICE_MESSAGES,
+  OUTCOME_MESSAGES,
+  messageFor,
+  partialAccessMessage,
+} from '../../lib/errors'
 import { type Handler, apiError, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import {
   GEMINI_MODEL,
@@ -463,8 +469,12 @@ function ragBackend(routes: Record<string, Handler | Handler[]>) {
 
 const basesGroup = () => screen.getByRole('group', { name: 'Bases de la conversation' })
 
-async function openRag() {
-  render(<ChatPanel orgId={ORG} permissions={ALICE} />)
+async function openRag(openMyDrive: (() => void) | null = null) {
+  render(
+    <OpenMyDriveProvider value={openMyDrive}>
+      <ChatPanel orgId={ORG} permissions={ALICE} />
+    </OpenMyDriveProvider>,
+  )
   await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'rag')
   await screen.findByRole('group', { name: 'Bases de la conversation' })
 }
@@ -969,5 +979,83 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     await userEvent.click(screen.getByRole('button', { name: /^\[1\] Politique-conges\.pdf/ }))
     expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
     expect(marker).toHaveFocus()
+  })
+})
+
+describe('ChatPanel — documents Drive (spec 006)', () => {
+  const notice = (reason: string) => ev('notice', { code: 'drive_excluded', reason })
+  const stream = (before: string, extra = {}) =>
+    sse(ragMetadata + before + STEPS + DRAFT + VERIFICATION + final(extra) + DONE)
+
+  async function ask(handler: Handler, openMyDrive: (() => void) | null = null) {
+    ragBackend({ [RAG_STREAM]: handler })
+    await openRag(openMyDrive)
+    await chooseBase('RH')
+    await screen.findByText('Qwen3 1.7B (local)')
+    await send('Quel préavis ?')
+  }
+
+  it.each([
+    [
+      'drive_not_connected',
+      'Les documents venus de Drive ne sont pas pris en compte : connectez votre Drive.',
+    ],
+    [
+      'drive_reconnect_required',
+      'Les documents venus de Drive ne sont pas pris en compte : renouvelez la connexion de votre Drive.',
+    ],
+  ])('avertissement Drive non connecté avec accès à Mon Drive [%s]', async (reason, message) => {
+    const openMyDrive = vi.fn()
+    await ask(stream(notice(reason)), openMyDrive)
+
+    expect(await screen.findByText(message)).toHaveAttribute('role', 'status')
+    // The answer from the uploaded documents is there as usual.
+    expect(await screen.findByText(/Le préavis est de 3 mois/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Ouvrir Mon Drive' }))
+    expect(openMyDrive).toHaveBeenCalledOnce()
+  })
+
+  it.each(['drive_unreachable', 'drive_unavailable'] as const)(
+    'Drive injoignable : avertissement générique [%s]',
+    async (reason) => {
+      await ask(stream(notice(reason)), vi.fn())
+      expect(await screen.findByText(DRIVE_NOTICE_MESSAGES[reason])).toBeInTheDocument()
+      expect(await screen.findByText(/Le préavis est de 3 mois/)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Ouvrir Mon Drive' })).not.toBeInTheDocument()
+    },
+  )
+
+  it("l'avertissement reste quand aucune réponse n'est donnée, ou après une erreur", async () => {
+    const none = { text: '', outcome: 'no_source', citations: [] }
+    await ask(stream(notice('drive_not_connected'), none))
+    expect(await screen.findByText(OUTCOME_MESSAGES.no_source)).toBeInTheDocument()
+    expect(screen.getByText(DRIVE_NOTICE_MESSAGES.drive_not_connected)).toBeInTheDocument()
+
+    vi.restoreAllMocks()
+    const failed = ev('error', { message: 'Raw.', code: 'agent_error' })
+    ragBackend({ [RAG_STREAM]: sse(ragMetadata + notice('drive_not_connected') + failed + DONE) })
+    await send('Et ensuite ?')
+    expect(await screen.findByRole('alert')).toHaveTextContent(messageFor('agent_error'))
+    expect(screen.getAllByText(DRIVE_NOTICE_MESSAGES.drive_not_connected)).toHaveLength(2)
+  })
+
+  it("aucune mention d'exclusion", async () => {
+    // AC-63: Eve, connected, some Drive documents left out for her. The server says nothing of it;
+    // were it to leak a count or an unknown notice, the screen would stay the same.
+    const leaky =
+      ev('notice', { code: 'drive_excluded', reason: 'excluded_files', excluded: 3 }) +
+      ev('notice', { code: 'documents_excluded', count: 3 }) +
+      ev('step', { name: 'live_check', excluded: 3 })
+    const screens: (string | null)[] = []
+    for (const before of ['', leaky]) {
+      await ask(stream(before, { excluded: 3 }))
+      await screen.findByText(/Le préavis est de 3 mois/)
+      await vi.waitFor(() => expect(screen.getByText('Vérification des citations…')).toBeVisible())
+      screens.push(document.body.textContent)
+      cleanup()
+      vi.restoreAllMocks()
+    }
+    expect(screens[0]).toBe(screens[1])
+    expect(screens[0]).not.toMatch(/drive|exclu|masqu|écart|laissé/i)
   })
 })

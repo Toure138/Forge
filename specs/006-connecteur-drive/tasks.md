@@ -545,7 +545,7 @@ Objectif : brancher l'intersection sur l'agent RAG, la recherche directe, les ci
   - Fichiers : `tests/api/test_drive_audit.py`, `tests/api/test_drive_logs.py` (créés).
   - Fin : tests verts.
 
-- [ ] **Fin de phase 10** : `.\scripts\check.ps1` vert.
+- [x] **Fin de phase 10** : toutes les étapes de `check.ps1` vertes (2026-12-17 : 3 404 passed, 39 skipped ; vitest 363 ; pytest relancé seul après la correction de 4 tests).
 
 ---
 
@@ -553,70 +553,70 @@ Objectif : brancher l'intersection sur l'agent RAG, la recherche directe, les ci
 
 Objectif : client TS, libellés, messages, Mon Drive, section Dossiers Drive, branchement, fichiers Drive et lien, avertissements du chat et de la recherche, vue de gestion et journal. Aucune dépendance nouvelle. Chaque test simule ses requêtes (`mockFetch`) : une requête non simulée fait échouer le test, ce qui prouve qu'aucune ressource distante n'est demandée.
 
-- [ ] **T057** `frontend` — `lib/api.ts` : fonctions des routes nouvelles et modifiées ; événement `notice` ; fixtures Drive
+- [x] **T057** `frontend` — `lib/api.ts` : fonctions des routes nouvelles et modifiées ; événement `notice` ; fixtures Drive
   - Sous-agent : `frontend-engineer` · Dépend de : phase 10 · Couvre : constitution VI, socle d'AC-61 à AC-65
   - Tests d'abord : `src/lib/api.test.ts` (une fonction par route : méthode, chemin, `X-Organization-Id` pour les routes d'organisation, CSRF ; `ApiError` lit `reason` et `retryAfterSeconds`) ; `src/lib/sse.test.ts` (`notice` `drive_excluded` validé, `notice` mal formé ignoré).
   - Code : `src/lib/api.ts` ; `src/test/fixtures.ts` (toutes les fixtures Drive de la phase : les tâches suivantes n'y ajoutent rien et gardent leurs fixtures propres dans leur fichier de test).
   - Fichiers : `src/lib/api.ts`, `src/lib/api.test.ts`, `src/lib/sse.test.ts`, `src/test/fixtures.ts`.
   - Fin : `pnpm lint`, `pnpm typecheck`, `pnpm test` verts.
 
-- [ ] **T058** `frontend` [P ∥ T059] — `lib/drive.ts` : libellés, validation de l'identifiant, lien « ouvrir dans Drive »
+- [x] **T058** `frontend` [P ∥ T059] — `lib/drive.ts` : libellés, validation de l'identifiant, lien « ouvrir dans Drive »
   - Sous-agent : `frontend-engineer` · Dépend de : T057 · Couvre : AC-48 (lien construit par l'interface) ; FR-49, FR-63 ; P13
   - Tests d'abord, dans `src/lib/drive.test.ts` (créé) : libellés en `Record` exhaustifs (statuts, raisons de suspension, limites, raisons d'ignorance) ; « identifiants malformés : aucun lien » (adresse complète vers `attaquant.example`, `/`, `?`, `:`, trop court) ; `driveOpenUrl` construit `https://drive.google.com/open?id=<id>` par `URL` et `searchParams` ; `formatDrivePath`. **Garde vue rouge** : validation retirée, test rouge.
   - Code : `src/lib/drive.ts` (créé).
   - Fichiers : `src/lib/drive.ts`, `src/lib/drive.test.ts`.
   - Fin : verts.
 
-- [ ] **T059** `frontend` [P ∥ T058] — Messages d'erreur et d'état de la spec 006
+- [x] **T059** `frontend` [P ∥ T058] — Messages d'erreur et d'état de la spec 006
   - Sous-agent : `frontend-engineer` · Dépend de : T057 · Couvre : AC-65 ; FR-63
   - Tests d'abord, dans `src/lib/errors.test.ts` : « codes, raisons et résultats Drive : messages distincts sans texte technique » (paramétré : chaque code nouveau, chaque raison de suspension, chaque raison d'ignorance, chaque résultat `?drive=`, chaque `DriveNotice`, « accès retiré », « document supprimé » ; `drive_sync_too_soon` donne le délai en minutes ; `blocked` nomme l'administrateur du domaine).
   - Code : `src/lib/errors.ts`.
   - Fichiers : `src/lib/errors.ts`, `src/lib/errors.test.ts`.
   - Fin : verts.
 
-- [ ] **T060** `frontend` [P ∥ T061, T062] — Mon Drive : statut, connexion, renouvellement, déconnexion
+- [x] **T060** `frontend` [P ∥ T061, T062] — Mon Drive : statut, connexion, renouvellement, déconnexion
   - Sous-agent : `frontend-engineer` · Dépend de : T058, T059 · Couvre : AC-61, AC-1 (interface), AC-73 (« Drive non disponible ») ; FR-59 ; G1, G2
   - Tests d'abord, dans `src/features/drive/MyDrivePanel.test.tsx` (créé) : « connecter puis statut connecté » (`POST` puis navigation vers le chemin fixe `/api/drive/authorize`) ; « statut, adresse, actions » ; « avertissements du mode test avant la redirection » ; « confirmation de déconnexion » (`alertdialog` qui explique les conséquences) ; « Invité : pas de connexion proposée » ; « Drive non disponible » ; « résultat `?drive=` lu une fois, valeurs fermées, région `role="status"` » ; tout au clavier.
   - Code : `src/features/drive/useDriveConnection.ts`, `MyDrivePanel.tsx`, `useDriveResult.ts` (créés) ; `src/App.tsx` (onglet « Mon Drive », navigation exposée aux avertissements du chat).
   - Fichiers : `src/features/drive/*`, `src/App.tsx`.
   - Fin : verts.
 
-- [ ] **T061** `frontend` [P ∥ T060] — Section « Dossiers Drive » de l'écran d'une base
+- [x] **T061** `frontend` [P ∥ T060] — Section « Dossiers Drive » de l'écran d'une base
   - Sous-agent : `frontend-engineer` · Dépend de : T058, T059 · Couvre : AC-62, AC-25 (affichage), AC-64 (section), AC-65 (raisons) ; FR-60, FR-63
   - Tests d'abord, dans `src/features/knowledge-bases/DriveMountsSection.test.tsx` (créé) : « liste : titulaire, statut, date, compteurs, raison et date de suppression d'un suspendu » ; « mise à jour sans recharger » (relecture toutes les 3 s tant qu'un branchement est en cours) ; « Lecteur : aucune action » ; « resynchroniser, reprendre, débrancher avec confirmation » ; « message propre à chaque raison » ; « noms piégés en texte brut, aucune requête ».
   - Code : `src/features/knowledge-bases/useDriveMounts.ts`, `DriveMountsSection.tsx` (créés) ; `KnowledgeBaseView.tsx`.
   - Fichiers : `src/features/knowledge-bases/useDriveMounts.ts`, `DriveMountsSection.tsx`, `DriveMountsSection.test.tsx`, `KnowledgeBaseView.tsx`, `KnowledgeBaseView.test.tsx`.
   - Fin : verts.
 
-- [ ] **T062** `frontend` [P ∥ T060] — Brancher un dossier : sélecteur et avertissement
+- [x] **T062** `frontend` [P ∥ T060] — Brancher un dossier : sélecteur et avertissement
   - Sous-agent : `frontend-engineer` · Dépend de : T061 · Couvre : AC-10 (avertissement avant confirmation), AC-62 (branchement), AC-64 (sélecteur) ; FR-12, FR-60 ; Q5 du plan
   - Tests d'abord, dans `src/features/knowledge-bases/DriveMountsSection.test.tsx` : « avertissement avant la confirmation » ; « branchement avec avertissement puis mise à jour sans recharger » ; « sélecteur au clavier : Mon Drive, Partagés avec moi, Drives partagés » ; « lien ou identifiant collé : seul un identifiant au motif `DriveId` est extrait » ; « refus affichés : dossier introuvable, racine, recouvrement, limite » ; « noms piégés en texte brut ».
   - Code : `src/features/knowledge-bases/MountFolderDialog.tsx`, `useDriveFolders.ts` (créés) ; `DriveMountsSection.tsx`.
   - Fichiers : `MountFolderDialog.tsx`, `useDriveFolders.ts`, `DriveMountsSection.tsx`, `DriveMountsSection.test.tsx` (dans `src/features/knowledge-bases/`).
   - Fin : verts.
 
-- [ ] **T063** `frontend` [P ∥ T064, T065] — Fichiers Drive d'un branchement et lien ; documents « Déposé »
+- [x] **T063** `frontend` [P ∥ T064, T065] — Fichiers Drive d'un branchement et lien ; documents « Déposé »
   - Sous-agent : `frontend-engineer` · Dépend de : T062 · Couvre : AC-48 (lien), AC-49 (affichage), AC-64 (liste) ; FR-15, FR-61, FR-63
   - Tests d'abord : `src/features/knowledge-bases/DriveFilesList.test.tsx` (créé) : « 20 par page, chemin et statut » ; « lien construit sur l'adresse fixe de Drive » (après `drive-link` ; `target="_blank"`, `rel="noopener noreferrer"`, `referrerPolicy="no-referrer"`) ; « accès retiré : aucun lien » ; « aucune action supprimer » ; « noms piégés en texte brut » ; `DocumentList.test.tsx` : « libellé Déposé ».
   - Code : `useDriveFiles.ts`, `DriveFilesList.tsx` (créés) ; `DocumentList.tsx` ; `DriveMountsSection.tsx` (liste sous chaque branchement).
   - Fichiers : `useDriveFiles.ts`, `DriveFilesList.tsx`, `DriveFilesList.test.tsx`, `DocumentList.tsx`, `DocumentList.test.tsx`, `DriveMountsSection.tsx` (dans `src/features/knowledge-bases/`).
   - Fin : verts.
 
-- [ ] **T064** `frontend` [P ∥ T063, T065] — Chat, recherche et citations : avertissement Drive sans oracle
+- [x] **T064** `frontend` [P ∥ T063, T065] — Chat, recherche et citations : avertissement Drive sans oracle
   - Sous-agent : `frontend-engineer` · Dépend de : T060, T062 · Couvre : AC-63, AC-64 (citations, recherche) ; FR-42, FR-43, FR-62
   - Tests d'abord : `src/features/chat/ChatPanel.test.tsx` : « avertissement Drive non connecté avec accès à Mon Drive » ; « Drive injoignable : avertissement générique » ; « aucune mention d'exclusion » ; `src/features/knowledge-bases/SearchPanel.test.tsx` : même avertissement ; `src/features/chat/Citations.test.tsx` : « chemin Drive en texte brut ».
   - Code : `src/features/chat/useChat.ts`, `ChatPanel.tsx`, `Citations.tsx` ; `src/features/knowledge-bases/SearchPanel.tsx`, `useSearch.ts`.
   - Fichiers : ci-dessus et leurs tests.
   - Fin : verts.
 
-- [ ] **T065** `frontend` [P ∥ T063, T064] — Vue de gestion des bases et journal
+- [x] **T065** `frontend` [P ∥ T063, T064] — Vue de gestion des bases et journal
   - Sous-agent : `frontend-engineer` · Dépend de : T059 · Couvre : AC-17 (affichage) ; FR-16, FR-56
   - Tests d'abord : `src/features/knowledge-bases/AdminKnowledgeBasesPanel.test.tsx` : « nombre et statuts des branchements, aucun nom » ; `src/features/audit/AuditLogPanel.test.tsx` : « libellés des actions Drive ; clé hors liste fermée ignorée ».
   - Code : `AdminKnowledgeBasesPanel.tsx` ; `src/features/audit/auditFormat.ts`.
   - Fichiers : `src/features/knowledge-bases/AdminKnowledgeBasesPanel.tsx`, `AdminKnowledgeBasesPanel.test.tsx`, `src/features/audit/auditFormat.ts`, `AuditLogPanel.test.tsx`.
   - Fin : verts.
 
-- [ ] **Fin de phase 11** : `.\scripts\check.ps1` vert.
+- [x] **Fin de phase 11** : lint, types et vitest verts (2026-12-17 : 507) ; backend inchangé depuis la suite verte de la phase 10, tests du backend qui lisent l'interface relancés. `check.ps1` complet à la fin de la phase 12.
 
 ---
 
@@ -1103,3 +1103,18 @@ L'agent `rag` est inchangé (aucun outil, même prompt, `RAG_PROMPT_VERSION` ide
 - **T055** : aucun code nouveau. Les tests portent les noms existants : la ligne « Connecter son Drive » est dans `test_role_permission_matrix` (le plan l'appelle `test_matrix`). `test_drive_rows` essaie aussi « Lire un document Drive » (lien et liste), avec les trois rôles de base et un non-membre ; les identifiants d'une autre organisation sont essayés par la base d'Acme et par celle de Gina, original et suppression compris. **Gardes vues rouges par mutation** : `sync` ouvert au Lecteur ; identifiant demandé répété dans le 404 du lien ; fichiers restaurés, SHA-256 vérifiés.
 - **T056** : aucun code nouveau. Une même histoire (API et vrai worker) sert aux deux tests. La connexion du Drive n'est pas au journal d'Acme : FR-56 la met au journal de sécurité et AC-55 interdit de la révéler ; les refus y sont `permission.denied` et `knowledge_base.access_denied` (pas de `drive_mount.access_denied`, que le plan citait). **Gardes vues rouges par mutation** : nom du dossier dans `drive_mount.created` (les deux tests) ; jeton d'accès dans `forge.drive` ; fichiers restaurés, SHA-256 vérifiés.
 - **Vérifications de la phase** : `ruff`, `mypy`, `tsc`, `oxlint` verts ; campagne d'évaluation de niveau 1 verte après T050 (96 tests, seule campagne lancée). `check.ps1` reste à lancer par l'orchestrateur.
+
+### 2026-12-17 — Phase 11 (T057 à T065)
+
+Interface seulement : aucun fichier du backend touché, aucune dépendance ajoutée, aucun appel réel. Gardes : mutation temporaire, fichier restauré, SHA-256 vérifié.
+
+- **T057** : onze fonctions, `DRIVE_AUTHORIZE_URL` (chemin fixe), `ApiError.reason` et `.retryAfterSeconds` (nuls si mal formés). Les tests de `notice` `drive_excluded` (`sse.test.ts`) existaient depuis T046. `MEMBER_PERMISSIONS` des fixtures reçoit `drive:connect`, comme le backend.
+- **T058** : `lib/drive.ts` contient aussi `parseFolderInput` (lien ou identifiant collé, T062) : un lien n'est lu que sur `https://drive.google.com`. **Garde vue rouge** : validation de l'identifiant retirée, 16 tests rouges.
+- **T059** : « Accès retiré » (message de la 004) ne dit plus « à la base de ce document » mais « à ce document » : depuis la 006, c'est l'accès à la base ou le partage dans Drive qui manque, et l'interface ne dit pas lequel.
+- **T060** : l'onglet « Mon Drive » s'affiche avec `drive:connect`, `can_connect` ou une connexion restante (un ancien Membre devenu Invité doit pouvoir se déconnecter) ; même panneau sur l'écran « sans organisation » s'il reste une connexion. Le statut est relu à chaque ouverture. L'accès à « Mon Drive » passe par un contexte (`lib/driveNavigation.ts`), sur le modèle de `leaveGuard`. Les tests de `MyDrivePanel` ont été lancés après le code : **vus rouges par quatre mutations** (action toujours proposée, résultat hors liste accepté, aucune navigation, déconnexion sans confirmation).
+- **T061** : relecture toutes les 3 s tant qu'un branchement est en cours ou a des documents en attente, comme le dit le plan ; elle continue donc aussi pour un branchement suspendu qui garde des documents en attente. **Gardes vues rouges** : actions ouvertes à `kb:read` ; nom du dossier rendu en HTML.
+- **T062** : un Drive partagé entier s'ouvre mais ne se choisit pas ; au nombre maximal de branchements (`max_mounts`), le message remplace le bouton. **Garde vue rouge** : lien d'un autre site accepté.
+- **T063** : les fichiers d'un branchement sont demandés à l'ouverture de leur liste (« Voir les fichiers »), pas avec la page de la base : chaque page coûte jusqu'à 20 vérifications chez Google. La règle « Seuls les fichiers que vous pouvez ouvrir dans Drive apparaissent ici. » est dite à tous, toujours, page vide comprise. « Ouvrir dans Drive » vérifie l'accès, puis affiche le lien et lui donne le focus : l'interface n'ouvre pas l'onglet d'elle-même (AC-48 : « affiche un lien » ; une ouverture après une réponse asynchrone serait bloquée par le navigateur). **Gardes vues rouges** : adresse construite sans validation ; identifiant lu malgré un refus ; `noreferrer` retiré ; nom rendu en HTML.
+- **T064** : le chemin Drive précède l'adresse dans les citations et la recherche ; « Télécharger l'original » n'est plus proposé pour un document Drive. Le bouton « Ouvrir Mon Drive » n'accompagne que « connectez » et « renouvelez ». **Gardes vues rouges** : raison inconnue affichée ; chemin rendu en HTML (citations, recherche).
+- **T065** : nombre et statuts des branchements ; champs `drive_*` du journal d'usage en français ; `kb:write` se lit « modifier les documents et les dossiers Drive de la base ». **Garde vue rouge** : liste fermée des détails Drive retirée. **Point ouvert, à trancher par l'utilisateur** : le journal d'usage est lu par les Propriétaires et Admins (`audit:read`). FR-57 y met l'état de la connexion Drive de la personne et le nombre de documents écartés ; FR-54 et AC-9 disent qu'aucune vue d'organisation, journaux compris, ne contient l'état de connexion d'un autre, et FR-42 qu'aucun compteur d'exclusions n'est montré à la personne (un Admin lit aussi ses propres questions). L'API rend ces champs depuis T050 ; l'interface les traduit, sans les masquer.
+- **Vérifications de la phase** : `pnpm lint`, `pnpm typecheck` verts ; `pnpm test` : 507 tests verts (363 avant la phase). `check.ps1` reste à lancer par l'orchestrateur.

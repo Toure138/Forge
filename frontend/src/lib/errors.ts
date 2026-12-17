@@ -6,10 +6,23 @@
  * Spec 004 (AC-85, FR-72): a message for each new code, each processing error reason, each
  * outcome of a RAG answer without an answer, each closed citation and the partial access.
  *
+ * Spec 006 (AC-65, FR-63): the same for Google Drive: each new code, each reason of a suspended
+ * mount or of an ignored file, each result of `?drive=` and each notice of FR-43.
+ *
  * Independent of `api.ts` at run time (types only): `errorMessage` reads any value with a string
- * `code`, and the name of `existingDocument` for `duplicate_content`.
+ * `code`, the name of `existingDocument` for `duplicate_content`, `reason` and
+ * `retryAfterSeconds` for the Drive refusals.
  */
-import type { CitationStatus, DocumentErrorReason, PartialAccess, RagOutcome } from './api'
+import type {
+  CitationStatus,
+  DocumentErrorReason,
+  DriveCallbackResult,
+  DriveNotice,
+  DriveSkipReason,
+  DriveSuspensionReason,
+  PartialAccess,
+  RagOutcome,
+} from './api'
 
 export const GENERIC_ERROR = 'Une erreur est survenue. Réessayez dans un instant.'
 
@@ -94,6 +107,27 @@ const MESSAGES: Readonly<Record<string, string>> = {
     "Le modèle de cette conversation n'est pas permis pour une base confidentielle. Démarrez une nouvelle conversation.",
   no_confidential_model:
     "Aucun modèle n'est permis pour les bases confidentielles dans votre organisation. Contactez un administrateur.",
+  // Google Drive (spec 006).
+  drive_unavailable: "Drive n'est pas disponible sur cette installation.",
+  drive_unreachable: 'Google Drive est injoignable pour le moment. Réessayez dans quelques minutes.',
+  drive_not_connected: "Votre Drive n'est pas connecté. Connectez-le depuis l'onglet Mon Drive.",
+  drive_reconnect_required:
+    "La connexion de votre Drive n'est plus valable. Renouvelez-la depuis l'onglet Mon Drive.",
+  // One answer for a folder that does not exist, is not mine, is in the trash or is a file (FR-11).
+  drive_folder_not_found: 'Dossier introuvable ou inaccessible.',
+  drive_root_not_allowed:
+    "Un Drive entier ne peut pas être branché : choisissez un dossier à l'intérieur.",
+  drive_mount_overlap:
+    'Ce dossier est déjà branché sur cette base, ou il contient un dossier déjà branché, ou il est contenu dans un tel dossier.',
+  drive_mount_limit:
+    "Cette base a atteint le nombre maximal de dossiers branchés. Débranchez-en un pour en brancher un autre.",
+  drive_mount_not_found: "Ce dossier n'est plus branché sur cette base.",
+  drive_mount_suspended: 'La synchronisation de ce dossier est suspendue.',
+  drive_mount_not_suspended:
+    "La synchronisation de ce dossier n'est plus suspendue : il n'y a rien à reprendre.",
+  drive_sync_too_soon: 'Ce dossier vient d\'être synchronisé. Réessayez dans quelques minutes.',
+  drive_document_not_deletable:
+    'Ce document vient de Drive : retirez-le du dossier dans Drive (puis resynchronisez), ou débranchez le dossier.',
 }
 
 /** FR-28: why a document could not be indexed (shown with its `error` status). */
@@ -122,7 +156,57 @@ export const CITATION_STATUS_MESSAGES: Readonly<
   Record<Exclude<CitationStatus, 'available'>, string>
 > = {
   document_deleted: "Document supprimé : ce passage n'est plus disponible.",
-  access_removed: "Accès retiré : vous n'avez plus accès à la base de ce document.",
+  // Spec 006: the base or the share in Drive, without saying which.
+  access_removed: "Accès retiré : vous n'avez plus accès à ce document.",
+}
+
+/** Spec 006, FR-17: why a mounted folder is suspended, and how it starts again. */
+export const SUSPENSION_MESSAGES: Readonly<Record<DriveSuspensionReason, string>> = {
+  holder_connection_unusable:
+    "Suspendu : la connexion Drive du titulaire n'est plus utilisable. Le titulaire doit la renouveler, ou une autre personne reprendre le branchement.",
+  holder_not_editor:
+    "Suspendu : le titulaire n'a plus le droit de déposer des documents dans cette base. Une autre personne doit reprendre le branchement.",
+  holder_left_organization:
+    "Suspendu : le titulaire a quitté l'organisation ou y est devenu Invité. Une autre personne doit reprendre le branchement.",
+  holder_lost_folder_access:
+    "Suspendu : le titulaire ne peut plus ouvrir ce dossier dans Drive. Le dossier doit lui être partagé à nouveau, ou une autre personne reprendre le branchement.",
+}
+
+/** Spec 006, FR-25: why a file of a mounted folder is not indexed. */
+export const SKIP_REASON_MESSAGES: Readonly<Record<DriveSkipReason, string>> = {
+  unsupported_format: "Fichier ignoré : son format n'est pas pris en charge.",
+  file_type_mismatch: 'Fichier ignoré : son contenu ne correspond pas à son extension.',
+  file_too_large: 'Fichier ignoré : il dépasse la taille maximale permise.',
+  export_failed:
+    "Fichier ignoré : Google n'a pas permis de le convertir. Il est peut-être trop volumineux, ou son téléchargement est interdit.",
+}
+
+/** Spec 006: how the authorization asked of Google ended (`?drive=`, closed list). */
+export const DRIVE_RESULT_MESSAGES: Readonly<Record<DriveCallbackResult, string>> = {
+  connected: 'Votre Drive est connecté.',
+  denied: "Vous avez refusé l'accès à votre Drive : la connexion n'a pas été faite.",
+  partial:
+    "L'accès à Drive n'a pas été accordé en entier : la connexion n'a pas été faite. Recommencez en laissant cochée la case qui concerne Drive.",
+  wrong_account:
+    "Vous avez choisi un autre compte Google que celui de votre connexion à Forge : la connexion n'a pas été faite. Recommencez avec le même compte.",
+  blocked: "L'administrateur de votre domaine Google n'autorise pas Forge à accéder à Drive.",
+  expired: "La demande de connexion à Drive a expiré ou n'est plus valable. Recommencez.",
+  error: 'La connexion de votre Drive a échoué. Réessayez dans quelques minutes.',
+}
+
+/**
+ * Spec 006, FR-43: the Drive documents are left out for me, whatever the question. Nothing else is
+ * ever said about documents left out: not how many, nor that some were (FR-42).
+ */
+export const DRIVE_NOTICE_MESSAGES: Readonly<Record<DriveNotice, string>> = {
+  drive_not_connected:
+    'Les documents venus de Drive ne sont pas pris en compte : connectez votre Drive.',
+  drive_reconnect_required:
+    'Les documents venus de Drive ne sont pas pris en compte : renouvelez la connexion de votre Drive.',
+  drive_unreachable:
+    'Les documents venus de Drive ne sont pas pris en compte : Google Drive est injoignable pour le moment.',
+  drive_unavailable:
+    "Les documents venus de Drive ne sont pas pris en compte : Drive n'est pas disponible sur cette installation.",
 }
 
 /** FR-47: « vous n'avez plus accès à N des M bases de cette conversation ». */
@@ -135,6 +219,14 @@ export interface MessageContext {
   model?: string
   /** Name of the document already in the base (untrusted, plain text): `duplicate_content`. */
   existingDocument?: string
+  /** Why a mount is suspended (closed list, else ignored): `drive_mount_suspended`. */
+  reason?: string
+  /** Seconds before another request is accepted: `drive_sync_too_soon`. */
+  retryAfterSeconds?: number
+}
+
+function isSuspensionReason(reason: string): reason is DriveSuspensionReason {
+  return Object.hasOwn(SUSPENSION_MESSAGES, reason)
 }
 
 /** French message for an error code; a generic message for any unknown code. */
@@ -144,6 +236,14 @@ export function messageFor(code: string, context: MessageContext = {}): string {
   }
   if (code === 'duplicate_content' && context.existingDocument !== undefined) {
     return `Ce contenu existe déjà dans cette base sous le nom « ${context.existingDocument} ».`
+  }
+  const { reason, retryAfterSeconds } = context
+  if (code === 'drive_mount_suspended' && reason !== undefined && isSuspensionReason(reason)) {
+    return SUSPENSION_MESSAGES[reason]
+  }
+  if (code === 'drive_sync_too_soon' && retryAfterSeconds !== undefined) {
+    const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60))
+    return `Vous pourrez relancer la synchronisation dans ${minutes} min.`
   }
   return Object.hasOwn(MESSAGES, code) ? MESSAGES[code] : GENERIC_ERROR
 }
@@ -157,16 +257,26 @@ function existingDocumentName(error: object): string | undefined {
   return typeof existingDocument.name === 'string' ? existingDocument.name : undefined
 }
 
+/** `reason` and `retryAfterSeconds` of a caught value (`ApiError` of a Drive refusal). */
+function driveContext(error: object): Pick<MessageContext, 'reason' | 'retryAfterSeconds'> {
+  const reason = 'reason' in error ? error.reason : undefined
+  const seconds = 'retryAfterSeconds' in error ? error.retryAfterSeconds : undefined
+  return {
+    reason: typeof reason === 'string' ? reason : undefined,
+    retryAfterSeconds: typeof seconds === 'number' ? seconds : undefined,
+  }
+}
+
 /**
  * French message for a caught value: its string `code` if any, never its text. The name of the
- * existing document is taken from the error itself for `duplicate_content`.
+ * existing document, the reason and the delay are taken from the error itself.
  */
 export function errorMessage(error: unknown, context: MessageContext = {}): string {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const { code } = error
     if (typeof code === 'string') {
       const existingDocument = context.existingDocument ?? existingDocumentName(error)
-      return messageFor(code, { ...context, existingDocument })
+      return messageFor(code, { ...driveContext(error), ...context, existingDocument })
     }
   }
   return GENERIC_ERROR

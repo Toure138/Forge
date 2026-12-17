@@ -4,6 +4,7 @@ import { messageFor } from '../../lib/errors'
 import { KB_ROLE_LABELS } from '../../lib/knowledgeBases'
 import { LeaveGuardProvider, useLeaveGuardScope } from '../../lib/leaveGuard'
 import { DocumentList } from './DocumentList'
+import { DriveMountsSection } from './DriveMountsSection'
 import { LeaveUploadsDialog } from './LeaveUploadsDialog'
 import { MembersSection } from './MembersSection'
 import { SearchPanel } from './SearchPanel'
@@ -39,8 +40,8 @@ const button = 'rounded border border-slate-300 px-3 py-1.5 text-sm'
 
 /**
  * The screen of one base (FR-69). What it offers follows the base's `permissions` returned by the
- * server, never a role (FR-72): the documents and the direct search with `kb:read`; the upload
- * and the deletion with `kb:write`; the management of the members and of the level with
+ * server, never a role (FR-72): the documents, the Drive folders and the direct search with
+ * `kb:read`; the upload, the deletion and the actions on the Drive folders with `kb:write`; the management of the members and of the level with
  * `kb:manage` (inside `MembersSection`). The base is read again after a change of its members or
  * of its level (my permissions may have changed); if it is gone, `onGone` takes the screen back to
  * the list. While an upload is on its way, « Retour à mes bases » asks first (T083).
@@ -154,6 +155,9 @@ export function KnowledgeBaseView({ orgId, kbId, currentUserId, onBack, onGone, 
           permissions={permissions}
           refreshToken={uploads}
         />
+        {permissions.includes('kb:read') && (
+          <DriveMountsSection orgId={orgId} kbId={kbId} permissions={permissions} />
+        )}
         {permissions.includes('kb:read') && (
           <SearchPanel orgId={orgId} knowledgeBaseIds={[kbId]} />
         )}

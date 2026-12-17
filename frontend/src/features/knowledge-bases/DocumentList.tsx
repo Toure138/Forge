@@ -76,6 +76,7 @@ export function DocumentList({ orgId, kbId, permissions, refreshToken = 0 }: Pro
                     <th className={cell}>Taille</th>
                     <th className={cell}>Statut</th>
                     <th className={cell}>Ajouté le</th>
+                    <th className={cell}>Origine</th>
                     {canDelete && (
                       <th className={cell}>
                         <span className="sr-only">Actions</span>
@@ -122,6 +123,9 @@ export function DocumentList({ orgId, kbId, permissions, refreshToken = 0 }: Pro
     </section>
   )
 }
+
+/** Spec 006, FR-61: the documents of Drive are listed under their folder (`DriveFilesList`). */
+const SOURCE_LABELS: Readonly<Record<Document['source'], string>> = { upload: 'Déposé' }
 
 /** The counts of the whole base, announced politely when a status changes (screen readers). */
 function Counts({ page }: { page: DocumentPage }) {
@@ -175,6 +179,7 @@ function DocumentRow({
       <td className={`${cell} whitespace-nowrap`}>
         <time dateTime={document.created_at}>{formatDateTime(document.created_at)}</time>
       </td>
+      <td className={cell}>{SOURCE_LABELS[document.source]}</td>
       {canDelete && (
         <td className={cell}>
           {confirming ? (

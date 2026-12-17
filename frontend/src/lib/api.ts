@@ -659,24 +659,33 @@ const LOCATION_KINDS: readonly LocationKind[] = ['page', 'slide', 'sheet', 'none
  * `validation_error` (FastAPI 422), `network_error` (status 0), `http_error` (unexpected body).
  * `message` is for developers only: the UI shows `messageFor(code)` (lib/errors.ts, FR-47).
  * `existingDocument`: the document a refused upload duplicates (`duplicate_content`, AC-28), read
- * from `ErrorBody.existing_document`; null for any other error.
+ * from `ErrorBody.existing_document`; null for any other error. `reason` (a value of a closed list)
+ * and `retryAfterSeconds` refine a Drive refusal (spec 006); null when absent or malformed.
  */
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
   readonly existingDocument: ExistingDocument | null
+  readonly reason: string | null
+  readonly retryAfterSeconds: number | null
 
   constructor(
     status: number,
     code: string,
     message: string,
-    existingDocument: ExistingDocument | null = null,
+    details: {
+      existingDocument?: ExistingDocument | null
+      reason?: string | null
+      retryAfterSeconds?: number | null
+    } = {},
   ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
-    this.existingDocument = existingDocument
+    this.existingDocument = details.existingDocument ?? null
+    this.reason = details.reason ?? null
+    this.retryAfterSeconds = details.retryAfterSeconds ?? null
   }
 }
 
@@ -684,6 +693,9 @@ export class ApiError extends Error {
 
 const BASE = '/api'
 export const LOGIN_URL = `${BASE}/auth/login`
+/** Fixed address of Forge that redirects to Google's consent page (spec 006): the interface never
+ * navigates to an address given by an answer. */
+export const DRIVE_AUTHORIZE_URL = `${BASE}/drive/authorize`
 
 let csrfToken: string | null = null
 let onUnauthenticated: (() => void) | null = null
@@ -739,9 +751,13 @@ async function toApiError(res: Response): Promise<ApiError> {
   }
   if (isObject(body) && typeof body.code === 'string') {
     const message = typeof body.message === 'string' ? body.message : ''
-    const existing =
-      body.code === 'duplicate_content' ? toExistingDocument(body.existing_document) : null
-    return new ApiError(res.status, body.code, message, existing)
+    const { reason, retry_after_seconds: retryAfter } = body
+    return new ApiError(res.status, body.code, message, {
+      existingDocument:
+        body.code === 'duplicate_content' ? toExistingDocument(body.existing_document) : null,
+      reason: typeof reason === 'string' ? reason : null,
+      retryAfterSeconds: isCount(retryAfter) ? retryAfter : null,
+    })
   }
   if (res.status === 422) return new ApiError(422, 'validation_error', 'Validation error.')
   return new ApiError(res.status, 'http_error', `HTTP ${res.status}`)
@@ -1354,4 +1370,116 @@ export function openCitation(
     `/conversations/${id(conversationId)}/messages/${id(messageId)}/citations/${id(String(n))}`,
     { orgId },
   )
+}
+
+// --- My Google Drive (spec 006): mine, whatever the active organization -------------------------
+
+/** Always allowed: the status of my own connection (FR-8). */
+export function getDriveConnection(): Promise<DriveConnection> {
+  return requestJson('/drive/connection')
+}
+
+/**
+ * « Connect my Drive » (FR-1, `drive:connect` somewhere): prepares the authorization; the browser
+ * then navigates to `DRIVE_AUTHORIZE_URL`. 403 `permission_denied`, 503 `drive_unavailable`.
+ */
+export function startDriveAuthorization(): Promise<void> {
+  return requestVoid('/drive/authorizations', { method: 'POST' })
+}
+
+/** Always allowed and idempotent (FR-9): my token is destroyed at once. */
+export function disconnectDrive(): Promise<void> {
+  return requestVoid('/drive/connection', { method: 'DELETE' })
+}
+
+/**
+ * The folders I can open, read with my own token (FR-60); `folderId` goes with `folder` only. 409
+ * `drive_not_connected` / `drive_reconnect_required`, 404 `drive_folder_not_found`, 503
+ * `drive_unavailable` / `drive_unreachable`.
+ */
+export function listDriveFolders(
+  location: DriveFolderLocation,
+  folderId?: DriveId,
+  signal?: AbortSignal,
+): Promise<DriveFolderList> {
+  return requestJson('/drive/folders', { query: { location, id: folderId }, signal })
+}
+
+// --- Drive folders mounted on a base (spec 006) --------------------------------------------------
+
+const mountsPath = (kbId: string) => `/knowledge-bases/${id(kbId)}/drive-mounts`
+const mountPath = (kbId: string, mountId: string) => `${mountsPath(kbId)}/${id(mountId)}`
+
+/** `kb:read`: folder names, holders, states and counters; never the name of a file. */
+export function listDriveMounts(orgId: string, kbId: string): Promise<DriveMountList> {
+  return requestJson(mountsPath(kbId), { orgId })
+}
+
+/**
+ * Mounts a folder that I can open (`kb:write`), of which I become the holder. 404
+ * `drive_folder_not_found`, 409 `drive_not_connected` / `drive_reconnect_required` /
+ * `drive_mount_overlap` / `drive_mount_limit`, 422 `drive_root_not_allowed`, 503.
+ */
+export function createDriveMount(
+  orgId: string,
+  kbId: string,
+  folderId: DriveId,
+): Promise<DriveMount> {
+  const body: DriveMountRequest = { folder_id: folderId }
+  return requestJson(mountsPath(kbId), { method: 'POST', orgId, body })
+}
+
+/** `kb:write`: its documents are deleted for good; nothing changes in Drive (FR-14). */
+export function deleteDriveMount(orgId: string, kbId: string, mountId: string): Promise<void> {
+  return requestVoid(mountPath(kbId, mountId), { method: 'DELETE', orgId })
+}
+
+/** `kb:write`: 409 `drive_mount_suspended` (`reason`), 429 `drive_sync_too_soon`
+ * (`retryAfterSeconds`). */
+export function syncDriveMount(
+  orgId: string,
+  kbId: string,
+  mountId: string,
+): Promise<DriveSyncRequest> {
+  return requestJson(`${mountPath(kbId, mountId)}/sync`, { method: 'POST', orgId })
+}
+
+/** `kb:write`: I become the holder of a suspended mount whose folder I can open (FR-17). */
+export function takeOverDriveMount(
+  orgId: string,
+  kbId: string,
+  mountId: string,
+): Promise<DriveMount> {
+  return requestJson(`${mountPath(kbId, mountId)}/takeover`, { method: 'POST', orgId })
+}
+
+export interface DriveFilePageOptions {
+  /** `next_offset` of the previous page (0 by default). */
+  offset?: number
+  /** 1 to 20 (20 by default). */
+  limit?: number
+}
+
+/** `kb:read`: the files that I may open in Drive now, and nothing about the others (FR-61). */
+export function listDriveFiles(
+  orgId: string,
+  kbId: string,
+  mountId: string,
+  { offset, limit }: DriveFilePageOptions = {},
+): Promise<DriveFilePage> {
+  return requestJson(`${mountPath(kbId, mountId)}/files`, { orgId, query: { offset, limit } })
+}
+
+/**
+ * `kb:read`: the identifier of the file of a Drive document, if I may open it in Drive now; the
+ * link itself is built by `driveOpenUrl` (lib/drive.ts). 404 `document_not_found`.
+ */
+export function getDriveLink(
+  orgId: string,
+  kbId: string,
+  documentId: string,
+): Promise<DriveLinkView> {
+  return requestJson(`/knowledge-bases/${id(kbId)}/documents/${id(documentId)}/drive-link`, {
+    orgId,
+  })
 }

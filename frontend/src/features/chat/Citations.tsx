@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import type { Citation } from '../../lib/api'
+import { formatPassageSource } from '../../lib/drive'
 import { CITATION_STATUS_MESSAGES, messageFor } from '../../lib/errors'
-import { formatAddress } from '../../lib/knowledgeBases'
 import { type CitationViewer, type OpenedCitation, useOriginalDownload } from './useCitationViewer'
 
 interface Props {
@@ -20,7 +20,8 @@ function label(name: string, address: string): string {
 /**
  * The numbered citations of an answer (FR-49, FR-70, AC-84): each one is a button, so it opens
  * with the keyboard; opening it asks the server again (`viewer.open`), and shows the passage read
- * at that instant, its document and address, and « Télécharger l'original ». A deleted document
+ * at that instant, its document and address, and « Télécharger l'original » (an uploaded document
+ * only: the address of a Drive one starts with its path in the mounted folder). A deleted document
  * or a removed access shows its message without any text of the passage. Everything that comes
  * from the documents is untrusted (FR-59, AC-75): React text only. An opened citation is titled
  * « Citation n » (focusable, T085) and closes with its « Fermer » button, Escape or its button in
@@ -49,7 +50,7 @@ export function Citations({ orgId, citations, viewer }: Props) {
               className="rounded px-1 text-left text-indigo-700 hover:bg-indigo-50 focus:outline-indigo-500"
             >
               <span className="font-medium">{`[${c.n}]`}</span>{' '}
-              <span className="break-all">{label(c.document_name, formatAddress(c.address))}</span>
+              <span className="break-all">{label(c.document_name, formatPassageSource(c))}</span>
             </button>
             {isOpen && <OpenedPanel id={regionId} orgId={orgId} opened={opened} viewer={viewer} />}
           </li>
@@ -123,13 +124,14 @@ function OpenedContent({ orgId, opened }: { orgId: string; opened: OpenedCitatio
     return <p className="text-amber-700">{CITATION_STATUS_MESSAGES[view.status]}</p>
   }
   const { citation } = view
-  const address = formatAddress(citation.address)
+  const address = formatPassageSource(citation)
   return (
     <>
       <p className="font-medium break-all">{citation.document_name}</p>
-      {address !== '' && <p className="text-xs text-slate-500">{address}</p>}
+      {address !== '' && <p className="text-xs break-words text-slate-500">{address}</p>}
       <p className="whitespace-pre-wrap break-words">{citation.text}</p>
-      <OriginalDownload orgId={orgId} citation={citation} />
+      {/* Forge keeps no copy of a Drive file: nothing to download (spec 006, FR-49). */}
+      {citation.drive_path === null && <OriginalDownload orgId={orgId} citation={citation} />}
     </>
   )
 }

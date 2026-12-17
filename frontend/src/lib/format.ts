@@ -11,6 +11,13 @@ export function formatDate(iso: string): string {
   return DATE.format(new Date(iso))
 }
 
+const CALENDAR_DATE = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'UTC' })
+
+/** A date without time (`YYYY-MM-DD`): the same day in every time zone. */
+export function formatCalendarDate(date: string): string {
+  return CALENDAR_DATE.format(new Date(`${date}T00:00:00Z`))
+}
+
 const NUMBER = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 })
 const BYTE_UNITS = ['o', 'Ko', 'Mo', 'Go', 'To'] as const
 

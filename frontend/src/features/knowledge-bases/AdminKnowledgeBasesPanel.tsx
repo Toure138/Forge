@@ -1,10 +1,13 @@
 import { type FormEvent, useId, useState } from 'react'
 import type {
+  DriveMountStatus,
+  DriveMountsSummary,
   KnowledgeBaseAdminItem,
   KnowledgeBaseLevel,
   KnowledgeBaseMember,
   KnowledgeBaseRole,
 } from '../../lib/api'
+import { MOUNT_STATUS_LABELS } from '../../lib/drive'
 import { messageFor } from '../../lib/errors'
 import { formatBytes, formatDate } from '../../lib/format'
 import { KB_ROLE_LABELS, LEVEL_LABELS } from '../../lib/knowledgeBases'
@@ -156,6 +159,7 @@ function AdminBase({
       <p className="text-sm text-slate-600">
         {`${documentCount(item.document_count)} · ${formatBytes(item.size_bytes)} · Créée le ${formatDate(item.created_at)}`}
       </p>
+      <p className="text-sm text-slate-600">{driveMounts(item.drive_mounts)}</p>
       <MemberList name={name} members={item.members} />
 
       <div className="flex flex-wrap items-end gap-6">
@@ -350,6 +354,21 @@ function MemberList({ name, members }: { name: string; members: KnowledgeBaseMem
       ))}
     </ul>
   )
+}
+
+const MOUNT_STATUSES: readonly DriveMountStatus[] = [
+  'up_to_date',
+  'syncing',
+  'delayed',
+  'suspended',
+]
+
+/** Spec 006, FR-16: how many Drive folders are mounted and in which state, never their names. */
+function driveMounts({ count, statuses }: DriveMountsSummary): string {
+  const states = MOUNT_STATUSES.filter((status) => statuses[status] > 0).map(
+    (status) => `${MOUNT_STATUS_LABELS[status]} : ${statuses[status]}`,
+  )
+  return `Dossiers Drive branchés : ${count}${states.length === 0 ? '' : ` (${states.join(', ')})`}`
 }
 
 function documentCount(count: number): string {

@@ -227,7 +227,16 @@ describe('DocumentList', () => {
       'Taille',
       'Statut',
       'Ajouté le',
+      'Origine',
     ])
+  })
+
+  it('libellé Déposé', async () => {
+    // Spec 006 (FR-61): the origin of each document; those of Drive are under their folder.
+    mockFetch({ [LIST]: json(page([doc('doc-1', 'Contrat.pdf')])) })
+    renderList()
+    await screen.findByRole('table', { name: 'Documents' })
+    expect(within(table()).getByRole('cell', { name: 'Déposé' })).toBeInTheDocument()
   })
 
   it('état vide et erreur', async () => {

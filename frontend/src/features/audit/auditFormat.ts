@@ -34,7 +34,9 @@
  * previous_holder_id, holder_id}` · `.sync_requested {knowledge_base_id}` · `.sync_completed`,
  * `.sync_delayed {knowledge_base_id}` and the counters of `SYNC_COUNTERS` and `IGNORED_COUNTERS` ·
  * `drive_document.deleted {document_id, mount_id, reason}`. Identifiers, counters and closed
- * reasons only: any other detail is dropped.
+ * reasons only: any other detail is dropped. The usage entries (`agent.run` of `rag`,
+ * `knowledge_base.search`) add `{drive_passages, drive_prefiltered, drive_excluded_live,
+ * drive_checks, drive_checks_ms, drive_connection}` (FR-57): numbers and a closed state.
  *
  * T087: `subject` names the person an entry is about (`details.user_id`, else the target of a
  * `member` entry), like `actor`. Its name replaces their id where the id was shown; without a
@@ -151,7 +153,8 @@ const PERMISSION_LABELS: Readonly<Record<Permission | KnowledgeBasePermission, s
   // Spec 006 (FR-55).
   'drive:connect': 'connecter son Drive',
   'kb:read': 'lire le contenu de la base',
-  'kb:write': 'déposer ou supprimer des documents',
+  // Spec 006 (FR-10): mounting a Drive folder needs the same permission as an upload.
+  'kb:write': 'modifier les documents et les dossiers Drive de la base',
   'kb:manage': 'gérer la base et ses membres',
 }
 
@@ -261,6 +264,15 @@ const DOCUMENT_KEYS: ReadonlySet<string> = new Set([
   'size_bytes',
   'reason',
 ])
+
+/** Whether the person who asked had a usable Drive connection (spec 006, FR-57); `usable` is also
+ * written when no base of the question had a mounted folder. */
+const DRIVE_CONNECTION_LABELS: Readonly<Record<string, string>> = {
+  usable: 'utilisable ou non nécessaire',
+  not_connected: 'non connectée',
+  reconnect_required: 'à renouveler',
+  unavailable: 'Drive non disponible sur cette installation',
+}
 
 /** The actions about a Drive mount or one of its files (spec 006, FR-56). */
 function isDriveAction(action: AuditAction): boolean {
@@ -476,6 +488,27 @@ export function detailLines(event: AuditEntry): string[] {
   if (removed !== undefined) lines.push(`Citations retirées : ${text(removed)}`)
   const outcome = take('outcome')
   if (outcome !== undefined) lines.push(`Issue : ${lookup(RAG_OUTCOME_LABELS, outcome)}`)
+  // What Drive did for a question (spec 006, FR-57): numbers and a closed state only.
+  const drivePassages = take('drive_passages')
+  if (drivePassages !== undefined) lines.push(`Passages venus de Drive : ${text(drivePassages)}`)
+  const prefiltered = take('drive_prefiltered')
+  if (prefiltered !== undefined) {
+    lines.push(`Documents Drive écartés par les droits copiés : ${text(prefiltered)}`)
+  }
+  const excludedLive = take('drive_excluded_live')
+  if (excludedLive !== undefined) {
+    lines.push(`Documents Drive écartés par la vérification en direct : ${text(excludedLive)}`)
+  }
+  const checks = take('drive_checks')
+  const checksMs = take('drive_checks_ms')
+  if (checks !== undefined) {
+    const duration = checksMs === undefined ? '' : ` (${text(checksMs)} ms)`
+    lines.push(`Vérifications dans Drive : ${text(checks)}${duration}`)
+  }
+  const connection = take('drive_connection')
+  if (connection !== undefined) {
+    lines.push(`Connexion Drive de la personne : ${lookup(DRIVE_CONNECTION_LABELS, connection)}`)
+  }
   // A document (FR-66): its id (the target, else a line), type and size; then its base.
   const documentId = take('document_id')
   if (documentId !== undefined && !isTarget('document', documentId)) {

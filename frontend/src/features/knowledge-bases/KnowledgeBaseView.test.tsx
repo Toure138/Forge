@@ -12,7 +12,7 @@ import {
 } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { type FetchCall, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
-import { AS_MEMBER, CAROLE } from '../../test/fixtures'
+import { AS_MEMBER, CAROLE, DRIVE_MOUNT, driveMounts } from '../../test/fixtures'
 import { KnowledgeBaseView } from './KnowledgeBaseView'
 import { KnowledgeBasesPanel } from './KnowledgeBasesPanel'
 
@@ -60,6 +60,7 @@ const KB_MEMBERS = [MEMBER('Alice', 'owner'), MEMBER('Carole', 'editor'), MEMBER
 const BASE = 'GET /api/knowledge-bases/kb-contrats'
 const LIST = 'GET /api/knowledge-bases/kb-contrats/documents'
 const MEMBERS = 'GET /api/knowledge-bases/kb-contrats/members'
+const MOUNTS = 'GET /api/knowledge-bases/kb-contrats/drive-mounts'
 const UPLOAD = 'POST /api/knowledge-bases/kb-contrats/documents'
 
 const LEAVE_WARNING =
@@ -128,6 +129,8 @@ function offered() {
     memberRemoval: screen.queryAllByRole('button', { name: /^Retirer / }).length > 0,
     level: screen.queryByLabelText('Nouveau niveau') !== null,
     search: screen.queryByRole('search', { name: 'Recherche directe' }) !== null,
+    driveActions:
+      screen.queryAllByRole('button', { name: /^(Brancher|Débrancher|Resynchroniser) / }).length > 0,
   }
 }
 
@@ -135,12 +138,14 @@ async function openView(base: KnowledgeBaseDetail, routes: Parameters<typeof moc
   const spy = mockFetch({
     [BASE]: json(base),
     [LIST]: json(page(['indexed', 'indexed'])),
+    [MOUNTS]: json(driveMounts(DRIVE_MOUNT)),
     [MEMBERS]: json(KB_MEMBERS),
     ...routes,
   })
   const view = renderView()
   await screen.findByRole('table', { name: 'Documents' })
   await screen.findByRole('table', { name: 'Membres de la base' })
+  await screen.findByRole('listitem', { name: 'Contrats partagés' })
   return { ...view, spy }
 }
 
@@ -156,6 +161,7 @@ describe('KnowledgeBaseView', () => {
     vi.useFakeTimers()
     const spy = mockFetch({
       [BASE]: json(CONTRATS),
+      [MOUNTS]: json(driveMounts()),
       [MEMBERS]: json(KB_MEMBERS),
       [LIST]: [
         json(page(['pending', 'pending'])),
@@ -202,6 +208,7 @@ describe('KnowledgeBaseView', () => {
     vi.useFakeTimers()
     const spy = mockFetch({
       [BASE]: json(CONTRATS),
+      [MOUNTS]: json(driveMounts()),
       [MEMBERS]: json(KB_MEMBERS),
       [LIST]: json(page(['pending', 'indexed'])),
     })
@@ -219,6 +226,7 @@ describe('KnowledgeBaseView', () => {
     vi.useFakeTimers()
     const spy = mockFetch({
       [BASE]: json(CONTRATS),
+      [MOUNTS]: json(driveMounts()),
       [MEMBERS]: json(KB_MEMBERS),
       [LIST]: [
         json(page(['pending', 'indexed'])),
@@ -256,6 +264,7 @@ describe('KnowledgeBaseView', () => {
       memberRemoval: false,
       level: false,
       search: true,
+      driveActions: false,
     })
     // She still sees the documents, their statuses, the members and the level.
     expect(statusOf('Contrat-A')).toBe('Indexé')
@@ -278,6 +287,7 @@ describe('KnowledgeBaseView', () => {
       memberRemoval: false,
       level: false,
       search: true,
+      driveActions: false,
     })
   })
 
@@ -293,6 +303,7 @@ describe('KnowledgeBaseView', () => {
       memberRemoval: false,
       level: false,
       search: true,
+      driveActions: true,
     })
     expect(screen.getByText('Mon rôle : Éditeur')).toBeInTheDocument()
   })
@@ -309,6 +320,7 @@ describe('KnowledgeBaseView', () => {
       memberRemoval: true,
       level: true,
       search: true,
+      driveActions: true,
     })
   })
 
@@ -320,6 +332,7 @@ describe('KnowledgeBaseView', () => {
         json(page(['indexed', 'indexed'])),
         json(pageOf([created, ...page(['indexed', 'indexed']).items])),
       ],
+      [MOUNTS]: json(driveMounts()),
       [MEMBERS]: json(KB_MEMBERS),
       'POST /api/knowledge-bases/kb-contrats/documents': json(created, 201),
     })
@@ -341,7 +354,7 @@ describe('KnowledgeBaseView', () => {
 
   it('la recherche porte sur cette base', async () => {
     const { spy } = await openView(as(READER, 'reader'), {
-      'POST /api/knowledge-bases/search': json({ hits: [] }),
+      'POST /api/knowledge-bases/search': json({ drive_notice: null, hits: [] }),
     })
 
     await userEvent.type(screen.getByLabelText('Rechercher dans les documents'), 'préavis')
@@ -364,7 +377,7 @@ describe('KnowledgeBaseView', () => {
 
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(name)
     expect(container.querySelector('img, a, script, iframe, object, embed')).toBeNull()
-    expect(spy).toHaveBeenCalledTimes(3)
+    expect(spy).toHaveBeenCalledTimes(4) // the base, its documents, Drive folders and members
   })
 
   it("erreur à l'ouverture : message propre au code, retour possible", async () => {
@@ -410,6 +423,7 @@ describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
       'GET /api/knowledge-bases': json([SUMMARY(CONTRATS), RH]),
       [BASE]: json(CONTRATS),
       [LIST]: json(page(['indexed', 'indexed'])),
+      [MOUNTS]: json(driveMounts()),
       [MEMBERS]: json(KB_MEMBERS),
     })
     renderPanel()
@@ -442,6 +456,7 @@ describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
       'GET /api/knowledge-bases': [json([SUMMARY(CONTRATS), RH]), json([RH])],
       [BASE]: [json(CONTRATS), apiError(404, 'knowledge_base_not_found')],
       [LIST]: json(page(['indexed', 'indexed'])),
+      [MOUNTS]: json(driveMounts()),
       [MEMBERS]: [json(KB_MEMBERS), apiError(404, 'knowledge_base_not_found')],
       'DELETE /api/knowledge-bases/kb-contrats/members/u-eve': apiError(
         404,
@@ -475,6 +490,7 @@ describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
       }),
       'GET /api/knowledge-bases/kb-rh/documents': json(pageOf([])),
       'GET /api/knowledge-bases/kb-rh/members': json(KB_MEMBERS),
+      'GET /api/knowledge-bases/kb-rh/drive-mounts': json(driveMounts()),
       'GET /api/knowledge-bases': json([RH]),
     })
     await userEvent.click(screen.getByRole('button', { name: 'RH' }))
@@ -492,6 +508,7 @@ describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
       'GET /api/knowledge-bases': json([SUMMARY(CONTRATS), RH]),
       [BASE]: json(CONTRATS),
       [LIST]: json(page(['indexed', 'indexed'])),
+      [MOUNTS]: json(driveMounts()),
       [MEMBERS]: json(KB_MEMBERS),
       [UPLOAD]: (call) => neverAnswered(call),
     })
@@ -540,6 +557,7 @@ describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
       'GET /api/knowledge-bases': json([SUMMARY(CONTRATS), RH]),
       [BASE]: json(CONTRATS),
       [LIST]: json(page(['indexed', 'indexed'])),
+      [MOUNTS]: json(driveMounts()),
       [MEMBERS]: json(KB_MEMBERS),
       [UPLOAD]: (call) => neverAnswered(call),
     })
@@ -568,6 +586,7 @@ describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
       'GET /api/knowledge-bases': json([SUMMARY(CONTRATS), RH]),
       [BASE]: json(CONTRATS),
       [LIST]: json(page(['indexed', 'indexed'])),
+      [MOUNTS]: json(driveMounts()),
       [MEMBERS]: json(KB_MEMBERS),
       [UPLOAD]: json(created, 201),
     })
@@ -590,6 +609,7 @@ describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
       'GET /api/knowledge-bases': [json([SUMMARY(CONTRATS), RH]), json([RH])],
       [BASE]: json(CONTRATS),
       [LIST]: json(page(['indexed', 'indexed'])),
+      [MOUNTS]: json(driveMounts()),
       [MEMBERS]: json([MEMBER('Alice', 'owner'), MEMBER('Carole', 'owner')]),
       'DELETE /api/knowledge-bases/kb-contrats/members/u-carole': noContent(),
     })
@@ -628,6 +648,7 @@ describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
       }),
       'GET /api/knowledge-bases/kb-rh/documents': json(pageOf([])),
       'GET /api/knowledge-bases/kb-rh/members': json(KB_MEMBERS),
+      'GET /api/knowledge-bases/kb-rh/drive-mounts': json(driveMounts()),
       'GET /api/knowledge-bases': json([RH]),
     })
     await userEvent.click(screen.getByRole('button', { name: 'RH' }))

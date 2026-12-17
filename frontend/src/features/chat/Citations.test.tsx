@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Citation, type CitationView, setCsrfToken } from '../../lib/api'
 import { CITATION_STATUS_MESSAGES, messageFor } from '../../lib/errors'
 import { apiError, callsTo, json, mockFetch } from '../../test/fetch'
+import { HOSTILE_NAME } from '../../test/fixtures'
 import { Citations } from './Citations'
 import { useCitationViewer } from './useCitationViewer'
 
@@ -266,5 +267,23 @@ describe('Citations', () => {
     expect(container.querySelector('img, a, script, iframe, object, embed')).toBeNull()
     expect(container.innerHTML).not.toContain('<script')
     expect(spy).toHaveBeenCalledTimes(1)
+  })
+
+  it('chemin Drive en texte brut', async () => {
+    // Spec 006 (FR-52, FR-63): the path is a part of the address; no original to download (FR-49).
+    const drive = { document_name: HOSTILE_NAME, drive_path: ['Contrats partagés', HOSTILE_NAME] }
+    const spy = mockFetch({ [route(1)]: json(available(1, drive)) })
+    const { container } = render(<Harness citations={[citation(1, drive), citation(2)]} />)
+
+    const address = `Contrats partagés › ${HOSTILE_NAME} · Article 9 › page 4`
+    expect(toggle(1)).toHaveTextContent(`[1] ${HOSTILE_NAME} · ${address}`)
+    await userEvent.click(toggle(1))
+    const opened = await region(1)
+    expect(await within(opened).findByText(address)).toBeInTheDocument()
+    expect(
+      within(opened).queryByRole('button', { name: "Télécharger l'original" }),
+    ).not.toBeInTheDocument()
+    expect(container.querySelector('script, img, a')).toBeNull()
+    expect(spy).toHaveBeenCalledOnce()
   })
 })

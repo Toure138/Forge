@@ -507,6 +507,61 @@ describe('AuditLogPanel (spec 004)', () => {
     ])
   })
 
+  it('libellés des actions Drive ; clé hors liste fermée ignorée', async () => {
+    const extra = { folder_name: CANARY_NAME, path: CANARY_TEXT, acl_emails: 'eve@acme.test' }
+    const actions = Object.keys(ACTION_LABELS).filter((a) => a.startsWith('drive_'))
+    expect(actions).toHaveLength(10)
+    const items = actions.map((action, i) =>
+      event(200 + i, {
+        action: action as AuditEvent['action'],
+        target_type: 'drive_mount',
+        target_id: 'mount-1',
+        details: { knowledge_base_id: KB_ID, ...extra },
+      }),
+    )
+    mockFetch({ 'GET /api/organization/audit': json({ items, next_before_id: null }) })
+    render(<AuditLogPanel orgId="org-acme" />)
+
+    await screen.findByRole('table')
+    for (const action of actions) {
+      expect(
+        screen.getByRole('cell', { name: ACTION_LABELS[action as AuditEvent['action']] }),
+      ).toBeInTheDocument()
+    }
+    expect(table()).not.toHaveTextContent(/folder_name|path|acl_emails|eve@acme\.test/)
+    expect(table()).not.toHaveTextContent(CANARY_NAME)
+    expect(table()).not.toHaveTextContent(CANARY_TEXT)
+  })
+
+  it.each([
+    ['usable', 'utilisable ou non nécessaire'],
+    ['not_connected', 'non connectée'],
+    ['reconnect_required', 'à renouveler'],
+    ['unavailable', 'Drive non disponible sur cette installation'],
+  ])("journal d'usage : champs Drive en français, aucune clé brute [%s]", (connection, label) => {
+    const drive = {
+      drive_passages: 2,
+      drive_prefiltered: 3,
+      drive_excluded_live: 1,
+      drive_checks: 4,
+      drive_checks_ms: 420,
+      drive_connection: connection,
+    }
+    const expected = [
+      'Passages venus de Drive : 2',
+      'Documents Drive écartés par les droits copiés : 3',
+      'Documents Drive écartés par la vérification en direct : 1',
+      'Vérifications dans Drive : 4 (420 ms)',
+      `Connexion Drive de la personne : ${label}`,
+    ]
+    for (const action of ['agent.run', 'knowledge_base.search'] as const) {
+      const lines = detailLines(
+        event(63, { action, target_type: null, target_id: null, details: { passages: 6, ...drive } }),
+      )
+      expect(lines).toEqual(['Passages : 6', ...expected])
+    }
+  })
+
   it.each([
     ['removed_in_drive', 'fichier mis à la corbeille dans Drive'],
     ['out_of_scope', 'fichier sorti du dossier ou devenu introuvable pour le titulaire'],
@@ -710,7 +765,7 @@ describe('AuditLogPanel (spec 004)', () => {
         outcome: 'denied',
         details: { permission: 'kb:write', knowledge_base_id: KB_ID },
       }),
-    ).toEqual(['Permission : déposer ou supprimer des documents'])
+    ).toEqual(['Permission : modifier les documents et les dossiers Drive de la base'])
     expect(
       lines({ action: 'permission.denied', details: { permission: 'kb:manage' } }),
     ).toEqual(['Permission : gérer la base et ses membres'])

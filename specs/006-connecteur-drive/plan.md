@@ -467,7 +467,7 @@ Type : **API** (client HTTP de test, base `forge_test`, faux Google et faux Driv
 | AC-14 | `tests/api/test_drive_mounts.py::test_reader_cannot_unmount`, `::test_unmount_deletes_documents_really_and_writes_nothing_to_drive` | API |
 | AC-15 | `tests/api/test_drive_mounts.py::test_base_deletion_removes_mounts_and_stops_syncs` | API, worker |
 | AC-16 | `tests/api/test_drive_documents.py::test_drive_document_cannot_be_deleted_individually` | API |
-| AC-17 | `tests/api/test_kb_admin.py::test_admin_view_counts_mounts_without_names` | API |
+| AC-17 | `tests/api/test_kb_admin.py::test_admin_view_counts_mounts_without_names` ; `frontend/src/features/knowledge-bases/AdminKnowledgeBasesPanel.test.tsx` « nombre et statuts des branchements, aucun nom » | API, UI |
 | AC-18 | `tests/ingestion/test_drive_suspension.py::test_holder_loss_suspends_without_using_the_connection[deconnexion-a_renouveler-retrogradee-retiree-acces_dossier]`, `::test_takeover_makes_new_holder_and_is_audited`, `::test_renewal_resumes_sync_on_its_own`, `::test_suspended_mount_is_purged_after_30_days` | worker, API |
 | AC-19 | `tests/ingestion/test_drive_sync.py::test_only_content_changes_are_read` | worker |
 | AC-20 | `tests/ingestion/test_drive_sync.py::test_sync_without_changes_reads_and_writes_nothing`, `::test_interrupted_sync_resumes_without_duplicates[parcours-changements-contenu]` | worker |
@@ -475,7 +475,7 @@ Type : **API** (client HTTP de test, base `forge_test`, faux Google et faux Driv
 | AC-22 | `tests/ingestion/test_drive_content.py::test_replacement_never_mixes_versions`, `::test_unreadable_new_version_removes_old_passages`, `::test_google_failure_keeps_old_version_and_delays` | worker, API |
 | AC-23 | `tests/ingestion/test_drive_schedule.py::test_daily_window_in_paris[hiver-ete]`, `::test_change_of_hour_days[mars-octobre]`, `::test_operator_hour_applies_and_no_org_setting_exists`, `::test_missed_days_sync_once` | unit, worker |
 | AC-24 | `tests/api/test_drive_mounts.py::test_manual_resync_rules` | API |
-| AC-25 | `tests/api/test_drive_mounts.py::test_mount_status_and_counters[en_cours-a_jour-retarde-suspendu]` | API |
+| AC-25 | `tests/api/test_drive_mounts.py::test_mount_status_and_counters[en_cours-a_jour-retarde-suspendu]` ; `DriveMountsSection.test.tsx` « liste : titulaire, statut, date, compteurs, raison et date de suppression d'un suspendu » | API, UI |
 | AC-26 | `tests/ingestion/test_drive_sync.py::test_quota_and_outage_delay_without_loss` | worker |
 | AC-27 | `tests/ingestion/test_drive_sync.py::test_drive_homonyms_and_identical_contents_coexist` | worker, API |
 | AC-28 | `tests/db/test_isolation.py::test_worker_drive_writes_cannot_reach_other_org`, `::test_worker_unfiltered_drive_reads_stay_in_org` ; `tests/ingestion/test_drive_content.py::test_reading_a_drive_file_opens_no_connection` (et AC-71, AC-72 de la 004, inchangés) | DB, worker |
@@ -499,7 +499,7 @@ Type : **API** (client HTTP de test, base `forge_test`, faux Google et faux Driv
 | AC-46 | `tests/api/test_drive_intersection.py::test_reopened_citation_rechecks_drive[acces_retire-document_supprime]` | API, worker |
 | AC-47 | `tests/api/test_drive_intersection.py::test_direct_search_obeys_the_same_rules[pre_filtre-revocation-groupe-sans_connexion]` | API |
 | AC-48 | `tests/api/test_drive_documents.py::test_no_copy_of_drive_files_remains[indexe-en_erreur]`, `::test_drive_original_download_is_refused`, `::test_open_in_drive_after_live_check[eve-frank]` ; `frontend/src/lib/drive.test.ts` « identifiants malformés : aucun lien », `DriveFilesList.test.tsx` « lien construit sur l'adresse fixe de Drive » | API, UI |
-| AC-49 | `tests/api/test_drive_documents.py::test_drive_file_list_obeys_intersection` | API |
+| AC-49 | `tests/api/test_drive_documents.py::test_drive_file_list_obeys_intersection` ; `DriveFilesList.test.tsx` « 20 par page, chemin et statut », « ce qui est affiché ne dit jamais que des fichiers ont été laissés de côté » ; `DocumentList.test.tsx` « libellé Déposé » | API, UI |
 | AC-50 | `tests/api/test_drive_intersection.py::test_each_message_recomputes_the_intersection` | API |
 | AC-51 | `tests/api/test_rag_confidentiality.py::test_drive_documents_follow_confidential_rules` | API |
 | AC-52 | `tests/api/test_drive_intersection.py::test_external_injection_changes_nothing` ; `frontend/src/features/chat/AnswerText.test.tsx` (existant) | API, UI |
@@ -514,7 +514,7 @@ Type : **API** (client HTTP de test, base `forge_test`, faux Google et faux Driv
 | AC-61 | `frontend/src/features/drive/MyDrivePanel.test.tsx` « statut, adresse, actions », « confirmation de déconnexion », « Invité : pas de connexion proposée » | UI |
 | AC-62 | `frontend/src/features/knowledge-bases/DriveMountsSection.test.tsx` « branchement avec avertissement puis mise à jour sans recharger », « Lecteur : aucune action » | UI |
 | AC-63 | `frontend/src/features/chat/ChatPanel.test.tsx` « avertissement Drive non connecté avec accès à Mon Drive », « aucune mention d'exclusion » | UI |
-| AC-64 | `DriveMountsSection.test.tsx`, `DriveFilesList.test.tsx`, `features/chat/Citations.test.tsx`, `SearchPanel.test.tsx`, `MountFolderDialog` (dans `DriveMountsSection.test.tsx`) : « noms piégés en texte brut, aucune requête » | UI |
+| AC-64 | `DriveMountsSection.test.tsx` « noms piégés en texte brut, aucune requête », « noms piégés en texte brut dans le sélecteur et la confirmation » ; `DriveFilesList.test.tsx` « noms piégés en texte brut » ; `features/chat/Citations.test.tsx` « chemin Drive en texte brut » ; `SearchPanel.test.tsx` « chemin Drive en texte brut, aucune requête » ; `MyDrivePanel.test.tsx` « adresse piégée en texte brut, aucune requête » | UI |
 | AC-65 | `frontend/src/lib/errors.test.ts` « codes, raisons et résultats Drive : messages distincts sans texte technique » ; `DriveMountsSection.test.tsx` « message propre à chaque raison » | UI |
 | AC-66 | `tests/evaluations/test_campaign.py::test_drive_leak_campaign_finds_nothing` | éval |
 | AC-67 | `tests/evaluations/test_campaign_scenarios.py::test_simulated_drive_leak_fails_and_names_it[pre_filtre-verification]` | éval |

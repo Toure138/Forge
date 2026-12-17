@@ -2,8 +2,10 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type SearchHit, setCsrfToken } from '../../lib/api'
-import { messageFor } from '../../lib/errors'
+import { OpenMyDriveProvider } from '../../lib/driveNavigation'
+import { DRIVE_NOTICE_MESSAGES, messageFor } from '../../lib/errors'
 import { apiError, callsTo, json, mockFetch } from '../../test/fetch'
+import { HOSTILE_NAME } from '../../test/fixtures'
 import { SearchPanel } from './SearchPanel'
 
 const hit = (rank: number, extra: Partial<SearchHit> = {}): SearchHit => ({
@@ -49,6 +51,7 @@ describe('SearchPanel', () => {
   it('rang, score, document, adresse, texte', async () => {
     const spy = mockFetch({
       [SEARCH]: json({
+        drive_notice: null,
         hits: [
           hit(1),
           hit(2, {
@@ -110,6 +113,7 @@ describe('SearchPanel', () => {
     const link = '<a href="https://evil.test">clic</a>'
     const spy = mockFetch({
       [SEARCH]: json({
+        drive_notice: null,
         hits: [
           hit(1, {
             document_name: `${script}.md`,
@@ -163,7 +167,7 @@ describe('SearchPanel', () => {
   })
 
   it('aucun résultat', async () => {
-    mockFetch({ [SEARCH]: json({ hits: [] }) })
+    mockFetch({ [SEARCH]: json({ drive_notice: null, hits: [] }) })
     renderPanel()
 
     await search('licorne')
@@ -194,7 +198,7 @@ describe('SearchPanel', () => {
           first = call.signal
           return new Promise<Response>(() => {})
         },
-        json({ hits: [hit(1, { document_name: 'Second.pdf' })] }),
+        json({ drive_notice: null, hits: [hit(1, { document_name: 'Second.pdf' })] }),
       ],
     })
     renderPanel(['kb-contrats', 'kb-rh'])
@@ -210,5 +214,58 @@ describe('SearchPanel', () => {
       query: 'second',
       knowledge_base_ids: ['kb-contrats', 'kb-rh'],
     })
+  })
+
+  it.each([
+    ['drive_not_connected', true],
+    ['drive_reconnect_required', true],
+    ['drive_unreachable', false],
+    ['drive_unavailable', false],
+  ] as const)('avertissement Drive (FR-43) [%s]', async (notice, opens) => {
+    const openMyDrive = vi.fn()
+    mockFetch({
+      [SEARCH]: [
+        json({ hits: [hit(1)], drive_notice: notice }),
+        json({ hits: [], drive_notice: null }),
+      ],
+    })
+    render(
+      <OpenMyDriveProvider value={openMyDrive}>
+        <SearchPanel orgId="org-acme" knowledgeBaseIds={['kb-contrats']} />
+      </OpenMyDriveProvider>,
+    )
+    await search('préavis')
+
+    expect(await screen.findByText(DRIVE_NOTICE_MESSAGES[notice])).toHaveAttribute('role', 'status')
+    expect(summary()).toHaveTextContent('1 passage trouvé.')
+    const button = screen.queryByRole('button', { name: 'Ouvrir Mon Drive' })
+    expect(button !== null).toBe(opens)
+    if (button !== null) await userEvent.click(button)
+    expect(openMyDrive).toHaveBeenCalledTimes(opens ? 1 : 0)
+
+    // Without a notice, nothing is said of Drive, whatever was left out (FR-42).
+    await search(' encore')
+    await vi.waitFor(() =>
+      expect(summary()).toHaveTextContent('Aucun passage ne correspond à votre recherche.'),
+    )
+    expect(document.body.textContent).not.toMatch(/drive|exclu/i)
+  })
+
+  it('chemin Drive en texte brut, aucune requête', async () => {
+    const spy = mockFetch({
+      [SEARCH]: json({
+        hits: [hit(1, { drive_path: ['Contrats partagés', HOSTILE_NAME] })],
+        drive_notice: null,
+      }),
+    })
+    const { container } = renderPanel()
+    await search('préavis')
+
+    await screen.findByRole('list', { name: 'Résultats de la recherche' })
+    expect(
+      screen.getByText(`Contrats partagés › ${HOSTILE_NAME} · Article 9 › Résiliation › page 4`),
+    ).toBeInTheDocument()
+    expect(container.querySelector('script, img, a')).toBeNull()
+    expect(spy).toHaveBeenCalledOnce()
   })
 })
