@@ -21,6 +21,7 @@ const hit = (rank: number, extra: Partial<SearchHit> = {}): SearchHit => ({
   },
   text: 'Le contrat peut être résilié avec un préavis de trois mois.',
   embedding_model: 'bge-m3@5617a9f',
+  drive_path: null,
   ...extra,
 })
 

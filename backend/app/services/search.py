@@ -14,8 +14,17 @@ nearest first by cosine distance, `k` at most, with the cosine similarity as sco
 `hnsw.iterative_scan = strict_order` (pgvector 0.8) is set first, transaction-local: with a
 selective filter, HNSW would otherwise return fewer than `k` rows (Note après T002).
 
+Spec 006 (plan P11, FR-35, FR-37): a passage of a Drive document only comes out for a `DriveReader`,
+a person whose Drive connection can be used, named by the rights copied from Drive, or when these
+rights cannot tell that they leave the person out (group, domain, link, incomplete list). This is a
+condition of the same query: without a reader, the default, no Drive passage comes out at all. It
+can only leave out: whoever calls `search` with a reader must then check each file live
+(`services/drive_access.py`), and asks for the next passages with `excluded_files`.
+
 `still_citable` keeps, of the passages given, those still citable now: existing, of an `indexed`
-document, in a base the user is a member of (plan P11, step `verify`; AC-42).
+document, in a base the user is a member of (plan P11, step `verify`; AC-42). Of the Drive
+passages, those of `allowed_files`, the files allowed for this very message, that still pass the
+filter above; none by default.
 
 T040: `embed_question` turns a question into a vector through the application's embedder (the
 client of the embedding service, P20), in a worker thread, within
@@ -26,14 +35,14 @@ question, a text nor a name.
 """
 
 import logging
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 import anyio
-from sqlalchemy import and_, select, text
+from sqlalchemy import ColumnElement, and_, any_, func, literal, not_, or_, select, text
 
 from app.core.errors import ApiError
 from app.db import tables
@@ -61,6 +70,18 @@ class Passage:
     location_kind: str
     embedding_model: str
     score: float  # cosine similarity: 1 - cosine distance
+    # Of a Drive document (spec 006): its file, to check it live, never shown, and its path in the
+    # mounted folder, the folder's name included (FR-52), untrusted.
+    drive_file_id: str | None = None
+    drive_path: list[str] | None = None
+
+
+@dataclass(frozen=True)
+class DriveReader:
+    """The person who reads, as Google knows them: the normalized address of their own Drive
+    connection, which can be used now."""
+
+    email: str = field(repr=False)
 
 
 def _organization(db: RequestDb) -> UUID:
@@ -79,10 +100,21 @@ def _member_bases(organization_id: UUID, user_id: UUID) -> Any:
     )
 
 
-def _citable_chunks(organization_id: UUID, user_id: UUID) -> Any:
+def _passes_drive_filter(drive: DriveReader | None) -> ColumnElement[bool]:
+    """FR-37: the document was uploaded, or the rights copied from Drive name the reader or cannot
+    tell. Without a reader: uploaded only."""
+    d, i = tables.documents, tables.drive_items
+    uploaded = d.c.drive_item_id.is_(None)
+    if drive is None:
+        return uploaded
+    return or_(uploaded, i.c.acl_uncertain, literal(drive.email) == any_(i.c.acl_emails))
+
+
+def _citable_chunks(organization_id: UUID, user_id: UUID, drive: DriveReader | None) -> Any:
     """The passages of the organization in an `indexed` document of a base the user is a member
-    of: the FROM and WHERE shared by `search` and `still_citable`."""
-    c, d = tables.chunks, tables.documents
+    of, the Drive ones for their reader only: the FROM and WHERE shared by `search` and
+    `still_citable`."""
+    c, d, i = tables.chunks, tables.documents, tables.drive_items
     return (
         select()
         .select_from(
@@ -93,13 +125,24 @@ def _citable_chunks(organization_id: UUID, user_id: UUID) -> Any:
                     d.c.knowledge_base_id == c.c.knowledge_base_id,
                     d.c.id == c.c.document_id,
                 ),
+            ).outerjoin(
+                i, and_(i.c.organization_id == d.c.organization_id, i.c.id == d.c.drive_item_id)
             )
         )
         .where(c.c.organization_id == organization_id)
         .where(d.c.organization_id == organization_id)
         .where(c.c.knowledge_base_id.in_(_member_bases(organization_id, user_id)))
         .where(d.c.status == "indexed")
+        .where(_passes_drive_filter(drive))
     )
+
+
+def _of_files(file_ids: Collection[str]) -> ColumnElement[bool]:
+    """The document was uploaded, or is one of these Drive files."""
+    uploaded = tables.documents.c.drive_item_id.is_(None)
+    if not file_ids:
+        return uploaded
+    return or_(uploaded, tables.drive_items.c.file_id.in_(list(file_ids)))
 
 
 async def search(
@@ -109,16 +152,22 @@ async def search(
     query_vector: Sequence[float],
     model_id: str,
     k: int,
+    *,
+    drive: DriveReader | None = None,
+    excluded_files: Collection[str] = (),
+    allowed_files: Collection[str] | None = None,
 ) -> list[Passage]:
     """The `k` passages nearest to `query_vector` in the bases `kb_ids` that `user_id` is a
-    member of (module docstring), nearest first. `db` carries the organization's context."""
+    member of (module docstring), nearest first. `db` carries the organization's context.
+    Of the Drive files (by their Drive identifiers), those of `excluded_files` are left out, as
+    all but `allowed_files` when it is given; the uploaded documents are never concerned."""
     if not kb_ids or k < 1:
         return []
     organization_id = _organization(db)
-    c, d = tables.chunks, tables.documents
+    c, d, i = tables.chunks, tables.documents, tables.drive_items
     distance = c.c.embedding.cosine_distance(list(query_vector))
     statement = (
-        _citable_chunks(organization_id, user_id)
+        _citable_chunks(organization_id, user_id, drive)
         .add_columns(
             c.c.id,
             c.c.document_id,
@@ -131,12 +180,20 @@ async def search(
             c.c.location_kind,
             c.c.embedding_model,
             (1 - distance).label("score"),
+            i.c.file_id,
+            i.c.path,
         )
         .where(c.c.knowledge_base_id.in_(list(kb_ids)))
         .where(c.c.embedding_model == model_id)
         .order_by(distance, c.c.id)
         .limit(k)
     )
+    if excluded_files:
+        statement = statement.where(
+            or_(d.c.drive_item_id.is_(None), i.c.file_id.not_in(list(excluded_files)))
+        )
+    if allowed_files is not None:
+        statement = statement.where(_of_files(allowed_files))
     await db.connection.execute(_ITERATIVE_SCAN)
     rows = (await db.connection.execute(statement)).all()
     return [
@@ -152,20 +209,71 @@ async def search(
             location_kind=row.location_kind,
             embedding_model=row.embedding_model,
             score=float(row.score),
+            drive_file_id=row.file_id,
+            drive_path=None if row.path is None else list(row.path),
         )
         for row in rows
     ]
 
 
-async def still_citable(db: RequestDb, user_id: UUID, chunk_ids: Sequence[UUID]) -> set[UUID]:
+async def mounted(db: RequestDb, user_id: UUID, kb_ids: Sequence[UUID]) -> bool:
+    """Whether a folder of Drive is mounted on one of the bases `kb_ids` that the user is a member
+    of (spec 006, FR-43: what the members of a base already see, FR-10)."""
+    if not kb_ids:
+        return False
+    organization_id, m = _organization(db), tables.drive_mounts
+    statement = select(
+        select(m.c.id)
+        .where(m.c.organization_id == organization_id)
+        .where(m.c.knowledge_base_id.in_(list(kb_ids)))
+        .where(m.c.knowledge_base_id.in_(_member_bases(organization_id, user_id)))
+        .exists()
+    )
+    found: bool = (await db.connection.execute(statement)).scalar_one()
+    return found
+
+
+async def count_left_out(
+    db: RequestDb, user_id: UUID, kb_ids: Sequence[UUID], *, drive: DriveReader | None
+) -> int:
+    """Spec 006, FR-57 (precision 4): how many indexed Drive documents of the bases `kb_ids` that
+    the user is a member of the filter above leaves out for them; for the usage log only."""
+    if not kb_ids:
+        return 0
+    organization_id = _organization(db)
+    d, i = tables.documents, tables.drive_items
+    statement = (
+        select(func.count())
+        .select_from(
+            d.join(i, and_(i.c.organization_id == d.c.organization_id, i.c.id == d.c.drive_item_id))
+        )
+        .where(d.c.organization_id == organization_id)
+        .where(d.c.knowledge_base_id.in_(list(kb_ids)))
+        .where(d.c.knowledge_base_id.in_(_member_bases(organization_id, user_id)))
+        .where(d.c.status == "indexed")
+        .where(not_(_passes_drive_filter(drive)))
+    )
+    count: int = (await db.connection.execute(statement)).scalar_one()
+    return count
+
+
+async def still_citable(
+    db: RequestDb,
+    user_id: UUID,
+    chunk_ids: Sequence[UUID],
+    *,
+    drive: DriveReader | None = None,
+    allowed_files: Collection[str] = (),
+) -> set[UUID]:
     """Of `chunk_ids`, those still citable by `user_id` now (module docstring), in one query."""
     if not chunk_ids:
         return set()
     c = tables.chunks
     statement = (
-        _citable_chunks(_organization(db), user_id)
+        _citable_chunks(_organization(db), user_id, drive)
         .add_columns(c.c.id)
         .where(c.c.id.in_(list(chunk_ids)))
+        .where(_of_files(allowed_files))
     )
     return set((await db.connection.execute(statement)).scalars().all())
 

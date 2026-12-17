@@ -429,6 +429,9 @@ export interface SearchHit {
   address: PassageAddress
   text: string
   embedding_model: string
+  /** Spec 006 (FR-52): path in the mounted Drive folder, the folder's name included; untrusted,
+   * plain text only. Null for an uploaded document. */
+  drive_path: string[] | null
 }
 export interface SearchResults {
   hits: SearchHit[]
@@ -443,6 +446,9 @@ export interface Citation {
   knowledge_base_id: string
   address: PassageAddress
   text: string
+  /** Spec 006 (FR-52): path in the mounted Drive folder, the folder's name included; untrusted,
+   * plain text only. Null for an uploaded document. */
+  drive_path: string[] | null
 }
 export type CitationStatus = 'available' | 'document_deleted' | 'access_removed'
 /** FR-49: `citation` (and its text) only when `available`. An Owner or Admin of the organization
@@ -955,7 +961,25 @@ function toCitation(value: unknown): Citation | null {
   ) {
     return null
   }
-  return { n, chunk_id, document_id, document_name, knowledge_base_id, address, text }
+  const drivePath = toDrivePath(value.drive_path)
+  if (drivePath === undefined) return null
+  return {
+    n,
+    chunk_id,
+    document_id,
+    document_name,
+    knowledge_base_id,
+    address,
+    text,
+    drive_path: drivePath,
+  }
+}
+
+/** A Drive path, null (or absent) for an uploaded document; undefined when malformed. */
+function toDrivePath(value: unknown): string[] | null | undefined {
+  if (value === undefined || value === null) return null
+  if (!Array.isArray(value) || !value.every((name) => typeof name === 'string')) return undefined
+  return value.map(String)
 }
 
 /** Mirror of `RagFinal`: a single malformed citation makes the whole event malformed. */

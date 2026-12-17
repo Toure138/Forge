@@ -78,6 +78,7 @@ def _hit(rank: int, passage: search.Passage) -> SearchHit:
         ),
         text=passage.text,
         embedding_model=passage.embedding_model,
+        drive_path=passage.drive_path,
     )
 
 

@@ -197,6 +197,7 @@ def _citation(n: int = 1) -> dict[str, Any]:
         "knowledge_base_id": str(uuid4()),
         "address": _address(),
         "text": "Le préavis est de trois mois.",
+        "drive_path": None,
     }
 
 
@@ -212,6 +213,7 @@ def test_search_hit_and_results_shape() -> None:
         "address": _address(),
         "text": "Le préavis est de trois mois.",
         "embedding_model": "fake-embedder@1",
+        "drive_path": None,
     }
     results = SearchResults.model_validate({"hits": [hit]})
     dumped = results.model_dump(mode="json")["hits"][0]

@@ -774,7 +774,9 @@ def test_unmount_deletes_documents_really_and_writes_nothing_to_drive(
         assert answer.status_code == 200, answer.text
         return {hit["document_id"] for hit in answer.json()["hits"]}
 
-    assert str(seeded[0].document_id) in found_by_carole()
+    # Indexed before (the direct search gives Drive passages from T050 on, after a live check).
+    chunks = world.worker_query(world.acme, "SELECT DISTINCT document_id FROM chunks")
+    assert seeded[0].document_id in {row["document_id"] for row in chunks}
     before = len(world.audit(world.acme))
     eve = world.client_as(world.eve, world.acme)
 

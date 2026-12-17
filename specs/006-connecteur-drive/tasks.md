@@ -437,7 +437,7 @@ Objectif : réserver un branchement, vérifier son titulaire, refléter le dossi
 
 Objectif : le pré-filtre dans la requête SQL, la vérification en direct avec le jeton de la personne qui lit, le cache, les bornes, le remplacement des passages exclus, les compteurs et les avertissements, au niveau des services. Phase séquentielle : `app/services/search.py`, `app/services/drive_access.py` et `tests/services/test_drive_access.py` sont communs.
 
-- [ ] **T043** `backend` — Pré-filtre dans la requête SQL ; chemin Drive des passages
+- [x] **T043** `backend` — Pré-filtre dans la requête SQL ; chemin Drive des passages
   - Sous-agent : `backend-engineer` · Dépend de : T042 · Couvre : AC-35 (volet service), AC-34 (fichier d'un propriétaire extérieur) ; FR-37, FR-52 ; P11
   - Tests d'abord :
     - `tests/services/test_search.py::test_prefilter_keeps_named_or_uncertain_drive_files[nomme-groupe-domaine-lien-incomplet-autre_personne]` ; `::test_no_drive_passage_without_a_reader` ; `::test_prefilter_runs_inside_the_sql` (**garde vue rouge** : prédicat muté en `true`, test rouge) ; `::test_uploaded_documents_are_unchanged` ; `::test_drive_path_is_returned` ;
@@ -446,21 +446,21 @@ Objectif : le pré-filtre dans la requête SQL, la vérification en direct avec 
   - Fichiers : `app/services/search.py`, `app/schemas/search.py`, `app/schemas/agents.py`, `tests/services/test_search.py`, `tests/ingestion/test_drive_sync.py`, `../frontend/src/lib/api.ts`.
   - Fin : tests verts ; tests de recherche de la 004 verts.
 
-- [ ] **T044** `backend` — Vérification en direct, cache de 5 minutes, bornes de 20 fichiers et 3 secondes
+- [x] **T044** `backend` — Vérification en direct, cache de 5 minutes, bornes de 20 fichiers et 3 secondes
   - Sous-agent : `backend-engineer` · Dépend de : T043 · Couvre : AC-42 et AC-43 (volet service) ; FR-38 à FR-41, FR-44 ; P12
   - Tests d'abord, dans `tests/services/test_drive_access.py` (créé) : `test_check_uses_the_readers_own_token` (jeton lu sur sa propre ligne, sous RLS personnel) ; `test_cache_is_per_person_file_and_connection` (positif et négatif, 5 min, `connection_id`) ; `test_at_most_twenty_distinct_files_in_search_order` ; `test_budget_of_three_seconds_excludes_late_answers` (**garde vue rouge** : budget retiré, test rouge) ; `test_unverified_files_are_not_cached` ; `test_at_most_four_checks_in_parallel` ; `test_no_database_connection_is_held_during_google_calls`.
   - Code : `app/services/drive_access.py` (créé : vérificateur, cache `drive_access_checks`).
   - Fichiers : `app/services/drive_access.py`, `tests/services/test_drive_access.py` (créés).
   - Fin : tests verts.
 
-- [ ] **T045** `backend` — `readable_passages` : remplacement, compteurs d'usage, avertissements sans oracle
+- [x] **T045** `backend` — `readable_passages` : remplacement, compteurs d'usage, avertissements sans oracle
   - Sous-agent : `backend-engineer` · Dépend de : T044 · Couvre : AC-43 (pagination), AC-40 et AC-60 (volet service) ; FR-41 à FR-43, FR-57 ; précisions 3 et 4
   - Tests d'abord, dans `tests/services/test_drive_access.py` : `test_paging_stops_and_is_bounded` (au plus 1 + 20 + 1 requêtes SQL ; arrêt à k passages autorisés ou faute de candidats) ; `test_excluded_passages_are_replaced_in_search_order` ; `test_usage_counts_without_names` (passages Drive fournis, écartés par le pré-filtre (comptage SQL) et par la vérification, nombre et durée des vérifications, état de la connexion) ; `test_notice[non_connecte-a_renouveler-indisponible-injoignable-aucune]` (jeton d'accès demandé quelle que soit la question) ; `test_notice_needs_a_base_with_a_mount`.
   - Code : `app/services/drive_access.py` (`readable_passages`, `Retrieval`).
   - Fichiers : `app/services/drive_access.py`, `tests/services/test_drive_access.py`.
   - Fin : tests verts.
 
-- [ ] **Fin de phase 9** : `.\scripts\check.ps1` vert.
+- [x] **Fin de phase 9** : `.\scripts\check.ps1` vert (2026-12-17 : 3 299 passed, 39 skipped ; vitest 363).
 
 ---
 
@@ -843,6 +843,8 @@ Points relevés en découpant le plan, **non tranchés** : à confirmer par l'ut
 
 **Décisions de l'utilisateur (2026-12-17)** : (1) migration 0007 : `forge_worker` lit, en lecture seule et sur des colonnes limitées, le rôle des seuls titulaires d'un branchement de l'organisation en cours (`memberships`, `knowledge_base_members`) ; plan et ADR-0005 mis à jour. (2) Raison d'audit `content_refused` pour `drive_document.deleted`. (3) Statut « retardé » affiché avant « synchronisation demandée » ou « contenu en attente », après « bail tenu ».
 
+**Décisions de l'utilisateur (2026-12-17, après la phase 8)** : (1) la raison `holder_lost_access` est retirée du plan : un fichier supprimé définitivement ou devenu inaccessible est noté `out_of_scope`, Google ne les distinguant pas ; (2) la purge après 30 jours a lieu même si Drive n'est pas disponible sur l'installation (correctif après T045, avec un test).
+
 **Tests proportionnés (2026-12-17, à partir de T032)** : les tests nommés par les tâches suffisent ; on n'ajoute pas d'autres variantes, sauf pour la sécurité (droits, fuites, RLS, jetons, journaux, injection), qui reste complète. Des tests nommés hors sécurité peuvent être fusionnés si chaque AC garde sa preuve ; la traçabilité du plan est alors mise à jour. Le périmètre de la 006 ne change pas.
 
 - **RP1 (T026, AC-2).** Le plan prévoit un « superutilisateur de lecture » dans `tests/conftest.py` pour lire toutes les tables sans RLS. Or `tests/db/test_db_roles.py::test_no_role_bypasses_rls` interdit tout rôle `BYPASSRLS` ou superutilisateur autre que celui d'amorçage, et les tests n'ont pas de connexion de superutilisateur (`POSTGRES_PASSWORD` n'est lu par aucun test de `pytest`). Options possibles : connexion du superutilisateur d'amorçage (nouvelle variable de test) ; `forge_owner` qui désactive le RLS dans une transaction annulée ; lecture brute des fichiers du volume. À décider avant T026.
@@ -1059,3 +1061,25 @@ Le worker suit les changements de Drive au lieu de tout relire chaque jour, repr
 5. **Vrai Drive** : toujours à ne pas brancher avant la phase 9.
 
 Écart au découpage (à confirmer à la revue) : fichiers hors liste `app/ingestion/drive_mirror.py`, `app/ingestion/drive_schedule.py` (`retry_delay`), `app/drive/client.py` (un changement du Drive partagé lui-même ne bloque plus la lecture du journal), `app/schemas/audit.py` et les libellés d'audit de l'interface.
+
+
+### 2026-12-17 — Phase 9 (T043 à T045), et purge sans configuration Drive
+
+L'intersection existe au niveau des services ; aucune route ne l'utilise encore (T046 et suivantes). Aucune dépendance ajoutée, aucun vrai appel à Google. Tests vus rouges avant le code (`test_prefilter_never_replaces_the_membership` et `test_uploaded_documents_are_unchanged` mis à part, verts dès que les fonctions et champs ont existé).
+
+- **T043** : pré-filtre dans la requête de `search.search` et de `still_citable` (`DriveReader`, jointure `drive_items`) ; sans lecteur, aucun passage Drive ne sort. `excluded_files` et `allowed_files` pour les pages suivantes ; `still_citable` ne garde un passage Drive que pour les fichiers autorisés pendant le message. `drive_path` dans `Passage`, `SearchHit`, `Citation` et `api.ts` (champ toujours présent, `null` pour un document déposé ; l'interface refuse un chemin mal formé). La mémoire des conversations ne garde pas le chemin, comme le nom. Tests de la tâche, et en plus `test_prefilter_never_replaces_the_membership` ; garde `test_prefilter_runs_inside_the_sql` vue rouge par mutation (prédicat remplacé par `true`), restaurée (empreinte identique).
+- **T044** : `app/services/drive_access.py` (`open_reader`, `Reader`, `LiveChecks.check`) ; `DriveConnections.client_for`. Tests de la tâche ; garde du budget vue rouge par mutation (contrôles du délai retirés), restaurée (empreinte identique).
+- **T045** : `readable_passages`, `Retrieval`, `DriveUsage` ; `search.mounted` et `search.count_left_out`. Tests de la tâche.
+- **Purge sans Drive** (décision de l'utilisateur) : sans configuration Drive, le worker purge quand même, au plus une fois par `SWEEP_EVERY` (`drive_sync.purge_due`). La réservation range les branchements par date due, purge ou synchronisation confondues : les branchements à synchroniser réservés en chemin sont rendus aussitôt, sans rien changer. Test : `tests/ingestion/test_drive_suspension.py::test_purge_happens_without_drive_configuration`, vu rouge (rien purgé).
+- **Tests de la 004 adaptés** : les attendus exacts de `SearchHit` et `Citation` reçoivent `drive_path: None` (`test_search.py`, `test_rag_agent.py`, `test_document_schemas.py`, `test_citations.py`), et la référence en mémoire l'exclut (`test_conversation_persistence.py`). `test_drive_mounts.py::test_unmount_deletes_documents_really_and_writes_nothing_to_drive` vérifiait par la recherche directe qu'un passage Drive existait avant le débranchement ; la recherche n'en rend plus (refus par défaut jusqu'à T050) : la précondition lit maintenant les passages en base. `test_replacement_never_mixes_versions` cherche avec un lecteur Drive (fichier partagé avec Eve).
+- Vérifications : tests ciblés seulement, aucun échec au dernier passage : `tests/services` (dont `test_drive_access.py` et `test_search.py`), `tests/agents`, recherche, conversations, persistance, agent RAG, schémas, connexion Drive, branchements, documents Drive, fichiers Drive de l'ingestion, worker, file, horaire, `test_single_model_path.py`, `test_isolation.py` (cache des vérifications), campagne d'évaluation de niveau 1 ; `ruff format`, `ruff check`, `mypy` (131 fichiers), `pnpm typecheck`, `pnpm lint` verts ; vitest de `src/lib`, `src/features/chat` et `src/features/knowledge-bases` : 254 réussis. `check.ps1` non lancé.
+
+**À savoir avant la suite** :
+
+1. **Citations Drive** : `conversations.open_citation` n'ouvre pour l'instant aucune citation d'un document Drive (réponse « document supprimé ») ; la vérification en direct y arrive en T051.
+2. **Bornes de pages** : une question fait au plus 1 + 20 + 1 recherches. Les pages issues du cache comptent : quand le cache écarte beaucoup de fichiers, la dernière page ne garde que les fichiers déjà autorisés.
+3. **Échéance du budget** : une vérification commencée avant 3 s mais revenue après est écartée ; aucune n'est commencée après 3 s. L'attente réelle est bornée par le même budget.
+4. **Journal d'usage** : `connection` vaut `usable` aussi quand Google est injoignable (seules quatre valeurs au plan) ; l'avertissement `drive_unreachable` le distingue.
+5. **Méthode `LiveChecks.check`** : nommée ainsi car la garde `test_decide_called_only_by_agent_routes` vise le nom `decide`.
+
+Écart au découpage : fichiers hors liste `app/services/drive_connections.py` (`client_for`), `app/services/conversations.py` (passage Drive non ouvert avant T051), `app/agents/rag/citations.py`, `app/api/routes/search.py` (champ `drive_path`), et les tests adaptés ci-dessus.

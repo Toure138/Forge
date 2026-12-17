@@ -76,7 +76,7 @@ from app.drive.transport import GoogleOnlyTransport
 from app.ingestion import drive_fetch, jobs, local_models
 from app.ingestion.chunker import ChunkDraft, chunk
 from app.ingestion.drive_schedule import retry_delay
-from app.ingestion.drive_sync import ContentAccess, DriveSync
+from app.ingestion.drive_sync import ContentAccess, DriveSync, purge_due
 from app.ingestion.embedder import Embedder, EmbeddingUnavailable, TokenCounter, model_dir
 from app.ingestion.embedding_service import EmbeddingClient
 from app.ingestion.reader import DocumentReader, ParsedDocument, ReadError, ReadLimits
@@ -273,6 +273,7 @@ class Worker:
             else None
         )
         self._drive_unavailable_logged = False
+        self._purged_at: datetime | None = None
 
     async def run(self, *, stop: Callable[[], bool] = lambda: False) -> None:
         """Process jobs until `stop()` is true; wait `poll_seconds` when nothing was claimed. The
@@ -320,8 +321,10 @@ class Worker:
         return True
 
     async def sync_one(self) -> bool:
-        """Synchronize one due Drive folder (`drive_sync`). False when there is none, or when
-        Drive is not available on this installation (FR-6), which is logged once."""
+        """Synchronize one due Drive folder (`drive_sync`). False when there is none. When Drive is
+        not available on this installation (FR-6), which is logged once, nothing is synchronized,
+        but the mounts suspended for too long are still purged (FR-17), every `SWEEP_EVERY`: a
+        purge asks Google nothing."""
         if self.drive is not None:
             return await self.drive.sync_one()
         if not self._drive_unavailable_logged:
@@ -329,7 +332,11 @@ class Worker:
             log_drive_event(
                 "drive_unavailable", configuration=self.settings.drive_configuration_issue()
             )
-        return False
+        now = self.clock.now()
+        if self._purged_at is not None and now - self._purged_at < SWEEP_EVERY:
+            return False
+        self._purged_at = now
+        return await purge_due(self.engine, self.settings, self.clock) > 0
 
     async def aclose(self) -> None:
         """Stop the reading child, if any, and close the connections to Google (the worker

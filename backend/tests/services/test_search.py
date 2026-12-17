@@ -19,13 +19,16 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
 
+import pytest
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.agents.rag.citations import short_id, verify_citations
 from app.db.context import RequestDb
+from app.ingestion.drive_mirror import copied_shares
 from app.services import search
 from tests.conftest import RequestDbFactory
-from tests.factories import Block, KnowledgeBase, Person, World
+from tests.factories import Block, KnowledgeBase, Mount, Person, SeededFile, World
 from tests.fakes.embedder import DIMENSION, FakeEmbedder
 
 MODEL = "fake-embedder@1"
@@ -344,3 +347,227 @@ async def test_iterative_scan_set_in_transaction(
     assert before != "strict_order"
     assert during == "strict_order"
     assert after != "strict_order"
+
+
+# --- spec 006, T043: the Drive documents, filtered before anything leaves the database ---
+
+READER = "eve@acme.example"
+
+
+def drive_document(
+    world: World,
+    mount: Mount,
+    name: str,
+    *texts: str,
+    permissions: Any = (),
+    path: Sequence[str] | None = None,
+) -> tuple[str, uuid.UUID]:
+    """An indexed file of `mount`, its rights copied from `permissions` as the worker copies them
+    (None: the holder cannot see them). Returns its Drive identifier and its document."""
+    (item,) = world.seed_drive_documents(mount, SeededFile(name, blocks=texts))
+    shares = copied_shares(None if permissions is None else list(permissions))
+    world.worker_execute(
+        mount.knowledge_base.organization_id,
+        "UPDATE drive_items SET acl_emails = %s, acl_uncertain = %s, path = %s WHERE id = %s",
+        list(shares.emails),
+        shares.uncertain,
+        list(path or (mount.folder_name,)),
+        item.item_id,
+    )
+    assert item.document_id is not None
+    return item.file_id, item.document_id
+
+
+def shared_with(email: str) -> dict[str, str]:
+    return {"type": "user", "emailAddress": email, "role": "reader"}
+
+
+async def search_as(
+    factory: RequestDbFactory, person: Person, kb: KnowledgeBase, *args: Any, **kwargs: Any
+) -> list[search.Passage]:
+    async with factory() as db:
+        await as_user(db, person, kb.organization_id)
+        return await search.search(db, person.id, [kb.id], *args, **kwargs)
+
+
+SHARES: dict[str, tuple[Any, bool]] = {
+    "nomme": ([shared_with("carole@acme.example"), shared_with("Eve@ACME.example")], True),
+    "groupe": ([{"type": "group", "emailAddress": "juridique@acme.example"}], True),
+    "domaine": ([{"type": "domain", "domain": "acme.example"}], True),
+    "lien": ([{"type": "anyone"}], True),
+    "incomplet": (None, True),
+    "autre_personne": ([shared_with("carole@acme.example")], False),
+}
+
+
+@pytest.mark.parametrize("case", SHARES)
+async def test_prefilter_keeps_named_or_uncertain_drive_files(
+    drive_world: World, request_db_factory: RequestDbFactory, case: str
+) -> None:
+    """FR-37: a Drive passage stays a candidate when the copied rights name the reader, or cannot
+    tell that they leave them out; never when they name others only. `still_citable` applies the
+    same rule, and keeps only the files that were allowed for this message."""
+    world = drive_world
+    permissions, kept = SHARES[case]
+    mount = world.mount(world.contrats, world.drive.shared_folder, world.carole)
+    file_id, _ = drive_document(world, mount, "a.pdf", "Clause", permissions=permissions)
+    vector = FakeEmbedder().embed_query("Clause")
+    reader = search.DriveReader(READER)
+
+    found = await search_as(
+        request_db_factory, world.eve, world.contrats, vector, MODEL, 10, drive=reader
+    )
+
+    assert [p.drive_file_id for p in found] == ([file_id] if kept else [])
+    (chunk,) = world.query(world.acme, "SELECT id FROM chunks")
+    async with request_db_factory() as db:
+        await as_user(db, world.eve, world.acme)
+
+        async def citable(**kwargs: Any) -> set[uuid.UUID]:
+            return await search.still_citable(db, world.eve.id, [chunk["id"]], **kwargs)
+
+        assert await citable(drive=reader, allowed_files={file_id}) == (
+            {chunk["id"]} if kept else set()
+        )
+        assert await citable(drive=reader, allowed_files={"1AnotherFileId"}) == set()
+        assert await citable(drive=reader) == set()
+        assert await citable(allowed_files={file_id}) == set()
+
+
+async def test_no_drive_passage_without_a_reader(
+    drive_world: World, request_db_factory: RequestDbFactory
+) -> None:
+    """FR-39: without a usable connection, which is the default of `search`, no Drive passage comes
+    out, whatever its rights; the uploaded documents do."""
+    world = drive_world
+    uploaded = world.indexed_document(world.contrats, ["Clause"])
+    mount = world.mount(world.contrats, world.drive.shared_folder, world.carole)
+    for name, permissions in (("a.pdf", [shared_with(READER)]), ("b.pdf", [{"type": "anyone"}])):
+        drive_document(world, mount, name, "Clause", permissions=permissions)
+    vector = FakeEmbedder().embed_query("Clause")
+
+    for options in ({}, {"drive": None}, {"drive": None, "allowed_files": {"1AnyFileAtAll"}}):
+        found = await search_as(
+            request_db_factory, world.eve, world.contrats, vector, MODEL, 10, **options
+        )
+        assert [p.chunk_id for p in found] == list(uploaded.chunks)
+
+
+async def test_prefilter_runs_inside_the_sql(
+    drive_world: World, request_db_factory: RequestDbFactory
+) -> None:
+    """Constitution XI, FR-37: the file that is not shared with Eve is exactly on the question, and
+    she asks for ONE passage: she gets the next one, so the file was dropped before the limit, in
+    the query. One statement, every value bound, and nothing of the file in what comes back."""
+    world = drive_world
+    question = "Quel montant ?"
+    embedder = FakeEmbedder(
+        overrides={
+            question: unit((0, 1.0)),
+            "SECRET": unit((0, 1.0)),
+            "Autorisé": unit((0, 1.0), (1, 1.0)),
+        }
+    )
+    world.embedder = embedder
+    mount = world.mount(world.contrats, world.drive.shared_folder, world.carole)
+    drive_document(
+        world, mount, "Avenant.pdf", "SECRET", permissions=[shared_with("carole@acme.example")]
+    )
+    _, allowed = drive_document(
+        world, mount, "Cadre.pdf", "Autorisé", permissions=[shared_with(READER)]
+    )
+
+    async with request_db_factory() as db:
+        await as_user(db, world.eve, world.acme)
+        with statements(db.connection) as seen:
+            found = await search.search(
+                db,
+                world.eve.id,
+                [world.contrats.id],
+                embedder.embed_query(question),
+                MODEL,
+                1,
+                drive=search.DriveReader(READER),
+            )
+
+    assert [p.document_id for p in found] == [allowed]
+    assert len(seen) == 2
+    sql, parameters = seen[1]
+    assert "drive_items" in sql and "acl_emails" in sql and "acl_uncertain" in sql
+    assert READER not in sql and READER in _values(parameters)
+
+
+async def test_prefilter_never_replaces_the_membership(
+    drive_world: World, request_db_factory: RequestDbFactory
+) -> None:
+    """FR-35: the rights of Drive alone give nothing: Eve is named by a file of « RH », and by one
+    of « Ventes » (Globex), bases she is not a member of."""
+    world = drive_world
+    vector = FakeEmbedder().embed_query("Clause")
+    for kb, person in ((world.rh, world.alice), (world.ventes, world.gina)):
+        mount = world.mount(kb, world.drive.shared_folder, person)
+        drive_document(world, mount, "a.pdf", "Clause", permissions=[shared_with(READER)])
+    async with request_db_factory() as db:
+        await as_user(db, world.eve, world.acme)
+        bases = [world.rh.id, world.ventes.id, world.contrats.id]
+        reader = search.DriveReader(READER)
+        assert await search.search(db, world.eve.id, bases, vector, MODEL, 10, drive=reader) == []
+
+
+async def test_uploaded_documents_are_unchanged(
+    drive_world: World, request_db_factory: RequestDbFactory
+) -> None:
+    """The uploaded documents do not depend on Drive: same passages, order and scores, with or
+    without a reader, with files left out or not, and next to Drive documents."""
+    world = drive_world
+    for i, words in enumerate(("Clause de préavis", "Clause", "Autre texte")):
+        world.indexed_document(world.contrats, [words], name=f"{i}.pdf")
+    vector = FakeEmbedder().embed_query("Clause de préavis")
+
+    async def found(**options: Any) -> list[search.Passage]:
+        return await search_as(
+            request_db_factory, world.eve, world.contrats, vector, MODEL, 10, **options
+        )
+
+    before = await found()
+    assert len(before) == 3
+    assert {(p.drive_file_id, p.drive_path) for p in before} == {(None, None)}
+    mount = world.mount(world.contrats, world.drive.shared_folder, world.carole)
+    file_id, _ = drive_document(world, mount, "d.pdf", "Clause", permissions=None)
+    reader = search.DriveReader(READER)
+    assert await found() == before
+    assert await found(drive=reader, excluded_files={file_id}) == before
+    assert await found(drive=reader, allowed_files=set()) == before
+    with_drive = await found(drive=reader)
+    assert [p for p in with_drive if p.drive_file_id is None] == before
+    assert len(with_drive) == 4
+    chunks = [p.chunk_id for p in before]
+    async with request_db_factory() as db:
+        await as_user(db, world.eve, world.acme)
+        assert await search.still_citable(db, world.eve.id, chunks) == set(chunks)
+
+
+async def test_drive_path_is_returned(
+    drive_world: World, request_db_factory: RequestDbFactory
+) -> None:
+    """FR-52: the address of a Drive passage has its path in the mounted folder, the name of the
+    folder included; the citation carries it."""
+    world = drive_world
+    mount = world.mount(world.contrats, world.drive.shared_folder, world.carole)
+    path = [mount.folder_name, "Archives", "<b>2024</b>"]
+    drive_document(world, mount, "a.pdf", "Clause", permissions=None, path=path)
+    vector = FakeEmbedder().embed_query("Clause")
+    (passage,) = await search_as(
+        request_db_factory,
+        world.eve,
+        world.contrats,
+        vector,
+        MODEL,
+        10,
+        drive=search.DriveReader(READER),
+    )
+    assert passage.drive_path == path
+
+    draft = f"Clause [{short_id(passage.chunk_id)}]."
+    (citation,) = verify_citations(draft, [passage], {passage.chunk_id}).citations
+    assert citation.drive_path == path

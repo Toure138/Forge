@@ -53,6 +53,7 @@ from tests.ingestion.test_drive_sync import (
     items_of,
     read_contents,
     reconcile,
+    texts_found_by,
 )
 
 NOTHING = FakeReader({})
@@ -339,6 +340,7 @@ def test_replacement_never_mixes_versions(drive_world: World, fake_drive: FakeDr
     world = drive_world
     old, new = files.pdf(1), files.pdf(2)
     (item,) = private_folder(world, fake_drive, {"a.pdf": old})
+    fake_drive.share(item.id, user=world.eve.email)
     carole_mounts(world, world.drive.private_folder)
     texts = {
         old: [f"Ancienne clause {i}" for i in range(3)],
@@ -360,19 +362,14 @@ def test_replacement_never_mixes_versions(drive_world: World, fake_drive: FakeDr
         for content, lines in texts.items()
     }
     run_worker_until_idle(world, reader=FakeReader({sha256(old): parsed[old]}))
-    eve = world.client_as(world.eve, world.acme)
 
     def found() -> set[str]:
-        body = {"query": "clause", "knowledge_base_ids": [str(world.contrats.id)]}
-        response = eve.post("/api/knowledge-bases/search", json=body)
-        assert response.status_code == 200, response.text
-        return {hit["text"] for hit in response.json()["hits"]}
+        return texts_found_by(world, world.eve, "clause")
 
     versions = [found()]
     assert len(versions[0]) == 3 and "Ancienne" in "".join(versions[0])
     fake_drive.set_content(item.id, new)
     due_tomorrow(world)
-    eve = world.client_as(world.eve, world.acme)
     release = threading.Event()
     reader = FakeReader({sha256(new): blocked(release, parsed[new])})
     with worker_in_background(world, reader=reader):

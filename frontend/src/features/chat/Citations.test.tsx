@@ -25,6 +25,7 @@ const citation = (n: number, extra: Partial<Citation> = {}): Citation => ({
       : { location_kind: 'none', page_start: null, page_end: null, heading_path: [] },
   // The text the answer was built on: never shown, the server is asked again at each opening.
   text: `Texte de la réponse, passage ${n}.`,
+  drive_path: null,
   ...extra,
 })
 

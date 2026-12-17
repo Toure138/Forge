@@ -313,6 +313,9 @@ async def _passage_now(db: RequestDb, reference: dict[str, Any]) -> Any:
         .where(c.c.knowledge_base_id == UUID(reference["knowledge_base_id"]))
         .where(c.c.organization_id == organization_id)
         .where(d.c.status == "indexed")
+        # Spec 006: a Drive passage needs the rights of Drive too (FR-48). Until they are checked
+        # here (T051), it is not opened.
+        .where(d.c.drive_item_id.is_(None))
     )
     return (await db.connection.execute(statement)).one_or_none()
 
@@ -354,6 +357,7 @@ async def open_citation(
                 }
             ),
             text=passage.text,
+            drive_path=None,
         ),
     )
 

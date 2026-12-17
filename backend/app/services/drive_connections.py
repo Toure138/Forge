@@ -524,6 +524,19 @@ class DriveConnections:
             await self._to_be_renewed(principal, connection)
             raise
 
+    def client_for(
+        self, access_token: str, *, user_id: UUID, organization_id: UUID | None = None
+    ) -> DriveClient:
+        """A client on `access_token`, which `access_token()` gave for this person's own
+        connection."""
+        return DriveClient(
+            self._http,
+            access_token,
+            timeout=self._settings.drive_request_timeout_seconds,
+            organization_id=organization_id,
+            user_id=user_id,
+        )
+
     async def _to_be_renewed(self, principal: Principal, connection: Connection) -> None:
         async with user_transaction(self._engine, principal) as db:
             changed = await mark_reconnect_required(

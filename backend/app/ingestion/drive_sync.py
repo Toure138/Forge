@@ -321,6 +321,100 @@ class _Lease:
                 pass
 
 
+async def claim_mount(engine: AsyncEngine, settings: Settings, clock: Clock) -> ClaimedMount | None:
+    """The mount due the longest, its lease taken: identifiers only, no context."""
+    async with engine.begin() as connection:
+        row = (
+            await connection.execute(
+                _CLAIM, {"now": clock.now(), "lease_seconds": settings.drive_sync_lease_seconds}
+            )
+        ).one_or_none()
+    if row is None:
+        return None
+    return ClaimedMount(row.mount_id, row.organization_id, row.lease_token, row.purpose)
+
+
+async def _lease_of(
+    engine: AsyncEngine, claimed: ClaimedMount, settings: Settings, clock: Clock
+) -> tuple[_Mount, _Lease] | None:
+    async with worker_transaction(engine, claimed.organization_id) as db:
+        mount = await _read_mount(db, claimed.mount_id)
+    if mount is None:
+        return None
+    lease = _Lease(
+        engine, mount, claimed.lease_token, clock=clock, seconds=settings.drive_sync_lease_seconds
+    )
+    return mount, lease
+
+
+async def _purge(mount: _Mount, lease: _Lease, clock: Clock) -> None:
+    """Step 9 (FR-17): suspended for too long, the mount leaves the base for good with its
+    documents, their passages and their jobs. Whether it still has to is read again in the
+    transaction that deletes, which holds the mount: a takeover comes before or after it. Google
+    is asked nothing."""
+    now = clock.now()
+    async with lease.write() as db:
+        current = await _read_mount(db, mount.id)
+        due = current is not None and current.purge_at is not None and current.purge_at <= now
+        if current is None or current.state != "suspended" or not due:
+            await _release(db, mount)
+            return
+        await drive_mirror.lock_documents(db, mount.scope)
+        counters = Counters()
+        await drive_mirror.remove(db, mount.scope, true(), "purged", counters, now=now)
+        await db.connection.execute(delete(_mounts).where(*_is_mount(mount)))
+        await audit.record_without_id(
+            db,
+            action="drive_mount.purged",
+            outcome="success",
+            now=now,
+            target_type="drive_mount",
+            target_id=str(mount.id),
+            details={
+                "knowledge_base_id": str(mount.knowledge_base_id),
+                "document_count": counters.deleted,
+            },
+        )
+    log_event("mount_purged", organization_id=mount.organization_id, mount_id=mount.id)
+
+
+async def _release(db: RequestDb, mount: _Mount) -> None:
+    await db.connection.execute(
+        update(_mounts)
+        .where(*_is_mount(mount))
+        .values(sync_lease_token=None, sync_lease_expires_at=None)
+    )
+
+
+async def purge_due(engine: AsyncEngine, settings: Settings, clock: Clock) -> int:
+    """Without Drive on this installation (FR-6), the purges still happen (FR-17): they ask Google
+    nothing. The mounts due are claimed one after the other; those to purge are purged, the others
+    are given back at the end, untouched (they wait for Drive). Returns how many were purged."""
+    purged = 0
+    to_give_back: list[tuple[_Mount, _Lease]] = []
+    try:
+        while (claimed := await claim_mount(engine, settings, clock)) is not None:
+            leased = await _lease_of(engine, claimed, settings, clock)
+            if leased is None:
+                continue
+            if claimed.purpose != "purge":
+                to_give_back.append(leased)
+                continue
+            try:
+                await _purge(*leased, clock)
+            except _LeaseLost:
+                continue
+            purged += 1
+    finally:
+        for mount, lease in to_give_back:
+            try:
+                async with lease.write() as db:
+                    await _release(db, mount)
+            except _LeaseLost:
+                pass
+    return purged
+
+
 class DriveSync:
     """The worker's side of Drive, when it is available (`Settings.drive_available`). `http` is
     an `httpx.AsyncClient` on `GoogleOnlyTransport`; the access tokens of the holders are kept in
@@ -348,21 +442,14 @@ class DriveSync:
         claimed = await self._claim()
         if claimed is None:
             return False
-        async with worker_transaction(self._engine, claimed.organization_id) as db:
-            mount = await _read_mount(db, claimed.mount_id)
-        if mount is None:
+        leased = await _lease_of(self._engine, claimed, self._settings, self._clock)
+        if leased is None:
             return True
-        lease = _Lease(
-            self._engine,
-            mount,
-            claimed.lease_token,
-            clock=self._clock,
-            seconds=self._settings.drive_sync_lease_seconds,
-        )
+        mount, lease = leased
         counters = Counters()
         try:
             if claimed.purpose == "purge":
-                await self._purge(mount, lease)
+                await _purge(mount, lease, self._clock)
             else:
                 log_event("sync_started", organization_id=mount.organization_id, mount_id=mount.id)
                 await self._synchronize(mount, lease, counters)
@@ -375,19 +462,7 @@ class DriveSync:
         return True
 
     async def _claim(self) -> ClaimedMount | None:
-        async with self._engine.begin() as connection:
-            row = (
-                await connection.execute(
-                    _CLAIM,
-                    {
-                        "now": self._clock.now(),
-                        "lease_seconds": self._settings.drive_sync_lease_seconds,
-                    },
-                )
-            ).one_or_none()
-        if row is None:
-            return None
-        return ClaimedMount(row.mount_id, row.organization_id, row.lease_token, row.purpose)
+        return await claim_mount(self._engine, self._settings, self._clock)
 
     async def _synchronize(self, mount: _Mount, lease: _Lease, counters: Counters) -> None:
         folder = await self._open(mount)
@@ -483,41 +558,6 @@ class DriveSync:
                 update(_mounts).where(*_is_mount(mount)).values(limit_reached=None)
             )
         return True
-
-    # --- the purge ---
-
-    async def _purge(self, mount: _Mount, lease: _Lease) -> None:
-        """Step 9 (FR-17): suspended for too long, the mount leaves the base for good with its
-        documents, their passages and their jobs. Whether it still has to is read again in the
-        transaction that deletes, which holds the mount: a takeover comes before or after it."""
-        now = self._clock.now()
-        async with lease.write() as db:
-            current = await _read_mount(db, mount.id)
-            due = current is not None and current.purge_at is not None and current.purge_at <= now
-            if current is None or current.state != "suspended" or not due:
-                await db.connection.execute(
-                    update(_mounts)
-                    .where(*_is_mount(mount))
-                    .values(sync_lease_token=None, sync_lease_expires_at=None)
-                )
-                return
-            await drive_mirror.lock_documents(db, mount.scope)
-            counters = Counters()
-            await drive_mirror.remove(db, mount.scope, true(), "purged", counters, now=now)
-            await db.connection.execute(delete(_mounts).where(*_is_mount(mount)))
-            await audit.record_without_id(
-                db,
-                action="drive_mount.purged",
-                outcome="success",
-                now=now,
-                target_type="drive_mount",
-                target_id=str(mount.id),
-                details={
-                    "knowledge_base_id": str(mount.knowledge_base_id),
-                    "document_count": counters.deleted,
-                },
-            )
-        log_event("mount_purged", organization_id=mount.organization_id, mount_id=mount.id)
 
     # --- the changes since the last synchronization ---
 

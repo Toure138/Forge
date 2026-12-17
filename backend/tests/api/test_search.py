@@ -161,6 +161,7 @@ def test_direct_search_ordered_with_address_and_score(kb_world: World) -> None:
             },
             "text": "Le préavis est de trois mois.",
             "embedding_model": "fake-embedder@1",
+            "drive_path": None,
         },
         {
             "rank": 2,
@@ -176,6 +177,7 @@ def test_direct_search_ordered_with_address_and_score(kb_world: World) -> None:
             },
             "text": "Le préavis peut être réduit.",
             "embedding_model": "fake-embedder@1",
+            "drive_path": None,
         },
         {
             "rank": 3,
@@ -191,6 +193,7 @@ def test_direct_search_ordered_with_address_and_score(kb_world: World) -> None:
             },
             "text": "Annexe sans rapport.",
             "embedding_model": "fake-embedder@1",
+            "drive_path": None,
         },
     ]
     scores = [hit["score"] for hit in hits]

@@ -149,6 +149,7 @@ def _citation(n: int, passage: "Passage") -> Citation:
             }
         ),
         text=passage.text,
+        drive_path=passage.drive_path,
     )
 
 

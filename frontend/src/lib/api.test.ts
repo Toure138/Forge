@@ -378,6 +378,7 @@ const CITATION: Citation = {
   knowledge_base_id: KB,
   address: { location_kind: 'page', page_start: 4, page_end: 4, heading_path: ['Article 9'] },
   text: 'Le contrat peut être résilié avec un préavis de trois mois.',
+  drive_path: null,
 }
 const HITS: SearchResults = {
   hits: [
@@ -391,6 +392,7 @@ const HITS: SearchResults = {
       address: CITATION.address,
       text: CITATION.text,
       embedding_model: 'bge-m3@abc',
+      drive_path: null,
     },
   ],
 }

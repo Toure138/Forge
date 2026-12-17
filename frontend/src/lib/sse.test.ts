@@ -32,6 +32,7 @@ const CITATION: Citation = {
   knowledge_base_id: '22222222-2222-4222-8222-222222222222',
   address: { location_kind: 'page', page_start: 4, page_end: 5, heading_path: ['Article 9'] },
   text: 'Préavis de trois mois.',
+  drive_path: null,
 }
 const METADATA = {
   thread_id: 't-1',
@@ -107,6 +108,7 @@ describe('RAG stream events', () => {
       ...CITATION,
       n: 4,
       address: { location_kind: 'sheet', page_start: 2, page_end: 2, heading_path: [] },
+      drive_path: ['Contrats partagés', 'Archives'],
     }
     const empty = { citations: [], message_id: MSG }
     const finals = [
@@ -162,6 +164,8 @@ describe('RAG stream events', () => {
       ev('final', { ...FINAL, citations: [{ ...CITATION, document_id: undefined }] }),
       ev('final', { ...FINAL, citations: [{ ...CITATION, knowledge_base_id: [] }] }),
       ev('final', { ...FINAL, citations: [{ ...CITATION, address: null }] }),
+      ev('final', { ...FINAL, citations: [{ ...CITATION, drive_path: 'Contrats' }] }),
+      ev('final', { ...FINAL, citations: [{ ...CITATION, drive_path: ['Contrats', 7] }] }),
       ev('final', {
         ...FINAL,
         citations: [{ ...CITATION, address: { ...CITATION.address, location_kind: 'line' } }],

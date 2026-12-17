@@ -542,6 +542,7 @@ def test_answer_with_citation(kb_world: World, mode: str) -> None:
                 "heading_path": stored["heading_path"],
             },
             "text": stored["text"],
+            "drive_path": None,
         }
     ]
     assert stored["text"] == PASSAGE and stored["heading_path"] == ["Article 9 Résiliation"]
@@ -1086,6 +1087,7 @@ def test_stream_event_order(kb_world: World) -> None:
                     "heading_path": stored["heading_path"],
                 },
                 "text": "Le préavis est de trois mois.",
+                "drive_path": None,
             }
         ],
         "message_id": str(answer["id"]),

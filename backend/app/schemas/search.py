@@ -81,6 +81,9 @@ class SearchHit(BaseModel):
     address: PassageAddress
     text: str  # exactly the stored passage
     embedding_model: str  # "<name>@<revision>" (FR-32)
+    # Of a Drive document (spec 006, FR-52): its path in the mounted folder, the name of the folder
+    # included, untrusted (plain text); null for an uploaded document.
+    drive_path: list[str] | None
 
 
 class SearchResults(BaseModel):
@@ -97,6 +100,7 @@ class Citation(BaseModel):
     knowledge_base_id: UUID
     address: PassageAddress
     text: str
+    drive_path: list[str] | None  # as in `SearchHit`
 
 
 CitationStatus = Literal["available", "document_deleted", "access_removed"]

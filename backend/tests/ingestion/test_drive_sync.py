@@ -6,6 +6,7 @@ Carole, Owner of « Contrats », can mount « Contrats partagés ». `world.sync
 due mounts without reading any content: their documents stay « pending ».
 """
 
+import asyncio
 import hashlib
 import logging
 from datetime import datetime, timedelta
@@ -14,13 +15,18 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy.pool import NullPool
 
+from app.core.aio import selector_loop_factory
+from app.db.context import request_transaction
 from app.ingestion import drive_mirror
 from app.ingestion.drive_mirror import Delete, Folder, Leave, Put
+from app.services import search
 from tests.api.test_documents_upload import DUPLICATE_NAME, upload
 from tests.api.test_drive_mounts import listed
+from tests.conftest import create_test_engine
 from tests.corpus.drive.generate_corpus import ACCOUNTS, LEGAL_GROUP, TRAPPED_NAMES
-from tests.factories import Mount, World
+from tests.factories import Mount, Person, World
 from tests.fakes import files
 from tests.fakes.drive import (
     DOCUMENT,
@@ -1077,3 +1083,59 @@ def test_delayed_status_shows_retry_at(drive_world: World, fake_drive: FakeDrive
     world.sync()
     (shown,) = listed(eve, world.contrats)
     assert (shown["status"], shown["retry_at"]) == ("up_to_date", None)
+
+
+# --- T043: what a person may find of the synchronized files ---
+
+
+def texts_found_by(world: World, person: Person, query: str) -> set[str]:
+    """The passages of « Contrats » that the search lets out for `person`, whose Drive account is
+    connected; before any live check."""
+
+    async def run() -> set[str]:
+        engine = create_test_engine(poolclass=NullPool)
+        try:
+            async with request_transaction(engine) as db:
+                await db.set_user(person.id, person.email)
+                await db.set_organization(world.acme)
+                vector = world.embedder.embed_query(query)
+                found = await search.search(
+                    db,
+                    person.id,
+                    [world.contrats.id],
+                    vector,
+                    world.embedder.model_id,
+                    20,
+                    drive=search.DriveReader(person.email),
+                )
+                return {passage.text for passage in found}
+        finally:
+            await engine.dispose()
+
+    with asyncio.Runner(loop_factory=selector_loop_factory) as runner:
+        return runner.run(run())
+
+
+def test_external_owner_file_is_indexed_under_intersection(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """AC-34: a file of the folder that belongs to an account outside Acme is indexed like the
+    others, and only comes out for whom it is shared with."""
+    world, folder = drive_world, drive_world.drive.private_folder
+    content = files.pdf(1)
+    note = fake_drive.add_file(
+        "Note partenaire.pdf", parent=folder.id, owner="ext@partenaire.example", content=content
+    )
+    mount = carole_mounts(world, folder)
+    reader = FakeReader({hashlib.sha256(content).hexdigest(): simple_document("Note externe")})
+    run_worker_until_idle(world, reader=reader)
+
+    assert documents_of(world, mount)[note.id]["status"] == "indexed"
+    assert texts_found_by(world, world.carole, "Note externe") == {"Note externe"}
+    assert texts_found_by(world, world.eve, "Note externe") == set()
+
+    due_tomorrow(world)
+    fake_drive.share(note.id, user=world.eve.email)
+    run_worker_until_idle(world, reader=reader)
+    assert texts_found_by(world, world.eve, "Note externe") == {"Note externe"}
+    assert len(reader.calls) == 1

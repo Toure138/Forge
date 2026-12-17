@@ -435,6 +435,7 @@ const CITATION_1: Citation = {
   knowledge_base_id: KB_RH.id,
   address: { location_kind: 'page', page_start: 4, page_end: 4, heading_path: ['Préavis'] },
   text: 'Le préavis de départ est de trois mois.',
+  drive_path: null,
 }
 const final = (extra: Record<string, unknown> = {}) =>
   ev('final', {

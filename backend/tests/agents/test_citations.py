@@ -59,6 +59,7 @@ def test_only_provided_citations_kept() -> None:
                 heading_path=["Article 9 Résiliation"],
             ),
             text=first.text,
+            drive_path=None,
         )
     ]
     assert result.citations_kept == 1

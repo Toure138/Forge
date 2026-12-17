@@ -345,3 +345,47 @@ def test_purge_is_checked_again_under_the_lease(
     assert "drive_mount.purged" not in actions(world)
     lease = world.mounts(world.acme)[mount.id]["sync_lease_token"]
     assert (lease is not None) == (meanwhile == "bail_perdu")
+
+
+def test_purge_happens_without_drive_configuration(
+    drive_world: World, fake_drive: FakeDrive, caplog: pytest.LogCaptureFixture
+) -> None:
+    """FR-17 (user's decision of 2026-12-17): the operator took the Drive configuration away; the
+    purge, which asks Google nothing, still happens, audited as usual. The other mounts are not
+    synchronized, and are left free."""
+    world = drive_world
+    caplog.set_level(logging.DEBUG)
+    fake_drive.share(world.drive.shared_folder.id, user=world.carole.email)
+    world.connect_drive(world.carole)
+    other = world.mount(world.contrats, world.drive.shared_folder, world.carole)
+    mount, indexed, waiting = suspended_for_30_days(world)
+    world.clock.advance(minutes=1)
+    purged = sorted(str(d) for d in (indexed.document_id, waiting.document_id))
+    # Due too, and before the purge: claimed, then given back untouched.
+    world.execute(
+        world.acme,
+        "UPDATE drive_mounts SET sync_requested_at = %s WHERE id = %s",
+        world.now - timedelta(days=40),
+        other.id,
+    )
+    before = world.mounts(world.acme)[other.id]
+
+    def no_google(request: Any) -> Any:
+        raise AssertionError("Google was asked without Drive configuration")
+
+    without_drive = {"drive_token_encryption_key": None, "drive_handler": no_google}
+    caplog.clear()
+    assert world.sync(**without_drive) == 1
+    assert world.sync(**without_drive) == 0  # no other sweep before ten minutes
+
+    assert set(world.mounts(world.acme)) == {other.id}
+    assert world.mounts(world.acme)[other.id] == before
+    audit = world.audit(world.acme)
+    (entry,) = (e for e in audit if e["action"] == "drive_mount.purged")
+    assert entry["details"] == {"knowledge_base_id": str(world.contrats.id), "document_count": 2}
+    deleted = [e["details"] for e in audit if e["action"] == "drive_document.deleted"]
+    assert deleted == [
+        {"document_id": document, "mount_id": str(mount.id), "reason": "purged"}
+        for document in purged
+    ]
+    assert "sync_started" not in " ".join(r.getMessage() for r in caplog.records)

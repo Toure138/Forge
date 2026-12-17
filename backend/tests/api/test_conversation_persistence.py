@@ -58,8 +58,10 @@ HEADING = "Article 12 Sortie"
 
 
 def reference(citation: dict[str, Any]) -> dict[str, Any]:
-    """What the memory keeps of a citation of the API: everything but its text and its name."""
-    return {key: value for key, value in citation.items() if key not in ("text", "document_name")}
+    """What the memory keeps of a citation of the API: everything but its text, its name and its
+    Drive path (spec 006: read again at each opening, like the name)."""
+    left_out = ("text", "document_name", "drive_path")
+    return {key: value for key, value in citation.items() if key not in left_out}
 
 
 def test_rag_memory_has_no_passage_text(kb_world: World) -> None:
