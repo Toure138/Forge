@@ -284,13 +284,16 @@ SPEC_001_003_AUDIT_ACTIONS = {
     "models.rules_updated",
     "agent.run",
 }
-# Spec 006, plan « Journaux » (FR-56): the actions the API writes (phase 7).
+# Spec 006, plan « Journaux » (FR-56): the actions the API writes (phase 7), then
+# those of the worker (phase 8).
 DRIVE_AUDIT_ACTIONS = {
     "drive_mount.created",
     "drive_mount.deleted",
     "drive_mount.suspended",
     "drive_mount.taken_over",
     "drive_mount.sync_requested",
+    "drive_mount.resumed",
+    "drive_mount.sync_completed",
     "drive_document.deleted",
 }
 

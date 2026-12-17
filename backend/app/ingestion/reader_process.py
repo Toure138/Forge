@@ -17,6 +17,9 @@ exhausts the reader costs one child, never the worker nor the API.
 - A request holds the path of the original (named by its id: never the document's name), its media
   type and the limits. The child runs `precheck` (`archive_limits`) **before** the reader, whatever
   the reader (FR-26: a bomb is never given to Docling).
+- `strip_annotations` (spec 006, FR-34), for the export of a native Google file only: after the
+  prechecks, the child rewrites the staged copy without its comments and suggestions
+  (`ooxml_annotations`), so that the reader never sees them.
 - The answer is **JSON**, bounded (`RESPONSE_MAX_BYTES`) and checked field by field: the child reads
   untrusted documents, so the parent never unpickles anything it sends. An unexpected exception of
   the reader goes back as its class name and its stack frames (module, function, line), never its
@@ -52,6 +55,7 @@ from pathlib import Path
 from typing import Any, Final, cast, get_args
 
 from app.core.clock import Clock
+from app.ingestion import ooxml_annotations
 from app.ingestion.archive_limits import precheck
 from app.ingestion.reader import Block, DocumentReader, ParsedDocument, ReadError, ReadLimits
 from app.schemas.documents import MediaType
@@ -110,11 +114,19 @@ class NetworkBlocked(ConnectionRefusedError):
 
 
 def checked_read(
-    reader: DocumentReader, path: Path, media_type: MediaType, limits: ReadLimits
+    reader: DocumentReader,
+    path: Path,
+    media_type: MediaType,
+    limits: ReadLimits,
+    *,
+    strip_annotations: bool = False,
 ) -> ParsedDocument:
     """The prechecks (`archive_limits.precheck`: bombs, passwords, pages), then the reader. Used by
-    the child and by the worker's inline runner: no reader ever sees a document that fails them."""
+    the child and by the worker's inline runner: no reader ever sees a document that fails them.
+    `strip_annotations` rewrites the file at `path` in between: never for an original."""
     precheck(path, media_type, limits)
+    if strip_annotations:
+        path.write_bytes(ooxml_annotations.strip(path.read_bytes()))
     return reader.read(path, media_type, limits)
 
 
@@ -294,7 +306,13 @@ def _serve_one(
             raise load_failure
         assert reader is not None
         limits = ReadLimits(**request["limits"])
-        parsed = checked_read(reader, Path(request["path"]), request["media_type"], limits)
+        parsed = checked_read(
+            reader,
+            Path(request["path"]),
+            request["media_type"],
+            limits,
+            strip_annotations=request["strip_annotations"] is True,
+        )
     except ReadError as error:
         reply: dict[str, object] = {"kind": "read_error", "reason": error.reason}
     except Exception as exc:  # the reader's bug, or a resource exhausted (MemoryError)
@@ -441,8 +459,15 @@ class ReaderProcess:
         child = self._child
         return None if child is None else child.pid
 
-    def read(self, path: Path, media_type: MediaType, limits: ReadLimits) -> ParsedDocument:
-        """Read the original at `path` in the child (started if needed). Raises `ReadError` (closed
+    def read(
+        self,
+        path: Path,
+        media_type: MediaType,
+        limits: ReadLimits,
+        *,
+        strip_annotations: bool = False,
+    ) -> ParsedDocument:
+        """Read the file at `path` in the child (started if needed). Raises `ReadError` (closed
         reason), `ReaderFailed` (the reader's exception) or `ReaderCrashed`; after the last two the
         child is replaced."""
         if media_type not in _MEDIA_TYPES:
@@ -456,6 +481,7 @@ class ReaderProcess:
                     "max_uncompressed_bytes": limits.max_uncompressed_bytes,
                     "max_archive_entries": limits.max_archive_entries,
                 },
+                "strip_annotations": strip_annotations,
             }
         )
         child = self._current_child()

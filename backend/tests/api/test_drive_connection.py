@@ -22,7 +22,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.drive.oauth import RefusalReason
 from app.schemas.drive import DriveCallbackResult
-from app.services import drive_suspensions
+from app.services import drive_suspensions, organizations
 from app.services.drive_connections import REFUSAL_RESULTS
 from tests.conftest import TEST_BASE_URL
 from tests.db.conftest import insert, set_context
@@ -783,20 +783,63 @@ def test_disconnect_survives_a_suspension_that_fails(
     assert len(fake_google.revocation_requests) == 1
 
 
-def test_reconnecting_meanwhile_keeps_the_mounts(
+def test_mounts_are_suspended_before_google_is_asked_to_revoke(
     drive_world: World, fake_google: FakeGoogle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-9, FR-17: Google may take its whole time limit to answer the revocation: the token is
+    already destroyed, the mounts suspended and the access checks deleted, all committed, and no
+    pooled connection is held meanwhile."""
+    world = drive_world
+    acme, globex = carole_in_both_organizations(world)
+    clients: list[TestClient] = []
+    seen: list[dict[str, Any]] = []
+    answer = fake_google.handler
+
+    def probe(request: httpx.Request) -> httpx.Response:
+        seen.append(
+            {
+                "path": request.url.path,
+                "held": clients[0].app.state.engine.pool.checkedout(),  # type: ignore[attr-defined]
+                "connections": len(connection_rows(world, world.carole)),
+                "mounts": [
+                    world.mounts(world.acme)[acme.id]["state"],
+                    world.mounts(world.globex)[globex.id]["state"],
+                ],
+                "checks": [
+                    checks_of(world, org, world.carole) for org in (world.acme, world.globex)
+                ],
+            }
+        )
+        return answer(request)
+
+    monkeypatch.setattr(fake_google, "handler", probe)
+    clients.append(world.client_as(world.carole, world.acme))
+    assert clients[0].delete("/api/drive/connection").status_code == 204
+    assert seen == [
+        {
+            "path": "/revoke",
+            "held": 0,
+            "connections": 0,
+            "mounts": ["suspended", "suspended"],
+            "checks": [0, 0],
+        }
+    ]
+
+
+def test_reconnecting_meanwhile_keeps_the_mounts(
+    drive_world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Carole has connected again in another window before her mounts are suspended: they have a
     usable holder, nothing is suspended."""
     world = drive_world
     acme, globex = carole_in_both_organizations(world)
-    answer = fake_google.handler
+    list_mine = organizations.list_mine
 
-    def reconnect_then_answer(request: httpx.Request) -> httpx.Response:
+    async def reconnect_then_list(db: Any) -> Any:
         world.connect_drive(world.carole)
-        return answer(request)
+        return await list_mine(db)
 
-    monkeypatch.setattr(fake_google, "handler", reconnect_then_answer)
+    monkeypatch.setattr(organizations, "list_mine", reconnect_then_list)
     carole = world.client_as(world.carole, world.acme)
     assert carole.delete("/api/drive/connection").status_code == 204
     assert world.mounts(world.acme)[acme.id]["state"] == "active"

@@ -26,6 +26,11 @@ original is removed if the deletion could not remove it (file in use). Any unexp
 gives the job back (`attempts` grows at every claim, up to the limit); a crashed child is
 `reader_crashed`.
 
+Spec 006: the content of a Drive document is not stored; it is fetched first, with the token of
+the holder of its mount (`drive_sync.content_client`, `drive_fetch`), read from the staging area
+like an original, and its copy removed whatever happens. When no content waits, the worker
+synchronizes one due mount (`drive_sync`). Drive and its network are never in the reading child.
+
 The platform log `forge.ingestion` has closed fields (identifiers, codes, counters, the class
 name of an exception and its stack frames as `module:function:line`): never a document name, a
 path, a passage text, an exception message nor a variable's value (the message of a reader's
@@ -47,14 +52,15 @@ import itertools
 import logging
 import os
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Final, Literal, TypeVar
+from typing import Any, Final, Literal, TypeVar
 from uuid import UUID
 
 import anyio
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -64,8 +70,12 @@ from app.core.config import Settings, get_settings
 from app.db import tables
 from app.db.context import worker_transaction
 from app.db.engine import create_engine
-from app.ingestion import jobs, local_models
+from app.drive.client import DriveError, is_refusal
+from app.drive.log import log_event as log_drive_event
+from app.drive.transport import GoogleOnlyTransport
+from app.ingestion import drive_fetch, jobs, local_models
 from app.ingestion.chunker import ChunkDraft, chunk
+from app.ingestion.drive_sync import RETRY_DELAY, DriveSync
 from app.ingestion.embedder import Embedder, EmbeddingUnavailable, TokenCounter, model_dir
 from app.ingestion.embedding_service import EmbeddingClient
 from app.ingestion.reader import DocumentReader, ParsedDocument, ReadError, ReadLimits
@@ -96,6 +106,11 @@ IngestionEvent = Literal[
     "timeout",
     "loop_error",
     "orphan_removed",
+    # Spec 006: a Drive file whose content is refused (the file is ignored), is the one already
+    # indexed, or cannot be read for now.
+    "content_refused",
+    "unchanged",
+    "put_off",
 ]
 
 LEASE_RENEW_SECONDS: Final = 30
@@ -160,6 +175,14 @@ class _DeadlineExceeded(Exception):
     """A reading or an embedding batch took longer than allowed (injected clock)."""
 
 
+class _PutOff(Exception):
+    """The content of a Drive document cannot be fetched before `until`."""
+
+    def __init__(self, until: datetime) -> None:
+        super().__init__()
+        self.until = until
+
+
 class _MalformedVectors(Exception):
     """The embedder returned a wrong number of vectors, or vectors of a wrong dimension."""
 
@@ -200,9 +223,11 @@ class Worker:
         runner: Runner = "process",
         poll_seconds: float | None = None,
         tick_seconds: float = TICK_SECONDS,
+        drive_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         """`runner="process"` reads in a child built from `reader`, a `ReaderFactory`;
-        `runner="inline"` (tests) calls `reader`, a `DocumentReader`, in a thread."""
+        `runner="inline"` (tests) calls `reader`, a `DocumentReader`, in a thread.
+        `drive_transport` (tests): what sends the requests to Google instead of the network."""
         self.reader_process: ReaderProcess | None = None
         if runner == "process":
             if not isinstance(reader, ReaderFactory):
@@ -214,9 +239,8 @@ class Worker:
                 idle_seconds=settings.reader_idle_seconds,
                 poll_seconds=tick_seconds,
             )
-            self._read: Callable[[Path, MediaType, ReadLimits], ParsedDocument] = (
-                self.reader_process.read
-            )
+            # (path, media type, limits), and `strip_annotations` for an export of Drive.
+            self._read: Callable[..., ParsedDocument] = self.reader_process.read
         elif runner == "inline":
             if isinstance(reader, ReaderFactory):
                 raise TypeError("the inline runner needs a DocumentReader")
@@ -235,6 +259,17 @@ class Worker:
         )
         self.tick_seconds = tick_seconds
         self.limits = ReadLimits.from_settings(settings)
+        # Spec 006: the only part of the worker that talks to Google, and to Google only.
+        self._drive_http = httpx.AsyncClient(
+            transport=GoogleOnlyTransport(drive_transport),
+            timeout=httpx.Timeout(settings.drive_request_timeout_seconds),
+        )
+        self.drive = (
+            DriveSync(engine, settings, self._drive_http, clock)
+            if settings.drive_available()
+            else None
+        )
+        self._drive_unavailable_logged = False
 
     async def run(self, *, stop: Callable[[], bool] = lambda: False) -> None:
         """Process jobs until `stop()` is true; wait `poll_seconds` when nothing was claimed. The
@@ -247,6 +282,9 @@ class Worker:
                 if swept_at is None or now - swept_at >= SWEEP_EVERY:
                     swept_at = now
                     await sweep_orphans(self.engine, self.store, now=now)
+                    await anyio.to_thread.run_sync(
+                        partial(drive_fetch.sweep_staging, self.store.staging, now=now)
+                    )
                 worked = await self.process_one()
             except Exception as exc:
                 log_event(
@@ -260,8 +298,9 @@ class Worker:
                 await anyio.sleep(self.poll_seconds)
 
     async def process_one(self) -> bool:
-        """Claim and process one job. False when nothing was claimed (service unavailable, or no
-        free job); the reading child is then stopped if it has been idle long enough."""
+        """Claim and process one job or, when none could be claimed (service unavailable, or no
+        free job), synchronize one Drive folder: the contents waiting come first. Without a job,
+        the reading child is stopped if it has been idle long enough. False: nothing to do."""
         job = None
         if await anyio.to_thread.run_sync(self.embedder.available):
             job = await jobs.claim(
@@ -273,12 +312,26 @@ class Worker:
         if job is None:
             if self.reader_process is not None:
                 await anyio.to_thread.run_sync(self.reader_process.stop_if_idle, self.clock.now())
-            return False
+            return await self.sync_one()
         await self._process(job)
         return True
 
+    async def sync_one(self) -> bool:
+        """Synchronize one due Drive folder (`drive_sync`). False when there is none, or when
+        Drive is not available on this installation (FR-6), which is logged once."""
+        if self.drive is not None:
+            return await self.drive.sync_one()
+        if not self._drive_unavailable_logged:
+            self._drive_unavailable_logged = True
+            log_drive_event(
+                "drive_unavailable", configuration=self.settings.drive_configuration_issue()
+            )
+        return False
+
     async def aclose(self) -> None:
-        """Stop the reading child, if any (the worker stops)."""
+        """Stop the reading child, if any, and close the connections to Google (the worker
+        stops)."""
+        await self._drive_http.aclose()
         if self.reader_process is not None:
             await anyio.to_thread.run_sync(self.reader_process.close)
 
@@ -303,7 +356,14 @@ class Worker:
             return
         media_type = started.media_type
         try:
-            await self._index(job, media_type, begun)
+            if started.drive is None:
+                original = self.store.path_for(job.organization_id, job.document_id)
+                await self._index(job, _Lease(self, job), media_type, begun, original)
+            else:
+                await self._index_from_drive(job, media_type, begun, started.drive)
+        except _PutOff as later:
+            await jobs.put_off(self.engine, job, later.until, now=self.clock.now())
+            _log("put_off", job, media_type=media_type)
         except _Abandoned as abandoned:
             await self._abandon(job, abandoned.outcome, media_type)
         except ReaderCrashed:
@@ -325,18 +385,98 @@ class Worker:
                 stack=exc.frames if isinstance(exc, ReaderFailed) else stack_frames(exc),
             )
 
-    async def _index(self, job: jobs.ClaimedJob, media_type: MediaType, begun: datetime) -> None:
+    async def _index_from_drive(
+        self, job: jobs.ClaimedJob, media_type: MediaType, begun: datetime, source: jobs.DriveSource
+    ) -> None:
+        """Fetch the content of a Drive document, then index it like an original. Its copy never
+        outlives this call (FR-49). Nothing is fetched unless the mount is active and its holder
+        may still write to the base (FR-17); a failure of Google consumes no attempt (FR-28)."""
+        if self.drive is None:
+            raise _PutOff(begun + RETRY_DELAY)
         lease = _Lease(self, job)
+        path = drive_fetch.staging_path(
+            self.store.staging, job.organization_id, job.document_id, media_type
+        )
+        client = None
         try:
-            parsed = await self._read_document(job, lease, media_type)
+            client = await self.drive.content_client(job.organization_id, source.mount_id)
+            if client is None:
+                raise _Abandoned("document_deleted")
+            if isinstance(client, datetime):
+                raise _PutOff(client)
+            content = await self._while_leased(
+                lease,
+                drive_fetch.fetch(
+                    client,
+                    source,
+                    path,
+                    media_type,
+                    max_bytes=self.settings.upload_max_file_bytes,
+                    max_archive_entries=self.settings.read_max_archive_entries,
+                ),
+            )
+            if content.fingerprint is not None and (
+                content.fingerprint == source.indexed_fingerprint
+            ):
+                outcome = await jobs.unchanged(self.engine, job, source, now=self.clock.now())
+                if outcome != "written":
+                    raise _Abandoned(outcome)
+                _log("unchanged", job, media_type=media_type)
+                return
+            await self._index(job, lease, media_type, begun, path, content)
+        except ReadError as error:  # an export whose directory cannot be trusted
+            await self._fail(job, media_type, error.reason, source)
+        except drive_fetch.ContentRefused as refused:
+            refusal = await jobs.refuse(
+                self.engine, job, source, refused.reason, now=self.clock.now()
+            )
+            if refusal in ("document_deleted", "lease_lost"):
+                raise _Abandoned(refusal) from None
+            _log("content_refused", job, media_type=media_type)
+        except DriveError as error:
+            if is_refusal(error):  # this file, not Google: retried, then in error
+                raise
+            if error.http_status == 401 and client is not None and not isinstance(client, datetime):
+                self.drive.forget_token(client)
+            raise _PutOff(self.clock.now() + RETRY_DELAY) from None
+        finally:
+            await anyio.to_thread.run_sync(drive_fetch.discard, path)
+
+    async def _while_leased(self, lease: _Lease, work: Coroutine[Any, Any, T]) -> T:
+        """Await `work`, renewing the lease meanwhile. A deletion or a lost lease (`_Abandoned`)
+        cancels it."""
+        task = asyncio.ensure_future(work)
+        try:
+            while not (await asyncio.wait({task}, timeout=self.tick_seconds))[0]:
+                await lease.keep_alive()
+            return task.result()
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def _index(
+        self,
+        job: jobs.ClaimedJob,
+        lease: _Lease,
+        media_type: MediaType,
+        begun: datetime,
+        path: Path,
+        content: jobs.DriveContent | None = None,
+    ) -> None:
+        source = None if content is None else content.source
+        exported = content is not None and content.fingerprint is not None
+        read = partial(self._read, strip_annotations=True) if exported else self._read
+        try:
+            parsed = await self._read_document(job, lease, media_type, path, read)
         except ReadError as error:
-            await self._fail(job, media_type, error.reason)
+            await self._fail(job, media_type, error.reason, source)
             return
         except _DeadlineExceeded:
-            await self._fail(job, media_type, "timeout")
+            await self._fail(job, media_type, "timeout", source)
             return
         if parsed.page_count > self.settings.read_max_pages:
-            await self._fail(job, media_type, "too_long")
+            await self._fail(job, media_type, "too_long", source)
             return
         drafts = await anyio.to_thread.run_sync(
             partial(
@@ -348,7 +488,7 @@ class Worker:
             )
         )
         if not drafts:
-            await self._fail(job, media_type, "no_text")
+            await self._fail(job, media_type, "no_text", source)
             return
         embedded = await self._embed(lease, drafts)
         outcome = await jobs.write_result(
@@ -358,6 +498,8 @@ class Worker:
             embedding_model=self.embedder.model_id,
             page_count=_page_count(parsed),
             now=self.clock.now(),
+            media_type=media_type,
+            content=content,
         )
         if outcome != "written":
             raise _Abandoned(outcome)
@@ -371,17 +513,21 @@ class Worker:
         )
 
     async def _read_document(
-        self, job: jobs.ClaimedJob, lease: _Lease, media_type: MediaType
+        self,
+        job: jobs.ClaimedJob,
+        lease: _Lease,
+        media_type: MediaType,
+        path: Path,
+        read: Callable[..., ParsedDocument],
     ) -> ParsedDocument:
-        """Read the original (prechecks first), watched by `_guarded`. A time limit or a lost job
-        kills the reading child: it is replaced at the next reading. Connections refused by the
-        child's guard are logged by count."""
-        path = self.store.path_for(job.organization_id, job.document_id)
+        """Read the original, or the staged copy, at `path` (prechecks first), watched by
+        `_guarded`. A time limit or a lost job kills the reading child: it is replaced at the
+        next reading. Connections refused by the child's guard are logged by count."""
         blocked_before = self.reader_process.blocked_connections if self.reader_process else 0
         try:
             return await self._guarded(
                 lease,
-                partial(self._read, path, media_type, self.limits),
+                partial(read, path, media_type, self.limits),
                 timedelta(seconds=self.settings.read_timeout_seconds),
             )
         except (_DeadlineExceeded, _Abandoned):
@@ -464,9 +610,13 @@ class Worker:
         return outcome["value"]  # type: ignore[return-value]
 
     async def _fail(
-        self, job: jobs.ClaimedJob, media_type: MediaType, reason: DocumentErrorReason
+        self,
+        job: jobs.ClaimedJob,
+        media_type: MediaType,
+        reason: DocumentErrorReason,
+        source: jobs.DriveSource | None,
     ) -> None:
-        outcome = await jobs.fail(self.engine, job, reason, now=self.clock.now())
+        outcome = await jobs.fail(self.engine, job, reason, now=self.clock.now(), source=source)
         if outcome != "failed":
             raise _Abandoned(outcome)
         if reason == "dangerous_content":

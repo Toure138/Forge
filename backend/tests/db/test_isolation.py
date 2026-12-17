@@ -971,6 +971,98 @@ def test_worker_sees_only_holders_of_its_organization(
     pg_worker.rollback()
 
 
+HOLDER_ROLE_QUERIES = {
+    "memberships": "SELECT organization_id, user_id, role FROM memberships",
+    "knowledge_base_members": (
+        "SELECT organization_id, knowledge_base_id, user_id, role FROM knowledge_base_members"
+    ),
+}
+
+
+def test_worker_reads_the_role_of_holders_only(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection
+) -> None:
+    """Migration 0007: unfiltered, under Acme's context, the worker reads the roles of Carole, who
+    holds the mount of Acme's base: in the organization, and in that base only. Neither Eve nor
+    Alice, members of the same organization and base who hold nothing, nor Carole's role in
+    another base, nor Globex; without a context, nothing. A column outside the grant, and any
+    write, are refused."""
+    acme, globex = two_orgs.acme, two_orgs.globex
+    carole, eve = insert_user(pg_app, "Carole"), insert_user(pg_app, "Eve")
+    set_context(pg_app, org=acme, user=two_orgs.alice)
+    other_base = org_row("knowledge_bases", acme, two_orgs.alice, name="Autre")
+    insert(pg_app, "knowledge_bases", other_base)
+    for member in (carole, eve):
+        insert(pg_app, "memberships", org_row("memberships", acme, member, role="member"))
+        for base in (two_orgs.acme_kb, other_base["id"]):
+            row = org_row(
+                "knowledge_base_members", acme, member, knowledge_base_id=base, role="editor"
+            )
+            insert(pg_app, "knowledge_base_members", row)
+    pg_app.execute(
+        "UPDATE drive_mounts SET holder_user_id = %s WHERE id = %s", (carole, two_orgs.acme_mount)
+    )
+    # Carole also belongs to Globex, where she holds nothing.
+    pg_app.commit()
+    set_context(pg_app, org=globex, user=two_orgs.gina)
+    insert(pg_app, "memberships", org_row("memberships", globex, carole, role="member"))
+    pg_app.commit()
+
+    def roles(org: uuid.UUID | None) -> dict[str, list[tuple[object, ...]]]:
+        if org is not None:
+            set_context(pg_worker, org=org)
+        found = {t: pg_worker.execute(q).fetchall() for t, q in HOLDER_ROLE_QUERIES.items()}
+        pg_worker.rollback()
+        return found
+
+    assert roles(acme) == {
+        "memberships": [(acme, carole, "member")],
+        "knowledge_base_members": [(acme, two_orgs.acme_kb, carole, "editor")],
+    }
+    assert roles(globex) == {
+        "memberships": [(globex, two_orgs.gina, "owner")],
+        "knowledge_base_members": [(globex, two_orgs.globex_kb, two_orgs.gina, "owner")],
+    }
+    assert roles(None) == {"memberships": [], "knowledge_base_members": []}
+
+    # The same people of Acme, named by their id.
+    set_context(pg_worker, org=acme)
+    for person in (eve, two_orgs.alice, two_orgs.gina):
+        for query in HOLDER_ROLE_QUERIES.values():
+            assert pg_worker.execute(f"{query} WHERE user_id = %s", (person,)).fetchall() == []
+    pg_worker.rollback()
+
+    for statement in (
+        "SELECT created_at FROM memberships",
+        "SELECT * FROM memberships",
+        "UPDATE memberships SET role = 'owner'",
+        "DELETE FROM memberships",
+        "SELECT added_as_admin_at FROM knowledge_base_members",
+        "SELECT * FROM knowledge_base_members",
+        "UPDATE knowledge_base_members SET role = 'owner'",
+        "DELETE FROM knowledge_base_members",
+        "SELECT id FROM knowledge_bases",
+        "SELECT id FROM users",
+    ):
+        set_context(pg_worker, org=acme)
+        with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+            pg_worker.execute(statement)
+        pg_worker.rollback()
+    set_context(pg_worker, org=acme)
+    with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+        insert(pg_worker, "memberships", org_row("memberships", acme, two_orgs.gina))
+    pg_worker.rollback()
+
+    # The mount changes hands: the worker now reads Eve's roles, and no longer Carole's.
+    set_context(pg_app, org=acme, user=two_orgs.alice)
+    pg_app.execute("UPDATE drive_mounts SET holder_user_id = %s", (eve,))
+    pg_app.commit()
+    assert roles(acme) == {
+        "memberships": [(acme, eve, "member")],
+        "knowledge_base_members": [(acme, two_orgs.acme_kb, eve, "editor")],
+    }
+
+
 # --- Spec 006: Drive documents and jobs, written by the worker (AC-28, AC-53, T007) ----------
 
 

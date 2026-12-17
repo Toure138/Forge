@@ -345,19 +345,17 @@ async def _files(db: RequestDb, ctx: KbContext) -> dict[UUID, _Files]:
 
 
 def _status(row: Any, files: _Files, *, now: datetime) -> DriveMountStatus:
-    """Plan « Statut », in this order. The content still to be read is told from the documents
-    and the versions of their files: the API cannot read the jobs (`forge_app` only adds some)."""
+    """Plan « Statut », in this order: a delay shows before what it holds back (FR-28, AC-26). The
+    content still to be read is told from the documents and the versions of their files: the
+    API cannot read the jobs (`forge_app` only adds some)."""
     if row.state == "suspended":
         return "suspended"
-    if (
-        _leased(row, now=now)
-        or row.sync_requested_at is not None
-        or files.pending
-        or files.replacing
-    ):
+    if _leased(row, now=now):
         return "syncing"
     if row.delayed_until is not None and row.delayed_until > now:
         return "delayed"
+    if row.sync_requested_at is not None or files.pending or files.replacing:
+        return "syncing"
     return "up_to_date"
 
 

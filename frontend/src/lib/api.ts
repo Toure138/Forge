@@ -126,6 +126,8 @@ export type AuditAction =
   | 'drive_mount.created'
   | 'drive_mount.deleted'
   | 'drive_mount.suspended'
+  | 'drive_mount.resumed'
+  | 'drive_mount.sync_completed'
   | 'drive_mount.taken_over'
   | 'drive_mount.sync_requested'
   | 'drive_document.deleted'

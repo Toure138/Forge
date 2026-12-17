@@ -25,6 +25,11 @@ Rules:
   would only be claimable strictly after `now`).
 - Lock order: the document, then its job (as the API's deletion, which cascades from the document
   to the job), so a deletion and a worker never deadlock.
+- **Drive documents** (spec 006). `start` tells where the content is (`DriveSource`); an indexed
+  document stays so while its new version is read (FR-21). Whatever the outcome, it is written
+  with the version that was read: when Drive had another one meanwhile, the job stays, for a
+  new pass. `refuse` deletes a document whose content an upload would refuse; `put_off` gives
+  a job back without consuming its attempt.
 """
 
 from collections.abc import Mapping, Sequence
@@ -33,13 +38,15 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import ColumnElement, and_, delete, insert, select, text, update
+from sqlalchemy import ColumnElement, and_, delete, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.db import tables
 from app.db.context import worker_transaction
 from app.ingestion.chunker import ChunkDraft
+from app.ingestion.drive_mirror import read_media_type
 from app.schemas.documents import DocumentErrorReason, MediaType
+from app.schemas.drive import DriveSkipReason
 from app.services import audit, storage
 from app.services.storage import OriginalStore
 
@@ -47,6 +54,7 @@ RenewOutcome = Literal["renewed", "document_deleted", "lease_lost"]
 StartOutcome = Literal["document_deleted", "exhausted", "lease_lost"]
 WriteOutcome = Literal["written", "document_deleted", "lease_lost"]
 FailOutcome = Literal["failed", "document_deleted", "lease_lost"]
+RefuseOutcome = Literal["refused", "changed", "document_deleted", "lease_lost"]
 
 _CLAIM = text(
     "SELECT job_id, organization_id, document_id, attempts, lease_token"
@@ -56,6 +64,7 @@ _CLAIM = text(
 _documents = tables.documents
 _jobs = tables.ingestion_jobs
 _chunks = tables.chunks
+_items = tables.drive_items
 
 
 @dataclass(frozen=True)
@@ -70,11 +79,37 @@ class ClaimedJob:
 
 
 @dataclass(frozen=True)
+class DriveSource:
+    """The Drive file of a document (spec 006) and the version its mirror had when the job
+    started: the one the job reads."""
+
+    item_id: UUID
+    mount_id: UUID
+    file_id: str
+    mime_type: str
+    version: str | None
+    # Fingerprint of the indexed export; None: the content must be read whatever it is.
+    indexed_fingerprint: str | None
+
+
+@dataclass(frozen=True)
+class DriveContent:
+    """What was read of a `DriveSource`."""
+
+    source: DriveSource
+    sha256: str
+    size_bytes: int
+    fingerprint: str | None = None  # of the export of a native file (FR-19)
+
+
+@dataclass(frozen=True)
 class StartedDocument:
-    """The document of a started job, read under its organization."""
+    """The document of a started job, read under its organization. `drive`: where its content
+    is, when it was not uploaded."""
 
     knowledge_base_id: UUID
     media_type: MediaType
+    drive: DriveSource | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +117,9 @@ class _LockedDocument:
     knowledge_base_id: UUID
     media_type: MediaType
     size_bytes: int
+    status: str
+    indexed_at: datetime | None
+    drive_item_id: UUID | None
 
 
 @dataclass(frozen=True)
@@ -128,26 +166,27 @@ async def start(
     - document absent (deleted since the claim) → its job is deleted (already gone by CASCADE),
       then its original, if it is still on disk (`document_deleted`);
     - `attempts > max_attempts` → document `error` / `internal_error`, job deleted (`exhausted`);
-    - otherwise → document `processing`; returns its base and media type."""
+    - otherwise → document `processing` (an indexed Drive document stays `indexed`, FR-21);
+      returns its base, its media type and its Drive file, if any."""
     async with worker_transaction(engine, job.organization_id) as db:
         document = await _lock_document(db.connection, job)
         if document is None:
             await db.connection.execute(delete(_jobs).where(_job_filter(job)))
         elif not await _holds_lease(db.connection, job):
             return "lease_lost"
-        elif job.attempts > max_attempts:
-            await _set_error(db.connection, job, "internal_error", now)
-            await db.connection.execute(delete(_jobs).where(_job_filter(job)))
-            return "exhausted"
         else:
-            await db.connection.execute(
-                update(_documents)
-                .where(_document_filter(job))
-                .values(status="processing", updated_at=now)
-            )
-            return StartedDocument(
-                knowledge_base_id=document.knowledge_base_id, media_type=document.media_type
-            )
+            source, media_type = await _drive_source(db.connection, job, document)
+            if job.attempts > max_attempts:
+                await _set_error(db.connection, job, "internal_error", now)
+                await _end(db.connection, job, source, now)
+                return "exhausted"
+            if document.status != "indexed":
+                await db.connection.execute(
+                    update(_documents)
+                    .where(_document_filter(job))
+                    .values(status="processing", updated_at=now)
+                )
+            return StartedDocument(document.knowledge_base_id, media_type, source)
     # Committed: the row is gone for good; its original may have been left (file in use).
     await storage.delete_originals(store, job.organization_id, [job.document_id])
     return "document_deleted"
@@ -190,10 +229,13 @@ async def write_result(
     embedding_model: str,
     page_count: int | None,
     now: datetime,
+    media_type: MediaType | None = None,
+    content: DriveContent | None = None,
 ) -> WriteOutcome:
     """Step 6, all or nothing (FR-29, AC-34): ONE transaction and one COMMIT that replace the
     document's passages, mark it `indexed` and delete its job. A document deleted meanwhile is
-    left alone, and nothing is written (AC-41); so is a lease taken by another worker."""
+    left alone, and nothing is written (AC-41); so is a lease taken by another worker. Of a Drive
+    document, `content` and `media_type` are what was read."""
     async with worker_transaction(engine, job.organization_id) as db:
         connection = db.connection
         document = await _lock_document(connection, job)
@@ -228,6 +270,13 @@ async def write_result(
             for chunk in chunks
         ]
         await _insert_chunks(connection, rows)
+        read: dict[str, Any] = {}
+        if content is not None:
+            read = {
+                "sha256": content.sha256,
+                "size_bytes": content.size_bytes,
+                "media_type": media_type or document.media_type,
+            }
         await connection.execute(
             update(_documents)
             .where(_document_filter(job))
@@ -237,20 +286,30 @@ async def write_result(
                 page_count=page_count,
                 indexed_at=now,
                 updated_at=now,
+                **read,
             )
         )
-        await connection.execute(delete(_jobs).where(_job_filter(job)))
+        if content is None:
+            await _end(connection, job, None, now)
+        else:
+            await _end(connection, job, content.source, now, fingerprint=content.fingerprint)
         return "written"
 
 
 async def fail(
-    engine: AsyncEngine, job: ClaimedJob, reason: DocumentErrorReason, *, now: datetime
+    engine: AsyncEngine,
+    job: ClaimedJob,
+    reason: DocumentErrorReason,
+    *,
+    now: datetime,
+    source: DriveSource | None = None,
 ) -> FailOutcome:
     """Step 7: the document in error with a reason of the closed list (FR-28), its job deleted,
     in one transaction. No retry: a closed reason is the document's own. `dangerous_content` is
     also audited in that transaction (`document.rejected_dangerous`, FR-66, R14: no actor, the
     document by id, base, type and size, never its name); the caller deletes the original after
-    the commit (FR-26, FR-36)."""
+    the commit (FR-26, FR-36). Of a Drive document, the passages of an earlier version are deleted
+    too (spec 006, FR-21)."""
     async with worker_transaction(engine, job.organization_id) as db:
         document = await _lock_document(db.connection, job)
         if document is None:
@@ -258,7 +317,7 @@ async def fail(
         if not await _holds_lease(db.connection, job):
             return "lease_lost"
         await _set_error(db.connection, job, reason, now)
-        await db.connection.execute(delete(_jobs).where(_job_filter(job)))
+        await _end(db.connection, job, source, now)
         if reason == "dangerous_content":
             await audit.record_without_id(
                 db,
@@ -278,6 +337,165 @@ async def fail(
         return "failed"
 
 
+async def refuse(
+    engine: AsyncEngine,
+    job: ClaimedJob,
+    source: DriveSource,
+    reason: DriveSkipReason,
+    *,
+    now: datetime,
+) -> RefuseOutcome:
+    """Spec 006, precision 1: the content of a Drive file is one that an upload would refuse. In
+    one transaction, its document is deleted (with its passages and this job) and the file counted
+    as ignored; `drive_document.deleted` when a version of it had been indexed. `changed`: Drive has
+    another version since; nothing is decided of this one, and the job stays."""
+    async with worker_transaction(engine, job.organization_id) as db:
+        document = await _lock_document(db.connection, job)
+        if document is None:
+            return "document_deleted"
+        if not await _holds_lease(db.connection, job):
+            return "lease_lost"
+        if not await _settle(db.connection, job, source, now, indexed_version=None):
+            return "changed"
+        await db.connection.execute(
+            update(_items).where(_item_filter(job, source)).values(skip_reason=reason)
+        )
+        await db.connection.execute(delete(_documents).where(_document_filter(job)))
+        if document.indexed_at is not None:
+            await audit.record_without_id(
+                db,
+                action="drive_document.deleted",
+                outcome="success",
+                now=now,
+                target_type="drive_mount",
+                target_id=str(source.mount_id),
+                details={
+                    "document_id": str(job.document_id),
+                    "mount_id": str(source.mount_id),
+                    "reason": "content_refused",
+                },
+            )
+        return "refused"
+
+
+async def unchanged(
+    engine: AsyncEngine, job: ClaimedJob, source: DriveSource, *, now: datetime
+) -> WriteOutcome:
+    """FR-19: the new version of a native file has the content already indexed. The document and
+    its passages stay as they are."""
+    async with worker_transaction(engine, job.organization_id) as db:
+        if await _lock_document(db.connection, job) is None:
+            return "document_deleted"
+        if not await _holds_lease(db.connection, job):
+            return "lease_lost"
+        await _end(db.connection, job, source, now, fingerprint=source.indexed_fingerprint)
+        return "written"
+
+
+async def put_off(engine: AsyncEngine, job: ClaimedJob, until: datetime, *, now: datetime) -> None:
+    """Give the job back until `until`, its attempt not counted: nothing was read of the document
+    (spec 006: suspended mount, failure of Google). Nothing changes if the lease was lost."""
+    async with worker_transaction(engine, job.organization_id) as db:
+        if await _lock_document(db.connection, job) is None:
+            return
+        if not await _holds_lease(db.connection, job):
+            return
+        await db.connection.execute(
+            update(_jobs)
+            .where(_job_filter(job))
+            .values(
+                available_at=until,
+                attempts=func.greatest(_jobs.c.attempts - 1, 0),
+                lease_token=None,
+                lease_expires_at=None,
+            )
+        )
+        await db.connection.execute(
+            update(_documents)
+            .where(_document_filter(job), _documents.c.status == "processing")
+            .values(status="pending", updated_at=now)
+        )
+
+
+async def _drive_source(
+    connection: AsyncConnection, job: ClaimedJob, document: _LockedDocument
+) -> tuple[DriveSource | None, MediaType]:
+    """The Drive file of the document and the type to read it as: its name may have changed since
+    the document was created."""
+    if document.drive_item_id is None:
+        return None, document.media_type
+    item = (
+        await connection.execute(
+            select(
+                _items.c.mount_id,
+                _items.c.file_id,
+                _items.c.mime_type,
+                _items.c.name,
+                _items.c.remote_version,
+                _items.c.content_fingerprint,
+            )
+            .where(_items.c.organization_id == job.organization_id)
+            .where(_items.c.id == document.drive_item_id)
+        )
+    ).one()
+    source = DriveSource(
+        item_id=document.drive_item_id,
+        mount_id=item.mount_id,
+        file_id=item.file_id,
+        mime_type=item.mime_type,
+        version=item.remote_version,
+        indexed_fingerprint=item.content_fingerprint if document.status == "indexed" else None,
+    )
+    return source, read_media_type(item.mime_type, item.name) or document.media_type
+
+
+async def _end(
+    connection: AsyncConnection,
+    job: ClaimedJob,
+    source: DriveSource | None,
+    now: datetime,
+    *,
+    fingerprint: str | None = None,
+) -> None:
+    """The document is indexed (`fingerprint`: of its export) or in error: its job is deleted,
+    unless its Drive file has another version than the one read."""
+    if source is None or await _settle(
+        connection, job, source, now, indexed_version=source.version, fingerprint=fingerprint
+    ):
+        await connection.execute(delete(_jobs).where(_job_filter(job)))
+
+
+async def _settle(
+    connection: AsyncConnection,
+    job: ClaimedJob,
+    source: DriveSource,
+    now: datetime,
+    *,
+    indexed_version: str | None,
+    fingerprint: str | None = None,
+) -> bool:
+    """Write in the mirror the version that was dealt with. False when Drive has another one
+    since: the job is then free again, its attempts forgotten."""
+    current = (
+        await connection.execute(
+            update(_items)
+            .where(_item_filter(job, source))
+            .values(
+                indexed_version=indexed_version, content_fingerprint=fingerprint, updated_at=now
+            )
+            .returning(_items.c.remote_version)
+        )
+    ).scalar_one()
+    if current == source.version:
+        return True
+    await connection.execute(
+        update(_jobs)
+        .where(_job_filter(job))
+        .values(attempts=0, lease_token=None, lease_expires_at=None)
+    )
+    return False
+
+
 async def _insert_chunks(connection: AsyncConnection, rows: Sequence[Mapping[str, Any]]) -> None:
     if rows:
         await connection.execute(insert(_chunks), rows)
@@ -286,18 +504,21 @@ async def _insert_chunks(connection: AsyncConnection, rows: Sequence[Mapping[str
 async def _lock_document(connection: AsyncConnection, job: ClaimedJob) -> _LockedDocument | None:
     row = (
         await connection.execute(
-            select(_documents.c.knowledge_base_id, _documents.c.media_type, _documents.c.size_bytes)
+            select(
+                _documents.c.knowledge_base_id,
+                _documents.c.media_type,
+                _documents.c.size_bytes,
+                _documents.c.status,
+                _documents.c.indexed_at,
+                _documents.c.drive_item_id,
+            )
             .where(_document_filter(job))
             .with_for_update()
         )
     ).one_or_none()
     if row is None:
         return None
-    return _LockedDocument(
-        knowledge_base_id=row.knowledge_base_id,
-        media_type=row.media_type,
-        size_bytes=row.size_bytes,
-    )
+    return _LockedDocument(**row._mapping)
 
 
 async def _holds_lease(connection: AsyncConnection, job: ClaimedJob) -> bool:
@@ -312,6 +533,13 @@ async def _holds_lease(connection: AsyncConnection, job: ClaimedJob) -> bool:
 async def _set_error(
     connection: AsyncConnection, job: ClaimedJob, reason: DocumentErrorReason, now: datetime
 ) -> None:
+    """The document in error, without any passage (an earlier version of a Drive document)."""
+    await connection.execute(
+        delete(_chunks).where(
+            _chunks.c.organization_id == job.organization_id,
+            _chunks.c.document_id == job.document_id,
+        )
+    )
     await connection.execute(
         update(_documents)
         .where(_document_filter(job))
@@ -327,3 +555,7 @@ def _document_filter(job: ClaimedJob) -> ColumnElement[bool]:
 
 def _job_filter(job: ClaimedJob) -> ColumnElement[bool]:
     return and_(_jobs.c.organization_id == job.organization_id, _jobs.c.id == job.job_id)
+
+
+def _item_filter(job: ClaimedJob, source: DriveSource) -> ColumnElement[bool]:
+    return and_(_items.c.organization_id == job.organization_id, _items.c.id == source.item_id)

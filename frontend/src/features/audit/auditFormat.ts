@@ -30,9 +30,11 @@
  *
  * Spec 006 (FR-56), target: the mount. `drive_mount.created {knowledge_base_id, folder_id,
  * holder_id}` · `.deleted {knowledge_base_id, document_count}` · `.suspended {knowledge_base_id, holder_id,
- * reason}` · `.taken_over {knowledge_base_id, previous_holder_id, holder_id}` · `.sync_requested
- * {knowledge_base_id}` · `drive_document.deleted {document_id, mount_id, reason}`. Identifiers,
- * counters and closed reasons only: any other detail is dropped.
+ * reason}` · `.resumed {knowledge_base_id, holder_id}` · `.taken_over {knowledge_base_id,
+ * previous_holder_id, holder_id}` · `.sync_requested {knowledge_base_id}` · `.sync_completed
+ * {knowledge_base_id}` and the counters of `SYNC_COUNTERS` and `IGNORED_COUNTERS` ·
+ * `drive_document.deleted {document_id, mount_id, reason}`. Identifiers, counters and closed
+ * reasons only: any other detail is dropped.
  *
  * T087: `subject` names the person an entry is about (`details.user_id`, else the target of a
  * `member` entry), like `actor`. Its name replaces their id where the id was shown; without a
@@ -95,6 +97,8 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'drive_mount.created': 'Dossier Drive branché',
   'drive_mount.deleted': 'Dossier Drive débranché',
   'drive_mount.suspended': 'Branchement Drive suspendu',
+  'drive_mount.resumed': 'Branchement Drive réactivé',
+  'drive_mount.sync_completed': 'Synchronisation Drive terminée',
   'drive_mount.taken_over': 'Branchement Drive repris',
   'drive_mount.sync_requested': 'Synchronisation Drive demandée',
   'drive_document.deleted': 'Document Drive supprimé',
@@ -181,6 +185,8 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   holder_left_organization: "titulaire parti de l'organisation",
   holder_lost_folder_access: 'titulaire sans accès au dossier',
   unmounted: 'dossier débranché',
+  out_of_scope: 'fichier sorti du dossier ou devenu illisible pour le titulaire',
+  content_refused: 'nouvelle version refusée',
 }
 
 const MODE_LABELS: Readonly<Record<string, string>> = {
@@ -257,6 +263,24 @@ function isDriveAction(action: AuditAction): boolean {
   return action.startsWith('drive_')
 }
 
+/** What a synchronization did (spec 006, FR-56), in this order. */
+const SYNC_COUNTERS: Readonly<Record<string, string>> = {
+  added: 'ajoutés',
+  modified: 'modifiés',
+  moved: 'renommés ou déplacés',
+  shares_updated: 'partages mis à jour',
+  deleted: 'supprimés',
+  in_error: 'en erreur',
+}
+
+/** The files of the folder that are ignored, by reason (FR-25). */
+const IGNORED_COUNTERS: Readonly<Record<string, string>> = {
+  ignored_unsupported_format: 'format non pris en charge',
+  ignored_file_type_mismatch: "contenu qui ne correspond pas à l'extension",
+  ignored_file_too_large: 'fichier trop volumineux',
+  ignored_export_failed: 'export impossible',
+}
+
 /** The only details shown for a Drive action; anything else is dropped (FR-56). */
 const DRIVE_KEYS: ReadonlySet<string> = new Set([
   'knowledge_base_id',
@@ -267,6 +291,8 @@ const DRIVE_KEYS: ReadonlySet<string> = new Set([
   'holder_id',
   'document_count',
   'reason',
+  ...Object.keys(SYNC_COUNTERS),
+  ...Object.keys(IGNORED_COUNTERS),
 ])
 
 /** The closed list of details of an entry about a document, or null: every detail is shown. */
@@ -468,6 +494,17 @@ export function detailLines(event: AuditEntry): string[] {
   if (documentCount !== undefined) {
     const deletedWith = isDriveAction(event.action) ? 'le branchement' : 'la base'
     lines.push(`Documents supprimés avec ${deletedWith} : ${text(documentCount)}`)
+  }
+  if (event.action === 'drive_mount.sync_completed') {
+    const counted = (labels: Readonly<Record<string, string>>) =>
+      Object.entries(labels).flatMap(([key, label]) => {
+        const count = take(key)
+        return count === undefined || count === 0 ? [] : [[text(count), label] as const]
+      })
+    const changes = counted(SYNC_COUNTERS).map(([count, label]) => `${count} ${label}`)
+    lines.push(`Fichiers : ${changes.join(', ') || 'aucun changement'}`)
+    const ignored = counted(IGNORED_COUNTERS).map(([count, label]) => `${count} (${label})`)
+    if (ignored.length > 0) lines.push(`Fichiers ignorés : ${ignored.join(', ')}`)
   }
   const reason = take('reason')
   if (reason !== undefined) lines.push(`Motif : ${lookup(REASON_LABELS, reason)}`)

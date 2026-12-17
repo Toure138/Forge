@@ -1502,3 +1502,44 @@ def test_0006_downgrade_and_upgrade(
         pg_owner, "documents"
     )
     pg_owner.rollback()
+
+
+# --- Spec 006: migration 0007 (the roles of the holders, read by the worker) --------------------
+
+
+def worker_member_access(conn: psycopg.Connection) -> tuple[list[Any], list[Any]]:
+    """The policies and the column grants of `forge_worker` on the members' tables."""
+    tables = ["memberships", "knowledge_base_members"]
+    policies = conn.execute(
+        "SELECT c.relname FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid"
+        " WHERE 'forge_worker'::regrole = ANY (p.polroles) AND c.relname = ANY (%s)"
+        " ORDER BY c.relname",
+        (tables,),
+    ).fetchall()
+    grants = conn.execute(
+        "SELECT c.relname, a.attname, x.privilege_type FROM pg_attribute a"
+        " JOIN pg_class c ON c.oid = a.attrelid CROSS JOIN LATERAL aclexplode(a.attacl) x"
+        " WHERE x.grantee = 'forge_worker'::regrole AND c.relname = ANY (%s)"
+        " ORDER BY c.relname, a.attname",
+        (tables,),
+    ).fetchall()
+    conn.rollback()
+    return policies, grants
+
+
+def test_0007_downgrade_and_upgrade(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """The downgrade of 0007 takes back the worker's reading of the members, and only that (the
+    tables of 0006 stay); the upgrade gives it again, the same."""
+    before = worker_member_access(pg_owner)
+    assert before[0] == [("knowledge_base_members",), ("memberships",)]
+    alembic_command.downgrade(migrated_db, "0006")
+    try:
+        assert worker_member_access(pg_owner) == ([], [])
+        assert public_tables(pg_owner) == EXPECTED_TABLES | {"alembic_version"}
+        pg_owner.rollback()
+    finally:
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+    assert worker_member_access(pg_owner) == before

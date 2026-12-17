@@ -2,10 +2,11 @@
 « Branchements »; FR-10 to FR-14, FR-17, FR-24, FR-26, FR-56).
 
 Fixture `drive_world`: « Contrats » (Acme: Carole owner, Eve and Frank readers; Bob, Admin of Acme,
-is not a member), the fake Drive of the spec, nobody connected. The worker does not run here:
-what it writes is put in the database by the helpers of the world.
+is not a member), the fake Drive of the spec, nobody connected. The worker runs in the first test
+only: elsewhere, what it writes is put in the database by the helpers of the world.
 """
 
+import hashlib
 import json
 import logging
 import uuid
@@ -18,11 +19,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
+from app.ingestion import ooxml_annotations
 from app.ingestion.drive_schedule import next_sync_at
 from tests.api.test_drive_connection import connect
 from tests.factories import KnowledgeBase, Mount, Person, SeededFile, World
 from tests.fakes.drive import FakeDrive
 from tests.fakes.google import FakeGoogle
+from tests.fakes.reader import FakeReader, simple_document
+from tests.ingestion.conftest import run_worker_until_idle
 
 NOT_FOUND = {
     "code": "drive_folder_not_found",
@@ -150,6 +154,22 @@ def test_mount_creates_holder_first_sync_and_audit(
     assert {r.account for r in fake_drive.requests} == {world.carole.email}
     assert {r.operation for r in fake_drive.requests} == {"files.get"}
     assert fake_drive.writes == []
+
+    # The worker: the five files are « pending », then « indexed » (FR-12, sub-folder included).
+    world.sync()
+    (shown,) = listed(carole, world.contrats)
+    assert (shown["status"], shown["counts"]["pending"]) == ("syncing", 5)
+    drive = world.drive
+    originals = [f.content for f in (drive.framework_contract, drive.old_contract)]
+    exports = [
+        e for f in (drive.amendment, drive.badges, drive.tariffs) for e in f.exports.values()
+    ]
+    contents = [*filter(None, originals), *map(ooxml_annotations.strip, exports)]
+    answers = {hashlib.sha256(c).hexdigest(): simple_document() for c in contents}
+    run_worker_until_idle(world, reader=FakeReader(answers))
+    (shown,) = listed(carole, world.contrats)
+    assert shown["status"] == "up_to_date"
+    assert shown["counts"] == {"indexed": 5, "pending": 0, "error": 0, "ignored": {}}
 
 
 def test_reader_cannot_mount(drive_world: World, fake_drive: FakeDrive) -> None:
@@ -619,6 +639,36 @@ def test_syncing_tells_any_work_under_way(drive_world: World, case: str) -> None
 
     (shown,) = listed(world.client_as(world.frank, world.acme), world.contrats)
     assert shown["status"] == ("syncing" if syncing else "up_to_date")
+
+
+@pytest.mark.parametrize("case", ["demande", "contenu_en_attente", "nouvelle_version", "bail_tenu"])
+def test_delayed_shows_before_requested_or_pending(drive_world: World, case: str) -> None:
+    """FR-28, AC-26 (decision of 2026-12-17): while Google is out of reach, a synchronization still
+    requested or a content still to be read shows « delayed » and when it is tried again; only a
+    synchronization under way comes first."""
+    world = drive_world
+    retry_at = world.now + timedelta(minutes=5)
+    columns: dict[str, Any] = SYNCED | {"delayed_until": retry_at, "delay_count": 1}
+    if case == "demande":
+        columns |= {"sync_requested_at": world.now}
+    elif case == "bail_tenu":
+        columns |= {
+            "sync_lease_token": uuid.uuid4(),
+            "sync_lease_expires_at": world.now + timedelta(seconds=1),
+        }
+    mounted = world.mount(world.contrats, world.drive.shared_folder, world.carole, **columns)
+    if case == "contenu_en_attente":
+        world.seed_drive_documents(mounted, SeededFile("a.pdf", "pending"))
+    elif case == "nouvelle_version":
+        world.seed_drive_documents(mounted, SeededFile("a.pdf", stale=True))
+
+    (shown,) = listed(world.client_as(world.eve, world.acme), world.contrats)
+
+    if case == "bail_tenu":
+        assert (shown["status"], shown["retry_at"]) == ("syncing", None)
+    else:
+        assert shown["status"] == "delayed"
+        assert datetime.fromisoformat(shown["retry_at"]) == retry_at
 
 
 def mount_path(mounted: Mount) -> str:

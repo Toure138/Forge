@@ -287,6 +287,8 @@ const NEW_ACTION_LABELS = [
   ['drive_mount.created', 'Dossier Drive branché'],
   ['drive_mount.deleted', 'Dossier Drive débranché'],
   ['drive_mount.suspended', 'Branchement Drive suspendu'],
+  ['drive_mount.resumed', 'Branchement Drive réactivé'],
+  ['drive_mount.sync_completed', 'Synchronisation Drive terminée'],
   ['drive_mount.taken_over', 'Branchement Drive repris'],
   ['drive_mount.sync_requested', 'Synchronisation Drive demandée'],
   ['drive_document.deleted', 'Document Drive supprimé'],
@@ -473,6 +475,41 @@ describe('AuditLogPanel (spec 004)', () => {
         reason: 'unmounted',
       }),
     ).toEqual([`Document : ${DOC_ID}`, 'Motif : dossier débranché'])
+    expect(
+      onMount('drive_mount.sync_completed', {
+        knowledge_base_id: KB_ID,
+        added: 3,
+        modified: 1,
+        moved: 0,
+        shares_updated: 2,
+        deleted: 1,
+        in_error: 1,
+        ignored_unsupported_format: 4,
+        ignored_file_type_mismatch: 0,
+        ignored_file_too_large: 1,
+        ignored_export_failed: 0,
+      }),
+    ).toEqual([
+      `Base : ${KB_ID}`,
+      'Fichiers : 3 ajoutés, 1 modifiés, 2 partages mis à jour, 1 supprimés, 1 en erreur',
+      'Fichiers ignorés : 4 (format non pris en charge), 1 (fichier trop volumineux)',
+    ])
+    expect(onMount('drive_mount.sync_completed', { added: 0, ignored_export_failed: 0 })).toEqual([
+      'Fichiers : aucun changement',
+    ])
+  })
+
+  it.each([
+    ['out_of_scope', 'fichier sorti du dossier ou devenu illisible pour le titulaire'],
+    ['content_refused', 'nouvelle version refusée'],
+  ])('motif de suppression %s', (reason, label) => {
+    const deleted = event(62, {
+      action: 'drive_document.deleted',
+      target_type: 'drive_mount',
+      target_id: 'mount-1',
+      details: { document_id: DOC_ID, mount_id: 'mount-1', reason },
+    })
+    expect(detailLines(deleted)).toEqual([`Document : ${DOC_ID}`, `Motif : ${label}`])
   })
 
   it.each([

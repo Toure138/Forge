@@ -338,7 +338,7 @@ Objectif : brancher, lister, débrancher, resynchroniser, reprendre, et les susp
 
 Objectif : réserver un branchement, vérifier son titulaire, refléter le dossier, traiter le contenu par la file de la 004, suivre les changements, remplacer, retarder, purger. Phase séquentielle : `app/ingestion/drive_sync.py`, `app/ingestion/worker.py`, `tests/ingestion/test_drive_sync.py` et `tests/ingestion/test_drive_content.py` sont communs.
 
-- [ ] **T032** `backend` — Boucle du worker et contrôle du titulaire (avec la migration 0007 et l'ordre des statuts, décisions du 2026-12-17)
+- [x] **T032** `backend` — Boucle du worker et contrôle du titulaire (avec la migration 0007 et l'ordre des statuts, décisions du 2026-12-17)
   - Sous-agent : `backend-engineer` · Dépend de : T031, T008 · Couvre : AC-18 (causes constatées par le worker, reprise d'elle-même), AC-8 (worker) ; FR-17, FR-23 ; plan « Boucle », étape 1 ; voir RP2
   - Tests d'abord :
     - `tests/ingestion/test_drive_suspension.py::test_holder_loss_suspends_without_using_the_connection[deconnexion-a_renouveler-retrogradee-retiree-acces_dossier]` (raison, `purge_at`, tâches de contenu mises de côté, visible des membres ; aucune autre demande au faux Drive avec le jeton d'Eve pour ce branchement, voir RP2 pour `acces_dossier` ; le volet « Frank n'y accède toujours pas » est ajouté en T047) ; `::test_renewal_resumes_sync_on_its_own` (`drive_mount.resumed`) ;
@@ -349,14 +349,14 @@ Objectif : réserver un branchement, vérifier son titulaire, refléter le dossi
   - Fichiers : `app/ingestion/drive_sync.py`, `app/ingestion/worker.py`, `tests/ingestion/test_drive_suspension.py`, `tests/ingestion/test_drive_sync.py` (créés), `tests/ingestion/conftest.py`, `tests/factories.py`.
   - Fin : tests verts ; `tests/ingestion/test_worker.py` (004) vert.
 
-- [ ] **T033** `backend` — Réconciliation : premier parcours, périmètre, droits copiés
+- [x] **T033** `backend` — Réconciliation : premier parcours, périmètre, droits copiés
   - Sous-agent : `backend-engineer` · Dépend de : T032 · Couvre : AC-10 (documents « en attente »), AC-34 (raccourcis) ; FR-20, FR-25 (refus d'après les métadonnées), FR-33, FR-36 ; P6, P7, étapes 2, 4 et 6
   - Tests d'abord, dans `tests/ingestion/test_drive_sync.py` : `test_first_sync_mirrors_the_folder` (jeton de départ pris avant le parcours ; arborescence, chemins, profondeur ; documents « en attente » et tâches de contenu) ; `test_copied_acl[utilisateurs-groupe-domaine-lien-liste_invisible]` (`acl_uncertain`) ; `test_metadata_refusals_are_ignored_without_download[natif_non_retenu-extension-taille]` ; `test_shortcuts_are_not_followed` (aucune demande pour leurs cibles, ni document, ni compte) ; `test_names_are_truncated_and_stored_as_data`.
   - Code : `app/ingestion/drive_sync.py` (parcours en largeur reprenable, génération, suppression des éléments non revus à la fin).
   - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_sync.py`.
   - Fin : tests verts.
 
-- [ ] **T034** `backend` — Contenu d'un fichier ordinaire : téléchargement, contrôles, lecture, aucune copie
+- [x] **T034** `backend` — Contenu d'un fichier ordinaire : téléchargement, contrôles, lecture, aucune copie
   - Sous-agent : `backend-engineer` · Dépend de : T033, T011 · Couvre : AC-10 (« indexé »), AC-28 (lecture sans réseau), AC-30, AC-34 (Drive partagé et « Ordinateurs » synchronisés), AC-48 (aucune copie) ; FR-23, FR-25, FR-31, FR-49 ; P8, précision 1
   - Tests d'abord :
     - `tests/api/test_drive_mounts.py::test_mount_creates_holder_first_sync_and_audit` complété (en attente puis indexé) ;
@@ -367,14 +367,14 @@ Objectif : réserver un branchement, vérifier son titulaire, refléter le dossi
   - Fichiers : `app/ingestion/drive_fetch.py`, `app/ingestion/worker.py`, `app/ingestion/jobs.py`, `tests/ingestion/test_drive_content.py` (créé), `tests/api/test_drive_documents.py` (créé), `tests/api/test_drive_mounts.py`, `tests/ingestion/test_drive_sync.py`.
   - Fin : tests verts ; tests du worker de la 004 verts.
 
-- [ ] **T035** `backend` — Fichiers natifs : exports OOXML, empreinte, retrait des annotations dans l'enfant
+- [x] **T035** `backend` — Fichiers natifs : exports OOXML, empreinte, retrait des annotations dans l'enfant
   - Sous-agent : `backend-engineer` · Dépend de : T034, T010 · Couvre : AC-31, AC-32 (intégration), socle d'AC-19 ; FR-19, FR-32, FR-34 ; P9, P10, G3
   - Tests d'abord, dans `tests/ingestion/test_drive_content.py` : `test_native_files_are_exported_to_ooxml[document-presentation-feuille]` (demandes d'export DOCX, PPTX, XLSX, jamais CSV ; passages avec section, diapositive ou feuille, les deux feuilles de « Tarifs » ; structure scriptée par `FakeReader`) ; `test_other_native_types_are_ignored_without_export[formulaire-dessin-site]` ; `test_refused_export_is_ignored` (« export impossible ») ; `test_export_comments_never_reach_passages` (le `FakeReader` n'est scripté que pour l'empreinte du paquet **nettoyé** : un paquet non nettoyé lève `UnscriptedContent`) ; `test_unchanged_export_is_not_read_again` (empreinte égale : aucune lecture ni vecteur).
   - Code : `app/ingestion/drive_fetch.py` (export) ; `app/ingestion/reader_process.py` (`ooxml_annotations.strip` après les prétests, pour les seuls exports natifs) ; `app/ingestion/worker.py`.
   - Fichiers : `app/ingestion/drive_fetch.py`, `app/ingestion/reader_process.py`, `app/ingestion/worker.py`, `tests/ingestion/test_drive_content.py`.
   - Fin : tests verts ; `tests/ingestion/test_reader_process.py` vert.
 
-- [ ] **T036** `backend` — Limites de volume et homonymes
+- [x] **T036** `backend` — Limites de volume et homonymes
   - Sous-agent : `backend-engineer` · Dépend de : T035 · Couvre : AC-29 (fichiers, profondeur, valeur de l'opérateur), AC-27 ; FR-29, FR-30 ; étape 5 (voir RP6)
   - Tests d'abord, dans `tests/ingestion/test_drive_sync.py` : `test_file_count_limit` (limite abaissée à 5 fichiers, décision RP6 du 2026-12-16 : 5 indexés, le 6ᵉ non, rien n'est supprimé, statut de limite atteinte ; la valeur par défaut de 5 000 est prouvée par `tests/test_config.py::test_drive_limit_defaults`) ; `test_depth_limit[20-21]` ; `test_operator_limit_applies` ; `test_drive_homonyms_and_identical_contents_coexist` (deux « Note.pdf » Drive et un « Note.pdf » déposé coexistent, distingués par leur chemin ; un second dépôt reste refusé, AC-28 de la 004).
   - Code : `app/ingestion/drive_sync.py` (`limit_reached`).
@@ -998,3 +998,38 @@ Les branchements, côté API : lister, brancher, débrancher, resynchroniser, re
 1. **Bloquant, T032** : l'étape 1 de la synchronisation fait lire au worker le rôle du titulaire dans l'organisation et dans la base, mais `forge_worker` n'a ni droit ni politique sur `memberships` et `knowledge_base_members` (constaté sur `forge_test`). Le tableau « RLS et droits » du plan n'en prévoit pas, `test_app_table_privileges_are_exactly_the_plan` l'interdit, et l'ADR-0005 (décision 2) limite ce rôle aux documents, passages et tâches. Étendre ces droits est une décision de sécurité.
 2. **T034, T035** : la liste fermée des raisons de `drive_document.deleted` n'a pas de valeur pour un document déjà indexé dont la nouvelle version est refusée (type réel, taille, export impossible), alors que l'étape 5 du contenu le supprime et que FR-56 veut la suppression journalisée.
 3. **Plan à aligner** : « Déconnexion » décrit encore la révocation avant la suspension, et la ligne AC-29 de la traçabilité cite encore `test_file_count_limit[5000-5001]`.
+
+
+### 2026-12-17 — Phase 8 (migration 0007, puis T032 à T036)
+
+Le worker synchronise les dossiers branchés et lit leur contenu. Tests vus rouges avant le code, sauf `test_0007_downgrade_and_upgrade`, `test_other_native_types_are_ignored_without_export`, `test_depth_limit[20]` et `test_version_changed_during_the_reading_is_read_next`, verts dès leur première exécution (comportement déjà en place). Aucune dépendance ajoutée, aucun vrai appel à Google.
+
+- **Migration 0007** (`0007_drive_holder_roles.py`) : le worker lit le rôle des seuls titulaires de l'organisation en contexte, sur des colonnes limitées. Tests : `tests/db/test_db_roles.py`, `test_isolation.py`, `test_migrations.py`. Appliquée à `forge_test` seulement ; la base `forge` n'a pas été touchée et devra être migrée (`uv run alembic upgrade head`).
+- **T032** : `app/ingestion/drive_sync.py` (réservation, bail vérifié à chaque écriture, titulaire, suspension, reprise), boucle du worker, ordre des statuts. Tests de la tâche.
+- **T033** : `app/ingestion/drive_mirror.py` et le parcours. Tests de la tâche, et en plus : `test_reconciliation_removes_what_left_the_folder`, `test_folder_lost_during_the_walk_deletes_nothing`, `test_lost_lease_abandons_the_synchronization`.
+- **T034** : `drive_fetch.fetch`, `discard` et `sweep_staging`, branche Drive du worker, `jobs.refuse` et `jobs.put_off`. Tests de la tâche, et en plus : `test_download_is_cut_at_the_size_limit`, `test_refused_new_version_removes_the_document`, `test_content_is_not_read_for_a_holder_without_rights`, `test_version_changed_during_the_reading_is_read_next`.
+- **T035** : export, empreinte (`jobs.unchanged`), retrait des annotations dans l'enfant (`strip_annotations`). Tests de la tâche ; celui d'AC-32 passe par le vrai processus enfant.
+- **T036** : limites et homonymes. Tests de la tâche.
+- **Audit** : `drive_mount.resumed` et `drive_mount.sync_completed`, dans le contrat Pydantic, `api.ts` et `auditFormat.ts`.
+- Vérifications : tests ciblés seulement, aucun échec au dernier passage : 66 réussis pour les fichiers Drive de l'ingestion, `test_ooxml_annotations.py` et `test_drive_documents.py` ; 948 pour les voisins (`tests/db`, `tests/services`, worker, file, enfant de lecture, branchements, connexion, dépôt, campagne d'évaluation de niveau 1) ; `ruff format`, `ruff check`, `mypy` (130 fichiers), `pnpm typecheck`, `pnpm lint` verts ; vitest de `src/features/audit` : 29 réussis. `check.ps1` non lancé.
+
+**Défauts trouvés par les tests et corrigés** :
+
+1. **Dépôt et documents Drive (FR-29)** : `services/documents.py` refusait le dépôt d'un fichier de même nom ou de même contenu qu'un document Drive, et la réponse `duplicate_content` aurait donné le nom de ce document à une personne qui n'y a peut-être pas accès. Les doublons ne se cherchent plus qu'entre documents déposés.
+2. **Reprise par un autre titulaire** : les tâches de contenu mises de côté attendaient l'ancienne date de purge. Une synchronisation réussie les libère.
+
+**À savoir avant la suite** :
+
+1. **Ne brancher aucun vrai Drive avant la phase 9** : les documents Drive sont maintenant « indexés », mais la recherche et l'agent `rag` ne vérifient pas encore les droits Drive de la personne qui lit (T043 et suivantes). La liste des documents les montre aussi, et ils comptent dans le plafond de stockage (T052).
+2. **Parcours complet à chaque synchronisation** jusqu'à T037 (changements incrémentaux).
+3. **Limite de fichiers** : elle compte tous les fichiers du branchement, ignorés compris. Une place libérée ne sert qu'à la synchronisation suivante ; T037 devra alors redemander un parcours complet.
+4. **Purge** (T042) : un branchement arrivé à sa date de purge est réservé, puis laissé tel quel.
+5. **Panne de Google** : délai fixe de 5 minutes, sans audit, jusqu'à T040.
+6. **Compteurs d'audit** : après un parcours interrompu puis repris, ils ne portent que sur la partie reprise.
+
+Écarts au découpage (à confirmer à la revue) :
+
+1. **Module en plus** : `app/ingestion/drive_mirror.py` (lecture des réponses de Drive et écriture du miroir), pour garder `drive_sync.py` lisible.
+2. **Fichiers hors liste** : `app/services/documents.py` (défaut 1), `app/drive/client.py` (`user_id` public), `app/schemas/audit.py` et les libellés d'audit de l'interface.
+3. **Raison `out_of_scope`** pour tout élément qu'un parcours complet ne retrouve plus : le parcours ne distingue pas suppression, corbeille et perte d'accès.
+4. **Dossiers trop profonds** : ce qui était déjà enregistré sous eux est gardé tel quel, car une limite ne supprime rien (FR-30).

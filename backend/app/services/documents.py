@@ -31,7 +31,8 @@ One file per request (`POST /knowledge-bases/{kb_id}/documents`), in this order:
    duplicate rules, without blocking the foreign keys that point at the organization), then
    409 `storage_full` (FR-18: the sum of the organization's originals only), 409 `duplicate_name`
    (`name_key`, R10) and 409 `duplicate_content` (same SHA-256 in the base, with
-   `existing_document`) (FR-21: never beyond the base); the document `pending` and its ingestion
+   `existing_document`) (FR-21: never beyond the base, and between uploads only: a file of Drive
+   is never named in a refusal, spec 006 FR-29); the document `pending` and its ingestion
    job inserted (FR-20), `document.uploaded` audited (id, base, type, size); the staging file
    renamed into place (`ORIGINALS_DIR/<organization>/<document>`, ids only: FR-19, FR-22) BEFORE
    the commit; if anything fails from there, the commit included, the moved original is deleted.
@@ -364,6 +365,7 @@ async def _check_room(
         select(d.c.id, d.c.name)
         .where(d.c.organization_id == organization_id)
         .where(d.c.knowledge_base_id == ctx.knowledge_base_id)
+        .where(d.c.drive_item_id.is_(None))
         .limit(1)
     )
     same_name = in_base.where(d.c.name_key == name_key(upload.name))

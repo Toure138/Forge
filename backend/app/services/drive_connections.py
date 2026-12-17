@@ -417,11 +417,11 @@ class DriveConnections:
         return "connected"
 
     async def disconnect(self, db: RequestDb, principal: Principal) -> None:
-        """Destroy the person's connection now, then ask Google to revoke the authorization
-        (FR-9) and suspend the mounts the person holds (FR-17). The row and the token in memory
-        go first, committed: a failure of Google, or of what follows, never keeps them. Without
-        a connection, only the mounts a previous disconnection could not suspend are left to do.
-        `db` is released."""
+        """Destroy the person's connection now, then suspend the mounts the person holds (FR-17),
+        then ask Google to revoke the authorization (FR-9): Google may take its whole time limit
+        to answer, and nothing waits for it. The row and the token in memory go first,
+        committed: a failure of what follows never keeps them. Without a connection, only the
+        mounts a previous disconnection could not suspend are left to do. `db` is released."""
         user_id = principal.user_id
         connection = await delete_mine(db)
         self.tokens.forget(user_id)
@@ -430,9 +430,9 @@ class DriveConnections:
             # Once more, after the commit: a request that read the row before it gets no token.
             self.tokens.disconnect(user_id, connection.connection_id)
             security_event("drive_disconnected", user_id=user_id)
-            if not await self._revoke(user_id, connection):
-                security_event("drive_revocation_failed", user_id=user_id)
         await self._in_each_organization(principal, self._stop_mounts)
+        if connection is not None and not await self._revoke(user_id, connection):
+            security_event("drive_revocation_failed", user_id=user_id)
 
     async def _in_each_organization(
         self, principal: Principal, act: Callable[[RequestDb, UUID], Awaitable[None]]

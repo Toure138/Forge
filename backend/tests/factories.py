@@ -564,6 +564,17 @@ class World:
                 insert(conn, "ingestion_jobs", job)
         return SeededItem(item_id, file_id, document_id)
 
+    def sync(self, *, drive_handler: Any = None, **settings: Any) -> int:
+        """Synchronize the due mounts with the real worker, until none is due; returns how many.
+        No content is read: the documents stay « pending »."""
+        from tests.fakes.reader import FakeReader
+        from tests.ingestion.conftest import worker_session  # avoid an import cycle
+
+        with worker_session(
+            self, reader=FakeReader({}), settings=settings, drive_handler=drive_handler
+        ) as session:
+            return session.sync_until_idle()
+
     def mounts(self, org: uuid.UUID) -> dict[uuid.UUID, dict[str, Any]]:
         """The rows of `drive_mounts` of `org`, by id."""
         rows = self.query(org, "SELECT * FROM drive_mounts WHERE organization_id = %s", org)

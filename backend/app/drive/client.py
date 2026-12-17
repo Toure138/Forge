@@ -205,7 +205,7 @@ class DriveClient:
         self._headers = {"Authorization": f"Bearer {access_token}"}
         self._timeout = httpx.Timeout(timeout)
         self._organization_id = organization_id
-        self._user_id = user_id
+        self.user_id = user_id
         self._mount_id = mount_id
 
     def __repr__(self) -> str:
@@ -230,7 +230,7 @@ class DriveClient:
                 category=category,
                 http_status=http_status,
                 organization_id=self._organization_id,
-                user_id=self._user_id,
+                user_id=self.user_id,
                 mount_id=self._mount_id,
             )
         return error(operation, category, http_status, reason=reason)

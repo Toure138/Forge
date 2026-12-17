@@ -17,6 +17,10 @@ reading child, if any, stopped): no process survives a test.
   acts while a document is being read;
 - `wait_until(predicate)`: poll a condition (at most a few seconds of real time).
 
+Spec 006: in a `drive_world`, the worker has Drive available (`DRIVE_TEST_SETTINGS`) and talks to
+the fake Drive of the world, or to `drive_handler` when given. `world.sync()` synchronizes the due
+mounts without reading any content.
+
 These are plain functions, importable from other test packages (`tests/api`).
 """
 
@@ -27,6 +31,7 @@ from collections.abc import Callable, Coroutine, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any, TypeVar
 
+import httpx
 from sqlalchemy.pool import NullPool
 
 from app.core.aio import selector_loop_factory
@@ -34,7 +39,7 @@ from app.ingestion.embedder import Embedder
 from app.ingestion.reader import DocumentReader
 from app.ingestion.reader_process import ReaderFactory
 from app.ingestion.worker import Worker
-from tests.conftest import create_test_worker_engine, settings_for_tests
+from tests.conftest import create_test_worker_engine, drive_test_settings, settings_for_tests
 from tests.factories import World
 
 FAST_POLL_SECONDS = 0.02
@@ -42,6 +47,7 @@ FAST_TICK_SECONDS = 0.01
 JOIN_TIMEOUT_SECONDS = 30
 
 T = TypeVar("T")
+DriveHandler = Callable[[httpx.Request], httpx.Response]
 
 
 def build_worker(
@@ -52,19 +58,29 @@ def build_worker(
     embedder: Embedder | None = None,
     runner: str = "inline",
     settings: Mapping[str, Any] | None = None,
+    drive_handler: DriveHandler | None = None,
 ) -> Worker:
     assert world.store is not None
+    if drive_handler is None and world.fake_drive is not None:
+        drive_handler = world.fake_drive.handler
+    base_settings = settings_for_tests if world.fake_drive is None else drive_test_settings
     return Worker(
         engine=engine,
         store=world.store,
         reader=reader,
         embedder=embedder if embedder is not None else world.embedder,
-        settings=settings_for_tests(**dict(settings or {})),
+        settings=base_settings(**dict(settings or {})),
         clock=world.clock,
         runner=runner,  # type: ignore[arg-type]
         poll_seconds=FAST_POLL_SECONDS,
         tick_seconds=FAST_TICK_SECONDS,
+        # Never the network: without a fake Drive, any request to Google fails the test.
+        drive_transport=httpx.MockTransport(drive_handler or _no_drive),
     )
+
+
+def _no_drive(request: httpx.Request) -> httpx.Response:
+    raise AssertionError("the worker asked Google for something without a fake Drive")
 
 
 class WorkerSession:
@@ -79,6 +95,13 @@ class WorkerSession:
 
     def process_one(self) -> bool:
         return self.run(self.worker.process_one())
+
+    def sync_until_idle(self) -> int:
+        """Synchronize the due mounts, without reading any content; returns how many."""
+        synchronized = 0
+        while self.run(self.worker.sync_one()):
+            synchronized += 1
+        return synchronized
 
     def until_idle(self, max_jobs: int | None = None) -> int:
         """Process jobs until none can be claimed (or `max_jobs`); returns how many."""
@@ -98,6 +121,7 @@ def worker_session(
     embedder: Embedder | None = None,
     runner: str = "inline",
     settings: Mapping[str, Any] | None = None,
+    drive_handler: DriveHandler | None = None,
 ) -> Iterator[WorkerSession]:
     """A worker for several steps; closed (reading child stopped) and its engine disposed after
     the block."""
@@ -106,7 +130,13 @@ def worker_session(
         async def build() -> Worker:
             engine = create_test_worker_engine(poolclass=NullPool)
             return build_worker(
-                world, engine, reader=reader, embedder=embedder, runner=runner, settings=settings
+                world,
+                engine,
+                reader=reader,
+                embedder=embedder,
+                runner=runner,
+                settings=settings,
+                drive_handler=drive_handler,
             )
 
         worker = loop.run(build())
@@ -125,11 +155,17 @@ def run_worker_until_idle(
     runner: str = "inline",
     settings: Mapping[str, Any] | None = None,
     max_jobs: int | None = None,
+    drive_handler: DriveHandler | None = None,
 ) -> int:
     """Process jobs, one at a time, until no job can be claimed (or `max_jobs` were processed).
     Returns the number of jobs processed."""
     with worker_session(
-        world, reader=reader, embedder=embedder, runner=runner, settings=settings
+        world,
+        reader=reader,
+        embedder=embedder,
+        runner=runner,
+        settings=settings,
+        drive_handler=drive_handler,
     ) as session:
         return session.until_idle(max_jobs)
 

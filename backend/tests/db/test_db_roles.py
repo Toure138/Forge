@@ -240,7 +240,7 @@ APP_PRIVILEGES = {
     "drive_access_checks": {"SELECT", "INSERT", "UPDATE", "DELETE"},
 }
 # Spec 004: the worker and the dispatcher, table by table (plan « RLS et droits »). Nothing on
-# the bases and their members.
+# the bases; on the members, the role of the holders of Drive mounts only (columns below).
 WORKER_PRIVILEGES: dict[str, set[str]] = {
     # Spec 006: + INSERT and DELETE (the document of a Drive file), + INSERT (its content job).
     "documents": {"SELECT", "INSERT", "UPDATE", "DELETE"},
@@ -269,12 +269,22 @@ DISPATCHER_MOUNT_READS = (
 )
 DISPATCHER_MOUNT_WRITES = ("sync_lease_token", "sync_lease_expires_at")
 # Column-level grants (spec 006), beyond the table-level ones: the worker marks a holder's
-# connection « to renew » and changes nothing else of it.
+# connection « to renew » and changes nothing else of it; it reads the role of the holders, and
+# nothing else of the members (migration 0007).
+HOLDER_ROLE_READS = {
+    "memberships": ("organization_id", "user_id", "role"),
+    "knowledge_base_members": ("organization_id", "knowledge_base_id", "user_id", "role"),
+}
 COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
     "forge_app": set(),
     "forge_worker": {
         ("drive_connections", "status", "UPDATE"),
         ("drive_connections", "updated_at", "UPDATE"),
+    }
+    | {
+        (table, column, "SELECT")
+        for table, columns in HOLDER_ROLE_READS.items()
+        for column in columns
     },
     "forge_dispatcher": {("drive_mounts", column, "SELECT") for column in DISPATCHER_MOUNT_READS}
     | {("drive_mounts", column, "UPDATE") for column in DISPATCHER_MOUNT_WRITES},
@@ -450,6 +460,25 @@ def test_app_table_privileges_are_exactly_the_plan(
         assert table_privileges(pg_app, role) == privileges, role
         # No column-level grant sneaking around the table-level ones, but the plan's.
         assert set(column_privileges(pg_app, role)) == COLUMN_PRIVILEGES[role], role
+
+
+def test_worker_policies_on_members_are_read_only(
+    migrated_db: object, pg_owner: psycopg.Connection
+) -> None:
+    """Migration 0007: the worker's only policies on the members are FOR SELECT, for it alone."""
+    policies = pg_owner.execute(
+        """
+        SELECT c.relname, p.polname, p.polcmd, cardinality(p.polroles)
+        FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+        WHERE 'forge_worker'::regrole = ANY (p.polroles) AND c.relname = ANY (%s)
+        ORDER BY c.relname
+        """,
+        (list(HOLDER_ROLE_READS),),
+    ).fetchall()
+    assert policies == [
+        ("knowledge_base_members", "worker_holder_roles", "r", 1),
+        ("memberships", "worker_holder_roles", "r", 1),
+    ]
 
 
 def test_audit_table_is_append_only_for_app(
