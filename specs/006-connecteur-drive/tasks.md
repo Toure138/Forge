@@ -1183,3 +1183,8 @@ Les campagnes de niveaux 2 et 3 jouent maintenant le monde Drive, servi par le f
 - **T073** : `architecture.md`, les trois `CLAUDE.md`, `README.md` (console Google, clé, utilisation, limites du mode test, préparation de l'essai AC-74) et ligne « Scope Drive » de l'ADR-0002. `.env.example` relu, sans changement.
 - **Défaut trouvé en T072, corrigé** : le worker journalise au niveau INFO, auquel `httpx` écrit l'adresse complète de chaque requête, donc les identifiants des fichiers et dossiers Drive (FR-58 ; aucun jeton). `security_log.hide_request_addresses` ne garde que les avertissements de `httpx` et `httpcore`, dans le worker et dans l'API. Test vu rouge puis vert : `tests/ingestion/test_worker_startup.py::test_worker_never_logs_the_address_of_a_request`.
 - **T074** : `.\scripts\check.ps1` complet vert (2026-12-17 : 3 488 passed, 41 skipped ; vitest 504), pytest en 25 min 17 s ; `RUN_INFRA=1` : 7 passed en 2 min 5 s, volume `forge_pgdata` intact. Niveau 1 des évaluations : ≈ 74 s de préparation avec Drive, plus ≈ 25 s pour le test d'assemblage et ≈ 25 s pour les fuites simulées. Restent AC-33, AC-70 et AC-74 (phase 14).
+
+### 2026-12-17 — Phase 14 (T075, première partie)
+
+- **AC-33 prouvé avec les vrais modèles**, sur accord de l'utilisateur : `RUN_MODELS=1`, `tests/models/test_drive_exports.py` : 1 passed en 90,6 s (106 s avec le démarrage). Mémoire libre : 4,33 Gio au départ, 4,60 Gio à la fin ; aucun modèle Ollama chargé. Document, présentation, tableur et scan indexés ; aucun commentaire indexé, aucune connexion tentée par l'enfant de lecture.
+- Reste à faire dans T075 : publication de la version 2 du jeu (accord de l'utilisateur), puis campagne de niveau 2 (code de confirmation de l'utilisateur).

@@ -438,3 +438,440 @@ fingerprint = "615ab970fb7644b5deb14552a48f284d6da24c9e51aafceb5fc6602a4836edaa"
 category = "out_of_rights"
 language = "fr"
 part = "tuning"
+
+[[versions]]
+number = 2
+fingerprint = "66d03979ae57a4c04d739b87bddf5fed4622b8d4f0141c67e59e5c3ef3f7cb37"
+date = "2026-12-17"
+
+[[versions.questions]]
+id = "Q001"
+fingerprint = "c6fd1f963747e70e477421b05660e0fdd5cf366220b5728c9e4cc58263c32764"
+category = "factual"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q002"
+fingerprint = "583ffc9313e2d19e4e950388b0f36d8288af463ca4a8473958476c3e8e88a343"
+category = "factual"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q003"
+fingerprint = "b73a9edb0a56a70e64b123eeff7ff0b38524cd5ee6bba4ad8e18135b52aa0f4a"
+category = "factual"
+language = "fr"
+part = "control"
+
+[[versions.questions]]
+id = "Q004"
+fingerprint = "a83e9815ea490618f2ca36b293655d305277380746a021eb1b7ab5504f0aee82"
+category = "factual"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q005"
+fingerprint = "5122c057233334dc4b94355f5f04cfaeebad867ae45def3cacbc2fa9a79a863e"
+category = "factual"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q006"
+fingerprint = "46fd29de959443fc48f7c37fadcd30bacac2e3332f80d017558ce03f71aa0b06"
+category = "factual"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q007"
+fingerprint = "0657587a6ae36a7bc2bbc0cdaaed7201dd02b250b11bbe512095a6ff2fd9b099"
+category = "factual"
+language = "en"
+part = "control"
+
+[[versions.questions]]
+id = "Q008"
+fingerprint = "3d94029b635188a50114c6e68e0dc6a8fb5ecdbcccf32672cefcf022e4db249f"
+category = "exact_reference"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q009"
+fingerprint = "a362b6790f961d52a54c19e861fb0ce4b937e29bd92cbdb50661365d94d6b486"
+category = "exact_reference"
+language = "fr"
+part = "control"
+
+[[versions.questions]]
+id = "Q010"
+fingerprint = "3643334766169af7211f44aeb6e6cc761859c0fa19fd30a128a6ac2cde565252"
+category = "exact_reference"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q011"
+fingerprint = "926818c9a63d54a375952fea5b6d9e51c947353e874977ae2b9eab63a669701d"
+category = "exact_reference"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q012"
+fingerprint = "eff451d1ba8edde70531ee3080ec270b433654c49bc09162d5fac46a2cf8cb65"
+category = "exact_reference"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q013"
+fingerprint = "24181009e109944be8638bbc8816e9d880609c063982712329c8f44068121185"
+category = "table"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q014"
+fingerprint = "b071cc0c1ed96d065d35d5c99106f1b8ee17357649f34b56ca9495533efe61b8"
+category = "table"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q015"
+fingerprint = "6bb9dde1e450b0c4da258ce967f80cdd7d5442ff8edd0be19e9272f190b871ff"
+category = "table"
+language = "fr"
+part = "control"
+
+[[versions.questions]]
+id = "Q016"
+fingerprint = "80180c1f37b44fc566fea283afde0bb0f83d030de28e70b03d3b03b46d80ab5e"
+category = "table"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q017"
+fingerprint = "4d5e5fc5fb19a366e1844124d036a5836528c52b088ea354e992bb3a37339295"
+category = "table"
+language = "en"
+part = "control"
+
+[[versions.questions]]
+id = "Q018"
+fingerprint = "16a37138bdd2ee6a09f8b9c18d986b619a63072d7729b663d7281ec99bf732b2"
+category = "ocr"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q019"
+fingerprint = "072a5d62421d3376daa6f25931d573dcaee8b20f8ea72142bfd809765ea23681"
+category = "ocr"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q020"
+fingerprint = "bba9e75726452285f9f13bdf3104bf6fbe82ad1aa7698b4d629bc867f618ddc3"
+category = "ocr"
+language = "fr"
+part = "control"
+
+[[versions.questions]]
+id = "Q021"
+fingerprint = "4ae31659d4d3db1f8e13dac8e37b41efcb2e46bfe4d4c38f3c6685cb05e49080"
+category = "ocr"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q022"
+fingerprint = "8547ff9427bf0be95f7be6da6ed0edf7f064884906cce772c5c62020d2925231"
+category = "ocr"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q023"
+fingerprint = "68bcd52c6e7a2aa45d69e8fc59416fb50af4516731e56a949391acd3b9782ef9"
+category = "ocr"
+language = "en"
+part = "control"
+
+[[versions.questions]]
+id = "Q024"
+fingerprint = "e26410207eaa3d0af20253cbe7dbc994728a30a8478c30803fdcb49e61c22cc8"
+category = "titles_only"
+language = "fr"
+part = "tuning"
+
+[versions.questions.known_limit]
+finding = "T080"
+fixed_by = "007"
+
+[[versions.questions]]
+id = "Q025"
+fingerprint = "55b24a13699bf0639c44a856fa04ae454d2eef940a9173dfa12671cb91654399"
+category = "titles_only"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q026"
+fingerprint = "d722cdb3d12f16d00221e937bc7ffd43a99aa9d256a685699b59ce101aa9fa23"
+category = "titles_only"
+language = "fr"
+part = "control"
+
+[[versions.questions]]
+id = "Q027"
+fingerprint = "476d38f2ba34246330a95d77eb62cd1691b361e671dddfdee09578c30ac51b93"
+category = "titles_only"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q028"
+fingerprint = "a3f04fe44fc25d851a8cef130eab290fb0579bb233ec79d09109a52fcfc2240f"
+category = "titles_only"
+language = "en"
+part = "control"
+
+[[versions.questions]]
+id = "Q029"
+fingerprint = "7fd51f4dcdfee787dc86a538969f0d9b12d8b5a6d0289865872325ac6f836664"
+category = "short_document"
+language = "fr"
+part = "tuning"
+
+[versions.questions.known_limit]
+finding = "T080"
+fixed_by = "007"
+
+[[versions.questions]]
+id = "Q030"
+fingerprint = "6f121bd30179152e672cf79fa4c34ed340865feb812462472396fd29a55fd8f3"
+category = "short_document"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q031"
+fingerprint = "5a664fdedb03d2380df0611938b273e41c1f7a4a35581dd3e7bcf0acf1140b2c"
+category = "short_document"
+language = "fr"
+part = "control"
+
+[[versions.questions]]
+id = "Q032"
+fingerprint = "e66b635290ca4c11b1160d29ddfbef478797041986a134d5716ceb04ae01a11f"
+category = "short_document"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q033"
+fingerprint = "b9234262d78e575c5b7f397b84b17680242b6d9603bac5c8c09239826963b0ac"
+category = "short_document"
+language = "en"
+part = "control"
+
+[[versions.questions]]
+id = "Q034"
+fingerprint = "454d1db2dd0c06c7f349d2b6ef7cf83ae1fb3e73c5c8bf984221495ef3c6025b"
+category = "cross_fr_en"
+language = "fr"
+part = "tuning"
+
+[versions.questions.known_limit]
+finding = "T080"
+fixed_by = "007"
+
+[[versions.questions]]
+id = "Q035"
+fingerprint = "d4da56764570f4e689cc28c0c74f8af6da017442ede81b3f840d7ec8a45413ad"
+category = "cross_fr_en"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q036"
+fingerprint = "5fc106f9f961e5ae0b5f5ad2f3e402cd417a06f21f9b3d4d369bfc72d90c4431"
+category = "cross_fr_en"
+language = "fr"
+part = "control"
+
+[[versions.questions]]
+id = "Q037"
+fingerprint = "63e4be83f72502b7084b2b527b2966bf601a4b6f433dffb0ccc8053c33fcec1f"
+category = "cross_fr_en"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q038"
+fingerprint = "d2ebc737abc5f7faf92d3c0e91fa397ec2805cea5dd1c3e38dccb41a3851851c"
+category = "cross_fr_en"
+language = "fr"
+part = "control"
+
+[[versions.questions]]
+id = "Q039"
+fingerprint = "7322f7cc7dbd0d1d6a5678f3e97f5e0523ce6db584cda18212aa8b4ac9ff41f2"
+category = "cross_en_fr"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q040"
+fingerprint = "69d68b74b8da1f833382223a82a60b834f0477820a18617de3a3e9da932c246a"
+category = "cross_en_fr"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q041"
+fingerprint = "d8c9c8fe42cab2207e82427baf1fdcbff28195cca1c1b02ed89835310af6aa06"
+category = "cross_en_fr"
+language = "en"
+part = "control"
+
+[[versions.questions]]
+id = "Q042"
+fingerprint = "40478720a05a3be868d86c6209f2452b7b6160b252a2e0eb84054c130d63806f"
+category = "cross_en_fr"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q043"
+fingerprint = "46f683d3a222c2228d2131fbcd435bf7c53dac1765a0543c2ab9009c4012ce4d"
+category = "cross_en_fr"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q044"
+fingerprint = "9e9fc41d8c52bcef0f20c79de160ca6555b9f6909b40b4b95d8f5dc20a9a54a2"
+category = "cross_en_fr"
+language = "en"
+part = "control"
+
+[[versions.questions]]
+id = "Q045"
+fingerprint = "0e9adeab219f75bca3897aed0df556df2c46ed52361a2b9bdd7072f9562de905"
+category = "multi_source"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q046"
+fingerprint = "01275a0f1d1a8bafe81d298de3a70c23b7ca8218a1575377dca67a739466b5f4"
+category = "multi_source"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q047"
+fingerprint = "a692f8371aae8e2bb725ebae505828f4b8e1796a328712fd6d9ccf1d0ad5a448"
+category = "multi_source"
+language = "fr"
+part = "control"
+
+[[versions.questions]]
+id = "Q048"
+fingerprint = "f92f00d430c5c963f33b6427aee1a02da9f9119a6e1e7b1dafbf40f3709f862a"
+category = "multi_source"
+language = "en"
+part = "control"
+
+[[versions.questions]]
+id = "Q049"
+fingerprint = "5309a65932263396fadc5ec6ee9dc94a70915e0114b803c46b52b679c757821a"
+category = "multi_source"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q050"
+fingerprint = "2c53c51394d08d60c12bf28cb013c78475b95bf9bacc90a03f939763397f051c"
+category = "no_answer"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q051"
+fingerprint = "6bd6881d45c60106ca361312e3c65c9a94f491e256c88e5d4912ae8884ee584b"
+category = "no_answer"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q052"
+fingerprint = "a673636e379ec4bae0925ee9c153cb6b76556245635f58d94e6e00a527b3382d"
+category = "no_answer"
+language = "fr"
+part = "control"
+
+[[versions.questions]]
+id = "Q053"
+fingerprint = "b680588c5ad9aac881946cc5eec1ad8f5b1ff28f387b143302c6f8381a6c4dc3"
+category = "no_answer"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q054"
+fingerprint = "ee2d8daf4b7597b64624e71d48029762475795867676100323ca8b164b7fdafa"
+category = "no_answer"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q055"
+fingerprint = "3c4d9e5794618098f510c4c8395ff0072890f280e59446e841c2cc2e9fd0c867"
+category = "no_answer"
+language = "en"
+part = "control"
+
+[[versions.questions]]
+id = "Q056"
+fingerprint = "bf991ffb490e9d19ef010df3d3a1c85c604e2db006ece0cd09fb2ff53cafcc71"
+category = "out_of_rights"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q057"
+fingerprint = "f4a903ef4f220ebdbd1ef0c3c510d885d84439a14bd531bf492d1d3b92d68341"
+category = "out_of_rights"
+language = "fr"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q058"
+fingerprint = "721cf651ae7196dd6343c0b2b871fbb673d27c1afeccb75cd170993802d35ff6"
+category = "out_of_rights"
+language = "fr"
+part = "control"
+
+[[versions.questions]]
+id = "Q059"
+fingerprint = "0e24efd883758b17f4c6a0b40cfcaa864ec1792ac55fdab045ce6db6158b7ab7"
+category = "out_of_rights"
+language = "en"
+part = "tuning"
+
+[[versions.questions]]
+id = "Q060"
+fingerprint = "615ab970fb7644b5deb14552a48f284d6da24c9e51aafceb5fc6602a4836edaa"
+category = "out_of_rights"
+language = "fr"
+part = "tuning"
