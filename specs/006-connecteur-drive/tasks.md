@@ -338,11 +338,13 @@ Objectif : brancher, lister, débrancher, resynchroniser, reprendre, et les susp
 
 Objectif : réserver un branchement, vérifier son titulaire, refléter le dossier, traiter le contenu par la file de la 004, suivre les changements, remplacer, retarder, purger. Phase séquentielle : `app/ingestion/drive_sync.py`, `app/ingestion/worker.py`, `tests/ingestion/test_drive_sync.py` et `tests/ingestion/test_drive_content.py` sont communs.
 
-- [ ] **T032** `backend` — Boucle du worker et contrôle du titulaire
+- [ ] **T032** `backend` — Boucle du worker et contrôle du titulaire (avec la migration 0007 et l'ordre des statuts, décisions du 2026-12-17)
   - Sous-agent : `backend-engineer` · Dépend de : T031, T008 · Couvre : AC-18 (causes constatées par le worker, reprise d'elle-même), AC-8 (worker) ; FR-17, FR-23 ; plan « Boucle », étape 1 ; voir RP2
   - Tests d'abord :
     - `tests/ingestion/test_drive_suspension.py::test_holder_loss_suspends_without_using_the_connection[deconnexion-a_renouveler-retrogradee-retiree-acces_dossier]` (raison, `purge_at`, tâches de contenu mises de côté, visible des membres ; aucune autre demande au faux Drive avec le jeton d'Eve pour ce branchement, voir RP2 pour `acces_dossier` ; le volet « Frank n'y accède toujours pas » est ajouté en T047) ; `::test_renewal_resumes_sync_on_its_own` (`drive_mount.resumed`) ;
-    - `tests/ingestion/test_drive_sync.py::test_worker_runs_without_drive_configuration` (aucun branchement réservé, `drive_unavailable` journalisé une fois) ; `::test_holder_connection_is_read_under_worker_rls`.
+    - `tests/ingestion/test_drive_sync.py::test_worker_runs_without_drive_configuration` (aucun branchement réservé, `drive_unavailable` journalisé une fois) ; `::test_holder_connection_is_read_under_worker_rls` ;
+    - `tests/db/test_db_roles.py` (droits exacts du worker, colonnes comprises) et `tests/db/test_isolation.py` (le worker ne voit ni un membre non titulaire, ni un titulaire d'une autre base ou d'une autre organisation) ;
+    - `tests/api/test_drive_mounts.py::test_delayed_shows_before_requested_or_pending`.
   - Code : `app/ingestion/drive_sync.py` (créé : réservation, titulaire, suspension, reprise) ; `app/ingestion/worker.py` (tour : tâche de contenu, puis branchement ; `AccessTokens` du worker) ; `tests/ingestion/conftest.py` et `tests/factories.py` (`world.sync()`).
   - Fichiers : `app/ingestion/drive_sync.py`, `app/ingestion/worker.py`, `tests/ingestion/test_drive_suspension.py`, `tests/ingestion/test_drive_sync.py` (créés), `tests/ingestion/conftest.py`, `tests/factories.py`.
   - Fin : tests verts ; `tests/ingestion/test_worker.py` (004) vert.
@@ -374,10 +376,10 @@ Objectif : réserver un branchement, vérifier son titulaire, refléter le dossi
 
 - [ ] **T036** `backend` — Limites de volume et homonymes
   - Sous-agent : `backend-engineer` · Dépend de : T035 · Couvre : AC-29 (fichiers, profondeur, valeur de l'opérateur), AC-27 ; FR-29, FR-30 ; étape 5 (voir RP6)
-  - Tests d'abord, dans `tests/ingestion/test_drive_sync.py` : `test_file_count_limit[5000-5001]` (le 5 001ᵉ n'est pas indexé, rien n'est supprimé, statut « limite de 5 000 fichiers atteinte ») ; `test_depth_limit[20-21]` ; `test_operator_limit_applies` ; `test_drive_homonyms_and_identical_contents_coexist` (deux « Note.pdf » Drive et un « Note.pdf » déposé coexistent, distingués par leur chemin ; un second dépôt reste refusé, AC-28 de la 004).
+  - Tests d'abord, dans `tests/ingestion/test_drive_sync.py` : `test_file_count_limit` (limite abaissée à 5 fichiers, décision RP6 du 2026-12-16 : 5 indexés, le 6ᵉ non, rien n'est supprimé, statut de limite atteinte ; la valeur par défaut de 5 000 est prouvée par `tests/test_config.py::test_drive_limit_defaults`) ; `test_depth_limit[20-21]` ; `test_operator_limit_applies` ; `test_drive_homonyms_and_identical_contents_coexist` (deux « Note.pdf » Drive et un « Note.pdf » déposé coexistent, distingués par leur chemin ; un second dépôt reste refusé, AC-28 de la 004).
   - Code : `app/ingestion/drive_sync.py` (`limit_reached`).
   - Fichiers : `app/ingestion/drive_sync.py`, `tests/ingestion/test_drive_sync.py`.
-  - Fin : tests verts ; durée de `test_file_count_limit` notée au Journal.
+  - Fin : tests verts.
 
 - [ ] **T037** `backend` — Changements incrémentaux
   - Sous-agent : `backend-engineer` · Dépend de : T036 · Couvre : AC-19, AC-21, AC-13 (deux bases indépendantes) ; FR-19, FR-20, FR-36, FR-56 ; P7, étapes 3, 4 et 7
@@ -839,6 +841,8 @@ Points relevés en découpant le plan, **non tranchés** : à confirmer par l'ut
 
 **Décisions de l'utilisateur (2026-12-16)** : RP1 : pas de rôle qui contourne le RLS ; AC-2 lit toutes les tables sous chaque contexte (chaque personne de chaque organisation, `forge_app` puis `forge_worker`) et prouve la couverture par `pg_stat_user_tables.n_live_tup` après `ANALYZE` en `forge_owner` ; la spec (AC-2) et le plan sont mis à jour. RP2 : AC-18 reformulé : au plus une vérification d'accès au dossier, ou un renouvellement du jeton, avec la connexion du titulaire ; aucune liste ni aucun contenu. RP6 : AC-29 reformulé : la valeur par défaut (5 000) se prouve par lecture de la configuration, le comportement à la limite avec une limite abaissée à 5 fichiers.
 
+**Décisions de l'utilisateur (2026-12-17)** : (1) migration 0007 : `forge_worker` lit, en lecture seule et sur des colonnes limitées, le rôle des seuls titulaires d'un branchement de l'organisation en cours (`memberships`, `knowledge_base_members`) ; plan et ADR-0005 mis à jour. (2) Raison d'audit `content_refused` pour `drive_document.deleted`. (3) Statut « retardé » affiché avant « synchronisation demandée » ou « contenu en attente », après « bail tenu ».
+
 - **RP1 (T026, AC-2).** Le plan prévoit un « superutilisateur de lecture » dans `tests/conftest.py` pour lire toutes les tables sans RLS. Or `tests/db/test_db_roles.py::test_no_role_bypasses_rls` interdit tout rôle `BYPASSRLS` ou superutilisateur autre que celui d'amorçage, et les tests n'ont pas de connexion de superutilisateur (`POSTGRES_PASSWORD` n'est lu par aucun test de `pytest`). Options possibles : connexion du superutilisateur d'amorçage (nouvelle variable de test) ; `forge_owner` qui désactive le RLS dans une transaction annulée ; lecture brute des fichiers du volume. À décider avant T026.
 - **RP2 (T032, AC-18).** AC-18 exige qu'« aucune demande ne soit faite au faux Drive avec la connexion d'Eve » pour **chacune** des causes. Pour la cause « perte de l'accès au dossier », le plan (étape 1 et précision 8) ne la constate que par un `files.get` du dossier avec le jeton du titulaire : une demande est inévitable. De même, une connexion « à renouveler » n'est constatée qu'au premier usage (demande de rafraîchissement à l'OAuth, pas au Drive). La tâche écrit l'assertion « aucune demande autre que la vérification du dossier » pour cette cause ; à confirmer.
 - **RP3 (toutes les tâches qui ajoutent une table ou une route).** `ev/test_surface.py` fige les routes et tables « de la fin de la 004 » (commentaire : « never extended by 005 ») ; le plan dit que l'inventaire est mis à jour pour la 006. Chaque tâche qui ajoute une route ou une table l'étend donc ; la forme (ensemble `*_ADDED_BY_006` séparé, ou listes renommées) reste à choisir en T005.
@@ -980,3 +984,15 @@ Les branchements, côté API : lister, brancher, débrancher, resynchroniser, re
 6. **Déconnexion** : une suspension qui échoue est journalisée (`mounts_not_updated`, sans contenu) et n'empêche ni la destruction du jeton ni les autres organisations ; une nouvelle déconnexion, même sans connexion, finit le travail.
 7. **Détails d'audit** : `folder_id` et `holder_id` dans `drive_mount.created`, `document_count` dans `drive_mount.deleted`.
 8. **Fichiers hors liste** : `app/api/dependencies.py` (`DriveDep`), `app/drive/client.py` (`is_refusal`), `app/drive/log.py`, `app/services/audit.py`, `app/services/memberships.py`, les routes de membres, d'organisation et de bases, et les libellés d'audit de l'interface, prévus en T065.
+
+### 2026-12-17 — Phase 8 (T032 commencée, puis arrêtée : le plan est inapplicable)
+
+- **Fait** : `DriveConnections.disconnect` suspend les branchements et efface les vérifications **avant** de demander la révocation à Google (jusqu'à 20 s). Test : `tests/api/test_drive_connection.py::test_mounts_are_suspended_before_google_is_asked_to_revoke`, vu rouge (branchements encore actifs au moment de la révocation) ; `test_reconnecting_meanwhile_keeps_the_mounts` adapté au nouvel ordre. Texte de T036 mis à jour (RP6).
+- Vérifications : `tests/api/test_drive_connection.py`, `test_drive_folders.py`, `test_drive_mounts.py` et `tests/services/test_drive_tokens.py` verts ; `ruff check`, `mypy` (128 fichiers) verts. `check.ps1` non lancé.
+- **Aucun code du worker écrit** : T032 à T036 restent à faire.
+
+**Points ouverts, tranchés par l'utilisateur le 2026-12-17** (voir « Remarques sur le plan ») :
+
+1. **Bloquant, T032** : l'étape 1 de la synchronisation fait lire au worker le rôle du titulaire dans l'organisation et dans la base, mais `forge_worker` n'a ni droit ni politique sur `memberships` et `knowledge_base_members` (constaté sur `forge_test`). Le tableau « RLS et droits » du plan n'en prévoit pas, `test_app_table_privileges_are_exactly_the_plan` l'interdit, et l'ADR-0005 (décision 2) limite ce rôle aux documents, passages et tâches. Étendre ces droits est une décision de sécurité.
+2. **T034, T035** : la liste fermée des raisons de `drive_document.deleted` n'a pas de valeur pour un document déjà indexé dont la nouvelle version est refusée (type réel, taille, export impossible), alors que l'étape 5 du contenu le supprime et que FR-56 veut la suppression journalisée.
+3. **Plan à aligner** : « Déconnexion » décrit encore la révocation avant la suspension, et la ligne AC-29 de la traçabilité cite encore `test_file_count_limit[5000-5001]`.

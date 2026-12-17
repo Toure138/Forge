@@ -243,7 +243,7 @@ Classement d'une réponse de Google (`app/drive/client.py::classify_access`, pur
 - **Redirection** (`GET /drive/authorize`) : relit la demande du cookie (même utilisateur, même session), construit l'adresse de Google (P2) et redirige.
 - **Retour** (`GET /drive/callback`) : la demande est consommée (supprimée) **avant** tout appel à Google (rejeu impossible) ; `state` comparé par `hmac.compare_digest` ; `error=access_denied` → `denied` ; échange du code (PKCE) ; validations de P2 ; échecs → révocation du jeton reçu, rien d'écrit, entrée `forge.security`. Succès : `drive_connections` créée ou remplacée (nouveau `connection_id`, `status = connected`, adresse, chiffré), puis, pour chaque organisation de la personne (`app_my_memberships`, une `organization_transaction` par organisation), les branchements dont elle est titulaire, suspendus pour `holder_connection_unusable`, reçoivent `sync_requested_at = now` (reprise d'elle-même, FR-17).
 - **Jeton d'accès** (`tokens.AccessTokens`) : en mémoire, `{connection_id: (jeton, expiration)}`, renouvelé par `grant_type=refresh_token` ; `invalid_grant` → `status = reconnect_required` (ligne de la personne dans l'API ; ligne du titulaire dans le worker) et entrée `drive_reconnect_required`.
-- **Déconnexion** : ligne supprimée et cache mémoire vidé **dans la transaction de la requête**, puis révocation chez Google (après validation : une panne de Google ne garde jamais le jeton ; échec journalisé `drive_revocation_failed`), puis, pour chaque organisation de la personne, suspension immédiate de ses branchements (`holder_connection_unusable`) et suppression de ses lignes de `drive_access_checks`.
+- **Déconnexion** : ligne supprimée et cache mémoire vidé **dans la transaction de la requête**, puis, pour chaque organisation de la personne, suspension immédiate de ses branchements (`holder_connection_unusable`) et suppression de ses lignes de `drive_access_checks`, et **enfin** révocation chez Google (après validation : une panne ou une lenteur de Google ne garde jamais le jeton et ne retarde jamais la suspension ; échec journalisé `drive_revocation_failed`).
 - **Déchiffrement impossible** (`InvalidToken`, utilisateur différent) : `status = reconnect_required`, aucune erreur interne (FR-6, AC-8).
 
 ## Branchements (`app/services/drive_mounts.py`)
@@ -252,7 +252,7 @@ Classement d'une réponse de Google (`app/drive/client.py::classify_access`, pur
 - **Débrancher** : `kb:write`, suppression de la ligne (cascade : éléments, documents, passages, tâches) ; audit `drive_mount.deleted`. Aucun appel à Google.
 - **Resynchroniser**, **reprendre** : voir le contrat. Reprendre = connexion utilisable de la personne, dossier ouvrable avec son jeton, puis `holder_user_id = moi`, état actif, `reconcile_pending = true` (son journal des changements n'est pas celui de l'ancien titulaire), `sync_requested_at = now` ; audit `drive_mount.taken_over` (ancien et nouveau titulaires).
 - **Suspensions provoquées par l'API, dans la même transaction** (FR-17, immédiateté) : changement de rôle de base vers Lecteur et retrait d'un membre de la base (`knowledge_bases.change_member_role`, `remove_member`) → `holder_not_editor` ; départ, retrait de l'organisation ou passage Invité (`revoke_all_memberships`) → `holder_left_organization` ; déconnexion → `holder_connection_unusable`. Audit `drive_mount.suspended` (raison).
-- **Statut** (calculé à la lecture) : `suspended` si suspendu ; sinon `syncing` si bail tenu, synchronisation demandée, ou tâche de contenu en attente ou en cours ; sinon `delayed` si `delayed_until > now` ; sinon `up_to_date`. `purge_on` = date de `purge_at` à Paris.
+- **Statut** (calculé à la lecture) : `suspended` si suspendu ; sinon `syncing` si bail tenu ; sinon `delayed` si `delayed_until > now` (une panne de Google pendant la première synchronisation s'affiche donc « retardé », FR-28 et AC-26) ; sinon `syncing` si synchronisation demandée, ou contenu en attente ou en remplacement ; sinon `up_to_date`. `purge_on` = date de `purge_at` à Paris.
 
 ## Synchronisation (worker : `app/ingestion/drive_sync.py`, `drive_fetch.py`, `drive_schedule.py`)
 
@@ -286,7 +286,7 @@ Classement d'une réponse de Google (`app/drive/client.py::classify_access`, pur
 2. Titulaire vérifié comme à l'étape 1 de la synchronisation ; inéligible → branchement suspendu, tâche mise de côté.
 3. `drive_fetch.fetch` dans le transit : fichier ordinaire par `alt=media`, natif par `files.export` (P9) ; coupure à la taille limite ; panne de Google → `jobs.defer` (aucune tentative consommée, `available_at` croissant, branchement `delayed_until`) ; export refusé → élément `export_failed`.
 4. Natif : empreinte de paquet ; égale à celle du contenu indexé → élément mis à jour, tâche supprimée, **aucune lecture**.
-5. Contrôles du dépôt (`file_checks.check_content`) ; refus → document supprimé, `skip_reason` (`file_type_mismatch`, `file_too_large`), tâche supprimée, dans **une** transaction (précision 1).
+5. Contrôles du dépôt (`file_checks.check_content`) ; refus → document supprimé, `skip_reason` (`file_type_mismatch`, `file_too_large`), tâche supprimée, dans **une** transaction (précision 1) ; si le fichier avait déjà une version indexée, audit `drive_document.deleted` avec la raison `content_refused` (de même pour un export devenu impossible).
 6. Lecture dans l'enfant (prétests de la 004, puis `ooxml_annotations.strip` pour un export natif), découpage, vecteurs.
 7. Écriture tout ou rien (`jobs.write_result`, étendue) : anciens passages supprimés et nouveaux insérés **dans la même transaction**, document mis à jour (`sha256`, taille, type, pages, `indexed_at`), élément mis à jour (empreinte et version indexées). Si la version distante a changé pendant le traitement, la tâche reste (nouveau passage).
 8. Échec de lecture (raisons de la 004) : document `error`, anciens passages supprimés, même transaction (FR-21).
@@ -315,7 +315,9 @@ Classement d'une réponse de Google (`app/drive/client.py::classify_access`, pur
 - `downgrade` écrit (suppression des tables, retour des contraintes uniques, ancienne fonction).
 - `app/db/tables.py` reflète tout ; `clean_db` vide les nouvelles tables.
 
-### RLS et droits (même migration)
+### RLS et droits (même migration, sauf les deux lignes de la migration 0007)
+
+La migration `0007_drive_holder_roles.py` (décision de l'utilisateur du 2026-12-17) donne au worker la seule lecture qu'exige l'étape 1 de la synchronisation : le rôle du titulaire dans l'organisation et dans la base. Aucun droit d'écriture, aucune autre colonne, aucune autre personne.
 
 | Table | Politique (`USING` et `WITH CHECK`) | `forge_app` | `forge_worker` | `forge_dispatcher` |
 |---|---|---|---|---|
@@ -325,13 +327,15 @@ Classement d'une réponse de Google (`app/drive/client.py::classify_access`, pur
 | `drive_items` | `organization_id = app_current_org()` | SELECT | SELECT, INSERT, UPDATE, DELETE | — |
 | `drive_access_checks` | `organization_id = app_current_org() AND user_id = app_current_user()` | SELECT, INSERT, UPDATE, DELETE | — | — |
 | `documents` | inchangée | inchangé | + INSERT, DELETE | — |
+| `memberships` (migration 0007) | + worker : `organization_id = app_current_org()` et la personne est titulaire d'un branchement de cette organisation | inchangé | SELECT (`organization_id`, `user_id`, `role`) | — |
+| `knowledge_base_members` (migration 0007) | + worker : `organization_id = app_current_org()` et la personne est titulaire d'un branchement de **cette base** | inchangé | SELECT (`organization_id`, `knowledge_base_id`, `user_id`, `role`) | — |
 | `ingestion_jobs` | inchangée | inchangé (INSERT) | + INSERT | inchangé |
 
 Tests : `test_every_table_is_global_or_org_protected` (catégorie « personnelle »), `test_app_table_privileges_are_exactly_the_plan` (étendu), `test_security_definer_functions_are_whitelisted`, `test_dispatcher_only_touches_jobs_and_mount_leases` (renommé), et un test de fuite par table, par l'API et par le worker.
 
 ## Journaux
 
-- **Audit d'organisation** (`audit_events`, cible `drive_mount`) : `drive_mount.created`, `.deleted`, `.suspended` (raison), `.resumed`, `.taken_over` (`previous_holder_id`, `holder_id`), `.sync_requested`, `.sync_completed` (compteurs), `.sync_delayed`, `.purged`, `.access_denied` ; `drive_document.deleted` (`document_id`, `mount_id`, raison fermée : `removed_in_drive`, `out_of_scope`, `holder_lost_access`, `unmounted`, `purged`). Champs : identifiants, compteurs, raisons fermées, **jamais** un nom, un chemin, une adresse tirée des partages ni un jeton (FR-56). Les refus de permission passent par `db.record_denial` comme en 004.
+- **Audit d'organisation** (`audit_events`, cible `drive_mount`) : `drive_mount.created`, `.deleted`, `.suspended` (raison), `.resumed`, `.taken_over` (`previous_holder_id`, `holder_id`), `.sync_requested`, `.sync_completed` (compteurs), `.sync_delayed`, `.purged`, `.access_denied` ; `drive_document.deleted` (`document_id`, `mount_id`, raison fermée : `removed_in_drive`, `out_of_scope`, `holder_lost_access`, `unmounted`, `purged`, `content_refused` : nouvelle version refusée d'un fichier déjà indexé). Champs : identifiants, compteurs, raisons fermées, **jamais** un nom, un chemin, une adresse tirée des partages ni un jeton (FR-56). Les refus de permission passent par `db.record_denial` comme en 004.
 - **Journal plateforme** (`forge.security`) : `drive_connected`, `drive_disconnected`, `drive_reconnect_required`, `drive_revocation_failed`, `drive_wrong_account`, `drive_connect_denied`, `drive_callback_rejected` (raison fermée), sans jeton, code ni `state` (liste de champs fermée de `security_event`).
 - **Journal d'usage** : `agent.run` (pour `rag`) et `knowledge_base.search` reçoivent `drive_passages`, `drive_prefiltered`, `drive_excluded_live`, `drive_checks`, `drive_checks_ms`, `drive_connection` (`usable`, `not_connected`, `reconnect_required`, `unavailable`) (FR-57).
 - **Journal technique** `forge.drive` : `log_event` à signature fermée, comme `forge.ingestion` : événement, organisation, branchement, élément ou document, catégorie d'erreur Google fermée (`quota`, `unavailable`, `timeout`, `network`, `denied`, `not_found`, `invalid_grant`, `unexpected`), statut HTTP, compteurs, durée. Jamais un nom, un chemin, une adresse, un jeton, une URL complète (elle contient l'identifiant de fichier et parfois `q=`), ni un corps de réponse de Google (FR-58). `hide_parameters=True` déjà posé sur le moteur.
@@ -399,6 +403,7 @@ Rappel G1 : en mode test, chaque connexion Drive est à renouveler chaque semain
 |---|---|---|
 | `docs/adr/0007-connecteur-drive-scope-exports-lien.md` | créer | ADR proposé (scope, mode test, écart D7, lien, connexion personnelle) |
 | `backend/migrations/versions/0006_drive_connector.py` | créer | tables, colonnes, RLS, droits, fonctions |
+| `backend/migrations/versions/0007_drive_holder_roles.py` | créer | lecture par le worker du rôle des titulaires (colonnes et lignes limitées) |
 | `backend/app/db/tables.py` | modifier | nouvelles tables et colonnes, valeurs fermées |
 | `backend/app/core/config.py` | modifier | variables Drive, `drive_available()` |
 | `backend/app/core/authz.py` | modifier | `drive:connect`, `drive:manage_own`, `require_somewhere` |
@@ -474,7 +479,7 @@ Type : **API** (client HTTP de test, base `forge_test`, faux Google et faux Driv
 | AC-26 | `tests/ingestion/test_drive_sync.py::test_quota_and_outage_delay_without_loss` | worker |
 | AC-27 | `tests/ingestion/test_drive_sync.py::test_drive_homonyms_and_identical_contents_coexist` | worker, API |
 | AC-28 | `tests/db/test_isolation.py::test_worker_drive_writes_cannot_reach_other_org`, `::test_worker_unfiltered_drive_reads_stay_in_org` ; `tests/ingestion/test_drive_content.py::test_reading_a_drive_file_opens_no_connection` (et AC-71, AC-72 de la 004, inchangés) | DB, worker |
-| AC-29 | `tests/test_config.py::test_drive_limit_defaults` ; `tests/ingestion/test_drive_sync.py::test_file_count_limit[5000-5001]`, `::test_depth_limit[20-21]`, `::test_operator_limit_applies` ; `tests/api/test_drive_mounts.py::test_eleventh_mount_is_refused` ; `tests/api/test_drive_documents.py::test_drive_documents_do_not_use_storage_quota` | unit, worker, API |
+| AC-29 | `tests/test_config.py::test_drive_limit_defaults` ; `tests/ingestion/test_drive_sync.py::test_file_count_limit` (limite abaissée à 5), `::test_depth_limit[20-21]`, `::test_operator_limit_applies` ; `tests/api/test_drive_mounts.py::test_eleventh_mount_is_refused` ; `tests/api/test_drive_documents.py::test_drive_documents_do_not_use_storage_quota` | unit, worker, API |
 | AC-30 | `tests/ingestion/test_drive_content.py::test_refused_files_are_ignored_with_reason` | worker |
 | AC-31 | `tests/ingestion/test_drive_content.py::test_native_files_are_exported_to_ooxml[document-presentation-feuille]`, `::test_other_native_types_are_ignored_without_export[formulaire-dessin-site]`, `::test_refused_export_is_ignored` | worker |
 | AC-32 | `tests/ingestion/test_ooxml_annotations.py::test_comments_and_suggestions_are_removed[docx-pptx-xlsx]` ; `tests/ingestion/test_drive_content.py::test_export_comments_never_reach_passages` | unit, worker |
