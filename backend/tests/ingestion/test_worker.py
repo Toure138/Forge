@@ -728,6 +728,7 @@ DOCUMENT_FIELDS = {
     "size_bytes",
     "status",
     "error_reason",
+    "source",
     "page_count",
     "created_at",
     "indexed_at",

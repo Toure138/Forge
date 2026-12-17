@@ -849,7 +849,8 @@ def _admin_bases(organization_id: UUID) -> Select[Any]:
     of_the_base = and_(
         d.c.organization_id == kb.c.organization_id, d.c.knowledge_base_id == kb.c.id
     )
-    size = func.coalesce(func.sum(d.c.size_bytes), 0)
+    # The volume is that of the stored originals: no copy of a Drive file is kept (spec 006, FR-30).
+    size = func.coalesce(func.sum(d.c.size_bytes).filter(d.c.drive_item_id.is_(None)), 0)
     has_owner = exists().where(
         m.c.organization_id == kb.c.organization_id,
         m.c.knowledge_base_id == kb.c.id,

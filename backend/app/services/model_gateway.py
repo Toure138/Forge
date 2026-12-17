@@ -17,7 +17,7 @@ the schema (422), here before any write (422 `invalid_model_rules`), and by the 
 violation there would be a 500).
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Final, Literal
@@ -370,6 +370,8 @@ class RagRunUsage:
     citations_kept: int = 0
     citations_removed: int = 0
     outcome: str | None = None
+    # Spec 006 (FR-57): what Drive did for the question, numbers only (`drive_access`).
+    drive: Mapping[str, AuditDetailValue] | None = None
 
 
 def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
@@ -387,6 +389,7 @@ def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
             "citations_kept": usage.citations_kept,
             "citations_removed": usage.citations_removed,
             "outcome": usage.outcome,
+            **(usage.drive or {}),
         }
     return details
 

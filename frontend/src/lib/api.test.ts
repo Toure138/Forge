@@ -353,6 +353,7 @@ const ADMIN_ITEM: KnowledgeBaseAdminItem = {
   size_bytes: 2048,
   created_at: '2026-12-01T09:00:00Z',
   ownerless: false,
+  drive_mounts: { count: 0, statuses: { up_to_date: 0, syncing: 0, delayed: 0, suspended: 0 } },
 }
 const DOCUMENT: Document = {
   id: DOC,
@@ -364,6 +365,7 @@ const DOCUMENT: Document = {
   page_count: null,
   created_at: '2026-12-01T09:00:00Z',
   indexed_at: null,
+  source: 'upload',
 }
 const PAGE: DocumentPage = {
   items: [DOCUMENT],
@@ -395,6 +397,7 @@ const HITS: SearchResults = {
       drive_path: null,
     },
   ],
+  drive_notice: null,
 }
 const CITATION_PATH = `/api/conversations/${CONV}/messages/${MSG}/citations/2`
 
@@ -747,7 +750,13 @@ describe('api client: knowledge bases (spec 004)', () => {
       thread_id: CONV,
       output: 'Trois mois [1].',
       model: OPUS,
-      rag: { outcome: 'answered', citations: [CITATION], partial_access: null, message_id: MSG },
+      rag: {
+        outcome: 'answered',
+        citations: [CITATION],
+        partial_access: null,
+        message_id: MSG,
+        drive_notice: null,
+      },
     }
     const spy = mockFetch({ 'POST /api/agents/rag/invoke': json(response) })
     setCsrfToken('csrf-1')

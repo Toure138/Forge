@@ -56,6 +56,8 @@ function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | 
     case 'step':
       return { ...m, steps: [...m.steps, ev.step] }
     case 'notice':
+      // The Drive notice (spec 006) is shown by the interface of phase 11.
+      if (ev.code !== 'partial_access') return m
       return { ...m, partialAccess: { readable: ev.readable, total: ev.total } }
     case 'token':
       return m.answer.status === 'streaming'

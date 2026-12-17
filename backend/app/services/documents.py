@@ -55,7 +55,7 @@ import hashlib
 import logging
 import unicodedata
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -343,10 +343,11 @@ async def _lock(db: RequestDb, ctx: KbContext) -> None:
 
 async def used_storage(db: RequestDb, organization_id: UUID) -> int:
     """FR-18: the bytes taken by the originals of `organization_id` (every status), filtered on
-    it explicitly, in addition to RLS (constitution X)."""
+    it explicitly, in addition to RLS (constitution X). Nothing for the documents of Drive, of
+    which no copy is kept (spec 006, FR-30)."""
     d = tables.documents
     used = select(func.coalesce(func.sum(d.c.size_bytes), 0)).where(
-        d.c.organization_id == organization_id
+        d.c.organization_id == organization_id, d.c.drive_item_id.is_(None)
     )
     total: int = (await db.connection.execute(used)).scalar_one()
     return total
@@ -464,6 +465,7 @@ async def create_document(
         page_count=None,
         created_at=now,
         indexed_at=None,
+        source="upload",
     )
 
 
@@ -497,6 +499,16 @@ async def upload_document(
 
 
 # --- T029: the list, the original, the deletion ---------------------------------------------------
+
+
+def drive_document_not_deletable() -> ApiError:
+    """Spec 006, FR-15: said only to who may open the file in Drive now."""
+    return ApiError(
+        409,
+        "drive_document_not_deletable",
+        "This document comes from Drive: remove it from the folder in Drive, or unmount the"
+        " folder.",
+    )
 
 
 def document_not_found() -> ApiError:
@@ -543,20 +555,23 @@ def _document(row: Any) -> Document:
         page_count=row.page_count,
         created_at=row.created_at,
         indexed_at=row.indexed_at,
+        source="upload",
     )
 
 
 async def list_documents(
     db: RequestDb, ctx: KbContext, *, before: str | None, limit: int
 ) -> DocumentPage:
-    """FR-28: the documents of the base, newest first (ties by id: the order of the index
+    """FR-28: the uploaded documents of the base (those of Drive are listed by mount, under the
+    intersection: spec 006, FR-61), newest first (ties by id: the order of the index
     `ix_documents_knowledge_base_id_created_at_id`), `limit` at most, after the cursor `before`;
-    the counts by status are the whole base's. Filtered on the organization AND the base, in
-    addition to RLS (constitution X)."""
+    the counts by status are those of all its uploaded documents. Filtered on the organization AND
+    the base, in addition to RLS (constitution X)."""
     d = tables.documents
     in_base = and_(
         d.c.organization_id == ctx.org.organization_id,
         d.c.knowledge_base_id == ctx.knowledge_base_id,
+        d.c.drive_item_id.is_(None),
     )
     page = (
         select(
@@ -602,8 +617,8 @@ class StoredDocument:
 
 
 async def find_document(db: RequestDb, ctx: KbContext, document_id: UUID) -> StoredDocument | None:
-    """The document `document_id` of the base of `ctx` (organization AND base filtered, in
-    addition to RLS), or None."""
+    """The uploaded document `document_id` of the base of `ctx` (organization AND base filtered,
+    in addition to RLS), or None: of a Drive document, no original is kept (spec 006, FR-49)."""
     d = tables.documents
     row = (
         await db.connection.execute(
@@ -611,9 +626,38 @@ async def find_document(db: RequestDb, ctx: KbContext, document_id: UUID) -> Sto
             .where(d.c.organization_id == ctx.org.organization_id)
             .where(d.c.knowledge_base_id == ctx.knowledge_base_id)
             .where(d.c.id == document_id)
+            .where(d.c.drive_item_id.is_(None))
         )
     ).one_or_none()
     return None if row is None else StoredDocument(id=row.id, name=row.name)
+
+
+@dataclass(frozen=True)
+class DriveSource:
+    """The file of a Drive document and the rights copied from Drive: never shown before the
+    person's own access is checked (`drive_access.FileAccess`)."""
+
+    file_id: str
+    acl_emails: tuple[str, ...] = field(repr=False)
+    acl_uncertain: bool
+
+
+async def find_drive_source(db: RequestDb, ctx: KbContext, document_id: UUID) -> DriveSource | None:
+    """The file of the Drive document `document_id` of the base of `ctx` (organization AND base
+    filtered, in addition to RLS); None for an uploaded or an unknown document."""
+    d, i = tables.documents, tables.drive_items
+    row = (
+        await db.connection.execute(
+            select(i.c.file_id, i.c.acl_emails, i.c.acl_uncertain)
+            .join(d, and_(d.c.organization_id == i.c.organization_id, d.c.drive_item_id == i.c.id))
+            .where(d.c.organization_id == ctx.org.organization_id)
+            .where(d.c.knowledge_base_id == ctx.knowledge_base_id)
+            .where(d.c.id == document_id)
+        )
+    ).one_or_none()
+    return (
+        None if row is None else DriveSource(row.file_id, tuple(row.acl_emails), row.acl_uncertain)
+    )
 
 
 # FR-60, AC-59 (plan « Contrat API »): an original is always a file to save, never a page of the
@@ -669,6 +713,7 @@ async def delete_document(
             .where(d.c.organization_id == ctx.org.organization_id)
             .where(d.c.knowledge_base_id == ctx.knowledge_base_id)
             .where(d.c.id == document_id)
+            .where(d.c.drive_item_id.is_(None))  # FR-15: only the synchronization deletes it
             .returning(d.c.id, d.c.media_type, d.c.size_bytes)
         )
     ).one_or_none()

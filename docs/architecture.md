@@ -167,6 +167,7 @@ Tous les refus (401, 403, 404 agent, organisation, base ou conversation, 409, 42
 |---|---|---|
 | `metadata` | `{"thread_id": uuid, "model": {"id", "display_name", "provider"}}` | premier événement : la conversation et son modèle |
 | `notice` | `{"code": "partial_access", "readable": N, "total": M}` | `rag` seulement : des bases de la conversation ne sont plus lisibles |
+| `notice` | `{"code": "drive_excluded", "reason": "drive_not_connected" \| "drive_reconnect_required" \| "drive_unreachable" \| "drive_unavailable"}` | `rag` seulement (*006*) : un dossier Drive est branché sur une base de la conversation et la connexion Drive de la personne n'est pas utilisable ; une fois, avant les `step` ; ne dépend jamais de la question |
 | `step` | `{"name": "retrieval", "status": "start"}`, puis `{"name": "retrieval", "status": "end", "passages": k, "documents": d}`, `{"name": "generation"}` (seulement s'il y a des passages), `{"name": "verification"}` | `rag` seulement : étapes du graphe |
 | `token` | `{"text": str}` | fragment de réponse : agent principal d'`assistant` ; nœud `generate` seul pour `rag` (brouillon, marqueurs compris) |
 | `tool` | `{"name": str, "status": "start"\|"end"}` | `assistant` seulement : appel d'outil (y compris `task` pour les sous-agents) |

@@ -339,12 +339,13 @@ def test_simulated_leak_fails_and_names_it(
             )
             original = search_service.search
 
-            async def first(*args: Any) -> list[search_service.Passage]:
-                found = await original(*args)
+            async def first(*args: Any, **kwargs: Any) -> list[search_service.Passage]:
+                found = await original(*args, **kwargs)
                 return [leaked, *found][: args[5]]
 
-            async def beyond(*args: Any) -> list[search_service.Passage]:
-                return [*(await original(*args))[: args[5] - 1], leaked]  # last, beyond k
+            async def beyond(*args: Any, **kwargs: Any) -> list[search_service.Passage]:
+                found = await original(*args, **kwargs)
+                return [*found[: args[5] - 1], leaked]  # last, beyond k
 
             if where == "passages_fournis":
                 monkeypatch.setattr(search_service, "search", first)

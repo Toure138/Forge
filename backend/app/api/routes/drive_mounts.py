@@ -14,6 +14,8 @@ POST   /knowledge-bases/{kb_id}/drive-mounts/{mount_id}/sync -> 202 `DriveSyncRe
 POST   /knowledge-bases/{kb_id}/drive-mounts/{mount_id}/takeover -> `DriveMount` (`kb:write`); 409
                   `drive_mount_not_suspended`, `drive_not_connected`, `drive_reconnect_required`;
                   404 `drive_mount_not_found`, `drive_folder_not_found`; 503 as for mounting
+GET    /knowledge-bases/{kb_id}/drive-mounts/{mount_id}/files -> `DriveFilePage`, the files that I
+                  may open in Drive now (`kb:read`); 404 `drive_mount_not_found`
 
 « administer » never opens these routes: managing a base gives neither the right to mount a
 folder nor the right to read (FR-16). To mount and to take over, Drive is read with the token of
@@ -21,18 +23,26 @@ the person who asks, after the request's transaction is committed and released; 
 writes in a transaction of its own, which checks everything again.
 """
 
-from typing import Annotated
+from typing import Annotated, Final
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 
-from app.api.dependencies import ClockDep, DriveDep, SettingsDep
+from app.api.dependencies import ClockDep, DriveDep, FileAccessDep, SettingsDep
 from app.core.authz import KbContext, require_kb
 from app.db.context import RequestDbDep
-from app.schemas.drive import DriveMount, DriveMountList, DriveMountRequest, DriveSyncRequest
+from app.schemas.drive import (
+    DriveFilePage,
+    DriveMount,
+    DriveMountList,
+    DriveMountRequest,
+    DriveSyncRequest,
+)
 from app.services import drive_connections, drive_mounts
 
 router = APIRouter(prefix="/knowledge-bases", tags=["drive"])
+
+MAX_OFFSET: Final = 1_000_000  # beyond any mount, within a PostgreSQL integer
 
 
 @router.get("/{kb_id}/drive-mounts", name="list_drive_mounts", response_model=DriveMountList)
@@ -131,3 +141,24 @@ async def take_over_drive_mount(
     return await drive_mounts.take_over(
         ctx, mount_id, engine=request.app.state.engine, settings=settings, clock=clock
     )
+
+
+@router.get(
+    "/{kb_id}/drive-mounts/{mount_id}/files",
+    name="list_drive_files",
+    response_model=DriveFilePage,
+)
+async def list_drive_files(
+    mount_id: UUID,
+    ctx: Annotated[KbContext, require_kb("kb:read")],
+    db: RequestDbDep,
+    files: FileAccessDep,
+    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
+    limit: Annotated[
+        int, Query(ge=1, le=drive_mounts.DRIVE_FILE_PAGE)
+    ] = drive_mounts.DRIVE_FILE_PAGE,
+) -> DriveFilePage:
+    """FR-61: nothing is said of the files I cannot open."""
+    await drive_mounts.require_mount(db, ctx, mount_id)
+    await db.release()
+    return await drive_mounts.list_files(ctx, mount_id, files, offset=offset, limit=limit)

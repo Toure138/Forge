@@ -21,6 +21,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.schemas.drive import DriveMountsSummary
+
 KnowledgeBaseLevel = Literal["standard", "confidential"]
 KnowledgeBaseRoleName = Literal["owner", "editor", "reader"]  # mirror of authz.KnowledgeBaseRole
 KnowledgeBasePermission = Literal["kb:read", "kb:write", "kb:manage"]
@@ -75,6 +77,7 @@ class KnowledgeBaseAdminItem(BaseModel):
     size_bytes: int = Field(ge=0)
     created_at: datetime
     ownerless: bool  # FR-9: no base Owner left
+    drive_mounts: DriveMountsSummary  # spec 006, FR-16
 
 
 class KnowledgeBaseRename(BaseModel):

@@ -32,7 +32,7 @@ from app.core.authz import OrgContext, require
 from app.core.config import Settings
 from app.db.context import RequestDbDep, organization_transaction
 from app.schemas.search import PassageAddress, SearchHit, SearchRequest, SearchResults
-from app.services import knowledge_bases, search
+from app.services import drive_access, knowledge_bases, search
 
 router = APIRouter(prefix="/knowledge-bases", tags=["search"])
 
@@ -103,16 +103,30 @@ async def search_knowledge_bases(
         user_id=ctx.principal.user_id,
     )
     engine = request.app.state.engine
+    # Spec 006: the intersection, as for the agent (FR-46): no connection held while Google is
+    # asked, a passage left out replaced by the next one.
+    retrieval = await drive_access.readable_passages(
+        engine,
+        ctx.principal,
+        ctx.organization_id,
+        body.knowledge_base_ids,
+        vector,
+        embedder.model_id,
+        body.limit,
+        drive=getattr(request.app.state, "drive", None),
+        settings=settings,
+        clock=clock,
+    )
+    passages = retrieval.passages
     async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
-        passages = await search.search(
-            tx,
-            ctx.principal.user_id,
-            body.knowledge_base_ids,
-            vector,
-            embedder.model_id,
-            body.limit,
-        )
         await search.record_search(
-            tx, knowledge_base_ids=body.knowledge_base_ids, passages=passages, now=clock.now()
+            tx,
+            knowledge_base_ids=body.knowledge_base_ids,
+            passages=passages,
+            now=clock.now(),
+            drive=drive_access.usage_details(retrieval.usage),
         )
-    return SearchResults(hits=[_hit(rank, p) for rank, p in enumerate(passages, start=1)])
+    return SearchResults(
+        hits=[_hit(rank, p) for rank, p in enumerate(passages, start=1)],
+        drive_notice=retrieval.notice,
+    )

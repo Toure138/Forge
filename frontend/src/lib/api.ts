@@ -287,6 +287,9 @@ export interface RagResult {
   citations: Citation[]
   partial_access: PartialAccess | null
   message_id: string
+  /** Spec 006 (FR-43): why the Drive documents were left out, whatever the question; never how
+   * many, nor which ones. */
+  drive_notice: DriveNotice | null
 }
 export interface RunResponse {
   thread_id: string
@@ -339,6 +342,8 @@ export interface KnowledgeBaseAdminItem {
   created_at: string
   /** FR-9: no base Owner left. */
   ownerless: boolean
+  /** Spec 006 (FR-16): how many folders are mounted, in which state; never a name. */
+  drive_mounts: DriveMountsSummary
 }
 export interface KnowledgeBaseRename {
   name: string
@@ -389,6 +394,8 @@ export interface Document {
   page_count: number | null
   created_at: string
   indexed_at: string | null
+  /** Spec 006 (FR-61): this list holds the uploaded documents only. */
+  source: 'upload'
 }
 export interface DocumentPage {
   /** Newest first. */
@@ -435,6 +442,8 @@ export interface SearchHit {
 }
 export interface SearchResults {
   hits: SearchHit[]
+  /** Spec 006 (FR-43): why the Drive documents were left out, whatever the query. */
+  drive_notice: DriveNotice | null
 }
 export interface Citation {
   /** From 1, in the order of the answer. */
@@ -533,6 +542,11 @@ export interface DriveMount {
   counts: DriveMountCounts
   created_at: string
 }
+/** The mounts of a base as the administrators see them (FR-16): every status is present. */
+export interface DriveMountsSummary {
+  count: number
+  statuses: Record<DriveMountStatus, number>
+}
 export interface DriveMountList {
   mounts: DriveMount[]
   max_mounts: number
@@ -616,6 +630,8 @@ export type StreamEvent =
   | { type: 'step'; step: RagStep }
   /** RAG agent only (FR-47): `readable` of the `total` bases of the conversation are searched. */
   | { type: 'notice'; code: 'partial_access'; readable: number; total: number }
+  /** RAG agent only (spec 006, FR-43): the Drive documents are left out, and why; at most once. */
+  | { type: 'notice'; code: 'drive_excluded'; reason: DriveNotice }
   /** RAG agent only: the verified answer, its citations and the id of the stored answer. */
   | ({ type: 'final' } & RagFinal)
   /**
@@ -628,6 +644,12 @@ export type StreamEvent =
 
 const MODEL_PROVIDERS: readonly ModelProvider[] = ['anthropic', 'google_genai', 'openai', 'ollama']
 const RAG_OUTCOMES: readonly RagOutcome[] = ['answered', 'not_found', 'no_source', 'no_documents']
+const DRIVE_NOTICES: readonly DriveNotice[] = [
+  'drive_not_connected',
+  'drive_reconnect_required',
+  'drive_unreachable',
+  'drive_unavailable',
+]
 const LOCATION_KINDS: readonly LocationKind[] = ['page', 'slide', 'sheet', 'none']
 
 // --- Errors ----------------------------------------------------------------------------------
@@ -1024,7 +1046,11 @@ function toStreamEvent(event: string, data: string): StreamEvent | null {
       return step === null ? null : { type: 'step', step }
     }
     case 'notice': {
-      const { code, readable, total } = payload
+      const { code, readable, total, reason } = payload
+      if (code === 'drive_excluded') {
+        const known = DRIVE_NOTICES.find((n) => n === reason)
+        return known === undefined ? null : { type: 'notice', code, reason: known }
+      }
       if (code !== 'partial_access' || !isCount(total, 1)) return null
       return isCount(readable) && readable <= total
         ? { type: 'notice', code, readable, total }

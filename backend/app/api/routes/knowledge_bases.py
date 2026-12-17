@@ -38,6 +38,7 @@ from app.core.authz import (
     require_kb,
 )
 from app.db.context import RequestDbDep
+from app.schemas.drive import DriveMountsSummary
 from app.schemas.knowledge_bases import (
     KnowledgeBaseAdminItem,
     KnowledgeBaseCreate,
@@ -49,7 +50,7 @@ from app.schemas.knowledge_bases import (
     KnowledgeBaseRename,
     KnowledgeBaseSummary,
 )
-from app.services import knowledge_bases, storage
+from app.services import drive_mounts, knowledge_bases, storage
 
 router = APIRouter(prefix="/knowledge-bases", tags=["knowledge-bases"])
 
@@ -100,7 +101,9 @@ def _member(info: knowledge_bases.KbMemberInfo) -> KnowledgeBaseMember:
     )
 
 
-def _admin_item(info: knowledge_bases.KnowledgeBaseAdminInfo) -> KnowledgeBaseAdminItem:
+def _admin_item(
+    info: knowledge_bases.KnowledgeBaseAdminInfo, mounts: DriveMountsSummary
+) -> KnowledgeBaseAdminItem:
     return KnowledgeBaseAdminItem(
         id=info.id,
         name=info.name,
@@ -110,6 +113,7 @@ def _admin_item(info: knowledge_bases.KnowledgeBaseAdminInfo) -> KnowledgeBaseAd
         size_bytes=info.size_bytes,
         created_at=info.created_at,
         ownerless=info.ownerless,
+        drive_mounts=mounts,
     )
 
 
@@ -120,9 +124,13 @@ def _admin_item(info: knowledge_bases.KnowledgeBaseAdminInfo) -> KnowledgeBaseAd
     response_model=list[KnowledgeBaseAdminItem],
 )
 async def list_knowledge_bases_for_administration(
-    ctx: Annotated[OrgContext, require("knowledge_bases:administer")], db: RequestDbDep
+    ctx: Annotated[OrgContext, require("knowledge_bases:administer")],
+    db: RequestDbDep,
+    clock: ClockDep,
 ) -> list[KnowledgeBaseAdminItem]:
-    return [_admin_item(info) for info in await knowledge_bases.admin_list(db, ctx)]
+    infos = await knowledge_bases.admin_list(db, ctx)
+    mounts = await drive_mounts.summaries(db, ctx.organization_id, now=clock.now())
+    return [_admin_item(info, mounts[info.id]) for info in infos]
 
 
 @router.get("/{kb_id}", name="get_knowledge_base", response_model=KnowledgeBaseDetail)
@@ -158,7 +166,11 @@ async def change_knowledge_base_level(
     an administrator who is not one (FR-13: never « my role » nor any document)."""
     await knowledge_bases.change_level(db, ctx, level=body.level, now=clock.now())
     if ctx.role is None:
-        return _admin_item(await knowledge_bases.admin_item(db, ctx))
+        info = await knowledge_bases.admin_item(db, ctx)
+        mounts = await drive_mounts.summaries(
+            db, ctx.org.organization_id, now=clock.now(), knowledge_base_id=info.id
+        )
+        return _admin_item(info, mounts[info.id])
     return _detail(await knowledge_bases.get(db, ctx))
 
 

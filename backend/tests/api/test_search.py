@@ -72,15 +72,26 @@ class SlowEmbedder(FakeEmbedder):
         return super().embed_query(text)
 
 
+# Spec 006: the usage of Drive in every usage entry; nobody is connected and nothing is mounted.
+NO_DRIVE = {
+    "drive_passages": 0,
+    "drive_prefiltered": 0,
+    "drive_excluded_live": 0,
+    "drive_checks": 0,
+    "drive_checks_ms": 0,
+    "drive_connection": "not_connected",
+}
+
+
 @pytest.fixture
 def searches(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
     """Every call of `services.search.search` made by the application meanwhile."""
     calls: list[tuple[Any, ...]] = []
     original = search_service.search
 
-    async def spy(*args: Any) -> list[search_service.Passage]:
+    async def spy(*args: Any, **kwargs: Any) -> list[search_service.Passage]:
         calls.append(args)
-        return await original(*args)
+        return await original(*args, **kwargs)
 
     monkeypatch.setattr(search_service, "search", spy)
     return calls
@@ -216,6 +227,7 @@ def test_direct_search_ordered_with_address_and_score(kb_world: World) -> None:
                 "knowledge_base_ids": kb,
                 "passages": 3,
                 "document_ids": f"{main.id},{other.id}",
+                **NO_DRIVE,
             },
         )
     ]
@@ -492,7 +504,7 @@ def test_search_path_not_captured_by_kb_id(kb_world: World) -> None:
     world = kb_world
     response = searcher(world, world.eve).post(SEARCH, json=body([world.contrats]))
     assert response.status_code == 200, response.text
-    assert response.json() == {"hits": []}
+    assert response.json() == {"hits": [], "drive_notice": None}
 
     app = create_test_app(world.clock, world.fake_google, store=world.store)
     paths = [route.path for route in iter_route_contexts(app.routes)]

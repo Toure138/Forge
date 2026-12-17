@@ -348,7 +348,53 @@ DRIVE_MOUNT_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
         {"knowledge_bases:use", "kb:write"},
         False,
     ),
+    "list_drive_files": (
+        "GET",
+        "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/files",
+        {"knowledge_bases:use", "kb:read"},
+        False,
+    ),
+    "open_in_drive": (
+        "GET",
+        "/api/knowledge-bases/{kb_id}/documents/{document_id}/drive-link",
+        {"knowledge_bases:use", "kb:read"},
+        False,
+    ),
 }
+
+
+# Spec 006: the routes of one's own Drive connection. Personal: a session is enough, except to
+# connect and to browse, which need `drive:connect` in an organization, whichever is active.
+PERSONAL_DRIVE_ROUTES: dict[str, tuple[str, str, set[str]]] = {
+    "get_drive_connection": ("GET", "/api/drive/connection", {"drive:manage_own"}),
+    "disconnect_drive": ("DELETE", "/api/drive/connection", {"drive:manage_own"}),
+    "start_drive_authorization": ("POST", "/api/drive/authorizations", {"drive:connect"}),
+    "authorize_drive": ("GET", "/api/drive/authorize", {"drive:manage_own"}),
+    "drive_callback": ("GET", "/api/drive/callback", {"drive:manage_own"}),
+    "list_drive_folders": ("GET", "/api/drive/folders", {"drive:connect"}),
+}
+
+
+def test_drive_routes_declare_expected_permissions() -> None:
+    """AC-57 (FR-55): every route of the Drive connector exists and declares exactly its
+    permission; those of a base are checked with the routes of the bases (below)."""
+    routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
+    personal = {
+        name
+        for name, route in routes.items()
+        if name is not None and route.path.startswith("/api/drive/")
+    }
+    assert personal == set(PERSONAL_DRIVE_ROUTES)
+    for name, (method, path, permissions) in PERSONAL_DRIVE_ROUTES.items():
+        route = routes[name]
+        assert (set(route.methods), route.path) == ({method}, path), name
+        assert declared_permissions(route.dependant) == permissions, name
+    with_drive = {
+        name
+        for name, route in routes.items()
+        if name is not None and ("/drive-mounts" in route.path or "/drive-link" in route.path)
+    }
+    assert with_drive == set(DRIVE_MOUNT_ROUTES)
 
 
 def test_knowledge_base_routes_declare_expected_permissions() -> None:

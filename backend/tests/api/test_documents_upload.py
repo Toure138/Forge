@@ -637,6 +637,7 @@ def test_upload_creates_pending_document_and_job_in_same_transaction(kb_world: W
             "error_reason": None,
             "page_count": None,
             "indexed_at": None,
+            "source": "upload",
         }
         assert world.store.path_for(world.acme, document).read_bytes() == data
         expected_entries.append(

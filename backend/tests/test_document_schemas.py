@@ -215,7 +215,7 @@ def test_search_hit_and_results_shape() -> None:
         "embedding_model": "fake-embedder@1",
         "drive_path": None,
     }
-    results = SearchResults.model_validate({"hits": [hit]})
+    results = SearchResults.model_validate({"hits": [hit], "drive_notice": None})
     dumped = results.model_dump(mode="json")["hits"][0]
     assert set(dumped) == set(hit)
     assert dumped["address"] == _address()
@@ -262,6 +262,7 @@ def _document(**overrides: Any) -> dict[str, Any]:
         "page_count": None,
         "created_at": datetime(2026, 12, 4, 9, 0, tzinfo=UTC),
         "indexed_at": None,
+        "source": "upload",
     }
     body.update(overrides)
     return body

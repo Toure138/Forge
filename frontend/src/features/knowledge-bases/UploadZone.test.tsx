@@ -42,6 +42,7 @@ function created(refused: Record<string, [number, string]> = {}): Handler {
       page_count: null,
       created_at: '2026-12-09T10:00:00Z',
       indexed_at: null,
+      source: 'upload',
     }
     return jsonResponse(document, 201)
   }

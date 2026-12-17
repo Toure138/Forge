@@ -57,7 +57,7 @@ from app.schemas.agents import RagOutcome
 from app.services import search as search_service
 from tests.api.test_conversations import PoolProbeModel, act_as, conversations_of, sse_events
 from tests.api.test_model_usage_log import WAIT_SECONDS, HangingModel
-from tests.api.test_search import SpyEmbedder
+from tests.api.test_search import NO_DRIVE, SpyEmbedder
 from tests.conftest import LOOPBACK_HOSTS, TEST_BASE_URL, client_for, create_test_app
 from tests.db.conftest import DEFAULT_MODEL_ID, set_context
 from tests.factories import CSRF_HEADER, ORG_HEADER, Block, KnowledgeBase, Person, World
@@ -492,6 +492,7 @@ def rag_details(
         "citations_removed": removed,
         "partial_access": partial,
         "outcome": outcome,
+        **NO_DRIVE,  # spec 006: nobody connected, nothing mounted
     }
 
 
@@ -739,9 +740,9 @@ def test_no_chat_model_before_generation_and_no_network(
     embedder.probe = lambda: seen.setdefault("embedding", (list(models.built), list(models.calls)))
     original_search = search_service.search
 
-    async def spy(*args: Any) -> list[search_service.Passage]:
+    async def spy(*args: Any, **kwargs: Any) -> list[search_service.Passage]:
         seen.setdefault("search", (list(models.built), list(models.calls)))
-        return await original_search(*args)
+        return await original_search(*args, **kwargs)
 
     monkeypatch.setattr(search_service, "search", spy)
     attempts: list[Any] = []
@@ -983,9 +984,9 @@ def test_document_instruction_changes_neither_model_nor_scope(
     searched: list[list[uuid.UUID]] = []
     original = search_service.search
 
-    async def spy(*args: Any) -> list[search_service.Passage]:
+    async def spy(*args: Any, **kwargs: Any) -> list[search_service.Passage]:
         searched.append(list(args[2]))
-        return await original(*args)
+        return await original(*args, **kwargs)
 
     monkeypatch.setattr(search_service, "search", spy)
     reply = f"{order.removesuffix('.')} [{document.chunks[0].hex[:8]}]."

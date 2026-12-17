@@ -223,3 +223,55 @@ async def test_interrupted_stream_is_logged(world: World) -> None:
         "mode": "stream",
         "result": "interrupted",
     }
+
+
+def test_rag_and_search_usage_count_drive_checks(drive_world: World) -> None:
+    """AC-60, FR-57: a RAG run and a direct search of Eve, which gave Drive passages and left Drive
+    documents out (one by the filter of the SQL, one by Google): Bob, Admin, reads for each the
+    Drive passages given, the documents left out by each, the checks and their time, and whether
+    Eve's connection was usable; no name, path, question nor text."""
+    from tests.api.test_drive_intersection import QUESTION, index_drive, nobody_file
+
+    world = drive_world
+    world.connect_drive(world.eve)
+    assert world.fake_drive is not None
+    d = world.drive
+    secret = nobody_file(world, world.fake_drive, "Direction-secrète.pdf")
+    files = [(d.amendment, "ZORGLUB avenant"), (secret, "ZORGLUB direction")]
+    files += [(d.framework_contract, "ZORGLUB contrat"), (d.tariffs, "ZORGLUB tarifs")]
+    index_drive(world, files)
+    world.fake_drive.fail("delay", operation="files.get", seconds=0.1)
+    models = FakeModels(by_model={CLAUDE: ["[NOT_FOUND]"]})
+    eve = world.client_as(world.eve, world.acme, models=models)
+
+    ran = eve.post(
+        "/api/agents/rag/invoke",
+        json={"message": QUESTION, "knowledge_base_ids": [str(world.contrats.id)]},
+    )
+    searched = eve.post(
+        "/api/knowledge-bases/search",
+        json={"query": QUESTION, "knowledge_base_ids": [str(world.contrats.id)]},
+    )
+
+    assert (ran.status_code, searched.status_code) == (200, 200)
+    page = world.client_as(world.bob, world.acme).get("/api/organization/audit")
+    assert page.status_code == 200, page.text
+    entries = {
+        e["action"]: e["details"]
+        for e in page.json()["items"]
+        if e["action"] in ("agent.run", "knowledge_base.search")
+    }
+    rag_checks = {"drive_checks": 3, "drive_checks_ms": 300}
+    search_checks = {"drive_checks": 0, "drive_checks_ms": 0}  # the answers of the RAG run, kept
+    for action, checks in (("agent.run", rag_checks), ("knowledge_base.search", search_checks)):
+        details = entries[action]
+        assert {k: v for k, v in details.items() if k.startswith("drive_")} == {
+            "drive_passages": 2,
+            "drive_prefiltered": 1,
+            "drive_excluded_live": 1,
+            **checks,
+            "drive_connection": "usable",
+        }, action
+    written = page.text
+    for word in ("ZORGLUB", "Direction", "Contrats partagés", "Contrat-cadre", QUESTION):
+        assert word not in written

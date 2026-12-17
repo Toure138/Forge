@@ -66,6 +66,7 @@ describe('RAG stream events', () => {
     const events = await ragEvents(
       ev('metadata', METADATA) +
         ev('notice', { code: 'partial_access', readable: 1, total: 3, extra: 'x' }) +
+        ev('notice', { code: 'drive_excluded', reason: 'drive_not_connected', extra: 'x' }) +
         ev('step', { name: 'retrieval', status: 'start' }) +
         ev('step', { name: 'retrieval', status: 'end', passages: 6, documents: 2, extra: 1 }) +
         ev('step', { name: 'generation' }) +
@@ -78,6 +79,7 @@ describe('RAG stream events', () => {
     expect(events).toEqual([
       { type: 'metadata', ...METADATA },
       { type: 'notice', code: 'partial_access', readable: 1, total: 3 },
+      { type: 'notice', code: 'drive_excluded', reason: 'drive_not_connected' },
       { type: 'step', step: { name: 'retrieval', status: 'start' } },
       { type: 'step', step: { name: 'retrieval', status: 'end', passages: 6, documents: 2 } },
       { type: 'step', step: { name: 'generation' } },
@@ -140,6 +142,8 @@ describe('RAG stream events', () => {
       ev('step', '[]'),
       // notice
       ev('notice', { code: 'quota', readable: 1, total: 2 }),
+      ev('notice', { code: 'drive_excluded', reason: 'drive_quota' }),
+      ev('notice', { code: 'drive_excluded' }),
       ev('notice', { readable: 1, total: 2 }),
       ev('notice', { code: 'partial_access', total: 2 }),
       ev('notice', { code: 'partial_access', readable: '1', total: 2 }),

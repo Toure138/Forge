@@ -16,6 +16,7 @@ const doc = (id: string, name: string, extra: Partial<Document> = {}): Document 
   page_count: 4,
   created_at: '2026-12-08T10:00:00Z',
   indexed_at: '2026-12-08T10:01:00Z',
+  source: 'upload',
   ...extra,
 })
 

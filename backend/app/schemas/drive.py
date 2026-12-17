@@ -21,7 +21,7 @@ keeps them identical.
 """
 
 from datetime import date, datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, Self, get_args
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -125,6 +125,22 @@ class DriveMount(BaseModel):
     limit_reached: DriveLimit | None
     counts: DriveMountCounts
     created_at: datetime
+
+
+class DriveMountsSummary(BaseModel):
+    """The mounts of a base as the administrators see them (FR-16): how many, and how many in each
+    state; never a name of a folder, of a file nor of a holder."""
+
+    count: Count
+    statuses: dict[DriveMountStatus, Count]
+
+    @model_validator(mode="after")
+    def _every_status_counted(self) -> Self:
+        if set(self.statuses) != set(get_args(DriveMountStatus)):
+            raise ValueError("statuses has one entry per status of a mount")
+        if sum(self.statuses.values()) != self.count:
+            raise ValueError("count is the sum of the statuses")
+        return self
 
 
 class DriveMountList(BaseModel):

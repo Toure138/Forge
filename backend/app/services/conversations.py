@@ -24,7 +24,7 @@ The access is checked first: a base the user can no longer read tells nothing of
 Only a passage the user was given, and that the answer cited, can ever be opened.
 """
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -283,12 +283,17 @@ async def _stored_reference(
     raise citation_not_found()
 
 
+# Spec 006: whether the person may read a Drive file now (`drive_access.FileAccess`): its
+# identifier and the rights copied from Drive; called once the request's connection is released.
+DriveCheck = Callable[[str, Sequence[str], bool], Awaitable[bool]]
+
+
 async def _passage_now(db: RequestDb, reference: dict[str, Any]) -> Any:
     """The referenced passage as it is now, with its document's name, if it still exists in an
     `indexed` document of the same base (the organization's: explicit filter, RLS underneath);
-    None otherwise."""
+    None otherwise. Of a Drive document, its file, its path and the rights copied from Drive."""
     organization_id, _ = _owner(db)
-    c, d = tables.chunks, tables.documents
+    c, d, i = tables.chunks, tables.documents, tables.drive_items
     statement = (
         select(
             c.c.text,
@@ -297,6 +302,10 @@ async def _passage_now(db: RequestDb, reference: dict[str, Any]) -> Any:
             c.c.page_end,
             c.c.location_kind,
             d.c.name,
+            i.c.file_id,
+            i.c.path,
+            i.c.acl_emails,
+            i.c.acl_uncertain,
         )
         .select_from(
             c.join(
@@ -306,6 +315,8 @@ async def _passage_now(db: RequestDb, reference: dict[str, Any]) -> Any:
                     d.c.knowledge_base_id == c.c.knowledge_base_id,
                     d.c.id == c.c.document_id,
                 ),
+            ).outerjoin(
+                i, and_(i.c.organization_id == d.c.organization_id, i.c.id == d.c.drive_item_id)
             )
         )
         .where(c.c.id == UUID(reference["chunk_id"]))
@@ -313,9 +324,6 @@ async def _passage_now(db: RequestDb, reference: dict[str, Any]) -> Any:
         .where(c.c.knowledge_base_id == UUID(reference["knowledge_base_id"]))
         .where(c.c.organization_id == organization_id)
         .where(d.c.status == "indexed")
-        # Spec 006: a Drive passage needs the rights of Drive too (FR-48). Until they are checked
-        # here (T051), it is not opened.
-        .where(d.c.drive_item_id.is_(None))
     )
     return (await db.connection.execute(statement)).one_or_none()
 
@@ -328,9 +336,12 @@ async def open_citation(
     n: int,
     *,
     now: datetime,
+    drive_check: DriveCheck | None = None,
 ) -> CitationView:
     """Citation `n` of the answer `message_id` of the current user's conversation, checked again
-    now (module docstring: access first, then the passage)."""
+    now (module docstring: access first, then the passage). Of a Drive document (spec 006,
+    FR-48), the person must also be allowed to read its file now (`drive_check`, without it: no):
+    `db` is then released before Google may be asked, and the refusal is « access removed »."""
     await _require_own(db, conversation_id)
     reference = await _stored_reference(db, conversation_id, message_id, n)
     knowledge_base_id = UUID(reference["knowledge_base_id"])
@@ -340,6 +351,13 @@ async def open_citation(
     passage = await _passage_now(db, reference)
     if passage is None:
         return CitationView(status="document_deleted", citation=None)
+    if passage.file_id is not None:
+        await db.release()
+        allowed = drive_check is not None and await drive_check(
+            passage.file_id, list(passage.acl_emails), passage.acl_uncertain
+        )
+        if not allowed:
+            return CitationView(status="access_removed", citation=None)
     return CitationView(
         status="available",
         citation=Citation(
@@ -357,7 +375,7 @@ async def open_citation(
                 }
             ),
             text=passage.text,
-            drive_path=None,
+            drive_path=None if passage.path is None else list(passage.path),
         ),
     )
 

@@ -953,3 +953,45 @@ def test_disconnection_during_a_call_to_google(
 
     assert (refused.status_code, refused.json()["code"]) == (409, "drive_not_connected")
     assert world.carole.id not in clients[0].app.state.drive.tokens  # type: ignore[attr-defined]
+
+
+def test_renewal_restores_drive_passages_and_keeps_mounts(
+    drive_world: World, fake_google: FakeGoogle
+) -> None:
+    """AC-7 (FR-8): Carole withdrew the access at Google: her questions get no Drive passage and
+    tell her to renew; her mount is suspended, its documents kept. Once she renews, her mount
+    resumes on its own, and her questions have the Drive passages again."""
+    from tests.api.test_drive_intersection import ask, given, spec_files
+
+    world = drive_world
+    world.connect_drive(world.carole)
+    indexed = spec_files(world)
+    amendment = world.drive.amendment  # Carole's only
+    _, models = ask(world, world.carole)
+    assert given(models, indexed, amendment)
+    documents = set(indexed.documents.values())
+
+    fake_google.revoke_grants_of(world.google_account(world.carole))
+    response, models = ask(world, world.carole)
+    assert not given(models, indexed, amendment)
+    assert response.json()["rag"]["drive_notice"] == "drive_reconnect_required"
+    world.execute(world.acme, "UPDATE drive_mounts SET sync_requested_at = %s", world.now)
+    world.sync()
+    (mount,) = world.mounts(world.acme).values()
+    assert (mount["state"], mount["suspension_reason"]) == (
+        "suspended",
+        "holder_connection_unusable",
+    )
+
+    world.clock.advance(minutes=10)
+    carole = world.client_as(world.carole, world.acme)
+    assert connect(carole, fake_google, world.google_account(world.carole)) == "connected"
+    world.sync()
+
+    (mount,) = world.mounts(world.acme).values()
+    assert mount["state"] == "active"
+    rows = world.query(world.acme, "SELECT id FROM documents WHERE drive_item_id IS NOT NULL")
+    assert documents <= {row["id"] for row in rows}
+    response, models = ask(world, world.carole)
+    assert given(models, indexed, amendment)
+    assert response.json()["rag"]["drive_notice"] is None

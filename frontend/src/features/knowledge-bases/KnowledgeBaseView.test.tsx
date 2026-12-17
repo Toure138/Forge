@@ -36,6 +36,7 @@ const doc = (id: string, name: string, status: Document['status']): Document => 
   page_count: null,
   created_at: '2026-12-09T10:00:00Z',
   indexed_at: status === 'indexed' ? '2026-12-09T10:01:00Z' : null,
+  source: 'upload',
 })
 
 const pageOf = (items: Document[]): DocumentPage => {

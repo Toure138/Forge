@@ -117,7 +117,15 @@ from app.schemas.agents import (
 from app.schemas.audit import AuditDetailValue
 from app.schemas.models import ModelRef, UsableModels
 from app.schemas.search import MAX_SEARCH_KNOWLEDGE_BASES, SearchQuery
-from app.services import audit, conversations, knowledge_bases, model_gateway, search
+from app.services import (
+    audit,
+    conversations,
+    drive_access,
+    knowledge_bases,
+    model_gateway,
+    search,
+)
+from app.services.drive_access import DriveScope, Retrieval
 from app.services.model_gateway import (
     ModelRefusal,
     RagRunUsage,
@@ -397,6 +405,10 @@ class RagRun:
     embedding_model_id: str
     history: list[tuple[str, str]] = field(default_factory=list)
     partial_access: PartialAccess | None = None
+    # Spec 006: the Drive side of the question, known before the graph runs (`_with_drive`).
+    drive: DriveScope | None = None
+    # What the search gave, for the citations' check and the usage log.
+    retrieval: list[Retrieval] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -653,6 +665,20 @@ def _config(ctx: OrgContext, thread_id: UUID) -> dict[str, Any]:
     return {"configurable": {"thread_id": key}}
 
 
+async def _with_drive(request: Request, ctx: OrgContext, rag: RagRun) -> RagRun:
+    """Spec 006: the reader of the question, or why there is none, before the graph runs (no
+    connection held: Google may be asked for an access token). The notice is then known before the
+    steps (FR-43)."""
+    scope = await drive_access.drive_scope(
+        request.app.state.engine,
+        ctx.principal,
+        ctx.organization_id,
+        rag.knowledge_base_ids,
+        drive=getattr(request.app.state, "drive", None),
+    )
+    return replace(rag, drive=scope)
+
+
 def _rag_context(request: Request, ctx: OrgContext, rag: RagRun) -> RagContext:
     """The run context of the RAG graph (plan « Contexte d'exécution »): the search and the
     citation check bound to the organization, the user, the bases of the conversation and the
@@ -662,20 +688,37 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun) -> RagContext:
     engine: AsyncEngine = request.app.state.engine
     user_id = ctx.principal.user_id
 
+    scope = rag.drive or drive_access.DriveScope(has_mount=False, state="unavailable")
+
     async def find() -> list[search.Passage]:
-        async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
-            return await search.search(
-                tx,
-                user_id,
-                rag.knowledge_base_ids,
-                rag.vector,
-                rag.embedding_model_id,
-                settings.rag_top_k,
-            )
+        # Spec 006: the intersection (pre-filter in the SQL, then the live check with the reader's
+        # own token); a passage left out is replaced by the next one.
+        retrieval = await drive_access.passages_in(
+            engine,
+            ctx.principal,
+            ctx.organization_id,
+            rag.knowledge_base_ids,
+            rag.vector,
+            rag.embedding_model_id,
+            settings.rag_top_k,
+            scope=scope,
+            settings=settings,
+            clock=request.app.state.clock,
+        )
+        rag.retrieval[:] = [retrieval]
+        return retrieval.passages
 
     async def citable(chunk_ids: Sequence[UUID]) -> set[UUID]:
+        # A Drive passage stays citable only if its file was allowed during this very message.
+        retrieval = rag.retrieval[0] if rag.retrieval else None
         async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
-            return await search.still_citable(tx, user_id, chunk_ids)
+            return await search.still_citable(
+                tx,
+                user_id,
+                chunk_ids,
+                drive=None if retrieval is None else retrieval.reader,
+                allowed_files=() if retrieval is None else retrieval.allowed_files,
+            )
 
     return RagContext(search=find, still_citable=citable, top_k=settings.rag_top_k)
 
@@ -777,6 +820,7 @@ def _rag_usage(rag: RagRun, state: dict[str, Any]) -> RagRunUsage:
         citations_kept=len(state["citations"]),
         citations_removed=state["citations_removed"],
         outcome=state["outcome"],
+        drive=drive_access.usage_details(rag.retrieval[0].usage) if rag.retrieval else None,
     )
 
 
@@ -831,6 +875,7 @@ async def _invoke_rag(
             citations=state["citations"],
             partial_access=rag.partial_access,
             message_id=message_id,
+            drive_notice=None if rag.drive is None else rag.drive.notice,
         ),
     )
 
@@ -848,7 +893,8 @@ async def invoke(
     # no row (session, conversation) locked while it answers.
     run = await _prepare(name, body, ctx, db, clock, request, "invoke")
     if run.rag is not None:
-        return await _invoke_rag(name, ctx, clock, request, run, run.rag)
+        rag = await _with_drive(request, ctx, run.rag)
+        return await _invoke_rag(name, ctx, clock, request, run, rag)
     try:
         # Built inside the error handling: a graph that cannot be built for the decided model is
         # an agent error, logged and journaled like any other (review m2).
@@ -879,7 +925,8 @@ async def stream(
     run = await _prepare(name, body, ctx, db, clock, request, "stream")
     metadata = {"thread_id": str(run.thread_id), "model": model_ref(run.entry).model_dump()}
     if run.rag is not None:
-        return EventSourceResponse(_rag_events(name, ctx, clock, request, run, run.rag, metadata))
+        rag = await _with_drive(request, ctx, run.rag)
+        return EventSourceResponse(_rag_events(name, ctx, clock, request, run, rag, metadata))
 
     async def events() -> AsyncIterator[dict[str, str]]:
         # Until the run ends, a cancellation (the client went away) or a closed generator leaves
@@ -972,6 +1019,8 @@ async def _rag_events(
         yield _sse("metadata", metadata)
         if rag.partial_access is not None:
             yield _sse("notice", {"code": "partial_access", **rag.partial_access.model_dump()})
+        if rag.drive is not None and rag.drive.notice is not None:
+            yield _sse("notice", {"code": "drive_excluded", "reason": rag.drive.notice})
         try:
             agent = _registry(request).get(name, run.entry)
             state: dict[str, Any] = {}

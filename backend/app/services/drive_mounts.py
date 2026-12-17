@@ -26,11 +26,11 @@ everything again. The new holder's changes journal is not the previous one's: th
 reconciled.
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Final
+from typing import Any, Final, get_args
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -58,12 +58,15 @@ from app.db.context import RequestDb, organization_transaction
 from app.drive.client import MY_DRIVE_ROOT, DriveClient, DriveError, is_drive_id, is_refusal
 from app.ingestion.drive_schedule import next_sync_at
 from app.schemas.drive import (
+    DriveFile,
+    DriveFilePage,
     DriveMount,
     DriveMountList,
+    DriveMountsSummary,
     DriveMountStatus,
     DriveSyncRequestStatus,
 )
-from app.services import audit, drive_connections, knowledge_bases
+from app.services import audit, drive_access, drive_connections, knowledge_bases, search
 
 MOUNT_FOLDER_FIELDS: Final = "id,name,mimeType,trashed,driveId,parents"
 ANCESTOR_FIELDS: Final = "id,parents"
@@ -315,8 +318,10 @@ class _Files:
     ignored: dict[str, int] = field(default_factory=dict)
 
 
-async def _files(db: RequestDb, ctx: KbContext) -> dict[UUID, _Files]:
-    """The counters of each mount of the base that has files."""
+async def _files(
+    db: RequestDb, organization_id: UUID, *of_mounts: ColumnElement[bool]
+) -> dict[UUID, _Files]:
+    """The counters of each mount of the organization that has files, among `of_mounts`."""
     m, i, d = tables.drive_mounts, tables.drive_items, tables.documents
     replacing = and_(
         d.c.status == "indexed", i.c.remote_version.is_distinct_from(i.c.indexed_version)
@@ -325,7 +330,8 @@ async def _files(db: RequestDb, ctx: KbContext) -> dict[UUID, _Files]:
         select(i.c.mount_id, d.c.status, i.c.skip_reason, replacing, func.count().label("files"))
         .join(m, and_(m.c.organization_id == i.c.organization_id, m.c.id == i.c.mount_id))
         .outerjoin(d, and_(d.c.organization_id == i.c.organization_id, d.c.drive_item_id == i.c.id))
-        .where(i.c.organization_id == ctx.org.organization_id, *_in_base(ctx))
+        .where(i.c.organization_id == organization_id, m.c.organization_id == organization_id)
+        .where(*of_mounts)
         .where(i.c.kind == "file")
         .group_by(i.c.mount_id, d.c.status, i.c.skip_reason, replacing)
     )
@@ -405,7 +411,7 @@ async def _read(
     if mount_id is not None:
         statement = statement.where(m.c.id == mount_id)
     rows = (await db.connection.execute(statement)).all()
-    files = await _files(db, ctx) if rows else {}
+    files = await _files(db, ctx.org.organization_id, *_in_base(ctx)) if rows else {}
     return [_mount(row, files.get(row.id, _Files()), settings, now=now) for row in rows]
 
 
@@ -415,6 +421,128 @@ async def list_mounts(
     """FR-24: the mounts of the base, for any of its members."""
     mounts = await _read(db, ctx, settings, now=now)
     return DriveMountList(mounts=list(mounts), max_mounts=settings.drive_max_mounts_per_base)
+
+
+async def summaries(
+    db: RequestDb, organization_id: UUID, *, now: datetime, knowledge_base_id: UUID | None = None
+) -> defaultdict[UUID, DriveMountsSummary]:
+    """FR-16: the mounts of every base of the organization (or of one), by base, for its
+    administrators: how many, and in which state. No name is read."""
+    m = tables.drive_mounts
+    of_mounts = [m.c.organization_id == organization_id]
+    if knowledge_base_id is not None:
+        of_mounts.append(m.c.knowledge_base_id == knowledge_base_id)
+    statement = select(
+        m.c.id,
+        m.c.knowledge_base_id,
+        m.c.state,
+        m.c.sync_lease_expires_at,
+        m.c.delayed_until,
+        m.c.sync_requested_at,
+    ).where(*of_mounts)
+    rows = (await db.connection.execute(statement)).all()
+    files = await _files(db, organization_id, *of_mounts) if rows else {}
+    statuses: defaultdict[UUID, Counter[DriveMountStatus]] = defaultdict(Counter)
+    for row in rows:
+        statuses[row.knowledge_base_id][_status(row, files.get(row.id, _Files()), now=now)] += 1
+    summaries: defaultdict[UUID, DriveMountsSummary] = defaultdict(lambda: _summary(Counter()))
+    summaries.update({kb_id: _summary(counted) for kb_id, counted in statuses.items()})
+    return summaries
+
+
+def _summary(counted: Counter[DriveMountStatus]) -> DriveMountsSummary:
+    return DriveMountsSummary(
+        count=counted.total(),
+        statuses={status: counted[status] for status in get_args(DriveMountStatus)},
+    )
+
+
+# --- the files of a mount ---
+
+DRIVE_FILE_PAGE: Final = 20  # P14: a page never needs more checks than a question (FR-41)
+
+
+async def require_mount(db: RequestDb, ctx: KbContext, mount_id: UUID) -> None:
+    """`drive_mount_not_found` unless the mount is one of the base."""
+    statement = select(tables.drive_mounts.c.id).where(*_in_base(ctx))
+    statement = statement.where(tables.drive_mounts.c.id == mount_id)
+    if (await db.connection.execute(statement)).one_or_none() is None:
+        raise drive_mount_not_found()
+
+
+async def _file_rows(
+    db: RequestDb,
+    ctx: KbContext,
+    mount_id: UUID,
+    drive: search.DriveReader,
+    *,
+    offset: int,
+    limit: int,
+) -> Sequence[Any]:
+    """The files of the mount, by path then name, that the rights copied from Drive do not rule
+    out for the reader: with their document, or the reason why they are ignored."""
+    m, i, d = tables.drive_mounts, tables.drive_items, tables.documents
+    statement = (
+        select(
+            i.c.id,
+            i.c.file_id,
+            i.c.name,
+            i.c.path,
+            i.c.skip_reason,
+            d.c.id.label("document_id"),
+            d.c.status,
+            d.c.error_reason,
+        )
+        .join(m, and_(m.c.organization_id == i.c.organization_id, m.c.id == i.c.mount_id))
+        .outerjoin(d, and_(d.c.organization_id == i.c.organization_id, d.c.drive_item_id == i.c.id))
+        .where(i.c.organization_id == ctx.org.organization_id, *_in_base(ctx))
+        .where(i.c.mount_id == mount_id)
+        .where(i.c.kind == "file")
+        .where(or_(d.c.id.is_not(None), i.c.skip_reason.is_not(None)))
+        .where(search.names_reader(drive))
+        .order_by(i.c.path, i.c.name, i.c.id)
+        .offset(offset)
+        .limit(limit)
+    )
+    return (await db.connection.execute(statement)).all()
+
+
+async def list_files(
+    ctx: KbContext, mount_id: UUID, access: drive_access.FileAccess, *, offset: int, limit: int
+) -> DriveFilePage:
+    """FR-61: the files of a mount of the base (`require_mount`) that the current user may open in
+    Drive now, ignored or in error included. A page is read under the filter of the copied rights,
+    then each of its files is checked live; `next_offset` advances by the files read. Without a
+    usable connection: nothing, and why. The caller holds no connection."""
+    principal, organization_id = ctx.org.principal, ctx.org.organization_id
+    reader = await access.reader(principal, organization_id)
+    if not isinstance(reader, drive_access.Reader):
+        return DriveFilePage(
+            files=[], next_offset=None, drive_notice=drive_access.notice_of(reader)
+        )
+    limit = min(limit, access.max_checks)
+    async with organization_transaction(access.engine, principal, organization_id) as db:
+        rows = await _file_rows(db, ctx, mount_id, reader.drive, offset=offset, limit=limit + 1)
+    page = rows[:limit]
+    readable = await access.readable(reader, [row.file_id for row in page])
+    files = [
+        DriveFile(
+            item_id=row.id,
+            document_id=row.document_id,
+            name=row.name,
+            path=list(row.path),
+            status="ignored" if row.document_id is None else row.status,
+            error_reason=row.error_reason,
+            skip_reason=row.skip_reason if row.document_id is None else None,
+        )
+        for row in page
+        if row.file_id in readable
+    ]
+    return DriveFilePage(
+        files=files,
+        next_offset=offset + limit if len(rows) > limit else None,
+        drive_notice=None,
+    )
 
 
 # --- unmounting ---

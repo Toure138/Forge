@@ -1,18 +1,18 @@
-"""AC-27 (FR-23), spec 003 AC-12 (FR-13) and spec 004 AC-6 (FR-65): every cell of the role
-matrix, through the API.
+"""AC-27 (FR-23), spec 003 AC-12 (FR-13), spec 004 AC-6 (FR-65) and spec 006 AC-56 (FR-55): every
+cell of the role matrix, through the API.
 
-The matrix is the specs' tables (spec 001 FR-23, extended by spec 003 FR-13 and spec 004 FR-65),
-copied AS IS below (not computed from `app/core/authz.py`): each row is tried by one or more API
-actions, by a user holding each role. ✅ → 2xx, ❌ → 403 `permission_denied`; on a knowledge base
-the actor is not a member of (spec 004), ❌ is the refusal of that base (plan « Réponses de
-refus »): 404 `knowledge_base_not_found` for a Member of the organization (FR-4), 403
-`not_a_knowledge_base_member` for an Owner or an Admin (FR-13), 403 `permission_denied` for a
-Guest (no `knowledge_bases:use` nor `agents:use`).
+The matrix is the specs' tables (spec 001 FR-23, extended by spec 003 FR-13, spec 004 FR-65 and
+spec 006 FR-55), copied AS IS below (not computed from `app/core/authz.py`): each row is tried by
+one or more API actions, by a user holding each role. ✅ → 2xx, ❌ → 403 `permission_denied`; on a
+knowledge base the actor is not a member of (spec 004), ❌ is the refusal of that base (plan
+« Réponses de refus »): 404 `knowledge_base_not_found` for a Member of the organization (FR-4), 403
+`not_a_knowledge_base_member` for an Owner or an Admin (FR-13), 403 `permission_denied` for a Guest
+(no `knowledge_bases:use` nor `agents:use`).
 
 The world is rebuilt for each case (empty database, then one organization with the acting user,
 one target of each role, one pending invitation of each role, and three knowledge bases owned by
 the target Owner: « Mine », where the actor is a reader, « Other » and « Secret », confidential,
-where the actor is not a member), so no case depends on another. To keep the suite fast (168
+where the actor is not a member), so no case depends on another. To keep the suite fast (172
 cases), the cases share ONE application, started once for the module, and each world is written in
 a single transaction by `build_case` (local to this file): only the acting user gets a session,
 and the browser switches to it.
@@ -71,6 +71,14 @@ FR_65 = """
   | Choisir les modèles permis pour les bases confidentielles | ✅ | ✅ | ❌ | ❌ |
 """  # noqa: E501
 
+# specs/006-connecteur-drive/spec.md, FR-55 (row added to the matrix). The other routes of one's own
+# Drive are personal (`require_authenticated`): no role of an organization opens them.
+FR_55_DRIVE = """
+  | Action | Propriétaire | Admin | Membre | Invité |
+  |---|:-:|:-:|:-:|:-:|
+  | Connecter son Drive | ✅ | ✅ | ✅ | ❌ |
+"""
+
 ROLES = ("owner", "admin", "member", "guest")  # the table's columns, in order
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
 KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
@@ -94,7 +102,7 @@ def parse_matrix(table: str) -> dict[str, dict[str, bool]]:
     return matrix
 
 
-MATRIX = parse_matrix(FR_23) | parse_matrix(FR_13) | parse_matrix(FR_65)
+MATRIX = parse_matrix(FR_23) | parse_matrix(FR_13) | parse_matrix(FR_65) | parse_matrix(FR_55_DRIVE)
 
 
 @dataclass(frozen=True)
@@ -278,6 +286,9 @@ ACTIONS: dict[str, dict[str, Action]] = {
             },
         ),
     },
+    "Connecter son Drive": {
+        "connect_drive": lambda c, _: c.post("/api/drive/authorizations"),
+    },
 }
 
 # Spec 004: the actions on a knowledge base the actor is not a member of, refused with the answer
@@ -315,9 +326,9 @@ CASES = [
 
 def test_every_row_of_the_matrix_is_tried() -> None:
     assert list(ACTIONS) == list(MATRIX)
-    assert len(MATRIX) == 18  # 9 rows of spec 001, 3 of spec 003, 6 of spec 004
+    assert len(MATRIX) == 19  # 9 rows of spec 001, 3 of spec 003, 6 of spec 004, 1 of spec 006
     assert all(ACTIONS[label] for label in MATRIX)
-    assert len(CASES) == len(set(CASES)) == 168  # 42 actions, 4 roles
+    assert len(CASES) == len(set(CASES)) == 172  # 43 actions, 4 roles
     assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE
 
 

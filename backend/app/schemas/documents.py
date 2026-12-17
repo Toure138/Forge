@@ -43,6 +43,9 @@ class Document(BaseModel):
     page_count: int | None = Field(ge=0)
     created_at: datetime
     indexed_at: datetime | None
+    # Spec 006 (FR-61): this list holds the uploaded documents only; those of Drive are listed by
+    # mounted folder (`DriveFilePage`).
+    source: Literal["upload"]
 
     @model_validator(mode="after")
     def _reason_only_in_error(self) -> Self:
@@ -53,7 +56,7 @@ class Document(BaseModel):
 
 class DocumentPage(BaseModel):
     """Newest first. `next_before` is an opaque cursor (null on the last page); `counts` gives
-    the number of documents of the base in every status (not only on this page)."""
+    the number of uploaded documents of the base in every status (not only on this page)."""
 
     items: list[Document]
     next_before: str | None

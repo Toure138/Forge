@@ -56,6 +56,7 @@ from app.db.context import organization_transaction
 from app.drive.client import AccessDecision, DriveClient, DriveError
 from app.drive.log import log_event
 from app.drive.tokens import ConnectionGone, ReconnectRequired
+from app.schemas.audit import AuditDetailValue
 from app.schemas.drive import DriveNotice
 from app.services import drive_connections, search
 from app.services.drive_connections import Connection, DriveConnections
@@ -275,6 +276,18 @@ class DriveUsage:
     connection: ConnectionUse
 
 
+def usage_details(usage: DriveUsage) -> dict[str, AuditDetailValue]:
+    """The flat details of `usage` in a usage entry (FR-57): numbers and a closed state only."""
+    return {
+        "drive_passages": usage.passages,
+        "drive_prefiltered": usage.prefiltered,
+        "drive_excluded_live": usage.excluded_live,
+        "drive_checks": usage.checks,
+        "drive_checks_ms": usage.checks_ms,
+        "drive_connection": usage.connection,
+    }
+
+
 @dataclass(frozen=True)
 class Retrieval:
     """The passages a person may read for a question, nearest first; the reader and the files
@@ -286,6 +299,55 @@ class Retrieval:
     notice: DriveNotice | None
     reader: search.DriveReader | None
     allowed_files: frozenset[str]
+
+
+@dataclass(frozen=True)
+class DriveScope:
+    """What a question may have of Drive, known before any passage is searched: whether a folder is
+    mounted on its bases, and the reader (or why there is none). The notice depends on these only,
+    never on the question (FR-42, precision 3)."""
+
+    has_mount: bool
+    state: "Reader | NoReader | None"  # None: usable, with nothing of Drive to read
+
+    @property
+    def reader(self) -> Reader | None:
+        return self.state if isinstance(self.state, Reader) else None
+
+    @property
+    def notice(self) -> DriveNotice | None:
+        return notice_of(self.state) if self.has_mount else None
+
+    @property
+    def connection(self) -> ConnectionUse:
+        return _use(self.state)
+
+
+async def drive_scope(
+    engine: AsyncEngine,
+    principal: Principal,
+    organization_id: UUID,
+    kb_ids: Sequence[UUID],
+    *,
+    drive: DriveConnections | None,
+) -> DriveScope:
+    """The Drive side of a question on the bases `kb_ids`. When a folder is mounted on one of them
+    and the person's connection is usable, an access token is asked now, whatever the question
+    (precision 3). No connection is held meanwhile."""
+    available = drive is not None and drive.available
+    async with organization_transaction(engine, principal, organization_id) as db:
+        has_mount = await search.mounted(db, principal.user_id, kb_ids)
+        connection = await drive_connections.read_mine(db) if available else None
+    state: Reader | NoReader | None = None
+    if drive is None or not available:
+        state = "unavailable"
+    elif has_mount:
+        state = await reader_of(drive, principal, organization_id, connection)
+    elif connection is None:
+        state = "not_connected"
+    elif connection.status != "connected":
+        state = "reconnect_required"
+    return DriveScope(has_mount, state)
 
 
 async def readable_passages(
@@ -302,21 +364,36 @@ async def readable_passages(
     clock: Clock,
 ) -> Retrieval:
     """The `k` passages of the bases `kb_ids` that the person may read now (module docstring)."""
-    user_id = principal.user_id
-    available = drive is not None and drive.available
-    async with organization_transaction(engine, principal, organization_id) as db:
-        has_mount = await search.mounted(db, user_id, kb_ids)
-        connection = await drive_connections.read_mine(db) if available else None
-    state: Reader | NoReader | None = None  # None: usable, with nothing of Drive to read
-    if drive is None or not available:
-        state = "unavailable"
-    elif has_mount:
-        state = await reader_of(drive, principal, organization_id, connection)
-    elif connection is None:
-        state = "not_connected"
-    elif connection.status != "connected":
-        state = "reconnect_required"
-    reader = state if isinstance(state, Reader) else None
+    scope = await drive_scope(engine, principal, organization_id, kb_ids, drive=drive)
+    return await passages_in(
+        engine,
+        principal,
+        organization_id,
+        kb_ids,
+        vector,
+        model_id,
+        k,
+        scope=scope,
+        settings=settings,
+        clock=clock,
+    )
+
+
+async def passages_in(
+    engine: AsyncEngine,
+    principal: Principal,
+    organization_id: UUID,
+    kb_ids: Sequence[UUID],
+    vector: Sequence[float],
+    model_id: str,
+    k: int,
+    *,
+    scope: DriveScope,
+    settings: Settings,
+    clock: Clock,
+) -> Retrieval:
+    """`readable_passages`, the Drive side of the question known (`drive_scope`)."""
+    user_id, reader = principal.user_id, scope.reader
     checks = LiveChecks(engine, reader, settings=settings, clock=clock) if reader else None
     pages = _Pages(engine, principal, organization_id, kb_ids, vector, model_id, k, reader)
     passages = await pages.read(checks, max_pages=1 + settings.drive_max_checks_per_question)
@@ -330,7 +407,7 @@ async def readable_passages(
         excluded_live=len(pages.excluded_documents),
         checks=0 if checks is None else checks.checks,
         checks_ms=0 if checks is None else checks.duration_ms,
-        connection=_use(state),
+        connection=scope.connection,
     )
     if checks is not None:
         log_event(
@@ -341,9 +418,15 @@ async def readable_passages(
             items=usage.excluded_live,
             duration_ms=usage.checks_ms,
         )
-    notice = _NOTICES[state] if has_mount and isinstance(state, str) else None
     allowed = frozenset() if checks is None else frozenset(checks.allowed)
-    return Retrieval(passages, usage, notice, None if reader is None else reader.drive, allowed)
+    return Retrieval(
+        passages, usage, scope.notice, None if reader is None else reader.drive, allowed
+    )
+
+
+def notice_of(state: "Reader | NoReader | None") -> DriveNotice | None:
+    """What to tell a person of the Drive side of a base with a mounted folder (FR-43)."""
+    return _NOTICES[state] if isinstance(state, str) else None
 
 
 def _use(state: "Reader | NoReader | None") -> ConnectionUse:
@@ -410,3 +493,51 @@ class _Pages:
                     self.excluded_documents.add(passage.document_id)
             if len(kept) == len(page) or len(page) < self._k or last:
                 return kept
+
+
+# --- one file, outside a question: a citation, a link, a list ---
+
+
+@dataclass(frozen=True)
+class FileAccess:
+    """Whether a person may read given Drive files now, outside a question (one per request,
+    `app/api/dependencies.py`)."""
+
+    engine: AsyncEngine
+    drive: DriveConnections | None
+    settings: Settings
+    clock: Clock
+
+    @property
+    def max_checks(self) -> int:
+        """The files that one request may ask Google about (FR-41)."""
+        return self.settings.drive_max_checks_per_question
+
+    async def reader(self, principal: Principal, organization_id: UUID) -> Reader | NoReader:
+        return await open_reader(self.engine, self.drive, principal, organization_id)
+
+    async def readable(self, reader: Reader, file_ids: Sequence[str]) -> set[str]:
+        """The files of `file_ids` that Google lets the reader open now, from the cache when its
+        answer is recent (precision 6): any doubt is a no. The caller has applied the filter of
+        the copied rights, and holds no connection."""
+        checks = LiveChecks(self.engine, reader, settings=self.settings, clock=self.clock)
+        decided = await checks.check(file_ids)
+        return {file_id for file_id, allowed in decided.items() if allowed}
+
+    async def may_read(
+        self,
+        principal: Principal,
+        organization_id: UUID,
+        file_id: str,
+        acl_emails: Sequence[str],
+        acl_uncertain: bool,
+    ) -> bool:
+        """FR-35, FR-46: the person's own usable connection, the rights copied from Drive that
+        name them or cannot tell (the filter of the SQL), and Google's yes with their own token.
+        No connection is held: the caller has released its own."""
+        reader = await self.reader(principal, organization_id)
+        if not isinstance(reader, Reader):
+            return False
+        if not acl_uncertain and reader.email not in acl_emails:
+            return False
+        return file_id in await self.readable(reader, [file_id])

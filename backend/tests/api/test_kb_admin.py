@@ -12,7 +12,7 @@ download) and AC-17 (once added, Bob reads and questions the base). Fixture `kb_
 """
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -25,7 +25,8 @@ from app.services import knowledge_bases
 from tests.api.test_search import SpyEmbedder
 from tests.conftest import RequestDbFactory, create_test_app
 from tests.db.conftest import DEFAULT_MODEL_ID
-from tests.factories import IndexedDocument, Person, World
+from tests.factories import IndexedDocument, Person, SeededFile, World
+from tests.fakes.drive import FakeDrive
 from tests.fakes.models import FakeModels
 
 KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
@@ -116,6 +117,9 @@ def base_exists(world: World, org: uuid.UUID, kb_id: uuid.UUID) -> bool:
 
 # --- AC-14: the administration view ---
 
+STATUSES = ("up_to_date", "syncing", "delayed", "suspended")
+NO_MOUNT = {"count": 0, "statuses": dict.fromkeys(STATUSES, 0)}
+
 
 def test_admin_list_shows_metadata_without_document_names(kb_world: World) -> None:
     """AC-14 (FR-10): Bob, Admin, member of no base, sees every base of Acme with its name, level,
@@ -147,6 +151,7 @@ def test_admin_list_shows_metadata_without_document_names(kb_world: World) -> No
             "size_bytes": 0,
             "created_at": created,
             "ownerless": True,
+            "drive_mounts": NO_MOUNT,
         },
         {
             "id": str(world.contrats.id),
@@ -157,6 +162,7 @@ def test_admin_list_shows_metadata_without_document_names(kb_world: World) -> No
             "size_bytes": 160 + 100,
             "created_at": created,
             "ownerless": False,
+            "drive_mounts": NO_MOUNT,
         },
         {
             "id": str(world.rh.id),
@@ -167,12 +173,52 @@ def test_admin_list_shows_metadata_without_document_names(kb_world: World) -> No
             "size_bytes": 21,
             "created_at": created,
             "ownerless": False,
+            "drive_mounts": NO_MOUNT,
         },
     ]
     for secret in [*secret_names, *secret_texts, "Zorglub", "Quetzal", "Xylo", "Wombat"]:
         assert secret not in response.text, secret
     assert "Ventes" not in response.text
     assert "Globex" not in response.text
+
+
+def test_admin_view_counts_mounts_without_names(drive_world: World, fake_drive: FakeDrive) -> None:
+    """AC-17 (spec 006, FR-16): Bob, member of no base, sees how many folders are mounted on each
+    base and in which state; no name of a folder nor of a file, no path, checked with
+    recognizable names. The volume is that of the stored originals: none for Drive."""
+    world = drive_world
+    folders = [
+        fake_drive.add_folder(f"Dossier Wombat {n}", owner=world.carole.email) for n in range(4)
+    ]
+    later, quiet = world.now + timedelta(hours=1), {"sync_requested_at": None}
+    up_to_date = world.mount(world.contrats, folders[0], world.carole, **quiet)
+    world.mount(world.contrats, folders[1], world.carole)  # its first synchronization waits
+    world.mount(world.contrats, folders[2], world.carole, **quiet, delayed_until=later)
+    world.mount(
+        world.contrats,
+        folders[3],
+        world.carole,
+        state="suspended",
+        suspension_reason="holder_not_editor",
+        suspended_at=world.now,
+        purge_at=later,
+    )
+    world.seed_drive_documents(
+        up_to_date,
+        SeededFile("Quetzal.pdf"),
+        SeededFile("Ornithorynque.zip", status="ignored", reason="unsupported_format"),
+    )
+    world.mount(world.ventes, folders[0], world.gina)
+
+    response = world.client_as(world.bob, world.acme).get(ADMINISTRATION)
+
+    assert response.status_code == 200, response.text
+    bases = {base["name"]: base for base in response.json()}
+    assert bases["Contrats"]["drive_mounts"] == {"count": 4, "statuses": dict.fromkeys(STATUSES, 1)}
+    assert (bases["Contrats"]["document_count"], bases["Contrats"]["size_bytes"]) == (1, 0)
+    assert bases["RH"]["drive_mounts"] == NO_MOUNT
+    for secret in ("Wombat", "Dossier", "Quetzal", "Ornithorynque", *(f.id for f in folders)):
+        assert secret not in response.text, secret
 
 
 @pytest.mark.parametrize("who", ["carole", "dave"])
@@ -276,6 +322,7 @@ def test_admin_manages_without_reading(kb_world: World) -> None:
         "size_bytes": 0,
         "created_at": stamp(world.now),
         "ownerless": False,
+        "drive_mounts": NO_MOUNT,
     }
     down = bob.put(f"{contrats}/level", json={"level": "standard"})
     assert (down.status_code, down.json()["level"]) == (200, "standard")

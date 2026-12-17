@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from app.core import authz
 from app.db import tables
 from app.schemas import knowledge_bases as kb
+from app.schemas.drive import DriveMountsSummary
 from app.schemas.knowledge_bases import (
     KnowledgeBaseAdminItem,
     KnowledgeBaseCreate,
@@ -112,7 +113,9 @@ def test_admin_item_has_no_document_field() -> None:
         "size_bytes",
         "created_at",
         "ownerless",
+        "drive_mounts",  # spec 006 (FR-16): how many, in which state; never a name
     }
+    assert set(DriveMountsSummary.model_fields) == {"count", "statuses"}
     assert set(KnowledgeBaseMember.model_fields) == {
         "user_id",
         "name",
@@ -137,6 +140,9 @@ def test_admin_item_has_no_document_field() -> None:
         size_bytes=2048,
         created_at=NOW,
         ownerless=False,
+        drive_mounts=DriveMountsSummary(
+            count=1, statuses={"up_to_date": 1, "syncing": 0, "delayed": 0, "suspended": 0}
+        ),
     )
     assert item.model_dump()["members"][0]["role"] == "owner"
 

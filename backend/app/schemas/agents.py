@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.drive import DriveNotice
 from app.schemas.models import ModelId, ModelRef
 from app.schemas.search import Citation
 
@@ -73,6 +74,9 @@ class RagResult(BaseModel):
     citations: list[Citation]
     partial_access: PartialAccess | None
     message_id: UUID
+    # Spec 006 (FR-43): why the Drive documents were left out for me, whatever the question;
+    # never how many, nor which ones.
+    drive_notice: DriveNotice | None
 
 
 class RunResponse(BaseModel):

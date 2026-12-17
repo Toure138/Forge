@@ -564,3 +564,29 @@ def test_level_change_blocks_running_conversation_without_fallback(kb_world: Wor
         world.acme, "SELECT level FROM knowledge_bases WHERE id = %s", world.contrats.id
     )
     assert level == [{"level": "standard"}]
+
+
+def test_drive_documents_follow_confidential_rules(drive_world: World) -> None:
+    """AC-52, FR-50: a Drive folder mounted on « RH » (confidential): Claude is refused before
+    anything, Google included; with the local model, the Drive passage Alice may read is given."""
+    from tests.api.test_drive_intersection import index_drive, received
+
+    world = drive_world
+    acme_allows_claude_and_local(world)
+    world.connect_drive(world.alice)
+    contract = world.drive.framework_contract  # shared with Alice
+    indexed = index_drive(world, [(contract, "Montant ZORGLUB du contrat")], kb=world.rh)
+    assert world.fake_drive is not None
+    world.fake_drive.clear_requests()
+    models = FakeModels(default=["[NOT_FOUND]"])
+    alice = world.client_as(world.alice, world.acme, models=models)
+
+    refused = rag_run(alice, [world.rh], "Montant ZORGLUB ?", model_id=CLAUDE)
+    assert_refused_before_anything(refused, 403, MODEL_NOT_CONFIDENTIAL, models)
+    assert world.fake_drive.requests == []
+
+    allowed = rag_run(alice, [world.rh], "Montant ZORGLUB ?", model_id=LOCAL)
+    assert allowed.status_code == 200, allowed.text
+    assert models.calls == [LOCAL]
+    assert indexed.texts[contract.id] in received(models)
+    assert {r.account for r in world.fake_drive.requests} == {world.alice.email}

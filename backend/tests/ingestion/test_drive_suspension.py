@@ -15,11 +15,14 @@ from zoneinfo import ZoneInfo
 import pytest
 from cryptography.fernet import Fernet
 
+from app.agents.rag.citations import short_id
 from app.ingestion.drive_sync import ClaimedMount, DriveSync
 from tests.api.test_drive_connection import connect, connection_rows
 from tests.api.test_drive_mounts import listed, set_base_role
+from tests.api.test_rag_agent import CLAUDE
 from tests.factories import Mount, SeededFile, SeededItem, World
 from tests.fakes.drive import FakeDrive
+from tests.fakes.models import FakeModels
 
 RETENTION = timedelta(days=30)
 
@@ -139,6 +142,23 @@ def test_holder_loss_suspends_without_using_the_connection(
     assert (again["suspended_at"], again["purge_at"]) == (row["suspended_at"], purge_at)
     assert again["next_sync_at"] > world.now
     assert actions(world) == ["drive_mount.suspended"]
+
+    # The documents of a suspended mount stay under the intersection (T047): Frank, connected,
+    # who cannot open Eve's notes in Drive, gets nothing of them.
+    world.renew_sessions()
+    world.connect_drive(world.frank)
+    models = FakeModels(by_model={CLAUDE: ["[NOT_FOUND]"]})
+    frank = world.client_as(world.frank, world.acme, models=models)
+    answer = frank.post(
+        "/api/agents/rag/invoke",
+        json={"message": "Texte", "knowledge_base_ids": [str(world.contrats.id)]},
+    )
+    assert answer.status_code == 200, answer.text
+    chunks = world.worker_query(
+        world.acme, "SELECT id FROM chunks WHERE document_id = %s", indexed.document_id
+    )
+    shown = "\n".join(str(m.content) for call in models.received for m in call)
+    assert chunks and not [c for c in chunks if short_id(c["id"]) in shown]
 
 
 def test_undecryptable_token_is_to_be_renewed(drive_world: World, fake_drive: FakeDrive) -> None:

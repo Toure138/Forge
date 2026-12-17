@@ -21,6 +21,8 @@ from pydantic import (
     model_validator,
 )
 
+from app.schemas.drive import DriveNotice
+
 # Where a passage is: a page (PDF, images), a slide (PPTX), a sheet (XLSX), or nothing (DOCX,
 # text formats, HTML: no pages).
 LocationKind = Literal["page", "slide", "sheet", "none"]
@@ -88,6 +90,9 @@ class SearchHit(BaseModel):
 
 class SearchResults(BaseModel):
     hits: list[SearchHit]  # by rank
+    # Spec 006 (FR-43): why the Drive documents were left out for me, whatever the query; never
+    # how many, nor which ones.
+    drive_notice: DriveNotice | None
 
 
 class Citation(BaseModel):

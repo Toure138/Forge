@@ -184,6 +184,7 @@ def test_list_shows_the_document_fields(kb_world: World) -> None:
         "page_count": 1,
         "created_at": item["created_at"],
         "indexed_at": item["indexed_at"],
+        "source": "upload",
     }
     assert datetime.fromisoformat(item["created_at"]) == world.now
     assert datetime.fromisoformat(item["indexed_at"]) == world.now

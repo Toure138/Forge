@@ -34,6 +34,7 @@ const CONTRATS: KnowledgeBaseAdminItem = {
   size_bytes: 5_242_880,
   created_at: '2026-12-01T09:00:00Z',
   ownerless: false,
+  drive_mounts: { count: 0, statuses: { up_to_date: 0, syncing: 0, delayed: 0, suspended: 0 } },
 }
 /** Its only Owner left the organization (FR-9). */
 const ARCHIVES: KnowledgeBaseAdminItem = {
@@ -45,6 +46,7 @@ const ARCHIVES: KnowledgeBaseAdminItem = {
   size_bytes: 2_400_000,
   created_at: '2026-11-15T09:00:00Z',
   ownerless: true,
+  drive_mounts: { count: 0, statuses: { up_to_date: 0, syncing: 0, delayed: 0, suspended: 0 } },
 }
 const BOB_IN_ARCHIVES: KnowledgeBaseMember = {
   ...kbMember('Bob', 'reader', '2026-12-09T10:00:00Z'),

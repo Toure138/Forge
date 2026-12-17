@@ -22,6 +22,7 @@ Fixture `kb_world`: « Contrats » (Acme: Carole owner, Eve reader), « RH » (A
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -31,8 +32,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.db.conftest import DEFAULT_MODEL_ID
-from tests.factories import IndexedDocument, KnowledgeBase, World
+from tests.factories import IndexedDocument, KnowledgeBase, SeededFile, World
 from tests.fakes import files
+from tests.fakes.drive import FakeDrive
 from tests.fakes.models import FakeModels
 
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
@@ -571,3 +573,108 @@ def test_kb_role_matrix(kb_world: World, subject: str, label: str, action: str) 
     else:
         denial_entry = (world.eve.id, "permission.denied", "denied", str(cell.base.id))
         assert added == [denial_entry] * len(responses)
+
+
+# --- spec 006: the rows of the Drive folders ---
+
+# specs/006-connecteur-drive/spec.md, FR-10, copied as is (rows added to the matrix of the bases).
+# « et droits Drive »: the person tried below can open the file in Drive.
+FR_10_DRIVE = """
+  | Action sur une base | Propriétaire de base | Éditeur | Lecteur |
+  |---|:-:|:-:|:-:|
+  | Brancher un dossier Drive, le débrancher, demander une resynchronisation, reprendre un branchement suspendu (FR-17) | ✅ | ✅ | ❌ |
+  | Voir les dossiers branchés, leur titulaire, leur statut et leurs compteurs | ✅ | ✅ | ✅ |
+  | Lire un document Drive | ✅ **et** droits Drive (section E) | ✅ **et** droits Drive | ✅ **et** droits Drive |
+"""  # noqa: E501
+DRIVE_MATRIX = [
+    {role: cell.strip().startswith("✅") for role, cell in zip(BASE_ROLES, cells, strict=True)}
+    for cells in (row.strip(" |").split("|")[1:] for row in FR_10_DRIVE.strip().splitlines()[2:])
+]
+# action → (row of the table, method, path after the base, state of the mount before)
+DRIVE_ACTIONS: dict[str, tuple[int, str, str, str | None]] = {
+    "brancher": (0, "POST", "/drive-mounts", None),
+    "debrancher": (0, "DELETE", "/drive-mounts/{mount}", "active"),
+    "resynchroniser": (0, "POST", "/drive-mounts/{mount}/sync", "active"),
+    "reprendre": (0, "POST", "/drive-mounts/{mount}/takeover", "suspended"),
+    "voir": (1, "GET", "/drive-mounts", "active"),
+    "lire": (2, "GET", "/documents/{document}/drive-link", "active"),
+    "lister": (2, "GET", "/drive-mounts/{mount}/files", "active"),
+}
+
+
+def drive_rows(world: World) -> list[list[dict[str, Any]]]:
+    return [
+        world.query(world.acme, f"SELECT * FROM {table} ORDER BY id")
+        for table in ("drive_mounts", "drive_items", "documents")
+    ]
+
+
+@pytest.mark.parametrize("subject", SUBJECTS)
+@pytest.mark.parametrize("action", list(DRIVE_ACTIONS))
+def test_drive_rows(drive_world: World, fake_drive: FakeDrive, action: str, subject: str) -> None:
+    """AC-56 (FR-10, FR-55): Eve, connected, with the base role under test on « Contrats » (or not
+    a member of it), on a folder of her own Drive, held by Carole. ✅: it goes through. ❌: refused
+    as the other actions of the base, audited for a member, nothing changes, and nothing is asked
+    of Google."""
+    world, folder = drive_world, drive_world.drive.eve_notes
+    row, method, suffix, state = DRIVE_ACTIONS[action]
+    for person in (world.carole, world.eve):
+        world.connect_drive(person)
+    mount = document = None
+    if state is not None:
+        suspension = {
+            "state": "suspended",
+            "suspension_reason": "holder_not_editor",
+            "suspended_at": world.now,
+            "purge_at": world.now + timedelta(days=30),
+        }
+        overrides = suspension if state == "suspended" else {}
+        mounted = world.mount(
+            world.contrats, folder, world.carole, sync_requested_at=None, **overrides
+        )
+        note = fake_drive.add_file("Note.pdf", parent=folder.id)
+        (seeded,) = world.seed_drive_documents(mounted, SeededFile(note.name, file=note))
+        mount, document = mounted.id, seeded.document_id
+    who = (world.contrats.id, world.eve.id)
+    where = " WHERE knowledge_base_id = %s AND user_id = %s"
+    if subject == NON_MEMBER:
+        world.execute(world.acme, "DELETE FROM knowledge_base_members" + where, *who)
+    else:
+        update = "UPDATE knowledge_base_members SET role = %s" + where
+        world.execute(world.acme, update, subject, *who)
+    before, audit_before = drive_rows(world), world.audit(world.acme)
+    fake_drive.clear_requests()
+    path = base_path(world) + suffix.format(mount=mount, document=document)
+    body = {"json": {"folder_id": folder.id}} if action == "brancher" else {}
+
+    response = world.client_as(world.eve, world.acme).request(method, path, **body)
+
+    added = [
+        (e["actor_user_id"], e["action"], e["outcome"])
+        for e in world.audit(world.acme)[len(audit_before) :]
+    ]
+    if subject != NON_MEMBER and DRIVE_MATRIX[row][subject]:
+        assert 200 <= response.status_code < 300, (response.status_code, response.text)
+        assert (drive_rows(world) != before) == (method != "GET")
+        assert all(outcome == "success" for _, _, outcome in added)
+        if action in ("lire", "lister"):
+            expected_file = note.id if action == "lire" else note.name
+            assert folder_file(response.json(), action) == expected_file
+        return
+    member = subject != NON_MEMBER
+    expected = (403, PERMISSION_DENIED) if member else (404, KB_NOT_FOUND)
+    assert (response.status_code, response.json()) == expected
+    assert drive_rows(world) == before
+    assert added == ([(world.eve.id, "permission.denied", "denied")] if member else [])
+    assert fake_drive.requests == []
+
+
+def folder_file(body: dict[str, Any], action: str) -> str:
+    """What the answer gives of the file: its identifier (link) or its name (list)."""
+    value: str = body["file_id"] if action == "lire" else body["files"][0]["name"]
+    return value
+
+
+def test_every_drive_row_is_tried() -> None:
+    assert {row for row, *_ in DRIVE_ACTIONS.values()} == set(range(len(DRIVE_MATRIX)))
+    assert [sum(row.values()) for row in DRIVE_MATRIX] == [2, 3, 3]

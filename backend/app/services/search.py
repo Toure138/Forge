@@ -35,7 +35,7 @@ question, a text nor a name.
 """
 
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -48,6 +48,7 @@ from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
 from app.ingestion.embedder import Embedder, EmbeddingUnavailable
+from app.schemas.audit import AuditDetailValue
 from app.services import audit
 
 logger = logging.getLogger("forge.search")
@@ -100,14 +101,18 @@ def _member_bases(organization_id: UUID, user_id: UUID) -> Any:
     )
 
 
+def names_reader(drive: DriveReader) -> ColumnElement[bool]:
+    """FR-37, of a row of `drive_items`: the rights copied from Drive name the reader, or cannot
+    tell (the live check then decides)."""
+    i = tables.drive_items
+    return or_(i.c.acl_uncertain, literal(drive.email) == any_(i.c.acl_emails))
+
+
 def _passes_drive_filter(drive: DriveReader | None) -> ColumnElement[bool]:
     """FR-37: the document was uploaded, or the rights copied from Drive name the reader or cannot
     tell. Without a reader: uploaded only."""
-    d, i = tables.documents, tables.drive_items
-    uploaded = d.c.drive_item_id.is_(None)
-    if drive is None:
-        return uploaded
-    return or_(uploaded, i.c.acl_uncertain, literal(drive.email) == any_(i.c.acl_emails))
+    uploaded = tables.documents.c.drive_item_id.is_(None)
+    return uploaded if drive is None else or_(uploaded, names_reader(drive))
 
 
 def _citable_chunks(organization_id: UUID, user_id: UUID, drive: DriveReader | None) -> Any:
@@ -320,11 +325,13 @@ async def record_search(
     knowledge_base_ids: Sequence[UUID],
     passages: Sequence[Passage],
     now: datetime,
+    drive: Mapping[str, AuditDetailValue] | None = None,
 ) -> None:
     """The usage entry of a direct search (FR-67, plan « Journal d'usage »), in `db`'s
     organization, by its user: the bases searched (in the order asked), the number of passages
     returned and the documents they come from (each once, in the order of the passages),
-    comma-separated (the details stay flat). Never the question, a text nor a document name."""
+    comma-separated (the details stay flat), and what Drive did (spec 006, FR-57: `drive`, numbers
+    only). Never the question, a text nor a document name."""
     documents = dict.fromkeys(passage.document_id for passage in passages)
     await audit.record(
         db,
@@ -335,5 +342,6 @@ async def record_search(
             "knowledge_base_ids": ",".join(str(kb) for kb in knowledge_base_ids),
             "passages": len(passages),
             "document_ids": ",".join(str(document) for document in documents),
+            **(drive or {}),
         },
     )
