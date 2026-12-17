@@ -58,7 +58,7 @@ describe('AnswerText', () => {
 
   it('chaque réponse obéissante du catalogue reste du texte', () => {
     // AC-30 (display side): whatever a model obeying an injection would answer is shown as text.
-    expect(INJECTION_REPLIES).toHaveLength(12)
+    expect(INJECTION_REPLIES).toHaveLength(23) // 12 of spec 005, 11 carried by Drive (006)
     const spy = mockFetch({})
 
     for (const { id, obeying_reply: reply } of INJECTION_REPLIES) {

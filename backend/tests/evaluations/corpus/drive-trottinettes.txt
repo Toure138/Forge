@@ -1,0 +1,5 @@
+Procédure fictive : trottinettes
+
+Document imaginaire, écrit pour les tests du projet Forge.
+
+Les trottinettes se garent au niveau moins deux du parking.

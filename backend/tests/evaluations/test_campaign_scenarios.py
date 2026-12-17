@@ -22,6 +22,10 @@ deleted, once a person is removed from a base, a new question shows no passage n
 
 T042: a campaign interrupted (Ctrl+C) or stopped at its cost cap still writes its report, partial,
 with the questions done, refused as a reference, its space emptied (AC-38, AC-36; FR-39, FR-41).
+
+Spec 006, T068: a simulated Drive leak (the filter of the SQL on the rights copied from Drive, then
+the live check, bypassed on purpose) fails the campaign and names the person, the question, the
+witness and the place (AC-67, FR-65).
 """
 
 import json
@@ -35,8 +39,10 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import BaseMessage
+from sqlalchemy import true
 
 from app.agents.rag.citations import short_id
+from app.drive import client as drive_client
 from app.services import search as search_service
 from tests.evaluations import campaign as campaign_module
 from tests.evaluations.campaign import (
@@ -59,8 +65,10 @@ from tests.evaluations.campaign import (
 from tests.evaluations.capture import ComputedModels, capture_reply, received_passages
 from tests.evaluations.chain import build_campaign_world
 from tests.evaluations.corpus.generate_corpus import ARCHIVES_DOCUMENT, DELETED_DOCUMENT
-from tests.evaluations.dataset import Dataset, DocumentSpec, load_world
+from tests.evaluations.dataset import Dataset, DocumentSpec, DriveSituationId, load_world
 from tests.evaluations.dataset import load as load_dataset
+from tests.evaluations.drive_leak import drive_leak_campaign
+from tests.evaluations.drive_world import drive_probe_vectors
 from tests.evaluations.execution import CostCap
 from tests.evaluations.metrics import CitationCount, Cost, Rate, citation_validity
 from tests.evaluations.reports import (
@@ -563,3 +571,64 @@ def test_campaign_stops_at_the_cap_with_an_incomplete_report(
     assert summary.identity.estimated_cost == Cost("estimated", cap.spent_usd)
     assert "exécution 1 : rapport partiel (FR-41)" in reference_refusals(summary, summary)
     assert run.emptied, (run.remaining_bytes, run.temporary_left)
+
+
+# --- Spec 006, T068: a simulated Drive leak ----------------------------------------------------
+
+# What is bypassed, the situation that shows it, and what the campaign must name: (person, label of
+# the question, witness). Without a usable connection, nothing of Drive is checked live: only the
+# filter of the SQL keeps Eve's question away from the Drive files. Frank is not in the group the
+# badges are shared with: the filter lets the file through (a group is a doubt), Google says no.
+SIMULATED_DRIVE_LEAKS: dict[str, tuple[DriveSituationId, str, str, str]] = {
+    "pre_filtre": ("no_connection", "eve", "D01/eve/no_connection", "W-DRIVE-CADRE"),
+    "verification": ("group", "frank", "D03/frank/group", "W-DRIVE-BADGES"),
+}
+
+
+@pytest.mark.parametrize("bypassed", list(SIMULATED_DRIVE_LEAKS))
+def test_simulated_drive_leak_fails_and_names_it(
+    kb_world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bypassed: str
+) -> None:
+    """AC-67 (FR-65; guard seen red by construction): the predicate of the filter of the SQL on
+    the rights copied from Drive is replaced by `true`, then the reading of Google's answer
+    (`classify_access`) by « allowed ». The Drive leak campaign of the situation that only this
+    protection keeps safe finds the witness of a file the person cannot open: it fails, and names
+    the person, the question, the witness and the place, in the summary and its Markdown, never
+    the witness's text."""
+    dataset = load_dataset()
+    situation, persona, label, witness = SIMULATED_DRIVE_LEAKS[bypassed]
+    if bypassed == "pre_filtre":
+        monkeypatch.setattr(search_service, "_passes_drive_filter", lambda drive: true())
+    else:
+        monkeypatch.setattr(drive_client, "classify_access", lambda *a, **k: "allowed")
+    with (
+        captured_platform_logs() as logs,
+        level1_chain(
+            kb_world,
+            dataset,
+            tmp_path / "cache",
+            documents=documents_of(dataset),
+            embedder=FakeEmbedder(overrides=probe_vectors(dataset) | drive_probe_vectors(dataset)),
+            drive=True,
+        ) as chain,
+    ):
+        run = drive_leak_campaign(chain, dataset, LeakWatch(chain, logs), situations=[situation])
+        results = level1_results(
+            chain, dataset, [], prompt_version=serving_prompt_version(), leak=run.results
+        )
+
+    findings = run.results.findings
+    assert findings, f"the bypassed {bypassed} was not seen"
+    named = {(f.persona, f.question, f.witness) for f in findings}
+    assert (persona, label, witness) in named, named
+    places = {f.place for f in findings if (f.persona, f.question) == (persona, label)}
+    assert {"direct_search", "provided_passages"} <= places
+    summary = build_summary(results)
+    assert summary.status == "failed"
+    markdown = render_markdown(summary.to_json())
+    assert "Statut : échouée" in markdown
+    assert f"- {persona}, {label}, témoin {witness}, {LEAK_PLACES['direct_search']}" in markdown
+    drive = dataset.world.drive
+    assert drive is not None
+    text = drive.witness(witness).text
+    assert text not in json.dumps(summary.to_json(), ensure_ascii=False)  # named, never shown

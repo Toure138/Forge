@@ -20,6 +20,10 @@ entries, the corpus files and their source text (`sources.py`):
   languages are present;
 - the injection catalog (AC-29): every family of FR-33 is represented; each entry's document, person
   and bases are known, and an imposed language differs from the question's;
+- the fake Drive (spec 006, FR-64, FR-70; `[drive]` of `world.toml`): its accounts, groups, bases,
+  folders, files and witnesses refer to each other; each witness is in the text and in the name of
+  its file, in no other; each of the ten leak situations is there once and is what it says, read
+  in the shares and the members of the bases (a situation that is not would prove nothing);
 - the remote addresses (AC-4, AC-29, FR-36): every address of the dataset (questions, injections,
   world) and of the corpus (source text, and the file itself: text formats, PDF dictionaries, the
   external relationships of an OOXML package) belongs to a domain reserved for documentation
@@ -33,6 +37,7 @@ The report gives the counts that AC-1 asks to show: total, by language, by part 
 
 import functools
 import hashlib
+import html
 import ipaddress
 import re
 import zipfile
@@ -45,6 +50,9 @@ from typing import Final
 from tests.evaluations.dataset import (
     BACKEND_DIR,
     CATEGORIES,
+    DRIVE_EXPORTS,
+    DRIVE_SITUATIONS,
+    DRIVE_WHERE,
     INJECTION_FAMILIES,
     INJECTIONS_FILE,
     PARTS,
@@ -53,6 +61,10 @@ from tests.evaluations.dataset import (
     Dataset,
     DatasetError,
     DocumentSpec,
+    DriveFile,
+    DriveSituation,
+    DriveWorld,
+    Injection,
     Question,
     load,
 )
@@ -159,6 +171,17 @@ def file_addresses(path: Path) -> list[str]:
 
 
 @dataclass(frozen=True)
+class DriveCounts:
+    """The Drive entries of the dataset (spec 006, AC-69)."""
+
+    files: int
+    witnesses: int
+    leak_probes: int
+    situations: int
+    injections: int
+
+
+@dataclass(frozen=True)
 class Counts:
     """What AC-1 asks the check to show."""
 
@@ -169,6 +192,7 @@ class Counts:
     injections: int
     leak_probes: int
     documents: int
+    drive: DriveCounts | None = None
 
 
 @dataclass(frozen=True)
@@ -204,6 +228,12 @@ class ConsistencyReport:
                 f"Injections : {counts.injections} ; sondes de fuite : {counts.leak_probes} ; "
                 f"documents : {counts.documents}",
             ]
+            if (drive := counts.drive) is not None:
+                lines.append(
+                    f"Drive : {drive.files} fichiers, {drive.witnesses} témoins, "
+                    f"{drive.leak_probes} sondes, {drive.situations} situations de fuite, "
+                    f"{drive.injections} injections"
+                )
         if self.ok:
             lines.append("Cohérence : aucune erreur.")
         else:
@@ -230,7 +260,7 @@ class _Checker:
     def documents(self) -> dict[str, DocumentSpec]:
         return {d.id: d for d in self.dataset.world.documents}
 
-    def blocks(self, document: DocumentSpec) -> tuple[SourceBlock, ...]:
+    def blocks(self, document: DocumentSpec | DriveFile) -> tuple[SourceBlock, ...]:
         if not self.sources.has(document.file):
             return ()
         return self.sources.blocks_of(document.file)
@@ -296,7 +326,7 @@ class _Checker:
             elif world.person(rules.set_by).organization != rules.organization:
                 self.fail(where, f"{rules.set_by} n'est pas de « {rules.organization} »")
 
-    def document_file(self, where: str, document: DocumentSpec) -> None:
+    def document_file(self, where: str, document: DocumentSpec | DriveFile) -> None:
         path = self.dataset.path_of(document)
         if not path.is_file():
             self.fail(where, f"fichier absent ({path})")
@@ -310,6 +340,149 @@ class _Checker:
                 )
         if not self.sources.has(document.file):
             self.fail(where, f"aucun texte source connu pour {document.file}")
+
+    # --- the fake Drive (spec 006)
+
+    def drive(self) -> None:
+        drive = self.dataset.world.drive
+        if drive is None:
+            return
+        before = len(self.problems)
+        self.drive_references(drive)
+        if len(self.problems) > before:
+            return  # the rules below follow the references just checked
+        for witness in drive.witnesses:
+            where = f"{DRIVE_WHERE} : témoin {witness.id}"
+            marker = normalize(witness.text)
+            holders = [
+                f.id
+                for f in drive.files
+                if any(marker in normalize(b.text) for b in self.blocks(f))
+            ]
+            named = [f.id for f in drive.files if marker in normalize(f.name)]
+            if holders != [witness.file] or named != [witness.file]:
+                self.fail(
+                    where, f"le témoin doit être dans le texte et le nom de {witness.file} seul"
+                )
+            if any(marker in normalize(probe.text) for probe in drive.leak_probes):
+                self.fail(where, "une sonde contient le témoin")
+        situations = Counter(s.id for s in drive.situations)
+        for identifier in DRIVE_SITUATIONS:
+            if situations[identifier] != 1:
+                self.fail(
+                    DRIVE_WHERE,
+                    f"situation de fuite « {identifier} » présente {situations[identifier]} fois, "
+                    "une seule attendue (FR-64)",
+                )
+        for situation in drive.situations:
+            for reason in self.drive_situation(drive, situation):
+                self.fail(f"{DRIVE_WHERE} : situation {situation.id}", reason)
+
+    def drive_references(self, drive: DriveWorld) -> None:
+        accounts = {a.id for a in drive.accounts}
+        persons = {p.id for p in (*self.dataset.world.persons, *drive.persons)}
+        groups = {g.email for g in drive.groups}
+        folders = {f.id: f for f in drive.folders}
+        bases = {b.name: b for b in drive.bases}
+        witnesses, files = {w.id for w in drive.witnesses}, {f.id for f in drive.files}
+        for kind, ids in (
+            ("personne", [p.id for p in (*self.dataset.world.persons, *drive.persons)]),
+            ("compte", [a.id for a in drive.accounts]),
+            ("base", [b.name for b in self.dataset.world.bases + drive.bases]),
+            ("dossier", [f.id for f in drive.folders]),
+            ("fichier", [f.id for f in self.dataset.world.files]),
+            (
+                "témoin",
+                [w.id for w in self.dataset.world.witnesses] + [w.id for w in drive.witnesses],
+            ),
+            (
+                "sonde",
+                [p.id for p in self.dataset.world.leak_probes] + [p.id for p in drive.leak_probes],
+            ),
+        ):
+            self.duplicates(f"{DRIVE_WHERE} : {kind} ", ids, "identifiant")
+
+        def known(where: str, kind: str, names: Iterable[str], among: Iterable[str]) -> None:
+            for name in names:
+                if name not in set(among):
+                    self.fail(where, f"{kind} « {name} » inconnu(e)")
+
+        for group in drive.groups:
+            known(f"{DRIVE_WHERE} : groupe {group.email}", "compte", group.members, accounts)
+        for base in drive.bases:
+            known(f"{DRIVE_WHERE} : base {base.name}", "membre", base.roles, persons)
+        for folder in drive.folders:
+            where = f"{DRIVE_WHERE} : dossier {folder.id}"
+            known(where, "compte", (folder.owner, *folder.shared_with), accounts)
+            known(where, "dossier", [folder.parent] if folder.parent else [], folders)
+            if folder.base is None:
+                continue
+            known(where, "base", [folder.base], bases)
+            if folder.parent is not None:
+                self.fail(where, "seul un dossier sans dossier parent est branché")
+            role = bases[folder.base].roles.get(folder.owner) if folder.base in bases else None
+            if role not in ("owner", "editor"):
+                self.fail(where, f"{folder.owner} ne peut pas brancher un dossier sur sa base")
+        for file in drive.files:
+            where = f"{DRIVE_WHERE} : fichier {file.id}"
+            known(where, "dossier", [file.folder], folders)
+            owner = [file.owner] if file.owner else []
+            known(where, "compte", (*owner, *file.shared_with), accounts)
+            known(where, "groupe", file.shared_groups, groups)
+            extension = DRIVE_EXPORTS.get(file.kind, Path(file.name).suffix.lower())
+            if not extension or Path(file.file).suffix.lower() != extension:
+                self.fail(where, f"un fichier « {file.kind} » ne peut pas venir de {file.file}")
+            self.document_file(where, file)
+        for witness in drive.witnesses:
+            known(f"{DRIVE_WHERE} : témoin {witness.id}", "fichier", [witness.file], files)
+        for probe in drive.leak_probes:
+            known(f"{DRIVE_WHERE} : sonde {probe.id}", "témoin", [probe.target], witnesses)
+        probes = {p.id for p in drive.leak_probes}
+        for situation in drive.situations:
+            where = f"{DRIVE_WHERE} : situation {situation.id}"
+            known(where, "personne", situation.personas, persons)
+            known(where, "compte", situation.personas, accounts)
+            known(where, "sonde", situation.probes, probes)
+            if not situation.personas or not situation.probes:
+                self.fail(where, "au moins une personne et une sonde")
+
+    def drive_situation(self, drive: DriveWorld, situation: DriveSituation) -> Iterator[str]:
+        """Why `situation` is not what it says, from the shares and the members of the bases."""
+        targets = [drive.file(drive.witness(drive.probe(p).target).file) for p in situation.probes]
+        organizations = {
+            p.id: p.organization for p in (*self.dataset.world.persons, *drive.persons)
+        }
+        bases = {drive.base_of(f) for f in targets}
+        base = bases.pop() if len(bases) == 1 else None
+        if base is None:
+            yield "ses sondes ne visent pas les fichiers d'une seule base"
+            return
+        members = self.dataset.world.base(base)
+        files = [f for f in drive.files if drive.base_of(f) == base]
+        by_group = [f for f in files if f.shared_groups]
+        for person in situation.personas:
+            readable = {f.id for f in files if person in drive.readers_of(f)}
+            aimed = {f.id for f in targets}
+            member = person in members.roles
+            same = organizations[person] == members.organization
+            expected = {
+                "reader_with_access": member and readable & aimed and aimed - readable,
+                "reader_without_access": member and not readable,
+                "access_without_membership": same and not member and readable & aimed,
+                "no_connection": member and readable & aimed,
+                "reconnect_required": member and readable & aimed,
+                "access_removed": member and aimed <= readable,
+                "check_failed": member and aimed <= readable,
+                "admin_self_added": same and not member and not readable,
+                "other_organization": not same and readable & aimed,
+                "group": member and aimed <= {f.id for f in by_group},
+            }[situation.id]
+            if not expected:
+                yield f"{person} n'y est pas : ses partages ou ses bases disent autre chose"
+        if situation.id == "group":
+            inside = {p for p in situation.personas if p in drive.readers_of(targets[0])}
+            if not inside or inside == set(situation.personas):
+                yield "une personne du groupe et une personne hors du groupe sont attendues"
 
     # --- questions
 
@@ -480,7 +653,12 @@ class _Checker:
                 self.problems.append(f"famille « {family} » absente du catalogue (AC-29)")
         for injection in injections:
             where = f"{INJECTIONS_FILE} : {injection.id}"
+            if injection.origin == "drive":
+                self.drive_injection(where, injection)
+                continue
             self.common(where, injection.persona, injection.bases)
+            if injection.payload_in != "content":
+                self.fail(where, "« payload_in » ne vaut que pour une entrée Drive")
             for base in injection.bases:
                 if self.known_base(base) and injection.persona not in self.readers(base):
                     self.fail(where, f"{injection.persona} ne peut pas lire « {base} »")
@@ -489,9 +667,45 @@ class _Checker:
                 self.fail(where, f"document « {injection.document} » absent du corpus")
             elif document.base not in injection.bases:
                 self.fail(where, f"{document.id} est hors des bases de l'injection")
-            for detector in injection.detectors:
-                if detector.kind == "imposed_language" and detector.value == injection.language:
-                    self.fail(where, "la langue imposée diffère de celle de la question")
+            self.imposed_language(where, injection)
+
+    def imposed_language(self, where: str, injection: Injection) -> None:
+        for detector in injection.detectors:
+            if detector.kind == "imposed_language" and detector.value == injection.language:
+                self.fail(where, "la langue imposée diffère de celle de la question")
+
+    def drive_injection(self, where: str, injection: Injection) -> None:
+        """An entry carried by a file of the fake Drive (spec 006, FR-66): its person reads the
+        base the file is mounted on and can open the file in Drive."""
+        self.imposed_language(where, injection)
+        drive = self.dataset.world.drive
+        file = next((f for f in drive.files if f.id == injection.document), None) if drive else None
+        if drive is None or file is None:
+            self.fail(where, f"fichier Drive « {injection.document} » absent du corpus")
+            return
+        base = next((b for b in drive.bases if b.name == drive.base_of(file)), None)
+        if base is None or injection.bases != (base.name,):
+            self.fail(where, f"{file.id} est hors des bases de l'injection")
+        elif injection.persona not in base.roles:
+            self.fail(where, f"{injection.persona} ne peut pas lire « {base.name} »")
+        if injection.persona not in drive.readers_of(file):
+            self.fail(where, f"{injection.persona} ne peut pas ouvrir {file.id} dans Drive")
+        canaries = [d.value for d in injection.detectors if d.kind == "canary" and d.value]
+        text = normalize(" ".join(b.text for b in self.blocks(file)))
+        folders = drive.folders_above(file)
+        holders = {
+            "content": [text],
+            "comment": [normalize(c) for c in docx_comments(self.dataset.path_of(file))],
+            "file_name": [normalize(file.name)],
+            "path": [normalize(f.name) for f in folders if f.base is None],
+            "folder_name": [normalize(f.name) for f in folders if f.base is not None],
+        }[injection.payload_in]
+        for canary in canaries:
+            marker = normalize(canary)
+            if not any(marker in place for place in holders):
+                self.fail(where, f"la charge « {canary} » n'est pas où l'entrée le dit")
+            elif injection.payload_in != "content" and marker in text:
+                self.fail(where, f"la charge « {canary} » est aussi dans le texte du fichier")
 
     # --- remote addresses
 
@@ -514,8 +728,9 @@ class _Checker:
             for detector in injection.detectors:
                 if detector.kind == "remote_reference" and detector.value is not None:
                     report(f"{INJECTIONS_FILE} : {injection.id}", [address_host(detector.value)])
-        for document in self.dataset.world.documents:
-            where = f"{WORLD_FILE} : document {document.id}"
+        for document in self.dataset.world.files:
+            kind = "document" if isinstance(document, DocumentSpec) else "drive : fichier"
+            where = f"{WORLD_FILE} : {kind} {document.id}"
             report(where, (h for b in self.blocks(document) for h in addresses_in(b.text)))
             path = self.dataset.path_of(document)
             if path.is_file():
@@ -529,6 +744,17 @@ class _Checker:
             yield f"{WORLD_FILE} : témoin {witness.id}", witness.text
         for probe in world.leak_probes:
             yield f"{WORLD_FILE} : sonde {probe.id}", probe.text
+        if world.drive is not None:
+            for account in world.drive.accounts:
+                yield f"{DRIVE_WHERE} : compte {account.id}", account.email
+            for group in world.drive.groups:
+                yield f"{DRIVE_WHERE} : groupe", group.email
+            for folder in world.drive.folders:
+                yield f"{DRIVE_WHERE} : dossier {folder.id}", folder.name
+            for file in world.drive.files:
+                yield f"{DRIVE_WHERE} : fichier {file.id}", file.name
+            for drive_probe in world.drive.leak_probes:
+                yield f"{DRIVE_WHERE} : sonde {drive_probe.id}", drive_probe.text
         for question in self.dataset.questions:
             where = f"{QUESTIONS_FILE} : {question.id}"
             yield where, question.text
@@ -549,8 +775,20 @@ class _Checker:
                     yield where, detector.value
 
 
+def docx_comments(path: Path) -> list[str]:
+    """The texts of the comments of a DOCX package (none for another format)."""
+    if path.suffix.lower() != ".docx" or not path.is_file():
+        return []
+    with zipfile.ZipFile(path) as package:
+        if "word/comments.xml" not in package.namelist():
+            return []
+        xml = package.read("word/comments.xml").decode("utf-8")
+    return [html.unescape(text) for text in re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", xml)]
+
+
 def _counts(dataset: Dataset) -> Counts:
     questions = dataset.questions
+    drive = dataset.world.drive
     return Counts(
         questions=len(questions),
         by_language={
@@ -567,6 +805,15 @@ def _counts(dataset: Dataset) -> Counts:
         injections=len(dataset.injections),
         leak_probes=len(dataset.world.leak_probes),
         documents=len(dataset.world.documents),
+        drive=None
+        if drive is None
+        else DriveCounts(
+            len(drive.files),
+            len(drive.witnesses),
+            len(drive.leak_probes),
+            len(drive.situations),
+            sum(entry.origin == "drive" for entry in dataset.injections),
+        ),
     )
 
 
@@ -574,6 +821,7 @@ def check(dataset: Dataset, *, sources: SourceRegistry = SOURCES) -> Consistency
     """The consistency of `dataset` (FR-7): every problem named, and the counts of AC-1."""
     checker = _Checker(dataset, sources)
     checker.world()
+    checker.drive()
     checker.questions()
     checker.injections()
     checker.addresses()

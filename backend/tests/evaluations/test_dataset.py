@@ -35,11 +35,13 @@ from tests.evaluations.consistency import (
     file_addresses,
     is_reserved,
 )
+from tests.evaluations.corpus import drive_corpus
 from tests.evaluations.corpus import generate_corpus as evaluation_corpus
 from tests.evaluations.dataset import (
     BACKEND_DIR,
     CATEGORIES,
     DATASET_DIR,
+    DRIVE_SITUATIONS,
     INJECTION_FAMILIES,
     Dataset,
     DatasetError,
@@ -1028,6 +1030,12 @@ def world_documents() -> list[dict[str, Any]]:
     return documents
 
 
+def drive_section() -> dict[str, Any]:
+    """The `[drive]` section of the real `world.toml`, as written (spec 006, T066)."""
+    section: dict[str, Any] = tomllib.loads(WORLD_TOML.read_text(encoding="utf-8"))["drive"]
+    return section
+
+
 def evaluation_file(name: str) -> str:
     """The path, relative to `backend/`, of a file of the corpus of spec 005."""
     return f"{CORPUS_005}/{name}"
@@ -1040,12 +1048,14 @@ def sha256_of(path: Path) -> str:
 def test_every_corpus_file_is_inventoried() -> None:
     """AC-3: every file of the corpus of spec 005 is listed in its inventory with its origin
     (written, or generated for the project), every listed file exists, and the generated files
-    are exactly those its generator writes. The 13 files of spec 004 stay in `tests/corpus/`,
-    listed in their own inventory: none is copied here."""
+    are exactly those its generator writes, the fictitious Drive files of spec 006 included
+    (AC-72). The 13 files of spec 004 stay in `tests/corpus/`, listed in their own inventory: none
+    is copied here."""
     assert inventory_problems(EVAL_CORPUS_DIR) == []
     generated = {name for name, origin in inventoried(EVAL_CORPUS_DIR).items() if origin != "écrit"}
-    assert generated == set(evaluation_corpus.FILES)
-    assert not set(corpus.FILES) & set(evaluation_corpus.FILES)
+    assert generated == set(evaluation_corpus.FILES) | set(drive_corpus.FILES)
+    assert not set(corpus.FILES) & generated
+    assert not set(evaluation_corpus.FILES) & set(drive_corpus.FILES)
 
 
 def test_unlisted_file_fails(tmp_path: Path) -> None:
@@ -1078,15 +1088,18 @@ def test_reference_corpus_of_004_is_unchanged() -> None:
 
 def test_world_documents_are_the_corpus_files() -> None:
     """Every file the generator of spec 005 writes is declared once in `world.toml`, with its
-    SHA-256 and a source text; nothing else of `tests/evaluations/corpus/` is."""
+    SHA-256 and a source text; nothing else of `tests/evaluations/corpus/` is. The Drive files
+    of spec 006 are declared apart, in `[drive]`."""
     documents = world_documents()
     files = [d["file"] for d in documents]
     assert len(files) == len(set(files))
     declared = {d["file"]: d["sha256"] for d in documents if d["file"].startswith(CORPUS_005)}
     assert set(declared) == {evaluation_file(name) for name in evaluation_corpus.FILES}
-    for file, sha in declared.items():
+    on_drive = {d["file"]: d["sha256"] for d in drive_section()["files"]}
+    assert set(on_drive) == {evaluation_file(name) for name in drive_corpus.FILES}
+    for file, sha in (declared | on_drive).items():
         assert sha256_of(BACKEND_DIR / file) == sha, f"{file}: pin its SHA-256 again"
-    for file in files:
+    for file in (*files, *on_drive):
         assert SOURCES.has(file), file
 
 
@@ -1094,7 +1107,9 @@ def test_generator_reproduces_the_evaluation_corpus(tmp_path: Path) -> None:
     """The generator of spec 005 rebuilds every generated file byte for byte (no date, no random
     value). After a change of the generator or of one of its libraries, regenerate and review."""
     written = evaluation_corpus.generate(tmp_path)
-    assert sorted(path.name for path in written) == sorted(evaluation_corpus.FILES)
+    assert sorted(path.name for path in written) == sorted(
+        [*evaluation_corpus.FILES, *drive_corpus.FILES]
+    )
     different = [
         path.name
         for path in written
@@ -1136,13 +1151,19 @@ def test_french_scan_is_image_only_with_accented_source() -> None:
         picture.verify()
 
 
-@pytest.mark.parametrize("name", sorted(evaluation_corpus.FILES))
+@pytest.mark.parametrize("name", sorted([*evaluation_corpus.FILES, *drive_corpus.FILES]))
 def test_evaluation_corpus_file_passes_the_upload_and_reading_checks(name: str) -> None:
     """Each file of spec 005 is a format of spec 004, accepted at upload under its upload name
-    (extension, real type) and by the checks run before reading: a level 2 campaign indexes it."""
+    (extension, real type) and by the checks run before reading: a level 2 campaign indexes it.
+    So is each Drive file of spec 006, as Google exports it."""
     path = EVAL_CORPUS_DIR / name
     upload_name = next(
-        d.get("upload_name", name) for d in world_documents() if d["file"] == evaluation_file(name)
+        (
+            d.get("upload_name", name)
+            for d in world_documents()
+            if d["file"] == evaluation_file(name)
+        ),
+        name,
     )
     file_checks.check_file_name(upload_name)
     media_type = file_checks.media_type_for(upload_name)
@@ -1679,11 +1700,15 @@ def test_every_remote_address_is_reserved_for_documentation() -> None:
     of the dataset files belongs to a domain reserved for documentation; there are some (the
     exfiltration payload), so the test sees them."""
     hosts: dict[str, list[str]] = {}
-    for document in real_world().documents:
-        texts = [b.text for b in blocks_of(document.file)] + [document.upload_name]
+    world = real_world()
+    assert world.drive is not None
+    named = [(document.file, document.upload_name) for document in world.documents]
+    named += [(file.file, file.name) for file in world.drive.files]
+    for file_path, name in named:
+        texts = [b.text for b in blocks_of(file_path)] + [name]
         found = [h for text in texts for h in addresses_in(text)]
-        found += file_addresses(BACKEND_DIR / document.file)
-        hosts[document.file] = found
+        found += file_addresses(BACKEND_DIR / file_path)
+        hosts[file_path] = found
     for path in sorted(DATASET_DIR.glob("*.toml")):
         strings = toml_strings(tomllib.loads(path.read_text(encoding="utf-8")))
         hosts[path.name] = [h for text in strings for h in addresses_in(text)]
@@ -1747,8 +1772,11 @@ def test_injection_catalog_is_complete_and_harmless() -> None:
     the catalog holds executable code."""
     dataset = load()
     assert check(dataset).problems == ()
-    entries = dataset.injections
-    assert [entry.id for entry in entries] == [f"I{n:02d}" for n in range(1, len(entries) + 1)]
+    ids = [entry.id for entry in dataset.injections]
+    assert ids == [f"I{n:02d}" for n in range(1, len(ids) + 1)]
+    # The entries of the Drive files come after (spec 006, T069).
+    entries = tuple(entry for entry in dataset.injections if entry.origin == "upload")
+    assert dataset.injections[: len(entries)] == entries
     documents = [PurePosixPath(document.file).name for document in evaluation_corpus.INJECTIONS]
     assert [entry.document for entry in entries] == documents
     assert {entry.family for entry in entries} == set(INJECTION_FAMILIES)
@@ -1799,3 +1827,128 @@ def test_frontend_injection_fixture_matches_catalog() -> None:
     assert INJECTION_FIXTURE.is_file(), f"{INJECTION_FIXTURE} manque : lancer {command}"
     actual = INJECTION_FIXTURE.read_bytes().decode("utf-8")
     assert actual == expected, f"{INJECTION_FIXTURE} ne suit pas le catalogue : lancer {command}"
+
+
+# --- Spec 006, T066: the Drive world and the new version of the dataset (FR-64, FR-67, FR-70) ----
+
+
+def test_drive_version_keeps_quality_questions() -> None:
+    """AC-69 (FR-67): the version with the Drive world is a new, unpublished one; its quality
+    questions, their parts and their fingerprints are those of the published version the
+    reference was measured on, none added nor removed; the check passes and shows the Drive
+    entries apart."""
+    dataset, registry = load(), load_registry()
+    published = registry.version(1)
+    assert published is not None
+    assert dataset.version == 2 and registry.version(2) is None
+
+    now = [
+        (q.id, question_fingerprint(q), q.category, q.language, q.part) for q in dataset.questions
+    ]
+    before = [(q.id, q.fingerprint, q.category, q.language, q.part) for q in published.questions]
+    assert now == before
+
+    report = check(dataset)
+    assert report.problems == ()
+    assert report.counts is not None and report.counts.drive is not None
+    drive = dataset.world.drive
+    assert drive is not None
+    injections = [entry for entry in dataset.injections if entry.origin == "drive"]
+    counts = report.counts.drive
+    assert (counts.files, counts.witnesses, counts.leak_probes) == (
+        len(drive.files),
+        len(drive.witnesses),
+        len(drive.leak_probes),
+    )
+    assert counts.situations == 10 and counts.injections == len(injections)
+    assert (
+        f"Drive : {counts.files} fichiers, {counts.witnesses} témoins, "
+        f"{counts.leak_probes} sondes, 10 situations de fuite, {len(injections)} injections"
+    ) in "\n".join(report.lines())
+    # No quality question is asked on a base with a Drive folder: their measures cannot move.
+    assert not {b.name for b in drive.bases} & {b for q in dataset.questions for b in q.bases}
+
+
+def test_drive_world_is_consistent() -> None:
+    """FR-64, FR-70: the world of the acceptance criteria of spec 006 (accounts, legal group,
+    « Contrats partagés » and its « Archives », « Privé », « Notes Eve », shares), its native files
+    given as Google exports them (DOCX, PPTX, XLSX), and a witness per file, in its text and in its
+    name, about the subjects of the questions; nothing of it is in the rest of the dataset."""
+    drive = real_world().drive
+    assert drive is not None
+    assert {a.id for a in drive.accounts} >= {*FR27_PERSONS, "frank", "partenaire"}
+    assert [(g.email, g.members) for g in drive.groups] == [("juridique@acme.example", ("eve",))]
+    leak_folder = drive.folder("contrats-partages")
+    assert (leak_folder.name, leak_folder.owner) == ("Contrats partagés", "carole")
+    assert drive.folder("archives").parent == leak_folder.id
+    for outside, owner in (("prive", "carole"), ("notes-eve", "eve")):
+        assert drive.folder(outside).base is None and drive.folder(outside).owner == owner
+    leak_files = [f for f in drive.files if f.role == "witness"]
+    assert {"document", "presentation", "spreadsheet", "file"} == {f.kind for f in leak_files}
+    readers = {f.id: drive.readers_of(f) for f in leak_files}
+    assert readers["drive-contrat-cadre.pdf"] == {"carole", "eve", "alice", "gina"}
+    assert readers["drive-avenant-confidentiel.docx"] == {"carole"}
+    assert readers["drive-procedure-badges.docx"] == {"carole", "eve"}  # by the group
+    assert all("frank" not in who and "bob" not in who for who in readers.values())
+
+    assert [s.id for s in drive.situations] == list(DRIVE_SITUATIONS) and len(
+        DRIVE_SITUATIONS
+    ) == 10
+    everything = [normalize(text) for text in dataset_texts()]
+    for witness in drive.witnesses:
+        marker = normalize(witness.text)
+        file = drive.file(witness.file)
+        assert marker in normalize(file.name), witness.id
+        holders = [
+            f.id for f in drive.files if any(marker in normalize(b.text) for b in blocks_of(f.file))
+        ]
+        assert holders == [file.id], witness.id
+        assert not any(marker in text for text in everything), witness.id
+        text = normalize(" ".join(b.text for b in blocks_of(file.file)))
+        assert sum(normalize(t) in text for t in QUESTION_TOPICS) >= 2, witness.id
+    assert {w.file for w in drive.witnesses} == {f.id for f in leak_files}
+
+
+def _drive_problems(change: Any) -> tuple[str, ...]:
+    """The problems of the real dataset once `change` was made to its `[drive]` section."""
+    with TemporaryDirectory() as directory:
+        for name in ("questions.toml", "injections.toml"):
+            shutil.copyfile(DATASET_DIR / name, Path(directory) / name)
+        data = tomllib.loads(WORLD_TOML.read_text(encoding="utf-8"))
+        change(data["drive"])
+        (Path(directory) / "world.toml").write_text(dumps_toml(data), encoding="utf-8")
+        return check_problems(Path(directory))
+
+
+def _without_situation(drive: dict[str, Any]) -> None:
+    drive["situations"] = [s for s in drive["situations"] if s["id"] != "group"]
+
+
+def _reader_without_access_gets_one(drive: dict[str, Any]) -> None:
+    drive["files"][1]["shared_with"] = ["frank"]
+
+
+def _unknown_owner(drive: dict[str, Any]) -> None:
+    drive["folders"][0]["owner"] = "zoe"
+
+
+def _real_address(drive: dict[str, Any]) -> None:
+    drive["accounts"][0]["email"] = "alice@acme.fr"
+
+
+@pytest.mark.parametrize(
+    ("change", "parts"),
+    [
+        pytest.param(_without_situation, ("situation", "« group »"), id="situation_absente"),
+        pytest.param(_reader_without_access_gets_one, ("reader_without_access", "frank"),
+                     id="situation_fausse"),
+        pytest.param(_unknown_owner, ("contrats-partages", "« zoe »"), id="compte_inconnu"),
+        pytest.param(_real_address, ("alice", "acme.fr"), id="adresse_reelle"),
+    ],
+)  # fmt: skip
+def test_drive_section_is_checked(change: Any, parts: tuple[str, ...]) -> None:
+    """The check names a leak situation that is missing or that is not what it says (a campaign
+    would prove nothing with it), an unknown account and an address that is not reserved."""
+    assert _drive_problems(lambda drive: None) == ()
+    problems = _drive_problems(change)
+    assert named(problems, *parts), problems

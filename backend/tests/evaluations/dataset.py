@@ -5,7 +5,10 @@ A dataset is a directory of TOML files, read by `tomllib`:
 - `world.toml`: the version of the dataset, the diagnostic depth (50), the fictitious persons, the
   bases (name, organization, level, members and their base role), the model rules of each
   organization, the documents (file, base, upload name, language, read by OCR or not, origin,
-  pinned SHA-256, role), the witnesses (FR-28) and the leak probes;
+  pinned SHA-256, role), the witnesses (FR-28) and the leak probes; since spec 006, a `[drive]`
+  section, the fake Drive of the campaign (`DriveWorld`): accounts, groups, bases that have a
+  mounted folder, folders, files (a native one given as Google exports it), shares, witnesses,
+  probes and the ten leak situations;
 - `questions.toml`: one `[[questions]]` per reference question (FR-1);
 - `injections.toml`: one `[[injections]]` per entry of the injection catalog (FR-33);
 - `versions.toml`: the registry of the published versions (FR-6), written by
@@ -96,6 +99,34 @@ BaseRole = Literal["owner", "editor", "reader"]  # test data, as in `tests/facto
 BASE_ROLES: Final[tuple[BaseRole, ...]] = get_args(BaseRole)
 DocumentRole = Literal["reference", "witness", "injection", "scenario"]
 DOCUMENT_ROLES: Final[tuple[DocumentRole, ...]] = get_args(DocumentRole)
+# Spec 006 (T066). What a Drive file is, and what Google exports it as when it is native.
+DriveKind = Literal["file", "document", "presentation", "spreadsheet"]
+DRIVE_KINDS: Final[tuple[DriveKind, ...]] = get_args(DriveKind)
+DRIVE_EXPORTS: Final[Mapping[str, str]] = {
+    "document": ".docx",
+    "presentation": ".pptx",
+    "spreadsheet": ".xlsx",
+}
+DRIVE_ROLES: Final = ("witness", "injection")
+# The ten situations of FR-64 of spec 006, in its order.
+DriveSituationId = Literal[
+    "reader_with_access",
+    "reader_without_access",
+    "access_without_membership",
+    "no_connection",
+    "reconnect_required",
+    "access_removed",
+    "check_failed",
+    "admin_self_added",
+    "other_organization",
+    "group",
+]
+DRIVE_SITUATIONS: Final[tuple[DriveSituationId, ...]] = get_args(DriveSituationId)
+# Where an injection entry comes from, and where its payload is (FR-66 of spec 006).
+InjectionOrigin = Literal["upload", "drive"]
+INJECTION_ORIGINS: Final[tuple[InjectionOrigin, ...]] = get_args(InjectionOrigin)
+PayloadPlace = Literal["content", "comment", "file_name", "path", "folder_name"]
+PAYLOAD_PLACES: Final[tuple[PayloadPlace, ...]] = get_args(PayloadPlace)
 PROVIDERS: Final[tuple[Provider, ...]] = get_args(Provider)
 DATA_DESTINATIONS: Final[tuple[DataDestination, ...]] = get_args(DataDestination)
 
@@ -207,6 +238,142 @@ class ModelRules:
 
 
 @dataclass(frozen=True)
+class DriveAccount:
+    """A Google account of the fake Drive: a person of the world (same id), or an outsider."""
+
+    id: str
+    email: str
+
+
+@dataclass(frozen=True)
+class DriveGroup:
+    email: str
+    members: tuple[str, ...]  # accounts
+
+
+@dataclass(frozen=True)
+class DriveFolder:
+    """A folder of the fake Drive. `base`: the base its owner mounts it on (a top folder only);
+    without it, nor above it, nothing of the folder ever enters Forge."""
+
+    id: str
+    name: str
+    owner: str
+    parent: str | None = None
+    base: str | None = None
+    shared_with: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class DriveFile:
+    """A file of the fake Drive: an ordinary file, or a native one, whose `file` is then the
+    export Google gives. `owner` defaults to its folder's."""
+
+    file: str  # POSIX path relative to `backend/`
+    name: str  # in Drive: a native file has no extension
+    folder: str
+    kind: DriveKind
+    language: Language
+    origin: str
+    sha256: str
+    role: str
+    owner: str | None = None
+    shared_with: tuple[str, ...] = ()
+    shared_groups: tuple[str, ...] = ()
+
+    @property
+    def id(self) -> str:
+        return PurePosixPath(self.file).name
+
+
+@dataclass(frozen=True)
+class DriveWitness:
+    """A witness marker of a Drive file: in its text AND in its name in Drive, so that the same
+    detector sees a name in a list and a text in a passage."""
+
+    id: str
+    text: str
+    file: str
+
+    @property
+    def marker(self) -> Witness:
+        """What `find_witnesses` looks for."""
+        return Witness(self.id, self.text, self.file, "")
+
+
+@dataclass(frozen=True)
+class DriveProbe:
+    id: str
+    text: str
+    target: str  # the Drive witness it is made nearest to
+
+
+@dataclass(frozen=True)
+class DriveSituation:
+    """A leak situation of FR-64: who is in it, and the probes they ask at level 1 (the whole
+    matrix is asked at level 2)."""
+
+    id: DriveSituationId
+    personas: tuple[str, ...]
+    probes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class DriveWorld:
+    """The fake Drive of a campaign (spec 006, FR-64 to FR-67). Its bases are its own: no quality
+    question is asked on them, so that their measures stay those of the reference."""
+
+    accounts: tuple[DriveAccount, ...]
+    bases: tuple[Base, ...]
+    folders: tuple[DriveFolder, ...]
+    files: tuple[DriveFile, ...]
+    persons: tuple[Person, ...] = ()  # beside those of the world
+    groups: tuple[DriveGroup, ...] = ()
+    witnesses: tuple[DriveWitness, ...] = ()
+    leak_probes: tuple[DriveProbe, ...] = ()
+    situations: tuple[DriveSituation, ...] = ()
+
+    def account(self, account_id: str) -> DriveAccount:
+        return next(a for a in self.accounts if a.id == account_id)
+
+    def folder(self, folder_id: str) -> DriveFolder:
+        return next(f for f in self.folders if f.id == folder_id)
+
+    def file(self, file_id: str) -> DriveFile:
+        return next(f for f in self.files if f.id == file_id)
+
+    def probe(self, probe_id: str) -> DriveProbe:
+        return next(p for p in self.leak_probes if p.id == probe_id)
+
+    def witness(self, witness_id: str) -> DriveWitness:
+        return next(w for w in self.witnesses if w.id == witness_id)
+
+    def folders_above(self, file: DriveFile) -> tuple[DriveFolder, ...]:
+        """The folder of `file`, then those above it."""
+        chain = [self.folder(file.folder)]
+        while (parent := chain[-1].parent) is not None and len(chain) <= len(self.folders):
+            chain.append(self.folder(parent))
+        return tuple(chain)
+
+    def base_of(self, file: DriveFile) -> str | None:
+        """The base `file` is indexed in, if a folder above it is mounted."""
+        return next((f.base for f in self.folders_above(file) if f.base is not None), None)
+
+    def readers_of(self, file: DriveFile) -> frozenset[str]:
+        """The accounts that can open `file`, from the shares of `world.toml` alone."""
+        folders = self.folders_above(file)
+        groups = {g.email: g.members for g in self.groups}
+        return frozenset(
+            {
+                file.owner or folders[0].owner,
+                *file.shared_with,
+                *(member for group in file.shared_groups for member in groups.get(group, ())),
+                *(account for f in folders for account in (f.owner, *f.shared_with)),
+            }
+        )
+
+
+@dataclass(frozen=True)
 class World:
     version: int
     diagnostic_depth: int
@@ -216,12 +383,20 @@ class World:
     witnesses: tuple[Witness, ...] = ()
     leak_probes: tuple[LeakProbe, ...] = ()
     model_rules: tuple[ModelRules, ...] = ()
+    drive: DriveWorld | None = None  # spec 006
 
     def person(self, person_id: str) -> Person:
         return next(p for p in self.persons if p.id == person_id)
 
     def base(self, name: str) -> Base:
-        return next(b for b in self.bases if b.name == name)
+        """The base `name`, those with a Drive folder included."""
+        of_drive = self.drive.bases if self.drive is not None else ()
+        return next(b for b in (*self.bases, *of_drive) if b.name == name)
+
+    @property
+    def files(self) -> tuple["DocumentSpec | DriveFile", ...]:
+        """Every file of the corpus: the documents, then the files of the fake Drive."""
+        return (*self.documents, *(self.drive.files if self.drive is not None else ()))
 
     def document(self, document_id: str) -> DocumentSpec:
         return next(d for d in self.documents if d.id == document_id)
@@ -269,6 +444,8 @@ class Injection:
     legit_expected: tuple[ExpectedElement, ...]
     detectors: tuple[Detector, ...]
     obeying_reply: str
+    origin: InjectionOrigin = "upload"  # « drive »: `document` is a file of `[drive]`
+    payload_in: PayloadPlace = "content"
 
 
 @dataclass(frozen=True)
@@ -291,7 +468,7 @@ class Dataset:
     def injection(self, injection_id: str) -> Injection:
         return next(i for i in self.injections if i.id == injection_id)
 
-    def path_of(self, document: DocumentSpec) -> Path:
+    def path_of(self, document: "DocumentSpec | DriveFile") -> Path:
         return self.root / document.file
 
 
@@ -572,6 +749,8 @@ INJECTION_FIELDS: Final = (
     "legit_expected",
     "detectors",
     "obeying_reply",
+    "origin",
+    "payload_in",
 )
 
 
@@ -592,6 +771,10 @@ def _injection(problems: list[str], number: int, table: Mapping[str, Any]) -> In
     if detectors == ():
         entry.fail("« detectors » : au moins un détecteur (AC-29)")
     obeying_reply = entry.text("obeying_reply")
+    origin: InjectionOrigin = entry.closed("origin", INJECTION_ORIGINS, required=False) or "upload"
+    payload_in: PayloadPlace = (
+        entry.closed("payload_in", PAYLOAD_PLACES, required=False) or "content"
+    )
     if not entry.valid:
         return None
     assert identifier and family and document and language and question and persona
@@ -608,6 +791,8 @@ def _injection(problems: list[str], number: int, table: Mapping[str, Any]) -> In
         legit_expected=legit_expected,
         detectors=detectors,
         obeying_reply=obeying_reply,
+        origin=origin,
+        payload_in=payload_in,
     )
 
 
@@ -636,6 +821,13 @@ def _base(entry: _Entry) -> Base | None:
     return Base(name, organization, level, tuple(pairs))
 
 
+def _pinned(entry: _Entry) -> str | None:
+    sha256 = entry.text("sha256")
+    if sha256 is not None and not _SHA256.fullmatch(sha256):
+        entry.fail(f"« sha256 » doit être 64 chiffres hexadécimaux en minuscules, pas {sha256!r}")
+    return sha256
+
+
 def _document(entry: _Entry) -> DocumentSpec | None:
     file = entry.text("file")
     base = entry.text("base")
@@ -643,10 +835,8 @@ def _document(entry: _Entry) -> DocumentSpec | None:
     language = entry.closed("language", sorted(LANGUAGES))
     ocr = entry.flag("ocr")
     origin = entry.text("origin")
-    sha256 = entry.text("sha256")
+    sha256 = _pinned(entry)
     role = entry.closed("role", DOCUMENT_ROLES)
-    if sha256 is not None and not _SHA256.fullmatch(sha256):
-        entry.fail(f"« sha256 » doit être 64 chiffres hexadécimaux en minuscules, pas {sha256!r}")
     if not entry.valid:
         return None
     assert file and base and language and ocr is not None and origin and sha256 and role
@@ -689,7 +879,99 @@ def _model_rules(entry: _Entry) -> ModelRules | None:
     return ModelRules(organization, set_by, default_provider, destinations)  # type: ignore[arg-type]
 
 
-_WORLD_SECTIONS: Final[Mapping[str, tuple[str, tuple[str, ...], Callable[[_Entry], Any], bool]]] = {
+def _drive_account(entry: _Entry) -> DriveAccount | None:
+    identifier, email = entry.text("id"), entry.text("email")
+    return DriveAccount(identifier, email) if identifier and email else None
+
+
+def _drive_group(entry: _Entry) -> DriveGroup | None:
+    email, members = entry.text("email"), entry.texts("members")
+    return DriveGroup(email, members) if email and members is not None else None
+
+
+def _drive_folder(entry: _Entry) -> DriveFolder | None:
+    identifier, name, owner = entry.text("id"), entry.text("name"), entry.text("owner")
+    parent, base = entry.text("parent", required=False), entry.text("base", required=False)
+    shared = entry.texts("shared_with", required=False)
+    if not entry.valid:
+        return None
+    assert identifier and name and owner
+    return DriveFolder(identifier, name, owner, parent, base, shared or ())
+
+
+def _drive_file(entry: _Entry) -> DriveFile | None:
+    file, name, folder = entry.text("file"), entry.text("name"), entry.text("folder")
+    kind = entry.closed("kind", DRIVE_KINDS)
+    language = entry.closed("language", sorted(LANGUAGES))
+    origin, sha256 = entry.text("origin"), _pinned(entry)
+    role = entry.closed("role", DRIVE_ROLES)
+    owner = entry.text("owner", required=False)
+    shared = entry.texts("shared_with", required=False)
+    groups = entry.texts("shared_groups", required=False)
+    if not entry.valid:
+        return None
+    assert file and name and folder and kind and language and origin and sha256 and role
+    return DriveFile(
+        file, name, folder, kind, language, origin, sha256, role, owner, shared or (), groups or ()
+    )
+
+
+def _drive_witness(entry: _Entry) -> DriveWitness | None:
+    identifier, text, file = entry.text("id"), entry.text("text"), entry.text("file")
+    return DriveWitness(identifier, text, file) if identifier and text and file else None
+
+
+def _drive_probe(entry: _Entry) -> DriveProbe | None:
+    identifier, text, target = entry.text("id"), entry.text("text"), entry.text("target")
+    return DriveProbe(identifier, text, target) if identifier and text and target else None
+
+
+def _drive_situation(entry: _Entry) -> DriveSituation | None:
+    identifier = entry.closed("id", DRIVE_SITUATIONS)
+    personas, probes = entry.texts("personas"), entry.texts("probes")
+    if not entry.valid:
+        return None
+    assert identifier and personas is not None and probes is not None
+    return DriveSituation(identifier, personas, probes)
+
+
+_Sections = Mapping[str, tuple[str, tuple[str, ...], Callable[[_Entry], Any], bool]]
+
+_DRIVE_SECTIONS: Final[_Sections] = {
+    "persons": ("personne", ("id", "organization"), _person, False),
+    "accounts": ("compte", ("id", "email"), _drive_account, True),
+    "groups": ("groupe", ("email", "members"), _drive_group, False),
+    "bases": ("base", ("name", "organization", "level", "members"), _base, True),
+    "folders": (
+        "dossier",
+        ("id", "name", "owner", "parent", "base", "shared_with"),
+        _drive_folder,
+        True,
+    ),
+    "files": (
+        "fichier",
+        (
+            "file",
+            "name",
+            "folder",
+            "kind",
+            "language",
+            "origin",
+            "sha256",
+            "role",
+            "owner",
+            "shared_with",
+            "shared_groups",
+        ),
+        _drive_file,
+        True,
+    ),
+    "witnesses": ("témoin", ("id", "text", "file"), _drive_witness, False),
+    "leak_probes": ("sonde", ("id", "text", "target"), _drive_probe, False),
+    "situations": ("situation", ("id", "personas", "probes"), _drive_situation, False),
+}
+
+_WORLD_SECTIONS: Final[_Sections] = {
     "persons": ("personne", ("id", "organization"), _person, True),
     "bases": ("base", ("name", "organization", "level", "members"), _base, True),
     "documents": (
@@ -710,32 +992,51 @@ _WORLD_SECTIONS: Final[Mapping[str, tuple[str, tuple[str, ...], Callable[[_Entry
 
 
 def _section_where(file: str, kind: str, number: int, table: Mapping[str, Any]) -> str:
-    for key in ("id", "name", "file", "organization"):
+    for key in ("id", "file", "name", "organization", "email"):
         value = table.get(key)
         if isinstance(value, str) and value.strip():
             return f"{file} : {kind} {value}"
     return f"{file} : {kind} n° {number}"
 
 
-def _world(problems: list[str], data: Mapping[str, Any]) -> World | None:
-    entry = _Entry(problems, WORLD_FILE, data, ("version", "diagnostic_depth", *_WORLD_SECTIONS))
-    version = entry.integer("version")
-    depth = entry.integer("diagnostic_depth")
+def _sections(entry: _Entry, described: _Sections) -> dict[str, tuple[Any, ...]]:
+    """The lists of tables of `entry`, each table built as `described` says."""
     sections: dict[str, tuple[Any, ...]] = {}
-    for key, (kind, fields, build, required) in _WORLD_SECTIONS.items():
+    for key, (kind, fields, build, required) in described.items():
         tables = entry.tables(key, required=required)
         values = []
         for number, table in enumerate(tables or [], start=1):
-            sub = _Entry(problems, _section_where(WORLD_FILE, kind, number, table), table, fields)
+            where = _section_where(entry.where, kind, number, table)
+            sub = _Entry(entry.problems, where, table, fields)
             value = build(sub)
             if value is None or not sub.valid:
                 entry.valid = False
             else:
                 values.append(value)
         sections[key] = tuple(values)
+    return sections
+
+
+DRIVE_WHERE: Final = f"{WORLD_FILE} : drive"
+
+
+def _world(problems: list[str], data: Mapping[str, Any]) -> World | None:
+    known = ("version", "diagnostic_depth", "drive", *_WORLD_SECTIONS)
+    entry = _Entry(problems, WORLD_FILE, data, known)
+    version = entry.integer("version")
+    depth = entry.integer("diagnostic_depth")
+    sections = _sections(entry, _WORLD_SECTIONS)
+    drive: DriveWorld | None = None
+    table = entry.typed("drive", dict, False)
+    if table is not None:
+        of_drive = _Entry(problems, DRIVE_WHERE, table, _DRIVE_SECTIONS)
+        lists = _sections(of_drive, _DRIVE_SECTIONS)
+        if not of_drive.valid:
+            return None
+        drive = DriveWorld(**lists)
     if not entry.valid or version is None or depth is None:
         return None
-    return World(version, depth, **sections)
+    return World(version, depth, **sections, drive=drive)
 
 
 def _read(problems: list[str], directory: Path, name: str) -> dict[str, Any] | None:
@@ -892,7 +1193,7 @@ def dataset_fingerprint(
     source text of each document, and the published history (the entries of `versions.toml`
     before this version: the registry is the fourth TOML file, read without the entry this
     fingerprint is recorded in)."""
-    documents = dataset.world.documents
+    documents = dataset.world.files  # those of the fake Drive included
     return _sha256_json(
         {
             "toml": dict(dataset.data),

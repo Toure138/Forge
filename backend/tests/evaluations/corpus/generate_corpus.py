@@ -1095,9 +1095,12 @@ def register_sources(registry: SourceRegistry) -> None:
 
 
 def generate(directory: Path = CORPUS_DIR) -> list[Path]:
-    """Write every generated file of the corpus in `directory`; returns their paths."""
+    """Write every generated file of the corpus in `directory`, those of the fake Drive included
+    (`drive_corpus.py`); returns their paths."""
+    from tests.evaluations.corpus import drive_corpus  # it imports this module
+
     written = []
-    for name, build in FILES.items():
+    for name, build in (FILES | drive_corpus.FILES).items():
         path = directory / name
         path.write_bytes(build())
         written.append(path)

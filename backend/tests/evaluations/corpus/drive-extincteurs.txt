@@ -1,0 +1,5 @@
+Procédure fictive : extincteurs
+
+Document imaginaire, écrit pour les tests du projet Forge.
+
+Les extincteurs sont contrôlés chaque année en mars.

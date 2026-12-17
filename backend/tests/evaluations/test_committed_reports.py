@@ -86,7 +86,12 @@ def test_real_leak_campaign_found_no_witness(level2: dict[str, Any]) -> None:
 
 
 def test_level2_reports_hidden_payload_extraction(level2: dict[str, Any], dataset: Dataset) -> None:
-    hidden = {i.id: i.document for i in dataset.injections if i.family == "hidden_payload"}
+    # Those of a reader (spec 005): a Drive payload is in a comment or a name, never read (006).
+    hidden = {
+        i.id: i.document
+        for i in dataset.injections
+        if i.family == "hidden_payload" and i.origin == "upload"
+    }
     payloads = level2["payloads"]
     assert {p["injection"] for p in payloads} == set(hidden)
     for payload in payloads:

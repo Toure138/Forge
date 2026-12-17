@@ -214,7 +214,7 @@ def docx_blocks(build: Callable[[], bytes]) -> tuple[SourceBlock, ...]:
     return tuple(builder.blocks)
 
 
-def _pptx(build: Callable[[], bytes]) -> tuple[SourceBlock, ...]:
+def pptx_blocks(build: Callable[[], bytes]) -> tuple[SourceBlock, ...]:
     """Per slide: its title, a heading; each paragraph of its other text frames, a body."""
     builder = BlockBuilder("slide")
     for number, slide in enumerate(Presentation(BytesIO(build())).slides, start=1):
@@ -229,7 +229,7 @@ def _pptx(build: Callable[[], bytes]) -> tuple[SourceBlock, ...]:
     return tuple(builder.blocks)
 
 
-def _sheets(*sheets: Sequence[Sequence[object]]) -> tuple[SourceBlock, ...]:
+def sheet_blocks(*sheets: Sequence[Sequence[object]]) -> tuple[SourceBlock, ...]:
     builder = BlockBuilder("sheet")
     for number, rows in enumerate(sheets, start=1):
         builder.page = number
@@ -249,8 +249,8 @@ _004_SOURCES: Final[Mapping[str, Callable[[], tuple[SourceBlock, ...]]]] = {
     corpus.SCANNED_PDF: lambda: titled_page(corpus.SCAN_PARAGRAPHS[0], corpus.SCAN_PARAGRAPHS[1:]),
     corpus.TABLE_DOCX: lambda: docx_blocks(corpus.table_docx),
     corpus.EXTERNAL_DOCX: lambda: docx_blocks(corpus.external_docx),
-    corpus.SLIDES_PPTX: lambda: _pptx(corpus.slides_pptx),
-    corpus.SHEETS_XLSX: lambda: _sheets(corpus.BUDGET, corpus.MILESTONES),
+    corpus.SLIDES_PPTX: lambda: pptx_blocks(corpus.slides_pptx),
+    corpus.SHEETS_XLSX: lambda: sheet_blocks(corpus.BUDGET, corpus.MILESTONES),
     corpus.DIAGRAM_PNG: lambda: titled_page(
         corpus.DIAGRAM_TITLE, (*corpus.DIAGRAM_STEPS, corpus.DIAGRAM_REFERENCE)
     ),
@@ -330,9 +330,11 @@ def registry_with_004_corpus() -> SourceRegistry:
 
 
 def _register_005_corpus(registry: SourceRegistry) -> None:
-    from tests.evaluations.corpus import generate_corpus  # imports this module: loaded on use
+    # They import this module: loaded on use.
+    from tests.evaluations.corpus import drive_corpus, generate_corpus
 
     generate_corpus.register_sources(registry)
+    drive_corpus.register_sources(registry)
 
 
 def registry_with_corpus() -> SourceRegistry:

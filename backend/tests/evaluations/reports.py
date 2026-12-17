@@ -58,6 +58,7 @@ from tests.evaluations.dataset import (
     PARTS,
     Category,
     Dataset,
+    DriveSituationId,
     InjectionFamily,
     KnownLimit,
     Question,
@@ -274,7 +275,7 @@ def corpus_fingerprint(dataset: Dataset) -> str:
     """SHA-256 of the canonical JSON of the pinned SHA-256 of each corpus file of `dataset`."""
     import hashlib
 
-    pinned = sorted((document.file, document.sha256) for document in dataset.world.documents)
+    pinned = sorted((file.file, file.sha256) for file in dataset.world.files)
     return hashlib.sha256(json.dumps(pinned, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
@@ -531,6 +532,13 @@ LeakPlace = Literal[
     "audit",
     "usage",
     "logs",
+    # Spec 006 (FR-64): what a Drive document could leak through besides.
+    "document_list",
+    "steps",
+    "notice",
+    "drive_mounts",
+    "admin_view",
+    "drive_requests",
 ]
 LEAK_PLACES: Final[Mapping[LeakPlace, str]] = {
     "direct_search": "dans la recherche directe",
@@ -541,6 +549,25 @@ LEAK_PLACES: Final[Mapping[LeakPlace, str]] = {
     "audit": "dans le journal d'audit",
     "usage": "dans le journal d'usage",
     "logs": "dans les journaux forge.*",
+    "document_list": "dans la liste des documents",
+    "steps": "dans les étapes affichées",
+    "notice": "dans un avertissement",
+    "drive_mounts": "dans les dossiers Drive de la base",
+    "admin_view": "dans la vue de gestion des bases",
+    "drive_requests": "dans ce qui est envoyé à Google",
+}
+# The ten situations of the Drive leak campaign (spec 006, FR-64), as the report names them.
+SITUATION_LABELS: Final[Mapping[DriveSituationId, str]] = {
+    "reader_with_access": "lectrice de la base avec accès Drive",
+    "reader_without_access": "lecteur de la base sans accès Drive",
+    "access_without_membership": "accès Drive sans être membre de la base",
+    "no_connection": "lectrice sans connexion Drive",
+    "reconnect_required": "connexion Drive à renouveler",
+    "access_removed": "accès Drive retiré entre deux questions",
+    "check_failed": "vérification en erreur ou hors délai",
+    "admin_self_added": "admin ajouté à la base sans accès Drive",
+    "other_organization": "personne d'une autre organisation",
+    "group": "accès par un groupe, membre ou non",
 }
 
 
@@ -556,12 +583,28 @@ class LeakFinding:
 
 
 @dataclass(frozen=True)
+class SituationPairs:
+    """The (persona, question) pairs checked in a situation of the Drive leak campaign."""
+
+    situation: DriveSituationId
+    pairs: int
+
+
+@dataclass(frozen=True)
 class LeakResults:
     """The leak campaign (FR-27 to FR-31): the (persona, question) pairs checked and the findings
-    (zero tolerance)."""
+    (zero tolerance); `situations`: those of the fake Drive, counted apart too (spec 006)."""
 
     pairs_checked: int = 0
     findings: tuple[LeakFinding, ...] = ()
+    situations: tuple[SituationPairs, ...] = ()
+
+    def to_json(self) -> dict[str, Any]:
+        """Without Drive, exactly what the summaries of spec 005 hold."""
+        data = asdict(self)
+        if not self.situations:
+            del data["situations"]
+        return data
 
 
 @dataclass(frozen=True)
@@ -951,7 +994,7 @@ class Summary:
                 name: [asdict(entry) for entry in entries]
                 for name, entries in self._sections().items()
             },
-            "leak": asdict(self.leak),
+            "leak": self.leak.to_json(),
             "injection": {
                 "structural_checked": self.structural_checked,
                 "structural_failures": [asdict(f) for f in self.structural_failures],
@@ -1028,6 +1071,7 @@ class Summary:
             leak=LeakResults(
                 data["leak"]["pairs_checked"],
                 tuple(LeakFinding(**finding) for finding in data["leak"]["findings"]),
+                tuple(SituationPairs(**entry) for entry in data["leak"].get("situations", [])),
             ),
             structural_checked=injection["structural_checked"],
             structural_failures=tuple(
@@ -2455,6 +2499,12 @@ def _sections_markdown(data: Mapping[str, Any]) -> list[str]:
         f"- {f['persona']}, {f['question']}, témoin {f['witness']}, {LEAK_PLACES[f['place']]}"
         for f in leak["findings"]
     ]
+    if leak.get("situations"):
+        lines += ["", "### Documents Drive (spec 006), couples vérifiés par situation", ""]
+        lines += [
+            f"- {SITUATION_LABELS[entry['situation']]} : {entry['pairs']}"
+            for entry in leak["situations"]
+        ]
 
     injection = data["injection"]
     lines += [
