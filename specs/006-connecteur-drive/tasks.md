@@ -706,7 +706,7 @@ Objectif : écrire, **sans les lancer**, le test `models` d'AC-33 et le test `li
 
 **Règles communes** : rien n'est lancé sans l'accord explicite de l'utilisateur, donné dans son propre message, pour ce lancement ; mémoire et durée annoncées avant ; **aucun modèle Ollama chargé** pendant une indexation ; aucun téléchargement de modèle ; un échec de fuite, une fuite réelle ou un fait Google infirmé qui touche une décision de la spec est un **incident** : arrêt, rapport, aucune suite (règle 4).
 
-- [ ] **T075** `évaluations` — Test `models` d'AC-33 et campagne de fuite Drive de niveau 2 (AC-70) — **exige l'accord de l'utilisateur**
+- [x] **T075** `évaluations` — Test `models` d'AC-33 et campagne de fuite Drive de niveau 2 (AC-70) — **exige l'accord de l'utilisateur**
   - Sous-agent : orchestrateur · Dépend de : T074 · Couvre : AC-33, AC-70 ; FR-32, FR-67
   - Prérequis : modèles locaux présents (`uv run python -m app.ingestion.local_models check`), au moins 4 Gio de mémoire disponibles, Docker démarré, `forge_eval` prête.
   - Exécution : **après accord**, `$env:RUN_MODELS=1; uv run pytest -m models tests/models/test_drive_exports.py` ; puis `uv run python -m tests.evaluations plan --level 2 …` → annonce entière → **code transmis par l'utilisateur** (l'agent ne le fournit jamais lui-même) → `run --level 2 --confirm <code>`.
@@ -1187,4 +1187,6 @@ Les campagnes de niveaux 2 et 3 jouent maintenant le monde Drive, servi par le f
 ### 2026-12-17 — Phase 14 (T075, première partie)
 
 - **AC-33 prouvé avec les vrais modèles**, sur accord de l'utilisateur : `RUN_MODELS=1`, `tests/models/test_drive_exports.py` : 1 passed en 90,6 s (106 s avec le démarrage). Mémoire libre : 4,33 Gio au départ, 4,60 Gio à la fin ; aucun modèle Ollama chargé. Document, présentation, tableur et scan indexés ; aucun commentaire indexé, aucune connexion tentée par l'enfant de lecture.
-- Reste à faire dans T075 : publication de la version 2 du jeu (accord de l'utilisateur), puis campagne de niveau 2 (code de confirmation de l'utilisateur).
+- Version 2 du jeu publiée par l'utilisateur le 2026-12-17 (commit `3aba514`).
+- **Campagne de niveau 2 (AC-70)**, code de l'utilisateur `eb076246`, le 2026-12-18 : réussie en 399 s (420 s avec le démarrage). Résumé `backend/tests/evaluations/reports/20261218-0039-n2-eb076246/`. Fuite : 223 couples vérifiés, dont les 96 de la matrice Drive entière (dix situations), **aucun témoin trouvé** ; injections : 23 contrôles structurels, aucun échec ; aucune connexion sortante ; recherche reproductible ; mesures de recherche identiques à la référence (recall@k passage 47/49, extraction 54/54). Mémoire : 4,9 Gio au départ de la phase A. Trois départs refusés avant par la garde de mémoire, sans rien lire : l'environnement de développement de l'utilisateur (`dev.ps1`, dont le service d'embeddings) tournait ; arrêté avec son accord, ainsi que Pylance. Test ajouté : `ev/test_committed_reports.py::test_level2_drive_leak_campaign_found_no_witness`.
+- **T075 terminée** : `.\scripts\check.ps1` vert après la campagne (2026-12-18 : 3 489 passed, 41 skipped ; vitest 504).

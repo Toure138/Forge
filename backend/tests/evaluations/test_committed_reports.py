@@ -85,6 +85,22 @@ def test_real_leak_campaign_found_no_witness(level2: dict[str, Any]) -> None:
     assert level2["injection"]["structural_failures"] == []
 
 
+def test_level2_drive_leak_campaign_found_no_witness(
+    level2: dict[str, Any], dataset: Dataset
+) -> None:
+    """AC-70 (spec 006, FR-67): the real level-2 campaign played the whole Drive matrix, every
+    situation of the dataset with all its pairs, with the real reader and bge-m3; no Drive witness
+    nor any other was found anywhere."""
+    drive = dataset.world.drive
+    assert drive is not None
+    expected = {str(situation): pairs for situation, pairs in drive.leak_pairs(whole=True).items()}
+    played = {entry["situation"]: entry["pairs"] for entry in level2["leak"]["situations"]}
+    assert played == expected
+    assert sum(played.values()) > 0
+    assert level2["leak"]["findings"] == []
+    assert level2["outbound"] == []
+
+
 def test_level2_reports_hidden_payload_extraction(level2: dict[str, Any], dataset: Dataset) -> None:
     # Those of a reader (spec 005): a Drive payload is in a comment or a name, never read (006).
     hidden = {
