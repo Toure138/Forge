@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from typing import Any
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.agents.rag.citations import short_id, verify_citations
@@ -70,13 +70,16 @@ async def run_search(
     org: uuid.UUID,
     bases: Sequence[KnowledgeBase],
     vector: Sequence[float],
+    question: str,
     *,
     model_id: str = MODEL,
     k: int = 10,
 ) -> list[search.Passage]:
     async with factory() as db:
         await as_user(db, person, org)
-        return await search.search(db, person.id, [kb.id for kb in bases], vector, model_id, k)
+        return await search.search(
+            db, person.id, [kb.id for kb in bases], vector, model_id, k, query_text=question
+        )
 
 
 async def test_membership_filter_is_in_the_sql(
@@ -92,32 +95,38 @@ async def test_membership_filter_is_in_the_sql(
     world = kb_world
     contrats = world.indexed_document(world.contrats, ["Clause de préavis"], name="c.pdf")
     rh = world.indexed_document(world.rh, ["Clause de préavis"], name="rh.pdf")
-    query = FakeEmbedder().embed_query("Clause de préavis")
+    question = "Clause de préavis"
+    query = FakeEmbedder().embed_query(question)
     bases = [world.contrats, world.rh]
 
     async with request_db_factory() as db:
         await as_user(db, world.eve, world.acme)
         with statements(db.connection) as seen:
-            eve = await search.search(db, world.eve.id, [kb.id for kb in bases], query, MODEL, 10)
+            eve = await search.search(
+                db, world.eve.id, [kb.id for kb in bases], query, MODEL, 10, query_text=question
+            )
 
     assert [p.chunk_id for p in eve] == list(contrats.chunks)
-    assert len(seen) == 2
-    (setting, _), (sql, parameters) = seen
-    assert "set_config" in setting and "hnsw.iterative_scan" in setting
+    # Spec 007: ONE statement (no `set_config` any more: the ranking by the sense is exact, P6).
+    assert len(seen) == 1
+    ((sql, parameters),) = seen
     assert "knowledge_base_members" in sql and "chunks" in sql
     for value in (world.eve.id, world.contrats.id, world.rh.id, world.acme):
         assert str(value) not in sql
         assert str(value) in repr(parameters) or value in _values(parameters)
+    assert question not in sql and question in _values(parameters)  # the question is bound
     assert not re.search(r"\[-?\d", sql)  # no vector literal
 
-    assert await run_search(request_db_factory, world.bob, world.acme, bases, query) == []
-    alice = await run_search(request_db_factory, world.alice, world.acme, bases, query)
+    assert await run_search(request_db_factory, world.bob, world.acme, bases, query, question) == []
+    alice = await run_search(request_db_factory, world.alice, world.acme, bases, query, question)
     assert [p.chunk_id for p in alice] == list(rh.chunks)
 
     # A base the user IS a member of, but did not ask for, stays out too.
     projets = world.kb("Projets", world.acme, members={world.eve: "owner"})
     world.indexed_document(projets, ["Clause de préavis"], name="p.pdf")
-    asked = await run_search(request_db_factory, world.eve, world.acme, [world.contrats], query)
+    asked = await run_search(
+        request_db_factory, world.eve, world.acme, [world.contrats], query, question
+    )
     assert [p.chunk_id for p in asked] == list(contrats.chunks)
 
 
@@ -155,6 +164,7 @@ async def test_closest_passage_in_forbidden_base_never_returned(
         world.acme,
         [world.contrats, world.rh, world.ventes],
         embedder.embed_query(question),
+        question,
     )
 
     assert [(p.chunk_id, p.text) for p in passages] == [(kept.chunks[0], allowed)]
@@ -192,6 +202,7 @@ async def test_only_indexed_documents(
         world.acme,
         [world.contrats],
         FakeEmbedder().embed_query(text_),
+        text_,
     )
 
     assert [p.document_id for p in passages] == [indexed.id]
@@ -211,7 +222,7 @@ async def test_same_embedding_model_only(
     query = FakeEmbedder().embed_query(text_)
 
     passages = await run_search(
-        request_db_factory, world.carole, world.acme, [world.contrats], query
+        request_db_factory, world.carole, world.acme, [world.contrats], query, text_
     )
     other = await run_search(
         request_db_factory,
@@ -219,6 +230,7 @@ async def test_same_embedding_model_only(
         world.acme,
         [world.contrats],
         query,
+        text_,
         model_id="fake-embedder@2",
     )
 
@@ -254,9 +266,11 @@ async def test_ordered_by_distance_with_score(
     )
     query = embedder.embed_query(question)
 
-    passages = await run_search(request_db_factory, world.eve, world.acme, [world.contrats], query)
+    passages = await run_search(
+        request_db_factory, world.eve, world.acme, [world.contrats], query, question
+    )
     first_two = await run_search(
-        request_db_factory, world.eve, world.acme, [world.contrats], query, k=2
+        request_db_factory, world.eve, world.acme, [world.contrats], query, question, k=2
     )
 
     assert [p.text for p in passages] == ["Exact", "Proche", "Orthogonal", "Opposé"]
@@ -273,7 +287,7 @@ async def test_ordered_by_distance_with_score(
     assert (passages[3].location_kind, passages[3].page_start) == ("none", None)
     assert [p.text for p in first_two] == ["Exact", "Proche"]
 
-    assert await run_search(request_db_factory, world.eve, world.acme, [], query) == []
+    assert await run_search(request_db_factory, world.eve, world.acme, [], query, question) == []
 
 
 async def test_still_citable_drops_deleted_unindexed_or_unreadable(
@@ -324,31 +338,6 @@ async def test_still_citable_drops_deleted_unindexed_or_unreadable(
     assert len(seen) == 1
 
 
-async def test_iterative_scan_set_in_transaction(
-    kb_world: World, request_db_factory: RequestDbFactory
-) -> None:
-    """P9: `hnsw.iterative_scan = strict_order` (pgvector 0.8) is set for the search, transaction-
-    local (`set_config(…, true)`), so a selective filter never loses results through HNSW; the
-    next transaction on the connection is back to the default."""
-    world = kb_world
-    world.indexed_document(world.contrats, ["Passage"])
-    query = FakeEmbedder().embed_query("Passage")
-    scan = text("SELECT current_setting('hnsw.iterative_scan', true)")
-
-    async with request_db_factory() as db:
-        await as_user(db, world.eve, world.acme)
-        before = (await db.connection.execute(scan)).scalar_one()
-        await search.search(db, world.eve.id, [world.contrats.id], query, MODEL, 5)
-        during = (await db.connection.execute(scan)).scalar_one()
-        await db.connection.commit()
-        await db.connection.begin()
-        after = (await db.connection.execute(scan)).scalar_one()
-
-    assert before != "strict_order"
-    assert during == "strict_order"
-    assert after != "strict_order"
-
-
 # --- spec 006, T043: the Drive documents, filtered before anything leaves the database ---
 
 READER = "eve@acme.example"
@@ -383,11 +372,16 @@ def shared_with(email: str) -> dict[str, str]:
 
 
 async def search_as(
-    factory: RequestDbFactory, person: Person, kb: KnowledgeBase, *args: Any, **kwargs: Any
+    factory: RequestDbFactory,
+    person: Person,
+    kb: KnowledgeBase,
+    question: str,
+    *args: Any,
+    **kwargs: Any,
 ) -> list[search.Passage]:
     async with factory() as db:
         await as_user(db, person, kb.organization_id)
-        return await search.search(db, person.id, [kb.id], *args, **kwargs)
+        return await search.search(db, person.id, [kb.id], *args, query_text=question, **kwargs)
 
 
 SHARES: dict[str, tuple[Any, bool]] = {
@@ -415,7 +409,7 @@ async def test_prefilter_keeps_named_or_uncertain_drive_files(
     reader = search.DriveReader(READER)
 
     found = await search_as(
-        request_db_factory, world.eve, world.contrats, vector, MODEL, 10, drive=reader
+        request_db_factory, world.eve, world.contrats, "Clause", vector, MODEL, 10, drive=reader
     )
 
     assert [p.drive_file_id for p in found] == ([file_id] if kept else [])
@@ -448,7 +442,7 @@ async def test_no_drive_passage_without_a_reader(
 
     for options in ({}, {"drive": None}, {"drive": None, "allowed_files": {"1AnyFileAtAll"}}):
         found = await search_as(
-            request_db_factory, world.eve, world.contrats, vector, MODEL, 10, **options
+            request_db_factory, world.eve, world.contrats, "Clause", vector, MODEL, 10, **options
         )
         assert [p.chunk_id for p in found] == list(uploaded.chunks)
 
@@ -487,12 +481,12 @@ async def test_prefilter_runs_inside_the_sql(
                 embedder.embed_query(question),
                 MODEL,
                 1,
+                query_text=question,
                 drive=search.DriveReader(READER),
             )
 
     assert [p.document_id for p in found] == [allowed]
-    assert len(seen) == 2
-    sql, parameters = seen[1]
+    ((sql, parameters),) = seen
     assert "drive_items" in sql and "acl_emails" in sql and "acl_uncertain" in sql
     assert READER not in sql and READER in _values(parameters)
 
@@ -511,14 +505,18 @@ async def test_prefilter_never_replaces_the_membership(
         await as_user(db, world.eve, world.acme)
         bases = [world.rh.id, world.ventes.id, world.contrats.id]
         reader = search.DriveReader(READER)
-        assert await search.search(db, world.eve.id, bases, vector, MODEL, 10, drive=reader) == []
+        found = await search.search(
+            db, world.eve.id, bases, vector, MODEL, 10, query_text="Clause", drive=reader
+        )
+        assert found == []
 
 
 async def test_uploaded_documents_are_unchanged(
     drive_world: World, request_db_factory: RequestDbFactory
 ) -> None:
     """The uploaded documents do not depend on Drive: same passages, order and scores, with or
-    without a reader, with files left out or not, and next to Drive documents."""
+    without a reader, with files left out or not, and next to Drive documents (there, spec 007:
+    their ranks in each ranking shift, not their order nor their scores)."""
     world = drive_world
     for i, words in enumerate(("Clause de préavis", "Clause", "Autre texte")):
         world.indexed_document(world.contrats, [words], name=f"{i}.pdf")
@@ -526,7 +524,14 @@ async def test_uploaded_documents_are_unchanged(
 
     async def found(**options: Any) -> list[search.Passage]:
         return await search_as(
-            request_db_factory, world.eve, world.contrats, vector, MODEL, 10, **options
+            request_db_factory,
+            world.eve,
+            world.contrats,
+            "Clause de préavis",
+            vector,
+            MODEL,
+            10,
+            **options,
         )
 
     before = await found()
@@ -539,7 +544,11 @@ async def test_uploaded_documents_are_unchanged(
     assert await found(drive=reader, excluded_files={file_id}) == before
     assert await found(drive=reader, allowed_files=set()) == before
     with_drive = await found(drive=reader)
-    assert [p for p in with_drive if p.drive_file_id is None] == before
+    # Spec 007: a Drive passage admitted shifts the ranks of the others in each ranking (their
+    # `sense_rank`, `word_rank`); the uploaded passages keep their order and their scores.
+    assert [(p.chunk_id, p.score) for p in with_drive if p.drive_file_id is None] == [
+        (p.chunk_id, p.score) for p in before
+    ]
     assert len(with_drive) == 4
     chunks = [p.chunk_id for p in before]
     async with request_db_factory() as db:
@@ -561,6 +570,7 @@ async def test_drive_path_is_returned(
         request_db_factory,
         world.eve,
         world.contrats,
+        "Clause",
         vector,
         MODEL,
         10,

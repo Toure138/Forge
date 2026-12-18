@@ -27,8 +27,9 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.auth.dependencies import Principal
+from app.db.context import request_transaction
 from app.drive.transport import GoogleOnlyTransport
-from app.services import drive_access
+from app.services import drive_access, search
 from app.services.drive_connections import DriveConnections
 from tests.conftest import create_test_engine, drive_test_settings
 from tests.db.conftest import set_context
@@ -384,6 +385,7 @@ async def retrieve(
         near(0),
         MODEL,
         k,
+        question=QUESTION,
         drive=check.drive if available else None,
         settings=check.settings,
         clock=world.clock,
@@ -406,19 +408,22 @@ class Ranked:
         self.world.embedder = FakeEmbedder(overrides=self.overrides)  # it copies them
         return texts
 
-    def uploaded(self, *ranks: int) -> uuid.UUID:
+    def uploaded(self, *ranks: int, label: str = "Déposé") -> uuid.UUID:
         return self.world.indexed_document(
-            self.world.contrats, self._texts(ranks, "Déposé"), name=f"u{ranks[0]}.pdf"
+            self.world.contrats, self._texts(ranks, label), name=f"u{ranks[0]}.pdf"
         ).id
 
-    def drive(self, *ranks: int, eve: bool, prefiltered: bool = False) -> DriveItem:
+    def drive(
+        self, *ranks: int, eve: bool, prefiltered: bool = False, label: str = "Drive"
+    ) -> DriveItem:
         """A Drive file whose passages come at `ranks`; `eve`: she may open it in Drive;
-        `prefiltered`: its copied rights name Carole only."""
+        `prefiltered`: its copied rights name Carole only. `label`: the start of its texts (the
+        words of `QUESTION` in it make it found by the words too)."""
         item = self.fake_drive.add_file(f"d{ranks[0]}.pdf", parent=self.mount.folder_id)
         if eve:
             self.fake_drive.share(item.id, user=self.world.eve.email)
         (seeded,) = self.world.seed_drive_documents(
-            self.mount, SeededFile(item.name, blocks=tuple(self._texts(ranks, "Drive")), file=item)
+            self.mount, SeededFile(item.name, blocks=tuple(self._texts(ranks, label)), file=item)
         )
         if prefiltered:
             self.world.worker_execute(
@@ -472,9 +477,13 @@ async def test_excluded_passages_are_replaced_in_search_order(
     assert [p.drive_file_id for p in found.passages] == [None, allowed.id, None]
 
 
-async def test_paging_stops_and_is_bounded(drive_world: World, fake_drive: FakeDrive) -> None:
-    """FR-41, plan « Vérification en direct et remplacement »: at most 1 + 20 + 1 searches per
-    question, whatever is excluded, and one only when the candidates run out."""
+async def test_candidates_query_and_checks_are_bounded(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """FR-41, plan P10 (amended): two searches per question (the candidates, then the final
+    ranking), whatever is excluded; at most 20 files asked to Google per question, the others
+    left out; a next question asks only the files whose answer is not cached (T013: replaces the
+    test of the pages, 1 + 20 + 1 searches at most)."""
     world = drive_world
     world.connect_drive(world.eve)
     ranked = Ranked(world, fake_drive)
@@ -482,19 +491,82 @@ async def test_paging_stops_and_is_bounded(drive_world: World, fake_drive: FakeD
         ranked.drive(rank, eve=False)
     ranked.uploaded(40)
     async with checking(world) as check:
-        # Google asked for 20 files; then 20 pages from the cache, and the 21st file asked.
-        for asked in (20, 1):
+        for asked in (20, 10):
             with searches(check.engine) as seen:
                 found = await retrieve(check, world.eve, 1)
             assert ranks(found) == [40]
-            assert len(seen) <= 1 + 20 + 1
+            assert len(seen) == 2
             assert found.usage.checks == asked
             world.clock.advance(seconds=10)
 
         with searches(check.engine) as seen:
             found = await retrieve(check, world.eve, 50)
         assert ranks(found) == [40]
-        assert len(seen) <= 3
+        assert len(seen) == 2
+
+
+async def test_candidates_are_checked_before_the_final_ranking(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """FR-12, FR-13, plan P10 (amended), decision 6: the files checked are the Drive files among
+    the 50 first of EITHER ranking (one far by the sense, first by the words, included), in the
+    order of their best place in the fusion; at most 20; a file not checked never enters the
+    final ranking, even one Eve may open; two searches. The final ranking is computed on the
+    uploaded documents and the confirmed files only."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    ranked = Ranked(world, fake_drive)
+    by_words = ranked.drive(90, eve=True, label="Test")  # « test »: a word of QUESTION
+    files = [ranked.drive(rank, eve=rank in (3, 22)) for rank in range(1, 26)]
+    ranked.uploaded(*range(26, 61))
+    fake_drive.clear_requests()
+    async with checking(world) as check:
+        with searches(check.engine) as seen:
+            found = await retrieve(check, world.eve, 8)
+
+    asked = sorted(file_id for _, file_id in checked(fake_drive))
+    assert asked == sorted([by_words.id] + [f.id for f in files[:19]])
+    assert len(seen) == 2
+    assert found.usage.checks == 20
+    assert found.allowed_files == {by_words.id, files[2].id}
+    assert ranks(found) == [90, 3, 26, 27, 28, 29, 30, 31]
+    assert files[21].id not in {p.drive_file_id for p in found.passages}  # open, not checked
+    assert found.usage.excluded_live == 24  # refused, or not checked
+
+
+async def test_exclusion_recomputes_the_fusion(drive_world: World, fake_drive: FakeDrive) -> None:
+    """AC-15, FR-13, plan P10 (amended), point 5: X, nearest by the sense, is a Drive file Eve may
+    not open. With X, Q comes before P (equal scores, Q better by the words); without X, P
+    (now 1st by the sense) comes before Q. Eve gets the order of a search without X: the fusion
+    is computed again, never filtered after the fact."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    ranked = Ranked(world, fake_drive)
+    excluded = ranked.drive(1, eve=False)
+    ranked.uploaded(2, label="Test autre")  # P: one word of QUESTION, 3rd by the words
+    ranked.uploaded(3, label="Test question autre")  # Q: two words, 2nd by the words
+    ranked.uploaded(4, 5, 6, 7)
+    ranked.uploaded(8, label="Test question")  # R: two words, shorter: 1st by the words
+    reader = search.DriveReader(world.eve.email)
+    async with checking(world) as check:
+        async with request_transaction(check.engine) as db:
+            await db.set_user(world.eve.id, world.eve.email)
+            await db.set_organization(world.acme)
+            with_x = await search.search(
+                db,
+                world.eve.id,
+                [world.contrats.id],
+                near(0),
+                MODEL,
+                4,
+                query_text=QUESTION,
+                drive=reader,
+            )
+        found = await retrieve(check, world.eve, 3)
+
+    assert [int(p.text.rsplit(" ", 1)[1]) for p in with_x] == [3, 2, 8, 1]  # with X: Q, P
+    assert ranks(found) == [2, 3, 8]
+    assert excluded.id not in found.allowed_files
 
 
 async def test_usage_counts_without_names(

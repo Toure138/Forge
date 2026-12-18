@@ -682,8 +682,9 @@ async def _with_drive(request: Request, ctx: OrgContext, rag: RagRun) -> RagRun:
 def _rag_context(request: Request, ctx: OrgContext, rag: RagRun) -> RagContext:
     """The run context of the RAG graph (plan « Contexte d'exécution »): the search and the
     citation check bound to the organization, the user, the bases of the conversation and the
-    vector of the question; each call is a short transaction of its own, closed before the model
-    is called, and reads the memberships again in the SQL (P10)."""
+    question, its text and its vector (spec 007: the hybrid search); each call is a short
+    transaction of its own, closed before the model is called, and reads the memberships again in
+    the SQL (P10)."""
     settings: Settings = request.app.state.settings
     engine: AsyncEngine = request.app.state.engine
     user_id = ctx.principal.user_id
@@ -701,6 +702,7 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun) -> RagContext:
             rag.vector,
             rag.embedding_model_id,
             settings.rag_top_k,
+            question=rag.question,
             scope=scope,
             settings=settings,
             clock=request.app.state.clock,
@@ -813,10 +815,13 @@ def _rag_scope(rag: RagRun) -> RagRunUsage:
 
 def _rag_usage(rag: RagRun, state: dict[str, Any]) -> RagRunUsage:
     """The usage of a completed RAG run (FR-67): its scope, the passages given to the model (their
-    documents), the citations kept and removed, the outcome. Never a text nor a name."""
+    documents, and spec 007: how many by each ranking), the citations kept and removed, the
+    outcome. Never a text nor a name."""
+    passages = state.get("passages", [])
     return replace(
         _rag_scope(rag),
-        passage_document_ids=[passage.document_id for passage in state.get("passages", [])],
+        passage_document_ids=[passage.document_id for passage in passages],
+        origins=search.origin_counts(passages),
         citations_kept=len(state["citations"]),
         citations_removed=state["citations_removed"],
         outcome=state["outcome"],

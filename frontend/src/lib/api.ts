@@ -424,9 +424,9 @@ export interface SearchRequest {
   limit?: number
 }
 export interface SearchHit {
-  /** 1 = nearest. */
+  /** 1 = most relevant: the order of the hybrid search (sense and exact words, spec 007). */
   rank: number
-  /** Cosine similarity. */
+  /** Proximity by the sense (cosine similarity); the list is NOT sorted by it (FR-10). */
   score: number
   chunk_id: string
   document_id: string

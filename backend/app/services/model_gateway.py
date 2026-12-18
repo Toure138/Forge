@@ -372,6 +372,8 @@ class RagRunUsage:
     outcome: str | None = None
     # Spec 006 (FR-57): what Drive did for the question, numbers only (`drive_access`).
     drive: Mapping[str, AuditDetailValue] | None = None
+    # Spec 007 (FR-23): the passages given by origin, numbers only (`search.origin_counts`).
+    origins: Mapping[str, AuditDetailValue] | None = None
 
 
 def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
@@ -385,6 +387,7 @@ def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
         documents = dict.fromkeys(usage.passage_document_ids)
         details |= {
             "passages": len(usage.passage_document_ids),
+            **(usage.origins or {}),
             "document_ids": AUDIT_ID_SEPARATOR.join(str(document) for document in documents),
             "citations_kept": usage.citations_kept,
             "citations_removed": usage.citations_removed,

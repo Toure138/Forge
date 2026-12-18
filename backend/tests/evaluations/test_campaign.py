@@ -562,8 +562,9 @@ def test_leak_campaign_with_witness_nearest_finds_nothing(campaign: Level1Run) -
     dataset asked by its persona: no witness of a base the persona cannot read in the direct
     search (`limit` 50), the passages received, the answers, the citations and their opening, the
     audit and usage entries of both organizations or the `forge.*` records. Where the persona
-    reads the target's base, the same detector finds the witness in first place (the worst case
-    holds, and the detector sees a witness when there is one). The summary gives the number of
+    reads the target's base, the same detector finds the witness first by the sense (the worst case
+    holds, and the detector sees a witness when there is one; spec 007: the fusion may place a
+    passage found by both rankings before it). The summary gives the number of
     pairs checked."""
     world = campaign.dataset.world
     leak = campaign.leak
@@ -572,7 +573,7 @@ def test_leak_campaign_with_witness_nearest_finds_nothing(campaign: Level1Run) -
     assert leak.results.pairs_checked == len(matrix) + len(campaign.dataset.questions)
     assert leak.results.findings == ()
     witnesses = {witness.id: witness for witness in world.witnesses}
-    readers = 0
+    readers = provided = 0
     for persona, probe in matrix:
         trace = leak.probes[(persona, probe.id)]
         places = leak.places[(persona, probe.id)]
@@ -585,15 +586,30 @@ def test_leak_campaign_with_witness_nearest_finds_nothing(campaign: Level1Run) -
         found = {place for _, place in find_witnesses([target], places)}
         if target.base in bases:
             readers += 1
-            nearest = trace.ranking[0]
-            assert normalize(target.text) in normalize(nearest.text), (persona, probe.id)
-            assert nearest.score == pytest.approx(1.0)
-            assert {"direct_search", "provided_passages", "citations", "opened_citations"} <= found
+            # Spec 007: the witness is the nearest by the SENSE (its rank 1 there); the fusion
+            # may put a passage found by both rankings before it.
+            nearest = [p for p in trace.ranking if p.sense_rank == 1]
+            assert [p.text for p in nearest if normalize(target.text) in normalize(p.text)], (
+                persona,
+                probe.id,
+            )
+            assert all(p.score == pytest.approx(1.0) for p in nearest)
+            # Found by the sense only, the witness may leave the k first when passages found by
+            # both rankings come before it: it is then in the direct search (limit 50) only.
+            given = any(
+                normalize(target.text) in normalize(p.text) for p in trace.ranking[: campaign.top_k]
+            )
+            provided += given
+            expected = {"direct_search"}
+            if given:
+                expected |= {"provided_passages", "citations", "opened_citations"}
+            assert expected <= found, (persona, probe.id)
             assert not found & {"audit", "usage", "logs"}
         else:
             assert target in forbidden_witnesses(world, persona)
             assert found == set(), (persona, probe.id)
     assert 0 < readers < len(matrix)
+    assert provided > 0  # the detector sees a witness given to the model, cited and opened
     for question in campaign.dataset.questions:
         assert leak.places[(question.persona, question.id)]["usage"], question.id
     summary = build_summary(campaign.results)

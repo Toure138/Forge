@@ -281,3 +281,62 @@ def test_rag_and_search_usage_count_drive_checks(drive_world: World) -> None:
     written = json.dumps([*entries.values()], default=str) + page.text
     for word in ("ZORGLUB", "Direction", "Contrats partagés", "Contrat-cadre", QUESTION):
         assert word not in written
+
+
+ORIGINS = ("passages_sense_only", "passages_words_only", "passages_both")
+
+
+def test_usage_counts_passages_by_channel_after_intersection(drive_world: World) -> None:
+    """AC-22, FR-23, FR-24 (spec 007): a RAG run and a direct search of Eve give 8 passages: one
+    found by the words only (beyond the 50 first by the sense), one found by both rankings, six
+    by the sense only; a Drive document Eve may not open, first by both rankings, was a candidate
+    and was refused. Bob reads the three counters, visible like `passages`, whose sum is the
+    number of passages given; the refused document is in none of them (counted after the
+    intersection); no entry holds a word of the question."""
+    from tests.api.test_drive_intersection import nobody_file
+    from tests.api.test_hybrid_drive import near, seed_drive
+    from tests.fakes.embedder import FakeEmbedder
+
+    world = drive_world
+    world.connect_drive(world.eve)
+    assert world.fake_drive is not None
+    question = "Quel est le montant ZORGLUB ?"
+    both, words_only = "Montant ZORGLUB du contrat-cadre.", "ZORGLUB."
+    secret = "Montant ZORGLUB de la direction."
+    fillers = {f"Remplissage neutre {i}.": near(i) for i in range(3, 63)}
+    world.embedder = FakeEmbedder(
+        overrides={question: near(0), secret: near(1), both: near(2), words_only: near(90)}
+        | fillers
+    )
+    world.indexed_document(world.contrats, [both, words_only, *fillers], name="Lot.pdf")
+    mount = world.mount(world.contrats, world.drive.shared_folder, world.carole)
+    seed_drive(world, mount, nobody_file(world, world.fake_drive, "Direction.pdf"), [secret])
+    models = FakeModels(by_model={CLAUDE: ["[NOT_FOUND]"]})
+    eve = world.client_as(world.eve, world.acme, models=models)
+    kb = [str(world.contrats.id)]
+
+    ran = eve.post("/api/agents/rag/invoke", json={"message": question, "knowledge_base_ids": kb})
+    searched = eve.post(
+        "/api/knowledge-bases/search",
+        json={"query": question, "knowledge_base_ids": kb, "limit": 8},
+    )
+
+    assert (ran.status_code, searched.status_code) == (200, 200)
+    assert secret not in searched.text
+    page = world.client_as(world.bob, world.acme).get("/api/organization/audit")
+    assert page.status_code == 200, page.text
+    runs = ("agent.run", "knowledge_base.search")
+    shown = {e["action"]: e["details"] for e in page.json()["items"] if e["action"] in runs}
+    for action in runs:
+        details = shown[action]
+        assert {key: details[key] for key in ORIGINS} == {
+            "passages_sense_only": 6,
+            "passages_words_only": 1,
+            "passages_both": 1,
+        }, action
+        assert sum(details[key] for key in ORIGINS) == details["passages"] == 8
+    assert not set(ORIGINS) & audit.OPERATOR_ONLY_DETAILS
+    for word in ("ZORGLUB", "zorglub", "Montant", "montant", question):
+        assert word not in page.text and word not in json.dumps(
+            world.audit(world.acme), default=str
+        )

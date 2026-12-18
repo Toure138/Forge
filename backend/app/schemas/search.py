@@ -74,8 +74,13 @@ class SearchRequest(BaseModel):
 
 
 class SearchHit(BaseModel):
-    rank: int = Field(ge=1)  # 1 = nearest
-    score: float  # cosine similarity: 1 - cosine distance
+    rank: int = Field(ge=1)  # 1 = most relevant (spec 007: the order of the hybrid search)
+    score: float = Field(
+        description=(
+            "Proximity by the sense (cosine similarity: 1 - cosine distance). The list follows "
+            "the order of relevance of the hybrid search, not this score (spec 007, FR-10)."
+        )
+    )
     chunk_id: UUID
     document_id: UUID
     document_name: str  # untrusted (FR-19)

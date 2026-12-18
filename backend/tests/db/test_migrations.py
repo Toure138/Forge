@@ -6,6 +6,7 @@ tests keep working once the organization tables are under FORCE ROW LEVEL SECURI
 """
 
 import uuid
+import warnings
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -19,6 +20,7 @@ from alembic.script import ScriptDirectory
 from psycopg import errors, sql
 from psycopg.types.json import Jsonb
 from sqlalchemy import create_engine, pool
+from sqlalchemy.exc import SAWarning
 
 from app.db.tables import metadata
 from tests.conftest import connect_test_database, database_url_from_env
@@ -275,16 +277,29 @@ def test_upgrade_downgrade_roundtrip(
 
 
 def test_migrations_match_table_definitions(migrated_db: AlembicConfig) -> None:
-    """`app/db/tables.py` (used by the code) and the migrations (the real schema) agree."""
+    """`app/db/tables.py` (used by the code) and the migrations (the real schema) agree.
+
+    SQLAlchemy (2.1) reflects the `NOT VALID` check constraint of 0008 (`ck_chunks_search_vector`)
+    with `dialect_options={"not_valid": True}` and passes that dict to `CheckConstraint` as a
+    keyword it cannot validate (`SAWarning: Can't validate argument 'dialect_options'`): a
+    reflection quirk, not a difference of schema. That warning only is absorbed; any other
+    warning of the comparison fails the test."""
     engine = create_engine(
         database_url_from_env("TEST_DATABASE_OWNER_URL"), poolclass=pool.NullPool
     )
     try:
-        with engine.connect() as conn:
+        with engine.connect() as conn, warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
             diff = compare_metadata(MigrationContext.configure(conn), metadata)
     finally:
         engine.dispose()
     assert diff == []
+    unexpected = [
+        str(w.message)
+        for w in caught
+        if not (issubclass(w.category, SAWarning) and "'dialect_options'" in str(w.message))
+    ]
+    assert unexpected == []
 
 
 @pytest.mark.parametrize("table", sorted(EXPECTED_TABLES))

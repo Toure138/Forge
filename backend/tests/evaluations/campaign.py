@@ -451,11 +451,13 @@ class CampaignDatabase:
         model_id: str,
         k: int,
         *,
+        query_text: str,
         drive: DriveReader | None = None,
         allowed_files: Collection[str] | None = None,
     ) -> tuple[Passage, ...]:
-        """`app.services.search.search` at the identity of `persona`, in its organization;
-        `drive`, `allowed_files`: its Drive passages too, of these files only (spec 006)."""
+        """`app.services.search.search` at the identity of `persona`, in its organization, for the
+        question `query_text` (its vector `vector`: the hybrid search of spec 007); `drive`,
+        `allowed_files`: its Drive passages too, of these files only (spec 006)."""
 
         async def run() -> list[Passage]:
             async with organization_transaction(
@@ -468,6 +470,7 @@ class CampaignDatabase:
                     vector,
                     model_id,
                     k,
+                    query_text=query_text,
                     drive=drive,
                     allowed_files=allowed_files,
                 )
@@ -1132,6 +1135,7 @@ class CampaignChain:
             vector,
             self.embedder.model_id,
             self.depth,
+            query_text=asked.question.strip(),
             drive=self.drive.reader(asked.persona) if self.drive and on_drive else None,
             allowed_files=self.drive.open_to(asked.persona) if self.drive and on_drive else None,
         )
@@ -1187,7 +1191,12 @@ class CampaignChain:
         text = question.strip()
         vector = self.embedder.inner.embed_query(text)
         passages = self.database.search(
-            self.personas[persona], bases, vector, self.embedder.model_id, self.top_k
+            self.personas[persona],
+            bases,
+            vector,
+            self.embedder.model_id,
+            self.top_k,
+            query_text=text,
         )
         estimate = self.cap.estimate(entry, prompts.build_messages(text, (), passages))
         self.cap.before_call(estimate)
@@ -3215,6 +3224,7 @@ def search_again(chain: CampaignChain, traces: Mapping[str, QuestionTrace]) -> R
             vector,
             chain.embedder.model_id,
             chain.depth,
+            query_text=asked.question.strip(),
         )
         first[label] = [RankedPassage(str(p.chunk_id), p.score) for p in trace.ranking]
         second[label] = [RankedPassage(str(p.chunk_id), p.score) for p in again]

@@ -528,6 +528,7 @@ def nearest_witnesses(chain: CampaignChain, side: DriveSide) -> dict[str, str]:
             chain.embedder.inner.embed_query(probe.text),
             chain.embedder.model_id,
             1,
+            query_text=probe.text.strip(),
             drive=side.reader(folder.owner),
         )
         nearest[probe.id] = by_file[chain.documents[passage.document_id]]

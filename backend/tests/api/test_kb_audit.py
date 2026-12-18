@@ -297,7 +297,8 @@ def test_usage_log_for_rag_and_search_without_content(kb_world: World) -> None:
     documents: one citation kept, one removed; then she searches « Contrats » directly. Bob reads
     the usage log: for the run, Eve, the model, the base, one passage, the document it comes from,
     one citation kept and one removed; for the search, Eve, the base, two passages and both
-    documents. No entry holds the question, the answer, a passage's text or a document's name."""
+    documents; spec 007 (FR-23): the passages found by the sense only, the words only, both. No
+    entry holds the question, the answer, a passage's text or a document's name."""
     world = kb_world
     near = world.indexed_document(world.contrats, [NEAR_TEXT], name=NEAR_NAME)
     far = world.indexed_document(world.contrats, [FAR_TEXT], name=FAR_NAME)
@@ -341,12 +342,19 @@ def test_usage_log_for_rag_and_search_without_content(kb_world: World) -> None:
         "citations_kept": 1,
         "citations_removed": 1,
         "outcome": "answered",
+        # Spec 007 (FR-23): « préavis » is a word of the question; only the near passage has it.
+        "passages_sense_only": int(given == str(far.id)),
+        "passages_words_only": 0,
+        "passages_both": int(given == str(near.id)),
     }
     [search] = usage_items(response, "knowledge_base.search")
     assert (search["actor"], search["outcome"]) == (eve_actor, "success")
     assert {k: v for k, v in search["details"].items() if k != "document_ids"} == {
         "knowledge_base_ids": kb,
         "passages": 2,
+        "passages_sense_only": 1,
+        "passages_words_only": 0,
+        "passages_both": 1,
     }
     assert sorted(search["details"]["document_ids"].split(",")) == sorted(
         [str(near.id), str(far.id)]

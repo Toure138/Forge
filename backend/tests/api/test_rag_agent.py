@@ -478,8 +478,11 @@ def rag_details(
     removed: int,
     outcome: str,
     partial: bool = False,
+    origins: tuple[int, int, int] = (0, 0, 0),
 ) -> dict[str, Any]:
-    """The details of a completed RAG run in the usage log (plan « Journal d'usage », FR-67)."""
+    """The details of a completed RAG run in the usage log (plan « Journal d'usage », FR-67);
+    spec 007 (FR-23): `origins`, the passages found by the sense only, the words only, both."""
+    sense, words, both = origins
     return {
         "model_id": CLAUDE,
         "provider": "anthropic",
@@ -492,6 +495,9 @@ def rag_details(
         "citations_removed": removed,
         "partial_access": partial,
         "outcome": outcome,
+        "passages_sense_only": sense,
+        "passages_words_only": words,
+        "passages_both": both,
         **NO_DRIVE,  # spec 006: nobody connected, nothing mounted
     }
 
@@ -676,6 +682,7 @@ def test_usage_log_counts_kept_and_removed_citations(kb_world: World) -> None:
         kept=1,
         removed=2,
         outcome="answered",
+        origins=(0, 0, 1),  # « délai », « préavis »: found by both rankings
     )
     for secret in (QUESTION, "trois mois", "pénalités", "Proche", "Lointain", "Trois mois [1]"):
         assert secret not in str(entry)

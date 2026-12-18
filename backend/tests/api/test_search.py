@@ -124,11 +124,14 @@ def test_direct_search_ordered_with_address_and_score(kb_world: World) -> None:
     come nearest first, ranked from 1, each with its document, base, address, text, score and
     embedding model; no chat model is called; the usage log gets one `knowledge_base.search`
     entry by Eve with the bases, the number of passages and the documents, and never the
-    question; Bob (`audit:read`) reads it, Carole may not."""
+    question; Bob (`audit:read`) reads it, Carole may not. Spec 007: the question shares no word
+    with the passages (« préavis » would rank the shorter passage first by the words), so the
+    order is the one by the sense (FR-7)."""
     world = kb_world
+    question = "Quel délai Zorglub ?"
     embedder = SpyEmbedder(
         overrides={
-            QUESTION: unit((0, 1.0)),
+            question: unit((0, 1.0)),
             "Le préavis est de trois mois.": unit((0, 1.0)),
             "Le préavis peut être réduit.": unit((0, 1.0), (1, 1.0)),
             "Annexe sans rapport.": unit((2, 1.0)),
@@ -152,7 +155,7 @@ def test_direct_search_ordered_with_address_and_score(kb_world: World) -> None:
     models = FakeModels(default=["never"])
     client = searcher(world, world.eve, embedder=embedder, models=models)
 
-    response = client.post(SEARCH, json=body([world.contrats]))
+    response = client.post(SEARCH, json=body([world.contrats], question))
 
     assert response.status_code == 200, response.text
     hits = response.json()["hits"]
@@ -210,7 +213,7 @@ def test_direct_search_ordered_with_address_and_score(kb_world: World) -> None:
     scores = [hit["score"] for hit in hits]
     for score, expected in zip(scores, (1.0, 1 / math.sqrt(2), 0.0), strict=True):
         assert math.isclose(score, expected, abs_tol=1e-6)
-    assert embedder.queries == [QUESTION]
+    assert embedder.queries == [question]
     assert models.calls == [] and models.built == []
 
     entries = usage_entries(world, world.acme)
@@ -226,6 +229,10 @@ def test_direct_search_ordered_with_address_and_score(kb_world: World) -> None:
             {
                 "knowledge_base_ids": kb,
                 "passages": 3,
+                # Spec 007 (FR-23): no word of the question in the passages.
+                "passages_sense_only": 3,
+                "passages_words_only": 0,
+                "passages_both": 0,
                 "document_ids": f"{main.id},{other.id}",
                 **NO_DRIVE,
             },

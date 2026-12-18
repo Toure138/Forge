@@ -1106,6 +1106,7 @@ def texts_found_by(world: World, person: Person, query: str) -> set[str]:
                     vector,
                     world.embedder.model_id,
                     20,
+                    query_text=query,
                     drive=search.DriveReader(person.email),
                 )
                 return {passage.text for passage in found}

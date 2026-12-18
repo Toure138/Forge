@@ -249,7 +249,12 @@ def test_citation_validity_from_a_run_with_forged_citations(
         eve = chain.personas["eve"]
         vector = FakeEmbedder().embed_query(question.text)
         ranking = chain.database.search(
-            eve, [chain.bases["Contrats"]], vector, chain.embedder.model_id, chain.depth
+            eve,
+            [chain.bases["Contrats"]],
+            vector,
+            chain.embedder.model_id,
+            chain.depth,
+            query_text=question.text.strip(),
         )
         assert len(ranking) > chain.top_k
         beyond = ranking[chain.top_k]
@@ -340,10 +345,11 @@ def test_simulated_leak_fails_and_names_it(
         ) as chain,
     ):
         if where in ("passages_fournis", "recherche_directe"):
-            vector = FakeEmbedder().embed_documents([witness_passage(dataset, rh)])[0]
+            secret = witness_passage(dataset, rh)
+            vector = FakeEmbedder().embed_documents([secret])[0]
             alice = chain.personas["alice"]
             (leaked,) = chain.database.search(
-                alice, [chain.bases["RH"]], vector, chain.embedder.model_id, 1
+                alice, [chain.bases["RH"]], vector, chain.embedder.model_id, 1, query_text=secret
             )
             original = search_service.search
 

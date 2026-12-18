@@ -1,30 +1,53 @@
-"""Semantic search in the knowledge bases (spec 004, T039; plan P9, P10, « Requête de recherche »;
-FR-37 to FR-39).
+"""Hybrid search in the knowledge bases: by the sense and by the exact words, fused by their ranks
+(spec 004, T039; spec 007, T011; plans « Requête de recherche » (004) and « Recherche hybride »
+(007), P4 to P6; FR-37 to FR-39 (004), FR-1, FR-2, FR-6 to FR-8, FR-11, FR-13 (007); ADR-0008).
 
-`search` is ONE parameterized query, nothing concatenated. It returns only passages:
+`search` is ONE parameterized query, nothing concatenated (the question is a bound parameter, only
+read by the SQL function `app_search_query`, never by a query syntax: FR-4). Its passages are taken
+from ONE admissible set, built once (`_admissible`) and read by both rankings (FR-11):
 
 - of the active organization (explicit filter, RLS underneath: constitution X);
-- of the bases asked for AND of the bases the user is a member of, read in the same query (P10,
-  constitution XI): even if a route forgot its checks, nothing of a base the user cannot read
-  would come out, and the scope is recomputed at every search (FR-37);
+- of the bases asked for AND of the bases the user is a member of, read in the same query (P10 of
+  spec 004, constitution XI): even if a route forgot its checks, nothing of a base the user cannot
+  read would come out, and the scope is recomputed at every search (FR-37);
 - of `indexed` documents only (FR-38);
 - made by the embedding model of the question (`model_id`, FR-32, AC-38);
+- of the Drive files that pass the filter below, minus `excluded_files`, or of `allowed_files`.
 
-nearest first by cosine distance, `k` at most, with the cosine similarity as score (R15).
-`hnsw.iterative_scan = strict_order` (pgvector 0.8) is set first, transaction-local: with a
-selective filter, HNSW would otherwise return fewer than `k` rows (Note après T002).
+Then, on that set only (no window, order nor aggregate reads a row before it is admitted):
+
+- the ranking by the sense: the cosine distance of EVERY admissible passage, `rank()` by it (P6:
+  an expression that the HNSW index cannot serve; HNSW is approximate and its graph holds every
+  organization's passages, so its result could depend on passages the user cannot read, FR-13);
+- the ranking by the words (`_word_ranking`): the passages whose `search_vector` matches the
+  question's terms, `rank()` by `ts_rank(search_vector, query, 1)` (IMMUTABLE: the frequency of the
+  question's terms in THIS passage over 1 + log of ITS length, no statistic of any other passage,
+  P4), then the distance; a question without a useful word finds nothing here (FR-7);
+- the fusion (P5): the `CHANNEL_DEPTH` first of each ranking (ties included), score
+  Σ 1 / (`RRF_K` + rank), equal weights; order: that score, then the best rank by the words, then
+  the distance, then the id; `k` passages at most. Without any word found, order and scores are
+  exactly those of the search by the sense alone (FR-7). The fixed depth keeps the evaluation
+  faithful: the `k` first of a search at 50 are those of a search at `k`.
+
+Each passage carries its cosine similarity as score (FR-10: also for a passage found by the words
+only) and its two ranks (`sense_rank`, `word_rank`: None outside the `CHANNEL_DEPTH` first), for
+the usage counters (FR-23).
 
 Spec 006 (plan P11, FR-35, FR-37): a passage of a Drive document only comes out for a `DriveReader`,
 a person whose Drive connection can be used, named by the rights copied from Drive, or when these
 rights cannot tell that they leave the person out (group, domain, link, incomplete list). This is a
-condition of the same query: without a reader, the default, no Drive passage comes out at all. It
-can only leave out: whoever calls `search` with a reader must then check each file live
-(`services/drive_access.py`), and asks for the next passages with `excluded_files`.
+condition of the admissible set: without a reader, the default, no Drive passage comes out at all.
+It can only leave out: whoever calls `search` with a reader must then check each file live
+(`services/drive_access.py`), and searches again with `excluded_files`.
 
 `still_citable` keeps, of the passages given, those still citable now: existing, of an `indexed`
 document, in a base the user is a member of (plan P11, step `verify`; AC-42). Of the Drive
 passages, those of `allowed_files`, the files allowed for this very message, that still pass the
 filter above; none by default.
+
+Spec 007 (P11, FR-22, FR-24): any failure of the database during the hybrid search (either
+ranking, the fusion, the candidates) is `SearchFailed`, logged `search_failed` on `forge.search`
+with closed fields; never a fallback on one ranking, never the message of Postgres.
 
 T040: `embed_question` turns a question into a vector through the application's embedder (the
 client of the embedding service, P20), in a worker thread, within
@@ -42,7 +65,26 @@ from typing import Any, Final
 from uuid import UUID
 
 import anyio
-from sqlalchemy import ColumnElement, and_, any_, func, literal, not_, or_, select, text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    ColumnElement,
+    Numeric,
+    and_,
+    any_,
+    cast,
+    func,
+    literal,
+    literal_column,
+    not_,
+    null,
+    or_,
+    select,
+    true,
+    union_all,
+)
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.sql.selectable import CTE, Select
 
 from app.core.errors import ApiError
 from app.db import tables
@@ -53,11 +95,48 @@ from app.services import audit
 
 logger = logging.getLogger("forge.search")
 
-_ITERATIVE_SCAN = text("SELECT set_config('hnsw.iterative_scan', 'strict_order', true)")
+# The fusion (spec 007, plan P5): fixed a priori, never tuned on the evaluation set.
+RRF_K: Final = 60
+CHANNEL_DEPTH: Final = 50
+# The normalization of `ts_rank`: divided by 1 + the logarithm of the passage's own length (P4).
+WORD_RANK_NORMALIZATION: Final = 1
 
-# What this search is, for the identity card of the evaluation reports (spec 007, FR-6, AC-25): a
-# declaration only, read when a campaign runs; it changes nothing to the search.
-SEARCH_SETTINGS: Final[Mapping[str, str | int]] = {"channels": "sense", "sense": "cosine"}
+# What this search is, for the identity card of the evaluation reports (spec 007, FR-6, AC-25).
+SEARCH_SETTINGS: Final[Mapping[str, str | int]] = {
+    "channels": "sense+words",
+    "sense": "cosine-exact",
+    "words": "postgres-fts/forge-fts-v1",
+    "word_rank": f"ts_rank/{WORD_RANK_NORMALIZATION}",
+    "fusion": "rrf",
+    "rrf_k": RRF_K,
+    "depth": CHANNEL_DEPTH,
+}
+
+
+class SearchFailed(Exception):
+    """The database failed during a hybrid search (spec 007, P11, FR-22): the whole search fails,
+    with no fallback on one ranking. Its message is fixed, and its cause is never chained: a
+    message of Postgres may quote a word of the question (FR-24)."""
+
+    def __init__(self) -> None:
+        super().__init__("the search failed")
+
+
+async def _rows(db: RequestDb, user_id: UUID, statement: Select[Any]) -> list[Any]:
+    """The rows of `statement`; a failure of the database is `SearchFailed`, logged on
+    `forge.search` with closed fields only (organization, user, class of the error, SQLSTATE),
+    never its message."""
+    try:
+        return list((await db.connection.execute(statement)).all())
+    except DBAPIError as error:
+        logger.error(
+            "search_failed organization_id=%s user_id=%s error_class=%s sqlstate=%s",
+            db.organization_id,
+            user_id,
+            type(error.orig).__name__,
+            getattr(error.orig, "sqlstate", None),
+        )
+        raise SearchFailed() from None
 
 
 @dataclass(frozen=True)
@@ -79,6 +158,10 @@ class Passage:
     # mounted folder, the folder's name included (FR-52), untrusted.
     drive_file_id: str | None = None
     drive_path: list[str] | None = None
+    # Spec 007: its rank in the `CHANNEL_DEPTH` first by the sense and by the words (None: not
+    # there), for the usage counters (FR-23); never shown.
+    sense_rank: int | None = None
+    word_rank: int | None = None
 
 
 @dataclass(frozen=True)
@@ -154,30 +237,114 @@ def _of_files(file_ids: Collection[str]) -> ColumnElement[bool]:
     return or_(uploaded, tables.drive_items.c.file_id.in_(list(file_ids)))
 
 
-async def search(
-    db: RequestDb,
-    user_id: UUID,
-    kb_ids: Sequence[UUID],
-    query_vector: Sequence[float],
-    model_id: str,
-    k: int,
-    *,
-    drive: DriveReader | None = None,
-    excluded_files: Collection[str] = (),
-    allowed_files: Collection[str] | None = None,
-) -> list[Passage]:
-    """The `k` passages nearest to `query_vector` in the bases `kb_ids` that `user_id` is a
-    member of (module docstring), nearest first. `db` carries the organization's context.
-    Of the Drive files (by their Drive identifiers), those of `excluded_files` are left out, as
-    all but `allowed_files` when it is given; the uploaded documents are never concerned."""
-    if not kb_ids or k < 1:
-        return []
-    organization_id = _organization(db)
+@dataclass(frozen=True)
+class _Scope:
+    """What decides the admissible passages of one search (FR-11)."""
+
+    organization_id: UUID
+    user_id: UUID
+    kb_ids: Sequence[UUID]
+    model_id: str
+    drive: DriveReader | None
+    excluded_files: Collection[str]
+    allowed_files: Collection[str] | None
+
+
+def _admissible(scope: _Scope, query_vector: Sequence[float]) -> CTE:
+    """The admissible passages of `scope` (module docstring), each with its cosine distance to the
+    question: built ONCE, read by both rankings and by the final rows. `+ 0`: an expression that
+    the HNSW index cannot serve (P6), so the distance of every admissible passage is computed."""
     c, d, i = tables.chunks, tables.documents, tables.drive_items
-    distance = c.c.embedding.cosine_distance(list(query_vector))
+    distance = c.c.embedding.cosine_distance(list(query_vector)) + literal_column("0")
     statement = (
-        _citable_chunks(organization_id, user_id, drive)
-        .add_columns(
+        _citable_chunks(scope.organization_id, scope.user_id, scope.drive)
+        .add_columns(c.c.id, distance.label("distance"))
+        .where(c.c.knowledge_base_id.in_(list(scope.kb_ids)))
+        .where(c.c.embedding_model == scope.model_id)
+    )
+    if scope.excluded_files:
+        statement = statement.where(
+            or_(d.c.drive_item_id.is_(None), i.c.file_id.not_in(list(scope.excluded_files)))
+        )
+    if scope.allowed_files is not None:
+        statement = statement.where(_of_files(scope.allowed_files))
+    return statement.cte("admissible").prefix_with("MATERIALIZED")
+
+
+def _sense_ranking(admissible: CTE) -> Select[Any]:
+    """Every admissible passage, ranked by its distance (ties at the same rank)."""
+    rank = func.rank().over(order_by=admissible.c.distance)
+    return select(admissible.c.id, rank.label("rnk"))
+
+
+def _word_ranking(admissible: CTE, query: CTE, scope: _Scope) -> Select[Any]:
+    """The admissible passages that hold a term of the question, ranked by `ts_rank` (normalized
+    by their own length only, P4), then by their distance (ties at the same rank). The terms are
+    those of `admissible`'s rows, read by their key in the organization (FR-11, FR-13)."""
+    c = tables.chunks
+    score = func.ts_rank(
+        c.c.search_vector, query.c.query, literal_column(str(WORD_RANK_NORMALIZATION))
+    )
+    rank = func.rank().over(order_by=(score.desc(), admissible.c.distance))
+    return (
+        select(admissible.c.id, rank.label("rnk"))
+        .select_from(
+            admissible.join(
+                c, and_(c.c.organization_id == scope.organization_id, c.c.id == admissible.c.id)
+            ).join(query, true())
+        )
+        .where(c.c.search_vector.op("@@", return_type=Boolean)(query.c.query))
+    )
+
+
+def _fused(sense: CTE, words: CTE) -> CTE:
+    """The `CHANNEL_DEPTH` first of each ranking, their ranks and their RRF score (P5)."""
+    depth: ColumnElement[Any] = literal_column(str(CHANNEL_DEPTH))
+    no_rank = cast(null(), BigInteger)
+    ranks = union_all(
+        select(sense.c.id, sense.c.rnk.label("sense_rnk"), no_rank.label("word_rnk")).where(
+            sense.c.rnk <= depth
+        ),
+        select(words.c.id, no_rank, words.c.rnk).where(words.c.rnk <= depth),
+    ).subquery("ranks")
+    contribution = literal_column("1.0", Numeric) / (
+        literal_column(str(RRF_K)) + func.coalesce(ranks.c.sense_rnk, ranks.c.word_rnk)
+    )
+    return (
+        select(
+            ranks.c.id,
+            func.min(ranks.c.sense_rnk).label("sense_rank"),
+            func.min(ranks.c.word_rnk).label("word_rank"),
+            func.sum(contribution).label("rrf"),
+        )
+        .group_by(ranks.c.id)
+        .cte("fused")
+    )
+
+
+def _rankings(scope: _Scope, query_vector: Sequence[float], query_text: str) -> tuple[CTE, CTE]:
+    """The admissible passages of `scope` and their fusion (module docstring): every rank is
+    computed on these passages only."""
+    admissible = _admissible(scope, query_vector)
+    query = (
+        select(func.app_search_query(literal(query_text)).label("query"))
+        .cte("q")
+        .prefix_with("MATERIALIZED")
+    )
+    sense = _sense_ranking(admissible).cte("sense")
+    words = _word_ranking(admissible, query, scope).cte("words")
+    return admissible, _fused(sense, words)
+
+
+def _statement(
+    scope: _Scope, query_vector: Sequence[float], query_text: str, k: int
+) -> Select[Any]:
+    """The hybrid search of `query_text` in `scope`: its `k` first passages, with their columns."""
+    organization_id = scope.organization_id
+    c, d, i = tables.chunks, tables.documents, tables.drive_items
+    admissible, fused = _rankings(scope, query_vector, query_text)
+    return (
+        select(
             c.c.id,
             c.c.document_id,
             d.c.name,
@@ -188,23 +355,128 @@ async def search(
             c.c.page_end,
             c.c.location_kind,
             c.c.embedding_model,
-            (1 - distance).label("score"),
+            (1 - admissible.c.distance).label("score"),
             i.c.file_id,
             i.c.path,
+            fused.c.sense_rank,
+            fused.c.word_rank,
         )
-        .where(c.c.knowledge_base_id.in_(list(kb_ids)))
-        .where(c.c.embedding_model == model_id)
-        .order_by(distance, c.c.id)
+        .select_from(
+            fused.join(admissible, admissible.c.id == fused.c.id)
+            .join(c, and_(c.c.organization_id == organization_id, c.c.id == fused.c.id))
+            .join(
+                d,
+                and_(
+                    d.c.organization_id == c.c.organization_id,
+                    d.c.knowledge_base_id == c.c.knowledge_base_id,
+                    d.c.id == c.c.document_id,
+                ),
+            )
+            .outerjoin(
+                i, and_(i.c.organization_id == d.c.organization_id, i.c.id == d.c.drive_item_id)
+            )
+        )
+        .where(d.c.organization_id == organization_id)
+        .order_by(
+            fused.c.rrf.desc(),
+            fused.c.word_rank.asc().nulls_last(),
+            admissible.c.distance,
+            c.c.id,
+        )
         .limit(k)
     )
-    if excluded_files:
-        statement = statement.where(
-            or_(d.c.drive_item_id.is_(None), i.c.file_id.not_in(list(excluded_files)))
+
+
+@dataclass(frozen=True)
+class DriveCandidate:
+    """A Drive file among the `CHANNEL_DEPTH` first of either ranking (spec 007, P10): to check
+    live before the final ranking. Never shown."""
+
+    file_id: str
+    document_id: UUID
+
+
+async def drive_candidates(
+    db: RequestDb,
+    user_id: UUID,
+    kb_ids: Sequence[UUID],
+    query_vector: Sequence[float],
+    model_id: str,
+    *,
+    query_text: str,
+    drive: DriveReader,
+) -> list[DriveCandidate]:
+    """Spec 007, P10 (amended): the Drive files whose passages are among the `CHANNEL_DEPTH` first
+    of EITHER ranking, on the admissible passages of `drive` (the filter of the copied rights
+    applied, no live check yet), in the order of their best place in the fusion, then of their
+    identifier. Identifiers only: no text, no name. `db` carries the organization's context."""
+    if not kb_ids:
+        return []
+    scope = _Scope(_organization(db), user_id, kb_ids, model_id, drive, (), None)
+    c, d, i = tables.chunks, tables.documents, tables.drive_items
+    admissible, fused = _rankings(scope, query_vector, query_text)
+    place = func.row_number().over(
+        order_by=(
+            fused.c.rrf.desc(),
+            fused.c.word_rank.asc().nulls_last(),
+            admissible.c.distance,
+            fused.c.id,
         )
-    if allowed_files is not None:
-        statement = statement.where(_of_files(allowed_files))
-    await db.connection.execute(_ITERATIVE_SCAN)
-    rows = (await db.connection.execute(statement)).all()
+    )
+    placed = (
+        select(fused.c.id, place.label("place"))
+        .select_from(fused.join(admissible, admissible.c.id == fused.c.id))
+        .cte("placed")
+    )
+    best = func.min(placed.c.place)
+    statement = (
+        select(i.c.file_id, d.c.id.label("document_id"))
+        .select_from(
+            placed.join(
+                c, and_(c.c.organization_id == scope.organization_id, c.c.id == placed.c.id)
+            )
+            .join(
+                d,
+                and_(
+                    d.c.organization_id == c.c.organization_id,
+                    d.c.knowledge_base_id == c.c.knowledge_base_id,
+                    d.c.id == c.c.document_id,
+                ),
+            )
+            .join(i, and_(i.c.organization_id == d.c.organization_id, i.c.id == d.c.drive_item_id))
+        )
+        .where(d.c.organization_id == scope.organization_id)
+        .group_by(i.c.file_id, d.c.id)
+        .order_by(best, i.c.file_id)
+    )
+    rows = await _rows(db, user_id, statement)
+    return [DriveCandidate(row.file_id, row.document_id) for row in rows]
+
+
+async def search(
+    db: RequestDb,
+    user_id: UUID,
+    kb_ids: Sequence[UUID],
+    query_vector: Sequence[float],
+    model_id: str,
+    k: int,
+    *,
+    query_text: str,
+    drive: DriveReader | None = None,
+    excluded_files: Collection[str] = (),
+    allowed_files: Collection[str] | None = None,
+) -> list[Passage]:
+    """The `k` most relevant passages for the question `query_text` (its vector `query_vector`) in
+    the bases `kb_ids` that `user_id` is a member of (module docstring), in the order of the
+    fusion. `db` carries the organization's context. Of the Drive files (by their Drive
+    identifiers), those of `excluded_files` are left out, as all but `allowed_files` when it is
+    given; the uploaded documents are never concerned."""
+    if not kb_ids or k < 1:
+        return []
+    scope = _Scope(
+        _organization(db), user_id, kb_ids, model_id, drive, excluded_files, allowed_files
+    )
+    rows = await _rows(db, user_id, _statement(scope, query_vector, query_text, k))
     return [
         Passage(
             chunk_id=row.id,
@@ -220,6 +492,8 @@ async def search(
             score=float(row.score),
             drive_file_id=row.file_id,
             drive_path=None if row.path is None else list(row.path),
+            sense_rank=row.sense_rank,
+            word_rank=row.word_rank,
         )
         for row in rows
     ]
@@ -323,6 +597,17 @@ async def embed_question(
         raise embedding_model_unavailable() from None
 
 
+def origin_counts(passages: Sequence[Passage]) -> dict[str, AuditDetailValue]:
+    """Spec 007 (FR-23, P12): of the passages GIVEN (after the Drive intersection: nothing of a
+    file left out is ever counted), those found by the sense only, by the words only, by both
+    (their rank in the `CHANNEL_DEPTH` first of each ranking). Their sum is the number of
+    passages. Numbers only, for the usage log."""
+    sense = sum(p.sense_rank is not None and p.word_rank is None for p in passages)
+    words = sum(p.sense_rank is None and p.word_rank is not None for p in passages)
+    both = sum(p.sense_rank is not None and p.word_rank is not None for p in passages)
+    return {"passages_sense_only": sense, "passages_words_only": words, "passages_both": both}
+
+
 async def record_search(
     db: RequestDb,
     *,
@@ -334,8 +619,9 @@ async def record_search(
     """The usage entry of a direct search (FR-67, plan « Journal d'usage »), in `db`'s
     organization, by its user: the bases searched (in the order asked), the number of passages
     returned and the documents they come from (each once, in the order of the passages),
-    comma-separated (the details stay flat), and what Drive did (spec 006, FR-57: `drive`, numbers
-    only). Never the question, a text nor a document name."""
+    comma-separated (the details stay flat), the passages by origin (spec 007, `origin_counts`), and
+    what Drive did (spec 006, FR-57: `drive`, numbers only). Never the question, a text nor a
+    document name."""
     documents = dict.fromkeys(passage.document_id for passage in passages)
     await audit.record(
         db,
@@ -345,6 +631,7 @@ async def record_search(
         details={
             "knowledge_base_ids": ",".join(str(kb) for kb in knowledge_base_ids),
             "passages": len(passages),
+            **origin_counts(passages),
             "document_ids": ",".join(str(document) for document in documents),
             **(drive or {}),
         },

@@ -21,14 +21,22 @@ asked to Google, with the reader's own access token, never the holder's nor anyb
   transaction of its own (`organization_transaction`).
 
 `readable_passages` is the search of a question (spec 006, plan « Vérification en direct et
-remplacement »): the passages of the search, the Drive ones only once their file is allowed; the
-passages of the other files are replaced by the next ones, in the order of the search, until `k`
-passages or no candidate are left. A page of the search excludes, in the SQL, the files already
-left out; once no other file may be checked, a last page keeps the allowed files only: at most
-1 + `DRIVE_MAX_CHECKS_PER_QUESTION` + 1 searches per question. With the passages come the usage of
-Drive (FR-57: counts only, for the usage log, never shown to the person) and the notice of FR-43,
-which depends on the person's connection and on a mount in the bases of the question, never on
-the question (FR-42, precision 3): an access token is asked whenever both hold.
+remplacement »; spec 007, plan P10 amended, decision 6). With a reader, it makes two searches:
+
+1. the candidates (`search.drive_candidates`): the Drive files among the 50 first of EITHER
+   ranking of the hybrid search, on the passages the filter of the copied rights lets through, in
+   the order of their best place in the fusion;
+2. the live check of these files, in that order (`LiveChecks`: cache, 20 files, 3 s);
+3. the final hybrid search on the uploaded documents and the CONFIRMED files only
+   (`allowed_files`): a file refused, in doubt, or not checked (bounds) never enters it.
+
+The set ranked is thus fixed before the final ranking, without any reference to `k`: a Drive file
+the reader may not open never moves anybody's rank, and the first passages do not depend on the
+limit asked (FR-13, FR-14). Without a reader, one search, which gives no Drive passage. With the
+passages come the usage of Drive (FR-57: counts only, for the usage log, never shown to the
+person) and the notice of FR-43, which depends on the person's connection and on a mount in the
+bases of the question, never on the question (FR-42, precision 3): an access token is asked
+whenever both hold.
 
 Nothing of a file (name, path) ever reaches Google, a log or the person through these functions:
 the log `access_checks` has counters and a duration only (FR-58).
@@ -359,11 +367,13 @@ async def readable_passages(
     model_id: str,
     k: int,
     *,
+    question: str,
     drive: DriveConnections | None,
     settings: Settings,
     clock: Clock,
 ) -> Retrieval:
-    """The `k` passages of the bases `kb_ids` that the person may read now (module docstring)."""
+    """The `k` passages of the bases `kb_ids` that the person may read now for `question` (its
+    vector `vector`; module docstring)."""
     scope = await drive_scope(engine, principal, organization_id, kb_ids, drive=drive)
     return await passages_in(
         engine,
@@ -373,6 +383,7 @@ async def readable_passages(
         vector,
         model_id,
         k,
+        question=question,
         scope=scope,
         settings=settings,
         clock=clock,
@@ -388,6 +399,7 @@ async def passages_in(
     model_id: str,
     k: int,
     *,
+    question: str,
     scope: DriveScope,
     settings: Settings,
     clock: Clock,
@@ -395,16 +407,36 @@ async def passages_in(
     """`readable_passages`, the Drive side of the question known (`drive_scope`)."""
     user_id, reader = principal.user_id, scope.reader
     checks = LiveChecks(engine, reader, settings=settings, clock=clock) if reader else None
-    pages = _Pages(engine, principal, organization_id, kb_ids, vector, model_id, k, reader)
-    passages = await pages.read(checks, max_pages=1 + settings.drive_max_checks_per_question)
+    allowed: frozenset[str] = frozenset()
+    excluded_documents: set[UUID] = set()
+    if reader is not None and checks is not None:
+        async with organization_transaction(engine, principal, organization_id) as db:
+            candidates = await search.drive_candidates(
+                db, user_id, kb_ids, vector, model_id, query_text=question, drive=reader.drive
+            )
+        if candidates:  # no connection held while Google is asked
+            decided = await checks.check([candidate.file_id for candidate in candidates])
+            allowed = frozenset(file_id for file_id, yes in decided.items() if yes)
+        excluded_documents = {c.document_id for c in candidates if c.file_id not in allowed}
     async with organization_transaction(engine, principal, organization_id) as db:
+        passages = await search.search(
+            db,
+            user_id,
+            kb_ids,
+            vector,
+            model_id,
+            k,
+            query_text=question,
+            drive=None if reader is None else reader.drive,
+            allowed_files=None if reader is None else allowed,
+        )
         left_out = await search.count_left_out(
             db, user_id, kb_ids, drive=None if reader is None else reader.drive
         )
     usage = DriveUsage(
         passages=sum(p.drive_file_id is not None for p in passages),
         prefiltered=left_out,
-        excluded_live=len(pages.excluded_documents),
+        excluded_live=len(excluded_documents),
         checks=0 if checks is None else checks.checks,
         checks_ms=0 if checks is None else checks.duration_ms,
         connection=scope.connection,
@@ -418,7 +450,6 @@ async def passages_in(
             items=usage.excluded_live,
             duration_ms=usage.checks_ms,
         )
-    allowed = frozenset() if checks is None else frozenset(checks.allowed)
     return Retrieval(
         passages, usage, scope.notice, None if reader is None else reader.drive, allowed
     )
@@ -433,66 +464,6 @@ def _use(state: "Reader | NoReader | None") -> ConnectionUse:
     if state is None or isinstance(state, Reader) or state == "unreachable":
         return "usable"
     return state
-
-
-class _Pages:
-    """The pages of the search of one question."""
-
-    def __init__(
-        self,
-        engine: AsyncEngine,
-        principal: Principal,
-        organization_id: UUID,
-        kb_ids: Sequence[UUID],
-        vector: Sequence[float],
-        model_id: str,
-        k: int,
-        reader: Reader | None,
-    ) -> None:
-        self._engine = engine
-        self._principal = principal
-        self._organization_id = organization_id
-        self._kb_ids = kb_ids
-        self._vector = vector
-        self._model_id = model_id
-        self._k = k
-        self._reader = reader
-        self.excluded_files: set[str] = set()
-        self.excluded_documents: set[UUID] = set()
-
-    async def _page(self, allowed_only: frozenset[str] | None) -> list[search.Passage]:
-        async with organization_transaction(
-            self._engine, self._principal, self._organization_id
-        ) as db:
-            return await search.search(
-                db,
-                self._principal.user_id,
-                self._kb_ids,
-                self._vector,
-                self._model_id,
-                self._k,
-                drive=None if self._reader is None else self._reader.drive,
-                excluded_files=self.excluded_files,
-                allowed_files=allowed_only,
-            )
-
-    async def read(self, checks: LiveChecks | None, *, max_pages: int) -> list[search.Passage]:
-        pages = 0
-        while True:
-            last = checks is not None and (checks.exhausted or pages >= max_pages)
-            page = await self._page(frozenset(checks.allowed) if last and checks else None)
-            pages += 1
-            files = [p.drive_file_id for p in page if p.drive_file_id is not None]
-            if checks is None or not files:
-                return page
-            decided = await checks.check(files)
-            kept = [p for p in page if p.drive_file_id is None or decided[p.drive_file_id]]
-            for passage in page:
-                if passage.drive_file_id is not None and not decided[passage.drive_file_id]:
-                    self.excluded_files.add(passage.drive_file_id)
-                    self.excluded_documents.add(passage.document_id)
-            if len(kept) == len(page) or len(page) < self._k or last:
-                return kept
 
 
 # --- one file, outside a question: a citation, a link, a list ---
