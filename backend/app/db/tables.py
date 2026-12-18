@@ -36,7 +36,7 @@ from sqlalchemy import (
     Uuid,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 
 metadata = MetaData(
     naming_convention={
@@ -456,6 +456,10 @@ chunks = Table(
     Column("embedding", Vector(EMBEDDING_DIMENSION), nullable=False),
     Column("embedding_model", Text, nullable=False),  # name@revision (FR-32)
     _ts("created_at"),
+    # Spec 007 (migration 0008, ADR-0008): the exact words of the passage, its document's name and
+    # its headings, computed by the SQL function `app_search_vector` only. NULL only for a passage
+    # written before 0008 and not yet backfilled.
+    Column("search_vector", TSVECTOR),
     UniqueConstraint("document_id", "ordinal"),
     # In its document's base and organization (the search filters on the passage's base).
     ForeignKeyConstraint(
@@ -477,6 +481,9 @@ chunks = Table(
     CheckConstraint("ordinal >= 0", name="ordinal"),
     CheckConstraint("token_count >= 0", name="token_count"),
     CheckConstraint("char_length(text) > 0", name="text"),
+    # NOT VALID in the database (migration 0008): enforced on every new or updated passage, the
+    # passages written before 0008 allowed without terms until the backfill.
+    CheckConstraint("search_vector IS NOT NULL", name="search_vector"),
     # Nearest passages by cosine distance (`<=>`); filtered exact scan by organization and base.
     Index(
         "ix_chunks_embedding",
@@ -485,6 +492,33 @@ chunks = Table(
         postgresql_ops={"embedding": "vector_cosine_ops"},
     ),
     Index("ix_chunks_organization_id_knowledge_base_id", "organization_id", "knowledge_base_id"),
+    # Spec 007: the search by the exact words, and the passages still to backfill.
+    Index("ix_chunks_search_vector", "search_vector", postgresql_using="gin"),
+    Index(
+        "ix_chunks_search_pending",
+        "organization_id",
+        postgresql_where=text("search_vector IS NULL"),
+    ),
+)
+
+# The state of the backfill of the search terms (spec 007, migration 0008, plan P9): one row per
+# organization that had passages at the migration, filled by the migration only; read and updated
+# by the worker (its counter and its end), read across organizations through
+# `app_search_backfill_status` (owner forge_dispatcher). Never shown to an organization (forge_app
+# has no right on it, FR-20). Identifiers and counters only.
+search_backfill = Table(
+    "search_backfill",
+    metadata,
+    Column(
+        "organization_id",
+        Uuid,
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("remaining", Integer, nullable=False),
+    _ts("completed_at", nullable=True),  # the injected clock of the worker, once none is left
+    CheckConstraint("remaining >= 0", name="remaining"),
+    CheckConstraint("completed_at IS NULL OR remaining = 0", name="completed"),
 )
 
 # --- Drive connector (spec 006, migration 0006) ------------------------------------------------

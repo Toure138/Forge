@@ -22,6 +22,7 @@ from tests.db.conftest import (
     TwoOrgs,
     drive_document_row,
     insert,
+    insert_chunk,
     insert_user,
     org_row,
     personal_row,
@@ -424,6 +425,13 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("ingestion_jobs_drive", "worker"): Access(
         "deferrals = deferrals + 1", can_insert=True, can_delete=True
     ),
+    # Spec 007 (migration 0008, plan « Droits par rôle »): the backfill state, filled by the
+    # migration only; the worker reads it and updates its counter and its end; the API has no
+    # right on it at all (FR-20: no organization view shows it).
+    ("search_backfill", "app"): Access(None, can_insert=False, can_delete=False, can_select=False),
+    ("search_backfill", "worker"): Access(
+        "remaining = remaining", can_insert=False, can_delete=False
+    ),
 }
 # Variants of a table: the same table, a row of another kind (spec 006: a Drive document).
 TABLE_VARIANTS = {"documents_drive": "documents", "ingestion_jobs_drive": "ingestion_jobs"}
@@ -700,20 +708,68 @@ def test_worker_cannot_write_chunk_into_other_org(
     for row, expected in refusals:
         set_context(pg_worker, org=acme)
         with pytest.raises(psycopg.Error, match=expected):
-            insert(pg_worker, "chunks", row)
+            insert_chunk(pg_worker, row)
         pg_worker.rollback()
     # No context at all.
     valid = chunk(knowledge_base_id=two_orgs.acme_kb, document_id=two_orgs.acme_document)
     with pytest.raises(errors.InsufficientPrivilege, match="row-level security"):
-        insert(pg_worker, "chunks", valid)
+        insert_chunk(pg_worker, valid)
     pg_worker.rollback()
     # The same passage, in its own organization, base and document: accepted.
     set_context(pg_worker, org=acme)
-    insert(pg_worker, "chunks", valid)
+    insert_chunk(pg_worker, valid)
     pg_worker.commit()
 
     assert chunk_count(acme) == 2
     assert chunk_count(globex) == 1
+
+
+@pytest.mark.parametrize("role", ["app", "worker"])
+def test_search_vectors_stay_in_org(two_orgs: TwoOrgs, role: str) -> None:
+    """Spec 007, AC-16 (the search terms, a column of `chunks`, migration 0008): in Acme's
+    context, WITHOUT any filter, the search terms read are Acme's only; the API cannot write them;
+    the worker rewrites Acme's only (its column grant `UPDATE (search_vector)`, nothing else of a
+    passage); Globex's passages, terms included, are untouched."""
+    acme, globex = two_orgs.acme, two_orgs.globex
+
+    def globex_rows() -> list[tuple[object, ...]]:
+        with role_connection("worker") as reader:
+            set_context(reader, org=globex)
+            return reader.execute(
+                "SELECT *, search_vector::text FROM chunks ORDER BY id"
+            ).fetchall()
+
+    globex_before = globex_rows()
+    assert globex_before != []
+    rewrite = "UPDATE chunks SET search_vector = app_search_vector(NULL, heading_path, text)"
+    with role_connection(role) as conn:
+        set_context(conn, org=acme, user=two_orgs.alice)
+        rows = conn.execute("SELECT organization_id, search_vector FROM chunks").fetchall()
+        assert [row[0] for row in rows] == [acme]
+        conn.rollback()
+
+        set_context(conn, org=acme, user=two_orgs.alice)
+        if role == "app":
+            with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+                conn.execute(rewrite)
+            conn.rollback()
+        else:
+            assert conn.execute(rewrite).rowcount == 1  # Acme's passage only
+            aimed = conn.execute(rewrite + " WHERE id = %s", (two_orgs.globex_chunk,))
+            assert aimed.rowcount == 0
+            conn.commit()
+            set_context(conn, org=acme)
+            terms = conn.execute("SELECT search_vector::text FROM chunks").fetchall()
+            assert terms != [(None,)]
+            conn.rollback()
+        # Nothing else of a passage can be changed, by either role (FR-18: ids, vectors, text).
+        for column in ("text", "embedding", "id", "organization_id", "document_id"):
+            set_context(conn, org=acme)
+            with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+                conn.execute(f"UPDATE chunks SET {column} = {column}")
+            conn.rollback()
+
+    assert globex_rows() == globex_before
 
 
 def test_document_delete_cascades_to_chunks_and_job(

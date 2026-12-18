@@ -6,8 +6,14 @@ import psycopg
 import pytest
 from sqlalchemy.engine import make_url
 
-from tests.conftest import connect_test_database, database_url_from_env, libpq_url
-from tests.db.conftest import ORG_TABLES, PERSONAL_TABLES
+from tests.conftest import BACKEND_DIR, connect_test_database, database_url_from_env, libpq_url
+from tests.db.conftest import ORG_TABLES, PERSONAL_TABLES, TwoOrgs, set_context
+from tests.evaluations.test_surface import (
+    ROUTES_ADDED_BY_006,
+    ROUTES_AT_END_OF_004,
+    route_inventory,
+)
+from tests.route_requests import inventory_app
 
 # OID of the bootstrap superuser created by initdb (the image's POSTGRES_USER).
 BOOTSTRAP_SUPERUSER_OID = 10
@@ -253,10 +259,16 @@ WORKER_PRIVILEGES: dict[str, set[str]] = {
     "drive_items": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     # The connections of the holders of its organization's mounts (UPDATE: columns below).
     "drive_connections": {"SELECT"},
+    # Spec 007 (migration 0008): the backfill state of its organization (UPDATE: columns below).
+    "search_backfill": {"SELECT"},
 }
 # Reached only through app_claim_ingestion_job and app_claim_drive_mount, which it owns. On
 # `drive_mounts`: column grants only (below), what the claim reads and the lease it takes.
-DISPATCHER_PRIVILEGES: dict[str, set[str]] = {"ingestion_jobs": {"SELECT", "UPDATE"}}
+# Spec 007: the backfill state of every organization, read only (`app_search_backfill_status`).
+DISPATCHER_PRIVILEGES: dict[str, set[str]] = {
+    "ingestion_jobs": {"SELECT", "UPDATE"},
+    "search_backfill": {"SELECT"},
+}
 DISPATCHER_MOUNT_READS = (
     "id",
     "organization_id",
@@ -280,6 +292,12 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
     "forge_worker": {
         ("drive_connections", "status", "UPDATE"),
         ("drive_connections", "updated_at", "UPDATE"),
+        # Spec 007 (migration 0008): the search terms of a passage, written by the backfill and
+        # by a Drive renaming; nothing else of a passage is ever updated (FR-18).
+        ("chunks", "search_vector", "UPDATE"),
+        # The count of the passages left and the end of the backfill of its organization.
+        ("search_backfill", "remaining", "UPDATE"),
+        ("search_backfill", "completed_at", "UPDATE"),
     }
     | {
         (table, column, "SELECT")
@@ -564,6 +582,16 @@ SECURITY_DEFINER_WHITELIST = {
         False,  # the API cannot reserve a mount
         True,  # the worker only
     ),
+    # Spec 007 (plan P9): the organizations whose passages still lack search terms, across
+    # organizations, without seeing their data (identifiers and counters only), read only.
+    "app_search_backfill_status": (
+        "forge_dispatcher",
+        FROZEN_SEARCH_PATH,
+        "s",  # STABLE: it reads the state, changes nothing
+        False,  # EXECUTE revoked from PUBLIC
+        False,  # no organization view shows it (FR-20)
+        True,  # the worker only
+    ),
 }
 
 
@@ -622,16 +650,15 @@ def test_self_reader_is_read_only(migrated_db: object, pg_owner: psycopg.Connect
 # --- Spec 004, T007 and spec 006, T008: forge_dispatcher, owner of the claim functions only ---
 
 
-def test_dispatcher_only_touches_jobs_and_mount_leases(
+def test_dispatcher_only_touches_jobs_mount_leases_and_backfill_state(
     migrated_db: object, pg_owner: psycopg.Connection
 ) -> None:
-    """P16 of 004, P5 of 006: forge_dispatcher reaches `ingestion_jobs` (SELECT, UPDATE) and, in
-    `drive_mounts`, only the columns the claim reads and the lease it takes, through policies of
-    its own, and nothing else; it owns the two claim functions and nothing else; it creates
-    nothing."""
-    assert table_privileges(pg_owner, "forge_dispatcher") == {
-        "ingestion_jobs": {"SELECT", "UPDATE"}
-    }
+    """P16 of 004, P5 of 006, P9 of 007: forge_dispatcher reaches `ingestion_jobs` (SELECT,
+    UPDATE), in `drive_mounts` only the columns the claim reads and the lease it takes, and reads
+    `search_backfill` (identifiers and counters), through policies of its own, and nothing else
+    (never a passage); it owns the two claim functions and the backfill status, and nothing
+    else; it creates nothing."""
+    assert table_privileges(pg_owner, "forge_dispatcher") == DISPATCHER_PRIVILEGES
     assert (
         set(column_privileges(pg_owner, "forge_dispatcher"))
         == COLUMN_PRIVILEGES["forge_dispatcher"]
@@ -648,6 +675,7 @@ def test_dispatcher_only_touches_jobs_and_mount_leases(
     assert policies == [
         ("drive_mounts", "*", "true", "true", 1),
         ("ingestion_jobs", "*", "true", "true", 1),
+        ("search_backfill", "r", "true", None, 1),  # read only
     ]
 
     owned = pg_owner.execute(
@@ -664,6 +692,7 @@ def test_dispatcher_only_touches_jobs_and_mount_leases(
     assert sorted(owned) == [
         ("function app_claim_drive_mount",),
         ("function app_claim_ingestion_job",),
+        ("function app_search_backfill_status",),
     ]
     can_create = pg_owner.execute(
         "SELECT has_schema_privilege('forge_dispatcher', 'public', 'CREATE')"
@@ -692,9 +721,55 @@ def test_dispatcher_only_touches_jobs_and_mount_leases(
         "SELECT user_id FROM drive_connections",
         "SELECT user_id FROM drive_authorization_requests",
         "SELECT file_id FROM drive_access_checks",
+        # Spec 007: the state is read only; the passages and their terms are out of reach.
+        "UPDATE search_backfill SET remaining = 0",
+        "DELETE FROM search_backfill",
+        "INSERT INTO search_backfill (organization_id, remaining) VALUES (gen_random_uuid(), 0)",
+        "SELECT search_vector FROM chunks",
+        "SELECT id FROM chunks",
     ):
         with pg_owner.transaction(force_rollback=True):
             pg_owner.execute("SET LOCAL ROLE forge_dispatcher")
             with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
                 pg_owner.execute(statement)
     pg_owner.rollback()
+
+
+# --- Spec 007, T010: the backfill state is the operator's, never an organization view's ------
+
+
+def test_backfill_state_is_hidden_from_the_api(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection
+) -> None:
+    """AC-19, FR-20 (plan P9): forge_app can neither read `search_backfill` (even in the context
+    of its organization) nor execute `app_search_backfill_status`; no route reads it (the route
+    inventory of the platform is unchanged, and no module of the API names them). The worker,
+    without any context, gets the state of every organization: identifiers and counters only."""
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    for statement in (
+        "SELECT organization_id, remaining FROM search_backfill",
+        "SELECT * FROM app_search_backfill_status()",
+    ):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+            pg_app.execute(statement)
+        pg_app.rollback()
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    pg_app.rollback()
+
+    routes = route_inventory(inventory_app())
+    assert routes == ROUTES_AT_END_OF_004 | ROUTES_ADDED_BY_006
+    api_sources = [
+        path
+        for folder in ("api", "services", "schemas", "core", "auth", "agents")
+        for path in (BACKEND_DIR / "app" / folder).rglob("*.py")
+    ]
+    assert api_sources
+    for path in api_sources:
+        source = path.read_text(encoding="utf-8")
+        assert "search_backfill" not in source, path
+
+    state = pg_worker.execute(
+        "SELECT organization_id, remaining, completed_at FROM app_search_backfill_status()"
+    ).fetchall()
+    pg_worker.rollback()
+    assert state == sorted([(two_orgs.acme, 3, None), (two_orgs.globex, 3, None)])

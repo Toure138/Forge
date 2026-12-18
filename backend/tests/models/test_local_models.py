@@ -846,15 +846,24 @@ class TimedModels(FakeModels):
         return model
 
 
+# Spec 007: each passage with its search terms (`app_search_vector`, migration 0008), from its
+# document's name, its headings and its text, as the worker writes them.
 SYNTHETIC_INSERT = """
 INSERT INTO chunks (id, organization_id, knowledge_base_id, document_id, ordinal, text,
                     heading_path, page_start, page_end, location_kind, token_count, embedding,
-                    embedding_model, created_at)
-SELECT gen_random_uuid(), %s, %s, %s, %s + g - 1, 'Passage synthétique ' || (%s + g),
-       ARRAY['Mesure AC-91'], 1, 1, 'page', 8,
-       (SELECT array_agg(random() - 0.5) FROM generate_series(1, %s) WHERE g > 0)::vector,
-       %s, %s
-FROM generate_series(1, %s) AS g
+                    embedding_model, created_at, search_vector)
+SELECT gen_random_uuid(), s.organization_id, s.knowledge_base_id, s.document_id, s.ordinal,
+       s.text, s.heading_path, 1, 1, 'page', 8, s.embedding, s.embedding_model, s.created_at,
+       app_search_vector((SELECT d.name FROM documents d
+                          WHERE d.organization_id = s.organization_id AND d.id = s.document_id),
+                         s.heading_path, s.text)
+FROM (SELECT %s::uuid AS organization_id, %s::uuid AS knowledge_base_id,
+             %s::uuid AS document_id, %s + g - 1 AS ordinal,
+             'Passage synthétique ' || (%s + g) AS text, ARRAY['Mesure AC-91'] AS heading_path,
+             (SELECT array_agg(random() - 0.5) FROM generate_series(1, %s) WHERE g > 0)::vector
+                 AS embedding,
+             %s AS embedding_model, %s::timestamptz AS created_at
+      FROM generate_series(1, %s) AS g) AS s
 """
 
 

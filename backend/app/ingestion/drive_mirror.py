@@ -52,6 +52,7 @@ UNKNOWN_SHA256: Final = "0" * 64
 _items = tables.drive_items
 _documents = tables.documents
 _jobs = tables.ingestion_jobs
+_chunks = tables.chunks
 
 
 # --- what Google says (pure) ---
@@ -706,10 +707,13 @@ class _Page:
             self._refused.append(document.id)
 
     async def _update_document(self, db: RequestDb, item: Any, document: Any, entry: Entry) -> None:
-        """A new name is written at once; a new content is read by a job, the document staying
-        as it is until then (FR-21), unless there was nothing to keep."""
+        """A new name is written at once, with the search terms of the document's passages
+        (spec 007, P8: the name is searched; nothing is read again, no vector computed); a new
+        content is read by a job, the document staying as it is until then (FR-21), unless there
+        was nothing to keep."""
         values: dict[str, Any] = {}
-        if entry.name != item.name:
+        renamed = entry.name != item.name
+        if renamed:
             values = {"name": entry.name, "name_key": name_key(entry.name)}
         if entry.version != item.indexed_version:
             self._add_job(document.id)
@@ -720,6 +724,19 @@ class _Page:
         if values:
             await db.connection.execute(
                 update(_documents).where(self._is(document)).values(**values, updated_at=self._now)
+            )
+        if renamed:  # the document, then its passages (the lock order of the worker's write)
+            await db.connection.execute(
+                update(_chunks)
+                .where(
+                    _chunks.c.organization_id == self._scope.organization_id,
+                    _chunks.c.document_id == document.id,
+                )
+                .values(
+                    search_vector=func.app_search_vector(
+                        entry.name, _chunks.c.heading_path, _chunks.c.text
+                    )
+                )
             )
 
     def _is(self, document: Any) -> ColumnElement[bool]:

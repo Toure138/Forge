@@ -26,7 +26,7 @@ from sqlalchemy.pool import NullPool
 from app.ingestion import jobs
 from app.ingestion.chunker import ChunkDraft
 from tests.conftest import create_test_worker_engine
-from tests.db.conftest import insert, set_context
+from tests.db.conftest import insert_chunk, set_context
 from tests.factories import KnowledgeBase, World
 from tests.fakes.embedder import FakeEmbedder
 
@@ -188,7 +188,7 @@ async def test_write_result_is_single_commit_and_replaces_previous_chunks(
     stale = embedded(drafts("Ancien passage un.", "Ancien passage deux.", "Ancien trois."))
     for chunk in stale:
         set_context(conn, org=world.acme)
-        insert(conn, "chunks", _chunk_row(world.contrats, document, chunk))
+        insert_chunk(conn, _chunk_row(world.contrats, document, chunk))
     conn.commit()
     assert len(chunk_rows(world, world.acme, document)) == 3
 

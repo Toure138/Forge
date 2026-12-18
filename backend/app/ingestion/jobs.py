@@ -19,7 +19,9 @@ Rules:
 - **All or nothing** (AC-34). `write_result` is ONE transaction: document locked `FOR UPDATE`,
   passages of any earlier attempt deleted, new passages inserted (`UNIQUE (document_id, ordinal)`
   refuses a duplicate), document `indexed`, job deleted, one COMMIT. Until it, no passage is
-  visible.
+  visible. Each passage carries its search terms (spec 007), computed in that transaction by
+  `app_search_vector` from the locked document's name, its headings and its text: the two
+  searches switch together.
 - **Released lease.** `release_lease` frees the job at once (token and expiry cleared, `attempts`
   kept): the next claim takes it again, at the same instant (plan step 8; a lease set to `now`
   would only be claimable strictly after `now`).
@@ -38,7 +40,19 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import ColumnElement, and_, delete, func, insert, select, text, update
+from sqlalchemy import (
+    ColumnElement,
+    Text,
+    and_,
+    bindparam,
+    delete,
+    func,
+    insert,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.db import tables
@@ -116,6 +130,7 @@ class StartedDocument:
 @dataclass(frozen=True)
 class _LockedDocument:
     knowledge_base_id: UUID
+    name: str
     media_type: MediaType
     size_bytes: int
     status: str
@@ -267,6 +282,9 @@ async def write_result(
                 "embedding": list(chunk.embedding),
                 "embedding_model": embedding_model,
                 "created_at": now,
+                # The search terms (spec 007, P8): of the locked document's name, the headings
+                # and the text, computed by the SQL function in this same transaction.
+                **_terms_of(document.name, chunk),
             }
             for chunk in chunks
         ]
@@ -510,9 +528,27 @@ async def _settle(
     return False
 
 
+# The search terms of a passage (spec 007, plan P8): `app_search_vector` (migration 0008), the only
+# source of the terms, evaluated by Postgres for each inserted row.
+_SEARCH_VECTOR = func.app_search_vector(
+    bindparam("terms_name", type_=Text),
+    bindparam("terms_headings", type_=ARRAY(Text)),
+    bindparam("terms_text", type_=Text),
+)
+
+
+def _terms_of(document_name: str, chunk: EmbeddedChunk) -> dict[str, Any]:
+    """The parameters of `_SEARCH_VECTOR` for one passage."""
+    return {
+        "terms_name": document_name,
+        "terms_headings": list(chunk.draft.heading_path),
+        "terms_text": chunk.draft.text,
+    }
+
+
 async def _insert_chunks(connection: AsyncConnection, rows: Sequence[Mapping[str, Any]]) -> None:
     if rows:
-        await connection.execute(insert(_chunks), rows)
+        await connection.execute(insert(_chunks).values(search_vector=_SEARCH_VECTOR), rows)
 
 
 async def _lock_document(connection: AsyncConnection, job: ClaimedJob) -> _LockedDocument | None:
@@ -520,6 +556,7 @@ async def _lock_document(connection: AsyncConnection, job: ClaimedJob) -> _Locke
         await connection.execute(
             select(
                 _documents.c.knowledge_base_id,
+                _documents.c.name,
                 _documents.c.media_type,
                 _documents.c.size_bytes,
                 _documents.c.status,

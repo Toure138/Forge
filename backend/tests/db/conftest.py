@@ -83,6 +83,10 @@ ORG_TABLES: dict[str, str] = {
     "checkpoints": "organization_id",
     "checkpoint_blobs": "organization_id",
     "checkpoint_writes": "organization_id",
+    # Spec 007 (migration 0008): the state of the backfill of the search terms, filled by the
+    # migration (here by `insert_backfill_state`), read and updated by the worker only; forge_app
+    # has no right on it. The generic tests of `forge_app` skip it.
+    "search_backfill": "organization_id",
 }
 CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
 # Spec 006 (ADR-0007, decision 4): the « personal » tables, a third closed category besides the
@@ -91,7 +95,13 @@ CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
 PERSONAL_TABLES = ("drive_connections", "drive_authorization_requests")
 # Tables the generic tests of `forge_app` cannot exercise (it may not INSERT, or not SELECT, or
 # the organization column is generated).
-APP_GENERIC_EXCLUDED = {"ingestion_jobs", "chunks", "drive_items", *CHECKPOINT_TABLES}
+APP_GENERIC_EXCLUDED = {
+    "ingestion_jobs",
+    "chunks",
+    "drive_items",
+    *CHECKPOINT_TABLES,
+    "search_backfill",
+}
 
 
 def drive_id(prefix: str = "f") -> str:
@@ -140,6 +150,37 @@ def insert(conn: psycopg.Connection, table: str, row: dict[str, Any]) -> None:
         sql.SQL(", ").join(sql.Placeholder() * len(row)),
     )
     conn.execute(query, list(row.values()))
+
+
+def insert_chunk(conn: psycopg.Connection, row: dict[str, Any]) -> None:
+    """Insert a passage as the worker writes it (spec 007, migration 0008): with its search
+    terms, computed by `app_search_vector` from its document's name (as `conn` sees it: NULL when
+    the document is out of reach), its headings and its text."""
+    query = sql.SQL(
+        "INSERT INTO chunks ({}, search_vector) VALUES ({}, app_search_vector("
+        "(SELECT d.name FROM documents d WHERE d.organization_id = %s AND d.id = %s),"
+        " %s::text[], %s))"
+    ).format(
+        sql.SQL(", ").join(map(sql.Identifier, row)),
+        sql.SQL(", ").join(sql.Placeholder() * len(row)),
+    )
+    terms = (row["organization_id"], row["document_id"], row["heading_path"], row["text"])
+    conn.execute(query, [*row.values(), *terms])
+
+
+def insert_backfill_state(
+    org: uuid.UUID, remaining: int, completed_at: datetime | None = None
+) -> None:
+    """The backfill state of `org`, as migration 0008 fills it: as owner, FORCE ROW LEVEL
+    SECURITY lifted for this INSERT only, inside one transaction (no role may insert there)."""
+    with connect_test_database("TEST_DATABASE_OWNER_URL") as owner:
+        owner.execute("ALTER TABLE search_backfill NO FORCE ROW LEVEL SECURITY")
+        insert(
+            owner,
+            "search_backfill",
+            {"organization_id": org, "remaining": remaining, "completed_at": completed_at},
+        )
+        owner.execute("ALTER TABLE search_backfill FORCE ROW LEVEL SECURITY")
 
 
 def insert_user(conn: psycopg.Connection, name: str, email: str | None = None) -> uuid.UUID:
@@ -343,6 +384,8 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "type": "msgpack",
             "blob": b"\x00",
         },
+        # Spec 007 (migration 0008).
+        "search_backfill": {"organization_id": org, "remaining": 3, "completed_at": None},
         "checkpoint_writes": {
             "thread_id": thread,
             "checkpoint_ns": "",
@@ -451,7 +494,8 @@ class TwoOrgs:
     pending document in that base with its ingestion job and one passage (written by the
     worker); one conversation of the owner, with one base, one RAG message and one row of each
     checkpoint table; spec 006: one Drive folder mounted on the base (held by the owner) and one
-    item of its mirror (written by the worker)."""
+    item of its mirror (written by the worker); spec 007: one backfill state (as the migration
+    writes it)."""
 
     acme: uuid.UUID
     globex: uuid.UUID
@@ -473,8 +517,10 @@ class TwoOrgs:
     globex_item: uuid.UUID
 
 
-# Organization tables written by forge_worker only (forge_app may not INSERT there).
+# Organization tables written by forge_worker only (forge_app may not INSERT there), and the one
+# filled by the migration only (spec 007).
 WORKER_WRITTEN_TABLES = {"chunks", "drive_items"}
+MIGRATION_FILLED_TABLES = {"search_backfill"}
 
 
 @pytest.fixture
@@ -494,8 +540,8 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
         for org, owner, name in ((acme, alice, "Acme"), (globex, gina, "Globex")):
             set_context(conn, org=org, user=owner)
             for table in ORG_TABLES:
-                if table in WORKER_WRITTEN_TABLES:
-                    continue  # as forge_worker, once the document is committed (below)
+                if table in WORKER_WRITTEN_TABLES | MIGRATION_FILLED_TABLES:
+                    continue  # as forge_worker, or as the migration does (below)
                 row = org_row(table, org, owner)
                 if table == "organizations":
                     row["name"] = name
@@ -528,11 +574,13 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
                 "chunks", org, owner, knowledge_base_id=bases[org], document_id=documents[org]
             )
             chunks[org] = chunk["id"]
-            insert(worker, "chunks", chunk)
+            insert_chunk(worker, chunk)
             item = org_row("drive_items", org, owner, mount_id=mounts[org])
             items[org] = item["id"]
             insert(worker, "drive_items", item)
             worker.commit()
+    for org in (acme, globex):
+        insert_backfill_state(org, remaining=3)
     yield TwoOrgs(
         acme,
         globex,

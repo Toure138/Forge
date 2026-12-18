@@ -94,7 +94,13 @@ from app.db.context import RequestDb, request_transaction
 from app.drive.tokens import TokenCipher
 from app.services.storage import OriginalStore
 from tests.corpus.drive import generate_corpus as drive_corpus
-from tests.db.conftest import DEFAULT_MODEL_ID, insert, organization_rules, set_context
+from tests.db.conftest import (
+    DEFAULT_MODEL_ID,
+    insert,
+    insert_chunk,
+    organization_rules,
+    set_context,
+)
 from tests.fakes.clock import FakeClock
 from tests.fakes.drive import DOCUMENT, DOCX, SPREADSHEET, XLSX, DriveItem, FakeDrive
 from tests.fakes.embedder import FakeEmbedder
@@ -934,7 +940,7 @@ class World:
                 (org, document),
             )
             for row in rows:
-                insert(conn, "chunks", row)
+                insert_chunk(conn, row)  # with its search terms (spec 007)
             _expect_one(
                 conn.execute(
                     "UPDATE documents SET status = 'indexed', error_reason = NULL,"

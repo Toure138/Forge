@@ -143,6 +143,10 @@ TABLES_ADDED_BY_006 = frozenset(
     }
 )
 
+# Spec 007 (recherche hybride): the state of the backfill of the search terms (migration 0008).
+# The platform changes, not the evaluation tool; no route is added.
+TABLES_ADDED_BY_007 = frozenset({"search_backfill"})
+
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
 # not a direct one and is allowed.
@@ -231,9 +235,10 @@ def test_evaluation_stays_out_of_the_platform() -> None:
     )
 
     names = table_names(tables.metadata)
-    expected_tables = TABLES_AT_END_OF_004 | TABLES_ADDED_BY_006
+    expected_tables = TABLES_AT_END_OF_004 | TABLES_ADDED_BY_006 | TABLES_ADDED_BY_007
     assert names == expected_tables, (
-        "the tables differ from those of the end of spec 004 and of spec 006 (FR-47, AC-45): "
+        "the tables differ from those of the end of spec 004 and of specs 006 and 007 "
+        "(FR-47, AC-45): "
         f"added {sorted(names - expected_tables)}, "
         f"removed {sorted(expected_tables - names)}"
     )

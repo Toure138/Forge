@@ -68,7 +68,10 @@ EXPECTED_TABLES = {
     "drive_connections",
     "drive_authorization_requests",
     "drive_access_checks",
+    # Spec 007 (migration 0008).
+    "search_backfill",
 }
+TABLES_ADDED_BY_0008 = {"search_backfill"}
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
@@ -141,7 +144,9 @@ def base_row(table: str) -> dict[str, Any]:
         },
         "documents": document_row(org, user),
         "ingestion_jobs": org_row("ingestion_jobs", org, user),
-        "chunks": org_row("chunks", org, user),
+        # Spec 007: a passage carries search terms (a literal here: these rows only probe the
+        # constraints of a TEMP copy; the passages of the tests get theirs from the SQL function).
+        "chunks": org_row("chunks", org, user, search_vector="'preav':1"),
         **{
             table: org_row(table, org, user)
             for table in (
@@ -156,6 +161,7 @@ def base_row(table: str) -> dict[str, Any]:
             )
         },
         **{table: personal_row(table, user) for table in PERSONAL_TABLES},
+        "search_backfill": org_row("search_backfill", org, user),
     }
     return rows[table]
 
@@ -838,6 +844,8 @@ CHUNK_CHECKS: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {
         [{"ordinal": -1}, {"token_count": -1}],
     ),
     "text": ([{"text": "x"}], [{"text": ""}]),
+    # Spec 007 (migration 0008): no new passage without search terms.
+    "search_vector": ([{"search_vector": "'contrat':1 'ctr-2024-118'"}], [{"search_vector": None}]),
 }
 
 
@@ -880,6 +888,9 @@ def test_hnsw_cosine_index_exists(
             "btree",
             ["organization_id", "knowledge_base_id"],
         ),
+        # Spec 007 (migration 0008): the search terms, and the passages still without them.
+        ("ix_chunks_search_pending", "btree", ["organization_id"]),
+        ("ix_chunks_search_vector", "gin", ["search_vector"]),
     ]
     assert {name: ops for name, _, _, ops in indexes}["ix_chunks_embedding"] == [
         "vector_cosine_ops"
@@ -1468,7 +1479,9 @@ def test_0006_downgrade_and_upgrade(
 
     alembic_command.downgrade(migrated_db, "0005")
     try:
-        assert public_tables(pg_owner) == (EXPECTED_TABLES - DRIVE_TABLES) | {"alembic_version"}
+        assert public_tables(pg_owner) == (
+            EXPECTED_TABLES - DRIVE_TABLES - TABLES_ADDED_BY_0008
+        ) | {"alembic_version"}
         assert function_source(pg_owner, "app_claim_drive_mount") is None
         old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
         assert "lease_expires_at" in old_claim and "available_at" not in old_claim
@@ -1537,9 +1550,264 @@ def test_0007_downgrade_and_upgrade(
     alembic_command.downgrade(migrated_db, "0006")
     try:
         assert worker_member_access(pg_owner) == ([], [])
-        assert public_tables(pg_owner) == EXPECTED_TABLES | {"alembic_version"}
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0008) | {
+            "alembic_version"
+        }
         pg_owner.rollback()
     finally:
         pg_owner.rollback()
         alembic_command.upgrade(migrated_db, "head")
     assert worker_member_access(pg_owner) == before
+
+
+# --- Spec 007: migration 0008 (1/2: the search terms of the passages) ----------------------------
+
+SEARCH_TERM_FUNCTIONS = {
+    "app_search_vector": "app_search_vector(text,text[],text)",
+    "app_search_query": "app_search_query(text)",
+}
+# The words of each configuration (plan P2): stop words of both languages dropped, accents
+# removed, then the stemmer of the configuration's language; words with digits and numbers kept
+# whole (no stemming); no other token type is indexed.
+WORD_TOKENS = ("asciiword", "hword_asciipart", "hword_part", "word")
+NUMBER_TOKENS = ("hword_numpart", "numhword", "numword", "uint")
+SEARCH_CONFIGURATIONS = {
+    configuration: {
+        **{token: ["forge_stop_fr", "forge_stop_en", "unaccent", stemmer] for token in WORD_TOKENS},
+        **{token: ["unaccent", "simple"] for token in NUMBER_TOKENS},
+    }
+    for configuration, stemmer in (("forge_fr", "french_stem"), ("forge_en", "english_stem"))
+}
+
+
+def search_terms_objects(conn: psycopg.Connection) -> dict[str, Any]:
+    """What migration 0008 (part 1) creates, read from the catalog."""
+    found: dict[str, Any] = {
+        "extension": conn.execute(
+            "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace"
+            " WHERE e.extname = 'unaccent'"
+        ).fetchall(),
+        "dictionaries": conn.execute(
+            "SELECT d.dictname, t.tmplname, d.dictinitoption FROM pg_ts_dict d"
+            " JOIN pg_ts_template t ON t.oid = d.dicttemplate"
+            " WHERE d.dictname IN ('forge_stop_fr', 'forge_stop_en') ORDER BY d.dictname"
+        ).fetchall(),
+        "functions": conn.execute(
+            "SELECT p.oid::regprocedure::text, l.lanname, p.provolatile, p.prosecdef,"
+            " p.proparallel, pg_get_userbyid(p.proowner), p.proconfig,"
+            " has_function_privilege('forge_app', p.oid, 'EXECUTE'),"
+            " has_function_privilege('forge_worker', p.oid, 'EXECUTE')"
+            " FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang"
+            " WHERE p.proname IN ('app_search_vector', 'app_search_query') ORDER BY 1"
+        ).fetchall(),
+        "column": conn.execute(
+            "SELECT format_type(a.atttypid, a.atttypmod), a.attnotnull FROM pg_attribute a"
+            " WHERE a.attrelid = 'chunks'::regclass AND a.attname = 'search_vector'"
+            " AND NOT a.attisdropped"
+        ).fetchall(),
+        "indexes": conn.execute(
+            "SELECT indexname, indexdef FROM pg_indexes"
+            " WHERE tablename = 'chunks' AND indexname LIKE 'ix_chunks_search%%' ORDER BY 1"
+        ).fetchall(),
+        "configurations": {},
+    }
+    for name in SEARCH_CONFIGURATIONS:
+        rows = conn.execute(
+            "SELECT t.alias, array_agg(d.dictname::text ORDER BY m.mapseqno)"
+            " FROM pg_ts_config c JOIN pg_ts_config_map m ON m.mapcfg = c.oid"
+            " JOIN pg_ts_dict d ON d.oid = m.mapdict"
+            " JOIN LATERAL ts_token_type(c.cfgparser) AS t ON t.tokid = m.maptokentype"
+            " WHERE c.cfgname = %s GROUP BY t.alias",
+            (name,),
+        ).fetchall()
+        if rows:
+            found["configurations"][name] = dict(rows)
+    conn.rollback()
+    return found
+
+
+def test_0008_search_terms_schema(migrated_db: AlembicConfig, pg_owner: psycopg.Connection) -> None:
+    """P1, P2, P3, P7 (plan « Migration 0008, partie 1 »): `unaccent`, the two stop-word
+    dictionaries (`simple`, `ACCEPT = false`) and the two configurations; the two functions of the
+    search terms, plain SQL functions of the invoker (STABLE, never SECURITY DEFINER), executable
+    by the API and the worker; `chunks.search_vector tsvector` (nullable: the existing passages
+    are filled by the backfill), its GIN index and the partial index of the passages still
+    without terms. The downgrade to 0007 removes all of it; the upgrade brings it back, the
+    same."""
+    found = search_terms_objects(pg_owner)
+    assert found["extension"] == [("public",)]
+    assert found["dictionaries"] == [
+        ("forge_stop_en", "simple", "stopwords = 'english', accept = 'false'"),
+        ("forge_stop_fr", "simple", "stopwords = 'french', accept = 'false'"),
+    ]
+    assert found["configurations"] == SEARCH_CONFIGURATIONS
+    assert found["functions"] == [
+        (signature, "sql", "s", False, "s", "forge_owner", None, True, True)
+        for signature in sorted(SEARCH_TERM_FUNCTIONS.values())
+    ]
+    assert found["column"] == [("tsvector", False)]
+    assert found["indexes"] == [
+        (
+            "ix_chunks_search_pending",
+            "CREATE INDEX ix_chunks_search_pending ON public.chunks USING btree "
+            "(organization_id) WHERE (search_vector IS NULL)",
+        ),
+        (
+            "ix_chunks_search_vector",
+            "CREATE INDEX ix_chunks_search_vector ON public.chunks USING gin (search_vector)",
+        ),
+    ]
+
+    alembic_command.downgrade(migrated_db, "0007")
+    try:
+        assert search_terms_objects(pg_owner) == {
+            "extension": [],
+            "dictionaries": [],
+            "functions": [],
+            "column": [],
+            "indexes": [],
+            "configurations": {},
+        }
+    finally:
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+    assert search_terms_objects(pg_owner) == found
+
+
+SEARCH_VECTOR_CHECK = "ck_chunks_search_vector"
+
+
+def test_0008_new_passages_must_carry_terms(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_worker: psycopg.Connection,
+) -> None:
+    """FR-18, P7 (`ck_chunks_search_vector`, NOT VALID): a passage written at revision 0007 keeps
+    no terms after the upgrade, and stays (the backfill gives it its terms); but no passage can
+    be inserted, nor any passage updated, without terms."""
+    acme = two_orgs.acme
+    alembic_command.downgrade(migrated_db, "0007")
+    try:
+        legacy = org_row(
+            "chunks",
+            acme,
+            two_orgs.alice,
+            ordinal=1,
+            knowledge_base_id=two_orgs.acme_kb,
+            document_id=two_orgs.acme_document,
+        )
+        set_context(pg_worker, org=acme)
+        insert(pg_worker, "chunks", legacy)  # the columns of 0007
+        pg_worker.commit()  # no lock held by forge_worker while the migration runs
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+
+    constraint = pg_owner.execute(
+        "SELECT pg_get_constraintdef(oid), convalidated FROM pg_constraint"
+        " WHERE conrelid = 'chunks'::regclass AND conname = %s",
+        (SEARCH_VECTOR_CHECK,),
+    ).fetchall()
+    pg_owner.rollback()
+    assert constraint == [("CHECK ((search_vector IS NOT NULL)) NOT VALID", False)]
+
+    set_context(pg_worker, org=acme)
+    terms = pg_worker.execute("SELECT id, search_vector FROM chunks ORDER BY ordinal").fetchall()
+    assert terms == [(two_orgs.acme_chunk, None), (legacy["id"], None)]
+    pg_worker.rollback()
+
+    new = org_row(
+        "chunks",
+        acme,
+        two_orgs.alice,
+        ordinal=2,
+        knowledge_base_id=two_orgs.acme_kb,
+        document_id=two_orgs.acme_document,
+    )
+    set_context(pg_worker, org=acme)
+    with pytest.raises(errors.CheckViolation, match=SEARCH_VECTOR_CHECK):
+        insert(pg_worker, "chunks", new)
+    pg_worker.rollback()
+
+    # The backfill's write gives the legacy passage its terms; taking them back is refused.
+    set_context(pg_worker, org=acme)
+    filled = pg_worker.execute(
+        "UPDATE chunks SET search_vector = app_search_vector(NULL, heading_path, text)"
+        " WHERE id = %s",
+        (legacy["id"],),
+    )
+    assert filled.rowcount == 1
+    pg_worker.commit()
+    set_context(pg_worker, org=acme)
+    with pytest.raises(errors.CheckViolation, match=SEARCH_VECTOR_CHECK):
+        pg_worker.execute("UPDATE chunks SET search_vector = NULL WHERE id = %s", (legacy["id"],))
+    pg_worker.rollback()
+
+
+# --- Spec 007: migration 0008 (2/2: the state of the backfill) ------------------------------------
+
+
+def test_0008_counts_existing_passages_per_organization(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+    pg_worker: psycopg.Connection,
+) -> None:
+    """FR-19, FR-20, P9 (plan « Migration 0008, partie 2 »): the passages written at revision
+    0007 are counted per organization by the upgrade, with FORCE ROW LEVEL SECURITY lifted on
+    `chunks` inside the migration's transaction only: one row per organization with passages,
+    with its exact count and no end date; none for an organization without passages. The
+    downgrade removes the state, its function and its grants."""
+    acme, globex = two_orgs.acme, two_orgs.globex
+    initech = uuid.uuid4()
+    set_context(pg_app, org=initech, user=two_orgs.alice)
+    insert(pg_app, "organizations", org_row("organizations", initech, two_orgs.alice))
+    pg_app.commit()
+
+    alembic_command.downgrade(migrated_db, "0007")
+    try:
+        assert "search_backfill" not in public_tables(pg_owner)
+        assert function_source(pg_owner, "app_search_backfill_status") is None
+        pg_owner.rollback()
+        set_context(pg_worker, org=acme)
+        for ordinal in (1, 2):  # Acme: three passages in all; Globex: one
+            insert(
+                pg_worker,
+                "chunks",
+                org_row(
+                    "chunks",
+                    acme,
+                    two_orgs.alice,
+                    ordinal=ordinal,
+                    knowledge_base_id=two_orgs.acme_kb,
+                    document_id=two_orgs.acme_document,
+                ),
+            )
+        pg_worker.commit()  # no lock held by forge_worker while the migration runs
+    finally:
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+
+    state = pg_worker.execute(
+        "SELECT organization_id, remaining, completed_at FROM app_search_backfill_status()"
+    ).fetchall()
+    pg_worker.rollback()
+    assert state == sorted([(acme, 3, None), (globex, 1, None)])
+    forced = pg_owner.execute(
+        "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class"
+        " WHERE oid IN ('chunks'::regclass, 'search_backfill'::regclass) ORDER BY relname"
+    ).fetchall()
+    pg_owner.rollback()
+    assert forced == [("chunks", True, True), ("search_backfill", True, True)]
+
+
+def test_search_backfill_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """P9: a count never negative; an end date only once nothing is left."""
+    state = TempTable(pg_owner, "search_backfill")
+    for row in ({"remaining": 0}, {"remaining": 5}, {"remaining": 0, "completed_at": NOW}):
+        assert not state.rejects(Exception, row), row
+    for row in ({"remaining": -1}, {"remaining": 2, "completed_at": NOW}):
+        assert state.rejects(errors.CheckViolation, row), row
