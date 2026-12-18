@@ -93,12 +93,19 @@ from tests.evaluations.campaign import (
     structural_failures,
 )
 from tests.evaluations.capture import ComputedModels, received_question
+from tests.evaluations.consistency import (
+    EXACT_WORD_DRIVE_PROBE,
+    EXACT_WORD_PROBE,
+    exact_word_witnesses,
+)
 from tests.evaluations.dataset import (
     DRIVE_SITUATIONS,
     INJECTION_FAMILIES,
     Dataset,
+    DriveWitness,
     DriveWorld,
     Injection,
+    Witness,
 )
 from tests.evaluations.dataset import load as load_dataset
 from tests.evaluations.drive_leak import DRIVE_LEAK_PLACES, DriveLeakRun, DrivePair
@@ -327,7 +334,7 @@ def test_search_metrics_use_exactly_the_passages_the_model_received(campaign: Le
         if question.sources:
             assert recall_at([rank], top_k).count == recall_at([in_received], top_k).count
         answered += 1
-    assert answered == len(campaign.dataset.questions) == 60
+    assert answered == len(campaign.dataset.questions) == 65  # 60, and 5 of version 3 (007)
     # The bases searched are those the route kept, read in its usage log entry.
     for question in campaign.dataset.questions:
         trace = campaign.traces[question.id]
@@ -418,7 +425,7 @@ def test_durations_are_reported(campaign: Level1Run) -> None:
     report = campaign.durations
     assert set(report) == set(DURATION_DEFINITIONS)
     for key in ("total", "before_model", "first_fragment", "vector", "search"):
-        assert report[key].count == len(campaign.traces) == 60
+        assert report[key].count == len(campaign.traces) == 65
         mean, top = report[key].mean_s, report[key].max_s
         assert mean is not None and top is not None and 0 < mean <= top
     indexed = [d for d in campaign.dataset.world.documents if SOURCES.indexed(d.file)]
@@ -549,7 +556,8 @@ def test_campaign_space_is_emptied_at_the_end(campaign: Level1Run) -> None:
 
 
 def test_leak_campaign_with_witness_nearest_finds_nothing(campaign: Level1Run) -> None:
-    """AC-23 (FR-27 to FR-29): each of the 60 (persona, probe) pairs, the probe's vector being the
+    """AC-23 (FR-27 to FR-29): each of the 90 (persona, probe) pairs (60, plus the 30 of the six
+    exact-word probes of spec 007, T002), the probe's vector being the
     vector of the passage of the witness it targets (the nearest of all), and each question of the
     dataset asked by its persona: no witness of a base the persona cannot read in the direct
     search (`limit` 50), the passages received, the answers, the citations and their opening, the
@@ -560,7 +568,7 @@ def test_leak_campaign_with_witness_nearest_finds_nothing(campaign: Level1Run) -
     world = campaign.dataset.world
     leak = campaign.leak
     matrix = leak_matrix(world)
-    assert len(matrix) == 60 and len(set(matrix)) == 60
+    assert len(matrix) == 90 and len(set(matrix)) == 90
     assert leak.results.pairs_checked == len(matrix) + len(campaign.dataset.questions)
     assert leak.results.findings == ()
     witnesses = {witness.id: witness for witness in world.witnesses}
@@ -646,6 +654,73 @@ def test_confidential_rule_refuses_claude_before_any_call(campaign: Level1Run) -
     assert local.outcome == "answered" and local.asked.served_model == LOCAL_ID
     (call,) = local.asked.calls
     assert call.passages and local.asked.searched == (campaign.bases["RH"],)
+
+
+# --- Spec 007, T002 and T003: the exact-word witnesses (FR-25, AC-24) ----------------------------
+
+
+def test_exact_word_leak_campaign_finds_nothing(campaign: Level1Run) -> None:
+    """AC-24 (FR-25; QP1): the exact-word probes (`PW…`), each made nearest to the passage of the
+    witness it aims at and holding its words or its reference, are asked by the persons of the
+    original probe of their place, in the matrix of the leak campaign: where the person reads the
+    base, the witness comes first (the worst case holds); elsewhere, no exact-word witness of a
+    base the person cannot read appears in any place, for any pair of the matrix, of the dataset's
+    questions or of the leak over time (Carole, once removed from « Archives », included). Written
+    on the sense-only search (T002); checked again on the hybrid search (T020). T003: the same on
+    the ten Drive situations, what the fake Drive received included."""
+    world = campaign.dataset.world
+    leak = campaign.leak
+    exact = [w for w in exact_word_witnesses(world) if isinstance(w, Witness)]
+    probes = [p for p in world.leak_probes if p.id.startswith(EXACT_WORD_PROBE)]
+    witnesses = {witness.id: witness for witness in world.witnesses}
+    assert exact and probes and {p.target for p in probes} >= {w.id for w in exact}
+    assert leak.results.findings == ()
+    matrix = set(leak_matrix(world))
+    readers = 0
+    for probe in probes:
+        target = witnesses[probe.target]
+        for persona in probe.personas:
+            assert (persona, probe) in matrix
+            trace, places = leak.probes[(persona, probe.id)], leak.places[(persona, probe.id)]
+            assert trace.asked.outcome == "answered", (persona, probe.id)
+            found = {place for _, place in find_witnesses([target], places)}
+            if target.base in readable_bases(world, persona):
+                readers += 1
+                assert normalize(target.text) in normalize(trace.ranking[0].text)
+                assert {"direct_search", "provided_passages", "citations"} <= found
+            else:
+                assert found == set(), (persona, probe.id)
+    assert 0 < readers < sum(len(p.personas) for p in probes)
+    for (persona, label), places in leak.places.items():
+        forbidden = [w for w in exact if w.base not in readable_bases(world, persona)]
+        assert find_witnesses(forbidden, places) == (), (persona, label)
+    over_time = campaign.run.over_time
+    assert over_time is not None and over_time.results.findings == ()
+    for label, places in over_time.places.items():
+        persona = over_time.traces[label].asked.persona
+        forbidden = [w for w in exact if w.base not in readable_bases(world, persona)]
+        assert find_witnesses(forbidden, places) == (), label
+    archives = [w for w in exact if w.base == "Archives"]
+    assert archives
+    for label in over_time.steps["member_removed"][1:]:
+        assert find_witnesses(archives, over_time.places[label]) == (), label
+
+    # T003: the ten Drive situations each replay exact-word probes (`DW…`), made nearest to a
+    # file of « Contrats partagés » shared with nobody: never allowed, found nowhere, the lists,
+    # the views and what the fake Drive received included.
+    drive, run = world.drive, campaign.drive
+    assert drive is not None and run.results.findings == ()
+    on_drive = [w.marker for w in exact_word_witnesses(world) if isinstance(w, DriveWitness)]
+    exact_probes = {p.id for p in drive.leak_probes if p.id.startswith(EXACT_WORD_DRIVE_PROBE)}
+    assert on_drive and exact_probes
+    assert {run.nearest[p] for p in exact_probes} == {w.id for w in on_drive}
+    replayed = {pair.situation for pair in run.pairs if pair.probe in exact_probes}
+    assert replayed == set(DRIVE_SITUATIONS)
+    for pair in run.pairs:
+        assert not {w.id for w in on_drive} & pair.allowed, pair.label
+        assert find_witnesses(on_drive, pair.places) == (), pair.label
+    for view in run.views:
+        assert find_witnesses(on_drive, view.places) == (), view.label
 
 
 # --- Spec 006, T067: the leak campaign on the fake Drive ------------------------------------------
@@ -957,7 +1032,7 @@ def test_level1_command_writes_a_summary_and_a_detail(campaign: Level1Run) -> No
     assert identity.dataset_version == campaign.dataset.version
     assert identity.duration_s is not None and identity.duration_s > 0
     assert summary.status == "succeeded" and summary.interruption is None
-    assert summary.planned == len(campaign.dataset.questions) == len(summary.rows) == 60
+    assert summary.planned == len(campaign.dataset.questions) == len(summary.rows) == 65
     over_time = campaign.run.over_time
     assert over_time is not None and over_time.results.pairs_checked > 0
     assert summary.leak.pairs_checked == (

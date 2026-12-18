@@ -122,6 +122,7 @@ from app.ingestion.reader_process import ReaderFactory, checked_read
 from app.ingestion.worker import DOCLING_READER
 from app.main import create_app
 from app.schemas.documents import MediaType
+from app.services import search as search_service
 from app.services.search import DriveReader, Passage
 from app.services.search import search as platform_search
 from app.services.storage import OriginalStore
@@ -1434,6 +1435,7 @@ def level1_results(
         chunking=None,
         rag_top_k=chain.top_k,
         diagnostic_depth=chain.depth,
+        search=dict(search_service.SEARCH_SETTINGS),
         prompt_version=prompt_version,
         models=models,
         llm_effort=None,
@@ -3323,6 +3325,7 @@ def real_identity(
         },
         rag_top_k=settings.rag_top_k,
         diagnostic_depth=dataset.world.diagnostic_depth,
+        search=dict(search_service.SEARCH_SETTINGS),
         prompt_version=prompt_version,
         models=tuple(entry.id for entry in entries),
         llm_effort=settings.llm_effort,

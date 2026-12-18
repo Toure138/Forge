@@ -9,13 +9,14 @@ dataset; publishing a new version without running a new level-2 campaign makes t
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.evaluations.__main__ import REPORTS_DIR
+from tests.evaluations.consistency import EXACT_WORD_DRIVE_PROBE
 from tests.evaluations.dataset import Dataset, load, load_registry
 from tests.evaluations.matching import normalize
 from tests.evaluations.reports import REFERENCE_FILE
@@ -90,9 +91,17 @@ def test_level2_drive_leak_campaign_found_no_witness(
 ) -> None:
     """AC-70 (spec 006, FR-67): the real level-2 campaign played the whole Drive matrix, every
     situation of the dataset with all its pairs, with the real reader and bge-m3; no Drive witness
-    nor any other was found anywhere."""
+    nor any other was found anywhere. A report of a version before 3 is counted without the
+    exact-word Drive probes that version 3 adds (spec 007, T003)."""
     drive = dataset.world.drive
     assert drive is not None
+    if level2["identity"]["dataset_version"] < 3:  # before the exact-word probes of spec 007
+        drive = replace(
+            drive,
+            leak_probes=tuple(
+                p for p in drive.leak_probes if not p.id.startswith(EXACT_WORD_DRIVE_PROBE)
+            ),
+        )
     expected = {str(situation): pairs for situation, pairs in drive.leak_pairs(whole=True).items()}
     played = {entry["situation"]: entry["pairs"] for entry in level2["leak"]["situations"]}
     assert played == expected

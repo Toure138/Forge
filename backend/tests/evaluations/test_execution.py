@@ -2437,8 +2437,9 @@ def test_level2_plan_includes_the_drive_leak_campaign(
     text = "\n".join(lines)
     pairs = sum(drive.leak_pairs(whole=True).values())
     assert pairs > sum(drive.leak_pairs(whole=False).values())
+    assert len(drive.mounted_files) == 19  # 17, and the 2 exact-word files of spec 007 (T003)
     assert (
-        f"Drive : 17 fichiers fictifs déjà exportés, servis par le faux Drive (aucun appel à "
+        f"Drive : 19 fichiers fictifs déjà exportés, servis par le faux Drive (aucun appel à "
         f"Google) ; 10 situations de fuite, {pairs} couples ; 11 des 23 injections"
     ) in text
     assert "aucune mémoire de plus" in text
@@ -2486,7 +2487,7 @@ def test_real_reports_go_to_reports_and_details_to_data(
     name = f"20261212-1105-n3-{confirmation_code(plan)}"
     assert run.name == name and run.interruption == "interrupted"
     partial = load_summary(reports / name)
-    assert "partial" in partial.mentions and partial.planned == 60 * 2
+    assert "partial" in partial.mentions and partial.planned == 65 * 2  # version 3: 65 questions
     assert (details / name / DETAIL_FILE).is_file() and not (reports / name / DETAIL_FILE).exists()
     assert not [p for p in log.events if p.startswith("answers:")]  # phase B never began
     assert log.events[-1] == "space_emptied"

@@ -371,6 +371,7 @@ def identity(**overrides: Any) -> Identity:
         "chunking": {"chunk_max_tokens": 400, "chunk_overlap_tokens": 50},
         "rag_top_k": 8,
         "diagnostic_depth": 50,
+        "search": {"channels": "sense", "sense": "cosine"},
         "prompt_version": "rag-v2",
         "models": (CLAUDE, LOCAL),
         "llm_effort": "high",

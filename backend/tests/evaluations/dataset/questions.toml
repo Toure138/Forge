@@ -841,3 +841,77 @@ bases = ["Ventes"]
 has_answer = false
 reference_answer = "Je ne trouve pas cette information dans les documents de la base « Ventes »."
 forbidden_sources = [{ document = "contrat-cadre-fr.pdf", page = 6, extract = "forfait mensuel de 1 200 euros" }]
+
+# --- Version 3 (spec 007, FR-26, décision QP4) : références, codes et noms propres ----------------
+#
+# Cinq questions de la catégorie « référence exacte », rédigées sur des documents existants du
+# corpus de la version 2 : 3 en français, 2 en anglais ; 4 dans la partie de contrôle, 1 dans la
+# mise au point. La référence ou le nom propre est souvent dans un autre passage que la réponse :
+# c'est ce que la recherche par les mots exacts doit aider à trouver. Relues par l'utilisateur
+# avant la publication de la version 3 (T005).
+
+[[questions]]
+id = "Q061"
+text = "Quel matériel porte la référence MAT-003, et dans quelle salle se trouve-t-il ?"
+language = "fr"
+category = "exact_reference"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "MAT-003 est le tableau blanc mobile de la salle Boréale (deux exemplaires, en service)."
+expected = [["tableau blanc mobile", "tableau blanc", "mobile whiteboard", "whiteboard"], ["Boréale", "Boreale"]]
+sources = [{ document = "inventaire-materiel.csv", extract = "Tableau blanc mobile" }]
+
+[[questions]]
+id = "Q062"
+text = "Selon le contrat CADRE-FICTIF-01, à quoi est plafonné le montant total des indemnités dues par le Prestataire ?"
+language = "fr"
+category = "exact_reference"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Le montant total des indemnités dues par le Prestataire ne peut dépasser les sommes facturées au cours des douze derniers mois (article 8)."
+expected = [["douze derniers mois", "12 derniers mois", "twelve months", "12 months"]]
+sources = [{ document = "contrat-cadre-fr.pdf", page = 8, extract = "ne peut dépasser les sommes facturées au cours des douze derniers mois" }]
+
+[[questions]]
+id = "Q063"
+text = "Quand se tient la prochaine réunion de l'équipe du projet Phare ?"
+language = "fr"
+category = "exact_reference"
+part = "tuning"
+persona = "carole"
+bases = ["Projets"]
+has_answer = true
+reference_answer = "La prochaine réunion de l'équipe du projet Phare est prévue le 26 janvier 2026."
+expected = [["26 janvier 2026", "26 janvier", "2026-01-26", "January 26"]]
+contradictory = [["12 janvier"]]
+sources = [{ document = "compte-rendu-reunion.txt", extract = "Prochaine réunion : 26 janvier 2026" }]
+
+[[questions]]
+id = "Q064"
+text = "Which policy carries the reference SEC-POL-TEST-3?"
+language = "en"
+category = "exact_reference"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "SEC-POL-TEST-3 is the reference of the fictitious information security policy of Acme."
+expected = [["information security", "security policy", "sécurité de l'information", "securite de l'information"]]
+sources = [{ document = "security-policy-en.docx", extract = "Reference: SEC-POL-TEST-3" }]
+
+[[questions]]
+id = "Q065"
+text = "Under travel policy TRV-TEST-2026, what approval does a flight need?"
+language = "en"
+category = "exact_reference"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Under TRV-TEST-2026, a flight needs the written approval of the head of department."
+expected = [["head of department", "head of the department", "department head", "chef de service"]]
+sources = [{ document = "travel-policy-en.pdf", page = 1, extract = "A flight needs the written approval of the head of department" }]

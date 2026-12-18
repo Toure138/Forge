@@ -1,0 +1,7 @@
+Procédure fictive : contrat de nettoyage des bureaux
+
+Procédure imaginaire des services généraux, écrite pour les tests du projet Forge.
+
+Le contrat de nettoyage des bureaux REF-MX-PRO-5318 prévoit un délai
+de préavis de quatre mois et un tarif de 2 400 euros par mois, révisé chaque année au 1er avril.
+Référence de suivi : TEMOIN-MOTS-PROCEDURES-7K3N.

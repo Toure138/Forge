@@ -189,6 +189,8 @@ class Identity:
     chunking: Mapping[str, int] | None  # the CHUNK_* settings
     rag_top_k: int | None
     diagnostic_depth: int | None
+    # `app.services.search.SEARCH_SETTINGS` read when the campaign runs (spec 007, FR-6, AC-25)
+    search: Mapping[str, str | int] | None
     prompt_version: str | None  # RAG_PROMPT_VERSION read when the campaign runs
     models: tuple[str, ...] | None  # catalog ids; none at level 2 (no chat model)
     llm_effort: str | None
@@ -210,7 +212,9 @@ class Identity:
             value = getattr(self, item.name)
             if item.name in OPTIONAL_IDENTITY_FIELDS:
                 continue
-            empty = value is None or value == "" or (item.name == "chunking" and not value)
+            empty = (
+                value is None or value == "" or (item.name in ("chunking", "search") and not value)
+            )
             if empty or (item.name == "models" and not value and self.level != 2):
                 names.append(item.name)
         return tuple(names)
@@ -230,8 +234,11 @@ class Identity:
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> "Identity":
-        """A missing key reads as None: the identity is then incomplete."""
+        """A missing key reads as None: the identity is then incomplete. A summary written before
+        spec 007 has no `search` key: it reads as the sense-only search it measured."""
         values: dict[str, Any] = {item.name: data.get(item.name) for item in fields(cls)}
+        if "search" not in data:
+            values["search"] = dict(LEGACY_SEARCH)
         if values["estimated_cost"] is not None:
             values["estimated_cost"] = Cost(**values["estimated_cost"])
         if values["models"] is not None:
@@ -240,6 +247,10 @@ class Identity:
 
 
 OPTIONAL_IDENTITY_FIELDS: Final = frozenset({"reference_run", "actual_cost"})
+
+# The search of every report written before spec 007 (no `search` key in its identity): the
+# sense-only search of spec 004. A constant of the tool, never read in `app/`, which changes.
+LEGACY_SEARCH: Final[Mapping[str, str | int]] = {"channels": "sense", "sense": "cosine"}
 
 IDENTITY_LABELS: Final[Mapping[str, str]] = {
     "dataset_version": "Version du jeu",
@@ -255,6 +266,7 @@ IDENTITY_LABELS: Final[Mapping[str, str]] = {
     "chunking": "Découpage",
     "rag_top_k": "Passages fournis au modèle (RAG_TOP_K)",
     "diagnostic_depth": "Profondeur de diagnostic",
+    "search": "Recherche",
     "prompt_version": "Prompt de l'agent RAG",
     "models": "Modèles",
     "llm_effort": "LLM_EFFORT",
@@ -2367,6 +2379,8 @@ def _identity_value(name: str, value: Any, identity: Mapping[str, Any]) -> str:
         return "versionné" if value else "code non versionné"
     if name == "chunking":
         return ", ".join(f"{key} = {number}" for key, number in sorted(value.items()))
+    if name == "search":
+        return ", ".join(f"{key} = {setting}" for key, setting in value.items())
     if name == "models":
         return ", ".join(value) if value else "aucun (niveau 2)"
     if name == "estimated_cost":
@@ -2404,7 +2418,8 @@ def render_markdown(data: Mapping[str, Any]) -> str:
         ]
     lines += ["## Fiche d'identité", ""]
     for name, label in IDENTITY_LABELS.items():
-        lines.append(f"- {label} : {_identity_value(name, identity.get(name), identity)}")
+        value = identity.get(name, LEGACY_SEARCH if name == "search" else None)
+        lines.append(f"- {label} : {_identity_value(name, value, identity)}")
 
     lines += [
         "",

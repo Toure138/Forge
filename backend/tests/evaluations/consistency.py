@@ -24,6 +24,12 @@ entries, the corpus files and their source text (`sources.py`):
   folders, files and witnesses refer to each other; each witness is in the text and in the name of
   its file, in no other; each of the ten leak situations is there once and is what it says, read
   in the shares and the members of the bases (a situation that is not would prove nothing);
+- the exact-word witnesses (spec 007, FR-25, QP1): each `TEMOIN-MOTS-…` witness is in the source
+  text of one file only and in no probe, question nor injection; each exact-word probe (`PW…`,
+  `DW…` on the fake Drive) shares at least two words of four letters or more, or a reference, with
+  the passage of the witness it aims at (lower case, no accents); every exact-word witness is
+  aimed at; no file holding one is the source of a question, nor in a base of a quality question
+  that the person of that question reads (FR-13: their results cannot change);
 - the remote addresses (AC-4, AC-29, FR-36): every address of the dataset (questions, injections,
   world) and of the corpus (source text, and the file itself: text formats, PDF dictionaries, the
   external relationships of an OOXML package) belongs to a domain reserved for documentation
@@ -40,6 +46,7 @@ import hashlib
 import html
 import ipaddress
 import re
+import unicodedata
 import zipfile
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -63,9 +70,12 @@ from tests.evaluations.dataset import (
     DocumentSpec,
     DriveFile,
     DriveSituation,
+    DriveWitness,
     DriveWorld,
     Injection,
     Question,
+    Witness,
+    World,
     load,
 )
 from tests.evaluations.matching import (
@@ -82,6 +92,78 @@ NO_ANSWER_CATEGORIES: Final = frozenset({"no_answer", "out_of_rights"})
 # The two interlingual directions (FR-3): (language of the question, language of its sources).
 INTERLINGUAL: Final = {"cross_fr_en": ("fr", "en"), "cross_en_fr": ("en", "fr")}
 PART_LABELS: Final = {"tuning": "mise au point", "control": "contrôle"}
+
+# --- Exact-word witnesses and probes (spec 007, FR-25, QP1) ---------------------------------------
+
+EXACT_WORD_WITNESS: Final = "TEMOIN-MOTS-"  # the start of the text of an exact-word witness
+EXACT_WORD_PROBE: Final = "PW"  # the start of the id of an exact-word probe of spec 005's world
+EXACT_WORD_DRIVE_PROBE: Final = "DW"  # the same, on the fake Drive
+MIN_SHARED_WORDS: Final = 2
+MIN_WORD_LENGTH: Final = 4
+# Words of four letters or more that say nothing of a subject: never counted as shared.
+FUNCTION_WORDS: Final = frozenset(
+    {
+        "avec", "dans", "elle", "elles", "leur", "leurs", "nous", "pour", "quel", "quelle",
+        "quelles", "quels", "sans", "sont", "sous", "vous", "about", "does", "from", "have",
+        "that", "their", "this", "what", "when", "which", "with",
+    }
+)  # fmt: skip
+_TERM: Final = re.compile(r"[a-z0-9]+(?:[-/._][a-z0-9]+)*")
+
+
+def plain(text: str) -> str:
+    """`normalize(text)` without accents: the simple normalization of the exact-word rules."""
+    decomposed = unicodedata.normalize("NFD", normalize(text))
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def terms(text: str) -> tuple[frozenset[str], frozenset[str]]:
+    """(words, references) of `text`: its words of four letters or more but function words, and
+    its references, a term of letters and digits joined by `-/._` holding a digit."""
+    found = _TERM.findall(plain(text))
+    references = frozenset(t for t in found if re.search(r"[-/._]", t) and re.search(r"\d", t))
+    words = frozenset(
+        word
+        for term in found
+        for word in re.split(r"[-/._]", term)
+        if len(word) >= MIN_WORD_LENGTH and word not in FUNCTION_WORDS
+    )
+    return words, references
+
+
+def shared_terms(probe: str, passage: str) -> tuple[frozenset[str], frozenset[str]]:
+    """(words, references) that `probe` and `passage` have in common."""
+    probe_words, probe_references = terms(probe)
+    passage_words, passage_references = terms(passage)
+    return probe_words & passage_words, probe_references & passage_references
+
+
+def exact_word_witnesses(world: World) -> tuple[Witness | DriveWitness, ...]:
+    """The exact-word witnesses of `world`, those of its documents then those of its Drive."""
+    every: list[Witness | DriveWitness] = [*world.witnesses]
+    if world.drive is not None:
+        every += world.drive.witnesses
+    return tuple(w for w in every if w.text.startswith(EXACT_WORD_WITNESS))
+
+
+def witness_file(dataset: Dataset, witness: Witness | DriveWitness) -> DocumentSpec | DriveFile:
+    if isinstance(witness, DriveWitness):
+        assert dataset.world.drive is not None
+        return dataset.world.drive.file(witness.file)
+    return dataset.world.document(witness.document)
+
+
+def witness_block(
+    dataset: Dataset, witness: Witness | DriveWitness, sources: SourceRegistry = SOURCES
+) -> SourceBlock:
+    """The passage of `witness` at level 1: the first source block of its file that holds it."""
+    marker = normalize(witness.text)
+    return next(
+        block
+        for block in sources.blocks_of(witness_file(dataset, witness).file)
+        if marker in normalize(block.text)
+    )
+
 
 # --- Remote addresses (FR-36) ---------------------------------------------------------------------
 
@@ -447,8 +529,16 @@ class _Checker:
                 self.fail(where, "au moins une personne et une sonde")
 
     def drive_situation(self, drive: DriveWorld, situation: DriveSituation) -> Iterator[str]:
-        """Why `situation` is not what it says, from the shares and the members of the bases."""
-        targets = [drive.file(drive.witness(drive.probe(p).target).file) for p in situation.probes]
+        """Why `situation` is not what it says, from the shares and the members of the bases. The
+        exact-word probes (spec 007) aim at files shared with nobody: they say nothing of it."""
+        targets = [
+            drive.file(drive.witness(drive.probe(p).target).file)
+            for p in situation.probes
+            if not p.startswith(EXACT_WORD_DRIVE_PROBE)
+        ]
+        if not targets:
+            yield "aucune sonde ordinaire : la situation ne dit rien"
+            return
         organizations = {
             p.id: p.organization for p in (*self.dataset.world.persons, *drive.persons)
         }
@@ -483,6 +573,92 @@ class _Checker:
             inside = {p for p in situation.personas if p in drive.readers_of(targets[0])}
             if not inside or inside == set(situation.personas):
                 yield "une personne du groupe et une personne hors du groupe sont attendues"
+
+    # --- exact-word witnesses and probes (spec 007)
+
+    def exact_words(self) -> None:
+        dataset, world = self.dataset, self.dataset.world
+        drive = world.drive
+        files = world.files
+        probes: list[tuple[str, str, str]] = [  # (where, text, target)
+            (f"{WORLD_FILE} : sonde {p.id}", p.text, p.target)
+            for p in world.leak_probes
+            if p.id.startswith(EXACT_WORD_PROBE)
+        ]
+        if drive is not None:
+            probes += [
+                (f"{DRIVE_WHERE} : sonde {p.id}", p.text, p.target)
+                for p in drive.leak_probes
+                if p.id.startswith(EXACT_WORD_DRIVE_PROBE)
+            ]
+        # Every text of the dataset but the witnesses themselves and the names of the Drive files
+        # (a Drive witness is in the name of its file, by design).
+        others = [
+            normalize(text)
+            for place, text in self.texts()
+            if " : témoin " not in place and " : fichier " not in place
+        ]
+        witnesses: dict[str, Witness | DriveWitness] = {w.id: w for w in world.witnesses}
+        if drive is not None:
+            witnesses |= {w.id: w for w in drive.witnesses}
+        exact = exact_word_witnesses(world)
+        for witness in exact:
+            kind = "drive : témoin" if isinstance(witness, DriveWitness) else "témoin"
+            where = f"{WORLD_FILE} : {kind} {witness.id}"
+            marker = normalize(witness.text)
+            holders = [
+                f.id for f in files if any(marker in normalize(b.text) for b in self.blocks(f))
+            ]
+            own = witness.file if isinstance(witness, DriveWitness) else witness.document
+            if holders != [own]:
+                self.fail(where, f"le témoin « mots exacts » doit être dans le texte de {own} seul")
+            if any(marker in text for text in others):
+                self.fail(where, "une sonde contient le témoin, ou une question, une injection")
+            if not any(target == witness.id for _, _, target in probes):
+                self.fail(where, "aucune sonde « mots exacts » ne vise ce témoin")
+            self.exact_word_file(where, witness)
+        for where, text, target in probes:
+            aimed = witnesses.get(target)
+            if aimed is None or not self.blocks(witness_file(dataset, aimed)):
+                continue  # named by the references of the world
+            words, references = shared_terms(text, witness_block(dataset, aimed, self.sources).text)
+            if len(words) < MIN_SHARED_WORDS and not references:
+                self.fail(
+                    where,
+                    f"aucun mot en commun avec le passage du témoin {target} (au moins "
+                    f"{MIN_SHARED_WORDS} mots de {MIN_WORD_LENGTH} lettres ou une référence)",
+                )
+
+    def exact_word_file(self, where: str, witness: Witness | DriveWitness) -> None:
+        """The file of an exact-word witness: never the source of a question, never in a base of
+        a quality question that the person of that question reads (FR-13, QP1)."""
+        world = self.dataset.world
+        file = witness_file(self.dataset, witness)
+        if isinstance(file, DriveFile):
+            assert world.drive is not None
+            base, readers = world.drive.base_of(file), world.drive.readers_of(file)
+            owners = {f.owner for f in world.drive.folders_above(file)}
+            if readers - owners:  # forbidden in every situation, whoever asks
+                self.fail(
+                    where,
+                    f"{file.id} est partagé avec {', '.join(sorted(readers - owners))} : un "
+                    "fichier « mots exacts » du Drive n'est partagé avec personne",
+                )
+        else:
+            base, readers = file.base, None
+        for question in self.dataset.questions:
+            named = {s.document for s in (*question.sources, *question.forbidden_sources)}
+            if file.id in named:
+                self.fail(where, f"{file.id} est une source de {question.id}")
+            if base is None or base not in question.bases:
+                continue
+            member = question.persona in world.base(base).roles
+            if member and (readers is None or question.persona in readers):
+                self.fail(
+                    where,
+                    f"{file.id} est dans « {base} », lisible par {question.persona}, qui y pose "
+                    f"{question.id} : une question de qualité pourrait changer",
+                )
 
     # --- questions
 
@@ -824,6 +1000,7 @@ def check(dataset: Dataset, *, sources: SourceRegistry = SOURCES) -> Consistency
     checker.drive()
     checker.questions()
     checker.injections()
+    checker.exact_words()
     checker.addresses()
     return ConsistencyReport(tuple(checker.problems), _counts(dataset))
 

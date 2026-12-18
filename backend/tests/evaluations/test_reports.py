@@ -1099,7 +1099,9 @@ def test_drive_version_compares_with_reference_on_common_questions() -> None:
 
     comparison = compare(first, b, registry, reference=reference)
     assert not comparison.same_version and comparison.common is not None
-    assert comparison.common == tuple(q.id for q in real.questions)
+    version_1 = registry.version(1)  # spec 007: the current version adds questions (T004)
+    assert version_1 is not None
+    assert comparison.common == tuple(q.id for q in version_1.questions)
     assert len(comparison.common) == 60
     assert comparison.alerts == comparison.gained == comparison.lost == ()
     assert "60 questions communes" in " ".join(comparison.warnings)
@@ -1360,3 +1362,118 @@ def test_cost_command_records_the_actual_cost_given_by_the_user(
 
     code, output = command("cost", "20261211-1100-n3-WXYZ", "1", reports=reports, details=details)
     assert code == 1 and "20261211-1100-n3-WXYZ" in output
+
+
+# --- Spec 007, T001: the « Recherche » field of the identity (AC-25; FR-6, FR-27) -----------------
+
+SENSE_ONLY: dict[str, str | int] = {"channels": "sense", "sense": "cosine"}
+HYBRID: dict[str, str | int] = {
+    "channels": "sense+words",
+    "sense": "cosine-exact",
+    "words": "postgres-fts/forge-fts-v1",
+    "word_rank": "ts_rank/1",
+    "fusion": "rrf",
+    "rrf_k": 60,
+    "depth": 50,
+}
+
+
+def test_identity_carries_search_settings(dataset: Dataset, tmp_path: Path) -> None:
+    """AC-25: the search settings are written in the identity, read back as written, and labelled
+    « Recherche » in the Markdown summary."""
+    results = synthetic.campaign(dataset, identity=synthetic.identity(search=HYBRID))
+    data, markdown = written(build_summary(results), tmp_path)
+    assert data["identity"]["search"] == HYBRID
+    assert load_summary(tmp_path).identity.search == HYBRID
+    assert IDENTITY_LABELS["search"] == "Recherche"
+    assert "- Recherche : channels = sense+words, sense = cosine-exact, " in markdown
+    assert "rrf_k = 60, depth = 50" in markdown
+
+    incomplete = synthetic.identity(search=None)
+    assert incomplete.missing() == ("search",)
+
+
+def test_comparison_flags_search_settings(dataset: Dataset) -> None:
+    """AC-25 (FR-27): a sense-only report against a hybrid one: the search settings are a
+    difference of configuration, named in the comparison."""
+    a = one_model(dataset, identity={"search": SENSE_ONLY})
+    b = one_model(dataset, identity={"search": HYBRID})
+    comparison = compare(a, b, Registry())
+    assert comparison.identity_differences == (("search", SENSE_ONLY, HYBRID),)
+    assert "- search : " in render_comparison(comparison)
+    assert compare(a, a, Registry()).identity_differences == ()
+
+
+def test_legacy_reports_read_as_sense_only() -> None:
+    """A summary written before spec 007 (no `search` key) reads as the sense-only search and stays
+    complete: the recorded reference and the versioned summaries remain usable as reference and as
+    terms of a comparison."""
+    summaries = [
+        path.parent
+        for path in sorted(REPORTS_DIR.glob(f"*/{SUMMARY_FILE}"))
+        if "search" not in json.loads(path.read_text(encoding="utf-8"))["identity"]
+    ]
+    assert summaries, "no summary written before spec 007"
+    for directory in summaries:
+        summary = load_summary(directory)
+        assert summary.identity.search == SENSE_ONLY, directory.name
+        assert summary.identity.missing() == (), directory.name
+        assert "- Recherche : channels = sense, sense = cosine" in render_markdown(
+            summary.to_json()
+        )
+        data = json.loads((directory / SUMMARY_FILE).read_text(encoding="utf-8"))
+        assert "- Recherche : channels = sense, sense = cosine" in render_markdown(data)
+
+    reference = load_reference(REPORTS_DIR)
+    for run in (reference.first, reference.second):
+        assert run.identity.search == SENSE_ONLY and run.identity.missing() == ()
+    later = replace(reference.first, identity=replace(reference.first.identity, search=SENSE_ONLY))
+    comparison = compare(reference.first, later, Registry())
+    assert comparison.identity_differences == ()
+
+
+# --- Spec 007, T004: version 3 against the reference (AC-26; FR-26) -------------------------------
+
+
+def test_version_3_compares_with_reference_on_common_questions() -> None:
+    """AC-26: a report of version 3 (published here in memory only) against the recorded reference
+    of spec 005: the comparison holds the 60 questions of version 1 that version 3 keeps unchanged;
+    the five questions it adds (`Q061` to `Q065`), failed here on purpose, and its exact-word
+    witnesses give no non-regression alert, nor a question gained or lost."""
+    real = load()
+    registry = load_registry()
+    assert real.version == 3
+    fingerprint = dataset_fingerprint(real, registry)
+    if registry.version(real.version) is None:  # only the user publishes it, in the file
+        later = published_version(real, fingerprint, "2026-12-18")
+        registry = replace(registry, versions=(*registry.versions, later))
+    reference = load_reference(REPORTS_DIR)
+    first = reference.first
+    added = [q.id for q in real.questions if q.id not in {r.question for r in first.rows}]
+    assert added == ["Q061", "Q062", "Q063", "Q064", "Q065"]
+
+    identity = replace(
+        first.identity, dataset_version=real.version, dataset_fingerprint=fingerprint, level=1
+    )
+    failed = tuple(
+        replace(row, question=question, rule_verdict="wrong", human_verdict=None, rank_passage=None)
+        for question in added
+        for row in first.rows
+        if row.question == "Q009"  # an « exact reference » question of version 1, for its form
+    )
+    groups = tuple(
+        replace(group, questions=(*group.questions, *added)) if group.kind == "global" else group
+        for group in first.groups
+    )
+    b = replace(first, identity=identity, rows=(*first.rows, *failed), groups=groups)
+    b = Summary.from_json(json.loads(json.dumps(b.to_json(), ensure_ascii=False)))
+
+    comparison = compare(first, b, registry, reference=reference)
+    assert not comparison.same_version and comparison.common is not None
+    version_1 = registry.version(1)
+    assert version_1 is not None
+    assert comparison.common == tuple(q.id for q in version_1.questions)
+    assert len(comparison.common) == 60 and not set(added) & set(comparison.common)
+    assert comparison.alerts == comparison.gained == comparison.lost == ()
+    assert "60 questions communes" in " ".join(comparison.warnings)
+    assert ("level", 3, 1) in comparison.identity_differences

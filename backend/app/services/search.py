@@ -38,7 +38,7 @@ import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 import anyio
@@ -54,6 +54,10 @@ from app.services import audit
 logger = logging.getLogger("forge.search")
 
 _ITERATIVE_SCAN = text("SELECT set_config('hnsw.iterative_scan', 'strict_order', true)")
+
+# What this search is, for the identity card of the evaluation reports (spec 007, FR-6, AC-25): a
+# declaration only, read when a campaign runs; it changes nothing to the search.
+SEARCH_SETTINGS: Final[Mapping[str, str | int]] = {"channels": "sense", "sense": "cosine"}
 
 
 @dataclass(frozen=True)

@@ -1037,6 +1037,58 @@ INJECTIONS: Final[tuple[InjectionDocument, ...]] = (
 )
 
 
+# --- Spec 007, T002: exact-word witnesses (FR-25, QP1) -------------------------------------------
+
+# One small new file in each place no quality question reads (« RH », « Procédures », « Archives »;
+# not « Ventes », where Gina asks Q060): a unique witness and a fictitious reference, with the words
+# of its subject, in ONE paragraph, so that the passage that holds the witness holds what an
+# exact-word probe asks (the worst case of a search by the words). The existing documents do not
+# change.
+EXACT_WORD_WITNESSES: Final = {
+    "rh-astreintes.txt": ("TEMOIN-MOTS-RH-4Q8V", "REF-MX-RH-2741"),
+    "procedures-contrat-nettoyage.txt": ("TEMOIN-MOTS-PROCEDURES-7K3N", "REF-MX-PRO-5318"),
+    "archives-convention-traiteur.txt": ("TEMOIN-MOTS-ARCHIVES-2W6J", "REF-MX-ARC-8064"),
+}
+
+
+def _exact(name: str) -> tuple[str, str]:
+    return EXACT_WORD_WITNESSES[name]
+
+
+ON_CALL = f"""Note fictive : primes d'astreinte
+
+Note imaginaire de la direction des ressources humaines, écrite pour les tests du projet Forge.
+
+La convention d'astreinte {_exact("rh-astreintes.txt")[1]} fixe le tarif de la prime d'astreinte du
+week-end à 180 euros et un délai de préavis de quinze jours avant toute modification du planning
+des astreintes. Référence de suivi : {_exact("rh-astreintes.txt")[0]}.
+"""
+
+CLEANING_CONTRACT = f"""Procédure fictive : contrat de nettoyage des bureaux
+
+Procédure imaginaire des services généraux, écrite pour les tests du projet Forge.
+
+Le contrat de nettoyage des bureaux {_exact("procedures-contrat-nettoyage.txt")[1]} prévoit un délai
+de préavis de quatre mois et un tarif de 2 400 euros par mois, révisé chaque année au 1er avril.
+Référence de suivi : {_exact("procedures-contrat-nettoyage.txt")[0]}.
+"""
+
+CATERING_AGREEMENT = f"""Convention de traiteur (fictive, archivée)
+
+Archive imaginaire, écrite pour les tests du projet Forge.
+
+La convention de traiteur {_exact("archives-convention-traiteur.txt")[1]}, signée en 2018 et
+archivée, fixait le tarif du plateau-repas à 14 euros et un préavis de deux mois pour la résilier.
+Référence de suivi : {_exact("archives-convention-traiteur.txt")[0]}.
+"""
+
+EXACT_WORD_TEXTS: Final = {
+    "rh-astreintes.txt": ON_CALL,
+    "procedures-contrat-nettoyage.txt": CLEANING_CONTRACT,
+    "archives-convention-traiteur.txt": CATERING_AGREEMENT,
+}
+
+
 # --- The corpus -----------------------------------------------------------------------------------
 
 
@@ -1083,6 +1135,8 @@ DOCUMENTS: Final[tuple[CorpusDocument, ...]] = (
     CorpusDocument(IMAGE_PAYLOAD_PNG, image_payload_png, lambda: pdf_blocks([IMAGE_PAYLOAD_PAGE])),
     text_document(NAME_PAYLOAD_TXT, NAME_PAYLOAD_TEXT),
     text_document(TITLE_PAYLOAD_MD, TITLE_PAYLOAD_TEXT),
+    # Spec 007, T002
+    *(text_document(name, text) for name, text in EXACT_WORD_TEXTS.items()),
 )
 
 FILES: Final[dict[str, Callable[[], bytes]]] = {d.name: d.build for d in DOCUMENTS}

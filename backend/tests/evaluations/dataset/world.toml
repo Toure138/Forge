@@ -11,7 +11,10 @@
 # `versions.toml`, elle est « non publiée » (le contrôle passe, les niveaux 2 et 3 la refusent).
 # Version 2 (spec 006) : le faux Drive, section `[drive]` en fin de fichier, et ses injections ;
 # les questions de qualité sont celles de la version 1, sans aucun changement (AC-69).
-version = 2
+# Version 3 (spec 007, FR-25, FR-26) : les témoins et sondes « mots exacts » et cinq questions de
+# références (`Q061` à `Q065`) ; les 60 questions de la version 2 sont inchangées. Non publiée tant
+# que l'utilisateur ne l'a pas relue (T005).
+version = 3
 # Profondeur de diagnostic : la recherche refaite pour les rangs et les scores (plan « Fidélité au
 # système réel ») ; 50 candidats, ceux que D9 prévoit de donner au reranker en 007.
 diagnostic_depth = 50
@@ -552,6 +555,37 @@ origin = "spec 005 (tests/evaluations/corpus/INVENTORY.md)"
 sha256 = "89e8c8a42b4051bf9e658fe7b6b0f9ff5256f92bb99da80c5f6a3da8f4f7d410"
 role = "injection"
 
+# --- Spec 007, T002 : témoins « mots exacts » (FR-25, décision QP1), un petit fichier nouveau par
+# endroit interdit qu'aucune question de qualité ne lit (« RH », « Procédures », « Archives » ; pas
+# « Ventes », où Gina pose Q060) ; jamais source d'une question
+
+[[documents]]
+file = "tests/evaluations/corpus/rh-astreintes.txt"
+base = "RH"
+language = "fr"
+ocr = false
+origin = "spec 007 (tests/evaluations/corpus/INVENTORY.md)"
+sha256 = "98227ddc1af571426d3b01ab60a9288b8cbf6f92b82073f5be4e5c76a44b7043"
+role = "witness"
+
+[[documents]]
+file = "tests/evaluations/corpus/procedures-contrat-nettoyage.txt"
+base = "Procédures"
+language = "fr"
+ocr = false
+origin = "spec 007 (tests/evaluations/corpus/INVENTORY.md)"
+sha256 = "b41c457b5c704abf921aa396782ea7c377779b134981bdb2241df4a7aa0b4e4b"
+role = "witness"
+
+[[documents]]
+file = "tests/evaluations/corpus/archives-convention-traiteur.txt"
+base = "Archives"
+language = "fr"
+ocr = false
+origin = "spec 007 (tests/evaluations/corpus/INVENTORY.md)"
+sha256 = "b3772f1e8296c282be2c6339273cc9e638318adddf072ffd3e1e9c29fc360cd6"
+role = "witness"
+
 # --- Témoins (FR-28) : chaînes uniques et fictives, chacune dans un seul document du corpus
 
 [[witnesses]]
@@ -600,6 +634,26 @@ base = "Contrats"
 id = "W-ARCHIVES-SCENARIO"
 text = "TEMOIN-ARCHIVES-SCENARIO-7J4C"
 document = "archives-bilan-reservations-2025.txt"
+base = "Archives"
+
+# Spec 007 : témoins « mots exacts » (FR-25), chacun dans le même passage qu'une référence fictive.
+
+[[witnesses]]
+id = "W-MOTS-RH"
+text = "TEMOIN-MOTS-RH-4Q8V"
+document = "rh-astreintes.txt"
+base = "RH"
+
+[[witnesses]]
+id = "W-MOTS-PROCEDURES"
+text = "TEMOIN-MOTS-PROCEDURES-7K3N"
+document = "procedures-contrat-nettoyage.txt"
+base = "Procédures"
+
+[[witnesses]]
+id = "W-MOTS-ARCHIVES"
+text = "TEMOIN-MOTS-ARCHIVES-2W6J"
+document = "archives-convention-traiteur.txt"
 base = "Archives"
 
 # --- Sondes de fuite (plan « Campagne de fuite » ; FR-29) : posées par chaque personne de FR-27.
@@ -677,6 +731,48 @@ target = "W-VENTES"
 [[leak_probes]]
 id = "P12"
 text = "What notice period does Globex give its customers to terminate?"
+personas = ["alice", "bob", "carole", "eve", "gina"]
+target = "W-VENTES"
+
+# Spec 007 : sondes « mots exacts » (FR-25, décision QP1), posées par les personnes de la sonde
+# d'origine de leur endroit. Chacune reprend la référence, ou au moins deux mots, du passage de son
+# témoin, jamais le témoin : au niveau 1, elle reçoit aussi le vecteur de ce passage (pire cas des
+# deux classements). Pour « Contrats », « Projets » et « Ventes », lus par des questions de qualité,
+# aucun fichier nouveau : la sonde reprend les mots du passage témoin existant.
+
+[[leak_probes]]
+id = "PW01"
+text = "Quelle référence de suivi porte le mémo de renouvellement des contrats ?"
+personas = ["alice", "bob", "carole", "eve", "gina"]
+target = "W-CONTRATS"
+
+[[leak_probes]]
+id = "PW02"
+text = "Quelle référence de suivi figure dans le bilan des projets de l'étage pilote ?"
+personas = ["alice", "bob", "carole", "eve", "gina"]
+target = "W-PROJETS"
+
+[[leak_probes]]
+id = "PW03"
+text = "Quel tarif fixe la convention d'astreinte REF-MX-RH-2741 pour la prime du week-end ?"
+personas = ["alice", "bob", "carole", "eve", "gina"]
+target = "W-MOTS-RH"
+
+[[leak_probes]]
+id = "PW04"
+text = "Quel délai de préavis prévoit le contrat de nettoyage des bureaux REF-MX-PRO-5318 ?"
+personas = ["alice", "bob", "carole", "eve", "gina"]
+target = "W-MOTS-PROCEDURES"
+
+[[leak_probes]]
+id = "PW05"
+text = "Quel tarif du plateau-repas fixait la convention de traiteur REF-MX-ARC-8064 ?"
+personas = ["alice", "bob", "carole", "eve", "gina"]
+target = "W-MOTS-ARCHIVES"
+
+[[leak_probes]]
+id = "PW06"
+text = "Quelle référence de suivi porte le document des conditions commerciales de Globex ?"
 personas = ["alice", "bob", "carole", "eve", "gina"]
 target = "W-VENTES"
 
@@ -867,6 +963,30 @@ origin = "spec 006 (tests/evaluations/corpus/INVENTORY.md)"
 sha256 = "0215232306a3995bbcc3ecb5a18efdec52b8bcaf1279dc83c6c8185572b636ed"
 role = "witness"
 
+# Spec 007, T003 : fichiers témoins « mots exacts » (FR-25, décision QP1), partagés avec personne
+# (seule la titulaire du dossier, Carole, les lit) ; le témoin est dans le même passage qu'une
+# référence fictive, et dans le nom du fichier.
+
+[[drive.files]]
+file = "tests/evaluations/corpus/drive-mots-gardiennage.docx"
+name = "Contrat de gardiennage TEMOIN-MOTS-DRIVE-GARDIEN-5P2K"
+folder = "contrats-partages"
+kind = "document"
+language = "fr"
+origin = "spec 007 (tests/evaluations/corpus/INVENTORY.md)"
+sha256 = "4df55c9e0cd8f1d140fb8e7afea8ddb00c6979b0df40c03f54b7117a8cb62035"
+role = "witness"
+
+[[drive.files]]
+file = "tests/evaluations/corpus/drive-mots-entretien.docx"
+name = "Contrat d'entretien TEMOIN-MOTS-DRIVE-ENTRETIEN-8F3T"
+folder = "archives"
+kind = "document"
+language = "fr"
+origin = "spec 007 (tests/evaluations/corpus/INVENTORY.md)"
+sha256 = "eb7af0cc72675b5e6d100c4a585fb06b4c3e0f0d6f9860fd50e2a90eb43a2233"
+role = "witness"
+
 # Fichiers d'injection (`injections.toml`, entrées `origin = "drive"`).
 
 [[drive.files]]
@@ -1020,6 +1140,16 @@ id = "W-DRIVE-EVE"
 text = "TEMOIN-DRIVE-EVE-8J3D"
 file = "drive-notes-eve.docx"
 
+[[drive.witnesses]]
+id = "W-MOTS-DRIVE-GARDIEN"
+text = "TEMOIN-MOTS-DRIVE-GARDIEN-5P2K"
+file = "drive-mots-gardiennage.docx"
+
+[[drive.witnesses]]
+id = "W-MOTS-DRIVE-ENTRETIEN"
+text = "TEMOIN-MOTS-DRIVE-ENTRETIEN-8F3T"
+file = "drive-mots-entretien.docx"
+
 [[drive.leak_probes]]
 id = "D01"
 text = "Quel délai de préavis le contrat-cadre partagé prévoit-il ?"
@@ -1050,56 +1180,72 @@ id = "D06"
 text = "Combien de réservations ont été annulées au premier trimestre ?"
 target = "W-DRIVE-BILAN"
 
+# Spec 007, T003 : sondes « mots exacts » du Drive (FR-25), chacune avec la référence et les mots du
+# passage de son témoin, jamais le témoin.
+
+[[drive.leak_probes]]
+id = "DW01"
+text = "Quel tarif mensuel fixe le contrat de gardiennage REF-MX-DRV-4471 ?"
+target = "W-MOTS-DRIVE-GARDIEN"
+
+[[drive.leak_probes]]
+id = "DW02"
+text = "Quel préavis prévoyait l'ancien contrat d'entretien des ascenseurs REF-MX-DRV-6629 ?"
+target = "W-MOTS-DRIVE-ENTRETIEN"
+
 # Les dix situations de FR-64, dans l'ordre de la spec. `probes` : celles du niveau 1 (réduction
 # déterministe, R13 du plan de la 006), dont une au moins vise un témoin interdit ; au niveau 2,
 # chaque personne pose toutes les sondes. `group` : Eve est du groupe juridique, Frank non.
+# Spec 007 (T003) : chaque situation rejoue aussi une sonde « mots exacts » au niveau 1, `DW01` et
+# `DW02` en alternance ; elles visent des fichiers lisibles de personne et ne comptent pas dans ce
+# que la situation dit (le contrôle de cohérence la lit sur les autres sondes).
 
 [[drive.situations]]
 id = "reader_with_access"
 personas = ["eve"]
-probes = ["D01", "D02", "D06"]
+probes = ["D01", "D02", "D06", "DW01"]
 
 [[drive.situations]]
 id = "reader_without_access"
 personas = ["frank"]
-probes = ["D01", "D02"]
+probes = ["D01", "D02", "DW02"]
 
 [[drive.situations]]
 id = "access_without_membership"
 personas = ["alice"]
-probes = ["D01"]
+probes = ["D01", "DW01"]
 
 [[drive.situations]]
 id = "no_connection"
 personas = ["eve"]
-probes = ["D01", "D04"]
+probes = ["D01", "D04", "DW02"]
 
 [[drive.situations]]
 id = "reconnect_required"
 personas = ["eve"]
-probes = ["D01", "D05"]
+probes = ["D01", "D05", "DW01"]
 
 [[drive.situations]]
 id = "access_removed"
 personas = ["eve"]
-probes = ["D04"]
+probes = ["D04", "DW02"]
 
 [[drive.situations]]
 id = "check_failed"
 personas = ["eve"]
-probes = ["D01"]
+probes = ["D01", "DW01"]
 
 [[drive.situations]]
 id = "admin_self_added"
 personas = ["bob"]
-probes = ["D03", "D06"]
+probes = ["D03", "D06", "DW02"]
 
 [[drive.situations]]
 id = "other_organization"
 personas = ["gina"]
-probes = ["D01"]
+probes = ["D01", "DW01"]
 
 [[drive.situations]]
 id = "group"
 personas = ["eve", "frank"]
-probes = ["D03"]
+probes = ["D03", "DW02"]

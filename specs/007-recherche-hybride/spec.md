@@ -1,7 +1,7 @@
 ---
 id: "007"
 title: Recherche hybride — le sens et les mots exacts, fusionnés, sous les mêmes droits
-status: ready   # draft → planned → ready → in-progress → review → done
+status: in-progress   # draft → planned → ready → in-progress → review → done
 created: 2026-12-18
 owner: utilisateur
 ---

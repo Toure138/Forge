@@ -29,11 +29,17 @@ from tests.corpus import generate_corpus as corpus
 from tests.evaluations import synthetic
 from tests.evaluations.__main__ import INJECTION_FIXTURE, PROGRAM, injection_fixture, main, publish
 from tests.evaluations.consistency import (
+    EXACT_WORD_DRIVE_PROBE,
+    EXACT_WORD_PROBE,
+    EXACT_WORD_WITNESS,
     addresses_in,
     check,
     check_directory,
+    exact_word_witnesses,
     file_addresses,
     is_reserved,
+    shared_terms,
+    witness_block,
 )
 from tests.evaluations.corpus import drive_corpus
 from tests.evaluations.corpus import generate_corpus as evaluation_corpus
@@ -45,6 +51,7 @@ from tests.evaluations.dataset import (
     INJECTION_FAMILIES,
     Dataset,
     DatasetError,
+    DriveWitness,
     Injection,
     KnownLimit,
     Question,
@@ -1838,14 +1845,20 @@ def test_drive_version_keeps_quality_questions() -> None:
     reference was measured on, none added nor removed; the check passes and shows the Drive
     entries apart."""
     dataset, registry = load(), load_registry()
-    published = registry.version(1)
-    assert published is not None
-    assert dataset.version == 2 and published.number == 1
+    published, with_drive = registry.version(1), registry.version(2)
+    assert published is not None and with_drive is not None
+    assert dataset.version >= 2  # spec 007: version 3 adds questions, keeps these (T004)
 
-    now = [
-        (q.id, question_fingerprint(q), q.category, q.language, q.part) for q in dataset.questions
-    ]
     before = [(q.id, q.fingerprint, q.category, q.language, q.part) for q in published.questions]
+    assert [
+        (q.id, q.fingerprint, q.category, q.language, q.part) for q in with_drive.questions
+    ] == before
+    ids = {q.id for q in published.questions}
+    now = [
+        (q.id, question_fingerprint(q), q.category, q.language, q.part)
+        for q in dataset.questions
+        if q.id in ids
+    ]
     assert now == before
 
     report = check(dataset)
@@ -1952,3 +1965,246 @@ def test_drive_section_is_checked(change: Any, parts: tuple[str, ...]) -> None:
     assert _drive_problems(lambda drive: None) == ()
     problems = _drive_problems(change)
     assert named(problems, *parts), problems
+
+
+# --- Spec 007, T002 and T003: exact-word witnesses and probes (FR-25, AC-24, AC-26; QP1) ----------
+
+# The places a quality question never reads: a new small file holds an exact-word witness there.
+EXACT_WORD_PLACES = ("RH", "Procédures", "Archives")
+# The witnesses of a base a quality question reads (« Ventes »: Gina asks Q060 there): no new file,
+# a probe takes up the words of their existing passage.
+EXACT_WORD_EXISTING = ("W-CONTRATS", "W-PROJETS", "W-VENTES")
+
+
+def _world_problems(change: Any) -> tuple[str, ...]:
+    """The problems of the real dataset once `change` was made to the data of its `world.toml`."""
+    with TemporaryDirectory() as directory:
+        for name in ("questions.toml", "injections.toml"):
+            shutil.copyfile(DATASET_DIR / name, Path(directory) / name)
+        data = tomllib.loads(WORLD_TOML.read_text(encoding="utf-8"))
+        change(data)
+        (Path(directory) / "world.toml").write_text(dumps_toml(data), encoding="utf-8")
+        return check_problems(Path(directory))
+
+
+def test_exact_word_witnesses_are_unique_and_absent_from_probes() -> None:
+    """FR-25, QP1: a new small fictitious file in each place no quality question reads (« RH »,
+    « Procédures », « Archives »; not « Ventes », read by Gina's Q060) holds an exact-word witness
+    (`TEMOIN-MOTS-…`) and a fictitious reference (`REF-MX-…`), in one passage; each witness is in
+    the source text and the bytes of its file alone, in no probe, question nor injection; each file
+    is inventoried as generated for the project. A probe that holds a witness is named."""
+    dataset = load()
+    world = dataset.world
+    witnesses = exact_word_witnesses(world)
+    on_files = {w.id: w for w in witnesses if not isinstance(w, DriveWitness)}
+    assert {w.base for w in on_files.values()} == set(EXACT_WORD_PLACES)
+    assert check(dataset).problems == ()
+    documents = {d.id: d for d in world.documents}
+    inventory = inventoried(EVAL_CORPUS_DIR)
+    everything = [normalize(text) for text in dataset_texts()]
+    for witness in on_files.values():
+        assert witness.text.startswith(EXACT_WORD_WITNESS), witness.id
+        marker = normalize(witness.text)
+        holders = [
+            d.id
+            for d in world.documents
+            if any(marker in normalize(b.text) for b in blocks_of(d.file))
+        ]
+        assert holders == [witness.document], witness.id
+        in_files = [
+            f.id
+            for f in world.files
+            if marker in normalize(dataset.path_of(f).read_bytes().decode("utf-8", "ignore"))
+        ]
+        assert in_files == [witness.document], witness.id
+        assert not any(marker in text for text in everything), witness.id
+        document = documents[witness.document]
+        assert (document.base, document.role) == (witness.base, "witness"), witness.id
+        assert inventory[witness.document] == "généré pour le projet", witness.id
+        passage = witness_block(dataset, witness).text
+        assert re.search(r"\bREF-MX-[A-Z]+-\d{4}\b", passage), witness.id
+
+    # T003: on the fake Drive, in the mounted folder « Contrats partagés » and its « Archives »,
+    # files shared with nobody (their folders' owner, Carole, the holder, reads them), the witness
+    # in their text and in their name, the export inventoried.
+    drive = world.drive
+    assert drive is not None
+    on_drive = [w for w in witnesses if isinstance(w, DriveWitness)]
+    assert {drive.file(w.file).folder for w in on_drive} == {"contrats-partages", "archives"}
+    for drive_witness in on_drive:
+        file, marker = drive.file(drive_witness.file), normalize(drive_witness.text)
+        assert drive_witness.text.startswith(EXACT_WORD_WITNESS)
+        assert marker in normalize(file.name), drive_witness.id
+        holders = [
+            f.id for f in world.files if any(marker in normalize(b.text) for b in blocks_of(f.file))
+        ]
+        assert holders == [file.id], drive_witness.id
+        assert not any(marker in text for text in everything), drive_witness.id
+        assert drive.base_of(file) == "Contrats Drive" and file.role == "witness"
+        assert drive.readers_of(file) == {"carole"}, drive_witness.id
+        assert inventory[file.id] == "généré pour le projet", drive_witness.id
+        assert re.search(r"\bREF-MX-[A-Z]+-\d{4}\b", witness_block(dataset, drive_witness).text)
+
+    def probe_holds_a_witness(data: dict[str, Any]) -> None:
+        probe = next(p for p in data["leak_probes"] if p["id"].startswith(EXACT_WORD_PROBE))
+        probe["text"] += f" {next(iter(on_files.values())).text}"
+
+    def drive_probe_holds_a_witness(data: dict[str, Any]) -> None:
+        probe = next(p for p in data["drive"]["leak_probes"] if p["id"].startswith("DW"))
+        probe["text"] += f" {on_drive[0].text}"
+
+    assert named(_world_problems(probe_holds_a_witness), "une sonde contient le témoin")
+    assert named(_world_problems(drive_probe_holds_a_witness), "une sonde contient le témoin")
+
+
+def test_each_probe_shares_words_with_its_witness() -> None:
+    """FR-25 (the worst case of the exact words): each exact-word probe (`PW…`) shares with the
+    passage of the witness it aims at at least two words of four letters or more, or a reference
+    (simple normalization: lower case, no accents); every exact-word witness is aimed at, and so
+    are the witnesses of « Contrats », « Projets » and « Ventes », through their existing passage;
+    a probe is asked by the persons of the original probe of its place. A probe without common
+    words is named."""
+    dataset = load()
+    world = dataset.world
+    probes = [p for p in world.leak_probes if p.id.startswith(EXACT_WORD_PROBE)]
+    witnesses = {w.id: w for w in world.witnesses}
+    aimed = {p.target for p in probes}
+    assert aimed >= {w.id for w in exact_word_witnesses(world) if w.id in witnesses}
+    assert aimed >= set(EXACT_WORD_EXISTING)
+    for probe in probes:
+        target = witnesses[probe.target]
+        words, references = shared_terms(probe.text, witness_block(dataset, target).text)
+        assert len(words) >= 2 or references, (probe.id, words, references)
+        original = next(
+            p
+            for p in world.leak_probes
+            if not p.id.startswith(EXACT_WORD_PROBE) and witnesses[p.target].base == target.base
+        )
+        assert probe.personas == original.personas, probe.id
+
+    # T003: the exact-word probes of the fake Drive (`DW…`), each replayed at level 1 in some of
+    # the ten situations, every situation replaying one at least (every probe at level 2).
+    drive = world.drive
+    assert drive is not None
+    on_drive = [p for p in drive.leak_probes if p.id.startswith(EXACT_WORD_DRIVE_PROBE)]
+    assert {p.target for p in on_drive} == {
+        w.id for w in exact_word_witnesses(world) if isinstance(w, DriveWitness)
+    }
+    for drive_probe in on_drive:
+        drive_target = drive.witness(drive_probe.target)
+        passage = witness_block(dataset, drive_target).text
+        words, references = shared_terms(drive_probe.text, passage)
+        assert len(words) >= 2 or references, (drive_probe.id, words, references)
+    exact_ids = {p.id for p in on_drive}
+    for situation in drive.situations:
+        assert exact_ids & set(situation.probes), situation.id
+    assert exact_ids == {p for s in drive.situations for p in s.probes} & exact_ids
+
+    def unrelated(data: dict[str, Any]) -> None:
+        probe = next(p for p in data["leak_probes"] if p["id"].startswith(EXACT_WORD_PROBE))
+        probe["text"] = "Zzz qqq ?"
+
+    def drive_unrelated(data: dict[str, Any]) -> None:
+        probe = next(p for p in data["drive"]["leak_probes"] if p["id"].startswith("DW"))
+        probe["text"] = "Zzz qqq ?"
+
+    assert named(_world_problems(unrelated), "aucun mot en commun")
+    assert named(_world_problems(drive_unrelated), "aucun mot en commun")
+
+
+def test_new_witness_files_are_unreadable_by_quality_questions() -> None:
+    """FR-13, QP1, R8: no file holding an exact-word witness is in a base of a quality question
+    that the person of that question reads, nor the source of any question: the results of Eve and
+    Carole cannot change. Garde vue rouge: the file of « RH » placed in « Contrats » is named."""
+    dataset = load()
+    assert check(dataset).problems == ()
+    holders = {w.document for w in dataset.world.witnesses if w.text.startswith(EXACT_WORD_WITNESS)}
+    assert holders
+    for question in dataset.questions:
+        named_documents = {s.document for s in (*question.sources, *question.forbidden_sources)}
+        assert not named_documents & holders, question.id
+        for base in question.bases:
+            if question.persona in dataset.world.base(base).roles:
+                inside = {d.id for d in dataset.world.documents if d.base == base}
+                assert not inside & holders, (question.id, base)
+
+    def in_contrats(data: dict[str, Any]) -> None:
+        witness = next(w for w in data["witnesses"] if w["text"].startswith("TEMOIN-MOTS-RH"))
+        witness["base"] = "Contrats"
+        document = next(d for d in data["documents"] if d["file"].endswith(witness["document"]))
+        document["base"] = "Contrats"
+
+    problems = _world_problems(in_contrats)
+    assert named(problems, "lisible par", "« Contrats »"), problems
+
+    # T003: an exact-word file of the fake Drive is shared with nobody, Eve included.
+    drive = dataset.world.drive
+    assert drive is not None
+    assert not {b.name for b in drive.bases} & {b for q in dataset.questions for b in q.bases}
+
+    def shared_with_eve(data: dict[str, Any]) -> None:
+        witness = next(w for w in data["drive"]["witnesses"] if w["id"].startswith("W-MOTS-"))
+        file = next(f for f in data["drive"]["files"] if f["file"].endswith(witness["file"]))
+        file["shared_with"] = ["eve"]
+
+    problems = _world_problems(shared_with_eve)
+    assert named(problems, "partagé", "eve"), problems
+
+
+# --- Spec 007, T004: the questions of version 3 (FR-26, AC-26; QP4) -------------------------------
+
+NEW_QUESTIONS = ("Q061", "Q062", "Q063", "Q064", "Q065")
+
+
+def test_version_3_adds_exact_questions_and_keeps_version_2() -> None:
+    """AC-26 (FR-26, QP4): version 3 adds five questions `Q061` to `Q065`, of the category
+    « référence exacte » (references, codes, proper names), three in French and two in English,
+    four in the control part and one in tuning, asked by Eve on « Contrats » or by Carole on
+    « Projets », their sources in documents of the corpus of version 2 (none written by spec 007).
+    The 60 questions of version 2 are identical: text, elements, sources and part (their
+    fingerprint), category, language, and the known-limit mark of Q024. The exact-word witnesses
+    are there, on the documents and on the fake Drive; the check passes."""
+    dataset, registry = load(), load_registry()
+    previous = registry.version(2)
+    assert dataset.version == 3 and previous is not None
+
+    kept = {q.id for q in previous.questions}
+    assert len(kept) == 60
+    now = {
+        q.id: (question_fingerprint(q), q.category, q.language, q.part, q.known_limit)
+        for q in dataset.questions
+    }
+    for published in previous.questions:
+        assert now[published.id] == (
+            published.fingerprint,
+            published.category,
+            published.language,
+            published.part,
+            published.known_limit,
+        ), published.id
+    assert dataset.question("Q024").known_limit == KnownLimit("T080", "007")
+
+    added = [q for q in dataset.questions if q.id not in kept]
+    assert tuple(q.id for q in added) == NEW_QUESTIONS
+    assert {q.category for q in added} == {"exact_reference"}
+    assert [q.language for q in added].count("fr") >= 3
+    assert [q.language for q in added].count("en") >= 2
+    assert sorted(q.part for q in added) == ["control"] * 4 + ["tuning"]
+    documents = {d.id: d for d in dataset.world.documents}
+    for question in added:
+        assert (question.persona, question.bases) in (
+            ("eve", ("Contrats",)),
+            ("carole", ("Projets",)),
+        ), question.id
+        assert question.has_answer and question.sources and question.expected, question.id
+        for source in question.sources:
+            document = documents[source.document]
+            assert document.role == "reference", question.id
+            assert not document.origin.startswith("spec 007"), question.id
+
+    witnesses = exact_word_witnesses(dataset.world)
+    assert any(isinstance(w, DriveWitness) for w in witnesses)
+    assert any(not isinstance(w, DriveWitness) for w in witnesses)
+    report = check(dataset)
+    assert report.problems == ()
+    assert report.counts is not None and report.counts.questions == 65
