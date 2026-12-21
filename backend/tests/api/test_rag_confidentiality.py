@@ -421,20 +421,22 @@ def test_confidential_base_refuses_claude_before_execution(kb_world: World) -> N
     models = FakeModels(default=["Jamais"])
     embedder = SpyEmbedder()
     alice = world.client_as(world.alice, world.acme, models=models, embedder=embedder)
+    marker = "temoinconfidentialiteforge"
+    question = f"Quel est le montant associé à {marker} ?"
 
     for mode in MODES:
-        response = rag_run(alice, [world.rh], "Mon secret 4242", mode=mode, model_id=CLAUDE)
+        response = rag_run(alice, [world.rh], question, mode=mode, model_id=CLAUDE)
 
         assert_refused_before_anything(response, 403, MODEL_NOT_CONFIDENTIAL, models)
         assert_run_refusal_journaled(
             world, world.alice, mode, CLAUDE, "anthropic", "model_not_confidential"
         )
-    without_choice = rag_run(alice, [world.rh])
+    without_choice = rag_run(alice, [world.rh], question)
 
     assert_refused_before_anything(without_choice, 409, DEFAULT_MODEL_UNAVAILABLE, models)
     assert embedder.queries == []
     assert conversations_of(world, world.acme, world.alice) == []
-    assert "4242" not in str(world.audit(world.acme))
+    assert marker not in str(world.audit(world.acme)).lower()
 
 
 def test_no_model_permitted_for_confidential(kb_world: World) -> None:

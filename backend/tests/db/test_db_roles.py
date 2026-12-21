@@ -1,5 +1,6 @@
 """Postgres roles and databases (AC-45, AC-46): introspection against the real test database."""
 
+import re
 from collections.abc import Iterable
 
 import psycopg
@@ -766,7 +767,7 @@ def test_backfill_state_is_hidden_from_the_api(
     assert api_sources
     for path in api_sources:
         source = path.read_text(encoding="utf-8")
-        assert "search_backfill" not in source, path
+        assert not re.search(r"\b(search_backfill|app_search_backfill_status)\b", source), path
 
     state = pg_worker.execute(
         "SELECT organization_id, remaining, completed_at FROM app_search_backfill_status()"

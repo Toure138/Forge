@@ -106,6 +106,9 @@ class Settings(BaseSettings):
     """The reading child is replaced after this many documents."""
     reader_idle_seconds: int = Field(default=300, gt=0)
     """The reading child stops after this long without a document (amended after T001)."""
+    search_backfill_batch_size: int = Field(default=500, ge=1, le=10_000)
+    """Spec 007 (plan P9): passages given their search terms per batch of the backfill, one
+    transaction each (an upload waits at most one batch)."""
     # Chunking (tokens of the embedding model).
     chunk_max_tokens: int = Field(default=400, gt=0)
     chunk_overlap_tokens: int = Field(default=50, ge=0)

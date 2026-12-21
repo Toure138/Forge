@@ -611,3 +611,18 @@ def test_env_example_lists_drive_variables_without_values() -> None:
         assert env_example_values(field.upper()) == [str(default)], field
     text = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
     assert "Fernet.generate_key()" in text
+
+
+# --- spec 007 (T017): backfill of the search terms ---
+
+
+def test_search_backfill_batch_size() -> None:
+    """Plan « Rattrapage », « Environnement local »: passages per batch of the backfill, 500 by
+    default, from 1 to 10 000; documented in `.env.example` with its default (no secret)."""
+    assert Settings(_env_file=None).search_backfill_batch_size == 500
+    for accepted in (1, 10_000):
+        assert Settings(_env_file=None, search_backfill_batch_size=accepted)
+    for refused in (0, 10_001):
+        with pytest.raises(ValidationError, match=r"(?i)search_backfill_batch_size"):
+            Settings(_env_file=None, search_backfill_batch_size=refused)
+    assert env_example_values("SEARCH_BACKFILL_BATCH_SIZE") == ["500"]

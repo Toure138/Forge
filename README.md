@@ -58,6 +58,14 @@ Le dossier **`data/`** (modèles, originaux déposés dans `data/originals/`, tr
 
 `dev.ps1` les ouvre tous les deux ; on peut aussi les lancer à la main dans deux terminaux, depuis `backend/`.
 
+Après la migration 0008, le worker ajoute automatiquement les mots recherchables aux passages déjà indexés, par lots, quand il n'a ni document à traiter ni dossier Drive à synchroniser. La recherche reste disponible pendant le rattrapage. Le worker reprend au dernier lot validé après un redémarrage, même si le service d'embeddings est arrêté.
+
+L'opérateur peut suivre l'avancement depuis `backend/` avec `DATABASE_WORKER_URL` configurée. La commande affiche le nombre de passages restants par identifiant d'organisation, la date de fin et le total.
+
+```powershell
+uv run python -m app.ingestion.search_backfill status
+```
+
 ### Mémoire
 
 Mesures faites sur le poste de développement (Windows, i5-8350U à 4 cœurs, sans GPU, 15,9 Go de RAM, Docker Desktop limité à 7,7 Go), pendant la pointe technique de la spec 004 :

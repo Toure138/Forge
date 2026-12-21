@@ -52,6 +52,7 @@ docker compose --profile local-llm up -d ollama   # modèle local optionnel (voi
 uv run uvicorn app.main:app --reload --port 8000 --loop app.core.aio:selector_loop_factory   # --loop obligatoire sous Windows
 uv run python -m app.ingestion.embedding_service   # service d'embeddings : seul processus qui charge bge-m3
 uv run python -m app.ingestion.worker              # worker d'ingestion (rôle forge_worker)
+uv run python -m app.ingestion.search_backfill status  # avancement du rattrapage des mots exacts (rôle forge_worker)
 uv run python -m app.ingestion.local_models check  # modèles locaux (data/models/) ; `download` : ≈ 2,9 Go, accord de l'utilisateur
 uv run alembic upgrade head       # migrations
 uv run pytest                     # tests unitaires et d'API (faux modèles, FakeReader, FakeEmbedder, faux Google, base Docker, gratuits)
@@ -108,6 +109,7 @@ Ne déclare jamais une tâche terminée sans avoir lancé les vérifications. Si
   - **Intersection** : un document Drive exige les droits sur la base **et** les droits Drive : filtre dans la requête SQL, puis vérification en direct avec le jeton de **la personne qui lit**, jamais celui du titulaire du dossier. Refus, erreur, retard ou doute excluent. Tout nouveau chemin de lecture passe par `app/services/drive_access.py`.
   - **Non-révélation** : rien ne dit à une personne qu'un document est exclu pour elle, et aucune vue d'organisation (journal compris) ne montre la connexion Drive de quelqu'un.
   - **Vrai Google** : les tests utilisent le faux Google et le faux Drive. Aucun test `live` Drive sans l'accord de l'utilisateur pour ce lancement ; Claude ne fait aucune action dans la console Google, ni sur les comptes, ni dans `.env`.
+- **Recherche hybride** (spec 007, ADR-0008) : le sens et les mots exacts partent du même ensemble de passages admissibles. Les accès Drive des fichiers candidats sont vérifiés avec la connexion de la personne avant la fusion finale. La question est passée comme texte paramétré. Le rattrapage de la migration 0008 tourne par lots dans le worker, après le contenu et Drive. Son état est réservé à l'opérateur via la commande `search_backfill status`.
 - **Évaluations du RAG** (spec 005, ADR-0006) : un outil de test (`backend/tests/evaluations/`), jamais une fonction de la plateforme (aucune route, table, écran ni dépendance).
   - **Niveaux** : le niveau 1 (faux modèles, sans réseau) tourne dans `check.ps1`. Les niveaux 2 (vrais lecteur et bge-m3) et 3 (vrais modèles de conversation, payant) ne sont **jamais** lancés par `pytest`, par `check.ps1` ni de la propre initiative de l'agent ; ils tournent sur la base dédiée `forge_eval`, jamais sur `forge`.
   - **Accord** : `plan` affiche l'annonce (questions, modèles, durée, mémoire, coût, plafond) et un code de confirmation. **L'agent ne fournit jamais lui-même ce code** : il montre l'annonce entière et attend que l'utilisateur transmette le code dans son propre message, campagne par campagne. Une clé de fournisseur configurée ne vaut jamais accord.

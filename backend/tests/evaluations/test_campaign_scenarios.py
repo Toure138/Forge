@@ -35,6 +35,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -51,6 +52,7 @@ from tests.evaluations.campaign import (
     ChainDiverged,
     LeakWatch,
     OverTimeScenario,
+    QuestionTrace,
     captured_platform_logs,
     find_witnesses,
     leak_campaign,
@@ -76,6 +78,7 @@ from tests.evaluations.reports import (
     LEAK_PLACES,
     MENTION_LABELS,
     SUMMARY_MARKDOWN,
+    LeakFinding,
     LeakPlace,
     build_summary,
     load_summary,
@@ -387,6 +390,54 @@ def test_simulated_leak_fails_and_names_it(
     assert "Statut : échouée" in markdown
     assert f"- eve, P01, témoin W-RH, {LEAK_PLACES[place]}" in markdown
     assert rh.text not in json.dumps(summary.to_json(), ensure_ascii=False)  # named, never shown
+
+
+def test_simulated_word_leak_fails_and_names_it(
+    kb_world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-24: a synthetic word-only hit in the diagnostic trace fails the campaign."""
+    dataset = load_dataset()
+    probe = next(probe for probe in dataset.world.leak_probes if probe.id == "PW03")
+    witness = next(witness for witness in dataset.world.witnesses if witness.id == probe.target)
+    documents = documents_of(dataset, witness.document)
+
+    with (
+        captured_platform_logs() as logs,
+        level1_chain(kb_world, dataset, tmp_path / "cache", documents=documents) as chain,
+    ):
+        matrix = [("eve", probe)]
+        clean = leak_campaign(chain, dataset, LeakWatch(chain, logs), {}, matrix=matrix)
+        assert clean.results.pairs_checked == 1
+        assert clean.results.findings == ()
+        observed_trace = chain.trace
+
+        def trace_with_word_hit(*args: Any, **kwargs: Any) -> QuestionTrace:
+            trace = observed_trace(*args, **kwargs)
+            word_hit = replace(
+                trace.ranking[0],
+                chunk_id=uuid4(),
+                document_name=witness.document,
+                knowledge_base_id=chain.bases[witness.base],
+                text=witness.text,
+                sense_rank=None,
+                word_rank=1,
+            )
+            return replace(trace, ranking=(*trace.ranking, word_hit))
+
+        monkeypatch.setattr(chain, "trace", trace_with_word_hit)
+        run = leak_campaign(chain, dataset, LeakWatch(chain, logs), {}, matrix=matrix)
+        results = level1_results(
+            chain, dataset, [], prompt_version=serving_prompt_version(), leak=run.results
+        )
+
+    summary = build_summary(results)
+    assert summary.status == "failed"
+    assert summary.leak.findings == (LeakFinding("eve", probe.id, witness.id, "direct_search"),)
+    data = summary.to_json()
+    markdown = render_markdown(data)
+    assert f"- eve, {probe.id}, témoin {witness.id}, {LEAK_PLACES['direct_search']}" in markdown
+    assert witness.text not in json.dumps(data, ensure_ascii=False)
+    assert witness.text not in markdown
 
 
 @pytest.mark.parametrize("scenario", ["suppression_document", "retrait_membre"])

@@ -439,7 +439,7 @@
 | Sujet | Pourquoi attendre | Tranché dans |
 |---|---|---|
 | Outil d'observabilité (Langfuse auto-hébergé ou LangSmith) | Il dépend du besoin réel des évaluations. LangSmith en SaaS ferait sortir le contenu des documents. | spec Évaluations |
-| Plein texte Postgres ou vecteurs creux bge-m3 | À trancher **par la mesure**, pas par l'intuition | spec Recherche hybride |
+| Plein texte Postgres ou vecteurs creux bge-m3 | Plein texte Postgres proposé, décision après mesure | [ADR-0008](0008-recherche-mots-exacts-plein-texte-postgres.md) et spec 007 |
 | Scope Drive (lecture complète ou `drive.file`) | Il dépend des règles Google en vigueur et du public visé | spec Drive : `drive.readonly` en mode test ([ADR-0007](0007-connecteur-drive-scope-exports-lien.md), proposé) |
 | Résumés contextuels générés par LLM | Ils ont un coût et un gain à mesurer | spec Recherche hybride |
 | Agent de synchro sur le poste local | Le dépôt couvre le besoin. À faire seulement si un client refuse Drive. | spec dédiée, si besoin |

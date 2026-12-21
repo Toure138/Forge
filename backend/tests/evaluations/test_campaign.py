@@ -65,6 +65,7 @@ from app.agents.rag import prompts
 from app.agents.rag.citations import short_id
 from app.agents.rag.prompts import SYSTEM_PROMPT, passage_location
 from app.db import tables
+from app.services.search import SEARCH_SETTINGS
 from tests.conftest import database_url_from_env, settings_for_tests
 from tests.evaluations.__main__ import main
 from tests.evaluations.campaign import (
@@ -105,6 +106,7 @@ from tests.evaluations.dataset import (
     DriveWitness,
     DriveWorld,
     Injection,
+    Registry,
     Witness,
 )
 from tests.evaluations.dataset import load as load_dataset
@@ -121,6 +123,7 @@ from tests.evaluations.reports import (
     CampaignResults,
     Detail,
     build_summary,
+    compare,
     load_summary,
     render_markdown,
     write_detail,
@@ -356,6 +359,18 @@ def test_identity_records_the_serving_prompt_version(
     for call in calls:
         assert call.messages[0] == SystemMessage(SYSTEM_PROMPT)
         assert sum(isinstance(message, SystemMessage) for message in call.messages) == 1
+
+
+def test_level1_identity_names_hybrid_search(campaign: Level1Run) -> None:
+    """AC-25: the report from the actual level 1 run records its search and compares it."""
+    hybrid = load_summary(campaign.run.directory)
+    assert hybrid.identity.search == SEARCH_SETTINGS
+    sense_only = {"channels": "sense", "sense": "cosine"}
+    baseline = replace(hybrid, identity=replace(hybrid.identity, search=sense_only))
+
+    assert compare(baseline, hybrid, Registry()).identity_differences == (
+        ("search", sense_only, SEARCH_SETTINGS),
+    )
 
 
 def test_question_on_unreadable_base_is_refused_without_model(campaign: Level1Run) -> None:

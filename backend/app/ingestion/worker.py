@@ -31,6 +31,12 @@ the holder of its mount (`drive_sync.content_access`, `drive_fetch`), read from 
 like an original, and its copy removed whatever happens. When no content waits, the worker
 synchronizes one due mount (`drive_sync`). Drive and its network are never in the reading child.
 
+Spec 007 (plan P9): when there is neither content nor folder to synchronize, the worker gives
+their search terms to one batch of the passages written before migration 0008
+(`search_backfill`): no original read, no vector computed (the embedding service may be stopped),
+no call to Google. Once every organization is done, it remembers it until its next start: no
+passage without terms can appear again (`ck_chunks_search_vector`).
+
 The platform log `forge.ingestion` has closed fields (identifiers, codes, counters, the class
 name of an exception and its stack frames as `module:function:line`): never a document name, a
 path, a passage text, an exception message nor a variable's value (the message of a reader's
@@ -74,7 +80,7 @@ from app.db.engine import create_engine
 from app.drive.client import DriveError, is_refusal
 from app.drive.log import log_event as log_drive_event
 from app.drive.transport import GoogleOnlyTransport
-from app.ingestion import drive_fetch, jobs, local_models
+from app.ingestion import drive_fetch, jobs, local_models, search_backfill
 from app.ingestion.chunker import ChunkDraft, chunk
 from app.ingestion.drive_schedule import retry_delay
 from app.ingestion.drive_sync import ContentAccess, DriveSync, purge_due
@@ -113,6 +119,9 @@ IngestionEvent = Literal[
     "content_refused",
     "unchanged",
     "put_off",
+    # Spec 007: a batch of the backfill of the search terms, and the end of an organization's.
+    "search_terms_batch",
+    "search_terms_done",
 ]
 
 LEASE_RENEW_SECONDS: Final = 30
@@ -140,6 +149,7 @@ def log_event(
     duration_ms: int | None = None,
     pages: int | None = None,
     chunks: int | None = None,
+    remaining: int | None = None,
     connections: int | None = None,
     error_class: str | None = None,
     stack: Sequence[str] | None = None,
@@ -156,6 +166,7 @@ def log_event(
         ("duration_ms", duration_ms),
         ("pages", pages),
         ("chunks", chunks),
+        ("remaining", remaining),
         ("connections", connections),
         ("error_class", error_class),
         ("stack", ",".join(stack) if stack else None),
@@ -275,6 +286,8 @@ class Worker:
         )
         self._drive_unavailable_logged = False
         self._purged_at: datetime | None = None
+        # Spec 007: every organization's search terms backfilled (until the next start).
+        self._search_terms_done = False
 
     async def run(self, *, stop: Callable[[], bool] = lambda: False) -> None:
         """Process jobs until `stop()` is true; wait `poll_seconds` when nothing was claimed. The
@@ -304,8 +317,9 @@ class Worker:
 
     async def process_one(self) -> bool:
         """Claim and process one job or, when none could be claimed (service unavailable, or no
-        free job), synchronize one Drive folder: the contents waiting come first. Without a job,
-        the reading child is stopped if it has been idle long enough. False: nothing to do."""
+        free job), synchronize one Drive folder, or else backfill one batch of search terms: the
+        contents waiting come first. Without a job, the reading child is stopped if it has been
+        idle long enough. False: nothing to do."""
         job = None
         if await anyio.to_thread.run_sync(self.embedder.available):
             job = await jobs.claim(
@@ -317,7 +331,7 @@ class Worker:
         if job is None:
             if self.reader_process is not None:
                 await anyio.to_thread.run_sync(self.reader_process.stop_if_idle, self.clock.now())
-            return await self.sync_one()
+            return await self.sync_one() or await self.backfill_one()
         await self._process(job)
         return True
 
@@ -338,6 +352,40 @@ class Worker:
             return False
         self._purged_at = now
         return await purge_due(self.engine, self.settings, self.clock) > 0
+
+    async def backfill_one(self) -> bool:
+        """Give their search terms to one batch of passages of the first organization whose
+        backfill is not done (spec 007, plan P9). False when there is none, which is remembered
+        until the next start, or when the batch found nothing free (another worker holds it)."""
+        if self._search_terms_done:
+            return False
+        running = [
+            state
+            for state in await search_backfill.status(self.engine)
+            if state.completed_at is None
+        ]
+        if not running:
+            self._search_terms_done = True
+            return False
+        organization_id = running[0].organization_id
+        begun = self.clock.now()
+        batch = await search_backfill.run_batch(
+            self.engine,
+            organization_id,
+            batch_size=self.settings.search_backfill_batch_size,
+            clock=self.clock,
+        )
+        log_event(
+            "search_terms_batch",
+            organization_id=organization_id,
+            chunks=batch.backfilled,
+            remaining=batch.remaining,
+            duration_ms=_milliseconds(self.clock.now() - begun),
+        )
+        if batch.remaining == 0:
+            log_event("search_terms_done", organization_id=organization_id)
+            return True
+        return batch.backfilled > 0
 
     async def aclose(self) -> None:
         """Stop the reading child, if any, and close the connections to Google (the worker

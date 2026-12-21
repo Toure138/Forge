@@ -20,6 +20,7 @@
  * knowledge_base_id}` on a base · `knowledge_base.search {knowledge_base_ids, passages,
  * document_ids}` (no target) · `agent.run` of `rag` adds `{knowledge_base_ids, partial_access}`
  * and, once completed, `{passages, document_ids, citations_kept, citations_removed, outcome}` ·
+ * spec 007 (FR-23) adds to both `{passages_sense_only, passages_words_only, passages_both}` ·
  * `models.rules_updated` adds `{from_confidential_model_ids, to_confidential_model_ids}` (empty
  * list = "") · `document.uploaded`, `.deleted` `{document_id, knowledge_base_id, media_type,
  * size_bytes}` (target: the document) · `document.upload_rejected {knowledge_base_id, reason,
@@ -277,6 +278,16 @@ const OPERATOR_ONLY_DETAILS = [
   'drive_connection',
 ] as const
 
+/**
+ * The passages of a usage entry by origin (spec 007, FR-23, decision QP3), in this order: the
+ * closed keys of `search.origin_counts` (backend).
+ */
+const ORIGIN_COUNTERS: Readonly<Record<string, string>> = {
+  passages_sense_only: 'Passages trouvés par le sens seul',
+  passages_words_only: 'Passages trouvés par les mots exacts seuls',
+  passages_both: 'Passages trouvés par les deux',
+}
+
 /** The actions about a Drive mount or one of its files (spec 006, FR-56). */
 function isDriveAction(action: AuditAction): boolean {
   return action.startsWith('drive_')
@@ -483,6 +494,11 @@ export function detailLines(event: AuditEntry): string[] {
   if (partialAccess !== undefined) lines.push(`Accès partiel : ${text(partialAccess)}`)
   const passages = take('passages')
   if (passages !== undefined) lines.push(`Passages : ${text(passages)}`)
+  // Spec 007 (FR-23): the passages given, by the ranking that found them (numbers only).
+  for (const [key, label] of Object.entries(ORIGIN_COUNTERS)) {
+    const count = take(key)
+    if (count !== undefined) lines.push(`${label} : ${text(count)}`)
+  }
   const documents = take('document_ids')
   if (documents !== undefined) lines.push(`Documents : ${idList(documents)}`)
   const kept = take('citations_kept')

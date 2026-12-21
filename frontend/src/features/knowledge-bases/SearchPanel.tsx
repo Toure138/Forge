@@ -17,8 +17,9 @@ export const SEARCH_QUERY_MAX = 2000
 const SCORE = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 /**
- * Direct search in one or more bases (FR-40): the passages found, nearest first, each with its
- * rank, its score of proximity, its document, its address and its text. Everything that comes
+ * Direct search in one or more bases (FR-40): the passages found, most relevant first (the hybrid
+ * order, sense and exact words, spec 007: NOT sorted by the proximity), each with its rank, its
+ * proximity by the sense, its document, its address and its text. Everything that comes
  * from the documents (names, titles, passages) is untrusted (FR-59, AC-75): React text only,
  * never markup, a link nor an image.
  */
@@ -90,11 +91,17 @@ export function SearchPanel({ orgId, knowledgeBaseIds }: Props) {
         <DriveNoticeBanner notice={state.driveNotice} />
       )}
       {state.status === 'ready' && state.hits.length > 0 && (
-        <ol aria-label="Résultats de la recherche" className="space-y-3">
-          {state.hits.map((hit) => (
-            <Hit key={hit.chunk_id} hit={hit} />
-          ))}
-        </ol>
+        <>
+          {/* Spec 007 (QP2): the order is the fusion's, not the proximity's (FR-10). */}
+          <p className="text-xs text-slate-500">
+            Résultats classés par pertinence (sens et mots exacts).
+          </p>
+          <ol aria-label="Résultats de la recherche" className="space-y-3">
+            {state.hits.map((hit) => (
+              <Hit key={hit.chunk_id} hit={hit} />
+            ))}
+          </ol>
+        </>
       )}
     </section>
   )
@@ -123,7 +130,7 @@ function Hit({ hit }: { hit: SearchHit }) {
         <span className="break-all">{hit.document_name}</span>
       </p>
       {address !== '' && <p className="text-xs break-words text-slate-500">{address}</p>}
-      <p className="text-xs text-slate-500">{`Score de proximité : ${SCORE.format(hit.score)}`}</p>
+      <p className="text-xs text-slate-500">{`Proximité de sens : ${SCORE.format(hit.score)}`}</p>
       <p className="whitespace-pre-wrap text-sm">{hit.text}</p>
     </li>
   )
