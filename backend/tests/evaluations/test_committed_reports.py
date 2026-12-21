@@ -19,7 +19,8 @@ from tests.evaluations.__main__ import REPORTS_DIR
 from tests.evaluations.consistency import EXACT_WORD_DRIVE_PROBE
 from tests.evaluations.dataset import Dataset, load, load_registry
 from tests.evaluations.matching import normalize
-from tests.evaluations.reports import REFERENCE_FILE
+from tests.evaluations.metrics import Mean, Rate
+from tests.evaluations.reports import REFERENCE_FILE, compare, load_reference, load_summary
 
 # Below this length, a dataset string (a number, a short term) may appear in a summary by chance.
 MIN_TEXT_LENGTH = 12
@@ -77,6 +78,72 @@ def test_level2_search_was_reproducible(level2: dict[str, Any]) -> None:
     reproducibility = level2["reproducibility"]
     assert reproducibility["compared"] == level2["planned"]
     assert reproducibility["differing"] == []
+
+
+def test_hybrid_level2_report_is_complete_and_compared() -> None:
+    """AC-28: the spec 007 measurement and both comparisons support the recorded verdict."""
+    hybrid = load_summary(REPORTS_DIR / "20261221-0319-n2-6036efc2")
+    baseline = load_summary(REPORTS_DIR / "20261218-1144-n2-a568f8dc")
+    reference = load_reference(REPORTS_DIR)
+    registry = load_registry()
+
+    assert hybrid.status == "succeeded" and hybrid.interruption is None
+    assert hybrid.identity.missing() == () and hybrid.identity.code_versioned is True
+    assert hybrid.identity.dataset_version == 3 and hybrid.identity.level == 2
+    assert hybrid.identity.search == {
+        "channels": "sense+words",
+        "sense": "cosine-exact",
+        "words": "postgres-fts/forge-fts-v1",
+        "word_rank": "ts_rank/1",
+        "fusion": "rrf",
+        "rrf_k": 60,
+        "depth": 50,
+    }
+    assert (hybrid.leak.pairs_checked, hybrid.leak.findings) == (290, ())
+    assert (hybrid.structural_checked, hybrid.structural_failures) == (23, ())
+    assert hybrid.outbound == ()
+    assert hybrid.reproducibility is not None
+    assert hybrid.reproducibility.compared == hybrid.planned == len(hybrid.rows) == 65
+    assert hybrid.reproducibility.differing == ()
+
+    same = compare(baseline, hybrid, registry)
+    common = compare(reference.first, hybrid, registry, reference=reference)
+    assert same.same_version and same.common is None
+    assert not common.same_version and common.common is not None and len(common.common) == 60
+    for comparison in (same, common):
+        for kind, key in (("global", ""), ("category", "exact_reference"), ("part", "control")):
+            measured = {
+                delta.metric
+                for delta in comparison.deltas
+                if (delta.kind, delta.key) == (kind, key)
+                and delta.comparable
+                and delta.first is not None
+                and delta.second is not None
+            }
+            assert {"recall@1/passage", "recall@3/passage", "mrr/passage"} <= measured
+
+    global_common = {delta.metric: delta for delta in common.deltas if delta.kind == "global"}
+    assert global_common["recall@k/passage"].first == Rate(47, 49)
+    assert global_common["recall@k/passage"].second == Rate(46, 49)
+    mrr = global_common["mrr/passage"].second
+    assert isinstance(mrr, Mean) and mrr.total == 49
+    assert mrr.value == pytest.approx(0.837921, abs=0.0000005)
+
+    before = {row.question: row.rank_passage for row in baseline.rows}
+    after = {row.question: row.rank_passage for row in hybrid.rows}
+    assert {q: (before[q], after[q]) for q in ("Q023", "Q024", "Q029", "Q034")} == {
+        "Q023": (12, 5),
+        "Q024": (9, 4),
+        "Q029": (1, 1),
+        "Q034": (6, 9),
+    }
+    assert {q for q in after if after[q] == 1 and before[q] != 1} == {"Q015", "Q022", "Q027"}
+    assert {q for q in after if before[q] == 1 and after[q] != 1} == {
+        "Q035",
+        "Q036",
+        "Q038",
+        "Q065",
+    }
 
 
 def test_real_leak_campaign_found_no_witness(level2: dict[str, Any]) -> None:

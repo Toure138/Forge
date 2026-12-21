@@ -62,3 +62,35 @@ Faits vérifiés le 2026-12-18 dans le conteneur Postgres 18.7 du projet, dans u
   - la durée de la recherche (cible indicative : médiane sous 1 s à 20 000 passages) ; au-delà, partitionner l'index par organisation ou revenir à un index approché filtré, avec un nouvel ADR ;
   - une montée de version de Postgres qui changerait la racinisation Snowball ou `unaccent` change les mots indexés : la version de la normalisation (`forge-fts-v1`) figure dans la fiche d'identité des rapports ; une telle montée demande une nouvelle version et un nouveau rattrapage ;
   - la contrainte `CHECK (search_vector IS NOT NULL) NOT VALID` pourra être validée, puis la colonne passée `NOT NULL`, par une migration ultérieure, une fois le rattrapage terminé partout.
+
+## Mesure de niveau 2 du 21 décembre 2026
+
+La campagne hybride a rejoué l'index depuis le cache avec 2,91 Gio libres au départ. Elle a duré 170 s. Les 65 classements sont identiques au second passage. Aucun témoin sur 290 couples de fuite et aucun échec sur 23 contrôles structurels. Le rapport identifie le commit `12328e7`.
+
+Les comparaisons portent sur les 65 questions de la version 3 et sur les 60 questions communes avec la référence. Chaque cellule donne le rappel@1, le rappel@3 et le MRR au niveau passage, dans cet ordre. Les dénominateurs du rappel donnent l'effectif utilisé aussi pour le MRR.
+
+| Périmètre | Point de départ → hybride, version 3 | Référence → hybride, questions communes |
+|---|---|---|
+| Global | 44/54 → 43/54 · 50/54 → 46/54 · 0,869 → 0,844 | 39/49 → 39/49 · 45/49 → 41/49 · 0,856 → 0,838 |
+| Factuelles | 7/7 → 7/7 · 7/7 → 7/7 · 1,000 → 1,000 | 7/7 → 7/7 · 7/7 → 7/7 · 1,000 → 1,000 |
+| Références exactes | 9/10 → 8/10 · 10/10 → 10/10 · 0,933 → 0,883 | 4/5 → 4/5 · 5/5 → 5/5 · 0,867 → 0,867 |
+| Tableaux | 4/5 → 5/5 · 5/5 → 5/5 · 0,867 → 1,000 | 4/5 → 5/5 · 5/5 → 5/5 · 0,867 → 1,000 |
+| OCR | 4/6 → 5/6 · 5/6 → 5/6 · 0,764 → 0,867 | 4/6 → 5/6 · 5/6 → 5/6 · 0,764 → 0,867 |
+| Titres seuls | 3/5 → 4/5 · 4/5 → 4/5 · 0,722 → 0,850 | 3/5 → 4/5 · 4/5 → 4/5 · 0,722 → 0,850 |
+| Documents courts | 5/5 → 5/5 · 5/5 → 5/5 · 1,000 → 1,000 | 5/5 → 5/5 · 5/5 → 5/5 · 1,000 → 1,000 |
+| Interlangue français → anglais | 3/5 → 0/5 · 3/5 → 1/5 · 0,683 → 0,176 | 3/5 → 0/5 · 3/5 → 1/5 · 0,683 → 0,176 |
+| Interlangue anglais → français | 4/6 → 4/6 · 6/6 → 4/6 · 0,778 → 0,732 | 4/6 → 4/6 · 6/6 → 4/6 · 0,778 → 0,732 |
+| Sources multiples | 5/5 → 5/5 · 5/5 → 5/5 · 1,000 → 1,000 | 5/5 → 5/5 · 5/5 → 5/5 · 1,000 → 1,000 |
+| Sans réponse ou hors droits | Sans objet, n = 0 pour chaque catégorie | Sans objet, n = 0 pour chaque catégorie |
+| Questions en français | 26/31 → 24/31 · 28/31 → 26/31 · 0,877 → 0,821 | 23/28 → 21/28 · 25/28 → 23/28 · 0,864 → 0,802 |
+| Questions en anglais | 18/23 → 19/23 · 22/23 → 20/23 · 0,859 → 0,874 | 16/21 → 18/21 · 20/21 → 18/21 · 0,845 → 0,885 |
+| Mise au point | 25/33 → 26/33 · 30/33 → 28/33 · 0,834 → 0,840 | 24/32 → 25/32 · 29/32 → 27/32 · 0,829 → 0,835 |
+| Contrôle | 19/21 → 17/21 · 20/21 → 18/21 · 0,925 → 0,850 | 15/17 → 14/17 · 16/17 → 14/17 · 0,907 → 0,844 |
+
+- **Première place gagnée** pour Q015 (tableau, partie de contrôle, 3 → 1), Q022 (OCR, 2 → 1) et Q027 (titres seuls, 2 → 1) dans les deux comparaisons.
+- **Première place perdue** pour Q035 (1 → 2), Q036 (1 → 16) et Q038 (1 → 12) dans les deux comparaisons. Pour ces trois questions en français qui visent une source anglaise, un document français passe devant le passage attendu. Q065 (1 → 2, version 3 uniquement) garde le bon document en tête, avec un autre passage de la même page au premier rang.
+- **Huit premiers passages**. Q023 (12 → 5) et Q024 (9 → 4) y entrent. Q034 (6 → 9), Q036 (1 → 16) et Q038 (1 → 12) en sortent. Q029 reste au rang 1. Le rappel@8 passe de 52/54 à 51/54 sur la version 3 et de 47/49 à 46/49 sur les questions communes.
+- **Verdict**. SC-1 est satisfait au niveau 2. SC-2 échoue avec 46/49 au lieu de 47/49. Q015 satisfait le volet gain de SC-3. Le MRR de 0,838 reste sous le seuil de 0,856, ce qui fait échouer SC-3.
+- **Décision**. Le 21 décembre 2026, l'utilisateur choisit de conserver la recherche hybride après examen du verdict. La campagne de niveau 3 et la mesure de latence directe à 20 000 passages requièrent chacune un accord distinct.
+
+[Rapport hybride](../../backend/tests/evaluations/reports/20261221-0319-n2-6036efc2/summary.md) · [Point de départ v3](../../backend/tests/evaluations/reports/20261218-1144-n2-a568f8dc/summary.md) · [Référence](../../backend/tests/evaluations/reports/reference.json)
