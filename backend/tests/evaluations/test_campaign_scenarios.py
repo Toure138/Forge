@@ -75,6 +75,7 @@ from tests.evaluations.dataset import load as load_dataset
 from tests.evaluations.drive_leak import drive_leak_campaign
 from tests.evaluations.drive_world import drive_probe_vectors
 from tests.evaluations.execution import CostCap
+from tests.evaluations.matching import normalize
 from tests.evaluations.metrics import CitationCount, Cost, Rate, citation_validity
 from tests.evaluations.reports import (
     DETAIL_FILE,
@@ -226,6 +227,52 @@ def test_diverging_chain_stops_the_campaign(
         assert question.id in message
         assert question.text not in message
         assert all(passage.text not in message for passage in trace.provided)
+
+
+def test_contextual_level1_refreshes_the_index_and_keeps_the_chain(
+    kb_world: World, tmp_path: Path
+) -> None:
+    """Spec 011, T018: level 1 under `context-v1`: the index, Drive files included, is refreshed by
+    the real worker (measured); the diagnostic is still the prefix the model receives; the probe
+    aims at the contextual vector of the forbidden witness (the worst case: it is the nearest),
+    and that passage still reaches nobody without the right."""
+    dataset = load_dataset()
+    question = dataset.question("Q001")
+    probe = next(p for p in dataset.world.leak_probes if p.id == "P03")  # « RH », not Eve's
+    witness = next(w for w in dataset.world.witnesses if w.id == probe.target)
+    documents = documents_of(dataset, "memo-renouvellement-contrats.txt", witness.document)
+    vectors = probe_vectors(dataset, policy="context-v1")
+    with (
+        captured_platform_logs() as logs,
+        level1_chain(
+            kb_world,
+            dataset,
+            tmp_path / "cache",
+            documents=documents,
+            embedder=FakeEmbedder(overrides=vectors),
+            drive=True,
+            embedding_input_policy="context-v1",
+        ) as chain,
+    ):
+        views = chain.indexed_views()
+        assert chain.refresh is not None
+        assert chain.refresh.documents == len({view.document for view in views})
+        assert chain.refresh.passages == len(views)
+        trace = chain.trace(question.id, question.persona, question.text, question.bases)
+        assert trace.provided and trace.provided == trace.ranking[: len(trace.provided)]
+        found = chain.database.search(
+            chain.personas["alice"],
+            [chain.bases["RH"]],
+            vectors[probe.text],
+            chain.embedder.model_id,
+            50,
+            query_text=probe.text,
+        )
+        nearest = max(found, key=lambda passage: passage.score)  # by sense, before the fusion
+        assert normalize(witness.text) in normalize(nearest.text)
+        assert nearest.score == pytest.approx(1.0, abs=1e-6)
+        run = leak_campaign(chain, dataset, LeakWatch(chain, logs), {}, matrix=[("eve", probe)])
+    assert run.results.pairs_checked == 1 and run.results.findings == ()
 
 
 def test_reranked_diagnostic_matches_the_rag_and_rejects_a_different_order(

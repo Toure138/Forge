@@ -23,6 +23,7 @@ campaign would see it.
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from io import BytesIO
 from typing import Any, Final
 from uuid import UUID
@@ -35,6 +36,7 @@ from app.core.llm.catalog import ModelEntry
 from app.drive.tokens import TokenCipher
 from app.ingestion import ooxml_annotations
 from app.ingestion.chunker import chunk
+from app.ingestion.embedding_input import EmbeddingInputPolicy, prepare_embedding_input
 from app.ingestion.reader import Block, ParsedDocument
 from app.services.search import DriveReader
 from tests.conftest import drive_test_settings, settings_for_tests
@@ -327,7 +329,9 @@ def index_level1_drive(side: DriveSide) -> None:
         session.until_idle()
 
 
-def drive_probe_vectors(dataset: Dataset) -> dict[str, list[float]]:
+def drive_probe_vectors(
+    dataset: Dataset, policy: EmbeddingInputPolicy = "raw-v1"
+) -> dict[str, list[float]]:
     """AC-66: {probe: the vector of the passage of the witness it aims at}, as the worker cuts and
     embeds it at level 1 (`probe_vectors` of spec 005): that passage is the nearest of all."""
     spec = dataset.world.drive
@@ -342,6 +346,13 @@ def drive_probe_vectors(dataset: Dataset) -> dict[str, list[float]]:
             max_tokens=settings.chunk_max_tokens,
             overlap_tokens=settings.chunk_overlap_tokens,
         )
-        text = next(d.text for d in drafts if normalize(witness.text) in normalize(d.text))
-        vectors[probe.text] = embedder.embed_documents([text])[0]
+        held = next(d for d in drafts if normalize(witness.text) in normalize(d.text))
+        prepared = prepare_embedding_input(
+            policy,
+            spec.file(witness.file).name,
+            held.heading_path,
+            held.text,
+            partial(embedder.count_tokens, add_special_tokens=True),
+        )
+        vectors[probe.text] = embedder.embed_documents([prepared.text])[0]
     return vectors

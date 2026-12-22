@@ -780,7 +780,12 @@ def main(
             if level1 is None:
                 from tests.evaluations.campaign import run_level1
 
-                run = run_level1(target, rerank=arguments.rerank)
+                # `.env` never enters level 1: `raw-v1` unless `--policy` says otherwise
+                run = run_level1(
+                    target,
+                    rerank=arguments.rerank,
+                    embedding_input_policy=arguments.policy or "raw-v1",
+                )
             else:
                 run = level1(target)
         except CampaignRefused as refusal:

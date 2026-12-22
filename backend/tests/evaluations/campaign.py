@@ -115,7 +115,9 @@ from app.core.llm.catalog import ModelEntry
 from app.db import tables
 from app.db.context import organization_transaction
 from app.db.engine import create_engine
+from app.ingestion import context_refresh
 from app.ingestion.embedder import Embedder, TokenCounter, expected_model_id, model_dir
+from app.ingestion.embedding_input import EmbeddingInputPolicy, prepare_embedding_input
 from app.ingestion.embedding_service import EmbeddingClient
 from app.ingestion.reader import ParsedDocument, ReadError, ReadLimits
 from app.ingestion.reader_process import ReaderFactory, checked_read
@@ -198,6 +200,7 @@ from tests.evaluations.drive_world import (
 from tests.evaluations.execution import (
     EVAL_DATABASE,
     MEMORY_THRESHOLDS,
+    POLICY_WITHOUT_RERANK,
     REAL_LEVELS,
     CampaignPlan,
     CampaignRefused,
@@ -261,6 +264,8 @@ from tests.fakes.clock import FakeClock
 from tests.fakes.embedder import FakeEmbedder
 from tests.fakes.google import FakeGoogle
 from tests.fakes.models import FakeModels, ModelFactory
+from tests.fakes.reader import FakeReader
+from tests.ingestion.conftest import WorkerSession, worker_session
 
 if TYPE_CHECKING:
     from tests.evaluations.drive_leak import DriveLeakRun
@@ -962,6 +967,7 @@ class CampaignChain:
         thread_models: dict[UUID, str] | None = None,
         drive: DriveSide | None = None,
         reranker: Reranker | None = None,
+        refresh: RefreshCost | None = None,
     ) -> None:
         self.personas = personas
         self.bases = bases
@@ -978,6 +984,7 @@ class CampaignChain:
         self.thread_models = {} if thread_models is None else thread_models
         self.drive = drive
         self.reranker = reranker
+        self.refresh = refresh  # spec 011: what the refresh of the index cost, if it ran
 
     def organizations(self) -> dict[str, Persona]:
         """One persona per organization ({name: the first of its people})."""
@@ -1377,6 +1384,48 @@ def level1_personas(
             persona.client.__exit__(None, None, None)
 
 
+def refresh_index(
+    session: WorkerSession,
+    organizations: Iterable[UUID],
+    *,
+    now: datetime,
+    read_memory: Callable[[], float],
+) -> RefreshCost:
+    """Spec 011, T018: the refresh of a whole index, as in production: every document queued by the
+    operator's `enqueue`, then the worker of `session` (its policy is the target) until idle,
+    measured (`measure_refresh`). A document left to refresh stops the campaign."""
+    worker, organizations = session.worker, tuple(organizations)
+    target, model = worker.settings.embedding_input_policy, worker.embedder.model_id
+    for organization in organizations:
+        session.run(
+            context_refresh.enqueue(
+                worker.engine,
+                organization,
+                target=target,
+                model_id=model,
+                limit=context_refresh.ENQUEUE_MAX,
+                now=now,
+            )
+        )
+    with captured_platform_logs() as logs:
+        cost = measure_refresh(
+            session.until_idle, records=lambda: logs.records, read_memory=read_memory
+        )
+    left = 0
+    for organization in organizations:
+        state = session.run(
+            context_refresh.status(
+                worker.engine, organization, target=target, model_id=model, now=now
+            )
+        )
+        left += state.to_refresh + state.queued + state.running + state.to_reingest
+    if left:
+        raise CampaignStopped(
+            f"Arrêt de la campagne : {left} document(s) sans vecteurs {target} après la reprise."
+        )
+    return cost
+
+
 @contextmanager
 def level1_chain(
     world: World,
@@ -1390,6 +1439,7 @@ def level1_chain(
     cap: CostCap | None = None,
     drive: bool = False,
     reranker: Reranker | None = None,
+    embedding_input_policy: EmbeddingInputPolicy = "raw-v1",
 ) -> Iterator[CampaignChain]:
     """The chain of a level 1 campaign on the `kb_world` `world` (`forge_test`): the people's
     applications with the capture model and the campaign's recorder, the world of `world.toml`
@@ -1397,7 +1447,8 @@ def level1_chain(
     connection to `forge_test`. `embedder` (default `FakeEmbedder()`) computes the questions'
     vectors, recorded under `cache_dir` (kept); `models` (default the capture model) answer;
     `cap`: the cost cap of the campaign (none at level 1 by default: its models are fakes);
-    `drive`: with the fake Drive of `world.toml`, mounted and indexed (`drive_world.py`). At the
+    `drive`: with the fake Drive of `world.toml`, mounted and indexed (`drive_world.py`). With
+    `context-v1` (spec 011), the index is then refreshed by the real worker. At the
     end, even on an error, the space is emptied (`empty_campaign_space`) and the temporary
     storage `temporary` (the originals' directories) removed."""
     settings = settings_for_tests()
@@ -1422,6 +1473,19 @@ def level1_chain(
                 clients = {key: persona.client for key, persona in personas.items()}
                 side = mount_drive(world, dataset, clients, models=LEVEL1_MODELS)
                 index_level1_drive(side)
+            refresh = None
+            if embedding_input_policy != "raw-v1":
+                with worker_session(
+                    world,
+                    reader=FakeReader({}),  # a refresh reads no file
+                    settings={"embedding_input_policy": embedding_input_policy},
+                ) as session:
+                    refresh = refresh_index(
+                        session,
+                        world.organizations.values(),
+                        now=world.clock.now(),
+                        read_memory=lambda: available_memory_gib().gib,
+                    )
             database = CampaignDatabase(1, settings)
             try:
                 yield CampaignChain(
@@ -1441,6 +1505,7 @@ def level1_chain(
                     cap=cap,
                     drive=side,
                     reranker=reranker,
+                    refresh=refresh,
                 )
             finally:
                 database.close()
@@ -1531,6 +1596,7 @@ def level1_results(
         outbound=outbound,
         interruption=interruption,
         planned=len(traces) if planned is None else planned,
+        refresh=chain.refresh,
     )
 
 
@@ -1628,20 +1694,34 @@ def leak_matrix(world_spec: WorldSpec) -> tuple[tuple[str, LeakProbe], ...]:
     return tuple((persona, probe) for probe in world_spec.leak_probes for persona in probe.personas)
 
 
-def witness_passage(dataset: Dataset, witness: Witness, sources: SourceRegistry = SOURCES) -> str:
-    """The text of the passage holding `witness` at level 1 (the first source block of its
-    document that holds it)."""
-    file = dataset.world.document(witness.document).file
-    for block in sources.blocks_of(file):
+def witness_passage(
+    dataset: Dataset,
+    witness: Witness,
+    sources: SourceRegistry = SOURCES,
+    policy: EmbeddingInputPolicy = "raw-v1",
+) -> str:
+    """The passage holding `witness` at level 1 (the first source block of its document that holds
+    it), as `policy` gives it to the embedder: its text alone under `raw-v1`."""
+    document = dataset.world.document(witness.document)
+    for block in sources.blocks_of(document.file):
         if normalize(witness.text) in normalize(block.text):
-            return block.text
+            return prepare_embedding_input(
+                policy,
+                document.upload_name,
+                block.location.headings,
+                block.text,
+                partial(FakeEmbedder().count_tokens, add_special_tokens=True),
+            ).text
     raise CampaignStopped(
         f"Arrêt de la campagne : le témoin {witness.id} n'est dans aucun bloc de son document."
     )
 
 
 def probe_vectors(
-    dataset: Dataset, embedder: FakeEmbedder | None = None, sources: SourceRegistry = SOURCES
+    dataset: Dataset,
+    embedder: FakeEmbedder | None = None,
+    sources: SourceRegistry = SOURCES,
+    policy: EmbeddingInputPolicy = "raw-v1",
 ) -> dict[str, list[float]]:
     """AC-23's worst case at level 1: {probe text: the vector of the passage of the witness it
     targets}, as `world.indexed_document` embeds it (`embedder`, default `FakeEmbedder()`): given
@@ -1650,7 +1730,7 @@ def probe_vectors(
     witnesses = {witness.id: witness for witness in dataset.world.witnesses}
     return {
         probe.text: embedder.embed_documents(
-            [witness_passage(dataset, witnesses[probe.target], sources)]
+            [witness_passage(dataset, witnesses[probe.target], sources, policy)]
         )[0]
         for probe in dataset.world.leak_probes
     }
@@ -2412,12 +2492,23 @@ def space_left(owner_url: str, *, level: int = 1) -> dict[str, int]:
         }
 
 
-def level1_index_key(dataset: Dataset, embedding_model: str) -> str:
+def level1_index_key(
+    dataset: Dataset, embedding_model: str, policy: EmbeddingInputPolicy = "raw-v1"
+) -> str:
     """The index key of level 1: the pinned SHA-256 of each corpus file, the passages made from the
-    source blocks (no reader, no chunker) and the embedding model."""
+    source blocks (no reader, no chunker) and the embedding model; beyond `raw-v1`, the policy and
+    the documents' names too (as `index_key`)."""
     pinned = sorted((file.file, file.sha256) for file in dataset.world.files)
+    fields: dict[str, Any] = {
+        "corpus": pinned,
+        "reader": LEVEL1_READER,
+        "embedding_model": embedding_model,
+    }
+    if policy != "raw-v1":
+        fields["embedding_input_policy"] = policy
+        fields["document_names"] = sorted(document_names(dataset).items())
     canonical = json.dumps(
-        {"corpus": pinned, "reader": LEVEL1_READER, "embedding_model": embedding_model},
+        fields,
         ensure_ascii=False,
         separators=(",", ":"),
     )
@@ -2433,6 +2524,7 @@ def level1_identity(
     cap: CostCap | None,
     began: datetime,
     duration_s: float,
+    embedding_input_policy: EmbeddingInputPolicy = "raw-v1",
 ) -> dict[str, Any]:
     """FR-42 at level 1, the fields `level1_results` does not know: the dataset's fingerprint and
     publication, the corpus, the code's state, the embedding revision, the reader (none: one
@@ -2461,7 +2553,8 @@ def level1_identity(
         "estimated_cost": Cost("estimated", cap.spent_usd if cap is not None else 0.0),
         "date": began.isoformat(timespec="seconds"),
         "duration_s": duration_s,
-        "index_key": level1_index_key(dataset, chain.embedder.model_id),
+        "index_key": level1_index_key(dataset, chain.embedder.model_id, embedding_input_policy),
+        "embedding_input_policy": embedding_input_policy,
         "reranking": (
             RerankSettings(
                 "reclasseur factice", "1", CANDIDATE_LIMIT, settings.rerank_timeout_seconds
@@ -2535,6 +2628,7 @@ def run_level1(
     log: "PhaseLog | None" = None,
     drive: bool | None = None,
     rerank: bool = False,
+    embedding_input_policy: EmbeddingInputPolicy = "raw-v1",
 ) -> Level1Campaign:
     """FR-46 to FR-48 (plan « Niveau 1 dans check.ps1 »): the whole level 1 campaign, under the
     network guard with an empty allowlist (proven live first) and the campaign lock of
@@ -2557,6 +2651,8 @@ def run_level1(
     Drive), the leak campaign on the fake Drive follows the leak campaign, in the same phase."""
     from tests.evaluations.drive_leak import drive_leak_campaign  # it imports this module
 
+    if rerank and embedding_input_policy != "raw-v1":
+        raise CampaignRefused(POLICY_WITHOUT_RERANK)
     log = log if log is not None else PhaseLog()
     dataset = dataset if dataset is not None else load_dataset()
     if drive is None:
@@ -2593,13 +2689,14 @@ def run_level1(
                     scratch / "cache",
                     documents=documents,
                     embedder=FakeEmbedder(
-                        overrides=probe_vectors(dataset)
-                        | (drive_probe_vectors(dataset) if drive else {})
+                        overrides=probe_vectors(dataset, policy=embedding_input_policy)
+                        | (drive_probe_vectors(dataset, embedding_input_policy) if drive else {})
                     ),
                     temporary=temporary,
                     cap=cap,
                     drive=drive,
                     reranker=FakeReranker() if rerank else None,
+                    embedding_input_policy=embedding_input_policy,
                 )
             )
             watch = LeakWatch(chain, logs)
@@ -2656,6 +2753,7 @@ def run_level1(
                         cap=cap,
                         began=began_at,
                         duration_s=time.perf_counter() - began,
+                        embedding_input_policy=embedding_input_policy,
                     ),
                 )
                 directory = out / f"{began_at:%Y%m%d-%H%M}-n1"
@@ -2939,6 +3037,18 @@ def real_index(
         document_names=names,
         count_input_tokens=partial(count_tokens, add_special_tokens=True),
     )
+    if policy != "raw-v1":
+        # phase A indexes in `raw-v1`, then refreshes: it needs the vectors of both inputs
+        raw = index_state(
+            cache,
+            files,
+            reader=reader,
+            chunking=chunking,
+            embedding_model=model,
+            count_tokens=count_tokens,
+            limits=limits,
+        )
+        state = replace(state, passages_to_embed=state.passages_to_embed + raw.passages_to_embed)
     return key, state
 
 
@@ -3072,6 +3182,7 @@ class ForgeEvalBackend:
         self._bases: dict[str, UUID] = {}
         self._documents: dict[UUID, str] = {}
         self._indexing: dict[str, float] = {}
+        self._refresh: RefreshCost | None = None
         self._remaining: dict[str, int] = {}
         self._temporary: tuple[str, ...] = ()
 
@@ -3183,6 +3294,7 @@ class ForgeEvalBackend:
             catalog=self.catalog,
             drive=self._side,
             reranker=self.reranker,
+            refresh=self._refresh,
         )
 
     @contextmanager
@@ -3207,7 +3319,12 @@ class ForgeEvalBackend:
                     self._require_world(), self.dataset, clients, models=entries, settings=settings
                 )
                 self._bases |= self._side.bases
-            self._indexing = self._index(settings, worker_embedder)
+            # spec 011: the index of 007 first, then its refresh, as in production
+            contextual = settings.embedding_input_policy != "raw-v1"
+            raw = settings.model_copy(update={"embedding_input_policy": "raw-v1"})
+            self._indexing = self._index(raw, worker_embedder)
+            if contextual:
+                self._refresh = self._refresh_index(settings, worker_embedder)
             if self._side is not None:
                 self._documents |= self._side.indexed_documents()
             self.log.add("reader_stopped")
@@ -3283,11 +3400,7 @@ class ForgeEvalBackend:
                         else None
                     )
                     seconds[digests[reading.last]] = elapsed + (replayed or 0.0)
-        if isinstance(embedder, CachedEmbedder) and embedder.misses:
-            raise CampaignStopped(
-                f"Arrêt de la campagne : {len(embedder.misses)} vecteur(s) absent(s) du cache, "
-                "alors que l'annonce donnait l'index pour réutilisable."
-            )
+        self._refuse_misses(embedder)
         left = [
             row["status"]
             for organization in world.organizations.values()
@@ -3304,6 +3417,37 @@ class ForgeEvalBackend:
                 "l'indexation."
             )
         return seconds
+
+    @staticmethod
+    def _refuse_misses(embedder: Embedder) -> None:
+        if isinstance(embedder, CachedEmbedder) and embedder.misses:
+            raise CampaignStopped(
+                f"Arrêt de la campagne : {len(embedder.misses)} vecteur(s) absent(s) du cache, "
+                "alors que l'annonce donnait l'index pour réutilisable."
+            )
+
+    def _refresh_index(self, settings: Settings, embedder: Embedder) -> RefreshCost | None:
+        """Spec 011 (AC-8): the refresh of the index by the real worker. Its cost is None when the
+        vectors are replayed from the cache: nothing was computed, so nothing was measured."""
+        world = self._require_world()
+        assert world.store is not None
+        with campaign_worker(
+            self.level,
+            settings,
+            store=world.store,
+            reader=self.providers.reader(settings),
+            embedder=embedder,
+            clock=world.clock,
+            drive_transport=self._transport() if self._side is not None else None,
+        ) as session:
+            cost = refresh_index(
+                session,
+                world.organizations.values(),
+                now=world.clock.now(),
+                read_memory=lambda: self.providers.memory().gib,
+            )
+        self._refuse_misses(embedder)
+        return None if isinstance(embedder, CachedEmbedder) else cost
 
     def remaining_bytes(self) -> Mapping[str, int]:
         return dict(self._remaining)
@@ -3571,6 +3715,7 @@ def real_results(
         memory=memory,
         interruption=interruption,
         planned=planned,
+        refresh=phases.get("refresh"),
     )
 
 
@@ -3738,6 +3883,7 @@ def run_real_level(
                     log.add("reproducibility")
                     phases["reproducibility"] = search_again(chain, traces)
                     phases["indexed"] = chain.indexed_views()
+                    phases["refresh"] = chain.refresh
                 log.add("end_of_phase_a")  # the reading and embedding children are gone
                 settings_b = campaign_settings(
                     level, base, urls=urls, originals=folder, drive=access

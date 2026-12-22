@@ -2181,6 +2181,7 @@ class FakeChain:
     phase B step calls them), no index."""
 
     drive = None  # no fake Drive: its assembly is tested on `forge_test`, below
+    refresh = None  # no index, so nothing to refresh
 
     def __init__(self, models: Any) -> None:
         self.models = models
@@ -3009,8 +3010,9 @@ def drive_only(dataset: Dataset) -> Dataset:
     )
 
 
+@pytest.mark.parametrize("policy", ["raw-v1", "context-v1"])
 def test_real_assembly_plays_the_drive_world(
-    migrated_db: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    migrated_db: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, policy: Any
 ) -> None:
     """AC-70 (mechanism), FR-51, FR-67: the assembly of a level 3 campaign, its real backend on
     `forge_test`, with a scripted reading child, the fake embedding service and fake chat models:
@@ -3019,7 +3021,9 @@ def test_real_assembly_plays_the_drive_world(
     phase B asks the Drive injections, the diagnostic search seeing the same Drive as the agent (no
     divergence); no witness anywhere, no connection out of the loopback. The key of the campaign,
     drawn for it, is in no report, no log and no file. The next campaign would reuse every
-    reading and vector."""
+    reading and vector. Spec 011 (AC-8): under `context-v1` the index is refreshed by the real
+    worker, Drive files included, and the summary holds what the refresh cost."""
+    base = settings_for_tests(embedding_input_policy=policy)
     dataset = drive_only(load_dataset())
     drive = dataset.world.drive
     assert drive is not None
@@ -3048,8 +3052,9 @@ def test_real_assembly_plays_the_drive_world(
         ),
         chat_models=lambda settings: capture_models(),
     )
-    count, plan = FakeEmbedder().count_tokens, plan_of(3)
-    key, index = campaign.real_index(dataset, settings_for_tests(), cache, count)
+    count = FakeEmbedder().count_tokens
+    plan = dataclasses.replace(plan_of(3), embedding_input_policy=policy)
+    key, index = campaign.real_index(dataset, base, cache, count)
     assert len(index.documents_to_read) == len(corpus_files(dataset)) == 8
     backend = OnForgeTest(dataset, urls=forge_test_urls(), cache=cache, providers=providers)
     try:
@@ -3059,7 +3064,7 @@ def test_real_assembly_plays_the_drive_world(
             dataset=dataset,
             status=PUBLISHED,
             index=index,
-            base=settings_for_tests(),
+            base=base,
             urls=EVAL_URLS,
             cache=cache,
             providers=providers,
@@ -3086,8 +3091,15 @@ def test_real_assembly_plays_the_drive_world(
     assert len(read_calls(calls_file)) == len(corpus_files(dataset))
 
     # The next campaign has nothing left to read nor to embed: same key, index reused.
-    again, reused = campaign.real_index(dataset, settings_for_tests(), cache, count)
+    again, reused = campaign.real_index(dataset, base, cache, count)
     assert again == key and reused.reusable
+    assert summary.identity.embedding_input_policy == policy and summary.resources is not None
+    refresh = summary.resources.refresh
+    if policy == "raw-v1":
+        assert refresh is None
+    else:
+        assert refresh is not None
+        assert (refresh.documents, refresh.passages) == (len(indexed), len(done.results.indexed))
 
     (secret,) = backend.keys  # one key for both phases
     assert records.records and not any(secret in record for record in records.records)
