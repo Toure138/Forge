@@ -474,6 +474,8 @@
 
 *Amendement du 2026-12-22* : la 008 ne garde que l'Agent RAG robuste. L'Agent Analyste devient la **012**, faite juste après la 008 et avant la 009.
 
+*Second amendement du 2026-12-22*, décisions de l'utilisateur : la **009** passe avant la 012. Les quotas par utilisateur et par organisation (D3, D12, D15) quittent la 009 pour une spec **013** ; d'ici là, rien ne limite la dépense d'une personne. Pour les Invités, le rôle Lecteur d'une base est réduit aux réponses des agents partagés avec eux et aux passages cités : ni original, ni liste, ni recherche directe, ni Drive. [Décisions de la spec 009](../../specs/009-agents-configures/spec.md#décisions-de-lutilisateur-22-décembre-2026)
+
 *Décision du 2026-12-21* — après la calibration sur le poste cible, l'utilisateur conserve la recherche hybride de la spec 007 par défaut et autorise ensuite l'ajout d'un reclassement facultatif. La campagne de qualité de la 010 est reportée. [Décision de mise à disposition](../../specs/010-reranking/plan.md#mise-à-disposition-facultative)
 
 **Pourquoi cet ordre.** La sécurité d'abord (001), parce qu'elle est très difficile à ajouter après coup. Les bases de connaissances avec dépôt (004), avant Drive (006), pour apprendre une chose à la fois. Les évaluations (005) **avant** les optimisations (007), sinon on optimise à l'aveugle.
