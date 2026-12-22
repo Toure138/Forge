@@ -710,3 +710,4 @@ Comme le prévoit la fin de T001 : dépendances annulées (`git checkout -- pypr
   - **Effet visible** : une organisation qui autorise Gemini 3.5 Flash verra l'anomalie de FR-24 et devra choisir un autre modèle.
   - **Décision (P3)** : un test `live` payant seulement pour les modèles à outils que l'on compte autoriser. Aucun lancé ce jour.
   - **Vérification** : `scripts/check.ps1` → **ALL CHECKS PASSED** (pytest 3859 réussis, 54 sautés en 30 min 46 ; vitest 509 réussis).
+- **22 décembre 2026 — Troisième revue : APPROUVÉ**, 42 critères couverts, spec en `done`. n2 corrigé dans `docs/architecture.md` (la docstring de `model_gateway.py` reste à préciser). n1 à retenir : GPT-5.5 est déclaré avec outils sans preuve, son test `live` précède toute autorisation dans une organisation. [Revue](review.md)
