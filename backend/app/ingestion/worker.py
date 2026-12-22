@@ -703,6 +703,22 @@ class Worker:
             await lease.keep_alive()
         return computed, omitted
 
+    async def _check_drive_holder(
+        self, job: jobs.ClaimedJob, source: jobs.DriveSource, begun: datetime
+    ) -> None:
+        """Spec 011, T011: a Drive document is refreshed only while its mount is active and its
+        holder may still open the folder, checked as before reading a content (spec 006,
+        precision 8): a delay or a suspension puts the job off, a mount gone abandons it."""
+        if self.drive is None:
+            raise _PutOff(begun + retry_delay(0))
+        access = await self.drive.content_access(job.organization_id, source.mount_id)
+        if access is None:
+            raise _Abandoned("document_deleted")
+        if isinstance(access, datetime):
+            raise _PutOff(access)
+        if access.after_failure:
+            await self.drive.recovered(job.organization_id, source.mount_id)
+
     async def _refresh_context(self, job: jobs.ClaimedJob, begun: datetime) -> None:
         """Spec 011, plan « Réservation et publication »: recompute the vectors of an indexed
         document from its stored passages, out of any transaction, then publish them under the
@@ -728,6 +744,8 @@ class Worker:
             return
         lease = _Lease(self, job)
         try:
+            if snapshot.drive is not None:
+                await self._check_drive_holder(job, snapshot.drive, begun)
             vectors, omitted = await self._vectors(
                 lease,
                 [(passage.heading_path, passage.text) for passage in snapshot.passages],
@@ -741,6 +759,12 @@ class Worker:
                 embedding_input_policy=self.settings.embedding_input_policy,
                 now=self.clock.now(),
             )
+        except _PutOff as later:
+            await jobs.defer(
+                self.engine, job, later.until, now=self.clock.now(), failed=later.failed
+            )
+            _log("put_off", job)
+            return
         except _Abandoned as abandoned:
             await self._abandon(job, abandoned.outcome, None)
             return

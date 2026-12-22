@@ -714,7 +714,16 @@ class _Page:
         values: dict[str, Any] = {}
         renamed = entry.name != item.name
         if renamed:
-            values = {"name": entry.name, "name_key": name_key(entry.name)}
+            values = {
+                "name": entry.name,
+                "name_key": name_key(entry.name),
+                # Spec 011, T011: vectors computed with the document's context now carry an old
+                # name; marked to refresh (the operator's command queues it), never unmarked here.
+                "embedding_context_stale": or_(
+                    _documents.c.embedding_context_stale,
+                    _documents.c.embedding_input_policy == "context-v1",
+                ),
+            }
         if entry.version != item.indexed_version:
             self._add_job(document.id)
             if entry.version != item.remote_version:
@@ -752,8 +761,23 @@ class _Page:
         if self._documents:
             await connection.execute(insert(_documents), self._documents)
         if self._jobs:  # one per document: one already waiting will read the latest version
+            # Spec 011, T012: a context refresh of the document becomes a content job, its lease
+            # taken back in this transaction (the refresh then publishes nothing); a content job
+            # already waiting stays as it is.
+            statement = upsert(_jobs)
             await connection.execute(
-                upsert(_jobs).on_conflict_do_nothing(index_elements=[_jobs.c.document_id]),
+                statement.on_conflict_do_update(
+                    index_elements=[_jobs.c.document_id],
+                    set_={
+                        "kind": "content",
+                        "attempts": 0,
+                        "deferrals": 0,
+                        "available_at": None,
+                        "lease_token": None,
+                        "lease_expires_at": None,
+                    },
+                    where=_jobs.c.kind == "context",
+                ),
                 self._jobs,
             )
         await record_deletions(db, self._scope, self._refused, "content_refused", now=self._now)

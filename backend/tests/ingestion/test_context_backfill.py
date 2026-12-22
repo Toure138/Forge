@@ -6,6 +6,7 @@ document from its stored passages and changes nothing else: identifiers, texts, 
 search terms stay those of the citations. Any failure keeps the last index.
 """
 
+import hashlib
 import uuid
 from collections.abc import Sequence
 from typing import Any
@@ -14,11 +15,19 @@ import pytest
 
 from app.ingestion import context_refresh
 from app.ingestion.embedder import EmbeddingUnavailable
+from app.ingestion.reader import Block as ParsedBlock
+from app.ingestion.reader import ParsedDocument
+from tests.api.test_drive_mounts import set_base_role
 from tests.conftest import database_url_from_env, settings_for_tests
 from tests.factories import Block, IndexedDocument, World
+from tests.fakes import files
+from tests.fakes.drive import FakeDrive
 from tests.fakes.embedder import FakeEmbedder
-from tests.fakes.reader import FakeReader
+from tests.fakes.reader import FakeReader, simple_document
 from tests.ingestion.conftest import run_worker_until_idle
+from tests.ingestion.test_drive_content import private_folder
+from tests.ingestion.test_drive_suspension import RETENTION, eve_mounts_her_notes
+from tests.ingestion.test_drive_sync import carole_mounts, due_tomorrow, read_contents
 from tests.ingestion.test_search_terms_ingestion import passages
 
 CONTEXT = {"embedding_input_policy": "context-v1"}
@@ -277,3 +286,128 @@ def test_a_renaming_or_a_lost_lease_publishes_nothing_stale(kb_world: World) -> 
     )
     assert document_state(world, taken.id) == ("raw-v1", False)
     assert passages(world, taken.id) == original
+
+
+def test_drive_renaming_marks_the_context_and_the_refresh_takes_the_new_name(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """T011 (AC-4): a Drive file indexed with its context, then renamed: the synchronization
+    marks it to refresh (its terms already follow); the refresh computes its vectors with the new
+    name from the stored passages, without reading the file again."""
+    world = drive_world
+    content = files.pdf(7)
+    (item,) = private_folder(world, fake_drive, {"Rapport ZORGLUB.pdf": content})
+    carole_mounts(world, world.drive.private_folder)
+    reader = FakeReader({hashlib.sha256(content).hexdigest(): simple_document("Texte fictif.")})
+    run_worker_until_idle(world, reader=reader, settings=CONTEXT)
+    [document] = [row["id"] for row in world.worker_query(world.acme, "SELECT id FROM documents")]
+    before = passages(world, document)
+    assert document_state(world, document) == ("context-v1", False)
+
+    fake_drive.rename(item.id, "Rapport KRAKATOA.pdf")
+    due_tomorrow(world)
+    run_worker_until_idle(world, reader=FakeReader({}), settings=CONTEXT)
+    assert document_state(world, document) == ("context-v1", True)
+
+    fake_drive.clear_requests()
+    queue_context(world, document)
+    embedder = RecordingEmbedder()
+    run_worker_until_idle(world, reader=FakeReader({}), embedder=embedder, settings=CONTEXT)
+
+    assert embedder.inputs == ["Rapport KRAKATOA.pdf\n\nTexte fictif."]
+    assert document_state(world, document) == ("context-v1", False)
+    after = passages(world, document)
+    assert [(r["id"], r["text"]) for r in after] == [(r["id"], r["text"]) for r in before]
+    assert after[0]["current"] and "krakatoa" in after[0]["terms"]
+    assert read_contents(fake_drive) == []
+
+
+def test_refresh_of_a_drive_document_waits_when_its_holder_lost_the_rights(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """T011 (AC-5): the holder may no longer write to the base: the mount is suspended as in spec
+    006, the refresh waits until the purge date, nothing is computed nor published."""
+    world = drive_world
+    mount, indexed, _ = eve_mounts_her_notes(world)
+    before = passages(world, indexed.document_id)
+    set_base_role(world, world.contrats, world.eve, "reader")
+    world.worker_execute(
+        world.acme, "DELETE FROM ingestion_jobs WHERE organization_id = %s", world.acme
+    )
+    queue_context(world, indexed.document_id)
+    embedder = RecordingEmbedder()
+
+    run_worker_until_idle(
+        world, reader=FakeReader({}), embedder=embedder, settings=CONTEXT, max_jobs=1
+    )
+
+    row = world.mounts(world.acme)[mount.id]
+    assert (row["state"], row["suspension_reason"]) == ("suspended", "holder_not_editor")
+    [job] = world.worker_query(
+        world.acme,
+        "SELECT kind, available_at FROM ingestion_jobs WHERE document_id = %s",
+        indexed.document_id,
+    )
+    assert (job["kind"], job["available_at"]) == ("context", world.now + RETENTION)
+    assert embedder.inputs == []
+    assert document_state(world, indexed.document_id) == ("raw-v1", False)
+    assert passages(world, indexed.document_id) == before
+
+
+def headed(title: str, body: str) -> ParsedDocument:
+    return ParsedDocument(
+        blocks=(
+            ParsedBlock(kind="heading", text=title, page=1, level=1),
+            ParsedBlock(kind="paragraph", text=body, page=1),
+        ),
+        page_count=1,
+        location_kind="page",
+    )
+
+
+def test_a_new_drive_version_promotes_the_refresh_to_a_content_job(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """T012 (AC-4, AC-6): a new version of the Drive file arrives while its context refresh
+    computes: the synchronization turns the job into a content job and takes its lease back; the
+    late refresh publishes nothing, and the content job indexes the new name and headings."""
+    world = drive_world
+    old, new = files.pdf(11), files.pdf(12)
+    (item,) = private_folder(world, fake_drive, {"Note ANCIENNE.pdf": old})
+    carole_mounts(world, world.drive.private_folder)
+    reader = FakeReader(
+        {
+            hashlib.sha256(old).hexdigest(): headed("Chapitre ancien", "Texte de la note."),
+            hashlib.sha256(new).hexdigest(): headed("Chapitre nouveau", "Texte de la note."),
+        }
+    )
+    run_worker_until_idle(world, reader=reader)  # indexed with the historical input
+    [document] = [row["id"] for row in world.worker_query(world.acme, "SELECT id FROM documents")]
+    queue_context(world, document)
+
+    class NewVersionDuringRefresh(RecordingEmbedder):
+        def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+            if not self.inputs:
+                fake_drive.rename(item.id, "Note NOUVELLE.pdf")
+                fake_drive.set_content(item.id, new)
+                world.execute(
+                    world.acme, "UPDATE drive_mounts SET sync_requested_at = %s", world.now
+                )
+                assert world.sync(**CONTEXT) == 1
+                [job] = world.worker_query(
+                    world.acme, "SELECT kind, lease_token FROM ingestion_jobs"
+                )
+                assert (job["kind"], job["lease_token"]) == ("content", None)
+            return super().embed_documents(texts)
+
+    embedder = NewVersionDuringRefresh()
+    run_worker_until_idle(world, reader=reader, embedder=embedder, settings=CONTEXT)
+
+    assert embedder.inputs == [
+        "Note ANCIENNE.pdf\nChapitre ancien\n\nTexte de la note.",
+        "Note NOUVELLE.pdf\nChapitre nouveau\n\nTexte de la note.",
+    ]
+    [row] = passages(world, document)
+    assert row["heading_path"] == ["Chapitre nouveau"] and row["current"]
+    assert document_state(world, document) == ("context-v1", False)
+    assert jobs_of(world, world.acme) == []
