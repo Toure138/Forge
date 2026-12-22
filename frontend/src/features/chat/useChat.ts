@@ -57,7 +57,15 @@ function isAbort(error: unknown): boolean {
 function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | undefined): RagMessage {
   switch (ev.type) {
     case 'step':
-      return { ...m, steps: [...m.steps, ev.step] }
+      return {
+        ...m,
+        steps: [...m.steps, ev.step],
+        // Spec 008: a second answer is written from the start; `final` gives the one that is kept.
+        answer:
+          ev.step.name === 'rephrasing' && m.answer.status === 'streaming'
+            ? { status: 'streaming', draft: '' }
+            : m.answer,
+      }
     case 'notice':
       return ev.code === 'drive_excluded'
         ? { ...m, driveNotice: ev.reason }
@@ -74,6 +82,7 @@ function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | 
         outcome: ev.outcome,
         citations: ev.citations,
         message_id: ev.message_id,
+        searched_question: ev.searched_question,
       }
       return { ...m, answer: { status: 'verified', final, conversationId } }
     }

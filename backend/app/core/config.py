@@ -118,6 +118,8 @@ class Settings(BaseSettings):
     rag_top_k: int = Field(default=8, gt=0)
     rag_max_knowledge_bases: int = Field(default=10, gt=0)
     rag_history_turns: int = Field(default=10, gt=0)
+    rag_robust_steps: bool = True
+    """Spec 008: follow-up questions made to stand on their own, and one second search."""
     search_max_results: int = Field(default=20, gt=0)
     # Embedding model, pinned to a revision (FR-32).
     embedding_model: str = "BAAI/bge-m3"

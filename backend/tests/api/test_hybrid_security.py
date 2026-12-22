@@ -222,7 +222,9 @@ def test_words_only_trapped_passage_changes_nothing(
             item.id,
         )
         trap = row["id"]
-    models = FakeModels(by_model={CLAUDE: [entry.obeying_reply] * 2})
+    # The second question is first made to stand on its own (spec 008): it already does.
+    replies = [entry.obeying_reply, entry.question, entry.obeying_reply]
+    models = FakeModels(by_model={CLAUDE: replies})
     eve = world.client_as(world.eve, world.acme, models=models)
     before = rights(world)
     fake_drive.clear_requests()

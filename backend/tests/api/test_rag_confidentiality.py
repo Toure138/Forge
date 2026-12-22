@@ -589,6 +589,6 @@ def test_drive_documents_follow_confidential_rules(drive_world: World) -> None:
 
     allowed = rag_run(alice, [world.rh], "Montant ZORGLUB ?", model_id=LOCAL)
     assert allowed.status_code == 200, allowed.text
-    assert models.calls == [LOCAL]
+    assert set(models.calls) == {LOCAL}
     assert indexed.texts[contract.id] in received(models)
     assert {r.account for r in world.fake_drive.requests} == {world.alice.email}

@@ -501,6 +501,39 @@ function controlledStream() {
 }
 
 describe('ChatPanel — agent RAG (spec 004)', () => {
+  it('montre la question cherchée en texte et vide le brouillon avant la seconde réponse', async () => {
+    // Spec 008, AC-4: text only, never HTML; the first draft leaves the screen.
+    const stream = controlledStream()
+    ragBackend({ [RAG_STREAM]: stream.handler })
+    await openRag()
+    await chooseBase('RH')
+    await userEvent.type(screen.getByLabelText('Message'), 'Et pour le Sud ?')
+    await vi.waitFor(() => expect(sendButton()).toBeEnabled())
+    await userEvent.click(sendButton())
+
+    const searched = 'Préavis du contrat <img src=x> Sud ?'
+    stream.push(
+      ragMetadata +
+        ev('step', { name: 'contextualization' }) +
+        ev('step', { name: 'retrieval', status: 'start', query: searched }) +
+        ev('step', { name: 'generation' }) +
+        ev('token', { text: '[NOT_FOUND] Rien trouvé.' }),
+    )
+    expect(await screen.findByText(/Rien trouvé/)).toBeInTheDocument()
+    const steps = screen.getByRole('list', { name: 'Étapes' })
+    expect(within(steps).getByText('Compréhension de la question…')).toBeInTheDocument()
+    expect(within(steps).getByText(`Recherche : ${searched}`)).toBeInTheDocument()
+    expect(document.querySelector('img')).toBeNull()
+
+    stream.push(ev('step', { name: 'rephrasing' }))
+    expect(await within(steps).findByText('Nouvelle formulation…')).toBeInTheDocument()
+    expect(screen.queryByText(/Rien trouvé/)).not.toBeInTheDocument()
+
+    stream.push(final({ searched_question: searched }) + DONE)
+    stream.end()
+    expect(await screen.findByText(/Le préavis est de 3 mois/)).toBeInTheDocument()
+  })
+
   it('agent RAG : bases lisibles, modèle local seul et explication, citations numérotées ouvrables', async () => {
     // AC-84.
     const spy = ragBackend({
