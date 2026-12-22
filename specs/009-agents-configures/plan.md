@@ -20,7 +20,7 @@ Les Invités reçoivent une seule permission d'organisation nouvelle, `configure
 | IV. Agents déterministes | ✅ | Graphe inchangé, aucun outil. Instructions délimitées, échappées et versionnées. |
 | V. Un seul chemin vers le modèle | ✅ | `decide()` reste appelée par `routes/agents.py` seulement. |
 | VI. Contrat API | ✅ | Schémas Pydantic et `api.ts` modifiés dans la même tâche. |
-| VII. Simplicité | ✅ | Aucune dépendance. Pas de route `invoke` pour les agents configurés : l'interface n'utilise que le flux. |
+| VII. Simplicité | ✅ | Aucune dépendance de code ; deux paquets de polices (P7). Pas de route `invoke` pour les agents configurés : l'interface n'utilise que le flux. |
 | VIII. Observabilité | ✅ | Mêmes événements SSE ; l'agent configuré figure au journal d'usage. |
 | IX. Sécurité | ✅ | `extra="forbid"`, textes bornés dans le schéma et par `CHECK`. |
 | X. Isolation des organisations | ✅ | RLS forcé, filtre explicite, clés composites, test de fuite par table. |
@@ -301,6 +301,14 @@ Les requêtes sont en `extra="forbid"`. Les textes sont débarrassés de leurs b
 - États : chargement, vide, erreur par `messageFor(code)`, 404 au message suivant (« Cet agent n'est plus disponible »).
 - Clavier complet, focus rendu après chaque dialogue, texte React seulement.
 
+### Style (P7)
+
+- **Portée** : menu, Discussion, « Agents » et configuration d'un agent. Les autres écrans ne sont pas réécrits. Écrits pour un fond clair, ils s'affichent sur une surface claire dans le nouveau cadre, même en thème sombre, jusqu'à la 016.
+- **Couleurs et polices** : variables de thème Tailwind dans `index.css`, sans couleur en dur dans les composants refaits. Noto Sans pour l'interface, Noto Serif pour le passage cité. Les polices sont servies par Forge, jamais chargées depuis un autre site.
+- **Thème** : clair ou sombre selon le réglage de l'ordinateur (`prefers-color-scheme`). Pas de bouton de choix : le garder demanderait une seconde clé `localStorage`, que `docs/frontend/securite.md` interdit.
+- **Menu** : les onglets actuels passent sur le côté, avec le même motif WAI-ARIA, en orientation verticale. Permissions, garde de dépôt en cours et retour de Google ne changent pas. Sur téléphone, le menu s'ouvre par un bouton.
+- **Absents** : la recherche Ctrl K de la maquette, reportée à la 016, et tout ce que P7 exclut.
+
 ## Audit et usage
 
 Cible `agent`, identifiant = UUID. Aucun nom, description, instruction ni question.
@@ -394,7 +402,7 @@ Nouveaux fichiers dans `backend/tests/api/` : `test_configured_agents.py` (gesti
 
 ## Dépendances nouvelles
 
-Aucune.
+Backend : aucune. Frontend : `@fontsource-variable/noto-sans` et `@fontsource-variable/noto-serif`, des fichiers de police sans code, pour ne rien charger depuis un autre site (P7).
 
 ## Risques et mitigations
 
@@ -416,11 +424,11 @@ Aucune.
 | 3. Exécution | prompt ; modèle par défaut ; liste des modèles ; premier message ; messages suivants ; injection et non-régression | 6 |
 | 4. Invités | éligibilité comme Lecteur ; Drive non permis ; citations et balayage des routes | 3 |
 | 5. Journaux | audit et usage sans contenu | 1 |
-| 6. Interface | client et messages ; chat ; parcours Invité ; formulaire ; partage ; gestion ; journal | 7 |
+| 6. Interface | client et messages ; style et menu ; Discussion ; chat ; parcours Invité ; formulaire ; partage ; gestion ; journal | 9 |
 | 7. Clôture | documentation et spec 004 ; vérification complète | 2 |
-| **Total** | | **28** |
+| **Total** | | **30** |
 
-Sous la limite de 30, avec peu de marge. Si le découpage dépasse, la phase 4 et le parcours Invité (4 tâches) forment une spec séparée. Dans ce cas, `configured_agents:use` n'est pas donnée aux Invités d'ici là, et rien d'autre ne change.
+À la limite de 30, sans marge. Si le découpage dépasse, la phase 4 et le parcours Invité (4 tâches) forment une spec séparée. Dans ce cas, `configured_agents:use` n'est pas donnée aux Invités d'ici là, et rien d'autre ne change.
 
 ## Points validés
 
