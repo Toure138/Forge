@@ -428,7 +428,8 @@ describe('UploadZone', () => {
     expect(await screen.findByRole('status', { name: 'Bilan du dépôt' })).toHaveTextContent(
       '2 fichiers déposés.',
     )
-    expect(leaveIsWarned()).toBe(false)
+    // The listener is removed by an effect that runs after the summary is rendered.
+    await vi.waitFor(() => expect(leaveIsWarned()).toBe(false))
   })
 
   it('aucun avertissement sans transfert en cours', async () => {
