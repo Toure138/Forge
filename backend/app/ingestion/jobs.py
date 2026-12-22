@@ -73,6 +73,11 @@ ContentWriteOutcome = WriteOutcome | Literal["name_changed"]
 FailOutcome = Literal["failed", "document_deleted", "lease_lost"]
 RefuseOutcome = Literal["refused", "changed", "document_deleted", "lease_lost"]
 JobKind = Literal["content", "context"]
+# Spec 011, plan « Réservation et publication »: what a context refresh may find.
+ContextStartOutcome = Literal[
+    "document_deleted", "lease_lost", "exhausted", "not_indexed", "reingest"
+]
+ContextPublishOutcome = Literal["written", "document_deleted", "lease_lost", "stale"]
 
 _CLAIM = text(
     "SELECT job_id, organization_id, document_id, attempts, lease_token, kind"
@@ -212,6 +217,156 @@ async def start(
     # Committed: the row is gone for good; its original may have been left (file in use).
     await storage.delete_originals(store, job.organization_id, [job.document_id])
     return "document_deleted"
+
+
+@dataclass(frozen=True)
+class ContextPassage:
+    """A stored passage whose vector a context refresh recomputes: never written back but its
+    vector (its identifier, text and source marks stay those of the citations)."""
+
+    chunk_id: UUID
+    heading_path: tuple[str, ...]
+    text: str
+
+
+@dataclass(frozen=True)
+class ContextSnapshot:
+    """What a context refresh read of its document, under the job's lease (spec 011, plan step 2):
+    its current name, the version of its index (`indexed_at`) and its passages, in their order.
+    `drive`: its Drive file, whose access is checked before the vectors are computed."""
+
+    name: str
+    indexed_at: datetime
+    passages: tuple[ContextPassage, ...]
+    drive: DriveSource | None
+
+
+async def start_context(
+    engine: AsyncEngine,
+    job: ClaimedJob,
+    *,
+    now: datetime,
+    max_attempts: int,
+    embedding_model: str,
+) -> ContextSnapshot | ContextStartOutcome:
+    """Spec 011, plan step 2, in one transaction under the job's organization:
+
+    - document absent → its job is gone with it (`document_deleted`);
+    - document not indexed (being read again, or in error) → the job is deleted: the content
+      ingestion decides (`not_indexed`);
+    - `attempts > max_attempts` → the document keeps its last index and is marked to refresh
+      again, its job deleted (`exhausted`): never the destructive error of a content job;
+    - a passage of another embedding model, or none → the job is deleted: a change of model is a
+      full ingestion (`reingest`);
+    - otherwise → the snapshot. Nothing of the document is changed."""
+    async with worker_transaction(engine, job.organization_id) as db:
+        connection = db.connection
+        document = await _lock_document(connection, job)
+        if document is None:
+            await connection.execute(delete(_jobs).where(_job_filter(job)))
+            return "document_deleted"
+        if not await _holds_lease(connection, job):
+            return "lease_lost"
+        if document.status != "indexed" or document.indexed_at is None:
+            await connection.execute(delete(_jobs).where(_job_filter(job)))
+            return "not_indexed"
+        if job.attempts > max_attempts:
+            await connection.execute(
+                update(_documents)
+                .where(_document_filter(job))
+                .values(embedding_context_stale=True, updated_at=now)
+            )
+            await connection.execute(delete(_jobs).where(_job_filter(job)))
+            return "exhausted"
+        rows = (
+            await connection.execute(
+                select(
+                    _chunks.c.id, _chunks.c.heading_path, _chunks.c.text, _chunks.c.embedding_model
+                )
+                .where(_chunks.c.organization_id == job.organization_id)
+                .where(_chunks.c.document_id == job.document_id)
+                .order_by(_chunks.c.ordinal, _chunks.c.id)
+            )
+        ).all()
+        if not rows or any(row.embedding_model != embedding_model for row in rows):
+            await connection.execute(delete(_jobs).where(_job_filter(job)))
+            return "reingest"
+        source, _ = await _drive_source(connection, job, document)
+        return ContextSnapshot(
+            name=document.name,
+            indexed_at=document.indexed_at,
+            passages=tuple(
+                ContextPassage(row.id, tuple(row.heading_path), row.text) for row in rows
+            ),
+            drive=source,
+        )
+
+
+async def publish_context(
+    engine: AsyncEngine,
+    job: ClaimedJob,
+    snapshot: ContextSnapshot,
+    vectors: Sequence[Sequence[float]],
+    *,
+    embedding_input_policy: EmbeddingInputPolicy,
+    now: datetime,
+) -> ContextPublishOutcome:
+    """Spec 011, plan steps 3 and 4: ONE transaction, the document locked before the job. Unless
+    the snapshot is out of date (`stale`: renamed, read again, its passages replaced), only
+    `chunks.embedding` changes, then the document's policy and refresh flag, and the job ends.
+    Identifiers, texts, source marks and search terms are kept (the citations stay valid)."""
+    if len(vectors) != len(snapshot.passages):
+        raise ValueError("one vector per passage")
+    async with worker_transaction(engine, job.organization_id) as db:
+        connection = db.connection
+        document = await _lock_document(connection, job)
+        if document is None:
+            return "document_deleted"
+        if not await _holds_lease(connection, job):
+            return "lease_lost"
+        if (
+            document.name != snapshot.name
+            or document.status != "indexed"
+            or document.indexed_at != snapshot.indexed_at
+        ):
+            return "stale"
+        current = (
+            (
+                await connection.execute(
+                    select(_chunks.c.id)
+                    .where(_chunks.c.organization_id == job.organization_id)
+                    .where(_chunks.c.document_id == job.document_id)
+                    .order_by(_chunks.c.ordinal, _chunks.c.id)
+                    .with_for_update()
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if list(current) != [passage.chunk_id for passage in snapshot.passages]:
+            return "stale"
+        await connection.execute(
+            update(_chunks)
+            .where(_chunks.c.organization_id == job.organization_id)
+            .where(_chunks.c.document_id == job.document_id)
+            .where(_chunks.c.id == bindparam("refreshed_id"))
+            .values(embedding=bindparam("refreshed_embedding", type_=_chunks.c.embedding.type)),
+            [
+                {"refreshed_id": passage.chunk_id, "refreshed_embedding": list(vector)}
+                for passage, vector in zip(snapshot.passages, vectors, strict=True)
+            ],
+        )
+        await connection.execute(
+            update(_documents)
+            .where(_document_filter(job))
+            .values(
+                embedding_input_policy=embedding_input_policy,
+                embedding_context_stale=False,
+                updated_at=now,
+            )
+        )
+        await connection.execute(delete(_jobs).where(_job_filter(job)))
+        return "written"
 
 
 async def renew_lease(

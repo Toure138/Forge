@@ -56,6 +56,7 @@ This module imports neither `torch` nor `sentence_transformers` nor Docling.
 import asyncio
 import itertools
 import logging
+import math
 import os
 import sys
 from collections.abc import Callable, Coroutine, Sequence
@@ -123,7 +124,15 @@ IngestionEvent = Literal[
     # Spec 007: a batch of the backfill of the search terms, and the end of an organization's.
     "search_terms_batch",
     "search_terms_done",
+    # Spec 011: a document renamed while its vectors were computed (computed again), and the
+    # outcomes of a context refresh (closed reasons, identifiers and counters only).
     "embedding_name_changed",
+    "context_refreshed",
+    "context_stale",
+    "context_retried",
+    "context_exhausted",
+    "context_not_indexed",
+    "context_reingest",
 ]
 
 LEASE_RENEW_SECONDS: Final = 30
@@ -401,6 +410,9 @@ class Worker:
     async def _process(self, job: jobs.ClaimedJob) -> None:
         begun = self.clock.now()
         _log("claimed", job)
+        if job.kind == "context":
+            await self._refresh_context(job, begun)
+            return
         started = await jobs.start(
             self.engine,
             job,
@@ -640,20 +652,37 @@ class Worker:
     async def _embed(
         self, lease: _Lease, drafts: Sequence[ChunkDraft], document_name: str
     ) -> tuple[list[jobs.EmbeddedChunk], int]:
-        embedded: list[jobs.EmbeddedChunk] = []
+        vectors, omitted = await self._vectors(
+            lease, [(draft.heading_path, draft.text) for draft in drafts], document_name
+        )
+        embedded = [
+            jobs.EmbeddedChunk(draft, vector) for draft, vector in zip(drafts, vectors, strict=True)
+        ]
+        return embedded, omitted
+
+    async def _vectors(
+        self,
+        lease: _Lease,
+        passages: Sequence[tuple[Sequence[str], str]],
+        document_name: str,
+    ) -> tuple[list[Sequence[float]], int]:
+        """The vectors of `passages` (headings, text), by batches, each input prepared by the
+        worker's policy (spec 011), and how many lost their context to the limits. A wrong count,
+        dimension or a value that is not a finite number raises `_MalformedVectors`."""
+        computed: list[Sequence[float]] = []
         omitted = 0
         wait = timedelta(seconds=self.settings.ingestion_lease_seconds)
         count_input_tokens = partial(self.embedder.count_tokens, add_special_tokens=True)
-        for batch in itertools.batched(drafts, EMBEDDING_BATCH_SIZE):
+        for batch in itertools.batched(passages, EMBEDDING_BATCH_SIZE):
             inputs = [
                 prepare_embedding_input(
                     self.settings.embedding_input_policy,
                     document_name,
-                    draft.heading_path,
-                    draft.text,
+                    headings,
+                    text,
                     count_input_tokens,
                 )
-                for draft in batch
+                for headings, text in batch
             ]
             omitted += sum(item.context_omitted for item in inputs)
             try:
@@ -665,15 +694,75 @@ class Worker:
             except _DeadlineExceeded:
                 raise EmbeddingUnavailable() from None
             if len(vectors) != len(batch) or any(
-                len(vector) != self.embedder.dimension for vector in vectors
+                len(vector) != self.embedder.dimension
+                or not all(math.isfinite(value) for value in vector)
+                for vector in vectors
             ):
                 raise _MalformedVectors()
-            embedded.extend(
-                jobs.EmbeddedChunk(draft, vector)
-                for draft, vector in zip(batch, vectors, strict=True)
-            )
+            computed.extend(vectors)
             await lease.keep_alive()
-        return embedded, omitted
+        return computed, omitted
+
+    async def _refresh_context(self, job: jobs.ClaimedJob, begun: datetime) -> None:
+        """Spec 011, plan « Réservation et publication »: recompute the vectors of an indexed
+        document from its stored passages, out of any transaction, then publish them under the
+        lease. On any failure, the last index stays as it is (never the error of a content job):
+        the job is given back, one attempt counted, and beyond the limit the document is marked
+        to refresh again."""
+        snapshot = await jobs.start_context(
+            self.engine,
+            job,
+            now=begun,
+            max_attempts=self.settings.ingestion_max_attempts,
+            embedding_model=self.embedder.model_id,
+        )
+        if snapshot == "document_deleted":
+            await self._abandon(job, snapshot, None)
+            return
+        if snapshot == "lease_lost":
+            _log("lease_lost", job, level=logging.WARNING)
+            return
+        if isinstance(snapshot, str):
+            level = logging.WARNING if snapshot == "exhausted" else logging.INFO
+            _log(_CONTEXT_EVENTS[snapshot], job, level=level)
+            return
+        lease = _Lease(self, job)
+        try:
+            vectors, omitted = await self._vectors(
+                lease,
+                [(passage.heading_path, passage.text) for passage in snapshot.passages],
+                snapshot.name,
+            )
+            outcome = await jobs.publish_context(
+                self.engine,
+                job,
+                snapshot,
+                vectors,
+                embedding_input_policy=self.settings.embedding_input_policy,
+                now=self.clock.now(),
+            )
+        except _Abandoned as abandoned:
+            await self._abandon(job, abandoned.outcome, None)
+            return
+        except Exception as exc:
+            await jobs.release_lease(self.engine, job)
+            _log("context_retried", job, level=logging.WARNING, error_class=type(exc).__name__)
+            return
+        if outcome == "stale":
+            now = self.clock.now()
+            await jobs.defer(self.engine, job, now, now=now)
+            _log("context_stale", job)
+            return
+        if outcome != "written":
+            await self._abandon(job, outcome, None)
+            return
+        _log(
+            "context_refreshed",
+            job,
+            duration_ms=_milliseconds(self.clock.now() - begun),
+            chunks=len(vectors),
+            context_omitted=omitted or None,
+        )
 
     async def _guarded(self, lease: _Lease, call: Callable[[], T], limit: timedelta) -> T:
         """Run the blocking `call` in a thread; every `tick_seconds`, renew the lease when due and
@@ -742,7 +831,7 @@ class Worker:
         self,
         job: jobs.ClaimedJob,
         outcome: Literal["document_deleted", "lease_lost"],
-        media_type: MediaType,
+        media_type: MediaType | None,
     ) -> None:
         if outcome == "lease_lost":
             _log("lease_lost", job, level=logging.WARNING, media_type=media_type)
@@ -750,6 +839,13 @@ class Worker:
         # The deletion is committed; its original may have been left (file in use while read).
         await storage.delete_originals(self.store, job.organization_id, [job.document_id])
         _log("abandoned_deleted", job, media_type=media_type)
+
+
+_CONTEXT_EVENTS: Final[dict[str, IngestionEvent]] = {
+    "exhausted": "context_exhausted",
+    "not_indexed": "context_not_indexed",
+    "reingest": "context_reingest",
+}
 
 
 def _log(
