@@ -81,6 +81,34 @@ def test_level2_search_was_reproducible(level2: dict[str, Any]) -> None:
     assert reproducibility["differing"] == []
 
 
+def test_v3_baseline_matches_reference_on_common_questions() -> None:
+    """Spec 007, T006 and T024, AC-27: the starting point measured on version 3, with the code
+    before the hybrid search, is complete, leaks nothing and ranks the questions it shares with
+    the reference exactly like the reference."""
+    baseline = load_summary(REPORTS_DIR / "20261218-1144-n2-a568f8dc")
+    reference = load_reference(REPORTS_DIR)
+
+    assert baseline.status == "succeeded" and baseline.interruption is None
+    assert baseline.identity.missing() == () and baseline.identity.code_versioned is True
+    assert (baseline.identity.level, baseline.identity.dataset_version) == (2, 3)
+    assert baseline.identity.search is not None
+    assert baseline.identity.search["channels"] == "sense"
+    assert (baseline.leak.pairs_checked, baseline.leak.findings) == (290, ())
+    assert (baseline.structural_checked, baseline.structural_failures) == (23, ())
+    assert baseline.outbound == ()
+    assert baseline.reproducibility is not None
+    assert baseline.reproducibility.compared == baseline.planned == len(baseline.rows) == 65
+    assert baseline.reproducibility.differing == ()
+
+    common = compare(reference.first, baseline, load_registry(), reference=reference)
+    assert common.common is not None and len(common.common) == 60
+    deltas = {delta.metric: delta for delta in common.deltas if delta.kind == "global"}
+    for metric in ("recall@1/passage", "recall@3/passage", "recall@k/passage", "mrr/passage"):
+        delta = deltas[metric]
+        assert delta.comparable and delta.first is not None, metric
+        assert delta.first == delta.second, metric
+
+
 def test_hybrid_level2_report_is_complete_and_compared() -> None:
     """AC-28: the spec 007 measurement and both comparisons support the recorded verdict."""
     hybrid = load_summary(REPORTS_DIR / "20261221-0319-n2-6036efc2")

@@ -708,10 +708,17 @@ class Worker:
     ) -> None:
         """Spec 011, T011: a Drive document is refreshed only while its mount is active and its
         holder may still open the folder, checked as before reading a content (spec 006,
-        precision 8): a delay or a suspension puts the job off, a mount gone abandons it."""
+        precision 8): a delay or a suspension puts the job off, a mount gone abandons it. A
+        failure of Google delays the whole mount and consumes no attempt, as for a content."""
         if self.drive is None:
             raise _PutOff(begun + retry_delay(0))
-        access = await self.drive.content_access(job.organization_id, source.mount_id)
+        try:
+            access = await self.drive.content_access(job.organization_id, source.mount_id)
+        except DriveError as error:
+            if is_refusal(error):
+                raise
+            until = await self.drive.delay(job.organization_id, source.mount_id)
+            raise _PutOff(until, failed=True) from None
         if access is None:
             raise _Abandoned("document_deleted")
         if isinstance(access, datetime):

@@ -19,8 +19,9 @@ from tests.fakes import files
 from tests.fakes.drive import FakeDrive
 from tests.fakes.models import FakeModels
 from tests.ingestion.conftest import run_worker_until_idle
+from tests.ingestion.test_context_backfill import queue_context
 from tests.ingestion.test_drive_content import private_folder
-from tests.ingestion.test_drive_sync import carole_mounts
+from tests.ingestion.test_drive_sync import carole_mounts, due_tomorrow
 from tests.ingestion.test_search_terms_ingestion import passages
 from tests.ingestion.test_worker import Script
 
@@ -144,3 +145,42 @@ def test_distinctive_titles_of_unreadable_documents_never_show(
         "status": "access_removed",
         "citation": None,
     }
+
+
+def test_a_citation_still_opens_after_a_refresh_and_a_renaming(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """AC-4, T025: a citation given before the context refresh opens on the same passage after it,
+    then after the Drive file is renamed and refreshed again (under its new name)."""
+    world = drive_world
+    script = Script(world)
+    content = files.pdf(33)
+    (item,) = private_folder(world, fake_drive, {"Bail Nord.pdf": content})
+    script.answers[hashlib.sha256(content).hexdigest()] = headed("Résiliation du bail")
+    carole_mounts(world, world.drive.private_folder)
+    run_worker_until_idle(world, reader=script.reader())
+    [row] = world.worker_query(world.acme, "SELECT id FROM documents")
+    [chunk] = passages(world, row["id"])
+    body, _ = ask(world, world.carole, f"Trois mois [{short_id(chunk['id'])}].", "Quel préavis ?")
+
+    def opened() -> Any:
+        world.renew_sessions()
+        return open_citation(world, world.carole, body["thread_id"], body["rag"]["message_id"])
+
+    before = opened()
+    assert (before["status"], before["citation"]["text"]) == ("available", BODY)
+
+    vectors = [chunk["embedding"]]
+    for name in ("Bail Nord.pdf", "Bail Sud.pdf"):
+        if name != item.name:
+            fake_drive.rename(item.id, name)
+            due_tomorrow(world)
+            run_worker_until_idle(world, reader=script.reader(), settings=CONTEXT)
+        queue_context(world, row["id"])
+        run_worker_until_idle(world, reader=script.reader(), settings=CONTEXT)
+        [refreshed] = passages(world, row["id"])
+        vectors.append(refreshed["embedding"])
+        after = opened()
+        assert after["status"] == "available"
+        assert after["citation"] == before["citation"] | {"document_name": name}
+    assert len({str(vector) for vector in vectors}) == 3  # refreshed twice

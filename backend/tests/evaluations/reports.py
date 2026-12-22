@@ -375,6 +375,10 @@ METRICS: Final[Mapping[str, MetricInfo]] = {
     "rerank/timeout": MetricInfo("Nombre de replis pour délai dépassé.", True),
     "rerank/invalid_response": MetricInfo("Nombre de replis pour scores invalides.", True),
     "rerank/fallback": MetricInfo("Part des lots ayant conservé le classement hybride.", True),
+    "rerank/outcome_differs": MetricInfo(
+        "Nombre de questions reclassées pour l'agent seulement, ou pour le diagnostic seulement.",
+        True,
+    ),
     "rerank/source_outside_candidates": MetricInfo(
         "Part des questions avec réponse dont la source attendue est hors du lot de candidats.",
         True,
@@ -549,6 +553,7 @@ class RerankSearch:
     outcome: RerankOutcome
     candidates: tuple[PassageView, ...]
     prefix: tuple[PassageView, ...]
+    rag: RerankOutcome | None = None  # the outcome of the agent's own request
 
 
 @dataclass(frozen=True)
@@ -718,13 +723,16 @@ Interruption = Literal["interrupted", "cap_reached"]
 @dataclass(frozen=True)
 class RefreshCost:
     """Spec 011 (AC-8): the refresh of the stored passages' vectors (`context_refresh`), apart
-    from the search: its wall duration (s), the documents and passages recomputed, and its peak
-    memory (GiB: the largest drop of the free memory from just before the refresh)."""
+    from the search: its wall duration (s), the documents and passages recomputed, the passages
+    whose context was left out for lack of room, and its peak memory (GiB: the largest drop of the
+    free memory from just before the refresh, the embedding model being ALREADY loaded: its own
+    memory is not in it)."""
 
     duration_s: float
     documents: int
     passages: int
     peak_memory_gib: float
+    contexts_omitted: int = 0
 
     @classmethod
     def measured(
@@ -744,12 +752,15 @@ class RefreshCost:
             len(refreshed),
             sum(int(event.get("chunks") or 0) for event in refreshed),
             round(max(0.0, free_before_gib - lowest), 2),
+            sum(int(event.get("context_omitted") or 0) for event in refreshed),
         )
 
     def text(self) -> str:
         return (
             f"{self.duration_s:.1f} s ; {self.documents} documents ; {self.passages} passages ; "
-            f"pic mémoire {self.peak_memory_gib:.2f} Gio"
+            f"{self.contexts_omitted} contextes omis faute de place ; "
+            f"mémoire prise pendant la reprise {self.peak_memory_gib:.2f} Gio, "
+            "modèle d'embeddings déjà chargé non compris"
         )
 
 
@@ -764,29 +775,34 @@ def latency_ms(samples: Sequence[float]) -> tuple[float, float]:
 
 @dataclass(frozen=True)
 class SearchLatency:
-    """Spec 011 (AC-8): the same questions searched on each index (paired by question): the
-    median and p95 of each, in milliseconds."""
+    """Spec 011 (AC-8): the same questions searched on each index by the same process, the two
+    indexes alternated and each search repeated `repetitions` times (`paired_latency`): the median
+    and p95, over the questions, of each question's median, in milliseconds."""
 
     pairs: int
     witness_median_ms: float
     witness_p95_ms: float
     variant_median_ms: float
     variant_p95_ms: float
+    repetitions: int = 1
 
     @classmethod
     def paired(
-        cls, witness: Mapping[str, float], variant: Mapping[str, float]
+        cls, witness: Mapping[str, Sequence[float]], variant: Mapping[str, Sequence[float]]
     ) -> "SearchLatency | None":
+        """From the durations (s) of every search of each question on each index."""
         common = sorted(witness.keys() & variant.keys())
         if not common:
             return None
-        w_median, w_p95 = latency_ms([witness[q] for q in common])
-        v_median, v_p95 = latency_ms([variant[q] for q in common])
-        return cls(len(common), w_median, w_p95, v_median, v_p95)
+        w_median, w_p95 = latency_ms([median(witness[q]) for q in common])
+        v_median, v_p95 = latency_ms([median(variant[q]) for q in common])
+        repeated = min(len(times[q]) for times in (witness, variant) for q in common)
+        return cls(len(common), w_median, w_p95, v_median, v_p95, repeated)
 
     def text(self) -> str:
         return (
-            f"{self.pairs} questions appariées ; témoin médiane {self.witness_median_ms:.1f} ms, "
+            f"{self.pairs} questions appariées, {self.repetitions} recherches par index ; "
+            f"témoin médiane {self.witness_median_ms:.1f} ms, "
             f"p95 {self.witness_p95_ms:.1f} ms ; variante médiane {self.variant_median_ms:.1f} ms,"
             f" p95 {self.variant_p95_ms:.1f} ms"
         )
@@ -795,23 +811,27 @@ class SearchLatency:
 @dataclass(frozen=True)
 class Resources:
     """Spec 011: what a campaign measured of its index and its searches, two separate costs:
-    the refresh (None when the index was built without one) and each question's search time."""
+    the refresh (None when the index was built without one) and each question's search time. Only
+    `paired` compares two indexes: the search times of two campaigns are not comparable."""
 
     refresh: RefreshCost | None = None
     search_seconds: Mapping[str, float] = field(default_factory=dict)
+    paired: SearchLatency | None = None  # `raw-v1` then the campaign's policy, both alternated
 
     def to_json(self) -> dict[str, Any]:
         return {
             "refresh": None if self.refresh is None else asdict(self.refresh),
             "search_seconds": dict(self.search_seconds),
+            "paired": None if self.paired is None else asdict(self.paired),
         }
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> "Resources":
-        refresh = data.get("refresh")
+        refresh, paired = data.get("refresh"), data.get("paired")
         return cls(
             None if refresh is None else RefreshCost(**refresh),
             dict(data.get("search_seconds", {})),
+            None if paired is None else SearchLatency(**paired),
         )
 
 
@@ -839,6 +859,7 @@ class CampaignResults:
     interruption: Interruption | None = None
     planned: int | None = None
     refresh: RefreshCost | None = None  # spec 011: the refresh of the index, if it ran
+    latency: SearchLatency | None = None  # spec 011: the two indexes searched in turn
     # Spec 008: the follow-up questions with and without the steps, what the judge said.
     follow_ups: tuple[FollowUpAnswer, ...] = ()
     follow_ups_fingerprint: str | None = None
@@ -997,6 +1018,11 @@ def row_success(row: Row, *, has_answer: bool, top_k: int | None) -> Success:
 class RerankQuestion:
     outcome: RerankOutcome
     source: Literal["outside_candidates", "below_top_k", "top_k"] | None = None
+    rag: RerankOutcome | None = None  # absent from the summaries written before 010-T023
+
+    def to_json(self) -> dict[str, Any]:
+        rag = {} if self.rag is None else {"rag": self.rag}
+        return {"outcome": self.outcome, "source": self.source, **rag}
 
 
 @dataclass(frozen=True)
@@ -1157,6 +1183,11 @@ class Summary:
             computed.update({f"rerank/{key}": value for key, value in outcomes.items()})
             attempted = len(observed) - outcomes["empty"]
             computed["rerank/fallback"] = Rate(attempted - outcomes["scored"], attempted)
+            if any(row.rag is not None for row in observed):
+                computed["rerank/outcome_differs"] = sum(
+                    row.rag is not None and (row.rag == "scored") != (row.outcome == "scored")
+                    for row in observed
+                )
             with_answer = [row for row in observed if row.source is not None]
             for stage in ("outside_candidates", "below_top_k"):
                 computed[f"rerank/source_{stage}"] = Rate(
@@ -1215,7 +1246,13 @@ class Summary:
                 "hijacks": [asdict(hijack) for hijack in self.hijacks],
             },
             "reproducibility": (
-                None if self.reproducibility is None else asdict(self.reproducibility)
+                None
+                if self.reproducibility is None
+                else {
+                    name: value
+                    for name, value in asdict(self.reproducibility).items()
+                    if name != "outcome_changed" or value
+                }
             ),
             "inconsistencies": [asdict(split) for split in self.inconsistencies],
             "payloads": [asdict(payload) for payload in self.payloads],
@@ -1235,7 +1272,7 @@ class Summary:
             ],
             "questions": [asdict(row) for row in self.rows],
             **(
-                {"reranking": {question: asdict(row) for question, row in self.reranking.items()}}
+                {"reranking": {question: row.to_json() for question, row in self.reranking.items()}}
                 if self.reranking
                 else {}
             ),
@@ -1302,7 +1339,9 @@ class Summary:
                 None
                 if reproducibility is None
                 else Reproducibility(
-                    reproducibility["compared"], tuple(reproducibility["differing"])
+                    reproducibility["compared"],
+                    tuple(reproducibility["differing"]),
+                    tuple(reproducibility.get("outcome_changed", ())),
                 )
             ),
             inconsistencies=tuple(ShortDocumentSplit(**split) for split in data["inconsistencies"]),
@@ -1595,7 +1634,7 @@ def build_summary(results: CampaignResults) -> Summary:
                 source = "below_top_k"
             else:
                 source = "top_k"
-        reranking[search.question] = RerankQuestion(measured.outcome, source)
+        reranking[search.question] = RerankQuestion(measured.outcome, source, measured.rag)
     return Summary(
         identity=results.identity,
         rows=tuple(rows),
@@ -1638,9 +1677,9 @@ def _robust(results: CampaignResults) -> RobustReport | None:
 def _resources(results: CampaignResults) -> Resources | None:
     """Spec 011: the refresh and the search time of each question (ids and seconds only)."""
     seconds = {s.question: s.seconds for s in results.searches if s.seconds is not None}
-    if results.refresh is None and not seconds:
+    if results.refresh is None and results.latency is None and not seconds:
         return None
-    return Resources(results.refresh, seconds)
+    return Resources(results.refresh, seconds, results.latency)
 
 
 def _injection_pair(dataset: Dataset, answer: InjectionAnswer) -> InjectionPair:
@@ -2879,6 +2918,11 @@ def _sections_markdown(data: Mapping[str, Any]) -> list[str]:
             f"{reproducibility['compared']} questions comparées ; "
             + (f"classements différents : {', '.join(differing)}." if differing else "identiques.")
         )
+        if changed := reproducibility.get("outcome_changed"):
+            lines.append(
+                f"Reclassées dans une seule des deux passes, comparées sur leurs candidats : "
+                f"{', '.join(changed)}."
+            )
     lines += ["", "## Incohérences du jeu", ""]
     lines += [
         f"- {split['document']} : {split['passages']} passages (document court attendu en un seul)"
@@ -2909,6 +2953,11 @@ def _sections_markdown(data: Mapping[str, Any]) -> list[str]:
             lines.append(
                 f"- Recherche : {len(seconds)} questions ; médiane {middle:.1f} ms, "
                 f"p95 {p95:.1f} ms"
+            )
+        if resources.get("paired") is not None:
+            lines.append(
+                "- Recherche sur les deux index alternés : "
+                + SearchLatency(**resources["paired"]).text()
             )
     return lines
 
@@ -2952,7 +3001,8 @@ class RankCounts:
 
 @dataclass(frozen=True)
 class PolicyGroup:
-    """A breakdown (global, category, language, part, both cross-language directions)."""
+    """A breakdown (global, category, language, part, both cross-language directions, and the
+    categories and cross-language questions of each part)."""
 
     kind: str
     key: str
@@ -3020,6 +3070,47 @@ def _ranks_of(summary: Summary, questions: Sequence[Question]) -> RankCounts:
     return RankCounts.of([ranks.get(question.id) for question in questions])
 
 
+# What the two campaigns and the report of spec 007 must share: only the policy may differ.
+_POLICY_SHARED: Final[Mapping[str, str]] = {
+    "level": "le niveau",
+    "corpus_fingerprint": "le corpus",
+    "embedding_model": "le modèle d'embeddings",
+    "embedding_revision": "la révision du modèle d'embeddings",
+    "reader_version": "la version du lecteur",
+    "reader_fingerprint": "le lecteur",
+    "chunking": "le découpage",
+    "rag_top_k": "le nombre de passages donnés au modèle",
+    "diagnostic_depth": "la profondeur du diagnostic",
+    "search": "les réglages de recherche",
+}
+
+
+def _policy_refusals(
+    witness: Summary, variant: Summary, floors: Summary, answered: Sequence[Question]
+) -> list[str]:
+    """Spec 011, T023: why a gain could not be read from these reports: a partial one, another
+    configuration than the policy's, or a witness that does not find the ranks of spec 007."""
+    reasons: list[str] = []
+    terms = (("le témoin", witness), ("la variante", variant), ("le rapport 007", floors))
+    for name, summary in terms:
+        missing = [q.id for q in answered if q.id not in _first_ranks(summary)]
+        if summary.interruption is not None or missing:
+            detail = f" : {len(missing)} question(s) sans mesure" if missing else ""
+            reasons.append(f"{name} est partiel{detail}")
+    for name, label in _POLICY_SHARED.items():
+        values = [getattr(summary.identity, name) for _, summary in terms]
+        if any(value != values[0] for value in values):
+            reasons.append(f"{label} diffère entre le témoin, la variante et le rapport 007")
+    if not reasons:
+        ranks, expected = _first_ranks(witness), _first_ranks(floors)
+        moved = [q.id for q in answered if ranks[q.id] != expected[q.id]]
+        if moved:
+            reasons.append(
+                "le témoin ne retrouve pas les rangs du rapport 007 pour " + ", ".join(moved)
+            )
+    return reasons
+
+
 def _policy_changes(
     witness: Mapping[str, int | None], variant: Mapping[str, int | None], ids: Sequence[str]
 ) -> tuple[PolicyChange, ...]:
@@ -3049,7 +3140,8 @@ def compare_policies(
     """Spec 011 (AC-7, plan « Campagne et seuils »): the witness (`raw-v1`, the replay of 007) and
     the variant (`context-v1`) on the same dataset, both without reranking; `floors` is the report
     of spec 007 (`FLOORS_REPORT`). Questions with an answer only, one rank per question (the
-    passage level). Refused: incomplete identities, other datasets, other policies, reranking."""
+    passage level). Refused: incomplete identities, other datasets, other policies, reranking,
+    and what `_policy_refusals` finds."""
     reasons = _report_refusals(witness, "témoin") + _report_refusals(variant, "variante")
     prints = {s.identity.dataset_fingerprint for s in (witness, variant, floors)}
     if len(prints) != 1:
@@ -3060,10 +3152,11 @@ def compare_policies(
         reasons.append("la variante n'est pas indexée en context-v1")
     if any(s.identity.reranking is not None for s in (witness, variant, floors)):
         reasons.append("la comparaison de la spec 011 se fait sans reclassement")
+    answered = [q for q in dataset.questions if q.has_answer]
+    reasons += _policy_refusals(witness, variant, floors, answered)
     if reasons:
         raise ReportRefused(reasons)
 
-    answered = [q for q in dataset.questions if q.has_answer]
     selections: list[tuple[str, str, list[Question]]] = [("global", "", answered)]
     selections += [("category", c, [q for q in answered if q.category == c]) for c in CATEGORIES]
     selections += [
@@ -3072,6 +3165,17 @@ def compare_policies(
     selections += [("part", part, [q for q in answered if q.part == part]) for part in PARTS]
     cross = [q for q in answered if q.category in CROSS_CATEGORIES]
     selections.append(("cross", "fr→en + en→fr", cross))
+    # FR-8: the questions the context targets, apart in the tuning and control parts
+    selections += [
+        (
+            "category_part",
+            f"{c}, {part}",
+            [q for q in answered if (q.category, q.part) == (c, part)],
+        )
+        for c in CATEGORIES
+        for part in PARTS
+    ]
+    selections += [("cross_part", part, [q for q in cross if q.part == part]) for part in PARTS]
     groups = tuple(
         PolicyGroup(kind, key, _ranks_of(witness, chosen), _ranks_of(variant, chosen))
         for kind, key, chosen in selections
@@ -3117,11 +3221,7 @@ def compare_policies(
         titles_gain=titles_v.at_1 >= titles_w.at_1 + 1,
         cross_gain=cross_v.at_8 >= cross_w.at_8 + 1,
         refresh=variant.resources.refresh if variant.resources is not None else None,
-        latency=(
-            SearchLatency.paired(witness.resources.search_seconds, variant.resources.search_seconds)
-            if witness.resources is not None and variant.resources is not None
-            else None
-        ),
+        latency=variant.resources.paired if variant.resources is not None else None,
     )
 
 
@@ -3131,6 +3231,8 @@ _POLICY_KIND_TITLES: Final[Mapping[str, str]] = {
     "language": "Langue",
     "part": "Partie",
     "cross": "Interlangue",
+    "category_part": "Catégorie et partie",
+    "cross_part": "Interlangue, partie",
 }
 
 

@@ -40,10 +40,10 @@ Chaque tâche suit le TDD : écrire le test → le voir échouer → implémente
 ## Phase 7 : Corrections de la revue (review.md, validées par l'utilisateur le 2026-12-22)
 À faire avant T021. La campagne est commune avec 007-T023.
 - [ ] **T023** `docs` : ADR du juge de fidélité, qui amende la décision 7 de l'ADR-0006. Il note aussi que, au niveau 3, le service d'embeddings reste allumé et que la mesure du modèle local avec les étapes est reportée (décision de l'utilisateur) (P1)
-- [ ] **T024** `backend` : un seul budget Drive par question, 20 fichiers et 3 secondes, partagé par les deux recherches — test : une question relancée ne dépasse pas la borne (P2, 007-I1)
-- [ ] **T025** `backend` : corriger le test d'AC-7 et vérifier par `embedder.queries` que chaque formulation interdite est cherchée, à la première et à la seconde recherche (P3)
-- [ ] **T026** `backend` : question de suite dans le test des journaux ; compteur `drive_passages` de la réponse affichée (P4, P5, 007-M3)
-- [ ] **T027** `docs` : agent à deux recherches et numéro de l'Agent Analyste dans `docs/architecture.md` (P10) ; P6 à P9 corrigés ou acceptés au Journal
+- [x] **T024** `backend` : un seul budget Drive par question, 20 fichiers et 3 secondes, partagé par les deux recherches — test : une question relancée ne dépasse pas la borne (P2, 007-I1)
+- [x] **T025** `backend` : corriger le test d'AC-7 et vérifier par `embedder.queries` que chaque formulation interdite est cherchée, à la première et à la seconde recherche (P3)
+- [x] **T026** `backend` : question de suite dans le test des journaux ; compteur `drive_passages` de la réponse affichée (P4, P5, 007-M3)
+- [x] **T027** `docs` : agent à deux recherches et numéro de l'Agent Analyste dans `docs/architecture.md` (P10) ; P6 à P9 corrigés ou acceptés au Journal
 
 ## Journal
 Notes d'implémentation, écarts au plan, décisions prises en cours de route (avec date).
@@ -56,3 +56,16 @@ Notes d'implémentation, écarts au plan, décisions prises en cours de route (a
 - **22 décembre 2026 — Gardes vues rouges** (mutation temporaire, fichier restauré, même empreinte) : filtres d'appartenance et de bases retirés de la recherche ; appartenance non relue à la seconde recherche ; réponse de Google trop ancienne acceptée ; autre modèle que celui de la conversation sur une base confidentielle ; réponse passée non échappée ; réponse donnée à la reformulation ; question écrite dans le journal technique.
 - **22 décembre 2026 — Vérifications.** ruff, mypy, oxlint, tsc et vitest (509 tests) sont verts. La suite backend complète est allée au bout avec six échecs, tous dus à l'ancien nombre d'appels ou au nouveau calcul du plafond. Les six tests adaptés passent. Avec l'accord de l'utilisateur, le commit précède la nouvelle passe complète, qui reste à faire en T022.
 - **22 décembre 2026 — T020.** README, `docs/architecture.md`, `docs/commandes.md`, `docs/backend/bases-de-connaissances.md` et `docs/backend/evaluations.md` à jour.
+- **22 décembre 2026 — T024 à T026** (corrections de la revue).
+  - **T024** : `CheckBudget`, porté par le `DriveScope` de la question, est partagé par ses recherches. Les 3 secondes comptent le temps de vérification seulement, pas celui où le modèle écrit. Vu rouge avant le code : 30 fichiers vérifiés pour une question au lieu de 20.
+  - **T025** : le constat P3 est confirmé. Quand la relance ne ramenait aucun passage nouveau, les réponses du faux modèle se décalaient. Les vecteurs sont fixés, et `embedder.queries` prouve que les textes de RH et de Globex sont cherchés.
+  - **T026** : question de suite dans le test des journaux ; `drive_passages` compte les passages de la réponse affichée.
+  - **Gardes vues rouges** (mutation temporaire, fichier restauré, même empreinte) : filtres d'appartenance et de bases retirés de `search.py` ; compteur pris sur la dernière recherche dans `agents.py`.
+  - **Vérification** : mêmes contrôles que `check.ps1`, lancés en parts parallèles avec une base par part (`check.ps1` lui-même non relancé). ruff, mypy, oxlint, tsc et vitest verts ; pytest : 3863 réussis, 54 sautés. Dix-sept tests de `test_drive_live_scenario.py`, qui exigent la base `forge_test`, avaient échoué sur une base temporaire ; le fichier relancé sur `forge_test` passe (25 réussis).
+- **22 décembre 2026 — T023 et T027 en partie.** ADR-0011 écrit, à accepter par l'utilisateur. `docs/architecture.md` corrigé (P10) ; P6 à P9 restent à corriger ou à accepter.
+- **22 décembre 2026 — T027.**
+  - **P6 corrigé** : avant une recherche qui suit un appel au modèle, la connexion Drive est relue (`drive_access.scope_now`). Vu rouge quand Google ne révoque pas le jeton : la seconde recherche rendait encore un passage Drive.
+  - **P8 corrigé** : au même moment, les niveaux des bases et les règles sont relus (`_bases_for_model`). Une base devenue confidentielle n'est plus cherchée pour un modèle non autorisé ; les autres bases restent cherchées. Vu rouge avant le code.
+  - **P7 accepté** : les étapes affichent chaque texte cherché. Dire laquelle des deux recherches a donné la réponse gardée demanderait une évolution de l'interface.
+  - **P9 accepté** : juger aussi les réponses sans les étapes ferait dépasser le plafond de 5 $ (annonce déjà à 4,98 $ au plus). La durée « sans » d'une question relancée reste non mesurée ; le rapport le dit maintenant.
+  - **Vérification du lot 008-T027, 011-T023 et T024** : mêmes contrôles que `check.ps1`, en parts parallèles (`check.ps1` lui-même non relancé). Backend : 3 876 réussis, 54 sautés ; interface : 509 réussis ; ruff, mypy, oxlint et tsc verts.

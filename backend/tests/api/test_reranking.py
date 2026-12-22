@@ -8,7 +8,7 @@ from app.agents.rag.citations import short_id
 from app.ingestion.embedding_service import listen
 from app.ingestion.rerank_service import RerankService
 from app.services import drive_access
-from app.services.rerank import RerankUnavailable
+from app.services.rerank import RerankFailure, RerankUnavailable
 from tests.api.test_drive_intersection import checks_of, open_citation, rag, received
 from tests.api.test_hybrid_drive import LIMIT_QUESTION, X_TEXT, LimitWorld
 from tests.api.test_rag_agent import CLAUDE
@@ -145,10 +145,41 @@ def test_reranking_falls_back_to_the_exact_hybrid_response(kb_world: World, reas
             raise RerankUnavailable(reason)
 
     client.app.state.reranker = FailingReranker()
-    with caplog.at_level("INFO", logger="forge.rerank"):
-        fallback = client.post(SEARCH, json=body)
+    # No level forced: the API sets none, so only WARNING and above come out of it (FR-6).
+    fallback = client.post(SEARCH, json=body)
     assert fallback.status_code == 200
     assert fallback.json() == original.json()
+    assert f"rerank_fallback reason={reason} candidates=10" in caplog.text
+    assert LIMIT_QUESTION not in caplog.text
+    assert "Passage témoin" not in caplog.text
+
+
+@pytest.mark.parametrize("mode", ["invoke", "stream"])
+@pytest.mark.parametrize("reason", ["unavailable", "timeout", "invalid_response"])
+def test_rag_falls_back_to_the_exact_hybrid_passages(
+    kb_world: World, reason: RerankFailure, mode: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """AC-6: when the reranker fails, the RAG gives the model the passages of the hybrid search,
+    in its order; the reason is logged, without any content."""
+    for n in range(10):
+        kb_world.indexed_document(kb_world.contrats, [f"Passage témoin {n}."])
+    models = FakeModels(by_model={CLAUDE: ["[NOT_FOUND]", "[NOT_FOUND]"]})
+    client = kb_world.client_as(
+        kb_world.eve, kb_world.acme, models=models, settings={"rag_robust_steps": False}
+    )
+
+    class FailingReranker:
+        async def score(self, question: str, texts: Sequence[str]) -> list[float]:
+            raise RerankUnavailable(reason)
+
+    for reranker in (None, FailingReranker()):
+        client.app.state.reranker = reranker
+        response = rag(client, LIMIT_QUESTION, kb_id=kb_world.contrats.id, mode=mode)
+        assert response.status_code == 200, response.text
+
+    hybrid, fallback = ([str(m.content) for m in call] for call in models.received)
+    assert "Passage témoin" in "".join(hybrid)
+    assert fallback == hybrid
     assert f"rerank_fallback reason={reason} candidates=10" in caplog.text
     assert LIMIT_QUESTION not in caplog.text
     assert "Passage témoin" not in caplog.text

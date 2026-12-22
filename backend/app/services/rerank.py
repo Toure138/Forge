@@ -67,7 +67,8 @@ async def rerank_passages(
     except RerankUnavailable as error:
         if observe is not None:
             observe(error.reason)
-        logger.info(
+        # WARNING: the API sets no log level, an INFO event would never come out (FR-6).
+        logger.warning(
             "rerank_fallback reason=%s candidates=%s duration_ms=%s",
             error.reason,
             len(head),

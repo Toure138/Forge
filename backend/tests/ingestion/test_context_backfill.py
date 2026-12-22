@@ -383,6 +383,46 @@ def test_refresh_of_a_drive_document_waits_when_its_holder_lost_the_rights(
     assert passages(world, indexed.document_id) == before
 
 
+def test_refresh_waits_while_google_fails(drive_world: World, fake_drive: FakeDrive) -> None:
+    """Review of 2026-12-22 (P1), T022: Google does not answer when the holder's access is checked:
+    the whole mount is delayed and no attempt is counted, as for a content; once Google is back,
+    the refresh is done without the operator."""
+    world = drive_world
+    mount, indexed, _ = eve_mounts_her_notes(world)
+    before = passages(world, indexed.document_id)
+    world.worker_execute(
+        world.acme, "DELETE FROM ingestion_jobs WHERE organization_id = %s", world.acme
+    )
+    queue_context(world, indexed.document_id)
+    embedder = RecordingEmbedder()
+    fake_drive.fail("server_error")
+
+    def job() -> Any:
+        [row] = world.worker_query(
+            world.acme,
+            "SELECT attempts, available_at FROM ingestion_jobs WHERE document_id = %s",
+            indexed.document_id,
+        )
+        return row
+
+    for failures in (1, 2, 3, 4):  # more than the attempts allowed
+        run_worker_until_idle(world, reader=FakeReader({}), embedder=embedder, settings=CONTEXT)
+        assert job()["attempts"] == 0
+        assert job()["available_at"] > world.now
+        assert world.mounts(world.acme)[mount.id]["delay_count"] == failures
+        world.clock.advance(seconds=(job()["available_at"] - world.now).total_seconds())
+    assert embedder.inputs == []
+    assert passages(world, indexed.document_id) == before
+
+    fake_drive.clear_faults()
+    run_worker_until_idle(  # the refresh only, not the synchronization due since
+        world, reader=FakeReader({}), embedder=embedder, settings=CONTEXT, max_jobs=1
+    )
+    assert document_state(world, indexed.document_id) == ("context-v1", False)
+    assert indexed.document_id not in {document for document, _ in jobs_of(world, world.acme)}
+    assert world.mounts(world.acme)[mount.id]["delay_count"] == 0
+
+
 def headed(title: str, body: str) -> ParsedDocument:
     return ParsedDocument(
         blocks=(

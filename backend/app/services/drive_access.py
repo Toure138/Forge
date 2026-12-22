@@ -13,8 +13,10 @@ asked to Google, with the reader's own access token, never the holder's nor anyb
   connection (a new connection asks again). Otherwise Google is asked, `files.get` with the file's
   identifier only (FR-44), at most `MAX_PARALLEL_CHECKS` at a time; at most
   `DRIVE_MAX_CHECKS_PER_QUESTION` distinct files per question, in the order of the search; an
-  answer counts only if it comes within `DRIVE_CHECK_BUDGET_SECONDS` of the injected clock from the
-  first check, and the real wait is bounded by the same budget. Only « allowed » keeps a file:
+  answer counts only if the checks of the question have not yet taken
+  `DRIVE_CHECK_BUDGET_SECONDS` on the injected clock, and the real wait is bounded by the same
+  budget. The searches of one question (spec 008: two at most) share both bounds (`CheckBudget`,
+  held by its `DriveScope`). Only « allowed » keeps a file:
   a refusal, an error, a late or missing answer, a file beyond the bound exclude it (FR-39), and
   only the frank answers are cached.
 - No database connection is held while Google is asked: every read and write is a short
@@ -46,7 +48,7 @@ import asyncio
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Final, Literal
 from uuid import UUID
 
@@ -150,31 +152,45 @@ async def reader_of(
     return Reader(principal, organization_id, connection.connection_id, email, client)
 
 
+@dataclass
+class CheckBudget:
+    """What the live checks of ONE question have used of its bounds (FR-41), all its searches
+    together: the time between two searches, when a model writes, is not counted."""
+
+    checks: int = 0  # files asked to Google
+    spent: timedelta = timedelta(0)  # on the injected clock
+    real_seconds: float = 0.0
+
+
 class LiveChecks:
-    """The live checks of ONE question (module docstring). `check` may be called once per page
-    of the search: the bounds hold for the whole question, and a file keeps its decision."""
+    """The live checks of one search (module docstring). `check` may be called several times: a
+    file keeps its decision, and the bounds hold for every search given the same `budget`."""
 
     def __init__(
-        self, engine: AsyncEngine, reader: Reader, *, settings: Settings, clock: Clock
+        self,
+        engine: AsyncEngine,
+        reader: Reader,
+        *,
+        settings: Settings,
+        clock: Clock,
+        budget: CheckBudget | None = None,
     ) -> None:
         self._engine = engine
         self._reader = reader
         self._clock = clock
         self._cache = timedelta(seconds=settings.drive_access_cache_seconds)
         self._max_checks = settings.drive_max_checks_per_question
-        self._budget = timedelta(seconds=settings.drive_check_budget_seconds)
+        self._max_time = timedelta(seconds=settings.drive_check_budget_seconds)
+        self._budget = CheckBudget() if budget is None else budget
         self._decided: dict[str, bool] = {}
-        self._deadline: datetime | None = None
-        self._real_deadline = 0.0
-        self.checks = 0  # files asked to Google
+        self.checks = 0  # files asked to Google by this search
         self.duration_ms = 0  # their time, on the injected clock
 
     @property
     def exhausted(self) -> bool:
         """No other file can be asked to Google for this question."""
-        if self.checks >= self._max_checks:
-            return True
-        return self._deadline is not None and self._clock.now() >= self._deadline
+        used = self._budget
+        return used.checks >= self._max_checks or used.spent >= self._max_time
 
     @property
     def allowed(self) -> set[str]:
@@ -211,14 +227,12 @@ class LiveChecks:
 
     async def _ask(self, file_ids: list[str]) -> dict[str, AccessDecision]:
         """Google's answers that came in time; a file without one is left out."""
-        file_ids = file_ids[: max(self._max_checks - self.checks, 0)]
-        if not file_ids:
+        budget = self._budget
+        file_ids = file_ids[: max(self._max_checks - budget.checks, 0)]
+        if not file_ids or self.exhausted:
             return {}
-        began = self._clock.now()
-        if self._deadline is None:
-            self._deadline = began + self._budget
-            self._real_deadline = time.monotonic() + self._budget.total_seconds()
-        deadline = self._deadline
+        began, really_began = self._clock.now(), time.monotonic()
+        deadline = began + self._max_time - budget.spent
         answers: dict[str, AccessDecision] = {}
         gate = asyncio.Semaphore(MAX_PARALLEL_CHECKS)
 
@@ -227,17 +241,21 @@ class LiveChecks:
                 if self._clock.now() >= deadline:
                     return  # the budget is spent: not asked
                 self.checks += 1
+                budget.checks += 1
                 decision = await self._reader.client.check_access(file_id)
                 if self._clock.now() <= deadline:
                     answers[file_id] = decision
 
         tasks = [asyncio.ensure_future(ask(file_id)) for file_id in file_ids]
-        wait = max(self._real_deadline - time.monotonic(), 0.0)
+        wait = max(self._max_time.total_seconds() - budget.real_seconds, 0.0)
         _, late = await asyncio.wait(tasks, timeout=wait)
         for task in late:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        self.duration_ms += round((self._clock.now() - began).total_seconds() * 1000)
+        took = self._clock.now() - began
+        budget.spent += took
+        budget.real_seconds += time.monotonic() - really_began
+        self.duration_ms += round(took.total_seconds() * 1000)
         return {file_id: answers[file_id] for file_id in file_ids if file_id in answers}
 
     async def _remember(self, answers: dict[str, AccessDecision]) -> None:
@@ -285,12 +303,14 @@ class DriveUsage:
     connection: ConnectionUse
 
 
-def total_usage(usages: Sequence[DriveUsage]) -> DriveUsage:
+def total_usage(usages: Sequence[DriveUsage], *, passages: int) -> DriveUsage:
     """The usage of a question searched several times (spec 008): the checks and exclusions add up;
-    the passages given and the documents left out by the SQL are those of the last search."""
+    the documents left out by the SQL are those of the last search. The passages given are those
+    of the answer shown, which only the caller knows."""
     last = usages[-1]
     return replace(
         last,
+        passages=passages,
         excluded_live=sum(usage.excluded_live for usage in usages),
         checks=sum(usage.checks for usage in usages),
         checks_ms=sum(usage.checks_ms for usage in usages),
@@ -326,10 +346,12 @@ class Retrieval:
 class DriveScope:
     """What a question may have of Drive, known before any passage is searched: whether a folder is
     mounted on its bases, and the reader (or why there is none). The notice depends on these only,
-    never on the question (FR-42, precision 3)."""
+    never on the question (FR-42, precision 3). `budget`: what its searches have used so far of
+    the bounds of the live checks (FR-41)."""
 
     has_mount: bool
     state: "Reader | NoReader | None"  # None: usable, with nothing of Drive to read
+    budget: CheckBudget = field(default_factory=CheckBudget, compare=False)
 
     @property
     def reader(self) -> Reader | None:
@@ -369,6 +391,23 @@ async def drive_scope(
     elif connection.status != "connected":
         state = "reconnect_required"
     return DriveScope(has_mount, state)
+
+
+async def scope_now(
+    engine: AsyncEngine, principal: Principal, organization_id: UUID, scope: DriveScope
+) -> DriveScope:
+    """`scope` for a later search of the same question (spec 008), after a model wrote: without
+    its reader as soon as the connection is gone, replaced or to renew. The access token in memory
+    may outlive it when Google could not revoke it (FR-40: a disconnection takes effect at once).
+    The bounds already used stay used."""
+    if scope.reader is None:
+        return scope
+    connection = await own_connection(engine, principal, organization_id)
+    if connection is None or connection.connection_id != scope.reader.connection_id:
+        return replace(scope, state="not_connected")
+    if connection.status != "connected":
+        return replace(scope, state="reconnect_required")
+    return scope
 
 
 async def readable_passages(
@@ -422,7 +461,11 @@ async def passages_in(
 ) -> Retrieval:
     """`readable_passages`, the Drive side of the question known (`drive_scope`)."""
     user_id, reader = principal.user_id, scope.reader
-    checks = LiveChecks(engine, reader, settings=settings, clock=clock) if reader else None
+    checks = (
+        LiveChecks(engine, reader, settings=settings, clock=clock, budget=scope.budget)
+        if reader
+        else None
+    )
     allowed: frozenset[str] = frozenset()
     excluded_documents: set[UUID] = set()
     if reader is not None and checks is not None:

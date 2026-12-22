@@ -499,6 +499,7 @@ def index_state(
         raise ValueError("the contextual index needs the names and the input token counter")
     to_read: list[DocumentToRead] = []
     missing: set[str] = set()
+    passages = 0
     for file in files:
         try:
             precheck(file.path, file.media_type, limits)
@@ -531,9 +532,12 @@ def index_state(
             ]
         else:
             inputs = [d.text for d in drafts]
+        passages += len(inputs)
         missing.update(text for text in inputs if not cache.has_vector(embedding_model, text))
     missing.update(q for q in queries if not cache.has_vector(embedding_model, q))
-    return IndexState(documents_to_read=tuple(to_read), passages_to_embed=len(missing))
+    return IndexState(
+        documents_to_read=tuple(to_read), passages_to_embed=len(missing), passages=passages
+    )
 
 
 # --- Effective settings of a campaign (T033) ------------------------------------------------------

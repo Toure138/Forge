@@ -1439,6 +1439,7 @@ def test_rerank_report_records_counts_and_compares_to_hybrid(
                 "timeout" if search.question == "Q004" else "scored",
                 old.ranking,
                 search.ranking[:8],
+                rag=None if search.question == "Q001" else "scored",
             ),
         )
         for search, old in zip(reordered.searches, hybrid.searches, strict=True)
@@ -1453,7 +1454,12 @@ def test_rerank_report_records_counts_and_compares_to_hybrid(
     assert "- Reclassement :" in markdown
     assert "reranking" not in before.to_json()["identity"]
     assert "reranking" not in before.to_json()
-    assert data["reranking"]["Q004"] == {"outcome": "timeout", "source": "below_top_k"}
+    assert data["reranking"]["Q001"] == {"outcome": "scored", "source": "top_k"}
+    assert data["reranking"]["Q004"] == {
+        "outcome": "timeout",
+        "source": "below_top_k",
+        "rag": "scored",
+    }
     assert data["reranking"]["Q005"]["source"] == "outside_candidates"
     control = next(
         group for group in after.groups if group.kind == "part" and group.key == "control"
@@ -1462,6 +1468,7 @@ def test_rerank_report_records_counts_and_compares_to_hybrid(
     assert after.metrics(control)["rerank/source_outside_candidates"] == Rate(1, 2)
     category = next(group for group in after.groups if group.kind == "category")
     assert after.metrics(category)["rerank/scored"] == 2
+    assert after.metrics(category)["rerank/outcome_differs"] == 1  # Q004 only
     assert after.metrics(category)["recall@k/passage"] == Rate(1, 3)
     assert after.metrics(category)["mrr/passage"] == Mean(1.0 + 1 / 9, 3)
     comparison = compare(before, after, Registry())
@@ -1626,6 +1633,13 @@ def test_policies_compare_ranks_floors_and_expected_gain(tmp_path: Path) -> None
         with pytest.raises(ReportRefused):
             compare_policies(refused_witness, refused_variant, real, witness)
 
+    # FR-8: the categories and the cross-language questions, apart in each part.
+    for category, ids in by.items():
+        parts = [g for g in same.groups if g.kind == "category_part" and category in g.key]
+        assert sum(g.witness.total for g in parts) == len(ids)
+    assert sum(same.group("cross_part", part).witness.total for part in PARTS) == 11
+    assert "| Catégorie et partie titles_only, " in text
+
     # The policy is in the identity of a new summary, and a difference of configuration.
     variant = _ranked(witness, {}, **context)
     data, markdown = written(variant, tmp_path)
@@ -1635,6 +1649,40 @@ def test_policies_compare_ranks_floors_and_expected_gain(tmp_path: Path) -> None
     assert ("embedding_input_policy", "raw-v1", "context-v1") in identity_differences(
         witness.identity, variant.identity
     )
+
+
+def test_policies_refuse_what_could_announce_a_false_gain() -> None:
+    """Spec 011, T023: a variant identical to the report of 007 shows no gain, whatever happened to
+    the witness: a partial report, a question without measure, another model, reader or chunking,
+    a witness that lost a rank are refused, each with its reason."""
+    real = load()
+    floors = load_summary(REPORTS_DIR / FLOORS_REPORT)
+    context = {"embedding_input_policy": "context-v1", "index_key": "c" * 64}
+    variant = _ranked(floors, {}, **context)
+    found = next(
+        q.id
+        for q in real.questions
+        if q.category == "cross_en_fr"
+        and any(r.question == q.id and r.rank_passage is not None for r in floors.rows)
+    )
+    without = replace(floors, rows=tuple(r for r in floors.rows if r.question != found))
+    cases: list[tuple[Summary, Summary, str]] = [
+        (replace(floors, interruption="interrupted"), variant, "le témoin est partiel"),
+        (floors, replace(variant, interruption="interrupted"), "la variante est partiel"),
+        (without, variant, "1 question"),
+        (_ranked(floors, {found: 9}), variant, f"rangs du rapport 007 pour {found}"),
+    ]
+    for name, other, label in (
+        ("embedding_model", "BAAI/bge-m3@other", "le modèle d'embeddings"),
+        ("reader_fingerprint", "0" * 64, "le lecteur"),
+        ("chunking", {"chunk_max_tokens": 200, "chunk_overlap_tokens": 50}, "le découpage"),
+    ):
+        cases.append((floors, _ranked(variant, {}, **{name: other}), f"{label} diffère"))
+        cases.append((_ranked(floors, {}, **{name: other}), variant, f"{label} diffère"))
+    for witness, compared, reason in cases:
+        with pytest.raises(ReportRefused) as refused:
+            compare_policies(witness, compared, real, floors)
+        assert reason in str(refused.value)
 
 
 # --- Spec 011, T017: the refresh and the paired search, two separate costs (AC-8) -----------------
@@ -1665,6 +1713,7 @@ def test_refresh_and_paired_search_costs_are_measured_apart(tmp_path: Path) -> N
             document_id=document,
             duration_ms=60,
             chunks=4,
+            context_omitted=2,
         )
 
     with captured_platform_logs() as logs:
@@ -1676,22 +1725,29 @@ def test_refresh_and_paired_search_costs_are_measured_apart(tmp_path: Path) -> N
             clock=lambda: next(ticks),
             interval=3600,  # no sample from the thread: the readings are the injected ones
         )
-    assert cost == RefreshCost(duration_s=12.5, documents=2, passages=7, peak_memory_gib=1.25)
-    assert cost.text() == "12.5 s ; 2 documents ; 7 passages ; pic mémoire 1.25 Gio"
+    assert cost == RefreshCost(
+        12.5, documents=2, passages=7, peak_memory_gib=1.25, contexts_omitted=2
+    )
+    assert cost.text() == (
+        "12.5 s ; 2 documents ; 7 passages ; 2 contextes omis faute de place ; mémoire prise "
+        "pendant la reprise 1.25 Gio, modèle d'embeddings déjà chargé non compris"
+    )
 
-    witness_seconds = {"Q001": 0.010, "Q002": 0.020, "Q003": 0.030, "Q099": 5.0}
+    # The median of the searches of a question first: one slow search weighs on neither side.
+    witness_times = {"Q001": [0.010, 0.010, 3.0], "Q002": [0.020] * 3, "Q003": [0.030] * 3}
+    variant_times = {"Q001": [0.012] * 3, "Q002": [0.022] * 3, "Q003": [0.040] * 3}
+    latency = SearchLatency.paired(witness_times | {"Q099": [5.0]}, variant_times)
+    assert latency == SearchLatency(3, 20.0, 30.0, 22.0, 40.0, 3)  # Q099 has no pair
+    assert SearchLatency.paired(witness_times, {}) is None
     variant_seconds = {"Q001": 0.012, "Q002": 0.022, "Q003": 0.040}
-    latency = SearchLatency.paired(witness_seconds, variant_seconds)
-    assert latency == SearchLatency(3, 20.0, 30.0, 22.0, 40.0)  # Q099 has no pair
-    assert SearchLatency.paired(witness_seconds, {}) is None
 
     witness = load_summary(REPORTS_DIR / FLOORS_REPORT)
     assert witness.resources is None  # written before spec 011
-    measured_witness = replace(witness, resources=Resources(None, witness_seconds))
+    alone = replace(witness, resources=Resources(None, {"Q001": 9.0}))
     variant = replace(
         witness,
         identity=replace(witness.identity, embedding_input_policy="context-v1"),
-        resources=Resources(cost, variant_seconds),
+        resources=Resources(cost, variant_seconds, latency),
     )
     data, markdown = written(variant, tmp_path)
     assert data["resources"]["refresh"] == {
@@ -1699,22 +1755,25 @@ def test_refresh_and_paired_search_costs_are_measured_apart(tmp_path: Path) -> N
         "documents": 2,
         "passages": 7,
         "peak_memory_gib": 1.25,
+        "contexts_omitted": 2,
     }
-    assert load_summary(tmp_path).resources == Resources(cost, variant_seconds)
-    assert "- Reprise de l'index : 12.5 s ; 2 documents ; 7 passages ; pic mémoire 1.25 Gio" in (
-        markdown
-    )
+    assert load_summary(tmp_path).resources == Resources(cost, variant_seconds, latency)
+    assert f"- Reprise de l'index : {cost.text()}" in markdown
+    assert f"- Recherche sur les deux index alternés : {latency.text()}" in markdown
     assert "- Recherche : 3 questions ; médiane 22.0 ms, p95 40.0 ms" in markdown
 
-    comparison = compare_policies(measured_witness, variant, load(), witness)
+    comparison = compare_policies(alone, variant, load(), witness)
     assert comparison.refresh == cost and comparison.latency == latency
     text = render_policy_comparison(comparison)
     assert "- reprise de l'index : 12.5 s ; 2 documents ; 7 passages" in text
     assert (
-        "- recherche appariée : 3 questions appariées ; témoin médiane 20.0 ms, p95 30.0 ms ; "
+        "- recherche appariée : 3 questions appariées, 3 recherches par index ; "
+        "témoin médiane 20.0 ms, p95 30.0 ms ; "
         "variante médiane 22.0 ms, p95 40.0 ms"
     ) in text
-    unmeasured = compare_policies(witness, variant, load(), witness)
+    # The search times of two campaigns are never compared.
+    apart = replace(variant, resources=Resources(cost, variant_seconds))
+    unmeasured = compare_policies(alone, apart, load(), witness)
     assert "- recherche appariée : non mesurée" in render_policy_comparison(unmeasured)
 
 

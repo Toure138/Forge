@@ -682,13 +682,39 @@ async def _with_drive(request: Request, ctx: OrgContext, rag: RagRun) -> RagRun:
     return replace(rag, drive=scope)
 
 
-def _rag_context(request: Request, ctx: OrgContext, rag: RagRun) -> RagContext:
+async def _bases_for_model(
+    request: Request, ctx: OrgContext, rag: RagRun, entry: ModelEntry
+) -> list[UUID]:
+    """The bases of the question that its model may still be given (spec 008, FR-9): when `entry`
+    is not, or no longer, permitted for confidential bases, those that are confidential NOW are
+    left out. Their levels and the rules may have changed while the model was writing."""
+    async with organization_transaction(
+        request.app.state.engine, ctx.principal, ctx.organization_id
+    ) as tx:
+        bases = await knowledge_bases.readable_now(tx, ctx, rag.knowledge_base_ids)
+        rules = await model_gateway.read_rules(tx)
+    decision = model_gateway.decide(
+        rules=rules,
+        catalog=request.app.state.catalog,
+        settings=request.app.state.settings,
+        required=frozenset(),
+        requested_model_id=None,
+        conversation_model_id=entry.id,
+        confidential=True,
+    )
+    if isinstance(decision, ModelRefusal):
+        bases = [base for base in bases if not knowledge_bases.confidential_scope([base])]
+    return [base.knowledge_base_id for base in bases]
+
+
+def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, entry: ModelEntry) -> RagContext:
     """The run context of the RAG graph (plan « Contexte d'exécution »): the search and the
     citation check bound to the organization, the user and the bases of the conversation; each call
     is a short transaction of its own, closed before the model is called, and reads the memberships
     again in the SQL (P10). The graph gives the text only (spec 008, FR-8): None for the question
     as written, with its vector already computed; another text is embedded here, no connection
-    held."""
+    held. A search that follows a call to the model reads again what may have changed meanwhile: the
+    levels of the bases (`_bases_for_model`) and the Drive connection (`drive_access.scope_now`)."""
     settings: Settings = request.app.state.settings
     engine: AsyncEngine = request.app.state.engine
     user_id = ctx.principal.user_id
@@ -708,18 +734,24 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun) -> RagContext:
                 )
             except ApiError as error:
                 raise QueryEmbeddingError from error
+        kb_ids, drive = rag.knowledge_base_ids, scope
+        if query is not None or rag.history or rag.retrieval:
+            kb_ids = await _bases_for_model(request, ctx, rag, entry)
+            if not kb_ids:
+                return []
+            drive = await drive_access.scope_now(engine, ctx.principal, ctx.organization_id, scope)
         # Spec 006: the intersection (pre-filter in the SQL, then the live check with the reader's
         # own token); a passage left out is replaced by the next one.
         retrieval = await drive_access.passages_in(
             engine,
             ctx.principal,
             ctx.organization_id,
-            rag.knowledge_base_ids,
+            kb_ids,
             vector,
             rag.embedding_model_id,
             settings.rag_top_k,
             question=rag.question if query is None else query,
-            scope=scope,
+            scope=drive,
             settings=settings,
             clock=request.app.state.clock,
             reranker=request.app.state.reranker,
@@ -864,7 +896,12 @@ def _rag_usage(rag: RagRun, state: dict[str, Any]) -> RagRunUsage:
         citations_removed=state["citations_removed"],
         outcome=state["outcome"],
         drive=(
-            drive_access.usage_details(drive_access.total_usage([r.usage for r in rag.retrieval]))
+            drive_access.usage_details(
+                drive_access.total_usage(
+                    [r.usage for r in rag.retrieval],
+                    passages=sum(passage.drive_file_id is not None for passage in passages),
+                )
+            )
             if rag.retrieval
             else None
         ),
@@ -904,7 +941,7 @@ async def _invoke_rag(
     try:
         agent = _registry(request).get(name, run.entry)
         state = await agent.ainvoke(
-            _rag_input(rag), config=run.config, context=_rag_context(request, ctx, rag)
+            _rag_input(rag), config=run.config, context=_rag_context(request, ctx, rag, run.entry)
         )
         message_id = await _append_exchange(ctx, request, clock, run, rag, state)
     except Exception as exc:
@@ -1076,7 +1113,7 @@ async def _rag_events(
             async for stream_mode, chunk in agent.astream(
                 _rag_input(rag),
                 config=run.config,
-                context=_rag_context(request, ctx, rag),
+                context=_rag_context(request, ctx, rag, run.entry),
                 stream_mode=["messages", "custom", "values"],
             ):
                 if stream_mode == "values":

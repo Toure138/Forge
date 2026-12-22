@@ -381,7 +381,7 @@ MemoryStep = Literal[
     "remote_with_search",
     "local_model",
 ]
-RERANK_MEASURED_PEAK_GIB: Final = 2.91  # T002, pinned BAAI, before adding the 1 GiB reserve.
+RERANK_MEASURED_PEAK_GIB: Final = 3.20  # 010-T019, pinned BAAI, before the 1 GiB reserve.
 
 # Plan « Seuils de mémoire »: available memory needed before each step, in GiB (spec 004 measures).
 MEMORY_THRESHOLDS: Final[Mapping[MemoryStep, float]] = {
@@ -485,6 +485,8 @@ class IndexState:
 
     documents_to_read: tuple[DocumentToRead, ...] = ()
     passages_to_embed: int = 0
+    # every passage of the readings in the cache: the service, once started, computes them all
+    passages: int = field(default=0, compare=False)
 
     @property
     def reusable(self) -> bool:
@@ -507,6 +509,12 @@ class IndexState:
         if self.passages_to_embed:
             parts.append(
                 _count(self.passages_to_embed, "passage à vectoriser", "passages à vectoriser")
+            )
+        if self.passages:
+            least = "au moins " if self.documents_to_read else ""
+            parts.append(
+                f"{least}{_count(self.passages, 'vecteur recalculé', 'vecteurs recalculés')} en "
+                "tout par le service, cache compris"
             )
         return ", ".join(parts)
 
@@ -691,7 +699,7 @@ def announce(
             f"Reclassement local : {setting.model} @ {setting.revision}",
             f"  - {setting.candidates} candidats "
             f"avec un délai de {setting.timeout_seconds:g} s par appel",
-            f"  - pic résident mesuré : {RERANK_MEASURED_PEAK_GIB:.2f} Gio (T002)",
+            f"  - pic résident mesuré : {RERANK_MEASURED_PEAK_GIB:.2f} Gio (T019)",
         ]
         if not index.reusable:
             refusals.append("le reclassement exige le rejeu complet de l'index et des vecteurs")
@@ -716,6 +724,11 @@ def announce(
             else "démarrage du service, non mesuré"
         )
         lines.append(f"  - indexation (phase A) : {_duration(phase_a)} ({origin})")
+        if index.passages:
+            lines.append(
+                f"  - en plus, calcul de {_count(index.passages, 'vecteur', 'vecteurs')} "
+                "(phase A) : durée non mesurée"
+            )
     more = f", dont {drive.leak_pairs} couples Drive" if drive is not None else ""
     lines.append(
         f"  - recherche, fuite et injections (phase A){more} : quelques minutes (non mesurée)"
