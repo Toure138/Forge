@@ -372,14 +372,14 @@ Aucune nouvelle dépendance frontend. Toutes les tâches suivent `frontend/CLAUD
   - TDD : sans objet. Vérification : en suivant le README seul, un fournisseur s'active.
   - Fichiers : `README.md`, `CLAUDE.md`, `.env.example`.
 
-- [ ] **T043** `backend` — Non-régression des specs 000 et 001, vérifications complètes
+- [x] **T043** `backend` — Non-régression des specs 000 et 001, vérifications complètes
   - Sous-agent : `backend-engineer` (liste de contrôle manuelle avec l'orchestrateur) · Dépend de : T040, T041, T042 · Couvre : AC-35, AC-40, non-régression 000 et 001
   - Tests : spec 000 (`tests/test_api.py` : `test_list_agents`, `test_invoke_returns_answer_and_thread`, `test_stream_emits_sse_events`, `test_invoke_runs_custom_tool`, `test_unknown_agent_returns_404` ; `ChatPanel.test.tsx`) et spec 001 (matrice, isolation, routes, CSRF, conversations, audit) : tous présents et verts. `.\scripts\check.ps1` complet sans accès réseau à un fournisseur (AC-40) ; `$env:RUN_INFRA=1; uv run pytest -m infra` complet.
   - Contrôle manuel (pour `review.md`) : `.\scripts\dev.ps1` avec le `.env` du développeur ; connexion Google réelle ; écran Modèles (Bob) ; chat en flux avec le défaut ; `uv run langgraph dev` démarre toujours.
   - Fichiers : aucun (sauf correctif), Journal.
   - Fin : tout est vert, résultats notés dans le Journal.
 
-- [ ] **T044** `agent` — Vérification réelle exigée pour `done` (AC-41, AC-42, décision Q4)
+- [x] **T044** `agent` — Vérification réelle exigée pour `done` (AC-41, AC-42, décision Q4)
   - Sous-agent : orchestrateur, **avec l'accord de l'utilisateur** (appels payants) · Dépend de : T043 · Couvre : AC-41, AC-42
   - Prérequis : `ANTHROPIC_API_KEY` présente dans `.env` ; Ollama démarré par `docker compose --profile local-llm up -d ollama` (ou Ollama natif), `qwen3:1.7b` téléchargé, `OLLAMA_BASE_URL` posée ; Docker et base `forge_test` (comme pour `pytest`). Facultatif : `GOOGLE_API_KEY`, `OPENAI_API_KEY`.
   - Exécution : `$env:RUN_LIVE=1; uv run pytest -m live tests/live/test_models_live.py`.
@@ -387,7 +387,7 @@ Aucune nouvelle dépendance frontend. Toutes les tâches suivent `frontend/CLAUD
   - Fichiers : aucun (sauf correctif), Journal (résultats, durée, coût approximatif).
   - Fin : les cas exigés sont verts et notés dans le Journal ; la spec peut passer en `review`.
 
-- [ ] **Fin de phase 7** : `.\scripts\check.ps1` vert de bout en bout, `RUN_INFRA=1` vert, cas `live` exigés verts.
+- [x] **Fin de phase 7** : `.\scripts\check.ps1` vert de bout en bout, `RUN_INFRA=1` vert, cas `live` exigés verts.
 
 ## Phase 8 : Corrections de la revue (review.md, validées par l'utilisateur le 2026-11-29)
 
@@ -417,7 +417,7 @@ Aucune nouvelle dépendance frontend. Toutes les tâches suivent `frontend/CLAUD
   - Sous-agent : orchestrateur · Dépend de : T046 · Couvre : définition de « terminé »
   - ADR-0004 point 2 : `max_retries=3` de Gemini, daté ; périmètre du classement natif (T046). Journal : RP7 clos (renumérotation de l'ADR-0002 faite le 2026-11-25). Date de l'en-tête de `app/core/llm/errors.py`.
 
-- [ ] **Fin de phase 8** : `.\scripts\check.ps1` vert ; branche fusionnée dans `feat/004-bases-de-connaissances`.
+- [x] **Fin de phase 8** : `.\scripts\check.ps1` vert ; branche fusionnée dans `feat/004-bases-de-connaissances`.
 
 ---
 
@@ -680,3 +680,12 @@ Comme le prévoit la fin de T001 : dépendances annulées (`git checkout -- pypr
   - **Tests ajoutés (44 backend, 2 frontend)** : `tests/api/test_agents_errors.py::test_invoke_build_failure_is_an_agent_error`, `::test_stream_build_failure_is_an_agent_error` ; `tests/api/test_model_errors.py::test_tool_network_error_is_an_agent_error[invoke|stream × ConnectionRefusedError|TimeoutError]` ; `tests/llm/test_provider_errors.py::test_native_error_without_provider_transport_is_not_a_provider_error[9 cas]`, `::test_native_error_under_provider_transport_is_classified[8 paquets × 2]` ; `tests/test_model_schemas.py::test_schema_literals_match_catalog[ModelPricing]`, `::test_cost_is_given_only_for_a_published_price[3]`, `::test_cost_and_pricing_must_agree[4]` ; `tests/llm/test_catalog.py::test_only_confirmed_prices_are_in_the_catalog`, `::test_entry_cost_must_agree_with_pricing[3]` ; `tests/api/test_model_rules.py::test_pricing_cases_on_both_routes`. Tests modifiés : `test_platform_catalog_has_each_provider_and_opus_default`, `test_admin_sees_catalog_with_all_fields`, `test_test_catalog_covers_providers_states_and_capabilities`. Frontend : `models.test.ts` « an unconfirmed price is not communicated, without any figure » ; `ModelPicker.test.tsx` « an unconfirmed price is shown as not communicated, without any figure » ; `ModelsPanel.test.tsx` (premier test étendu à Gemini et GPT-5.5) ; données de `fixtures.ts` et `api.test.ts` alignées (`pricing`).
   - **Vérification** : `powershell -NoProfile -File scripts/check.ps1` → **ALL CHECKS PASSED** (ruff, mypy, pytest **929 réussis, 11 sautés** en 194,9 s, oxlint, tsc, vitest **19 fichiers, 136 tests**).
 - 2026-12-01 : **T049 terminée et cochée** (orchestrateur, après relecture de T045 à T048). ADR-0004 point 2 : périmètre du classement natif (transport d'un client de fournisseur seulement, limite connue d'un outil qui utiliserait `httpx`) et `max_retries=3` de Gemini, datés du 2026-12-01 (m1, m5). `app/core/llm/errors.py` : date de l'amendement corrigée en 2026-11-25 (m6). **RP7 clos** : l'ADR-0002 (section 5), la spec 001 et `docs/architecture.md` ont été renumérotés par le commit 82928b5 du 2026-11-25 ; la mention « RP7 reste ouvert » de l'entrée T040 est périmée. Remarque sur la numérotation de `spec.md` complétée (m6).
+- 2026-12-22 : **T043 et « Fin de phase 8 » cochées, sur des preuves de la spec 004** (orchestrateur, avec l'accord de l'utilisateur ; `check.ps1` non relancé ce jour).
+  - **T043** : `check.ps1` vert, tests des specs 000, 001 et 003 compris (004-T079 et T080, 2026-12-10 : pytest 2349 réussis, vitest 333) ; `RUN_INFRA=1` : 6 réussis (004-T079) ; `uv run langgraph dev` charge `assistant` et `rag` (004-T079) ; contrôle au navigateur validé par l'utilisateur, écran Modèles et `assistant` compris (004-T081 ; la connexion Google n'y est pas détaillée).
+  - **Fin de phase 8** : `check.ps1` vert (entrée du 2026-12-01) ; `feat/003-passerelle-modeles` est un ancêtre de `feat/004-bases-de-connaissances` (`git merge-base --is-ancestor`).
+  - **T044 non cochée** : AC-41 et AC-42 pour Claude lancés une fois, résultat non exploitable. La suite d'une autre session vidait `forge_test` en même temps : AC-41 en échec (organisation absente, violation de clé étrangère) ; AC-42 vert, mais non retenu, car le test accepte aussi `agent_error`, qu'une panne de base peut produire. À relancer seuls sur `forge_test`. « Fin de phase 7 » reste décochée.
+- 2026-12-22 : **T044 et « Fin de phase 7 » cochées** (orchestrateur, avec l'accord de l'utilisateur). Relance des deux cas Claude, seuls sur `forge_test` (aucune autre connexion) : **2 réussis en 8,31 s**.
+  - **AC-41** : `test_assistant_answers_and_calls_tool[anthropic:claude-opus-5-5]` vert (3,65 s), question simple puis appel d'outil.
+  - **AC-42** : `test_invalid_key_gives_unavailable_without_leak[anthropic]` vert (0,53 s) ; le journal serveur donne `model_error category=authentication`, donc bien la clé invalide et non une panne de base.
+  - **Modèle local** : `test_model_answers_simple_question[ollama:qwen3:1.7b]` vert lors de T039 (2026-11-27), non relancé. Cas `google_genai` et `openai`, facultatifs : non lancés. Coût : trois appels courts au plus, tokens non relevés.
+  - **Fin de phase 7** : `check.ps1` et `RUN_INFRA=1` verts le 2026-12-10 (004-T079 et T080), cas `live` exigés verts. La spec reste en `review` jusqu'à la mise à jour de `review.md`.
