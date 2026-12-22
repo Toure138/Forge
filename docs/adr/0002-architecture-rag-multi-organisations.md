@@ -308,6 +308,11 @@
 
 **Conséquences.** Les deux agents utilisent **les mêmes outils filtrés** (D3) : les garanties de sécurité sont identiques.
 
+*Amendement du 2026-12-22 (décisions Q1, Q3 et Q4 de la [spec 008](../../specs/008-agent-rag-robuste/spec.md))* : pour l'Agent RAG,
+- **une seule** relance au lieu de deux, uniquement quand le modèle répond « non trouvé », sans jugement des passages à chaque question. La référence de la 005 ne montre qu'un refus à tort sur 49 avec Claude : juger chaque question ajouterait un appel partout pour presque aucun gain ;
+- la vérification que la réponse est fondée est **mesurée dans les évaluations**, pas faite en direct. Elle pourra être ajoutée si la mesure le justifie. La vérification des citations reste faite à chaque réponse ;
+- l'Agent Analyste passe dans la **spec 012**.
+
 ---
 
 ### D11. Passerelle modèles : catalogue, règles par organisation, niveaux de confidentialité
@@ -466,6 +471,8 @@
 | 010 | Déploiement GCP | cloud, secrets, CI/CD |
 
 *Amendement du 2026-12-17* : la spec 007 est coupée en trois petites specs, faites dans cet ordre : **007** recherche hybride, **010** reranking, **011** contextualisation, puis 008 et 009. Les numéros 008 et 009 ne changent pas, pour garder valides les références existantes. Chaque gain est ainsi mesuré séparément avec la 005.
+
+*Amendement du 2026-12-22* : la 008 ne garde que l'Agent RAG robuste. L'Agent Analyste devient la **012**, faite juste après la 008 et avant la 009.
 
 *Décision du 2026-12-21* — après la calibration sur le poste cible, l'utilisateur conserve la recherche hybride de la spec 007 par défaut et autorise ensuite l'ajout d'un reclassement facultatif. La campagne de qualité de la 010 est reportée. [Décision de mise à disposition](../../specs/010-reranking/plan.md#mise-à-disposition-facultative)
 
