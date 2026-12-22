@@ -155,6 +155,7 @@ from tests.evaluations.chain import (
     CampaignDriveAccess,
     Chunking,
     IndexCache,
+    TokenCount,
     build_campaign_world,
     campaign_environment,
     campaign_lock,
@@ -162,6 +163,7 @@ from tests.evaluations.chain import (
     campaign_worker,
     corpus_digests,
     corpus_files,
+    document_names,
     embedding_service_child,
     index_key,
     index_state,
@@ -203,6 +205,7 @@ from tests.evaluations.execution import (
     CostCap,
     IndexState,
     MemoryReading,
+    MemorySampler,
     MemoryStep,
     RerankSettings,
     available_memory_gib,
@@ -239,6 +242,7 @@ from tests.evaluations.reports import (
     LeakResults,
     MemoryRecord,
     OutboundAttempt,
+    RefreshCost,
     RerankSearch,
     SearchResult,
     StructuralFailure,
@@ -765,7 +769,9 @@ class QuestionTrace:
 
     def search_result(self) -> SearchResult:
         """The diagnostic search for the report (FR-11): the ranks and scores beyond k too."""
-        return SearchResult(self.question, self.views[: len(self.ranking)], self.reranking)
+        return SearchResult(
+            self.question, self.views[: len(self.ranking)], self.reranking, self.search_seconds
+        )
 
     def provided_views(self) -> tuple[PassageView, ...]:
         return self.views[: len(self.provided)]
@@ -1562,6 +1568,44 @@ def captured_platform_logs() -> Iterator[_Captured]:
     finally:
         logger.removeHandler(handler)
         logger.setLevel(level)
+
+
+def ingestion_events(records: Iterable[str]) -> list[dict[str, str]]:
+    """The `forge.ingestion` records captured (`captured_platform_logs`) as {"event": …, field:
+    value}: the worker writes `event name=value …` with closed fields, never a text."""
+    events = []
+    for record in records:
+        logger, _, message = record.partition("\n")
+        if logger != "forge.ingestion":
+            continue
+        event, *pairs = message.partition("\n")[0].split(" ")
+        fields = dict(pair.split("=", 1) for pair in pairs if "=" in pair)
+        events.append({"event": event, **fields})
+    return events
+
+
+def measure_refresh(
+    run: Callable[[], object],
+    *,
+    records: Callable[[], Sequence[str]],
+    read_memory: Callable[[], float],
+    clock: Callable[[], float] = time.perf_counter,
+    interval: float = 0.5,
+) -> RefreshCost:
+    """Spec 011 (AC-8): `run` (the worker until idle on the context jobs) timed, the free memory
+    sampled meanwhile, and the documents and passages of its `context_refreshed` events, read in
+    the records captured during the run only."""
+    seen = len(records())
+    with MemorySampler(read_memory, interval) as sampler:
+        began = clock()
+        run()
+        duration = clock() - began
+    return RefreshCost.measured(
+        ingestion_events(records()[seen:]),
+        duration_s=duration,
+        free_before_gib=sampler.before,
+        free_samples_gib=sampler.samples,
+    )
 
 
 # --- T038: the leak campaign ----------------------------------------------------------------------
@@ -2748,7 +2792,7 @@ def docling_reader(settings: Settings) -> ReaderFactory:
     )
 
 
-def bge_m3_tokens(settings: Settings) -> Callable[[str], int]:
+def bge_m3_tokens(settings: Settings) -> TokenCount:
     """bge-m3's token counter, from its local `tokenizer.json` (`tokenizers`, no PyTorch)."""
     return TokenCounter(model_dir(settings))
 
@@ -2768,7 +2812,7 @@ class RealProviders:
 
     service_target: str = EMBEDDING_SERVICE_TARGET
     reader: Callable[[Settings], ReaderFactory] = docling_reader
-    count_tokens: Callable[[Settings], Callable[[str], int]] = bge_m3_tokens
+    count_tokens: Callable[[Settings], TokenCount] = bge_m3_tokens
     chat_models: Callable[[Settings], ModelFactory] = real_chat_models
     memory: Callable[[], MemoryReading] = available_memory_gib
     ollama_idle: Callable[[str | None], object] = require_ollama_idle
@@ -2858,21 +2902,29 @@ def campaign_queries(dataset: Dataset) -> tuple[str, ...]:
 
 
 def real_index(
-    dataset: Dataset, settings: Settings, cache: IndexCache, count_tokens: Callable[[str], int]
+    dataset: Dataset, settings: Settings, cache: IndexCache, count_tokens: TokenCount
 ) -> tuple[str, IndexState]:
     """The index key of a campaign of level 2 or 3 and what its phase A must compute (FR-38,
     FR-40), without indexing anything: the corpus, the reader (Docling's version, its artefacts,
-    the reading limits, its code), the chunking and the embedding model of `settings`."""
+    the reading limits, its code), the chunking and the embedding model of `settings`.
+
+    Spec 011, T015: with `settings.embedding_input_policy` (`context-v1`), the key also holds the
+    policy and the documents' effective names, and the missing vectors are those of the inputs
+    the worker will prepare (special tokens counted)."""
     files = corpus_files(dataset)
     reader = reader_fingerprint(settings)
     chunking = Chunking.of(settings)
     model = expected_model_id(settings)
     limits = ReadLimits.from_settings(settings)
+    policy = settings.embedding_input_policy
+    names = document_names(dataset) if policy != "raw-v1" else None
     key = index_key(
         corpus=corpus_digests(files, limits),
         reader=reader,
         chunking=chunking,
         embedding_model=model,
+        embedding_input_policy=policy,
+        document_names=names,
     )
     state = index_state(
         cache,
@@ -2883,6 +2935,9 @@ def real_index(
         count_tokens=count_tokens,
         limits=limits,
         queries=campaign_queries(dataset),
+        embedding_input_policy=policy,
+        document_names=names,
+        count_input_tokens=partial(count_tokens, add_special_tokens=True),
     )
     return key, state
 
@@ -2897,7 +2952,7 @@ def phase_a_embedders(
     cache: IndexCache,
     *,
     service: bool,
-    count_tokens: Callable[[str], int],
+    count_tokens: TokenCount,
 ) -> tuple[RecordingEmbedder, Embedder]:
     """The embedders of phase A: (the API's, the worker's). With the campaign's service running,
     both are clients of it whose every vector is recorded (`RecordingEmbedder`); without it (index
@@ -2912,7 +2967,12 @@ def phase_a_embedders(
     model = expected_model_id(settings)
     return (
         RecordingEmbedder(ReplayEmbedder(cache, model), cache),
-        CachedEmbedder(cache, model, count_tokens),
+        CachedEmbedder(
+            cache,
+            model,
+            count_tokens,
+            count_input_tokens=partial(count_tokens, add_special_tokens=True),
+        ),
     )
 
 
@@ -3443,6 +3503,7 @@ def real_identity(
         index_key=plan.index_key,
         reference_run=plan.reference_run,
         reranking=plan.reranking,
+        embedding_input_policy=plan.embedding_input_policy,
     )
 
 
@@ -3584,6 +3645,12 @@ def run_real_level(
     level = plan.level
     log = log if log is not None else PhaseLog()
     providers = providers if providers is not None else RealProviders()
+    if base.embedding_input_policy != plan.embedding_input_policy:
+        # the confirmed plan names the policy its index key was computed with (spec 011, T015)
+        raise CampaignRefused(
+            f"Politique d'entrée des réglages ({base.embedding_input_policy}) différente de celle "
+            f"du plan confirmé ({plan.embedding_input_policy}) : rien n'a démarré."
+        )
     reading = real_gates(
         level,
         status=status,

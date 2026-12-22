@@ -17,6 +17,7 @@ import json
 import logging
 import multiprocessing
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -26,7 +27,7 @@ from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 import pytest
@@ -2559,6 +2560,105 @@ def test_run_command_refuses_a_wrong_or_stale_code_before_any_action(
     (started,) = calls.started
     assert started.plan == plan and started.urls == EVAL_URLS
     assert built == [] and no_connection == []
+
+
+def test_input_policy_enters_the_code_and_keeps_reranking_off(
+    tmp_path: Path, no_connection: list[str]
+) -> None:
+    """Spec 011, T015 (AC-7, AC-8): the policy of the passages' vectors is part of what the user
+    consents to. The historical plan keeps its canonical form (the codes of 007 stay valid); a
+    `context-v1` plan has its own code, and a code of the other policy starts nothing. Reranking
+    stays off for the comparison: `--rerank` with `context-v1` is refused before the index is even
+    computed. Under pytest, level 2 is refused with either policy before anything is read."""
+    raw = plan_for(CampaignRequest(level=2))
+    contextual = plan_for(CampaignRequest(level=2, embedding_input_policy="context-v1"))
+    assert "embedding_input_policy" not in raw.canonical()
+    assert dataclasses.replace(contextual, embedding_input_policy="raw-v1") == raw
+    code = confirmation_code(contextual)
+    assert code != confirmation_code(raw)
+    announcement = announcement_for(contextual)
+    assert announcement.code == code
+    assert "Entrée des embeddings : context-v1" in announcement.text
+    assert "Entrée des embeddings : raw-v1" in announcement_for(raw).text
+    assert launch(announcement, confirmation_code(raw), lambda _: pytest.fail("started")) is None
+    assert launch(announcement_for(raw), code, lambda _: pytest.fail("started")) is None
+    assert launch(announcement, code, lambda p: p.embedding_input_policy) == "context-v1"
+    with pytest.raises(CampaignRefused, match="reclassement désactivé"):
+        plan_for(CampaignRequest(level=2, rerank=True, embedding_input_policy="context-v1"))
+
+    # The command: the index, the plan and the campaign's settings get the asked policy.
+    calls = ToolCalls()
+    policies: list[str] = []
+
+    def index(dataset: Any, settings: Settings) -> tuple[str, IndexState]:
+        policies.append(settings.embedding_input_policy)
+        return INDEX_KEY, REUSABLE
+
+    tools = dataclasses.replace(fake_tools(calls, tmp_path), index=index)
+    lines: list[str] = []
+    refused = ["plan", "--level", "2", "--policy", "context-v1", "--rerank"]
+    assert main(refused, out=lines.append, today=T043_DAY, tools=tools, environ={}) == 1
+    assert "reclassement désactivé" in "\n".join(lines) and policies == []
+    assert calls.names == ["settings"]  # the index was never computed
+    calls.names.clear()
+    for argv in (
+        ["plan", "--level", "2", "--policy", "context-v1"],
+        ["run", "--level", "2", "--policy", "context-v1", "--confirm", "00000000"],
+    ):
+        lines = []
+        assert main(argv, out=lines.append, today=T043_DAY, tools=tools) == 1  # under pytest
+        assert "pytest" in "\n".join(lines)
+    assert calls.names == [] and policies == []
+    lines = []
+    command = ["plan", "--level", "2", "--policy", "context-v1"]
+    assert main(command, out=lines.append, today=T043_DAY, tools=tools, environ={}) == 0
+
+    def code_of(printed: list[str]) -> str:
+        (found,) = re.findall(r"Code de confirmation : ([0-9a-f]{8})", "\n".join(printed))
+        return found
+
+    given_code = code_of(lines)
+    raw_lines: list[str] = []
+    command = ["plan", "--level", "2"]
+    assert main(command, out=raw_lines.append, today=T043_DAY, tools=tools, environ={}) == 0
+    assert code_of(raw_lines) != given_code and policies == ["context-v1", "raw-v1"]
+    # The code of the raw plan does not start the contextual one; its own code does.
+    stale = ["run", "--level", "2", "--policy", "context-v1", "--confirm"]
+    argv = [*stale, code_of(raw_lines)]
+    assert main(argv, out=lines.append, today=T043_DAY, tools=tools, environ={}) == 1
+    assert calls.started == []
+    with pytest.raises(AssertionError, match="must not start"):
+        main([*stale, given_code], tools=tools, environ={}, today=T043_DAY)
+    (started,) = calls.started
+    assert started.plan.embedding_input_policy == "context-v1"
+    assert started.base.embedding_input_policy == "context-v1"
+    assert no_connection == []
+
+    # The real campaign refuses settings whose policy is not the confirmed plan's.
+    with pytest.raises(CampaignRefused, match="Politique d'entrée"):
+        campaign.run_real_level(
+            started.plan,
+            backend=cast(Any, None),
+            dataset=load_dataset(),
+            status=cast(Any, None),
+            index=REUSABLE,
+            base=settings_for_tests(),
+            urls=EVAL_URLS,
+            cache=IndexCache(tmp_path / "cache"),
+        )
+
+    # The real index of `context-v1` has its own key, without reading nor writing anything.
+    cache = IndexCache(tmp_path / "cache")
+    raw_key, _ = campaign.real_index(
+        load_dataset(), settings_for_tests(), cache, FakeEmbedder().count_tokens
+    )
+    context_key, _ = campaign.real_index(
+        load_dataset(),
+        settings_for_tests(embedding_input_policy="context-v1"),
+        cache,
+        FakeEmbedder().count_tokens,
+    )
+    assert context_key != raw_key and not cache.root.exists()
 
 
 def test_level2_plan_includes_the_drive_leak_campaign(

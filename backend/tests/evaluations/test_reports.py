@@ -6,6 +6,7 @@ results and summaries (`synthetic.py`). No database, no model; every file is wri
 import json
 import shutil
 import subprocess
+import uuid
 from dataclasses import fields, replace
 from datetime import date
 from pathlib import Path
@@ -13,10 +14,13 @@ from typing import Any
 
 import pytest
 
+from app.ingestion.worker import log_event
 from tests.evaluations import synthetic
 from tests.evaluations.__main__ import DEFAULT_OUT, REPORTS_DIR, main
+from tests.evaluations.campaign import captured_platform_logs, measure_refresh
 from tests.evaluations.dataset import (
     CATEGORIES,
+    PARTS,
     Dataset,
     Registry,
     dataset_fingerprint,
@@ -29,8 +33,10 @@ from tests.evaluations.matching import HumanVerdict, normalize
 from tests.evaluations.metrics import Cost, Mean, Rate
 from tests.evaluations.reports import (
     DETAIL_FILE,
+    FLOORS_REPORT,
     IDENTITY_LABELS,
     METRICS,
+    POLICY_DEPTH,
     REFERENCE_FILE,
     ROW_FIELDS,
     SUMMARY_FILE,
@@ -41,10 +47,14 @@ from tests.evaluations.reports import (
     LeakFinding,
     LeakResults,
     OutboundAttempt,
+    PolicyChange,
     Reference,
+    RefreshCost,
     ReportRefused,
     RerankSearch,
+    Resources,
     ReviewRefused,
+    SearchLatency,
     SituationPairs,
     StructuralFailure,
     Summary,
@@ -53,6 +63,8 @@ from tests.evaluations.reports import (
     campaign_status,
     code_state,
     compare,
+    compare_policies,
+    identity_differences,
     load_reference,
     load_summary,
     measures_from_summaries,
@@ -60,6 +72,7 @@ from tests.evaluations.reports import (
     reference_refusals,
     render_comparison,
     render_markdown,
+    render_policy_comparison,
     review,
     review_in,
     write_detail,
@@ -1526,3 +1539,177 @@ def test_version_3_compares_with_reference_on_common_questions() -> None:
     assert comparison.alerts == comparison.gained == comparison.lost == ()
     assert "60 questions communes" in " ".join(comparison.warnings)
     assert ("level", 3, 1) in comparison.identity_differences
+
+
+# --- Spec 011, T016: two embedding input policies (AC-7) ------------------------------------------
+
+
+def _ranked(summary: Summary, ranks: dict[str, int | None], **identity: Any) -> Summary:
+    rows = tuple(
+        replace(row, rank_passage=ranks[row.question]) if row.question in ranks else row
+        for row in summary.rows
+    )
+    return replace(summary, rows=rows, identity=replace(summary.identity, **identity))
+
+
+def test_policies_compare_ranks_floors_and_expected_gain(tmp_path: Path) -> None:
+    """AC-7: the witness (the level-2 report of spec 007, `raw-v1`) against synthetic variants:
+    the counts by category, language, part and cross-language direction, the questions gained and
+    lost at recall@1, recall@8 and MRR, the three floors at their exact values (51/54, the exact
+    MRR displayed 0.844, 8/10) and the expected gain."""
+    real = load()
+    witness = load_summary(REPORTS_DIR / FLOORS_REPORT)
+    assert witness.identity.embedding_input_policy == "raw-v1"  # written before spec 011
+    ranks = {row.question: row.rank_passage for row in witness.rows}
+    by = {
+        category: [q.id for q in real.questions if q.has_answer and q.category == category]
+        for category in ("exact_reference", "titles_only", "cross_fr_en", "cross_en_fr")
+    }
+    context = {"embedding_input_policy": "context-v1", "index_key": "c" * 64}
+
+    same = compare_policies(witness, _ranked(witness, {}, **context), real, witness)
+    assert same.floors_met and not same.expected_gain and same.changes == ()
+    assert [(f.required, f.measured) for f in same.floors] == [
+        ("51/54", "51/54"),
+        ("0.844 (valeur exacte de la 007)", "0.844"),
+        ("8/10", "8/10"),
+    ]
+    assert same.witness == ("raw-v1", witness.identity.index_key)
+    assert same.variant == ("context-v1", "c" * 64)
+    assert same.group("global", "").witness.total == 54
+    assert same.group("category", "exact_reference").witness.total == 10
+    assert same.group("category", "cross_fr_en").witness.at_8 == 2  # fr → en: 2/5
+    assert same.group("category", "cross_en_fr").witness.at_8 == 6  # en → fr: 6/6
+    assert same.group("cross", "fr→en + en→fr").witness.at_8 == 8  # 8/11
+    assert sum(same.group("language", lang).witness.total for lang in ("fr", "en")) == 54
+    assert sum(same.group("part", part).witness.total for part in PARTS) == 54
+
+    # One exact reference leaves the first rank: two floors fall, recall@8 holds.
+    first = next(q for q in by["exact_reference"] if ranks[q] == 1)
+    worse = compare_policies(witness, _ranked(witness, {first: 2}, **context), real, witness)
+    assert [floor.met for floor in worse.floors] == [True, False, False]
+    assert worse.changes == (
+        PolicyChange(first, "recall@1", 1, 2, False),
+        PolicyChange(first, "mrr", 1, 2, False),
+    )
+
+    # A title-only question reaches the first rank: the expected gain, the floors kept.
+    title = next(q for q in by["titles_only"] if ranks[q] != 1)
+    better = compare_policies(witness, _ranked(witness, {title: 1}, **context), real, witness)
+    assert better.titles_gain and not better.cross_gain and better.floors_met
+    assert {(c.question, c.measure, c.gained) for c in better.changes} >= {
+        (title, "recall@1", True),
+        (title, "mrr", True),
+    }
+    # A cross-language question enters the first eight: the other expected gain, 52/54.
+    outside = next(
+        q
+        for q in by["cross_fr_en"]
+        if ranks[q] is None or ranks[q] > POLICY_DEPTH  # type: ignore[operator]
+    )
+    cross = compare_policies(witness, _ranked(witness, {outside: 8}, **context), real, witness)
+    assert cross.cross_gain and not cross.titles_gain
+    assert cross.floors[0].measured == "52/54"
+    assert [c.measure for c in cross.changes if c.question == outside] == ["recall@8", "mrr"]
+    text = render_policy_comparison(cross)
+    assert "Gain attendu : oui" in text and f"- {outside} recall@8 : gagnée" in text
+    assert "| Catégorie cross_fr_en | 5 |" in text
+
+    # Refused: the policies swapped, a reranked term.
+    for refused_witness, refused_variant in (
+        (_ranked(witness, {}, **context), witness),
+        (witness, _ranked(witness, {}, reranking=RerankSettings("fake", "1", 50, 2.0), **context)),
+    ):
+        with pytest.raises(ReportRefused):
+            compare_policies(refused_witness, refused_variant, real, witness)
+
+    # The policy is in the identity of a new summary, and a difference of configuration.
+    variant = _ranked(witness, {}, **context)
+    data, markdown = written(variant, tmp_path)
+    assert data["identity"]["embedding_input_policy"] == "context-v1"
+    assert "- Entrée des embeddings : context-v1" in markdown
+    assert load_summary(tmp_path).identity.embedding_input_policy == "context-v1"
+    assert ("embedding_input_policy", "raw-v1", "context-v1") in identity_differences(
+        witness.identity, variant.identity
+    )
+
+
+# --- Spec 011, T017: the refresh and the paired search, two separate costs (AC-8) -----------------
+
+
+def test_refresh_and_paired_search_costs_are_measured_apart(tmp_path: Path) -> None:
+    """AC-8: fake readings: the worker's events captured during the refresh only (documents,
+    passages), its duration from the injected clock, its peak memory from the free memory read
+    before and during it; the paired search times (median and p95 in ms, questions of both
+    sides only). The summary keeps both costs apart and reads them back; the comparison of the
+    two policies shows them on two lines; a summary written before spec 011 has none."""
+    organization, document = uuid.uuid4(), uuid.uuid4()
+    memory = iter([6.0, 4.75])  # before the refresh, then on exit (no sample from the thread)
+    ticks = iter([100.0, 112.5])
+
+    def refresh() -> None:
+        log_event(
+            "context_refreshed",
+            organization_id=organization,
+            document_id=document,
+            duration_ms=40,
+            chunks=3,
+        )
+        log_event("context_retried", organization_id=organization, document_id=document)
+        log_event(
+            "context_refreshed",
+            organization_id=organization,
+            document_id=document,
+            duration_ms=60,
+            chunks=4,
+        )
+
+    with captured_platform_logs() as logs:
+        log_event("indexed", organization_id=organization, document_id=document, chunks=99)
+        cost = measure_refresh(
+            refresh,
+            records=lambda: logs.records,
+            read_memory=lambda: next(memory),
+            clock=lambda: next(ticks),
+            interval=3600,  # no sample from the thread: the readings are the injected ones
+        )
+    assert cost == RefreshCost(duration_s=12.5, documents=2, passages=7, peak_memory_gib=1.25)
+    assert cost.text() == "12.5 s ; 2 documents ; 7 passages ; pic mémoire 1.25 Gio"
+
+    witness_seconds = {"Q001": 0.010, "Q002": 0.020, "Q003": 0.030, "Q099": 5.0}
+    variant_seconds = {"Q001": 0.012, "Q002": 0.022, "Q003": 0.040}
+    latency = SearchLatency.paired(witness_seconds, variant_seconds)
+    assert latency == SearchLatency(3, 20.0, 30.0, 22.0, 40.0)  # Q099 has no pair
+    assert SearchLatency.paired(witness_seconds, {}) is None
+
+    witness = load_summary(REPORTS_DIR / FLOORS_REPORT)
+    assert witness.resources is None  # written before spec 011
+    measured_witness = replace(witness, resources=Resources(None, witness_seconds))
+    variant = replace(
+        witness,
+        identity=replace(witness.identity, embedding_input_policy="context-v1"),
+        resources=Resources(cost, variant_seconds),
+    )
+    data, markdown = written(variant, tmp_path)
+    assert data["resources"]["refresh"] == {
+        "duration_s": 12.5,
+        "documents": 2,
+        "passages": 7,
+        "peak_memory_gib": 1.25,
+    }
+    assert load_summary(tmp_path).resources == Resources(cost, variant_seconds)
+    assert "- Reprise de l'index : 12.5 s ; 2 documents ; 7 passages ; pic mémoire 1.25 Gio" in (
+        markdown
+    )
+    assert "- Recherche : 3 questions ; médiane 22.0 ms, p95 40.0 ms" in markdown
+
+    comparison = compare_policies(measured_witness, variant, load(), witness)
+    assert comparison.refresh == cost and comparison.latency == latency
+    text = render_policy_comparison(comparison)
+    assert "- reprise de l'index : 12.5 s ; 2 documents ; 7 passages" in text
+    assert (
+        "- recherche appariée : 3 questions appariées ; témoin médiane 20.0 ms, p95 30.0 ms ; "
+        "variante médiane 22.0 ms, p95 40.0 ms"
+    ) in text
+    unmeasured = compare_policies(witness, variant, load(), witness)
+    assert "- recherche appariée : non mesurée" in render_policy_comparison(unmeasured)

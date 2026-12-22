@@ -49,7 +49,9 @@ import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import date
+from fractions import Fraction
 from pathlib import Path
+from statistics import median
 from typing import Any, Final, Literal, cast, get_args
 
 from app.services.rerank import RerankOutcome
@@ -206,6 +208,8 @@ class Identity:
     reference_run: int | None = None
     actual_cost: float | None = None
     reranking: RerankSettings | None = None
+    # spec 011: the input of the passages' vectors; a summary written before reads as `raw-v1`
+    embedding_input_policy: str = "raw-v1"
 
     def missing(self) -> tuple[str, ...]:
         """The fields that make the identity incomplete, in their order."""
@@ -249,6 +253,7 @@ class Identity:
             values["models"] = tuple(values["models"])
         if values["reranking"] is not None:
             values["reranking"] = RerankSettings(**values["reranking"])
+        values["embedding_input_policy"] = data.get("embedding_input_policy", "raw-v1")
         return cls(**values)
 
 
@@ -287,6 +292,7 @@ IDENTITY_LABELS: Final[Mapping[str, str]] = {
     "estimated_cost": "Coût estimé",
     "actual_cost": "Coût réel",
     "index_key": "Clé d'index",
+    "embedding_input_policy": "Entrée des embeddings",
 }
 
 
@@ -544,6 +550,7 @@ class SearchResult:
     question: str
     ranking: tuple[PassageView, ...]
     reranking: RerankSearch | None = None
+    seconds: float | None = None  # spec 011: its duration, for the paired latency
 
 
 @dataclass(frozen=True)
@@ -694,6 +701,106 @@ Interruption = Literal["interrupted", "cap_reached"]
 
 
 @dataclass(frozen=True)
+class RefreshCost:
+    """Spec 011 (AC-8): the refresh of the stored passages' vectors (`context_refresh`), apart
+    from the search: its wall duration (s), the documents and passages recomputed, and its peak
+    memory (GiB: the largest drop of the free memory from just before the refresh)."""
+
+    duration_s: float
+    documents: int
+    passages: int
+    peak_memory_gib: float
+
+    @classmethod
+    def measured(
+        cls,
+        events: Iterable[Mapping[str, Any]],
+        *,
+        duration_s: float,
+        free_before_gib: float,
+        free_samples_gib: Sequence[float],
+    ) -> "RefreshCost":
+        """From the worker's `context_refreshed` events (one per document, its `chunks`), the
+        wall duration and the free memory read before and during the refresh."""
+        refreshed = [event for event in events if event.get("event") == "context_refreshed"]
+        lowest = min(free_samples_gib, default=free_before_gib)
+        return cls(
+            round(duration_s, 3),
+            len(refreshed),
+            sum(int(event.get("chunks") or 0) for event in refreshed),
+            round(max(0.0, free_before_gib - lowest), 2),
+        )
+
+    def text(self) -> str:
+        return (
+            f"{self.duration_s:.1f} s ; {self.documents} documents ; {self.passages} passages ; "
+            f"pic mémoire {self.peak_memory_gib:.2f} Gio"
+        )
+
+
+def latency_ms(samples: Sequence[float]) -> tuple[float, float]:
+    """(median, p95) in milliseconds of durations in seconds; the p95 is the nearest rank, as
+    the benchmark of spec 010 reads it."""
+    if not samples:
+        raise ValueError("no duration measured")
+    ordered = sorted(1000 * seconds for seconds in samples)
+    return round(median(ordered), 1), round(ordered[math.ceil(0.95 * len(ordered)) - 1], 1)
+
+
+@dataclass(frozen=True)
+class SearchLatency:
+    """Spec 011 (AC-8): the same questions searched on each index (paired by question): the
+    median and p95 of each, in milliseconds."""
+
+    pairs: int
+    witness_median_ms: float
+    witness_p95_ms: float
+    variant_median_ms: float
+    variant_p95_ms: float
+
+    @classmethod
+    def paired(
+        cls, witness: Mapping[str, float], variant: Mapping[str, float]
+    ) -> "SearchLatency | None":
+        common = sorted(witness.keys() & variant.keys())
+        if not common:
+            return None
+        w_median, w_p95 = latency_ms([witness[q] for q in common])
+        v_median, v_p95 = latency_ms([variant[q] for q in common])
+        return cls(len(common), w_median, w_p95, v_median, v_p95)
+
+    def text(self) -> str:
+        return (
+            f"{self.pairs} questions appariées ; témoin médiane {self.witness_median_ms:.1f} ms, "
+            f"p95 {self.witness_p95_ms:.1f} ms ; variante médiane {self.variant_median_ms:.1f} ms,"
+            f" p95 {self.variant_p95_ms:.1f} ms"
+        )
+
+
+@dataclass(frozen=True)
+class Resources:
+    """Spec 011: what a campaign measured of its index and its searches, two separate costs:
+    the refresh (None when the index was built without one) and each question's search time."""
+
+    refresh: RefreshCost | None = None
+    search_seconds: Mapping[str, float] = field(default_factory=dict)
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "refresh": None if self.refresh is None else asdict(self.refresh),
+            "search_seconds": dict(self.search_seconds),
+        }
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> "Resources":
+        refresh = data.get("refresh")
+        return cls(
+            None if refresh is None else RefreshCost(**refresh),
+            dict(data.get("search_seconds", {})),
+        )
+
+
+@dataclass(frozen=True)
 class CampaignResults:
     """What a campaign gives the report. `answers` is empty at level 2 (no chat model);
     `injection_answers` holds the real models' answers only (level 3); `inconsistencies` (AC-5)
@@ -716,6 +823,7 @@ class CampaignResults:
     memory: tuple[MemoryRecord, ...] = ()
     interruption: Interruption | None = None
     planned: int | None = None
+    refresh: RefreshCost | None = None  # spec 011: the refresh of the index, if it ran
 
 
 # --- Summary --------------------------------------------------------------------------------------
@@ -890,6 +998,7 @@ class Summary:
     interruption: Interruption | None = None
     planned: int | None = None
     reranking: Mapping[str, RerankQuestion] = field(default_factory=dict)
+    resources: Resources | None = None  # spec 011; absent from the summaries written before
 
     @property
     def status(self) -> Status:
@@ -1109,6 +1218,7 @@ class Summary:
                 if self.reranking
                 else {}
             ),
+            **({"resources": self.resources.to_json()} if self.resources is not None else {}),
         }
 
     @classmethod
@@ -1184,6 +1294,7 @@ class Summary:
                 question: RerankQuestion(**row)
                 for question, row in data.get("reranking", {}).items()
             },
+            resources=(Resources.from_json(data["resources"]) if "resources" in data else None),
         )
 
 
@@ -1486,7 +1597,16 @@ def build_summary(results: CampaignResults) -> Summary:
         interruption=results.interruption,
         planned=results.planned,
         reranking=reranking,
+        resources=_resources(results),
     )
+
+
+def _resources(results: CampaignResults) -> Resources | None:
+    """Spec 011: the refresh and the search time of each question (ids and seconds only)."""
+    seconds = {s.question: s.seconds for s in results.searches if s.seconds is not None}
+    if results.refresh is None and not seconds:
+        return None
+    return Resources(results.refresh, seconds)
 
 
 def _injection_pair(dataset: Dataset, answer: InjectionAnswer) -> InjectionPair:
@@ -2675,4 +2795,284 @@ def _sections_markdown(data: Mapping[str, Any]) -> list[str]:
         f"{r['gib']:.1f} Gio disponibles (seuil {r['threshold']:.1f} Gio, mesure : {r['source']})"
         for r in data.get("memory", [])
     ] or ["Non relevée (niveau 1, ou campagne antérieure au relevé)."]
+    resources = data.get("resources")
+    if resources is not None:  # spec 011: two separate costs
+        lines += ["", "## Coûts de l'index et de la recherche", ""]
+        refresh = resources["refresh"]
+        lines.append(
+            "- Reprise de l'index : "
+            + ("aucune" if refresh is None else RefreshCost(**refresh).text())
+        )
+        seconds = list(resources["search_seconds"].values())
+        if seconds:
+            middle, p95 = latency_ms(seconds)
+            lines.append(
+                f"- Recherche : {len(seconds)} questions ; médiane {middle:.1f} ms, "
+                f"p95 {p95:.1f} ms"
+            )
     return lines
+
+
+# --- Comparison of two embedding input policies (spec 011, T016) ----------------------------------
+
+# The level-2 report of the hybrid search of spec 007 (dataset v3): its values are the floors.
+FLOORS_REPORT: Final = "20261221-0319-n2-6036efc2"
+POLICY_DEPTH: Final = 8  # recall@8: the passages given to the model (RAG_TOP_K)
+CROSS_CATEGORIES: Final = ("cross_fr_en", "cross_en_fr")
+PolicyMeasure = Literal["recall@1", "recall@8", "mrr"]
+
+
+@dataclass(frozen=True)
+class RankCounts:
+    """Ranks of a set of questions with an answer: how many, how many first, how many in the first
+    `POLICY_DEPTH`, and the exact sum of the reciprocal ranks (the MRR is compared exactly)."""
+
+    total: int
+    at_1: int
+    at_8: int
+    reciprocal: Fraction
+
+    @classmethod
+    def of(cls, ranks: Sequence[int | None]) -> "RankCounts":
+        return cls(
+            len(ranks),
+            sum(rank == 1 for rank in ranks),
+            sum(rank is not None and rank <= POLICY_DEPTH for rank in ranks),
+            sum((Fraction(1, rank) for rank in ranks if rank is not None), Fraction(0)),
+        )
+
+    @property
+    def mrr(self) -> Fraction | None:
+        return self.reciprocal / self.total if self.total else None
+
+    def text(self) -> str:
+        mrr = "—" if self.mrr is None else f"{float(self.mrr):.3f}"
+        return f"@1 {self.at_1}/{self.total} ; @8 {self.at_8}/{self.total} ; MRR {mrr}"
+
+
+@dataclass(frozen=True)
+class PolicyGroup:
+    """A breakdown (global, category, language, part, both cross-language directions)."""
+
+    kind: str
+    key: str
+    witness: RankCounts
+    variant: RankCounts
+
+
+@dataclass(frozen=True)
+class PolicyChange:
+    """A question that gains or loses at one measure between the witness and the variant."""
+
+    question: str
+    measure: PolicyMeasure
+    witness_rank: int | None
+    variant_rank: int | None
+    gained: bool
+
+
+@dataclass(frozen=True)
+class Floor:
+    """A floor of spec 011: the variant must at least equal the value of spec 007."""
+
+    name: str
+    required: str
+    measured: str
+    met: bool
+
+
+@dataclass(frozen=True)
+class PolicyComparison:
+    """AC-7: the two index states, the counts and ranks by group, the questions gained and lost,
+    the three floors and the expected gain (titles only, or cross-language)."""
+
+    witness: tuple[str, str | None]  # (policy, index key)
+    variant: tuple[str, str | None]
+    groups: tuple[PolicyGroup, ...]
+    changes: tuple[PolicyChange, ...]
+    floors: tuple[Floor, ...]
+    titles_gain: bool
+    cross_gain: bool
+    refresh: RefreshCost | None = None  # the variant's refresh (AC-8), apart from the search
+    latency: SearchLatency | None = None  # the paired search times (AC-8)
+
+    @property
+    def floors_met(self) -> bool:
+        return all(floor.met for floor in self.floors)
+
+    @property
+    def expected_gain(self) -> bool:
+        return self.titles_gain or self.cross_gain
+
+    def group(self, kind: str, key: str) -> PolicyGroup:
+        return next(g for g in self.groups if g.kind == kind and g.key == key)
+
+
+def _first_ranks(summary: Summary) -> dict[str, int | None]:
+    ranks: dict[str, int | None] = {}
+    for row in summary.rows:
+        ranks.setdefault(row.question, row.rank_passage)
+    return ranks
+
+
+def _ranks_of(summary: Summary, questions: Sequence[Question]) -> RankCounts:
+    ranks = _first_ranks(summary)
+    return RankCounts.of([ranks.get(question.id) for question in questions])
+
+
+def _policy_changes(
+    witness: Mapping[str, int | None], variant: Mapping[str, int | None], ids: Sequence[str]
+) -> tuple[PolicyChange, ...]:
+    changes: list[PolicyChange] = []
+
+    def reciprocal(rank: int | None) -> Fraction:
+        return Fraction(0) if rank is None else Fraction(1, rank)
+
+    for question in ids:
+        before, after = witness.get(question), variant.get(question)
+        for measure, k in (("recall@1", 1), ("recall@8", POLICY_DEPTH)):
+            was = before is not None and before <= k
+            now = after is not None and after <= k
+            if was != now:
+                changes.append(
+                    PolicyChange(question, cast(PolicyMeasure, measure), before, after, now)
+                )
+        if reciprocal(before) != reciprocal(after):
+            gained = reciprocal(after) > reciprocal(before)
+            changes.append(PolicyChange(question, "mrr", before, after, gained))
+    return tuple(changes)
+
+
+def compare_policies(
+    witness: Summary, variant: Summary, dataset: Dataset, floors: Summary
+) -> PolicyComparison:
+    """Spec 011 (AC-7, plan « Campagne et seuils »): the witness (`raw-v1`, the replay of 007) and
+    the variant (`context-v1`) on the same dataset, both without reranking; `floors` is the report
+    of spec 007 (`FLOORS_REPORT`). Questions with an answer only, one rank per question (the
+    passage level). Refused: incomplete identities, other datasets, other policies, reranking."""
+    reasons = _report_refusals(witness, "témoin") + _report_refusals(variant, "variante")
+    prints = {s.identity.dataset_fingerprint for s in (witness, variant, floors)}
+    if len(prints) != 1:
+        reasons.append("le témoin, la variante et les planchers ne portent pas sur le même jeu")
+    if witness.identity.embedding_input_policy != "raw-v1":
+        reasons.append("le témoin n'est pas indexé en raw-v1")
+    if variant.identity.embedding_input_policy != "context-v1":
+        reasons.append("la variante n'est pas indexée en context-v1")
+    if any(s.identity.reranking is not None for s in (witness, variant, floors)):
+        reasons.append("la comparaison de la spec 011 se fait sans reclassement")
+    if reasons:
+        raise ReportRefused(reasons)
+
+    answered = [q for q in dataset.questions if q.has_answer]
+    selections: list[tuple[str, str, list[Question]]] = [("global", "", answered)]
+    selections += [("category", c, [q for q in answered if q.category == c]) for c in CATEGORIES]
+    selections += [
+        ("language", lang, [q for q in answered if q.language == lang]) for lang in ("fr", "en")
+    ]
+    selections += [("part", part, [q for q in answered if q.part == part]) for part in PARTS]
+    cross = [q for q in answered if q.category in CROSS_CATEGORIES]
+    selections.append(("cross", "fr→en + en→fr", cross))
+    groups = tuple(
+        PolicyGroup(kind, key, _ranks_of(witness, chosen), _ranks_of(variant, chosen))
+        for kind, key, chosen in selections
+        if chosen
+    )
+    everything = groups[0]
+    exact = [q for q in answered if q.category == "exact_reference"]
+    floor_all, floor_exact = _ranks_of(floors, answered), _ranks_of(floors, exact)
+    variant_exact = _ranks_of(variant, exact)
+    assert floor_all.mrr is not None and everything.variant.mrr is not None
+    floor_list = (
+        Floor(
+            "rappel@8 global",
+            f"{floor_all.at_8}/{floor_all.total}",
+            f"{everything.variant.at_8}/{everything.variant.total}",
+            everything.variant.total == floor_all.total
+            and everything.variant.at_8 >= floor_all.at_8,
+        ),
+        Floor(
+            "MRR passage global",
+            f"{float(floor_all.mrr):.3f} (valeur exacte de la 007)",
+            f"{float(everything.variant.mrr):.3f}",
+            everything.variant.total == floor_all.total and everything.variant.mrr >= floor_all.mrr,
+        ),
+        Floor(
+            "rappel@1 des références exactes",
+            f"{floor_exact.at_1}/{floor_exact.total}",
+            f"{variant_exact.at_1}/{variant_exact.total}",
+            variant_exact.total == floor_exact.total and variant_exact.at_1 >= floor_exact.at_1,
+        ),
+    )
+    titles = [q for q in answered if q.category == "titles_only"]
+    titles_w, titles_v = _ranks_of(witness, titles), _ranks_of(variant, titles)
+    cross_w, cross_v = _ranks_of(witness, cross), _ranks_of(variant, cross)
+    return PolicyComparison(
+        witness=(witness.identity.embedding_input_policy, witness.identity.index_key),
+        variant=(variant.identity.embedding_input_policy, variant.identity.index_key),
+        groups=groups,
+        changes=_policy_changes(
+            _first_ranks(witness), _first_ranks(variant), [q.id for q in answered]
+        ),
+        floors=floor_list,
+        titles_gain=titles_v.at_1 >= titles_w.at_1 + 1,
+        cross_gain=cross_v.at_8 >= cross_w.at_8 + 1,
+        refresh=variant.resources.refresh if variant.resources is not None else None,
+        latency=(
+            SearchLatency.paired(witness.resources.search_seconds, variant.resources.search_seconds)
+            if witness.resources is not None and variant.resources is not None
+            else None
+        ),
+    )
+
+
+_POLICY_KIND_TITLES: Final[Mapping[str, str]] = {
+    "global": "Global",
+    "category": "Catégorie",
+    "language": "Langue",
+    "part": "Partie",
+    "cross": "Interlangue",
+}
+
+
+def render_policy_comparison(comparison: PolicyComparison) -> str:
+    """The comparison of the two policies, without any text of question, passage or answer."""
+    lines = [
+        "## Comparaison des entrées des embeddings (spec 011)",
+        f"Témoin : {comparison.witness[0]} ; clé d'index {comparison.witness[1]}",
+        f"Variante : {comparison.variant[0]} ; clé d'index {comparison.variant[1]}",
+        "",
+        "| Groupe | Effectif | Témoin | Variante |",
+        "|---|---|---|---|",
+    ]
+    for group in comparison.groups:
+        title = _POLICY_KIND_TITLES[group.kind] + (f" {group.key}" if group.key else "")
+        lines.append(
+            f"| {title} | {group.witness.total} | {group.witness.text()} | {group.variant.text()} |"
+        )
+    lines += ["", "Planchers :"]
+    for floor in comparison.floors:
+        state = "atteint" if floor.met else "NON ATTEINT"
+        lines.append(f"- {floor.name} : {floor.measured} pour {floor.required} exigé ({state})")
+    lines.append(
+        "Gain attendu : "
+        + ("oui" if comparison.expected_gain else "non")
+        + f" (titres seuls au premier rang : {'oui' if comparison.titles_gain else 'non'} ; "
+        + f"interlangue parmi les huit premiers : {'oui' if comparison.cross_gain else 'non'})"
+    )
+    lines += [
+        "",
+        "Coûts (mesurés séparément) :",
+        "- reprise de l'index : "
+        + ("non mesurée" if comparison.refresh is None else comparison.refresh.text()),
+        "- recherche appariée : "
+        + ("non mesurée" if comparison.latency is None else comparison.latency.text()),
+    ]
+    lines += ["", "Questions gagnées et perdues :"]
+    if not comparison.changes:
+        lines.append("- aucune")
+    for change in comparison.changes:
+        sign = "gagnée" if change.gained else "perdue"
+        before = "—" if change.witness_rank is None else change.witness_rank
+        after = "—" if change.variant_rank is None else change.variant_rank
+        lines.append(f"- {change.question} {change.measure} : {sign} (rang {before} → {after})")
+    return "\n".join(lines)

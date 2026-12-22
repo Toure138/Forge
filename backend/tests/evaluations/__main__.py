@@ -91,6 +91,7 @@ from tests.evaluations.dataset import (
 )
 from tests.evaluations.execution import (
     DEFAULT_CAP_USD,
+    POLICY_WITHOUT_RERANK,
     CampaignPlan,
     CampaignRefused,
     CampaignRequest,
@@ -106,6 +107,7 @@ from tests.evaluations.execution import (
 )
 from tests.evaluations.reports import (
     DETAIL_FILE,
+    FLOORS_REPORT,
     LINK_LABELS,
     MENTION_LABELS,
     OUTCOME_LABELS,
@@ -119,12 +121,14 @@ from tests.evaluations.reports import (
     ReviewRefused,
     Summary,
     compare,
+    compare_policies,
     load_reference,
     load_summary,
     measures_from_summaries,
     record_actual_cost,
     record_reference,
     render_comparison,
+    render_policy_comparison,
     review_in,
 )
 from tests.evaluations.sources import SOURCES, SourceRegistry
@@ -307,16 +311,23 @@ def real_command(
     from tests.evaluations.campaign import RealStart
 
     settings = tools.settings()
+    # spec 011, T015: `--policy`, else the policy of `.env` (`raw-v1` by default); the index, the
+    # plan and the campaign's settings all use it
+    policy = arguments.policy or settings.embedding_input_policy
+    settings = settings.model_copy(update={"embedding_input_policy": policy})
     dataset = tools.dataset()
     status = version_status(dataset, load_registry(dataset.directory), sources=sources)
-    key, index = tools.index(dataset, settings)
     request = CampaignRequest(
         level=arguments.level,
         models=arguments.models,
         cap_usd=arguments.cap,
         reference_run=arguments.reference,
         rerank=arguments.rerank,
+        embedding_input_policy=policy,
     )
+    if request.rerank and policy != "raw-v1":
+        raise CampaignRefused(POLICY_WITHOUT_RERANK)  # before the index is computed
+    key, index = tools.index(dataset, settings)
     plan = plan_campaign(
         request,
         settings=settings,
@@ -592,6 +603,12 @@ def report_command(
         a = against.first
     registry = load_registry(arguments.dataset)
     out(render_comparison(compare(a, b, registry, reference=against)))
+    if a.identity.embedding_input_policy != b.identity.embedding_input_policy:
+        # spec 011, T016: the witness first, the floors of the report of spec 007
+        witness, variant = (a, b) if a.identity.embedding_input_policy == "raw-v1" else (b, a)
+        floors = load_summary(summary_directory(FLOORS_REPORT, reports_dir, details_dir))
+        dataset = load(arguments.dataset)
+        out(render_policy_comparison(compare_policies(witness, variant, dataset, floors)))
     if against is None and reference is not None and _same_run(b, reference.first):
         out(
             "Note : B est la première exécution de la référence ; inversez les termes pour obtenir "
@@ -661,6 +678,12 @@ def main(
             "--rerank",
             action="store_true",
             help="reclassement factice au niveau 1, modèle local au niveau 2",
+        )
+        real_parser.add_argument(
+            "--policy",
+            choices=("raw-v1", "context-v1"),
+            default=None,
+            help="entrée des vecteurs des passages (spec 011) ; défaut : celle de .env",
         )
     run_parser.add_argument("--out", type=Path, default=None)
     run_parser.add_argument("--confirm", default=None)

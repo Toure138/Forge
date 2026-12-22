@@ -62,7 +62,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Final, cast
+from typing import Any, Final, Protocol, cast
 from uuid import UUID
 
 import httpx
@@ -410,6 +410,13 @@ def reader_fingerprint(
 ) -> str:
     """The SHA-256 of `reader_identity`: a reading is cached under it."""
     return sha256_hex(_canonical(reader_identity(settings, versions=versions, code=code)))
+
+
+class TokenCount(Protocol):
+    """A token counter that can include the model's special tokens (bge-m3's `TokenCounter`,
+    `FakeEmbedder.count_tokens`): the contextual input is bounded with them (spec 011)."""
+
+    def __call__(self, text: str, *, add_special_tokens: bool = False) -> int: ...
 
 
 @dataclass(frozen=True)

@@ -38,9 +38,11 @@ import json
 import math
 import os
 import sys
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import date
+from types import TracebackType
 from typing import Final, Literal
 
 import httpx
@@ -50,6 +52,7 @@ from sqlalchemy.exc import ArgumentError
 
 from app.core.config import Settings
 from app.core.llm.catalog import PLATFORM_CATALOG, Catalog, ModelEntry, Provider, model_status
+from app.ingestion.embedding_input import EmbeddingInputPolicy
 from app.ingestion.rerank_service import MODEL_ID, MODEL_REVISION
 from app.services.rerank import CANDIDATE_LIMIT
 from tests.evaluations.dataset import Dataset, VersionStatus
@@ -170,6 +173,16 @@ class RerankSettings:
     minimum_memory_gib: float | None = None
 
 
+POLICY_WITHOUT_RERANK: Final = (
+    "La comparaison de la spec 011 garde le reclassement désactivé : --rerank ne se combine pas "
+    "avec --policy context-v1."
+)
+POLICY_LABELS: Final[dict[str, str]] = {
+    "raw-v1": "raw-v1 (texte du passage seul, témoin de la 007)",
+    "context-v1": "context-v1 (nom du document et titres en tête du passage)",
+}
+
+
 @dataclass(frozen=True)
 class CampaignRequest:
     """What the user asks for: `plan --level 2|3 [--models …] [--cap …] [--reference 1|2]`."""
@@ -179,6 +192,8 @@ class CampaignRequest:
     cap_usd: float = DEFAULT_CAP_USD
     reference_run: int | None = None
     rerank: bool = False
+    # spec 011: the input of the passages' vectors (`--policy`); `raw-v1` is the witness of 007
+    embedding_input_policy: EmbeddingInputPolicy = "raw-v1"
 
 
 @dataclass(frozen=True)
@@ -194,6 +209,7 @@ class CampaignPlan:
     reference_run: int | None
     day: date
     reranking: RerankSettings | None = None
+    embedding_input_policy: EmbeddingInputPolicy = "raw-v1"
 
     def canonical(self) -> str:
         return json.dumps(
@@ -206,6 +222,12 @@ class CampaignPlan:
                 "reference_run": self.reference_run,
                 "day": self.day.isoformat(),
                 **({"reranking": asdict(self.reranking)} if self.reranking is not None else {}),
+                # spec 011: only a non-default policy enters, so the codes of 007 stay the same
+                **(
+                    {"embedding_input_policy": self.embedding_input_policy}
+                    if self.embedding_input_policy != "raw-v1"
+                    else {}
+                ),
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -277,6 +299,8 @@ def plan_campaign(
         raise CampaignRefused(f"Plafond invalide : {request.cap_usd} (un montant positif en $).")
     if request.rerank and level != 2:
         raise CampaignRefused("Le reclassement réel (--rerank) est réservé au niveau 2.")
+    if request.rerank and request.embedding_input_policy != "raw-v1":
+        raise CampaignRefused(POLICY_WITHOUT_RERANK)
     if level == 2:
         if request.models:
             raise CampaignRefused(
@@ -316,6 +340,7 @@ def plan_campaign(
             if request.rerank
             else None
         ),
+        embedding_input_policy=request.embedding_input_policy,
     )
 
 
@@ -592,6 +617,7 @@ def announce(
     else:
         lines.append("Modèles : aucun modèle de conversation (niveau 2)")
     lines.append(f"Index : {index.describe()} ; clé d'index {plan.index_key}")
+    lines.append(f"Entrée des embeddings : {POLICY_LABELS[plan.embedding_input_policy]}")
     if plan.reranking is not None:
         setting = plan.reranking
         lines += [
@@ -957,3 +983,38 @@ def require_ollama_idle(base_url: str | None) -> tuple[str, ...] | None:
             "racine du dépôt), puis relancez."
         )
     return loaded
+
+
+class MemorySampler:
+    """Spec 011 (AC-8): the free memory (GiB) read on entry (`before`), then every `interval`
+    seconds in a thread while the block runs, and once more on exit (`samples`). The peak taken
+    by the block is `before - min(samples)` (`RefreshCost.measured`)."""
+
+    def __init__(self, read: Callable[[], float], interval: float = 0.5) -> None:
+        self._read = read
+        self._interval = interval
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.before = 0.0
+        self.samples: list[float] = []
+
+    def _run(self) -> None:
+        while not self._stop.wait(self._interval):
+            self.samples.append(self._read())
+
+    def __enter__(self) -> "MemorySampler":
+        self.before = self._read()
+        self._thread = threading.Thread(target=self._run, name="forge-eval-memory", daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join()
+        self.samples.append(self._read())
