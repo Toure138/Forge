@@ -41,10 +41,10 @@ Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour l
 
 T023 et T024 précèdent T020, avec un niveau 1 complet rejoué en `context-v1`. Après un renommage Drive, la reprise reste lancée par l'opérateur (décision de l'utilisateur).
 
-- [ ] **T022** `backend` — Traiter `DriveError` pendant une reprise comme pendant une ingestion de contenu : branchement retardé, tentative non comptée. **Test** — Google en panne puis rétabli (P1).
+- [x] **T022** `backend` — Traiter `DriveError` pendant une reprise comme pendant une ingestion de contenu : branchement retardé, tentative non comptée. **Test** — Google en panne puis rétabli (P1).
 - [ ] **T023** `évaluations` — Refuser un témoin ou une variante interrompus, un modèle, un lecteur ou un découpage différents, et un témoin dont les rangs s'écartent de la 007. Ajouter les groupes catégorie et partie (P2, P3).
 - [ ] **T024** `évaluations` — Mesurer les latences dans les mêmes conditions, index alternés et recherches répétées. Préciser ce que couvre le pic mémoire, compter les contextes omis et corriger l'annonce (P4, P5, P7).
-- [ ] **T025** `backend` — Tester l'ouverture d'une citation après une reprise, puis après un renommage Drive suivi d'une reprise (P6).
+- [x] **T025** `backend` — Tester l'ouverture d'une citation après une reprise, puis après un renommage Drive suivi d'une reprise (P6).
 
 ## Récapitulatif des preuves
 
@@ -126,3 +126,6 @@ T023 et T024 précèdent T020, avec un niveau 1 complet rejoué en `context-v1`.
 - **22 décembre 2026 — T019.**
   - Documentation : README, `docs/architecture.md`, `docs/commandes.md`, `docs/backend/recherche.md`, `docs/backend/evaluations.md` et `backend/CLAUDE.md` décrivent la configuration initiale, la progression, la reprise, le retour à `raw-v1` et l'incidence sur les citations.
   - Test : `tests/ingestion/test_context_backfill.py::test_operator_path_to_the_context_and_back` reproduit le parcours de l'opérateur avec le vrai worker et des embeddings factices.
+- **22 décembre 2026 — T022 et T025** (corrections de la revue).
+  - **T022** : défaut reproduit avant le code (reprise abandonnée après une panne de Google). La panne retarde maintenant tout le branchement et ne compte aucune tentative ; testé sur quatre pannes de suite, puis au retour de Google.
+  - **T025** : une citation donnée avant la reprise s'ouvre sur le même passage après elle, puis après un renommage Drive et une seconde reprise, sous le nouveau nom. Aucun défaut trouvé.
