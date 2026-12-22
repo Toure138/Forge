@@ -453,3 +453,7 @@ Notes d'implémentation, écarts au plan, décisions prises en cours de route (a
 - SC-2 échoue (46/49 contre 47/49 dans les huit premiers passages sur les questions communes). SC-3(a) est satisfait par Q015, partie de contrôle, et SC-3(b) échoue (MRR 0,838 contre 0,856). Les références exactes passent de 9/10 à 8/10 au premier rang en version 3. Comparaisons par catégorie, langue et partie, rangs et explications dans la section « Mesure » de l'ADR-0008.
 - L'utilisateur a choisi de conserver la recherche hybride. T023 requiert son propre accord et son code de confirmation. La mesure de performance à 20 000 passages reste soumise à un accord séparé.
 - `check.ps1` est vert avec pytest ciblé sur les modules des rapports (59 tests), 507 tests frontend et les contrôles Ruff, mypy, oxlint et tsc. Le nouveau test enregistre le rapport de niveau 2 et vérifie les effectifs, les classements et les deux comparaisons du verdict. Les modifications de cette étape concernent le rapport, ses tests et la documentation.
+
+### 2026-12-21 — Revue avec campagne de niveau 3 reportée
+
+- L'utilisateur demande la revue de la spec 007 et reporte T023 faute de mémoire disponible. AC-29 et SC-5 restent ouverts. La spec conserve le statut `in-progress`. La relance complète de `check.ps1` passe avec 3 630 tests backend et 507 tests frontend. [Revue](review.md)
