@@ -1,0 +1,12 @@
+# Connecteur Drive
+
+Détail des conventions du backend. Les règles essentielles sont dans `backend/CLAUDE.md`.
+
+## Connecteur Drive (spec 006, ADR-0007)
+- **Hôtes de Google** : nommés seulement sous `app/drive/` et dans `app/auth/google.py` (`tests/test_single_model_path.py::test_only_the_drive_package_calls_google_hosts`). Tout passe par `GoogleOnlyTransport`.
+- **Tables personnelles** : `drive_connections` et `drive_authorization_requests` n'ont pas d'`organization_id` ; RLS forcé sur `app_current_user()`. Troisième catégorie du test `test_every_table_is_global_or_org_protected`, avec les tables globales et celles d'organisation. Aucune requête d'organisation ne les joint.
+- **Jetons** : jeton de rafraîchissement chiffré, jetons d'accès en mémoire du processus seulement. Jamais dans un journal, une réponse ni une exception.
+- **Lire un document Drive** : `drive_access.readable_passages` (une question) ou `FileAccess.may_read` (un fichier). `search.search` sans `DriveReader` ne rend **aucun** passage Drive : c'est le défaut voulu. Les connexions à la base sont rendues avant tout appel à Google.
+- **Worker** : tâches de contenu d'abord, puis un branchement. Toute écriture d'une synchronisation passe par `_Lease.write()`, qui abandonne si le bail a changé. Les droits du titulaire sont relus avant chaque téléchargement. Un refus sur un fichier (403, 404) n'est pas une panne.
+- **Journaux** : jamais de nom, de chemin, d'adresse ni de jeton. Les six champs `drive_*` du journal d'usage sont pour l'opérateur : `audit.OPERATOR_ONLY_DETAILS` les retire de `GET /organization/audit`.
+- **Tests** : fixture `drive_world` (le `kb_world` plus Frank, un faux Drive et des dossiers de référence), `world.connect_drive(person)`, `world.mount(kb, folder, by)`, `world.sync()` ; `tests/fakes/google.py` et `tests/fakes/drive.py` (`fail(...)` simule une panne, `requests` garde tout ce que Google reçoit) ; corpus fictif `tests/corpus/drive/`.
