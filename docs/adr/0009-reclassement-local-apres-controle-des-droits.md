@@ -1,6 +1,6 @@
 # ADR-0009 — Reclassement local après contrôle des droits
 
-**Statut** — proposé  
+**Statut** — accepté le 22 décembre 2026, comme option désactivée par défaut  
 **Date** — 21 décembre 2026  
 **Spec** — [010, reclassement de la recherche hybride](../../specs/010-reranking/spec.md)
 
@@ -10,7 +10,7 @@ Le 21 décembre 2026, après un premier report, l'utilisateur a autorisé l'ajou
 
 La recherche hybride fournit un ordre stable des passages que la personne a le droit de voir. La campagne v3 montre que certains passages pertinents apparaissent au-delà du huitième rang. D8 prévoit un reclasseur local multilingue et D9 prévoit le reclassement d'environ 50 candidats. La vérification Drive prévue par la 007 doit intervenir avant qu'un passage ne soit remis au reclasseur. [ADR-0002](0002-architecture-rag-multi-organisations.md#d8-embeddings-et-reranker--modèles-locaux-multilingues) · [Mesure et contrôles de la 007](0008-recherche-mots-exacts-plein-texte-postgres.md)
 
-## Décision proposée
+## Décision
 
 La recherche directe et le RAG réutilisent une seule étape de reclassement, appliquée à la tête des résultats hybrides après le contrôle des droits et la fermeture de la transaction SQL. Le reclasseur local est un processus facultatif distinct du service d'embeddings. Un délai borné et la validation de la réponse déterminent si l'ordre reclassé ou l'ordre hybride complet est rendu. Le score publié demeure la proximité par le sens.
 
@@ -30,3 +30,5 @@ Le modèle de référence est `BAAI/bge-reranker-v2-m3` à la révision épingl�
 Les règles SQL, Drive, citations et choix du modèle de conversation restent les points de contrôle des droits. Le reclasseur augmente le temps de recherche lorsque son service est actif. Les mesures distinguent le coût de ce calcul, les retours à l'hybride et les passages déjà absents des candidats. Une éventuelle activation par défaut dépend de la capacité observée et de la comparaison de niveau 2.
 
 Au niveau 2, le diagnostic est revenu à l'hybride sur les 65 questions de qualité. Les rangs concordent avec la 007, avec 46/49 au rappel@8 et 0,838 au MRR sur les questions communes. Le budget de 2 s à 50 candidats est insuffisant sur le poste mesuré. Le pic résident du reclasseur a atteint 3,20 Gio. Le contrôle de fidélité a arrêté la campagne dès que le préfixe capté et le diagnostic ont divergé. [Mesures et verdict](../../specs/010-reranking/review.md)
+
+**Mesure et décision du 22 décembre 2026.** À 12 candidats et 8 s, 16 lots sur 60 finissent à temps, et la réponse médiane passe de 0,4 à 8,4 s. L'utilisateur garde le reclassement désactivé par défaut, sans nouvelle campagne. Le gain de qualité n'est pas prouvé. Une activation par défaut demanderait un poste plus rapide ou un modèle plus léger, une campagne de niveau 2 et une nouvelle décision. [Mesures](../../specs/010-reranking/plan.md#mise-au-point-t003)
