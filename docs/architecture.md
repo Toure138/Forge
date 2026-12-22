@@ -341,7 +341,7 @@ Ce tableau dit ce qui sera remplacé dans l'existant, et quand, pour que personn
 | Deux niveaux de confidentialité (`standard`, `confidential`) et une seule liste de modèles permis pour le confidentiel | Niveaux et règles plus fins si une spec le demande | à définir |
 | ~~Le dépôt est le seul moyen d'alimenter une base~~ | Connecteur Drive, synchro quotidienne, intersection des droits | 006 : en cours |
 | Recherche dense seule (pgvector, HNSW), découpage structuré sans contextualisation | Recherche hybride, reranking, contextualisation | 007, 010, 011 |
-| ~~Agent `rag` v1 : une recherche par question~~ | Graphe fixe, avec une seconde recherche au plus après un « non trouvé » | 008 : en cours |
+| ~~Agent `rag` v1 : une recherche par question~~ | Graphe fixe, avec une seconde recherche au plus après un « non trouvé » ; gain sur les réponses réelles non mesuré | 008 : close (22 décembre 2026) |
 | Pas d'agent autonome sur les documents | Agent Analyste (deepagents) | 012 |
 | `AGENTS` : dictionnaire Python codé en dur | Types d'agents dans le code + agents configurés en base par les utilisateurs | 009 |
 | Invité sans aucun accès aux agents ni aux bases | Accès aux agents partagés avec lui | 009 |

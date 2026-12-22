@@ -306,7 +306,7 @@ Mêmes règles communes que la phase 2.
   - Fichiers : `ev/reports/<campagne>/summary.{json,md}` (produits), `ev/test_committed_reports.py`, `../docs/adr/0008-…` (section « Mesure » ajoutée, statut **inchangé** : accepté seulement à la revue), Journal.
   - Fin : tests verts ; `check.ps1` vert ; commit demandé à l'utilisateur.
 
-- [ ] **T023** `évaluations` — **Porte 4 : campagne de niveau 3 sur Claude et le modèle local, plafond de 5 $** — **exige l'accord de l'utilisateur et le code qu'il transmet** — dernière tâche
+- **T023** `évaluations` — **Abandonnée (décision de l'utilisateur, 22 décembre 2026)**, non réalisée. Prévu : **Porte 4 : campagne de niveau 3 sur Claude et le modèle local, plafond de 5 $** — **exige l'accord de l'utilisateur et le code qu'il transmet** — dernière tâche
   - Sous-agent : orchestrateur · Dépend de : T022 (et la décision de l'utilisateur de garder la recherche hybride) · Couvre : AC-29 ; FR-27 ; SC-1, SC-5
   - **Amendé le 2026-12-22, décision de l'utilisateur** : une seule campagne sert à T023 et à 008-T021 (`--level 3 --policy raw-v1`, 5 $ au plus) ; la 007 se lit sur les réponses « sans les étapes ». Elle attend 008-T023 à T027 et T024 ci-dessous.
   - Exécution : `plan --level 3 --models <LLM_MODEL> ollama:qwen3:1.7b --cap 5` → **annonce entière** (questions, modèles, durée, mémoire, coût estimé, plafond) → **code transmis par l'utilisateur dans son propre message** → `run --level 3 … --confirm <code>` → `compare` avec la référence ; coût réel demandé à l'utilisateur (`cost`).
@@ -470,3 +470,4 @@ Notes d'implémentation, écarts au plan, décisions prises en cours de route (a
 
 - Point de départ versionné dans `4c02cfc` avant la migration 0008 et la recherche hybride ; `check.ps1` vert à la fin de la phase 3 et sur `b08e28c`. Réserve : aucun `check.ps1` complet n'est consigné à la fin même de la phase 2. [Revue](review.md)
 - **T024** (22 décembre 2026) : `test_v3_baseline_matches_reference_on_common_questions` écrit et vert du premier coup : le rapport versionné du point de départ égale bien la référence sur les 60 questions communes (rappel@1, @3, @k et MRR).
+- **Clôture, 22 décembre 2026** (décision de l'utilisateur) : T023, la campagne commune avec 008-T021, est abandonnée ; rien n'a été lancé ni dépensé. Non prouvés : AC-29, SC-5, et la partie de niveau 3 de SC-1. La mesure de niveau 2 (T022) reste la seule mesure réelle de la recherche hybride. Aucune nouvelle revue n'a été faite après les corrections T024 et T025.

@@ -1,5 +1,7 @@
 # Revue : spec 008
 
+> **Clôture, 22 décembre 2026.** Décision de l'utilisateur du 22 décembre 2026 : clore la spec sans la campagne de niveau 3. Les corrections T023 à T027 sont faites. AC-14 : non satisfait, faute de mesure. Le verdict ci-dessous date d'avant ces corrections, et aucune nouvelle revue n'a été faite.
+
 Date : 2026-12-22 · Commit `b08e28c` (`feat/011-contextualisation`) · `check.ps1` : vert (pytest 3863 réussis, 55 sautés ; vitest 509 réussis ; ruff, mypy, oxlint et tsc verts), résultat transmis par la session principale et non relancé pendant cette revue · Verdict : **CHANGEMENTS REQUIS**
 
 Revue par lecture du code, des tests et de l'historique git. Aucun test, aucune campagne et aucun modèle n'ont été lancés. Deux petits calculs sans base ni réseau ont servi à vérifier P3 et le coût annoncé.
