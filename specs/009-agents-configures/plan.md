@@ -1,6 +1,6 @@
 # Plan technique de la spec 009 — Agents configurés et partagés
 
-**État** : plan écrit le 22 décembre 2026, à valider. [Spec 009](spec.md) · [ADR-0012, proposé](../../docs/adr/0012-acces-agents-configures-et-lecteur-invite.md) · [ADR-0002, D3, D10 à D13](../../docs/adr/0002-architecture-rag-multi-organisations.md)
+**État** : plan validé par l'utilisateur le 22 décembre 2026. [Spec 009](spec.md) · [ADR-0012, accepté](../../docs/adr/0012-acces-agents-configures-et-lecteur-invite.md) · [ADR-0002, D3, D10 à D13](../../docs/adr/0002-architecture-rag-multi-organisations.md)
 
 ## Résumé de l'approche
 
@@ -14,7 +14,7 @@ Les Invités reçoivent une seule permission d'organisation nouvelle, `configure
 
 | Principe | Respecté ? | Note |
 |---|---|---|
-| I. Spec d'abord | ✅ | Q1 à Q12 tranchées. Les interprétations faites ici sont listées dans « Points à valider ». |
+| I. Spec d'abord | ✅ | Q1 à Q12 tranchées. Les interprétations faites ici sont listées dans « Points validés ». |
 | II. TDD | ✅ | Chaque tâche commence par son test. Une garde est vue rouge avant d'être gardée. |
 | III. Pas de vrai LLM en test | ✅ | `FakeModels`, `FakeEmbedder`, faux Google. |
 | IV. Agents déterministes | ✅ | Graphe inchangé, aucun outil. Instructions délimitées, échappées et versionnées. |
@@ -185,7 +185,7 @@ Un administrateur sans partage qui tente de lire, modifier ou interroger un agen
 
 ### Drive
 
-La raison donnée par FR-15 (« il ne peut pas connecter son Drive ») n'est pas toujours vraie. Toute personne connectée peut créer une organisation (`authz.py:45`), en devenir Propriétaire et connecter son Drive ; `require_somewhere` l'accepte. Un Membre rétrogradé garde aussi sa connexion.
+Un Invité peut avoir une connexion Drive (précision P1 de la spec). Toute personne connectée peut créer une organisation (`authz.py:45`), en devenir Propriétaire et connecter son Drive ; `require_somewhere` l'accepte. Un Membre rétrogradé garde aussi sa connexion.
 
 `drive_scope` et `may_read` reçoivent donc un paramètre **obligatoire** `permitted`, égal à `"drive:connect" in ctx.permissions` dans l'organisation active. S'il est faux :
 
@@ -422,9 +422,9 @@ Aucune.
 
 Sous la limite de 30, avec peu de marge. Si le découpage dépasse, la phase 4 et le parcours Invité (4 tâches) forment une spec séparée. Dans ce cas, `configured_agents:use` n'est pas donnée aux Invités d'ici là, et rien d'autre ne change.
 
-## Points à valider
+## Points validés
 
-Ces choix précisent la spec sans la contredire.
+Acceptés par l'utilisateur le 22 décembre 2026, et inscrits dans la spec (P1 à P5).
 
 1. **Drive et Invités** : le blocage dépend de la permission dans l'organisation active, pas de l'absence de connexion.
 2. **Portée** : un agent partagé avec l'organisation peut aussi être partagé nommément avec un Invité.
@@ -434,4 +434,4 @@ Ces choix précisent la spec sans la contredire.
 
 ## ADR créés
 
-[ADR-0012](../../docs/adr/0012-acces-agents-configures-et-lecteur-invite.md), au statut « proposé ».
+[ADR-0012](../../docs/adr/0012-acces-agents-configures-et-lecteur-invite.md), accepté le 22 décembre 2026.

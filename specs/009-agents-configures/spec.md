@@ -1,7 +1,7 @@
 ---
 id: "009"
 title: Agents configurés et partagés
-status: draft   # draft → planned → ready → in-progress → review → done
+status: planned   # draft → planned → ready → in-progress → review → done
 created: 2026-12-22
 owner: utilisateur
 ---
@@ -60,7 +60,7 @@ Acteurs : Propriétaire, Admin, Membre et Invité de l'organisation (spec 001). 
   - PEUT être ajouté à une base par son Propriétaire de base, comme **Lecteur uniquement** ;
   - DOIT pouvoir ouvrir le texte d'un passage cité dans ses propres conversations ;
   - NE DOIT accéder ni aux agents intégrés, ni à la liste des bases, de leurs membres ou de leurs documents, ni à la recherche directe, ni au téléchargement des originaux ;
-  - ne reçoit aucun document venu de Drive, puisqu'il ne peut pas connecter son Drive (006, FR-1). Si une base lisible a un dossier branché, un avertissement indépendant de la question le lui dit, sans l'inviter à se connecter.
+  - NE DOIT recevoir aucun document venu de Drive, même s'il a connecté son Drive dans une autre organisation ou avant de devenir Invité (précision P1). Si une base lisible a un dossier branché, un avertissement indépendant de la question le lui dit, sans l'inviter à se connecter.
 
 ### Gérer dans la durée
 
@@ -116,7 +116,7 @@ Tous sont automatisables sans réseau, avec un modèle factice. Acme : Alice (Pr
 
 - **AC-14** (US-4, FR-15) : **Étant donné** Dave, Lecteur de « Contrats », et un agent partagé avec lui, **quand** il l'interroge, **alors** il reçoit une réponse et peut ouvrir le passage cité. S'il perd l'accès à la base, la citation affiche « accès retiré », sans texte.
 - **AC-15** (FR-15) : **Étant donné** Dave dans la même situation, **quand** il tente d'utiliser un agent intégré, de lister les bases, leurs membres ou leurs documents, de chercher directement, de télécharger un original ou de connecter son Drive, **alors** chaque demande est refusée. **Quand** Carole tente de le nommer Éditeur ou Propriétaire de base, **alors** la demande est refusée.
-- **AC-16** (FR-15) : **Étant donné** une base lisible par Dave avec un dossier Drive branché, **quand** il pose deux questions, dont une seule concerne un document Drive, **alors** aucun passage Drive n'est fourni et l'avertissement est le même pour les deux.
+- **AC-16** (FR-15) : **Étant donné** une base lisible par Dave avec un dossier Drive branché, **quand** il pose deux questions, dont une seule concerne un document Drive, **alors** aucun passage Drive n'est fourni et l'avertissement est le même pour les deux. Le résultat est identique s'il a connecté son Drive dans une autre organisation, ou avant de devenir Invité, et Google n'est pas appelé.
 
 ### Gérer dans la durée
 
@@ -168,3 +168,11 @@ Q1 à Q4, Q6 à Q10 et Q12 : recommandations acceptées. Q5 et Q11 : confirmées
 | Q10 | Instructions et limites | Lues par le propriétaire de l'agent seul, avec l'avertissement « n'écrivez rien de secret ici ». Instructions 4 000 caractères, nom 80, description 300, 10 bases | Un modèle peut répéter ses consignes |
 | Q11 | Quotas et évaluation | Quotas reportés dans la 013, évaluation dans une spec ultérieure. **D'ici là, rien ne limite la dépense d'une personne, Invités compris** | Ils feraient dépasser 30 tâches |
 | Q12 | Agents intégrés | Gardés pour les Propriétaires, Admins et Membres, pas pour les Invités | Une question ponctuelle ne demande pas de créer un agent |
+
+### Précisions validées avec le plan (22 décembre 2026)
+
+- **P1** (FR-15) : le blocage de Drive pour un Invité dépend de son rôle dans l'organisation active, pas de l'absence de connexion.
+- **P2** (FR-6) : un agent partagé avec toute l'organisation peut aussi l'être nommément avec un Invité.
+- **P3** (FR-17) : une base débranchée puis rebranchée redevient utilisable dans les conversations qui l'avaient à leur début.
+- **P4** (FR-16) : quand un administrateur désigne un nouveau propriétaire, l'ancien perd l'accès à l'agent, sauf s'il est partagé avec lui.
+- **P5** (FR-11) : une base supprimée ne compte plus dans les « M bases » de l'agent.

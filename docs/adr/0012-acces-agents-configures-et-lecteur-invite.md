@@ -1,6 +1,6 @@
 # ADR-0012 — Accès aux agents configurés et Lecteur invité
 
-**Statut** : proposé  
+**Statut** : accepté par l'utilisateur le 22 décembre 2026  
 **Date** : 22 décembre 2026  
 **Spec** : [009](../../specs/009-agents-configures/spec.md)
 
