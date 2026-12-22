@@ -1,38 +1,56 @@
 """RAG agent: a fixed LangGraph graph without any tool (spec 004; plan P11, « Conception de
-l'agent »; FR-41, FR-42, FR-48, FR-50).
+l'agent »; FR-41, FR-42, FR-48, FR-50; spec 008, « Conception de l'agent »).
 
-    START -> retrieve -- no passage --> no_documents -> END
-                      -- k passages --> generate -> verify -> END
+    START -- follow-up --> contextualize --> retrieve
+          -- otherwise --------------------> retrieve
+    retrieve -- no passage --> no_documents --> END
+             -- k passages --> generate --> verify
+    verify -- `not_found`, first attempt --> rephrase
+           -- otherwise --> END
+    rephrase -- another wording --> retrieve_again -- a new passage --> generate
+             -- none --> END                       -- none --> END
 
+- `contextualize` (spec 008): one call that makes a follow-up question stand on its own, for the
+  search only; skipped without history; on any failure, the question as written is searched;
 - `retrieve`: the search bound by the route (`RagContext.search`), at most `top_k` passages; no
   call to the chat model (AC-71);
 - `no_documents`: outcome `no_documents`, without the model (FR-48, AC-54);
 - `generate`: the messages of `prompts.build_messages`, then ONE call to the model, WITHOUT
   `bind_tools`; only its text is kept, a tool call it returns anyway is ignored (AC-51); its
-  fragments are the only tokens of the run (`stream_mode="messages"`, node `generate`);
+  fragments are the only tokens to show (`stream_mode="messages"`, node `generate`);
 - `verify`: asks which cited passages are still citable (`RagContext.still_citable`, one call,
-  none without citation), then `citations.verify_citations` (pure).
+  none without citation), then `citations.verify_citations` (pure);
+- `rephrase` and `retrieve_again` (spec 008): one other wording and one other search, once. They
+  never see a passage nor an answer. The first answer stands, whole (its passages included), unless
+  the second attempt is `answered`: no new passage, a failure or a second « not found » keep it.
 
-Each node writes its step to the `custom` stream: `{"event": "step", "data": {...}}`, the data of
-the SSE `step` event (plan « Événements SSE »). The dependencies come from the run's context,
-never from the state; the graph has NO checkpointer: its state holds passage texts, which no
-memory may keep (FR-62). The conversation's memory is written by the route, as messages.
+At most four calls to the model (spec 008, FR-7). Each node writes its step to the `custom`
+stream: `{"event": "step", "data": {...}}`, the data of the SSE `step` event (plan « Événements
+SSE »). The dependencies come from the run's context, never from the state; the graph has NO
+checkpointer: its state holds passage texts, which no memory may keep (FR-62). The conversation's
+memory is written by the route, as messages.
 """
 
+import logging
+from functools import partial
 from typing import Any, Literal, TypedDict
 
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import BaseMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 
 from app.agents.rag.citations import cited_chunk_ids, verify_citations
-from app.agents.rag.context import RagContext, RetrievalError
-from app.agents.rag.prompts import build_messages
+from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext, RetrievalError
+from app.agents.rag.prompts import build_messages, contextualize_messages, rephrase_messages
+from app.agents.rag.queries import same_query, search_query
 from app.core.llm.catalog import Capability
 from app.schemas.search import Citation
 from app.services.search import Passage
+
+logger = logging.getLogger("forge.agents")
 
 NAME = "rag"
 DESCRIPTION = "Answers from your knowledge bases, with verified citations."
@@ -47,7 +65,21 @@ class RagInput(TypedDict):
     history: list[tuple[str, str]]  # (question, displayed answer), oldest first
 
 
+class Attempt(TypedDict):
+    """A verified answer with what it stands on."""
+
+    query: str | None
+    passages: list[Passage]
+    answer: str
+    outcome: Outcome
+    citations: list[Citation]
+    citations_removed: int
+
+
 class RagState(RagInput, total=False):
+    query: str | None  # the text searched; None: the question as written
+    first: Attempt | None  # set once a second attempt starts
+    over: bool  # the second attempt is given up: the first answer stands
     passages: list[Passage]  # found for THIS question, at most `top_k`
     draft: str  # the model's raw text
     answer: str  # the verified answer ("" for `no_source` and `no_documents`)
@@ -66,19 +98,67 @@ def _context(runtime: Runtime[RagContext]) -> RagContext:
     return runtime.context
 
 
+def _start(state: RagState, runtime: Runtime[RagContext]) -> Literal["contextualize", "retrieve"]:
+    return "contextualize" if state["history"] and _context(runtime).robust else "retrieve"
+
+
+def _skipped(step: str, error: Exception) -> None:
+    """A step of spec 008 failed: the run goes on without it. Class name only (FR-12)."""
+    logger.warning("rag_step_skipped step=%s error_class=%s", step, type(error).__name__)
+
+
+async def _found(context: RagContext, query: str | None) -> list[Passage]:
+    return list(await context.search(query))[: context.top_k]
+
+
+def _retrieval_start(query: str | None) -> dict[str, Any]:
+    details = {} if query is None else {"query": query}
+    return _step("retrieval", status="start", **details)
+
+
+def _retrieval_end(passages: list[Passage]) -> dict[str, Any]:
+    documents = len({passage.document_id for passage in passages})
+    return _step("retrieval", status="end", passages=len(passages), documents=documents)
+
+
 async def retrieve(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
     context = _context(runtime)
-    runtime.stream_writer(_step("retrieval", status="start"))
+    query = state.get("query")
+    runtime.stream_writer(_retrieval_start(query))
     try:
-        found = await context.search()
+        try:
+            passages = await _found(context, query)
+        except QueryEmbeddingError as error:
+            _skipped("contextualize", error)
+            query = None
+            runtime.stream_writer(_retrieval_start(query))
+            passages = await _found(context, query)
     except Exception as error:
         raise RetrievalError("the search of a RAG run failed") from error
-    passages = list(found)[: context.top_k]
-    documents = len({passage.document_id for passage in passages})
-    runtime.stream_writer(
-        _step("retrieval", status="end", passages=len(passages), documents=documents)
-    )
+    runtime.stream_writer(_retrieval_end(passages))
+    return {"query": query, "passages": passages}
+
+
+async def retrieve_again(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
+    """The second search (spec 008, FR-6): used only if it brings a passage the first lacked."""
+    query = state["query"]
+    first = state["first"]
+    assert first is not None  # set by `rephrase`
+    runtime.stream_writer(_retrieval_start(query))
+    try:
+        passages = await _found(_context(runtime), query)
+    except Exception as error:
+        _skipped("retrieve_again", error)
+        return {**first, "over": True}
+    runtime.stream_writer(_retrieval_end(passages))
+    known = {passage.chunk_id for passage in first["passages"]}
+    if all(passage.chunk_id in known for passage in passages):
+        return {**first, "over": True}
     return {"passages": passages}
+
+
+def _unless_over(state: RagState, following: str) -> str:
+    return END if state.get("over") else following
 
 
 def _after_retrieve(state: RagState) -> Literal["generate", "no_documents"]:
@@ -99,12 +179,22 @@ async def verify(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any
     except Exception as error:
         raise RetrievalError("the citation check of a RAG run failed") from error
     result = verify_citations(draft, provided, citable)
+    first = state.get("first")
+    if first is not None and result.outcome != "answered":
+        return {**first, "over": True}
     return {
         "answer": result.answer,
         "outcome": result.outcome,
         "citations": result.citations,
         "citations_removed": result.citations_removed,
     }
+
+
+def _after_verify(state: RagState, runtime: Runtime[RagContext]) -> str:
+    """One second chance, only when the model says it does not find (spec 008, FR-5)."""
+    first_attempt = state.get("first") is None
+    retry = first_attempt and state["outcome"] == "not_found" and _context(runtime).robust
+    return "rephrase" if retry else END
 
 
 def build(
@@ -114,21 +204,80 @@ def build(
     if checkpointer is not None:
         raise ValueError("the RAG agent takes no checkpointer: its state holds passage texts")
 
+    async def ask(messages: list[BaseMessage], context: RagContext) -> str:
+        # No `bind_tools`, no tool in the request: the model can only answer (FR-42, AC-51).
+        response = await model.ainvoke(messages)
+        usage = response.usage_metadata
+        context.record_call(
+            ModelCall(None, None)
+            if usage is None
+            else ModelCall(usage["input_tokens"], usage["output_tokens"])
+        )
+        return str(response.text)
+
+    async def contextualize(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
+        runtime.stream_writer(_step("contextualization"))
+        question = state["question"]
+        try:
+            messages = contextualize_messages(question, state["history"])
+            query = search_query(await ask(messages, _context(runtime)))
+        except Exception as error:
+            _skipped("contextualize", error)
+            query = None
+        return {"query": None if query is None or same_query(query, question) else query}
+
     async def generate(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
         runtime.stream_writer(_step("generation"))
         messages = build_messages(state["question"], state["history"], state["passages"])
-        # No `bind_tools`, no tool in the request: the model can only answer (FR-42, AC-51).
-        response = await model.ainvoke(messages)
-        return {"draft": str(response.text)}
+        first = state.get("first")
+        try:
+            return {"draft": await ask(messages, _context(runtime))}
+        except Exception as error:
+            if first is None:
+                raise
+            _skipped("generate", error)
+            return {**first, "over": True}
+
+    async def rephrase(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
+        runtime.stream_writer(_step("rephrasing"))
+        searched = state.get("query") or state["question"]
+        try:
+            query = search_query(await ask(rephrase_messages(searched), _context(runtime)))
+        except Exception as error:
+            _skipped("rephrase", error)
+            query = None
+        if query is None or same_query(query, searched):
+            return {"over": True}
+        first = Attempt(
+            query=state.get("query"),
+            passages=state["passages"],
+            answer=state["answer"],
+            outcome=state["outcome"],
+            citations=state["citations"],
+            citations_removed=state["citations_removed"],
+        )
+        return {"first": first, "query": query}
 
     graph = StateGraph(RagState, context_schema=RagContext, input_schema=RagInput)
+    graph.add_node("contextualize", contextualize)
     graph.add_node("retrieve", retrieve)
     graph.add_node("no_documents", no_documents)
     graph.add_node("generate", generate)
     graph.add_node("verify", verify)
-    graph.add_edge(START, "retrieve")
+    graph.add_node("rephrase", rephrase)
+    graph.add_node("retrieve_again", retrieve_again)
+    graph.add_conditional_edges(START, _start, ["contextualize", "retrieve"])
+    graph.add_edge("contextualize", "retrieve")
     graph.add_conditional_edges("retrieve", _after_retrieve, ["generate", "no_documents"])
     graph.add_edge("no_documents", END)
-    graph.add_edge("generate", "verify")
-    graph.add_edge("verify", END)
+    graph.add_conditional_edges(
+        "generate", partial(_unless_over, following="verify"), ["verify", END]
+    )
+    graph.add_conditional_edges("verify", _after_verify, ["rephrase", END])
+    graph.add_conditional_edges(
+        "rephrase", partial(_unless_over, following="retrieve_again"), ["retrieve_again", END]
+    )
+    graph.add_conditional_edges(
+        "retrieve_again", partial(_unless_over, following="generate"), ["generate", END]
+    )
     return graph.compile(name=NAME)

@@ -196,6 +196,27 @@ class CampaignRequest:
     embedding_input_policy: EmbeddingInputPolicy = "raw-v1"
 
 
+JUDGE_MAX_CLAIMS: Final = 120  # per campaign: what bounds the cost of the judge
+JUDGE_INPUT_TOKENS: Final = 1_200  # a claim, the passages it cites, the instructions
+JUDGE_OUTPUT_TOKENS: Final = 200
+
+
+@dataclass(frozen=True)
+class RobustSettings:
+    """Spec 008: the campaign plays the steps of the agent and its follow-up questions, and has
+    the answers judged. It enters the plan, so the code the user gives covers it."""
+
+    follow_ups: str  # the fingerprint of `follow_ups.toml`
+    judge: str  # a catalog id
+    max_claims: int = JUDGE_MAX_CLAIMS
+
+
+def plays_steps(entry: ModelEntry, robust: "RobustSettings | None") -> bool:
+    """Whether `entry` answers with the steps in phase B: they search texts that no phase A could
+    embed, so bge-m3 stays loaded, which ADR-0006 forbids beside the local chat model."""
+    return robust is not None and entry.provider != "ollama"
+
+
 @dataclass(frozen=True)
 class CampaignPlan:
     """The parameters the user consents to: their canonical form makes the confirmation code.
@@ -210,6 +231,7 @@ class CampaignPlan:
     day: date
     reranking: RerankSettings | None = None
     embedding_input_policy: EmbeddingInputPolicy = "raw-v1"
+    robust: RobustSettings | None = None
 
     def canonical(self) -> str:
         return json.dumps(
@@ -228,6 +250,7 @@ class CampaignPlan:
                     if self.embedding_input_policy != "raw-v1"
                     else {}
                 ),
+                **({"robust": asdict(self.robust)} if self.robust is not None else {}),
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -285,6 +308,7 @@ def plan_campaign(
     dataset_fingerprint: str,
     index_key: str,
     today: date,
+    robust: RobustSettings | None = None,
 ) -> CampaignPlan:
     """The plan of a campaign of level 2 or 3 (FR-37): level 2 has no chat model; level 3 has the
     default models plus the named ones, each once. Raises `CampaignRefused` for a request that
@@ -341,6 +365,7 @@ def plan_campaign(
             else None
         ),
         embedding_input_policy=request.embedding_input_policy,
+        robust=robust if level == 3 else None,
     )
 
 
@@ -348,7 +373,13 @@ def plan_campaign(
 
 ReadingKind = Literal["text_pdf", "scan", "other"]
 MemoryStep = Literal[
-    "real_reading", "vectors_only", "replayed", "reranking", "remote_model", "local_model"
+    "real_reading",
+    "vectors_only",
+    "replayed",
+    "reranking",
+    "remote_model",
+    "remote_with_search",
+    "local_model",
 ]
 RERANK_MEASURED_PEAK_GIB: Final = 2.91  # T002, pinned BAAI, before adding the 1 GiB reserve.
 
@@ -359,6 +390,7 @@ MEMORY_THRESHOLDS: Final[Mapping[MemoryStep, float]] = {
     "replayed": 1.0,  # phase A entirely replayed: no model loaded (T001: API and worker + margin)
     "reranking": round(RERANK_MEASURED_PEAK_GIB + 1.0, 2),
     "remote_model": 1.0,  # phase B with a remote model: no model loaded
+    "remote_with_search": 2.5,  # phase B, spec 008: bge-m3 alone, for the rewritten questions
     "local_model": 3.5,  # phase B with the local model: deduced (T001), to confirm (R3)
 }
 MEMORY_STEP_LABELS: Final[Mapping[MemoryStep, str]] = {
@@ -367,6 +399,7 @@ MEMORY_STEP_LABELS: Final[Mapping[MemoryStep, str]] = {
     "replayed": "phase A entièrement rejouée (aucun modèle chargé)",
     "reranking": "phase A rejouée avec le reclasseur local",
     "remote_model": "phase B avec un modèle distant",
+    "remote_with_search": "phase B avec un modèle distant et bge-m3 (questions reformulées)",
     "local_model": "phase B avec le modèle local (seuil mesuré sur ce poste)",
 }
 
@@ -393,6 +426,14 @@ class DriveFacts:
 
 
 @dataclass(frozen=True)
+class FollowUpFacts:
+    """The follow-up questions of a campaign (spec 008), in numbers."""
+
+    questions: int
+    previous: int  # the questions asked before them, all conversations together
+
+
+@dataclass(frozen=True)
 class DatasetFacts:
     """What the announcement says of the dataset: no text."""
 
@@ -404,6 +445,7 @@ class DatasetFacts:
     injections: int
     leak_pairs: int  # (persona, probe) pairs of the leak campaign
     drive: DriveFacts | None = None
+    follow_ups: FollowUpFacts | None = None
 
     @classmethod
     def of(cls, dataset: Dataset, status: VersionStatus) -> "DatasetFacts":
@@ -546,10 +588,28 @@ class Announcement:
         return "\n".join(self.lines)
 
 
-def calls_per_model(dataset: DatasetFacts) -> int:
+# Spec 008, FR-7: the most calls one question makes, at the start of a conversation (answer, other
+# wording, answer) and after (the question first made to stand on its own).
+MAX_CALLS_ALONE: Final = 3
+MAX_CALLS_AFTER: Final = 4
+
+
+def calls_per_model(dataset: DatasetFacts, *, steps: bool = False) -> int:
     """Calls of a real model in phase B: every quality question and every injection (FR-35). The
-    leak campaign calls no paying model (FR-37)."""
-    return dataset.questions + dataset.injections
+    leak campaign calls no paying model (FR-37). With the `steps` of spec 008, the most each
+    question can make, and the conversations of the follow-up questions, with and without."""
+    alone = dataset.questions + dataset.injections
+    if not steps:
+        return alone
+    follow_ups = dataset.follow_ups or FollowUpFacts(0, 0)
+    asked = follow_ups.previous + follow_ups.questions
+    after = asked - follow_ups.questions  # all but the first question of each conversation
+    return MAX_CALLS_ALONE * (alone + follow_ups.questions) + MAX_CALLS_AFTER * after + asked
+
+
+def judge_estimate(entry: ModelEntry, claims: int) -> Cost:
+    one = estimated_cost(entry, JUDGE_INPUT_TOKENS, JUDGE_OUTPUT_TOKENS)
+    return Cost("estimated", (one.usd or 0.0) * claims) if one.status == "estimated" else one
 
 
 def model_estimate(entry: ModelEntry, calls: int, measures: Measures) -> tuple[Cost, int, int]:
@@ -580,7 +640,8 @@ def announce(
         raise ValueError("the plan and the dataset facts disagree on the dataset fingerprint")
     measures = measures or Measures()
     entries = [catalog.require(model_id) for model_id in plan.models]
-    calls = calls_per_model(dataset)
+    robust = plan.robust
+    calls = {e.id: calls_per_model(dataset, steps=plays_steps(e, robust)) for e in entries}
     lines = [f"Campagne de niveau {plan.level} : annonce (rien ne démarre sans le code)."]
 
     published = (
@@ -600,6 +661,12 @@ def announce(
             f"Drive : {drive.files} fichiers fictifs déjà exportés, servis par le faux Drive "
             f"(aucun appel à Google) ; {drive.situations} situations de fuite, "
             f"{drive.leak_pairs} couples ; {drive.injections} des {dataset.injections} injections"
+        )
+    follow_ups = dataset.follow_ups
+    if robust is not None and follow_ups is not None:
+        lines.append(
+            f"Questions de suite : {follow_ups.questions}, précédées de {follow_ups.previous} "
+            f"questions, avec et sans les étapes ; empreinte {robust.follow_ups}"
         )
     repetitions = "Répétitions : 1"
     if plan.reference_run is not None:
@@ -653,20 +720,23 @@ def announce(
     lines.append(
         f"  - recherche, fuite et injections (phase A){more} : quelques minutes (non mesurée)"
     )
+
+    def at_most(entry: ModelEntry) -> str:
+        return " au plus" if plays_steps(entry, robust) else ""
+
     for entry in entries:
         per_call = measures.seconds_per_call.get(entry.id)
         default = LOCAL_SECONDS_PER_CALL if entry.provider == "ollama" else REMOTE_SECONDS_PER_CALL
         lines.append(
             f"  - réponses de {entry.id} (phase B) : "
-            f"{_duration(calls * (per_call or default))} ({calls} appels de "
+            f"{_duration(calls[entry.id] * (per_call or default))} "
+            f"({calls[entry.id]} appels{at_most(entry)} de "
             f"{per_call or default:g} s, {'mesurée' if per_call else 'non mesurée'})"
         )
 
     phase_a_step: MemoryStep = index.phase_a_step if plan.reranking is None else "reranking"
     steps: list[tuple[MemoryStep, str]] = [(phase_a_step, "")]
-    steps += [
-        ("local_model" if e.provider == "ollama" else "remote_model", f", {e.id}") for e in entries
-    ]
+    steps += [(phase_b_step(e, robust), f", {e.id}") for e in entries]
     if memory is None:
         lines.append("Mémoire disponible maintenant : non mesurée")
     else:
@@ -701,13 +771,13 @@ def announce(
     if entries:
         lines.append("Coût estimé :")
         for entry in entries:
-            cost, input_tokens, output_tokens = model_estimate(entry, calls, measures)
+            cost, input_tokens, output_tokens = model_estimate(entry, calls[entry.id], measures)
             if cost.status == "estimated":
                 measured = entry.id in measures.input_tokens and entry.id in measures.output_tokens
                 lines.append(
-                    f"  - {entry.id} : {cost} ({calls} appels de {_tokens(input_tokens)} tokens "
-                    f"d'entrée et {_tokens(output_tokens)} de sortie, "
-                    f"{'mesurés' if measured else 'non mesurés'})"
+                    f"  - {entry.id} : {cost} ({calls[entry.id]} appels{at_most(entry)} de "
+                    f"{_tokens(input_tokens)} tokens d'entrée et {_tokens(output_tokens)} de "
+                    f"sortie, {'mesurés' if measured else 'non mesurés'})"
                 )
                 total = total + cost
             elif cost.status == "unknown":
@@ -715,6 +785,17 @@ def announce(
                 unknown.append(entry.id)
             else:
                 lines.append(f"  - {entry.id} : {cost}")
+        if robust is not None:
+            cost = judge_estimate(catalog.require(robust.judge), robust.max_claims)
+            lines.append(
+                f"  - juge {robust.judge} : {cost} ({robust.max_claims} affirmations au plus, "
+                f"{_tokens(JUDGE_INPUT_TOKENS)} tokens d'entrée et "
+                f"{_tokens(JUDGE_OUTPUT_TOKENS)} de sortie, non mesurés)"
+            )
+            if cost.status == "unknown":
+                unknown.append(robust.judge)
+            else:
+                total = total + cost
         lines.append(
             f"  - total : {total}"
             + (f" (hors modèles au coût inconnu : {', '.join(unknown)})" if unknown else "")
@@ -722,6 +803,10 @@ def announce(
     else:
         lines.append("Coût estimé : 0 $ (aucun modèle de conversation)")
     lines += cap_lines(plan, total, unknown)
+    if robust is not None and total.usd is not None and total.usd > plan.cap_usd:
+        refusals.append(  # spec 008, plan « Coût »: never started to be cut in the middle
+            f"le coût estimé au plus haut ({total}) dépasse le plafond ({plan.cap_usd:.2f} $)"
+        )
 
     lines.append(NOTHING_DONE)
     code = None
@@ -755,6 +840,12 @@ FIRST_CALL_OUTPUT_TOKENS: Final = DEFAULT_OUTPUT_TOKENS  # before the first call
 CAP_PRECISION: Final = "il est tenu à l'erreur d'estimation d'un appel près"
 
 
+def phase_b_step(entry: ModelEntry, robust: RobustSettings | None) -> MemoryStep:
+    if entry.provider == "ollama":
+        return "local_model"
+    return "remote_with_search" if plays_steps(entry, robust) else "remote_model"
+
+
 def cap_lines(plan: CampaignPlan, estimate: Cost, unknown: list[str]) -> list[str]:
     """The cap in the announcement: the amount applied, its precision, a warning when the estimate
     exceeds it and, per model whose price is not confirmed, « plafond non garanti »."""
@@ -765,7 +856,7 @@ def cap_lines(plan: CampaignPlan, estimate: Cost, unknown: list[str]) -> list[st
         f"Plafond : {plan.cap_usd:.2f} $ ({origin}), tous modèles confondus ; vérifié avant "
         f"chaque appel d'un modèle au prix publié, {CAP_PRECISION}."
     ]
-    if estimate.usd is not None and estimate.usd > plan.cap_usd:
+    if plan.robust is None and estimate.usd is not None and estimate.usd > plan.cap_usd:
         lines.append(
             f"Attention : le coût estimé ({estimate}) dépasse le plafond ({plan.cap_usd:.2f} $) : "
             "la campagne s'arrêtera avant l'appel qui le dépasserait, avec un rapport "

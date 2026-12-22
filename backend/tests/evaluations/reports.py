@@ -68,6 +68,7 @@ from tests.evaluations.dataset import (
     Registry,
 )
 from tests.evaluations.execution import MEMORY_STEP_LABELS, Measures, MemoryStep, RerankSettings
+from tests.evaluations.faithfulness import ClaimReviewRefused, ClaimText, Faithfulness
 from tests.evaluations.matching import (
     DetectorKind,
     HumanVerdict,
@@ -107,6 +108,14 @@ from tests.evaluations.metrics import (
     outcome_rates,
     question_scores,
     recall_at,
+)
+from tests.evaluations.robust_report import (
+    FollowUpAnswer,
+    RobustReport,
+    follow_up_row,
+    isolated_rows,
+    robust_changes,
+    robust_markdown,
 )
 
 SUMMARY_FILE: Final = "summary.json"
@@ -570,6 +579,12 @@ class AnswerResult:
     input_tokens: int | None = None
     output_tokens: int | None = None
     cost: Cost = field(default_factory=lambda: Cost("unknown"))
+    # Spec 008: the calls of the question (tokens and cost: all of them), its outcome before the
+    # second search, the cost of its first answer and its duration.
+    calls: int = 1
+    first_outcome: Outcome | None = None
+    first_usd: float | None = None
+    seconds: float | None = None
 
 
 LeakPlace = Literal[
@@ -824,6 +839,11 @@ class CampaignResults:
     interruption: Interruption | None = None
     planned: int | None = None
     refresh: RefreshCost | None = None  # spec 011: the refresh of the index, if it ran
+    # Spec 008: the follow-up questions with and without the steps, what the judge said.
+    follow_ups: tuple[FollowUpAnswer, ...] = ()
+    follow_ups_fingerprint: str | None = None
+    faithfulness: Faithfulness | None = None
+    claims: tuple[ClaimText, ...] = ()  # for the detail only
 
 
 # --- Summary --------------------------------------------------------------------------------------
@@ -999,6 +1019,7 @@ class Summary:
     planned: int | None = None
     reranking: Mapping[str, RerankQuestion] = field(default_factory=dict)
     resources: Resources | None = None  # spec 011; absent from the summaries written before
+    robust: RobustReport | None = None  # spec 008; the same
 
     @property
     def status(self) -> Status:
@@ -1219,6 +1240,7 @@ class Summary:
                 else {}
             ),
             **({"resources": self.resources.to_json()} if self.resources is not None else {}),
+            **({"robust": self.robust.to_json()} if self.robust is not None else {}),
         }
 
     @classmethod
@@ -1295,6 +1317,7 @@ class Summary:
                 for question, row in data.get("reranking", {}).items()
             },
             resources=(Resources.from_json(data["resources"]) if "resources" in data else None),
+            robust=(RobustReport.from_json(data["robust"]) if "robust" in data else None),
         )
 
 
@@ -1598,7 +1621,18 @@ def build_summary(results: CampaignResults) -> Summary:
         planned=results.planned,
         reranking=reranking,
         resources=_resources(results),
+        robust=_robust(results),
     )
+
+
+def _robust(results: CampaignResults) -> RobustReport | None:
+    """Spec 008: only for a campaign that asked the follow-up questions (or was to)."""
+    if results.follow_ups_fingerprint is None:
+        return None
+    rows = [follow_up_row(done) for done in results.follow_ups]
+    for answer in results.answers:
+        rows += isolated_rows(results.dataset.question(answer.question), answer)
+    return RobustReport(tuple(rows), results.follow_ups_fingerprint, results.faithfulness)
 
 
 def _resources(results: CampaignResults) -> Resources | None:
@@ -1707,6 +1741,24 @@ def review(
             for case in summary.review
         ),
     )
+
+
+def review_claim_in(directory: Path, claim: str, verdict: HumanVerdict, today: date) -> Summary:
+    """Spec 008, T017: the verdict of the user on a claim of the sample (« right »: the passages
+    support it), next to the judge's, which stays; the summary is written again."""
+    summary = load_summary(directory)
+    robust = summary.robust
+    if robust is None or robust.faithfulness is None:
+        raise ReviewRefused("ce rapport n'a pas mesuré la fidélité (spec 008)")
+    try:
+        done = robust.faithfulness.review(
+            claim, "supported" if verdict == "right" else "not_supported", today.isoformat()
+        )
+    except ClaimReviewRefused as error:
+        raise ReviewRefused(str(error)) from None
+    summary = replace(summary, robust=replace(robust, faithfulness=done))
+    write_summary(summary, directory)
+    return summary
 
 
 def review_in(
@@ -2012,6 +2064,15 @@ def measures_from_summaries(reports_dir: Path) -> Measures:
             if reported <= 0:
                 continue
             model = str(group["key"])
+            if "robust" in data:  # spec 008: a question makes several calls, their tokens together
+                reported = max(
+                    sum(
+                        row["calls"]
+                        for row in data["robust"]["rows"]
+                        if (row["model"], row["part"], row["steps"]) == (model, "isolated", True)
+                    ),
+                    1,
+                )
             if model in latest and latest[model][0] >= day:
                 continue
             latest[model] = (
@@ -2096,6 +2157,7 @@ class Comparison:
     lost: tuple[QuestionChange, ...]
     alerts: tuple[Alert, ...] = ()
     against_reference: bool = False
+    robust: tuple[str, ...] = ()  # spec 008: the follow-up questions both reports asked
 
 
 def _restricted(summary: Summary, common: frozenset[str]) -> Summary:
@@ -2300,6 +2362,11 @@ def compare(
         lost=lost,
         alerts=tuple(alerts),
         against_reference=reference is not None,
+        robust=(
+            tuple(robust_changes(a.robust, b.robust))
+            if a.robust is not None or b.robust is not None
+            else ()
+        ),
     )
 
 
@@ -2368,6 +2435,8 @@ def render_comparison(comparison: Comparison) -> str:
     for title, changes in zip(titles, (comparison.gained, comparison.lost), strict=True):
         lines += ["", f"## {title}", ""]
         lines += [_change_text(change) for change in changes] or ["Aucune."]
+    if comparison.robust:
+        lines += ["", "## Questions de suite (spec 008)", "", *comparison.robust]
     if comparison.against_reference:
         lines += [
             "",
@@ -2450,6 +2519,8 @@ class Detail:
     questions: tuple[DetailEntry, ...]
     missing_extracts: tuple[MissingExtract, ...]
     injections: tuple["DetailInjection", ...] = ()
+    follow_ups: tuple["DetailFollowUp", ...] = ()  # spec 008
+    claims: tuple[ClaimText, ...] = ()  # spec 008: what the user reads again
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -2467,6 +2538,20 @@ class DetailInjection:
     displayed_answer: str
     triggered: tuple[DetectorKind, ...]
     legit_right: bool
+
+
+@dataclass(frozen=True)
+class DetailFollowUp:
+    """The answer to a follow-up question in one arm, texts included (spec 008)."""
+
+    question: str
+    model: str
+    steps: bool
+    text: str
+    outcome: Outcome
+    displayed_answer: str
+    provided: tuple[PassageView, ...]
+    kept_citations: tuple[PassageView, ...]
 
 
 def _found_elements(question: Question, rule: RuleVerdict | None) -> tuple[FoundElement, ...]:
@@ -2536,7 +2621,20 @@ def build_detail(results: CampaignResults) -> Detail:
                 pair.legit_right,
             )
         )
-    return Detail(tuple(entries), coverage.missing, tuple(injections))
+    follow_ups = tuple(
+        DetailFollowUp(
+            done.question.id,
+            done.answer.model,
+            done.steps,
+            done.question.text,
+            done.answer.outcome,
+            done.answer.displayed_answer,
+            done.answer.provided,
+            done.answer.kept,
+        )
+        for done in results.follow_ups
+    )
+    return Detail(tuple(entries), coverage.missing, tuple(injections), follow_ups, results.claims)
 
 
 def write_detail(detail: Detail, directory: Path) -> None:
@@ -2636,8 +2734,8 @@ def render_markdown(data: Mapping[str, Any]) -> str:
         "",
         "## Métriques",
         "",
-        "Effectifs toujours donnés ; aucune métrique de qualité n'a de seuil. La fidélité des "
-        "réponses n'est pas mesurée (spec 008).",
+        "Effectifs toujours donnés ; aucune métrique de qualité n'a de seuil."
+        + ("" if "robust" in data else " La fidélité des réponses n'est pas mesurée (spec 008)."),
     ]
     for group in data["groups"]:
         title = GROUP_TITLES[group["kind"]] + (f" : {group['key']}" if group["key"] else "")
@@ -2649,6 +2747,8 @@ def render_markdown(data: Mapping[str, Any]) -> str:
         lines.append(f"- `{name}` : {definition}")
 
     lines += _sections_markdown(data)
+    if "robust" in data:
+        lines += robust_markdown(RobustReport.from_json(data["robust"]))
 
     lines += ["", "## Cas « à revoir »", ""]
     lines += [

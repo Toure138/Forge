@@ -39,7 +39,7 @@ from tests.services.test_hybrid_search import sense_only_ranks
 from tests.services.test_search import unit
 
 SEARCH = "/api/knowledge-bases/search"
-PROMPT_VERSION_OF_SPEC_004 = "rag-v2"  # FR-9: spec 007 never changes the prompt
+PROMPT_VERSION = "rag-v3"  # FR-9: the search never changes the prompt (v3: spec 008)
 
 
 def near(rank: int) -> list[float]:
@@ -176,7 +176,7 @@ def test_no_matching_word_keeps_sense_order_and_prompt(kb_world: World, path: st
         assert response.status_code == 200, response.text
         assert given_in_order(models, list(texts.values())) == [texts[c] for c, _ in expected]
         assert received(models).count("<passage ") == 8
-    assert RAG_PROMPT_VERSION == PROMPT_VERSION_OF_SPEC_004
+    assert RAG_PROMPT_VERSION == PROMPT_VERSION
 
 
 @pytest.mark.parametrize("path", ["recherche", "rag"])

@@ -34,6 +34,8 @@ uv run python -m tests.evaluations run --level 1     # campagne gratuite (faux m
 uv run python -m tests.evaluations plan --level 2|3 [--models …] [--cap 5] [--reference 1|2]   # annonce + code de confirmation
 uv run python -m tests.evaluations run --level 2|3 … --confirm <code donné par l'utilisateur>   # campagne réelle (forge_eval)
 uv run python -m tests.evaluations show|review|reference|compare|cost …   # détail, relecture, référence, comparaison, coût réel
+uv run python -m tests.evaluations claims <campagne>  # spec 008 : affirmations à relire, sans le verdict du juge
+uv run python -m tests.evaluations review-claim <campagne> <affirmation> juste|faux
 uv run python -m tests.evaluations clean [--cache]   # vide forge_eval (et le cache des lectures et vecteurs)
 uv run python -m tests.evaluations dataset publish   # publie la version du jeu (après relecture de l'utilisateur)
 uv run python -m tests.evaluations export-fixtures   # réponses obéissantes pour le test de l'interface

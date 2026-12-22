@@ -290,6 +290,8 @@ export interface RagResult {
   /** Spec 006 (FR-43): why the Drive documents were left out, whatever the question; never how
    * many, nor which ones. */
   drive_notice: DriveNotice | null
+  /** Spec 008 (FR-4): the text searched for this answer; null when it is the question itself. */
+  searched_question: string | null
 }
 export interface RunResponse {
   thread_id: string
@@ -603,9 +605,15 @@ export interface ErrorBody {
 /** `code` of an SSE `error` event (spec 003). */
 export type StreamErrorCode = 'model_unavailable' | 'agent_error'
 
-/** `data` of an SSE `step` event of the RAG agent (spec 004, FR-50): its steps, in this order. */
+/**
+ * `data` of an SSE `step` event of the RAG agent (spec 004, FR-50). Spec 008: `contextualization`
+ * comes first on a follow-up question; `rephrasing` starts a second search and a second answer.
+ * `query`: the text searched, only when it is not the question as written.
+ */
 export type RagStep =
-  | { name: 'retrieval'; status: 'start' }
+  | { name: 'contextualization' }
+  | { name: 'rephrasing' }
+  | { name: 'retrieval'; status: 'start'; query?: string }
   | { name: 'retrieval'; status: 'end'; passages: number; documents: number }
   | { name: 'generation' }
   | { name: 'verification' }
@@ -618,6 +626,8 @@ export interface RagFinal {
   citations: Citation[]
   /** The stored answer, to open its citations (FR-49). */
   message_id: string
+  /** Spec 008 (FR-4): the text searched for this answer; null when it is the question itself. */
+  searched_question: string | null
 }
 
 /** SSE events of `POST /api/agents/{name}/stream` (docs/architecture.md). */
@@ -959,10 +969,20 @@ function isCount(value: unknown, min = 0): value is number {
 
 /** The step of a `step` event, rebuilt without any other field; null when malformed. */
 function toRagStep(payload: Record<string, unknown>): RagStep | null {
-  const { name, status, passages, documents } = payload
-  if (name === 'generation' || name === 'verification') return { name }
+  const { name, status, passages, documents, query } = payload
+  if (
+    name === 'generation' ||
+    name === 'verification' ||
+    name === 'contextualization' ||
+    name === 'rephrasing'
+  ) {
+    return { name }
+  }
   if (name !== 'retrieval') return null
-  if (status === 'start') return { name, status }
+  if (status === 'start') {
+    if (query === undefined) return { name, status }
+    return typeof query === 'string' ? { name, status, query } : null
+  }
   // Every document found has at least one of the passages.
   return status === 'end' && isCount(passages) && isCount(documents) && documents <= passages
     ? { name, status, passages, documents }
@@ -1026,10 +1046,18 @@ function toRagFinal(payload: Record<string, unknown>): RagFinal | null {
   const known = RAG_OUTCOMES.find((o) => o === outcome)
   if (typeof text !== 'string' || known === undefined || typeof messageId !== 'string') return null
   if (!Array.isArray(citations)) return null
+  const searched = payload.searched_question ?? null
+  if (searched !== null && typeof searched !== 'string') return null
   const read = citations.map(toCitation)
   const valid = read.filter((c): c is Citation => c !== null)
   return valid.length === read.length
-    ? { text, outcome: known, citations: valid, message_id: messageId }
+    ? {
+        text,
+        outcome: known,
+        citations: valid,
+        message_id: messageId,
+        searched_question: searched,
+      }
     : null
 }
 

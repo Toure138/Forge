@@ -777,6 +777,7 @@ describe('api client: knowledge bases (spec 004)', () => {
         partial_access: null,
         message_id: MSG,
         drive_notice: null,
+        searched_question: null,
       },
     }
     const spy = mockFetch({ 'POST /api/agents/rag/invoke': json(response) })

@@ -326,9 +326,17 @@ function plural(count: number, one: string, many: string): string {
 function stepLabel(step: RagStep): string {
   switch (step.name) {
     case 'retrieval':
-      if (step.status === 'start') return 'Recherche dans les documents…'
+      if (step.status === 'start') {
+        return step.query === undefined
+          ? 'Recherche dans les documents…'
+          : `Recherche : ${step.query}`
+      }
       if (step.passages === 0) return 'Aucun passage trouvé'
       return `${plural(step.passages, 'passage trouvé', 'passages trouvés')} dans ${plural(step.documents, 'document', 'documents')}`
+    case 'contextualization':
+      return 'Compréhension de la question…'
+    case 'rephrasing':
+      return 'Nouvelle formulation…'
     case 'generation':
       return 'Génération de la réponse…'
     case 'verification':

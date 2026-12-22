@@ -43,6 +43,7 @@ const FINAL = {
   outcome: 'answered',
   citations: [CITATION],
   message_id: MSG,
+  searched_question: null,
 }
 
 const ev = (event: string, data: unknown) =>
@@ -90,6 +91,16 @@ describe('RAG stream events', () => {
     ])
   })
 
+  it('the steps of a follow-up question and of a second search (spec 008)', async () => {
+    const steps = [
+      { name: 'contextualization' },
+      { name: 'retrieval', status: 'start', query: 'Quel est le préavis du contrat Sud ?' },
+      { name: 'rephrasing' },
+    ]
+    const events = await ragEvents(steps.map((s) => ev('step', s)).join('') + ev('done', {}))
+    expect(events).toEqual([...steps.map((step) => ({ type: 'step', step })), { type: 'done' }])
+  })
+
   it('final of every outcome, without citation, and citations of every address kind', async () => {
     const slide: Citation = {
       ...CITATION,
@@ -112,12 +123,13 @@ describe('RAG stream events', () => {
       address: { location_kind: 'sheet', page_start: 2, page_end: 2, heading_path: [] },
       drive_path: ['Contrats partagés', 'Archives'],
     }
-    const empty = { citations: [], message_id: MSG }
+    const empty = { citations: [], message_id: MSG, searched_question: null }
     const finals = [
       { ...FINAL, citations: [CITATION, slide, none, sheet] },
       { ...empty, text: 'Je ne trouve pas cette information.', outcome: 'not_found' },
       { ...empty, text: '', outcome: 'no_source' },
       { ...empty, text: '', outcome: 'no_documents' },
+      { ...FINAL, searched_question: 'Quel est le préavis du contrat Sud ?' },
     ]
 
     const events = await ragEvents(finals.map((f) => ev('final', f)).join('') + ev('done', {}))
@@ -132,6 +144,7 @@ describe('RAG stream events', () => {
       ev('step', { status: 'start' }),
       ev('step', { name: 'retrieval' }),
       ev('step', { name: 'retrieval', status: 'running' }),
+      ev('step', { name: 'retrieval', status: 'start', query: 7 }),
       ev('step', { name: 'retrieval', status: 'end' }),
       ev('step', { name: 'retrieval', status: 'end', passages: '6', documents: 2 }),
       ev('step', { name: 'retrieval', status: 'end', passages: 6 }),
@@ -157,6 +170,7 @@ describe('RAG stream events', () => {
       ev('final', { ...FINAL, outcome: 'maybe' }),
       ev('final', { ...FINAL, message_id: undefined }),
       ev('final', { ...FINAL, message_id: 7 }),
+      ev('final', { ...FINAL, searched_question: 7 }),
       ev('final', { ...FINAL, citations: undefined }),
       ev('final', { ...FINAL, citations: 'none' }),
       ev('final', { ...FINAL, citations: [null] }),

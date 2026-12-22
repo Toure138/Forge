@@ -132,18 +132,22 @@ def test_second_message_gets_history_and_fresh_passages_only(kb_world: World) ->
     )
     document = world.indexed_document(world.contrats, [first_text, second_text])
     first, second = document.chunks
+    asked = "Quelle est la durée Tlaloc ?"  # already clear on its own: rewritten unchanged
     models = FakeModels(
-        by_model={CLAUDE: [f"Trois mois [{first.hex[:8]}].", f"Deux ans [{second.hex[:8]}]."]}
+        by_model={
+            CLAUDE: [f"Trois mois [{first.hex[:8]}].", asked, f"Deux ans [{second.hex[:8]}]."]
+        }
     )
     eve = world.client_as(world.eve, world.acme, models=models, settings={"rag_top_k": 1})
 
     one = rag_run(eve, [world.contrats], "Quel est le préavis Quetzalcoatl ?")
-    two = rag_run(eve, None, "Quelle est la durée Tlaloc ?", thread_id=one.json()["thread_id"])
+    two = rag_run(eve, None, asked, thread_id=one.json()["thread_id"])
 
     assert one.status_code == 200 and two.status_code == 200, two.text
     assert two.json()["output"] == "Deux ans [1]."
     assert [c["chunk_id"] for c in two.json()["rag"]["citations"]] == [str(second)]
-    given = models.received[1]
+    rewriting, given = models.received[1:]  # spec 008: the rewriting sees no passage either
+    assert first_text not in "\n".join(str(message.content) for message in rewriting)
     assert [message.type for message in given] == ["system", "human", "ai", "human"]
     assert (given[1].content, given[2].content) == (
         "Quel est le préavis Quetzalcoatl ?",
@@ -170,7 +174,14 @@ def test_history_keeps_the_last_turns_with_a_fixed_text_for_unanswered(kb_world:
     document = world.indexed_document(world.contrats, ["Le préavis est de trois mois."])
     cite = f"[{document.chunks[0].hex[:8]}]"
     models = FakeModels(
-        by_model={CLAUDE: [f"Un {cite}.", "Deux sans source.", f"Trois {cite}.", f"Quatre {cite}."]}
+        by_model={
+            CLAUDE: [
+                f"Un {cite}.",
+                *("Question 2 ?", "Deux sans source."),  # each next question rewritten first
+                *("Question 3 ?", f"Trois {cite}."),
+                *("Question 4 ?", f"Quatre {cite}."),
+            ]
+        }
     )
     eve = world.client_as(world.eve, world.acme, models=models, settings={"rag_history_turns": 2})
 
@@ -179,7 +190,7 @@ def test_history_keeps_the_last_turns_with_a_fixed_text_for_unanswered(kb_world:
         response = rag_run(eve, None, f"Question {n} ?", thread_id=thread_id)
         assert response.status_code == 200, response.text
 
-    history = [(m.type, m.content) for m in models.received[3][1:-1]]
+    history = [(m.type, m.content) for m in models.received[6][1:-1]]
     assert history == [
         ("human", "Question 2 ?"),
         ("ai", UNANSWERED_ANSWER),
@@ -221,7 +232,7 @@ def test_deleted_document_citation_and_memory(kb_world: World) -> None:
     )
     e = world.indexed_document(world.contrats, [e_text], name="E.pdf")
     draft = f"Trois mois [{d.chunks[0].hex[:8]}], deux mois [{e.chunks[0].hex[:8]}]."
-    models = FakeModels(by_model={CLAUDE: [draft, "[NOT_FOUND] Rien.", "[NOT_FOUND] Rien."]})
+    models = FakeModels(by_model={CLAUDE: [draft, "Et ensuite ?", "Rien.", "Rien."]})
     carole = world.client_as(world.carole, world.acme, models=models)
     thread_id, message_id, citations = answered(rag_run(carole, [world.contrats]))
     assert [c["document_id"] for c in citations] == [str(d.id), str(e.id)]
@@ -251,7 +262,8 @@ def test_deleted_document_citation_and_memory(kb_world: World) -> None:
 
     follow = rag_run(carole, None, "Et ensuite ?", thread_id=thread_id)
     assert follow.status_code == 200, follow.text
-    assert "Quetzalcoatl" not in received_text(models)
+    for turn in (-2, -1):  # the rewriting of the question (spec 008), then the answer
+        assert "Quetzalcoatl" not in received_text(models, turn)
     assert "Trois mois, deux mois." in received_text(models)  # the past answer, unchanged
     assert messages_of(world, world.carole, thread_id)[1]["content"] == rows[1]["content"]
     searched = carole.post(
@@ -454,14 +466,17 @@ def test_conversations_survive_restart(kb_world: World, agent: str) -> None:
         )
         assert first.status_code == 200, first.text
     thread_id = first.json()["thread_id"]
-    later = FakeModels(by_model={CLAUDE: ["[NOT_FOUND] Rien." if agent == "rag" else "Rien."]})
+    # `rag` rewrites the question first, with the earlier turn too (spec 008).
+    later = FakeModels(
+        by_model={CLAUDE: ["Et la durée ?", "Rien."] if agent == "rag" else ["Rien."]}
+    )
     after = world.client_as(world.carole, world.acme, models=later)
 
     response = continue_run(after, agent, thread_id, "Et la durée ?")
 
     assert response.status_code == 200, response.text
     assert (response.json()["thread_id"], response.json()["model"]) == (thread_id, CLAUDE_REF)
-    given = "\n".join(str(message.content) for message in later.received[0])
+    given = "\n".join(str(message.content) for message in later.received[-1])
     assert "Quel est le préavis Quetzalcoatl ?" in given and "Trois mois" in given
     [conversation] = conversations_of(world, world.acme, world.carole)
     assert (str(conversation["id"]), conversation["agent_name"], conversation["model_id"]) == (

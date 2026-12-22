@@ -45,7 +45,7 @@ the log `access_checks` has counters and a duration only (FR-58).
 import asyncio
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Final, Literal
 from uuid import UUID
@@ -283,6 +283,18 @@ class DriveUsage:
     checks: int
     checks_ms: int
     connection: ConnectionUse
+
+
+def total_usage(usages: Sequence[DriveUsage]) -> DriveUsage:
+    """The usage of a question searched several times (spec 008): the checks and exclusions add up;
+    the passages given and the documents left out by the SQL are those of the last search."""
+    last = usages[-1]
+    return replace(
+        last,
+        excluded_live=sum(usage.excluded_live for usage in usages),
+        checks=sum(usage.checks for usage in usages),
+        checks_ms=sum(usage.checks_ms for usage in usages),
+    )
 
 
 def usage_details(usage: DriveUsage) -> dict[str, AuditDetailValue]:

@@ -751,7 +751,9 @@ def test_campaign_stops_at_the_cap_with_an_incomplete_report(
     refused = cap.shown[-1].usd
     assert refused is not None
     assert cap.spent_usd <= CAP_USD < cap.spent_usd + refused
-    assert cap.spent_usd == pytest.approx(sum(e.usd or 0.0 for e in cap.shown[:-1]))
+    # Shown before each question: all the calls it may need (spec 008); spent: the one it made.
+    projected = sum(e.usd or 0.0 for e in cap.shown[:-1])
+    assert 0 < cap.spent_usd < projected
     summary = load_summary(run.directory)
     assert summary.interruption == "cap_reached"
     assert {"partial", "cap_reached"} <= set(summary.mentions)

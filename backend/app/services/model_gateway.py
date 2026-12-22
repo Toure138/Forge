@@ -374,6 +374,12 @@ class RagRunUsage:
     drive: Mapping[str, AuditDetailValue] | None = None
     # Spec 007 (FR-23): the passages given by origin, numbers only (`search.origin_counts`).
     origins: Mapping[str, AuditDetailValue] | None = None
+    # Spec 008 (FR-12): every finished call of the run, failed runs included. Tokens: None when a
+    # provider gave no count for one of them.
+    model_calls: int = 0
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    second_search: bool = False
 
 
 def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
@@ -382,6 +388,10 @@ def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
     details: dict[str, AuditDetailValue] = {
         "knowledge_base_ids": AUDIT_ID_SEPARATOR.join(str(kb) for kb in usage.knowledge_base_ids),
         "partial_access": usage.partial_access,
+        "model_calls": usage.model_calls,
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "second_search": usage.second_search,
     }
     if usage.passage_document_ids is not None:
         documents = dict.fromkeys(usage.passage_document_ids)

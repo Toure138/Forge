@@ -224,7 +224,8 @@ class _Campaign:
         )
         requests = tuple(side.fake.requests[mark:])
         allowed = self.allowed(persona)
-        received = asked.calls[0].passages if asked.calls else ()
+        call = asked.displayed_call
+        received = call.passages if call is not None else ()
         steps = tuple(data for event, data in asked.events if event == "step")
         told = [data for event, data in asked.events if event == "notice"]
         notices = frozenset({*(data.get("reason") for data in told), direct.get("drive_notice")})

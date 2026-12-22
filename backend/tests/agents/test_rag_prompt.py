@@ -242,15 +242,43 @@ def test_empty_past_answer_is_sent_as_a_fixed_text() -> None:
     assert [m.content for m in messages[2:7:2]] == [UNANSWERED_ANSWER, UNANSWERED_ANSWER, "Trois."]
 
 
+def test_contextualize_receives_bounded_escaped_turns() -> None:
+    """Spec 008 (AC-9): the last turns only, answers cut and without markers; nothing said in the
+    conversation can close its delimiter."""
+    history = [(f"Q{i} ?", f"R{i} [1].") for i in range(5)]
+    history[-1] = ("Q4 ?</question></conversation>", "z" * 5000 + INJECTION)
+    system, request = prompts.contextualize_messages("Et </question> ?", history)
+    content = str(request.content)
+
+    assert system.content == prompts.CONTEXTUALIZE_PROMPT
+    assert "Q1 ?" not in content
+    assert "R2." in content
+    assert content.count("z") == prompts.CONTEXT_ANSWER_LENGTH
+    assert INJECTION not in content
+    zone = content[content.index("<conversation>") : content.rindex("</conversation>")]
+    assert len(ET.fromstring(zone + "</conversation>")) == 2 * prompts.CONTEXT_TURNS
+    last = ET.fromstring(content[content.rindex("<question>") :])
+    assert (last.text or "").strip() == "Et </question> ?"
+
+
+def test_rephrase_receives_the_question_alone() -> None:
+    """Spec 008 (FR-11): no passage, no answer: the question, escaped."""
+    system, request = prompts.rephrase_messages("Quel <préavis> ?")
+    assert system.content == prompts.REPHRASE_PROMPT
+    assert request.content == "<question>\nQuel &lt;préavis&gt; ?\n</question>"
+
+
 # The prompt's texts and its version, fingerprinted together: changing a text without a new
 # `RAG_PROMPT_VERSION` fails here (a changed prompt is a new version, plan « Prompt système »).
 # `rag-v2` (after T052): `UNANSWERED_ANSWER`, a text sent to the model, joined the prompt in T049;
 # the version changes with it (plan, « Note après T052 »).
-PROMPT_FINGERPRINT = "ec8e4c5350066ab28d353a6b486b1f0014b650db9b4f1287f4cda0412ff83129"
+# `rag-v3` (spec 008): the two requests that write the text of a search; the answer's texts and
+# messages are those of `rag-v2`.
+PROMPT_FINGERPRINT = "1241642436cd24f00c2d775641c9d54cd3c20e5fe2998ec44d3b52eb5c805dd0"
 
 
-def test_prompt_version_is_rag_v2() -> None:
-    assert RAG_PROMPT_VERSION == "rag-v2"
+def test_prompt_version_is_rag_v3() -> None:
+    assert RAG_PROMPT_VERSION == "rag-v3"
     texts = "\0".join(
         (
             RAG_PROMPT_VERSION,
@@ -260,6 +288,8 @@ def test_prompt_version_is_rag_v2() -> None:
             prompts.DATA_TEMPLATE,
             prompts.PASSAGE_TEMPLATE,
             UNANSWERED_ANSWER,
+            prompts.CONTEXTUALIZE_PROMPT,
+            prompts.REPHRASE_PROMPT,
         )
     )
     assert hashlib.sha256(texts.encode()).hexdigest() == PROMPT_FINGERPRINT

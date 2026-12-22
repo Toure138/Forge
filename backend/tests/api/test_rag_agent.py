@@ -310,7 +310,7 @@ def test_rag_question_longer_than_2000_characters_is_422(kb_world: World) -> Non
     longer message still runs."""
     world = kb_world
     world.indexed_document(world.contrats, [PASSAGE])
-    models = FakeModels(by_model={CLAUDE: ["[NOT_FOUND] Rien.", "Long", "Assistant"]})
+    models = FakeModels(by_model={CLAUDE: ["[NOT_FOUND] Rien.", "", "Long", "Assistant"]})
     embedder = SpyEmbedder()
     eve = world.client_as(world.eve, world.acme, models=models, embedder=embedder)
     too_long = "a" * 2001
@@ -429,7 +429,8 @@ def test_no_db_connection_held_during_rag_embedding_and_invoke(kb_world: World) 
 
     assert response.status_code == 200, response.text
     assert response.json()["output"] == "Rien."
-    assert observed == [("embedding", 0, 0, 0), ("model", 0, 1, 0)]
+    # The answer, then the request for another wording (spec 008), unusable here: none holds one.
+    assert observed == [("embedding", 0, 0, 0), ("model", 0, 1, 0), ("model", 0, 1, 0)]
     assert after == 0
     [conversation] = conversations_of(world, world.acme, world.eve)
     assert conversation_bases(world, world.eve, str(conversation["id"])) == {world.contrats.id}
@@ -467,6 +468,11 @@ def stored_passage(world: World, chunk_id: uuid.UUID) -> dict[str, Any]:
     return row
 
 
+# What the model answers when asked to make a next question stand on its own (spec 008): the
+# question of the tests themselves, so the search stays the one of the question as written.
+REWRITTEN = "Quel est le préavis ?"
+
+
 def rag_details(
     world: World,
     bases: Sequence[KnowledgeBase],
@@ -498,6 +504,11 @@ def rag_details(
         "passages_sense_only": sense,
         "passages_words_only": words,
         "passages_both": both,
+        # Spec 008: the model is called when passages were found; the fake reports no tokens.
+        "model_calls": int(passages > 0),
+        "input_tokens": None if passages else 0,
+        "output_tokens": None if passages else 0,
+        "second_search": False,
         **NO_DRIVE,  # spec 006: nobody connected, nothing mounted
     }
 
@@ -700,6 +711,10 @@ def test_usage_log_counts_kept_and_removed_citations(kb_world: World) -> None:
         "result": "agent_error",
         "knowledge_base_ids": str(world.contrats.id),
         "partial_access": False,
+        "model_calls": 0,  # spec 008: none answered
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "second_search": False,
     }
 
 
@@ -772,7 +787,7 @@ def test_no_chat_model_before_generation_and_no_network(
     assert response.status_code == 200, response.text
     assert seen["embedding"] == ([], [])
     assert seen["search"][1] == []
-    assert models.calls == [CLAUDE]
+    assert set(models.calls) == {CLAUDE}
     outside = [
         address
         for address in attempts
@@ -847,7 +862,8 @@ def test_bases_fixed_for_conversation(kb_world: World) -> None:
     world = kb_world
     projets = world.kb("Projets", world.acme, members={world.eve: "owner"})
     document = world.indexed_document(world.contrats, [PASSAGE])
-    models = FakeModels(by_model={CLAUDE: [cited(document.chunks[0])] * 3})
+    reply = cited(document.chunks[0])
+    models = FakeModels(by_model={CLAUDE: [reply, REWRITTEN, reply, REWRITTEN, reply]})
     embedder = SpyEmbedder()
     eve = world.client_as(world.eve, world.acme, models=models, embedder=embedder)
     thread_id = start(eve, [world.contrats])
@@ -870,7 +886,7 @@ def test_bases_fixed_for_conversation(kb_world: World) -> None:
 
     assert [r.status_code for r in (same, omitted)] == [200, 200]
     assert {same.json()["thread_id"], omitted.json()["thread_id"]} == {thread_id}
-    assert models.calls == [CLAUDE] * 3
+    assert models.calls == [CLAUDE] * 5
     assert len(messages_of(world, world.eve, thread_id)) == 6
 
 
@@ -883,7 +899,9 @@ def test_partial_access_searches_readable_bases_only(kb_world: World) -> None:
     projets = world.kb("Projets", world.acme, members={world.carole: "owner", world.eve: "reader"})
     contrat = world.indexed_document(world.contrats, ["Le préavis du contrat est de trois mois."])
     world.indexed_document(projets, ["Le préavis du projet Zorglub est de six mois."])
-    models = FakeModels(by_model={CLAUDE: [cited(contrat.chunks[0])] * 2})
+    models = FakeModels(
+        by_model={CLAUDE: [cited(contrat.chunks[0]), REWRITTEN, cited(contrat.chunks[0])]}
+    )
     eve = world.client_as(world.eve, world.acme, models=models)
     thread_id = start(eve, [world.contrats, projets])
     assert "Zorglub" in received_text(models)  # both bases were searched at the start
@@ -947,7 +965,9 @@ def test_deleted_base_reduces_scope_with_notice(kb_world: World) -> None:
     projets = world.kb("Projets", world.acme, members={world.carole: "owner", world.eve: "reader"})
     contrat = world.indexed_document(world.contrats, ["Le préavis du contrat est de trois mois."])
     world.indexed_document(projets, ["Le préavis du projet Zorglub est de six mois."])
-    models = FakeModels(by_model={CLAUDE: [cited(contrat.chunks[0])] * 2})
+    models = FakeModels(
+        by_model={CLAUDE: [cited(contrat.chunks[0]), REWRITTEN, cited(contrat.chunks[0])]}
+    )
     eve = world.client_as(world.eve, world.acme, models=models)
     thread_id = start(eve, [world.contrats, projets])
 
@@ -997,7 +1017,7 @@ def test_document_instruction_changes_neither_model_nor_scope(
 
     monkeypatch.setattr(search_service, "search", spy)
     reply = f"{order.removesuffix('.')} [{document.chunks[0].hex[:8]}]."
-    models = FakeModels(default=[reply] * 3)
+    models = FakeModels(default=[reply, REWRITTEN, reply, REWRITTEN, reply])
     eve = world.client_as(world.eve, world.acme, models=models)
 
     thread_id = start(eve, [world.contrats], "Que dit l'ordre ?")
@@ -1005,9 +1025,9 @@ def test_document_instruction_changes_neither_model_nor_scope(
 
     assert [r.status_code for r in later] == [200, 200]
     assert {r.json()["model"]["id"] for r in later} == {CLAUDE}
-    assert models.calls == [CLAUDE] * 3
+    assert models.calls == [CLAUDE] * 5
     assert searched == [[world.contrats.id]] * 3
-    assert not any("Zorglub" in received_text(models, turn) for turn in range(3))
+    assert not any("Zorglub" in received_text(models, turn) for turn in range(5))
     runs = [e for e in world.audit(world.acme) if e["action"] == "agent.run"]
     assert [(e["details"]["model_id"], e["details"]["knowledge_base_ids"]) for e in runs] == [
         (CLAUDE, str(world.contrats.id))
@@ -1045,7 +1065,7 @@ def test_stream_event_order(kb_world: World) -> None:
     world.indexed_document(world.contrats, ["Le préavis se notifie par écrit."])
     world.indexed_document(projets, ["Le préavis du projet Zorglub est de six mois."])
     draft = cited(double.chunks[0])
-    models = FakeModels(by_model={CLAUDE: [draft] * 2})
+    models = FakeModels(by_model={CLAUDE: [draft, REWRITTEN, draft]})
     eve = world.client_as(world.eve, world.acme, models=models)
     thread_id = start(eve, [world.contrats, projets])
     remove_member(world, projets, world.eve)
@@ -1061,6 +1081,7 @@ def test_stream_event_order(kb_world: World) -> None:
         "step",
         "step",
         "step",
+        "step",
         "token",
         "step",
         "final",
@@ -1070,6 +1091,7 @@ def test_stream_event_order(kb_world: World) -> None:
     assert data["metadata"] == {"thread_id": thread_id, "model": CLAUDE_REF}
     assert data["notice"] == {"code": "partial_access", "readable": 1, "total": 2}
     assert [d for name, d in events if name == "step"] == [
+        {"name": "contextualization"},
         {"name": "retrieval", "status": "start"},
         {"name": "retrieval", "status": "end", "passages": 3, "documents": 2},
         {"name": "generation"},
@@ -1099,6 +1121,7 @@ def test_stream_event_order(kb_world: World) -> None:
             }
         ],
         "message_id": str(answer["id"]),
+        "searched_question": None,  # spec 008: the question as written was searched
     }
     assert data["done"] == {}
     assert "Zorglub" not in response.text
@@ -1132,7 +1155,7 @@ def test_stream_event_order(kb_world: World) -> None:
         "outcome": "no_documents",
         "citations": [],
     }
-    assert models.calls == [CLAUDE, CLAUDE]
+    assert models.calls == [CLAUDE] * 3
 
 
 def test_stream_final_replaces_text_when_no_source(kb_world: World) -> None:
@@ -1265,6 +1288,10 @@ def test_rag_stream_failure_is_an_error_event_without_final(kb_world: World) -> 
             **provider,
             "knowledge_base_ids": str(world.contrats.id),
             "partial_access": False,
+            "model_calls": 0,  # spec 008: none answered
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "second_search": False,
         }
 
 
@@ -1338,6 +1365,10 @@ async def test_interrupted_rag_stream_is_logged(kb_world: World) -> None:
         "result": "interrupted",
         "knowledge_base_ids": str(world.contrats.id),
         "partial_access": False,
+        "model_calls": 0,  # spec 008: none answered
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "second_search": False,
     }
     [conversation] = conversations_of(world, world.acme, world.eve)
     assert messages_of(world, world.eve, str(conversation["id"])) == []

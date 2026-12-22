@@ -77,6 +77,8 @@ class RagResult(BaseModel):
     # Spec 006 (FR-43): why the Drive documents were left out for me, whatever the question;
     # never how many, nor which ones.
     drive_notice: DriveNotice | None
+    # Spec 008 (FR-4): the text searched for this answer, when it is not the question as written.
+    searched_question: str | None = None
 
 
 class RunResponse(BaseModel):
@@ -98,3 +100,4 @@ class RagFinal(BaseModel):
     outcome: RagOutcome
     citations: list[Citation]
     message_id: UUID
+    searched_question: str | None = None  # spec 008 (FR-4): as in `RagResult`

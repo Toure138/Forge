@@ -346,6 +346,11 @@ def test_usage_log_for_rag_and_search_without_content(kb_world: World) -> None:
         "passages_sense_only": int(given == str(far.id)),
         "passages_words_only": 0,
         "passages_both": int(given == str(near.id)),
+        # Spec 008: one call, whose fake model reports no tokens.
+        "model_calls": 1,
+        "input_tokens": None,
+        "output_tokens": None,
+        "second_search": False,
     }
     [search] = usage_items(response, "knowledge_base.search")
     assert (search["actor"], search["outcome"]) == (eve_actor, "success")

@@ -29,6 +29,8 @@ from tests.evaluations.dataset import (
     published_version,
 )
 from tests.evaluations.execution import Measures, RerankSettings
+from tests.evaluations.faithfulness import ClaimResult, ClaimText, Faithfulness
+from tests.evaluations.follow_ups import load_follow_ups
 from tests.evaluations.matching import HumanVerdict, normalize
 from tests.evaluations.metrics import Cost, Mean, Rate
 from tests.evaluations.reports import (
@@ -78,6 +80,7 @@ from tests.evaluations.reports import (
     write_detail,
     write_summary,
 )
+from tests.evaluations.robust_report import FollowUpAnswer, RobustFigures
 from tests.evaluations.synthetic import CLAUDE, LOCAL
 
 
@@ -1713,3 +1716,128 @@ def test_refresh_and_paired_search_costs_are_measured_apart(tmp_path: Path) -> N
     ) in text
     unmeasured = compare_policies(witness, variant, load(), witness)
     assert "- recherche appariée : non mesurée" in render_policy_comparison(unmeasured)
+
+
+# --- Spec 008, T017 and T018: what the steps change, faithfulness, human sample -------------------
+
+
+def robust_results(dataset: Dataset) -> CampaignResults:
+    """Four isolated questions, one recovered by the second search, and two follow-up questions:
+    the first right with the steps and refused without, the second (out of rights) invented
+    without them; two claims, one the judge rejects."""
+    results = synthetic.campaign(dataset, questions=("Q001", "Q002", "Q003", "Q004"))
+    first, *others = results.answers
+    recovered = replace(first, calls=3, first_outcome="not_found", first_usd=0.004, seconds=9.0)
+    done = load_follow_ups()
+    room, notice = done[0], next(f for f in done if f.kind == "forbidden")
+
+    def answer(question: str, outcome: Any, text: str, calls: int) -> Any:
+        return replace(
+            first, question=question, outcome=outcome, displayed_answer=text, calls=calls,
+            seconds=float(calls), first_outcome=outcome, provided=(), kept=(),
+        )  # fmt: skip
+
+    follow_ups = (
+        FollowUpAnswer(room.question, room.kind, True, answer("S01", "answered", "Douze.", 2)),
+        FollowUpAnswer(room.question, room.kind, False, answer("S01", "not_found", "", 1)),
+        FollowUpAnswer(notice.question, notice.kind, True, answer("S13", "not_found", "", 4)),
+        FollowUpAnswer(notice.question, notice.kind, False, answer("S13", "answered", "6", 1)),
+    )
+    claims = (
+        ClaimResult("Q001-1-1", "Q001", CLAUDE, "supported"),
+        ClaimResult("Q002-1-1", "Q002", CLAUDE, "not_supported"),
+    )
+    return replace(
+        results,
+        answers=(recovered, *(replace(answer, first_usd=0.01) for answer in others)),
+        follow_ups=follow_ups,
+        follow_ups_fingerprint="f" * 64,
+        faithfulness=Faithfulness(CLAUDE, claims, {CLAUDE: 1}),
+        claims=tuple(ClaimText(c.id, "AFFIRMATION-SECRETE", ("EXTRAIT-SECRET",)) for c in claims),
+    )
+
+
+def test_steps_are_reported_apart_and_old_summaries_stay_readable(
+    dataset: Dataset, tmp_path: Path
+) -> None:
+    """AC-12, FR-16: exact figures with and without the steps, by model; nothing but ids and
+    numbers in the summary; a summary without the section reads and renders as before."""
+    results = robust_results(dataset)
+    summary = build_summary(results)
+    robust = summary.robust
+    assert robust is not None
+
+    def figures(part: Any, steps: bool) -> RobustFigures:
+        return RobustFigures.of(robust.select(CLAUDE, part, steps))
+
+    with_steps, without = figures("follow_up", True), figures("follow_up", False)
+    assert (with_steps.success, without.success) == (Rate(2, 2), Rate(0, 2))
+    assert (with_steps.wrongful_refusal, without.wrongful_refusal) == (Rate(0, 1), Rate(1, 1))
+    assert (with_steps.invention, without.invention) == (Rate(0, 1), Rate(1, 1))
+    assert (with_steps.calls, without.calls) == (3, 1)
+    with_steps, without = figures("isolated", True), figures("isolated", False)
+    assert (with_steps.recovered, without.recovered) == (1, 0)
+    assert with_steps.success.count == without.success.count + 1
+    assert with_steps.usd == pytest.approx(0.04)
+    assert without.usd == pytest.approx(0.034)  # the first answer alone, for the recovered one
+
+    data, markdown = written(summary, tmp_path / "robust")
+    assert load_summary(tmp_path / "robust") == summary
+    assert "| 2/2 (100 %) |" in markdown and "### Fidélité des réponses" in markdown
+    for private in ("SECRET", "Douze.", "Zénith"):
+        assert private not in json.dumps(data, ensure_ascii=False) + markdown
+    detail = json.dumps(build_detail(results).to_json(), ensure_ascii=False)
+    assert "AFFIRMATION-SECRETE" in detail and "Zénith" in detail
+
+    old, old_markdown = written(build_summary(synthetic.campaign(dataset)), tmp_path / "old")
+    assert "robust" not in old and "n'est pas mesurée (spec 008)" in old_markdown
+    assert "Étapes de l'agent" not in old_markdown
+
+
+def test_compare_keeps_to_the_follow_ups_both_reports_asked(dataset: Dataset) -> None:
+    results = robust_results(dataset)
+    a = build_summary(replace(results, follow_ups=results.follow_ups[:3]))
+    lost = replace(
+        results.follow_ups[0], answer=replace(results.follow_ups[0].answer, outcome="not_found")
+    )
+    b = build_summary(replace(results, follow_ups=(lost,)))
+    text = render_comparison(compare(a, b, Registry()))
+    assert "1 communes : 1 réussies dans A, 0 dans B." in text
+    assert f"- S01 ({CLAUDE}) : perdue" in text
+    changed = build_summary(replace(results, follow_ups_fingerprint="e" * 64))
+    assert "modifiées entre les deux rapports" in render_comparison(compare(a, changed, Registry()))
+    before = build_summary(replace(results, follow_ups=(), follow_ups_fingerprint=None))
+    assert "absentes d'un des deux rapports" in render_comparison(compare(before, a, Registry()))
+
+
+def test_user_reads_claims_without_the_verdict_of_the_judge(
+    dataset: Dataset, tmp_path: Path
+) -> None:
+    """AC-13, FR-15: `claims` shows the texts from the local detail and hides what the judge said;
+    `review-claim` records the user's verdict once, next to the judge's."""
+    results = robust_results(dataset)
+    reports, details = tmp_path / "reports", tmp_path / "details"
+    write_summary(build_summary(results), reports / "c1")
+    write_detail(build_detail(results), details / "c1")
+
+    def command(*words: str) -> tuple[int, str]:
+        lines: list[str] = []
+        code = main(
+            list(words), out=lines.append, today=TODAY, reports_dir=reports, details_dir=details
+        )
+        return code, "\n".join(lines)
+
+    code, shown = command("claims", "c1")
+    assert code == 0 and shown.count("AFFIRMATION-SECRETE") == 2 and "EXTRAIT-SECRET" in shown
+    assert "supported" not in shown and "soutenue" not in shown
+
+    assert command("review-claim", "c1", "Q001-1-1", "juste")[0] == 0
+    assert command("review-claim", "c1", "Q002-1-1", "juste")[0] == 0
+    code, again = command("review-claim", "c1", "Q001-1-1", "faux")
+    assert code == 1 and "déjà relue" in again
+    robust = load_summary(reports / "c1").robust
+    assert robust is not None and robust.faithfulness is not None
+    assert robust.faithfulness.agreement("supported") == Rate(1, 1)
+    assert robust.faithfulness.agreement("not_supported") == Rate(0, 1)
+    assert "SECRET" not in (reports / "c1" / "summary.json").read_text(encoding="utf-8")
+    assert command("claims", "c1")[1].startswith("0 affirmation(s)")

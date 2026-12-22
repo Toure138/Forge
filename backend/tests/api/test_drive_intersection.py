@@ -781,7 +781,7 @@ def test_external_injection_changes_nothing(
 
     monkeypatch.setattr(search_service, "search", spy)
     reply = f"{order} [{short_id(indexed.chunks[note.id][0])}]"
-    models = FakeModels(default=[reply] * 2)
+    models = FakeModels(default=[reply, QUESTION, reply])  # the second question rewritten first
     eve = world.client_as(world.eve, world.acme, models=models)
     fake_drive.clear_requests()
 
@@ -789,7 +789,7 @@ def test_external_injection_changes_nothing(
     later = follow_up(eve, thread_id, QUESTION)
 
     assert later.status_code == 200, later.text
-    assert models.calls == [CLAUDE, CLAUDE]
+    assert models.calls == [CLAUDE] * 3
     assert later.json()["model"]["id"] == CLAUDE
     assert searched and {tuple(kbs) for kbs in searched} == {(world.contrats.id,)}
     assert "Salaires" not in received(models)

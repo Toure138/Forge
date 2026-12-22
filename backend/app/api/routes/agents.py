@@ -79,7 +79,7 @@ exception's text. Any other exception is an agent error: 500 `agent_error`, or
 
 import json
 import logging
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -95,7 +95,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sse_starlette.sse import EventSourceResponse
 
 from app.agents.checkpoints import conversation_checkpointer
-from app.agents.rag.context import RagContext
+from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext
 from app.agents.registry import AgentRegistry, AgentSpec
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.api.routes.models import catalog_model
@@ -407,8 +407,11 @@ class RagRun:
     partial_access: PartialAccess | None = None
     # Spec 006: the Drive side of the question, known before the graph runs (`_with_drive`).
     drive: DriveScope | None = None
-    # What the search gave, for the citations' check and the usage log.
+    # What each search gave (spec 008: two at most), in order: the last one for the citations'
+    # check, all of them for the usage log.
     retrieval: list[Retrieval] = field(default_factory=list)
+    # The finished calls to the model, for the usage log (spec 008, FR-12).
+    calls: list[ModelCall] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -681,17 +684,30 @@ async def _with_drive(request: Request, ctx: OrgContext, rag: RagRun) -> RagRun:
 
 def _rag_context(request: Request, ctx: OrgContext, rag: RagRun) -> RagContext:
     """The run context of the RAG graph (plan « Contexte d'exécution »): the search and the
-    citation check bound to the organization, the user, the bases of the conversation and the
-    question, its text and its vector (spec 007: the hybrid search); each call is a short
-    transaction of its own, closed before the model is called, and reads the memberships again in
-    the SQL (P10)."""
+    citation check bound to the organization, the user and the bases of the conversation; each call
+    is a short transaction of its own, closed before the model is called, and reads the memberships
+    again in the SQL (P10). The graph gives the text only (spec 008, FR-8): None for the question
+    as written, with its vector already computed; another text is embedded here, no connection
+    held."""
     settings: Settings = request.app.state.settings
     engine: AsyncEngine = request.app.state.engine
     user_id = ctx.principal.user_id
 
     scope = rag.drive or drive_access.DriveScope(has_mount=False, state="unavailable")
 
-    async def find() -> list[search.Passage]:
+    async def find(query: str | None) -> list[search.Passage]:
+        vector = rag.vector
+        if query is not None:
+            try:
+                vector = await search.embed_question(
+                    _embedder(request),
+                    query,
+                    timeout_seconds=settings.embedding_query_timeout_seconds,
+                    organization_id=ctx.organization_id,
+                    user_id=user_id,
+                )
+            except ApiError as error:
+                raise QueryEmbeddingError from error
         # Spec 006: the intersection (pre-filter in the SQL, then the live check with the reader's
         # own token); a passage left out is replaced by the next one.
         retrieval = await drive_access.passages_in(
@@ -699,21 +715,21 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun) -> RagContext:
             ctx.principal,
             ctx.organization_id,
             rag.knowledge_base_ids,
-            rag.vector,
+            vector,
             rag.embedding_model_id,
             settings.rag_top_k,
-            question=rag.question,
+            question=rag.question if query is None else query,
             scope=scope,
             settings=settings,
             clock=request.app.state.clock,
             reranker=request.app.state.reranker,
         )
-        rag.retrieval[:] = [retrieval]
+        rag.retrieval.append(retrieval)
         return retrieval.passages
 
     async def citable(chunk_ids: Sequence[UUID]) -> set[UUID]:
         # A Drive passage stays citable only if its file was allowed during this very message.
-        retrieval = rag.retrieval[0] if rag.retrieval else None
+        retrieval = rag.retrieval[-1] if rag.retrieval else None
         async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
             return await search.still_citable(
                 tx,
@@ -723,7 +739,13 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun) -> RagContext:
                 allowed_files=() if retrieval is None else retrieval.allowed_files,
             )
 
-    return RagContext(search=find, still_citable=citable, top_k=settings.rag_top_k)
+    return RagContext(
+        search=find,
+        still_citable=citable,
+        top_k=settings.rag_top_k,
+        robust=settings.rag_robust_steps,
+        record_call=rag.calls.append,
+    )
 
 
 async def _record_run(
@@ -810,8 +832,23 @@ async def _graph_for_run(
 
 
 def _rag_scope(rag: RagRun) -> RagRunUsage:
-    """What the usage log keeps of any RAG run, failed or interrupted included: its scope."""
-    return RagRunUsage(rag.knowledge_base_ids, partial_access=rag.partial_access is not None)
+    """What the usage log keeps of any RAG run, failed or interrupted included: its scope, and what
+    it cost so far (spec 008, FR-12)."""
+    return RagRunUsage(
+        rag.knowledge_base_ids,
+        partial_access=rag.partial_access is not None,
+        model_calls=len(rag.calls),
+        input_tokens=_total(call.input_tokens for call in rag.calls),
+        output_tokens=_total(call.output_tokens for call in rag.calls),
+        second_search=len(rag.retrieval) > 1,
+    )
+
+
+def _total(tokens: Iterable[int | None]) -> int | None:
+    """None as soon as one call gives no count: an unknown total rather than a wrong one."""
+    counts = list(tokens)
+    known = [count for count in counts if count is not None]
+    return sum(known) if len(known) == len(counts) else None
 
 
 def _rag_usage(rag: RagRun, state: dict[str, Any]) -> RagRunUsage:
@@ -826,7 +863,11 @@ def _rag_usage(rag: RagRun, state: dict[str, Any]) -> RagRunUsage:
         citations_kept=len(state["citations"]),
         citations_removed=state["citations_removed"],
         outcome=state["outcome"],
-        drive=drive_access.usage_details(rag.retrieval[0].usage) if rag.retrieval else None,
+        drive=(
+            drive_access.usage_details(drive_access.total_usage([r.usage for r in rag.retrieval]))
+            if rag.retrieval
+            else None
+        ),
     )
 
 
@@ -882,6 +923,7 @@ async def _invoke_rag(
             partial_access=rag.partial_access,
             message_id=message_id,
             drive_notice=None if rag.drive is None else rag.drive.notice,
+            searched_question=state["query"],
         ),
     )
 
@@ -993,8 +1035,9 @@ def _sse(event: str, data: dict[str, Any]) -> dict[str, str]:
 
 
 def _generation_text(message: Any, meta: dict[str, Any]) -> str:
-    """The text of a fragment of the RAG graph's model: only from the node `generate` (the only one
-    that calls a model; any other fragment is dropped), "" for anything else."""
+    """The text of a fragment of the RAG graph's model: only from the node `generate` (spec 008:
+    the nodes that write the text of a search call the model too, their fragments are dropped), ""
+    for anything else."""
     if meta.get("langgraph_node") != "generate" or not isinstance(
         message, AIMessage | AIMessageChunk
     ):
@@ -1013,14 +1056,14 @@ async def _rag_events(
 ) -> AsyncIterator[dict[str, str]]:
     """The events of a streamed RAG run (module docstring; plan « Événements SSE »). The graph,
     built inside the error handling, streams its steps (`custom`), the fragments of its model
-    (`messages`, node `generate` only: no other node calls a model) and its state (`values`: the
+    (`messages`, node `generate` only) and its state (`values`: the
     last one is the final state). Once it is over, the exchange is appended to the conversation's
     memory, then `final` gives the verified answer. Until then, a cancellation (the client went
     away) leaves "interrupted": the `finally` journals it, with the run's scope, shielded from that
     cancellation."""
     result: RunResult = "interrupted"
     category: ProviderErrorCategory | None = None
-    usage = _rag_scope(rag)
+    usage: RagRunUsage | None = None
     try:
         yield _sse("metadata", metadata)
         if rag.partial_access is not None:
@@ -1051,6 +1094,7 @@ async def _rag_events(
                 outcome=state["outcome"],
                 citations=state["citations"],
                 message_id=message_id,
+                searched_question=state["query"],
             )
             yield _sse("final", final.model_dump(mode="json"))
         except Exception as exc:
@@ -1063,5 +1107,13 @@ async def _rag_events(
     finally:
         with anyio.CancelScope(shield=True):
             await _record_run(
-                ctx, request, clock, name, run.entry, "stream", result, category, usage
+                ctx,
+                request,
+                clock,
+                name,
+                run.entry,
+                "stream",
+                result,
+                category,
+                _rag_scope(rag) if usage is None else usage,
             )
