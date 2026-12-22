@@ -112,7 +112,7 @@ Aucune migration. Vérifié pour chaque rôle Postgres :
 - **Avec et sans les étapes** : pour une question isolée, « sans » est exactement la première tentative, déjà tracée ; pas de second appel payant. Seules les questions de suite sont posées une seconde fois, étapes désactivées.
 - **Fidélité** : une fonction pure découpe la réponse en affirmations citées. Le juge reçoit l'affirmation et les passages cités, et répond par un verdict fermé (`SUPPORTED`, `NOT_SUPPORTED`). Une réponse illisible compte comme « non jugée » et s'affiche à part. Le juge est Claude Opus 5.5, y compris pour noter ses propres réponses : la relecture humaine sert à mesurer ce biais.
 - **Relecture** : 20 affirmations tirées de façon déterministe, dont tous les « non soutenu » dans cette limite. L'utilisateur tranche par une commande sur le modèle de `review` ; le rapport donne l'accord avec le juge.
-- **Vecteur d'une question réécrite** (amendement du 2026-12-22) : il ne peut pas être calculé en phase A. Le service d'embeddings reste allumé en phase B pour un modèle distant, puis s'arrête. L'ADR-0006 interdit bge-m3 et le modèle local en mémoire ensemble : le modèle local répond aux questions isolées, étapes désactivées, et sa mesure avec les étapes (Q5) est reportée. **À confirmer par l'utilisateur.**
+- **Vecteur d'une question réécrite** (amendement du 2026-12-22) : il ne peut pas être calculé en phase A. Le service d'embeddings reste allumé en phase B pour un modèle distant, puis s'arrête. L'ADR-0006 interdit bge-m3 et le modèle local en mémoire ensemble : le modèle local répond aux questions isolées, étapes désactivées, et sa mesure avec les étapes (Q5) est reportée. **Confirmé par l'utilisateur le 2026-12-22** (ADR-0011).
 - **Coût** : l'annonce du niveau 3 compte les appels au plus haut (trois pour une question isolée, quatre pour une question de suite, plus le juge, limité à 120 affirmations). Si l'estimation dépasse 5 $, la campagne ne démarre pas. Code de confirmation donné par l'utilisateur seul.
 
 ## Fichiers impactés
@@ -163,4 +163,4 @@ Aucune.
 
 ## ADR
 
-ADR-0002 : D10 et la feuille de route amendées (Q1, Q3, Q4). Pas de nouvel ADR.
+ADR-0002 : D10 et la feuille de route amendées (Q1, Q3, Q4). ADR-0011, ajouté le 2026-12-22 après la revue : juge de fidélité et mémoire du niveau 3.

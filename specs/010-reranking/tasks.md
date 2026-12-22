@@ -39,6 +39,15 @@ Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour l
 - [ ] **T019** `évaluations` — Après présentation de l'annonce et réception du code donné par l'utilisateur, lancer le niveau 2 sur `forge_eval`. Rejouer le classement et comparer les 65 questions à la 007 et les 60 questions communes à la référence. Vérifier le budget sur les requêtes appariées. **Preuve** — rapport versionné avec les trois seuils, le verdict sur la fuite et les contrôles structurels, la latence et la mémoire. **Dépend de T018 et de l'accord de campagne. AC-4, AC-8, AC-9**.
 - [ ] **T020** `docs` — Consigner les résultats, les régressions et les limites observées dans le suivi et l'ADR. Mettre à jour le guide opérateur et l'architecture sur le comportement mesuré. **Preuve** — revue des neuf critères et contrôles du projet. Si un seuil manque, le verdict le signale et la décision sur l'activation revient à l'utilisateur. **Dépend de T019. AC-1 à AC-9**.
 
+## Phase 5 — Corrections de la revue (review.md, validées par l'utilisateur le 2026-12-22)
+
+À faire avant T019. L'ADR-0009 et le réglage par défaut attendent une nouvelle mesure (décision de l'utilisateur).
+
+- [ ] **T021** `backend` — Rendre `rerank_fallback` visible avec la configuration réelle de l'API. **Test** — sans forcer le niveau des journaux (P1, AC-6).
+- [ ] **T022** `backend` — Tester le repli du RAG, `invoke` et `stream`, pour les trois situations (P6, AC-6).
+- [ ] **T023** `évaluations` — Comparer les ordres à issue de reclassement égale, compter les autres cas à part et attendre que le service soit libre avant le diagnostic. Les droits restent contrôlés strictement dans tous les cas (P2, P3 ; AC-3, AC-5, AC-8).
+- [ ] **T024** `évaluations` — Porter le pic à 3,20 Gio et le seuil à 4,20 Gio dans l'annonce, les tests, le README et le plan (P5, AC-9).
+
 ## Récapitulatif des preuves
 
 | Critère | Tâches principales |
