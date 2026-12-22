@@ -50,6 +50,7 @@ def test_security_event_has_closed_field_list(caplog: pytest.LogCaptureFixture) 
         "session_rejected",
         "organization_access_denied",
         "knowledge_base_access_denied",  # spec 004 (R19)
+        "configured_agent_access_denied",  # spec 009
         *DRIVE_SECURITY_EVENTS,  # spec 006 (FR-56)
     }
     assert set(get_args(LoginFailureReason)) == {

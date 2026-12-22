@@ -52,6 +52,9 @@ USER_PERMISSIONS = {
 # Permissions inside a knowledge base (spec 004, plan « Permissions de base (FR-5) »).
 KB_PERMISSIONS = {"kb:read", "kb:write", "kb:manage"}
 
+# Actions on a configured agent (spec 009, plan « Actions sur un agent »).
+AGENT_ACTIONS = {"agent:run", "agent:manage", "agent:delete", "agent:assign_owner"}
+
 # Plan, « Rôles → permissions » (spec 001), extended by the plan of spec 003 (« Autorisation »):
 # `models:read` and `models:manage` for Owner and Admin only; `agents:use` unchanged. Spec 004
 # (FR-65): `knowledge_bases:use` for Owner, Admin and Member; `knowledge_bases:administer` for
@@ -152,7 +155,10 @@ def test_no_permission_spans_organizations() -> None:
     assert set(authz.ORGANIZATION_PERMISSIONS) == ORG_PERMISSIONS
     assert set(authz.USER_PERMISSIONS) == USER_PERMISSIONS
     assert set(authz.KNOWLEDGE_BASE_PERMISSIONS) == KB_PERMISSIONS
-    assert set(authz.ALL_PERMISSIONS) == ORG_PERMISSIONS | USER_PERMISSIONS | KB_PERMISSIONS
+    assert set(authz.AGENT_ACTIONS) == AGENT_ACTIONS
+    assert set(authz.ALL_PERMISSIONS) == (
+        ORG_PERMISSIONS | USER_PERMISSIONS | KB_PERMISSIONS | AGENT_ACTIONS
+    )
     # Organization permissions are only ever obtained through a membership (a role)...
     granted_by_roles = set().union(*authz.ROLE_PERMISSIONS.values())
     assert granted_by_roles == ORG_PERMISSIONS
@@ -162,6 +168,8 @@ def test_no_permission_spans_organizations() -> None:
     # ...and what any signed-in user gets reads or writes no organization's data.
     assert not set(authz.USER_PERMISSIONS) & ORG_PERMISSIONS
     assert not KB_PERMISSIONS & (ORG_PERMISSIONS | USER_PERMISSIONS)
+    # ...and the actions on an agent only through `agent_actions`, never through a role.
+    assert not AGENT_ACTIONS & (ORG_PERMISSIONS | USER_PERMISSIONS | KB_PERMISSIONS)
     for perm in authz.ALL_PERMISSIONS:
         assert not {"*", "all", "any", "platform", "superadmin"} & set(perm.split(":"))
 

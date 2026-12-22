@@ -39,6 +39,9 @@ SecurityEventName = Literal[
     # organization is not a member of (all answered 404); an Owner or Admin who is not a member is
     # refused in the organization's audit log instead (FR-13).
     "knowledge_base_access_denied",
+    # Spec 009: an agent that does not exist, of another organization, or not shared with the user
+    # (all answered 404).
+    "configured_agent_access_denied",
     # Spec 006 (FR-56, plan « Journaux »): the Drive connection, a datum of the person, belongs to
     # no organization. Never a token, an authorization code nor a `state` (closed fields).
     "drive_connected",
@@ -77,6 +80,7 @@ _WARNINGS: Final = frozenset(
         "session_rejected",
         "organization_access_denied",
         "knowledge_base_access_denied",
+        "configured_agent_access_denied",
         "drive_revocation_failed",
         "drive_wrong_account",
         "drive_connect_denied",

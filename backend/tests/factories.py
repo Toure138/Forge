@@ -65,6 +65,9 @@ audited.
 
 Every `client_as` application talks to the fake Drive (which hands sign-in requests to the fake
 Google).
+
+Spec 009: `world.agent(owner, kbs, shared_with=…, shared_with_organization=…)` writes a configured
+agent, whatever the rights of its owner; `world.agent_row(agent)` reads it back.
 """
 
 import asyncio
@@ -185,6 +188,15 @@ class KnowledgeBase:
     name: str
     level: str
     created_by: uuid.UUID  # its first member: the default uploader of its documents
+
+
+@dataclass(frozen=True)
+class Agent:
+    """A configured agent of the test world (spec 009, `world.agent`)."""
+
+    id: uuid.UUID
+    organization_id: uuid.UUID
+    name: str
 
 
 @dataclass(frozen=True)
@@ -734,6 +746,79 @@ class World:
             "updated_at": self.now,
         }
         self._write(kb.organization_id, "knowledge_base_members", row)
+
+    # --- configured agents (spec 009) ---
+
+    def agent(
+        self,
+        owner: Person | None,
+        kbs: Sequence[KnowledgeBase],
+        *,
+        name: str = "Juridique",
+        description: str = "",
+        instructions: str = "",
+        default_model_id: str | None = None,
+        shared_with: Sequence[Person] = (),
+        shared_with_organization: bool = False,
+        org: uuid.UUID | None = None,
+    ) -> Agent:
+        """An agent of `owner` (None: ownerless) plugged into `kbs`, shared by name with
+        `shared_with`, as `forge_app` under the organization's context (`org`, by default that of
+        its bases), in one transaction. Nothing is checked nor audited."""
+        org = org or kbs[0].organization_id
+        agent = Agent(uuid.uuid4(), org, name)
+        row = {
+            "id": agent.id,
+            "organization_id": org,
+            "owner_user_id": None if owner is None else owner.id,
+            "kind": "rag",
+            "name": name,
+            "description": description,
+            "instructions": instructions,
+            "default_model_id": default_model_id,
+            "shared_with_organization": shared_with_organization,
+            "created_at": self.now,
+            "updated_at": self.now,
+        }
+        link = {"organization_id": org, "agent_id": agent.id, "created_at": self.now}
+        with _transaction(self.conn):
+            set_context(self.conn, org=org)
+            insert(self.conn, "configured_agents", row)
+            for kb in kbs:
+                plug = link | {"knowledge_base_id": kb.id}
+                insert(self.conn, "configured_agent_knowledge_bases", plug)
+            for person in shared_with:
+                insert(self.conn, "configured_agent_shares", link | {"user_id": person.id})
+        return agent
+
+    def agent_row(self, agent: Agent) -> dict[str, Any] | None:
+        """The row of `agent`, with its bases and the people it is shared with by name (`bases`,
+        `shares`: sets of ids); None once deleted."""
+        org = agent.organization_id
+        rows = self.query(
+            org,
+            "SELECT * FROM configured_agents WHERE organization_id = %s AND id = %s",
+            org,
+            agent.id,
+        )
+        if not rows:
+            return None
+        links = {
+            "bases": ("configured_agent_knowledge_bases", "knowledge_base_id"),
+            "shares": ("configured_agent_shares", "user_id"),
+        }
+        return rows[0] | {
+            key: {
+                row[column]
+                for row in self.query(
+                    org,
+                    f"SELECT {column} FROM {table} WHERE organization_id = %s AND agent_id = %s",
+                    org,
+                    agent.id,
+                )
+            }
+            for key, (table, column) in links.items()
+        }
 
     def document(
         self,

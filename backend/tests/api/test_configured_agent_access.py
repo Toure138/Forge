@@ -1,0 +1,217 @@
+"""Who may do what with a configured agent (spec 009, T009; plan « Actions sur un agent »): every
+scope, person and action, and the answers for an agent one may not see. T013 adds « interroger »,
+T018 the Guest an agent is shared with by name.
+"""
+
+import logging
+import uuid
+from collections.abc import Callable
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.auth.dependencies import Principal
+from app.core.authz import OrgContext, Role, permissions_for
+from app.core.errors import ApiError
+from app.db import tables
+from app.services import configured_agents
+from tests.api.test_configured_agents import AGENT_NOT_FOUND, AGENTS, body
+from tests.api.test_require_kb import PERMISSION_DENIED, security_events, snapshot
+from tests.conftest import RequestDbFactory
+from tests.factories import Agent, Person, World
+
+# action -> (permission checked, request on the agent's path)
+Action = Callable[[TestClient, str, World], httpx.Response]
+ACTIONS: dict[str, tuple[str, Action]] = {
+    "read": ("agent:manage", lambda c, path, _: c.get(path)),
+    "change": ("agent:manage", lambda c, path, _: c.patch(path, json={"name": "Autre"})),
+    "share": (
+        "agent:manage",
+        lambda c, path, w: c.post(f"{path}/shares", json={"email": w.alice.email}),
+    ),
+    "unshare": ("agent:manage", lambda c, path, w: c.delete(f"{path}/shares/{w.dave.id}")),
+    "delete": ("agent:delete", lambda c, path, _: c.delete(path)),
+    "assign": (
+        "agent:assign_owner",
+        lambda c, path, w: c.put(f"{path}/owner", json={"user_id": str(w.eve.id)}),
+    ),
+}
+MANAGE = {"read", "change", "share", "unshare"}
+ADMINISTER = {"delete", "assign"}
+
+# FR-5, FR-6, FR-15, FR-16, written out: (scope, person) -> (finds it in their list, may do). The
+# agent is Carole's. Eve and Dave are named in the last two scopes, Hugo (a Member), Bob and Alice
+# never are. Dave is a Guest: being named opens nothing to him before T018.
+EXPECTED: dict[tuple[str, str], tuple[bool, set[str]]] = {
+    ("private", "carole"): (True, MANAGE | {"delete"}),
+    ("private", "eve"): (False, set()),
+    ("private", "hugo"): (False, set()),
+    ("private", "bob"): (False, ADMINISTER),
+    ("private", "alice"): (False, ADMINISTER),
+    ("private", "dave"): (False, set()),
+    ("people", "carole"): (True, MANAGE | {"delete"}),
+    ("people", "eve"): (True, set()),
+    ("people", "hugo"): (False, set()),
+    ("people", "bob"): (False, ADMINISTER),
+    ("people", "alice"): (False, ADMINISTER),
+    ("people", "dave"): (False, set()),
+    ("organization", "carole"): (True, MANAGE | {"delete"}),
+    ("organization", "eve"): (True, set()),
+    ("organization", "hugo"): (True, set()),
+    ("organization", "bob"): (True, ADMINISTER),
+    ("organization", "alice"): (True, ADMINISTER),
+    ("organization", "dave"): (False, set()),
+}
+
+
+@pytest.mark.parametrize(("scope", "key"), EXPECTED, ids=["-".join(case) for case in EXPECTED])
+def test_scope_person_action_matrix(kb_world: World, scope: str, key: str) -> None:
+    """AC-4: each action on an agent of its own. Refused, it changes nothing: 403, audited, for a
+    person who may run the agent and for the Guest; the 404 of a missing agent for anyone else."""
+    world = kb_world
+    world.add_member(
+        world.acme, world.add_person("hugo", "Hugo Faure", "hugo@acme.example"), "member"
+    )
+    person = world.people[key]
+    client = world.client_as(person, world.acme)
+    listed, allowed = EXPECTED[scope, key]
+    guest = key == "dave"
+
+    def agent() -> Agent:
+        return world.agent(
+            world.carole,
+            [world.contrats],
+            shared_with=[] if scope == "private" else [world.eve, world.dave],
+            shared_with_organization=scope == "organization",
+        )
+
+    mine = client.get(AGENTS)
+    found = agent()
+    if guest:
+        assert (mine.status_code, mine.json()) == (403, PERMISSION_DENIED)
+    else:
+        assert [a["id"] for a in client.get(AGENTS).json()] == ([str(found.id)] if listed else [])
+
+    for action, (permission, call) in ACTIONS.items():
+        target = agent()
+        row, entries = world.agent_row(target), len(world.audit(world.acme))
+        answer = call(client, f"{AGENTS}/{target.id}", world)
+        if action in allowed:
+            nobody_named = scope == "private" and action == "unshare"
+            assert answer.is_success or (nobody_named and "share_not_found" in answer.text), action
+            continue
+        assert world.agent_row(target) == row, action
+        denials = [
+            (e["action"], e["target_id"], e["details"]) for e in world.audit(world.acme)[entries:]
+        ]
+        if guest:
+            door = {"permission": "configured_agents:use"}
+            assert (answer.status_code, answer.json()) == (403, PERMISSION_DENIED), action
+            assert denials == [("permission.denied", str(world.acme), door)]
+        elif listed:
+            assert (answer.status_code, answer.json()) == (403, PERMISSION_DENIED), action
+            assert denials == [
+                ("permission.denied", str(target.id), {"permission": permission}),
+            ]
+        else:
+            assert (answer.status_code, answer.json()) == (404, AGENT_NOT_FOUND), action
+            assert denials == []
+
+
+def test_guest_who_still_owns_an_agent_is_stopped_at_the_door(kb_world: World) -> None:
+    """`agent_actions` leaves an owner `agent:run` and `agent:delete` whatever their role. Were a
+    Guest ever left as the owner of an agent (`release_person` prevents it), step 1 of
+    `require_agent` would still refuse every action, before the agent is read."""
+    world = kb_world
+    agent = world.agent(world.dave, [world.contrats])
+    row = world.agent_row(agent)
+    dave = world.client_as(world.dave, world.acme)
+
+    answers = [call(dave, f"{AGENTS}/{agent.id}", world) for _, call in ACTIONS.values()]
+    answers += [dave.get(AGENTS), dave.post(AGENTS, json=body(world.contrats))]
+
+    assert [(a.status_code, a.json()) for a in answers] == [(403, PERMISSION_DENIED)] * 8
+    assert world.agent_row(agent) == row
+
+
+@pytest.mark.parametrize("key", ["eve", "bob"], ids=["member", "admin"])
+def test_foreign_and_private_agents_look_missing(
+    kb_world: World, caplog: pytest.LogCaptureFixture, key: str
+) -> None:
+    """AC-6 (FR-9, FR-21): for every action, Gina's agent in Globex, shared there with everyone, and
+    for Eve the private agent of Alice, answer exactly as an agent that does not exist; the platform
+    log tells them apart no more, and nothing is audited nor changed. Bob, an Admin, administers
+    Alice's agent: Globex's looks missing to him too."""
+    world = kb_world
+    person = world.people[key]
+    foreign = world.agent(world.gina, [world.ventes], shared_with_organization=True)
+    private = world.agent(world.alice, [world.contrats, world.rh])
+    hidden = [foreign, private] if key == "eve" else [foreign]
+    state = [world.agent_row(agent) for agent in hidden]
+    audits = world.audit(world.acme), world.audit(world.globex)
+    client = world.client_as(person, world.acme)
+
+    for action, (_, call) in ACTIONS.items():
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="forge.security"):
+            missing = call(client, f"{AGENTS}/{uuid.uuid4()}", world)
+            answers = [call(client, f"{AGENTS}/{agent.id}", world) for agent in hidden]
+        assert (missing.status_code, missing.json()) == (404, AGENT_NOT_FOUND), action
+        assert all(snapshot(answer) == snapshot(missing) for answer in answers), action
+        assert security_events(caplog) == [
+            {
+                "name": "configured_agent_access_denied",
+                "user_id": str(person.id),
+                "organization_id": str(world.acme),
+                "reason": None,
+            }
+        ] * (1 + len(hidden))
+
+    assert client.get(AGENTS).json() == []
+    assert [world.agent_row(agent) for agent in hidden] == state
+    assert (world.audit(world.acme), world.audit(world.globex)) == audits
+
+
+def org_context(person: Person, organization_id: uuid.UUID) -> OrgContext:
+    """The context `require` would give `person`, an Owner of the organization."""
+    principal = Principal(
+        user_id=person.id,
+        email=person.email,
+        email_normalized=person.email,
+        name=person.name,
+        picture_url=None,
+        csrf_token=person.csrf_token,
+        session_token_hash=b"",
+    )
+    return OrgContext(principal, organization_id, "?", Role.OWNER, permissions_for(Role.OWNER))
+
+
+async def test_queries_filter_the_organization_explicitly(
+    kb_world: World, request_db_factory: RequestDbFactory
+) -> None:
+    """Constitution X: under Acme's RLS context, where Alice's agent is visible, a request on
+    Globex finds neither the agent nor a person of Acme: each query filters by itself."""
+    world = kb_world
+    agent = world.agent(world.alice, [world.contrats], shared_with=[world.eve])
+    here, crossed = (org_context(world.alice, org) for org in (world.acme, world.globex))
+    async with request_db_factory() as db:
+        await db.set_user(world.alice.id, world.alice.email)
+        await db.set_organization(world.acme)
+        assert (await configured_agents.get(db, here, agent.id)).name == agent.name
+        for ctx, count in ((here, 1), (crossed, 0)):
+            organization_id = ctx.organization_id
+            bases = await configured_agents._knowledge_bases(db, ctx, [agent.id])
+            who = tables.users.c.id == world.eve.id
+            person = await configured_agents._lock_eligible(db, organization_id, who, "agents:use")
+            assert len(await configured_agents.list_mine(db, ctx)) == count
+            assert len(await configured_agents.admin_list(db, organization_id)) == count
+            assert len(await configured_agents._shares(db, organization_id, agent.id)) == count
+            assert len(bases[agent.id]) == count
+            assert (person is not None) == bool(count)
+        for read in (
+            configured_agents.get(db, crossed, agent.id),
+            configured_agents.authorize(db, crossed, agent.id, "agent:manage", now=world.now),
+        ):
+            with pytest.raises(ApiError, match="agent_not_found"):
+                await read

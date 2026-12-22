@@ -19,6 +19,8 @@ reading of the base and of the user's base role is in `app/services/knowledge_ba
 
 Spec 009 adds the rights on a configured agent (ADR-0012): `agent_actions` is the only place that
 derives them, from the permissions, the ownership and the shares. They never give a right on a base.
+`require_agent(action)` is the single gate of the routes of an agent (declares `agent:*`; the
+reading of the agent is in `app/services/configured_agents.py`).
 """
 
 from collections.abc import Callable, Set
@@ -95,7 +97,16 @@ KnowledgeBasePermission = Literal[
     "kb:manage",  # manage the members, rename, change the level, delete the base
 ]
 
-Permission = Literal[UserPermission, OrganizationPermission, KnowledgeBasePermission]
+# What a person may do with one configured agent (spec 009, plan « Actions sur un agent »): derived
+# by `agent_actions`, never granted by a role.
+AgentAction = Literal[
+    "agent:run",  # question it, with one's own rights on its bases
+    "agent:manage",  # read its instructions, change it, share it
+    "agent:delete",
+    "agent:assign_owner",
+]
+
+Permission = Literal[UserPermission, OrganizationPermission, KnowledgeBasePermission, AgentAction]
 
 USER_PERMISSIONS: Final[frozenset[UserPermission]] = frozenset(get_args(UserPermission))
 ORGANIZATION_PERMISSIONS: Final[frozenset[OrganizationPermission]] = frozenset(
@@ -104,8 +115,9 @@ ORGANIZATION_PERMISSIONS: Final[frozenset[OrganizationPermission]] = frozenset(
 KNOWLEDGE_BASE_PERMISSIONS: Final[frozenset[KnowledgeBasePermission]] = frozenset(
     get_args(KnowledgeBasePermission)
 )
+AGENT_ACTIONS: Final[frozenset[AgentAction]] = frozenset(get_args(AgentAction))
 ALL_PERMISSIONS: Final[frozenset[Permission]] = (
-    USER_PERMISSIONS | ORGANIZATION_PERMISSIONS | KNOWLEDGE_BASE_PERMISSIONS
+    USER_PERMISSIONS | ORGANIZATION_PERMISSIONS | KNOWLEDGE_BASE_PERMISSIONS | AGENT_ACTIONS
 )
 
 # Role -> permissions (plan, « Rôles → permissions »). Read at each call by `permissions_for`:
@@ -197,14 +209,6 @@ KB_DESIGNATED_ROLE: Final = KnowledgeBaseRole.OWNER
 KB_CREATOR_ROLE: Final = KnowledgeBaseRole.OWNER
 
 KbMemberAction = Literal["add", "change_role", "remove"]
-
-# What a person may do with one configured agent (spec 009, plan « Actions sur un agent »).
-AgentAction = Literal[
-    "agent:run",  # question it, with one's own rights on its bases
-    "agent:manage",  # read its instructions, change it, share it
-    "agent:delete",
-    "agent:assign_owner",
-]
 
 # Route names (FastAPI operation names) exempted from authentication: the ONLY exemption list.
 PUBLIC_ROUTES: Final[frozenset[str]] = frozenset({"health", "auth_login", "auth_callback"})
@@ -573,6 +577,60 @@ def require_kb(permission: KnowledgeBasePermission, *, administer: bool = False)
     )
     setattr(check, KB_ADMINISTER_ATTRIBUTE, administer)
     return Depends(declare_permission(check, permission))
+
+
+# --- configured agents (spec 009) ---
+
+
+@dataclass(frozen=True)
+class AgentContext:
+    """The configured agent of a request (path `{agent_id}`), as `require_agent` let the user in."""
+
+    org: OrgContext
+    agent_id: UUID
+    is_owner: bool
+    actions: frozenset[AgentAction]
+
+
+def agent_not_found() -> ApiError:
+    """Same answer for an agent that does not exist, of another organization, or not shared with
+    the user (FR-9, AC-6)."""
+    return ApiError(404, "agent_not_found", "Agent not found.")
+
+
+def require_agent(action: AgentAction) -> Any:
+    """Route dependency for an action on the agent of the path (`{agent_id}`), the single gate of
+    the routes of a configured agent (plan « Permissions »):
+
+    1. session, CSRF, active organization and `configured_agents:use` (`require`: 403
+       `permission_denied`, audited). An owner or a person named in a share who lost that
+       permission stops here, whatever `agent_actions` would say;
+    2. the agent, filtered on the organization AND by RLS, with the user's share;
+    3. `action` among the user's actions on it (`agent_actions`) -> access;
+    4. otherwise, a user who may run it -> 403 `permission_denied`, audited with the agent;
+    5. otherwise, or without such an agent -> 404 `agent_not_found`, on the platform log only
+       (`configured_agent_access_denied`): an administrator the agent is not shared with included.
+
+    Returns the `AgentContext`. Usage:
+    `ctx: Annotated[AgentContext, require_agent("agent:manage")]`."""
+    if action not in AGENT_ACTIONS:
+        raise ValueError(f"{action!r} is not an action on a configured agent")
+    # `app.services.configured_agents` imports this module: imported here, once this one is loaded.
+    from app.services import configured_agents
+
+    organization_gate = require("configured_agents:use")
+
+    async def check(
+        request: Request,
+        agent_id: UUID,
+        ctx: Annotated[OrgContext, organization_gate],
+        db: RequestDbDep,
+    ) -> AgentContext:
+        clock: Clock = request.app.state.clock
+        return await configured_agents.authorize(db, ctx, agent_id, action, now=clock.now())
+
+    check.__name__ = f"require_{action.replace(':', '_')}"
+    return Depends(declare_permission(check, action))
 
 
 def missing_role_permission(perms: Set[str], *roles: Role) -> OrganizationPermission | None:

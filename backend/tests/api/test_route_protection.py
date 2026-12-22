@@ -375,6 +375,65 @@ PERSONAL_DRIVE_ROUTES: dict[str, tuple[str, str, set[str]]] = {
 }
 
 
+# Spec 009 (plan « Contrat API »): the routes of the configured agents, completed by each task that
+# adds one. Every route of one agent goes through `require_agent`: `configured_agents:use`, then the
+# action on that agent.
+CONFIGURED_AGENT_ROUTES: dict[str, tuple[str, str, set[str]]] = {
+    "list_configured_agents": ("GET", "/api/configured-agents", {"configured_agents:use"}),
+    "create_configured_agent": ("POST", "/api/configured-agents", {"configured_agents:create"}),
+    "get_configured_agent": (
+        "GET",
+        "/api/configured-agents/{agent_id}",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "update_configured_agent": (
+        "PATCH",
+        "/api/configured-agents/{agent_id}",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "list_configured_agents_for_administration": (
+        "GET",
+        "/api/configured-agents/administration",
+        {"configured_agents:administer"},
+    ),
+    "delete_configured_agent": (
+        "DELETE",
+        "/api/configured-agents/{agent_id}",
+        {"configured_agents:use", "agent:delete"},
+    ),
+    "assign_configured_agent_owner": (
+        "PUT",
+        "/api/configured-agents/{agent_id}/owner",
+        {"configured_agents:use", "agent:assign_owner"},
+    ),
+    "share_configured_agent": (
+        "POST",
+        "/api/configured-agents/{agent_id}/shares",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "unshare_configured_agent": (
+        "DELETE",
+        "/api/configured-agents/{agent_id}/shares/{user_id}",
+        {"configured_agents:use", "agent:manage"},
+    ),
+}
+
+
+def test_configured_agent_routes_declare_expected_permissions() -> None:
+    """Spec 009 (FR-21): every route under `/configured-agents` exists and declares exactly its
+    permissions."""
+    routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
+    assert {
+        name
+        for name, route in routes.items()
+        if name is not None and route.path.startswith("/api/configured-agents")
+    } == set(CONFIGURED_AGENT_ROUTES)
+    for name, (method, path, permissions) in CONFIGURED_AGENT_ROUTES.items():
+        route = routes[name]
+        assert (set(route.methods), route.path) == ({method}, path), name
+        assert declared_permissions(route.dependant) == permissions, name
+
+
 def test_drive_routes_declare_expected_permissions() -> None:
     """AC-57 (FR-55): every route of the Drive connector exists and declares exactly its
     permission; those of a base are checked with the routes of the bases (below)."""
@@ -458,6 +517,13 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}"),
         ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/sync"),
         ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/takeover"),
+        # spec 009: configured agents, which name a model of the catalog and never change it
+        ("POST", "/api/configured-agents"),
+        ("PATCH", "/api/configured-agents/{agent_id}"),
+        ("DELETE", "/api/configured-agents/{agent_id}"),
+        ("PUT", "/api/configured-agents/{agent_id}/owner"),
+        ("POST", "/api/configured-agents/{agent_id}/shares"),
+        ("DELETE", "/api/configured-agents/{agent_id}/shares/{user_id}"),
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")
