@@ -1,12 +1,14 @@
 ---
 id: "010"
 title: Reclassement des passages de la recherche hybride
-status: in-progress
+status: done
 created: 2026-12-21
 owner: utilisateur
 ---
 
 # Spec 010 — Reclassement des passages de la recherche hybride
+
+**Décision de l'utilisateur du 22 décembre 2026** — spec close sans nouvelle campagne. Le reclassement reste une option désactivée par défaut, car il est trop lent sur le poste mesuré. AC-8 n'est pas satisfait : aucun gain de qualité n'est prouvé. Toute activation par défaut demandera une nouvelle mesure et une nouvelle décision. [Mesures](plan.md#mise-au-point-t003)
 
 **Décision du 21 décembre 2026** — après un premier report, l'utilisateur autorise l'ajout du reclassement comme option pour la recherche directe et le RAG. La recherche hybride de la 007 reste le réglage par défaut. La campagne de qualité est reportée. [Mesures et décision](plan.md#mise-à-disposition-facultative)
 

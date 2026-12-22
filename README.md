@@ -110,7 +110,7 @@ uv run python -m app.ingestion.rerank_service --check
 uv run python -m app.ingestion.rerank_service
 ```
 
-Le service lit les poids BAAI déjà installés et écoute sur `127.0.0.1:8002` (`RERANK_SERVICE_PORT`). `RERANK_TIMEOUT_SECONDS` fixe le délai par tentative. Sa valeur par défaut est 2 s. Sur le poste mesuré, les 60 lots de 50 candidats ont dépassé ce délai et sont revenus au classement hybride. Le même repli s'applique si le service est arrêté, occupé ou retourne des scores invalides. [Mesures de la spec 010](specs/010-reranking/plan.md#mesures-appariées-à-chaud-t002)
+Le service lit les poids BAAI déjà installés et écoute sur `127.0.0.1:8002` (`RERANK_SERVICE_PORT`). `RERANK_TIMEOUT_SECONDS` fixe le délai par tentative. Sa valeur par défaut est 2 s. Sur le poste mesuré, les 60 lots de 50 candidats ont dépassé ce délai et sont revenus au classement hybride. À 12 candidats et 8 s, 16 lots sur 60 seulement ont fini à temps : l'option reste désactivée par défaut (décision du 22 décembre 2026). Le même repli s'applique si le service est arrêté, occupé ou retourne des scores invalides. [Mesures de la spec 010](specs/010-reranking/plan.md#mesures-appariées-à-chaud-t002)
 
 La campagne de niveau 2 a également observé 65 replis sur 65 recherches de qualité et s'est arrêtée au contrôle de fidélité Drive. Le reclassement reste une option avec ce modèle et ce délai. [Revue de la campagne](specs/010-reranking/review.md)
 

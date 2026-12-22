@@ -1,5 +1,7 @@
 # Revue : spec 010
 
+> **Clôture, 22 décembre 2026.** Décision de l'utilisateur du 22 décembre 2026 : garder le reclassement désactivé et clore la spec sans nouvelle campagne. P1 à P3, P5 et P6 sont corrigés (T021 à T024) ; P4 est tranché (T003). AC-8 reste non satisfait. Le verdict ci-dessous date d'avant ces corrections, et aucune nouvelle revue n'a été faite.
+
 Date : 2026-12-22 · Commit `b08e28c` (`feat/011-contextualisation`) · `check.ps1` : vert (pytest 3863 réussis, 55 sautés ; vitest 509 réussis ; ruff, mypy, oxlint et tsc verts), résultat transmis par la session principale et non relancé pendant cette revue · Verdict : **CHANGEMENTS REQUIS**
 
 Revue du code et des tests avant une nouvelle campagne T019. Aucune campagne, aucun test et aucun modèle réel n'ont été lancés. Une simulation sans base, avec un calcul factice sur la boucle locale, a servi à vérifier P1 et P2. Les chiffres réels cités viennent de T002 et de la campagne interrompue du 21 décembre, dont le compte rendu est conservé [plus bas](#campagne-t019-du-21-décembre-2026).

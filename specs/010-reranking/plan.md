@@ -136,6 +136,15 @@ Depuis `backend/`, `python -m tests.evaluations.rerank_benchmark --real --candid
 
 Dans les rangs de la 007, tranche de mise au point uniquement, une fenêtre de 12 conserve au moins un passage attendu pour les **33 questions avec réponse sur 33**, contre 32 dans les huit premiers. Sur les 30 questions retenues par le banc, elle en conserve 30 contre 29 dans les huit premiers. Une fenêtre de 20 ou 50 donne la même couverture de la première source attendue sur cet échantillon. Q034 a son premier passage attendu au rang 9. Cela justifie de mesurer le profil de 12 candidats en premier. [Résumé de référence hybride](../../backend/tests/evaluations/reports/20261221-0319-n2-6036efc2/summary.md)
 
+**Mesures du 22 décembre 2026, 12 candidats et 8 s.** Même poste, 30 paires par périmètre après échauffement, les deux modèles chargés.
+
+| Périmètre | Hybride médiane | Hybride p95 | Tentative médiane | Tentative p95 | Lots complets dans le délai |
+|---|---:|---:|---:|---:|---:|
+| Sans Drive | 384,6 ms | 477,4 ms | 8 358,5 ms | 8 450,6 ms | 7/30 |
+| Avec Drive simulé | 404,7 ms | 489,1 ms | 8 408,0 ms | 8 507,8 ms | 9/30 |
+
+Au total, **16 lots sur 60** finissent à temps (27 %) ; les 44 autres reviennent à l'ordre hybride après environ 8 s d'attente. Le minimum est de **1,83 Gio libres**. Le banc a besoin d'environ 7 Gio libres avant chargement : bge-m3 en prend 2,6 à 2,8, et le seuil de 4,20 Gio est vérifié une seconde fois ensuite. Les profils 12 candidats et 2 s, puis 20 candidats et 8 s, n'ont pas été lancés : ils laissent moins de temps par passage que celui-ci. Le choix du budget revient à l'utilisateur.
+
 ### Mise à disposition facultative
 
 Après le report initial, l'utilisateur a demandé d'ajouter le reclassement en différant la campagne de mesure complète. Le mode facultatif réutilise BAAI, déjà installé, avec une fenêtre de 50 candidats, 512 tokens par paire, des micro-lots de quatre et un délai configurable de 2 s par défaut. L'opérateur peut le lancer avec `scripts/dev.ps1 -Rerank` ou démarrer le service séparément avec `RERANK_ENABLED`. L'option de campagne `--rerank` applique les réglages du reclasseur au diagnostic, à l'annonce et au rapport. [Activation dans le guide](../../README.md#reclassement-local-facultatif)

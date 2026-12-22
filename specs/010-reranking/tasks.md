@@ -1,6 +1,6 @@
 # Tâches de la spec 010 — Reclassement des passages
 
-**État** — ajout facultatif et recherche hybride par défaut. La première campagne réelle s'est interrompue au contrôle de fidélité Drive. Le budget et la validation complète restent ouverts. [Spec](spec.md) · [Revue de la campagne](review.md) · [ADR-0009](../../docs/adr/0009-reclassement-local-apres-controle-des-droits.md)
+**État** — close le 22 décembre 2026 par décision de l'utilisateur : ajout facultatif, désactivé par défaut. La campagne T019 est abandonnée, AC-8 n'est pas satisfait. [Spec](spec.md) · [Revue de la campagne](review.md) · [ADR-0009](../../docs/adr/0009-reclassement-local-apres-controle-des-droits.md)
 
 Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour la raison attendue, puis vérifier sa réussite. Les tests ordinaires utilisent des passages fictifs et un reclasseur factice. Les tâches sont ordonnées ci-dessous. Les suites qui utilisent la même base de test tournent l'une après l'autre.
 
@@ -8,7 +8,7 @@ Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour l
 
 - [x] **T001** `évaluations` — Mesurer la recherche hybride seule sur le poste cible, service d'embeddings actif. Utiliser le corpus fictif v3 et rejouer les vecteurs des passages. Chronométrer la recherche directe avec calcul des vecteurs de question, en séparant les cas avec et sans Drive simulé. **Preuve** — [médiane, p95, mémoire et conditions de mesure](plan.md#point-de-départ-mesuré-t001). **AC-9**.
 - [x] **T002** `évaluations` — Mesurer la pointe du reclasseur local à la révision retenue, après accord pour récupérer les poids. Utiliser les mêmes questions de mise au point et des passages fictifs, avec le service d'embeddings actif. **Preuve** — [pic au chargement et durée du lot de 50 candidats](plan.md#première-mesure-réelle-t002), [mesures à chaud et ressources restantes](plan.md#mesures-appariées-à-chaud-t002). **Dépend de T001. AC-9**.
-- [ ] **T003** `docs` — Fixer le budget et la fenêtre avant une éventuelle activation par défaut. [L'ajout facultatif est autorisé avec un délai provisoire configurable](plan.md#mise-à-disposition-facultative). **Preuve attendue** — budget mesuré et configuration validée. **Dépend de T002. AC-9**.
+- [x] **T003** `docs` — Fixer le budget et la fenêtre avant une éventuelle activation par défaut. [L'ajout facultatif est autorisé avec un délai provisoire configurable](plan.md#mise-à-disposition-facultative). **Preuve attendue** — budget mesuré et configuration validée. **Dépend de T002. AC-9**.
 
 ## Phase 1 — Calcul local et contrat du reclassement
 
@@ -36,8 +36,8 @@ Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour l
 
 ## Phase 4 — Mesure réelle et revue
 
-- [ ] **T019** `évaluations` — Après présentation de l'annonce et réception du code donné par l'utilisateur, lancer le niveau 2 sur `forge_eval`. Rejouer le classement et comparer les 65 questions à la 007 et les 60 questions communes à la référence. Vérifier le budget sur les requêtes appariées. **Preuve** — rapport versionné avec les trois seuils, le verdict sur la fuite et les contrôles structurels, la latence et la mémoire. **Dépend de T018 et de l'accord de campagne. AC-4, AC-8, AC-9**.
-- [ ] **T020** `docs` — Consigner les résultats, les régressions et les limites observées dans le suivi et l'ADR. Mettre à jour le guide opérateur et l'architecture sur le comportement mesuré. **Preuve** — revue des neuf critères et contrôles du projet. Si un seuil manque, le verdict le signale et la décision sur l'activation revient à l'utilisateur. **Dépend de T019. AC-1 à AC-9**.
+- **T019** `évaluations` — **Abandonnée (décision de l'utilisateur, 22 décembre 2026)**, non réalisée. Prévu : Après présentation de l'annonce et réception du code donné par l'utilisateur, lancer le niveau 2 sur `forge_eval`. Rejouer le classement et comparer les 65 questions à la 007 et les 60 questions communes à la référence. Vérifier le budget sur les requêtes appariées. **Preuve** — rapport versionné avec les trois seuils, le verdict sur la fuite et les contrôles structurels, la latence et la mémoire. **Dépend de T018 et de l'accord de campagne. AC-4, AC-8, AC-9**.
+- [x] **T020** `docs` — Consigner les résultats, les régressions et les limites observées dans le suivi et l'ADR. Mettre à jour le guide opérateur et l'architecture sur le comportement mesuré. **Preuve** — revue des neuf critères et contrôles du projet. Si un seuil manque, le verdict le signale et la décision sur l'activation revient à l'utilisateur. **Dépend de T019. AC-1 à AC-9**.
 
 ## Phase 5 — Corrections de la revue (review.md, validées par l'utilisateur le 2026-12-22)
 
@@ -87,3 +87,9 @@ Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour l
   - **T022** : repli du RAG testé en `invoke` et en `stream` pour les trois situations. Le modèle reçoit exactement les messages de la recherche hybride.
   - **T023** : la campagne enregistre les scores reçus par le RAG (`RecordingReranker`). Les passages donnés au reclasseur par l'agent doivent toujours être les candidats autorisés du diagnostic. À issue égale, l'ordre final est comparé ; sinon, l'ordre attendu est recalculé avec les scores du RAG, et la question est comptée dans `rerank/outcome_differs`. Le rejeu suit la même règle. Le service est attendu, 60 s au plus, avant chaque recherche. Gardes vues rouges par mutation : ordre du RAG ignoré, candidats non comparés, service occupé non attendu.
   - **T024** : pic de 3,20 Gio et seuil de 4,20 Gio, une seule constante pour l'annonce et le banc. Les codes de confirmation déjà annoncés ne valent plus.
+- **22 décembre 2026, T003, mesure réelle.** 12 candidats et 8 s : 16 lots sur 60 dans le délai, réponse en 8,4 s de médiane contre 0,4 s sans reclassement, 1,83 Gio libres au minimum. Deux essais précédents s'étaient arrêtés avant chargement, faute de mémoire. La case reste ouverte : le budget attend la décision de l'utilisateur. [Mesures](plan.md#mise-au-point-t003)
+- **22 décembre 2026, clôture** (décision de l'utilisateur).
+  - **T003** : aucun budget n'est tenu sur ce poste, à 50 candidats et 2 s comme à 12 candidats et 8 s. Le reclassement reste désactivé par défaut.
+  - **T019** : abandonnée. Avec ces mesures, une campagne observerait surtout la recherche hybride.
+  - **T020** : spec, revue, ADR-0009, README et architecture mis à jour.
+  - **Non prouvé** : AC-8 (gain de qualité) et la partie réelle d'AC-3 à AC-5. **P7 à P9** de la revue sont acceptés tant que l'option reste désactivée ; P8 (deux reclassements possibles par question depuis la 008) est à traiter avant toute activation.
