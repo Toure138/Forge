@@ -10,3 +10,24 @@ export function formatDateTime(iso: string): string {
 export function formatDate(iso: string): string {
   return DATE.format(new Date(iso))
 }
+
+const CALENDAR_DATE = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'UTC' })
+
+/** A date without time (`YYYY-MM-DD`): the same day in every time zone. */
+export function formatCalendarDate(date: string): string {
+  return CALENDAR_DATE.format(new Date(`${date}T00:00:00Z`))
+}
+
+const NUMBER = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 })
+const BYTE_UNITS = ['o', 'Ko', 'Mo', 'Go', 'To'] as const
+
+/** A size in bytes, in binary units with French symbols: « 512 o », « 2,3 Mo », « 10 Go ». */
+export function formatBytes(bytes: number): string {
+  let value = bytes
+  let unit = 0
+  while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  return `${NUMBER.format(value)} ${BYTE_UNITS[unit]}`
+}

@@ -1,22 +1,109 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiError, callsTo, json, mockFetch, noContent, sse } from '../test/fetch'
 import {
+  DRIVE_CONNECTED,
+  DRIVE_FILE,
+  DRIVE_FILE_ID,
+  DRIVE_FOLDER,
+  DRIVE_MOUNT,
+  driveFiles,
+  driveMounts,
+} from '../test/fixtures'
+import {
   ApiError,
+  DRIVE_AUTHORIZE_URL,
   LOGIN_URL,
+  type CatalogModel,
+  type Citation,
+  type CitationView,
+  type Document,
+  type DocumentPage,
+  type KnowledgeBaseAdminItem,
+  type KnowledgeBaseDetail,
+  type KnowledgeBaseMember,
+  type KnowledgeBaseSummary,
+  type ModelRef,
+  type OrganizationModels,
+  type RunResponse,
+  type SearchResults,
+  type StreamEvent,
+  addKnowledgeBaseMember,
+  changeKnowledgeBaseLevel,
+  changeKnowledgeBaseMemberRole,
+  createDriveMount,
+  createKnowledgeBase,
   createOrganization,
+  deleteDocument,
+  deleteDriveMount,
+  deleteKnowledgeBase,
+  disconnectDrive,
+  downloadOriginal,
   getActiveOrganization,
+  getDriveConnection,
+  getDriveLink,
+  getKnowledgeBase,
+  getOrganizationModels,
   getSession,
+  invokeAgent,
   leaveOrganization,
   listAuditEvents,
+  listDocuments,
+  listDriveFiles,
+  listDriveFolders,
+  listDriveMounts,
+  listKnowledgeBaseMembers,
+  listKnowledgeBases,
+  listKnowledgeBasesForAdministration,
   listMyOrganizations,
+  listUsableModels,
   logout,
+  openCitation,
+  removeKnowledgeBaseMember,
   removeMember,
+  renameKnowledgeBase,
+  searchKnowledgeBases,
   setCsrfToken,
   setOnUnauthenticated,
+  startDriveAuthorization,
   streamAgent,
+  syncDriveMount,
+  takeOverDriveMount,
+  updateOrganizationModels,
+  uploadDocument,
 } from './api'
 
 const ORG = '11111111-1111-4111-8111-111111111111'
+const OPUS: ModelRef = {
+  id: 'anthropic:claude-opus-5-5',
+  display_name: 'Claude Opus 5.5',
+  provider: 'anthropic',
+}
+const GEMINI: CatalogModel = {
+  id: 'google_genai:gemini-3.5-flash',
+  provider: 'google_genai',
+  display_name: 'Gemini 3.5 Flash',
+  description: 'Modèle rapide de Google.',
+  capabilities: ['reasoning', 'streaming', 'tools'],
+  context_window: 1_048_576,
+  pricing: 'unconfirmed',
+  cost: null,
+  data_destination: 'google',
+  status: 'available',
+}
+const RULES: OrganizationModels = {
+  models: [{ ...GEMINI, allowed: true, is_default: true, confidential: true }],
+  providers: [{ provider: 'google_genai', configured: true }],
+  default_model_id: GEMINI.id,
+}
+const DONE = 'event: done\ndata: {}\n\n'
+const metadata = (model: unknown = OPUS, threadId = 't-1') =>
+  `event: metadata\ndata: ${JSON.stringify({ thread_id: threadId, model })}\n\n`
+
+async function collect(stream: AsyncGenerator<StreamEvent>): Promise<StreamEvent[]> {
+  const events: StreamEvent[] = []
+  for await (const ev of stream) events.push(ev)
+  return events
+}
 
 afterEach(() => {
   setCsrfToken(null)
@@ -110,7 +197,7 @@ describe('api client', () => {
   it('streams typed agent events in the active organization', async () => {
     const spy = mockFetch({
       'POST /api/agents/assistant/stream': sse(
-        'event: metadata\ndata: {"thread_id":"t-1"}\n\n' +
+        metadata() +
           'event: token\ndata: {"text":"Bon"}\n\n' +
           'event: tool\ndata: {"name":"get_current_time","status":"start"}\n\n' +
           'event: surprise\ndata: {"x":1}\n\n' +
@@ -120,11 +207,10 @@ describe('api client', () => {
     })
     setCsrfToken('csrf-1')
 
-    const events = []
-    for await (const ev of streamAgent(ORG, 'assistant', 'Salut', 't-0')) events.push(ev)
+    const events = await collect(streamAgent(ORG, 'assistant', 'Salut', { threadId: 't-0' }))
 
     expect(events).toEqual([
-      { type: 'metadata', thread_id: 't-1' },
+      { type: 'metadata', thread_id: 't-1', model: OPUS },
       { type: 'token', text: 'Bon' },
       { type: 'tool', name: 'get_current_time', status: 'start' },
       { type: 'done' },
@@ -143,7 +229,709 @@ describe('api client', () => {
     await expect(stream.next()).rejects.toMatchObject({ status: 403, code: 'permission_denied' })
   })
 
+  it('listUsableModels calls GET /api/agents/{name}/models with X-Organization-Id', async () => {
+    const usable = { models: [GEMINI], default_model_id: null }
+    const spy = mockFetch({ 'GET /api/agents/my%20agent/models': json(usable) })
+
+    expect(await listUsableModels(ORG, 'my agent')).toEqual(usable)
+
+    const [call] = callsTo(spy, 'GET /api/agents/my%20agent/models')
+    expect(call.headers.get('X-Organization-Id')).toBe(ORG)
+  })
+
+  it('getOrganizationModels calls GET /api/organization/models', async () => {
+    const spy = mockFetch({ 'GET /api/organization/models': json(RULES) })
+
+    expect(await getOrganizationModels(ORG)).toEqual(RULES)
+
+    const [call] = callsTo(spy, 'GET /api/organization/models')
+    expect(call.headers.get('X-Organization-Id')).toBe(ORG)
+    expect(call.headers.has('X-CSRF-Token')).toBe(false)
+  })
+
+  it('updateOrganizationModels sends one PUT with CSRF and the full list', async () => {
+    const spy = mockFetch({ 'PUT /api/organization/models': json(RULES) })
+    setCsrfToken('csrf-1')
+    const ids = [OPUS.id, GEMINI.id]
+
+    expect(await updateOrganizationModels(ORG, ids, GEMINI.id, [GEMINI.id])).toEqual(RULES)
+
+    const puts = callsTo(spy, 'PUT /api/organization/models')
+    expect(puts).toHaveLength(1)
+    expect(puts[0].headers.get('X-Organization-Id')).toBe(ORG)
+    expect(puts[0].headers.get('X-CSRF-Token')).toBe('csrf-1')
+    // Spec 004 (FR-53, RP8): the models permitted for confidential bases, always sent.
+    expect(puts[0].body).toEqual({
+      allowed_model_ids: ids,
+      default_model_id: GEMINI.id,
+      confidential_model_ids: [GEMINI.id],
+    })
+  })
+
+  it('updateOrganizationModels throws the refusal code', async () => {
+    mockFetch({ 'PUT /api/organization/models': apiError(409, 'model_not_available') })
+
+    await expect(updateOrganizationModels(ORG, [GEMINI.id], GEMINI.id, [])).rejects.toMatchObject({
+      status: 409,
+      code: 'model_not_available',
+    })
+  })
+
+  it('streamAgent sends model_id only when given', async () => {
+    const spy = mockFetch({ 'POST /api/agents/assistant/stream': sse(metadata() + DONE) })
+
+    await collect(streamAgent(ORG, 'assistant', 'Un', { modelId: GEMINI.id }))
+    await collect(streamAgent(ORG, 'assistant', 'Deux', { threadId: 't-1' }))
+    await collect(streamAgent(ORG, 'assistant', 'Trois'))
+
+    expect(callsTo(spy, 'POST /api/agents/assistant/stream').map((c) => c.body)).toEqual([
+      { message: 'Un', model_id: GEMINI.id },
+      { message: 'Deux', thread_id: 't-1' },
+      { message: 'Trois' },
+    ])
+  })
+
+  it('metadata event carries the model', async () => {
+    const gemini: ModelRef = {
+      id: GEMINI.id,
+      display_name: 'Gemini 3.5 Flash',
+      provider: 'google_genai',
+    }
+    mockFetch({
+      'POST /api/agents/assistant/stream': sse(
+        metadata(gemini) +
+          // Malformed metadata (no model, unknown provider, missing name): ignored, never half-read.
+          'event: metadata\ndata: {"thread_id":"t-2"}\n\n' +
+          metadata({ ...gemini, provider: 'mistral' }, 't-3') +
+          metadata({ id: GEMINI.id, provider: 'google_genai' }, 't-4') +
+          DONE,
+      ),
+    })
+
+    const events = await collect(streamAgent(ORG, 'assistant', 'Salut'))
+
+    expect(events).toEqual([{ type: 'metadata', thread_id: 't-1', model: gemini }, { type: 'done' }])
+  })
+
+  it('unknown error code is read as agent_error', async () => {
+    mockFetch({
+      'POST /api/agents/assistant/stream': sse(
+        metadata() +
+          'event: error\ndata: {"code":"model_unavailable","message":"Unavailable."}\n\n' +
+          'event: error\ndata: {"code":"agent_error","message":"Agent error."}\n\n' +
+          'event: error\ndata: {"code":"quota_exceeded","message":"x"}\n\n' +
+          'event: error\ndata: {"message":"no code"}\n\n' +
+          DONE,
+      ),
+    })
+
+    const events = await collect(streamAgent(ORG, 'assistant', 'Salut'))
+
+    const codes = events.flatMap((e) => (e.type === 'error' ? [e.code] : []))
+    expect(codes).toEqual(['model_unavailable', 'agent_error', 'agent_error', 'agent_error'])
+  })
+
   it('LOGIN_URL is /api/auth/login', () => {
     expect(LOGIN_URL).toBe('/api/auth/login')
+  })
+})
+
+// --- Spec 004: knowledge bases, documents, search, citations ---------------------------------
+
+const KB = '22222222-2222-4222-8222-222222222222'
+const KB2 = '33333333-3333-4333-8333-333333333333'
+const DOC = '44444444-4444-4444-8444-444444444444'
+const USER = '55555555-5555-4555-8555-555555555555'
+const CONV = '66666666-6666-4666-8666-666666666666'
+const MSG = '77777777-7777-4777-8777-777777777777'
+const CHUNK = '88888888-8888-4888-8888-888888888888'
+
+const SUMMARY: KnowledgeBaseSummary = {
+  id: KB,
+  name: 'Contrats',
+  level: 'standard',
+  my_role: 'owner',
+  document_count: 3,
+}
+const DETAIL: KnowledgeBaseDetail = {
+  ...SUMMARY,
+  created_at: '2026-12-01T09:00:00Z',
+  permissions: ['kb:manage', 'kb:read', 'kb:write'],
+}
+const KB_MEMBER: KnowledgeBaseMember = {
+  user_id: USER,
+  name: 'Eve',
+  email: 'eve@acme.test',
+  role: 'reader',
+  added_as_admin_at: null,
+}
+const ADMIN_ITEM: KnowledgeBaseAdminItem = {
+  id: KB,
+  name: 'RH',
+  level: 'confidential',
+  members: [KB_MEMBER],
+  document_count: 2,
+  size_bytes: 2048,
+  created_at: '2026-12-01T09:00:00Z',
+  ownerless: false,
+  drive_mounts: { count: 0, statuses: { up_to_date: 0, syncing: 0, delayed: 0, suspended: 0 } },
+}
+const DOCUMENT: Document = {
+  id: DOC,
+  name: 'Contrat été.pdf',
+  media_type: 'pdf',
+  size_bytes: 1234,
+  status: 'pending',
+  error_reason: null,
+  page_count: null,
+  created_at: '2026-12-01T09:00:00Z',
+  indexed_at: null,
+  source: 'upload',
+}
+const PAGE: DocumentPage = {
+  items: [DOCUMENT],
+  next_before: 'cursor-2',
+  counts: { pending: 1, processing: 0, indexed: 2, error: 0 },
+}
+const CITATION: Citation = {
+  n: 1,
+  chunk_id: CHUNK,
+  document_id: DOC,
+  document_name: 'Contrat été.pdf',
+  knowledge_base_id: KB,
+  address: { location_kind: 'page', page_start: 4, page_end: 4, heading_path: ['Article 9'] },
+  text: 'Le contrat peut être résilié avec un préavis de trois mois.',
+  drive_path: null,
+}
+const HITS: SearchResults = {
+  hits: [
+    {
+      rank: 1,
+      score: 0.83,
+      chunk_id: CHUNK,
+      document_id: DOC,
+      document_name: 'Contrat été.pdf',
+      knowledge_base_id: KB,
+      address: CITATION.address,
+      text: CITATION.text,
+      embedding_model: 'bge-m3@abc',
+      drive_path: null,
+    },
+  ],
+  drive_notice: null,
+}
+const CITATION_PATH = `/api/conversations/${CONV}/messages/${MSG}/citations/2`
+
+interface RouteCase {
+  key: string
+  call: () => Promise<unknown>
+  answer: ReturnType<typeof json>
+  result: unknown
+  body?: unknown
+}
+
+describe('api client: knowledge bases (spec 004)', () => {
+  it('one function per route: method, path, X-Organization-Id and CSRF', async () => {
+    const base = `/api/knowledge-bases/${KB}`
+    const cases: RouteCase[] = [
+      {
+        key: 'GET /api/knowledge-bases',
+        call: () => listKnowledgeBases(ORG),
+        answer: json([SUMMARY]),
+        result: [SUMMARY],
+      },
+      {
+        key: 'POST /api/knowledge-bases',
+        call: () => createKnowledgeBase(ORG, 'Contrats', 'confidential'),
+        answer: json(DETAIL, 201),
+        result: DETAIL,
+        body: { name: 'Contrats', level: 'confidential' },
+      },
+      {
+        key: 'GET /api/knowledge-bases/administration',
+        call: () => listKnowledgeBasesForAdministration(ORG),
+        answer: json([ADMIN_ITEM]),
+        result: [ADMIN_ITEM],
+      },
+      {
+        key: 'POST /api/knowledge-bases/search',
+        call: () => searchKnowledgeBases(ORG, { query: 'préavis', knowledge_base_ids: [KB, KB2] }),
+        answer: json(HITS),
+        result: HITS,
+        body: { query: 'préavis', knowledge_base_ids: [KB, KB2] },
+      },
+      {
+        key: `GET ${base}`,
+        call: () => getKnowledgeBase(ORG, KB),
+        answer: json(DETAIL),
+        result: DETAIL,
+      },
+      {
+        key: `PATCH ${base}`,
+        call: () => renameKnowledgeBase(ORG, KB, 'Contrats 2026'),
+        answer: json({ ...DETAIL, name: 'Contrats 2026' }),
+        result: { ...DETAIL, name: 'Contrats 2026' },
+        body: { name: 'Contrats 2026' },
+      },
+      {
+        // An administrator who is not a member gets the administration view (FR-13).
+        key: `PUT ${base}/level`,
+        call: () => changeKnowledgeBaseLevel(ORG, KB, 'confidential'),
+        answer: json(ADMIN_ITEM),
+        result: ADMIN_ITEM,
+        body: { level: 'confidential' },
+      },
+      {
+        key: `DELETE ${base}`,
+        call: () => deleteKnowledgeBase(ORG, KB),
+        answer: noContent(),
+        result: undefined,
+      },
+      {
+        key: `GET ${base}/members`,
+        call: () => listKnowledgeBaseMembers(ORG, KB),
+        answer: json([KB_MEMBER]),
+        result: [KB_MEMBER],
+      },
+      {
+        key: `POST ${base}/members`,
+        call: () => addKnowledgeBaseMember(ORG, KB, 'eve@acme.test', 'reader'),
+        answer: json(KB_MEMBER, 201),
+        result: KB_MEMBER,
+        body: { email: 'eve@acme.test', role: 'reader' },
+      },
+      {
+        key: `PUT ${base}/members/${USER}`,
+        call: () => changeKnowledgeBaseMemberRole(ORG, KB, USER, 'editor'),
+        answer: json({ ...KB_MEMBER, role: 'editor' }),
+        result: { ...KB_MEMBER, role: 'editor' },
+        body: { role: 'editor' },
+      },
+      {
+        key: `DELETE ${base}/members/${USER}`,
+        call: () => removeKnowledgeBaseMember(ORG, KB, USER),
+        answer: noContent(),
+        result: undefined,
+      },
+      {
+        key: `GET ${base}/documents`,
+        call: () => listDocuments(ORG, KB),
+        answer: json(PAGE),
+        result: PAGE,
+      },
+      {
+        key: `DELETE ${base}/documents/${DOC}`,
+        call: () => deleteDocument(ORG, KB, DOC),
+        answer: noContent(),
+        result: undefined,
+      },
+      {
+        key: `GET ${CITATION_PATH}`,
+        call: () => openCitation(ORG, CONV, MSG, 2),
+        answer: json({ status: 'available', citation: CITATION }),
+        result: { status: 'available', citation: CITATION },
+      },
+    ]
+    const spy = mockFetch(Object.fromEntries(cases.map((c) => [c.key, c.answer])))
+    setCsrfToken('csrf-1')
+
+    for (const c of cases) {
+      expect(await c.call(), c.key).toEqual(c.result)
+      const sent = callsTo(spy, c.key)
+      expect(sent, c.key).toHaveLength(1)
+      const [call] = sent
+      expect(call.headers.get('X-Organization-Id'), c.key).toBe(ORG)
+      if (c.key.startsWith('GET ')) expect(call.headers.has('X-CSRF-Token'), c.key).toBe(false)
+      else expect(call.headers.get('X-CSRF-Token'), c.key).toBe('csrf-1')
+      expect(call.body, c.key).toEqual(c.body)
+      if (c.body !== undefined) {
+        expect(call.headers.get('Content-Type'), c.key).toBe('application/json')
+      }
+      expect([...call.query.keys()], c.key).toEqual([])
+    }
+    expect(spy).toHaveBeenCalledTimes(cases.length)
+  })
+
+  it('listDocuments passes the cursor and the page size', async () => {
+    const spy = mockFetch({ [`GET /api/knowledge-bases/${KB}/documents`]: json(PAGE) })
+
+    await listDocuments(ORG, KB, { before: 'cursor-2', limit: 20 })
+
+    const [call] = callsTo(spy, `GET /api/knowledge-bases/${KB}/documents`)
+    expect(Object.fromEntries(call.query)).toEqual({ before: 'cursor-2', limit: '20' })
+  })
+
+  it('searchKnowledgeBases sends the query in the body only, with the limit', async () => {
+    const spy = mockFetch({ 'POST /api/knowledge-bases/search': json(HITS) })
+
+    await searchKnowledgeBases(ORG, { query: 'préavis', knowledge_base_ids: [KB], limit: 5 })
+
+    const [call] = callsTo(spy, 'POST /api/knowledge-bases/search')
+    expect(call.body).toEqual({ query: 'préavis', knowledge_base_ids: [KB], limit: 5 })
+    // Never in the URL (nor in any access log).
+    expect(String(spy.mock.calls[0][0])).toBe('/api/knowledge-bases/search')
+  })
+
+  it('uploadDocument sends the raw file with its headers and the abort signal', async () => {
+    const key = `POST /api/knowledge-bases/${KB}/documents`
+    const spy = mockFetch({ [key]: json(DOCUMENT, 201) })
+    setCsrfToken('csrf-1')
+    const file = new File(['%PDF-1.7 contenu'], 'Contrat été #1 & 100%.pdf', {
+      type: 'application/pdf',
+    })
+    const controller = new AbortController()
+
+    expect(await uploadDocument(ORG, KB, file, 3, controller.signal)).toEqual(DOCUMENT)
+
+    const [call] = callsTo(spy, key)
+    expect(call.headers.get('Content-Type')).toBe('application/octet-stream')
+    expect(call.headers.get('X-File-Name')).toBe(encodeURIComponent('Contrat été #1 & 100%.pdf'))
+    expect(call.headers.get('X-File-Name')).toBe(
+      'Contrat%20%C3%A9t%C3%A9%20%231%20%26%20100%25.pdf',
+    )
+    expect(call.headers.get('X-Upload-Batch-Size')).toBe('3')
+    expect(call.headers.get('X-Organization-Id')).toBe(ORG)
+    expect(call.headers.get('X-CSRF-Token')).toBe('csrf-1')
+    expect(call.signal).toBe(controller.signal)
+    // The body is the File itself: never read, re-encoded nor wrapped in a form.
+    expect(spy.mock.calls[0][1]?.body).toBe(file)
+    expect([...call.query.keys()]).toEqual([])
+  })
+
+  it('uploadDocument lets an abort through, not as a network error', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(
+      new DOMException('The operation was aborted.', 'AbortError'),
+    )
+    const controller = new AbortController()
+    controller.abort()
+
+    const file = new File(['x'], 'a.txt')
+
+    const error = await uploadDocument(ORG, KB, file, 1, controller.signal).catch((e: unknown) => e)
+
+    expect(error).not.toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ name: 'AbortError' })
+  })
+
+  it('reads existing_document on a duplicate_content error, and only there', async () => {
+    const key = `POST /api/knowledge-bases/${KB}/documents`
+    mockFetch({
+      [key]: [
+        json(
+          {
+            code: 'duplicate_content',
+            message: 'Raw server message.',
+            existing_document: { id: DOC, name: 'Ancien <b>contrat</b>.pdf' },
+          },
+          409,
+        ),
+        // Never sent by the server on another code: not read there either.
+        json(
+          { code: 'duplicate_name', message: 'x', existing_document: { id: DOC, name: 'a.pdf' } },
+          409,
+        ),
+        json({ code: 'duplicate_content', message: 'x', existing_document: { id: 1 } }, 409),
+      ],
+    })
+    const file = new File(['x'], 'a.pdf')
+
+    const duplicate = await uploadDocument(ORG, KB, file, 1).catch((e: unknown) => e)
+    const sameName = await uploadDocument(ORG, KB, file, 1).catch((e: unknown) => e)
+    const malformed = await uploadDocument(ORG, KB, file, 1).catch((e: unknown) => e)
+
+    expect(duplicate).toBeInstanceOf(ApiError)
+    expect(duplicate).toMatchObject({
+      status: 409,
+      code: 'duplicate_content',
+      existingDocument: { id: DOC, name: 'Ancien <b>contrat</b>.pdf' },
+    })
+    expect(sameName).toMatchObject({ code: 'duplicate_name', existingDocument: null })
+    expect(malformed).toMatchObject({ code: 'duplicate_content', existingDocument: null })
+  })
+
+  it('downloadOriginal returns the original as a Blob', async () => {
+    const key = `GET /api/knowledge-bases/${KB}/documents/${DOC}/original`
+    const bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xff])
+    const spy = mockFetch({
+      [key]: () =>
+        new Response(bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Disposition': "attachment; filename*=UTF-8''Contrat%20%C3%A9t%C3%A9.pdf",
+          },
+        }),
+    })
+    setCsrfToken('csrf-1')
+
+    const blob = await downloadOriginal(ORG, KB, DOC)
+
+    expect(blob.size).toBe(bytes.length)
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes)
+    const [call] = callsTo(spy, key)
+    expect(call.headers.get('X-Organization-Id')).toBe(ORG)
+    expect(call.headers.has('X-CSRF-Token')).toBe(false)
+  })
+
+  it('downloadOriginal throws the refusal code', async () => {
+    mockFetch({
+      [`GET /api/knowledge-bases/${KB}/documents/${DOC}/original`]: apiError(
+        404,
+        'document_not_found',
+      ),
+    })
+
+    await expect(downloadOriginal(ORG, KB, DOC)).rejects.toMatchObject({
+      status: 404,
+      code: 'document_not_found',
+    })
+  })
+
+  it('listUsableModels repeats knowledge_base_ids in the query', async () => {
+    const usable = {
+      models: [GEMINI],
+      default_model_id: null,
+      confidential_scope: true,
+      not_permitted_for_confidential: [],
+    }
+    const spy = mockFetch({
+      'GET /api/agents/rag/models': json(usable),
+      'GET /api/agents/assistant/models': json(usable),
+    })
+
+    expect(await listUsableModels(ORG, 'rag', [KB, KB2])).toEqual(usable)
+    await listUsableModels(ORG, 'assistant')
+
+    const [rag] = callsTo(spy, 'GET /api/agents/rag/models')
+    expect(rag.query.getAll('knowledge_base_ids')).toEqual([KB, KB2])
+    expect(rag.headers.get('X-Organization-Id')).toBe(ORG)
+    const [assistant] = callsTo(spy, 'GET /api/agents/assistant/models')
+    expect([...assistant.query.keys()]).toEqual([])
+  })
+
+  it('openCitation returns the view: available, document_deleted, access_removed', async () => {
+    const views: CitationView[] = [
+      { status: 'available', citation: CITATION },
+      { status: 'document_deleted', citation: null },
+      { status: 'access_removed', citation: null },
+    ]
+    const spy = mockFetch({ [`GET ${CITATION_PATH}`]: views.map((v) => json(v)) })
+
+    for (const view of views) expect(await openCitation(ORG, CONV, MSG, 2)).toEqual(view)
+
+    // Rights are checked again at EVERY opening (FR-49): one request each time, never cached.
+    expect(callsTo(spy, `GET ${CITATION_PATH}`)).toHaveLength(3)
+  })
+
+  it('openCitation throws 403 not_a_knowledge_base_member as ApiError, never a view', async () => {
+    mockFetch({ [`GET ${CITATION_PATH}`]: apiError(403, 'not_a_knowledge_base_member') })
+
+    const outcome = await openCitation(ORG, CONV, MSG, 2).then(
+      (view) => ({ resolved: view }),
+      (error: unknown) => ({ rejected: error }),
+    )
+
+    expect(outcome).not.toHaveProperty('resolved')
+    expect('rejected' in outcome && outcome.rejected).toBeInstanceOf(ApiError)
+    expect(outcome).toMatchObject({
+      rejected: { status: 403, code: 'not_a_knowledge_base_member' },
+    })
+  })
+
+  it('openCitation throws the 404 refusals', async () => {
+    mockFetch({
+      [`GET ${CITATION_PATH}`]: [
+        apiError(404, 'conversation_not_found'),
+        apiError(404, 'citation_not_found'),
+      ],
+    })
+
+    await expect(openCitation(ORG, CONV, MSG, 2)).rejects.toMatchObject({
+      code: 'conversation_not_found',
+    })
+    await expect(openCitation(ORG, CONV, MSG, 2)).rejects.toMatchObject({
+      code: 'citation_not_found',
+    })
+  })
+
+  it('streamAgent sends knowledge_base_ids only when given', async () => {
+    const spy = mockFetch({ 'POST /api/agents/rag/stream': sse(metadata() + DONE) })
+
+    await collect(streamAgent(ORG, 'rag', 'Préavis ?', { knowledgeBaseIds: [KB, KB2] }))
+    await collect(streamAgent(ORG, 'rag', 'Et ensuite ?', { threadId: 't-1' }))
+
+    expect(callsTo(spy, 'POST /api/agents/rag/stream').map((c) => c.body)).toEqual([
+      { message: 'Préavis ?', knowledge_base_ids: [KB, KB2] },
+      { message: 'Et ensuite ?', thread_id: 't-1' },
+    ])
+  })
+
+  it('invokeAgent posts the run and returns the RAG result', async () => {
+    const response: RunResponse = {
+      thread_id: CONV,
+      output: 'Trois mois [1].',
+      model: OPUS,
+      rag: {
+        outcome: 'answered',
+        citations: [CITATION],
+        partial_access: null,
+        message_id: MSG,
+        drive_notice: null,
+        searched_question: null,
+      },
+    }
+    const spy = mockFetch({ 'POST /api/agents/rag/invoke': json(response) })
+    setCsrfToken('csrf-1')
+
+    expect(
+      await invokeAgent(ORG, 'rag', 'Préavis ?', { knowledgeBaseIds: [KB], modelId: GEMINI.id }),
+    ).toEqual(response)
+
+    const [call] = callsTo(spy, 'POST /api/agents/rag/invoke')
+    expect(call.headers.get('X-Organization-Id')).toBe(ORG)
+    expect(call.headers.get('X-CSRF-Token')).toBe('csrf-1')
+    expect(call.body).toEqual({
+      message: 'Préavis ?',
+      model_id: GEMINI.id,
+      knowledge_base_ids: [KB],
+    })
+  })
+
+  it('throws the refusals of the RAG agent before the stream opens', async () => {
+    mockFetch({
+      'POST /api/agents/rag/stream': [
+        apiError(503, 'embedding_model_unavailable'),
+        apiError(409, 'conversation_knowledge_bases_fixed'),
+      ],
+    })
+
+    await expect(
+      streamAgent(ORG, 'rag', 'Q', { knowledgeBaseIds: [KB] }).next(),
+    ).rejects.toMatchObject({ status: 503, code: 'embedding_model_unavailable' })
+    await expect(
+      streamAgent(ORG, 'rag', 'Q', { threadId: 't-1', knowledgeBaseIds: [KB2] }).next(),
+    ).rejects.toMatchObject({ status: 409, code: 'conversation_knowledge_bases_fixed' })
+  })
+})
+
+describe('api client: Google Drive (spec 006)', () => {
+  const mounts = `/api/knowledge-bases/${KB}/drive-mounts`
+  const mount = `${mounts}/${DRIVE_MOUNT.id}`
+  const link = { status: 'available', file_id: DRIVE_FILE_ID }
+
+  it('one function per route of a base: method, path, X-Organization-Id and CSRF', async () => {
+    const cases: RouteCase[] = [
+      {
+        key: `GET ${mounts}`,
+        call: () => listDriveMounts(ORG, KB),
+        answer: json(driveMounts(DRIVE_MOUNT)),
+        result: driveMounts(DRIVE_MOUNT),
+      },
+      {
+        key: `POST ${mounts}`,
+        call: () => createDriveMount(ORG, KB, DRIVE_FOLDER.id),
+        answer: json(DRIVE_MOUNT, 201),
+        result: DRIVE_MOUNT,
+        body: { folder_id: DRIVE_FOLDER.id },
+      },
+      {
+        key: `DELETE ${mount}`,
+        call: () => deleteDriveMount(ORG, KB, DRIVE_MOUNT.id),
+        answer: noContent(),
+        result: undefined,
+      },
+      {
+        key: `POST ${mount}/sync`,
+        call: () => syncDriveMount(ORG, KB, DRIVE_MOUNT.id),
+        answer: json({ status: 'requested' }, 202),
+        result: { status: 'requested' },
+      },
+      {
+        key: `POST ${mount}/takeover`,
+        call: () => takeOverDriveMount(ORG, KB, DRIVE_MOUNT.id),
+        answer: json(DRIVE_MOUNT),
+        result: DRIVE_MOUNT,
+      },
+      {
+        key: `GET ${mount}/files`,
+        call: () => listDriveFiles(ORG, KB, DRIVE_MOUNT.id),
+        answer: json(driveFiles([DRIVE_FILE])),
+        result: driveFiles([DRIVE_FILE]),
+      },
+      {
+        key: `GET /api/knowledge-bases/${KB}/documents/${DOC}/drive-link`,
+        call: () => getDriveLink(ORG, KB, DOC),
+        answer: json(link),
+        result: link,
+      },
+    ]
+    const spy = mockFetch(Object.fromEntries(cases.map((c) => [c.key, c.answer])))
+    setCsrfToken('csrf-1')
+
+    for (const c of cases) {
+      expect(await c.call(), c.key).toEqual(c.result)
+      const [call] = callsTo(spy, c.key)
+      expect(call.headers.get('X-Organization-Id'), c.key).toBe(ORG)
+      expect(call.headers.get('X-CSRF-Token'), c.key).toBe(c.key.startsWith('GET ') ? null : 'csrf-1')
+      expect(call.body, c.key).toEqual(c.body)
+      expect([...call.query.keys()], c.key).toEqual([])
+    }
+    expect(spy).toHaveBeenCalledTimes(cases.length)
+
+    await listDriveFiles(ORG, KB, DRIVE_MOUNT.id, { offset: 20, limit: 20 })
+    expect(Object.fromEntries(callsTo(spy, `GET ${mount}/files`)[1].query)).toEqual({
+      offset: '20',
+      limit: '20',
+    })
+  })
+
+  it('my own connection and folders belong to no organization', async () => {
+    const spy = mockFetch({
+      'GET /api/drive/connection': json(DRIVE_CONNECTED),
+      'POST /api/drive/authorizations': noContent(),
+      'DELETE /api/drive/connection': noContent(),
+      'GET /api/drive/folders': json({ folders: [DRIVE_FOLDER] }),
+    })
+    setCsrfToken('csrf-1')
+
+    expect(await getDriveConnection()).toEqual(DRIVE_CONNECTED)
+    expect(await startDriveAuthorization()).toBeUndefined()
+    expect(await disconnectDrive()).toBeUndefined()
+    expect(await listDriveFolders('my_drive')).toEqual({ folders: [DRIVE_FOLDER] })
+    await listDriveFolders('folder', DRIVE_FOLDER.id)
+
+    for (const call of spy.mock.calls.map(([, init]) => new Headers(init?.headers))) {
+      expect(call.has('X-Organization-Id')).toBe(false)
+    }
+    for (const key of ['POST /api/drive/authorizations', 'DELETE /api/drive/connection']) {
+      expect(callsTo(spy, key)[0].headers.get('X-CSRF-Token')).toBe('csrf-1')
+    }
+    expect(
+      callsTo(spy, 'GET /api/drive/folders').map((c) => Object.fromEntries(c.query)),
+    ).toEqual([{ location: 'my_drive' }, { location: 'folder', id: DRIVE_FOLDER.id }])
+    // The browser navigates to this fixed address of Forge, never to one given by an answer.
+    expect(DRIVE_AUTHORIZE_URL).toBe('/api/drive/authorize')
+  })
+
+  it('ApiError reads reason and retryAfterSeconds, only when well formed', async () => {
+    const refusal = (body: object) => json({ message: 'Raw server message.', ...body }, 409)
+    mockFetch({
+      [`POST ${mount}/sync`]: [
+        refusal({ code: 'drive_mount_suspended', reason: 'holder_not_editor' }),
+        refusal({ code: 'drive_sync_too_soon', retry_after_seconds: 540 }),
+        refusal({ code: 'drive_sync_too_soon', retry_after_seconds: '540', reason: 7 }),
+        refusal({ code: 'drive_sync_too_soon', retry_after_seconds: -1 }),
+      ],
+    })
+    const refused = () => syncDriveMount(ORG, KB, DRIVE_MOUNT.id).catch((e: unknown) => e)
+
+    expect(await refused()).toMatchObject({
+      code: 'drive_mount_suspended',
+      reason: 'holder_not_editor',
+      retryAfterSeconds: null,
+    })
+    expect(await refused()).toMatchObject({ reason: null, retryAfterSeconds: 540 })
+    expect(await refused()).toMatchObject({ reason: null, retryAfterSeconds: null })
+    expect(await refused()).toMatchObject({ retryAfterSeconds: null })
   })
 })

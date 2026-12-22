@@ -14,7 +14,7 @@ from app.core import authz
 from tests.api.test_route_protection import NOT_YET_PROTECTED
 from tests.conftest import login
 from tests.fakes.google import FakeGoogle
-from tests.route_requests import UNSAFE_METHODS, api_routes, concrete_path, sample_body
+from tests.route_requests import UNSAFE_METHODS, api_routes, concrete_path, sample_request
 
 CSRF_FAILED = {"code": "csrf_failed", "message": "Invalid or missing CSRF token."}
 
@@ -63,9 +63,7 @@ def test_every_mutating_route_requires_csrf(
     if token == "wrong":
         headers["X-CSRF-Token"] = "not-the-session-token"
 
-    response = client.request(
-        method, concrete_path(route.path), headers=headers, json=sample_body(route)
-    )
+    response = client.request(method, concrete_path(route.path), **sample_request(route, headers))
 
     assert response.status_code == 403
     assert response.json() == CSRF_FAILED

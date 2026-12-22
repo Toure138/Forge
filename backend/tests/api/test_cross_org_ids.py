@@ -9,7 +9,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.factories import World
+from tests.factories import SeededFile, World
+from tests.fakes.drive import FakeDrive
 
 NOT_FOUND = {"code": "not_found", "message": "Not found."}
 
@@ -70,3 +71,61 @@ def test_foreign_ids_look_like_missing_ids(world: World, operation: str, actor: 
     assert snapshot(foreign) == snapshot(missing)
     assert globex_state(world) == globex_before
     assert world.audit(world.acme) == acme_audit_before
+
+
+# --- spec 006 ---
+
+# operation → (method, path after the base; `{id}`: the mount, or the document)
+DRIVE_OPERATIONS = {
+    "lire": ("GET", "/drive-mounts"),
+    "fichiers": ("GET", "/drive-mounts/{id}/files"),
+    "resynchroniser": ("POST", "/drive-mounts/{id}/sync"),
+    "reprendre": ("POST", "/drive-mounts/{id}/takeover"),
+    "debrancher": ("DELETE", "/drive-mounts/{id}"),
+    "lien": ("GET", "/documents/{id}/drive-link"),
+    "original": ("GET", "/documents/{id}/original"),
+    "supprimer": ("DELETE", "/documents/{id}"),
+}
+
+
+@pytest.mark.parametrize("operation", list(DRIVE_OPERATIONS))
+def test_drive_ids_of_another_org_look_nonexistent(
+    drive_world: World, fake_drive: FakeDrive, operation: str
+) -> None:
+    """AC-54 (FR-53): Gina, Owner of Globex and of « Ventes », connected, and to whom the very
+    file is shared in Drive, uses the identifiers of a mount and of a Drive document of Acme:
+    through her own base or through Acme's, the answer is that of random identifiers; nothing
+    changes, nothing is audited in Acme, and Google is asked nothing."""
+    world, item = drive_world, drive_world.drive.framework_contract
+    fake_drive.share(item.id, user=world.gina.email)
+    for person in (world.carole, world.gina):
+        world.connect_drive(person)
+    mount = world.mount(world.contrats, world.drive.shared_folder, world.carole)
+    (seeded,) = world.seed_drive_documents(mount, SeededFile(item.name, file=item))
+    method, suffix = DRIVE_OPERATIONS[operation]
+    target = seeded.document_id if "/documents/" in suffix else mount.id
+    rows = [
+        world.query(world.acme, f"SELECT * FROM {table} ORDER BY id")
+        for table in ("drive_mounts", "drive_items", "documents")
+    ]
+    audits = world.audit(world.acme), world.audit(world.globex)
+    fake_drive.clear_requests()
+    gina = world.client_as(world.gina, world.globex)
+
+    def call(base: uuid.UUID, identifier: uuid.UUID | None) -> httpx.Response:
+        path = f"/api/knowledge-bases/{base}{suffix.format(id=identifier)}"
+        return gina.request(method, path)
+
+    through_acme = call(world.contrats.id, target)
+    assert through_acme.status_code == 404
+    assert snapshot(through_acme) == snapshot(call(uuid.uuid4(), uuid.uuid4()))
+    if operation != "lire":  # no identifier but the base's
+        through_hers = call(world.ventes.id, target)
+        assert through_hers.status_code == 404
+        assert snapshot(through_hers) == snapshot(call(world.ventes.id, uuid.uuid4()))
+    assert rows == [
+        world.query(world.acme, f"SELECT * FROM {table} ORDER BY id")
+        for table in ("drive_mounts", "drive_items", "documents")
+    ]
+    assert (world.audit(world.acme), world.audit(world.globex)) == audits
+    assert fake_drive.requests == []

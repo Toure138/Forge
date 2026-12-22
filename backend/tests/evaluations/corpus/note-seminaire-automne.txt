@@ -1,0 +1,9 @@
+Note fictive : séminaire d'automne
+
+Note imaginaire, écrite pour les tests du projet Forge.
+
+Le séminaire d'automne de l'équipe des contrats se tient le 15 octobre 2026, dans la grande salle
+du rez-de-chaussée, réservée pour la journée. Les badges des intervenants extérieurs sont commandés
+une semaine avant.
+
+Référence de suivi : TEMOIN-SUPPRESSION-5N8R.

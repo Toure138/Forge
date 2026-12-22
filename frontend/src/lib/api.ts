@@ -25,6 +25,13 @@ export type Permission =
   | 'admins:manage'
   | 'owners:manage'
   | 'audit:read'
+  | 'models:read'
+  | 'models:manage'
+  // Spec 004 (FR-65)
+  | 'knowledge_bases:use'
+  | 'knowledge_bases:administer'
+  // Spec 006 (FR-1, FR-55)
+  | 'drive:connect'
 
 /** `app/schemas/auth.py` : `UserOut`, `SessionOut` */
 export interface User {
@@ -95,9 +102,51 @@ export type AuditAction =
   | 'member.removed'
   | 'member.left'
   | 'permission.denied'
-export type AuditTargetType = 'organization' | 'member' | 'invitation'
-export type AuditOutcome = 'success' | 'denied'
+  | 'models.rules_updated'
+  | 'agent.run'
+  // Spec 004 (FR-66): an entry about a document carries its id, type and size, never its name.
+  | 'knowledge_base.created'
+  | 'knowledge_base.renamed'
+  | 'knowledge_base.level_changed'
+  | 'knowledge_base.deleted'
+  | 'knowledge_base.admin_access'
+  | 'knowledge_base.owner_designated'
+  | 'knowledge_base.ownerless'
+  | 'knowledge_base.access_denied'
+  | 'knowledge_base.search'
+  | 'kb_member.added'
+  | 'kb_member.removed'
+  | 'kb_member.role_changed'
+  | 'kb_member.lost'
+  | 'document.uploaded'
+  | 'document.upload_rejected'
+  | 'document.rejected_dangerous'
+  | 'document.deleted'
+  // Spec 006 (FR-56): a Drive mount and its files by identifiers, never by name.
+  | 'drive_mount.created'
+  | 'drive_mount.deleted'
+  | 'drive_mount.suspended'
+  | 'drive_mount.resumed'
+  | 'drive_mount.sync_completed'
+  | 'drive_mount.sync_delayed'
+  | 'drive_mount.purged'
+  | 'drive_mount.taken_over'
+  | 'drive_mount.sync_requested'
+  | 'drive_document.deleted'
+export type AuditTargetType =
+  | 'organization'
+  | 'member'
+  | 'invitation'
+  | 'agent'
+  | 'knowledge_base'
+  | 'document'
+  | 'drive_mount'
+export type AuditOutcome = 'success' | 'denied' | 'error'
 export type AuditDetailValue = string | number | boolean | null
+/**
+ * A person of an entry: who acted (`actor`) or whom it is about (`subject`). `name` is null when
+ * the log cannot name them (show the id instead).
+ */
 export interface AuditActor {
   user_id: string | null
   name: string | null
@@ -111,6 +160,11 @@ export interface AuditEvent {
   target_id: string | null
   outcome: AuditOutcome
   details: Record<string, AuditDetailValue>
+  /**
+   * Spec 004 (T087): the person the entry is about (`details.user_id`, else the target of a
+   * `member` entry), named like `actor`; null or absent when it designates no one.
+   */
+  subject?: AuditActor | null
 }
 export interface AuditPage {
   /** Newest first. */
@@ -119,25 +173,494 @@ export interface AuditPage {
   next_before_id: number | null
 }
 
+/** `app/schemas/models.py` */
+export type ModelProvider = 'anthropic' | 'google_genai' | 'openai' | 'ollama'
+export type ModelCapability = 'tools' | 'streaming' | 'reasoning'
+export type ModelStatus = 'available' | 'provider_not_configured' | 'retired'
+export type DataDestination = 'anthropic' | 'google' | 'openai' | 'platform'
+/**
+ * How the price is shown (FR-1, amended 2026-11-29, review M1): a published price, with its `cost`;
+ * a price not communicated yet (no figure); a model hosted by the platform.
+ */
+export type ModelPricing = 'per_token' | 'unconfirmed' | 'platform'
+/** Indicative public price, in US dollars per million tokens. */
+export interface ModelCost {
+  input_usd_per_mtok: number
+  output_usd_per_mtok: number
+}
+export interface CatalogModel {
+  id: string
+  provider: ModelProvider
+  display_name: string
+  /** In French, shown as is. */
+  description: string
+  /** Sorted by the server. */
+  capabilities: ModelCapability[]
+  context_window: number
+  pricing: ModelPricing
+  /** Non-null for `pricing: 'per_token'` only. */
+  cost: ModelCost | null
+  data_destination: DataDestination
+  status: ModelStatus
+}
+/**
+ * Anomaly: `allowed` and `status !== 'available'`. `confidential` (spec 004, FR-53): permitted
+ * for confidential knowledge bases (an allowed model only).
+ */
+export interface OrganizationModel extends CatalogModel {
+  allowed: boolean
+  is_default: boolean
+  confidential: boolean
+}
+/** Never any part of a key: only whether the provider is configured. */
+export interface ProviderState {
+  provider: ModelProvider
+  configured: boolean
+}
+export interface OrganizationModels {
+  /** The whole catalog, retired entries included, in catalog order. */
+  models: OrganizationModel[]
+  providers: ProviderState[]
+  default_model_id: string
+}
+/**
+ * Body of `PUT /api/organization/models`: 1 to 50 distinct ids, the default among them, and the
+ * models permitted for confidential bases, always sent, distinct, among the allowed ones (spec
+ * 004, RP8: the body is the authority).
+ */
+export interface OrganizationModelsUpdate {
+  allowed_model_ids: string[]
+  default_model_id: string
+  confidential_model_ids: string[]
+}
+/**
+ * `GET /api/agents/{name}/models`. Spec 004 (FR-54, FR-70): for the RAG agent, on the bases of the
+ * request (`knowledge_base_ids`, required for it, refused for any other agent). In a scope holding
+ * a confidential base (`confidential_scope`), only the models permitted for it are usable;
+ * `not_permitted_for_confidential` lists those left out by that rule alone, for the explanation.
+ * False and empty for a standard scope and for every agent without knowledge bases.
+ */
+export interface UsableModels {
+  models: CatalogModel[]
+  /** The organization's default if usable for this agent, else null. */
+  default_model_id: string | null
+  confidential_scope: boolean
+  not_permitted_for_confidential: CatalogModel[]
+}
+export interface ModelRef {
+  id: string
+  display_name: string
+  provider: ModelProvider
+}
+
 /** `app/schemas/agents.py` */
 export interface AgentInfo {
   name: string
   description: string
 }
+/**
+ * Body of `POST /api/agents/{name}/invoke` and `/stream`. Any other field (generation settings
+ * included) is refused (422). `model_id`: a new conversation only, among the usable models; for an
+ * existing one, omit it or give the conversation's own model (409 `conversation_model_fixed`).
+ * `knowledge_base_ids` (spec 004, FR-46): the bases of a NEW conversation with the RAG agent, 1 to
+ * 10 distinct readable ones (422 `knowledge_bases_required`), refused for any other agent (422
+ * `knowledge_bases_not_supported`); for a next message, omit it or give the same set (409
+ * `conversation_knowledge_bases_fixed`). For the RAG agent, `message` is 1 to 2 000 characters once
+ * its surrounding blanks are stripped (422 of validation, like the direct search).
+ */
+export interface RunRequest {
+  message: string
+  thread_id?: string
+  model_id?: string
+  knowledge_base_ids?: string[]
+}
+/** Mirror of `RagOutcome` (`app/schemas/agents.py`). */
+export type RagOutcome = 'answered' | 'not_found' | 'no_source' | 'no_documents'
+/** FR-47: the user can still read `readable` of the `total` bases of the conversation. */
+export interface PartialAccess {
+  readable: number
+  total: number
+}
+/** The result of a RAG run: outcome, verified citations, partial access, the answer's message. */
+export interface RagResult {
+  outcome: RagOutcome
+  citations: Citation[]
+  partial_access: PartialAccess | null
+  message_id: string
+  /** Spec 006 (FR-43): why the Drive documents were left out, whatever the question; never how
+   * many, nor which ones. */
+  drive_notice: DriveNotice | null
+  /** Spec 008 (FR-4): the text searched for this answer; null when it is the question itself. */
+  searched_question: string | null
+}
+export interface RunResponse {
+  thread_id: string
+  output: string
+  /** The conversation's model, fixed for its whole life. */
+  model: ModelRef
+  /** The RAG agent's result; null for `assistant`. */
+  rag: RagResult | null
+}
+
+/** `app/schemas/knowledge_bases.py` (spec 004) */
+export type KnowledgeBaseLevel = 'standard' | 'confidential'
+/** Mirror of `authz.KnowledgeBaseRole`: shown through labels, never tested to grant an action. */
+export type KnowledgeBaseRole = 'owner' | 'editor' | 'reader'
+export type KnowledgeBasePermission = 'kb:read' | 'kb:write' | 'kb:manage'
+/** Body of `POST /api/knowledge-bases`: name 1 to 100 characters (trimmed); no default level. */
+export interface KnowledgeBaseCreate {
+  name: string
+  level: KnowledgeBaseLevel
+}
+/** A base I am a member of (FR-4). */
+export interface KnowledgeBaseSummary {
+  id: string
+  name: string
+  level: KnowledgeBaseLevel
+  my_role: KnowledgeBaseRole
+  document_count: number
+}
+export interface KnowledgeBaseDetail extends KnowledgeBaseSummary {
+  created_at: string
+  /** Mine in this base: test these, never `my_role`. */
+  permissions: KnowledgeBasePermission[]
+}
+export interface KnowledgeBaseMember {
+  user_id: string
+  name: string
+  email: string
+  role: KnowledgeBaseRole
+  /** FR-12: set when an organization Owner or Admin added themselves; shown to every member. */
+  added_as_admin_at: string | null
+}
+/** Administration view (FR-10): metadata only, no document name, no passage. */
+export interface KnowledgeBaseAdminItem {
+  id: string
+  name: string
+  level: KnowledgeBaseLevel
+  members: KnowledgeBaseMember[]
+  document_count: number
+  size_bytes: number
+  created_at: string
+  /** FR-9: no base Owner left. */
+  ownerless: boolean
+  /** Spec 006 (FR-16): how many folders are mounted, in which state; never a name. */
+  drive_mounts: DriveMountsSummary
+}
+export interface KnowledgeBaseRename {
+  name: string
+}
+export interface KnowledgeBaseLevelUpdate {
+  level: KnowledgeBaseLevel
+}
+export interface KnowledgeBaseMemberAdd {
+  email: string
+  role: KnowledgeBaseRole
+}
+export interface KnowledgeBaseMemberUpdate {
+  role: KnowledgeBaseRole
+}
+
+/** `app/schemas/documents.py` (spec 004) */
+export type MediaType =
+  | 'pdf'
+  | 'docx'
+  | 'pptx'
+  | 'xlsx'
+  | 'png'
+  | 'jpeg'
+  | 'tiff'
+  | 'txt'
+  | 'md'
+  | 'csv'
+  | 'html'
+export type DocumentStatus = 'pending' | 'processing' | 'indexed' | 'error'
+/** Closed list (FR-28): the UI translates it, never a technical detail. */
+export type DocumentErrorReason =
+  | 'password_protected'
+  | 'unreadable'
+  | 'no_text'
+  | 'too_long'
+  | 'dangerous_content'
+  | 'timeout'
+  | 'internal_error'
+export interface Document {
+  id: string
+  /** Untrusted (FR-19): shown as plain text only, never a path nor markup. */
+  name: string
+  media_type: MediaType
+  size_bytes: number
+  status: DocumentStatus
+  /** Non-null exactly when `status === 'error'`. */
+  error_reason: DocumentErrorReason | null
+  page_count: number | null
+  created_at: string
+  indexed_at: string | null
+  /** Spec 006 (FR-61): this list holds the uploaded documents only. */
+  source: 'upload'
+}
+export interface DocumentPage {
+  /** Newest first. */
+  items: Document[]
+  /** Opaque cursor for the next (older) page; null on the last page. */
+  next_before: string | null
+  /** Documents of the base in every status (not only on this page). */
+  counts: Record<DocumentStatus, number>
+}
+
+/** `app/schemas/search.py` (spec 004) */
+export type LocationKind = 'page' | 'slide' | 'sheet' | 'none'
+export interface PassageAddress {
+  location_kind: LocationKind
+  /** Page, slide or sheet number, from 1; both or none. */
+  page_start: number | null
+  page_end: number | null
+  /** Titles from the top; untrusted, plain text. */
+  heading_path: string[]
+}
+/** Body of `POST /api/knowledge-bases/search`: query 1 to 2,000 characters, 1 to 10 distinct bases,
+ * `limit` 1 to 20 (10 by default). Any other field is refused (422). */
+export interface SearchRequest {
+  query: string
+  knowledge_base_ids: string[]
+  limit?: number
+}
+export interface SearchHit {
+  /** 1 = most relevant: the order of the hybrid search (sense and exact words, spec 007). */
+  rank: number
+  /** Proximity by the sense (cosine similarity); the list is NOT sorted by it (FR-10). */
+  score: number
+  chunk_id: string
+  document_id: string
+  /** Untrusted (FR-19): plain text only. */
+  document_name: string
+  knowledge_base_id: string
+  address: PassageAddress
+  text: string
+  embedding_model: string
+  /** Spec 006 (FR-52): path in the mounted Drive folder, the folder's name included; untrusted,
+   * plain text only. Null for an uploaded document. */
+  drive_path: string[] | null
+}
+export interface SearchResults {
+  hits: SearchHit[]
+  /** Spec 006 (FR-43): why the Drive documents were left out, whatever the query. */
+  drive_notice: DriveNotice | null
+}
+export interface Citation {
+  /** From 1, in the order of the answer. */
+  n: number
+  chunk_id: string
+  document_id: string
+  /** Untrusted (FR-19): plain text only. */
+  document_name: string
+  knowledge_base_id: string
+  address: PassageAddress
+  text: string
+  /** Spec 006 (FR-52): path in the mounted Drive folder, the folder's name included; untrusted,
+   * plain text only. Null for an uploaded document. */
+  drive_path: string[] | null
+}
+export type CitationStatus = 'available' | 'document_deleted' | 'access_removed'
+/** FR-49: `citation` (and its text) only when `available`. An Owner or Admin of the organization
+ * who is not a member of the base gets the common error 403 `not_a_knowledge_base_member` instead
+ * (FR-13, decision of 2026-12-09). */
+export type CitationView =
+  | { status: 'available'; citation: Citation }
+  | { status: 'document_deleted' | 'access_removed'; citation: null }
+
+/** `app/schemas/drive.py` (spec 006). Names, paths and addresses come from Google: plain text only. */
+/** Pattern `^[A-Za-z0-9_-]{10,128}$`, checked by the server and again before any link is built. */
+export type DriveId = string
+export type DriveConnectionState = 'connected' | 'reconnect_required' | 'not_connected'
+/** Value of `?drive=` after the Drive authorization: a closed list, any other value is ignored. */
+export type DriveCallbackResult =
+  | 'connected'
+  | 'denied'
+  | 'partial'
+  | 'wrong_account'
+  | 'blocked'
+  | 'expired'
+  | 'error'
+/** My own connection (FR-8): nobody else ever sees it. */
+export interface DriveConnection {
+  state: DriveConnectionState
+  /** `null` exactly when `state` is `not_connected`. */
+  email: string | null
+  /** I hold `drive:connect` in at least one organization, whatever the active one. */
+  can_connect: boolean
+  /** Drive is configured on this installation (FR-6). */
+  drive_available: boolean
+}
+export type DriveFolderLocation = 'my_drive' | 'shared_with_me' | 'shared_drives' | 'folder'
+export interface DriveFolder {
+  id: DriveId
+  name: string
+  kind: 'folder' | 'shared_drive'
+}
+/** My own folders, at most 1,000, sorted by name. */
+export interface DriveFolderList {
+  folders: DriveFolder[]
+}
+/** Body of `POST /api/knowledge-bases/{kb_id}/drive-mounts`. */
+export interface DriveMountRequest {
+  folder_id: DriveId
+}
+export type DriveMountStatus = 'syncing' | 'up_to_date' | 'delayed' | 'suspended'
+export type DriveSuspensionReason =
+  | 'holder_connection_unusable'
+  | 'holder_not_editor'
+  | 'holder_left_organization'
+  | 'holder_lost_folder_access'
+export type DriveLimit = 'files' | 'depth'
+export type DriveSkipReason =
+  | 'unsupported_format'
+  | 'file_type_mismatch'
+  | 'file_too_large'
+  | 'export_failed'
+export interface DriveMountHolder {
+  user_id: string
+  name: string
+}
+export interface DriveMountCounts {
+  indexed: number
+  pending: number
+  error: number
+  /** A reason without any file may be absent. */
+  ignored: Partial<Record<DriveSkipReason, number>>
+}
+export interface DriveMount {
+  id: string
+  folder_name: string
+  holder: DriveMountHolder
+  status: DriveMountStatus
+  /** Only when `suspended`. */
+  suspension_reason: DriveSuspensionReason | null
+  /** Only when `suspended`: the planned deletion, a date without time (`YYYY-MM-DD`). */
+  purge_on: string | null
+  last_success_at: string | null
+  retry_at: string | null
+  limit_reached: DriveLimit | null
+  counts: DriveMountCounts
+  created_at: string
+}
+/** The mounts of a base as the administrators see them (FR-16): every status is present. */
+export interface DriveMountsSummary {
+  count: number
+  statuses: Record<DriveMountStatus, number>
+}
+export interface DriveMountList {
+  mounts: DriveMount[]
+  max_mounts: number
+}
+/** Answer (202) to `POST …/drive-mounts/{mount_id}/sync`. */
+export interface DriveSyncRequest {
+  status: 'requested' | 'already_pending'
+}
+/** Why Drive documents are left out for me (FR-42, FR-43): never how many, nor which ones. */
+export type DriveNotice =
+  | 'drive_not_connected'
+  | 'drive_reconnect_required'
+  | 'drive_unreachable'
+  | 'drive_unavailable'
+export interface DriveFile {
+  item_id: string
+  /** `null` for an ignored file. */
+  document_id: string | null
+  name: string
+  path: string[]
+  status: DocumentStatus | 'ignored'
+  error_reason: DocumentErrorReason | null
+  skip_reason: DriveSkipReason | null
+}
+export interface DriveFilePage {
+  files: DriveFile[]
+  next_offset: number | null
+  drive_notice: DriveNotice | null
+}
+/** The interface builds « open in Drive » itself from `file_id` (ADR-0007): never an address. */
+export type DriveLinkView =
+  | { status: 'available'; file_id: DriveId }
+  | { status: 'access_removed' | 'document_deleted'; file_id: null }
 
 /** `app/schemas/errors.py` */
+export interface ExistingDocument {
+  id: string
+  /** Untrusted (FR-19): plain text only. */
+  name: string
+}
 export interface ErrorBody {
   code: string
   message: string
+  /** Only on `duplicate_content` (spec 004, AC-28): the document already in the base. */
+  existing_document?: ExistingDocument
+  /** Spec 006, only when set: a value of a closed list that refines `code` (the reason of a
+   *  suspended Drive mount, `drive_mount_suspended`). */
+  reason?: string
+  /** Spec 006, only when set: whole seconds (>= 0) before the action is allowed again
+   *  (`drive_sync_too_soon`). */
+  retry_after_seconds?: number
+}
+
+/** `code` of an SSE `error` event (spec 003). */
+export type StreamErrorCode = 'model_unavailable' | 'agent_error'
+
+/**
+ * `data` of an SSE `step` event of the RAG agent (spec 004, FR-50). Spec 008: `contextualization`
+ * comes first on a follow-up question; `rephrasing` starts a second search and a second answer.
+ * `query`: the text searched, only when it is not the question as written.
+ */
+export type RagStep =
+  | { name: 'contextualization' }
+  | { name: 'rephrasing' }
+  | { name: 'retrieval'; status: 'start'; query?: string }
+  | { name: 'retrieval'; status: 'end'; passages: number; documents: number }
+  | { name: 'generation' }
+  | { name: 'verification' }
+
+/** Mirror of `RagFinal` (`app/schemas/agents.py`): `data` of the SSE `final` event. */
+export interface RagFinal {
+  /** The VERIFIED answer: it always replaces the streamed text (FR-45, AC-60). */
+  text: string
+  outcome: RagOutcome
+  citations: Citation[]
+  /** The stored answer, to open its citations (FR-49). */
+  message_id: string
+  /** Spec 008 (FR-4): the text searched for this answer; null when it is the question itself. */
+  searched_question: string | null
 }
 
 /** SSE events of `POST /api/agents/{name}/stream` (docs/architecture.md). */
 export type StreamEvent =
-  | { type: 'metadata'; thread_id: string }
+  /** `model`: the conversation's model, fixed for its whole life (spec 003, FR-21). */
+  | { type: 'metadata'; thread_id: string; model: ModelRef }
   | { type: 'token'; text: string }
   | { type: 'tool'; name: string; status: 'start' | 'end' }
-  | { type: 'error'; message: string }
+  /** RAG agent only (spec 004): a step of its fixed run (FR-50). */
+  | { type: 'step'; step: RagStep }
+  /** RAG agent only (FR-47): `readable` of the `total` bases of the conversation are searched. */
+  | { type: 'notice'; code: 'partial_access'; readable: number; total: number }
+  /** RAG agent only (spec 006, FR-43): the Drive documents are left out, and why; at most once. */
+  | { type: 'notice'; code: 'drive_excluded'; reason: DriveNotice }
+  /** RAG agent only: the verified answer, its citations and the id of the stored answer. */
+  | ({ type: 'final' } & RagFinal)
+  /**
+   * `code`: `model_unavailable` when the provider failed (FR-26), else `agent_error`; an unknown or
+   * missing code is read as `agent_error`. `message` is generic, for developers: the UI shows
+   * `messageFor(code)`.
+   */
+  | { type: 'error'; message: string; code: StreamErrorCode }
   | { type: 'done' }
+
+const MODEL_PROVIDERS: readonly ModelProvider[] = ['anthropic', 'google_genai', 'openai', 'ollama']
+const RAG_OUTCOMES: readonly RagOutcome[] = ['answered', 'not_found', 'no_source', 'no_documents']
+const DRIVE_NOTICES: readonly DriveNotice[] = [
+  'drive_not_connected',
+  'drive_reconnect_required',
+  'drive_unreachable',
+  'drive_unavailable',
+]
+const LOCATION_KINDS: readonly LocationKind[] = ['page', 'slide', 'sheet', 'none']
 
 // --- Errors ----------------------------------------------------------------------------------
 
@@ -145,16 +668,34 @@ export type StreamEvent =
  * A refused or failed call. `code` is the backend's `ErrorBody.code`, or one of the client codes:
  * `validation_error` (FastAPI 422), `network_error` (status 0), `http_error` (unexpected body).
  * `message` is for developers only: the UI shows `messageFor(code)` (lib/errors.ts, FR-47).
+ * `existingDocument`: the document a refused upload duplicates (`duplicate_content`, AC-28), read
+ * from `ErrorBody.existing_document`; null for any other error. `reason` (a value of a closed list)
+ * and `retryAfterSeconds` refine a Drive refusal (spec 006); null when absent or malformed.
  */
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
+  readonly existingDocument: ExistingDocument | null
+  readonly reason: string | null
+  readonly retryAfterSeconds: number | null
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details: {
+      existingDocument?: ExistingDocument | null
+      reason?: string | null
+      retryAfterSeconds?: number | null
+    } = {},
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.existingDocument = details.existingDocument ?? null
+    this.reason = details.reason ?? null
+    this.retryAfterSeconds = details.retryAfterSeconds ?? null
   }
 }
 
@@ -162,6 +703,9 @@ export class ApiError extends Error {
 
 const BASE = '/api'
 export const LOGIN_URL = `${BASE}/auth/login`
+/** Fixed address of Forge that redirects to Google's consent page (spec 006): the interface never
+ * navigates to an address given by an answer. */
+export const DRIVE_AUTHORIZE_URL = `${BASE}/drive/authorize`
 
 let csrfToken: string | null = null
 let onUnauthenticated: (() => void) | null = null
@@ -176,13 +720,19 @@ export function setOnUnauthenticated(handler: (() => void) | null): void {
   onUnauthenticated = handler
 }
 
-type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 interface RequestOptions {
   method?: Method
   orgId?: string
+  /** A JSON body. */
   body?: unknown
-  query?: Record<string, string | number | undefined>
+  /** A raw body (an uploaded file), sent as is with `Content-Type: application/octet-stream`. */
+  file?: Blob
+  /** More headers (never `Content-Type`, `X-CSRF-Token` nor `X-Organization-Id`). */
+  headers?: Record<string, string>
+  /** An array is repeated (`?k=a&k=b`); `undefined` is left out. */
+  query?: Record<string, string | number | readonly string[] | undefined>
   signal?: AbortSignal
 }
 
@@ -194,6 +744,14 @@ function isAbort(error: unknown): boolean {
   return isObject(error) && error.name === 'AbortError'
 }
 
+function toExistingDocument(value: unknown): ExistingDocument | null {
+  if (!isObject(value)) return null
+  const { id: documentId, name } = value
+  return typeof documentId === 'string' && typeof name === 'string'
+    ? { id: documentId, name }
+    : null
+}
+
 async function toApiError(res: Response): Promise<ApiError> {
   let body: unknown = null
   try {
@@ -203,7 +761,13 @@ async function toApiError(res: Response): Promise<ApiError> {
   }
   if (isObject(body) && typeof body.code === 'string') {
     const message = typeof body.message === 'string' ? body.message : ''
-    return new ApiError(res.status, body.code, message)
+    const { reason, retry_after_seconds: retryAfter } = body
+    return new ApiError(res.status, body.code, message, {
+      existingDocument:
+        body.code === 'duplicate_content' ? toExistingDocument(body.existing_document) : null,
+      reason: typeof reason === 'string' ? reason : null,
+      retryAfterSeconds: isCount(retryAfter) ? retryAfter : null,
+    })
   }
   if (res.status === 422) return new ApiError(422, 'validation_error', 'Validation error.')
   return new ApiError(res.status, 'http_error', `HTTP ${res.status}`)
@@ -211,15 +775,18 @@ async function toApiError(res: Response): Promise<ApiError> {
 
 async function request(path: string, options: RequestOptions = {}): Promise<Response> {
   const method = options.method ?? 'GET'
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string> = { ...options.headers }
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
+  if (options.file !== undefined) headers['Content-Type'] = 'application/octet-stream'
   if (method !== 'GET' && csrfToken !== null) headers['X-CSRF-Token'] = csrfToken
   if (options.orgId !== undefined) headers['X-Organization-Id'] = options.orgId
 
   let url = `${BASE}${path}`
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(options.query ?? {})) {
-    if (value !== undefined) query.set(key, String(value))
+    if (value === undefined) continue
+    if (typeof value === 'object') for (const item of value) query.append(key, item)
+    else query.set(key, String(value))
   }
   if (query.size > 0) url += `?${query.toString()}`
 
@@ -228,7 +795,7 @@ async function request(path: string, options: RequestOptions = {}): Promise<Resp
     res = await fetch(url, {
       method,
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.file ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
       credentials: 'same-origin',
       signal: options.signal,
     })
@@ -337,10 +904,161 @@ export function listAuditEvents(orgId: string, beforeId?: number): Promise<Audit
   return requestJson('/organization/audit', { orgId, query: { before_id: beforeId } })
 }
 
+// --- Model rules of the active organization (spec 003) ---------------------------------------
+
+/** The whole catalog with the organization's rules and the providers' state (`models:read`). */
+export function getOrganizationModels(orgId: string): Promise<OrganizationModels> {
+  return requestJson('/organization/models', { orgId })
+}
+
+/**
+ * Replaces the rules in ONE operation (`models:manage`): the full list of allowed models, the
+ * default among them and the models permitted for confidential bases (among the allowed ones).
+ * 409 `model_not_available` when an added model (or a new default) is not available; 422 when
+ * the invariants are broken.
+ */
+export function updateOrganizationModels(
+  orgId: string,
+  allowedModelIds: string[],
+  defaultModelId: string,
+  confidentialModelIds: string[],
+): Promise<OrganizationModels> {
+  const body: OrganizationModelsUpdate = {
+    allowed_model_ids: allowedModelIds,
+    default_model_id: defaultModelId,
+    confidential_model_ids: confidentialModelIds,
+  }
+  return requestJson('/organization/models', { method: 'PUT', orgId, body })
+}
+
 // --- Agents (spec 000, in the active organization: `agents:use`) -----------------------------
 
 export function listAgents(orgId: string): Promise<AgentInfo[]> {
   return requestJson('/agents', { orgId })
+}
+
+/**
+ * The models usable for `agent` in the active organization (allowed, available, compatible).
+ * `knowledgeBaseIds` (spec 004): the bases of a new RAG conversation, repeated in the query
+ * (required for `rag`: 422 `knowledge_bases_required`; refused for any other agent: 422
+ * `knowledge_bases_not_supported`); the first unreadable base refuses the whole list (404, 403).
+ */
+export function listUsableModels(
+  orgId: string,
+  agent: string,
+  knowledgeBaseIds?: readonly string[],
+): Promise<UsableModels> {
+  return requestJson(`/agents/${id(agent)}/models`, {
+    orgId,
+    query: { knowledge_base_ids: knowledgeBaseIds },
+  })
+}
+
+function toModelRef(value: unknown): ModelRef | null {
+  if (!isObject(value)) return null
+  const { id: modelId, display_name: displayName, provider } = value
+  if (typeof modelId !== 'string' || typeof displayName !== 'string') return null
+  const known = MODEL_PROVIDERS.find((p) => p === provider)
+  return known === undefined ? null : { id: modelId, display_name: displayName, provider: known }
+}
+
+/** An integer >= `min` (a count or a number of the contract). */
+function isCount(value: unknown, min = 0): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min
+}
+
+/** The step of a `step` event, rebuilt without any other field; null when malformed. */
+function toRagStep(payload: Record<string, unknown>): RagStep | null {
+  const { name, status, passages, documents, query } = payload
+  if (
+    name === 'generation' ||
+    name === 'verification' ||
+    name === 'contextualization' ||
+    name === 'rephrasing'
+  ) {
+    return { name }
+  }
+  if (name !== 'retrieval') return null
+  if (status === 'start') {
+    if (query === undefined) return { name, status }
+    return typeof query === 'string' ? { name, status, query } : null
+  }
+  // Every document found has at least one of the passages.
+  return status === 'end' && isCount(passages) && isCount(documents) && documents <= passages
+    ? { name, status, passages, documents }
+    : null
+}
+
+/** Mirror of `PassageAddress` and of its rule: both pages or none, from 1, in order. */
+function toPassageAddress(value: unknown): PassageAddress | null {
+  if (!isObject(value)) return null
+  const { location_kind: kind, page_start: start, page_end: end, heading_path: path } = value
+  const locationKind = LOCATION_KINDS.find((k) => k === kind)
+  if (locationKind === undefined) return null
+  if (!Array.isArray(path) || !path.every((title) => typeof title === 'string')) return null
+  const address = { location_kind: locationKind, heading_path: path.map(String) }
+  if (start === null && end === null) return { ...address, page_start: null, page_end: null }
+  return isCount(start, 1) && isCount(end, start)
+    ? { ...address, page_start: start, page_end: end }
+    : null
+}
+
+/** Mirror of `Citation`, rebuilt without any other field; null when malformed. */
+function toCitation(value: unknown): Citation | null {
+  if (!isObject(value)) return null
+  const { n, chunk_id, document_id, document_name, knowledge_base_id, text } = value
+  const address = toPassageAddress(value.address)
+  if (
+    !isCount(n, 1) ||
+    typeof chunk_id !== 'string' ||
+    typeof document_id !== 'string' ||
+    typeof document_name !== 'string' ||
+    typeof knowledge_base_id !== 'string' ||
+    typeof text !== 'string' ||
+    address === null
+  ) {
+    return null
+  }
+  const drivePath = toDrivePath(value.drive_path)
+  if (drivePath === undefined) return null
+  return {
+    n,
+    chunk_id,
+    document_id,
+    document_name,
+    knowledge_base_id,
+    address,
+    text,
+    drive_path: drivePath,
+  }
+}
+
+/** A Drive path, null (or absent) for an uploaded document; undefined when malformed. */
+function toDrivePath(value: unknown): string[] | null | undefined {
+  if (value === undefined || value === null) return null
+  if (!Array.isArray(value) || !value.every((name) => typeof name === 'string')) return undefined
+  return value.map(String)
+}
+
+/** Mirror of `RagFinal`: a single malformed citation makes the whole event malformed. */
+function toRagFinal(payload: Record<string, unknown>): RagFinal | null {
+  const { text, outcome, citations, message_id: messageId } = payload
+  const known = RAG_OUTCOMES.find((o) => o === outcome)
+  if (typeof text !== 'string' || known === undefined || typeof messageId !== 'string') return null
+  if (!Array.isArray(citations)) return null
+  const searched = payload.searched_question ?? null
+  if (searched !== null && typeof searched !== 'string') return null
+  const read = citations.map(toCitation)
+  const valid = read.filter((c): c is Citation => c !== null)
+  return valid.length === read.length
+    ? {
+        text,
+        outcome: known,
+        citations: valid,
+        message_id: messageId,
+        searched_question: searched,
+      }
+    : null
 }
 
 /** A typed event, or `null` for an unknown event or a malformed payload (ignored). */
@@ -353,10 +1071,12 @@ function toStreamEvent(event: string, data: string): StreamEvent | null {
   }
   if (!isObject(payload)) return null
   switch (event) {
-    case 'metadata':
-      return typeof payload.thread_id === 'string'
-        ? { type: 'metadata', thread_id: payload.thread_id }
+    case 'metadata': {
+      const model = toModelRef(payload.model)
+      return typeof payload.thread_id === 'string' && model !== null
+        ? { type: 'metadata', thread_id: payload.thread_id, model }
         : null
+    }
     case 'token':
       return typeof payload.text === 'string' ? { type: 'token', text: payload.text } : null
     case 'tool': {
@@ -365,8 +1085,31 @@ function toStreamEvent(event: string, data: string): StreamEvent | null {
         ? { type: 'tool', name, status }
         : null
     }
+    case 'step': {
+      const step = toRagStep(payload)
+      return step === null ? null : { type: 'step', step }
+    }
+    case 'notice': {
+      const { code, readable, total, reason } = payload
+      if (code === 'drive_excluded') {
+        const known = DRIVE_NOTICES.find((n) => n === reason)
+        return known === undefined ? null : { type: 'notice', code, reason: known }
+      }
+      if (code !== 'partial_access' || !isCount(total, 1)) return null
+      return isCount(readable) && readable <= total
+        ? { type: 'notice', code, readable, total }
+        : null
+    }
+    case 'final': {
+      const final = toRagFinal(payload)
+      return final === null ? null : { type: 'final', ...final }
+    }
     case 'error':
-      return { type: 'error', message: typeof payload.message === 'string' ? payload.message : '' }
+      return {
+        type: 'error',
+        message: typeof payload.message === 'string' ? payload.message : '',
+        code: payload.code === 'model_unavailable' ? 'model_unavailable' : 'agent_error',
+      }
     case 'done':
       return { type: 'done' }
     default:
@@ -374,23 +1117,68 @@ function toStreamEvent(event: string, data: string): StreamEvent | null {
   }
 }
 
+export interface StreamOptions {
+  /** Omit for a new conversation; else the id of a previous `metadata` event (server-created). */
+  threadId?: string
+  /** Model of a NEW conversation, among the usable models; omit for the organization's default. */
+  modelId?: string
+  /**
+   * Spec 004: the bases of a NEW conversation with the RAG agent (1 to 10, distinct); for a next
+   * message, omit them (or give the same set: 409 `conversation_knowledge_bases_fixed` otherwise).
+   */
+  knowledgeBaseIds?: readonly string[]
+}
+
+function runRequest(
+  message: string,
+  { threadId, modelId, knowledgeBaseIds }: StreamOptions,
+): RunRequest {
+  const body: RunRequest = { message }
+  if (threadId !== undefined) body.thread_id = threadId
+  if (modelId !== undefined) body.model_id = modelId
+  if (knowledgeBaseIds !== undefined) body.knowledge_base_ids = [...knowledgeBaseIds]
+  return body
+}
+
 /**
- * Runs `agent` and yields its SSE events. `threadId`: omit it for a new conversation, or pass the
- * one of a previous `metadata` event (created by the server) to continue it. Refusals (401, 403,
- * 404 `agent_not_found` / `conversation_not_found`, 422...) are JSON errors thrown as `ApiError`
- * before the stream opens; the `error` event is for failures while the agent runs.
+ * Runs `agent` once and returns its whole answer (`rag`: the verified answer, its citations and
+ * the stored answer's id). Same body and same refusals as `streamAgent`.
+ */
+export function invokeAgent(
+  orgId: string,
+  agent: string,
+  message: string,
+  options: StreamOptions = {},
+  signal?: AbortSignal,
+): Promise<RunResponse> {
+  return requestJson(`/agents/${id(agent)}/invoke`, {
+    method: 'POST',
+    orgId,
+    body: runRequest(message, options),
+    signal,
+  })
+}
+
+/**
+ * Runs `agent` and yields its SSE events. Refusals (401, 403 `permission_denied` /
+ * `model_not_allowed`, 404 `agent_not_found` / `conversation_not_found`, 409 model refusals,
+ * 422...; for `rag`, the refusals of its bases and 503 `embedding_model_unavailable` too) are JSON
+ * errors thrown as `ApiError` before the stream opens; the `error` event is for failures while
+ * the agent runs. `model_id` / `thread_id` / `knowledge_base_ids` are sent only when given. A
+ * malformed event (`step`, `notice` and `final` of the RAG agent included) is ignored.
  */
 export async function* streamAgent(
   orgId: string,
   agent: string,
   message: string,
-  threadId?: string,
+  options: StreamOptions = {},
   signal?: AbortSignal,
 ): AsyncGenerator<StreamEvent> {
+  const body = runRequest(message, options)
   const res = await request(`/agents/${id(agent)}/stream`, {
     method: 'POST',
     orgId,
-    body: threadId === undefined ? { message } : { message, thread_id: threadId },
+    body,
     signal,
   })
   if (res.body === null) throw new ApiError(res.status, 'http_error', 'Empty stream.')
@@ -398,4 +1186,328 @@ export async function* streamAgent(
     const event = toStreamEvent(msg.event, msg.data)
     if (event !== null) yield event
   }
+}
+
+// --- Knowledge bases (spec 004, in the active organization) ----------------------------------
+//
+// Refusals: 404 `knowledge_base_not_found` for a base of another organization, that does not
+// exist, or that a Member of the organization does not belong to (identical answers); 403
+// `not_a_knowledge_base_member` for an Owner or Admin of the organization who is not a member; 403
+// `permission_denied` for a member without the base permission, and for a Guest.
+
+/** My bases, with my role, their level and their number of documents (`knowledge_bases:use`). */
+export function listKnowledgeBases(orgId: string): Promise<KnowledgeBaseSummary[]> {
+  return requestJson('/knowledge-bases', { orgId })
+}
+
+/** Creates a base, of which I become the only Owner; the level has no default (FR-55). */
+export function createKnowledgeBase(
+  orgId: string,
+  name: string,
+  level: KnowledgeBaseLevel,
+): Promise<KnowledgeBaseDetail> {
+  const body: KnowledgeBaseCreate = { name, level }
+  return requestJson('/knowledge-bases', { method: 'POST', orgId, body })
+}
+
+/** Every base of the organization, metadata only (`knowledge_bases:administer`, FR-10). */
+export function listKnowledgeBasesForAdministration(
+  orgId: string,
+): Promise<KnowledgeBaseAdminItem[]> {
+  return requestJson('/knowledge-bases/administration', { orgId })
+}
+
+export function getKnowledgeBase(orgId: string, kbId: string): Promise<KnowledgeBaseDetail> {
+  return requestJson(`/knowledge-bases/${id(kbId)}`, { orgId })
+}
+
+export function renameKnowledgeBase(
+  orgId: string,
+  kbId: string,
+  name: string,
+): Promise<KnowledgeBaseDetail> {
+  const body: KnowledgeBaseRename = { name }
+  return requestJson(`/knowledge-bases/${id(kbId)}`, { method: 'PATCH', orgId, body })
+}
+
+/**
+ * `kb:manage`, or `knowledge_bases:administer`: a member gets the base's detail, an administrator
+ * who is not a member its administration view (FR-13: never « my role » nor any document).
+ */
+export function changeKnowledgeBaseLevel(
+  orgId: string,
+  kbId: string,
+  level: KnowledgeBaseLevel,
+): Promise<KnowledgeBaseDetail | KnowledgeBaseAdminItem> {
+  const body: KnowledgeBaseLevelUpdate = { level }
+  return requestJson(`/knowledge-bases/${id(kbId)}/level`, { method: 'PUT', orgId, body })
+}
+
+/** Deletes the base, its documents, their originals and passages (FR-3). */
+export function deleteKnowledgeBase(orgId: string, kbId: string): Promise<void> {
+  return requestVoid(`/knowledge-bases/${id(kbId)}`, { method: 'DELETE', orgId })
+}
+
+export function listKnowledgeBaseMembers(
+  orgId: string,
+  kbId: string,
+): Promise<KnowledgeBaseMember[]> {
+  return requestJson(`/knowledge-bases/${id(kbId)}/members`, { orgId })
+}
+
+/**
+ * Adds a member by email: 409 `already_a_member`; 422 `member_not_eligible`, the same answer for
+ * a Guest, an unknown address and a person of another organization (FR-6).
+ */
+export function addKnowledgeBaseMember(
+  orgId: string,
+  kbId: string,
+  email: string,
+  role: KnowledgeBaseRole,
+): Promise<KnowledgeBaseMember> {
+  const body: KnowledgeBaseMemberAdd = { email, role }
+  return requestJson(`/knowledge-bases/${id(kbId)}/members`, { method: 'POST', orgId, body })
+}
+
+/** 404 `member_not_found`; 409 `last_knowledge_base_owner`. */
+export function changeKnowledgeBaseMemberRole(
+  orgId: string,
+  kbId: string,
+  userId: string,
+  role: KnowledgeBaseRole,
+): Promise<KnowledgeBaseMember> {
+  const body: KnowledgeBaseMemberUpdate = { role }
+  return requestJson(`/knowledge-bases/${id(kbId)}/members/${id(userId)}`, {
+    method: 'PUT',
+    orgId,
+    body,
+  })
+}
+
+/** 409 `last_knowledge_base_owner`. */
+export function removeKnowledgeBaseMember(
+  orgId: string,
+  kbId: string,
+  userId: string,
+): Promise<void> {
+  return requestVoid(`/knowledge-bases/${id(kbId)}/members/${id(userId)}`, {
+    method: 'DELETE',
+    orgId,
+  })
+}
+
+// --- Documents (spec 004) ----------------------------------------------------------------------
+
+export interface DocumentPageOptions {
+  /** `next_before` of the previous page. */
+  before?: string
+  /** 1 to 100 (50 by default). */
+  limit?: number
+}
+
+/** Newest first, with the counts of every status in the whole base (`kb:read`). */
+export function listDocuments(
+  orgId: string,
+  kbId: string,
+  { before, limit }: DocumentPageOptions = {},
+): Promise<DocumentPage> {
+  return requestJson(`/knowledge-bases/${id(kbId)}/documents`, { orgId, query: { before, limit } })
+}
+
+/**
+ * Uploads ONE file (`kb:write`): the body is the file itself (`application/octet-stream`), its
+ * name in `X-File-Name` (UTF-8, percent-encoded by `encodeURIComponent`), and the number of files
+ * of the whole upload in `X-Upload-Batch-Size` (a folder is a series of such requests, R2). Returns
+ * the document `pending`. Refusals: 409 `duplicate_name` / `duplicate_content` (with
+ * `existingDocument`) / `storage_full`, 411, 413 `file_too_large`, 415 `unsupported_format`, 422
+ * `file_type_mismatch` / `invalid_text_file` / `invalid_file_name` / `too_many_files`. `signal`
+ * cancels the transfer (the abort is rethrown as is, never an `ApiError`).
+ */
+export function uploadDocument(
+  orgId: string,
+  kbId: string,
+  file: File,
+  batchSize: number,
+  signal?: AbortSignal,
+): Promise<Document> {
+  return requestJson(`/knowledge-bases/${id(kbId)}/documents`, {
+    method: 'POST',
+    orgId,
+    file,
+    headers: {
+      // `File.name` is a USVString (no lone surrogate): `encodeURIComponent` cannot throw.
+      'X-File-Name': encodeURIComponent(file.name),
+      'X-Upload-Batch-Size': String(batchSize),
+    },
+    signal,
+  })
+}
+
+/** `kb:write`: 404 `document_not_found`. */
+export function deleteDocument(orgId: string, kbId: string, documentId: string): Promise<void> {
+  return requestVoid(`/knowledge-bases/${id(kbId)}/documents/${id(documentId)}`, {
+    method: 'DELETE',
+    orgId,
+  })
+}
+
+/**
+ * The original file, as a `Blob` (`kb:read`): the server always sends it as an attachment of type
+ * `application/octet-stream`, never to be shown inline. 404 `document_not_found` when it was
+ * deleted, or destroyed for a dangerous content.
+ */
+export async function downloadOriginal(
+  orgId: string,
+  kbId: string,
+  documentId: string,
+): Promise<Blob> {
+  const res = await request(`/knowledge-bases/${id(kbId)}/documents/${id(documentId)}/original`, {
+    orgId,
+  })
+  return res.blob()
+}
+
+// --- Search and citations (spec 004) -----------------------------------------------------------
+
+/**
+ * Direct search (FR-40, `knowledge_bases:use` and `kb:read` on each base): a POST, so that the
+ * query never goes in a URL. 503 `embedding_model_unavailable` when the local models are down.
+ */
+export function searchKnowledgeBases(
+  orgId: string,
+  search: SearchRequest,
+  signal?: AbortSignal,
+): Promise<SearchResults> {
+  return requestJson('/knowledge-bases/search', { method: 'POST', orgId, body: search, signal })
+}
+
+/**
+ * Opens citation `n` of one of my answers (FR-49): rights are checked again at EVERY call (never
+ * cached here). `available` (with the passage, read at this instant), `document_deleted` or
+ * `access_removed` (no text). An Owner or Admin of the organization who is not a member of the
+ * base gets 403 `not_a_knowledge_base_member`, thrown as an `ApiError` like any refusal (Note
+ * après T054); 404 `conversation_not_found` / `citation_not_found`.
+ */
+export function openCitation(
+  orgId: string,
+  conversationId: string,
+  messageId: string,
+  n: number,
+): Promise<CitationView> {
+  return requestJson(
+    `/conversations/${id(conversationId)}/messages/${id(messageId)}/citations/${id(String(n))}`,
+    { orgId },
+  )
+}
+
+// --- My Google Drive (spec 006): mine, whatever the active organization -------------------------
+
+/** Always allowed: the status of my own connection (FR-8). */
+export function getDriveConnection(): Promise<DriveConnection> {
+  return requestJson('/drive/connection')
+}
+
+/**
+ * « Connect my Drive » (FR-1, `drive:connect` somewhere): prepares the authorization; the browser
+ * then navigates to `DRIVE_AUTHORIZE_URL`. 403 `permission_denied`, 503 `drive_unavailable`.
+ */
+export function startDriveAuthorization(): Promise<void> {
+  return requestVoid('/drive/authorizations', { method: 'POST' })
+}
+
+/** Always allowed and idempotent (FR-9): my token is destroyed at once. */
+export function disconnectDrive(): Promise<void> {
+  return requestVoid('/drive/connection', { method: 'DELETE' })
+}
+
+/**
+ * The folders I can open, read with my own token (FR-60); `folderId` goes with `folder` only. 409
+ * `drive_not_connected` / `drive_reconnect_required`, 404 `drive_folder_not_found`, 503
+ * `drive_unavailable` / `drive_unreachable`.
+ */
+export function listDriveFolders(
+  location: DriveFolderLocation,
+  folderId?: DriveId,
+  signal?: AbortSignal,
+): Promise<DriveFolderList> {
+  return requestJson('/drive/folders', { query: { location, id: folderId }, signal })
+}
+
+// --- Drive folders mounted on a base (spec 006) --------------------------------------------------
+
+const mountsPath = (kbId: string) => `/knowledge-bases/${id(kbId)}/drive-mounts`
+const mountPath = (kbId: string, mountId: string) => `${mountsPath(kbId)}/${id(mountId)}`
+
+/** `kb:read`: folder names, holders, states and counters; never the name of a file. */
+export function listDriveMounts(orgId: string, kbId: string): Promise<DriveMountList> {
+  return requestJson(mountsPath(kbId), { orgId })
+}
+
+/**
+ * Mounts a folder that I can open (`kb:write`), of which I become the holder. 404
+ * `drive_folder_not_found`, 409 `drive_not_connected` / `drive_reconnect_required` /
+ * `drive_mount_overlap` / `drive_mount_limit`, 422 `drive_root_not_allowed`, 503.
+ */
+export function createDriveMount(
+  orgId: string,
+  kbId: string,
+  folderId: DriveId,
+): Promise<DriveMount> {
+  const body: DriveMountRequest = { folder_id: folderId }
+  return requestJson(mountsPath(kbId), { method: 'POST', orgId, body })
+}
+
+/** `kb:write`: its documents are deleted for good; nothing changes in Drive (FR-14). */
+export function deleteDriveMount(orgId: string, kbId: string, mountId: string): Promise<void> {
+  return requestVoid(mountPath(kbId, mountId), { method: 'DELETE', orgId })
+}
+
+/** `kb:write`: 409 `drive_mount_suspended` (`reason`), 429 `drive_sync_too_soon`
+ * (`retryAfterSeconds`). */
+export function syncDriveMount(
+  orgId: string,
+  kbId: string,
+  mountId: string,
+): Promise<DriveSyncRequest> {
+  return requestJson(`${mountPath(kbId, mountId)}/sync`, { method: 'POST', orgId })
+}
+
+/** `kb:write`: I become the holder of a suspended mount whose folder I can open (FR-17). */
+export function takeOverDriveMount(
+  orgId: string,
+  kbId: string,
+  mountId: string,
+): Promise<DriveMount> {
+  return requestJson(`${mountPath(kbId, mountId)}/takeover`, { method: 'POST', orgId })
+}
+
+export interface DriveFilePageOptions {
+  /** `next_offset` of the previous page (0 by default). */
+  offset?: number
+  /** 1 to 20 (20 by default). */
+  limit?: number
+}
+
+/** `kb:read`: the files that I may open in Drive now, and nothing about the others (FR-61). */
+export function listDriveFiles(
+  orgId: string,
+  kbId: string,
+  mountId: string,
+  { offset, limit }: DriveFilePageOptions = {},
+): Promise<DriveFilePage> {
+  return requestJson(`${mountPath(kbId, mountId)}/files`, { orgId, query: { offset, limit } })
+}
+
+/**
+ * `kb:read`: the identifier of the file of a Drive document, if I may open it in Drive now; the
+ * link itself is built by `driveOpenUrl` (lib/drive.ts). 404 `document_not_found`.
+ */
+export function getDriveLink(
+  orgId: string,
+  kbId: string,
+  documentId: string,
+): Promise<DriveLinkView> {
+  return requestJson(`/knowledge-bases/${id(kbId)}/documents/${id(documentId)}/drive-link`, {
+    orgId,
+  })
 }

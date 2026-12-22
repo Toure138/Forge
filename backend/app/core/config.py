@@ -5,11 +5,29 @@ module level, so an older `.env` must not break every import. A missing value is
 clear message where it is needed (at startup for the database, at login for Google).
 """
 
+import ipaddress
+import zoneinfo
 from functools import lru_cache
-from typing import Literal, Self
+from pathlib import Path
+from typing import Any, Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# backend/app/core/config.py -> the repository root. The default storage directories live under
+# `<repo>/data/` (git-ignored), whatever the working directory.
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DATA_DIR = REPO_ROOT / "data"
+# The embedding service's HMAC key (spec 004, P20): at least this many characters.
+EMBEDDING_SERVICE_KEY_MIN_LENGTH = 32
+RERANK_MODEL_FOLDER = "bge-reranker-v2-m3"
+EmbeddingInputPolicy = Literal["raw-v1", "context-v1"]
+
+# Why Drive is not available on this installation (spec 006, FR-6): a closed list, logged at
+# startup instead of a value.
+DriveConfigurationIssue = Literal[
+    "missing_client", "missing_redirect_uri", "missing_key", "invalid_key"
+]
 
 
 class Settings(BaseSettings):
@@ -17,19 +35,33 @@ class Settings(BaseSettings):
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",
         extra="ignore",
+        # A refused value (a key too short, say) never appears in the validation error.
+        hide_input_in_errors=True,
     )
 
     app_name: str = "Forge"
     environment: Literal["dev", "test", "prod"] = "dev"
     cors_origins: list[str] = ["http://localhost:5173"]
 
-    # LLM — format "provider:model" (see langchain init_chat_model).
+    # --- LLM providers (spec 003) ---
     llm_model: str = "anthropic:claude-opus-5-5"
-    # Effort for Claude models: low | medium | high | xhigh | max.
+    """Platform default model: the id of an entry of `app/core/llm/catalog.py`."""
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
+    """Effort of the Claude models (the other providers' levels are fixed in the catalog)."""
     llm_max_tokens: int = 64000
+    """Cap on the output tokens of every model (each entry also has its own maximum)."""
 
-    anthropic_api_key: str | None = None
+    # A provider is "configured" when its key (the local model: its URL) is set. Keys are secrets:
+    # never returned, logged or shown (FR-27). `google_api_key` (Gemini) is unrelated to
+    # `google_client_secret` (Google sign-in).
+    anthropic_api_key: SecretStr | None = None
+    google_api_key: SecretStr | None = None
+    openai_api_key: SecretStr | None = None
+    ollama_base_url: str | None = None
+    # Optional endpoint overrides (a proxy; the tests point them at a local fake server).
+    anthropic_base_url: str | None = None
+    google_base_url: str | None = None
+    openai_base_url: str | None = None
 
     # Database: the API connects as `forge_app` (subject to RLS). `DATABASE_OWNER_URL` is read by
     # Alembic only, never by the API.
@@ -51,6 +83,135 @@ class Settings(BaseSettings):
     invitation_ttl_days: int = Field(default=7, gt=0)
     login_request_ttl_minutes: int = Field(default=10, gt=0)
 
+    # --- Knowledge bases (spec 004) ---
+    # The ingestion worker connects as `forge_worker` (subject to RLS); optional at import, like
+    # `DATABASE_URL`. `TEST_DATABASE_WORKER_URL` is read by the tests only (`tests/conftest.py`).
+    database_worker_url: str | None = None
+    # Originals, staging area of the uploads, local models (Docling, bge-m3).
+    originals_dir: Path = DATA_DIR / "originals"
+    staging_dir: Path = DATA_DIR / "staging"
+    local_models_dir: Path = DATA_DIR / "models"
+    # Platform limits (FR-17), set by the operator; every one is checked before any reading.
+    upload_max_file_bytes: int = Field(default=104_857_600, gt=0)  # 100 MiB
+    upload_max_files: int = Field(default=500, gt=0)
+    read_max_pages: int = Field(default=1_000, gt=0)
+    read_max_uncompressed_bytes: int = Field(default=1_073_741_824, gt=0)  # 1 GiB
+    read_max_archive_entries: int = Field(default=10_000, gt=0)
+    read_timeout_seconds: int = Field(default=3_600, gt=0)
+    # Storage quota of an organization (FR-18): the sum of its originals.
+    organization_storage_quota_bytes: int = Field(default=10_737_418_240, gt=0)  # 10 GiB
+    # Ingestion worker.
+    ingestion_max_attempts: int = Field(default=3, gt=0)
+    ingestion_lease_seconds: int = Field(default=120, gt=0)
+    ingestion_poll_seconds: int = Field(default=2, gt=0)
+    reader_recycle_after: int = Field(default=50, gt=0)
+    """The reading child is replaced after this many documents."""
+    reader_idle_seconds: int = Field(default=300, gt=0)
+    """The reading child stops after this long without a document (amended after T001)."""
+    search_backfill_batch_size: int = Field(default=500, ge=1, le=10_000)
+    """Spec 007 (plan P9): passages given their search terms per batch of the backfill, one
+    transaction each (an upload waits at most one batch)."""
+    # Chunking (tokens of the embedding model).
+    chunk_max_tokens: int = Field(default=400, gt=0)
+    chunk_overlap_tokens: int = Field(default=50, ge=0)
+    # Search and RAG agent.
+    rag_top_k: int = Field(default=8, gt=0)
+    rag_max_knowledge_bases: int = Field(default=10, gt=0)
+    rag_history_turns: int = Field(default=10, gt=0)
+    rag_robust_steps: bool = True
+    """Spec 008: follow-up questions made to stand on their own, and one second search."""
+    search_max_results: int = Field(default=20, gt=0)
+    # Embedding model, pinned to a revision (FR-32).
+    embedding_model: str = "BAAI/bge-m3"
+    embedding_model_revision: str = "5617a9f61b028005a4858fdac845db406aefb181"
+    embedding_input_policy: EmbeddingInputPolicy = "raw-v1"
+    # Embedding service (P20, amended after T001): the only process that holds bge-m3. It
+    # listens on the loopback; the API and the worker authenticate with an HMAC challenge on
+    # `EMBEDDING_SERVICE_KEY` (a secret of `.env`, masked in the logs like every `SecretStr`).
+    embedding_service_host: str = "127.0.0.1"
+    embedding_service_port: int = Field(default=8001, gt=0, le=65_535)
+    embedding_service_key: SecretStr | None = Field(
+        default=None, min_length=EMBEDDING_SERVICE_KEY_MIN_LENGTH
+    )
+    embedding_query_timeout_seconds: float = Field(default=10, gt=0)
+    """How long the API waits for the vector of a question."""
+
+    # Optional local reranker for the already-authorized search results (spec 010).
+    rerank_enabled: bool = False
+    rerank_service_port: int = Field(default=8002, gt=0, le=65_535)
+    rerank_service_key: SecretStr | None = Field(
+        default=None, min_length=EMBEDDING_SERVICE_KEY_MIN_LENGTH
+    )
+    rerank_timeout_seconds: float = Field(default=2, gt=0, allow_inf_nan=False)
+
+    # --- Google Drive connector (spec 006, plan « Configuration ») ---
+    # Drive is « available » with the Google client above, the redirect URI and a valid Fernet key
+    # (`drive_available`). A missing or invalid value never fails the startup (FR-6, AC-73): the
+    # application logs the closed issue and Drive is « not available ».
+    drive_token_encryption_key: SecretStr | None = None
+    """Fernet key of the refresh tokens (D4); its generation command is in `.env.example`."""
+    drive_oauth_redirect_uri: str | None = None
+    """Redirect URI of the Drive authorization, declared at Google (never derived from `Host`)."""
+    # Daily synchronization (FR-18, Q4): at this hour of this timezone, plus a fixed offset per
+    # mount within the spread.
+    drive_sync_hour: int = Field(default=2, ge=0, le=23)
+    drive_sync_timezone: str = "Europe/Paris"
+    drive_sync_spread_minutes: int = Field(default=60, gt=0)
+    drive_manual_sync_min_interval_seconds: int = Field(default=900, gt=0)  # FR-26
+    # Live access checks (FR-40, FR-41, Q5): cache, files checked and time budget per question.
+    drive_access_cache_seconds: int = Field(default=300, gt=0)
+    drive_max_checks_per_question: int = Field(default=20, gt=0)
+    drive_check_budget_seconds: float = Field(default=3, gt=0)
+    # Volume limits (FR-30, Q8); the size and pages of a file are those of an upload.
+    drive_max_files_per_mount: int = Field(default=5_000, gt=0)
+    drive_max_folder_depth: int = Field(default=20, gt=0)
+    drive_max_mounts_per_base: int = Field(default=10, gt=0)
+    drive_suspended_retention_days: int = Field(default=30, gt=0)  # FR-17, Q2
+    drive_sync_lease_seconds: int = Field(default=120, gt=0)
+    drive_request_timeout_seconds: float = Field(default=20, gt=0)
+    """Timeout of one call to Google."""
+
+    @field_validator(
+        "embedding_service_key",
+        "rerank_service_key",
+        "drive_token_encryption_key",
+        "drive_oauth_redirect_uri",
+        mode="before",
+    )
+    @classmethod
+    def _empty_key_is_absent(cls, value: Any) -> Any:
+        # `EMBEDDING_SERVICE_KEY=` (empty) in `.env` means "not set", as for the provider keys.
+        return None if value == "" else value
+
+    @field_validator("drive_sync_timezone")
+    @classmethod
+    def _known_timezone(cls, value: str) -> str:
+        # `tzdata` provides the timezone database where the system has none (Windows).
+        try:
+            zoneinfo.ZoneInfo(value)
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+            raise ValueError(
+                "DRIVE_SYNC_TIMEZONE must be an IANA timezone known to zoneinfo, "
+                "such as Europe/Paris."
+            ) from None
+        return value
+
+    @field_validator("embedding_service_host")
+    @classmethod
+    def _loopback_only(cls, value: str) -> str:
+        # An IP literal: "localhost" is a name, which may resolve elsewhere (or to ::1 first).
+        # IPv4 only: the service (`multiprocessing.connection`) cannot listen on `::1`.
+        try:
+            address = ipaddress.ip_address(value)
+        except ValueError:
+            address = None
+        if address is None or address.version != 4 or not address.is_loopback:
+            raise ValueError(
+                "EMBEDDING_SERVICE_HOST must be an IPv4 loopback address such as 127.0.0.1 "
+                "(the embedding service receives the texts of every organization)."
+            )
+        return value
+
     @model_validator(mode="after")
     def _secure_cookies_in_prod(self) -> Self:
         if self.environment == "prod" and not self.cookie_secure:
@@ -59,6 +220,44 @@ class Settings(BaseSettings):
                 "(session cookies must never travel over plain http)."
             )
         return self
+
+    @model_validator(mode="after")
+    def _overlap_smaller_than_chunk(self) -> Self:
+        if self.chunk_overlap_tokens >= self.chunk_max_tokens:
+            raise ValueError(
+                "CHUNK_OVERLAP_TOKENS must be smaller than CHUNK_MAX_TOKENS "
+                "(otherwise the chunker would never move forward)."
+            )
+        return self
+
+    def drive_configuration_issue(self) -> DriveConfigurationIssue | None:
+        """Why Drive is not available (FR-6), or None when it is: the Google client, the redirect
+        URI and a valid Fernet key are all needed. The key is checked, never shown."""
+        if not self.google_client_id or self.google_client_secret is None:
+            return "missing_client"
+        if not self.drive_oauth_redirect_uri:
+            return "missing_redirect_uri"
+        if self.drive_token_encryption_key is None:
+            return "missing_key"
+        # Imported here: most processes never need it (the reading child, the embedding service).
+        from cryptography.fernet import Fernet
+
+        try:
+            Fernet(self.drive_token_encryption_key.get_secret_value())
+        except ValueError:  # not 32 url-safe base64-encoded bytes (binascii.Error included)
+            return "invalid_key"
+        return None
+
+    def drive_available(self) -> bool:
+        """Whether Drive can be connected and used on this installation (FR-6, AC-73)."""
+        return self.drive_configuration_issue() is None
+
+    def drive_is_configured(self) -> bool:
+        """Whether the operator set a Drive-specific value (key or redirect URI): then a missing
+        or invalid one deserves a warning at startup; otherwise Drive is simply not used."""
+        return (
+            self.drive_token_encryption_key is not None or self.drive_oauth_redirect_uri is not None
+        )
 
     def require_database_url(self) -> str:
         """The API database URL, or a clear error if it is missing."""

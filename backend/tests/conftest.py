@@ -1,4 +1,6 @@
-"""Shared fixtures. Tests NEVER call a real LLM: use `FakeToolModel`.
+"""Shared fixtures. Tests NEVER call a real LLM: use `fake_models()` / `FakeModels`
+(`tests/fakes/models.py`), the test catalog (`tests/fakes/catalog.py`) and, to see the request a
+real client sends, `FakeProviderServer` (`tests/fakes/provider_server.py`).
 
 Database tests run against the `forge_test` database of the Docker `db` service. They never
 skip: if Postgres is unreachable they fail and tell you to start it.
@@ -10,7 +12,10 @@ Windows: psycopg's async API refuses the default Proactor loop. Async tests run 
 import asyncio
 import socket
 import sys
-from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+import tempfile
+import time
+import uuid
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any
@@ -21,6 +26,7 @@ import psycopg
 import pytest
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
+from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
@@ -32,12 +38,20 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.aio import selector_loop_factory
 from app.core.config import Settings
+from app.core.llm import Catalog
 from app.db import tables
 from app.db.context import RequestDb, request_transaction
 from app.db.engine import create_engine
+from app.ingestion.embedder import Embedder
 from app.main import create_app
+from app.services.rerank import Reranker
+from app.services.storage import OriginalStore
+from tests.fakes.catalog import TEST_CATALOG, TEST_KEYS
 from tests.fakes.clock import FakeClock
+from tests.fakes.drive import FakeDrive
+from tests.fakes.embedder import FakeEmbedder
 from tests.fakes.google import CLIENT_ID, CLIENT_SECRET, GMAIL_ACCOUNT, FakeGoogle, GoogleAccount
+from tests.fakes.models import FakeModels, fake_models
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_DIR.parent
@@ -67,7 +81,8 @@ def _refuse_non_loopback(address: Any) -> None:
             raise NetworkBlockedError(
                 f"Outbound network access is blocked in tests: connection to {host!r} refused "
                 f"(allowed: {', '.join(sorted(LOOPBACK_HOSTS))}). Fake Google with "
-                "httpx.MockTransport and the LLM with fake_model()."
+                "httpx.MockTransport, the models with fake_models() / FakeModels, and a provider "
+                "with FakeProviderServer (127.0.0.1)."
             )
 
 
@@ -116,6 +131,7 @@ class DatabaseTestSettings(BaseSettings):
 
     test_database_url: str | None = None
     test_database_owner_url: str | None = None
+    test_database_worker_url: str | None = None  # forge_worker (spec 004)
 
 
 def libpq_url(sqlalchemy_url: str) -> str:
@@ -168,6 +184,17 @@ def pg_app() -> Iterator[psycopg.Connection]:
         conn.close()
 
 
+@pytest.fixture
+def pg_worker() -> Iterator[psycopg.Connection]:
+    """Connection to `forge_test` as `forge_worker` (the ingestion worker, spec 004: subject to
+    RLS, reserves jobs through `app_claim_ingestion_job` only)."""
+    conn = connect_test_database("TEST_DATABASE_WORKER_URL")
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
 def alembic_config() -> AlembicConfig:
     """Alembic config that migrates `forge_test` as `forge_owner` (not the dev database)."""
     url = database_url_from_env("TEST_DATABASE_OWNER_URL")
@@ -201,6 +228,110 @@ def create_test_engine(**options: Any) -> AsyncEngine:
     return create_engine(Settings(_env_file=None, database_url=url), **options)
 
 
+def create_test_worker_engine(**options: Any) -> AsyncEngine:
+    """Async engine on `forge_test` as `forge_worker` (the ingestion worker, spec 004: subject to
+    RLS, every query under the organization of its job), built like the API's."""
+    url = database_url_from_env("TEST_DATABASE_WORKER_URL")
+    return create_engine(Settings(_env_file=None, database_url=url), **options)
+
+
+# --- Every row of the database, without any role that bypasses RLS (spec 006, AC-2, RP1) ---
+
+# Alembic's own table (one row, the schema's revision): neither forge_app nor forge_worker may read
+# it. It has no RLS: its owner, `forge_owner`, reads it whole (`read_migration_tool_tables`).
+MIGRATION_TOOL_TABLES = frozenset({"alembic_version"})
+
+Context = tuple[uuid.UUID | None, str | None, uuid.UUID | None]  # user id, email, organization
+RowsByTable = dict[str, dict[str, str]]  # table -> {position of the row (ctid): its text}
+
+
+def read_every_context(contexts: Iterable[Context]) -> RowsByTable:
+    """The rows that `forge_app`, then `forge_worker`, see without any filter under each of
+    `contexts`, put together by position. A `bytea` value is in hexadecimal in the text of a row.
+    A table that neither role may read is absent from the result."""
+    contexts = list(contexts)
+    found: RowsByTable = {}
+    for variable in ("TEST_DATABASE_URL", "TEST_DATABASE_WORKER_URL"):
+        with connect_test_database(variable) as conn:
+            names = conn.execute(
+                "SELECT c.relname FROM pg_class c WHERE c.relkind IN ('r', 'p')"
+                " AND c.relnamespace = 'public'::regnamespace"
+                " AND has_table_privilege(c.oid, 'SELECT') ORDER BY c.relname"
+            ).fetchall()
+            conn.commit()
+            for user_id, email, organization_id in contexts:
+                for setting, value in (
+                    ("app.user_id", user_id),
+                    ("app.user_email", email),
+                    ("app.organization_id", organization_id),
+                ):
+                    if value is not None:
+                        conn.execute("SELECT set_config(%s, %s, true)", (setting, str(value)))
+                for (name,) in names:
+                    query = sql.SQL("SELECT t.ctid::text, t::text FROM {} t")
+                    rows = conn.execute(query.format(sql.Identifier(name))).fetchall()
+                    found.setdefault(name, {}).update(dict(rows))
+                conn.commit()
+    return found
+
+
+def read_migration_tool_tables() -> RowsByTable:
+    """The rows of `MIGRATION_TOOL_TABLES`, as their owner `forge_owner`."""
+    with connect_test_database("TEST_DATABASE_OWNER_URL") as conn:
+        return {
+            name: dict(
+                conn.execute(
+                    sql.SQL("SELECT t.ctid::text, t::text FROM {} t").format(sql.Identifier(name))
+                ).fetchall()
+            )
+            for name in MIGRATION_TOOL_TABLES
+        }
+
+
+def live_row_counts(*open_connections: psycopg.Connection) -> dict[str, int]:
+    """The live rows of each table, seen by anybody or not, as Postgres counts them: ANALYZE as
+    `forge_owner` (it reads every page of tables this small, so the count is exact), then
+    `pg_stat_user_tables.n_live_tup`. Another session may still hold counts of its past writes,
+    which would be added after the ANALYZE: the test's `open_connections` hand theirs over first,
+    and every other session of the platform's roles must be closed (checked, 10 s at most)."""
+    for connection in open_connections:
+        connection.execute("SELECT pg_stat_force_next_flush()")
+        connection.commit()
+    kept = [connection.info.backend_pid for connection in open_connections]
+    with connect_test_database("TEST_DATABASE_OWNER_URL") as conn:
+        conn.autocommit = True
+        deadline = time.monotonic() + 10
+        while others := conn.execute(
+            "SELECT count(*) FROM pg_stat_activity a JOIN pg_roles r ON r.oid = a.usesysid"
+            " WHERE a.datname = current_database() AND r.rolname LIKE 'forge%%'"
+            " AND a.pid <> pg_backend_pid() AND a.pid <> ALL (%s)",
+            (kept,),
+        ).fetchone():
+            if others[0] == 0:
+                break
+            if time.monotonic() > deadline:
+                pytest.fail(f"{others[0]} other session(s) on forge_test: counts not exact")
+            time.sleep(0.05)
+        names = conn.execute(
+            "SELECT relname FROM pg_stat_user_tables WHERE schemaname = 'public'"
+        ).fetchall()
+        for (name,) in names:
+            conn.execute(sql.SQL("ANALYZE {}").format(sql.Identifier(name)))
+        counts = conn.execute(
+            "SELECT relname, n_live_tup FROM pg_stat_user_tables WHERE schemaname = 'public'"
+        ).fetchall()
+    return {name: count for name, count in counts}
+
+
+def unseen_rows(found: RowsByTable, live: Mapping[str, int]) -> dict[str, tuple[int, int]]:
+    """{table: (rows read, live rows)} wherever both differ: what a reading did not see."""
+    return {
+        name: (len(found.get(name, {})), count)
+        for name, count in live.items()
+        if len(found.get(name, {})) != count
+    }
+
+
 RequestDbFactory = Callable[[], AbstractAsyncContextManager[RequestDb]]
 
 
@@ -216,22 +347,42 @@ async def request_db_factory(clean_db: None) -> AsyncIterator[RequestDbFactory]:
 
 
 class FakeToolModel(GenericFakeChatModel):
-    """Scripted chat model that accepts `bind_tools` (needed by agents)."""
+    """Scripted chat model that accepts `bind_tools`: base of the special-purpose fakes (a model
+    that fails, or that probes the pool), given to `create_app` as `lambda _entry: model`. For
+    scripted replies, use `fake_models(*replies)` / `FakeModels`."""
 
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> "FakeToolModel":
         return self
 
 
-def fake_model(*replies: AIMessage | str) -> FakeToolModel:
-    msgs = [r if isinstance(r, AIMessage) else AIMessage(content=r) for r in replies]
-    return FakeToolModel(messages=iter(msgs))
+# The local model's URL in tests: on the loopback (nothing listens there; no test reaches it).
+TEST_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+# Spec 004: where an application built with the test settings would keep its originals when no
+# store is given; never the developer's `data/`. The tests that store files give their own store
+# (`OriginalStore(tmp_path)`: fixture `world`, `create_test_app(…, store=)`).
+UNUSED_STORE_DIR = Path(tempfile.gettempdir()) / "forge-tests-unused-store"
+
+
+# Spec 006 (T018): the Drive configuration of the test applications (`create_test_app`): a key
+# generated for this test session (never the operator's), and the redirect URI of the Drive
+# callback on the test origin. `settings_for_tests()` alone keeps Drive unconfigured (AC-73).
+DRIVE_TEST_KEY = Fernet.generate_key().decode()
+DRIVE_TEST_SETTINGS: dict[str, Any] = {
+    "drive_token_encryption_key": DRIVE_TEST_KEY,
+    "drive_oauth_redirect_uri": f"{TEST_BASE_URL}/api/drive/callback",
+}
 
 
 def settings_for_tests(**overrides: Any) -> Settings:
     """Application settings for tests: never read from `.env`; `forge_test` database; `Secure`
-    cookies as in production (the test client talks https)."""
+    cookies as in production (the test client talks https); the four model providers configured
+    with recognizable fake keys (`TEST_KEYS`) and a loopback `OLLAMA_BASE_URL` (spec 003)."""
     values: dict[str, Any] = {
+        **TEST_KEYS,
+        "ollama_base_url": TEST_OLLAMA_BASE_URL,
         "environment": "test",
+        "rerank_enabled": False,
+        "embedding_input_policy": "raw-v1",
         "database_url": database_url_from_env("TEST_DATABASE_URL"),
         "cookie_secure": True,
         # Google sign-in against the fake Google (`tests/fakes/google.py`).
@@ -239,8 +390,16 @@ def settings_for_tests(**overrides: Any) -> Settings:
         "google_client_secret": CLIENT_SECRET,
         "oidc_redirect_uri": f"{TEST_BASE_URL}/api/auth/callback",
         "app_base_url": TEST_BASE_URL,
+        "originals_dir": UNUSED_STORE_DIR / "originals",
+        "staging_dir": UNUSED_STORE_DIR / "staging",
     }
     return Settings(_env_file=None, **(values | overrides))
+
+
+def drive_test_settings(**overrides: Any) -> Settings:
+    """The settings of a test application (`create_test_app`): `settings_for_tests()` with Drive
+    available (`DRIVE_TEST_SETTINGS`)."""
+    return settings_for_tests(**(DRIVE_TEST_SETTINGS | overrides))
 
 
 @pytest.fixture
@@ -248,7 +407,13 @@ def make_client() -> Iterator[Any]:
     clients: list[TestClient] = []
 
     def _make(*replies: AIMessage | str) -> TestClient:
-        client = client_for(create_app(model=fake_model(*replies), settings=settings_for_tests()))
+        app = create_app(
+            fake_models(*replies),
+            settings=settings_for_tests(),
+            catalog=TEST_CATALOG,
+            embedder=FakeEmbedder(),
+        )
+        client = client_for(app)
         client.__enter__()  # runs the lifespan
         clients.append(client)
         return client
@@ -273,15 +438,44 @@ def fake_google(clock: FakeClock) -> FakeGoogle:
     return FakeGoogle(clock)
 
 
+@pytest.fixture
+def fake_drive(fake_google: FakeGoogle) -> FakeDrive:
+    """Spec 006: the fake Drive v3 (`tests/fakes/drive.py`), on the same transport as the fake
+    Google (its access tokens, its clock); empty until a test or `drive_world` fills it."""
+    return FakeDrive(fake_google)
+
+
 def create_test_app(
-    clock: FakeClock, fake_google: FakeGoogle, *replies: AIMessage | str, **settings: Any
+    clock: FakeClock,
+    fake_google: FakeGoogle,
+    *replies: AIMessage | str,
+    models: FakeModels | None = None,
+    catalog: Catalog | None = None,
+    store: OriginalStore | None = None,
+    embedder: Embedder | None = None,
+    drive: FakeDrive | None = None,
+    reranker: Reranker | None = None,
+    **settings: Any,
 ) -> FastAPI:
-    """Application on `forge_test`, with the fake Google, the fake clock and a fake model."""
+    """Application on `forge_test`, with the fake Google, the fake clock, fake models (`models`,
+    or every model answering `replies`), the test catalog (`TEST_CATALOG` by default), the
+    store of the originals `store` (default: the test settings' directories, outside `data/`;
+    the `world` gives each test its own, in `tmp_path`) and the embedder of the questions
+    (spec 004, T040; default: a `FakeEmbedder()`, never the client of the real service).
+    Spec 006: Drive is available (`DRIVE_TEST_SETTINGS`, overridable through `settings`), and
+    the fake Drive `drive`, when given, answers the Drive API on the same transport."""
+    if models is not None and replies:
+        raise ValueError("give either `replies` or `models`, not both")
+    handler = drive.handler if drive is not None else fake_google.handler
     return create_app(
-        fake_model(*replies),
-        settings=settings_for_tests(**settings),
-        http_transport=httpx.MockTransport(fake_google.handler),
+        models if models is not None else fake_models(*replies),
+        settings=drive_test_settings(**settings),
+        catalog=catalog or TEST_CATALOG,
+        http_transport=httpx.MockTransport(handler),
         clock=clock,
+        store=store,
+        embedder=embedder if embedder is not None else FakeEmbedder(),
+        reranker=reranker,
     )
 
 
@@ -296,13 +490,38 @@ def client(clean_db: None, clock: FakeClock, fake_google: FakeGoogle) -> Iterato
 
 
 @pytest.fixture
-def world(clean_db: None, clock: FakeClock, fake_google: FakeGoogle) -> Iterator[Any]:
+def world(
+    clean_db: None, clock: FakeClock, fake_google: FakeGoogle, tmp_path: Path
+) -> Iterator[Any]:
     """Acme / Globex world of `tests/factories.py` (people with valid sessions, memberships), on
-    an empty `forge_test`. `world.client_as(world.bob, world.acme)` is Bob's browser in Acme."""
+    an empty `forge_test`. `world.client_as(world.bob, world.acme)` is Bob's browser in Acme.
+    Spec 004: the applications of the world share `world.store`, an `OriginalStore` in this
+    test's `tmp_path` (never `data/`)."""
     from tests.factories import build_world  # imports tests.db.conftest, which imports this module
 
+    store = OriginalStore(tmp_path / "originals", tmp_path / "staging")
     with connect_test_database("TEST_DATABASE_URL") as conn:
-        yield from build_world(clock, fake_google, conn)
+        yield from build_world(clock, fake_google, conn, store=store)
+
+
+@pytest.fixture
+def kb_world(world: Any) -> Any:
+    """Spec 004: the `world` above, plus Eve (Member of Acme) and the reference knowledge bases
+    « Contrats » (Acme: Carole owner, Eve reader), « RH » (Acme, confidential: Alice owner) and
+    « Ventes » (Globex: Gina owner). `world.kb(…)`, `world.document(…)`,
+    `world.indexed_document(…)`, `world.worker_query(…)` / `world.worker_execute(…)`: see
+    `tests/factories.py`. The default `world` is unchanged (RP7)."""
+    return world.populate_knowledge_bases()
+
+
+@pytest.fixture
+def drive_world(kb_world: Any, fake_drive: FakeDrive) -> Any:
+    """Spec 006 (T018): the `kb_world` above, plus Frank (Member of Acme, Reader of « Contrats »,
+    nothing shared with him in Drive) and the fake Drive of the spec's « Critères d'acceptation »
+    (`world.drive`: Carole's « Contrats partagés » and « Privé », Eve's « Notes Eve »), served to
+    every application of the world. Nobody is connected: `world.connect_drive(person)`.
+    `world` and `kb_world` are unchanged (RP7)."""
+    return kb_world.populate_drive(fake_drive)
 
 
 @pytest.fixture
@@ -340,12 +559,18 @@ def login(
     )
 
 
-# Opt-in markers: skipped unless their variable is "1".
+# Opt-in markers: skipped unless their variable is "1" (AC-86). A test with two of them (`live` and
+# `models`, AC-89 and AC-90) needs both variables (`tests/test_markers.py`).
 OPT_IN_MARKERS = {
     "live": ("RUN_LIVE", "live test: set RUN_LIVE=1 to call the real model"),
     "infra": (
         "RUN_INFRA",
         "infra test: set RUN_INFRA=1 to drive Docker and the scripts (forge-smoke project)",
+    ),
+    "models": (
+        "RUN_MODELS",
+        "models test: set RUN_MODELS=1 to run the real local models of data/models "
+        "(Docling, OCR, bge-m3; several minutes, GBs of memory)",
     ),
 }
 
@@ -358,5 +583,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             continue
         skip = pytest.mark.skip(reason=reason)
         for item in items:
-            if marker in item.keywords:
+            # The marker itself, not a keyword: a parametrize id or a folder named `models` or
+            # `live` is a keyword too, and must not skip (nor stand for) the marker.
+            if item.get_closest_marker(marker) is not None:
                 item.add_marker(skip)

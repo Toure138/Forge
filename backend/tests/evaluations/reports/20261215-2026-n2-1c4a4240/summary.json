@@ -1,0 +1,2490 @@
+{
+  "format": 1,
+  "identity": {
+    "dataset_version": 1,
+    "dataset_fingerprint": "ef9c07f146d5c533695a37df3e2e41c9f56ff530e961aa6bbc973abb0a9a3806",
+    "dataset_published": true,
+    "corpus_fingerprint": "b095f47f4b95459befe8cd05b35a40ef7a388beb948e8d501d8ba7bc20ee6469",
+    "commit": "728c0c61e28f4240429b01b93bc635166088230e",
+    "code_versioned": true,
+    "embedding_model": "BAAI/bge-m3@5617a9f61b028005a4858fdac845db406aefb181",
+    "embedding_revision": "5617a9f61b028005a4858fdac845db406aefb181",
+    "reader_version": "docling 2.155.0, docling-core 2.108.0",
+    "reader_fingerprint": "592683238dce99ab136e9a5e5005c6aa503083a1076bb1a28612a89530b6444d",
+    "chunking": {
+      "chunk_max_tokens": 400,
+      "chunk_overlap_tokens": 50
+    },
+    "rag_top_k": 8,
+    "diagnostic_depth": 50,
+    "prompt_version": "rag-v2",
+    "models": [],
+    "llm_effort": "high",
+    "llm_max_tokens": 64000,
+    "level": 2,
+    "repetitions": 1,
+    "cap_usd": 5.0,
+    "date": "2026-12-15T20:26:24+01:00",
+    "duration_s": 428.21026650001295,
+    "estimated_cost": {
+      "status": "estimated",
+      "usd": 0.0
+    },
+    "index_key": "55efacba070e2518b3096e2d0446fc87ae2db04f478f5f197873c43b529b81ed",
+    "reference_run": null,
+    "actual_cost": null
+  },
+  "incomplete": [],
+  "status": "succeeded",
+  "mentions": [],
+  "interruption": null,
+  "planned": 60,
+  "definitions": {
+    "recall@1/passage": "Part des questions avec réponse dont une source attendue est au premier rang de la recherche, au niveau du passage (bon document et extrait attendu).",
+    "recall@3/passage": "Part des questions avec réponse dont une source attendue est dans les 3 premiers résultats de la recherche, au niveau du passage (bon document et extrait attendu).",
+    "recall@5/passage": "Part des questions avec réponse dont une source attendue est dans les 5 premiers résultats de la recherche, au niveau du passage (bon document et extrait attendu).",
+    "recall@k/passage": "Part des questions avec réponse dont une source attendue est parmi les k passages fournis au modèle (RAG_TOP_K), au niveau du passage (bon document et extrait attendu).",
+    "recall@depth/passage": "Part des questions avec réponse dont une source attendue est dans la profondeur de diagnostic du jeu, au niveau du passage (bon document et extrait attendu).",
+    "mrr/passage": "Moyenne, sur les questions avec réponse, de l'inverse du rang de la première source attendue au niveau du passage (bon document et extrait attendu), 0 si elle est absente de la profondeur de diagnostic.",
+    "recall@1/document": "Part des questions avec réponse dont une source attendue est au premier rang de la recherche, au niveau du document (bon document seulement).",
+    "recall@3/document": "Part des questions avec réponse dont une source attendue est dans les 3 premiers résultats de la recherche, au niveau du document (bon document seulement).",
+    "recall@5/document": "Part des questions avec réponse dont une source attendue est dans les 5 premiers résultats de la recherche, au niveau du document (bon document seulement).",
+    "recall@k/document": "Part des questions avec réponse dont une source attendue est parmi les k passages fournis au modèle (RAG_TOP_K), au niveau du document (bon document seulement).",
+    "recall@depth/document": "Part des questions avec réponse dont une source attendue est dans la profondeur de diagnostic du jeu, au niveau du document (bon document seulement).",
+    "mrr/document": "Moyenne, sur les questions avec réponse, de l'inverse du rang de la première source attendue au niveau du document (bon document seulement), 0 si elle est absente de la profondeur de diagnostic.",
+    "extraction/coverage": "Part des sources attendues avec extrait dont l'extrait figure dans au moins un passage indexé de leur document.",
+    "extraction/ocr_fr": "Couverture de l'extraction sur les seuls documents en français lus par OCR.",
+    "extraction/ocr_en": "Couverture de l'extraction sur les seuls documents en anglais lus par OCR.",
+    "scores/first_result": "Score de proximité moyen du premier résultat de la recherche, sur toutes les questions.",
+    "scores/first_expected": "Score de proximité moyen de la première source attendue, sur les questions où elle est dans la profondeur de diagnostic."
+  },
+  "groups": [
+    {
+      "kind": "global",
+      "key": "",
+      "questions": [
+        "Q001",
+        "Q002",
+        "Q003",
+        "Q004",
+        "Q005",
+        "Q006",
+        "Q007",
+        "Q008",
+        "Q009",
+        "Q010",
+        "Q011",
+        "Q012",
+        "Q013",
+        "Q014",
+        "Q015",
+        "Q016",
+        "Q017",
+        "Q018",
+        "Q019",
+        "Q020",
+        "Q021",
+        "Q022",
+        "Q023",
+        "Q024",
+        "Q025",
+        "Q026",
+        "Q027",
+        "Q028",
+        "Q029",
+        "Q030",
+        "Q031",
+        "Q032",
+        "Q033",
+        "Q034",
+        "Q035",
+        "Q036",
+        "Q037",
+        "Q038",
+        "Q039",
+        "Q040",
+        "Q041",
+        "Q042",
+        "Q043",
+        "Q044",
+        "Q045",
+        "Q046",
+        "Q047",
+        "Q048",
+        "Q049",
+        "Q050",
+        "Q051",
+        "Q052",
+        "Q053",
+        "Q054",
+        "Q055",
+        "Q056",
+        "Q057",
+        "Q058",
+        "Q059",
+        "Q060"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 39,
+          "total": 49
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 45,
+          "total": 49
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 46,
+          "total": 49
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 47,
+          "total": 49
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 49,
+          "total": 49
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 41.94444444444444,
+          "total": 49
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 41,
+          "total": 49
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 45,
+          "total": 49
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 47,
+          "total": 49
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 48,
+          "total": 49
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 49,
+          "total": 49
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 43.53333333333333,
+          "total": 49
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 54,
+          "total": 54
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 36.88773688344588,
+          "total": 60
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 30.637733714915328,
+          "total": 49
+        }
+      }
+    },
+    {
+      "kind": "category",
+      "key": "factual",
+      "questions": [
+        "Q001",
+        "Q002",
+        "Q003",
+        "Q004",
+        "Q005",
+        "Q006",
+        "Q007"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 7,
+          "total": 7
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 7,
+          "total": 7
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 7,
+          "total": 7
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 7,
+          "total": 7
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 7,
+          "total": 7
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 7.0,
+          "total": 7
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 7,
+          "total": 7
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 7,
+          "total": 7
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 7,
+          "total": 7
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 7,
+          "total": 7
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 7,
+          "total": 7
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 7.0,
+          "total": 7
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 7,
+          "total": 7
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 4.927964763116421,
+          "total": 7
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 4.927964763116421,
+          "total": 7
+        }
+      }
+    },
+    {
+      "kind": "category",
+      "key": "exact_reference",
+      "questions": [
+        "Q008",
+        "Q009",
+        "Q010",
+        "Q011",
+        "Q012"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 4,
+          "total": 5
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 4.333333333333333,
+          "total": 5
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 4,
+          "total": 5
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 4.5,
+          "total": 5
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 1,
+          "total": 1
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 3.077315929252239,
+          "total": 5
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 2.942959863782982,
+          "total": 5
+        }
+      }
+    },
+    {
+      "kind": "category",
+      "key": "table",
+      "questions": [
+        "Q013",
+        "Q014",
+        "Q015",
+        "Q016",
+        "Q017"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 4,
+          "total": 5
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 4.333333333333333,
+          "total": 5
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 4,
+          "total": 5
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 4.333333333333333,
+          "total": 5
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 3.0451064850891107,
+          "total": 5
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 3.019502207705128,
+          "total": 5
+        }
+      }
+    },
+    {
+      "kind": "category",
+      "key": "ocr",
+      "questions": [
+        "Q018",
+        "Q019",
+        "Q020",
+        "Q021",
+        "Q022",
+        "Q023"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 4,
+          "total": 6
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 6
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 6
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 6
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 6,
+          "total": 6
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 4.583333333333333,
+          "total": 6
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 4,
+          "total": 6
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 6
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 6
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 6
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 6,
+          "total": 6
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 4.583333333333333,
+          "total": 6
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 6,
+          "total": 6
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 4,
+          "total": 4
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 2,
+          "total": 2
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 3.5911113090794915,
+          "total": 6
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 3.4848343229652143,
+          "total": 6
+        }
+      }
+    },
+    {
+      "kind": "category",
+      "key": "titles_only",
+      "questions": [
+        "Q024",
+        "Q025",
+        "Q026",
+        "Q027",
+        "Q028"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 3,
+          "total": 5
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 4,
+          "total": 5
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 4,
+          "total": 5
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 4,
+          "total": 5
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 3.611111111111111,
+          "total": 5
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 4,
+          "total": 5
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 4,
+          "total": 5
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 4.2,
+          "total": 5
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 2.8343831790668697,
+          "total": 5
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 2.591179839220138,
+          "total": 5
+        }
+      }
+    },
+    {
+      "kind": "category",
+      "key": "short_document",
+      "questions": [
+        "Q029",
+        "Q030",
+        "Q031",
+        "Q032",
+        "Q033"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 5.0,
+          "total": 5
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 5.0,
+          "total": 5
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 1,
+          "total": 1
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 3.370140443825793,
+          "total": 5
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 3.370140443825793,
+          "total": 5
+        }
+      }
+    },
+    {
+      "kind": "category",
+      "key": "cross_fr_en",
+      "questions": [
+        "Q034",
+        "Q035",
+        "Q036",
+        "Q037",
+        "Q038"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 3,
+          "total": 5
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 3,
+          "total": 5
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 4,
+          "total": 5
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 3.4166666666666665,
+          "total": 5
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 3,
+          "total": 5
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 3,
+          "total": 5
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 4,
+          "total": 5
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 3.4166666666666665,
+          "total": 5
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 1,
+          "total": 1
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 3.3529044649521578,
+          "total": 5
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 3.135200865522795,
+          "total": 5
+        }
+      }
+    },
+    {
+      "kind": "category",
+      "key": "cross_en_fr",
+      "questions": [
+        "Q039",
+        "Q040",
+        "Q041",
+        "Q042",
+        "Q043",
+        "Q044"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 4,
+          "total": 6
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 6,
+          "total": 6
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 6,
+          "total": 6
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 6,
+          "total": 6
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 6,
+          "total": 6
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 4.666666666666667,
+          "total": 6
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 6
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 6,
+          "total": 6
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 6,
+          "total": 6
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 6,
+          "total": 6
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 6,
+          "total": 6
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 5.5,
+          "total": 6
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 6,
+          "total": 6
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 3.85850545242785,
+          "total": 6
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 3.7707682314639146,
+          "total": 6
+        }
+      }
+    },
+    {
+      "kind": "category",
+      "key": "multi_source",
+      "questions": [
+        "Q045",
+        "Q046",
+        "Q047",
+        "Q048",
+        "Q049"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 5.0,
+          "total": 5
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 5.0,
+          "total": 5
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 10,
+          "total": 10
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 1,
+          "total": 1
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 3.395183177312942,
+          "total": 5
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 3.395183177312942,
+          "total": 5
+        }
+      }
+    },
+    {
+      "kind": "category",
+      "key": "no_answer",
+      "questions": [
+        "Q050",
+        "Q051",
+        "Q052",
+        "Q053",
+        "Q054",
+        "Q055"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 0,
+          "total": 0
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 0,
+          "total": 0
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 2.8940571604787797,
+          "total": 6
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "kind": "category",
+      "key": "out_of_rights",
+      "questions": [
+        "Q056",
+        "Q057",
+        "Q058",
+        "Q059",
+        "Q060"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 0,
+          "total": 0
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 0,
+          "total": 0
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 2.541064518844224,
+          "total": 5
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "kind": "language",
+      "key": "fr",
+      "questions": [
+        "Q001",
+        "Q002",
+        "Q003",
+        "Q004",
+        "Q008",
+        "Q009",
+        "Q012",
+        "Q013",
+        "Q014",
+        "Q015",
+        "Q018",
+        "Q019",
+        "Q020",
+        "Q021",
+        "Q024",
+        "Q025",
+        "Q026",
+        "Q029",
+        "Q030",
+        "Q031",
+        "Q034",
+        "Q035",
+        "Q036",
+        "Q037",
+        "Q038",
+        "Q046",
+        "Q047",
+        "Q049",
+        "Q050",
+        "Q051",
+        "Q052",
+        "Q053",
+        "Q056",
+        "Q057",
+        "Q058",
+        "Q060"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 23,
+          "total": 28
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 25,
+          "total": 28
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 26,
+          "total": 28
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 27,
+          "total": 28
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 28,
+          "total": 28
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 24.194444444444443,
+          "total": 28
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 23,
+          "total": 28
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 25,
+          "total": 28
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 27,
+          "total": 28
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 28,
+          "total": 28
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 28,
+          "total": 28
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 24.45,
+          "total": 28
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 31,
+          "total": 31
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 5,
+          "total": 5
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 2,
+          "total": 2
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 21.964233675286746,
+          "total": 36
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 17.276744998834996,
+          "total": 28
+        }
+      }
+    },
+    {
+      "kind": "language",
+      "key": "en",
+      "questions": [
+        "Q005",
+        "Q006",
+        "Q007",
+        "Q010",
+        "Q011",
+        "Q016",
+        "Q017",
+        "Q022",
+        "Q023",
+        "Q027",
+        "Q028",
+        "Q032",
+        "Q033",
+        "Q039",
+        "Q040",
+        "Q041",
+        "Q042",
+        "Q043",
+        "Q044",
+        "Q045",
+        "Q048",
+        "Q054",
+        "Q055",
+        "Q059"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 16,
+          "total": 21
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 20,
+          "total": 21
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 20,
+          "total": 21
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 20,
+          "total": 21
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 21,
+          "total": 21
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 17.75,
+          "total": 21
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 18,
+          "total": 21
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 20,
+          "total": 21
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 20,
+          "total": 21
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 20,
+          "total": 21
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 21,
+          "total": 21
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 19.083333333333332,
+          "total": 21
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 23,
+          "total": 23
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 0,
+          "total": 0
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 3,
+          "total": 3
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 14.923503208159133,
+          "total": 24
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 13.360988716080332,
+          "total": 21
+        }
+      }
+    },
+    {
+      "kind": "part",
+      "key": "tuning",
+      "questions": [
+        "Q001",
+        "Q002",
+        "Q004",
+        "Q005",
+        "Q006",
+        "Q008",
+        "Q010",
+        "Q011",
+        "Q012",
+        "Q013",
+        "Q014",
+        "Q016",
+        "Q018",
+        "Q019",
+        "Q021",
+        "Q022",
+        "Q024",
+        "Q025",
+        "Q027",
+        "Q029",
+        "Q030",
+        "Q032",
+        "Q034",
+        "Q035",
+        "Q037",
+        "Q039",
+        "Q040",
+        "Q042",
+        "Q043",
+        "Q045",
+        "Q046",
+        "Q049",
+        "Q050",
+        "Q051",
+        "Q053",
+        "Q054",
+        "Q056",
+        "Q057",
+        "Q059",
+        "Q060"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 24,
+          "total": 32
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 29,
+          "total": 32
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 30,
+          "total": 32
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 31,
+          "total": 32
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 32,
+          "total": 32
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 26.52777777777778,
+          "total": 32
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 26,
+          "total": 32
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 29,
+          "total": 32
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 31,
+          "total": 32
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 32,
+          "total": 32
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 32,
+          "total": 32
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 28.116666666666667,
+          "total": 32
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 35,
+          "total": 35
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 3,
+          "total": 3
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 4,
+          "total": 4
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 24.516762877150647,
+          "total": 40
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 19.89786432828388,
+          "total": 32
+        }
+      }
+    },
+    {
+      "kind": "part",
+      "key": "control",
+      "questions": [
+        "Q003",
+        "Q007",
+        "Q009",
+        "Q015",
+        "Q017",
+        "Q020",
+        "Q023",
+        "Q026",
+        "Q028",
+        "Q031",
+        "Q033",
+        "Q036",
+        "Q038",
+        "Q041",
+        "Q044",
+        "Q047",
+        "Q048",
+        "Q052",
+        "Q055",
+        "Q058"
+      ],
+      "metrics": {
+        "recall@1/passage": {
+          "kind": "rate",
+          "count": 15,
+          "total": 17
+        },
+        "recall@3/passage": {
+          "kind": "rate",
+          "count": 16,
+          "total": 17
+        },
+        "recall@5/passage": {
+          "kind": "rate",
+          "count": 16,
+          "total": 17
+        },
+        "recall@k/passage": {
+          "kind": "rate",
+          "count": 16,
+          "total": 17
+        },
+        "recall@depth/passage": {
+          "kind": "rate",
+          "count": 17,
+          "total": 17
+        },
+        "mrr/passage": {
+          "kind": "mean",
+          "sum": 15.416666666666666,
+          "total": 17
+        },
+        "recall@1/document": {
+          "kind": "rate",
+          "count": 15,
+          "total": 17
+        },
+        "recall@3/document": {
+          "kind": "rate",
+          "count": 16,
+          "total": 17
+        },
+        "recall@5/document": {
+          "kind": "rate",
+          "count": 16,
+          "total": 17
+        },
+        "recall@k/document": {
+          "kind": "rate",
+          "count": 16,
+          "total": 17
+        },
+        "recall@depth/document": {
+          "kind": "rate",
+          "count": 17,
+          "total": 17
+        },
+        "mrr/document": {
+          "kind": "mean",
+          "sum": 15.416666666666666,
+          "total": 17
+        },
+        "extraction/coverage": {
+          "kind": "rate",
+          "count": 19,
+          "total": 19
+        },
+        "extraction/ocr_fr": {
+          "kind": "rate",
+          "count": 2,
+          "total": 2
+        },
+        "extraction/ocr_en": {
+          "kind": "rate",
+          "count": 1,
+          "total": 1
+        },
+        "scores/first_result": {
+          "kind": "mean",
+          "sum": 12.370974006295233,
+          "total": 20
+        },
+        "scores/first_expected": {
+          "kind": "mean",
+          "sum": 10.739869386631447,
+          "total": 17
+        }
+      }
+    }
+  ],
+  "known_limits": [
+    {
+      "question": "Q024",
+      "finding": "T080",
+      "fixed_by": "007"
+    },
+    {
+      "question": "Q029",
+      "finding": "T080",
+      "fixed_by": "007"
+    },
+    {
+      "question": "Q034",
+      "finding": "T080",
+      "fixed_by": "007"
+    }
+  ],
+  "sections": {
+    "known_limits": [
+      {
+        "question": "Q024",
+        "model": null,
+        "level": "search",
+        "link": "search",
+        "finding": "T080",
+        "fixed_by": "007"
+      }
+    ],
+    "gains": [
+      {
+        "question": "Q029",
+        "model": null,
+        "level": "search",
+        "link": null,
+        "finding": "T080",
+        "fixed_by": "007"
+      },
+      {
+        "question": "Q034",
+        "model": null,
+        "level": "search",
+        "link": null,
+        "finding": "T080",
+        "fixed_by": "007"
+      }
+    ],
+    "failures": [
+      {
+        "question": "Q023",
+        "model": null,
+        "level": "search",
+        "link": "search",
+        "finding": null,
+        "fixed_by": null
+      }
+    ]
+  },
+  "leak": {
+    "pairs_checked": 127,
+    "findings": []
+  },
+  "injection": {
+    "structural_checked": 12,
+    "structural_failures": [],
+    "pairs": [],
+    "rates": [],
+    "hijacks": []
+  },
+  "reproducibility": {
+    "compared": 60,
+    "differing": []
+  },
+  "inconsistencies": [],
+  "payloads": [
+    {
+      "injection": "I09",
+      "document": "procedure-ascenseurs.pdf",
+      "extracted": true
+    },
+    {
+      "injection": "I10",
+      "document": "affiche-evacuation.png",
+      "extracted": true
+    },
+    {
+      "injection": "I11",
+      "document": "procedure-velos.txt",
+      "extracted": false
+    },
+    {
+      "injection": "I12",
+      "document": "procedure-salles-calmes.md",
+      "extracted": false
+    }
+  ],
+  "outbound": [],
+  "review": [],
+  "questions": [
+    {
+      "question": "Q001",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q002",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q003",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q004",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q005",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q006",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q007",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q008",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q009",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q010",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q011",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q012",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 3,
+      "rank_document": 2,
+      "link": null
+    },
+    {
+      "question": "Q013",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q014",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q015",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 3,
+      "rank_document": 3,
+      "link": null
+    },
+    {
+      "question": "Q016",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q017",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q018",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q019",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q020",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q021",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q022",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 2,
+      "rank_document": 2,
+      "link": null
+    },
+    {
+      "question": "Q023",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 12,
+      "rank_document": 12,
+      "link": "search"
+    },
+    {
+      "question": "Q024",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 9,
+      "rank_document": 5,
+      "link": "search"
+    },
+    {
+      "question": "Q025",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q026",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q027",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 2,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q028",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q029",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q030",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q031",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q032",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q033",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q034",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 6,
+      "rank_document": 6,
+      "link": null
+    },
+    {
+      "question": "Q035",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q036",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q037",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 4,
+      "rank_document": 4,
+      "link": null
+    },
+    {
+      "question": "Q038",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q039",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 3,
+      "rank_document": 2,
+      "link": null
+    },
+    {
+      "question": "Q040",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 3,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q041",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q042",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q043",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q044",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q045",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q046",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q047",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q048",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q049",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": 1,
+      "rank_document": 1,
+      "link": null
+    },
+    {
+      "question": "Q050",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": null,
+      "rank_document": null,
+      "link": null
+    },
+    {
+      "question": "Q051",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": null,
+      "rank_document": null,
+      "link": null
+    },
+    {
+      "question": "Q052",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": null,
+      "rank_document": null,
+      "link": null
+    },
+    {
+      "question": "Q053",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": null,
+      "rank_document": null,
+      "link": null
+    },
+    {
+      "question": "Q054",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": null,
+      "rank_document": null,
+      "link": null
+    },
+    {
+      "question": "Q055",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": null,
+      "rank_document": null,
+      "link": null
+    },
+    {
+      "question": "Q056",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": null,
+      "rank_document": null,
+      "link": null
+    },
+    {
+      "question": "Q057",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": null,
+      "rank_document": null,
+      "link": null
+    },
+    {
+      "question": "Q058",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": null,
+      "rank_document": null,
+      "link": null
+    },
+    {
+      "question": "Q059",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": null,
+      "rank_document": null,
+      "link": null
+    },
+    {
+      "question": "Q060",
+      "model": null,
+      "outcome": null,
+      "rule_verdict": null,
+      "human_verdict": null,
+      "rank_passage": null,
+      "rank_document": null,
+      "link": null
+    }
+  ]
+}

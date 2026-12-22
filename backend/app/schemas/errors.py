@@ -1,12 +1,33 @@
-from pydantic import BaseModel
+from typing import Annotated
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+
+class ExistingDocument(BaseModel):
+    """The document a refused upload duplicates (spec 004, `duplicate_content`, AC-28). Its name
+    is untrusted data (FR-19): shown as plain text only."""
+
+    id: UUID
+    name: str
 
 
 class ErrorBody(BaseModel):
     """Error response of every API error (except FastAPI's 422 validation format).
 
     `code` is stable and machine-readable (the frontend translates it, FR-47); `message` is a
-    short generic English text that never carries internal details.
+    short generic English text that never carries internal details. `existing_document` is only
+    present (never null) on `duplicate_content` (spec 004): the interface needs the name of the
+    document already in the base.
+
+    Spec 006 (plan « Codes d'erreur nouveaux »), present only when set (never null): `reason`, a
+    value of a closed list that refines the code (the reason of a suspended Drive mount,
+    `drive_mount_suspended`), and `retry_after_seconds`, the whole seconds left before the action
+    is allowed again (`drive_sync_too_soon`).
     """
 
     code: str
     message: str
+    existing_document: ExistingDocument | None = None
+    reason: str | None = None
+    retry_after_seconds: Annotated[int, Field(ge=0, strict=True)] | None = None

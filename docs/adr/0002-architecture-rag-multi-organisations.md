@@ -308,6 +308,11 @@
 
 **Conséquences.** Les deux agents utilisent **les mêmes outils filtrés** (D3) : les garanties de sécurité sont identiques.
 
+*Amendement du 2026-12-22 (décisions Q1, Q3 et Q4 de la [spec 008](../../specs/008-agent-rag-robuste/spec.md))* : pour l'Agent RAG,
+- **une seule** relance au lieu de deux, uniquement quand le modèle répond « non trouvé », sans jugement des passages à chaque question. La référence de la 005 ne montre qu'un refus à tort sur 49 avec Claude : juger chaque question ajouterait un appel partout pour presque aucun gain ;
+- la vérification que la réponse est fondée est **mesurée dans les évaluations**, pas faite en direct. Elle pourra être ajoutée si la mesure le justifie. La vérification des citations reste faite à chaque réponse ;
+- l'Agent Analyste passe dans la **spec 012**.
+
 ---
 
 ### D11. Passerelle modèles : catalogue, règles par organisation, niveaux de confidentialité
@@ -400,8 +405,8 @@
 
 | Connecteur | Comment | Droits appliqués | Quand |
 |---|---|---|---|
-| **Dépôt** | glisser-déposer de fichiers ou de dossiers entiers dans l'interface | droits de la base | spec 003 |
-| **Drive** | un dossier Drive branché sur la base, synchronisé chaque nuit | droits de la base **ET** droits Drive (intersection) | spec 005 |
+| **Dépôt** | glisser-déposer de fichiers ou de dossiers entiers dans l'interface | droits de la base | spec 004 |
+| **Drive** | un dossier Drive branché sur la base, synchronisé chaque nuit | droits de la base **ET** droits Drive (intersection) | spec 006 |
 | *Agent local* | un programme sur le poste qui synchronise un dossier | droits de la base | reporté : seulement si un client refuse Drive |
 
 - Tous les connecteurs implémentent la même interface : `lister les nouveautés`, `récupérer le contenu`, `fournir les droits`. Le reste de la chaîne (lecture, découpage, embeddings, recherche) ne sait pas d'où vient le document.
@@ -422,7 +427,7 @@
 - **Les documents ne sont pas tous dans Drive.** Une bonne partie est sur les postes, dans les emails ou sur d'autres outils. Une base propre à Forge les accueille tous, sans dépendre de Google.
 - **Une frontière de droits simple et visible.** « Qui peut lire cette base ? » se lit en un coup d'œil, alors que les partages Drive sont souvent hérités, oubliés et incohérents.
 - **Des connecteurs interchangeables.** Ajouter SharePoint, OneDrive ou Dropbox un jour ne touchera ni la recherche ni les agents.
-- **On commence par le dépôt** (spec 003) : c'est la chaîne RAG complète, sans la complexité d'OAuth et de la synchro Drive. On apprend une chose à la fois.
+- **On commence par le dépôt** (spec 004) : c'est la chaîne RAG complète, sans la complexité d'OAuth et de la synchro Drive. On apprend une chose à la fois.
 - **La suppression réelle** est une exigence du RGPD (droit à l'effacement). Elle évite aussi qu'un agent cite un document qu'on croit supprimé.
 
 **Écarté.**
@@ -439,8 +444,8 @@
 | Sujet | Pourquoi attendre | Tranché dans |
 |---|---|---|
 | Outil d'observabilité (Langfuse auto-hébergé ou LangSmith) | Il dépend du besoin réel des évaluations. LangSmith en SaaS ferait sortir le contenu des documents. | spec Évaluations |
-| Plein texte Postgres ou vecteurs creux bge-m3 | À trancher **par la mesure**, pas par l'intuition | spec Recherche hybride |
-| Scope Drive (lecture complète ou `drive.file`) | Il dépend des règles Google en vigueur et du public visé | spec Drive |
+| Plein texte Postgres ou vecteurs creux bge-m3 | Plein texte Postgres proposé, décision après mesure | [ADR-0008](0008-recherche-mots-exacts-plein-texte-postgres.md) et spec 007 |
+| Scope Drive (lecture complète ou `drive.file`) | Il dépend des règles Google en vigueur et du public visé | spec Drive : `drive.readonly` en mode test ([ADR-0007](0007-connecteur-drive-scope-exports-lien.md), proposé) |
 | Résumés contextuels générés par LLM | Ils ont un coût et un gain à mesurer | spec Recherche hybride |
 | Agent de synchro sur le poste local | Le dépôt couvre le besoin. À faire seulement si un client refuse Drive. | spec dédiée, si besoin |
 | Droits par document à l'intérieur d'une base | Trop fin pour démarrer. Les droits par base suffisent tant qu'aucun cas réel ne l'exige. | spec dédiée, si besoin |
@@ -450,19 +455,28 @@
 
 ## 5. Feuille de route (une spec = une étape d'apprentissage)
 
+> **Renumérotation du 2026-11-25** : le numéro 002 a servi à une spec abandonnée. La passerelle modèles devient la 003 et toutes les étapes suivantes sont décalées d'un cran. Les specs déjà écrites avant cette date (001) gardent l'ancienne numérotation dans leur texte.
+
 | # | Spec | Ce que tu apprends |
 |---|---|---|
 | 001 | Organisations, connexion Google, RBAC (org + invité), RLS, Postgres dans Docker | OIDC, sessions, RBAC, multi-tenant, RLS |
-| 002 | Passerelle modèles : catalogue Claude / Gemini / OpenAI / local | abstraction des fournisseurs, différences entre modèles |
-| 003 | Bases de connaissances : membres, dépôt sécurisé, Docling, découpage, bge-m3, RAG v1 avec citations | la chaîne RAG complète, et le RBAC par ressource |
-| 004 | Évaluations : jeu de questions, métriques, tests de fuite et d'injection | mesurer avant d'optimiser |
-| 005 | Connecteur Drive : OAuth, synchro quotidienne, intersection des droits, vérification en direct | intégration d'API, idempotence, ACL |
-| 006 | Recherche hybride + reranking + contextualisation | gains **mesurés** avec la spec 004 |
-| 007 | Agent RAG robuste + Agent Analyste | graphes LangGraph, deepagents, auto-vérification |
-| 008 | Création et partage d'agents dans l'UI, accès partiel, quotas, audit | plateforme multi-agents |
-| 009 | Déploiement GCP | cloud, secrets, CI/CD |
+| 002 | ~~Fournisseur d'identité de développement local~~ : abandonnée le 2026-11-25 (un vrai client OAuth Google a été configuré) | — |
+| 003 | Passerelle modèles : catalogue Claude / Gemini / OpenAI / local | abstraction des fournisseurs, différences entre modèles |
+| 004 | Bases de connaissances : membres, dépôt sécurisé, Docling, découpage, bge-m3, RAG v1 avec citations | la chaîne RAG complète, et le RBAC par ressource |
+| 005 | Évaluations : jeu de questions, métriques, tests de fuite et d'injection | mesurer avant d'optimiser |
+| 006 | Connecteur Drive : OAuth, synchro quotidienne, intersection des droits, vérification en direct | intégration d'API, idempotence, ACL |
+| 007 | Recherche hybride + reranking + contextualisation | gains **mesurés** avec la spec 005 |
+| 008 | Agent RAG robuste + Agent Analyste | graphes LangGraph, deepagents, auto-vérification |
+| 009 | Création et partage d'agents dans l'UI, accès partiel, quotas, audit | plateforme multi-agents |
+| 010 | Déploiement GCP | cloud, secrets, CI/CD |
 
-**Pourquoi cet ordre.** La sécurité d'abord (001), parce qu'elle est très difficile à ajouter après coup. Les bases de connaissances avec dépôt (003), avant Drive (005), pour apprendre une chose à la fois. Les évaluations (004) **avant** les optimisations (006), sinon on optimise à l'aveugle.
+*Amendement du 2026-12-17* : la spec 007 est coupée en trois petites specs, faites dans cet ordre : **007** recherche hybride, **010** reranking, **011** contextualisation, puis 008 et 009. Les numéros 008 et 009 ne changent pas, pour garder valides les références existantes. Chaque gain est ainsi mesuré séparément avec la 005.
+
+*Amendement du 2026-12-22* : la 008 ne garde que l'Agent RAG robuste. L'Agent Analyste devient la **012**, faite juste après la 008 et avant la 009.
+
+*Décision du 2026-12-21* — après la calibration sur le poste cible, l'utilisateur conserve la recherche hybride de la spec 007 par défaut et autorise ensuite l'ajout d'un reclassement facultatif. La campagne de qualité de la 010 est reportée. [Décision de mise à disposition](../../specs/010-reranking/plan.md#mise-à-disposition-facultative)
+
+**Pourquoi cet ordre.** La sécurité d'abord (001), parce qu'elle est très difficile à ajouter après coup. Les bases de connaissances avec dépôt (004), avant Drive (006), pour apprendre une chose à la fois. Les évaluations (005) **avant** les optimisations (007), sinon on optimise à l'aveugle.
 
 ---
 

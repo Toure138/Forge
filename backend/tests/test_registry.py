@@ -1,0 +1,97 @@
+"""Agent registry, agent x model (spec 003, T008; plan P10, FR-20, FR-30)."""
+
+import inspect
+
+import pytest
+
+from app.agents import registry as registry_module
+from app.agents.assistant import graph as assistant
+from app.agents.registry import AGENTS, AgentRegistry
+from tests.fakes.catalog import TEST_CATALOG
+from tests.fakes.models import FakeModels
+
+CLAUDE = TEST_CATALOG.require("anthropic:claude-opus-5-5")
+GEMINI = TEST_CATALOG.require("google_genai:gemini-test")
+
+
+def test_graph_compiled_once_per_agent_and_model() -> None:
+    registry = AgentRegistry(FakeModels())
+    claude_graph = registry.get("assistant", CLAUDE)
+    assert registry.get("assistant", CLAUDE) is claude_graph
+    gemini_graph = registry.get("assistant", GEMINI)
+    assert gemini_graph is not claude_graph
+    assert registry.get("assistant", GEMINI) is gemini_graph
+
+
+def test_model_built_once_per_model_id() -> None:
+    models = FakeModels()
+    registry = AgentRegistry(models)
+    for _ in range(3):
+        registry.get("assistant", CLAUDE)
+        registry.get("assistant", GEMINI)
+    assert models.built == [CLAUDE.id, GEMINI.id]
+    assert models.calls == []  # building a graph calls no model
+
+
+def test_registry_builds_nothing_until_asked() -> None:
+    models = FakeModels()
+    AgentRegistry(models).list()
+    assert models.built == []
+
+
+def test_assistant_compiled_without_checkpointer() -> None:
+    """Spec 004 (FR-61, plan P17): the registry compiles every graph WITHOUT a checkpointer, and
+    takes none (no more shared `InMemorySaver`, lost on restart): each run of `assistant` copies
+    its graph with a checkpointer of its own, on a dedicated connection
+    (`app.agents.checkpoints.conversation_checkpointer`)."""
+    registry = AgentRegistry(FakeModels())
+    for entry in (CLAUDE, GEMINI):
+        assert registry.get("assistant", entry).checkpointer is None
+    assert list(inspect.signature(AgentRegistry).parameters) == ["models"]
+    assert "InMemorySaver" not in inspect.getsource(registry_module)
+
+
+def test_assistant_requires_tool_calls() -> None:
+    assert frozenset({"tools"}) == assistant.REQUIRED_CAPABILITIES
+    assert AGENTS["assistant"].required_capabilities == assistant.REQUIRED_CAPABILITIES
+    listed = {spec.name: spec for spec in AgentRegistry(FakeModels()).list()}
+    assert listed["assistant"].required_capabilities == frozenset({"tools"})
+
+
+def test_unknown_agent_raises_key_error() -> None:
+    models = FakeModels()
+    with pytest.raises(KeyError):
+        AgentRegistry(models).get("nope", CLAUDE)
+    assert models.built == []
+
+
+def test_rag_requires_no_capability() -> None:
+    """Spec 004, FR-42, AC-69: no tool, so a model without tool calls can run `rag`."""
+    from app.agents.rag import graph as rag
+
+    assert frozenset() == rag.REQUIRED_CAPABILITIES
+    assert AGENTS["rag"].required_capabilities == frozenset()
+    assert (
+        AGENTS["rag"].description == "Answers from your knowledge bases, with verified citations."
+    )
+    local = TEST_CATALOG.require("ollama:local-notools")
+    models = FakeModels()
+    AgentRegistry(models).get("rag", local)
+    assert models.built == [local.id]
+
+
+def test_agent_specs_declare_knowledge_bases_and_persistence() -> None:
+    """Spec 004 (plan « Changements pour assistant »): `assistant` keeps its memory by a
+    checkpointer (given per run by the route, T052) and has no knowledge base; `rag` works on
+    knowledge bases and keeps its memory as messages, so it never gets any checkpointer (its state
+    holds passage texts, FR-62)."""
+    assert AGENTS["assistant"].uses_knowledge_bases is False
+    assert AGENTS["assistant"].persistence == "checkpointer"
+    assert AGENTS["rag"].uses_knowledge_bases is True
+    assert AGENTS["rag"].persistence == "messages"
+    assert [spec.name for spec in AgentRegistry(FakeModels()).list()] == ["assistant", "rag"]
+
+    registry = AgentRegistry(FakeModels())
+    assert registry.get("rag", CLAUDE).checkpointer is None
+    assert registry.get("rag", CLAUDE) is registry.get("rag", CLAUDE)
+    assert registry.get("rag", GEMINI) is not registry.get("rag", CLAUDE)

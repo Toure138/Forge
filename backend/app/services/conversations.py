@@ -4,16 +4,41 @@ A conversation is only ever found by its owner, with its organization active, fo
 query filters explicitly on the active organization AND the current user, with RLS underneath
 (`organization_id = app_current_org() AND user_id = app_current_user()`). Anything else — unknown
 id, another user's, another organization's, another agent's — gets the same 404 (FR-37).
+
+Spec 004, the memory of a RAG conversation (FR-61, FR-62; plan « Conversations et mémoire »):
+`conversation_messages`, appended by `append_exchange` once the run is over, in a short
+transaction of its own: the question and the displayed (verified) answer, its outcome, its
+citations as REFERENCES only (`citation_reference`: number, passage, document, base, address) and
+its partial access. Never a passage text nor a document name (a CHECK of migration 0005 refuses
+any other key in a citation).
+
+Opening a citation (T051; FR-49, FR-63; plan « Ouvrir une citation »): `open_citation` reads ONE
+reference of an answer of the current user's conversation (`conversation_not_found` for any other
+conversation, `citation_not_found` for a message or a number its answer does not have), then checks
+it again at each opening: the base no longer readable by the user -> `access_removed`, except
+for an Owner or Admin of the organization who is not a member of it: 403
+`not_a_knowledge_base_member`, audited (FR-13; decision (a) of 2026-12-09); the passage
+gone (document deleted, or no longer indexed) -> `document_deleted`; else `available`, with the
+text, the document's name and the address read NOW. Both refusals carry nothing of the passage.
+The access is checked first: a base the user can no longer read tells nothing of its documents.
+Only a passage the user was given, and that the answer cited, can ever be opened.
 """
 
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
+from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import insert, select
+from sqlalchemy import and_, func, insert, null, select, text
 
+from app.agents.rag.citations import strip_citation_markers
+from app.core.authz import OrgContext
 from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
+from app.schemas.agents import PartialAccess, RagOutcome
+from app.schemas.search import Citation, CitationView, PassageAddress
+from app.services import knowledge_bases
 
 
 def conversation_not_found() -> ApiError:
@@ -26,36 +51,333 @@ def _owner(db: RequestDb) -> tuple[UUID, UUID]:
     return db.organization_id, db.user_id
 
 
-async def get_or_create(
-    db: RequestDb, conversation_id: UUID | None, agent_name: str, *, now: datetime
-) -> UUID:
-    """The id of the conversation to run: `conversation_id` if it is one of the current user's
-    conversations with `agent_name` in the active organization (404 `conversation_not_found`
-    otherwise), or a new conversation, created by the server, when `conversation_id` is None."""
+async def find(db: RequestDb, conversation_id: UUID, agent_name: str) -> tuple[UUID, str]:
+    """(id, model id) of `conversation_id` if it is one of the current user's conversations with
+    `agent_name` in the active organization; 404 `conversation_not_found` otherwise. Its model is
+    the one fixed at its creation (FR-18): read here, never changed (`forge_app` has no UPDATE on
+    this table)."""
     organization_id, user_id = _owner(db)
     c = tables.conversations
-    if conversation_id is None:
-        conversation_id = uuid4()
-        await db.connection.execute(
-            insert(c).values(
-                id=conversation_id,
-                organization_id=organization_id,
-                user_id=user_id,
-                agent_name=agent_name,
-                created_at=now,
-            )
-        )
-        return conversation_id
     statement = (
-        select(c.c.id)
+        select(c.c.id, c.c.model_id)
         .where(c.c.id == conversation_id)
         .where(c.c.organization_id == organization_id)
         .where(c.c.user_id == user_id)
         .where(c.c.agent_name == agent_name)
     )
-    if (await db.connection.execute(statement)).scalar_one_or_none() is None:
+    row = (await db.connection.execute(statement)).one_or_none()
+    if row is None:
         raise conversation_not_found()
+    return row.id, row.model_id
+
+
+async def create(
+    db: RequestDb,
+    agent_name: str,
+    model_id: str,
+    now: datetime,
+    *,
+    knowledge_base_ids: Sequence[UUID] = (),
+) -> UUID:
+    """A new conversation of the current user with `agent_name` in the active organization, made
+    by the server, with `model_id` as its model for its whole life (FR-18). Called only once the
+    model is decided (`model_gateway.decide`): a refused run creates nothing (FR-17).
+
+    Spec 004 (FR-46): a RAG conversation records its bases, checked readable by the route, in the
+    same transaction; they are fixed for its whole life (`forge_app` has neither UPDATE nor DELETE
+    on `conversation_knowledge_bases`)."""
+    organization_id, user_id = _owner(db)
+    conversation_id = uuid4()
+    await db.connection.execute(
+        insert(tables.conversations).values(
+            id=conversation_id,
+            organization_id=organization_id,
+            user_id=user_id,
+            agent_name=agent_name,
+            created_at=now,
+            model_id=model_id,
+        )
+    )
+    if knowledge_base_ids:
+        await db.connection.execute(
+            insert(tables.conversation_knowledge_bases),
+            [
+                {
+                    "organization_id": organization_id,
+                    "conversation_id": conversation_id,
+                    "user_id": user_id,
+                    "knowledge_base_id": knowledge_base_id,
+                }
+                for knowledge_base_id in knowledge_base_ids
+            ],
+        )
     return conversation_id
+
+
+async def knowledge_bases_of(db: RequestDb, conversation_id: UUID) -> list[UUID]:
+    """The bases a RAG conversation of the current user was started on (FR-46), fixed for its
+    whole life; a base deleted since still counts (« N of M bases », AC-43)."""
+    organization_id, user_id = _owner(db)
+    b = tables.conversation_knowledge_bases
+    statement = (
+        select(b.c.knowledge_base_id)
+        .where(b.c.conversation_id == conversation_id)
+        .where(b.c.organization_id == organization_id)
+        .where(b.c.user_id == user_id)
+        .order_by(b.c.knowledge_base_id)
+    )
+    return list((await db.connection.execute(statement)).scalars().all())
+
+
+async def history(db: RequestDb, conversation_id: UUID, turns: int) -> list[tuple[str, str]]:
+    """The last `turns` exchanges of a RAG conversation of the current user, oldest first, as
+    (question, displayed answer without its citation markers): what the model gets back (FR-62,
+    plan « Conversations et mémoire »). An empty answer stays empty here (the prompt sends a fixed
+    text instead). No passage, and no passage text exists in the memory anyway."""
+    organization_id, user_id = _owner(db)
+    m = tables.conversation_messages
+    statement = (
+        select(m.c.seq, m.c.role, m.c.content)
+        .where(m.c.conversation_id == conversation_id)
+        .where(m.c.organization_id == organization_id)
+        .where(m.c.user_id == user_id)
+        .order_by(m.c.seq.desc())
+        .limit(2 * turns)
+    )
+    rows = list(reversed((await db.connection.execute(statement)).all()))
+    pairs: list[tuple[str, str]] = []
+    for question, answer in zip(rows[::2], rows[1::2], strict=False):
+        # Messages are appended by pairs (`append_exchange`): question at an even `seq`.
+        if (question.role, answer.role) == ("user", "assistant"):
+            pairs.append((question.content, strip_citation_markers(answer.content)))
+    return pairs
+
+
+def citation_reference(citation: Citation) -> dict[str, Any]:
+    """What the memory keeps of a citation (FR-62): its number, its passage, document and base,
+    and its address; never its text nor its document's name, read again when it is opened."""
+    return {
+        "n": citation.n,
+        "chunk_id": str(citation.chunk_id),
+        "document_id": str(citation.document_id),
+        "knowledge_base_id": str(citation.knowledge_base_id),
+        "address": citation.address.model_dump(mode="json"),
+    }
+
+
+# Serializes the writers of one conversation (two messages sent at once would take the same `seq`):
+# a lock of the transaction, keyed by the conversation id (forge_app may not UPDATE, hence may not
+# lock `conversations` FOR UPDATE).
+_LOCK_CONVERSATION = text("SELECT pg_advisory_xact_lock(:key)")
+
+
+def _lock_key(conversation_id: UUID) -> int:
+    return int.from_bytes(conversation_id.bytes[:8], "big", signed=True)
+
+
+async def append_exchange(
+    db: RequestDb,
+    conversation_id: UUID,
+    *,
+    question: str,
+    answer: str,
+    outcome: RagOutcome,
+    citations: Sequence[Citation],
+    partial_access: PartialAccess | None,
+    now: datetime,
+) -> UUID:
+    """Append one exchange of a RAG conversation of the current user (FR-61, FR-62): the question
+    (`user`), then the displayed answer (`assistant`: verified, "" for `no_source` and
+    `no_documents`) with its outcome, the references of its citations and its partial access.
+    Returns the id of the answer's message (`RagResult.message_id`). The conversation was found or
+    created for this user: RLS and the composite foreign key refuse any other."""
+    organization_id, user_id = _owner(db)
+    m = tables.conversation_messages
+    await db.connection.execute(_LOCK_CONVERSATION, {"key": _lock_key(conversation_id)})
+    last = (
+        await db.connection.execute(
+            select(func.max(m.c.seq))
+            .where(m.c.conversation_id == conversation_id)
+            .where(m.c.organization_id == organization_id)
+            .where(m.c.user_id == user_id)
+        )
+    ).scalar_one()
+    seq = 0 if last is None else last + 1
+    answer_id = uuid4()
+    common = {
+        "organization_id": organization_id,
+        "conversation_id": conversation_id,
+        "user_id": user_id,
+        "created_at": now,
+    }
+    await db.connection.execute(
+        insert(m),
+        [
+            {
+                **common,
+                "id": uuid4(),
+                "seq": seq,
+                "role": "user",
+                "content": question,
+                "outcome": None,
+                "citations": [],
+                "partial_access": null(),  # SQL NULL; None would be the JSON `null`
+            },
+            {
+                **common,
+                "id": answer_id,
+                "seq": seq + 1,
+                "role": "assistant",
+                "content": answer,
+                "outcome": outcome,
+                "citations": [citation_reference(c) for c in citations],
+                "partial_access": (
+                    null() if partial_access is None else partial_access.model_dump()
+                ),
+            },
+        ],
+    )
+    return answer_id
+
+
+def citation_not_found() -> ApiError:
+    return ApiError(404, "citation_not_found", "Citation not found.")
+
+
+async def _require_own(db: RequestDb, conversation_id: UUID) -> None:
+    """404 `conversation_not_found` unless `conversation_id` is one of the current user's
+    conversations in the active organization: the same answer as one that does not exist."""
+    organization_id, user_id = _owner(db)
+    c = tables.conversations
+    statement = (
+        select(c.c.id)
+        .where(c.c.id == conversation_id)
+        .where(c.c.organization_id == organization_id)
+        .where(c.c.user_id == user_id)
+    )
+    if (await db.connection.execute(statement)).one_or_none() is None:
+        raise conversation_not_found()
+
+
+async def _stored_reference(
+    db: RequestDb, conversation_id: UUID, message_id: UUID, n: int
+) -> dict[str, Any]:
+    """The reference `n` of the answer `message_id` of the current user's conversation
+    (`citation_reference`); 404 `citation_not_found` for a message of another conversation, a
+    question, or a number the answer does not have."""
+    organization_id, user_id = _owner(db)
+    m = tables.conversation_messages
+    statement = (
+        select(m.c.citations)
+        .where(m.c.id == message_id)
+        .where(m.c.conversation_id == conversation_id)
+        .where(m.c.organization_id == organization_id)
+        .where(m.c.user_id == user_id)
+        .where(m.c.role == "assistant")
+    )
+    citations = (await db.connection.execute(statement)).scalar_one_or_none()
+    for reference in citations or []:
+        if reference["n"] == n:
+            found: dict[str, Any] = reference
+            return found
+    raise citation_not_found()
+
+
+# Spec 006: whether the person may read a Drive file now (`drive_access.FileAccess`): its
+# identifier and the rights copied from Drive; called once the request's connection is released.
+DriveCheck = Callable[[str, Sequence[str], bool], Awaitable[bool]]
+
+
+async def _passage_now(db: RequestDb, reference: dict[str, Any]) -> Any:
+    """The referenced passage as it is now, with its document's name, if it still exists in an
+    `indexed` document of the same base (the organization's: explicit filter, RLS underneath);
+    None otherwise. Of a Drive document, its file, its path and the rights copied from Drive."""
+    organization_id, _ = _owner(db)
+    c, d, i = tables.chunks, tables.documents, tables.drive_items
+    statement = (
+        select(
+            c.c.text,
+            c.c.heading_path,
+            c.c.page_start,
+            c.c.page_end,
+            c.c.location_kind,
+            d.c.name,
+            i.c.file_id,
+            i.c.path,
+            i.c.acl_emails,
+            i.c.acl_uncertain,
+        )
+        .select_from(
+            c.join(
+                d,
+                and_(
+                    d.c.organization_id == c.c.organization_id,
+                    d.c.knowledge_base_id == c.c.knowledge_base_id,
+                    d.c.id == c.c.document_id,
+                ),
+            ).outerjoin(
+                i, and_(i.c.organization_id == d.c.organization_id, i.c.id == d.c.drive_item_id)
+            )
+        )
+        .where(c.c.id == UUID(reference["chunk_id"]))
+        .where(c.c.document_id == UUID(reference["document_id"]))
+        .where(c.c.knowledge_base_id == UUID(reference["knowledge_base_id"]))
+        .where(c.c.organization_id == organization_id)
+        .where(d.c.status == "indexed")
+    )
+    return (await db.connection.execute(statement)).one_or_none()
+
+
+async def open_citation(
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    message_id: UUID,
+    n: int,
+    *,
+    now: datetime,
+    drive_check: DriveCheck | None = None,
+) -> CitationView:
+    """Citation `n` of the answer `message_id` of the current user's conversation, checked again
+    now (module docstring: access first, then the passage). Of a Drive document (spec 006,
+    FR-48), the person must also be allowed to read its file now (`drive_check`, without it: no):
+    `db` is then released before Google may be asked, and the refusal is « access removed »."""
+    await _require_own(db, conversation_id)
+    reference = await _stored_reference(db, conversation_id, message_id, n)
+    knowledge_base_id = UUID(reference["knowledge_base_id"])
+    if not await knowledge_bases.readable_now(db, ctx, [knowledge_base_id]):
+        await knowledge_bases.refuse_known_non_member(db, ctx, knowledge_base_id, now=now)
+        return CitationView(status="access_removed", citation=None)
+    passage = await _passage_now(db, reference)
+    if passage is None:
+        return CitationView(status="document_deleted", citation=None)
+    if passage.file_id is not None:
+        await db.release()
+        allowed = drive_check is not None and await drive_check(
+            passage.file_id, list(passage.acl_emails), passage.acl_uncertain
+        )
+        if not allowed:
+            return CitationView(status="access_removed", citation=None)
+    return CitationView(
+        status="available",
+        citation=Citation(
+            n=n,
+            chunk_id=UUID(reference["chunk_id"]),
+            document_id=UUID(reference["document_id"]),
+            document_name=passage.name,
+            knowledge_base_id=knowledge_base_id,
+            address=PassageAddress.model_validate(
+                {
+                    "location_kind": passage.location_kind,
+                    "page_start": passage.page_start,
+                    "page_end": passage.page_end,
+                    "heading_path": list(passage.heading_path),
+                }
+            ),
+            text=passage.text,
+            drive_path=None if passage.path is None else list(passage.path),
+        ),
+    )
 
 
 def checkpoint_key(organization_id: UUID, user_id: UUID, conversation_id: UUID) -> str:

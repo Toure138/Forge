@@ -1,0 +1,250 @@
+"""The evaluation stays out of the platform (spec 005, FR-47, AC-45, surface part; ADR-0006).
+
+No file of the platform (`app/`, `migrations/`, `../frontend/src/`) imports or names
+`tests.evaluations`; the routes of `create_app` and the tables of `tables.metadata` are exactly
+those of the end of spec 004 (lists frozen below), plus those that spec 006 adds to the platform
+(listed apart: the platform changes, not the evaluation tool; plan of 006, RP3); no direct
+dependency on an observability or evaluation tool is declared by `pyproject.toml` nor
+`../frontend/package.json`. The review check of AC-45 (`git diff --stat` since the end of 004)
+completes this test (T051).
+"""
+
+import json
+import re
+import tomllib
+from collections.abc import Iterable
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.routing import iter_route_contexts
+from sqlalchemy import MetaData
+
+from app.db import tables
+from tests.route_requests import inventory_app
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = BACKEND_DIR.parent
+PLATFORM_DIRS = (
+    BACKEND_DIR / "app",
+    BACKEND_DIR / "migrations",
+    REPO_ROOT / "frontend" / "src",
+)
+PLATFORM_SUFFIXES = frozenset(
+    {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", ".css", ".html", ".md", ".ini", ".mako"}
+)
+PYPROJECT = BACKEND_DIR / "pyproject.toml"
+PACKAGE_JSON = REPO_ROOT / "frontend" / "package.json"
+
+# A reference to the evaluation package: dotted or path form, or `from tests import evaluations`.
+EVALUATION_REFERENCE = re.compile(
+    r"tests[./\\]evaluations\b|from\s+tests\s+import\s+(?:\(\s*)?(?:[\w\s,]*,\s*)?evaluations\b"
+)
+
+# Routes of the platform at the end of spec 004 (method, path): frozen, never extended by 005.
+ROUTES_AT_END_OF_004 = frozenset(
+    {
+        ("GET", "/api/agents"),
+        ("POST", "/api/agents/{name}/invoke"),
+        ("GET", "/api/agents/{name}/models"),
+        ("POST", "/api/agents/{name}/stream"),
+        ("GET", "/api/auth/callback"),
+        ("GET", "/api/auth/login"),
+        ("POST", "/api/auth/logout"),
+        ("GET", "/api/auth/session"),
+        ("GET", "/api/conversations/{conversation_id}/messages/{message_id}/citations/{n}"),
+        ("GET", "/api/health"),
+        ("GET", "/api/invitations/mine"),
+        ("POST", "/api/invitations/{invitation_id}/accept"),
+        ("POST", "/api/invitations/{invitation_id}/decline"),
+        ("GET", "/api/knowledge-bases"),
+        ("POST", "/api/knowledge-bases"),
+        ("GET", "/api/knowledge-bases/administration"),
+        ("POST", "/api/knowledge-bases/search"),
+        ("DELETE", "/api/knowledge-bases/{kb_id}"),
+        ("GET", "/api/knowledge-bases/{kb_id}"),
+        ("PATCH", "/api/knowledge-bases/{kb_id}"),
+        ("GET", "/api/knowledge-bases/{kb_id}/documents"),
+        ("POST", "/api/knowledge-bases/{kb_id}/documents"),
+        ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"),
+        ("GET", "/api/knowledge-bases/{kb_id}/documents/{document_id}/original"),
+        ("PUT", "/api/knowledge-bases/{kb_id}/level"),
+        ("GET", "/api/knowledge-bases/{kb_id}/members"),
+        ("POST", "/api/knowledge-bases/{kb_id}/members"),
+        ("DELETE", "/api/knowledge-bases/{kb_id}/members/{user_id}"),
+        ("PUT", "/api/knowledge-bases/{kb_id}/members/{user_id}"),
+        ("GET", "/api/organization"),
+        ("PATCH", "/api/organization"),
+        ("GET", "/api/organization/audit"),
+        ("GET", "/api/organization/invitations"),
+        ("POST", "/api/organization/invitations"),
+        ("DELETE", "/api/organization/invitations/{invitation_id}"),
+        ("POST", "/api/organization/leave"),
+        ("GET", "/api/organization/members"),
+        ("DELETE", "/api/organization/members/{user_id}"),
+        ("PATCH", "/api/organization/members/{user_id}"),
+        ("GET", "/api/organization/models"),
+        ("PUT", "/api/organization/models"),
+        ("GET", "/api/organizations"),
+        ("POST", "/api/organizations"),
+    }
+)
+
+# Tables of the platform at the end of spec 004: no table of results is added by 005.
+TABLES_AT_END_OF_004 = frozenset(
+    {
+        "audit_events",
+        "checkpoint_blobs",
+        "checkpoint_writes",
+        "checkpoints",
+        "chunks",
+        "conversation_knowledge_bases",
+        "conversation_messages",
+        "conversations",
+        "documents",
+        "ingestion_jobs",
+        "invitations",
+        "knowledge_base_members",
+        "knowledge_bases",
+        "login_requests",
+        "memberships",
+        "organizations",
+        "sessions",
+        "users",
+    }
+)
+
+# Spec 006 (connecteur Drive): what the platform adds after the end of 004, listed apart so that
+# the frozen lists above keep saying what 005 found (RP3 of the tasks of 006). Each task of 006
+# that adds a route or a table extends these sets; the evaluation adds none.
+ROUTES_ADDED_BY_006: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("POST", "/api/drive/authorizations"),
+        ("GET", "/api/drive/authorize"),
+        ("GET", "/api/drive/callback"),
+        ("DELETE", "/api/drive/connection"),
+        ("GET", "/api/drive/connection"),
+        ("GET", "/api/drive/folders"),
+        ("GET", "/api/knowledge-bases/{kb_id}/drive-mounts"),
+        ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts"),
+        ("DELETE", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}"),
+        ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/sync"),
+        ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/takeover"),
+        ("GET", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/files"),
+        ("GET", "/api/knowledge-bases/{kb_id}/documents/{document_id}/drive-link"),
+    }
+)
+TABLES_ADDED_BY_006 = frozenset(
+    {
+        "drive_access_checks",
+        "drive_authorization_requests",
+        "drive_connections",
+        "drive_items",
+        "drive_mounts",
+    }
+)
+
+# Spec 007 (recherche hybride): the state of the backfill of the search terms (migration 0008).
+# The platform changes, not the evaluation tool; no route is added.
+TABLES_ADDED_BY_007 = frozenset({"search_backfill"})
+
+# Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
+# the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
+# not a direct one and is allowed.
+OBSERVABILITY_PACKAGES = frozenset({"langsmith", "langfuse", "arize-phoenix", "arizeai", "ragas"})
+
+
+def platform_references(roots: Iterable[Path]) -> list[str]:
+    """`path:line` of every platform file that imports or names `tests.evaluations`."""
+    found: list[str] = []
+    for root in roots:
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or path.suffix not in PLATFORM_SUFFIXES:
+                continue
+            if "node_modules" in path.parts or "__pycache__" in path.parts:
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for number, line in enumerate(text.splitlines(), start=1):
+                if EVALUATION_REFERENCE.search(line):
+                    found.append(f"{path.relative_to(REPO_ROOT).as_posix()}:{number}")
+    return found
+
+
+def route_inventory(app: FastAPI) -> set[tuple[str, str]]:
+    """(method, path) of every effective route; a route without methods (a mount) by its type."""
+    inventory: set[tuple[str, str]] = set()
+    for route in iter_route_contexts(app.routes):
+        methods: Iterable[str] = getattr(route, "methods", None) or {type(route).__name__}
+        path = route.path or ""
+        inventory.update((method, path) for method in methods)
+    return inventory
+
+
+def table_names(metadata: MetaData) -> set[str]:
+    return set(metadata.tables)
+
+
+def _normalize(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _is_observability_package(name: str) -> bool:
+    """`langsmith`, `langfuse-langchain`, `arize_phoenix`, `@langfuse/core`, `@arizeai/x`, …"""
+    parts = [_normalize(part) for part in name.lstrip("@").split("/")]
+    return any(
+        part == forbidden or part.startswith(f"{forbidden}-")
+        for part in parts
+        for forbidden in OBSERVABILITY_PACKAGES
+    )
+
+
+def _requirement_name(requirement: str) -> str:
+    match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", requirement)
+    assert match is not None, f"unreadable requirement in pyproject.toml: {requirement!r}"
+    return match.group(1)
+
+
+def observability_dependencies(pyproject: Path, package_json: Path) -> list[str]:
+    """Direct dependencies of the backend (project and groups) and of the frontend (all kinds)
+    that are observability or evaluation tools."""
+    project = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    requirements = list(project.get("project", {}).get("dependencies", []))
+    for extra in project.get("project", {}).get("optional-dependencies", {}).values():
+        requirements.extend(extra)
+    for group in project.get("dependency-groups", {}).values():
+        requirements.extend(item for item in group if isinstance(item, str))
+    names = [f"pyproject.toml: {_requirement_name(item)}" for item in requirements]
+    package = json.loads(package_json.read_text(encoding="utf-8"))
+    for kind in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
+        names.extend(f"package.json: {name}" for name in package.get(kind, {}))
+    return [name for name in names if _is_observability_package(name.split(": ", 1)[1])]
+
+
+def test_evaluation_stays_out_of_the_platform() -> None:
+    references = platform_references(PLATFORM_DIRS)
+    assert not references, (
+        f"the platform imports or names tests.evaluations: {references} "
+        "(the evaluation is a tool outside the platform, FR-47, ADR-0006)"
+    )
+
+    routes = route_inventory(inventory_app())
+    expected_routes = ROUTES_AT_END_OF_004 | ROUTES_ADDED_BY_006
+    assert routes == expected_routes, (
+        "the routes differ from those of the end of spec 004 and of spec 006 (FR-47, AC-45): "
+        f"added {sorted(routes - expected_routes)}, "
+        f"removed {sorted(expected_routes - routes)}"
+    )
+
+    names = table_names(tables.metadata)
+    expected_tables = TABLES_AT_END_OF_004 | TABLES_ADDED_BY_006 | TABLES_ADDED_BY_007
+    assert names == expected_tables, (
+        "the tables differ from those of the end of spec 004 and of specs 006 and 007 "
+        "(FR-47, AC-45): "
+        f"added {sorted(names - expected_tables)}, "
+        f"removed {sorted(expected_tables - names)}"
+    )
+
+    tools = observability_dependencies(PYPROJECT, PACKAGE_JSON)
+    assert not tools, (
+        f"direct dependency on an observability or evaluation tool: {tools} "
+        "(none in spec 005, FR-47, FR-48)"
+    )

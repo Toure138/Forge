@@ -1,0 +1,18 @@
+Compte rendu de réunion (fictif)
+Projet fictif Phare, réunion d'équipe du 12 janvier 2026
+
+Participants : la responsable produit, deux développeurs et le correspondant des services généraux.
+Tous les participants sont fictifs.
+
+1. Retours des utilisateurs pilotes
+Les utilisateurs de l'étage pilote trouvent la recherche de salle lente aux heures de pointe. Une
+mise en cache des disponibilités sera testée.
+
+2. Écrans d'affichage
+Les écrans à l'entrée des salles afficheront la prochaine réunion et un bouton « Libérer la salle ».
+
+3. Décisions
+- La version pilote reste prévue pour le 31 mars 2026.
+- Les réservations non confirmées seront libérées au bout de quinze minutes.
+
+Prochaine réunion : 26 janvier 2026.

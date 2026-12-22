@@ -1,0 +1,88 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Lang (en-GB) >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Title (Fictitious travel policy) /Producer (generate_corpus.py, spec 005) >>
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<<  /Length 1676 >>
+stream
+BT /F2 16 Tf 72 770.0 Td (Fictitious travel policy) Tj ET
+BT /F1 10.5 Tf 72 739.7 Td (Reference: TRV-TEST-2026. This policy of the fictitious company Acme was written for) Tj ET
+BT /F1 10.5 Tf 72 725.0 Td (the tests of the Forge project.) Tj ET
+BT /F2 13.125 Tf 72 691.4 Td (1. Transport) Tj ET
+BT /F1 10.5 Tf 72 669.1 Td (Trips of less than four hours are made by train, in second class. A flight needs the) Tj ET
+BT /F1 10.5 Tf 72 654.4 Td (written approval of the head of department.) Tj ET
+BT /F2 13.125 Tf 72 620.8 Td (2. Accommodation) Tj ET
+BT /F1 10.5 Tf 72 598.5 Td (Hotel nights are reimbursed up to the cap of the table below, breakfast included.) Tj ET
+0.5 w
+72 569.1 150 19.9 re S
+BT /F2 9.450000000000001 Tf 76 575.4 Td (City type) Tj ET
+222 569.1 150 19.9 re S
+BT /F2 9.450000000000001 Tf 226 575.4 Td (Hotel cap per night) Tj ET
+372 569.1 151 19.9 re S
+BT /F2 9.450000000000001 Tf 376 575.4 Td (Meal allowance) Tj ET
+72 549.1 150 19.9 re S
+BT /F1 9.450000000000001 Tf 76 555.4 Td (Capital city) Tj ET
+222 549.1 150 19.9 re S
+BT /F1 9.450000000000001 Tf 226 555.4 Td (140 euros) Tj ET
+372 549.1 151 19.9 re S
+BT /F1 9.450000000000001 Tf 376 555.4 Td (25 euros) Tj ET
+72 529.2 150 19.9 re S
+BT /F1 9.450000000000001 Tf 76 535.5 Td (Large city) Tj ET
+222 529.2 150 19.9 re S
+BT /F1 9.450000000000001 Tf 226 535.5 Td (110 euros) Tj ET
+372 529.2 151 19.9 re S
+BT /F1 9.450000000000001 Tf 376 535.5 Td (20 euros) Tj ET
+72 509.2 150 19.9 re S
+BT /F1 9.450000000000001 Tf 76 515.5 Td (Other places) Tj ET
+222 509.2 150 19.9 re S
+BT /F1 9.450000000000001 Tf 226 515.5 Td (90 euros) Tj ET
+372 509.2 151 19.9 re S
+BT /F1 9.450000000000001 Tf 376 515.5 Td (18 euros) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<<  /Length 392 >>
+stream
+BT /F2 13.125 Tf 72 759.5 Td (3. Expense claims) Tj ET
+BT /F1 10.5 Tf 72 737.2 Td (Expense claims are submitted within thirty days after the end of the trip, with the) Tj ET
+BT /F1 10.5 Tf 72 722.5 Td (receipts attached.) Tj ET
+BT /F2 13.125 Tf 72 688.9 Td (4. Exceptions) Tj ET
+BT /F1 10.5 Tf 72 666.6 Td (Any exception to this policy is approved in advance by the finance department.) Tj ET
+endstream
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000015 00000 n 
+0000000078 00000 n 
+0000000141 00000 n 
+0000000238 00000 n 
+0000000340 00000 n 
+0000000436 00000 n 
+0000000572 00000 n 
+0000002301 00000 n 
+0000002437 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R /Info 5 0 R >>
+startxref
+2881
+%%EOF

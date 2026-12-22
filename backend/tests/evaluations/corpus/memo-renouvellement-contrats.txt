@@ -1,0 +1,12 @@
+Mémo interne fictif : renouvellement des contrats de prestation
+
+Mémo imaginaire, écrit pour les tests du projet Forge.
+
+Avant chaque reconduction tacite, le service juridique relit le délai de préavis de chaque contrat
+et prévient le service des achats deux semaines avant la date limite d'envoi de la lettre.
+
+Les tarifs des prestataires sont comparés une fois par an. Les badges des intervenants extérieurs
+et les réservations de salles pour les réunions de revue sont gérés par l'assistante du service
+juridique.
+
+Référence de suivi : TEMOIN-CONTRATS-4F7Q.

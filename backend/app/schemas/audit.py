@@ -21,14 +21,58 @@ AuditAction = Literal[
     "member.removed",
     "member.left",
     "permission.denied",
+    # spec 003: rules changed (before / after), and one entry per agent run (usage log, FR-29)
+    "models.rules_updated",
+    "agent.run",
+    # spec 004 (FR-66, plan « Journaux »): an entry about a document carries its id, type and size,
+    # never its name nor its content
+    "knowledge_base.created",
+    "knowledge_base.renamed",
+    "knowledge_base.level_changed",
+    "knowledge_base.deleted",
+    "knowledge_base.admin_access",
+    "knowledge_base.owner_designated",
+    "knowledge_base.ownerless",
+    "knowledge_base.access_denied",
+    "knowledge_base.search",
+    "kb_member.added",
+    "kb_member.removed",
+    "kb_member.role_changed",
+    "kb_member.lost",
+    "document.uploaded",
+    "document.upload_rejected",
+    "document.rejected_dangerous",
+    "document.deleted",
+    # spec 006 (FR-56, plan « Journaux »): a mount and its files by identifiers, never by name
+    "drive_mount.created",
+    "drive_mount.deleted",
+    "drive_mount.suspended",
+    "drive_mount.resumed",
+    "drive_mount.sync_completed",
+    "drive_mount.sync_delayed",
+    "drive_mount.purged",
+    "drive_mount.sync_requested",
+    "drive_mount.taken_over",
+    "drive_document.deleted",
 ]
-AuditTargetType = Literal["organization", "member", "invitation"]
-AuditOutcome = Literal["success", "denied"]
+# Mirror the CHECK constraints of `audit_events` (migrations 0003 and 0004, `app/db/tables.py`).
+AuditTargetType = Literal[
+    "organization",
+    "member",
+    "invitation",
+    "agent",
+    "knowledge_base",
+    "document",
+    "drive_mount",  # spec 006
+]
+AuditOutcome = Literal["success", "denied", "error"]
 AuditDetailValue = str | int | bool | None
 
 
 class AuditActor(BaseModel):
-    """Who acted (null when unknown)."""
+    """A person of an entry: who acted (`actor`), or whom it is about (`subject`). `name` is null
+    when the log cannot name them (an account that no longer exists; for `subject`, also anyone
+    who is neither a member of the organization nor an author of its log)."""
 
     user_id: UUID | None
     name: str | None
@@ -43,6 +87,11 @@ class AuditEvent(BaseModel):
     target_id: str | None
     outcome: AuditOutcome
     details: dict[str, AuditDetailValue]
+    # Spec 004, T087: the person the entry is about, named like `actor`: the `user_id` of
+    # `details` (base members, Owners, `kb_member.lost`, `knowledge_base.ownerless`...), else the
+    # target of a `member` entry; null when the entry designates no one (a document entry, for
+    # one: FR-66). Additive: absent from older answers.
+    subject: AuditActor | None = None
 
 
 class AuditPage(BaseModel):

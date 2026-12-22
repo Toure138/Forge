@@ -1,6 +1,19 @@
+"""Agents: API contract (spec 000, 003; spec 004 for the RAG agent, plan « Schémas Pydantic »).
+
+`RagOutcome` mirrors `RAG_OUTCOME_VALUES` (`app/db/tables.py`) and the outcomes of the RAG graph
+(`app/agents/rag/graph.py`): `tests/api/test_rag_agent.py` keeps them identical.
+"""
+
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.drive import DriveNotice
+from app.schemas.models import ModelId, ModelRef
+from app.schemas.search import Citation
+
+RagOutcome = Literal["answered", "not_found", "no_source", "no_documents"]
 
 
 class AgentInfo(BaseModel):
@@ -9,6 +22,13 @@ class AgentInfo(BaseModel):
 
 
 class RunRequest(BaseModel):
+    # AC-6 (FR-6): the generation settings are fixed by the platform; a request that joins any
+    # (temperature, top_p, thinking, tool_choice...) or any other unknown field is a 422.
+    model_config = ConfigDict(extra="forbid")
+
+    # The RAG agent bounds its question like the direct search (1 to 2 000 characters once its
+    # surrounding blanks are stripped, 422 of validation): checked by the route once the agent is
+    # known, so that `assistant`'s contract is unchanged.
     message: str = Field(min_length=1)
     thread_id: UUID | None = Field(
         default=None,
@@ -17,8 +37,67 @@ class RunRequest(BaseModel):
             "as returned by the server; omit to start a new conversation."
         ),
     )
+    model_id: ModelId | None = Field(
+        default=None,
+        description=(
+            "Model of a NEW conversation, among the usable models of the agent "
+            "(`GET /agents/{name}/models`); omit it for the organization's default. For an "
+            "existing conversation, omit it or give the conversation's own model (409 otherwise)."
+        ),
+    )
+    knowledge_base_ids: list[UUID] | None = Field(
+        default=None,
+        description=(
+            "Spec 004 (FR-46): the knowledge bases of a NEW conversation with an agent that uses "
+            "them (`rag`): 1 to `RAG_MAX_KNOWLEDGE_BASES` distinct bases readable by the user "
+            "(422 `knowledge_bases_required` otherwise), fixed for the whole conversation: for "
+            "its next messages, omit it or give the same set (409 "
+            "`conversation_knowledge_bases_fixed` otherwise). Refused for any other agent (422 "
+            "`knowledge_bases_not_supported`)."
+        ),
+    )
+
+
+class PartialAccess(BaseModel):
+    """FR-47: the user can still read `readable` of the `total` bases of the conversation."""
+
+    readable: int = Field(ge=0)
+    total: int = Field(ge=1)
+
+
+class RagResult(BaseModel):
+    """The result of a RAG run (FR-44, FR-45, FR-47): its outcome, the verified citations (numbered
+    in the order of the answer), the partial access if any, and the id of the answer's message
+    (to open its citations, FR-49)."""
+
+    outcome: RagOutcome
+    citations: list[Citation]
+    partial_access: PartialAccess | None
+    message_id: UUID
+    # Spec 006 (FR-43): why the Drive documents were left out for me, whatever the question;
+    # never how many, nor which ones.
+    drive_notice: DriveNotice | None
+    # Spec 008 (FR-4): the text searched for this answer, when it is not the question as written.
+    searched_question: str | None = None
 
 
 class RunResponse(BaseModel):
     thread_id: UUID  # serialized as a string: unchanged on the JSON side
     output: str
+    model: ModelRef  # the conversation's model (FR-21)
+    # The RAG agent's result (spec 004): its outcome, verified citations, partial access and the
+    # id of the stored answer; null for `assistant`.
+    rag: RagResult | None = None
+
+
+class RagFinal(BaseModel):
+    """The data of the SSE `final` event of a streamed RAG run (FR-50, AC-60; plan « Événements
+    SSE »): the VERIFIED answer, which always replaces the streamed text ("" for `no_source` and
+    `no_documents`, without `[NOT_FOUND]` for `not_found`), its outcome, its citations and the id
+    of the stored answer. The partial access comes earlier, in a `notice` event."""
+
+    text: str
+    outcome: RagOutcome
+    citations: list[Citation]
+    message_id: UUID
+    searched_question: str | None = None  # spec 008 (FR-4): as in `RagResult`

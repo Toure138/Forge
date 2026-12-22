@@ -1,0 +1,3 @@
+Fictitious notice: guest Wi-Fi.
+Guests join the network ACME-GUEST-TEST with the code printed on their visitor badge; the code
+expires at midnight. Notice written for the tests of the Forge project.

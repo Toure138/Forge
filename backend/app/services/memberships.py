@@ -11,6 +11,12 @@ result of the first and is refused with `last_owner`. Locking the Owners FIRST, 
 in every operation, avoids lock-order deadlocks.
 
 Every query filters explicitly on the active organization, with RLS underneath (constitution X).
+
+Spec 004 (FR-9): leaving, being removed, or receiving a role without `knowledge_bases:use` takes
+away every base membership of the person in the organization, in the SAME transaction
+(`knowledge_bases.revoke_all_memberships`, called before the organization membership is written):
+an error after it undoes everything. The same call suspends the Drive mounts the person holds
+(spec 006, FR-17).
 """
 
 from collections.abc import Set
@@ -21,11 +27,12 @@ from uuid import UUID
 
 from sqlalchemy import Row, Select, delete, select, update
 
-from app.core.authz import Role, missing_role_permission, permission_denied
+from app.core.authz import Role, missing_role_permission, permission_denied, permissions_for
+from app.core.config import Settings
 from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
-from app.services import audit
+from app.services import audit, knowledge_bases
 
 
 def last_owner() -> ApiError:
@@ -86,7 +93,7 @@ async def _delete(db: RequestDb, user_id: UUID) -> None:
     )
 
 
-async def leave(db: RequestDb, *, now: datetime) -> None:
+async def leave(db: RequestDb, *, settings: Settings, now: datetime) -> None:
     """The current user leaves the active organization (FR-29), unless they are its last Owner
     (409 `last_owner`, refusal audited)."""
     if db.user_id is None:
@@ -104,6 +111,7 @@ async def leave(db: RequestDb, *, now: datetime) -> None:
             target_id=str(me.user_id),
             details={"role": me.role.value, "reason": "last_owner"},
         )
+    await knowledge_bases.revoke_all_memberships(db, me.user_id, now, settings=settings)
     await _delete(db, me.user_id)
     await audit.record(
         db,
@@ -162,7 +170,13 @@ async def get_member(db: RequestDb, user_id: UUID) -> MemberInfo | None:
 
 
 async def change_role(
-    db: RequestDb, *, permissions: Set[str], user_id: UUID, role: Role, now: datetime
+    db: RequestDb,
+    *,
+    permissions: Set[str],
+    user_id: UUID,
+    role: Role,
+    settings: Settings,
+    now: datetime,
 ) -> MemberInfo:
     """Give `role` to the member `user_id` (FR-27, FR-27 bis, FR-30).
 
@@ -195,6 +209,8 @@ async def change_role(
                 target_id=str(user_id),
                 details={**roles, "reason": "last_owner"},
             )
+        if "knowledge_bases:use" not in permissions_for(role):
+            await knowledge_bases.revoke_all_memberships(db, user_id, now, settings=settings)
         m = tables.memberships
         await db.connection.execute(
             update(m)
@@ -216,7 +232,9 @@ async def change_role(
     return member
 
 
-async def remove(db: RequestDb, *, permissions: Set[str], user_id: UUID, now: datetime) -> None:
+async def remove(
+    db: RequestDb, *, permissions: Set[str], user_id: UUID, settings: Settings, now: datetime
+) -> None:
     """Remove the member `user_id` from the active organization (FR-26, FR-27).
 
     404 if not a member (FR-37); 403 unless `permissions` allow managing the member's role
@@ -245,6 +263,7 @@ async def remove(db: RequestDb, *, permissions: Set[str], user_id: UUID, now: da
             target_id=str(user_id),
             details={"role": target.role.value, "reason": "last_owner"},
         )
+    await knowledge_bases.revoke_all_memberships(db, user_id, now, settings=settings)
     await _delete(db, user_id)
     await audit.record(
         db,

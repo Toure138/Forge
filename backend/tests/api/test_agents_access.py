@@ -19,6 +19,7 @@ AGENT_CALLS: dict[str, AgentCall] = {
     "list": lambda c: c.get("/api/agents"),
     "invoke": lambda c: c.post("/api/agents/assistant/invoke", json={"message": "Salut"}),
     "stream": lambda c: c.post("/api/agents/assistant/stream", json={"message": "Salut"}),
+    "models": lambda c: c.get("/api/agents/assistant/models"),  # spec 003, AC-36
 }
 
 

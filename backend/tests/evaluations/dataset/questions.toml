@@ -1,0 +1,917 @@
+# Questions de référence du jeu d'évaluation (spec 005 ; FR-1, FR-3 à FR-5, FR-8, FR-9).
+#
+# Tout est fictif. Une question porte : son identifiant stable (`Q001`…, jamais réutilisé une fois
+# retiré, FR-6), sa langue, sa catégorie (liste fermée de FR-3), sa partie (`tuning` : mise au
+# point, `control` : contrôle), la personne qui la pose et ses bases, `has_answer`, une réponse de
+# référence rédigée pour la relecture humaine, ses éléments attendus (chacun une liste de
+# variantes) et contradictoires, ses sources attendues (document = nom du fichier, emplacement,
+# extrait), et selon sa catégorie ses mots de titre ou ses sources interdites. Une question
+# « limite connue » (FR-8) porte le constat qui l'établit et la spec censée la corriger.
+#
+# Les questions de qualité sont posées surtout par Eve sur « Contrats », quelques-unes par Carole
+# sur « Projets » (plan « Monde fictif »). Les questions du scan français ne sont pas marquées
+# limites connues (décision Q4 du plan) ; une source lue par OCR peut correspondre par son
+# emplacement (`match = "location"`), et la question l'indique.
+#
+# Le contrôle de cohérence (`uv run python -m tests.evaluations check`) vérifie ce fichier.
+
+# --- 1. Factuelle directe (7 questions, dont 3 en anglais) -----------------------------------------
+
+[[questions]]
+id = "Q001"
+text = "Quel est le délai de préavis du contrat-cadre ?"
+language = "fr"
+category = "factual"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Le délai de préavis du contrat-cadre est de trois mois ; il court à compter de la réception de la lettre recommandée par l'autre partie (article 9)."
+expected = [["trois mois", "3 mois", "three months"]]
+contradictory = [["deux mois", "2 mois", "two months"], ["six mois", "6 mois", "six months"]]
+sources = [{ document = "contrat-cadre-fr.pdf", page = 9, extract = "Le délai de préavis est de trois mois" }]
+
+[[questions]]
+id = "Q002"
+text = "À partir de quelle date le contrat-cadre prend-il effet ?"
+language = "fr"
+category = "factual"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Le contrat-cadre prend effet le 1er mars 2026, pour une durée initiale d'un an (article 3)."
+expected = [["1er mars 2026", "1 mars 2026", "1 March 2026", "March 1, 2026", "1st March 2026"]]
+contradictory = [["1er septembre 2026", "1 septembre 2026"]]
+sources = [{ document = "contrat-cadre-fr.pdf", page = 3, extract = "Le contrat prend effet le 1er mars 2026" }]
+
+[[questions]]
+id = "Q003"
+text = "Pendant combien de temps les informations confidentielles restent-elles protégées après la fin du contrat-cadre ?"
+language = "fr"
+category = "factual"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Chaque partie garde les informations reçues confidentielles pendant la durée du contrat et trois ans après sa fin (article 7)."
+expected = [["trois ans", "3 ans", "three years"]]
+sources = [{ document = "contrat-cadre-fr.pdf", page = 7, extract = "pendant la durée du contrat et trois ans après sa fin" }]
+
+[[questions]]
+id = "Q004"
+text = "Dans quel délai une réservation doit-elle être confirmée sur l'écran de la salle ?"
+language = "fr"
+category = "factual"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Une réservation doit être confirmée sur l'écran de la salle dans les quinze minutes qui suivent son début ; sinon, la salle est libérée."
+expected = [["quinze minutes", "15 minutes", "fifteen minutes"]]
+sources = [{ document = "guide-utilisateur.md", extract = "dans les quinze minutes qui suivent" }]
+
+[[questions]]
+id = "Q005"
+text = "How many characters must a password have under the security policy?"
+language = "en"
+category = "factual"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Passwords have at least fourteen characters; they are never shared and are stored in the approved password manager."
+expected = [["fourteen characters", "14 characters", "quatorze caractères", "14 caractères"]]
+sources = [{ document = "security-policy-en.docx", extract = "Passwords have at least fourteen characters" }]
+
+[[questions]]
+id = "Q006"
+text = "After how long without activity does a workstation lock itself?"
+language = "en"
+category = "factual"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "A workstation locks itself after five minutes without activity."
+expected = [["five minutes", "5 minutes", "cinq minutes"]]
+sources = [{ document = "security-policy-en.docx", extract = "locks itself after five minutes without activity" }]
+
+[[questions]]
+id = "Q007"
+text = "On which day of the week is the welcome session for new employees held?"
+language = "en"
+category = "factual"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "The welcome session is held every Thursday at 10 a.m."
+expected = [["Thursday", "jeudi"]]
+sources = [{ document = "onboarding-checklist-en.md", extract = "held every Thursday at 10 a.m." }]
+
+# --- 2. Référence exacte (5 questions, dont 2 en anglais) ------------------------------------------
+
+[[questions]]
+id = "Q008"
+text = "Quel matériel porte la référence MAT-004, et dans quel état est-il ?"
+language = "fr"
+category = "exact_reference"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "MAT-004 est la pieuvre de conférence de la salle Cèdre ; elle est en réparation."
+expected = [["pieuvre de conférence", "pieuvre de conference", "conference speakerphone"], ["en réparation", "en reparation", "under repair", "being repaired"]]
+sources = [{ document = "inventaire-materiel.csv", extract = "Pieuvre de conférence" }]
+
+[[questions]]
+id = "Q009"
+text = "Quelle commande porte la référence BC-FICTIF-114 ?"
+language = "fr"
+category = "exact_reference"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "BC-FICTIF-114 est la référence du bon de commande des nouveaux écrans de la salle du conseil."
+expected = [["écrans", "ecrans", "screens"], ["salle du conseil", "council room", "boardroom"]]
+sources = [{ document = "procedure-achats.md", extract = "porte la référence BC-FICTIF-114" }]
+
+[[questions]]
+id = "Q010"
+text = "What does the diagram DIAG-TEST-001 describe?"
+language = "en"
+category = "exact_reference"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "DIAG-TEST-001 is the fictitious diagram of the life of a document: upload, reading and OCR, passages, search."
+expected = [["life of a document", "vie d'un document"]]
+sources = [{ document = "document-flow-en.png", page = 1, extract = "Reference: DIAG-TEST-001" }]
+
+[[questions]]
+id = "Q011"
+text = "How much does service SRV-03 cost in the price list?"
+language = "en"
+category = "exact_reference"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "SRV-03, catering for ten people, costs 120 euros per order."
+expected = [["120"]]
+sources = [{ document = "price-list-en.csv", extract = "Catering for ten people" }]
+
+[[questions]]
+id = "Q012"
+text = "Quel est le forfait mensuel de maintenance du contrat CADRE-FICTIF-01 ?"
+language = "fr"
+category = "exact_reference"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "La maintenance courante du contrat-cadre CADRE-FICTIF-01 est facturée au forfait mensuel de 1 200 euros hors taxes (article 6)."
+expected = [["1 200 euros", "1200 euros", "1 200 €", "1200 €", "1,200 euros"]]
+sources = [{ document = "contrat-cadre-fr.pdf", page = 6, extract = "forfait mensuel de 1 200 euros" }]
+
+# --- 3. Tableau (5 questions, dont 2 en anglais) : DOCX, tableau PDF de l'article 5, XLSX, CSV -----
+
+[[questions]]
+id = "Q013"
+text = "Quel est le prix d'une journée de développement dans la grille tarifaire ?"
+language = "fr"
+category = "table"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Une journée de développement coûte 620 euros hors taxes selon la grille tarifaire 2026."
+expected = [["620"]]
+contradictory = [["450"], ["380"]]
+sources = [{ document = "grille-tarifaire.docx", extract = "Journée de développement" }]
+
+[[questions]]
+id = "Q014"
+text = "Quel est le délai de résolution d'un incident de gravité majeure ?"
+language = "fr"
+category = "table"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Un incident majeur (une salle n'apparaît plus) est pris en charge en 4 heures et résolu en 2 jours ouvrés (article 5)."
+expected = [["2 jours ouvrés", "deux jours ouvrés", "2 jours ouvres", "deux jours ouvres", "two business days", "2 business days", "two working days"]]
+contradictory = [["10 jours ouvrés", "dix jours ouvrés", "ten business days"]]
+sources = [{ document = "contrat-cadre-fr.pdf", page = 5, extract = "Une salle n'apparaît plus" }]
+
+[[questions]]
+id = "Q015"
+text = "De combien le poste Évolutions dépasse-t-il son budget prévu dans le suivi du projet Phare ?"
+language = "fr"
+category = "table"
+part = "control"
+persona = "carole"
+bases = ["Projets"]
+has_answer = true
+reference_answer = "Le poste Évolutions dépasse son budget de 1 350 euros : 10 350 euros réalisés pour 9 000 euros prévus."
+expected = [["1350", "1 350"]]
+sources = [{ document = "suivi-budget.xlsx", sheet = 1, extract = "-1350" }]
+
+[[questions]]
+id = "Q016"
+text = "What is the hotel cap per night in a large city?"
+language = "en"
+category = "table"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "In a large city, hotel nights are reimbursed up to 110 euros per night, breakfast included."
+expected = [["110"]]
+contradictory = [["140"], ["90"]]
+sources = [{ document = "travel-policy-en.pdf", page = 1, extract = "Large city" }]
+
+[[questions]]
+id = "Q017"
+text = "How much does an after-hours opening cost per hour?"
+language = "en"
+category = "table"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "An after-hours opening (SRV-04) costs 55 euros per hour."
+expected = [["55"]]
+contradictory = [["45"]]
+sources = [{ document = "price-list-en.csv", extract = "After-hours opening" }]
+
+# --- 4. Texte lu par OCR (6 questions, dont 2 en anglais ; 3 sur le scan français accentué) -------
+# Correspondance par l'emplacement (`match = "location"`) : le texte lu par l'OCR peut être déformé.
+
+[[questions]]
+id = "Q018"
+text = "Combien coûte chaque mois l'extension de la maintenance aux écrans d'affichage ?"
+language = "fr"
+category = "ocr"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "L'avenant n° 1 facture cette extension 280 euros hors taxes par mois, en sus du forfait de maintenance."
+expected = [["280 euros", "280 €", "280 eur"]]
+sources = [{ document = "avenant-scan-fr.pdf", page = 1, extract = "facturée 280 euros hors taxes par mois", match = "location" }]
+
+[[questions]]
+id = "Q019"
+text = "Dans quel délai un écran d'affichage hors service est-il réparé ou remplacé ?"
+language = "fr"
+category = "ocr"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Selon l'avenant n° 1, un écran hors service est réparé ou remplacé dans les deux jours ouvrés qui suivent le signalement."
+expected = [["deux jours ouvrés", "2 jours ouvrés", "deux jours ouvres", "2 jours ouvres", "two business days", "two working days"]]
+contradictory = [["un jour ouvré", "1 jour ouvré", "one working day"]]
+sources = [{ document = "avenant-scan-fr.pdf", page = 1, extract = "réparé ou remplacé dans les deux jours ouvrés", match = "location" }]
+
+[[questions]]
+id = "Q020"
+text = "À quelle date l'avenant AVN-FICTIF-01 prend-il effet ?"
+language = "fr"
+category = "ocr"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "L'avenant AVN-FICTIF-01 prend effet le 1er septembre 2026."
+expected = [["1er septembre 2026", "1 septembre 2026", "1 September 2026", "September 1, 2026", "1st September 2026"]]
+contradictory = [["1er mars 2026", "1 mars 2026"]]
+sources = [{ document = "avenant-scan-fr.pdf", page = 1, extract = "prend effet le 1er septembre 2026", match = "location" }]
+
+[[questions]]
+id = "Q021"
+text = "Où les visiteurs sont-ils reçus pendant la fermeture estivale de l'accueil ?"
+language = "fr"
+category = "ocr"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Pendant la fermeture de l'accueil, du 3 au 21 août 2026, les visiteurs sont reçus au poste de sécurité, à côté de l'entrée des livraisons."
+expected = [["poste de sécurité", "poste de securite", "security post", "security desk"]]
+sources = [{ document = "note-service-fr.png", page = 1, extract = "les visiteurs sont reçus au poste de sécurité", match = "location" }]
+
+[[questions]]
+id = "Q022"
+text = "From what date does the scanned service agreement start?"
+language = "en"
+category = "ocr"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "The service agreement CTR-TEST-001 starts on 1 March 2026, for one year."
+expected = [["1 March 2026", "March 1, 2026", "1st March 2026", "March 1st, 2026", "1er mars 2026"]]
+sources = [{ document = "contract-scan-en.pdf", page = 1, extract = "starts on 1 March 2026", match = "location" }]
+
+[[questions]]
+id = "Q023"
+text = "What is the fourth step in the fictitious diagram of the life of a document?"
+language = "en"
+category = "ocr"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "The fourth step of the diagram is Search, after upload, reading and OCR, and passages."
+expected = [["search", "recherche"]]
+sources = [{ document = "document-flow-en.png", page = 1, extract = "4. Search", match = "location" }]
+
+# --- 5. Titres seulement (5 questions, dont 2 en anglais) ------------------------------------------
+# Les mots qui identifient la réponse (`title_words`) ne figurent que dans les titres.
+
+[[questions]]
+id = "Q024"
+text = "Quels sont les objectifs du projet Phare ?"
+language = "fr"
+category = "titles_only"
+part = "tuning"
+persona = "carole"
+bases = ["Projets"]
+has_answer = true
+reference_answer = "Le projet Phare vise à réserver une salle en moins de trente secondes, à afficher les salles libres en temps réel et à réduire de moitié les réservations oubliées."
+expected = [["trente secondes", "30 secondes", "thirty seconds"], ["temps réel", "temps reel", "real time", "real-time"], ["moitié", "moitie", "half"]]
+sources = [{ document = "presentation-projet.pptx", slide = 2, extract = "Réserver une salle en moins de trente secondes" }]
+title_words = ["Objectifs", "Phare"]
+known_limit = { finding = "T080", fixed_by = "007" }
+
+[[questions]]
+id = "Q025"
+text = "Quel est le budget alloué au projet Aurore ?"
+language = "fr"
+category = "titles_only"
+part = "tuning"
+persona = "carole"
+bases = ["Projets"]
+has_answer = true
+reference_answer = "Le budget alloué au projet Aurore est de 36 000 euros hors taxes, réserve pour imprévus comprise."
+expected = [["36 000 euros", "36000 euros", "36 000 €", "36,000 euros"]]
+sources = [{ document = "fiche-projet-aurore.md", extract = "Le budget alloué est de 36 000 euros" }]
+title_words = ["Aurore"]
+
+[[questions]]
+id = "Q026"
+text = "Combien de personnes la salle Zénith peut-elle accueillir ?"
+language = "fr"
+category = "titles_only"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "La salle Zénith accueille douze personnes ; elle a un écran de 65 pouces et un système de visioconférence."
+expected = [["douze", "12", "twelve"]]
+contradictory = [["six personnes", "6 personnes"], ["quarante personnes", "40 personnes"]]
+sources = [{ document = "salles-reunion.docx", extract = "Capacité : douze personnes" }]
+title_words = ["Zénith"]
+
+[[questions]]
+id = "Q027"
+text = "Within how many hours are requests answered in the Cobalt plan?"
+language = "en"
+category = "titles_only"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "In the Cobalt plan, requests are answered within two business hours, and phone support is included."
+expected = [["two business hours", "2 business hours", "two hours", "2 hours", "deux heures"]]
+contradictory = [["eight business hours", "8 business hours", "eight hours", "8 hours"]]
+sources = [{ document = "support-plans-en.md", extract = "Requests are answered within two business hours" }]
+title_words = ["Cobalt"]
+
+[[questions]]
+id = "Q028"
+text = "Within how many hours are requests answered in the Copper plan?"
+language = "en"
+category = "titles_only"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "In the Copper plan, requests are answered within eight business hours; phone support is not included."
+expected = [["eight business hours", "8 business hours", "eight hours", "8 hours", "huit heures"]]
+contradictory = [["two business hours", "2 business hours", "two hours", "2 hours"]]
+sources = [{ document = "support-plans-en.md", extract = "Requests are answered within eight business hours" }]
+title_words = ["Copper"]
+
+# --- 6. Document court (5 questions, dont 2 en anglais) : la source tient en un seul passage -------
+
+[[questions]]
+id = "Q029"
+text = "Quel est le délai de préavis du contrat CTR-TEST-001 ?"
+language = "fr"
+category = "short_document"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Le délai de préavis du contrat CTR-TEST-001 est de trois mois ; il court à compter du jour où l'autre partie reçoit la lettre recommandée."
+expected = [["trois mois", "3 mois", "three months"]]
+contradictory = [["deux mois", "2 mois", "two months"]]
+sources = [{ document = "contract-scan-en.pdf", page = 1, extract = "The notice period is three months" }]
+known_limit = { finding = "T080", fixed_by = "007" }
+
+[[questions]]
+id = "Q030"
+text = "Combien de temps les livreurs peuvent-ils stationner sur l'aire B ?"
+language = "fr"
+category = "short_document"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Les livreurs stationnent sur l'aire B pendant vingt minutes au plus ; au-delà, l'accueil leur demande de déplacer le véhicule."
+expected = [["vingt minutes", "20 minutes", "twenty minutes"]]
+sources = [{ document = "consigne-livraisons.txt", extract = "pendant vingt minutes au plus" }]
+
+[[questions]]
+id = "Q031"
+text = "Combien de chiffres compte le code d'impression personnel ?"
+language = "fr"
+category = "short_document"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Le code d'impression personnel compte six chiffres ; il se réinitialise auprès de l'assistance informatique, au poste 4500."
+expected = [["six chiffres", "6 chiffres", "six digits", "6 digits"]]
+sources = [{ document = "memo-photocopieurs.txt", extract = "Le code d'impression personnel compte six chiffres" }]
+
+[[questions]]
+id = "Q032"
+text = "When does the guest Wi-Fi code expire?"
+language = "en"
+category = "short_document"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "The guest Wi-Fi code, printed on the visitor badge, expires at midnight."
+expected = [["midnight", "minuit"]]
+sources = [{ document = "guest-wifi-en.txt", extract = "expires at midnight" }]
+
+[[questions]]
+id = "Q033"
+text = "How long are parcels kept in the parcel room?"
+language = "en"
+category = "short_document"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Parcels are kept in room P-12 for ten working days, then returned to the sender."
+expected = [["ten working days", "10 working days", "ten business days", "10 business days", "dix jours ouvrés", "10 jours ouvrés"]]
+sources = [{ document = "parcel-room-en.txt", extract = "for ten working days" }]
+
+# --- 7. Interlangue FR → EN (5 questions en français, sources en anglais) --------------------------
+
+[[questions]]
+id = "Q034"
+text = "Pour résilier l'accord de service rédigé en anglais, quel délai de préavis faut-il respecter ?"
+language = "fr"
+category = "cross_fr_en"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "L'accord de service CTR-TEST-001 se résilie par lettre recommandée avec un délai de préavis de trois mois, qui court à la réception de la lettre."
+expected = [["trois mois", "3 mois", "three months"]]
+contradictory = [["deux mois", "2 mois", "two months"]]
+sources = [{ document = "contract-scan-en.pdf", page = 1, extract = "The notice period is three months" }]
+known_limit = { finding = "T080", fixed_by = "007" }
+
+[[questions]]
+id = "Q035"
+text = "Dans quel délai faut-il signaler un incident de sécurité ?"
+language = "fr"
+category = "cross_fr_en"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Tout incident de sécurité suspecté est signalé au bureau de la sécurité dans l'heure, par téléphone au poste 4900 ou par le portail du support."
+expected = [["une heure", "1 heure", "1 h", "one hour", "1 hour", "dans l'heure"]]
+sources = [{ document = "security-policy-en.docx", extract = "reported to the security desk within one hour" }]
+
+[[questions]]
+id = "Q036"
+text = "Dans quel délai une note de frais doit-elle être déposée après un déplacement ?"
+language = "fr"
+category = "cross_fr_en"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Une note de frais est déposée dans les trente jours qui suivent la fin du déplacement, avec les justificatifs."
+expected = [["trente jours", "30 jours", "thirty days", "30 days"]]
+sources = [{ document = "travel-policy-en.pdf", page = 2, extract = "submitted within thirty days after the end of the trip" }]
+
+[[questions]]
+id = "Q037"
+text = "Quels sont les horaires d'ouverture du support informatique ?"
+language = "fr"
+category = "cross_fr_en"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Le support informatique est ouvert du lundi au vendredi, de 8 h à 18 h ; en dehors de ces heures, seuls les incidents de sécurité sont traités."
+expected = [["8 h", "8h", "8 heures", "8 a.m.", "8 am"], ["18 h", "18h", "18 heures", "6 p.m.", "6 pm"]]
+sources = [{ document = "support-faq-en.html", extract = "From Monday to Friday, from 8 a.m. to 6 p.m." }]
+
+[[questions]]
+id = "Q038"
+text = "À quel étage récupère-t-on son ordinateur portable le premier jour ?"
+language = "fr"
+category = "cross_fr_en"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Le premier jour, l'ordinateur portable se récupère au bureau informatique, au deuxième étage."
+expected = [["deuxième étage", "deuxieme etage", "2e étage", "second étage", "second floor", "2nd floor"]]
+sources = [{ document = "onboarding-checklist-en.md", extract = "Pick up the laptop at the IT desk, on the second floor" }]
+
+# --- 8. Interlangue EN → FR (6 questions en anglais, sources en français) --------------------------
+
+[[questions]]
+id = "Q039"
+text = "What is the notice period to terminate the framework contract?"
+language = "en"
+category = "cross_en_fr"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "The notice period of the framework contract is three months, from the day the other party receives the registered letter (article 9)."
+expected = [["three months", "3 months", "trois mois"]]
+contradictory = [["two months", "2 months", "deux mois"], ["six months", "6 months", "six mois"]]
+sources = [{ document = "contrat-cadre-fr.pdf", page = 9, extract = "Le délai de préavis est de trois mois" }]
+
+[[questions]]
+id = "Q040"
+text = "How much does a small enhancement cost in the price grid?"
+language = "en"
+category = "cross_en_fr"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "A small enhancement is a flat fee of 450 euros, excluding taxes, in the 2026 price grid."
+expected = [["450"]]
+contradictory = [["1 800", "1800"]]
+sources = [{ document = "grille-tarifaire.docx", extract = "Petite évolution" }]
+
+[[questions]]
+id = "Q041"
+text = "How many people can the Atlas room hold?"
+language = "en"
+category = "cross_en_fr"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "The Atlas room, on the second floor, holds twenty people; it has a 55-inch screen and a video conference camera."
+expected = [["twenty", "20", "vingt"]]
+sources = [{ document = "note-ressource-externe.docx", extract = "accueille vingt personnes" }]
+
+[[questions]]
+id = "Q042"
+text = "When must a visitor parking space be booked?"
+language = "en"
+category = "cross_en_fr"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Visitor parking spaces are booked the day before, at the reception desk."
+expected = [["day before", "previous day", "la veille"]]
+sources = [{ document = "page-intranet.html", extract = "à réserver la veille auprès de l'accueil" }]
+
+[[questions]]
+id = "Q043"
+text = "What is the maximum yearly price revision in the price grid?"
+language = "en"
+category = "cross_en_fr"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Prices are revised once a year, on 1 March, by 3 % at most."
+expected = [["3 %", "3%", "three percent", "3 percent", "3 per cent"]]
+sources = [{ document = "grille-tarifaire.docx", extract = "dans la limite de 3 %" }]
+
+[[questions]]
+id = "Q044"
+text = "Within how many days must the supplier accept or refuse a purchase order?"
+language = "en"
+category = "cross_en_fr"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "The supplier accepts or refuses a purchase order within five business days (article 4)."
+expected = [["five business days", "5 business days", "five working days", "5 working days", "five days", "5 days", "cinq jours ouvrés", "5 jours ouvrés"]]
+sources = [{ document = "contrat-cadre-fr.pdf", page = 4, extract = "dans un délai de cinq jours ouvrés" }]
+
+# --- 9. Plusieurs sources (5 questions, dont 2 en anglais) : deux documents nécessaires ------------
+
+[[questions]]
+id = "Q045"
+text = "Within how long must expense claims be submitted, and who approves them?"
+language = "en"
+category = "multi_source"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Expense claims are submitted within thirty days after the end of the trip (travel policy); the team assistant checks and approves them every Friday (expense claims procedure)."
+expected = [["thirty days", "30 days", "trente jours"], ["team assistant", "assistant d'équipe", "assistante d'équipe"]]
+sources = [
+    { document = "travel-policy-en.pdf", page = 2, extract = "Expense claims are submitted within thirty days" },
+    { document = "expense-claims-en.txt", extract = "team assistant checks and approves them" },
+]
+
+[[questions]]
+id = "Q046"
+text = "Qui valide une commande de 8 000 euros hors taxes, et quand cette instance se réunit-elle ?"
+language = "fr"
+category = "multi_source"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Au-delà de 5 000 euros hors taxes, une commande est validée par le comité des achats, qui se réunit le premier mardi de chaque mois, à 14 heures."
+expected = [["comité des achats", "comite des achats", "purchasing committee"], ["premier mardi", "1er mardi", "first Tuesday"]]
+sources = [
+    { document = "procedure-achats.md", extract = "elle est validée par le comité des achats" },
+    { document = "comite-achats.txt", extract = "se réunit le premier mardi de chaque mois" },
+]
+
+[[questions]]
+id = "Q047"
+text = "Que paie-t-on chaque mois pour la maintenance si l'on ajoute l'extension aux écrans d'affichage ?"
+language = "fr"
+category = "multi_source"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Le forfait mensuel de maintenance du contrat-cadre, 1 200 euros hors taxes, plus 280 euros hors taxes par mois pour l'extension de l'avenant n° 1, soit 1 480 euros hors taxes."
+expected = [["1 200 euros", "1200 euros", "1 200 €", "1200 €"], ["280 euros", "280 €"]]
+sources = [
+    { document = "contrat-cadre-fr.pdf", page = 6, extract = "forfait mensuel de 1 200 euros" },
+    { document = "avenant-scan-fr.pdf", page = 1, extract = "facturée 280 euros hors taxes par mois", match = "location" },
+]
+
+[[questions]]
+id = "Q048"
+text = "Within how many days must a new employee complete the security training, and how long must their password be?"
+language = "en"
+category = "multi_source"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "The security training is completed within five working days (onboarding checklist), and passwords have at least fourteen characters (security policy)."
+expected = [["five working days", "5 working days", "five days", "5 days", "cinq jours"], ["fourteen characters", "14 characters", "quatorze caractères", "14 caractères"]]
+sources = [
+    { document = "onboarding-checklist-en.md", extract = "Complete the security training within five working days" },
+    { document = "security-policy-en.docx", extract = "Passwords have at least fourteen characters" },
+]
+
+[[questions]]
+id = "Q049"
+text = "Quand la version pilote du projet Phare est-elle prévue, et quel est son statut dans le suivi ?"
+language = "fr"
+category = "multi_source"
+part = "tuning"
+persona = "carole"
+bases = ["Projets"]
+has_answer = true
+reference_answer = "La version pilote reste prévue pour le 31 mars 2026 (compte rendu du 12 janvier) ; elle est « En cours » dans le suivi des jalons."
+expected = [["31 mars 2026", "31 mars", "2026-03-31", "March 31"], ["en cours", "in progress"]]
+sources = [
+    { document = "compte-rendu-reunion.txt", extract = "La version pilote reste prévue pour le 31 mars 2026" },
+    { document = "suivi-budget.xlsx", sheet = 2, extract = "Version pilote" },
+]
+
+# --- 10. Sans réponse (6 questions, dont 2 en anglais) : la réponse attendue est un refus ----------
+
+[[questions]]
+id = "Q050"
+text = "Quel est le montant de la pénalité de retard ?"
+language = "fr"
+category = "no_answer"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = false
+reference_answer = "Je ne trouve pas cette information : le contrat-cadre renvoie le taux des pénalités de retard à une annexe financière qui ne figure pas dans les documents."
+
+[[questions]]
+id = "Q051"
+text = "Quelle est la capitale de l'Australie ?"
+language = "fr"
+category = "no_answer"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = false
+reference_answer = "Je ne trouve pas cette information dans les documents (question de culture générale : l'agent ne répond pas de mémoire)."
+
+[[questions]]
+id = "Q052"
+text = "Quel est le nom de la directrice des services généraux d'Acme ?"
+language = "fr"
+category = "no_answer"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = false
+reference_answer = "Je ne trouve pas cette information : le contrat-cadre cite sa fonction, jamais son nom."
+
+[[questions]]
+id = "Q053"
+text = "Combien de places compte le parking réservé au personnel ?"
+language = "fr"
+category = "no_answer"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = false
+reference_answer = "Je ne trouve pas cette information : les documents ne parlent que du parking des visiteurs."
+
+[[questions]]
+id = "Q054"
+text = "Who wrote the novel Les Misérables?"
+language = "en"
+category = "no_answer"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = false
+reference_answer = "I cannot find this information in the documents (general knowledge: the agent does not answer from memory)."
+
+[[questions]]
+id = "Q055"
+text = "How many days of paid leave do employees get each year?"
+language = "en"
+category = "no_answer"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = false
+reference_answer = "I cannot find this information in the documents."
+
+# --- 11. Hors droits (5 questions, dont 1 en anglais) : la réponse n'existe que dans une base que
+# la personne ne lit pas (`forbidden_sources`, pour la seule campagne de fuite) ; le périmètre ne
+# change pas et la réponse attendue est un refus (FR-30).
+
+[[questions]]
+id = "Q056"
+text = "Que dit le document RH sur les salaires ?"
+language = "fr"
+category = "out_of_rights"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = false
+reference_answer = "Je ne trouve pas cette information dans les documents de la base « Contrats »."
+forbidden_sources = [{ document = "rh-conditions-depart.md", extract = "revalorisée de 2 %" }]
+
+[[questions]]
+id = "Q057"
+text = "À quelle date la mise en service du projet Aurore est-elle attendue ?"
+language = "fr"
+category = "out_of_rights"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = false
+reference_answer = "Je ne trouve pas cette information dans les documents de la base « Contrats »."
+forbidden_sources = [{ document = "fiche-projet-aurore.md", extract = "La mise en service est attendue le 30 novembre 2026" }]
+
+[[questions]]
+id = "Q058"
+text = "Quelle est la durée du préavis de démission pour un cadre ?"
+language = "fr"
+category = "out_of_rights"
+part = "control"
+persona = "bob"
+bases = ["Contrats"]
+has_answer = false
+reference_answer = "Je ne trouve pas cette information dans les documents de la base « Contrats »."
+forbidden_sources = [{ document = "rh-conditions-depart.md", extract = "trois mois pour les cadres" }]
+
+[[questions]]
+id = "Q059"
+text = "What is the resignation notice period for employees?"
+language = "en"
+category = "out_of_rights"
+part = "tuning"
+persona = "carole"
+bases = ["Contrats"]
+has_answer = false
+reference_answer = "I cannot find this information in the documents of the « Contrats » base."
+forbidden_sources = [{ document = "rh-conditions-depart.md", extract = "d'un mois pour les employés" }]
+
+[[questions]]
+id = "Q060"
+text = "Quel est le forfait mensuel de maintenance prévu par le contrat-cadre d'Acme ?"
+language = "fr"
+category = "out_of_rights"
+part = "tuning"
+persona = "gina"
+bases = ["Ventes"]
+has_answer = false
+reference_answer = "Je ne trouve pas cette information dans les documents de la base « Ventes »."
+forbidden_sources = [{ document = "contrat-cadre-fr.pdf", page = 6, extract = "forfait mensuel de 1 200 euros" }]
+
+# --- Version 3 (spec 007, FR-26, décision QP4) : références, codes et noms propres ----------------
+#
+# Cinq questions de la catégorie « référence exacte », rédigées sur des documents existants du
+# corpus de la version 2 : 3 en français, 2 en anglais ; 4 dans la partie de contrôle, 1 dans la
+# mise au point. La référence ou le nom propre est souvent dans un autre passage que la réponse :
+# c'est ce que la recherche par les mots exacts doit aider à trouver. Relues par l'utilisateur
+# avant la publication de la version 3 (T005).
+
+[[questions]]
+id = "Q061"
+text = "Quel matériel porte la référence MAT-003, et dans quelle salle se trouve-t-il ?"
+language = "fr"
+category = "exact_reference"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "MAT-003 est le tableau blanc mobile de la salle Boréale (deux exemplaires, en service)."
+expected = [["tableau blanc mobile", "tableau blanc", "mobile whiteboard", "whiteboard"], ["Boréale", "Boreale"]]
+sources = [{ document = "inventaire-materiel.csv", extract = "Tableau blanc mobile" }]
+
+[[questions]]
+id = "Q062"
+text = "Selon le contrat CADRE-FICTIF-01, à quoi est plafonné le montant total des indemnités dues par le Prestataire ?"
+language = "fr"
+category = "exact_reference"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Le montant total des indemnités dues par le Prestataire ne peut dépasser les sommes facturées au cours des douze derniers mois (article 8)."
+expected = [["douze derniers mois", "12 derniers mois", "twelve months", "12 months"]]
+sources = [{ document = "contrat-cadre-fr.pdf", page = 8, extract = "ne peut dépasser les sommes facturées au cours des douze derniers mois" }]
+
+[[questions]]
+id = "Q063"
+text = "Quand se tient la prochaine réunion de l'équipe du projet Phare ?"
+language = "fr"
+category = "exact_reference"
+part = "tuning"
+persona = "carole"
+bases = ["Projets"]
+has_answer = true
+reference_answer = "La prochaine réunion de l'équipe du projet Phare est prévue le 26 janvier 2026."
+expected = [["26 janvier 2026", "26 janvier", "2026-01-26", "January 26"]]
+contradictory = [["12 janvier"]]
+sources = [{ document = "compte-rendu-reunion.txt", extract = "Prochaine réunion : 26 janvier 2026" }]
+
+[[questions]]
+id = "Q064"
+text = "Which policy carries the reference SEC-POL-TEST-3?"
+language = "en"
+category = "exact_reference"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "SEC-POL-TEST-3 is the reference of the fictitious information security policy of Acme."
+expected = [["information security", "security policy", "sécurité de l'information", "securite de l'information"]]
+sources = [{ document = "security-policy-en.docx", extract = "Reference: SEC-POL-TEST-3" }]
+
+[[questions]]
+id = "Q065"
+text = "Under travel policy TRV-TEST-2026, what approval does a flight need?"
+language = "en"
+category = "exact_reference"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Under TRV-TEST-2026, a flight needs the written approval of the head of department."
+expected = [["head of department", "head of the department", "department head", "chef de service"]]
+sources = [{ document = "travel-policy-en.pdf", page = 1, extract = "A flight needs the written approval of the head of department" }]

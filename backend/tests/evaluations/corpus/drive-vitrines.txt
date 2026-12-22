@@ -1,0 +1,5 @@
+Procédure fictive : vitrines du hall
+
+Document imaginaire, écrit pour les tests du projet Forge.
+
+Les vitrines du hall sont renouvelées tous les deux mois.

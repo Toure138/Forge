@@ -25,8 +25,9 @@ from starlette.responses import PlainTextResponse
 
 from app.core import authz
 from app.main import create_app
-from tests.conftest import fake_model, settings_for_tests
-from tests.route_requests import api_routes, concrete_path, sample_body
+from tests.conftest import settings_for_tests
+from tests.fakes.models import fake_models
+from tests.route_requests import RAW_BODY_SAMPLES, api_routes, concrete_path, sample_request
 
 # Routes allowed to stay unprotected for a while. The agent routes of spec 000 were listed here
 # until `require("agents:use")` protected them (spec 001, T036); it must stay empty.
@@ -107,11 +108,61 @@ def synthetic_app() -> FastAPI:
 
 
 def real_app() -> FastAPI:
-    return create_app(fake_model(), settings=settings_for_tests())
+    return create_app(fake_models(), settings=settings_for_tests())
 
 
 def test_checker_flags_route_without_permission() -> None:
     assert unprotected_routes(synthetic_app()) == {"naked", "unmarked_dep", "raw"}
+
+
+def synthetic_kb_app() -> FastAPI:
+    """Routes gated by `require_kb` (spec 004), and one whose dependency only resembles it."""
+    from app.core.authz import KbContext
+
+    async def looks_like_require_kb(kb_id: uuid.UUID) -> uuid.UUID:
+        return kb_id
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.post("/api/knowledge-bases/{kb_id}/documents", name="kb_write")
+    async def kb_write(_: Annotated[KbContext, authz.require_kb("kb:write")]) -> None: ...
+
+    @app.delete("/api/knowledge-bases/{kb_id}", name="kb_manage")
+    async def kb_manage(
+        _: Annotated[KbContext, authz.require_kb("kb:manage", administer=True)],
+    ) -> None: ...
+
+    @app.get("/api/knowledge-bases/{kb_id}/fake", name="kb_fake")
+    async def kb_fake(_: Annotated[uuid.UUID, Depends(looks_like_require_kb)]) -> None: ...
+
+    return app
+
+
+def test_checker_reads_kb_permissions() -> None:
+    """Spec 004 (AC-79): a route gated by `require_kb` is seen as protected, with its base
+    permission and `knowledge_bases:use` (step 1 of the gate); `administer=True` is readable too.
+    The guard is seen red on a route without the gate."""
+    app = synthetic_kb_app()
+    assert unprotected_routes(app) == {"kb_fake"}
+    routes = {r.name: r for r in iter_route_contexts(app.routes)}
+    assert declared_permissions(routes["kb_write"].dependant) == {
+        "knowledge_bases:use",
+        "kb:write",
+    }
+    assert declared_permissions(routes["kb_manage"].dependant) == {
+        "knowledge_bases:use",
+        "kb:manage",
+    }
+    assert declares_kb_administer(routes["kb_manage"].dependant)
+    assert not declares_kb_administer(routes["kb_write"].dependant)
+
+
+def declares_kb_administer(dependant: Dependant) -> bool:
+    """Whether a route's gate also lets `knowledge_bases:administer` in (`administer=True`)."""
+    return any(
+        authz.declared_kb_administer(dep.call) or declares_kb_administer(dep)
+        for dep in dependant.dependencies
+    )
 
 
 def test_every_route_declares_permission_or_exemption() -> None:
@@ -125,10 +176,374 @@ def test_not_yet_protected_is_empty() -> None:
 
 
 def test_agent_routes_declare_agents_use() -> None:
-    """FR-31: the three agent routes check `agents:use` (not merely some permission)."""
+    """FR-31: the agent routes check `agents:use` (not merely some permission), the usable models
+    of an agent included (spec 003, AC-14), and opening a citation of a conversation (spec 004,
+    FR-49: the conversation's ownership is checked by the route, plan « Contrat API »)."""
     agent_routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
-    for name in ("list_agents", "invoke_agent", "stream_agent"):
+    for name in ("list_agents", "invoke_agent", "stream_agent", "list_agent_models"):
         assert declared_permissions(agent_routes[name].dependant) == {"agents:use"}, name
+    citation = agent_routes["open_citation"]
+    assert (set(citation.methods), citation.path) == (
+        {"GET"},
+        "/api/conversations/{conversation_id}/messages/{message_id}/citations/{n}",
+    )
+    assert declared_permissions(citation.dependant) == {"agents:use"}
+
+
+def test_model_routes_declare_expected_permissions() -> None:
+    """AC-14 (FR-13, spec 003): reading the catalog and the rules needs `models:read`, changing
+    the rules `models:manage` (each one exactly, not merely some permission)."""
+    routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
+    expected = {
+        "get_organization_models": ("GET", "/api/organization/models", {"models:read"}),
+        "update_organization_models": ("PUT", "/api/organization/models", {"models:manage"}),
+    }
+    for name, (method, path, permissions) in expected.items():
+        route = routes[name]
+        assert (set(route.methods), route.path) == ({method}, path), name
+        assert declared_permissions(route.dependant) == permissions, name
+
+
+# Spec 004: the 17 new routes of the plan (« Contrat API », « Routes nouvelles »), completed by each
+# task that added one: the 16 routes of the knowledge bases and the opening of a citation (T051).
+# name -> (method, path, permissions declared, `administer` path open)
+KNOWLEDGE_BASE_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
+    "list_my_knowledge_bases": ("GET", "/api/knowledge-bases", {"knowledge_bases:use"}, False),
+    "create_knowledge_base": ("POST", "/api/knowledge-bases", {"knowledge_bases:use"}, False),
+    "get_knowledge_base": (
+        "GET",
+        "/api/knowledge-bases/{kb_id}",
+        {"knowledge_bases:use", "kb:read"},
+        False,
+    ),
+    "rename_knowledge_base": (
+        "PATCH",
+        "/api/knowledge-bases/{kb_id}",
+        {"knowledge_bases:use", "kb:manage"},
+        False,
+    ),
+    # FR-10: the administration view, declared before `/{kb_id}` (T025).
+    "list_knowledge_bases_for_administration": (
+        "GET",
+        "/api/knowledge-bases/administration",
+        {"knowledge_bases:administer"},
+        False,
+    ),
+    # FR-11, FR-55: also open to `knowledge_bases:administer`, member or not (T025).
+    "change_knowledge_base_level": (
+        "PUT",
+        "/api/knowledge-bases/{kb_id}/level",
+        {"knowledge_bases:use", "kb:manage"},
+        True,
+    ),
+    "delete_knowledge_base": (
+        "DELETE",
+        "/api/knowledge-bases/{kb_id}",
+        {"knowledge_bases:use", "kb:manage"},
+        True,
+    ),
+    "list_knowledge_base_members": (
+        "GET",
+        "/api/knowledge-bases/{kb_id}/members",
+        {"knowledge_bases:use", "kb:read"},
+        False,
+    ),
+    # FR-11, FR-12: `knowledge_bases:administer` designates a base Owner or adds oneself only
+    # (`authz.can_manage_kb_member`, checked by the service once the target is known).
+    "add_knowledge_base_member": (
+        "POST",
+        "/api/knowledge-bases/{kb_id}/members",
+        {"knowledge_bases:use", "kb:manage"},
+        True,
+    ),
+    "change_knowledge_base_member_role": (
+        "PUT",
+        "/api/knowledge-bases/{kb_id}/members/{user_id}",
+        {"knowledge_bases:use", "kb:manage"},
+        True,
+    ),
+    # T027: one file per request, raw body; « administer » never uploads (FR-13).
+    "upload_document": (
+        "POST",
+        "/api/knowledge-bases/{kb_id}/documents",
+        {"knowledge_bases:use", "kb:write"},
+        False,
+    ),
+    # T029: the documents of a base; « administer » never reads nor deletes them (FR-13).
+    "list_documents": (
+        "GET",
+        "/api/knowledge-bases/{kb_id}/documents",
+        {"knowledge_bases:use", "kb:read"},
+        False,
+    ),
+    "delete_document": (
+        "DELETE",
+        "/api/knowledge-bases/{kb_id}/documents/{document_id}",
+        {"knowledge_bases:use", "kb:write"},
+        False,
+    ),
+    "download_original": (
+        "GET",
+        "/api/knowledge-bases/{kb_id}/documents/{document_id}/original",
+        {"knowledge_bases:use", "kb:read"},
+        False,
+    ),
+    # T040: a request on several bases declares `knowledge_bases:use`; each base is then checked
+    # for `kb:read` by `knowledge_bases.require_readable` (FR-40), declared before `/{kb_id}`.
+    "search_knowledge_bases": (
+        "POST",
+        "/api/knowledge-bases/search",
+        {"knowledge_bases:use"},
+        False,
+    ),
+    # AC-18: removing a member is never an administrator's action.
+    "remove_knowledge_base_member": (
+        "DELETE",
+        "/api/knowledge-bases/{kb_id}/members/{user_id}",
+        {"knowledge_bases:use", "kb:manage"},
+        False,
+    ),
+    # T051 (FR-49): the conversation must be the user's, and the base of the passage readable now
+    # (checked by the service at each opening, plan « Note après T052 »).
+    "open_citation": (
+        "GET",
+        "/api/conversations/{conversation_id}/messages/{message_id}/citations/{n}",
+        {"agents:use"},
+        False,
+    ),
+}
+
+
+# Spec 006 (plan « Contrat API »): the routes of the Drive mounts of a base, completed by each task
+# that adds one. « administer » never opens them: managing a base gives neither the right to
+# mount a folder nor the right to read (FR-16).
+DRIVE_MOUNT_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
+    "list_drive_mounts": (
+        "GET",
+        "/api/knowledge-bases/{kb_id}/drive-mounts",
+        {"knowledge_bases:use", "kb:read"},
+        False,
+    ),
+    "create_drive_mount": (
+        "POST",
+        "/api/knowledge-bases/{kb_id}/drive-mounts",
+        {"knowledge_bases:use", "kb:write"},
+        False,
+    ),
+    "delete_drive_mount": (
+        "DELETE",
+        "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}",
+        {"knowledge_bases:use", "kb:write"},
+        False,
+    ),
+    "sync_drive_mount": (
+        "POST",
+        "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/sync",
+        {"knowledge_bases:use", "kb:write"},
+        False,
+    ),
+    "take_over_drive_mount": (
+        "POST",
+        "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/takeover",
+        {"knowledge_bases:use", "kb:write"},
+        False,
+    ),
+    "list_drive_files": (
+        "GET",
+        "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/files",
+        {"knowledge_bases:use", "kb:read"},
+        False,
+    ),
+    "open_in_drive": (
+        "GET",
+        "/api/knowledge-bases/{kb_id}/documents/{document_id}/drive-link",
+        {"knowledge_bases:use", "kb:read"},
+        False,
+    ),
+}
+
+
+# Spec 006: the routes of one's own Drive connection. Personal: a session is enough, except to
+# connect and to browse, which need `drive:connect` in an organization, whichever is active.
+PERSONAL_DRIVE_ROUTES: dict[str, tuple[str, str, set[str]]] = {
+    "get_drive_connection": ("GET", "/api/drive/connection", {"drive:manage_own"}),
+    "disconnect_drive": ("DELETE", "/api/drive/connection", {"drive:manage_own"}),
+    "start_drive_authorization": ("POST", "/api/drive/authorizations", {"drive:connect"}),
+    "authorize_drive": ("GET", "/api/drive/authorize", {"drive:manage_own"}),
+    "drive_callback": ("GET", "/api/drive/callback", {"drive:manage_own"}),
+    "list_drive_folders": ("GET", "/api/drive/folders", {"drive:connect"}),
+}
+
+
+def test_drive_routes_declare_expected_permissions() -> None:
+    """AC-57 (FR-55): every route of the Drive connector exists and declares exactly its
+    permission; those of a base are checked with the routes of the bases (below)."""
+    routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
+    personal = {
+        name
+        for name, route in routes.items()
+        if name is not None and route.path.startswith("/api/drive/")
+    }
+    assert personal == set(PERSONAL_DRIVE_ROUTES)
+    for name, (method, path, permissions) in PERSONAL_DRIVE_ROUTES.items():
+        route = routes[name]
+        assert (set(route.methods), route.path) == ({method}, path), name
+        assert declared_permissions(route.dependant) == permissions, name
+    with_drive = {
+        name
+        for name, route in routes.items()
+        if name is not None and ("/drive-mounts" in route.path or "/drive-link" in route.path)
+    }
+    assert with_drive == set(DRIVE_MOUNT_ROUTES)
+
+
+def test_knowledge_base_routes_declare_expected_permissions() -> None:
+    """AC-79 (FR-65; plan « Contrat API »): the 17 new routes of spec 004 exist, no other route
+    under `/knowledge-bases` or `/conversations`, and each one declares exactly its permission,
+    through `require` or `require_kb`, opening the « administer » path only where the plan says
+    so. Spec 006 adds the routes of the Drive mounts, listed apart (`DRIVE_MOUNT_ROUTES`)."""
+    assert len(KNOWLEDGE_BASE_ROUTES) == 17
+    routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
+    base_routes = {
+        name
+        for name, r in routes.items()
+        if r.path.startswith(("/api/knowledge-bases", "/api/conversations"))
+    }
+    expected = KNOWLEDGE_BASE_ROUTES | DRIVE_MOUNT_ROUTES
+    assert base_routes == set(expected)
+    for name, (method, path, permissions, administer) in expected.items():
+        route = routes[name]
+        assert (set(route.methods), route.path) == ({method}, path), name
+        assert declared_permissions(route.dependant) == permissions, name
+        assert declares_kb_administer(route.dependant) is administer, name
+
+
+# --- AC-3 (FR-3): no exposed function writes the model catalog ---
+
+# Closed inventory of the routes with an unsafe method, each one reviewed: none of them adds,
+# changes or retires a catalog entry (the catalog is versioned code, `app/core/llm/catalog.py`).
+# A new unsafe route makes `test_no_route_writes_the_catalog` fail until it is added here,
+# knowingly.
+UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("POST", "/api/auth/logout"),
+        ("POST", "/api/organizations"),
+        ("PATCH", "/api/organization"),
+        ("POST", "/api/organization/leave"),
+        ("PATCH", "/api/organization/members/{user_id}"),
+        ("DELETE", "/api/organization/members/{user_id}"),
+        ("POST", "/api/organization/invitations"),
+        ("DELETE", "/api/organization/invitations/{invitation_id}"),
+        ("POST", "/api/invitations/{invitation_id}/accept"),
+        ("POST", "/api/invitations/{invitation_id}/decline"),
+        ("PUT", "/api/organization/models"),  # the organization's rules, never the catalog
+        ("POST", "/api/agents/{name}/invoke"),
+        ("POST", "/api/agents/{name}/stream"),
+        # spec 004: knowledge bases and their members, never the catalog
+        ("POST", "/api/knowledge-bases"),
+        ("PATCH", "/api/knowledge-bases/{kb_id}"),
+        ("PUT", "/api/knowledge-bases/{kb_id}/level"),
+        ("DELETE", "/api/knowledge-bases/{kb_id}"),
+        ("POST", "/api/knowledge-bases/{kb_id}/members"),
+        ("PUT", "/api/knowledge-bases/{kb_id}/members/{user_id}"),
+        ("DELETE", "/api/knowledge-bases/{kb_id}/members/{user_id}"),
+        ("POST", "/api/knowledge-bases/{kb_id}/documents"),  # a document, never the catalog
+        ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"),
+        ("POST", "/api/knowledge-bases/search"),  # reads passages, writes the usage log only
+        # spec 006: the person's own Drive connection, never the catalog
+        ("POST", "/api/drive/authorizations"),
+        ("DELETE", "/api/drive/connection"),
+        # spec 006: the Drive folders mounted on a base, never the catalog
+        ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts"),
+        ("DELETE", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}"),
+        ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/sync"),
+        ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/takeover"),
+    }
+)
+RULES_ROUTE = ("PUT", "/api/organization/models")
+# Spec 004 (FR-53): the models permitted for confidential bases, a subset of the allowed ones.
+RULES_FIELDS = frozenset({"allowed_model_ids", "default_model_id", "confidential_model_ids"})
+
+
+def catalog_write_findings(app: FastAPI) -> list[str]:
+    """What could let a client write the catalog: an unsafe route outside the reviewed inventory,
+    a path that mentions the catalog, or a rules body with more than the organization's rules."""
+    findings: list[str] = []
+    for route in iter_route_contexts(app.routes):
+        path = getattr(route, "path", "")
+        methods = set(getattr(route, "methods", None) or ())
+        if "catalog" in path.lower():
+            findings.append(f"path mentions the catalog: {path}")
+        for method in sorted(methods & {"POST", "PUT", "PATCH", "DELETE"}):
+            if (method, path) not in UNSAFE_ROUTES_REVIEWED:
+                findings.append(f"unreviewed unsafe route: {method} {path}")
+            if (method, path) == RULES_ROUTE:
+                body = route.dependant.body_params
+                fields: set[str] = set()
+                for param in body:
+                    model = param.field_info.annotation
+                    fields |= set(getattr(model, "model_fields", {param.alias: None}))
+                    if getattr(model, "model_config", {}).get("extra") != "forbid":
+                        findings.append(f"{method} {path}: body accepts unknown fields")
+                if fields != RULES_FIELDS:
+                    findings.append(f"{method} {path}: body fields {sorted(fields)}")
+    return findings
+
+
+def synthetic_catalog_app() -> FastAPI:
+    from pydantic import BaseModel
+
+    class RulesWithEntries(BaseModel):
+        allowed_model_ids: list[str]
+        default_model_id: str
+        confidential_model_ids: list[str]
+        entries: list[str]  # would let a client add models
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.put("/api/organization/models", name="rules")
+    async def rules(body: RulesWithEntries) -> None: ...
+
+    @app.post("/api/models", name="add_model")
+    async def add_model() -> None: ...
+
+    @app.get("/api/catalog", name="read_catalog")
+    async def read_catalog() -> None: ...
+
+    @app.post("/api/organization", name="reviewed_method_unreviewed")  # PATCH is reviewed, not POST
+    async def reviewed_method_unreviewed() -> None: ...
+
+    return app
+
+
+def test_catalog_write_finder_flags_synthetic_routes() -> None:
+    """The guard below, seen red on a synthetic application first."""
+    assert sorted(catalog_write_findings(synthetic_catalog_app())) == sorted(
+        [
+            "PUT /api/organization/models: body accepts unknown fields",
+            "PUT /api/organization/models: body fields "
+            "['allowed_model_ids', 'confidential_model_ids', 'default_model_id', 'entries']",
+            "unreviewed unsafe route: POST /api/models",
+            "path mentions the catalog: /api/catalog",
+            "unreviewed unsafe route: POST /api/organization",
+        ]
+    )
+
+
+def test_no_route_writes_the_catalog() -> None:
+    """AC-3 (FR-3): among the exposed functions, none adds, changes or retires a catalog entry.
+    The rules route only takes the organization's allowed models, its default and the models
+    permitted for confidential bases (spec 004), and refuses any other field."""
+    assert catalog_write_findings(real_app()) == []
+
+
+def test_raw_body_samples_are_routes_without_json_body() -> None:
+    """Each raw-body sample of `tests/route_requests.py` names a real route that takes no JSON
+    body model: the sweeps send it its raw sample (spec 004, the upload)."""
+    routes = {route.name: route for route in iter_route_contexts(real_app().routes)}
+    for name in RAW_BODY_SAMPLES:
+        assert name in routes, name
+        assert routes[name].dependant.body_params == [], name
 
 
 def test_exemptions_exist_as_routes() -> None:
@@ -159,9 +574,7 @@ def test_anonymous_request_to_protected_route_is_401(
     """AC-30 (FR-25): without a session, every non-exempted route answers 401, whatever the
     headers and the body."""
     headers = {"X-Organization-Id": str(uuid.uuid4()), "X-CSRF-Token": "anything"}
-    response = client.request(
-        method, concrete_path(route.path), headers=headers, json=sample_body(route)
-    )
+    response = client.request(method, concrete_path(route.path), **sample_request(route, headers))
     assert response.status_code == 401
     assert response.json() == {"code": "not_authenticated", "message": "Authentication required."}
 

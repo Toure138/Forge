@@ -1,13 +1,15 @@
 # Local development services. Values come from the repo-root .env (see .env.example).
 #   docker compose up -d --wait db     start Postgres and wait until it is healthy
 #   docker compose down                stop it (data is kept in the named volume)
-#   docker compose down --volumes      stop it and DELETE all local data
+#   docker compose down --volumes      stop it and DELETE all local data (not the `ollama`
+#                                      volume of the optional local-llm profile)
 # COMPOSE_PROJECT_NAME overrides `name` (the infra tests use a separate project).
 name: forge
 
 services:
   db:
-    # Postgres 18 + pgvector (ADR-0002 D5/D14). The extension is only created in spec 003.
+    # Postgres 18 + pgvector (ADR-0002 D5/D14). The extension is created by
+    # initdb/20-knowledge-bases.sql (spec 004), in the `forge` and `forge_test` databases.
     image: pgvector/pgvector:0.8.7-pg18-trixie
     restart: unless-stopped
     environment:
@@ -15,6 +17,9 @@ services:
       # Read by initdb/10-roles-and-databases.sql through psql's \getenv.
       FORGE_OWNER_PASSWORD: ${FORGE_OWNER_PASSWORD:?FORGE_OWNER_PASSWORD must be set in .env}
       FORGE_APP_PASSWORD: ${FORGE_APP_PASSWORD:?FORGE_APP_PASSWORD must be set in .env}
+      # Read by initdb/20-knowledge-bases.sql (spec 004), which dev.ps1 and check.ps1 replay on
+      # existing volumes. Adding or changing it recreates the container; the volume is kept.
+      FORGE_WORKER_PASSWORD: ${FORGE_WORKER_PASSWORD:?FORGE_WORKER_PASSWORD must be set in .env}
     ports:
       # Local interface only; 5433 avoids clashing with a Postgres installed on the host.
       - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
@@ -22,6 +27,7 @@ services:
       # Postgres 18 images keep PGDATA under /var/lib/postgresql/18/docker: mount the parent.
       - pgdata:/var/lib/postgresql
       # Run once, on a fresh volume, by the image's entrypoint (as superuser).
+      # 20-knowledge-bases.sql is idempotent and also replayed by dev.ps1 and check.ps1.
       - ./infra/postgres/initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
       # Over TCP on purpose: while the init scripts run, the entrypoint's temporary server
@@ -32,6 +38,30 @@ services:
       retries: 30
       start_period: 10s
 
+  ollama:
+    # Local model (spec 003, ADR-0004). Opt-in: only started with the `local-llm` profile.
+    #   docker compose --profile local-llm up -d ollama
+    #   docker compose exec ollama ollama pull qwen3:1.7b    (about 1.5 GB)
+    # then OLLAMA_BASE_URL=http://127.0.0.1:11434 in .env. Alternative: Ollama for Windows.
+    image: ollama/ollama:0.40.18          # tag checked on Docker Hub on 2026-11-26
+    profiles: ["local-llm"]               # not started by `docker compose up -d db`
+    restart: unless-stopped
+    ports:
+      # Local interface only: the Ollama API has no authentication.
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama:/root/.ollama
+    # NVIDIA GPU (Docker Desktop + WSL2): uncomment `deploy.resources.reservations.devices`
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
 volumes:
   # Named <project>_pgdata, i.e. forge_pgdata for the default project.
   pgdata:
+  # Downloaded local models (forge_ollama), several GB: `docker volume rm forge_ollama` frees them.
+  ollama:

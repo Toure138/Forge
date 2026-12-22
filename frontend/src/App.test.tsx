@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import type { MyInvitation, OrganizationSummary } from './lib/api'
+import type { KnowledgeBaseSummary, MyInvitation, OrganizationSummary } from './lib/api'
 import { setCsrfToken } from './lib/api'
 import {
   type FetchCall,
@@ -14,7 +14,21 @@ import {
   mockFetch,
   noContent,
 } from './test/fetch'
-import { MEMBERS, PERMISSIONS_OF } from './test/fixtures'
+import {
+  DRIVE_CONNECTED,
+  DRIVE_GUEST,
+  DRIVE_NOT_CONNECTED,
+  MEMBERS,
+  OPUS_MODEL,
+  PERMISSIONS_OF,
+  USABLE_DEFAULT_ONLY,
+} from './test/fixtures'
+
+const ORGANIZATION_MODELS = {
+  models: [{ ...OPUS_MODEL, allowed: true, is_default: true, confidential: false }],
+  providers: [{ provider: 'anthropic', configured: true }],
+  default_model_id: OPUS_MODEL.id,
+}
 
 const SESSION = {
   user: { id: 'u-bob', email: 'bob@acme.test', name: 'Bob Martin', picture_url: null },
@@ -22,6 +36,13 @@ const SESSION = {
 }
 const ACME: OrganizationSummary = { id: 'org-acme', name: 'Acme', role: 'admin' }
 const GLOBEX: OrganizationSummary = { id: 'org-globex', name: 'Globex', role: 'member' }
+const CONTRATS: KnowledgeBaseSummary = {
+  id: 'kb-contrats',
+  name: 'Contrats',
+  level: 'standard',
+  my_role: 'owner',
+  document_count: 3,
+}
 const INVITATION: MyInvitation = {
   id: 'inv-initech',
   organization_id: 'org-initech',
@@ -52,13 +73,24 @@ function backend(
     'GET /api/organization/audit': json({ items: [], next_before_id: null }),
     'POST /api/auth/logout': noContent(),
     'GET /api/agents': json([{ name: 'assistant', description: 'General assistant' }]),
+    'GET /api/agents/assistant/models': json(USABLE_DEFAULT_ONLY),
+    'GET /api/organization/models': json(ORGANIZATION_MODELS),
+    'GET /api/knowledge-bases': json([CONTRATS]),
+    'GET /api/knowledge-bases/administration': json([]),
+    // `drive:connect` from Member up, in at least one organization (spec 006, FR-1).
+    'GET /api/drive/connection': json(
+      organizations.some((o) => o.role !== 'guest') ? DRIVE_NOT_CONNECTED : DRIVE_GUEST,
+    ),
     ...extra,
   })
 }
 
 const tabNames = () => screen.queryAllByRole('tab').map((t) => t.textContent)
 
-beforeEach(() => localStorage.clear())
+beforeEach(() => {
+  localStorage.clear()
+  window.history.replaceState(null, '', '/')
+})
 afterEach(() => {
   setCsrfToken(null)
   vi.restoreAllMocks()
@@ -112,7 +144,15 @@ describe('App', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Acme' })).toBeInTheDocument()
     expect(screen.getByText('Bob Martin')).toBeInTheDocument()
-    expect(tabNames()).toEqual(['Chat', 'Membres', 'Journal', 'Organisation'])
+    expect(tabNames()).toEqual([
+      'Chat',
+      'Bases de connaissances',
+      'Mon Drive',
+      'Membres',
+      'Journal',
+      'Modèles',
+      'Organisation',
+    ])
     await userEvent.click(screen.getByRole('tab', { name: 'Membres' }))
     expect(await screen.findByRole('table', { name: 'Membres' })).toBeInTheDocument()
 
@@ -122,23 +162,156 @@ describe('App', () => {
     )
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
-    expect(tabNames()).toEqual(['Chat', 'Organisation'])
+    expect(tabNames()).toEqual(['Chat', 'Bases de connaissances', 'Mon Drive', 'Organisation'])
     expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByRole('table', { name: 'Membres' })).not.toBeInTheDocument()
     expect(localStorage.getItem('forge.activeOrganizationId')).toBe('org-globex')
   })
 
+  const ALL_TABS = [
+    'Chat',
+    'Bases de connaissances',
+    'Mon Drive',
+    'Membres',
+    'Journal',
+    'Modèles',
+    'Organisation',
+  ]
   it.each([
-    ['member', ['Chat', 'Organisation']],
+    ['member', ['Chat', 'Bases de connaissances', 'Mon Drive', 'Organisation']],
     ['guest', ['Chat', 'Organisation']],
-    ['admin', ['Chat', 'Membres', 'Journal', 'Organisation']],
-    ['owner', ['Chat', 'Membres', 'Journal', 'Organisation']],
+    ['admin', ALL_TABS],
+    ['owner', ALL_TABS],
   ] as const)('management tabs follow permissions [%s]', async (role, tabs) => {
     backend([{ ...ACME, role }])
     render(<App />)
 
     await screen.findByRole('heading', { level: 1, name: 'Acme' })
     expect(tabNames()).toEqual(tabs)
+  })
+
+  it('onglet Modèles avec models:manage, absent sans', async () => {
+    // Bob, Admin of Acme, then Carole's view (Member of Globex): permissions, never roles.
+    const spy = backend([ACME, GLOBEX])
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Modèles' }))
+
+    expect(
+      await screen.findByRole('table', { name: 'Catalogue des modèles' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('tabpanel', { name: 'Modèles' })).toBeInTheDocument()
+    const [models] = callsTo(spy, 'GET /api/organization/models')
+    expect(models.headers.get('X-Organization-Id')).toBe('org-acme')
+
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Organisation' }),
+      'Globex (Membre)',
+    )
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Modèles' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: 'Catalogue des modèles' })).not.toBeInTheDocument()
+    expect(callsTo(spy, 'GET /api/organization/models')).toHaveLength(1)
+  })
+
+  it('onglet Bases de connaissances avec knowledge_bases:use, absent pour un Invité', async () => {
+    // Carole, Member of Acme (`knowledge_bases:use`), then Dave's view (Guest of Globex).
+    const spy = backend([{ ...ACME, role: 'member' }, { ...GLOBEX, role: 'guest' }])
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Bases de connaissances' }))
+
+    expect(
+      await screen.findByRole('tabpanel', { name: 'Bases de connaissances' }),
+    ).toBeInTheDocument()
+    expect(await screen.findByRole('row', { name: /Contrats/ })).toBeInTheDocument()
+    const [list] = callsTo(spy, 'GET /api/knowledge-bases')
+    expect(list.headers.get('X-Organization-Id')).toBe('org-acme')
+    // A Member does not administer the bases of the organization.
+    expect(callsTo(spy, 'GET /api/knowledge-bases/administration')).toHaveLength(0)
+
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Organisation' }),
+      'Globex (Invité)',
+    )
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Bases de connaissances' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: 'Mes bases' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+    expect(callsTo(spy, 'GET /api/knowledge-bases')).toHaveLength(1)
+  })
+
+  it("changement d'onglet pendant un dépôt : confirmation, Rester garde la base, Quitter change d'onglet", async () => {
+    // T083: leaving the Knowledge bases tab unmounts the base and cancels its transfers.
+    const upload = 'POST /api/knowledge-bases/kb-contrats/documents'
+    const spy = backend([{ ...ACME, role: 'member' }], {
+      'GET /api/knowledge-bases/kb-contrats': json({
+        ...CONTRATS,
+        created_at: '2026-12-01T09:00:00Z',
+        permissions: ['kb:manage', 'kb:read', 'kb:write'],
+      }),
+      'GET /api/knowledge-bases/kb-contrats/documents': json({
+        items: [],
+        next_before: null,
+        counts: { pending: 0, processing: 0, indexed: 0, error: 0 },
+      }),
+      'GET /api/knowledge-bases/kb-contrats/members': json([]),
+      'GET /api/knowledge-bases/kb-contrats/drive-mounts': json({ mounts: [], max_mounts: 10 }),
+      [upload]: (call) =>
+        new Promise<Response>((_resolve, reject) => {
+          call.signal?.addEventListener('abort', () =>
+            reject(new DOMException('The operation was aborted.', 'AbortError')),
+          )
+        }),
+    })
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+    await userEvent.click(screen.getByRole('tab', { name: 'Bases de connaissances' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
+    await userEvent.upload(await screen.findByLabelText('Choisir des fichiers'), [
+      new File(['%PDF-1.7'], 'a.pdf', { type: 'application/pdf' }),
+    ])
+    await vi.waitFor(() => expect(callsTo(spy, upload)).toHaveLength(1))
+    const bases = screen.getByRole('tab', { name: 'Bases de connaissances' })
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+
+    const dialog = screen.getByRole('alertdialog', { name: 'Dépôts en cours' })
+    expect(dialog).toHaveTextContent(
+      'Des dépôts sont en cours. Quitter maintenant annule les fichiers qui ne sont pas encore envoyés.',
+    )
+    expect(within(dialog).getByRole('button', { name: 'Rester' })).toHaveFocus()
+    expect(bases).toHaveAttribute('aria-selected', 'true')
+
+    // Escape is « Rester »: the base stays, the focus goes back to the selected tab.
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Contrats' })).toBeInTheDocument()
+    expect(bases).toHaveFocus()
+    expect(callsTo(spy, upload)[0].signal?.aborted).toBe(false)
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Rester' }))
+    expect(screen.getByRole('heading', { name: 'Contrats' })).toBeInTheDocument()
+    expect(bases).toHaveFocus()
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Quitter quand même' }))
+
+    expect(await screen.findByRole('tabpanel', { name: 'Chat' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveFocus()
+    expect(screen.queryByRole('heading', { name: 'Contrats' })).not.toBeInTheDocument()
+    expect(callsTo(spy, upload)[0].signal?.aborted).toBe(true)
+
+    // Nothing in progress any more: the tabs change without a question.
+    await userEvent.click(screen.getByRole('tab', { name: 'Bases de connaissances' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Organisation' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('tabpanel', { name: 'Organisation' })).toBeInTheDocument()
   })
 
   it('returns to login with session-ended message on 401', async () => {
@@ -213,10 +386,30 @@ describe('App', () => {
     expect(chat).toHaveFocus()
 
     await userEvent.keyboard('{ArrowRight}')
+    const bases = screen.getByRole('tab', { name: 'Bases de connaissances' })
+    expect(bases).toHaveFocus()
+    expect(bases).toHaveAttribute('aria-selected', 'true')
+    expect(
+      await screen.findByRole('tabpanel', { name: 'Bases de connaissances' }),
+    ).toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
+
+    await userEvent.keyboard('{ArrowRight}')
+    expect(screen.getByRole('tab', { name: 'Mon Drive' })).toHaveFocus()
+    expect(await screen.findByRole('heading', { name: 'Mon Drive' })).toBeInTheDocument()
+
+    await userEvent.keyboard('{ArrowRight}')
     const members = screen.getByRole('tab', { name: 'Membres' })
     expect(members).toHaveFocus()
     expect(members).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByRole('tabpanel', { name: 'Membres' })).toBeInTheDocument()
+
+    await userEvent.keyboard('{ArrowRight}{ArrowRight}')
+    const models = screen.getByRole('tab', { name: 'Modèles' })
+    expect(models).toHaveFocus()
+    expect(await screen.findByRole('tabpanel', { name: 'Modèles' })).toBeInTheDocument()
+    await userEvent.keyboard('{ArrowLeft}')
+    expect(screen.getByRole('tab', { name: 'Journal' })).toHaveFocus()
 
     await userEvent.keyboard('{End}')
     expect(screen.getByRole('tab', { name: 'Organisation' })).toHaveFocus()
@@ -228,5 +421,53 @@ describe('App', () => {
     // The selected tab is the only one in the Tab order (roving tabindex).
     await userEvent.tab()
     expect(screen.getByRole('tabpanel', { name: 'Chat' })).toHaveFocus()
+  })
+
+  it('Mon Drive : la connexion est relue à chaque ouverture, sans organisation', async () => {
+    const spy = backend([ACME], {
+      'GET /api/drive/connection': [json(DRIVE_CONNECTED), json(DRIVE_NOT_CONNECTED)],
+    })
+    render(<App />)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Mon Drive' }))
+
+    expect(await screen.findByText('Statut : Non connecté')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Connecter mon Drive' })).toBeInTheDocument()
+    for (const call of callsTo(spy, 'GET /api/drive/connection')) {
+      expect(call.headers.has('X-Organization-Id')).toBe(false)
+    }
+  })
+
+  it('Invité : Mon Drive seulement pour déconnecter une connexion restante', async () => {
+    backend([{ ...ACME, role: 'guest' }], {
+      'GET /api/drive/connection': json({ ...DRIVE_CONNECTED, can_connect: false }),
+    })
+    render(<App />)
+
+    await userEvent.click(await screen.findByRole('tab', { name: 'Mon Drive' }))
+    expect(await screen.findByText('Statut : Connecté')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Déconnecter mon Drive' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Connecter mon Drive' })).not.toBeInTheDocument()
+  })
+
+  it('retour de Google : Mon Drive est ouvert avec le résultat, une seule fois', async () => {
+    window.history.replaceState(null, '', '/?drive=connected')
+    backend([ACME], { 'GET /api/drive/connection': json(DRIVE_CONNECTED) })
+    render(<App />)
+
+    expect(await screen.findByRole('tabpanel', { name: 'Mon Drive' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Votre Drive est connecté.')
+    expect(window.location.search).toBe('')
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Mon Drive' }))
+    expect(await screen.findByText('Statut : Connecté')).toBeInTheDocument()
+    expect(screen.queryByText('Votre Drive est connecté.')).not.toBeInTheDocument()
+  })
+
+  it("sans organisation, une connexion Drive restante peut être déconnectée", async () => {
+    backend([], { 'GET /api/drive/connection': json({ ...DRIVE_CONNECTED, can_connect: false }) })
+    render(<App />)
+
+    expect(await screen.findByRole('button', { name: 'Déconnecter mon Drive' })).toBeInTheDocument()
   })
 })

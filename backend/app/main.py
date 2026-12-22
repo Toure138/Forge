@@ -1,62 +1,136 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 
+import anyio
 import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from langchain_core.language_models import BaseChatModel
 
 from app.agents.registry import AgentRegistry
-from app.api.routes import agents, audit, auth, health, invitations, members, organizations
+from app.api.routes import (
+    agents,
+    audit,
+    auth,
+    conversations,
+    documents,
+    drive,
+    drive_mounts,
+    health,
+    invitations,
+    knowledge_bases,
+    members,
+    organizations,
+    search,
+)
+from app.api.routes import models as model_rules  # `models` is create_app's model factory
 from app.auth.google import GoogleOIDCProvider
 from app.core.aio import ensure_selector_event_loop
 from app.core.clock import Clock, SystemClock
 from app.core.config import Settings, get_settings
 from app.core.errors import add_error_handlers
-from app.core.llm import get_chat_model
-from app.core.security_log import RedactQueryFilter
+from app.core.llm import PLATFORM_CATALOG, Catalog, get_chat_model
+from app.core.llm.factory import ModelFactory
+from app.core.security_log import (
+    RedactQueryFilter,
+    hide_request_addresses,
+    install_secret_redaction,
+)
 from app.db.engine import create_engine
+from app.drive.log import warn_if_drive_unavailable
+from app.drive.transport import GoogleOnlyTransport
+from app.ingestion.embedder import Embedder
+from app.ingestion.embedding_service import EmbeddingClient
+from app.ingestion.rerank_service import RerankClient
+from app.services.drive_connections import DriveConnections
+from app.services.rerank import Reranker
+from app.services.storage import OriginalStore
 
 GOOGLE_TIMEOUT = httpx.Timeout(10.0)
 
 
 def install_access_log_redaction() -> None:
     """uvicorn's access log would print `/api/auth/callback?code=…&state=…`: hide the query string
-    of `/api/auth/*` (FR-41). Idempotent; done at startup, after uvicorn configured its loggers."""
+    of `/api/auth/*` (FR-41) and `/api/drive/*` (spec 006). Idempotent; done at startup, after
+    uvicorn configured its loggers."""
     access_logger = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, RedactQueryFilter) for f in access_logger.filters):
         access_logger.addFilter(RedactQueryFilter())
 
 
+def validate_platform_default_model(catalog: Catalog, settings: Settings) -> None:
+    """R7, FR-9: `LLM_MODEL` must name an entry of the catalog that is not retired."""
+    usable = ", ".join(entry.id for entry in catalog.entries if not entry.retired)
+    entry = catalog.get(settings.llm_model)
+    if entry is None:
+        raise RuntimeError(
+            f"LLM_MODEL={settings.llm_model!r} is not in the model catalog "
+            f"(app/core/llm/catalog.py). Valid ids: {usable}."
+        )
+    if entry.retired:
+        raise RuntimeError(
+            f"LLM_MODEL={settings.llm_model!r} is a retired model. Valid ids: {usable}."
+        )
+
+
 def create_app(
-    model: BaseChatModel | None = None,
+    models: ModelFactory | None = None,
     *,
     settings: Settings | None = None,
+    catalog: Catalog | None = None,
     http_transport: httpx.AsyncBaseTransport | None = None,
     clock: Clock | None = None,
+    store: OriginalStore | None = None,
+    embedder: Embedder | None = None,
+    reranker: Reranker | None = None,
 ) -> FastAPI:
-    """App factory. Tests pass a fake `model`, test `settings`, a fake `clock` and an
-    `http_transport` that simulates Google; production builds everything from the environment.
+    """App factory. Tests pass fake `models` (a factory `ModelEntry -> BaseChatModel`), a test
+    `catalog`, test `settings`, a fake `clock`, an `http_transport` that simulates Google, a
+    `store` of the originals in a temporary directory, a fake `embedder` and a `reranker`.
+    Production builds
+    everything from the environment (`get_chat_model`, `PLATFORM_CATALOG`, `ORIGINALS_DIR` and
+    `STAGING_DIR`, and `EmbeddingClient`: the client of the embedding service, which loads no
+    model and connects to the service only when a question is asked, plan P20).
 
-    `app.state` holds `settings`, `clock` and `http_transport` from creation, and `engine`,
-    `identity_provider` (Google, through an `httpx.AsyncClient` on `http_transport`) and `registry`
-    while the lifespan runs.
+    `app.state` holds `settings`, `catalog`, `clock`, `http_transport`, `store` and `embedder` from
+    creation,
+    and `engine`, `identity_provider` (Google, through an `httpx.AsyncClient` on `http_transport`),
+    `drive` (everyone's Drive connection, spec 006, through its own client limited to Google's
+    hosts) and `registry` while the lifespan runs. No model is built at startup: the registry
+    builds each one on first use; the lifespan purges the old staging files of the store (plan P3).
     """
     settings = settings or get_settings()
+    catalog = catalog or PLATFORM_CATALOG
+    model_factory: ModelFactory = models or partial(get_chat_model, settings=settings)
     docs = settings.environment == "dev"  # outside dev, no exposed function beyond the API (R9)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ensure_selector_event_loop()
+        # At startup, not at import: `app = create_app()` must import with any `.env`.
+        validate_platform_default_model(catalog, settings)
         install_access_log_redaction()
+        hide_request_addresses()
+        install_secret_redaction(settings)  # spec 003, FR-27: no key in our logs
+        warn_if_drive_unavailable(settings)  # spec 006, FR-6: never fails the startup
+        # Spec 004 (plan P3): the staging files of uploads cut short by a stop, older than an hour.
+        await anyio.to_thread.run_sync(app.state.store.purge_staging, app.state.clock.now())
         app.state.engine = create_engine(settings)
         google_http = httpx.AsyncClient(transport=http_transport, timeout=GOOGLE_TIMEOUT)
+        drive_http = httpx.AsyncClient(
+            transport=GoogleOnlyTransport(http_transport),
+            timeout=httpx.Timeout(settings.drive_request_timeout_seconds),
+        )
         try:
+            app.state.drive = DriveConnections(
+                app.state.engine, settings, drive_http, app.state.clock
+            )
             app.state.identity_provider = GoogleOIDCProvider(settings, google_http, app.state.clock)
-            app.state.registry = AgentRegistry(model or get_chat_model(settings))
+            app.state.registry = AgentRegistry(model_factory)
             yield
         finally:
+            await drive_http.aclose()
             await google_http.aclose()
             await app.state.engine.dispose()
 
@@ -68,8 +142,15 @@ def create_app(
         openapi_url="/openapi.json" if docs else None,
     )
     app.state.settings = settings
+    app.state.catalog = catalog
     app.state.clock = clock or SystemClock()
     app.state.http_transport = http_transport  # None = httpx's default (real network)
+    # Nothing is read or written on disk before the lifespan (construction resolves the paths).
+    app.state.store = store or OriginalStore.from_settings(settings)
+    app.state.embedder = embedder if embedder is not None else EmbeddingClient(settings)
+    app.state.reranker = reranker
+    if reranker is None and settings.rerank_enabled:
+        app.state.reranker = RerankClient(settings)
     add_error_handlers(app)
     app.add_middleware(
         CORSMiddleware,
@@ -83,7 +164,15 @@ def create_app(
     app.include_router(members.router, prefix="/api")
     app.include_router(invitations.router, prefix="/api")
     app.include_router(audit.router, prefix="/api")
+    app.include_router(model_rules.router, prefix="/api")
     app.include_router(agents.router, prefix="/api")
+    app.include_router(conversations.router, prefix="/api")
+    # `/knowledge-bases/search` before `/knowledge-bases/{kb_id}` (plan « Contrat API », RP20).
+    app.include_router(search.router, prefix="/api")
+    app.include_router(drive_mounts.router, prefix="/api")
+    app.include_router(knowledge_bases.router, prefix="/api")
+    app.include_router(documents.router, prefix="/api")
+    app.include_router(drive.router, prefix="/api")
     return app
 
 

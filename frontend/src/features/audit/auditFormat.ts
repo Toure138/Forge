@@ -4,6 +4,43 @@
  * `invitation.* {role}` · `member.role_changed {from_role, to_role}` · `member.removed {role}` ·
  * `member.left {role}` · rule refusals add `reason: "last_owner"` ·
  * `permission.denied {permission}` (+ `role`, or `from_role` / `to_role`).
+ * Spec 003 (tasks.md, journal of phase 4): `models.rules_updated {from_allowed_model_ids,
+ * from_default_model_id, to_allowed_model_ids, to_default_model_id}` (lists joined by commas) ·
+ * `agent.run {model_id, provider, mode, result}` (+ `category` for a provider error, `reason` for a
+ * refusal; `model_id` and `provider` null for `no_usable_model`), target `agent` = its name.
+ *
+ * Spec 004 (FR-66, FR-67, plan « Journaux », read in backend/app/services and app/ingestion):
+ * `knowledge_base.created {name, level}` · `.renamed {from_name, to_name}` ·
+ * `.level_changed {from_level, to_level}` · `.deleted {name, level, document_count}` ·
+ * `.admin_access`, `.owner_designated`, `kb_member.added`, `.lost` `{user_id, role}` (or
+ * `{user_id, from_role, to_role}` through a role change) · `kb_member.role_changed {user_id,
+ * from_role, to_role}` · `kb_member.removed {user_id, role}` · refusals of the last base Owner add
+ * `reason: "last_knowledge_base_owner"` · `knowledge_base.ownerless {user_id}` ·
+ * `knowledge_base.access_denied {permission}` · `permission.denied {permission,
+ * knowledge_base_id}` on a base · `knowledge_base.search {knowledge_base_ids, passages,
+ * document_ids}` (no target) · `agent.run` of `rag` adds `{knowledge_base_ids, partial_access}`
+ * and, once completed, `{passages, document_ids, citations_kept, citations_removed, outcome}` ·
+ * spec 007 (FR-23) adds to both `{passages_sense_only, passages_words_only, passages_both}` ·
+ * `models.rules_updated` adds `{from_confidential_model_ids, to_confidential_model_ids}` (empty
+ * list = "") · `document.uploaded`, `.deleted` `{document_id, knowledge_base_id, media_type,
+ * size_bytes}` (target: the document) · `document.upload_rejected {knowledge_base_id, reason,
+ * media_type (null if not supported), size_bytes}` (target: the base) ·
+ * `document.rejected_dangerous` (the same as `uploaded`, plus `reason`; no actor: the worker).
+ * An entry about a document never shows anything but its id, type and size (and its base and a
+ * reason of a closed list): any other detail is dropped, whatever it is.
+ *
+ * Spec 006 (FR-56), target: the mount. `drive_mount.created {knowledge_base_id, folder_id,
+ * holder_id}` · `.deleted {knowledge_base_id, document_count}` · `.suspended {knowledge_base_id, holder_id,
+ * reason}` · `.purged` (the same as `.deleted`) · `.resumed {knowledge_base_id, holder_id}` · `.taken_over {knowledge_base_id,
+ * previous_holder_id, holder_id}` · `.sync_requested {knowledge_base_id}` · `.sync_completed`,
+ * `.sync_delayed {knowledge_base_id}` and the counters of `SYNC_COUNTERS` and `IGNORED_COUNTERS` ·
+ * `drive_document.deleted {document_id, mount_id, reason}`. Identifiers, counters and closed
+ * reasons only: any other detail is dropped. What Drive did for a question (FR-57) is never shown
+ * (`OPERATOR_ONLY_DETAILS`).
+ *
+ * T087: `subject` names the person an entry is about (`details.user_id`, else the target of a
+ * `member` entry), like `actor`. Its name replaces their id where the id was shown; without a
+ * name (or without `subject`) the id stays. Never read for an entry about a document.
  */
 import type {
   AuditAction,
@@ -11,7 +48,18 @@ import type {
   AuditEvent,
   AuditOutcome,
   AuditTargetType,
+  KnowledgeBasePermission,
+  ModelProvider,
+  Permission,
 } from '../../lib/api'
+import { formatBytes } from '../../lib/format'
+import {
+  KB_ROLE_LABELS,
+  LEVEL_LABELS,
+  MEDIA_TYPE_LABELS,
+  OUTCOME_LABELS as RAG_OUTCOME_LABELS,
+} from '../../lib/knowledgeBases'
+import { PROVIDER_LABELS } from '../../lib/models'
 import { ROLE_LABELS, isRole } from '../../lib/roles'
 
 export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
@@ -26,20 +74,68 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'member.removed': 'Membre retiré',
   'member.left': "Départ de l'organisation",
   'permission.denied': 'Permission refusée',
+  'models.rules_updated': 'Règles de modèles modifiées',
+  'agent.run': "Exécution d'agent",
+  // Spec 004 (FR-66, FR-67).
+  'knowledge_base.created': 'Base de connaissances créée',
+  'knowledge_base.renamed': 'Base de connaissances renommée',
+  'knowledge_base.level_changed': "Niveau d'une base modifié",
+  'knowledge_base.deleted': 'Base de connaissances supprimée',
+  'knowledge_base.admin_access': 'Accès administrateur à une base',
+  'knowledge_base.owner_designated': 'Propriétaire de base désigné par un administrateur',
+  'knowledge_base.ownerless': 'Base devenue sans propriétaire',
+  // Written for an Owner or Admin of the organization only (a Member gets « introuvable »).
+  'knowledge_base.access_denied': 'Accès refusé à une base (administrateur non membre)',
+  'knowledge_base.search': 'Recherche directe dans des bases',
+  'kb_member.added': 'Membre ajouté à une base',
+  'kb_member.removed': "Membre retiré d'une base",
+  'kb_member.role_changed': 'Rôle modifié dans une base',
+  'kb_member.lost': "Adhésion à une base perdue (départ de l'organisation)",
+  'document.uploaded': 'Document déposé',
+  'document.upload_rejected': 'Dépôt refusé par les contrôles de sécurité',
+  'document.rejected_dangerous': 'Document refusé pour contenu dangereux',
+  'document.deleted': 'Document supprimé',
+  // Spec 006 (FR-56).
+  'drive_mount.created': 'Dossier Drive branché',
+  'drive_mount.deleted': 'Dossier Drive débranché',
+  'drive_mount.suspended': 'Branchement Drive suspendu',
+  'drive_mount.resumed': 'Branchement Drive réactivé',
+  'drive_mount.sync_completed': 'Synchronisation Drive terminée',
+  'drive_mount.sync_delayed': 'Synchronisation Drive retardée',
+  'drive_mount.purged': 'Branchement Drive retiré après suspension',
+  'drive_mount.taken_over': 'Branchement Drive repris',
+  'drive_mount.sync_requested': 'Synchronisation Drive demandée',
+  'drive_document.deleted': 'Document Drive supprimé',
+}
+
+/** FR-12, AC-17: an administrator who gave themselves access to a base's content. */
+export const ADMIN_ACCESS_NOTE =
+  "Un administrateur s'est donné lui-même accès au contenu de cette base."
+
+/** Whether the entry is highlighted in the log (admin access to a base, FR-12). */
+export function isHighlighted(event: Pick<AuditEvent, 'action'>): boolean {
+  return event.action === 'knowledge_base.admin_access'
 }
 
 export const OUTCOME_LABELS: Readonly<Record<AuditOutcome, string>> = {
   success: 'Réussi',
   denied: 'Refusé',
+  error: 'Erreur',
 }
 
 const TARGET_LABELS: Readonly<Record<AuditTargetType, string>> = {
   organization: 'Organisation',
   member: 'Membre',
   invitation: 'Invitation',
+  agent: 'Agent',
+  // Spec 004: a base or a document, by id only (never a document name, FR-66).
+  knowledge_base: 'Base de connaissances',
+  document: 'Document',
+  // Spec 006: a Drive mount, by id only (never a folder name).
+  drive_mount: 'Dossier Drive branché',
 }
 
-const PERMISSION_LABELS: Readonly<Record<string, string>> = {
+const PERMISSION_LABELS: Readonly<Record<Permission | KnowledgeBasePermission, string>> = {
   'organization:read': "voir l'organisation",
   'organization:leave': "quitter l'organisation",
   'organization:rename': "renommer l'organisation",
@@ -49,10 +145,95 @@ const PERMISSION_LABELS: Readonly<Record<string, string>> = {
   'admins:manage': 'gérer les Admins',
   'owners:manage': 'gérer les Propriétaires',
   'audit:read': 'consulter le journal',
+  'models:read': 'voir les modèles',
+  'models:manage': 'gérer les modèles',
+  // Spec 004: the organization's (FR-65), then a base's (FR-5).
+  'knowledge_bases:use': 'utiliser les bases de connaissances',
+  'knowledge_bases:administer': 'administrer les bases de connaissances',
+  // Spec 006 (FR-55).
+  'drive:connect': 'connecter son Drive',
+  'kb:read': 'lire le contenu de la base',
+  // Spec 006 (FR-10): mounting a Drive folder needs the same permission as an upload.
+  'kb:write': 'modifier les documents et les dossiers Drive de la base',
+  'kb:manage': 'gérer la base et ses membres',
 }
 
 const REASON_LABELS: Readonly<Record<string, string>> = {
   last_owner: 'dernier Propriétaire',
+  // Refusals of a run before it starts (spec 003, FR-29).
+  model_not_allowed: 'modèle non autorisé',
+  conversation_model_fixed: 'modèle de la conversation non modifiable',
+  conversation_model_unavailable: 'modèle de la conversation plus utilisable',
+  default_model_unavailable: 'modèle par défaut indisponible',
+  no_usable_model: 'aucun modèle utilisable',
+  // Spec 004: refusals of a RAG run (FR-46, FR-47, FR-54, FR-56, R8).
+  model_not_confidential: 'modèle non permis pour les bases confidentielles',
+  conversation_model_not_confidential:
+    'modèle de la conversation non permis pour une base confidentielle',
+  no_confidential_model: 'aucun modèle permis pour les bases confidentielles',
+  embedding_model_unavailable: 'recherche dans les documents indisponible',
+  conversation_knowledge_bases_fixed: 'bases de la conversation non modifiables',
+  no_readable_knowledge_base: 'plus aucune base lisible dans la conversation',
+  // The last base Owner (FR-7).
+  last_knowledge_base_owner: 'dernier Propriétaire de base',
+  // Uploads refused (FR-16, FR-66) and the worker's refusal (FR-26): never the name itself.
+  invalid_file_name: 'nom de fichier refusé',
+  unsupported_format: 'format non pris en charge',
+  file_type_mismatch: "contenu qui ne correspond pas à l'extension",
+  invalid_text_file: 'fichier texte illisible',
+  file_name_control_character: 'caractère de contrôle dans le nom du fichier',
+  file_name_bidi_control: "caractère d'inversion du sens d'écriture dans le nom du fichier",
+  dangerous_content: 'contenu dangereux',
+  // Spec 006: why a mount is suspended (FR-17), why a Drive document is deleted (FR-56).
+  holder_connection_unusable: 'connexion Drive du titulaire inutilisable',
+  holder_not_editor: 'titulaire sans droit de dépôt sur la base',
+  holder_left_organization: "titulaire parti de l'organisation",
+  holder_lost_folder_access: 'titulaire sans accès au dossier',
+  unmounted: 'dossier débranché',
+  removed_in_drive: 'fichier mis à la corbeille dans Drive',
+  out_of_scope: 'fichier sorti du dossier ou devenu introuvable pour le titulaire',
+  content_refused: 'nouvelle version refusée',
+  purged: 'branchement suspendu depuis trop longtemps',
+}
+
+const MODE_LABELS: Readonly<Record<string, string>> = {
+  invoke: 'réponse complète',
+  stream: 'en flux',
+}
+
+const RESULT_LABELS: Readonly<Record<string, string>> = {
+  completed: 'terminée',
+  provider_error: 'erreur du fournisseur',
+  agent_error: "erreur de l'agent",
+  interrupted: 'interrompue',
+  refused: 'refusée',
+}
+
+/** Categories of a provider error (`app/core/llm/errors.py`). */
+const CATEGORY_LABELS: Readonly<Record<string, string>> = {
+  authentication: 'authentification',
+  permission: 'permission',
+  invalid_request: 'requête refusée',
+  not_found: 'modèle introuvable',
+  rate_limit: 'limite de débit',
+  provider_error: 'erreur du fournisseur',
+  connection: 'connexion',
+  timeout: 'délai dépassé',
+  context_overflow: 'contexte trop long',
+  refusal: 'refus du modèle',
+}
+
+/**
+ * Ids joined by commas (`AUDIT_ID_SEPARATOR` of the backend), shown separated by « , »; an empty
+ * list is the empty string (« aucun »).
+ */
+function idList(value: AuditDetailValue): string {
+  if (value === '') return 'aucun'
+  return typeof value === 'string' ? value.split(',').join(', ') : text(value)
+}
+
+function isProvider(value: AuditDetailValue): value is ModelProvider {
+  return typeof value === 'string' && Object.hasOwn(PROVIDER_LABELS, value)
 }
 
 function text(value: AuditDetailValue): string {
@@ -65,28 +246,184 @@ function role(value: AuditDetailValue): string {
   return typeof value === 'string' && isRole(value) ? ROLE_LABELS[value] : text(value)
 }
 
+/** The actions about a base and its members: their roles are a base's roles (FR-5). */
+function isKnowledgeBaseAction(action: AuditAction): boolean {
+  return action.startsWith('knowledge_base.') || action.startsWith('kb_member.')
+}
+
+/** The actions about a document (FR-66): its id, type and size only. */
+function isDocumentAction(action: AuditAction): boolean {
+  return action.startsWith('document.')
+}
+
+/** The only details shown for a document action; anything else is dropped (FR-66). */
+const DOCUMENT_KEYS: ReadonlySet<string> = new Set([
+  'document_id',
+  'knowledge_base_id',
+  'media_type',
+  'size_bytes',
+  'reason',
+])
+
+/**
+ * Never shown, whoever reads the log (spec 006, FR-42, FR-54): they would tell who connected their
+ * Drive, or that documents were left out. The server already removes them.
+ */
+const OPERATOR_ONLY_DETAILS = [
+  'drive_passages',
+  'drive_prefiltered',
+  'drive_excluded_live',
+  'drive_checks',
+  'drive_checks_ms',
+  'drive_connection',
+] as const
+
+/**
+ * The passages of a usage entry by origin (spec 007, FR-23, decision QP3), in this order: the
+ * closed keys of `search.origin_counts` (backend).
+ */
+const ORIGIN_COUNTERS: Readonly<Record<string, string>> = {
+  passages_sense_only: 'Passages trouvés par le sens seul',
+  passages_words_only: 'Passages trouvés par les mots exacts seuls',
+  passages_both: 'Passages trouvés par les deux',
+}
+
+/** The actions about a Drive mount or one of its files (spec 006, FR-56). */
+function isDriveAction(action: AuditAction): boolean {
+  return action.startsWith('drive_')
+}
+
+/** Actions with the counters of a synchronization, whole or interrupted. */
+const SYNC_ACTIONS: ReadonlySet<string> = new Set([
+  'drive_mount.sync_completed',
+  'drive_mount.sync_delayed',
+])
+
+/** What a synchronization did (spec 006, FR-56), in this order. */
+const SYNC_COUNTERS: Readonly<Record<string, string>> = {
+  added: 'ajoutés',
+  modified: 'modifiés',
+  moved: 'renommés ou déplacés',
+  shares_updated: 'partages mis à jour',
+  deleted: 'supprimés',
+  in_error: 'en erreur',
+}
+
+/** The files of the folder that are ignored, by reason (FR-25). */
+const IGNORED_COUNTERS: Readonly<Record<string, string>> = {
+  ignored_unsupported_format: 'format non pris en charge',
+  ignored_file_type_mismatch: "contenu qui ne correspond pas à l'extension",
+  ignored_file_too_large: 'fichier trop volumineux',
+  ignored_export_failed: 'export impossible',
+}
+
+/** The only details shown for a Drive action; anything else is dropped (FR-56). */
+const DRIVE_KEYS: ReadonlySet<string> = new Set([
+  'knowledge_base_id',
+  'mount_id',
+  'document_id',
+  'folder_id',
+  'previous_holder_id',
+  'holder_id',
+  'document_count',
+  'reason',
+  ...Object.keys(SYNC_COUNTERS),
+  ...Object.keys(IGNORED_COUNTERS),
+])
+
+/** The closed list of details of an entry about a document, or null: every detail is shown. */
+function shownKeys(action: AuditAction): ReadonlySet<string> | null {
+  if (isDocumentAction(action)) return DOCUMENT_KEYS
+  return isDriveAction(action) ? DRIVE_KEYS : null
+}
+
+function kbRole(value: AuditDetailValue): string {
+  return lookup(KB_ROLE_LABELS, value)
+}
+
+function mediaType(value: AuditDetailValue): string {
+  // `null`: the announced type is not a supported one (refused upload).
+  return value === null ? 'non reconnu' : lookup(MEDIA_TYPE_LABELS, value)
+}
+
+function size(value: AuditDetailValue): string {
+  return typeof value === 'number' ? formatBytes(value) : text(value)
+}
+
 function lookup(labels: Readonly<Record<string, string>>, value: AuditDetailValue): string {
   return typeof value === 'string' && Object.hasOwn(labels, value) ? labels[value] : text(value)
 }
 
-/** "Membre 1a2b3c4d": the type, and the start of the id (the full id is in the title). */
+/**
+ * The author: a person's name; the platform for an entry written by the ingestion worker (no
+ * actor: `document.rejected_dangerous`); « Inconnu » for an account that no longer exists.
+ */
+export function actorLabel(event: Pick<AuditEvent, 'action' | 'actor'>): string {
+  if (event.actor.name !== null) return event.actor.name
+  if (event.actor.user_id === null && event.action === 'document.rejected_dangerous') {
+    return 'Plateforme (contrôle automatique)'
+  }
+  return 'Inconnu'
+}
+
+/**
+ * The name of the person `userId` designates in `event` (T087), or null: only when the server
+ * named them through `subject`, for this very id, and never for an entry about a document.
+ */
+function subjectName(
+  event: Pick<AuditEvent, 'action' | 'subject'>,
+  userId: AuditDetailValue | undefined,
+): string | null {
+  const subject = event.subject ?? null
+  if (subject === null || isDocumentAction(event.action)) return null
+  return typeof userId === 'string' && subject.user_id === userId ? subject.name : null
+}
+
+/**
+ * "Membre 1a2b3c4d": the type, and the start of the id (the full id is in the title); a member
+ * named by `subject` shows their name instead (T087).
+ */
 export function targetLabel(event: AuditEvent): string {
   if (event.target_type === null) return '—'
   const type = TARGET_LABELS[event.target_type]
   if (event.target_type === 'organization' || event.target_id === null) return type
+  if (event.target_type === 'member') {
+    const name = subjectName(event, event.target_id)
+    if (name !== null) return `${type} ${name}`
+  }
+  // An agent is named (`assistant`), not identified by a UUID.
+  if (event.target_type === 'agent') return `${type} ${event.target_id}`
   return `${type} ${event.target_id.slice(0, 8)}`
 }
 
-/** The details as short French phrases, known keys first, in a stable order. */
-export function detailLines(details: AuditEvent['details']): string[] {
+export type AuditEntry = Pick<
+  AuditEvent,
+  'action' | 'target_type' | 'target_id' | 'details' | 'subject'
+>
+
+/**
+ * The details of `event` as short French phrases, known keys first, in a stable order. The roles
+ * of a base action are a base's roles; an id equal to the target is not repeated. A document
+ * action shows only its document's id, type and size, its base and its reason (FR-66); a Drive
+ * action, only `DRIVE_KEYS`.
+ */
+export function detailLines(event: AuditEntry): string[] {
   const lines: string[] = []
-  const rest = { ...details }
+  const keys = shownKeys(event.action)
+  const rest = Object.fromEntries(
+    Object.entries(event.details).filter(([key]) => keys === null || keys.has(key)),
+  )
   const take = (key: string): AuditDetailValue | undefined => {
     if (!Object.hasOwn(rest, key)) return undefined
     const value = rest[key]
     delete rest[key]
     return value
   }
+  const isTarget = (type: AuditTargetType, value: AuditDetailValue | undefined) =>
+    event.target_type === type && value === event.target_id
+  const baseRoles = isKnowledgeBaseAction(event.action)
+  const roleOf = baseRoles ? kbRole : role
+  const roleWord = baseRoles ? 'Rôle dans la base' : 'Rôle'
 
   const fromName = take('from_name')
   const toName = take('to_name')
@@ -95,15 +432,123 @@ export function detailLines(details: AuditEvent['details']): string[] {
   }
   const name = take('name')
   if (name !== undefined) lines.push(`Nom : ${text(name)}`)
+  // The level of a base (FR-55), before and after (AC-16).
+  const fromLevel = take('from_level')
+  const toLevel = take('to_level')
+  if (fromLevel !== undefined || toLevel !== undefined) {
+    const before = lookup(LEVEL_LABELS, fromLevel ?? null)
+    lines.push(`Niveau : ${before} → ${lookup(LEVEL_LABELS, toLevel ?? null)}`)
+  }
+  const level = take('level')
+  if (level !== undefined) lines.push(`Niveau : ${lookup(LEVEL_LABELS, level)}`)
+  // The person concerned: named by `subject` (T087), else by id.
+  const userId = take('user_id')
+  if (userId !== undefined) {
+    lines.push(`Personne concernée : ${subjectName(event, userId) ?? text(userId)}`)
+  }
   const fromRole = take('from_role')
   const toRole = take('to_role')
   if (fromRole !== undefined || toRole !== undefined) {
-    lines.push(`${role(fromRole ?? null)} → ${role(toRole ?? null)}`)
+    const change = `${roleOf(fromRole ?? null)} → ${roleOf(toRole ?? null)}`
+    lines.push(baseRoles ? `${roleWord} : ${change}` : change)
   }
   const single = take('role')
-  if (single !== undefined) lines.push(`Rôle : ${role(single)}`)
+  if (single !== undefined) lines.push(`${roleWord} : ${roleOf(single)}`)
   const permission = take('permission')
   if (permission !== undefined) lines.push(`Permission : ${lookup(PERMISSION_LABELS, permission)}`)
+  // Model rules, before and after (FR-15; spec 004, AC-67).
+  const fromAllowed = take('from_allowed_model_ids')
+  const toAllowed = take('to_allowed_model_ids')
+  if (fromAllowed !== undefined || toAllowed !== undefined) {
+    lines.push(`Modèles autorisés : ${idList(fromAllowed ?? null)} → ${idList(toAllowed ?? null)}`)
+  }
+  const fromDefault = take('from_default_model_id')
+  const toDefault = take('to_default_model_id')
+  if (fromDefault !== undefined || toDefault !== undefined) {
+    lines.push(`Modèle par défaut : ${text(fromDefault ?? null)} → ${text(toDefault ?? null)}`)
+  }
+  const fromConfidential = take('from_confidential_model_ids')
+  const toConfidential = take('to_confidential_model_ids')
+  if (fromConfidential !== undefined || toConfidential !== undefined) {
+    const before = idList(fromConfidential ?? null)
+    const after = idList(toConfidential ?? null)
+    lines.push(`Modèles permis pour les bases confidentielles : ${before} → ${after}`)
+  }
+  // An agent run (FR-29): model, provider, mode, result.
+  const modelId = take('model_id')
+  const provider = take('provider') ?? null
+  if (modelId !== undefined && modelId !== null) {
+    const by = isProvider(provider) ? ` (${PROVIDER_LABELS[provider]})` : ''
+    lines.push(`Modèle : ${text(modelId)}${by}`)
+  }
+  const mode = take('mode')
+  if (mode !== undefined) lines.push(`Mode : ${lookup(MODE_LABELS, mode)}`)
+  const result = take('result')
+  if (result !== undefined) lines.push(`Résultat : ${lookup(RESULT_LABELS, result)}`)
+  const category = take('category')
+  if (category !== undefined) lines.push(`Catégorie : ${lookup(CATEGORY_LABELS, category)}`)
+  // Usage of the bases (FR-67, AC-81): a RAG run or a direct search; ids and counts only.
+  const bases = take('knowledge_base_ids')
+  if (bases !== undefined) lines.push(`Bases : ${idList(bases)}`)
+  const partialAccess = take('partial_access')
+  if (partialAccess !== undefined) lines.push(`Accès partiel : ${text(partialAccess)}`)
+  const passages = take('passages')
+  if (passages !== undefined) lines.push(`Passages : ${text(passages)}`)
+  // Spec 007 (FR-23): the passages given, by the ranking that found them (numbers only).
+  for (const [key, label] of Object.entries(ORIGIN_COUNTERS)) {
+    const count = take(key)
+    if (count !== undefined) lines.push(`${label} : ${text(count)}`)
+  }
+  const documents = take('document_ids')
+  if (documents !== undefined) lines.push(`Documents : ${idList(documents)}`)
+  const kept = take('citations_kept')
+  if (kept !== undefined) lines.push(`Citations gardées : ${text(kept)}`)
+  const removed = take('citations_removed')
+  if (removed !== undefined) lines.push(`Citations retirées : ${text(removed)}`)
+  const outcome = take('outcome')
+  if (outcome !== undefined) lines.push(`Issue : ${lookup(RAG_OUTCOME_LABELS, outcome)}`)
+  // What Drive did for a question (spec 006, FR-57): for the operator of the platform only.
+  for (const key of OPERATOR_ONLY_DETAILS) take(key)
+  // A document (FR-66): its id (the target, else a line), type and size; then its base.
+  const documentId = take('document_id')
+  if (documentId !== undefined && !isTarget('document', documentId)) {
+    lines.push(`Document : ${text(documentId)}`)
+  }
+  const media = take('media_type')
+  if (media !== undefined) lines.push(`Type : ${mediaType(media)}`)
+  const bytes = take('size_bytes')
+  if (bytes !== undefined) lines.push(`Taille : ${size(bytes)}`)
+  const base = take('knowledge_base_id')
+  if (base !== undefined && !isTarget('knowledge_base', base)) lines.push(`Base : ${text(base)}`)
+  // A Drive mount: its holder, before and after a takeover, and its folder, by id.
+  const previousHolder = take('previous_holder_id')
+  const holder = take('holder_id')
+  if (holder !== undefined) {
+    const before = previousHolder === undefined ? '' : `${text(previousHolder)} → `
+    lines.push(`Titulaire : ${before}${text(holder)}`)
+  }
+  const folder = take('folder_id')
+  if (folder !== undefined) lines.push(`Dossier : ${text(folder)}`)
+  const mount = take('mount_id')
+  if (mount !== undefined && !isTarget('drive_mount', mount)) {
+    lines.push(`Branchement : ${text(mount)}`)
+  }
+  const documentCount = take('document_count')
+  if (documentCount !== undefined) {
+    const deletedWith = isDriveAction(event.action) ? 'le branchement' : 'la base'
+    lines.push(`Documents supprimés avec ${deletedWith} : ${text(documentCount)}`)
+  }
+  if (SYNC_ACTIONS.has(event.action)) {
+    const counted = (labels: Readonly<Record<string, string>>) =>
+      Object.entries(labels).flatMap(([key, label]) => {
+        const count = take(key)
+        return count === undefined || count === 0 ? [] : [[text(count), label] as const]
+      })
+    const changes = counted(SYNC_COUNTERS).map(([count, label]) => `${count} ${label}`)
+    lines.push(`Fichiers : ${changes.join(', ') || 'aucun changement'}`)
+    const ignored = counted(IGNORED_COUNTERS).map(([count, label]) => `${count} (${label})`)
+    if (ignored.length > 0) lines.push(`Fichiers ignorés : ${ignored.join(', ')}`)
+  }
   const reason = take('reason')
   if (reason !== undefined) lines.push(`Motif : ${lookup(REASON_LABELS, reason)}`)
   for (const [key, value] of Object.entries(rest)) lines.push(`${key} : ${text(value)}`)

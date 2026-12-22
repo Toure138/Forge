@@ -12,6 +12,9 @@ __pycache__/
 .ruff_cache/
 .langgraph_api/
 
+# Local data: uploaded originals, staging, local models (spec 004)
+/data/
+
 # Node
 node_modules/
 dist/

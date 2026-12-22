@@ -1,15 +1,38 @@
 """Postgres roles and databases (AC-45, AC-46): introspection against the real test database."""
 
+import re
+from collections.abc import Iterable
+
 import psycopg
 import pytest
+from sqlalchemy.engine import make_url
 
-from tests.db.conftest import ORG_TABLES
+from tests.conftest import BACKEND_DIR, connect_test_database, database_url_from_env, libpq_url
+from tests.db.conftest import ORG_TABLES, PERSONAL_TABLES, TwoOrgs, set_context
+from tests.evaluations.test_surface import (
+    ROUTES_ADDED_BY_006,
+    ROUTES_AT_END_OF_004,
+    route_inventory,
+)
+from tests.route_requests import inventory_app
 
 # OID of the bootstrap superuser created by initdb (the image's POSTGRES_USER).
 BOOTSTRAP_SUPERUSER_OID = 10
 
 
+# Every login or group role of the platform (specs 001 and 004).
+FORGE_ROLES = {"forge_owner", "forge_app", "forge_self_reader", "forge_worker", "forge_dispatcher"}
+
+
 def test_no_role_bypasses_rls(pg_app: psycopg.Connection) -> None:
+    # Not vacuous: every platform role exists, so every one of them is checked below.
+    existing = {
+        row[0]
+        for row in pg_app.execute(
+            "SELECT rolname FROM pg_roles WHERE rolname = ANY (%s)", (sorted(FORGE_ROLES),)
+        ).fetchall()
+    }
+    assert existing == FORGE_ROLES
     rows = pg_app.execute(
         """
         SELECT rolname FROM pg_roles
@@ -57,6 +80,132 @@ def test_roles_and_databases_exist(pg_app: psycopg.Connection) -> None:
     assert grant == [(False, True, False)]
 
 
+# --- Spec 004, T003: forge_worker, forge_dispatcher and the vector extension ---------------
+# Created by infra/postgres/initdb/20-knowledge-bases.sql (replayed by dev.ps1 and check.ps1).
+
+
+def test_worker_and_dispatcher_roles(pg_app: psycopg.Connection) -> None:
+    roles = {
+        row[0]: row[1:]
+        for row in pg_app.execute(
+            """
+            SELECT rolname, rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole
+            FROM pg_roles
+            WHERE rolname IN ('forge_worker', 'forge_dispatcher')
+            """
+        ).fetchall()
+    }
+    # (login, superuser, bypassrls, createdb, createrole)
+    assert roles == {
+        "forge_worker": (True, False, False, False, False),
+        "forge_dispatcher": (False, False, False, False, False),
+    }
+
+    # Neither role is a member of any role (no inherited ownership or attributes).
+    memberships = pg_app.execute(
+        """
+        SELECT member::regrole::text, roleid::regrole::text FROM pg_auth_members
+        WHERE member IN ('forge_worker'::regrole, 'forge_dispatcher'::regrole)
+        """
+    ).fetchall()
+    assert memberships == []
+
+    # forge_owner may SET ROLE forge_dispatcher (to hand it the claim function) without
+    # inheriting its privileges; nobody else is a member of forge_dispatcher.
+    grants = pg_app.execute(
+        """
+        SELECT m.member::regrole::text, m.inherit_option, m.set_option, m.admin_option
+        FROM pg_auth_members m WHERE m.roleid = 'forge_dispatcher'::regrole
+        """
+    ).fetchall()
+    assert grants == [("forge_owner", False, True, False)]
+
+    for database in ("forge", "forge_test"):
+        allowed = pg_app.execute(
+            "SELECT has_database_privilege('forge_worker', %s, 'CONNECT')", (database,)
+        ).fetchone()
+        assert allowed == (True,), database
+
+
+def test_worker_logs_in_with_the_env_password() -> None:
+    """TEST_DATABASE_WORKER_URL (.env) opens a session as forge_worker on forge_test: the
+    replayed script gave the role the password of FORGE_WORKER_PASSWORD."""
+    with connect_test_database("TEST_DATABASE_WORKER_URL") as conn:
+        row = conn.execute("SELECT current_user, current_database()").fetchone()
+    assert row == ("forge_worker", "forge_test")
+
+
+def test_vector_extension_in_forge_and_forge_test(pg_app: psycopg.Connection) -> None:
+    """pgvector is not a trusted extension: the superuser script creates it in both databases,
+    so that migration 0004 (as forge_owner) finds it."""
+    # Same server, same forge_app role, `forge` instead of `forge_test`.
+    forge_url = make_url(database_url_from_env("TEST_DATABASE_URL")).set(database="forge")
+    with psycopg.connect(
+        libpq_url(forge_url.render_as_string(hide_password=False)), connect_timeout=5
+    ) as forge:
+        connections = {"forge_test": pg_app, "forge": forge}
+        for database, conn in connections.items():
+            row = conn.execute(
+                """
+                SELECT e.extversion, n.nspname FROM pg_extension e
+                JOIN pg_namespace n ON n.oid = e.extnamespace
+                WHERE e.extname = 'vector'
+                """
+            ).fetchone()
+            assert row is not None, f"extension vector missing in {database}"
+            assert row[1] == "public", database
+            # The type is usable by the roles of the platform.
+            assert conn.execute("SELECT '[1,2,3]'::vector(3)::text").fetchone() == ("[1,2,3]",)
+
+
+# --- Spec 005, T001: the database of the evaluation campaigns (RP7) -------------------------
+# Created by infra/postgres/initdb/30-evaluations.sql (replayed by dev.ps1 and check.ps1, right
+# after 20-…). Not migrated here: the evaluation command migrates it before each campaign.
+
+EVALUATION_DATABASE = "forge_eval"
+
+
+def test_evaluation_database_exists_with_vector_and_worker_access(
+    pg_app: psycopg.Connection,
+) -> None:
+    """FR-12, ADR-0006 decision 6: `forge_eval` lives in the same Postgres container, belongs to
+    forge_owner, has the vector extension, and the API and worker roles can open a session on it
+    with the test URLs, the database name replaced (no new environment variable)."""
+    owner = pg_app.execute(
+        "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = %s",
+        (EVALUATION_DATABASE,),
+    ).fetchone()
+    assert owner is not None, (
+        f"database {EVALUATION_DATABASE} is missing: run .\\scripts\\check.ps1 (or dev.ps1), which "
+        "replays infra/postgres/initdb/30-evaluations.sql"
+    )
+    assert owner == ("forge_owner",)
+    for role in ("forge_app", "forge_worker"):
+        allowed = pg_app.execute(
+            "SELECT has_database_privilege(%s, %s, 'CONNECT')", (role, EVALUATION_DATABASE)
+        ).fetchone()
+        assert allowed == (True,), role
+
+    # Real sessions, as a campaign opens them.
+    sessions = {"TEST_DATABASE_URL": "forge_app", "TEST_DATABASE_WORKER_URL": "forge_worker"}
+    for variable, role in sessions.items():
+        url = make_url(database_url_from_env(variable)).set(database=EVALUATION_DATABASE)
+        with psycopg.connect(
+            libpq_url(url.render_as_string(hide_password=False)), connect_timeout=5
+        ) as conn:
+            identity = conn.execute("SELECT current_user, current_database()").fetchone()
+            assert identity == (role, EVALUATION_DATABASE)
+            row = conn.execute(
+                """
+                SELECT n.nspname FROM pg_extension e
+                JOIN pg_namespace n ON n.oid = e.extnamespace
+                WHERE e.extname = 'vector'
+                """
+            ).fetchone()
+            assert row == ("public",), f"extension vector missing in {EVALUATION_DATABASE}"
+            assert conn.execute("SELECT '[1,2,3]'::vector(3)::text").fetchone() == ("[1,2,3]",)
+
+
 # --- T004: RLS and minimal grants of forge_app (migration 0002) ----------------------------
 
 # Global tables (constitution X whitelist): no organization, hence no RLS.
@@ -72,11 +221,106 @@ APP_PRIVILEGES = {
     "invitations": {"SELECT", "INSERT", "UPDATE"},
     "conversations": {"SELECT", "INSERT"},
     "audit_events": {"SELECT", "INSERT"},
+    # Spec 004, plan « RLS et droits » (migration 0004).
+    "knowledge_bases": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "knowledge_base_members": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    # The API enqueues a job with its document; it can neither read nor reserve one.
+    "documents": {"SELECT", "INSERT", "DELETE"},
+    "ingestion_jobs": {"INSERT"},
+    # Passages are read by the search; deleting a document deletes them by CASCADE.
+    "chunks": {"SELECT"},
+    # Migration 0005: the memory of a RAG conversation is appended, never rewritten; the
+    # checkpointer upserts and deletes its own rows.
+    "conversation_knowledge_bases": {"SELECT", "INSERT"},
+    "conversation_messages": {"SELECT", "INSERT"},
+    "checkpoints": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "checkpoint_blobs": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "checkpoint_writes": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    # Spec 006 (migration 0006): mount, unmount, take over; the mirror is the worker's.
+    "drive_mounts": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "drive_items": {"SELECT"},
+    # Personal tables: a person's own connection, and her authorization in progress (created,
+    # then consumed).
+    "drive_connections": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "drive_authorization_requests": {"SELECT", "INSERT", "DELETE"},
+    # A reader's cached live checks (organization AND user).
+    "drive_access_checks": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+}
+# Spec 004: the worker and the dispatcher, table by table (plan « RLS et droits »). Nothing on
+# the bases; on the members, the role of the holders of Drive mounts only (columns below).
+WORKER_PRIVILEGES: dict[str, set[str]] = {
+    # Spec 006: + INSERT and DELETE (the document of a Drive file), + INSERT (its content job).
+    "documents": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "ingestion_jobs": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "chunks": {"SELECT", "INSERT", "DELETE"},  # a document's passages, replaced all at once
+    "audit_events": {"INSERT"},  # `document.rejected_dangerous`, entry without actor
+    # Spec 006: schedule, lease, state and holder of a mount, its purge (never a creation); the
+    # mirror of its folder.
+    "drive_mounts": {"SELECT", "UPDATE", "DELETE"},
+    "drive_items": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    # The connections of the holders of its organization's mounts (UPDATE: columns below).
+    "drive_connections": {"SELECT"},
+    # Spec 007 (migration 0008): the backfill state of its organization (UPDATE: columns below).
+    "search_backfill": {"SELECT"},
+}
+# Reached only through app_claim_ingestion_job and app_claim_drive_mount, which it owns. On
+# `drive_mounts`: column grants only (below), what the claim reads and the lease it takes.
+# Spec 007: the backfill state of every organization, read only (`app_search_backfill_status`).
+DISPATCHER_PRIVILEGES: dict[str, set[str]] = {
+    "ingestion_jobs": {"SELECT", "UPDATE"},
+    "search_backfill": {"SELECT"},
+}
+DISPATCHER_MOUNT_READS = (
+    "id",
+    "organization_id",
+    "purge_at",
+    "next_sync_at",
+    "sync_requested_at",
+    "delayed_until",
+    "sync_lease_token",
+    "sync_lease_expires_at",
+)
+DISPATCHER_MOUNT_WRITES = ("sync_lease_token", "sync_lease_expires_at")
+# Column-level grants (spec 006), beyond the table-level ones: the worker marks a holder's
+# connection « to renew » and changes nothing else of it; it reads the role of the holders, and
+# nothing else of the members (migration 0007).
+HOLDER_ROLE_READS = {
+    "memberships": ("organization_id", "user_id", "role"),
+    "knowledge_base_members": ("organization_id", "knowledge_base_id", "user_id", "role"),
+}
+COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
+    "forge_app": set(),
+    "forge_worker": {
+        ("drive_connections", "status", "UPDATE"),
+        ("drive_connections", "updated_at", "UPDATE"),
+        # Spec 007 (migration 0008): the search terms of a passage, written by the backfill and
+        # by a Drive renaming.
+        ("chunks", "search_vector", "UPDATE"),
+        # Spec 011: a context refresh replaces just the vector and preserves the passage.
+        ("chunks", "embedding", "UPDATE"),
+        # The count of the passages left and the end of the backfill of its organization.
+        ("search_backfill", "remaining", "UPDATE"),
+        ("search_backfill", "completed_at", "UPDATE"),
+    }
+    | {
+        (table, column, "SELECT")
+        for table, columns in HOLDER_ROLE_READS.items()
+        for column in columns
+    },
+    "forge_dispatcher": {("drive_mounts", column, "SELECT") for column in DISPATCHER_MOUNT_READS}
+    | {("drive_mounts", column, "UPDATE") for column in DISPATCHER_MOUNT_WRITES},
 }
 
 
-def unprotected_tables(conn: psycopg.Connection) -> list[str]:
-    """Problems that break the rule « global (whitelisted) or organization-protected »."""
+# Spec 006 (ADR-0007, decision 4): the only policy of forge_app on a personal table.
+PERSONAL_POLICY = "(user_id = app_current_user())"
+
+
+def unprotected_tables(
+    conn: psycopg.Connection, personal: Iterable[str] = PERSONAL_TABLES
+) -> list[str]:
+    """Problems that break the rule « global (whitelisted), personal (closed list) or
+    organization-protected »."""
     rows = conn.execute(
         """
         SELECT c.relname, c.relkind, c.relrowsecurity, c.relforcerowsecurity,
@@ -84,18 +328,36 @@ def unprotected_tables(conn: psycopg.Connection) -> list[str]:
                        WHERE a.attrelid = c.oid AND a.attname = 'organization_id'
                          AND NOT a.attisdropped),
                EXISTS (SELECT 1 FROM pg_policy p
-                       WHERE p.polrelid = c.oid AND 'forge_app'::regrole = ANY (p.polroles))
+                       WHERE p.polrelid = c.oid AND 'forge_app'::regrole = ANY (p.polroles)),
+               ARRAY(SELECT p.polcmd::text
+                            || ' ' || coalesce(pg_get_expr(p.polqual, p.polrelid), '')
+                            || ' / ' || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '')
+                     FROM pg_policy p
+                     WHERE p.polrelid = c.oid
+                       AND ('forge_app'::regrole = ANY (p.polroles) OR 0 = ANY (p.polroles)))
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm')
         ORDER BY c.relname
         """
     ).fetchall()
+    personal = set(personal)
+    expected_personal = f"* {PERSONAL_POLICY} / {PERSONAL_POLICY}"
     problems = []
-    for name, kind, rls, force, has_org, app_policy in rows:
+    for name, kind, rls, force, has_org, app_policy, app_policies in rows:
         if kind in ("v", "m"):
             problems.append(f"{name}: views bypass the RLS of their tables")
             continue
         if name in GLOBAL_TABLES:
+            continue
+        if name in personal:
+            if not (rls and force):
+                problems.append(f"{name}: row level security not enabled AND forced")
+            if not app_policies:
+                problems.append(f"{name}: no personal policy TO forge_app")
+            if any(policy != expected_personal for policy in app_policies):
+                problems.append(f"{name}: a policy TO forge_app is not {PERSONAL_POLICY}")
+            if has_org:
+                problems.append(f"{name}: a personal table has no organization_id")
             continue
         if not (has_org or name == "organizations"):
             problems.append(f"{name}: no organization_id column")
@@ -145,34 +407,99 @@ def test_every_table_is_global_or_org_protected(
     assert "guard_probe_no_org: no organization_id column" in flagged
     assert "guard_probe_view: views bypass the RLS of their tables" in flagged
 
+    # Spec 006: a personal table (closed list) needs RLS forced and the policy of forge_app on
+    # the current user, and that policy only (permissive policies add up).
+    with pg_owner.transaction(force_rollback=True):
+        probes = {"guard_personal_none", "guard_personal_wide", "guard_personal_ok"}
+        for probe in sorted(probes):
+            pg_owner.execute(f"CREATE TABLE {probe} (user_id uuid)")
+            pg_owner.execute(f"ALTER TABLE {probe} ENABLE ROW LEVEL SECURITY")
+            pg_owner.execute(f"ALTER TABLE {probe} FORCE ROW LEVEL SECURITY")
+        for probe in ("guard_personal_wide", "guard_personal_ok"):
+            pg_owner.execute(
+                f"CREATE POLICY own ON {probe} TO forge_app "
+                "USING (user_id = app_current_user()) WITH CHECK (user_id = app_current_user())"
+            )
+        pg_owner.execute(
+            "CREATE POLICY wide ON guard_personal_wide FOR SELECT TO forge_app USING (true)"
+        )
+        flagged = unprotected_tables(pg_owner, personal=set(PERSONAL_TABLES) | probes)
+    assert "guard_personal_none: no personal policy TO forge_app" in flagged
+    assert f"guard_personal_wide: a policy TO forge_app is not {PERSONAL_POLICY}" in flagged
+    assert not [problem for problem in flagged if problem.startswith("guard_personal_ok")]
+
     assert unprotected_tables(pg_owner) == []
+    # Not vacuous: every personal table exists and is checked as such.
+    existing = pg_owner.execute(
+        "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace "
+        "AND relname = ANY (%s)",
+        (list(PERSONAL_TABLES),),
+    ).fetchall()
+    assert sorted(row[0] for row in existing) == sorted(PERSONAL_TABLES)
+
+
+def table_privileges(conn: psycopg.Connection, role: str) -> dict[str, set[str]]:
+    """Table-level privileges of `role` in `public`. Read from the catalog (`aclexplode`):
+    `information_schema` only shows the grants of the current user's roles."""
+    rows = conn.execute(
+        """
+        SELECT c.relname, a.privilege_type
+        FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+        WHERE c.relnamespace = 'public'::regnamespace AND a.grantee = %s::regrole
+        """,
+        (role,),
+    ).fetchall()
+    granted: dict[str, set[str]] = {}
+    for table, privilege in rows:
+        granted.setdefault(table, set()).add(privilege)
+    return granted
+
+
+def column_privileges(conn: psycopg.Connection, role: str) -> list[tuple[object, ...]]:
+    """Column-level grants of `role` beyond its table-level ones."""
+    return conn.execute(
+        """
+        SELECT c.relname, a.attname, x.privilege_type
+        FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+        CROSS JOIN LATERAL aclexplode(a.attacl) x
+        WHERE c.relnamespace = 'public'::regnamespace AND x.grantee = %s::regrole
+          AND NOT has_table_privilege(%s, c.oid, x.privilege_type)
+        """,
+        (role, role),
+    ).fetchall()
 
 
 def test_app_table_privileges_are_exactly_the_plan(
     migrated_db: object, pg_app: psycopg.Connection
 ) -> None:
-    rows = pg_app.execute(
+    expected = {
+        "forge_app": APP_PRIVILEGES,
+        "forge_worker": WORKER_PRIVILEGES,
+        "forge_dispatcher": DISPATCHER_PRIVILEGES,
+    }
+    for role, privileges in expected.items():
+        assert table_privileges(pg_app, role) == privileges, role
+        # No column-level grant sneaking around the table-level ones, but the plan's.
+        assert set(column_privileges(pg_app, role)) == COLUMN_PRIVILEGES[role], role
+
+
+def test_worker_policies_on_members_are_read_only(
+    migrated_db: object, pg_owner: psycopg.Connection
+) -> None:
+    """Migration 0007: the worker's only policies on the members are FOR SELECT, for it alone."""
+    policies = pg_owner.execute(
         """
-        SELECT table_name, privilege_type FROM information_schema.role_table_grants
-        WHERE grantee = 'forge_app' AND table_schema = 'public'
-        """
+        SELECT c.relname, p.polname, p.polcmd, cardinality(p.polroles)
+        FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+        WHERE 'forge_worker'::regrole = ANY (p.polroles) AND c.relname = ANY (%s)
+        ORDER BY c.relname
+        """,
+        (list(HOLDER_ROLE_READS),),
     ).fetchall()
-    granted: dict[str, set[str]] = {}
-    for table, privilege in rows:
-        granted.setdefault(table, set()).add(privilege)
-    assert granted == APP_PRIVILEGES
-    # No column-level grant sneaking around the table-level ones.
-    columns = pg_app.execute(
-        """
-        SELECT table_name, column_name, privilege_type FROM information_schema.column_privileges
-        WHERE grantee = 'forge_app' AND table_schema = 'public'
-          AND NOT has_table_privilege(
-              'forge_app', quote_ident(table_schema) || '.' || quote_ident(table_name),
-              privilege_type
-          )
-        """
-    ).fetchall()
-    assert columns == []
+    assert policies == [
+        ("knowledge_base_members", "worker_holder_roles", "r", 1),
+        ("memberships", "worker_holder_roles", "r", 1),
+    ]
 
 
 def test_audit_table_is_append_only_for_app(
@@ -225,10 +552,49 @@ def test_test_database_is_postgres_with_forced_rls(
 
 # --- T005: SECURITY DEFINER whitelist (forge_self_reader) ---------------------------------
 
+FROZEN_SEARCH_PATH = ["search_path=pg_catalog, public"]  # no hijack by a homonym
+SELF_READER_FUNCTION = (
+    "forge_self_reader",  # owner: NOLOGIN, no BYPASSRLS, its own read-only policies
+    FROZEN_SEARCH_PATH,
+    "s",  # STABLE
+    False,  # EXECUTE revoked from PUBLIC
+    True,  # EXECUTE granted to forge_app
+    False,  # not to forge_worker
+)
+# The whitelist (each one justified in its spec's plan).
 SECURITY_DEFINER_WHITELIST = {
-    "app_my_memberships",
-    "app_my_pending_invitations",
-    "app_my_invitation",
+    "app_my_memberships": SELF_READER_FUNCTION,
+    "app_my_pending_invitations": SELF_READER_FUNCTION,
+    "app_my_invitation": SELF_READER_FUNCTION,
+    # Spec 004 (plan P1, P16): the worker's job reservation, across organizations.
+    "app_claim_ingestion_job": (
+        "forge_dispatcher",  # owner: NOLOGIN, no BYPASSRLS, a policy on ingestion_jobs only
+        FROZEN_SEARCH_PATH,
+        "v",  # VOLATILE: it updates the job
+        False,  # EXECUTE revoked from PUBLIC
+        False,  # the API cannot reserve a job
+        True,  # the worker only
+    ),
+    # Spec 006 (plan P5): the worker's reservation of a mount to synchronize or purge, across
+    # organizations, without seeing their data (identifiers and purpose only).
+    "app_claim_drive_mount": (
+        "forge_dispatcher",
+        FROZEN_SEARCH_PATH,
+        "v",  # VOLATILE: it takes the lease
+        False,  # EXECUTE revoked from PUBLIC
+        False,  # the API cannot reserve a mount
+        True,  # the worker only
+    ),
+    # Spec 007 (plan P9): the organizations whose passages still lack search terms, across
+    # organizations, without seeing their data (identifiers and counters only), read only.
+    "app_search_backfill_status": (
+        "forge_dispatcher",
+        FROZEN_SEARCH_PATH,
+        "s",  # STABLE: it reads the state, changes nothing
+        False,  # EXECUTE revoked from PUBLIC
+        False,  # no organization view shows it (FR-20)
+        True,  # the worker only
+    ),
 }
 
 
@@ -238,7 +604,8 @@ def security_definer_functions(conn: psycopg.Connection) -> dict[str, tuple[obje
         """
         SELECT p.proname, pg_get_userbyid(p.proowner), p.proconfig, p.provolatile,
                has_function_privilege('public', p.oid, 'EXECUTE'),
-               has_function_privilege('forge_app', p.oid, 'EXECUTE')
+               has_function_privilege('forge_app', p.oid, 'EXECUTE'),
+               has_function_privilege('forge_worker', p.oid, 'EXECUTE')
         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')
         """
@@ -256,16 +623,7 @@ def test_security_definer_functions_are_whitelisted(
         )
         assert "guard_probe" in security_definer_functions(pg_owner)
 
-    expected = (
-        "forge_self_reader",  # owner: NOLOGIN, no BYPASSRLS, its own read-only policies
-        ["search_path=pg_catalog, public"],  # frozen search_path: no hijack by a homonym
-        "s",  # STABLE
-        False,  # EXECUTE revoked from PUBLIC
-        True,  # EXECUTE granted to forge_app
-    )
-    assert security_definer_functions(pg_owner) == dict.fromkeys(
-        SECURITY_DEFINER_WHITELIST, expected
-    )
+    assert security_definer_functions(pg_owner) == SECURITY_DEFINER_WHITELIST
 
 
 def test_self_reader_is_read_only(migrated_db: object, pg_owner: psycopg.Connection) -> None:
@@ -290,3 +648,131 @@ def test_self_reader_is_read_only(migrated_db: object, pg_owner: psycopg.Connect
         """
     ).fetchall()
     assert sorted(policies) == [("invitations", "r"), ("memberships", "r"), ("organizations", "r")]
+
+
+# --- Spec 004, T007 and spec 006, T008: forge_dispatcher, owner of the claim functions only ---
+
+
+def test_dispatcher_only_touches_jobs_mount_leases_and_backfill_state(
+    migrated_db: object, pg_owner: psycopg.Connection
+) -> None:
+    """P16 of 004, P5 of 006, P9 of 007: forge_dispatcher reaches `ingestion_jobs` (SELECT,
+    UPDATE), in `drive_mounts` only the columns the claim reads and the lease it takes, and reads
+    `search_backfill` (identifiers and counters), through policies of its own, and nothing else
+    (never a passage); it owns the two claim functions and the backfill status, and nothing
+    else; it creates nothing."""
+    assert table_privileges(pg_owner, "forge_dispatcher") == DISPATCHER_PRIVILEGES
+    assert (
+        set(column_privileges(pg_owner, "forge_dispatcher"))
+        == COLUMN_PRIVILEGES["forge_dispatcher"]
+    )
+    policies = pg_owner.execute(
+        """
+        SELECT c.relname, p.polcmd, pg_get_expr(p.polqual, p.polrelid),
+               pg_get_expr(p.polwithcheck, p.polrelid), cardinality(p.polroles)
+        FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+        WHERE 'forge_dispatcher'::regrole = ANY (p.polroles)
+        ORDER BY c.relname
+        """
+    ).fetchall()
+    assert policies == [
+        ("drive_mounts", "*", "true", "true", 1),
+        ("ingestion_jobs", "*", "true", "true", 1),
+        ("search_backfill", "r", "true", None, 1),  # read only
+    ]
+
+    owned = pg_owner.execute(
+        """
+        SELECT 'class ' || relname FROM pg_class WHERE relowner = 'forge_dispatcher'::regrole
+        UNION ALL SELECT 'function ' || proname FROM pg_proc
+                  WHERE proowner = 'forge_dispatcher'::regrole
+        UNION ALL SELECT 'schema ' || nspname FROM pg_namespace
+                  WHERE nspowner = 'forge_dispatcher'::regrole
+        UNION ALL SELECT 'type ' || typname FROM pg_type
+                  WHERE typowner = 'forge_dispatcher'::regrole
+        """
+    ).fetchall()
+    assert sorted(owned) == [
+        ("function app_claim_drive_mount",),
+        ("function app_claim_ingestion_job",),
+        ("function app_search_backfill_status",),
+    ]
+    can_create = pg_owner.execute(
+        "SELECT has_schema_privilege('forge_dispatcher', 'public', 'CREATE')"
+    ).fetchone()
+    assert can_create == (False,)  # granted for the hand-over only, then revoked
+
+    # Under its identity (forge_owner may SET ROLE to it): the jobs and the mounts' leases,
+    # nothing else.
+    for statement in (
+        "SELECT id FROM documents",
+        "SELECT id FROM knowledge_bases",
+        "SELECT id FROM organizations",
+        "SELECT id FROM users",
+        "INSERT INTO ingestion_jobs (id) VALUES (gen_random_uuid())",
+        "DELETE FROM ingestion_jobs",
+        "INSERT INTO audit_events (organization_id) VALUES (gen_random_uuid())",
+        # Spec 006.
+        "SELECT folder_name FROM drive_mounts",
+        "SELECT holder_user_id FROM drive_mounts",
+        "SELECT * FROM drive_mounts",
+        "UPDATE drive_mounts SET state = 'suspended'",
+        "UPDATE drive_mounts SET next_sync_at = next_sync_at",
+        "DELETE FROM drive_mounts",
+        "INSERT INTO drive_mounts (id) VALUES (gen_random_uuid())",
+        "SELECT id FROM drive_items",
+        "SELECT user_id FROM drive_connections",
+        "SELECT user_id FROM drive_authorization_requests",
+        "SELECT file_id FROM drive_access_checks",
+        # Spec 007: the state is read only; the passages and their terms are out of reach.
+        "UPDATE search_backfill SET remaining = 0",
+        "DELETE FROM search_backfill",
+        "INSERT INTO search_backfill (organization_id, remaining) VALUES (gen_random_uuid(), 0)",
+        "SELECT search_vector FROM chunks",
+        "SELECT id FROM chunks",
+    ):
+        with pg_owner.transaction(force_rollback=True):
+            pg_owner.execute("SET LOCAL ROLE forge_dispatcher")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+                pg_owner.execute(statement)
+    pg_owner.rollback()
+
+
+# --- Spec 007, T010: the backfill state is the operator's, never an organization view's ------
+
+
+def test_backfill_state_is_hidden_from_the_api(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection
+) -> None:
+    """AC-19, FR-20 (plan P9): forge_app can neither read `search_backfill` (even in the context
+    of its organization) nor execute `app_search_backfill_status`; no route reads it (the route
+    inventory of the platform is unchanged, and no module of the API names them). The worker,
+    without any context, gets the state of every organization: identifiers and counters only."""
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    for statement in (
+        "SELECT organization_id, remaining FROM search_backfill",
+        "SELECT * FROM app_search_backfill_status()",
+    ):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+            pg_app.execute(statement)
+        pg_app.rollback()
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    pg_app.rollback()
+
+    routes = route_inventory(inventory_app())
+    assert routes == ROUTES_AT_END_OF_004 | ROUTES_ADDED_BY_006
+    api_sources = [
+        path
+        for folder in ("api", "services", "schemas", "core", "auth", "agents")
+        for path in (BACKEND_DIR / "app" / folder).rglob("*.py")
+    ]
+    assert api_sources
+    for path in api_sources:
+        source = path.read_text(encoding="utf-8")
+        assert not re.search(r"\b(search_backfill|app_search_backfill_status)\b", source), path
+
+    state = pg_worker.execute(
+        "SELECT organization_id, remaining, completed_at FROM app_search_backfill_status()"
+    ).fetchall()
+    pg_worker.rollback()
+    assert state == sorted([(two_orgs.acme, 3, None), (two_orgs.globex, 3, None)])

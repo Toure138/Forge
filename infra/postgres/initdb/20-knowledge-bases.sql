@@ -1,0 +1,62 @@
+-- Roles and extension of spec 004 (knowledge bases, plan P16, ADR-0005).
+-- Run as superuser:
+--   * by the Postgres image entrypoint, once, when the data volume is empty (after 10-...);
+--   * and replayed by scripts/dev.ps1 and scripts/check.ps1 on every run, for volumes created
+--     before spec 004:
+--       docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 \
+--         -f /docker-entrypoint-initdb.d/20-knowledge-bases.sql
+-- Hence IDEMPOTENT: every statement can run again on a database where it already ran.
+-- The password comes from the container environment (psql >= 15 \getenv): no secret here.
+-- Tables, RLS, policies, functions and grants on tables are NOT created here: migration 0004
+-- does it as forge_owner.
+
+\set ON_ERROR_STOP on
+\set QUIET on
+
+\getenv worker_password FORGE_WORKER_PASSWORD
+
+\if :{?worker_password}
+\else
+  \warn 'FORGE_WORKER_PASSWORD is not set in the db container: add it to .env, then recreate the container (docker compose up -d --wait db).'
+  SELECT 1 / 0 AS forge_worker_password_missing;
+\endif
+SELECT :'worker_password' = '' AS worker_password_empty \gset
+\if :worker_password_empty
+  \warn 'FORGE_WORKER_PASSWORD is empty: set it in .env, then recreate the container (docker compose up -d --wait db).'
+  SELECT 1 / 0 AS forge_worker_password_empty;
+\endif
+
+SET client_min_messages = warning;
+
+-- The ingestion worker's login role: owns nothing, subject to RLS, table-by-table grants
+-- (migration 0004). Created if absent; otherwise its attributes are reasserted and its password
+-- follows FORGE_WORKER_PASSWORD.
+SELECT format(
+  'CREATE ROLE forge_worker LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD %L',
+  :'worker_password'
+)
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'forge_worker') \gexec
+ALTER ROLE forge_worker LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE
+  PASSWORD :'worker_password';
+
+-- Owns the single cross-organization function (app_claim_ingestion_job, migration 0004).
+-- Cannot log in, does not bypass RLS: its own policy covers ingestion_jobs only.
+SELECT 'CREATE ROLE forge_dispatcher NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE'
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'forge_dispatcher') \gexec
+ALTER ROLE forge_dispatcher NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+
+-- Lets migrations (forge_owner) hand that function over to forge_dispatcher
+-- (ALTER FUNCTION ... OWNER TO), without forge_owner inheriting its privileges.
+GRANT forge_dispatcher TO forge_owner WITH INHERIT FALSE, SET TRUE;
+
+GRANT CONNECT ON DATABASE forge, forge_test TO forge_worker;
+
+-- pgvector is not a trusted extension (checked in T002): only a superuser can create it.
+-- Migration 0004 then runs CREATE EXTENSION IF NOT EXISTS vector as forge_owner (no-op).
+\connect forge
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS vector;
+
+\connect forge_test
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS vector;

@@ -4,7 +4,9 @@ anonymous refusal, AC-30). They extend themselves to the routes of later phases.
 `iter_route_contexts` (FastAPI 0.165, routers included lazily) yields the effective routes. Each
 request gets random UUIDs in the path, a random `X-Organization-Id` and the smallest JSON body that
 validates against the route's body model, so that the refusal under test never depends on the
-order in which FastAPI checks dependencies and body (plan P11).
+order in which FastAPI checks dependencies and body (plan P11). A route whose body is raw bytes
+(spec 004: the upload) has its sample in `RAW_BODY_SAMPLES`: headers and content; `sample_request`
+gives the keyword arguments of either kind.
 """
 
 import json
@@ -18,7 +20,7 @@ from pydantic import TypeAdapter
 
 from app.core.config import Settings
 from app.main import create_app
-from tests.conftest import fake_model
+from tests.fakes.models import fake_models
 
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
@@ -31,16 +33,49 @@ def inventory_app() -> FastAPI:
         environment="test",
         database_url="postgresql+psycopg://unused@127.0.0.1:1/unused",
     )
-    return create_app(fake_model(), settings=settings)
+    return create_app(fake_models(), settings=settings)
 
 
 def api_routes() -> list[RouteContext]:
     return [r for r in iter_route_contexts(inventory_app().routes) if r.name is not None]
 
 
+# Path parameters that are integers, not UUIDs (spec 004: the number of a citation).
+INTEGER_PATH_PARAMETERS = frozenset({"n"})
+
+
 def concrete_path(path: str) -> str:
-    """`/organization/members/{user_id}` → `/organization/members/<random uuid>`."""
-    return re.sub(r"\{[^}]+\}", lambda _: str(uuid.uuid4()), path)
+    """`/organization/members/{user_id}` → `/organization/members/<random uuid>`; an integer
+    parameter (`INTEGER_PATH_PARAMETERS`) gets `1`, so that the request stays valid."""
+    return re.sub(
+        r"\{([^}]+)\}",
+        lambda match: "1" if match.group(1) in INTEGER_PATH_PARAMETERS else str(uuid.uuid4()),
+        path,
+    )
+
+
+# Routes whose body is raw bytes, not a JSON model: their smallest valid request (headers, body).
+# The upload (spec 004, plan P4): `Content-Length` is set by the client from the body.
+RAW_BODY_SAMPLES: dict[str, tuple[dict[str, str], bytes]] = {
+    "upload_document": (
+        {
+            "Content-Type": "application/octet-stream",
+            "X-File-Name": "exemple.pdf",
+            "X-Upload-Batch-Size": "1",
+        },
+        b"%PDF-1.4 minimal sample",
+    ),
+}
+
+
+def sample_request(route: RouteContext, headers: dict[str, str]) -> dict[str, Any]:
+    """Keyword arguments of `client.request(method, path, **…)` for a minimal valid request to
+    `route`, with `headers` added: a JSON body (`sample_body`), or a raw one."""
+    raw = RAW_BODY_SAMPLES.get(route.name or "")
+    if raw is not None:
+        raw_headers, content = raw
+        return {"headers": headers | raw_headers, "content": content}
+    return {"headers": headers, "json": sample_body(route)}
 
 
 def sample_body(route: RouteContext) -> Any:
@@ -67,7 +102,16 @@ def _valid_sample(annotation: Any) -> Any:
     return value
 
 
-_STRING_CANDIDATES = ("x", "user@example.com", "2026-11-24T12:00:00Z")
+# The first one matching a string's `pattern` is used. `ModelId` (spec 003): the platform default
+# model, so that a list of one id with that id as default is valid (`OrganizationModelsUpdate`).
+# `DriveId` (spec 006): the identifier of no folder.
+_STRING_CANDIDATES = (
+    "x",
+    "user@example.com",
+    "2026-11-24T12:00:00Z",
+    "anthropic:claude-opus-5-5",
+    "1sampleFolder0001",
+)
 
 
 def _sample(schema: dict[str, Any], defs: dict[str, Any]) -> Any:

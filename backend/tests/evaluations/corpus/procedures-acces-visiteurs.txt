@@ -1,0 +1,8 @@
+Procédure fictive : accès des visiteurs
+
+Procédure imaginaire, écrite pour les tests du projet Forge.
+
+Un visiteur reçoit un badge nominatif après la réservation de son créneau d'accueil. Le badge est
+rendu en partant ; un badge non rendu est facturé au tarif de 15 euros au service qui invite.
+
+Référence de suivi : TEMOIN-PROCEDURES-6H1T.

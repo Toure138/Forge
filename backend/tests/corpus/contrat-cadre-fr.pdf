@@ -1,0 +1,284 @@
+%PDF-1.4
+%âãÏÓ
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Lang (fr-FR) >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R 10 0 R 12 0 R 14 0 R 16 0 R 18 0 R 20 0 R 22 0 R 24 0 R] /Count 10 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Title (Contrat-cadre fictif - corpus de test Forge) /Producer (generate_corpus.py) >>
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<<  /Length 1528 >>
+stream
+0.4 g
+BT /F1 8 Tf 72 806 Td (Contrat-cadre fictif Acme / Globex, référence CADRE-FICTIF-01) Tj ET
+BT /F1 8 Tf 270 40 Td (Page 1 sur 10) Tj ET
+0 g
+BT /F2 16 Tf 72 770 Td (Contrat-cadre de prestation de services \(fictif\)) Tj ET
+BT /F1 10.5 Tf 72 740 Td (Référence : CADRE-FICTIF-01. Document entièrement fictif, écrit pour les tests du) Tj ET
+BT /F1 10.5 Tf 72 725.5 Td (projet Forge.) Tj ET
+BT /F2 13 Tf 72 693.0 Td (Article 1 : Objet et parties) Tj ET
+BT /F1 10.5 Tf 72 671.0 Td (Le présent contrat-cadre est conclu entre la société fictive Acme, ci-après « le) Tj ET
+BT /F1 10.5 Tf 72 656.5 Td (Client », et la société fictive Globex, ci-après « le Prestataire ». Les deux) Tj ET
+BT /F1 10.5 Tf 72 642.0 Td (sociétés, leurs adresses et leurs représentants sont imaginaires : toute ressemblance) Tj ET
+BT /F1 10.5 Tf 72 627.5 Td (avec une organisation existante serait fortuite.) Tj ET
+BT /F1 10.5 Tf 72 605.0 Td (Le contrat a pour objet la maintenance et l'évolution de l'outil interne de) Tj ET
+BT /F1 10.5 Tf 72 590.5 Td (réservation de salles du Client. Il fixe les règles communes à toutes les commandes) Tj ET
+BT /F1 10.5 Tf 72 576.0 Td (passées pendant sa durée.) Tj ET
+BT /F2 11.5 Tf 72 543.5 Td (1.1 Documents contractuels) Tj ET
+BT /F1 10.5 Tf 72 524.5 Td (Le contrat se compose, par ordre de priorité décroissant, du présent document, de ses) Tj ET
+BT /F1 10.5 Tf 72 510.0 Td (annexes et des bons de commande. En cas de contradiction, le document de rang) Tj ET
+BT /F1 10.5 Tf 72 495.5 Td (supérieur prévaut.) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<<  /Length 1041 >>
+stream
+0.4 g
+BT /F1 8 Tf 72 806 Td (Contrat-cadre fictif Acme / Globex, référence CADRE-FICTIF-01) Tj ET
+BT /F1 8 Tf 270 40 Td (Page 2 sur 10) Tj ET
+0 g
+BT /F2 13 Tf 72 760 Td (Article 2 : Définitions) Tj ET
+BT /F1 10.5 Tf 72 738 Td (Dans le présent contrat, les termes suivants ont le sens indiqué ci-dessous.) Tj ET
+BT /F1 10.5 Tf 72 715.5 Td (Outil : l'application web de réservation de salles utilisée par les équipes du Client.) Tj ET
+BT /F1 10.5 Tf 72 693.0 Td (Incident : tout dysfonctionnement de l'Outil qui empêche ou ralentit une réservation.) Tj ET
+BT /F1 10.5 Tf 72 670.5 Td (Évolution : toute modification de l'Outil demandée par le Client et acceptée par le) Tj ET
+BT /F1 10.5 Tf 72 656.0 Td (Prestataire.) Tj ET
+BT /F1 10.5 Tf 72 633.5 Td (Jour ouvré : du lundi au vendredi, hors jours fériés.) Tj ET
+BT /F2 11.5 Tf 72 601.0 Td (2.1 Interprétation) Tj ET
+BT /F1 10.5 Tf 72 582.0 Td (Les titres des articles n'ont qu'une valeur indicative. Un terme défini au singulier) Tj ET
+BT /F1 10.5 Tf 72 567.5 Td (vaut aussi au pluriel.) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 11 0 R >>
+endobj
+11 0 obj
+<<  /Length 842 >>
+stream
+0.4 g
+BT /F1 8 Tf 72 806 Td (Contrat-cadre fictif Acme / Globex, référence CADRE-FICTIF-01) Tj ET
+BT /F1 8 Tf 270 40 Td (Page 3 sur 10) Tj ET
+0 g
+BT /F2 13 Tf 72 760 Td (Article 3 : Durée) Tj ET
+BT /F1 10.5 Tf 72 738 Td (Le contrat prend effet le 1er mars 2026 pour une durée initiale d'un an. Il est) Tj ET
+BT /F1 10.5 Tf 72 723.5 Td (ensuite reconduit tacitement par périodes successives d'un an, sauf résiliation dans) Tj ET
+BT /F1 10.5 Tf 72 709.0 Td (les conditions de l'article 9.) Tj ET
+BT /F2 11.5 Tf 72 676.5 Td (3.1 Période de démarrage) Tj ET
+BT /F1 10.5 Tf 72 657.5 Td (Pendant les deux premiers mois, le Prestataire prend connaissance de l'Outil, de sa) Tj ET
+BT /F1 10.5 Tf 72 643.0 Td (documentation et de ses procédures d'exploitation. Aucune pénalité n'est due pendant) Tj ET
+BT /F1 10.5 Tf 72 628.5 Td (cette période.) Tj ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 13 0 R >>
+endobj
+13 0 obj
+<<  /Length 718 >>
+stream
+0.4 g
+BT /F1 8 Tf 72 806 Td (Contrat-cadre fictif Acme / Globex, référence CADRE-FICTIF-01) Tj ET
+BT /F1 8 Tf 270 40 Td (Page 4 sur 10) Tj ET
+0 g
+BT /F2 13 Tf 72 760 Td (Article 4 : Commandes) Tj ET
+BT /F1 10.5 Tf 72 738 Td (Chaque prestation fait l'objet d'un bon de commande qui précise son périmètre, son) Tj ET
+BT /F1 10.5 Tf 72 723.5 Td (prix et sa date de livraison. Le Prestataire accepte ou refuse le bon dans un délai de) Tj ET
+BT /F1 10.5 Tf 72 709.0 Td (cinq jours ouvrés.) Tj ET
+BT /F2 11.5 Tf 72 676.5 Td (4.1 Modification d'une commande) Tj ET
+BT /F1 10.5 Tf 72 657.5 Td (Une commande acceptée ne peut être modifiée que par un avenant signé par les deux) Tj ET
+BT /F1 10.5 Tf 72 643.0 Td (parties.) Tj ET
+endstream
+endobj
+14 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 15 0 R >>
+endobj
+15 0 obj
+<<  /Length 1631 >>
+stream
+0.4 g
+BT /F1 8 Tf 72 806 Td (Contrat-cadre fictif Acme / Globex, référence CADRE-FICTIF-01) Tj ET
+BT /F1 8 Tf 270 40 Td (Page 5 sur 10) Tj ET
+0 g
+BT /F2 13 Tf 72 760 Td (Article 5 : Niveaux de service) Tj ET
+BT /F1 10.5 Tf 72 738 Td (Le Prestataire traite les incidents selon leur gravité, dans les délais du tableau) Tj ET
+BT /F1 10.5 Tf 72 723.5 Td (ci-dessous, comptés à partir du signalement.) Tj ET
+0.5 w
+72 695.0 80 20 re S
+BT /F2 9.5 Tf 76 701.0 Td (Gravité) Tj ET
+152 695.0 151 20 re S
+BT /F2 9.5 Tf 156 701.0 Td (Exemple) Tj ET
+303 695.0 110 20 re S
+BT /F2 9.5 Tf 307 701.0 Td (Prise en charge) Tj ET
+413 695.0 110 20 re S
+BT /F2 9.5 Tf 417 701.0 Td (Résolution) Tj ET
+72 675.0 80 20 re S
+BT /F1 9.5 Tf 76 681.0 Td (Bloquante) Tj ET
+152 675.0 151 20 re S
+BT /F1 9.5 Tf 156 681.0 Td (Aucune réservation possible) Tj ET
+303 675.0 110 20 re S
+BT /F1 9.5 Tf 307 681.0 Td (1 heure) Tj ET
+413 675.0 110 20 re S
+BT /F1 9.5 Tf 417 681.0 Td (4 heures) Tj ET
+72 655.0 80 20 re S
+BT /F1 9.5 Tf 76 661.0 Td (Majeure) Tj ET
+152 655.0 151 20 re S
+BT /F1 9.5 Tf 156 661.0 Td (Une salle n'apparaît plus) Tj ET
+303 655.0 110 20 re S
+BT /F1 9.5 Tf 307 661.0 Td (4 heures) Tj ET
+413 655.0 110 20 re S
+BT /F1 9.5 Tf 417 661.0 Td (2 jours ouvrés) Tj ET
+72 635.0 80 20 re S
+BT /F1 9.5 Tf 76 641.0 Td (Mineure) Tj ET
+152 635.0 151 20 re S
+BT /F1 9.5 Tf 156 641.0 Td (Libellé erroné) Tj ET
+303 635.0 110 20 re S
+BT /F1 9.5 Tf 307 641.0 Td (2 jours ouvrés) Tj ET
+413 635.0 110 20 re S
+BT /F1 9.5 Tf 417 641.0 Td (10 jours ouvrés) Tj ET
+BT /F1 10.5 Tf 72 607.0 Td (Un rapport mensuel récapitule les incidents traités et les délais constatés.) Tj ET
+endstream
+endobj
+16 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 17 0 R >>
+endobj
+17 0 obj
+<<  /Length 776 >>
+stream
+0.4 g
+BT /F1 8 Tf 72 806 Td (Contrat-cadre fictif Acme / Globex, référence CADRE-FICTIF-01) Tj ET
+BT /F1 8 Tf 270 40 Td (Page 6 sur 10) Tj ET
+0 g
+BT /F2 13 Tf 72 760 Td (Article 6 : Prix et facturation) Tj ET
+BT /F1 10.5 Tf 72 738 Td (Les prix sont exprimés en euros hors taxes. La maintenance courante est facturée au) Tj ET
+BT /F1 10.5 Tf 72 723.5 Td (forfait mensuel de 1 200 euros ; les évolutions sont facturées selon la grille) Tj ET
+BT /F1 10.5 Tf 72 709.0 Td (tarifaire en annexe.) Tj ET
+BT /F2 11.5 Tf 72 676.5 Td (6.1 Paiement) Tj ET
+BT /F1 10.5 Tf 72 657.5 Td (Les factures sont payables à trente jours à compter de leur date d'émission. Tout) Tj ET
+BT /F1 10.5 Tf 72 643.0 Td (retard de paiement entraîne des pénalités au taux prévu par l'annexe financière.) Tj ET
+endstream
+endobj
+18 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 19 0 R >>
+endobj
+19 0 obj
+<<  /Length 779 >>
+stream
+0.4 g
+BT /F1 8 Tf 72 806 Td (Contrat-cadre fictif Acme / Globex, référence CADRE-FICTIF-01) Tj ET
+BT /F1 8 Tf 270 40 Td (Page 7 sur 10) Tj ET
+0 g
+BT /F2 13 Tf 72 760 Td (Article 7 : Confidentialité) Tj ET
+BT /F1 10.5 Tf 72 738 Td (Chaque partie garde confidentielles les informations reçues de l'autre partie pendant) Tj ET
+BT /F1 10.5 Tf 72 723.5 Td (la durée du contrat et trois ans après sa fin. Cette obligation ne couvre pas les) Tj ET
+BT /F1 10.5 Tf 72 709.0 Td (informations déjà publiques.) Tj ET
+BT /F2 11.5 Tf 72 676.5 Td (7.1 Données de réservation) Tj ET
+BT /F1 10.5 Tf 72 657.5 Td (Les données de réservation restent la propriété du Client. Le Prestataire ne les) Tj ET
+BT /F1 10.5 Tf 72 643.0 Td (utilise que pour exécuter le contrat et les détruit à sa fin.) Tj ET
+endstream
+endobj
+20 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 21 0 R >>
+endobj
+21 0 obj
+<<  /Length 717 >>
+stream
+0.4 g
+BT /F1 8 Tf 72 806 Td (Contrat-cadre fictif Acme / Globex, référence CADRE-FICTIF-01) Tj ET
+BT /F1 8 Tf 270 40 Td (Page 8 sur 10) Tj ET
+0 g
+BT /F2 13 Tf 72 760 Td (Article 8 : Responsabilité) Tj ET
+BT /F1 10.5 Tf 72 738 Td (La responsabilité de chaque partie est limitée aux dommages directs. Le montant total) Tj ET
+BT /F1 10.5 Tf 72 723.5 Td (des indemnités dues par le Prestataire ne peut dépasser les sommes facturées au cours) Tj ET
+BT /F1 10.5 Tf 72 709.0 Td (des douze derniers mois.) Tj ET
+BT /F2 11.5 Tf 72 676.5 Td (8.1 Assurance) Tj ET
+BT /F1 10.5 Tf 72 657.5 Td (Le Prestataire déclare être assuré pour les conséquences de sa responsabilité) Tj ET
+BT /F1 10.5 Tf 72 643.0 Td (professionnelle.) Tj ET
+endstream
+endobj
+22 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 23 0 R >>
+endobj
+23 0 obj
+<<  /Length 1029 >>
+stream
+0.4 g
+BT /F1 8 Tf 72 806 Td (Contrat-cadre fictif Acme / Globex, référence CADRE-FICTIF-01) Tj ET
+BT /F1 8 Tf 270 40 Td (Page 9 sur 10) Tj ET
+0 g
+BT /F2 13 Tf 72 760 Td (Article 9 : Résiliation) Tj ET
+BT /F1 10.5 Tf 72 738 Td (Chaque partie peut résilier le contrat par lettre recommandée avec accusé de) Tj ET
+BT /F1 10.5 Tf 72 723.5 Td (réception. Le délai de préavis est de trois mois ; il court à compter de la réception) Tj ET
+BT /F1 10.5 Tf 72 709.0 Td (de la lettre par l'autre partie.) Tj ET
+BT /F2 11.5 Tf 72 676.5 Td (9.1 Résiliation pour manquement) Tj ET
+BT /F1 10.5 Tf 72 657.5 Td (En cas de manquement grave non corrigé dans les trente jours suivant une mise en) Tj ET
+BT /F1 10.5 Tf 72 643.0 Td (demeure, l'autre partie peut résilier le contrat sans attendre la fin de ce délai.) Tj ET
+BT /F2 11.5 Tf 72 610.5 Td (9.2 Réversibilité) Tj ET
+BT /F1 10.5 Tf 72 591.5 Td (À la fin du contrat, le Prestataire remet au Client le code source de l'Outil et sa) Tj ET
+BT /F1 10.5 Tf 72 577.0 Td (documentation à jour.) Tj ET
+endstream
+endobj
+24 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 25 0 R >>
+endobj
+25 0 obj
+<<  /Length 698 >>
+stream
+0.4 g
+BT /F1 8 Tf 72 806 Td (Contrat-cadre fictif Acme / Globex, référence CADRE-FICTIF-01) Tj ET
+BT /F1 8 Tf 270 40 Td (Page 10 sur 10) Tj ET
+0 g
+BT /F2 13 Tf 72 760 Td (Article 10 : Dispositions finales) Tj ET
+BT /F1 10.5 Tf 72 738 Td (Le contrat est soumis au droit français. Tout litige relatif à son interprétation ou à) Tj ET
+BT /F1 10.5 Tf 72 723.5 Td (son exécution est d'abord soumis à une tentative de règlement amiable.) Tj ET
+BT /F1 10.5 Tf 72 701.0 Td (Fait en deux exemplaires, le 15 février 2026.) Tj ET
+BT /F1 10.5 Tf 72 678.5 Td (Pour le Client : la directrice des services généraux \(fictive\). Pour le Prestataire :) Tj ET
+BT /F1 10.5 Tf 72 664.0 Td (le gérant \(fictif\).) Tj ET
+endstream
+endobj
+xref
+0 26
+0000000000 65535 f 
+0000000015 00000 n 
+0000000078 00000 n 
+0000000198 00000 n 
+0000000295 00000 n 
+0000000397 00000 n 
+0000000502 00000 n 
+0000000638 00000 n 
+0000002219 00000 n 
+0000002355 00000 n 
+0000003449 00000 n 
+0000003587 00000 n 
+0000004482 00000 n 
+0000004620 00000 n 
+0000005391 00000 n 
+0000005529 00000 n 
+0000007214 00000 n 
+0000007352 00000 n 
+0000008181 00000 n 
+0000008319 00000 n 
+0000009151 00000 n 
+0000009289 00000 n 
+0000010059 00000 n 
+0000010197 00000 n 
+0000011280 00000 n 
+0000011418 00000 n 
+trailer
+<< /Size 26 /Root 1 0 R /Info 5 0 R >>
+startxref
+12169
+%%EOF

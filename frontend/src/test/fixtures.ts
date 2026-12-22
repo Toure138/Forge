@@ -1,5 +1,20 @@
 /** Test data shared by several tests (Acme: Alice Owner, Bob Admin, Carole Member, Dave Guest). */
-import type { ActiveOrganization, Invitation, Member, Permission, Role } from '../lib/api'
+import type {
+  ActiveOrganization,
+  CatalogModel,
+  DriveConnection,
+  DriveFile,
+  DriveFilePage,
+  DriveFolder,
+  DriveMount,
+  DriveMountList,
+  Invitation,
+  KnowledgeBaseSummary,
+  Member,
+  Permission,
+  Role,
+  UsableModels,
+} from '../lib/api'
 
 const member = (name: string, role: Member['role']): Member => ({
   user_id: `u-${name.toLowerCase()}`,
@@ -26,12 +41,22 @@ export const INVITATION: Invitation = {
 }
 
 export const GUEST_PERMISSIONS: Permission[] = ['organization:leave', 'organization:read']
-export const MEMBER_PERMISSIONS: Permission[] = ['agents:use', ...GUEST_PERMISSIONS]
+// Spec 004 (FR-65): `knowledge_bases:use` from Member up, `knowledge_bases:administer` from Admin.
+// Spec 006 (FR-55): `drive:connect` from Member up.
+export const MEMBER_PERMISSIONS: Permission[] = [
+  'agents:use',
+  'drive:connect',
+  'knowledge_bases:use',
+  ...GUEST_PERMISSIONS,
+]
 export const ADMIN_PERMISSIONS: Permission[] = [
   ...MEMBER_PERMISSIONS,
   'audit:read',
+  'knowledge_bases:administer',
   'members:manage',
   'members:read',
+  'models:manage',
+  'models:read',
 ]
 export const OWNER_PERMISSIONS: Permission[] = [
   ...ADMIN_PERMISSIONS,
@@ -51,10 +76,155 @@ export const AS_OWNER: ActiveOrganization = {
   role: 'owner',
   permissions: OWNER_PERMISSIONS,
 }
+/** Carole's view of Acme (Member). */
+export const AS_MEMBER: ActiveOrganization = {
+  ...AS_ADMIN,
+  role: 'member',
+  permissions: MEMBER_PERMISSIONS,
+}
 
 export const PERMISSIONS_OF: Readonly<Record<Role, Permission[]>> = {
   owner: OWNER_PERMISSIONS,
   admin: ADMIN_PERMISSIONS,
   member: MEMBER_PERMISSIONS,
   guest: GUEST_PERMISSIONS,
+}
+
+/** Catalog entries as `GET /api/agents/{name}/models` returns them (spec 003). */
+export const OPUS_MODEL: CatalogModel = {
+  id: 'anthropic:claude-opus-5-5',
+  provider: 'anthropic',
+  display_name: 'Claude Opus 5.5',
+  description: "Modèle le plus capable d'Anthropic, pour le raisonnement et les agents.",
+  capabilities: ['reasoning', 'streaming', 'tools'],
+  context_window: 1_000_000,
+  pricing: 'per_token',
+  cost: { input_usd_per_mtok: 4, output_usd_per_mtok: 20 },
+  data_destination: 'anthropic',
+  status: 'available',
+}
+export const GEMINI_MODEL: CatalogModel = {
+  ...OPUS_MODEL,
+  id: 'google_genai:gemini-3.5-flash',
+  provider: 'google_genai',
+  display_name: 'Gemini 3.5 Flash',
+  description: "Modèle rapide de Google, avec réflexion et appels d'outils.",
+  context_window: 1_048_576,
+  pricing: 'unconfirmed', // not confirmed on the official pricing page yet (review M1)
+  cost: null,
+  data_destination: 'google',
+}
+/** Acme's initial state (FR-9): the platform default only. */
+export const USABLE_DEFAULT_ONLY: UsableModels = {
+  models: [OPUS_MODEL],
+  default_model_id: OPUS_MODEL.id,
+  confidential_scope: false,
+  not_permitted_for_confidential: [],
+}
+/** The local model (spec 004): the only one Acme permits for confidential bases (AC-84). */
+export const QWEN_MODEL: CatalogModel = {
+  ...OPUS_MODEL,
+  id: 'ollama:qwen3:1.7b',
+  provider: 'ollama',
+  display_name: 'Qwen3 1.7B (local)',
+  description: 'Modèle local, exécuté sur la plateforme.',
+  capabilities: ['streaming'],
+  context_window: 32_768,
+  pricing: 'platform',
+  cost: null,
+  data_destination: 'platform',
+}
+
+/** Alice's bases in Acme (spec 004): « RH » is confidential, « Contrats » standard. */
+export const KB_RH: KnowledgeBaseSummary = {
+  id: '3d0c5b8e-1f2a-4c6d-8e9f-0a1b2c3d4e5f',
+  name: 'RH',
+  level: 'confidential',
+  my_role: 'owner',
+  document_count: 4,
+}
+export const KB_CONTRATS: KnowledgeBaseSummary = {
+  id: '7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d',
+  name: 'Contrats',
+  level: 'standard',
+  my_role: 'reader',
+  document_count: 12,
+}
+
+// --- Google Drive (spec 006) -------------------------------------------------------------------
+
+/** Carole's connection: the address is the one of her own Google account. */
+export const DRIVE_CONNECTED: DriveConnection = {
+  state: 'connected',
+  email: CAROLE.email,
+  can_connect: true,
+  drive_available: true,
+}
+export const DRIVE_TO_RENEW: DriveConnection = { ...DRIVE_CONNECTED, state: 'reconnect_required' }
+export const DRIVE_NOT_CONNECTED: DriveConnection = {
+  ...DRIVE_CONNECTED,
+  state: 'not_connected',
+  email: null,
+}
+/** Dave, Guest everywhere: may not connect a Drive (AC-5, AC-61). */
+export const DRIVE_GUEST: DriveConnection = { ...DRIVE_NOT_CONNECTED, can_connect: false }
+
+/** What anyone who can write in a Drive folder may choose as a name (AC-64, FR-63). */
+export const HOSTILE_NAME =
+  '<script>alert(1)</script> ![x](https://attaquant.example/vol.png) <img src="https://attaquant.example/i.png"> <a href="https://attaquant.example">clic</a>'
+
+/** « Contrats partagés », mounted by Carole on « Contrats » and up to date. */
+export const DRIVE_MOUNT: DriveMount = {
+  id: 'b1d2c3e4-5f60-4a7b-8c9d-0e1f2a3b4c5d',
+  folder_name: 'Contrats partagés',
+  holder: { user_id: CAROLE.user_id, name: CAROLE.name },
+  status: 'up_to_date',
+  suspension_reason: null,
+  purge_on: null,
+  last_success_at: '2026-12-16T02:14:00Z',
+  retry_at: null,
+  limit_reached: null,
+  counts: { indexed: 4, pending: 0, error: 0, ignored: {} },
+  created_at: '2026-12-15T10:00:00Z',
+}
+/** « Notes Eve », suspended: its holder's connection can no longer be used (FR-17). */
+export const DRIVE_MOUNT_SUSPENDED: DriveMount = {
+  ...DRIVE_MOUNT,
+  id: 'c2e3d4f5-6071-4b8c-9d0e-1f2a3b4c5d6e',
+  folder_name: 'Notes Eve',
+  holder: { user_id: 'u-eve', name: 'Eve' },
+  status: 'suspended',
+  suspension_reason: 'holder_connection_unusable',
+  purge_on: '2027-01-15',
+}
+export const driveMounts = (...mounts: DriveMount[]): DriveMountList => ({
+  mounts,
+  max_mounts: 10,
+})
+
+export const DRIVE_FILE: DriveFile = {
+  item_id: 'd3f4e506-7182-4c9d-8e1f-2a3b4c5d6e7f',
+  document_id: 'e4051617-8293-4dae-9f20-3b4c5d6e7f80',
+  name: 'Contrat-cadre.pdf',
+  path: ['Contrats partagés'],
+  status: 'indexed',
+  error_reason: null,
+  skip_reason: null,
+}
+export const driveFiles = (
+  files: DriveFile[],
+  more: Partial<Omit<DriveFilePage, 'files'>> = {},
+): DriveFilePage => ({ files, next_offset: null, drive_notice: null, ...more })
+
+/** An identifier with the shape of Drive's (`DriveId`). */
+export const DRIVE_FILE_ID = '1AbC_dEf-GhIjKlMnOpQrStUv'
+export const DRIVE_FOLDER: DriveFolder = {
+  id: '1FolderContratsPartages',
+  name: 'Contrats partagés',
+  kind: 'folder',
+}
+export const SHARED_DRIVE: DriveFolder = {
+  id: '0AServiceJuridique9PVA',
+  name: 'Service juridique',
+  kind: 'shared_drive',
 }

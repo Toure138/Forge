@@ -3,8 +3,26 @@
  * (English, generic, for developers): only `messageFor(code)`. A refusal never says anything about
  * other organizations: the server answers 404 for them, like for an id that does not exist.
  *
- * Independent of `api.ts`: `errorMessage` reads any value with a string `code`.
+ * Spec 004 (AC-85, FR-72): a message for each new code, each processing error reason, each
+ * outcome of a RAG answer without an answer, each closed citation and the partial access.
+ *
+ * Spec 006 (AC-65, FR-63): the same for Google Drive: each new code, each reason of a suspended
+ * mount or of an ignored file, each result of `?drive=` and each notice of FR-43.
+ *
+ * Independent of `api.ts` at run time (types only): `errorMessage` reads any value with a string
+ * `code`, the name of `existingDocument` for `duplicate_content`, `reason` and
+ * `retryAfterSeconds` for the Drive refusals.
  */
+import type {
+  CitationStatus,
+  DocumentErrorReason,
+  DriveCallbackResult,
+  DriveNotice,
+  DriveSkipReason,
+  DriveSuspensionReason,
+  PartialAccess,
+  RagOutcome,
+} from './api'
 
 export const GENERIC_ERROR = 'Une erreur est survenue. Réessayez dans un instant.'
 
@@ -26,18 +44,240 @@ const MESSAGES: Readonly<Record<string, string>> = {
   validation_error: 'Les informations saisies ne sont pas valides.',
   network_error: 'Le serveur est injoignable. Vérifiez votre connexion et réessayez.',
   agent_error: "L'agent a rencontré une erreur. Réessayez.",
+  // Models (spec 003, FR-33): refusals before the run, provider failure, Models screen.
+  model_not_allowed: "Ce modèle n'est pas autorisé dans votre organisation.",
+  conversation_model_fixed:
+    "Le modèle d'une conversation ne peut pas être changé. Démarrez une nouvelle conversation pour utiliser un autre modèle.",
+  conversation_model_unavailable:
+    "Le modèle de cette conversation n'est plus utilisable. Démarrez une nouvelle conversation.",
+  default_model_unavailable:
+    'Le modèle par défaut de votre organisation est indisponible. Choisissez un autre modèle ou contactez un administrateur.',
+  no_usable_model:
+    "Aucun modèle n'est utilisable pour cet agent dans votre organisation. Contactez un administrateur.",
+  model_unavailable:
+    'Le modèle est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.',
+  model_not_available:
+    "Ce modèle n'est pas disponible : son fournisseur n'est pas configuré ou il a été retiré.",
+  // Models screen (422 of spec 003): the rules sent break an invariant the server re-checks.
+  invalid_model_rules:
+    'Ces règles ne sont pas valides : autorisez au moins un modèle, choisissez le modèle par défaut parmi eux, et ne permettez pour les bases confidentielles que des modèles autorisés.',
+  // Knowledge bases and their members (spec 004). A base the user may not see is « introuvable »,
+  // exactly like one that does not exist (FR-4).
+  knowledge_base_not_found:
+    "Cette base de connaissances est introuvable. Elle a peut-être été supprimée, ou vous n'en êtes pas membre.",
+  not_a_knowledge_base_member:
+    "Vous n'êtes pas membre de cette base : son contenu ne vous est pas accessible. Vous pouvez vous y ajouter depuis la gestion des bases.",
+  member_not_found: "Cette personne n'est pas membre de la base.",
+  member_not_eligible:
+    "Cette personne ne peut pas être ajoutée : seuls les Propriétaires, Admins et Membres de votre organisation peuvent rejoindre une base.",
+  already_a_member: 'Cette personne est déjà membre de la base.',
+  last_knowledge_base_owner: 'La base doit garder au moins un Propriétaire de base.',
+  // Documents (spec 004): upload refusals.
+  document_not_found: 'Ce document est introuvable. Il a peut-être été supprimé.',
+  unsupported_format:
+    'Format non pris en charge. Formats acceptés : PDF, DOCX, PPTX, XLSX, images PNG, JPEG ou TIFF, texte brut, Markdown, CSV et HTML.',
+  file_type_mismatch:
+    'Le contenu de ce fichier ne correspond pas à son extension. Le fichier a été refusé.',
+  invalid_text_file:
+    "Ce fichier n'est pas un texte lisible : il contient des données binaires ou un encodage non reconnu.",
+  invalid_file_name:
+    'Le nom de ce fichier ne peut pas être accepté : il est vide, trop long ou contient des caractères interdits.',
+  file_too_large: 'Ce fichier est trop volumineux : il dépasse la taille maximale permise.',
+  length_required: "Le fichier n'a pas été reçu en entier. Réessayez de le déposer.",
+  too_many_files: 'Ce dépôt contient trop de fichiers. Déposez-les en plusieurs fois.',
+  storage_full: "L'espace de stockage de votre organisation est plein.",
+  duplicate_name:
+    "Un document porte déjà ce nom dans cette base. Renommez le fichier ou supprimez l'ancien document.",
+  duplicate_content: 'Ce contenu existe déjà dans cette base, sous un autre nom.',
+  // Search and RAG conversations (spec 004).
+  knowledge_bases_required:
+    'Choisissez au moins une base de connaissances, sans dépasser le nombre permis par conversation.',
+  knowledge_bases_not_supported: "Cet agent n'utilise pas de bases de connaissances.",
+  conversation_knowledge_bases_fixed:
+    "Les bases d'une conversation ne peuvent pas être changées. Démarrez une nouvelle conversation pour utiliser d'autres bases.",
+  no_readable_knowledge_base:
+    "Vous n'avez plus accès à aucune des bases de cette conversation. Démarrez une nouvelle conversation.",
+  citation_not_found: 'Cette citation est introuvable.',
+  embedding_model_unavailable:
+    'La recherche dans les documents est momentanément indisponible. Réessayez dans quelques minutes.',
+  // Confidential bases (spec 004, FR-53, FR-54).
+  model_not_confidential:
+    "Ce modèle n'est pas permis pour les bases confidentielles dans votre organisation. Choisissez un autre modèle.",
+  conversation_model_not_confidential:
+    "Le modèle de cette conversation n'est pas permis pour une base confidentielle. Démarrez une nouvelle conversation.",
+  no_confidential_model:
+    "Aucun modèle n'est permis pour les bases confidentielles dans votre organisation. Contactez un administrateur.",
+  // Google Drive (spec 006).
+  drive_unavailable: "Drive n'est pas disponible sur cette installation.",
+  drive_unreachable: 'Google Drive est injoignable pour le moment. Réessayez dans quelques minutes.',
+  drive_not_connected: "Votre Drive n'est pas connecté. Connectez-le depuis l'onglet Mon Drive.",
+  drive_reconnect_required:
+    "La connexion de votre Drive n'est plus valable. Renouvelez-la depuis l'onglet Mon Drive.",
+  // One answer for a folder that does not exist, is not mine, is in the trash or is a file (FR-11).
+  drive_folder_not_found: 'Dossier introuvable ou inaccessible.',
+  drive_root_not_allowed:
+    "Un Drive entier ne peut pas être branché : choisissez un dossier à l'intérieur.",
+  drive_mount_overlap:
+    'Ce dossier est déjà branché sur cette base, ou il contient un dossier déjà branché, ou il est contenu dans un tel dossier.',
+  drive_mount_limit:
+    "Cette base a atteint le nombre maximal de dossiers branchés. Débranchez-en un pour en brancher un autre.",
+  drive_mount_not_found: "Ce dossier n'est plus branché sur cette base.",
+  drive_mount_suspended: 'La synchronisation de ce dossier est suspendue.',
+  drive_mount_not_suspended:
+    "La synchronisation de ce dossier n'est plus suspendue : il n'y a rien à reprendre.",
+  drive_sync_too_soon: 'Ce dossier vient d\'être synchronisé. Réessayez dans quelques minutes.',
+  drive_document_not_deletable:
+    'Ce document vient de Drive : retirez-le du dossier dans Drive (puis resynchronisez), ou débranchez le dossier.',
+}
+
+/** FR-28: why a document could not be indexed (shown with its `error` status). */
+export const PROCESSING_ERROR_MESSAGES: Readonly<Record<DocumentErrorReason, string>> = {
+  password_protected:
+    'Fichier protégé par mot de passe : retirez la protection, puis déposez-le à nouveau.',
+  unreadable: 'Fichier illisible ou corrompu : il ne peut pas être lu.',
+  no_text: "Aucun texte exploitable : le fichier ne contient pas de texte qu'on puisse lire.",
+  too_long: 'Document trop long : il dépasse le nombre de pages permis. Découpez-le en plusieurs fichiers.',
+  dangerous_content:
+    'Contenu dangereux : le fichier a été refusé pour raison de sécurité, et son original supprimé.',
+  timeout: 'Délai dépassé : la lecture du document a pris trop de temps.',
+  internal_error:
+    'Erreur interne pendant le traitement. Supprimez le document, puis déposez-le à nouveau.',
+}
+
+/** A RAG answer without an answer (FR-43, FR-45, FR-48): shown in its place. */
+export const OUTCOME_MESSAGES: Readonly<Record<Exclude<RagOutcome, 'answered'>, string>> = {
+  not_found: 'Je ne trouve pas cette information dans les documents.',
+  no_source: "Je n'ai pas trouvé de source vérifiable pour répondre à cette question.",
+  no_documents: 'Aucun document indexé dans ces bases.',
+}
+
+/** FR-49: a citation that can no longer be opened, shown without any text of its passage. */
+export const CITATION_STATUS_MESSAGES: Readonly<
+  Record<Exclude<CitationStatus, 'available'>, string>
+> = {
+  document_deleted: "Document supprimé : ce passage n'est plus disponible.",
+  // Spec 006: the base or the share in Drive, without saying which.
+  access_removed: "Accès retiré : vous n'avez plus accès à ce document.",
+}
+
+/** Spec 006, FR-17: why a mounted folder is suspended, and how it starts again. */
+export const SUSPENSION_MESSAGES: Readonly<Record<DriveSuspensionReason, string>> = {
+  holder_connection_unusable:
+    "Suspendu : la connexion Drive du titulaire n'est plus utilisable. Le titulaire doit la renouveler, ou une autre personne reprendre le branchement.",
+  holder_not_editor:
+    "Suspendu : le titulaire n'a plus le droit de déposer des documents dans cette base. Une autre personne doit reprendre le branchement.",
+  holder_left_organization:
+    "Suspendu : le titulaire a quitté l'organisation ou y est devenu Invité. Une autre personne doit reprendre le branchement.",
+  holder_lost_folder_access:
+    "Suspendu : le titulaire ne peut plus ouvrir ce dossier dans Drive. Le dossier doit lui être partagé à nouveau, ou une autre personne reprendre le branchement.",
+}
+
+/** Spec 006, FR-25: why a file of a mounted folder is not indexed. */
+export const SKIP_REASON_MESSAGES: Readonly<Record<DriveSkipReason, string>> = {
+  unsupported_format: "Fichier ignoré : son format n'est pas pris en charge.",
+  file_type_mismatch: 'Fichier ignoré : son contenu ne correspond pas à son extension.',
+  file_too_large: 'Fichier ignoré : il dépasse la taille maximale permise.',
+  export_failed:
+    "Fichier ignoré : Google n'a pas permis de le convertir. Il est peut-être trop volumineux, ou son téléchargement est interdit.",
+}
+
+/** Spec 006: how the authorization asked of Google ended (`?drive=`, closed list). */
+export const DRIVE_RESULT_MESSAGES: Readonly<Record<DriveCallbackResult, string>> = {
+  connected: 'Votre Drive est connecté.',
+  denied: "Vous avez refusé l'accès à votre Drive : la connexion n'a pas été faite.",
+  partial:
+    "L'accès à Drive n'a pas été accordé en entier : la connexion n'a pas été faite. Recommencez en laissant cochée la case qui concerne Drive.",
+  wrong_account:
+    "Vous avez choisi un autre compte Google que celui de votre connexion à Forge : la connexion n'a pas été faite. Recommencez avec le même compte.",
+  blocked: "L'administrateur de votre domaine Google n'autorise pas Forge à accéder à Drive.",
+  expired: "La demande de connexion à Drive a expiré ou n'est plus valable. Recommencez.",
+  error: 'La connexion de votre Drive a échoué. Réessayez dans quelques minutes.',
+}
+
+/**
+ * Spec 006, FR-43: the Drive documents are left out for me, whatever the question. Nothing else is
+ * ever said about documents left out: not how many, nor that some were (FR-42).
+ */
+export const DRIVE_NOTICE_MESSAGES: Readonly<Record<DriveNotice, string>> = {
+  drive_not_connected:
+    'Les documents venus de Drive ne sont pas pris en compte : connectez votre Drive.',
+  drive_reconnect_required:
+    'Les documents venus de Drive ne sont pas pris en compte : renouvelez la connexion de votre Drive.',
+  drive_unreachable:
+    'Les documents venus de Drive ne sont pas pris en compte : Google Drive est injoignable pour le moment.',
+  drive_unavailable:
+    "Les documents venus de Drive ne sont pas pris en compte : Drive n'est pas disponible sur cette installation.",
+}
+
+/** FR-47: « vous n'avez plus accès à N des M bases de cette conversation ». */
+export function partialAccessMessage({ readable, total }: PartialAccess): string {
+  return `Vous n'avez plus accès à ${total - readable} des ${total} bases de cette conversation. La réponse ne porte que sur celles que vous pouvez encore lire.`
+}
+
+export interface MessageContext {
+  /** Display name of the conversation's model (from the catalog): named by `model_unavailable`. */
+  model?: string
+  /** Name of the document already in the base (untrusted, plain text): `duplicate_content`. */
+  existingDocument?: string
+  /** Why a mount is suspended (closed list, else ignored): `drive_mount_suspended`. */
+  reason?: string
+  /** Seconds before another request is accepted: `drive_sync_too_soon`. */
+  retryAfterSeconds?: number
+}
+
+function isSuspensionReason(reason: string): reason is DriveSuspensionReason {
+  return Object.hasOwn(SUSPENSION_MESSAGES, reason)
 }
 
 /** French message for an error code; a generic message for any unknown code. */
-export function messageFor(code: string): string {
+export function messageFor(code: string, context: MessageContext = {}): string {
+  if (code === 'model_unavailable' && context.model !== undefined) {
+    return `Le modèle ${context.model} est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.`
+  }
+  if (code === 'duplicate_content' && context.existingDocument !== undefined) {
+    return `Ce contenu existe déjà dans cette base sous le nom « ${context.existingDocument} ».`
+  }
+  const { reason, retryAfterSeconds } = context
+  if (code === 'drive_mount_suspended' && reason !== undefined && isSuspensionReason(reason)) {
+    return SUSPENSION_MESSAGES[reason]
+  }
+  if (code === 'drive_sync_too_soon' && retryAfterSeconds !== undefined) {
+    const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60))
+    return `Vous pourrez relancer la synchronisation dans ${minutes} min.`
+  }
   return Object.hasOwn(MESSAGES, code) ? MESSAGES[code] : GENERIC_ERROR
 }
 
-/** French message for a caught value: its string `code` if any, never its text. */
-export function errorMessage(error: unknown): string {
+/** The name of `existingDocument` on a caught value (`ApiError` of `duplicate_content`). */
+function existingDocumentName(error: object): string | undefined {
+  if (!('existingDocument' in error)) return undefined
+  const { existingDocument } = error
+  if (typeof existingDocument !== 'object' || existingDocument === null) return undefined
+  if (!('name' in existingDocument)) return undefined
+  return typeof existingDocument.name === 'string' ? existingDocument.name : undefined
+}
+
+/** `reason` and `retryAfterSeconds` of a caught value (`ApiError` of a Drive refusal). */
+function driveContext(error: object): Pick<MessageContext, 'reason' | 'retryAfterSeconds'> {
+  const reason = 'reason' in error ? error.reason : undefined
+  const seconds = 'retryAfterSeconds' in error ? error.retryAfterSeconds : undefined
+  return {
+    reason: typeof reason === 'string' ? reason : undefined,
+    retryAfterSeconds: typeof seconds === 'number' ? seconds : undefined,
+  }
+}
+
+/**
+ * French message for a caught value: its string `code` if any, never its text. The name of the
+ * existing document, the reason and the delay are taken from the error itself.
+ */
+export function errorMessage(error: unknown, context: MessageContext = {}): string {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const { code } = error
-    if (typeof code === 'string') return messageFor(code)
+    if (typeof code === 'string') {
+      const existingDocument = context.existingDocument ?? existingDocumentName(error)
+      return messageFor(code, { ...driveContext(error), ...context, existingDocument })
+    }
   }
   return GENERIC_ERROR
 }

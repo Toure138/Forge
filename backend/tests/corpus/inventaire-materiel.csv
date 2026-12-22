@@ -1,0 +1,6 @@
+reference,designation,salle,quantite,etat
+MAT-001,Écran 55 pouces,Salle Atlas,1,en service
+MAT-002,Caméra de visioconférence,Salle Atlas,1,en service
+MAT-003,Tableau blanc mobile,Salle Boréale,2,en service
+MAT-004,Pieuvre de conférence,Salle Cèdre,1,en réparation
+MAT-005,Écran 43 pouces,Salle Dune,1,en service

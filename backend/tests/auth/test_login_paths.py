@@ -11,7 +11,8 @@ from collections.abc import Iterator
 
 from app.auth.google import GoogleOIDCProvider
 from app.main import create_app
-from tests.conftest import BACKEND_DIR, client_for, fake_model, settings_for_tests
+from tests.conftest import BACKEND_DIR, client_for, settings_for_tests
+from tests.fakes.models import fake_models
 
 APP_DIR = BACKEND_DIR / "app"
 _RAW_INSERT = re.compile(r"\binsert\s+into\s+(?:public\.)?\"?sessions\b", re.IGNORECASE)
@@ -166,7 +167,7 @@ def test_no_fake_identity_provider_in_app_package() -> None:
     assert not list(APP_DIR.rglob("*fake*")) and not list(APP_DIR.rglob("*mock*"))
 
     # The running application signs in with Google, and nothing else.
-    app = create_app(fake_model(), settings=settings_for_tests())
+    app = create_app(fake_models(), settings=settings_for_tests())
     with client_for(app):
         assert type(app.state.identity_provider) is GoogleOIDCProvider
 

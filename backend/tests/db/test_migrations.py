@@ -6,6 +6,7 @@ tests keep working once the organization tables are under FORCE ROW LEVEL SECURI
 """
 
 import uuid
+import warnings
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -19,9 +20,28 @@ from alembic.script import ScriptDirectory
 from psycopg import errors, sql
 from psycopg.types.json import Jsonb
 from sqlalchemy import create_engine, pool
+from sqlalchemy.exc import SAWarning
 
 from app.db.tables import metadata
-from tests.conftest import database_url_from_env
+from tests.conftest import connect_test_database, database_url_from_env
+from tests.db.conftest import (
+    CHECKPOINT_TABLES,
+    EMBEDDING_DIMENSION,
+    PERSONAL_TABLES,
+    TwoOrgs,
+    citation,
+    document_row,
+    drive_document_row,
+    drive_id,
+    insert,
+    insert_user,
+    org_row,
+    organization_rules,
+    personal_row,
+    set_context,
+    thread_key,
+    vector_literal,
+)
 
 EXPECTED_TABLES = {
     "users",
@@ -32,8 +52,61 @@ EXPECTED_TABLES = {
     "invitations",
     "conversations",
     "audit_events",
+    # Spec 004 (migration 0004).
+    "knowledge_bases",
+    "knowledge_base_members",
+    "documents",
+    "ingestion_jobs",
+    "chunks",
+    # Spec 004 (migration 0005).
+    "conversation_knowledge_bases",
+    "conversation_messages",
+    "checkpoints",
+    "checkpoint_blobs",
+    "checkpoint_writes",
+    # Spec 006 (migration 0006).
+    "drive_mounts",
+    "drive_items",
+    "drive_connections",
+    "drive_authorization_requests",
+    "drive_access_checks",
+    # Spec 007 (migration 0008).
+    "search_backfill",
 }
+TABLES_ADDED_BY_0008 = {"search_backfill"}
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
+
+
+def test_0009_context_defaults_for_existing_documents_and_jobs(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_worker: psycopg.Connection,
+) -> None:
+    acme = two_orgs.acme
+    alembic_command.downgrade(migrated_db, "0008")
+    try:
+        set_context(pg_worker, org=acme)
+        assert pg_worker.execute("SELECT count(*) FROM documents").fetchone() == (1,)
+        with pytest.raises(errors.UndefinedColumn):
+            pg_worker.execute("SELECT embedding_input_policy FROM documents").fetchone()
+    finally:
+        pg_worker.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+
+    set_context(pg_worker, org=acme)
+    assert pg_worker.execute(
+        "SELECT embedding_input_policy, embedding_context_stale FROM documents"
+    ).fetchall() == [("raw-v1", False)]
+    assert pg_worker.execute("SELECT kind FROM ingestion_jobs").fetchall() == [("content",)]
+    pg_worker.rollback()
+    set_context(pg_worker, org=acme)
+    with pytest.raises(errors.CheckViolation, match="ck_documents_embedding_input_policy"):
+        pg_worker.execute("UPDATE documents SET embedding_input_policy = 'future'")
+    pg_worker.rollback()
+    set_context(pg_worker, org=acme)
+    with pytest.raises(errors.CheckViolation, match="ck_ingestion_jobs_kind"):
+        pg_worker.execute("UPDATE ingestion_jobs SET kind = 'other'")
+    pg_worker.rollback()
 
 
 def public_tables(conn: psycopg.Connection) -> set[str]:
@@ -55,7 +128,7 @@ def base_row(table: str) -> dict[str, Any]:
             "created_at": NOW,
             "last_login_at": NOW,
         },
-        "organizations": {"id": org, "name": "Acme", "created_at": NOW},
+        "organizations": {"id": org, "name": "Acme", "created_at": NOW, **organization_rules()},
         "memberships": {
             "organization_id": org,
             "user_id": user,
@@ -85,6 +158,44 @@ def base_row(table: str) -> dict[str, Any]:
             "outcome": "success",
             "details": Jsonb({}),
         },
+        "knowledge_bases": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "name": "Contrats",
+            "level": "standard",
+            "created_by": user,
+            "created_at": NOW,
+            "updated_at": NOW,
+        },
+        "knowledge_base_members": {
+            "organization_id": org,
+            "knowledge_base_id": uuid.uuid4(),
+            "user_id": user,
+            "role": "owner",
+            "added_as_admin_at": None,
+            "created_at": NOW,
+            "updated_at": NOW,
+        },
+        "documents": document_row(org, user),
+        "ingestion_jobs": org_row("ingestion_jobs", org, user),
+        # Spec 007: a passage carries search terms (a literal here: these rows only probe the
+        # constraints of a TEMP copy; the passages of the tests get theirs from the SQL function).
+        "chunks": org_row("chunks", org, user, search_vector="'preav':1"),
+        **{
+            table: org_row(table, org, user)
+            for table in (
+                "conversation_knowledge_bases",
+                "conversation_messages",
+                "checkpoints",
+                "checkpoint_blobs",
+                "checkpoint_writes",
+                "drive_mounts",
+                "drive_items",
+                "drive_access_checks",
+            )
+        },
+        **{table: personal_row(table, user) for table in PERSONAL_TABLES},
+        "search_backfill": org_row("search_backfill", org, user),
     }
     return rows[table]
 
@@ -198,16 +309,29 @@ def test_upgrade_downgrade_roundtrip(
 
 
 def test_migrations_match_table_definitions(migrated_db: AlembicConfig) -> None:
-    """`app/db/tables.py` (used by the code) and the migrations (the real schema) agree."""
+    """`app/db/tables.py` (used by the code) and the migrations (the real schema) agree.
+
+    SQLAlchemy (2.1) reflects the `NOT VALID` check constraint of 0008 (`ck_chunks_search_vector`)
+    with `dialect_options={"not_valid": True}` and passes that dict to `CheckConstraint` as a
+    keyword it cannot validate (`SAWarning: Can't validate argument 'dialect_options'`): a
+    reflection quirk, not a difference of schema. That warning only is absorbed; any other
+    warning of the comparison fails the test."""
     engine = create_engine(
         database_url_from_env("TEST_DATABASE_OWNER_URL"), poolclass=pool.NullPool
     )
     try:
-        with engine.connect() as conn:
+        with engine.connect() as conn, warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
             diff = compare_metadata(MigrationContext.configure(conn), metadata)
     finally:
         engine.dispose()
     assert diff == []
+    unexpected = [
+        str(w.message)
+        for w in caught
+        if not (issubclass(w.category, SAWarning) and "'dialect_options'" in str(w.message))
+    ]
+    assert unexpected == []
 
 
 @pytest.mark.parametrize("table", sorted(EXPECTED_TABLES))
@@ -224,3 +348,1513 @@ def test_timestamps_have_no_server_default(
         (table,),
     ).fetchall()
     assert defaults == []
+
+
+# --- Spec 003: migration 0003_model_gateway ---------------------------------------------------
+
+# The platform default when spec 003 shipped: rules of the existing organizations and model of the
+# existing conversations (plan « Données et persistance », R6).
+INITIAL_MODEL_ID = "anthropic:claude-opus-5-5"
+
+
+def test_0003_fills_existing_organizations_and_conversations(
+    clean_db: None, migrated_db: AlembicConfig, pg_app: psycopg.Connection
+) -> None:
+    """AC-7 (existing organizations), FR-9, FR-18: rows written at revision 0002 (as forge_app,
+    under their context: FORCE RLS) get the platform default when 0003 runs. The fill is the
+    columns' DEFAULT (DDL), not an UPDATE: RLS is never disabled."""
+    org, conversation = uuid.uuid4(), uuid.uuid4()
+    alembic_command.downgrade(migrated_db, "0002")
+    try:
+        alice = insert_user(pg_app, "Alice")
+        set_context(pg_app, org=org, user=alice)
+        insert(pg_app, "organizations", {"id": org, "name": "Legacy", "created_at": NOW})
+        insert(
+            pg_app,
+            "conversations",
+            {
+                "id": conversation,
+                "organization_id": org,
+                "user_id": alice,
+                "agent_name": "assistant",
+                "created_at": NOW,
+            },
+        )
+        pg_app.commit()  # no lock held by forge_app while the migration runs
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+
+    set_context(pg_app, org=org, user=alice)
+    rules = pg_app.execute("SELECT allowed_model_ids, default_model_id FROM organizations")
+    assert rules.fetchall() == [([INITIAL_MODEL_ID], INITIAL_MODEL_ID)]
+    models = pg_app.execute("SELECT id, model_id FROM conversations").fetchall()
+    assert models == [(conversation, INITIAL_MODEL_ID)]
+    pg_app.rollback()
+
+
+# Rules the database refuses (AC-10, database side): CHECK ck_organizations_model_rules.
+OTHER_MODEL_ID = "google_genai:gemini-3.5-flash"
+INVALID_RULES = {
+    "empty": ([], INITIAL_MODEL_ID),
+    "default_not_allowed": ([OTHER_MODEL_ID], INITIAL_MODEL_ID),
+    "over_50": ([INITIAL_MODEL_ID] + [f"ollama:model-{i}" for i in range(50)], INITIAL_MODEL_ID),
+}
+
+
+def organization(org: uuid.UUID, allowed: list[str], default: str) -> dict[str, Any]:
+    """An `organizations` row with these rules (from 0004 on, with its confidential models)."""
+    return {"id": org, "name": "Acme", "created_at": NOW} | organization_rules(
+        tuple(allowed), default
+    )
+
+
+@pytest.mark.parametrize("case", sorted(INVALID_RULES))
+def test_model_rules_check_constraint(
+    clean_db: None, pg_app: psycopg.Connection, case: str
+) -> None:
+    """Refused by the database itself, as forge_app under the organization's context: on INSERT
+    (a new organization) and on UPDATE (the rules of an existing one)."""
+    allowed, default = INVALID_RULES[case]
+    org = uuid.uuid4()
+
+    set_context(pg_app, org=org)
+    with pytest.raises(errors.CheckViolation, match="ck_organizations_model_rules"):
+        insert(pg_app, "organizations", organization(org, allowed, default))
+    pg_app.rollback()
+
+    set_context(pg_app, org=org)
+    insert(pg_app, "organizations", organization(org, [INITIAL_MODEL_ID], INITIAL_MODEL_ID))
+    pg_app.commit()
+    set_context(pg_app, org=org)
+    with pytest.raises(errors.CheckViolation, match="ck_organizations_model_rules"):
+        pg_app.execute(
+            "UPDATE organizations SET allowed_model_ids = %s, default_model_id = %s",
+            (allowed, default),
+        )
+    pg_app.rollback()
+
+
+@pytest.mark.parametrize(
+    ("allowed", "default"),
+    [
+        pytest.param([INITIAL_MODEL_ID], INITIAL_MODEL_ID, id="one"),
+        pytest.param([INITIAL_MODEL_ID, OTHER_MODEL_ID], OTHER_MODEL_ID, id="default_second"),
+        pytest.param(
+            [INITIAL_MODEL_ID] + [f"ollama:model-{i}" for i in range(49)],
+            INITIAL_MODEL_ID,
+            id="50",
+        ),
+    ],
+)
+def test_model_rules_check_constraint_accepts_valid_rules(
+    clean_db: None, pg_app: psycopg.Connection, allowed: list[str], default: str
+) -> None:
+    """The bounds of the CHECK: 1 to 50 allowed models, the default among them."""
+    org = uuid.uuid4()
+    set_context(pg_app, org=org)
+    insert(pg_app, "organizations", organization(org, allowed, default))
+    row = pg_app.execute("SELECT allowed_model_ids, default_model_id FROM organizations")
+    assert row.fetchall() == [(allowed, default)]
+    pg_app.rollback()
+
+
+def test_audit_accepts_error_outcome_and_agent_target(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """Usage log (FR-29): an agent run is audited with outcome `error` and target `agent`."""
+    audit = TempTable(pg_owner, "audit_events")
+    assert not audit.rejects(Exception, {"outcome": "error"})
+    assert not audit.rejects(
+        Exception, {"action": "agent.run", "target_type": "agent", "target_id": "assistant"}
+    )
+    for outcome in ("success", "denied"):
+        assert not audit.rejects(Exception, {"outcome": outcome})
+    assert audit.rejects(errors.CheckViolation, {"outcome": "failed"})
+    assert audit.rejects(errors.CheckViolation, {"target_type": "model"})
+
+
+# Columns that must be given explicitly from 0003 on (no DEFAULT after the fill of existing rows).
+MODEL_COLUMNS = {
+    ("organizations", "allowed_model_ids"),
+    ("organizations", "default_model_id"),
+    ("conversations", "model_id"),
+    # Spec 004 (0004): filled for the existing rows by the migration, then given by the code.
+    ("organizations", "confidential_model_ids"),
+}
+
+
+def test_rules_and_conversation_model_have_no_default(
+    clean_db: None, pg_owner: psycopg.Connection, pg_app: psycopg.Connection
+) -> None:
+    """FR-9, FR-18: the DEFAULT only filled the rows that existed before 0003. Afterwards, creating
+    an organization without its rules, or a conversation without its model, fails."""
+    defaults = pg_owner.execute(
+        """
+        SELECT table_name, column_name, column_default FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND column_name IN ('allowed_model_ids', 'default_model_id', 'model_id',
+                              'confidential_model_ids')
+        """
+    ).fetchall()
+    assert {(table, column) for table, column, _ in defaults} == MODEL_COLUMNS
+    assert [d for d in defaults if d[2] is not None] == []
+
+    org = uuid.uuid4()
+    alice = insert_user(pg_app, "Alice")
+    pg_app.commit()
+    set_context(pg_app, org=org, user=alice)
+    with pytest.raises(errors.NotNullViolation, match="allowed_model_ids"):
+        insert(pg_app, "organizations", {"id": org, "name": "Acme", "created_at": NOW})
+    pg_app.rollback()
+
+    set_context(pg_app, org=org, user=alice)
+    insert(pg_app, "organizations", organization(org, [INITIAL_MODEL_ID], INITIAL_MODEL_ID))
+    conversation = {
+        "id": uuid.uuid4(),
+        "organization_id": org,
+        "user_id": alice,
+        "agent_name": "assistant",
+        "created_at": NOW,
+    }
+    with pytest.raises(errors.NotNullViolation, match="model_id"):
+        insert(pg_app, "conversations", conversation)
+    pg_app.rollback()
+
+
+# --- Spec 004: migration 0004_knowledge_bases (1/4: bases and their members) -----------------
+
+# Each case: the TEMP table, accepted values, refused values (CHECK constraints).
+KNOWLEDGE_BASE_CHECKS: dict[str, tuple[str, str, list[object], list[object]]] = {
+    "level": ("knowledge_bases", "level", ["standard", "confidential"], ["secret", "Standard", ""]),
+    "name_length": (
+        "knowledge_bases",
+        "name",
+        ["x", "x" * 100, "Contrats"],
+        ["", "   ", "x" * 101],
+    ),
+    "role": (
+        "knowledge_base_members",
+        "role",
+        ["owner", "editor", "reader"],
+        ["admin", "member", "Owner", "writer"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(KNOWLEDGE_BASE_CHECKS))
+def test_knowledge_base_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection, case: str
+) -> None:
+    """FR-1: no uniqueness of the name; the level and the base roles are closed lists."""
+    table, column, accepted, refused = KNOWLEDGE_BASE_CHECKS[case]
+    temp = TempTable(pg_owner, table)
+    for value in accepted:
+        assert not temp.rejects(Exception, {column: value}), repr(value)
+    for value in refused:
+        assert temp.rejects(errors.CheckViolation, {column: value}), repr(value)
+    if case == "name_length":
+        # FR-1, AC-3: two bases of one organization may have the same name.
+        org = uuid.uuid4()
+        same_name = {"organization_id": org, "name": "Contrats"}
+        assert not temp.rejects(Exception, same_name, same_name | {"id": uuid.uuid4()})
+
+
+def test_member_must_belong_to_organization(clean_db: None, pg_app: psycopg.Connection) -> None:
+    """FR-6 (database side): a member of a base is a member of the base's organization
+    (composite FK to `memberships`), and a member row cannot point at another organization's
+    base (composite FK to `knowledge_bases`)."""
+    acme, globex = uuid.uuid4(), uuid.uuid4()
+    alice, gina, outsider = (insert_user(pg_app, n) for n in ("Alice", "Gina", "Olivia"))
+    pg_app.commit()
+    bases: dict[uuid.UUID, uuid.UUID] = {}
+    for org, owner in ((acme, alice), (globex, gina)):
+        set_context(pg_app, org=org, user=owner)
+        insert(pg_app, "organizations", org_row("organizations", org, owner))
+        insert(pg_app, "memberships", org_row("memberships", org, owner))
+        base = org_row("knowledge_bases", org, owner)
+        bases[org] = base["id"]
+        insert(pg_app, "knowledge_bases", base)
+        pg_app.commit()
+
+    def add_member(user: uuid.UUID, base: uuid.UUID) -> None:
+        set_context(pg_app, org=acme, user=alice)
+        row = org_row("knowledge_base_members", acme, user, knowledge_base_id=base, role="reader")
+        insert(pg_app, "knowledge_base_members", row)
+
+    # Olivia belongs to no organization, Gina to Globex only: both refused in Acme's base.
+    for user in (outsider, gina):
+        with pytest.raises(errors.ForeignKeyViolation, match="memberships"):
+            add_member(user, bases[acme])
+        pg_app.rollback()
+    # Alice (Acme) into Globex's base, under Acme's organization id: refused.
+    with pytest.raises(errors.ForeignKeyViolation, match="knowledge_bases"):
+        add_member(alice, bases[globex])
+    pg_app.rollback()
+
+    add_member(alice, bases[acme])
+    pg_app.commit()
+    set_context(pg_app, org=acme, user=alice)
+    members = pg_app.execute("SELECT knowledge_base_id, user_id FROM knowledge_base_members")
+    assert members.fetchall() == [(bases[acme], alice)]
+    pg_app.rollback()
+
+
+def test_audit_accepts_knowledge_base_and_document_targets(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    audit = TempTable(pg_owner, "audit_events")
+    for target in ("knowledge_base", "document"):
+        assert not audit.rejects(
+            Exception, {"action": "knowledge_base.created", "target_type": target}
+        ), target
+    for target in ("organization", "member", "invitation", "agent", None):
+        assert not audit.rejects(Exception, {"target_type": target}), target
+    assert audit.rejects(errors.CheckViolation, {"target_type": "chunk"})
+
+
+def test_0004_downgrade_keeps_audit_of_knowledge_bases(
+    clean_db: None, migrated_db: AlembicConfig, pg_app: psycopg.Connection
+) -> None:
+    """Rows written since 0004 (target `knowledge_base`) do not block the downgrade: the
+    constraint of 0003 comes back NOT VALID (enforced on new rows only), as 0003's downgrade."""
+    org, alice = uuid.uuid4(), insert_user(pg_app, "Alice")
+    set_context(pg_app, org=org, user=alice)
+    insert(pg_app, "organizations", org_row("organizations", org, alice))
+    audit = org_row("audit_events", org, alice, target_type="knowledge_base", target_id="kb")
+    insert(pg_app, "audit_events", audit)
+    pg_app.commit()
+
+    alembic_command.downgrade(migrated_db, "0003")
+    try:
+        set_context(pg_app, org=org, user=alice)
+        assert pg_app.execute("SELECT target_type FROM audit_events").fetchall() == [
+            ("knowledge_base",)
+        ]
+        with pytest.raises(errors.CheckViolation, match="ck_audit_events_target_type"):
+            insert(pg_app, "audit_events", audit)
+    finally:
+        pg_app.rollback()  # no lock held by forge_app while the migration runs
+        alembic_command.upgrade(migrated_db, "head")
+
+
+# --- Spec 004: migration 0004 (2/4: models permitted for confidential bases) -----------------
+
+LOCAL_MODEL_ID = "ollama:qwen3:1.7b"
+
+
+def test_0004_confidential_defaults_for_existing_orgs(
+    clean_db: None,
+    migrated_db: AlembicConfig,
+    pg_app: psycopg.Connection,
+    pg_owner: psycopg.Connection,
+) -> None:
+    """AC-63 (existing organizations), FR-53: organizations created at revision 0003 get, as
+    models permitted for confidential bases, their allowed models whose data stay on the platform
+    (the local `ollama:` ones, in their order), and nothing else (not Claude)."""
+    mixed, external = uuid.uuid4(), uuid.uuid4()
+    rules = {
+        mixed: [INITIAL_MODEL_ID, LOCAL_MODEL_ID, OTHER_MODEL_ID, "ollama:other-local"],
+        external: [INITIAL_MODEL_ID, OTHER_MODEL_ID],
+    }
+    alembic_command.downgrade(migrated_db, "0003")
+    try:
+        alice = insert_user(pg_app, "Alice")
+        pg_app.commit()
+        for org, allowed in rules.items():
+            set_context(pg_app, org=org, user=alice)
+            # The columns of revision 0003 only.
+            row = {
+                "id": org,
+                "name": "Legacy",
+                "created_at": NOW,
+                "allowed_model_ids": allowed,
+                "default_model_id": INITIAL_MODEL_ID,
+            }
+            insert(pg_app, "organizations", row)
+            pg_app.commit()  # no lock held by forge_app while the migration runs
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+
+    expected = {mixed: [LOCAL_MODEL_ID, "ollama:other-local"], external: []}
+    for org, confidential in expected.items():
+        set_context(pg_app, org=org, user=alice)
+        rows = pg_app.execute("SELECT allowed_model_ids, confidential_model_ids FROM organizations")
+        assert rows.fetchall() == [(rules[org], confidential)]
+        pg_app.rollback()
+    # The fill lifted FORCE ROW LEVEL SECURITY inside the migration's transaction only.
+    forced = pg_owner.execute(
+        "SELECT relrowsecurity, relforcerowsecurity FROM pg_class "
+        "WHERE oid = 'organizations'::regclass"
+    ).fetchone()
+    assert forced == (True, True)
+
+
+CONFIDENTIAL_CHECK = "ck_organizations_confidential_models"
+
+
+def test_confidential_ids_must_be_subset_of_allowed(
+    clean_db: None, pg_app: psycopg.Connection
+) -> None:
+    """The database itself refuses a model permitted for confidential bases that is not allowed,
+    on INSERT and on UPDATE (either column), and a missing list. Any subset is accepted, the empty
+    list and an external model included (an Admin may permit Claude, AC-67)."""
+    org = uuid.uuid4()
+    both = [INITIAL_MODEL_ID, LOCAL_MODEL_ID]
+
+    set_context(pg_app, org=org)
+    refused = organization(org, [INITIAL_MODEL_ID], INITIAL_MODEL_ID)
+    with pytest.raises(errors.CheckViolation, match=CONFIDENTIAL_CHECK):
+        insert(pg_app, "organizations", refused | {"confidential_model_ids": [LOCAL_MODEL_ID]})
+    pg_app.rollback()
+
+    set_context(pg_app, org=org)
+    with pytest.raises(errors.NotNullViolation, match="confidential_model_ids"):
+        insert(pg_app, "organizations", refused | {"confidential_model_ids": None})
+    pg_app.rollback()
+
+    for confidential in ([], [LOCAL_MODEL_ID], [INITIAL_MODEL_ID], both):
+        set_context(pg_app, org=org)
+        row = organization(org, both, INITIAL_MODEL_ID) | {"confidential_model_ids": confidential}
+        insert(pg_app, "organizations", row)
+        stored = pg_app.execute("SELECT confidential_model_ids FROM organizations").fetchall()
+        assert stored == [(confidential,)]
+        pg_app.rollback()
+
+    set_context(pg_app, org=org)
+    row = organization(org, both, INITIAL_MODEL_ID) | {"confidential_model_ids": [LOCAL_MODEL_ID]}
+    insert(pg_app, "organizations", row)
+    pg_app.commit()
+    refusals: tuple[tuple[str, tuple[object, ...], type[Exception], str], ...] = (
+        (
+            "UPDATE organizations SET confidential_model_ids = %s",
+            ([OTHER_MODEL_ID],),
+            errors.CheckViolation,
+            CONFIDENTIAL_CHECK,
+        ),
+        # The local model leaves the allowed list but stays permitted: refused.
+        (
+            "UPDATE organizations SET allowed_model_ids = %s",
+            ([INITIAL_MODEL_ID],),
+            errors.CheckViolation,
+            CONFIDENTIAL_CHECK,
+        ),
+        (
+            "UPDATE organizations SET confidential_model_ids = NULL",
+            (),
+            errors.NotNullViolation,
+            "confidential_model_ids",
+        ),
+    )
+    for statement, params, error, message in refusals:
+        set_context(pg_app, org=org)
+        with pytest.raises(error, match=message):
+            pg_app.execute(statement, params)
+        pg_app.rollback()
+
+
+# --- Spec 004: migration 0004 (3/4: documents and ingestion jobs) ----------------------------
+
+MEDIA_TYPES = ("pdf", "docx", "pptx", "xlsx", "png", "jpeg", "tiff", "txt", "md", "csv", "html")
+ERROR_REASONS = (
+    "password_protected",
+    "unreadable",
+    "no_text",
+    "too_long",
+    "dangerous_content",
+    "timeout",
+    "internal_error",
+)
+# Each case: rows accepted, rows refused by a CHECK (schema `documents.py` of the plan, FR-28).
+DOCUMENT_CHECKS: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {
+    "status": (
+        [{"status": s} for s in ("pending", "processing", "indexed")]
+        + [{"status": "error", "error_reason": "unreadable"}],
+        [{"status": s} for s in ("done", "Pending", "")],
+    ),
+    # A closed reason, given exactly when the document is in error.
+    "error_reason": (
+        [{"status": "error", "error_reason": reason} for reason in ERROR_REASONS],
+        [
+            {"status": "error", "error_reason": None},
+            {"status": "pending", "error_reason": "unreadable"},
+            {"status": "indexed", "error_reason": "internal_error"},
+            {"status": "error", "error_reason": "virus"},
+        ],
+    ),
+    "media_type": (
+        [{"media_type": m} for m in MEDIA_TYPES],
+        [{"media_type": m} for m in ("zip", "doc", "exe", "jpg", "PDF", "")],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(DOCUMENT_CHECKS))
+def test_document_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection, case: str
+) -> None:
+    accepted, refused = DOCUMENT_CHECKS[case]
+    documents = TempTable(pg_owner, "documents")
+    for row in accepted:
+        assert not documents.rejects(Exception, row), row
+    for row in refused:
+        assert documents.rejects(errors.CheckViolation, row), row
+
+
+def test_document_unique_name_and_content_per_base_only(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """FR-21, AC-28: in one base, no two documents with the same name key or the same content;
+    in two bases (even of the same organization), both are accepted."""
+    documents = TempTable(pg_owner, "documents")
+    org, base, other_base = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    sha = "a" * 64
+    first = {"organization_id": org, "knowledge_base_id": base, "name_key": "contrat.pdf"}
+    same_name = first | {"id": uuid.uuid4(), "name_key": "contrat.pdf"}
+    same_content = {"organization_id": org, "knowledge_base_id": base, "sha256": sha}
+
+    assert documents.rejects(errors.UniqueViolation, first, same_name)
+    assert documents.rejects(
+        errors.UniqueViolation, same_content, same_content | {"id": uuid.uuid4()}
+    )
+    elsewhere = {"knowledge_base_id": other_base, "id": uuid.uuid4()}
+    assert not documents.rejects(
+        Exception, first | {"sha256": sha}, first | elsewhere | {"sha256": sha}
+    )
+
+
+def test_ingestion_job_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """One job per document; a lease has both its token and its expiry, or neither."""
+    jobs = TempTable(pg_owner, "ingestion_jobs")
+    document = {"document_id": uuid.uuid4()}
+    assert jobs.rejects(errors.UniqueViolation, document, document | {"id": uuid.uuid4()})
+    leased = {"lease_token": uuid.uuid4(), "lease_expires_at": NOW, "attempts": 1}
+    assert not jobs.rejects(Exception, leased)
+    for bad in (
+        {"lease_token": uuid.uuid4(), "lease_expires_at": None},
+        {"lease_token": None, "lease_expires_at": NOW},
+        {"attempts": -1},
+    ):
+        assert jobs.rejects(errors.CheckViolation, bad), bad
+
+
+# --- Spec 004: migration 0004 (4/4: passages and vectors) ------------------------------------
+
+
+def test_chunks_vector_dimension_and_unique_ordinal(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """P9, FR-32: a passage carries a vector of exactly the model's dimension (1 024, bge-m3)
+    and its model; a document has one passage per ordinal (a re-indexing never duplicates)."""
+    chunks = TempTable(pg_owner, "chunks")
+    assert not chunks.rejects(Exception, {"embedding": vector_literal(5)})
+    for dimension in (EMBEDDING_DIMENSION - 1, EMBEDDING_DIMENSION + 1, 3):
+        bad = {"embedding": vector_literal(dimension=dimension)}
+        assert chunks.rejects(errors.DataException, bad), dimension
+    for missing in ("embedding", "embedding_model", "text", "heading_path"):
+        assert chunks.rejects(errors.NotNullViolation, {missing: None}), missing
+
+    document = uuid.uuid4()
+    first = {"document_id": document, "ordinal": 0}
+    assert chunks.rejects(errors.UniqueViolation, first, first | {"id": uuid.uuid4()})
+    assert not chunks.rejects(
+        Exception,
+        first,
+        first | {"id": uuid.uuid4(), "ordinal": 1},
+        first | {"id": uuid.uuid4(), "document_id": uuid.uuid4()},
+    )
+
+
+# Each case: rows accepted, rows refused by a CHECK (address of a passage, plan « Découpage »).
+CHUNK_CHECKS: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {
+    "location_kind": (
+        [{"location_kind": k} for k in ("page", "slide", "sheet")]
+        + [{"location_kind": "none", "page_start": None, "page_end": None}],
+        [{"location_kind": k} for k in ("paragraph", "Page", "")],
+    ),
+    "pages": (
+        [
+            {"page_start": 1, "page_end": 1},
+            {"page_start": 2, "page_end": 5},
+            {"page_start": None, "page_end": None},
+        ],
+        [
+            {"page_start": 0, "page_end": 1},
+            {"page_start": 3, "page_end": 2},
+            {"page_start": 1, "page_end": None},
+            {"page_start": None, "page_end": 1},
+        ],
+    ),
+    "counters": (
+        [{"ordinal": 0, "token_count": 0}, {"ordinal": 7, "token_count": 400}],
+        [{"ordinal": -1}, {"token_count": -1}],
+    ),
+    "text": ([{"text": "x"}], [{"text": ""}]),
+    # Spec 007 (migration 0008): no new passage without search terms.
+    "search_vector": ([{"search_vector": "'contrat':1 'ctr-2024-118'"}], [{"search_vector": None}]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CHUNK_CHECKS))
+def test_chunk_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection, case: str
+) -> None:
+    accepted, refused = CHUNK_CHECKS[case]
+    chunks = TempTable(pg_owner, "chunks")
+    for row in accepted:
+        assert not chunks.rejects(Exception, row), row
+    for row in refused:
+        assert chunks.rejects(errors.CheckViolation, row), row
+
+
+def test_hnsw_cosine_index_exists(
+    clean_db: None, pg_owner: psycopg.Connection, pg_app: psycopg.Connection
+) -> None:
+    """P9: an HNSW index on the embedding with the cosine operator class (the search orders by
+    `<=>`), and the (organization, base) index of the filtered search; the cosine order can use
+    the HNSW index."""
+    indexes = pg_owner.execute(
+        """
+        SELECT c.relname, am.amname, array_agg(a.attname ORDER BY k.n),
+               array_agg(opc.opcname ORDER BY k.n)
+        FROM pg_index i
+        JOIN pg_class c ON c.oid = i.indexrelid
+        JOIN pg_am am ON am.oid = c.relam
+        CROSS JOIN LATERAL unnest(i.indkey, i.indclass) WITH ORDINALITY AS k(attnum, opclass, n)
+        JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+        JOIN pg_opclass opc ON opc.oid = k.opclass
+        WHERE i.indrelid = 'chunks'::regclass AND NOT i.indisprimary AND NOT i.indisunique
+        GROUP BY c.relname, am.amname
+        """
+    ).fetchall()
+    assert sorted((name, am, columns) for name, am, columns, _ in indexes) == [
+        ("ix_chunks_embedding", "hnsw", ["embedding"]),
+        (
+            "ix_chunks_organization_id_knowledge_base_id",
+            "btree",
+            ["organization_id", "knowledge_base_id"],
+        ),
+        # Spec 007 (migration 0008): the search terms, and the passages still without them.
+        ("ix_chunks_search_pending", "btree", ["organization_id"]),
+        ("ix_chunks_search_vector", "gin", ["search_vector"]),
+    ]
+    assert {name: ops for name, _, _, ops in indexes}["ix_chunks_embedding"] == [
+        "vector_cosine_ops"
+    ]
+
+    # The cosine order of the search (`<=>`) can be served by the HNSW index (forge_app, under
+    # its context; the other plans disabled for the check, as in the T002 spike: at small scale
+    # Postgres prefers an exact scan and a sort, « Note après T002 »).
+    set_context(pg_app, org=uuid.uuid4(), user=uuid.uuid4())
+    for setting in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
+        pg_app.execute(f"SET LOCAL {setting} = off")
+    plan = pg_app.execute(
+        "EXPLAIN SELECT id FROM chunks ORDER BY embedding <=> %s::vector LIMIT 8",
+        (vector_literal(),),
+    ).fetchall()
+    pg_app.rollback()
+    assert any("ix_chunks_embedding" in line for (line,) in plan), plan
+
+
+# --- Spec 004: migration 0005_conversation_persistence ----------------------------------------
+
+
+def migration_module(config: AlembicConfig, revision: str) -> Any:
+    script = ScriptDirectory.from_config(config).get_revision(revision)
+    assert script is not None
+    return script.module
+
+
+def normalized(ddl: str) -> str:
+    return " ".join(ddl.split())
+
+
+def table_columns(conn: psycopg.Connection, schema: str, table: str) -> dict[str, tuple[Any, ...]]:
+    rows = conn.execute(
+        """
+        SELECT column_name, data_type, is_nullable, column_default, is_generated
+        FROM information_schema.columns WHERE table_schema = %s AND table_name = %s
+        """,
+        (schema, table),
+    ).fetchall()
+    return {row[0]: row[1:] for row in rows}
+
+
+def table_indexes(conn: psycopg.Connection, schema: str, table: str) -> set[str]:
+    rows = conn.execute(
+        "SELECT indexdef FROM pg_indexes WHERE schemaname = %s AND tablename = %s",
+        (schema, table),
+    ).fetchall()
+    return {row[0].replace(f"{schema}.", "") for row in rows}
+
+
+def test_checkpoint_schema_matches_library_migrations(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """P17: the checkpoint tables are the library's (`AsyncPostgresSaver.MIGRATIONS`, copied entry
+    by entry without CONCURRENTLY, the first one excepted), plus the two generated columns. A new
+    version of langgraph-checkpoint-postgres that adds a migration fails here: a new revision of
+    ours must copy it."""
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+    library = AsyncPostgresSaver.MIGRATIONS
+    ours = migration_module(migrated_db, "0005").CHECKPOINT_MIGRATIONS
+    assert len(ours) == len(library) == 10
+    assert ours[0] is None and "checkpoint_migrations" in library[0]
+    for index, (copied, original) in enumerate(zip(ours[1:], library[1:], strict=True), start=1):
+        assert copied is not None, index
+        assert normalized(copied) == normalized(original.replace(" CONCURRENTLY", "")), index
+
+    # The library's tables, created by its own migrations in a scratch schema (rolled back).
+    with pg_owner.transaction(force_rollback=True):
+        pg_owner.execute("CREATE SCHEMA checkpoint_probe")
+        pg_owner.execute("SET LOCAL search_path = checkpoint_probe")
+        for ddl in library:
+            pg_owner.execute(ddl.replace(" CONCURRENTLY", ""))
+        for table in CHECKPOINT_TABLES:
+            theirs = table_columns(pg_owner, "checkpoint_probe", table)
+            mine = table_columns(pg_owner, "public", table)
+            generated = {column: mine.pop(column) for column in ("organization_id", "user_id")}
+            assert mine == theirs, table
+            assert generated == dict.fromkeys(
+                ("organization_id", "user_id"), ("uuid", "NO", None, "ALWAYS")
+            )
+            assert table_indexes(pg_owner, "public", table) == table_indexes(
+                pg_owner, "checkpoint_probe", table
+            ), table
+    pg_owner.rollback()
+    assert "checkpoint_migrations" not in public_tables(pg_owner)
+
+
+ACME, ALICE, CONVERSATION = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+MALFORMED_KEYS = {
+    "not_a_key": "not-a-key",
+    "two_parts": f"{ACME}/{ALICE}",
+    "four_parts": f"{ACME}/{ALICE}/{CONVERSATION}/extra",
+    "not_uuid": f"{ACME}/{ALICE}/conversation",
+    "uppercase": f"{ACME}/{ALICE}/{str(CONVERSATION).upper()}",
+    "spaces": f" {ACME}/{ALICE}/{CONVERSATION}",
+    "empty": "",
+}
+
+
+@pytest.mark.parametrize("table", CHECKPOINT_TABLES)
+def test_checkpoint_key_must_be_org_user_conversation(
+    clean_db: None, pg_app: psycopg.Connection, table: str
+) -> None:
+    """P17, FR-64: the organization and the user of a checkpoint row are derived from its key;
+    a key that is not `org/user/conversation` (three canonical UUIDs) is refused, and neither
+    column can be written directly."""
+    for case, key in MALFORMED_KEYS.items():
+        set_context(pg_app, org=ACME, user=ALICE)
+        with pytest.raises(
+            (errors.CheckViolation, errors.InvalidTextRepresentation, errors.InsufficientPrivilege)
+        ):
+            insert(pg_app, table, org_row(table, ACME, ALICE, thread_id=key))
+        pg_app.rollback()
+        assert case
+
+    for column in ("organization_id", "user_id"):
+        set_context(pg_app, org=ACME, user=ALICE)
+        with pytest.raises(errors.GeneratedAlways):
+            insert(pg_app, table, org_row(table, ACME, ALICE) | {column: ACME})
+        pg_app.rollback()
+
+    set_context(pg_app, org=ACME, user=ALICE)
+    insert(
+        pg_app, table, org_row(table, ACME, ALICE, thread_id=thread_key(ACME, ALICE, CONVERSATION))
+    )
+    query = sql.SQL("SELECT organization_id, user_id FROM {}").format(sql.Identifier(table))
+    assert pg_app.execute(query).fetchall() == [(ACME, ALICE)]
+    pg_app.rollback()
+
+
+def test_malformed_keys_are_refused_by_the_check_itself(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """The CHECK on the key's form, alone (TEMP copy: no RLS): keys whose segments cast to UUIDs
+    but are not canonical, or that carry a fourth segment, are refused too (a non-UUID segment
+    already fails the generated columns' cast)."""
+    for table in CHECKPOINT_TABLES:
+        temp = TempTable(pg_owner, table)
+        assert not temp.rejects(Exception, {"thread_id": thread_key(ACME, ALICE, CONVERSATION)})
+        for case in ("four_parts", "uppercase"):
+            bad = {"thread_id": MALFORMED_KEYS[case]}
+            assert temp.rejects(errors.CheckViolation, bad), (table, case)
+
+
+# Each case: citations accepted, citations refused (references only, FR-62, AC-44, AC-62).
+CITATION_CASES: tuple[list[Any], list[Any]] = (
+    [[], [citation()], [citation(), citation(n=2)], [citation(address={"location_kind": "none"})]],
+    [
+        [citation(text="Le préavis de résiliation est de trois mois.")],
+        [citation(document_name="Contrat Dupont.pdf")],
+        [citation(), citation(n=2, text="passage")],
+        [citation(address={"location_kind": "page", "text": "passage"})],
+        [citation(address="p. 3")],
+        [citation(address=[{"location_kind": "page"}])],
+        [citation(address=[{"text": "passage"}])],
+        ["Le préavis de résiliation est de trois mois."],
+        [[citation()]],
+        {"n": 1},
+        "citations",
+    ],
+)
+
+
+def test_conversation_messages_citations_reject_other_keys(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    messages = TempTable(pg_owner, "conversation_messages")
+    accepted, refused = CITATION_CASES
+    for citations in accepted:
+        assert not messages.rejects(Exception, {"citations": Jsonb(citations)}), citations
+    for citations in refused:
+        assert messages.rejects(errors.CheckViolation, {"citations": Jsonb(citations)}), citations
+
+
+MESSAGE_CHECKS: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {
+    "role_and_outcome": (
+        [{"role": "user", "outcome": None, "citations": Jsonb([])}]
+        + [
+            {"role": "assistant", "outcome": o}
+            for o in ("answered", "not_found", "no_source", "no_documents")
+        ],
+        [
+            {"role": "system"},
+            {"role": "assistant", "outcome": None},
+            {"role": "assistant", "outcome": "maybe"},
+            {"role": "user", "outcome": "answered", "citations": Jsonb([])},
+            {"role": "user", "outcome": None},  # a question carries no citation
+        ],
+    ),
+    "partial_access": (
+        [{"partial_access": None}, {"partial_access": Jsonb({"readable": 1, "total": 2})}],
+        [
+            {"partial_access": Jsonb({"readable": 1, "names": ["RH"]})},
+            {"partial_access": Jsonb([1, 2])},
+        ],
+    ),
+    "seq": ([{"seq": 0}, {"seq": 41}], [{"seq": -1}]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(MESSAGE_CHECKS))
+def test_conversation_message_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection, case: str
+) -> None:
+    accepted, refused = MESSAGE_CHECKS[case]
+    messages = TempTable(pg_owner, "conversation_messages")
+    for row in accepted:
+        assert not messages.rejects(Exception, row), row
+    for row in refused:
+        assert messages.rejects(errors.CheckViolation, row), row
+    if case == "seq":
+        conversation = {"conversation_id": uuid.uuid4(), "seq": 3}
+        assert messages.rejects(
+            errors.UniqueViolation, conversation, conversation | {"id": uuid.uuid4()}
+        )
+
+
+def test_conversation_rows_belong_to_the_conversation_owner(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection
+) -> None:
+    """A conversation's bases and messages carry its organization and its owner (composite FK
+    to `conversations`): another user of the organization cannot attach rows to Alice's
+    conversation, even in their own name."""
+    acme, bob = two_orgs.acme, insert_user(pg_app, "Bob")
+    pg_app.commit()
+    for table in ("conversation_knowledge_bases", "conversation_messages"):
+        row = org_row(table, acme, bob, conversation_id=two_orgs.acme_conversation, seq=5)
+        if table == "conversation_knowledge_bases":
+            del row["seq"]
+        set_context(pg_app, org=acme, user=bob)
+        with pytest.raises(errors.ForeignKeyViolation, match="conversations"):
+            insert(pg_app, table, row)
+        pg_app.rollback()
+
+
+# --- Spec 006: migration 0006_drive_connector (1/4: mounts and the mirror of their folders) ----
+
+# Identifiers that come from Drive are untrusted: the `DriveId` form only (plan P13, ADR-0007).
+DRIVE_IDS_ACCEPTED = ["a" * 10, "A" * 128, "1AbC-_9xYz", drive_id()]
+DRIVE_IDS_REFUSED = [
+    "a" * 9,
+    "a" * 129,
+    "",
+    "abc/def/ghij",
+    "abc def ghij",
+    "abcdefghij'",
+    "é" * 12,
+]
+SUSPENSION_REASONS = (
+    "holder_connection_unusable",
+    "holder_not_editor",
+    "holder_left_organization",
+    "holder_lost_folder_access",
+)
+SKIP_REASONS = ("unsupported_format", "file_type_mismatch", "file_too_large", "export_failed")
+
+
+def suspended(reason: str = "holder_not_editor") -> dict[str, Any]:
+    return {
+        "state": "suspended",
+        "suspension_reason": reason,
+        "suspended_at": NOW,
+        "purge_at": NOW + timedelta(days=30),
+    }
+
+
+# Each case: the TEMP table, rows accepted, rows refused by a CHECK.
+DRIVE_CHECKS: dict[str, tuple[str, list[dict[str, Any]], list[dict[str, Any]]]] = {
+    "mount_folder_id": (
+        "drive_mounts",
+        [{"folder_id": value} for value in DRIVE_IDS_ACCEPTED],
+        [{"folder_id": value} for value in DRIVE_IDS_REFUSED],
+    ),
+    "mount_drive_id": (
+        "drive_mounts",
+        [{"drive_id": value} for value in [None, *DRIVE_IDS_ACCEPTED]],
+        [{"drive_id": value} for value in DRIVE_IDS_REFUSED],
+    ),
+    # A reason and a purge date if and only if suspended (FR-17, Q2); a closed reason.
+    "mount_state": (
+        "drive_mounts",
+        [{"state": "active"}, *(suspended(reason) for reason in SUSPENSION_REASONS)],
+        [
+            {"state": "paused"},
+            {"state": "Active"},
+            suspended("holder_gone"),
+            suspended() | {"suspension_reason": None},
+            suspended() | {"purge_at": None},
+            suspended() | {"suspended_at": None},
+            {"suspension_reason": "holder_not_editor"},
+            {"purge_at": NOW},
+            {"suspended_at": NOW},
+        ],
+    ),
+    # A lease has both its token and its expiry, or neither.
+    "mount_lease": (
+        "drive_mounts",
+        [
+            {"sync_lease_token": None, "sync_lease_expires_at": None},
+            {"sync_lease_token": uuid.uuid4(), "sync_lease_expires_at": NOW},
+        ],
+        [
+            {"sync_lease_token": uuid.uuid4(), "sync_lease_expires_at": None},
+            {"sync_lease_token": None, "sync_lease_expires_at": NOW},
+        ],
+    ),
+    "mount_counters": (
+        "drive_mounts",
+        [{"limit_reached": value} for value in (None, "files", "depth")]
+        + [{"delay_count": 3, "reconcile_generation": 7}],
+        [
+            {"limit_reached": "size"},
+            {"delay_count": -1},
+            {"reconcile_generation": -1},
+            {"folder_name": "x" * 256},
+        ],
+    ),
+    "item_file_id": (
+        "drive_items",
+        [{"file_id": value} for value in DRIVE_IDS_ACCEPTED]
+        + [{"parent_file_id": value} for value in [None, *DRIVE_IDS_ACCEPTED]],
+        [{"file_id": value} for value in DRIVE_IDS_REFUSED]
+        + [{"parent_file_id": value} for value in DRIVE_IDS_REFUSED],
+    ),
+    # A closed reason, for a file only (a folder is listed or not, never « ignored »).
+    "item_kind_and_skip": (
+        "drive_items",
+        [{"kind": "folder", "listed": True, "size_bytes": None}, {"kind": "file"}]
+        + [{"skip_reason": reason} for reason in SKIP_REASONS],
+        [
+            {"kind": "shortcut"},
+            {"kind": "File"},
+            {"skip_reason": "too_big"},
+            {"kind": "folder", "skip_reason": "unsupported_format"},
+        ],
+    ),
+    "item_counters": (
+        "drive_items",
+        [{"depth": 0}, {"depth": 20}, {"size_bytes": 0}, {"seen_generation": 0}],
+        [{"depth": -1}, {"size_bytes": -1}, {"seen_generation": -1}],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(DRIVE_CHECKS))
+def test_drive_mount_and_item_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection, case: str
+) -> None:
+    """P5, P6: identifiers of the `DriveId` form, closed states and reasons, a reason and a purge
+    date if and only if suspended, a coherent lease, no negative counter."""
+    table, accepted, refused = DRIVE_CHECKS[case]
+    temp = TempTable(pg_owner, table)
+    for row in accepted:
+        assert not temp.rejects(Exception, row), row
+    for row in refused:
+        assert temp.rejects(errors.CheckViolation, row), row
+
+
+def test_drive_mount_and_item_uniqueness(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """A folder is mounted once per base (`UNIQUE (knowledge_base_id, folder_id)`), and may be on
+    two bases; a Drive file is one item per mount (`UNIQUE (mount_id, file_id)`, FR-22), and may
+    be in two mounts."""
+    mounts = TempTable(pg_owner, "drive_mounts")
+    base, folder = uuid.uuid4(), drive_id("d")
+    first = {"knowledge_base_id": base, "folder_id": folder}
+    assert mounts.rejects(errors.UniqueViolation, first, first | {"id": uuid.uuid4()})
+    elsewhere = {"knowledge_base_id": uuid.uuid4(), "folder_id": folder, "id": uuid.uuid4()}
+    assert not mounts.rejects(Exception, first, elsewhere)
+
+    items = TempTable(pg_owner, "drive_items")
+    mount, file = uuid.uuid4(), drive_id()
+    item = {"mount_id": mount, "file_id": file}
+    assert items.rejects(errors.UniqueViolation, item, item | {"id": uuid.uuid4()})
+    other_mount = {"mount_id": uuid.uuid4(), "file_id": file, "id": uuid.uuid4()}
+    assert not items.rejects(Exception, item, other_mount)
+
+
+def test_drive_mounts_and_items_follow_their_base(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection
+) -> None:
+    """Composite foreign keys: a mount is in its base's organization, an item in its mount's
+    (even under the right organization id, another organization's base or mount is refused);
+    deleting a base deletes its mounts and their items (CASCADE), nothing of Globex."""
+    acme = two_orgs.acme
+    mount = org_row("drive_mounts", acme, two_orgs.alice, knowledge_base_id=two_orgs.globex_kb)
+    set_context(pg_app, org=acme, user=two_orgs.alice)
+    with pytest.raises(errors.ForeignKeyViolation, match="knowledge_bases"):
+        insert(pg_app, "drive_mounts", mount)
+    pg_app.rollback()
+
+    item = org_row("drive_items", acme, two_orgs.alice, mount_id=two_orgs.globex_mount)
+    set_context(pg_worker, org=acme)
+    with pytest.raises(errors.ForeignKeyViolation, match="drive_mounts"):
+        insert(pg_worker, "drive_items", item)
+    pg_worker.rollback()
+
+    set_context(pg_app, org=acme, user=two_orgs.alice)
+    pg_app.execute("DELETE FROM knowledge_bases WHERE id = %s", (two_orgs.acme_kb,))
+    assert pg_app.execute("SELECT id FROM drive_mounts").fetchall() == []
+    assert pg_app.execute("SELECT id FROM drive_items").fetchall() == []
+    pg_app.commit()
+
+    set_context(pg_app, org=two_orgs.globex, user=two_orgs.gina)
+    assert pg_app.execute("SELECT id FROM drive_mounts").fetchall() == [(two_orgs.globex_mount,)]
+    assert pg_app.execute("SELECT id FROM drive_items").fetchall() == [(two_orgs.globex_item,)]
+    pg_app.rollback()
+
+
+def test_audit_target_type_accepts_drive_mount(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """Plan « Journaux »: the audit entries of a mount (`drive_mount.*`) target it."""
+    audit = TempTable(pg_owner, "audit_events")
+    assert not audit.rejects(
+        Exception, {"action": "drive_mount.created", "target_type": "drive_mount"}
+    )
+    for target in ("organization", "member", "invitation", "agent", "knowledge_base", "document"):
+        assert not audit.rejects(Exception, {"target_type": target}), target
+    for refused in ("drive_item", "drive_connection", "Drive_mount"):
+        assert audit.rejects(errors.CheckViolation, {"target_type": refused}), refused
+
+
+# --- Spec 006: migration 0006 (2/4: personal tables) ------------------------------------------
+
+
+def test_drive_connection_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """One connection per person (primary key `user_id`), a generation identifier of its own
+    (`UNIQUE (connection_id)`), a closed status (P3, FR-8)."""
+    connections = TempTable(pg_owner, "drive_connections")
+    for status in ("connected", "reconnect_required"):
+        assert not connections.rejects(Exception, {"status": status}), status
+    for status in ("not_connected", "Connected", ""):
+        assert connections.rejects(errors.CheckViolation, {"status": status}), status
+    user = {"user_id": uuid.uuid4()}
+    assert connections.rejects(errors.UniqueViolation, user, user)
+    generation = {"connection_id": uuid.uuid4()}
+    assert connections.rejects(
+        errors.UniqueViolation, generation, generation | {"user_id": uuid.uuid4()}
+    )
+    for missing in ("refresh_token_ciphertext", "google_email", "google_sub", "connection_id"):
+        assert connections.rejects(errors.NotNullViolation, {missing: None}), missing
+
+
+# --- Spec 006: migration 0006 (3/4: cached checks, Drive documents and jobs) ------------------
+
+
+def test_drive_document_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """FR-22, FR-29, AC-27: a document is uploaded (an uploader, no Drive item) or comes from
+    Drive (a Drive item, no uploader), never both nor neither; one document per Drive item. The
+    rule « one name and one content per base » of the 004 applies to uploaded documents only
+    (partial unique indexes): two Drive documents of one base may share their name and their
+    content, and a Drive document never blocks an upload."""
+    documents = TempTable(pg_owner, "documents")
+    org, base, user = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    uploaded = {"organization_id": org, "knowledge_base_id": base, "uploaded_by": user}
+
+    def from_drive(**overrides: Any) -> dict[str, Any]:
+        return {
+            "organization_id": org,
+            "knowledge_base_id": base,
+            "uploaded_by": None,
+            "drive_item_id": uuid.uuid4(),
+            "id": uuid.uuid4(),
+        } | overrides
+
+    assert not documents.rejects(Exception, uploaded | {"drive_item_id": None})
+    assert not documents.rejects(Exception, from_drive())
+    for bad in (
+        uploaded | {"drive_item_id": uuid.uuid4()},
+        {"uploaded_by": None, "drive_item_id": None},
+    ):
+        assert documents.rejects(errors.CheckViolation, bad), bad
+
+    item = uuid.uuid4()
+    assert documents.rejects(
+        errors.UniqueViolation, from_drive(drive_item_id=item), from_drive(drive_item_id=item)
+    )
+
+    same = {"name_key": "contrat.pdf", "sha256": "0" * 64}
+    assert not documents.rejects(Exception, from_drive(**same), from_drive(**same))
+    assert not documents.rejects(Exception, uploaded | same, from_drive(**same))
+    # The 004 rule is unchanged for uploads: same name, or same content, in one base.
+    first = uploaded | {"name_key": "contrat.pdf", "sha256": "a" * 64}
+    for duplicate in ({"name_key": "contrat.pdf"}, {"sha256": "a" * 64}):
+        second = uploaded | {"id": uuid.uuid4()} | duplicate
+        assert documents.rejects(errors.UniqueViolation, first, second), duplicate
+
+    unique_indexes = pg_owner.execute(
+        """
+        SELECT c.relname, pg_get_expr(i.indpred, i.indrelid) FROM pg_index i
+        JOIN pg_class c ON c.oid = i.indexrelid
+        WHERE i.indrelid = 'documents'::regclass AND i.indisunique AND NOT i.indisprimary
+        """
+    ).fetchall()
+    assert sorted(unique_indexes) == [
+        ("uq_documents_drive_item_id", None),
+        ("uq_documents_knowledge_base_id_name_key", "(drive_item_id IS NULL)"),
+        ("uq_documents_knowledge_base_id_sha256", "(drive_item_id IS NULL)"),
+        ("uq_documents_organization_id_id", None),
+        ("uq_documents_organization_id_knowledge_base_id_id", None),
+    ]
+
+
+def test_ingestion_job_deferral_columns(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """Plan P8: a deferred job carries the instant it becomes available again (none: available)
+    and the number of its deferrals, 0 by default (the 004 code enqueues without it)."""
+    jobs = TempTable(pg_owner, "ingestion_jobs")
+    assert not jobs.rejects(Exception, {"available_at": NOW, "deferrals": 4})
+    assert jobs.rejects(errors.CheckViolation, {"deferrals": -1})
+    with pg_owner.transaction(force_rollback=True):
+        jobs.insert()
+        stored = pg_owner.execute("SELECT available_at, deferrals FROM tmp_ingestion_jobs")
+        assert stored.fetchall() == [(None, 0)]
+    pg_owner.rollback()
+
+
+def test_drive_access_check_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """One cached decision per (organization, reader, file); a file id of the `DriveId` form."""
+    checks = TempTable(pg_owner, "drive_access_checks")
+    key = {"organization_id": uuid.uuid4(), "user_id": uuid.uuid4(), "file_id": drive_id()}
+    assert checks.rejects(errors.UniqueViolation, key, key | {"allowed": False})
+    assert not checks.rejects(Exception, key, key | {"user_id": uuid.uuid4()})
+    for value in DRIVE_IDS_REFUSED:
+        assert checks.rejects(errors.CheckViolation, {"file_id": value}), value
+
+
+# --- Spec 006: migration 0006 (4/4: claim functions, downgrade) -------------------------------
+
+
+def function_source(conn: psycopg.Connection, name: str) -> str | None:
+    row = conn.execute("SELECT prosrc FROM pg_proc WHERE proname = %s", (name,)).fetchone()
+    return row[0] if row else None
+
+
+def unique_constraints(conn: psycopg.Connection, table: str) -> set[str]:
+    rows = conn.execute(
+        "SELECT conname FROM pg_constraint WHERE conrelid = %s::regclass AND contype = 'u'",
+        (table,),
+    ).fetchall()
+    return {row[0] for row in rows}
+
+
+DRIVE_TABLES = {
+    "drive_mounts",
+    "drive_items",
+    "drive_connections",
+    "drive_authorization_requests",
+    "drive_access_checks",
+}
+
+
+def test_0006_downgrade_and_upgrade(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+) -> None:
+    """The downgrade of 0006 removes the Drive tables and the Drive documents (with their
+    passages and jobs: they have no uploader), brings back the unique constraints of 0004 on the
+    documents, `uploaded_by NOT NULL` and the claim function of 0004 (without `available_at`),
+    keeps an audit entry of a mount (its target type comes back NOT VALID); the upgrade brings
+    0006 back whole."""
+    acme = two_orgs.acme
+    drive_document = drive_document_row(acme, two_orgs.acme_kb, two_orgs.acme_item)
+    with connect_test_database("TEST_DATABASE_WORKER_URL") as worker:
+        set_context(worker, org=acme)
+        insert(worker, "documents", drive_document)
+    set_context(pg_app, org=acme, user=two_orgs.alice)
+    audit = org_row("audit_events", acme, two_orgs.alice, target_type="drive_mount", target_id="m")
+    insert(pg_app, "audit_events", audit)
+    pg_app.commit()
+    assert "available_at" in (function_source(pg_owner, "app_claim_ingestion_job") or "")
+    pg_owner.rollback()
+
+    alembic_command.downgrade(migrated_db, "0005")
+    try:
+        assert public_tables(pg_owner) == (
+            EXPECTED_TABLES - DRIVE_TABLES - TABLES_ADDED_BY_0008
+        ) | {"alembic_version"}
+        assert function_source(pg_owner, "app_claim_drive_mount") is None
+        old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
+        assert "lease_expires_at" in old_claim and "available_at" not in old_claim
+        assert {
+            "uq_documents_knowledge_base_id_name_key",
+            "uq_documents_knowledge_base_id_sha256",
+        } <= unique_constraints(pg_owner, "documents")
+        columns = table_columns(pg_owner, "public", "documents")
+        assert "drive_item_id" not in columns
+        assert columns["uploaded_by"][1] == "NO"
+        assert {"available_at", "deferrals"}.isdisjoint(
+            table_columns(pg_owner, "public", "ingestion_jobs")
+        )
+        pg_owner.rollback()
+        set_context(pg_app, org=acme, user=two_orgs.alice)
+        assert pg_app.execute("SELECT id FROM documents").fetchall() == [(two_orgs.acme_document,)]
+        assert pg_app.execute(
+            "SELECT target_type FROM audit_events WHERE target_id = 'm'"
+        ).fetchall() == [("drive_mount",)]
+        with pytest.raises(errors.CheckViolation, match="ck_audit_events_target_type"):
+            insert(pg_app, "audit_events", audit | {"target_id": "m2"})
+    finally:
+        pg_app.rollback()  # no lock held by forge_app while the migration runs
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+
+    assert public_tables(pg_owner) == EXPECTED_TABLES | {"alembic_version"}
+    assert "available_at" in (function_source(pg_owner, "app_claim_ingestion_job") or "")
+    assert function_source(pg_owner, "app_claim_drive_mount") is not None
+    assert "uq_documents_knowledge_base_id_name_key" not in unique_constraints(
+        pg_owner, "documents"
+    )
+    pg_owner.rollback()
+
+
+# --- Spec 006: migration 0007 (the roles of the holders, read by the worker) --------------------
+
+
+def worker_member_access(conn: psycopg.Connection) -> tuple[list[Any], list[Any]]:
+    """The policies and the column grants of `forge_worker` on the members' tables."""
+    tables = ["memberships", "knowledge_base_members"]
+    policies = conn.execute(
+        "SELECT c.relname FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid"
+        " WHERE 'forge_worker'::regrole = ANY (p.polroles) AND c.relname = ANY (%s)"
+        " ORDER BY c.relname",
+        (tables,),
+    ).fetchall()
+    grants = conn.execute(
+        "SELECT c.relname, a.attname, x.privilege_type FROM pg_attribute a"
+        " JOIN pg_class c ON c.oid = a.attrelid CROSS JOIN LATERAL aclexplode(a.attacl) x"
+        " WHERE x.grantee = 'forge_worker'::regrole AND c.relname = ANY (%s)"
+        " ORDER BY c.relname, a.attname",
+        (tables,),
+    ).fetchall()
+    conn.rollback()
+    return policies, grants
+
+
+def test_0007_downgrade_and_upgrade(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """The downgrade of 0007 takes back the worker's reading of the members, and only that (the
+    tables of 0006 stay); the upgrade gives it again, the same."""
+    before = worker_member_access(pg_owner)
+    assert before[0] == [("knowledge_base_members",), ("memberships",)]
+    alembic_command.downgrade(migrated_db, "0006")
+    try:
+        assert worker_member_access(pg_owner) == ([], [])
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0008) | {
+            "alembic_version"
+        }
+        pg_owner.rollback()
+    finally:
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+    assert worker_member_access(pg_owner) == before
+
+
+# --- Spec 007: migration 0008 (1/2: the search terms of the passages) ----------------------------
+
+SEARCH_TERM_FUNCTIONS = {
+    "app_search_vector": "app_search_vector(text,text[],text)",
+    "app_search_query": "app_search_query(text)",
+}
+# The words of each configuration (plan P2): stop words of both languages dropped, accents
+# removed, then the stemmer of the configuration's language; words with digits and numbers kept
+# whole (no stemming); no other token type is indexed.
+WORD_TOKENS = ("asciiword", "hword_asciipart", "hword_part", "word")
+NUMBER_TOKENS = ("hword_numpart", "numhword", "numword", "uint")
+SEARCH_CONFIGURATIONS = {
+    configuration: {
+        **{token: ["forge_stop_fr", "forge_stop_en", "unaccent", stemmer] for token in WORD_TOKENS},
+        **{token: ["unaccent", "simple"] for token in NUMBER_TOKENS},
+    }
+    for configuration, stemmer in (("forge_fr", "french_stem"), ("forge_en", "english_stem"))
+}
+
+
+def search_terms_objects(conn: psycopg.Connection) -> dict[str, Any]:
+    """What migration 0008 (part 1) creates, read from the catalog."""
+    found: dict[str, Any] = {
+        "extension": conn.execute(
+            "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace"
+            " WHERE e.extname = 'unaccent'"
+        ).fetchall(),
+        "dictionaries": conn.execute(
+            "SELECT d.dictname, t.tmplname, d.dictinitoption FROM pg_ts_dict d"
+            " JOIN pg_ts_template t ON t.oid = d.dicttemplate"
+            " WHERE d.dictname IN ('forge_stop_fr', 'forge_stop_en') ORDER BY d.dictname"
+        ).fetchall(),
+        "functions": conn.execute(
+            "SELECT p.oid::regprocedure::text, l.lanname, p.provolatile, p.prosecdef,"
+            " p.proparallel, pg_get_userbyid(p.proowner), p.proconfig,"
+            " has_function_privilege('forge_app', p.oid, 'EXECUTE'),"
+            " has_function_privilege('forge_worker', p.oid, 'EXECUTE')"
+            " FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang"
+            " WHERE p.proname IN ('app_search_vector', 'app_search_query') ORDER BY 1"
+        ).fetchall(),
+        "column": conn.execute(
+            "SELECT format_type(a.atttypid, a.atttypmod), a.attnotnull FROM pg_attribute a"
+            " WHERE a.attrelid = 'chunks'::regclass AND a.attname = 'search_vector'"
+            " AND NOT a.attisdropped"
+        ).fetchall(),
+        "indexes": conn.execute(
+            "SELECT indexname, indexdef FROM pg_indexes"
+            " WHERE tablename = 'chunks' AND indexname LIKE 'ix_chunks_search%%' ORDER BY 1"
+        ).fetchall(),
+        "configurations": {},
+    }
+    for name in SEARCH_CONFIGURATIONS:
+        rows = conn.execute(
+            "SELECT t.alias, array_agg(d.dictname::text ORDER BY m.mapseqno)"
+            " FROM pg_ts_config c JOIN pg_ts_config_map m ON m.mapcfg = c.oid"
+            " JOIN pg_ts_dict d ON d.oid = m.mapdict"
+            " JOIN LATERAL ts_token_type(c.cfgparser) AS t ON t.tokid = m.maptokentype"
+            " WHERE c.cfgname = %s GROUP BY t.alias",
+            (name,),
+        ).fetchall()
+        if rows:
+            found["configurations"][name] = dict(rows)
+    conn.rollback()
+    return found
+
+
+def test_0008_search_terms_schema(migrated_db: AlembicConfig, pg_owner: psycopg.Connection) -> None:
+    """P1, P2, P3, P7 (plan « Migration 0008, partie 1 »): `unaccent`, the two stop-word
+    dictionaries (`simple`, `ACCEPT = false`) and the two configurations; the two functions of the
+    search terms, plain SQL functions of the invoker (STABLE, never SECURITY DEFINER), executable
+    by the API and the worker; `chunks.search_vector tsvector` (nullable: the existing passages
+    are filled by the backfill), its GIN index and the partial index of the passages still
+    without terms. The downgrade to 0007 removes all of it; the upgrade brings it back, the
+    same."""
+    found = search_terms_objects(pg_owner)
+    assert found["extension"] == [("public",)]
+    assert found["dictionaries"] == [
+        ("forge_stop_en", "simple", "stopwords = 'english', accept = 'false'"),
+        ("forge_stop_fr", "simple", "stopwords = 'french', accept = 'false'"),
+    ]
+    assert found["configurations"] == SEARCH_CONFIGURATIONS
+    assert found["functions"] == [
+        (signature, "sql", "s", False, "s", "forge_owner", None, True, True)
+        for signature in sorted(SEARCH_TERM_FUNCTIONS.values())
+    ]
+    assert found["column"] == [("tsvector", False)]
+    assert found["indexes"] == [
+        (
+            "ix_chunks_search_pending",
+            "CREATE INDEX ix_chunks_search_pending ON public.chunks USING btree "
+            "(organization_id) WHERE (search_vector IS NULL)",
+        ),
+        (
+            "ix_chunks_search_vector",
+            "CREATE INDEX ix_chunks_search_vector ON public.chunks USING gin (search_vector)",
+        ),
+    ]
+
+    alembic_command.downgrade(migrated_db, "0007")
+    try:
+        assert search_terms_objects(pg_owner) == {
+            "extension": [],
+            "dictionaries": [],
+            "functions": [],
+            "column": [],
+            "indexes": [],
+            "configurations": {},
+        }
+    finally:
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+    assert search_terms_objects(pg_owner) == found
+
+
+SEARCH_VECTOR_CHECK = "ck_chunks_search_vector"
+
+
+def test_0008_new_passages_must_carry_terms(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_worker: psycopg.Connection,
+) -> None:
+    """FR-18, P7 (`ck_chunks_search_vector`, NOT VALID): a passage written at revision 0007 keeps
+    no terms after the upgrade, and stays (the backfill gives it its terms); but no passage can
+    be inserted, nor any passage updated, without terms."""
+    acme = two_orgs.acme
+    alembic_command.downgrade(migrated_db, "0007")
+    try:
+        legacy = org_row(
+            "chunks",
+            acme,
+            two_orgs.alice,
+            ordinal=1,
+            knowledge_base_id=two_orgs.acme_kb,
+            document_id=two_orgs.acme_document,
+        )
+        set_context(pg_worker, org=acme)
+        insert(pg_worker, "chunks", legacy)  # the columns of 0007
+        pg_worker.commit()  # no lock held by forge_worker while the migration runs
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+
+    constraint = pg_owner.execute(
+        "SELECT pg_get_constraintdef(oid), convalidated FROM pg_constraint"
+        " WHERE conrelid = 'chunks'::regclass AND conname = %s",
+        (SEARCH_VECTOR_CHECK,),
+    ).fetchall()
+    pg_owner.rollback()
+    assert constraint == [("CHECK ((search_vector IS NOT NULL)) NOT VALID", False)]
+
+    set_context(pg_worker, org=acme)
+    terms = pg_worker.execute("SELECT id, search_vector FROM chunks ORDER BY ordinal").fetchall()
+    assert terms == [(two_orgs.acme_chunk, None), (legacy["id"], None)]
+    pg_worker.rollback()
+
+    new = org_row(
+        "chunks",
+        acme,
+        two_orgs.alice,
+        ordinal=2,
+        knowledge_base_id=two_orgs.acme_kb,
+        document_id=two_orgs.acme_document,
+    )
+    set_context(pg_worker, org=acme)
+    with pytest.raises(errors.CheckViolation, match=SEARCH_VECTOR_CHECK):
+        insert(pg_worker, "chunks", new)
+    pg_worker.rollback()
+
+    # The backfill's write gives the legacy passage its terms; taking them back is refused.
+    set_context(pg_worker, org=acme)
+    filled = pg_worker.execute(
+        "UPDATE chunks SET search_vector = app_search_vector(NULL, heading_path, text)"
+        " WHERE id = %s",
+        (legacy["id"],),
+    )
+    assert filled.rowcount == 1
+    pg_worker.commit()
+    set_context(pg_worker, org=acme)
+    with pytest.raises(errors.CheckViolation, match=SEARCH_VECTOR_CHECK):
+        pg_worker.execute("UPDATE chunks SET search_vector = NULL WHERE id = %s", (legacy["id"],))
+    pg_worker.rollback()
+
+
+# --- Spec 007: migration 0008 (2/2: the state of the backfill) ------------------------------------
+
+
+def test_0008_counts_existing_passages_per_organization(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+    pg_worker: psycopg.Connection,
+) -> None:
+    """FR-19, FR-20, P9 (plan « Migration 0008, partie 2 »): the passages written at revision
+    0007 are counted per organization by the upgrade, with FORCE ROW LEVEL SECURITY lifted on
+    `chunks` inside the migration's transaction only: one row per organization with passages,
+    with its exact count and no end date; none for an organization without passages. The
+    downgrade removes the state, its function and its grants."""
+    acme, globex = two_orgs.acme, two_orgs.globex
+    initech = uuid.uuid4()
+    set_context(pg_app, org=initech, user=two_orgs.alice)
+    insert(pg_app, "organizations", org_row("organizations", initech, two_orgs.alice))
+    pg_app.commit()
+
+    alembic_command.downgrade(migrated_db, "0007")
+    try:
+        assert "search_backfill" not in public_tables(pg_owner)
+        assert function_source(pg_owner, "app_search_backfill_status") is None
+        pg_owner.rollback()
+        set_context(pg_worker, org=acme)
+        for ordinal in (1, 2):  # Acme: three passages in all; Globex: one
+            insert(
+                pg_worker,
+                "chunks",
+                org_row(
+                    "chunks",
+                    acme,
+                    two_orgs.alice,
+                    ordinal=ordinal,
+                    knowledge_base_id=two_orgs.acme_kb,
+                    document_id=two_orgs.acme_document,
+                ),
+            )
+        pg_worker.commit()  # no lock held by forge_worker while the migration runs
+    finally:
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+
+    state = pg_worker.execute(
+        "SELECT organization_id, remaining, completed_at FROM app_search_backfill_status()"
+    ).fetchall()
+    pg_worker.rollback()
+    assert state == sorted([(acme, 3, None), (globex, 1, None)])
+    forced = pg_owner.execute(
+        "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class"
+        " WHERE oid IN ('chunks'::regclass, 'search_backfill'::regclass) ORDER BY relname"
+    ).fetchall()
+    pg_owner.rollback()
+    assert forced == [("chunks", True, True), ("search_backfill", True, True)]
+
+
+def test_search_backfill_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """P9: a count never negative; an end date only once nothing is left."""
+    state = TempTable(pg_owner, "search_backfill")
+    for row in ({"remaining": 0}, {"remaining": 5}, {"remaining": 0, "completed_at": NOW}):
+        assert not state.rejects(Exception, row), row
+    for row in ({"remaining": -1}, {"remaining": 2, "completed_at": NOW}):
+        assert state.rejects(errors.CheckViolation, row), row

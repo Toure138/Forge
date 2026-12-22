@@ -1,6 +1,7 @@
 """Audit log of the active organization (`X-Organization-Id`), read only (FR-40).
 
-GET /organization/audit?before_id=&limit=  -> `AuditPage`, newest first (`audit:read`)
+GET /organization/audit?before_id=&limit=  -> `AuditPage`, newest first (`audit:read`); each entry
+names its author and the person it is about (`subject`, T087)
 
 No route modifies or deletes an audit entry (AC-50).
 """
@@ -35,6 +36,11 @@ async def list_audit_events(
             target_id=entry.target_id,
             outcome=entry.outcome,
             details=entry.details,
+            subject=(
+                None
+                if entry.subject_user_id is None
+                else AuditActor(user_id=entry.subject_user_id, name=entry.subject_name)
+            ),
         )
         for entry in entries
     ]

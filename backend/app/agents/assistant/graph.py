@@ -6,9 +6,12 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from app.agents.assistant.prompts import SYSTEM_PROMPT
 from app.agents.assistant.tools import TOOLS
+from app.core.llm.catalog import Capability
 
 NAME = "assistant"
 DESCRIPTION = "General-purpose deep agent with planning, files and sub-agents."
+# A deep agent plans, uses its virtual files and delegates through tool calls (FR-20).
+REQUIRED_CAPABILITIES: frozenset[Capability] = frozenset({"tools"})
 
 
 def build(model: BaseChatModel, checkpointer: BaseCheckpointSaver | None = None):

@@ -1,0 +1,58 @@
+"""Run context of the RAG agent (spec 004; plan P11, « Contexte d'exécution », amended after
+T001; review m1 of spec 003; spec 008).
+
+The route builds one `RagContext` per run and passes it with `ainvoke(..., context=...)` /
+`astream(..., context=...)`. It is never part of the state: the state is data only.
+
+- `search(query)` is bound by the route to the organization, the user, the readable bases of the
+  conversation and `top_k`; the graph chooses the TEXT only (spec 008, FR-8). `None` searches the
+  question as written, with its vector computed by the route BEFORE the run; another text is
+  embedded in the call. Each call is a short transaction that reads the membership again in the
+  SQL (P10), and checks Drive again;
+- `still_citable(chunk_ids)` gives, of `chunk_ids`, those still citable now (AC-42), for the
+  passages of the LAST search;
+- `top_k` bounds the passages given to the model, whatever `search` returns;
+- `robust` turns on the steps of spec 008 (`RAG_ROBUST_STEPS`);
+- `record_call` is told of each finished call to the model, for the usage log (numbers only).
+
+`RetrievalError` wraps any failure of the search or of the check. It is neither a
+`ConnectionError` nor a `TimeoutError`: a database that does not answer, or an internal deadline,
+is an agent error, never taken for an unavailable model (`classify_provider_error`).
+`QueryEmbeddingError`: the text of a search written by the model could not be embedded; the graph
+falls back on what it has.
+"""
+
+from collections.abc import Awaitable, Callable, Collection, Sequence
+from dataclasses import dataclass
+from uuid import UUID
+
+from app.services.search import Passage
+
+
+class RetrievalError(Exception):
+    """The search or the citation check of a RAG run failed (never a provider failure)."""
+
+
+class QueryEmbeddingError(Exception):
+    """The vector of a rewritten question is unavailable."""
+
+
+@dataclass(frozen=True)
+class ModelCall:
+    """The tokens of one finished call; None when the provider gives none."""
+
+    input_tokens: int | None
+    output_tokens: int | None
+
+
+def _ignore(call: ModelCall) -> None:
+    return None
+
+
+@dataclass(frozen=True)
+class RagContext:
+    search: Callable[[str | None], Awaitable[Sequence[Passage]]]
+    still_citable: Callable[[Sequence[UUID]], Awaitable[Collection[UUID]]]
+    top_k: int
+    robust: bool = True
+    record_call: Callable[[ModelCall], None] = _ignore

@@ -20,6 +20,7 @@ Tu es un ingénieur spécialisé dans les agents LLM avec LangGraph et deepagent
 - Avec Claude Opus 5.5, n'utilise ni `tool_choice` forcé, ni `temperature`, ni `thinking` désactivé (HTTP 400).
 
 ## Tests
+- **Tests proportionnés** (CLAUDE.md, « Taille et rythme ») : hors sécurité, un test par AC plus les cas d'erreur importants ; les tests de permissions, de fuite, de RLS, de secrets et d'injection restent complets.
 - Les tests unitaires des outils sont des appels directs (`tool.invoke({...})`).
 - Les tests de comportement passent par l'API avec `fake_model(...)` (`tests/conftest.py`) : on scripte les `AIMessage` et `tool_calls` du modèle, et on vérifie que le graphe exécute les bons outils et produit la bonne sortie.
 - Ce qui dépend vraiment du LLM (choisir le bon outil, respecter le prompt) va dans `tests/live/` avec le marqueur `live`. Garde ces tests rares et peu coûteux.

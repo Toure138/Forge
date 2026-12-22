@@ -6,17 +6,32 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
+    "anyio>=4.0",
+    "cryptography>=50.0.2",
     "deepagents>=0.7.41",
+    "docling>=2.155.0",
+    "docling-core>=2.108.0",
     "fastapi>=0.165.0",
     "httpx>=0.28.1",
     "langchain>=1.5.2",
     "langchain-anthropic>=1.7.12",
+    "langchain-google-genai>=4.5.2",
+    "langchain-ollama>=1.2.0",
+    "langchain-openai>=1.8.5",
     "langgraph>=1.2.24",
+    "langgraph-checkpoint-postgres>=3.2.1",
+    "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.3",
     "pyjwt[crypto]>=2.15.1",
+    "pypdfium2>=5.15.2",
+    "sentence-transformers>=6.3.0",
     "sqlalchemy[asyncio]>=2.1.9",
     "sse-starlette>=3.7.1",
+    "tokenizers>=0.23.3",
+    "torch>=2.15.0",
+    "torchvision>=0.29.2",
+    "tzdata>=2026.6",
     "uvicorn[standard]>=0.54.0",
 ]
 
@@ -24,10 +39,20 @@ dependencies = [
 dev = [
     "langgraph-cli[inmem]>=0.4.43",
     "mypy>=2.4.1",
+    "pypdf>=7.2.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.6",
 ]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }
 
 [tool.ruff]
 line-length = 100
@@ -45,10 +70,18 @@ addopts = "-q"
 markers = [
     "live: calls the real LLM (needs RUN_LIVE=1 and an API key)",
     "infra: drives Docker and the repo scripts on the forge-smoke project (needs RUN_INFRA=1)",
+    "models: runs the real local models of data/models: Docling, OCR, bge-m3 (needs RUN_MODELS=1)",
 ]
 
 [tool.mypy]
 python_version = "3.12"
-packages = ["app"]
+# Spec 005: the evaluation tool (tests.evaluations) is checked like app/.
+packages = ["app", "tests.evaluations"]
 ignore_missing_imports = true
 check_untyped_defs = true
+
+# The other test modules it imports (conftest, fakes, helpers of spec 004) are followed for their
+# types, without reporting their own errors.
+[[tool.mypy.overrides]]
+module = ["tests", "tests.*"]
+follow_imports = "silent"

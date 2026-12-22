@@ -14,7 +14,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Response
 
-from app.api.dependencies import ClockDep
+from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.auth.dependencies import Principal
 from app.core.authz import OrgContext, require, require_authenticated
 from app.db.context import RequestDbDep
@@ -64,8 +64,15 @@ async def create_organization(
     _: Annotated[Principal, require_authenticated("organization:create")],
     db: RequestDbDep,
     clock: ClockDep,
+    settings: SettingsDep,
+    catalog: CatalogDep,
 ) -> OrganizationSummary:
-    return _summary(await organizations.create(db, name=body.name, now=clock.now()))
+    # The platform default at creation time (FR-9): validated against the catalog at startup.
+    # Its entry, because its data destination decides the confidential rule (spec 004, FR-53).
+    organization = await organizations.create(
+        db, name=body.name, default_model=catalog.require(settings.llm_model), now=clock.now()
+    )
+    return _summary(organization)
 
 
 @router.get("/organization", name="get_active_organization", response_model=ActiveOrganization)
@@ -90,7 +97,10 @@ async def rename_organization(
     "/organization/leave", name="leave_organization", status_code=204, response_class=Response
 )
 async def leave_organization(
-    _: Annotated[OrgContext, require("organization:leave")], db: RequestDbDep, clock: ClockDep
+    _: Annotated[OrgContext, require("organization:leave")],
+    db: RequestDbDep,
+    settings: SettingsDep,
+    clock: ClockDep,
 ) -> Response:
-    await memberships.leave(db, now=clock.now())
+    await memberships.leave(db, settings=settings, now=clock.now())
     return Response(status_code=204)

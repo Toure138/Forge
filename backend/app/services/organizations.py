@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import insert, select, text, update
 
 from app.core.authz import CREATOR_ROLE, Role
+from app.core.llm import ModelEntry
 from app.db import tables
 from app.db.context import RequestDb
 from app.services import audit
@@ -25,9 +26,22 @@ class Organization:
     role: Role
 
 
-async def create(db: RequestDb, *, name: str, now: datetime) -> Organization:
+def initial_confidential_model_ids(default_model: ModelEntry) -> list[str]:
+    """Models permitted for confidential bases in a new organization (spec 004, FR-53, AC-63):
+    the platform default if its data stay on the platform, otherwise none. Migration 0004 applies
+    the same rule to the organizations that existed before it."""
+    return [default_model.id] if default_model.data_destination == "platform" else []
+
+
+async def create(
+    db: RequestDb, *, name: str, default_model: ModelEntry, now: datetime
+) -> Organization:
     """New organization whose sole Owner is the current user, and `organization.created` in its
     audit log, in the request's transaction.
+
+    Its model rules start with `default_model`, the platform default at creation time
+    (`LLM_MODEL`), as sole allowed model and default (spec 003, FR-9), permitted for confidential
+    bases if its data stay on the platform (spec 004, FR-53).
 
     The id is generated here and the context set on it BEFORE the INSERT: the RLS `WITH CHECK`
     only accepts rows of the active organization."""
@@ -36,7 +50,14 @@ async def create(db: RequestDb, *, name: str, now: datetime) -> Organization:
     organization_id = uuid4()
     await db.set_organization(organization_id)
     await db.connection.execute(
-        insert(tables.organizations).values(id=organization_id, name=name, created_at=now)
+        insert(tables.organizations).values(
+            id=organization_id,
+            name=name,
+            created_at=now,
+            allowed_model_ids=[default_model.id],
+            default_model_id=default_model.id,
+            confidential_model_ids=initial_confidential_model_ids(default_model),
+        )
     )
     await db.connection.execute(
         insert(tables.memberships).values(

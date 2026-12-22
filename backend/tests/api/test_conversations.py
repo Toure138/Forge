@@ -4,7 +4,9 @@ of a conversation that does not exist. `thread_id` is a server-made UUID; the ch
 `{organization_id}/{user_id}/{conversation_id}`.
 
 Several people share ONE application here (`act_as` switches the browser's identity), so that they
-share the agents' checkpointer: a missing ownership check would reach the other's checkpoint.
+share the agents' graphs: a missing ownership check would reach the other's checkpoint. Spec 004
+(T052): the checkpoints are in the database (`AsyncPostgresSaver`, one dedicated connection per
+run), read back here with the context of their key.
 """
 
 import itertools
@@ -15,18 +17,33 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
+from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg.rows import dict_row
 
 from app.auth.sessions import SESSION_COOKIE
+from app.core.llm import PLATFORM_CATALOG
 from app.main import create_app
-from tests.conftest import FakeToolModel, client_for, settings_for_tests
-from tests.db.conftest import insert, set_context
+from tests.conftest import (
+    FakeToolModel,
+    client_for,
+    database_url_from_env,
+    libpq_url,
+    settings_for_tests,
+)
+from tests.db.conftest import DEFAULT_MODEL_ID, insert, set_context
 from tests.factories import CSRF_HEADER, ORG_HEADER, Person, World
 
 CONVERSATION_NOT_FOUND = {"code": "conversation_not_found", "message": "Conversation not found."}
+# The model of every conversation here (spec 003): the platform default, sole model of the world.
+DEFAULT_MODEL_REF = {
+    "id": DEFAULT_MODEL_ID,
+    "display_name": "Claude Opus 5.5",
+    "provider": "anthropic",
+}
 
 
 def act_as(client: TestClient, person: Person, org: uuid.UUID) -> TestClient:
@@ -55,7 +72,8 @@ def conversations_of(world: World, org: uuid.UUID, person: Person) -> list[dict[
     set_context(world.conn, org=org, user=person.id)
     with world.conn.cursor(row_factory=dict_row) as cursor:
         rows = cursor.execute(
-            "SELECT id, organization_id, user_id, agent_name, created_at FROM conversations"
+            "SELECT id, organization_id, user_id, agent_name, created_at, model_id"
+            " FROM conversations"
             " ORDER BY created_at, id"
         ).fetchall()
     world.conn.commit()
@@ -71,6 +89,7 @@ def add_conversation(world: World, org: uuid.UUID, person: Person, agent_name: s
         "user_id": person.id,
         "agent_name": agent_name,
         "created_at": world.now,
+        "model_id": DEFAULT_MODEL_ID,
     }
     insert(world.conn, "conversations", row)
     world.conn.commit()
@@ -78,9 +97,27 @@ def add_conversation(world: World, org: uuid.UUID, person: Person, agent_name: s
 
 
 def checkpoint_messages(client: TestClient, thread_key: str) -> list[Any]:
-    """Messages the agent's checkpointer holds under `thread_key`."""
-    agent = client.app.state.registry.get("assistant")  # type: ignore[attr-defined]
-    state = agent.get_state({"configurable": {"thread_id": thread_key}})
+    """Messages the agent's checkpoints hold in the database under `thread_key`, read as the API
+    reads them (spec 004, T052): a `PostgresSaver` on a connection of its own as `forge_app`, with
+    the context of the key's organization and user (none for a key that has not that form), so
+    that RLS applies as for the run that wrote them."""
+    default = PLATFORM_CATALOG.require("anthropic:claude-opus-5-5")
+    agent = client.app.state.registry.get("assistant", default)  # type: ignore[attr-defined]
+    parts = thread_key.split("/")
+    with psycopg.connect(
+        libpq_url(database_url_from_env("TEST_DATABASE_URL")),
+        autocommit=True,
+        prepare_threshold=0,
+        row_factory=dict_row,
+    ) as connection:
+        if len(parts) == 3:
+            connection.execute(
+                "SELECT set_config('app.organization_id', %s, false),"
+                " set_config('app.user_id', %s, false)",
+                parts[:2],
+            )
+        saved = agent.copy(update={"checkpointer": PostgresSaver(connection)})
+        state = saved.get_state({"configurable": {"thread_id": thread_key}})
     return list(state.values.get("messages", []))
 
 
@@ -118,11 +155,17 @@ def test_owner_continues_own_conversation(world: World) -> None:
         "user_id": world.alice.id,
         "agent_name": "assistant",
         "created_at": world.now,
+        "model_id": DEFAULT_MODEL_ID,  # spec 003: the model is stored with the conversation
     }
 
     second = run(alice, "Deuxième message", thread_id)
     assert second.status_code == 200
-    assert second.json() == {"thread_id": str(thread_id), "output": "Deuxième réponse"}
+    assert second.json() == {
+        "thread_id": str(thread_id),
+        "output": "Deuxième réponse",
+        "model": DEFAULT_MODEL_REF,  # spec 003: the conversation's model (FR-21)
+        "rag": None,  # spec 004: the RAG agent's result, null for `assistant`
+    }
 
     with alice.stream(
         "POST",
@@ -130,7 +173,7 @@ def test_owner_continues_own_conversation(world: World) -> None:
         json={"message": "Troisième message", "thread_id": str(thread_id)},
     ) as streamed:
         events = sse_events("".join(streamed.iter_text()))
-    assert events[0] == ("metadata", {"thread_id": str(thread_id)})
+    assert events[0] == ("metadata", {"thread_id": str(thread_id), "model": DEFAULT_MODEL_REF})
     assert events[-1] == ("done", {})
 
     assert len(conversations_of(world, world.acme, world.alice)) == 1  # continued, not created
@@ -287,7 +330,7 @@ def test_no_db_connection_held_during_stream(world: World) -> None:
     checked out, and the new conversation is already visible from another connection."""
     model = PoolProbeModel(messages=iter([AIMessage(content="Hello world")]))
     app = create_app(
-        model,
+        lambda _entry: model,
         settings=settings_for_tests(),
         http_transport=httpx.MockTransport(world.fake_google.handler),
         clock=world.clock,
@@ -318,7 +361,7 @@ def test_no_db_connection_held_during_invoke(world: World) -> None:
     the new conversation is already visible from another connection."""
     model = PoolProbeModel(messages=iter([AIMessage(content="Hello world")]))
     app = create_app(
-        model,
+        lambda _entry: model,
         settings=settings_for_tests(),
         http_transport=httpx.MockTransport(world.fake_google.handler),
         clock=world.clock,
@@ -338,6 +381,8 @@ def test_no_db_connection_held_during_invoke(world: World) -> None:
     assert response.json() == {
         "thread_id": str(conversations_of(world, world.acme, world.carole)[0]["id"]),
         "output": "Hello world",
+        "model": DEFAULT_MODEL_REF,
+        "rag": None,
     }
     assert observed and observed[0] == (0, 1)
 
@@ -368,7 +413,7 @@ def test_concurrent_request_of_same_session_not_blocked_by_invoke(world: World) 
         release=threading.Event(),
     )
     app = create_app(
-        model,
+        lambda _entry: model,
         settings=settings_for_tests(),
         http_transport=httpx.MockTransport(world.fake_google.handler),
         clock=world.clock,

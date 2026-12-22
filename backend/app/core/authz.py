@@ -6,15 +6,22 @@ mentions of role names are mirrors checked by `test_schema_literals_match_authz`
 `tests/test_authz.py` (`app/schemas/common.py` for the API contract, `app/db/tables.py` for the
 CHECK constraint) and the "at least one Owner" business invariant (`app/services/memberships.py`).
 
-Route dependencies: `require_authenticated(perm)` (any valid session) and `require(perm)` (a
-permission in the active organization, `X-Organization-Id`). Each one carries
-`__forge_permission__`, which the route-protection test looks for (FR-25).
+Route dependencies: `require_authenticated(perm)` (any valid session), `require(perm)` (a
+permission in the active organization, `X-Organization-Id`) and, since spec 006,
+`require_somewhere(perm)` (a permission in at least one of the user's organizations). Each one
+carries `__forge_permission__`, which the route-protection test looks for (FR-25).
+
+Spec 004 adds the knowledge base roles (`KnowledgeBaseRole`, `KB_ROLE_PERMISSIONS`: FR-5), whose
+names have a meaning here only too (mirrors: `app/schemas/knowledge_bases.py`,
+`app/db/tables.py`), the rules of member management of a base (`can_manage_kb_member`), and the
+single gate of the routes of a base, `require_kb(perm, administer=...)` (declares `kb:*`; the
+reading of the base and of the user's base role is in `app/services/knowledge_bases.py`).
 """
 
 from collections.abc import Callable, Set
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Final, Literal, get_args
+from typing import Annotated, Any, Final, Literal, get_args
 from uuid import UUID
 
 from fastapi import Depends, Request
@@ -23,7 +30,7 @@ from sqlalchemy import select
 from app.auth.dependencies import CurrentSessionDep, Principal
 from app.core.clock import Clock
 from app.core.errors import ApiError
-from app.core.security_log import security_event
+from app.core.security_log import SecurityEventName, security_event
 from app.db import tables
 from app.db.context import RequestDb, RequestDbDep
 
@@ -43,6 +50,9 @@ UserPermission = Literal[
     "organization:list",
     "organization:create",
     "invitation:respond",
+    # Spec 006 (plan P15): see and disconnect one's own Drive connection, a datum of the person
+    # (FR-7), still possible once one may no longer connect (FR-9).
+    "drive:manage_own",
 ]
 
 # Granted by a role, inside the active organization only (obtained through a membership).
@@ -56,15 +66,37 @@ OrganizationPermission = Literal[
     "admins:manage",
     "owners:manage",
     "audit:read",
+    "models:read",  # the full catalog and the organization's model rules (spec 003)
+    "models:manage",  # allow, remove, set the default model of the organization (spec 003)
+    # Spec 004 (FR-65): create a base and be a member of one; required by every base route.
+    "knowledge_bases:use",
+    # Spec 004 (FR-10 to FR-12, FR-55): see every base (metadata only), delete one, designate its
+    # Owner, add oneself, change its level, without being a member. Never a read of its content.
+    "knowledge_bases:administer",
+    # Spec 006 (FR-1, FR-55): connect one's Drive. Required in at least one organization of the
+    # user, whatever the active one (`require_somewhere`, precision 9 of the plan).
+    "drive:connect",
 ]
 
-Permission = Literal[UserPermission, OrganizationPermission]
+# Granted by a base role, inside one knowledge base only (obtained through a base membership).
+KnowledgeBasePermission = Literal[
+    "kb:read",  # the base, its members, documents and statuses; search; RAG; passages; originals
+    "kb:write",  # upload and delete documents
+    "kb:manage",  # manage the members, rename, change the level, delete the base
+]
+
+Permission = Literal[UserPermission, OrganizationPermission, KnowledgeBasePermission]
 
 USER_PERMISSIONS: Final[frozenset[UserPermission]] = frozenset(get_args(UserPermission))
 ORGANIZATION_PERMISSIONS: Final[frozenset[OrganizationPermission]] = frozenset(
     get_args(OrganizationPermission)
 )
-ALL_PERMISSIONS: Final[frozenset[Permission]] = USER_PERMISSIONS | ORGANIZATION_PERMISSIONS
+KNOWLEDGE_BASE_PERMISSIONS: Final[frozenset[KnowledgeBasePermission]] = frozenset(
+    get_args(KnowledgeBasePermission)
+)
+ALL_PERMISSIONS: Final[frozenset[Permission]] = (
+    USER_PERMISSIONS | ORGANIZATION_PERMISSIONS | KNOWLEDGE_BASE_PERMISSIONS
+)
 
 # Role -> permissions (plan, « Rôles → permissions »). Read at each call by `permissions_for`:
 # changing a role here changes every action that depends on it (AC-28).
@@ -80,6 +112,11 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "admins:manage",
             "owners:manage",
             "audit:read",
+            "models:read",
+            "models:manage",
+            "knowledge_bases:use",
+            "knowledge_bases:administer",
+            "drive:connect",
         }
     ),
     Role.ADMIN: frozenset(
@@ -90,9 +127,22 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "members:read",
             "members:manage",
             "audit:read",
+            "models:read",
+            "models:manage",
+            "knowledge_bases:use",
+            "knowledge_bases:administer",
+            "drive:connect",
         }
     ),
-    Role.MEMBER: frozenset({"organization:read", "organization:leave", "agents:use"}),
+    Role.MEMBER: frozenset(
+        {
+            "organization:read",
+            "organization:leave",
+            "agents:use",
+            "knowledge_bases:use",
+            "drive:connect",
+        }
+    ),
     Role.GUEST: frozenset({"organization:read", "organization:leave"}),
 }
 
@@ -104,6 +154,31 @@ ROLE_MANAGEMENT_PERMISSION: dict[Role, OrganizationPermission] = {
     Role.OWNER: "owners:manage",
 }
 
+
+class KnowledgeBaseRole(StrEnum):
+    """Role of a member of a knowledge base (spec 004, FR-5)."""
+
+    OWNER = "owner"
+    EDITOR = "editor"
+    READER = "reader"
+
+
+# Base role -> permissions in that base (plan « Permissions de base (FR-5) »), read at each call
+# by `kb_permissions_for`.
+KB_ROLE_PERMISSIONS: dict[KnowledgeBaseRole, frozenset[KnowledgeBasePermission]] = {
+    KnowledgeBaseRole.OWNER: frozenset({"kb:read", "kb:write", "kb:manage"}),
+    KnowledgeBaseRole.EDITOR: frozenset({"kb:read", "kb:write"}),
+    KnowledgeBaseRole.READER: frozenset({"kb:read"}),
+}
+
+# The base role that `knowledge_bases:administer` alone may give (FR-11: designate an Owner).
+KB_DESIGNATED_ROLE: Final = KnowledgeBaseRole.OWNER
+
+# FR-2: whoever creates a base becomes its sole base Owner.
+KB_CREATOR_ROLE: Final = KnowledgeBaseRole.OWNER
+
+KbMemberAction = Literal["add", "change_role", "remove"]
+
 # Route names (FastAPI operation names) exempted from authentication: the ONLY exemption list.
 PUBLIC_ROUTES: Final[frozenset[str]] = frozenset({"health", "auth_login", "auth_callback"})
 
@@ -113,6 +188,41 @@ PERMISSION_ATTRIBUTE: Final = "__forge_permission__"
 def permissions_for(role: Role) -> frozenset[OrganizationPermission]:
     """Permissions of `role`, looked up in `ROLE_PERMISSIONS` at each call."""
     return ROLE_PERMISSIONS[Role(role)]
+
+
+def kb_permissions_for(role: KnowledgeBaseRole) -> frozenset[KnowledgeBasePermission]:
+    """Permissions of a base `role`, looked up in `KB_ROLE_PERMISSIONS` at each call."""
+    return KB_ROLE_PERMISSIONS[KnowledgeBaseRole(role)]
+
+
+def can_manage_kb_member(
+    org_perms: Set[str],
+    kb_perms: Set[str],
+    action: KbMemberAction,
+    *,
+    role: KnowledgeBaseRole | None = None,
+    is_self: bool = False,
+) -> bool:
+    """Whether an actor may manage a member of a base (plan « Permissions de base »).
+
+    `org_perms`: the actor's permissions in the organization; `kb_perms`: in the base (empty when
+    not a member); `role`: the base role given (`add`, `change_role`); `is_self`: the target is the
+    actor. `kb:manage` allows every action. `knowledge_bases:administer` alone allows adding with
+    the role `owner` (designate, FR-11) or adding oneself with any role (FR-12), and changing a
+    role to `owner` only; removing someone needs `kb:manage` (AC-18). Permissions only, never a
+    role of the actor."""
+    if action != "remove" and role is None:
+        raise ValueError(f"the action {action!r} needs the base role it gives")
+    if "kb:manage" in kb_perms:
+        return True
+    if "knowledge_bases:administer" not in org_perms:
+        return False
+    designates = role is not None and KnowledgeBaseRole(role) == KB_DESIGNATED_ROLE
+    if action == "add":
+        return designates or is_self
+    if action == "change_role":
+        return designates
+    return False
 
 
 def can_manage_role(perms: Set[str], role: Role) -> bool:
@@ -157,6 +267,50 @@ def require_authenticated(permission: UserPermission) -> Any:
         return principal
 
     check.__name__ = f"require_authenticated_{permission.replace(':', '_')}"
+    return Depends(declare_permission(check, permission))
+
+
+# --- a permission in at least one organization (spec 006) ---
+
+# The permissions `require_somewhere` accepts, and the platform security event of a refusal.
+SOMEWHERE_DENIAL_EVENTS: Final[dict[OrganizationPermission, SecurityEventName]] = {
+    "drive:connect": "drive_connect_denied",
+}
+
+
+async def holds_somewhere(db: RequestDb, permission: OrganizationPermission) -> bool:
+    """Whether the current user holds `permission` in at least one of their organizations: their
+    memberships are read through `app_my_memberships()` (their own, nothing else), the
+    permissions of each role through `permissions_for` (read at each call)."""
+    # `app.services.organizations` imports this module: imported here, once this one is loaded.
+    from app.services import organizations
+
+    memberships = await organizations.list_mine(db)
+    return any(permission in permissions_for(m.role) for m in memberships)
+
+
+def require_somewhere(permission: OrganizationPermission) -> Any:
+    """Route dependency for a personal action that an organization permission allows (spec 006,
+    plan P15, precision 9): a valid session (401) and, on an unsafe method, the CSRF token (403),
+    then `permission` among the permissions of the user's role in AT LEAST ONE of their
+    organizations, whatever the active one (`X-Organization-Id` is not read), checked at each
+    request (`holds_somewhere`).
+
+    Refused: 403 `permission_denied`, logged on the platform log (`SOMEWHERE_DENIAL_EVENTS`): the
+    action belongs to no organization. Returns the `Principal`.
+
+    Usage: `principal: Annotated[Principal, require_somewhere("drive:connect")]`."""
+    if permission not in SOMEWHERE_DENIAL_EVENTS:
+        raise ValueError(f"{permission!r} is not a permission that require_somewhere checks")
+    denial_event = SOMEWHERE_DENIAL_EVENTS[permission]
+
+    async def check(principal: CurrentSessionDep, db: RequestDbDep) -> Principal:
+        if not await holds_somewhere(db, permission):
+            security_event(denial_event, user_id=principal.user_id)
+            raise permission_denied()
+        return principal
+
+    check.__name__ = f"require_somewhere_{permission.replace(':', '_')}"
     return Depends(declare_permission(check, permission))
 
 
@@ -254,6 +408,111 @@ def require(permission: OrganizationPermission) -> Any:
         return OrgContext(principal, organization_id, membership.name, role, permissions)
 
     check.__name__ = f"require_{permission.replace(':', '_')}"
+    return Depends(declare_permission(check, permission))
+
+
+# --- knowledge bases (spec 004) ---
+
+KB_ADMINISTER_ATTRIBUTE: Final = "__forge_kb_administer__"
+
+# How a request got into a base: through its base role, or through `knowledge_bases:administer`
+# on a route that allows it (manage without reading, FR-11).
+KbAccess = Literal["member", "administer"]
+KbDecision = Literal[KbAccess, "permission_denied", "not_a_member", "not_found"]
+
+
+@dataclass(frozen=True)
+class KbContext:
+    """The knowledge base of a request (path `{kb_id}`), as `require_kb` let the user in."""
+
+    org: OrgContext
+    knowledge_base_id: UUID
+    name: str
+    level: str
+    role: KnowledgeBaseRole | None  # None: not a member (`access == "administer"`)
+    permissions: frozenset[KnowledgeBasePermission]  # given by `role` in this base
+    access: KbAccess
+
+
+def knowledge_base_not_found() -> ApiError:
+    """Same answer for a base that does not exist, of another organization, or that a Member of
+    the organization is not a member of (FR-4, AC-4, AC-19)."""
+    return ApiError(404, "knowledge_base_not_found", "Knowledge base not found.")
+
+
+def not_a_knowledge_base_member() -> ApiError:
+    """An organization Owner or Admin knows the base (FR-10): an explicit refusal (FR-13)."""
+    return ApiError(
+        403, "not_a_knowledge_base_member", "You are not a member of this knowledge base."
+    )
+
+
+def kb_access(
+    org_perms: Set[str],
+    role: KnowledgeBaseRole | None,
+    permission: KnowledgeBasePermission,
+    *,
+    administer: bool,
+) -> KbDecision:
+    """Steps 3 to 5 of the gate (plan « Autorisation »), for a base that exists in the active
+    organization. `role`: the user's base role, None if not a member; `administer`: the route
+    lets `knowledge_bases:administer` in (FR-11, FR-55: even for a member whose base role lacks
+    `permission`). Permissions only."""
+    administers = administer and "knowledge_bases:administer" in org_perms
+    if role is not None:
+        if permission in kb_permissions_for(role):
+            return "member"
+        return "administer" if administers else "permission_denied"
+    if administers:
+        return "administer"
+    if "knowledge_bases:administer" in org_perms:
+        return "not_a_member"
+    return "not_found"
+
+
+def declared_kb_administer(dependency: object) -> bool:
+    """Whether `dependency` is a `require_kb(..., administer=True)` gate."""
+    return bool(getattr(dependency, KB_ADMINISTER_ATTRIBUTE, False))
+
+
+def require_kb(permission: KnowledgeBasePermission, *, administer: bool = False) -> Any:
+    """Route dependency for an action on the base of the path (`{kb_id}`), the single gate of the
+    routes of a base (plan « Autorisation »):
+
+    1. session, CSRF, active organization and `knowledge_bases:use` (`require`: 403
+       `permission_denied`, audited);
+    2. the base, filtered on the organization AND by RLS: absent -> 404 `knowledge_base_not_found`
+       (platform log `knowledge_base_access_denied`, as for step 4: indistinguishable);
+    3. the user's base role, read at each request (FR-8): it gives `permission` -> access;
+    4. `administer=True` and `knowledge_bases:administer` -> access « administer » (manage without
+       reading); not a member with `knowledge_bases:administer` -> 403
+       `not_a_knowledge_base_member`, audited `knowledge_base.access_denied` (FR-13); not a member
+       otherwise -> the 404 of step 2, on the platform log only (R19);
+    5. a member without `permission` -> 403 `permission_denied`, audited with the base (AC-7).
+
+    Returns the `KbContext`. Usage: `ctx: Annotated[KbContext, require_kb("kb:read")]`."""
+    if permission not in KNOWLEDGE_BASE_PERMISSIONS:
+        raise ValueError(f"{permission!r} is not a knowledge base permission")
+    # `app.services.knowledge_bases` imports this module: imported here, once this one is loaded.
+    from app.services import knowledge_bases
+
+    organization_gate = require("knowledge_bases:use")
+
+    async def check(
+        request: Request,
+        kb_id: UUID,
+        ctx: Annotated[OrgContext, organization_gate],
+        db: RequestDbDep,
+    ) -> KbContext:
+        clock: Clock = request.app.state.clock
+        return await knowledge_bases.authorize(
+            db, ctx, kb_id, permission, administer=administer, now=clock.now()
+        )
+
+    check.__name__ = f"require_kb_{permission.replace(':', '_')}" + (
+        "_or_administer" if administer else ""
+    )
+    setattr(check, KB_ADMINISTER_ATTRIBUTE, administer)
     return Depends(declare_permission(check, permission))
 
 

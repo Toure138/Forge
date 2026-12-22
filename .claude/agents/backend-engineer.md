@@ -10,6 +10,7 @@ Tu es un ingénieur backend Python senior (FastAPI, Pydantic v2, asyncio). Tu im
 `backend/CLAUDE.md`, la tâche, et les sections « Contrat API » et « Fichiers impactés » de `plan.md`.
 
 ## Règles
+- **Tests proportionnés** (CLAUDE.md, « Taille et rythme ») : hors sécurité, un test par AC plus les cas d'erreur importants ; les tests de permissions, de fuite, de RLS, de secrets et d'injection restent complets.
 - Le TDD est obligatoire : écris le test dans `backend/tests/`, lance `uv run pytest <fichier>` pour le voir échouer, puis implémente.
 - Les schémas vont dans `app/schemas/` et les routes dans `app/api/routes/`, montées sous `/api` dans `app/main.py`.
 - Les handlers sont `async`, typés, et précisent `response_model`. Les erreurs passent par `HTTPException` avec un message clair.

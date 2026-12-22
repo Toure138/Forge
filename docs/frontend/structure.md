@@ -1,0 +1,51 @@
+# Structure du frontend
+
+Détail des conventions du frontend. Les règles essentielles sont dans `frontend/CLAUDE.md`.
+
+## Structure
+```
+src/
+├── App.tsx                       coquille : AuthProvider → LoginPage | NoOrganizationScreen | zone d'organisation
+│                                 (sélecteur, onglets Chat · Bases de connaissances · Mon Drive · Membres · Journal · Modèles ·
+│                                 Organisation selon les permissions ; Bases exige knowledge_bases:use, Modèles
+│                                 models:manage), zone remontée avec key={organisation active}
+├── lib/api.ts                    client typé du backend (miroir exact de backend/app/schemas) : request() (JSON, corps brut,
+│                                 en-têtes, paramètre répété), ApiError (existingDocument pour duplicate_content),
+│                                 setCsrfToken(), setOnUnauthenticated(), une fonction par endpoint, StreamEvent validé
+├── lib/errors.ts                 messageFor(code, { model, existingDocument }) / errorMessage(err, …) : messages français par
+│                                 code ; PROCESSING_ERROR_MESSAGES, OUTCOME_MESSAGES, CITATION_STATUS_MESSAGES,
+│                                 partialAccessMessage (spec 004)
+├── lib/models.ts                 libellés des fournisseurs, capacités, états et destinations (Record exhaustifs), formatCost,
+│                                 formatContextWindow, modelRefLabel (« Gemini 3.5 Flash · Google »)
+├── lib/knowledgeBases.ts         libellés des niveaux, rôles de base, statuts, raisons d'erreur, issues, formats (Record
+│                                 exhaustifs) ; ACCEPTED_EXTENSIONS, ACCEPT_ATTRIBUTE, isAcceptedFileName, formatAddress
+├── lib/drive.ts                  libellés Drive (spec 006), formatDrivePath, isDriveId, driveOpenUrl (seul lien construit
+│                                 depuis une donnée de Drive), parseFolderInput ; lib/driveNavigation.ts (aller à « Mon Drive »)
+├── lib/roles.ts                  libellés des rôles, canManageRole, manageableRoles (miroir d'authz.py, affichage seulement)
+├── lib/format.ts                 dates, formatBytes
+├── lib/leaveGuard.ts             useLeaveGuard(active) (beforeunload + signal aux portées englobantes),
+│                                 useLeaveGuardScope() / LeaveGuardProvider (portée : `blocked` si un travail est en cours)
+├── lib/sse.ts                    parseur SSE pour fetch POST (parseSSE pur + readSSE)
+├── features/auth/                AuthProvider (contexte de session), useAuth, LoginPage
+├── features/organizations/       useOrganizations, OrganizationSwitcher, NoOrganizationScreen, MyInvitations,
+│                                 CreateOrganizationForm, OrganizationSettings
+├── features/members/             useMembers, MembersPanel, InviteForm
+├── features/audit/               useAuditLog, AuditLogPanel, auditFormat (ACTION_LABELS, detailLines, actorLabel, targetLabel,
+│                                 isHighlighted)
+├── features/models/              useOrganizationModels (règles du serveur + brouillon, save), ModelsPanel (écran Modèles,
+│                                 colonne « Permis pour les bases confidentielles »)
+├── features/knowledge-bases/     useKnowledgeBases + KnowledgeBasesPanel (mes bases, création, ouverture d'une base),
+│                                 useAdminKnowledgeBases + AdminKnowledgeBasesPanel (vue de gestion, knowledge_bases:administer),
+│                                 KnowledgeBaseView (une base, blocs selon ses permissions kb:*), useDocuments + DocumentList,
+│                                 useUpload + UploadZone, useKbMembers + MembersSection (membres et niveau),
+│                                 useSearch + SearchPanel (recherche directe), LeaveUploadsDialog (« Dépôts en cours »)
+├── features/drive/               useDriveConnection + MyDrivePanel (« Mon Drive »), useDriveResult (retour `?drive=`),
+│                                 OpenInDrive, DriveNoticeBanner, ConfirmDialog, DriveErrorAlert
+├── features/chat/                useAgents, useChat (messages user / assistant / rag), ChatPanel (liste des agents ; parcours
+│                                 assistant, ou RagConversation pour rag, dans ConversationLayout), useUsableModels,
+│                                 ModelPicker, KnowledgeBasePicker, AnswerText, Citations, useCitationViewer
+└── test/                         setup.ts (jest-dom, cleanup, requête non simulée = échec), fetch.ts (mockFetch,
+                                  callsTo), fixtures.ts (session, organisations, membres, AS_MEMBER, QWEN_MODEL, KB_RH,
+                                  KB_CONTRATS…)
+```
+En dev, Vite redirige `/api/*` vers `http://localhost:8000` (`vite.config.ts`). Le code appelle donc toujours `/api/...`, sans URL absolue. Le frontend et l'API sont ainsi sur la **même origine**, ce qui est indispensable pour le cookie de session (`SameSite=Lax`) et pour l'URI de redirection Google (`http://localhost:5173/api/auth/callback`).

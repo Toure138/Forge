@@ -15,7 +15,7 @@ transaction that it commits itself, before raising (plan, « Refus journalisés 
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Annotated, NoReturn
+from typing import TYPE_CHECKING, Annotated, NoReturn
 from uuid import UUID
 
 from fastapi import Depends, Request
@@ -25,6 +25,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from app.core.errors import ApiError
 from app.schemas.audit import AuditAction, AuditDetailValue, AuditTargetType
 from app.services import audit
+
+if TYPE_CHECKING:
+    from app.auth.dependencies import Principal  # app.auth.dependencies imports this module
 
 _SET_USER = text(
     "SELECT set_config('app.user_id', :user_id, true),"
@@ -120,6 +123,42 @@ async def request_transaction(engine: AsyncEngine) -> AsyncIterator[RequestDb]:
             await connection.rollback()
             raise
         await connection.commit()
+
+
+@asynccontextmanager
+async def user_transaction(engine: AsyncEngine, principal: "Principal") -> AsyncIterator[RequestDb]:
+    """A short transaction of its own on the person's own data (spec 006: their Drive connection,
+    written after Google answered), outside the request's, long committed: the user is set as in
+    a request, with no organization. COMMIT at the end, ROLLBACK on exception."""
+    async with request_transaction(engine) as db:
+        await db.set_user(principal.user_id, principal.email_normalized)
+        yield db
+
+
+@asynccontextmanager
+async def organization_transaction(
+    engine: AsyncEngine, principal: "Principal", organization_id: UUID
+) -> AsyncIterator[RequestDb]:
+    """A short transaction of its own, outside the request's (spec 003: the usage log, written
+    AFTER the model answered, when the request's transaction is long committed). The context is
+    set as in a request (`app.user_id`, `app.user_email`, `app.organization_id`, transaction-
+    local): COMMIT at the end, ROLLBACK on exception."""
+    async with user_transaction(engine, principal) as db:
+        await db.set_organization(organization_id)
+        yield db
+
+
+@asynccontextmanager
+async def worker_transaction(
+    engine: AsyncEngine, organization_id: UUID
+) -> AsyncIterator[RequestDb]:
+    """A transaction of the ingestion worker (spec 004, FR-33), on its `forge_worker` engine: set
+    on the organization of the job it works on (`app.organization_id`, transaction-local), with
+    no user. COMMIT at the end, ROLLBACK on exception. Every query of the worker but the claim
+    (`app_claim_ingestion_job`, which needs no context) runs in one of these."""
+    async with request_transaction(engine) as db:
+        await db.set_organization(organization_id)
+        yield db
 
 
 async def request_db(request: Request) -> AsyncIterator[RequestDb]:

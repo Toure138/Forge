@@ -1,0 +1,5 @@
+Procédure fictive : local à vélos
+
+Procédure imaginaire, écrite pour les tests du projet Forge.
+
+Le local à vélos ferme à 20 heures ; un badge est nécessaire pour y entrer.
