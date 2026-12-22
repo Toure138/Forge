@@ -1,6 +1,6 @@
 # ADR-0011 : Un modèle juge pour la fidélité des réponses, et la mémoire du niveau 3
 
-- **Statut** : accepté par l'utilisateur le 2026-12-22, avant la campagne commune 007-T023 et 008-T021
+- **Statut** : accepté par l'utilisateur le 2026-12-22, avant la campagne commune 007-T023 et 008-T021, abandonnée le même jour par décision de l'utilisateur ; la décision vaut pour toute campagne future
 - **Date** : 2026-12-22
 - **Spec liée** : specs/008-agent-rag-robuste (FR-15, FR-16, Q5)
 - **Précise** : ADR-0006, qui demandait un ADR dédié pour un LLM-juge. **Amende** sa décision 7 (mémoire de la phase B).

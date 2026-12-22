@@ -1,12 +1,14 @@
 ---
 id: "007"
 title: Recherche hybride — le sens et les mots exacts, fusionnés, sous les mêmes droits
-status: in-progress   # draft → planned → ready → in-progress → review → done
+status: done   # draft → planned → ready → in-progress → review → done
 created: 2026-12-18
 owner: utilisateur
 ---
 
 # Recherche hybride : le sens et les mots exacts, fusionnés, sous les mêmes droits
+
+> **Décision de l'utilisateur du 22 décembre 2026** : spec close sans la campagne de niveau 3. La recherche hybride reste active. **AC-29 et SC-5 ne sont pas satisfaits** : l'effet sur les réponses d'un vrai modèle n'est pas mesuré. La recherche elle-même a été mesurée au niveau 2 (T022), sans atteindre tous les seuils. [Suivi](tasks.md)
 
 > Cette spec est l'étape **007** de la feuille de route de l'[ADR-0002](../../docs/adr/0002-architecture-rag-multi-organisations.md) (section 5, amendement du 2026-12-17 : la 007 d'origine est coupée en **007** recherche hybride, **010** reranking, **011** contextualisation). Elle applique D9, point 3 (« une recherche vectorielle et une recherche plein texte lancées en parallèle, puis fusionnées (RRF) ») et point 5 (« les filtres d'organisation et de droits s'appliquent dès l'étape 3 »). Elle doit trancher le point que la section 4 de l'ADR-0002 lui renvoie : « Plein texte Postgres ou vecteurs creux bge-m3 : à trancher **par la mesure**, pas par l'intuition » : un seul candidat est construit et mesuré (décision Q1). Elle s'appuie sur la recherche et l'agent RAG de la [spec 004](../004-bases-de-connaissances/spec.md), sur l'intersection des droits Drive de la [spec 006](../006-connecteur-drive/spec.md), et se mesure avec l'outil de la [spec 005](../005-evaluations-rag/spec.md) ([ADR-0006](../../docs/adr/0006-evaluations-rag.md)), contre la référence enregistrée. Elle respecte les principes I à XII de la [constitution](../../docs/constitution.md), en particulier III, VII, X, XI et XII.
 

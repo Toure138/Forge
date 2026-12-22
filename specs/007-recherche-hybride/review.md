@@ -1,5 +1,7 @@
 # Revue : spec 007 — Recherche hybride
 
+> **Clôture, 22 décembre 2026.** Décision de l'utilisateur du 22 décembre 2026 : clore la spec sans la campagne de niveau 3. Les corrections T024 et T025 sont faites. AC-29 et SC-5 : non satisfait, faute de mesure. Le verdict ci-dessous date d'avant ces corrections, et aucune nouvelle revue n'a été faite.
+
 Date : 2026-12-22 · Branche `feat/011-contextualisation`, commit `b08e28c` · Résultat check.ps1 : vert (transmis, non relancé par cette revue) · Verdict : **CHANGEMENTS REQUIS**
 
 La recherche hybride est toujours en place et intacte après la fusion des specs 008, 010 et 011. La clôture attend la campagne de niveau 3 (T023, AC-29, SC-5), que FR-27 rend obligatoire. La spec reste `in-progress`.

@@ -1,12 +1,14 @@
 ---
 id: "008"
 title: Agent RAG robuste
-status: in-progress   # draft → planned → ready → in-progress → review → done
+status: done   # draft → planned → ready → in-progress → review → done
 created: 2026-12-22
 owner: utilisateur
 ---
 
 # Spec 008 — Agent RAG robuste
+
+**Décision de l'utilisateur du 22 décembre 2026** — spec close sans campagne payante. Les étapes restent actives par défaut et se désactivent avec `RAG_ROBUST_STEPS`. **AC-14 n'est pas satisfait** : leur gain sur les réponses d'un vrai modèle n'est pas prouvé, alors qu'une question peut faire jusqu'à quatre appels. [Suivi](tasks.md)
 
 ## Contexte et objectif
 

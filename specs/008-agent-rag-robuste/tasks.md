@@ -34,8 +34,8 @@ Chaque tâche suit le TDD : écrire le test → le voir échouer → implémente
 
 ## Phase 6 : Finalisation
 - [x] **T020** `docs` : `docs/architecture.md`, `docs/backend/bases-de-connaissances.md`, `docs/backend/evaluations.md`, README
-- [ ] **T021** : campagne de niveau 3, **avec l'accord et le code de l'utilisateur**, puis relecture de l'échantillon — couvre AC-14
-- [ ] **T022** : `.\scripts\check.ps1` vert de bout en bout, puis `/spec-verify 008`
+- **T021** : **abandonnée (décision de l'utilisateur, 22 décembre 2026)**, non réalisée. Prévu : campagne de niveau 3, **avec l'accord et le code de l'utilisateur**, puis relecture de l'échantillon — couvre AC-14
+- **T022** : **close par décision de l'utilisateur (22 décembre 2026)**. Les contrôles de `check.ps1` sont verts, lancés en parts parallèles ; `/spec-verify 008` n'a pas été relancé après les corrections. Prévu : `.\scripts\check.ps1` vert de bout en bout, puis `/spec-verify 008`
 
 ## Phase 7 : Corrections de la revue (review.md, validées par l'utilisateur le 2026-12-22)
 À faire avant T021. La campagne est commune avec 007-T023.
@@ -70,3 +70,4 @@ Notes d'implémentation, écarts au plan, décisions prises en cours de route (a
   - **P9 accepté** : juger aussi les réponses sans les étapes ferait dépasser le plafond de 5 $ (annonce déjà à 4,98 $ au plus). La durée « sans » d'une question relancée reste non mesurée ; le rapport le dit maintenant.
   - **Vérification du lot 008-T027, 011-T023 et T024** : mêmes contrôles que `check.ps1`, en parts parallèles (`check.ps1` lui-même non relancé). Backend : 3 876 réussis, 54 sautés ; interface : 509 réussis ; ruff, mypy, oxlint et tsc verts.
 - **22 décembre 2026 — T023** : l'utilisateur accepte l'ADR-0011 (juge Claude Opus 5.5, 20 affirmations relues par campagne). Les corrections de la revue sont terminées ; restent T021 (campagne, avec son accord et son code) et T022.
+- **Clôture, 22 décembre 2026** (décision de l'utilisateur) : T021 est abandonnée ; rien n'a été lancé ni dépensé. Non prouvés : AC-14, et la fidélité des réponses mesurée par le juge (ADR-0011), jamais utilisé en campagne réelle. L'outil est prêt : une campagne reste possible plus tard, avec une nouvelle annonce et un nouveau code.
