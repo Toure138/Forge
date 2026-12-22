@@ -6,11 +6,11 @@ Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour l
 
 ## Phase 1 — Préparation du texte et migration
 
-- [ ] **T001** `backend` — Définir les politiques d'entrée `raw-v1` et `context-v1` et le réglage du worker. Garder `raw-v1` par défaut. **Test** — la configuration accepte les deux valeurs et refuse une valeur inconnue. **AC-1, AC-6**.
-- [ ] **T002** `backend` — Composer l'entrée de l'encodeur à partir du nom canonique, des titres dans l'ordre et du texte source. Normaliser uniquement les métadonnées. **Test** — `test_embedding_input.py` couvre les titres en français et en anglais, l'absence de titres et la différence entre deux sources au texte identique. **Dépend de T001. AC-1, AC-2**.
-- [ ] **T003** `backend` — Borner l'entrée assemblée avec le compte exact du tokenizer et ses jetons spéciaux. Réduire les métadonnées avant de toucher au texte. Compter le retour au texte brut lorsque son entrée occupe déjà le budget. **Test** — chemin long, limites de tokens et de trame, texte source conservé. **Dépend de T002. AC-2, AC-8**.
-- [ ] **T004** `backend` — Ajouter les métadonnées de politique et de reprise aux documents, puis le type fermé à la file existante. Les lignes historiques reçoivent `raw-v1` et `content`. **Test** — migration sur des documents et des tâches existants, états fermés, retour de schéma sur base d'essai. **Dépend de T001. AC-6**.
-- [ ] **T005** `backend` — Accorder au worker la mise à jour des vecteurs sous RLS. Vérifier les droits de référence sur les colonnes, l'API et les autres organisations. **Tests** — `test_db_roles.py` et `test_isolation.py` couvrent l'écriture du vecteur sous la bonne organisation et les refus sur le texte, le rattachement et les vecteurs hors organisation. **Dépend de T004. AC-5, AC-6**.
+- [x] **T001** `backend` — Définir les politiques d'entrée `raw-v1` et `context-v1` et le réglage du worker. Garder `raw-v1` par défaut. **Test** — la configuration accepte les deux valeurs et refuse une valeur inconnue. **AC-1, AC-6**.
+- [x] **T002** `backend` — Composer l'entrée de l'encodeur à partir du nom canonique, des titres dans l'ordre et du texte source. Normaliser uniquement les métadonnées. **Test** — `test_embedding_input.py` couvre les titres en français et en anglais, l'absence de titres et la différence entre deux sources au texte identique. **Dépend de T001. AC-1, AC-2**.
+- [x] **T003** `backend` — Borner l'entrée assemblée avec le compte exact du tokenizer et ses jetons spéciaux. Réduire les métadonnées avant de toucher au texte. Compter le retour au texte brut lorsque son entrée occupe déjà le budget. **Test** — chemin long, limites de tokens et de trame, texte source conservé. **Dépend de T002. AC-2, AC-8**.
+- [x] **T004** `backend` — Ajouter les métadonnées de politique et de reprise aux documents, puis le type fermé à la file existante. Les lignes historiques reçoivent `raw-v1` et `content`. **Test** — migration sur des documents et des tâches existants, états fermés, retour de schéma sur base d'essai. **Dépend de T001. AC-6**.
+- [x] **T005** `backend` — Accorder au worker la mise à jour des vecteurs sous RLS. Vérifier les droits de référence sur les colonnes, l'API et les autres organisations. **Tests** — `test_db_roles.py` et `test_isolation.py` couvrent l'écriture du vecteur sous la bonne organisation et les refus sur le texte, le rattachement et les vecteurs hors organisation. **Dépend de T004. AC-5, AC-6**.
 
 ## Phase 2 — Ingestion, reprise et droits
 
@@ -53,3 +53,10 @@ Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour l
 ## Journal
 
 - **22 décembre 2026.** Découpage sur le plan validé. La mise au point et la validation avec les modèles factices sont planifiées avant la campagne réelle, qui garde son accord distinct.
+- **22 décembre 2026 — Phase 1.** T001 à T005 relus et terminés sur le travail repris de la session précédente :
+  - `test_config.py::test_embedding_input_policy_defaults_to_historical_input` couvre les deux politiques et le refus d'une valeur inconnue ;
+  - `test_embedding_input.py` couvre les titres français et anglais, l'absence de titres, deux sources au texte identique, la limite de tokens et la limite de trame UTF-8 ;
+  - `test_migrations.py::test_0009_context_defaults_for_existing_documents_and_jobs` couvre les valeurs historiques et les états fermés ;
+  - `test_isolation.py::test_context_embedding_updates_respect_columns_and_organization` couvre l'écriture du vecteur par le worker dans sa seule organisation.
+  - Ajouts de cette reprise : `test_claim_function.py::test_returns_identifiers_only` attend la colonne fermée `kind`, et `test_isolation.py::test_api_enqueues_content_jobs_only` vérifie que le rôle de l'API ne peut mettre en file qu'une tâche `content`. Garde vue rouge : avec la politique de 0009 privée de `kind = 'content'` dans `forge_test`, le test échoue (`DID NOT RAISE`) ; la politique a été remise et relue (`pg_policies`), puis le test passe.
+  - `tests/db/`, configuration, préparation du texte et compteur de tokens : verts.

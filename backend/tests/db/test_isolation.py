@@ -6,6 +6,7 @@ between Acme's context and Globex's rows.
 
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import psycopg
 import pytest
@@ -791,6 +792,28 @@ def test_context_embedding_updates_respect_columns_and_organization(two_orgs: Tw
         set_context(conn, org=two_orgs.globex)
         stored = conn.execute("SELECT id, embedding::text FROM chunks").fetchall()
         assert stored == [(two_orgs.globex_chunk, vector_literal())]
+
+
+def test_api_enqueues_content_jobs_only(two_orgs: TwoOrgs) -> None:
+    """Spec 011 (migration 0009): a context refresh is the operator's and the worker's; the API
+    role may enqueue a content job, never a `context` one, even in its own organization."""
+    document = insert_globex_document(two_orgs)
+    job = {"organization_id": two_orgs.globex, "document_id": document, "attempts": 0}
+    job["created_at"] = datetime(2026, 12, 22, tzinfo=UTC)
+    with role_connection("app") as conn:
+        set_context(conn, org=two_orgs.globex, user=two_orgs.gina)
+        with pytest.raises(errors.InsufficientPrivilege, match="row-level security"):
+            insert(conn, "ingestion_jobs", {"id": uuid.uuid4(), **job, "kind": "context"})
+        conn.rollback()
+        set_context(conn, org=two_orgs.globex, user=two_orgs.gina)
+        insert(conn, "ingestion_jobs", {"id": uuid.uuid4(), **job})
+        conn.commit()
+    with role_connection("worker") as worker:
+        set_context(worker, org=two_orgs.globex)
+        kinds = worker.execute(
+            "SELECT kind FROM ingestion_jobs WHERE document_id = %s", (document,)
+        ).fetchall()
+        assert kinds == [("content",)]
 
 
 def test_document_delete_cascades_to_chunks_and_job(

@@ -307,6 +307,7 @@ def test_returns_identifiers_only(
         "document_id",
         "attempts",
         "lease_token",
+        "kind",  # spec 011: a closed type (`content` or `context`), never a content
     ]
     assert len(cursor.fetchall()) == 1
 
@@ -316,7 +317,7 @@ def test_returns_identifiers_only(
     ).fetchone()  # type: ignore[misc]
     assert result == (
         "TABLE(job_id uuid, organization_id uuid, document_id uuid, attempts integer, "
-        "lease_token uuid)"
+        "lease_token uuid, kind text)"
     )
     for other_table in ("documents", "chunks", "knowledge_bases", "organizations", "users"):
         assert other_table not in source, other_table
