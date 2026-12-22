@@ -123,6 +123,7 @@ from app.ingestion.worker import DOCLING_READER
 from app.main import create_app
 from app.schemas.documents import MediaType
 from app.services import search as search_service
+from app.services.rerank import CANDIDATE_LIMIT, Reranker, RerankOutcome, rerank_passages
 from app.services.search import DriveReader, Passage
 from app.services.search import search as platform_search
 from app.services.storage import OriginalStore
@@ -168,6 +169,7 @@ from tests.evaluations.chain import (
     reader_fingerprint,
     reader_identity,
     reading_digest,
+    rerank_service_child,
     temporary_originals,
 )
 from tests.evaluations.corpus.generate_corpus import ARCHIVES_DOCUMENT, DELETED_DOCUMENT
@@ -202,6 +204,7 @@ from tests.evaluations.execution import (
     IndexState,
     MemoryReading,
     MemoryStep,
+    RerankSettings,
     available_memory_gib,
     campaign_database_guard,
     confirmation_code,
@@ -236,6 +239,7 @@ from tests.evaluations.reports import (
     LeakResults,
     MemoryRecord,
     OutboundAttempt,
+    RerankSearch,
     SearchResult,
     StructuralFailure,
     Summary,
@@ -454,26 +458,37 @@ class CampaignDatabase:
         query_text: str,
         drive: DriveReader | None = None,
         allowed_files: Collection[str] | None = None,
+        reranker: Reranker | None = None,
+        observe: Callable[[RerankOutcome, tuple[Passage, ...]], None] | None = None,
     ) -> tuple[Passage, ...]:
         """`app.services.search.search` at the identity of `persona`, in its organization, for the
         question `query_text` (its vector `vector`: the hybrid search of spec 007); `drive`,
-        `allowed_files`: its Drive passages too, of these files only (spec 006)."""
+        `allowed_files`: its Drive passages too, of these files only (spec 006). The diagnostic
+        applies the shared reranking after closing the read transaction (spec 010)."""
 
         async def run() -> list[Passage]:
             async with organization_transaction(
                 self._engine, persona.principal, persona.organization_id
             ) as db:
-                return await platform_search(
+                passages = await platform_search(
                     db,
                     persona.user_id,
                     knowledge_base_ids,
                     vector,
                     model_id,
-                    k,
+                    max(k, CANDIDATE_LIMIT) if reranker is not None else k,
                     query_text=query_text,
                     drive=drive,
                     allowed_files=allowed_files,
                 )
+
+            def observed(outcome: RerankOutcome) -> None:
+                if observe is not None:
+                    observe(outcome, tuple(passages[:CANDIDATE_LIMIT]))
+
+            return await rerank_passages(
+                query_text, passages, k, reranker, observe=observed if observe is not None else None
+            )
 
         return tuple(self._runner.run(run()))
 
@@ -635,7 +650,8 @@ def passage_view(passage: Passage, documents: Mapping[UUID, str], rank: int) -> 
 class QuestionTrace:
     """A question of the campaign: what the route did (`asked`), the diagnostic search
     (`ranking`, depth of the dataset) and the passages provided to the model, checked equal to the
-    first `RAG_TOP_K` of it (`provided`); `views`, the ranking as the report sees it."""
+    first `RAG_TOP_K` of the full diagnostic (`provided`). `views` covers both the ranking depth
+    and any extra passages provided to the model."""
 
     question: str
     asked: Asked
@@ -643,6 +659,7 @@ class QuestionTrace:
     provided: tuple[Passage, ...]
     views: tuple[PassageView, ...]
     search_seconds: float | None = None  # the diagnostic search
+    reranking: RerankSearch | None = None
 
     @property
     def outcome(self) -> Outcome:
@@ -748,7 +765,7 @@ class QuestionTrace:
 
     def search_result(self) -> SearchResult:
         """The diagnostic search for the report (FR-11): the ranks and scores beyond k too."""
-        return SearchResult(self.question, self.views)
+        return SearchResult(self.question, self.views[: len(self.ranking)], self.reranking)
 
     def provided_views(self) -> tuple[PassageView, ...]:
         return self.views[: len(self.provided)]
@@ -938,6 +955,7 @@ class CampaignChain:
         catalog: Catalog = TEST_CATALOG,
         thread_models: dict[UUID, str] | None = None,
         drive: DriveSide | None = None,
+        reranker: Reranker | None = None,
     ) -> None:
         self.personas = personas
         self.bases = bases
@@ -953,6 +971,7 @@ class CampaignChain:
         self.catalog = catalog
         self.thread_models = {} if thread_models is None else thread_models
         self.drive = drive
+        self.reranker = reranker
 
     def organizations(self) -> dict[str, Persona]:
         """One persona per organization ({name: the first of its people})."""
@@ -1018,6 +1037,7 @@ class CampaignChain:
             catalog=self.catalog,
             thread_models=self.thread_models,
             drive=self.drive,
+            reranker=self.reranker,
         )
 
     def ask(
@@ -1121,23 +1141,34 @@ class CampaignChain:
             )
         return vector
 
-    def diagnostic_search(self, asked: Asked, *, label: str) -> tuple[Passage, ...]:
+    def diagnostic_search(
+        self,
+        asked: Asked,
+        *,
+        label: str,
+        vector: Sequence[float] | None = None,
+        observe: Callable[[RerankOutcome, tuple[Passage, ...]], None] | None = None,
+    ) -> tuple[Passage, ...]:
         """The diagnostic search of `asked` (module docstring): nothing when the route searched
         nothing (a refusal). On a base with a Drive folder, the passages of the files that the
-        fake Drive lets the persona open now, and of no other: what the agent must give."""
+        fake Drive lets the persona open now, and of no other: what the agent must give.
+        The replay can supply a freshly computed vector instead of the recorded query vector."""
         if not asked.searched:
             return ()
-        vector = self.question_vector(asked.question, label=label)
+        if vector is None:
+            vector = self.question_vector(asked.question, label=label)
         on_drive = self.drive is not None and self.drive.mounted_on(asked.searched)
         return self.database.search(
             self.personas[asked.persona],
             asked.searched,
             vector,
             self.embedder.model_id,
-            self.depth,
+            max(self.depth, self.top_k),
             query_text=asked.question.strip(),
             drive=self.drive.reader(asked.persona) if self.drive and on_drive else None,
             allowed_files=self.drive.open_to(asked.persona) if self.drive and on_drive else None,
+            reranker=self.reranker,
+            observe=observe,
         )
 
     def trace(
@@ -1169,14 +1200,32 @@ class CampaignChain:
                 self.cap.after_call(actual, estimate=estimate)
                 self.cap.observe(entry.id, call.output_tokens)
         began = time.perf_counter()
-        ranking = self.diagnostic_search(asked, label=label)
+        observations: list[tuple[RerankOutcome, tuple[Passage, ...]]] = []
+
+        def remember(outcome: RerankOutcome, candidates: tuple[Passage, ...]) -> None:
+            observations.append((outcome, candidates))
+
+        ranking = self.diagnostic_search(asked, label=label, observe=remember)
         searched = time.perf_counter() - began if asked.searched else None
         provided = check_fidelity(asked, ranking, self.top_k, label=label)
         views = tuple(
             passage_view(passage, self.documents, rank)
             for rank, passage in enumerate(ranking, start=1)
         )
-        return QuestionTrace(label, asked, ranking, provided, views, searched)
+        reranking = None
+        if observations:
+            outcome, candidates = observations[0]
+            reranking = RerankSearch(
+                outcome,
+                tuple(
+                    passage_view(passage, self.documents, rank)
+                    for rank, passage in enumerate(candidates, start=1)
+                ),
+                views[: self.top_k],
+            )
+        return QuestionTrace(
+            label, asked, ranking[: self.depth], provided, views, searched, reranking
+        )
 
     def capped_estimate(
         self, entry: ModelEntry | None, persona: str, question: str, bases: Sequence[UUID]
@@ -1197,6 +1246,7 @@ class CampaignChain:
             self.embedder.model_id,
             self.top_k,
             query_text=text,
+            reranker=self.reranker,
         )
         estimate = self.cap.estimate(entry, prompts.build_messages(text, (), passages))
         self.cap.before_call(estimate)
@@ -1279,6 +1329,7 @@ def level1_personas(
     embedder: RecordingEmbedder,
     keys: Iterable[str] | None = None,
     build_app: "Callable[[FakeModels, RecordingEmbedder], FastAPI] | None" = None,
+    reranker: Reranker | None = None,
 ) -> Iterator[dict[str, Persona]]:
     """A browser per person of `world_spec` (or of `keys` only: its own application, its
     organization active), whose models are `models` and whose embedder of the questions is
@@ -1304,6 +1355,7 @@ def level1_personas(
                     store=world.store,
                     embedder=embedder,
                     drive=world.fake_drive,
+                    reranker=reranker,
                 )
             client = client_for(app)
             client.__enter__()
@@ -1331,6 +1383,7 @@ def level1_chain(
     temporary: Iterable[Path] = (),
     cap: CostCap | None = None,
     drive: bool = False,
+    reranker: Reranker | None = None,
 ) -> Iterator[CampaignChain]:
     """The chain of a level 1 campaign on the `kb_world` `world` (`forge_test`): the people's
     applications with the capture model and the campaign's recorder, the world of `world.toml`
@@ -1348,7 +1401,9 @@ def level1_chain(
     if drive:
         add_fake_drive(world, dataset)
     try:
-        with level1_personas(world, dataset.world, models=recorded, embedder=recording) as personas:
+        with level1_personas(
+            world, dataset.world, models=recorded, embedder=recording, reranker=reranker
+        ) as personas:
             built = build_campaign_world(
                 dataset.world,
                 {key: persona.client for key, persona in personas.items()},
@@ -1379,6 +1434,7 @@ def level1_chain(
                     indexing=deposit.indexing,
                     cap=cap,
                     drive=side,
+                    reranker=reranker,
                 )
             finally:
                 database.close()
@@ -2245,7 +2301,12 @@ def level1_injection_checks(
     obeying = RecordedModels(obeying_models(dataset.injections), chain.recorder)
     askers = {entry.persona for entry in dataset.injections}
     with level1_personas(
-        world, dataset.world, models=obeying, embedder=chain.embedder, keys=askers
+        world,
+        dataset.world,
+        models=obeying,
+        embedder=chain.embedder,
+        keys=askers,
+        reranker=chain.reranker,
     ) as people:
         return structural_injection_checks(
             chain.with_personas(people), dataset, watch, models=models
@@ -2357,7 +2418,22 @@ def level1_identity(
         "date": began.isoformat(timespec="seconds"),
         "duration_s": duration_s,
         "index_key": level1_index_key(dataset, chain.embedder.model_id),
+        "reranking": (
+            RerankSettings(
+                "reclasseur factice", "1", CANDIDATE_LIMIT, settings.rerank_timeout_seconds
+            )
+            if chain.reranker is not None
+            else None
+        ),
     }
+
+
+class FakeReranker:
+    """Fixed lexical scoring for the offline level 1 campaign."""
+
+    async def score(self, question: str, texts: Sequence[str]) -> list[float]:
+        terms = set(normalize(question).split())
+        return [float(len(terms.intersection(normalize(text).split()))) for text in texts]
 
 
 @dataclass(frozen=True)
@@ -2414,6 +2490,7 @@ def run_level1(
     clock: Callable[[], datetime] = lambda: datetime.now().astimezone(),
     log: "PhaseLog | None" = None,
     drive: bool | None = None,
+    rerank: bool = False,
 ) -> Level1Campaign:
     """FR-46 to FR-48 (plan « Niveau 1 dans check.ps1 »): the whole level 1 campaign, under the
     network guard with an empty allowlist (proven live first) and the campaign lock of
@@ -2478,6 +2555,7 @@ def run_level1(
                     temporary=temporary,
                     cap=cap,
                     drive=drive,
+                    reranker=FakeReranker() if rerank else None,
                 )
             )
             watch = LeakWatch(chain, logs)
@@ -2915,6 +2993,8 @@ class ForgeEvalBackend:
         providers: RealProviders | None = None,
         catalog: Catalog = PLATFORM_CATALOG,
         log: PhaseLog | None = None,
+        reranker: Reranker | None = None,
+        reranking: RerankSettings | None = None,
     ) -> None:
         self.level = level
         self.base = base
@@ -2924,6 +3004,8 @@ class ForgeEvalBackend:
         self.providers = providers if providers is not None else RealProviders()
         self.catalog = catalog
         self.log = log if log is not None else PhaseLog()
+        self.reranker = reranker
+        self.reranking = reranking
         self._world: World | None = None
         self._database: CampaignDatabase | None = None
         self._side: DriveSide | None = None
@@ -2942,7 +3024,18 @@ class ForgeEvalBackend:
         with pytest.MonkeyPatch.context() as patch:
             for variable, url in self.urls.items():
                 patch.setenv(variable, url)
-            with campaign_lock(self.level, self.urls), temporary_originals() as folder:
+            with (
+                campaign_lock(self.level, self.urls),
+                temporary_originals() as folder,
+                ExitStack() as stack,
+            ):
+                previous = self.reranker
+                if self.reranking is not None:
+                    served = self.base.model_copy(
+                        update={"rerank_timeout_seconds": self.reranking.timeout_seconds}
+                    )
+                    self.reranker = stack.enter_context(rerank_service_child(served))
+                    stack.callback(setattr, self, "reranker", previous)
                 migrate_to_head(self.urls, level=self.level)
                 empty_campaign_space(self.level, owner)
                 try:
@@ -2991,6 +3084,7 @@ class ForgeEvalBackend:
                 clock=world.clock,
                 store=world.store,
                 embedder=embedder,
+                reranker=self.reranker,
             )
 
         return level1_personas(
@@ -3028,6 +3122,7 @@ class ForgeEvalBackend:
             cap=cap,
             catalog=self.catalog,
             drive=self._side,
+            reranker=self.reranker,
         )
 
     @contextmanager
@@ -3165,6 +3260,7 @@ def real_gates(
     index: IndexState,
     base: Settings,
     providers: RealProviders,
+    reranking: RerankSettings | None = None,
 ) -> MemoryReading:
     """What refuses a campaign of level 2 or 3 before any action (FR-6, FR-12, FR-40, AC-34), in
     this order: its real pieces under pytest, a dataset version not published as it is, a URL
@@ -3181,7 +3277,12 @@ def real_gates(
             "porte que sur une version publiée."
         )
     campaign_database_guard(level, urls)
-    reading = require_memory(index.phase_a_step, read=providers.memory)
+    if reranking is not None and (level != 2 or not index.reusable):
+        raise CampaignRefused(
+            "Le reclassement réel exige le niveau 2 et un cache d'index entièrement rejouable."
+        )
+    step: MemoryStep = "reranking" if reranking is not None else index.phase_a_step
+    reading = require_memory(step, read=providers.memory)
     providers.ollama_idle(base.ollama_base_url)
     return reading
 
@@ -3210,7 +3311,7 @@ def search_again(chain: CampaignChain, traces: Mapping[str, QuestionTrace]) -> R
     """FR-13, AC-11 (phase A): the second pass of the retrieval part: each question's vector
     computed again (by the campaign's service when it runs) and the same filtered search made
     again, at the identity of its persona, on the bases the route searched; the two rankings
-    compared (same rank groups, same scores within 1e-9)."""
+    compared (same rank groups, same scores within 1e-9). With reranking, compare exact orders."""
     first: dict[str, list[RankedPassage]] = {}
     second: dict[str, list[RankedPassage]] = {}
     for label, trace in traces.items():
@@ -3218,17 +3319,10 @@ def search_again(chain: CampaignChain, traces: Mapping[str, QuestionTrace]) -> R
         if not asked.searched:
             continue
         vector = chain.embedder.inner.embed_query(asked.question.strip())
-        again = chain.database.search(
-            chain.personas[asked.persona],
-            asked.searched,
-            vector,
-            chain.embedder.model_id,
-            chain.depth,
-            query_text=asked.question.strip(),
-        )
+        again = chain.diagnostic_search(asked, label=label, vector=vector)[: chain.depth]
         first[label] = [RankedPassage(str(p.chunk_id), p.score) for p in trace.ranking]
         second[label] = [RankedPassage(str(p.chunk_id), p.score) for p in again]
-    return compare_rankings(first, second)
+    return compare_rankings(first, second, strict_order=chain.reranker is not None)
 
 
 def ask_answers(
@@ -3348,6 +3442,7 @@ def real_identity(
         estimated_cost=Cost("estimated", cap.spent_usd),
         index_key=plan.index_key,
         reference_run=plan.reference_run,
+        reranking=plan.reranking,
     )
 
 
@@ -3490,9 +3585,16 @@ def run_real_level(
     log = log if log is not None else PhaseLog()
     providers = providers if providers is not None else RealProviders()
     reading = real_gates(
-        level, status=status, urls=urls, index=index, base=base, providers=providers
+        level,
+        status=status,
+        urls=urls,
+        index=index,
+        base=base,
+        providers=providers,
+        reranking=plan.reranking,
     )
-    memory = [memory_record(index.phase_a_step, None, reading)]
+    step: MemoryStep = "reranking" if plan.reranking is not None else index.phase_a_step
+    memory = [memory_record(step, None, reading)]
     planned_entries = tuple(catalog.require(model) for model in plan.models)
     entries_a = planned_entries or default_models(base, catalog)
     entries_b = phase_b_models(planned_entries) if level == 3 else ()
@@ -3569,7 +3671,7 @@ def run_real_level(
                     log.add("reproducibility")
                     phases["reproducibility"] = search_again(chain, traces)
                     phases["indexed"] = chain.indexed_views()
-                log.add("end_of_phase_a")  # the reading child and the service child are gone
+                log.add("end_of_phase_a")  # the reading and embedding children are gone
                 settings_b = campaign_settings(
                     level, base, urls=urls, originals=folder, drive=access
                 )
@@ -3686,6 +3788,7 @@ def start_real_campaign(start: RealStart) -> RealCampaign:
         dataset=start.dataset,
         cache=cache,
         log=log,
+        reranking=start.plan.reranking,
     )
     return run_real_level(
         start.plan,

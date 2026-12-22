@@ -134,7 +134,7 @@ class RedactQueryFilter(logging.Filter):
 REDACTED: Final = "[redacted]"
 # The loggers of the application that may carry a provider's text (`forge.agents`), a security
 # event (`forge.security`) or a Google error of the Drive connector (`forge.drive`, spec 006).
-REDACTED_LOGGERS: Final = ("forge.agents", "forge.security", "forge.drive")
+REDACTED_LOGGERS: Final = ("forge.agents", "forge.security", "forge.drive", "forge.rerank")
 
 
 # The HTTP clients: at INFO, `httpx` writes the full address of each request (spec 006: with the

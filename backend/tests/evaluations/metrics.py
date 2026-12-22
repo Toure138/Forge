@@ -243,7 +243,13 @@ def rank_groups(ranking: Sequence[RankedPassage]) -> list[frozenset[str]]:
     return [frozenset(passage.id for passage in group) for group in groups]
 
 
-def _same_ranking(first: Sequence[RankedPassage], second: Sequence[RankedPassage]) -> bool:
+def _same_ranking(
+    first: Sequence[RankedPassage], second: Sequence[RankedPassage], *, strict_order: bool
+) -> bool:
+    if strict_order:
+        return len(first) == len(second) and all(
+            a.id == b.id and _tied(a.score, b.score) for a, b in zip(first, second, strict=True)
+        )
     if rank_groups(first) != rank_groups(second):
         return False
     scores = {passage.id: passage.score for passage in second}
@@ -263,17 +269,21 @@ class Reproducibility:
 
 
 def compare_rankings(
-    first: Mapping[str, Sequence[RankedPassage]], second: Mapping[str, Sequence[RankedPassage]]
+    first: Mapping[str, Sequence[RankedPassage]],
+    second: Mapping[str, Sequence[RankedPassage]],
+    *,
+    strict_order: bool = False,
 ) -> Reproducibility:
     """FR-13: the two runs of the retrieval part give, for every question, the same rank groups
-    and the same scores (within 1e-9); a question missing on one side differs."""
+    and the same scores (within 1e-9); a question missing on one side differs. With reranking,
+    the similarity scores no longer determine ties in the final order, so compare exact ranks."""
     questions = sorted(set(first) | set(second))
     differing = tuple(
         question
         for question in questions
         if question not in first
         or question not in second
-        or not _same_ranking(first[question], second[question])
+        or not _same_ranking(first[question], second[question], strict_order=strict_order)
     )
     return Reproducibility(len(questions), differing)
 

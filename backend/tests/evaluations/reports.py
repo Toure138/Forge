@@ -52,6 +52,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Final, Literal, cast, get_args
 
+from app.services.rerank import RerankOutcome
 from tests.evaluations.dataset import (
     CATEGORIES,
     INJECTION_FAMILIES,
@@ -64,7 +65,7 @@ from tests.evaluations.dataset import (
     Question,
     Registry,
 )
-from tests.evaluations.execution import MEMORY_STEP_LABELS, Measures, MemoryStep
+from tests.evaluations.execution import MEMORY_STEP_LABELS, Measures, MemoryStep, RerankSettings
 from tests.evaluations.matching import (
     DetectorKind,
     HumanVerdict,
@@ -204,6 +205,7 @@ class Identity:
     index_key: str | None
     reference_run: int | None = None
     actual_cost: float | None = None
+    reranking: RerankSettings | None = None
 
     def missing(self) -> tuple[str, ...]:
         """The fields that make the identity incomplete, in their order."""
@@ -223,7 +225,9 @@ class Identity:
         data: dict[str, Any] = {}
         for item in fields(self):
             value = getattr(self, item.name)
-            if isinstance(value, Cost):
+            if item.name == "reranking" and value is None:
+                continue
+            if isinstance(value, Cost | RerankSettings):
                 value = asdict(value)
             elif isinstance(value, tuple):
                 value = list(value)
@@ -243,10 +247,12 @@ class Identity:
             values["estimated_cost"] = Cost(**values["estimated_cost"])
         if values["models"] is not None:
             values["models"] = tuple(values["models"])
+        if values["reranking"] is not None:
+            values["reranking"] = RerankSettings(**values["reranking"])
         return cls(**values)
 
 
-OPTIONAL_IDENTITY_FIELDS: Final = frozenset({"reference_run", "actual_cost"})
+OPTIONAL_IDENTITY_FIELDS: Final = frozenset({"reference_run", "actual_cost", "reranking"})
 
 # The search of every report written before spec 007 (no `search` key in its identity): the
 # sense-only search of spec 004. A constant of the tool, never read in `app/`, which changes.
@@ -267,6 +273,7 @@ IDENTITY_LABELS: Final[Mapping[str, str]] = {
     "rag_top_k": "Passages fournis au modèle (RAG_TOP_K)",
     "diagnostic_depth": "Profondeur de diagnostic",
     "search": "Recherche",
+    "reranking": "Reclassement",
     "prompt_version": "Prompt de l'agent RAG",
     "models": "Modèles",
     "llm_effort": "LLM_EFFORT",
@@ -346,6 +353,21 @@ _APART: Final[Mapping[Outcome, str]] = {
 
 METRICS: Final[Mapping[str, MetricInfo]] = {
     **_recall_metrics(),
+    "rerank/scored": MetricInfo("Nombre de lots entièrement reclassés par le diagnostic.", True),
+    "rerank/empty": MetricInfo("Nombre de recherches de diagnostic sans candidat.", True),
+    "rerank/unavailable": MetricInfo("Nombre de replis pour reclasseur indisponible.", True),
+    "rerank/busy": MetricInfo("Nombre de replis pour reclasseur occupé.", True),
+    "rerank/timeout": MetricInfo("Nombre de replis pour délai dépassé.", True),
+    "rerank/invalid_response": MetricInfo("Nombre de replis pour scores invalides.", True),
+    "rerank/fallback": MetricInfo("Part des lots ayant conservé le classement hybride.", True),
+    "rerank/source_outside_candidates": MetricInfo(
+        "Part des questions avec réponse dont la source attendue est hors du lot de candidats.",
+        True,
+    ),
+    "rerank/source_below_top_k": MetricInfo(
+        "Part des questions avec réponse dont une source du lot reste au-delà du préfixe RAG.",
+        True,
+    ),
     "extraction/coverage": MetricInfo(
         "Part des sources attendues avec extrait dont l'extrait figure dans au moins un passage "
         "indexé de leur document.",
@@ -508,12 +530,20 @@ def metric_text(data: Mapping[str, Any]) -> str:
 
 
 @dataclass(frozen=True)
+class RerankSearch:
+    outcome: RerankOutcome
+    candidates: tuple[PassageView, ...]
+    prefix: tuple[PassageView, ...]
+
+
+@dataclass(frozen=True)
 class SearchResult:
     """The diagnostic search of a question (same query as the agent's, diagnostic depth): its
     passages with their rank and score."""
 
     question: str
     ranking: tuple[PassageView, ...]
+    reranking: RerankSearch | None = None
 
 
 @dataclass(frozen=True)
@@ -836,6 +866,12 @@ def row_success(row: Row, *, has_answer: bool, top_k: int | None) -> Success:
 
 
 @dataclass(frozen=True)
+class RerankQuestion:
+    outcome: RerankOutcome
+    source: Literal["outside_candidates", "below_top_k", "top_k"] | None = None
+
+
+@dataclass(frozen=True)
 class Summary:
     identity: Identity
     rows: tuple[Row, ...]
@@ -853,6 +889,7 @@ class Summary:
     memory: tuple[MemoryRecord, ...] = ()
     interruption: Interruption | None = None
     planned: int | None = None
+    reranking: Mapping[str, RerankQuestion] = field(default_factory=dict)
 
     @property
     def status(self) -> Status:
@@ -970,6 +1007,31 @@ class Summary:
             depth=self.identity.diagnostic_depth,
             answered=self.answered,
         )
+        observed = [
+            self.reranking[question]
+            for question in dict.fromkeys(row.question for row in rows)
+            if question in self.reranking
+        ]
+        if observed:
+            outcomes = {
+                outcome: sum(row.outcome == outcome for row in observed)
+                for outcome in (
+                    "scored",
+                    "empty",
+                    "unavailable",
+                    "busy",
+                    "timeout",
+                    "invalid_response",
+                )
+            }
+            computed.update({f"rerank/{key}": value for key, value in outcomes.items()})
+            attempted = len(observed) - outcomes["empty"]
+            computed["rerank/fallback"] = Rate(attempted - outcomes["scored"], attempted)
+            with_answer = [row for row in observed if row.source is not None]
+            for stage in ("outside_candidates", "below_top_k"):
+                computed[f"rerank/source_{stage}"] = Rate(
+                    sum(row.source == stage for row in with_answer), len(with_answer)
+                )
         merged = {**computed, **group.stored}
         return {name: merged[name] for name in METRICS if name in merged}
 
@@ -1042,6 +1104,11 @@ class Summary:
                 for case in self.review
             ],
             "questions": [asdict(row) for row in self.rows],
+            **(
+                {"reranking": {question: asdict(row) for question, row in self.reranking.items()}}
+                if self.reranking
+                else {}
+            ),
         }
 
     @classmethod
@@ -1113,6 +1180,10 @@ class Summary:
             memory=tuple(MemoryRecord(**record) for record in data.get("memory", [])),
             interruption=data["interruption"],
             planned=data["planned"],
+            reranking={
+                question: RerankQuestion(**row)
+                for question, row in data.get("reranking", {}).items()
+            },
         )
 
 
@@ -1376,6 +1447,21 @@ def build_summary(results: CampaignResults) -> Summary:
         if judged.rule is not None and judged.rule.verdict == "to_review":
             review.append(ReviewCase(question.id, rows[-1].model, judged.rule.labels))
     processed = {row.question for row in rows}
+    reranking = {}
+    for search in results.searches:
+        measured = search.reranking
+        if measured is None or search.question not in processed:
+            continue
+        question = results.dataset.question(search.question)
+        source: Literal["outside_candidates", "below_top_k", "top_k"] | None = None
+        if question.has_answer:
+            if first_expected_rank(question.sources, measured.candidates, "passage") is None:
+                source = "outside_candidates"
+            elif first_expected_rank(question.sources, measured.prefix, "passage") is None:
+                source = "below_top_k"
+            else:
+                source = "top_k"
+        reranking[search.question] = RerankQuestion(measured.outcome, source)
     return Summary(
         identity=results.identity,
         rows=tuple(rows),
@@ -1399,6 +1485,7 @@ def build_summary(results: CampaignResults) -> Summary:
         memory=results.memory,
         interruption=results.interruption,
         planned=results.planned,
+        reranking=reranking,
     )
 
 
@@ -2379,8 +2466,10 @@ def _identity_value(name: str, value: Any, identity: Mapping[str, Any]) -> str:
         return "versionné" if value else "code non versionné"
     if name == "chunking":
         return ", ".join(f"{key} = {number}" for key, number in sorted(value.items()))
-    if name == "search":
-        return ", ".join(f"{key} = {setting}" for key, setting in value.items())
+    if name in ("search", "reranking"):
+        return ", ".join(
+            f"{key} = {setting}" for key, setting in value.items() if setting is not None
+        )
     if name == "models":
         return ", ".join(value) if value else "aucun (niveau 2)"
     if name == "estimated_cost":
@@ -2418,6 +2507,8 @@ def render_markdown(data: Mapping[str, Any]) -> str:
         ]
     lines += ["## Fiche d'identité", ""]
     for name, label in IDENTITY_LABELS.items():
+        if name == "reranking" and not identity.get(name):
+            continue
         value = identity.get(name, LEGACY_SEARCH if name == "search" else None)
         lines.append(f"- {label} : {_identity_value(name, value, identity)}")
 

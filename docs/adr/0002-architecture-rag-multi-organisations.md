@@ -467,6 +467,8 @@
 
 *Amendement du 2026-12-17* : la spec 007 est coupée en trois petites specs, faites dans cet ordre : **007** recherche hybride, **010** reranking, **011** contextualisation, puis 008 et 009. Les numéros 008 et 009 ne changent pas, pour garder valides les références existantes. Chaque gain est ainsi mesuré séparément avec la 005.
 
+*Décision du 2026-12-21* — après la calibration sur le poste cible, l'utilisateur conserve la recherche hybride de la spec 007 par défaut et autorise ensuite l'ajout d'un reclassement facultatif. La campagne de qualité de la 010 est reportée. [Décision de mise à disposition](../../specs/010-reranking/plan.md#mise-à-disposition-facultative)
+
 **Pourquoi cet ordre.** La sécurité d'abord (001), parce qu'elle est très difficile à ajouter après coup. Les bases de connaissances avec dépôt (004), avant Drive (006), pour apprendre une chose à la fois. Les évaluations (005) **avant** les optimisations (007), sinon on optimise à l'aveugle.
 
 ---

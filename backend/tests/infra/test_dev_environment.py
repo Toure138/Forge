@@ -613,6 +613,7 @@ WORKER_COMMAND = "uv run python -m app.ingestion.worker"
 EMBEDDING_SERVICE_COMMAND = "uv run python -m app.ingestion.embedding_service"
 MODELS_CHECK_COMMAND = "uv run python -m app.ingestion.local_models check"
 MODELS_DOWNLOAD_COMMAND = "uv run python -m app.ingestion.local_models download"
+RERANK_COMMAND = "uv run python -m app.ingestion.rerank_service"
 ROLES_REPLAY = f"docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 -f {KB_ROLES_SCRIPT}"
 EVAL_REPLAY = f"docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 -f {EVAL_DB_SCRIPT}"
 
@@ -670,12 +671,13 @@ def test_dev_script_starts_the_worker() -> None:
     assert db_only_exit(code) < check < warnings[0]
     assert any("-ne 0" in line for line in code[check : warnings[0]]), "message not conditional"
 
-    # Four windows (API, interface, embedding service, worker), all at the top level: none of
-    # them depends on the models or on the key.
+    # Four windows. The API launch is inside the environment wrapper, which also runs without
+    # reranking. The other three launches stay at the top level.
     opened = windows(code)
     assert len(opened) == 4, opened
-    assert all(line == line.lstrip() for _, line in opened), "a window is opened under a condition"
-    assert any("$backend" in line and "\\backend'" in line for _, line in opened)
+    [api] = [index for index, line in opened if "$backend" in line and "\\backend'" in line]
+    assert code[api - 1] == "Invoke-WithDevReranker {"
+    assert all(line == line.lstrip() for index, line in opened if index != api)
     assert any("\\frontend'; pnpm dev" in line for _, line in opened)
 
 
@@ -696,6 +698,19 @@ def test_dev_script_db_only_does_not_start_worker() -> None:
     for command in (WORKER_COMMAND, EMBEDDING_SERVICE_COMMAND, MODELS_CHECK_COMMAND, "pnpm dev"):
         assert all(index > stop for index in lines_with(code, command)), command
     assert all(index > stop for index, _ in windows(code))
+
+
+def test_dev_reranker_is_opt_in_and_runs_in_the_current_terminal() -> None:
+    assert {"Rerank", "RerankTimeoutSeconds"} <= script_parameters(DEV_SCRIPT)
+    code = dev_script_code()
+    check, start = lines_with(code, RERANK_COMMAND)
+    assert "--check" in code[check]
+    assert "--check" not in code[start]
+    assert db_only_exit(code) < check < windows(code)[0][0] < start
+    for index in (check, start):
+        guard = max(i for i, line in enumerate(code[:index]) if line == "if ($Rerank) {")
+        assert "}" not in code[guard + 1 : index]
+    assert all(RERANK_COMMAND not in line for _, line in windows(code))
 
 
 def test_dev_and_check_scripts_replay_the_evaluation_database_script() -> None:
@@ -759,6 +774,7 @@ STATIC_TESTS = frozenset(
         "test_dev_needs_no_drive_variable",
         "test_dev_script_starts_the_worker",
         "test_dev_script_starts_the_embedding_service",
+        "test_dev_reranker_is_opt_in_and_runs_in_the_current_terminal",
         "test_dev_script_db_only_does_not_start_worker",
         "test_dev_and_check_scripts_replay_the_evaluation_database_script",
         "test_only_static_readings_are_unmarked",

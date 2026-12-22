@@ -44,6 +44,7 @@ from app.db.context import RequestDb, request_transaction
 from app.db.engine import create_engine
 from app.ingestion.embedder import Embedder
 from app.main import create_app
+from app.services.rerank import Reranker
 from app.services.storage import OriginalStore
 from tests.fakes.catalog import TEST_CATALOG, TEST_KEYS
 from tests.fakes.clock import FakeClock
@@ -380,6 +381,7 @@ def settings_for_tests(**overrides: Any) -> Settings:
         **TEST_KEYS,
         "ollama_base_url": TEST_OLLAMA_BASE_URL,
         "environment": "test",
+        "rerank_enabled": False,
         "database_url": database_url_from_env("TEST_DATABASE_URL"),
         "cookie_secure": True,
         # Google sign-in against the fake Google (`tests/fakes/google.py`).
@@ -451,6 +453,7 @@ def create_test_app(
     store: OriginalStore | None = None,
     embedder: Embedder | None = None,
     drive: FakeDrive | None = None,
+    reranker: Reranker | None = None,
     **settings: Any,
 ) -> FastAPI:
     """Application on `forge_test`, with the fake Google, the fake clock, fake models (`models`,
@@ -471,6 +474,7 @@ def create_test_app(
         clock=clock,
         store=store,
         embedder=embedder if embedder is not None else FakeEmbedder(),
+        reranker=reranker,
     )
 
 

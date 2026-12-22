@@ -10,6 +10,7 @@ talks to `FakeProviderServer` on the loopback.
 """
 
 import ast
+import asyncio
 import contextlib
 import dataclasses
 import json
@@ -19,8 +20,9 @@ import os
 import socket
 import sys
 import tempfile
+import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -41,16 +43,18 @@ from app.agents.rag import graph as rag_graph
 from app.agents.rag.citations import cited_chunk_ids, short_id, verify_citations
 from app.agents.rag.context import RagContext
 from app.agents.rag.prompts import SYSTEM_PROMPT, build_messages, passage_location
+from app.core.aio import selector_loop_factory
 from app.core.config import DATA_DIR, Settings
 from app.core.llm import PLATFORM_CATALOG, Catalog, factory, get_chat_model
 from app.core.llm.catalog import ModelCost
 from app.ingestion import ooxml_annotations
 from app.ingestion.chunker import chunk
 from app.ingestion.embedder import Embedder, expected_model_id
-from app.ingestion.embedding_service import EmbeddingClient
+from app.ingestion.embedding_service import EmbeddingClient, listen
 from app.ingestion.reader import Block as ReadBlock
 from app.ingestion.reader import DocumentReader, ParsedDocument, ReadError, ReadLimits
 from app.ingestion.reader_process import ReaderFactory, decode_reply, encode_parsed
+from app.ingestion.rerank_service import MODEL_ID, MODEL_REVISION, RerankService
 from app.services.search import Passage
 from app.services.storage import OriginalStore
 from tests.api.test_documents_upload import upload
@@ -119,6 +123,7 @@ from tests.evaluations.chain import (
     migrate_to_head,
     reader_fingerprint,
     reader_identity,
+    rerank_service_child,
     temporary_originals,
 )
 from tests.evaluations.dataset import (
@@ -388,6 +393,50 @@ def announcement_for(plan: CampaignPlan, *, settings: Any = None, **overrides: A
         "measures": Measures(),
     }
     return announce(plan, **(values | overrides))
+
+
+def test_rerank_confirmation_binds_settings_and_keeps_index_key() -> None:
+    hybrid = plan_for(CampaignRequest(level=2))
+    plan = plan_for(CampaignRequest(level=2, rerank=True))
+    ranking = plan.reranking
+    assert ranking is not None
+    assert (ranking.model, ranking.revision, ranking.candidates) == (
+        MODEL_ID.split("@")[0],
+        MODEL_REVISION,
+        50,
+    )
+    threshold = ranking.minimum_memory_gib
+    assert threshold == 3.91
+    assert plan.index_key == hybrid.index_key
+    code = confirmation_code(plan)
+    delayed = plan_for(
+        CampaignRequest(level=2, rerank=True),
+        settings=settings_for_tests().model_copy(update={"rerank_timeout_seconds": 3.0}),
+    )
+    assert delayed.index_key == plan.index_key and confirmation_code(delayed) != code
+    for changed in (
+        dataclasses.replace(ranking, revision="test"),
+        dataclasses.replace(ranking, candidates=49),
+        dataclasses.replace(ranking, minimum_memory_gib=4.0),
+    ):
+        assert confirmation_code(dataclasses.replace(plan, reranking=changed)) != code
+    announcement = announcement_for(plan, rerank_installed=True)
+    assert announcement.code == code
+    for detail in (MODEL_REVISION, "50 candidats", "2 s par appel", "3.91 Gio", plan.index_key):
+        assert detail in announcement.text
+    assert (
+        launch(announcement, confirmation_code(hybrid), lambda _: pytest.fail("launched")) is None
+    )
+    assert launch(announcement, code, lambda confirmed: confirmed.reranking) == ranking
+    for overrides in (
+        {"index": IndexState(passages_to_embed=1)},
+        {"rerank_installed": False},
+        {"memory": None},
+        {"memory": MemoryReading(threshold - 0.01, "mesure simulée")},
+    ):
+        assert announcement_for(plan, **({"rerank_installed": True} | overrides)).code is None
+    with pytest.raises(CampaignRefused, match="niveau 2"):
+        plan_for(CampaignRequest(level=3, rerank=True))
 
 
 def test_announcement_without_confirmation_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1716,6 +1765,7 @@ def users_settings() -> Settings:
         "embedding_model_revision": "0123abcd",
         "embedding_service_port": 8001,
         "embedding_service_key": "u" * 40,
+        "rerank_enabled": True,
         "drive_token_encryption_key": Fernet.generate_key().decode(),
         "drive_oauth_redirect_uri": "http://localhost:5173/api/drive/callback",
     }
@@ -1743,6 +1793,7 @@ def test_campaign_settings_differ_only_by_isolation_overrides(
         "embedding_service_host",
         "embedding_service_port",
         "embedding_service_key",
+        "rerank_enabled",
         # Spec 006: the fake Drive, with a key drawn by the campaign.
         "drive_token_encryption_key",
         "drive_oauth_redirect_uri",
@@ -1766,6 +1817,7 @@ def test_campaign_settings_differ_only_by_isolation_overrides(
         assert all(getattr(settings, name) == getattr(base, name) for name in MEASURED_SETTINGS)
         assert settings.database_url == urls["TEST_DATABASE_URL"]
         assert settings.database_worker_url == urls["TEST_DATABASE_WORKER_URL"]
+        assert not settings.rerank_enabled
         assert settings.originals_dir == space / "originals"
         assert settings.staging_dir == space / "staging"
         assert (settings.google_client_id, settings.app_base_url) == (CLIENT_ID, TEST_BASE_URL)
@@ -2334,6 +2386,31 @@ def test_phase_order_for_each_level(
 class ToolCalls:
     names: list[str] = dataclasses.field(default_factory=list)
     started: list[Any] = dataclasses.field(default_factory=list)
+
+
+def fake_rerank_service(settings: Settings) -> int:
+    assert settings.rerank_enabled and settings.rerank_service_key is not None
+    assert os.environ["HF_HUB_OFFLINE"] == "1"
+    assert chain._probe_guard()
+    key = settings.rerank_service_key.get_secret_value().encode("utf-8")
+    listener = listen("127.0.0.1", settings.rerank_service_port)
+
+    def score(question: str, passages: Sequence[str]) -> list[float]:
+        return [float(passage.count(question)) for passage in passages]
+
+    with RerankService(score, key, listener, timeout=settings.rerank_timeout_seconds) as service:
+        while service.running:
+            time.sleep(0.1)
+    return 0
+
+
+def test_rerank_service_child_is_offline_and_stops() -> None:
+    settings = settings_for_tests()
+    with asyncio.Runner(loop_factory=selector_loop_factory) as loop:
+        with rerank_service_child(settings, target=f"{__name__}:fake_rerank_service") as client:
+            assert loop.run(client.score("contrat", ["autre", "contrat contrat"])) == [0.0, 2.0]
+        assert not loop.run(client.available())
+    assert "forge-eval-rerank" not in {child.name for child in multiprocessing.active_children()}
 
 
 def fake_tools(calls: ToolCalls, tmp_path: Path) -> RealTools:

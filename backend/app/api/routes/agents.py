@@ -706,6 +706,7 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun) -> RagContext:
             scope=scope,
             settings=settings,
             clock=request.app.state.clock,
+            reranker=request.app.state.reranker,
         )
         rag.retrieval[:] = [retrieval]
         return retrieval.passages

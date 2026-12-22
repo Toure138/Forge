@@ -31,13 +31,15 @@ witness and the place (AC-67, FR-65).
 import json
 from collections import Counter
 from collections.abc import Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from langchain_core.messages import BaseMessage
 from sqlalchemy import true
@@ -61,6 +63,7 @@ from tests.evaluations.campaign import (
     level1_results,
     probe_vectors,
     run_level1,
+    search_again,
     serving_prompt_version,
     witness_passage,
 )
@@ -223,6 +226,90 @@ def test_diverging_chain_stops_the_campaign(
         assert question.id in message
         assert question.text not in message
         assert all(passage.text not in message for passage in trace.provided)
+
+
+def test_reranked_diagnostic_matches_the_rag_and_rejects_a_different_order(
+    kb_world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T015: diagnostic and RAG rerank independently over the authorized candidate head."""
+    dataset = load_dataset()
+    dataset = replace(dataset, world=replace(dataset.world, diagnostic_depth=4))
+    question = dataset.question("Q001")
+    contrats = [
+        d for d in dataset.world.documents if d.base == "Contrats" and d.role == "reference"
+    ]
+    transaction = campaign_module.organization_transaction
+    open_transactions = 0
+
+    @asynccontextmanager
+    async def tracked_transaction(*args: Any, **kwargs: Any) -> Any:
+        nonlocal open_transactions
+        open_transactions += 1
+        try:
+            async with transaction(*args, **kwargs) as db:
+                yield db
+        finally:
+            open_transactions -= 1
+
+    monkeypatch.setattr(campaign_module, "organization_transaction", tracked_transaction)
+
+    class Promote:
+        target = ""
+
+        def __init__(self) -> None:
+            self.batches: list[tuple[str, ...]] = []
+
+        async def score(self, query: str, passages: Sequence[str]) -> list[float]:
+            assert open_transactions == 0
+            self.batches.append(tuple(passages))
+            return [float(text == self.target) for text in passages]
+
+    reranker = Promote()
+    with level1_chain(
+        kb_world,
+        dataset,
+        tmp_path / "cache",
+        documents=contrats[:3],
+        drive=True,
+        reranker=reranker,
+    ) as chain:
+        side = chain.drive
+        assert side is not None
+        side.connect(question.persona)
+        base_names = (*question.bases, "Contrats Drive")
+        bases = [chain.bases[name] for name in base_names]
+        persona = chain.personas[question.persona]
+        baseline = chain.database.search(
+            persona,
+            bases,
+            chain.embedder.inner.embed_query(question.text),
+            chain.embedder.model_id,
+            50,
+            query_text=question.text,
+            drive=side.reader(question.persona),
+            allowed_files=side.open_to(question.persona),
+        )
+        assert any(passage.drive_file_id is not None for passage in baseline)
+        counts = Counter(passage.text for passage in baseline)
+        target = next(passage for passage in baseline[chain.top_k :] if counts[passage.text] == 1)
+        reranker.target = target.text
+
+        trace = chain.trace(question.id, question.persona, question.text, base_names)
+        assert trace.provided[0] == target
+        assert len(trace.provided) == len(trace.provided_views()) == chain.top_k
+        assert trace.ranking == trace.provided[: chain.depth]
+        assert len(trace.search_result().ranking) == chain.depth
+        assert reranker.batches == [tuple(p.text for p in baseline)] * 2
+        replay = search_again(chain, {question.id: trace})
+        assert replay.compared == 1 and replay.reproducible
+        assert reranker.batches == [tuple(p.text for p in baseline)] * 3
+
+        # Leave the diagnostic reclasseur wired and change only what the RAG actually receives.
+        cast(FastAPI, persona.client.app).state.reranker = None
+        with pytest.raises(ChainDiverged, match=CHAIN_DIVERGED) as error:
+            chain.trace(question.id, question.persona, question.text, base_names)
+        assert question.id in str(error.value)
+        assert question.text not in str(error.value)
 
 
 # --- T036: citations kept and removed on a run ---------------------------------------------------

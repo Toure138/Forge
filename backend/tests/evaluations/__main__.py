@@ -91,6 +91,7 @@ from tests.evaluations.dataset import (
 )
 from tests.evaluations.execution import (
     DEFAULT_CAP_USD,
+    CampaignPlan,
     CampaignRefused,
     CampaignRequest,
     DatasetFacts,
@@ -231,6 +232,7 @@ class RealTools:
     cache_dir: Path
     # what earlier campaigns measured (`measures_from_summaries`); the tests measure nothing
     measures: Callable[[], Measures] = Measures
+    rerank_installed: "Callable[[Settings], bool]" = lambda _: False
 
 
 def _memory() -> MemoryReading | None:
@@ -269,6 +271,7 @@ def _test_urls() -> dict[str, str]:
 def real_tools() -> RealTools:
     """The real tools, imported only when a real command is asked."""
     from app.core.config import Settings
+    from app.ingestion.rerank_service import model_dir, model_present
     from tests.evaluations import campaign
     from tests.evaluations.chain import DEFAULT_CACHE_DIR
 
@@ -283,6 +286,7 @@ def real_tools() -> RealTools:
         clean=campaign.clean_campaign,
         cache_dir=DEFAULT_CACHE_DIR,
         measures=lambda: measures_from_summaries(REPORTS_DIR),
+        rerank_installed=lambda settings: model_present(model_dir(settings)),
     )
 
 
@@ -311,6 +315,7 @@ def real_command(
         models=arguments.models,
         cap_usd=arguments.cap,
         reference_run=arguments.reference,
+        rerank=arguments.rerank,
     )
     plan = plan_campaign(
         request,
@@ -327,21 +332,21 @@ def real_command(
         memory=tools.memory(),
         ollama_loaded=tools.ollama(settings.ollama_base_url),
         measures=tools.measures(),
+        rerank_installed=not arguments.rerank or tools.rerank_installed(settings),
     )
     if arguments.command == "plan":
         out(announcement.text)
         return 0 if announcement.code is not None else 1
-    urls = eval_database_urls(tools.test_urls())
 
-    def start(_plan: object) -> Any:
+    def start(confirmed: CampaignPlan) -> Any:
         return tools.start(
             RealStart(
-                plan=plan,
+                plan=confirmed,
                 dataset=dataset,
                 status=status,
                 index=index,
                 base=settings,
-                urls=urls,
+                urls=eval_database_urls(tools.test_urls()),
                 cache_dir=tools.cache_dir,
             )
         )
@@ -652,6 +657,11 @@ def main(
         real_parser.add_argument("--models", type=_models, default=())
         real_parser.add_argument("--cap", type=float, default=DEFAULT_CAP_USD)
         real_parser.add_argument("--reference", type=int, choices=(1, 2), default=None)
+        real_parser.add_argument(
+            "--rerank",
+            action="store_true",
+            help="reclassement factice au niveau 1, modèle local au niveau 2",
+        )
     run_parser.add_argument("--out", type=Path, default=None)
     run_parser.add_argument("--confirm", default=None)
     clean_parser = commands.add_parser("clean", help="vider forge_eval")
@@ -742,12 +752,14 @@ def main(
                 "ces options valent pour les niveaux 2 et 3)."
             )
             return 1
-        if level1 is None:
-            from tests.evaluations.campaign import run_level1
-
-            level1 = run_level1
         try:
-            run = level1(arguments.out or DEFAULT_OUT)
+            target = arguments.out or DEFAULT_OUT
+            if level1 is None:
+                from tests.evaluations.campaign import run_level1
+
+                run = run_level1(target, rerank=arguments.rerank)
+            else:
+                run = level1(target)
         except CampaignRefused as refusal:
             out(str(refusal))
             return 1

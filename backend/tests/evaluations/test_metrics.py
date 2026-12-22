@@ -198,6 +198,10 @@ def test_tied_scores_form_one_rank_group() -> None:
 
     swapped = ranked(("b", 0.8 + 1e-9), ("a", 0.8), ("c", 0.7), ("e", 0.6), ("d", 0.6))
     assert compare_rankings({"Q001": tied}, {"Q001": swapped}).reproducible
+    assert compare_rankings({"Q001": tied}, {"Q001": swapped}, strict_order=True).differing == (
+        "Q001",
+    )
+    assert compare_rankings({"Q001": tied}, {"Q001": tied}, strict_order=True).reproducible
 
     apart = ranked(("a", 0.8), ("b", 0.8 + 1e-8), ("c", 0.7))
     assert rank_groups(apart) == [frozenset("a"), frozenset("b"), frozenset("c")]

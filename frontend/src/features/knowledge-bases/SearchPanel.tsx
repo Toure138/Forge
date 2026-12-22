@@ -18,7 +18,7 @@ const SCORE = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximum
 
 /**
  * Direct search in one or more bases (FR-40): the passages found, most relevant first (the hybrid
- * order, sense and exact words, spec 007: NOT sorted by the proximity), each with its rank, its
+ * order with optional reranking), each with its rank, its
  * proximity by the sense, its document, its address and its text. Everything that comes
  * from the documents (names, titles, passages) is untrusted (FR-59, AC-75): React text only,
  * never markup, a link nor an image.
@@ -94,7 +94,7 @@ export function SearchPanel({ orgId, knowledgeBaseIds }: Props) {
         <>
           {/* Spec 007 (QP2): the order is the fusion's, not the proximity's (FR-10). */}
           <p className="text-xs text-slate-500">
-            Résultats classés par pertinence (sens et mots exacts).
+            Résultats classés par pertinence.
           </p>
           <ol aria-label="Résultats de la recherche" className="space-y-3">
             {state.hits.map((hit) => (

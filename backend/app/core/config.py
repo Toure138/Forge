@@ -20,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 DATA_DIR = REPO_ROOT / "data"
 # The embedding service's HMAC key (spec 004, P20): at least this many characters.
 EMBEDDING_SERVICE_KEY_MIN_LENGTH = 32
+RERANK_MODEL_FOLDER = "bge-reranker-v2-m3"
 
 # Why Drive is not available on this installation (spec 006, FR-6): a closed list, logged at
 # startup instead of a value.
@@ -131,6 +132,14 @@ class Settings(BaseSettings):
     embedding_query_timeout_seconds: float = Field(default=10, gt=0)
     """How long the API waits for the vector of a question."""
 
+    # Optional local reranker for the already-authorized search results (spec 010).
+    rerank_enabled: bool = False
+    rerank_service_port: int = Field(default=8002, gt=0, le=65_535)
+    rerank_service_key: SecretStr | None = Field(
+        default=None, min_length=EMBEDDING_SERVICE_KEY_MIN_LENGTH
+    )
+    rerank_timeout_seconds: float = Field(default=2, gt=0, allow_inf_nan=False)
+
     # --- Google Drive connector (spec 006, plan « Configuration ») ---
     # Drive is « available » with the Google client above, the redirect URI and a valid Fernet key
     # (`drive_available`). A missing or invalid value never fails the startup (FR-6, AC-73): the
@@ -160,6 +169,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "embedding_service_key",
+        "rerank_service_key",
         "drive_token_encryption_key",
         "drive_oauth_redirect_uri",
         mode="before",

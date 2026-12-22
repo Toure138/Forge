@@ -57,6 +57,7 @@ def level2() -> dict[str, Any]:
         for c in committed_summaries()
         if c.data["identity"]["level"] == 2
         and c.data["status"] == "succeeded"
+        and c.data.get("interruption") is None
         and not c.data["incomplete"]
         and c.data["identity"]["dataset_version"] == latest.number
         and c.data["identity"]["dataset_fingerprint"] == latest.fingerprint

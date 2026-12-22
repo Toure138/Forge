@@ -39,7 +39,7 @@ import math
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import date
 from typing import Final, Literal
 
@@ -50,6 +50,8 @@ from sqlalchemy.exc import ArgumentError
 
 from app.core.config import Settings
 from app.core.llm.catalog import PLATFORM_CATALOG, Catalog, ModelEntry, Provider, model_status
+from app.ingestion.rerank_service import MODEL_ID, MODEL_REVISION
+from app.services.rerank import CANDIDATE_LIMIT
 from tests.evaluations.dataset import Dataset, VersionStatus
 from tests.evaluations.metrics import Cost, estimated_cost
 
@@ -158,6 +160,17 @@ MODEL_ALIASES: Final[Mapping[str, Provider]] = {
 
 
 @dataclass(frozen=True)
+class RerankSettings:
+    """The reranking configuration recorded in a plan and a report."""
+
+    model: str
+    revision: str
+    candidates: int
+    timeout_seconds: float
+    minimum_memory_gib: float | None = None
+
+
+@dataclass(frozen=True)
 class CampaignRequest:
     """What the user asks for: `plan --level 2|3 [--models …] [--cap …] [--reference 1|2]`."""
 
@@ -165,6 +178,7 @@ class CampaignRequest:
     models: tuple[str, ...] = ()  # named models: aliases (`MODEL_ALIASES`) or catalog ids
     cap_usd: float = DEFAULT_CAP_USD
     reference_run: int | None = None
+    rerank: bool = False
 
 
 @dataclass(frozen=True)
@@ -179,6 +193,7 @@ class CampaignPlan:
     index_key: str
     reference_run: int | None
     day: date
+    reranking: RerankSettings | None = None
 
     def canonical(self) -> str:
         return json.dumps(
@@ -190,6 +205,7 @@ class CampaignPlan:
                 "index_key": self.index_key,
                 "reference_run": self.reference_run,
                 "day": self.day.isoformat(),
+                **({"reranking": asdict(self.reranking)} if self.reranking is not None else {}),
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -259,6 +275,8 @@ def plan_campaign(
         )
     if not (math.isfinite(request.cap_usd) and request.cap_usd > 0):
         raise CampaignRefused(f"Plafond invalide : {request.cap_usd} (un montant positif en $).")
+    if request.rerank and level != 2:
+        raise CampaignRefused("Le reclassement réel (--rerank) est réservé au niveau 2.")
     if level == 2:
         if request.models:
             raise CampaignRefused(
@@ -287,19 +305,34 @@ def plan_campaign(
         index_key=index_key,
         reference_run=request.reference_run,
         day=today,
+        reranking=(
+            RerankSettings(
+                MODEL_ID.rsplit("@", 1)[0],
+                MODEL_REVISION,
+                CANDIDATE_LIMIT,
+                settings.rerank_timeout_seconds,
+                MEMORY_THRESHOLDS["reranking"],
+            )
+            if request.rerank
+            else None
+        ),
     )
 
 
 # --- Inputs of the announcement (computed by phase 7; injected in the tests) ----------------------
 
 ReadingKind = Literal["text_pdf", "scan", "other"]
-MemoryStep = Literal["real_reading", "vectors_only", "replayed", "remote_model", "local_model"]
+MemoryStep = Literal[
+    "real_reading", "vectors_only", "replayed", "reranking", "remote_model", "local_model"
+]
+RERANK_MEASURED_PEAK_GIB: Final = 2.91  # T002, pinned BAAI, before adding the 1 GiB reserve.
 
 # Plan « Seuils de mémoire »: available memory needed before each step, in GiB (spec 004 measures).
 MEMORY_THRESHOLDS: Final[Mapping[MemoryStep, float]] = {
     "real_reading": 4.0,  # phase A, Docling and bge-m3 loaded together (T073, T080 of 004)
     "vectors_only": 2.5,  # phase A, reading replayed, vectors to compute: bge-m3 alone (T037-T038)
     "replayed": 1.0,  # phase A entirely replayed: no model loaded (T001: API and worker + margin)
+    "reranking": round(RERANK_MEASURED_PEAK_GIB + 1.0, 2),
     "remote_model": 1.0,  # phase B with a remote model: no model loaded
     "local_model": 3.5,  # phase B with the local model: deduced (T001), to confirm (R3)
 }
@@ -307,6 +340,7 @@ MEMORY_STEP_LABELS: Final[Mapping[MemoryStep, str]] = {
     "real_reading": "phase A avec lecture réelle (Docling et bge-m3 chargés ensemble)",
     "vectors_only": "phase A avec lecture rejouée et vecteurs à calculer (bge-m3 seul)",
     "replayed": "phase A entièrement rejouée (aucun modèle chargé)",
+    "reranking": "phase A rejouée avec le reclasseur local",
     "remote_model": "phase B avec un modèle distant",
     "local_model": "phase B avec le modèle local (seuil mesuré sur ce poste)",
 }
@@ -512,6 +546,7 @@ def announce(
     memory: MemoryReading | None,
     ollama_loaded: tuple[str, ...] | None,
     measures: Measures | None = None,
+    rerank_installed: bool = False,
 ) -> Announcement:
     """FR-38: what the campaign of `plan` will do and cost, before any consent. Reads statuses and
     prices in the catalog, never builds a model, never indexes anything. A model of the campaign
@@ -557,6 +592,22 @@ def announce(
     else:
         lines.append("Modèles : aucun modèle de conversation (niveau 2)")
     lines.append(f"Index : {index.describe()} ; clé d'index {plan.index_key}")
+    if plan.reranking is not None:
+        setting = plan.reranking
+        lines += [
+            f"Reclassement local : {setting.model} @ {setting.revision}",
+            f"  - {setting.candidates} candidats "
+            f"avec un délai de {setting.timeout_seconds:g} s par appel",
+            f"  - pic résident mesuré : {RERANK_MEASURED_PEAK_GIB:.2f} Gio (T002)",
+        ]
+        if not index.reusable:
+            refusals.append("le reclassement exige le rejeu complet de l'index et des vecteurs")
+        if not rerank_installed:
+            refusals.append("les poids du reclasseur épinglé sont absents ou incomplets")
+        if memory is None:
+            refusals.append("la RAM libre doit être mesurée avant de démarrer le reclasseur")
+        elif memory.gib < MEMORY_THRESHOLDS["reranking"]:
+            refusals.append("la RAM libre ne couvre pas le budget du reclasseur")
 
     lines.append("Durée estimée :")
     documents = index.documents_to_read
@@ -585,7 +636,8 @@ def announce(
             f"{per_call or default:g} s, {'mesurée' if per_call else 'non mesurée'})"
         )
 
-    steps: list[tuple[MemoryStep, str]] = [(index.phase_a_step, "")]
+    phase_a_step: MemoryStep = index.phase_a_step if plan.reranking is None else "reranking"
+    steps: list[tuple[MemoryStep, str]] = [(phase_a_step, "")]
     steps += [
         ("local_model" if e.provider == "ollama" else "remote_model", f", {e.id}") for e in entries
     ]
@@ -599,8 +651,9 @@ def announce(
     for step, model in steps:
         threshold = MEMORY_THRESHOLDS[step]
         short = memory is not None and memory.gib < threshold
+        formatted = f"{threshold:.2f}" if step == "reranking" else f"{threshold:.1f}"
         lines.append(
-            f"  - {MEMORY_STEP_LABELS[step]}{model} : au moins {threshold:.1f} Gio"
+            f"  - {MEMORY_STEP_LABELS[step]}{model} : au moins {formatted} Gio"
             + (" ; insuffisante maintenant" if short else "")
         )
     if drive is not None:
@@ -831,8 +884,9 @@ def require_memory(
     reading = read()
     threshold = MEMORY_THRESHOLDS[step]
     if reading.gib < threshold:
+        formatted = f"{threshold:.2f}" if step == "reranking" else f"{threshold:.1f}"
         raise MemoryTooLow(
-            f"Mémoire disponible : {reading.gib:.1f} Gio ; il faut au moins {threshold:.1f} Gio "
+            f"Mémoire disponible : {reading.gib:.1f} Gio ; il faut au moins {formatted} Gio "
             f"pour la {MEMORY_STEP_LABELS[step]} (mesure : {reading.source}). Fermez des "
             "applications puis relancez."
         )

@@ -66,6 +66,33 @@ L'opérateur peut suivre l'avancement depuis `backend/` avec `DATABASE_WORKER_UR
 uv run python -m app.ingestion.search_backfill status
 ```
 
+### Reclassement local facultatif
+
+Le reclasseur s'applique à la recherche directe et à l'agent `rag`, après les contrôles d'accès. Pour démarrer Forge avec cette option, lance depuis la racine du dépôt
+
+```powershell
+.\scripts\dev.ps1 -Rerank
+```
+
+Si PowerShell bloque l'exécution du script, lance-le dans un processus dont la règle autorise les scripts locaux.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1 -Rerank
+```
+
+Le script vérifie les poids déjà installés et crée une clé temporaire commune à l'API et au reclasseur. Le reclasseur s'exécute dans le terminal courant. `Ctrl+C` l'arrête et les recherches suivantes reviennent au classement hybride. Le lancement ordinaire de Forge utilise le réglage de `.env`, désactivé par défaut. L'option `-RerankTimeoutSeconds` permet de changer le délai pour ce lancement.
+
+Pour un lancement séparé, configure `RERANK_ENABLED=true` et une clé aléatoire `RERANK_SERVICE_KEY` d'au moins 32 caractères dans le `.env` de la racine. Depuis `backend/`, vérifie les fichiers locaux puis lance le service dans un terminal dédié. Redémarre l'API pour qu'elle lise les nouveaux réglages.
+
+```powershell
+uv run python -m app.ingestion.rerank_service --check
+uv run python -m app.ingestion.rerank_service
+```
+
+Le service lit les poids BAAI déjà installés et écoute sur `127.0.0.1:8002` (`RERANK_SERVICE_PORT`). `RERANK_TIMEOUT_SECONDS` fixe le délai par tentative. Sa valeur par défaut est 2 s. Sur le poste mesuré, les 60 lots de 50 candidats ont dépassé ce délai et sont revenus au classement hybride. Le même repli s'applique si le service est arrêté, occupé ou retourne des scores invalides. [Mesures de la spec 010](specs/010-reranking/plan.md#mesures-appariées-à-chaud-t002)
+
+La campagne de niveau 2 a également observé 65 replis sur 65 recherches de qualité et s'est arrêtée au contrôle de fidélité Drive. Le reclassement reste une option avec ce modèle et ce délai. [Revue de la campagne](specs/010-reranking/review.md)
+
 ### Mémoire
 
 Mesures faites sur le poste de développement (Windows, i5-8350U à 4 cœurs, sans GPU, 15,9 Go de RAM, Docker Desktop limité à 7,7 Go), pendant la pointe technique de la spec 004 :
@@ -178,6 +205,8 @@ uv run python -m tests.evaluations run --level 3 [mêmes options] --confirm <cod
 ```
 
 Lis l'annonce en entier avant de donner le code : c'est ton accord, propre à cette campagne et à ces paramètres, valable le jour même. Une clé de fournisseur dans `.env` ne vaut jamais accord, et Claude Code ne fournit jamais ce code à ta place. Le plafond arrête la campagne avant l'appel qui le dépasserait (à l'erreur d'estimation d'un appel près). Après la campagne, relève le coût réel sur la console du fournisseur : `cost <campagne> <montant>`.
+
+Pour la spec 010, `run --level 1 --rerank` exerce le reclassement avec un modèle factice. `plan --level 2 --rerank` annonce une campagne avec le reclasseur local épinglé, le délai configuré et le plafond de 50 candidats. Le niveau 2 exige les poids déjà installés, le cache complet de la recherche hybride et au moins 3,91 Gio de RAM libre, dont 1 Gio de marge. Seule la commande `run --level 2 --rerank --confirm <code>` avec le code de ce plan démarre le modèle local. Le résumé relève les issues du reclassement et distingue les sources absentes du lot des sources classées après le dernier passage fourni au RAG. [Protocole de la spec 010](specs/010-reranking/plan.md#campagne-de-niveau-2-et-comparaison)
 
 **Mémoire et durée.** La campagne vérifie la mémoire libre au début de chaque étape, et note chaque relevé dans la section « Mémoire » du résumé : ≈ 4,0 Gio pour une indexation réelle (Docling et bge-m3 ensemble), ≈ 2,5 Gio si seules les lectures sont rejouées depuis le cache, ≈ 1,0 Gio si tout est rejoué ou pour un modèle distant, ≈ 3,5 Gio pour le modèle local (seuil confirmé par la mesure : `qwen3:1.7b` se charge à 3,4 Gio). Ollama peut être démarré, mais **aucun modèle ne doit être chargé** pendant l'indexation : le modèle local n'est appelé qu'après. Mesuré sur ce poste : ≈ 7 min pour une campagne de niveau 2 (indexation réelle de 48 documents), ≈ 35 min pour une campagne de niveau 3 avec Claude et le modèle local, index rejoué depuis le cache. L'annonce reprend les tokens par appel mesurés par la dernière campagne complète de niveau 3 de chaque modèle ; les durées par modèle n'étant pas gardées dans les résumés, elle reste prudente sur la durée (≈ 15 s par question pour Claude, 60 s pour le modèle local).
 

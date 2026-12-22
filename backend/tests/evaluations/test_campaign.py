@@ -1107,3 +1107,26 @@ def test_level1_campaign_makes_no_outbound_connection(campaign: Level1Run) -> No
     assert run.guard_attempts == ()
     assert run.results.outbound == ()
     assert load_summary(run.directory).outbound == ()
+
+
+def test_level1_reranks_with_fake_model_and_preserves_rights(
+    migrated_db: AlembicConfig, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    lines: list[str] = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(tempfile, "tempdir", str(tmp_path))
+        code = main(["run", "--level", "1", "--rerank", "--out", str(out)], out=lines.append)
+    assert code == 0, lines
+    (directory,) = out.iterdir()
+    summary = load_summary(directory)
+    assert summary.status == "succeeded"
+    reranking = summary.identity.reranking
+    assert reranking is not None and reranking.model == "reclasseur factice"
+    assert len(summary.rows) == 65
+    assert len(summary.reranking) == 65
+    outcomes = {question.outcome for question in summary.reranking.values()}
+    assert "scored" in outcomes and outcomes <= {"scored", "empty"}
+    assert summary.leak.pairs_checked > 0 and summary.leak.findings == ()
+    assert summary.structural_checked == 23 and summary.structural_failures == ()
+    assert summary.outbound == ()

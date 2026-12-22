@@ -16,8 +16,9 @@ POST /knowledge-bases/search  body `SearchRequest` -> `SearchResults` (`knowledg
 5. The vector, locally (FR-39, FR-52): 503 `embedding_model_unavailable` when the service is down
    or too slow, with no search and no usage entry (R8).
 6. The hybrid search of the question, its text and its vector (spec 007: the sense and the exact
-   words, fused; membership filtered again in the SQL, P10), in short transactions, then its usage
-   entry (`knowledge_base.search`, never the question, FR-67).
+   words, fused; membership filtered again in the SQL, P10), in short transactions. The optional
+   reranker orders the authorized passages after those transactions. The route then records its
+   usage entry (`knowledge_base.search`, never the question, FR-67).
 
 No chat model is called. The router is included in `app/main.py` BEFORE the bases' one, whose
 `/{kb_id}` would otherwise capture « search » (RP20). The query never goes in a URL.
@@ -118,6 +119,7 @@ async def search_knowledge_bases(
         drive=getattr(request.app.state, "drive", None),
         settings=settings,
         clock=clock,
+        reranker=request.app.state.reranker,
     )
     passages = retrieval.passages
     async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:

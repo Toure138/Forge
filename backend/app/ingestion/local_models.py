@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from app.core.config import Settings, get_settings
+from app.core.config import RERANK_MODEL_FOLDER, Settings, get_settings
 
 DOWNLOAD_COMMAND: Final = "uv run python -m app.ingestion.local_models download"
 CHECK_COMMAND: Final = "uv run python -m app.ingestion.local_models check"
@@ -179,7 +179,7 @@ def _entries(folder: Path) -> list[str]:
 def _unexpected(root: Path, settings: Settings) -> tuple[str, ...]:
     revision = settings.embedding_model_revision
     expected = {
-        Path("."): {"bge-m3", "docling"},
+        Path("."): {"bge-m3", "docling", RERANK_MODEL_FOLDER},
         Path("bge-m3"): {revision},
         Path("docling"): {HERON_FOLDER, TABLEFORMER_FOLDER, RAPIDOCR_FOLDER},
     }

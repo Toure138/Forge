@@ -42,7 +42,9 @@ from app.drive.log import warn_if_drive_unavailable
 from app.drive.transport import GoogleOnlyTransport
 from app.ingestion.embedder import Embedder
 from app.ingestion.embedding_service import EmbeddingClient
+from app.ingestion.rerank_service import RerankClient
 from app.services.drive_connections import DriveConnections
+from app.services.rerank import Reranker
 from app.services.storage import OriginalStore
 
 GOOGLE_TIMEOUT = httpx.Timeout(10.0)
@@ -81,10 +83,12 @@ def create_app(
     clock: Clock | None = None,
     store: OriginalStore | None = None,
     embedder: Embedder | None = None,
+    reranker: Reranker | None = None,
 ) -> FastAPI:
     """App factory. Tests pass fake `models` (a factory `ModelEntry -> BaseChatModel`), a test
     `catalog`, test `settings`, a fake `clock`, an `http_transport` that simulates Google, a
-    `store` of the originals in a temporary directory and a fake `embedder`; production builds
+    `store` of the originals in a temporary directory, a fake `embedder` and a `reranker`.
+    Production builds
     everything from the environment (`get_chat_model`, `PLATFORM_CATALOG`, `ORIGINALS_DIR` and
     `STAGING_DIR`, and `EmbeddingClient`: the client of the embedding service, which loads no
     model and connects to the service only when a question is asked, plan P20).
@@ -144,6 +148,9 @@ def create_app(
     # Nothing is read or written on disk before the lifespan (construction resolves the paths).
     app.state.store = store or OriginalStore.from_settings(settings)
     app.state.embedder = embedder if embedder is not None else EmbeddingClient(settings)
+    app.state.reranker = reranker
+    if reranker is None and settings.rerank_enabled:
+        app.state.reranker = RerankClient(settings)
     add_error_handlers(app)
     app.add_middleware(
         CORSMiddleware,

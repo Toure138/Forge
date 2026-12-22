@@ -24,7 +24,7 @@ from tests.evaluations.dataset import (
     load_registry,
     published_version,
 )
-from tests.evaluations.execution import Measures
+from tests.evaluations.execution import Measures, RerankSettings
 from tests.evaluations.matching import HumanVerdict, normalize
 from tests.evaluations.metrics import Cost, Mean, Rate
 from tests.evaluations.reports import (
@@ -43,6 +43,7 @@ from tests.evaluations.reports import (
     OutboundAttempt,
     Reference,
     ReportRefused,
+    RerankSearch,
     ReviewRefused,
     SituationPairs,
     StructuralFailure,
@@ -97,10 +98,10 @@ def test_summary_has_full_identity_and_defined_metrics(dataset: Dataset, tmp_pat
     data, markdown = written(summary, tmp_path)
     identity = data["identity"]
     assert isinstance(identity, dict)
-    assert set(identity) == {field.name for field in fields(Identity)}
-    assert set(IDENTITY_LABELS) == set(identity)
-    for label in IDENTITY_LABELS.values():
-        assert f"- {label} : " in markdown
+    assert set(identity) == {field.name for field in fields(Identity)} - {"reranking"}
+    assert set(IDENTITY_LABELS) - {"reranking"} == set(identity)
+    for name in identity:
+        assert f"- {IDENTITY_LABELS[name]} : " in markdown
     assert "code non versionné" in markdown
     assert "- Coût réel : non relevé" in markdown
     assert "- Prompt de l'agent RAG : rag-v2" in markdown
@@ -1402,6 +1403,54 @@ def test_comparison_flags_search_settings(dataset: Dataset) -> None:
     assert comparison.identity_differences == (("search", SENSE_ONLY, HYBRID),)
     assert "- search : " in render_comparison(comparison)
     assert compare(a, a, Registry()).identity_differences == ()
+
+
+def test_rerank_report_records_counts_and_compares_to_hybrid(
+    dataset: Dataset, tmp_path: Path
+) -> None:
+    settings = RerankSettings("fake", "1", 50, 2.0)
+    questions = ("Q001", "Q004", "Q005")
+    hybrid = synthetic.campaign(
+        dataset, models=(), questions=questions, ranks={"Q001": 9, "Q004": 9, "Q005": None}
+    )
+    reordered = synthetic.campaign(
+        dataset, models=(), questions=questions, ranks={"Q001": 1, "Q004": 9, "Q005": None}
+    )
+    searches = tuple(
+        replace(
+            search,
+            reranking=RerankSearch(
+                "timeout" if search.question == "Q004" else "scored",
+                old.ranking,
+                search.ranking[:8],
+            ),
+        )
+        for search, old in zip(reordered.searches, hybrid.searches, strict=True)
+    )
+    evaluated = replace(
+        reordered, identity=replace(reordered.identity, reranking=settings), searches=searches
+    )
+    before, after = build_summary(hybrid), build_summary(evaluated)
+    data, markdown = written(after, tmp_path)
+    assert load_summary(tmp_path) == after
+    assert data["identity"]["reranking"]["revision"] == "1"
+    assert "- Reclassement :" in markdown
+    assert "reranking" not in before.to_json()["identity"]
+    assert "reranking" not in before.to_json()
+    assert data["reranking"]["Q004"] == {"outcome": "timeout", "source": "below_top_k"}
+    assert data["reranking"]["Q005"]["source"] == "outside_candidates"
+    control = next(
+        group for group in after.groups if group.kind == "part" and group.key == "control"
+    )
+    assert after.metrics(control)["rerank/fallback"] == Rate(1, 2)
+    assert after.metrics(control)["rerank/source_outside_candidates"] == Rate(1, 2)
+    category = next(group for group in after.groups if group.kind == "category")
+    assert after.metrics(category)["rerank/scored"] == 2
+    assert after.metrics(category)["recall@k/passage"] == Rate(1, 3)
+    assert after.metrics(category)["mrr/passage"] == Mean(1.0 + 1 / 9, 3)
+    comparison = compare(before, after, Registry())
+    assert comparison.identity_differences == (("reranking", None, settings),)
+    assert [change.question for change in comparison.gained] == ["Q001"]
 
 
 def test_legacy_reports_read_as_sense_only() -> None:

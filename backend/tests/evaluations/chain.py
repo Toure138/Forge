@@ -97,6 +97,7 @@ from app.ingestion.reader_process import (
     decode_reply,
     encode_parsed,
 )
+from app.ingestion.rerank_service import RerankClient
 from app.ingestion.worker import TICK_SECONDS, Runner, Worker
 from app.schemas.documents import MediaType
 from app.services.storage import OriginalStore
@@ -494,6 +495,7 @@ ISOLATION_OVERRIDES: Final = frozenset(
         "embedding_service_host",  # the campaign's own service (`embedding_service_child`)
         "embedding_service_port",
         "embedding_service_key",
+        "rerank_enabled",  # the existing diagnostic measures the hybrid ranking
         "drive_token_encryption_key",  # the fake Drive (`CampaignDriveAccess`), never Google
         "drive_oauth_redirect_uri",
     }
@@ -504,14 +506,15 @@ TEST_PROVIDER_OVERRIDES: Final = frozenset({*TEST_KEYS, "ollama_base_url"})
 
 
 @dataclass(frozen=True)
-class EmbeddingServiceAddress:
-    """Where the campaign's embedding service listens, and its key (drawn by the campaign, never
-    written anywhere)."""
+class LocalServiceAddress:
+    """Where a campaign's local model service listens, with an ephemeral key."""
 
     host: str
     port: int
     key: SecretStr
 
+
+class EmbeddingServiceAddress(LocalServiceAddress):
     def overrides(self) -> dict[str, Any]:
         return {
             "embedding_service_host": self.host,
@@ -568,6 +571,7 @@ def campaign_settings(
         "oidc_redirect_uri": f"{TEST_BASE_URL}/api/auth/callback",
         "app_base_url": TEST_BASE_URL,
         "cookie_secure": True,
+        "rerank_enabled": False,
         "drive_token_encryption_key": None,
         "drive_oauth_redirect_uri": None,
     }
@@ -765,6 +769,7 @@ def campaign_worker(
 
 EMBEDDING_SERVICE_TARGET: Final = "tests.evaluations.chain:real_embedding_service"
 FAKE_EMBEDDING_SERVICE_TARGET: Final = "tests.evaluations.chain:fake_embedding_service"
+RERANK_SERVICE_TARGET: Final = "app.ingestion.rerank_service:main"
 SERVICE_KEY_BYTES: Final = 48  # `token_urlsafe(48)`: 64 characters
 SERVICE_READY_SECONDS: Final = 300.0  # bge-m3 loads in ≈ 25 s on the workstation (spec 004)
 SERVICE_POLL_SECONDS: Final = 0.2
@@ -836,11 +841,11 @@ def free_loopback_port() -> int:
         return int(probe.getsockname()[1])
 
 
-class EmbeddingServiceChild:
-    """The campaign's embedding service while it runs: its address and key, its process id, what
+class LocalServiceChild[Address: LocalServiceAddress]:
+    """The campaign's local service while it runs: its address and key, its process id, what
     its child reported once guarded (`status`), its exit code once killed."""
 
-    def __init__(self, process: Any, address: EmbeddingServiceAddress) -> None:
+    def __init__(self, process: Any, address: Address) -> None:
         self._process = process
         self.address = address
         self.pid = int(process.pid)
@@ -867,7 +872,7 @@ class EmbeddingServiceChild:
 
 
 class ServiceFailed(CampaignRefused):
-    """The campaign's embedding service did not start."""
+    """A local model service for the campaign did not start."""
 
 
 @contextmanager
@@ -876,43 +881,105 @@ def embedding_service_child(
     settings: Settings,
     *,
     ready_timeout: float = SERVICE_READY_SECONDS,
-) -> Iterator[EmbeddingServiceChild]:
+) -> Iterator[LocalServiceChild[EmbeddingServiceAddress]]:
     """Plan « Réutilisation de l'index », phase A: the embedding service of `target`
     (`"module:function"`, called with the campaign's settings) in a `spawn` child, on a free port
     of the loopback, with a key drawn here (`secrets`, never `.env`'s; it crosses the pipe of
     `spawn`, never a command line nor a file). Yields once the service answers the challenge
     (`EmbeddingClient.available`); the child is killed when the block ends, error or not."""
-    if not _TARGET.match(target):
-        raise ValueError(f"a service target is 'package.module:function', got {target!r}")
     key = secrets.token_urlsafe(SERVICE_KEY_BYTES)
     assert len(key) >= EMBEDDING_SERVICE_KEY_MIN_LENGTH
     address = EmbeddingServiceAddress("127.0.0.1", free_loopback_port(), SecretStr(key))
     served = settings.model_copy(update=address.overrides())
+    with _local_service_child(
+        target,
+        served,
+        address,
+        available=EmbeddingClient(served).available,
+        name="embeddings",
+        description="d'embeddings",
+        ready_timeout=ready_timeout,
+    ) as child:
+        yield child
+
+
+@contextmanager
+def rerank_service_child(
+    settings: Settings,
+    *,
+    target: str = RERANK_SERVICE_TARGET,
+    ready_timeout: float = SERVICE_READY_SECONDS,
+) -> Iterator[RerankClient]:
+    """Keep the pinned reranker in one offline child with its own loopback port and key."""
+    address = LocalServiceAddress(
+        "127.0.0.1", free_loopback_port(), SecretStr(secrets.token_urlsafe(SERVICE_KEY_BYTES))
+    )
+    served = settings.model_copy(
+        update={
+            "rerank_enabled": True,
+            "rerank_service_port": address.port,
+            "rerank_service_key": address.key,
+        }
+    )
+    probe = RerankClient(served.model_copy(update={"rerank_timeout_seconds": 1.0}))
+    with (
+        asyncio.Runner(loop_factory=selector_loop_factory) as loop,
+        _local_service_child(
+            target,
+            served,
+            address,
+            available=lambda: loop.run(probe.available()),
+            name="rerank",
+            description="de reclassement",
+            ready_timeout=ready_timeout,
+        ),
+    ):
+        yield RerankClient(served)
+
+
+@contextmanager
+def _local_service_child[Address: LocalServiceAddress](
+    target: str,
+    settings: Settings,
+    address: Address,
+    *,
+    available: Callable[[], bool],
+    name: str,
+    description: str,
+    ready_timeout: float,
+) -> Iterator[LocalServiceChild[Address]]:
+    if not _TARGET.match(target):
+        raise ValueError(f"a service target is 'package.module:function', got {target!r}")
     context = multiprocessing.get_context("spawn")
     status_end, child_end = context.Pipe(duplex=False)
     process = context.Process(
         target=_service_child_main,
-        args=(target, served, child_end),
-        name="forge-eval-embeddings",
+        args=(target, settings, child_end),
+        name=f"forge-eval-{name}",
         daemon=True,  # never outlives the campaign
     )
     process.start()
     child_end.close()
-    child = EmbeddingServiceChild(process, address)
+    child = LocalServiceChild(process, address)
     try:
         deadline = time.monotonic() + ready_timeout
-        if status_end.poll(ready_timeout):
+        if not status_end.poll(ready_timeout):
+            raise ServiceFailed(
+                f"Le service {description} n'a pas démarré après {ready_timeout:g} s."
+            )
+        try:
             child.status = json.loads(status_end.recv_bytes(4096).decode("utf-8"))
-        client = EmbeddingClient(served)
-        while not client.available():
+        except EOFError:
+            raise ServiceFailed(f"Le service {description} s'est arrêté au démarrage.") from None
+        while not available():
             if not child.running:
                 raise ServiceFailed(
-                    "Le service d'embeddings de la campagne s'est arrêté au démarrage "
+                    f"Le service {description} de la campagne s'est arrêté au démarrage "
                     f"(code {process.exitcode})."
                 )
             if time.monotonic() > deadline:
                 raise ServiceFailed(
-                    f"Le service d'embeddings de la campagne ne répond pas après "
+                    f"Le service {description} de la campagne ne répond pas après "
                     f"{ready_timeout:g} s."
                 )
             time.sleep(SERVICE_POLL_SECONDS)

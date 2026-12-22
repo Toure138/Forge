@@ -68,6 +68,7 @@ from app.schemas.audit import AuditDetailValue
 from app.schemas.drive import DriveNotice
 from app.services import drive_connections, search
 from app.services.drive_connections import Connection, DriveConnections
+from app.services.rerank import CANDIDATE_LIMIT, Reranker, rerank_passages
 
 MAX_PARALLEL_CHECKS: Final = 4
 
@@ -371,6 +372,7 @@ async def readable_passages(
     drive: DriveConnections | None,
     settings: Settings,
     clock: Clock,
+    reranker: Reranker | None = None,
 ) -> Retrieval:
     """The `k` passages of the bases `kb_ids` that the person may read now for `question` (its
     vector `vector`; module docstring)."""
@@ -387,6 +389,7 @@ async def readable_passages(
         scope=scope,
         settings=settings,
         clock=clock,
+        reranker=reranker,
     )
 
 
@@ -403,6 +406,7 @@ async def passages_in(
     scope: DriveScope,
     settings: Settings,
     clock: Clock,
+    reranker: Reranker | None = None,
 ) -> Retrieval:
     """`readable_passages`, the Drive side of the question known (`drive_scope`)."""
     user_id, reader = principal.user_id, scope.reader
@@ -425,7 +429,7 @@ async def passages_in(
             kb_ids,
             vector,
             model_id,
-            k,
+            max(k, CANDIDATE_LIMIT) if reranker is not None else k,
             query_text=question,
             drive=None if reader is None else reader.drive,
             allowed_files=None if reader is None else allowed,
@@ -433,6 +437,7 @@ async def passages_in(
         left_out = await search.count_left_out(
             db, user_id, kb_ids, drive=None if reader is None else reader.drive
         )
+    passages = await rerank_passages(question, passages, k, reranker)
     usage = DriveUsage(
         passages=sum(p.drive_file_id is not None for p in passages),
         prefiltered=left_out,

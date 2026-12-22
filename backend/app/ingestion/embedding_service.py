@@ -249,16 +249,16 @@ def parse_request(frame: bytes) -> Request | None:
     return None
 
 
-class EmbeddingService:
-    """The server: `embedder` behind the gate, `key` for the challenge, `listener` from `listen`.
-    `start()` serves in a background thread until `close()`."""
+class LocalModelService:
+    """Bounded local connections and mutual authentication for a model process."""
 
     def __init__(
         self,
-        embedder: Embedder,
         key: bytes,
         listener: Listener,
         *,
+        name: str,
+        service_logger: logging.Logger,
         max_connections: int = MAX_CONNECTIONS,
         io_timeout_seconds: float = IO_TIMEOUT_SECONDS,
     ) -> None:
@@ -267,11 +267,11 @@ class EmbeddingService:
             raise ValueError(
                 f"The key needs at least {EMBEDDING_SERVICE_KEY_MIN_LENGTH} characters."
             )
-        self.embedder = embedder
+        self._name = name
+        self._logger = service_logger
         self._key = key
         self._listener = listener
         self.address: tuple[str, int] = listener.address
-        self.gate = PriorityGate()
         self._slots = threading.BoundedSemaphore(max_connections)
         self._io_timeout = io_timeout_seconds
         self._stopping = threading.Event()
@@ -281,7 +281,7 @@ class EmbeddingService:
 
     def start(self) -> Self:
         self._acceptor = threading.Thread(
-            target=self._accept_loop, name="embedding-service", daemon=True
+            target=self._accept_loop, name=f"{self._name}-service", daemon=True
         )
         self._acceptor.start()
         return self
@@ -331,7 +331,10 @@ class EmbeddingService:
                     self._slots.release()
                     break
                 handler = threading.Thread(
-                    target=self._serve, args=(connection,), name="embedding-request", daemon=True
+                    target=self._serve,
+                    args=(connection,),
+                    name=f"{self._name}-request",
+                    daemon=True,
                 )
                 with self._handlers_lock:
                     self._handlers.add(handler)
@@ -341,9 +344,14 @@ class EmbeddingService:
 
     def _serve(self, connection: Connection) -> None:
         try:
+            _set_io_timeout(connection, self._io_timeout)
+            deliver_challenge(connection, self._key)
+            answer_challenge(connection, self._key)
             self._exchange(connection)
+        except AuthenticationError as exc:
+            self._logger.warning("auth_failed error_class=%s", type(exc).__name__)
         except Exception as exc:  # never kill the service; the class name only (no content)
-            log_event("connection_error", level=logging.WARNING, error_class=type(exc).__name__)
+            self._logger.warning("connection_error error_class=%s", type(exc).__name__)
         finally:
             connection.close()
             self._slots.release()
@@ -351,16 +359,38 @@ class EmbeddingService:
                 self._handlers.discard(threading.current_thread())
 
     def _exchange(self, connection: Connection) -> None:
-        _set_io_timeout(connection, self._io_timeout)
-        try:
-            deliver_challenge(connection, self._key)  # the peer proves it holds the key first
-            answer_challenge(connection, self._key)
-        except AuthenticationError as exc:
-            log_event("auth_failed", level=logging.WARNING, error_class=type(exc).__name__)
-            return
-        except (OSError, EOFError) as exc:  # a peer gone or silent during the challenge
-            log_event("connection_error", level=logging.WARNING, error_class=type(exc).__name__)
-            return
+        raise NotImplementedError
+
+    @staticmethod
+    def _answer(connection: Connection, response: dict[str, Any]) -> None:
+        with suppress(OSError):  # the client may be gone (gave up waiting)
+            connection.send_bytes(_encode(response))
+
+
+class EmbeddingService(LocalModelService):
+    """Serve the embedder behind a gate that gives questions priority."""
+
+    def __init__(
+        self,
+        embedder: Embedder,
+        key: bytes,
+        listener: Listener,
+        *,
+        max_connections: int = MAX_CONNECTIONS,
+        io_timeout_seconds: float = IO_TIMEOUT_SECONDS,
+    ) -> None:
+        super().__init__(
+            key,
+            listener,
+            name="embedding",
+            service_logger=logger,
+            max_connections=max_connections,
+            io_timeout_seconds=io_timeout_seconds,
+        )
+        self.embedder = embedder
+        self.gate = PriorityGate()
+
+    def _exchange(self, connection: Connection) -> None:
         try:
             frame = connection.recv_bytes(MAX_FRAME_BYTES)
         except (EOFError, TimeoutError, ConnectionError):
@@ -414,11 +444,6 @@ class EmbeddingService:
                 vectors.extend(_floats(vector) for vector in batch)
             response["vectors"] = vectors
         return response
-
-    @staticmethod
-    def _answer(connection: Connection, response: dict[str, Any]) -> None:
-        with suppress(OSError):  # the client may be gone (gave up waiting)
-            connection.send_bytes(_encode(response))
 
 
 def _floats(vector: Sequence[float]) -> list[float]:
