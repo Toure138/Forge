@@ -478,6 +478,10 @@
 
 *Troisième amendement du 2026-12-22*, décisions de l'utilisateur. Ordre : **009**, **012**, **013**, puis **014** (historique des conversations, chacun ne lisant que les siennes) et **015** (brouillon et publication, versions, duplication et questions suggérées d'un agent). La 013 passe avant la 012 si de vrais Invités sont accueillis plus tôt, car rien ne limite encore la dépense. La 012 demandera une approbation humaine avant toute action sensible et bornera le nombre d'essais de l'agent. Deux choses sont écartées : montrer les réglages techniques de la recherche aux utilisateurs, et multiplier les modèles et les types d'enchaînement d'agents.
 
+*Quatrième amendement du 2026-12-23*, décisions de l'utilisateur. Deux specs s'ajoutent.
+- **016**, refonte des écrans que la 009 ne touche pas. Elle ajoute la page du document autour du passage cité ; un Invité ne voit que le passage (spec 009, Q5). Sa place dans l'ordre reste à fixer.
+- **017**, fichiers joints à une discussion, faite **juste après la 014**, car la durée de vie d'un fichier suit celle de sa conversation. Un fichier joint n'est lisible que par la personne qui l'a joint, et seulement dans cette conversation. Il passe les mêmes contrôles qu'un dépôt (D15), suit la règle des documents confidentiels pour le choix du modèle (D11), est supprimé avec la conversation et se cite comme un autre document.
+
 *Décision du 2026-12-21* — après la calibration sur le poste cible, l'utilisateur conserve la recherche hybride de la spec 007 par défaut et autorise ensuite l'ajout d'un reclassement facultatif. La campagne de qualité de la 010 est reportée. [Décision de mise à disposition](../../specs/010-reranking/plan.md#mise-à-disposition-facultative)
 
 **Pourquoi cet ordre.** La sécurité d'abord (001), parce qu'elle est très difficile à ajouter après coup. Les bases de connaissances avec dépôt (004), avant Drive (006), pour apprendre une chose à la fois. Les évaluations (005) **avant** les optimisations (007), sinon on optimise à l'aveugle.

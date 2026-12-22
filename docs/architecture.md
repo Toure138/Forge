@@ -325,6 +325,8 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Quotas par personne et par organisation | D3, D12, D15 | 013 | à faire ; avant la 012 si de vrais Invités sont accueillis plus tôt |
 | Historique des conversations, lisible par leur seul auteur | D12 | 014 | à faire |
 | Versions d'agents : brouillon et publication, duplication, questions suggérées | D12 | 015 | à faire |
+| Refonte de l'interface : style commun, page du document autour du passage cité | — | 016 | à faire |
+| Fichiers joints à une discussion : privés, supprimés avec elle, cités comme les autres documents | D11, D15 | 017 | à faire, juste après la 014 |
 | Accès de support de l'opérateur, suppression d'organisation | D3 | à définir | à faire |
 | Déploiement GCP | D14 | 010 | à faire |
 
