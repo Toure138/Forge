@@ -102,7 +102,7 @@ Objectif : tout ce que la campagne du point de départ doit déjà contenir : la
   - Fichiers : `ev/reports/<campagne>/summary.{json,md}` (produits), `ev/test_committed_reports.py`, Journal (mémoire, durées, métriques des 5 questions nouvelles et de la catégorie `exact_reference`).
   - Fin : tests verts ; `check.ps1` vert ; commit demandé à l'utilisateur.
 
-- [ ] **Fin de phase 2** : `.\scripts\check.ps1` vert ; point de départ versionné ; la recherche peut changer.
+- [x] **Fin de phase 2** : `.\scripts\check.ps1` vert ; point de départ versionné ; la recherche peut changer.
 
 ---
 
@@ -457,3 +457,7 @@ Notes d'implémentation, écarts au plan, décisions prises en cours de route (a
 ### 2026-12-21 — Revue avec campagne de niveau 3 reportée
 
 - L'utilisateur demande la revue de la spec 007 et reporte T023 faute de mémoire disponible. AC-29 et SC-5 restent ouverts. La spec conserve le statut `in-progress`. La relance complète de `check.ps1` passe avec 3 630 tests backend et 507 tests frontend. [Revue](review.md)
+
+### 2026-12-22 — Fin de phase 2 cochée
+
+- Point de départ versionné dans `4c02cfc` avant la migration 0008 et la recherche hybride ; `check.ps1` vert à la fin de la phase 3 et sur `b08e28c`. Réserve : aucun `check.ps1` complet n'est consigné à la fin même de la phase 2. [Revue](review.md)
