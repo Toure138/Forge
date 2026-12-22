@@ -1,12 +1,14 @@
 ---
 id: "011"
 title: Contextualisation des passages pour la recherche par le sens
-status: in-progress
+status: done
 created: 2026-12-21
 owner: utilisateur
 ---
 
 # Spec 011 — Contextualisation des passages
+
+**Décision de l'utilisateur du 22 décembre 2026** — spec close sans campagne réelle. `raw-v1` reste la valeur par défaut et `context-v1` reste disponible, sans être recommandée. **AC-7 et AC-8 ne sont satisfaits qu'en partie** : le calcul des rapports est testé, mais aucun rapport réel n'existe. L'effet sur la recherche (décision 3), la durée de reprise et les ressources avec le vrai modèle ne sont pas mesurés. [Suivi](tasks.md)
 
 ## Contexte et objectif
 

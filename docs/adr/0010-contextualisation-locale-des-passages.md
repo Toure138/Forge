@@ -1,6 +1,6 @@
 # ADR-0010 — Contextualisation locale des passages
 
-**Statut** — proposé  
+**Statut** — proposé ; code livré et désactivé par défaut, spec 011 close le 22 décembre 2026 sans campagne réelle, donc gain non mesuré  
 **Date** — 22 décembre 2026  
 **Spec** — [011](../../specs/011-contextualisation/spec.md)
 
