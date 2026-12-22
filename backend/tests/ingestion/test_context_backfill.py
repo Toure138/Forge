@@ -180,6 +180,35 @@ def test_command_counts_and_enqueues_one_organization(
         assert secret not in output, secret
 
 
+def test_operator_path_to_the_context_and_back(
+    kb_world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """T019 (AC-6, AC-8): the path of the README, there and back: `enqueue`, the worker, `status`
+    down to zero; then `raw-v1` again by the same commands. The identifiers, the texts and the
+    source marks never move, and the first vectors come back."""
+    world = kb_world
+    document = contract(world, "Bail Nord.pdf", "Le préavis CTR-2024-118 est de trois mois.")
+    contract(world, "Bail Sud.pdf", "Le loyer est payable d'avance.")
+    first = passages(world, document.id)
+    org = str(world.acme)
+    seen = {}
+    for policy in ("context-v1", "raw-v1"):
+        queued = run_command(capsys, world, "enqueue", "--organization", org, policy=policy)
+        assert queued[0] == "Reprises mises en file : 2"
+        settings = {"embedding_input_policy": policy}
+        run_worker_until_idle(world, reader=FakeReader({}), settings=settings)
+        left = counters(run_command(capsys, world, "status", "--organization", org, policy=policy))
+        assert left[f"Documents indexés en {policy}"] == 2
+        assert {left[f"Reprises {state}"] for state in ("à faire", "en file", "en cours")} == {0}
+        seen[policy] = passages(world, document.id)
+    for rows in seen.values():
+        assert [(r["id"], r["text"], r["heading_path"]) for r in rows] == [
+            (r["id"], r["text"], r["heading_path"]) for r in first
+        ]
+    assert seen["context-v1"][0]["embedding"] != first[0]["embedding"]
+    assert seen["raw-v1"][0]["embedding"] == first[0]["embedding"]
+
+
 def test_refresh_keeps_passages_citations_and_terms(kb_world: World) -> None:
     """T009 (AC-3, AC-6): the vectors are recomputed from the stored passages, with the document's
     context; identifiers, texts, source marks and search terms do not move."""

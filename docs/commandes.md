@@ -16,6 +16,7 @@ uv run uvicorn app.main:app --reload --port 8000 --loop app.core.aio:selector_lo
 uv run python -m app.ingestion.embedding_service   # service d'embeddings : seul processus qui charge bge-m3
 uv run python -m app.ingestion.worker              # worker d'ingestion (rôle forge_worker)
 uv run python -m app.ingestion.search_backfill status  # avancement du rattrapage des mots exacts (rôle forge_worker)
+uv run python -m app.ingestion.context_refresh status|enqueue --organization <id> [--limit N]  # reprise des vecteurs vers EMBEDDING_INPUT_POLICY (rôle forge_worker)
 uv run python -m app.ingestion.local_models check  # modèles locaux (data/models/) ; `download` : ≈ 2,9 Go, accord de l'utilisateur
 uv run alembic upgrade head       # migrations
 uv run pytest                     # tests unitaires et d'API (faux modèles, FakeReader, FakeEmbedder, faux Google, base Docker, gratuits)

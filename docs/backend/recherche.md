@@ -12,3 +12,11 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
 
 - `drive_access.passages_in` appelle `services/rerank.py` après sa dernière transaction de lecture. Le même préfixe reclassé sert à la recherche directe et au RAG. Les scores sémantiques et les identifiants sont ceux de la recherche hybride.
 - Depuis la racine, `scripts/dev.ps1 -Rerank` démarre l'API et le reclasseur avec une clé de session. `uv run python -m app.ingestion.rerank_service` lance le service séparément depuis `backend/`. `--check` vérifie les artefacts sans charger de modèle. L'API lit `RERANK_ENABLED` et les paramètres du service au démarrage.
+
+## Contexte des passages (spec 011, ADR-0010)
+
+- **Une seule fonction** prépare l'entrée des vecteurs : `embedding_input.prepare_embedding_input`, appelée par le worker et par l'outil d'évaluation. Ne jamais recomposer cette entrée ailleurs. Elle n'est ni stockée, ni affichée, ni journalisée, ni donnée au modèle de conversation. Changer sa recette impose un nouveau nom de politique, pas une modification de `context-v1`.
+- **Reprise** : `jobs.start_context` (instantané sous bail), calcul hors transaction, `jobs.publish_context` (verrous dans l'ordre document puis tâche, comparaison à l'instantané). Elle n'écrit que `chunks.embedding`, l'état de politique du document, et supprime sa tâche. Elle ne met jamais un document en erreur.
+- **Drive** : la reprise vérifie d'abord le branchement et le titulaire (`DriveSync.content_access`). Un renommage marque le document (`embedding_context_stale`) sans mettre de tâche en file ; une nouvelle version transforme la tâche `context` en tâche `content`.
+- **Droits** : la politique RLS de `forge_app` sur `ingestion_jobs` n'accepte que `kind = 'content'` ; `forge_worker` a `UPDATE (embedding)` sur `chunks`.
+- **Tests** : `tests/ingestion/test_context_backfill.py`, `tests/api/test_context_search.py`, `tests/db/test_isolation.py`.

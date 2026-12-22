@@ -66,6 +66,27 @@ L'opérateur peut suivre l'avancement depuis `backend/` avec `DATABASE_WORKER_UR
 uv run python -m app.ingestion.search_backfill status
 ```
 
+### Contexte des passages dans la recherche par le sens (facultatif)
+
+Par défaut (`EMBEDDING_INPUT_POLICY=raw-v1`), le vecteur d'un passage est calculé sur son seul texte. Avec `context-v1`, le worker place devant ce texte le nom du document et ses titres, pour mieux retrouver un passage qui n'a de sens que dans sa section. **Le gain n'est pas encore mesuré avec les vrais modèles** (spec 011, campagne à venir) : garde `raw-v1` d'ici là.
+
+Pour changer de politique :
+
+1. Mets `EMBEDDING_INPUT_POLICY=context-v1` dans `.env`, puis redémarre le worker. Les nouveaux documents utilisent aussitôt cette politique ; les anciens gardent leurs vecteurs et restent trouvables.
+2. Depuis `backend/`, regarde ce qui reste à reprendre, une organisation à la fois. Les identifiants d'organisation sont ceux que donne `uv run python -m app.ingestion.search_backfill status`.
+3. Mets les reprises en file. Le worker les traite après les dépôts et les nouvelles versions.
+
+```powershell
+uv run python -m app.ingestion.context_refresh status --organization <id>
+uv run python -m app.ingestion.context_refresh enqueue --organization <id> --limit 100   # 100 par défaut, 10 000 au plus
+```
+
+Relance `enqueue` jusqu'à ce que « Reprises à faire », « Reprises en file » et « Reprises en cours » soient à 0. La relancer ne crée jamais de doublon. Si une reprise échoue, le document garde son index précédent ; après la dernière tentative, il revient dans « Reprises à faire ». « Documents à réingérer » compte ceux qui viennent d'un autre modèle d'embeddings : la reprise ne les traite pas.
+
+- **Renommage dans Drive** : en `context-v1`, le document est marqué « à reprendre », mais sa reprise n'est pas lancée toute seule. Relance `enqueue` de temps en temps.
+- **Citations** : une reprise ne change que les vecteurs. Les passages, leurs textes et leurs adresses ne bougent pas, donc les citations des anciennes conversations s'ouvrent toujours. Le contexte ajouté n'est jamais affiché ni donné au modèle de conversation.
+- **Retour en arrière** : remets `raw-v1` dans `.env`, redémarre le worker, puis relance `enqueue` : c'est la même opération, dans l'autre sens.
+
 ### Reclassement local facultatif
 
 Le reclasseur s'applique à la recherche directe et à l'agent `rag`, après les contrôles d'accès. Pour démarrer Forge avec cette option, lance depuis la racine du dépôt
@@ -207,6 +228,8 @@ uv run python -m tests.evaluations run --level 3 [mêmes options] --confirm <cod
 Lis l'annonce en entier avant de donner le code : c'est ton accord, propre à cette campagne et à ces paramètres, valable le jour même. Une clé de fournisseur dans `.env` ne vaut jamais accord, et Claude Code ne fournit jamais ce code à ta place. Le plafond arrête la campagne avant l'appel qui le dépasserait (à l'erreur d'estimation d'un appel près). Après la campagne, relève le coût réel sur la console du fournisseur : `cost <campagne> <montant>`.
 
 Pour la spec 010, `run --level 1 --rerank` exerce le reclassement avec un modèle factice. `plan --level 2 --rerank` annonce une campagne avec le reclasseur local épinglé, le délai configuré et le plafond de 50 candidats. Le niveau 2 exige les poids déjà installés, le cache complet de la recherche hybride et au moins 3,91 Gio de RAM libre, dont 1 Gio de marge. Seule la commande `run --level 2 --rerank --confirm <code>` avec le code de ce plan démarre le modèle local. Le résumé relève les issues du reclassement et distingue les sources absentes du lot des sources classées après le dernier passage fourni au RAG. [Protocole de la spec 010](specs/010-reranking/plan.md#campagne-de-niveau-2-et-comparaison)
+
+Pour la spec 011, `--policy raw-v1|context-v1` choisit l'entrée des vecteurs à tous les niveaux et entre dans le code de confirmation. En `context-v1`, la campagne indexe d'abord en `raw-v1`, puis mesure la reprise. `--rerank` est alors refusé. `compare` ajoute à deux résumés de politiques différentes les rangs par groupe, les planchers de la 007, le gain attendu et les deux coûts (reprise et recherche).
 
 **Mémoire et durée.** La campagne vérifie la mémoire libre au début de chaque étape, et note chaque relevé dans la section « Mémoire » du résumé : ≈ 4,0 Gio pour une indexation réelle (Docling et bge-m3 ensemble), ≈ 2,5 Gio si seules les lectures sont rejouées depuis le cache, ≈ 1,0 Gio si tout est rejoué ou pour un modèle distant, ≈ 3,5 Gio pour le modèle local (seuil confirmé par la mesure : `qwen3:1.7b` se charge à 3,4 Gio). Ollama peut être démarré, mais **aucun modèle ne doit être chargé** pendant l'indexation : le modèle local n'est appelé qu'après. Mesuré sur ce poste : ≈ 7 min pour une campagne de niveau 2 (indexation réelle de 48 documents), ≈ 35 min pour une campagne de niveau 3 avec Claude et le modèle local, index rejoué depuis le cache. L'annonce reprend les tokens par appel mesurés par la dernière campagne complète de niveau 3 de chaque modèle ; les durées par modèle n'étant pas gardées dans les résumés, elle reste prudente sur la durée (≈ 15 s par question pour Claude, 60 s pour le modèle local).
 

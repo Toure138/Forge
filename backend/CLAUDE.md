@@ -15,7 +15,7 @@ Ce fichier contient les règles à respecter dans toute modification. Les détai
 | Bases de connaissances, permissions `kb:*`, agent `rag`, citations | `docs/backend/bases-de-connaissances.md` |
 | Worker, lecteur, service d'embeddings, modèles locaux | `docs/backend/ingestion.md` |
 | Google Drive | `docs/backend/drive.md` |
-| Recherche hybride, reclassement | `docs/backend/recherche.md` |
+| Recherche hybride, contexte des passages, reclassement | `docs/backend/recherche.md` |
 | Évaluations du RAG | `docs/backend/evaluations.md` |
 | Agents, checkpointer, LangGraph Studio, erreurs d'agent, dépendances | `docs/backend/regles.md` |
 
