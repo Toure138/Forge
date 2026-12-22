@@ -677,8 +677,8 @@ class _Checker:
             if base not in {b.name for b in world.bases}:
                 self.fail(where, f"base « {base} » inconnue")
 
-    def question(self, question: Question) -> None:
-        where = f"{QUESTIONS_FILE} : {question.id}"
+    def question(self, question: Question, file: str = QUESTIONS_FILE) -> None:
+        where = f"{file} : {question.id}"
         category = question.category
         self.common(where, question.persona, question.bases)
         answerless = category in NO_ANSWER_CATEGORIES
@@ -1003,6 +1003,18 @@ def check(dataset: Dataset, *, sources: SourceRegistry = SOURCES) -> Consistency
     checker.exact_words()
     checker.addresses()
     return ConsistencyReport(tuple(checker.problems), _counts(dataset))
+
+
+def question_problems(
+    dataset: Dataset, questions: Sequence[Question], file: str, *, sources: SourceRegistry = SOURCES
+) -> list[str]:
+    """The rules of a question applied to those of another `file` (spec 008), unique ids included;
+    not the minimums per category."""
+    checker = _Checker(dataset, sources)
+    checker.duplicates(f"{file} : ", (q.id for q in questions), "identifiant")
+    for question in questions:
+        checker.question(question, file)
+    return list(checker.problems)
 
 
 def check_directory(

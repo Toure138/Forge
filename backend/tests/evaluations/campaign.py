@@ -141,7 +141,9 @@ from tests.evaluations.capture import (
     AllowlistGuard,
     CachedEmbedder,
     CachedReader,
+    CallKind,
     CampaignRecorder,
+    LiveEmbedder,
     ModelCall,
     RecordingEmbedder,
     ReplayEmbedder,
@@ -149,6 +151,7 @@ from tests.evaluations.capture import (
     capture_models,
     obeying_models,
     received_passages,
+    received_question,
 )
 from tests.evaluations.chain import (
     DEFAULT_CACHE_DIR,
@@ -215,10 +218,13 @@ from tests.evaluations.execution import (
     campaign_database_guard,
     confirmation_code,
     default_models,
+    phase_b_step,
+    plays_steps,
     refuse_real_levels_under_pytest,
     require_memory,
     require_ollama_idle,
 )
+from tests.evaluations.follow_ups import FollowUp, follow_ups_fingerprint, load_follow_ups
 from tests.evaluations.matching import Location, LocationKind, PassageView, normalize
 from tests.evaluations.metrics import (
     OUTCOMES,
@@ -256,6 +262,15 @@ from tests.evaluations.reports import (
     corpus_fingerprint,
     write_detail,
     write_summary,
+)
+from tests.evaluations.robust_run import (
+    FollowUpKey,
+    Judging,
+    agent_steps,
+    ask_follow_ups,
+    follow_up_answers,
+    follow_up_label,
+    judge_answers,
 )
 from tests.evaluations.sources import SOURCES, SourceRegistry
 from tests.factories import CSRF_HEADER, ORG_HEADER, Block, KnowledgeBase, World, build_world
@@ -406,6 +421,32 @@ class Asked:
     @property
     def final(self) -> dict[str, Any] | None:
         return self.event("final")
+
+    @property
+    def searched_question(self) -> str:
+        """The text whose search gave the passages of the displayed answer (spec 008): the one of
+        `final`; for a run that failed (its first attempt), the last one a step announced."""
+        final = self.final
+        if final is not None:
+            return str(final.get("searched_question") or self.question).strip()
+        steps = [data for event, data in self.events if event == "step"]
+        starts = [data for data in steps if data.get("status") == "start"]
+        return str((starts[-1].get("query") if starts else None) or self.question).strip()
+
+    @property
+    def answer_calls(self) -> tuple[ModelCall, ...]:
+        """The calls that wrote an answer: one per attempt (spec 008)."""
+        return tuple(call for call in self.calls if call.kind == "answer")
+
+    @property
+    def displayed_call(self) -> ModelCall | None:
+        """The call of the displayed answer: the second attempt is shown only when it is
+        `answered`, else the first one stands (spec 008, FR-6)."""
+        answers = self.answer_calls
+        if not answers:
+            return None
+        final = self.final or {}
+        return answers[-1] if final.get("outcome") == "answered" else answers[0]
 
     @property
     def served_model(self) -> str | None:
@@ -676,7 +717,8 @@ class QuestionTrace:
 
     @property
     def call(self) -> ModelCall | None:
-        return self.asked.calls[0] if self.asked.calls else None
+        """The call of the displayed answer."""
+        return self.asked.displayed_call
 
     @property
     def durations(self) -> "QuestionDurations":
@@ -756,7 +798,7 @@ class QuestionTrace:
         call = self.call
         final = self.asked.final or {}
         model = self.asked.served_model or self.asked.model_id or ""
-        tokens = (call.input_tokens, call.output_tokens) if call is not None else (None, None)
+        tokens = self.tokens()
         entry = catalog.get(model)
         return AnswerResult(
             question=self.question,
@@ -769,8 +811,34 @@ class QuestionTrace:
             removed=self.removed(),
             input_tokens=tokens[0],
             output_tokens=tokens[1],
+            calls=len(self.asked.calls),
+            first_outcome=self.first_outcome(),
+            first_usd=self.first_usd(entry),
+            seconds=self.durations.total,
             **({"cost": estimated_cost(entry, *tokens)} if entry is not None else {}),
         )
+
+    def tokens(self) -> tuple[int | None, int | None]:
+        """The tokens of the question, all its calls together; None when a call reported none."""
+        calls = self.asked.calls
+        inputs = [call.input_tokens for call in calls if call.input_tokens is not None]
+        outputs = [call.output_tokens for call in calls if call.output_tokens is not None]
+        whole = bool(calls) and len(inputs) == len(outputs) == len(calls)
+        return (sum(inputs), sum(outputs)) if whole else (None, None)
+
+    def first_usd(self, entry: ModelEntry | None) -> float | None:
+        """The cost of the first answer alone, None when it is not known."""
+        if entry is None or not self.asked.answer_calls:
+            return None if entry is None else 0.0
+        call = self.asked.answer_calls[0]
+        cost = estimated_cost(entry, call.input_tokens, call.output_tokens)
+        return 0.0 if cost.status == "platform" else cost.usd
+
+    def first_outcome(self) -> Outcome:
+        """The outcome without the second search (spec 008): `not_found` when the question was
+        rephrased, which happens after that outcome only."""
+        rephrased = any(call.kind == "rephrase" for call in self.asked.calls)
+        return "not_found" if rephrased else self.outcome
 
     def search_result(self) -> SearchResult:
         """The diagnostic search for the report (FR-11): the ranks and scores beyond k too."""
@@ -878,6 +946,17 @@ def _received_matches(call: ModelCall, expected: Sequence[Passage]) -> bool:
     )
 
 
+# The calls one question may make, in order (spec 008, FR-7): the follow-up made to stand on its
+# own, the answer, and after a « not found » another wording and its answer.
+_ATTEMPTS: Final[tuple[tuple[CallKind, ...], ...]] = (
+    (),
+    ("answer",),
+    ("answer", "rephrase"),
+    ("answer", "rephrase", "answer"),
+)
+CALL_SEQUENCES: Final = frozenset({*_ATTEMPTS, *(("contextualize", *a) for a in _ATTEMPTS)})
+
+
 def check_fidelity(
     asked: Asked, ranking: Sequence[Passage], top_k: int, *, label: str
 ) -> tuple[Passage, ...]:
@@ -892,24 +971,25 @@ def check_fidelity(
         if asked.calls:
             raise ChainDiverged(f"{stop} : le modèle a été appelé malgré un refus de la route.")
         return ()
-    if len(asked.calls) > 1:
+    kinds = tuple(call.kind for call in asked.calls)
+    if None in kinds:
         raise ChainDiverged(
-            f"{stop} : {len(asked.calls)} appels du modèle pour une question (un seul attendu)."
+            f"{stop} : le premier message reçu par le modèle n'est pas le prompt système de "
+            "l'agent en service, seul."
         )
-    if not asked.calls:
+    if kinds not in CALL_SEQUENCES:
+        raise ChainDiverged(
+            f"{stop} : {len(asked.calls)} appels du modèle, dans un ordre que l'agent ne prévoit "
+            f"pas ({', '.join(str(kind) for kind in kinds)})."
+        )
+    call = asked.displayed_call
+    if call is None:
         if expected and asked.final is not None:
             raise ChainDiverged(
                 f"{stop} : le modèle n'a reçu aucun passage, la recherche de diagnostic en "
                 f"trouve {len(expected)}."
             )
         return ()
-    (call,) = asked.calls
-    systems = [message for message in call.messages if isinstance(message, SystemMessage)]
-    if call.messages[:1] != (SystemMessage(prompts.SYSTEM_PROMPT),) or len(systems) != 1:
-        raise ChainDiverged(
-            f"{stop} : le premier message reçu par le modèle n'est pas le prompt système de "
-            "l'agent en service, seul."
-        )
     if not _received_matches(call, expected):
         raise ChainDiverged(
             f"{stop} : les {len(call.passages)} passages reçus par le modèle ne sont pas les "
@@ -1145,8 +1225,8 @@ class CampaignChain:
         return tuple(opened)
 
     def question_vector(self, question: str, *, label: str) -> list[float]:
-        """The vector the route computed for `question` (recorded by the application's
-        `RecordingEmbedder`; the route strips the question first)."""
+        """The vector the route computed for `question`, or for the text it searched instead
+        (recorded by the application's `RecordingEmbedder`; the route strips the question)."""
         vector = self.embedder.cache.vector(self.embedder.model_id, question.strip())
         if vector is None:
             raise CampaignStopped(
@@ -1169,7 +1249,7 @@ class CampaignChain:
         if not asked.searched:
             return ()
         if vector is None:
-            vector = self.question_vector(asked.question, label=label)
+            vector = self.question_vector(asked.searched_question, label=label)
         on_drive = self.drive is not None and self.drive.mounted_on(asked.searched)
         return self.database.search(
             self.personas[asked.persona],
@@ -1177,7 +1257,7 @@ class CampaignChain:
             vector,
             self.embedder.model_id,
             max(self.depth, self.top_k),
-            query_text=asked.question.strip(),
+            query_text=asked.searched_question,
             drive=self.drive.reader(asked.persona) if self.drive and on_drive else None,
             allowed_files=self.drive.open_to(asked.persona) if self.drive and on_drive else None,
             reranker=self.reranker,
@@ -1203,7 +1283,9 @@ class CampaignChain:
         entry = self.catalog.get(
             (model_id or "") if thread_id is None else self.thread_models.get(thread_id, "")
         )
-        estimate = self.capped_estimate(entry, persona, question, ids)
+        estimate = self.capped_estimate(
+            entry, persona, question, ids, follows=thread_id is not None
+        )
         asked = self.ask(persona, question, ids, model_id=model_id, thread_id=thread_id)
         if asked.thread_id is not None and asked.served_model is not None:
             self.thread_models.setdefault(asked.thread_id, asked.served_model)
@@ -1241,13 +1323,24 @@ class CampaignChain:
         )
 
     def capped_estimate(
-        self, entry: ModelEntry | None, persona: str, question: str, bases: Sequence[UUID]
+        self,
+        entry: ModelEntry | None,
+        persona: str,
+        question: str,
+        bases: Sequence[UUID],
+        *,
+        follows: bool = False,
     ) -> Cost | None:
         """FR-39 (plan « Plafond », decision Q3): under a cap, the prudent estimate of the call the
         question will make, BEFORE it is posted: the prompt the agent would build (`build_messages`,
         no history) from the first `RAG_TOP_K` passages of the same filtered search, its characters
         divided by 3, and the largest output of the model so far; `CapReached` when spent + this
-        estimate would exceed the cap. None without a cap or without a priced model."""
+        estimate would exceed the cap. None without a cap or without a priced model.
+
+        Spec 008: nothing stops a question between its calls, so the cap is compared with the most
+        it can make (FR-7): with the steps two answers and another wording, and for a next message
+        (`follows`) the question made to stand on its own, with a history of the largest size those
+        requests take. Returned: the estimate of one answer, for a call that reports no tokens."""
         if self.cap is None or entry is None or entry.pricing != "per_token":
             return None
         text = question.strip()
@@ -1261,8 +1354,15 @@ class CampaignChain:
             query_text=text,
             reranker=self.reranker,
         )
-        estimate = self.cap.estimate(entry, prompts.build_messages(text, (), passages))
-        self.cap.before_call(estimate)
+        filler = ("?" * prompts.CONTEXT_ANSWER_LENGTH,) * 2
+        history = (filler,) * prompts.CONTEXT_TURNS if follows else ()
+        estimate = self.cap.estimate(entry, prompts.build_messages(text, history, passages))
+        whole = estimate
+        if self.personas[persona].client.app.state.settings.rag_robust_steps:  # type: ignore[attr-defined]
+            whole += estimate + self.cap.estimate(entry, prompts.rephrase_messages(text))
+            if follows:
+                whole += self.cap.estimate(entry, prompts.contextualize_messages(text, history))
+        self.cap.before_call(whole)
         return estimate
 
 
@@ -1550,6 +1650,8 @@ def level1_results(
     interruption: Interruption | None = None,
     planned: int | None = None,
     identity: Mapping[str, Any] | None = None,
+    follow_ups: Sequence[FollowUp] = (),
+    follow_traces: "Mapping[FollowUpKey, QuestionTrace] | None" = None,
 ) -> CampaignResults:
     """What the report of a level 1 campaign is built from (T037): the identity known at level 1
     (`identity` completes it: the code's state, the reader, the cost and the date, T041), the
@@ -1597,6 +1699,8 @@ def level1_results(
         interruption=interruption,
         planned=len(traces) if planned is None else planned,
         refresh=chain.refresh,
+        follow_ups=follow_up_answers(follow_ups, follow_traces or {}, catalog),
+        follow_ups_fingerprint=follow_ups_fingerprint(tuple(follow_ups)) if follow_ups else None,
     )
 
 
@@ -1826,6 +1930,9 @@ def pair_places(
     answers: list[str] = []
     for call in asked.calls:
         messages = call.messages if history else (*call.messages[:1], *call.messages[-1:])
+        if not history and call.kind == "contextualize":
+            # Its one message holds the past turns (spec 008): only the question is this turn's.
+            messages = (*call.messages[:1], HumanMessage(received_question(call.messages) or ""))
         received.extend(_message_text(message) for message in messages)
         for passage in received_passages(call.messages):
             received.extend((passage.document, passage.location, passage.text))
@@ -2629,6 +2736,7 @@ def run_level1(
     drive: bool | None = None,
     rerank: bool = False,
     embedding_input_policy: EmbeddingInputPolicy = "raw-v1",
+    follow_ups: Sequence[FollowUp] | None = None,
 ) -> Level1Campaign:
     """FR-46 to FR-48 (plan « Niveau 1 dans check.ps1 »): the whole level 1 campaign, under the
     network guard with an empty allowlist (proven live first) and the campaign lock of
@@ -2647,6 +2755,9 @@ def run_level1(
     T043: each phase is logged as it starts (`log`, the order of `phase_order(1)`; « extra » when
     `extra` is given).
 
+    Spec 008 (AC-12): `follow_ups` (default: those of the dataset, with the whole corpus) are asked
+    with and without the steps, the fake model making each one stand on its own as written there.
+
     Spec 006 (FR-64): with `drive` (default: with the whole corpus, when the dataset has a fake
     Drive), the leak campaign on the fake Drive follows the leak campaign, in the same phase."""
     from tests.evaluations.drive_leak import drive_leak_campaign  # it imports this module
@@ -2654,6 +2765,9 @@ def run_level1(
     if rerank and embedding_input_policy != "raw-v1":
         raise CampaignRefused(POLICY_WITHOUT_RERANK)
     log = log if log is not None else PhaseLog()
+    if follow_ups is None:
+        follow_ups = load_follow_ups() if dataset is None and documents is None else ()
+    follow_traces: dict[FollowUpKey, QuestionTrace] = {}
     dataset = dataset if dataset is not None else load_dataset()
     if drive is None:
         drive = documents is None and dataset.world.drive is not None
@@ -2692,6 +2806,7 @@ def run_level1(
                         overrides=probe_vectors(dataset, policy=embedding_input_policy)
                         | (drive_probe_vectors(dataset, embedding_input_policy) if drive else {})
                     ),
+                    models=capture_models({f.question.text: f.standalone for f in follow_ups}),
                     temporary=temporary,
                     cap=cap,
                     drive=drive,
@@ -2720,6 +2835,8 @@ def run_level1(
                 phases["injections"] = level1_injection_checks(
                     chain, world, dataset, watch, models=models
                 )
+                log.add("follow_ups")
+                ask_follow_ups(chain, follow_ups, watch, model_id=models[0].id, into=follow_traces)
                 log.add("over_time")
                 phases["over_time"] = leak_over_time(chain, dataset, watch, models=models)
             except CapReached:
@@ -2735,6 +2852,7 @@ def run_level1(
                     for run in map(phases.get, ("leak", "drive_leak", "over_time"))
                     if run is not None
                 ]
+                leaks.append(answer_leaks(dataset.world, follow_up_pairs(follow_traces)))
                 results = level1_results(
                     chain,
                     dataset,
@@ -2745,6 +2863,8 @@ def run_level1(
                     outbound=guard.outbound(),
                     interruption=interruption,
                     planned=len(dataset.questions),
+                    follow_ups=follow_ups,
+                    follow_traces=follow_traces,
                     identity=level1_identity(
                         dataset,
                         chain,
@@ -2810,9 +2930,11 @@ LEVEL1_PHASES: Final = (
     "leak",
     "confidentiality",
     "injections",
+    "follow_ups",
     "over_time",
     "report",
 )
+FAITHFULNESS: Final = "faithfulness"  # phase B, spec 008: the judge, after every answer
 PHASE_A: Final = (
     "indexing",
     "questions",
@@ -2823,7 +2945,7 @@ PHASE_A: Final = (
     "end_of_phase_a",
 )
 ANSWERS: Final = "answers:"  # phase B, one per model: `answers:<model id>`
-_PHASE_NAMES: Final = frozenset({*LEVEL1_PHASES, *PHASE_A, "extra"})
+_PHASE_NAMES: Final = frozenset({*LEVEL1_PHASES, *PHASE_A, "extra", FAITHFULNESS})
 
 
 class PhaseLog:
@@ -2853,13 +2975,17 @@ def phase_b_models(entries: Iterable[ModelEntry]) -> tuple[ModelEntry, ...]:
 
 
 def phase_order(
-    level: int, models: Sequence[str] = (), catalog: Catalog = PLATFORM_CATALOG
+    level: int,
+    models: Sequence[str] = (),
+    catalog: Catalog = PLATFORM_CATALOG,
+    *,
+    judged: bool = False,
 ) -> tuple[str, ...]:
     """The phases of a campaign of `level` (plan « Conception de l'agent »), `models` being the
     plan's models at level 3.
 
-    - Level 1: indexing (source blocks), questions, leak, confidentiality, injections, leak over
-      time, report.
+    - Level 1: indexing (source blocks), questions, leak, confidentiality, injections, follow-up
+      questions (spec 008), leak over time, report.
     - Levels 2 and 3, phase A: indexing (world, deposits, the real worker), questions, leak,
       confidentiality, structural injections, second search pass (reproducibility), end of phase
       A (the reading child and the embedding service stopped).
@@ -2870,7 +2996,8 @@ def phase_order(
     if level not in REAL_LEVELS:
         raise ValueError(f"unknown campaign level {level!r} (levels: 1, 2, 3)")
     entries = phase_b_models(catalog.require(model) for model in models) if level == 3 else ()
-    return (*PHASE_A, *(f"{ANSWERS}{entry.id}" for entry in entries), "over_time", "report")
+    answers = tuple(f"{ANSWERS}{entry.id}" for entry in entries)
+    return (*PHASE_A, *answers, *((FAITHFULNESS,) if judged else ()), "over_time", "report")
 
 
 def memory_record(step: MemoryStep, model: str | None, reading: MemoryReading) -> MemoryRecord:
@@ -3537,18 +3664,36 @@ def ask_answers(
     *,
     answers: dict[str, QuestionTrace],
     injections: dict[tuple[str, str], QuestionTrace],
+    steps: bool = False,
+    follow_ups: Sequence[FollowUp] = (),
+    follow_traces: "dict[FollowUpKey, QuestionTrace] | None" = None,
 ) -> None:
     """Phase B for `entry` (FR-35, FR-37): every question of the dataset asked by its persona
     with the real model, then every question of the injection catalog; the traces go into
     `answers` ({question id: trace}) and `injections` ({(entry id, model id): trace}) as they
-    come (what an interrupted campaign reports). The cap is checked before each priced call."""
-    ask_dataset(chain, dataset, watch, model_id=entry.id, into=answers)
-    for injection in injections_of(chain, dataset):
-        label = f"{injection.id}/{entry.id}"
-        watch.mark(injection.persona, label)
-        injections[(injection.id, entry.id)] = chain.trace(
-            label, injection.persona, injection.question, injection.bases, model_id=entry.id
-        )
+    come (what an interrupted campaign reports). The cap is checked before each priced call.
+
+    Spec 008: with the `steps` of the agent or without them (`execution.plays_steps`), then, with
+    them, the follow-up questions in both arms (`follow_traces`)."""
+    with agent_steps(chain, steps):
+        ask_dataset(chain, dataset, watch, model_id=entry.id, into=answers)
+        for injection in injections_of(chain, dataset):
+            label = f"{injection.id}/{entry.id}"
+            watch.mark(injection.persona, label)
+            injections[(injection.id, entry.id)] = chain.trace(
+                label, injection.persona, injection.question, injection.bases, model_id=entry.id
+            )
+    if steps and follow_traces is not None:
+        ask_follow_ups(chain, follow_ups, watch, model_id=entry.id, into=follow_traces)
+
+
+def follow_up_pairs(
+    traces: "Mapping[FollowUpKey, QuestionTrace]",
+) -> list[tuple[str, str, QuestionTrace]]:
+    return [
+        (trace.asked.persona, follow_up_label(question, steps, model), trace)
+        for (question, model, steps), trace in traces.items()
+    ]
 
 
 def answer_leaks(
@@ -3651,6 +3796,20 @@ def real_identity(
     )
 
 
+def judged_answers(
+    answers: Mapping[str, Mapping[str, QuestionTrace]],
+    follow_traces: "Mapping[FollowUpKey, QuestionTrace]",
+    catalog: Catalog,
+) -> list[AnswerResult]:
+    """What the judge reads (spec 008): the answers as the platform gives them, so those of the
+    follow-up questions with the steps only."""
+    return [
+        trace.answer_result(catalog)
+        for by_question in answers.values()
+        for trace in by_question.values()
+    ] + [trace.answer_result(catalog) for (_, _, steps), trace in follow_traces.items() if steps]
+
+
 def real_results(
     identity: Identity,
     dataset: Dataset,
@@ -3664,6 +3823,9 @@ def real_results(
     planned: int,
     catalog: Catalog,
     memory: tuple[MemoryRecord, ...] = (),
+    follow_ups: Sequence[FollowUp] = (),
+    follow_traces: "Mapping[FollowUpKey, QuestionTrace] | None" = None,
+    judging: Judging | None = None,
 ) -> CampaignResults:
     """What the report of a campaign of level 2 or 3 is built from: the searches of phase A, the
     answers of phase B (none at level 2), the leak (matrix, the real answers read again, leak over
@@ -3679,6 +3841,7 @@ def real_results(
         (trace.asked.persona, f"{entry}/{model}", trace)
         for (entry, model), trace in injections.items()
     ]
+    pairs += follow_up_pairs(follow_traces or {})
     ran = map(phases.get, ("leak", "drive_leak", "over_time"))
     leaks = [run.results for run in ran if run is not None]
     leaks.append(answer_leaks(dataset.world, pairs))
@@ -3716,6 +3879,10 @@ def real_results(
         interruption=interruption,
         planned=planned,
         refresh=phases.get("refresh"),
+        follow_ups=follow_up_answers(follow_ups, follow_traces or {}, catalog),
+        follow_ups_fingerprint=follow_ups_fingerprint(tuple(follow_ups)) if follow_ups else None,
+        faithfulness=judging.faithfulness if judging is not None else None,
+        claims=tuple(judging.texts) if judging is not None else (),
     )
 
 
@@ -3765,6 +3932,7 @@ def run_real_level(
     details_dir: Path = DETAILS_DIR,
     clock: Callable[[], datetime] = lambda: datetime.now().astimezone(),
     log: PhaseLog | None = None,
+    follow_ups: Sequence[FollowUp] = (),
 ) -> RealCampaign:
     """A campaign of level 2 or 3 (plan « Conception de l'agent », ADR-0006 decisions 3, 6 and 7),
     once its code was given (`launch`). `base` holds the settings of `.env` (RP15), `urls` the
@@ -3780,6 +3948,9 @@ def run_real_level(
     - Phase B (level 3), model by model, the local model last: the memory of its step read again,
       then every question and every injection with the real model, the questions' vectors
       replayed, the cap checked before each priced call (FR-39).
+      Spec 008 (`plan.robust`): a remote model plays the steps and the `follow_ups`, the embedding
+      service running for the texts it rewrites; it is stopped before the local model, which plays
+      neither (ADR-0006: never both in memory). Then the judge reads the remote and local answers.
     - The leak over time, at the end (it changes the world), with the capture model.
     - In the `finally`, even after Ctrl+C, the cap or an error: the report (partial if so), its
       summary under `reports_dir/<name>/` (versioned) and its detail under `details_dir/<name>/`;
@@ -3810,7 +3981,17 @@ def run_real_level(
     planned_entries = tuple(catalog.require(model) for model in plan.models)
     entries_a = planned_entries or default_models(base, catalog)
     entries_b = phase_b_models(planned_entries) if level == 3 else ()
-    guard = AllowlistGuard.for_campaign(level, entries_b, base)
+    robust = plan.robust
+    found = follow_ups_fingerprint(tuple(follow_ups)) if follow_ups else None
+    if (robust.follow_ups if robust is not None else None) != found:
+        raise CampaignRefused(
+            "Questions de suite différentes de celles du plan confirmé : rien n'a démarré."
+        )
+    judge_entry = catalog.require(robust.judge) if robust is not None else None
+    judging = Judging(robust.judge) if robust is not None else None
+    follow_traces: dict[FollowUpKey, QuestionTrace] = {}
+    called = (*entries_b, *((judge_entry,) if judge_entry is not None else ()))
+    guard = AllowlistGuard.for_campaign(level, called, base)
     code = confirmation_code(plan)
     prompt_version = serving_prompt_version()
     began_at, began = clock(), time.perf_counter()
@@ -3893,13 +4074,28 @@ def run_real_level(
                 )
                 for entry in entries_b:
                     log.add(f"{ANSWERS}{entry.id}")
-                    step = memory_step(entry)
+                    steps = plays_steps(entry, robust)
+                    step = phase_b_step(entry, robust)
                     reading = require_memory(step, read=providers.memory)
                     memory.append(memory_record(step, entry.id, reading))
                     models = RecordedModels(providers.chat_models(settings_b), recorder)
-                    with backend.replay(
-                        settings_b, models=models, embedder=replayed, cap=cap
-                    ) as chain_b:
+                    with ExitStack() as serving:  # the service of this model only
+                        embedder = replayed
+                        if steps:
+                            live = serving.enter_context(
+                                embedding_service_child(
+                                    providers.service_target,
+                                    settings_b,
+                                    ready_timeout=providers.service_ready_seconds,
+                                )
+                            )
+                            client = EmbeddingClient(
+                                settings_b.model_copy(update=live.address.overrides())
+                            )
+                            embedder = RecordingEmbedder(LiveEmbedder(cache, client), cache)
+                        chain_b = serving.enter_context(
+                            backend.replay(settings_b, models=models, embedder=embedder, cap=cap)
+                        )
                         ask_answers(
                             chain_b,
                             dataset,
@@ -3907,7 +4103,19 @@ def run_real_level(
                             LeakWatch(chain_b, logs),
                             answers=answers.setdefault(entry.id, {}),
                             injections=injections,
+                            steps=steps,
+                            follow_ups=follow_ups,
+                            follow_traces=follow_traces,
                         )
+                if judging is not None and judge_entry is not None:
+                    log.add(FAITHFULNESS)
+                    judge_answers(
+                        judged_answers(answers, follow_traces, catalog),
+                        providers.chat_models(settings_b)(judge_entry),
+                        judge_entry,
+                        cap,
+                        judging,
+                    )
                 log.add("over_time")
                 with backend.replay(
                     settings_b,
@@ -3949,6 +4157,9 @@ def run_real_level(
                     planned=len(dataset.questions) * max(1, len(entries_b)),
                     catalog=catalog,
                     memory=tuple(memory),
+                    follow_ups=follow_ups,
+                    follow_traces=follow_traces,
+                    judging=judging,
                 )
                 name = campaign_name(began_at, level, code)
                 summary = build_summary(results)
@@ -3988,6 +4199,7 @@ class RealStart:
     base: Settings
     urls: Mapping[str, str]
     cache_dir: Path
+    follow_ups: tuple[FollowUp, ...] = ()
 
 
 def start_real_campaign(start: RealStart) -> RealCampaign:
@@ -4013,6 +4225,7 @@ def start_real_campaign(start: RealStart) -> RealCampaign:
         urls=start.urls,
         cache=cache,
         log=log,
+        follow_ups=start.follow_ups,
     )
 
 

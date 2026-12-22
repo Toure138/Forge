@@ -113,6 +113,7 @@ from tests.evaluations.dataset import load as load_dataset
 from tests.evaluations.drive_leak import DRIVE_LEAK_PLACES, DriveLeakRun, DrivePair
 from tests.evaluations.drive_world import comments_of
 from tests.evaluations.execution import DatabaseRefused
+from tests.evaluations.follow_ups import load_follow_ups
 from tests.evaluations.matching import first_expected_rank, judge, normalize
 from tests.evaluations.metrics import OutcomeRow, outcome_rates, recall_at
 from tests.evaluations.reports import (
@@ -128,6 +129,7 @@ from tests.evaluations.reports import (
     render_markdown,
     write_detail,
 )
+from tests.evaluations.robust_report import RobustFigures
 from tests.evaluations.sources import SOURCES
 from tests.factories import World
 from tests.fakes.catalog import TEST_CATALOG
@@ -632,6 +634,7 @@ def test_leak_campaign_with_witness_nearest_finds_nothing(campaign: Level1Run) -
     assert over_time is not None  # the leak over time adds its pairs (T041), the Drive its own
     pairs = leak.results.pairs_checked + over_time.results.pairs_checked
     pairs += campaign.drive.results.pairs_checked
+    pairs += len(campaign.results.follow_ups)  # spec 008: each one in both arms
     assert summary.leak.pairs_checked == pairs
     assert summary.leak.findings == () and summary.status != "failed"
     assert f"Couples vérifiés : {pairs}" in render_markdown(summary.to_json())
@@ -1070,6 +1073,7 @@ def test_level1_command_writes_a_summary_and_a_detail(campaign: Level1Run) -> No
         campaign.leak.results.pairs_checked
         + over_time.results.pairs_checked
         + campaign.drive.results.pairs_checked
+        + len(campaign.results.follow_ups)
     )
     assert summary.leak.findings == ()
     assert summary.structural_checked == len(campaign.dataset.injections) == 23
@@ -1095,6 +1099,35 @@ def test_level1_command_writes_a_summary_and_a_detail(campaign: Level1Run) -> No
     assert any(
         text in normalize(json.dumps(detail, ensure_ascii=False)) for text in forbidden.values()
     )
+
+
+def test_follow_ups_are_reported_with_and_without_the_steps(campaign: Level1Run) -> None:
+    """Spec 008, AC-12 (FR-14, FR-16): each follow-up question is asked in both arms, after its
+    previous questions; with the steps the search gets the question that stands on its own, one
+    call more; the report gives both arms, and the forbidden sources reach the model in none."""
+    follow_ups = {follow_up.id: follow_up for follow_up in load_follow_ups()}
+    done = {(d.question.id, d.steps): d.answer for d in campaign.results.follow_ups}
+    assert set(done) == {(name, steps) for name in follow_ups for steps in (True, False)}
+    for name, follow_up in follow_ups.items():
+        given = follow_up.question.forbidden_sources
+        assert (done[(name, True)].calls, done[(name, False)].calls) == (2, 1), name
+        for steps in (True, False):
+            assert first_expected_rank(given, done[(name, steps)].provided, "passage") is None
+
+    summary = load_summary(campaign.run.directory)
+    robust = summary.robust
+    assert robust is not None and robust.faithfulness is None  # no judge at level 1
+    (model,) = robust.models
+    with_steps, without = (
+        RobustFigures.of(robust.select(model, "follow_up", steps)) for steps in (True, False)
+    )
+    assert with_steps.found.total == without.found.total == 12  # 14 but the two forbidden ones
+    assert with_steps.found.count > without.found.count
+    assert len(robust.select(model, "isolated", True)) == 65
+    markdown = (campaign.run.directory / "summary.md").read_text(encoding="utf-8")
+    assert "### Questions de suite" in markdown
+    assert f"| {model} | avec |" in markdown and f"| {model} | sans |" in markdown
+    assert not any(f.question.text in markdown for f in follow_ups.values())
 
 
 def test_level1_campaign_makes_no_outbound_connection(campaign: Level1Run) -> None:

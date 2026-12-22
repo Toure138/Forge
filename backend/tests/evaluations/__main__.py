@@ -96,14 +96,24 @@ from tests.evaluations.execution import (
     CampaignRefused,
     CampaignRequest,
     DatasetFacts,
+    FollowUpFacts,
     IndexState,
     Measures,
     MemoryReading,
+    RobustSettings,
     announce,
     eval_database_urls,
     launch,
     plan_campaign,
     refuse_real_levels_under_pytest,
+)
+from tests.evaluations.faithfulness import JUDGE_MODEL
+from tests.evaluations.follow_ups import (
+    FOLLOW_UPS_FILE,
+    FollowUp,
+    check_follow_ups,
+    follow_ups_fingerprint,
+    load_follow_ups,
 )
 from tests.evaluations.reports import (
     DETAIL_FILE,
@@ -129,6 +139,7 @@ from tests.evaluations.reports import (
     record_reference,
     render_comparison,
     render_policy_comparison,
+    review_claim_in,
     review_in,
 )
 from tests.evaluations.sources import SOURCES, SourceRegistry
@@ -170,7 +181,16 @@ def check_dataset(
     status = version_status(dataset, registry, sources=sources)
     report = check(dataset, sources=sources)
     lines += status.lines() + report.lines()
-    return CheckOutcome(report.ok and not status.problems, lines)
+    problems: tuple[str, ...] = ()
+    if (directory / FOLLOW_UPS_FILE).is_file():  # spec 008
+        try:
+            follow_ups = load_follow_ups(directory)
+            problems = check_follow_ups(dataset, follow_ups, sources=sources)
+        except DatasetError as error:
+            follow_ups, problems = (), tuple(error.problems)
+        lines.append(f"Questions de suite : {len(follow_ups)}, {len(problems)} problème(s)")
+        lines += [f"  - {problem}" for problem in problems]
+    return CheckOutcome(report.ok and not status.problems and not problems, lines)
 
 
 @dataclass(frozen=True)
@@ -237,6 +257,7 @@ class RealTools:
     # what earlier campaigns measured (`measures_from_summaries`); the tests measure nothing
     measures: Callable[[], Measures] = Measures
     rerank_installed: "Callable[[Settings], bool]" = lambda _: False
+    follow_ups: Callable[[], tuple[FollowUp, ...]] = tuple  # spec 008; the tests ask none
 
 
 def _memory() -> MemoryReading | None:
@@ -291,6 +312,7 @@ def real_tools() -> RealTools:
         cache_dir=DEFAULT_CACHE_DIR,
         measures=lambda: measures_from_summaries(REPORTS_DIR),
         rerank_installed=lambda settings: model_present(model_dir(settings)),
+        follow_ups=load_follow_ups,
     )
 
 
@@ -328,17 +350,27 @@ def real_command(
     if request.rerank and policy != "raw-v1":
         raise CampaignRefused(POLICY_WITHOUT_RERANK)  # before the index is computed
     key, index = tools.index(dataset, settings)
+    follow_ups = tools.follow_ups() if arguments.level == 3 else ()
+    if follow_ups and (problems := check_follow_ups(dataset, follow_ups, sources=sources)):
+        raise CampaignRefused(f"Questions de suite incohérentes : {' ; '.join(problems)}")
     plan = plan_campaign(
         request,
         settings=settings,
         dataset_fingerprint=status.fingerprint,
         index_key=key,
         today=today,
+        robust=(
+            RobustSettings(follow_ups_fingerprint(follow_ups), JUDGE_MODEL) if follow_ups else None
+        ),
     )
+    facts = DatasetFacts.of(dataset, status)
+    if follow_ups:
+        previous = sum(len(follow_up.previous) for follow_up in follow_ups)
+        facts = replace(facts, follow_ups=FollowUpFacts(len(follow_ups), previous))
     announcement = announce(
         plan,
         settings=settings,
-        dataset=DatasetFacts.of(dataset, status),
+        dataset=facts,
         index=index,
         memory=tools.memory(),
         ollama_loaded=tools.ollama(settings.ollama_base_url),
@@ -359,6 +391,7 @@ def real_command(
                 base=settings,
                 urls=eval_database_urls(tools.test_urls()),
                 cache_dir=tools.cache_dir,
+                follow_ups=follow_ups,
             )
         )
 
@@ -551,6 +584,31 @@ def report_command(
         out(f"Statut : {STATUS_LABELS[summary.status]}{mentions}")
         return 0
 
+    if command == "claims":
+        summary = load_summary(summary_directory(arguments.campaign, reports_dir, details_dir))
+        path = campaign_directory(details_dir, arguments.campaign) / DETAIL_FILE
+        robust = summary.robust
+        if robust is None or robust.faithfulness is None or not path.is_file():
+            raise CommandRefused(f"{arguments.campaign} : aucune fidélité mesurée, ou sans détail")
+        done = {c.id for c in robust.faithfulness.claims if c.human is not None}
+        texts = {c["id"]: c for c in json.loads(path.read_text(encoding="utf-8"))["claims"]}
+        waiting = sorted(set(robust.faithfulness.sample) - done)
+        out(f"{len(waiting)} affirmation(s) à relire. Le verdict du juge reste caché.")
+        for claim in waiting:
+            out(f"## {claim}\nAffirmation : {texts[claim]['claim']}\nPassages cités :")
+            for extract in texts[claim]["extracts"]:
+                out(f"  - {extract}")
+        return 0
+
+    if command == "review-claim":
+        verdict = HUMAN_WORDS.get(arguments.verdict)
+        if verdict is None:
+            raise CommandRefused(f"verdict « {arguments.verdict} » : juste ou faux seulement")
+        directory = summary_directory(arguments.campaign, reports_dir, details_dir)
+        review_claim_in(directory, arguments.claim, verdict, today)
+        out(f"Relecture enregistrée pour {arguments.claim} : {arguments.verdict}.")
+        return 0
+
     if command == "cost":
         try:
             amount = float(arguments.amount)
@@ -699,6 +757,12 @@ def main(
     review_parser.add_argument("verdict", help="juste ou faux")
     review_parser.add_argument("reason")
     review_parser.add_argument("--model", default=None)
+    claims_parser = commands.add_parser("claims", help="affirmations à relire (fidélité)")
+    claims_parser.add_argument("campaign")
+    claim_parser = commands.add_parser("review-claim", help="juger une affirmation citée")
+    claim_parser.add_argument("campaign")
+    claim_parser.add_argument("claim")
+    claim_parser.add_argument("verdict", help="juste (les passages la soutiennent) ou faux")
     reference_parser = commands.add_parser("reference", help="enregistrer la référence")
     reference_parser.add_argument("first")
     reference_parser.add_argument("second")
@@ -713,7 +777,8 @@ def main(
     arguments = parser.parse_args(argv)
     environment = os.environ if environ is None else environ
 
-    if arguments.command in ("show", "review", "reference", "compare", "cost"):
+    consulted = ("show", "review", "claims", "review-claim", "reference", "compare", "cost")
+    if arguments.command in consulted:
         try:
             return report_command(
                 arguments,

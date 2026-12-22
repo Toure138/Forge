@@ -716,7 +716,14 @@ def _known_limit(entry: _Entry) -> KnownLimit | None:
 
 
 def _question(problems: list[str], number: int, table: Mapping[str, Any]) -> Question | None:
-    where = _identified(QUESTIONS_FILE, "question", number, table)
+    return parse_question(problems, number, table, QUESTIONS_FILE)
+
+
+def parse_question(
+    problems: list[str], number: int, table: Mapping[str, Any], file: str
+) -> Question | None:
+    """A question of `file` (`questions.toml`, or the follow-ups of spec 008)."""
+    where = _identified(file, "question", number, table)
     entry = _Entry(problems, where, table, QUESTION_FIELDS)
     identifier = entry.text("id")
     text = entry.text("text")
@@ -1123,6 +1130,17 @@ def load(directory: Path = DATASET_DIR, *, root: Path = BACKEND_DIR) -> Dataset:
     return Dataset(directory, root, world, questions, injections, data)
 
 
+def read_entries[Entry](
+    problems: list[str],
+    directory: Path,
+    file: str,
+    name: str,
+    parse: Callable[[list[str], int, Mapping[str, Any]], Entry | None],
+) -> tuple[Entry, ...]:
+    """The `[[name]]` tables of a file of `directory`, parsed one by one."""
+    return _entries(problems, _read(problems, directory, file), file, name, parse)
+
+
 # --- Writing TOML (the standard library only reads it) -------------------------------------------
 
 _BARE_KEY: Final = re.compile(r"[A-Za-z0-9_-]+")
@@ -1181,7 +1199,7 @@ def dumps_toml(data: Mapping[str, Any]) -> str:
 # --- Fingerprints (FR-6) --------------------------------------------------------------------------
 
 
-def _sha256_json(value: Any) -> str:
+def sha256_json(value: Any) -> str:
     """SHA-256 of the canonical JSON of `value`: keys sorted, no blank, UTF-8."""
     canonical = json.dumps(
         value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str
@@ -1200,7 +1218,7 @@ def question_fingerprint(question: Question) -> str:
     person, bases, `has_answer`, reference answer, elements, sources, title words, forbidden
     sources) but its known-limit status (RP3)."""
     fields = asdict(question)
-    return _sha256_json(
+    return sha256_json(
         {name: value for name, value in fields.items() if name not in QUESTION_FINGERPRINT_EXCLUDED}
     )
 
@@ -1218,7 +1236,7 @@ def dataset_fingerprint(
     before this version: the registry is the fourth TOML file, read without the entry this
     fingerprint is recorded in)."""
     documents = dataset.world.files  # those of the fake Drive included
-    return _sha256_json(
+    return sha256_json(
         {
             "toml": dict(dataset.data),
             "history": [asdict(v) for v in registry.versions if v.number < dataset.version],

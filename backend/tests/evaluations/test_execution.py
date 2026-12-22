@@ -153,14 +153,17 @@ from tests.evaluations.execution import (
     DatabaseRefused,
     DatasetFacts,
     DocumentToRead,
+    FollowUpFacts,
     IndexState,
     Measures,
     MemoryReading,
     MemoryStep,
     MemoryTooLow,
     OllamaModelLoaded,
+    RobustSettings,
     announce,
     available_memory_gib,
+    calls_per_model,
     campaign_database_guard,
     confirmation_code,
     default_models,
@@ -174,6 +177,8 @@ from tests.evaluations.execution import (
     require_memory,
     require_ollama_idle,
 )
+from tests.evaluations.faithfulness import JUDGE_MODEL
+from tests.evaluations.follow_ups import FollowUp, follow_ups_fingerprint, load_follow_ups
 from tests.evaluations.metrics import Cost, Reproducibility, estimated_cost
 from tests.evaluations.reports import (
     DETAIL_FILE,
@@ -710,6 +715,31 @@ def test_announcement_shows_the_cap(request_: CampaignRequest, shown: str) -> No
     assert "Plafond : sans objet (aucun modèle de conversation)" in level_2
 
 
+def test_steps_are_announced_at_the_most_and_refused_over_the_cap() -> None:
+    """Spec 008, T019, AC-14: the calls at the highest (three for an isolated question, four for a
+    next one, both arms of the follow-ups, the judge), in the code of the plan; an estimate over
+    the cap gives no code. The local model plays no step."""
+    facts = dataclasses.replace(DATASET, follow_ups=FollowUpFacts(questions=14, previous=15))
+    assert calls_per_model(facts) == 72
+    # 3 x (72 + 14 first questions) + 4 x 15 next ones, then 29 without the steps
+    assert calls_per_model(facts, steps=True) == 3 * 86 + 4 * 15 + 29 == 347
+    plain = plan_for(CampaignRequest(level=3))
+    plan = dataclasses.replace(plain, robust=RobustSettings("f" * 64, JUDGE_MODEL))
+    assert confirmation_code(plan) != confirmation_code(plain)
+    assert plain.canonical() == dataclasses.replace(plan, robust=None).canonical()
+
+    measured = Measures(input_tokens={CLAUDE.id: 1_500}, output_tokens={CLAUDE.id: 160})
+    cheap = announcement_for(plan, dataset=facts, measures=measured)
+    assert cheap.code == confirmation_code(plan)
+    assert "347 appels au plus" in cheap.text and "72 appels de" in cheap.text  # Claude, local
+    assert "Questions de suite : 14" in cheap.text and "120 affirmations au plus" in cheap.text
+    usd = 347 * (1_500 * 4 + 160 * 20) / 1e6 + 120 * (1_200 * 4 + 200 * 20) / 1e6
+    assert cheap.estimated_cost.usd == pytest.approx(usd)
+
+    dear = announcement_for(plan, dataset=facts)  # nothing measured: the default tokens
+    assert dear.code is None and "dépasse le plafond (5.00 $)" in " ".join(dear.refusals)
+
+
 def test_estimate_over_cap_and_unconfirmed_price_are_announced() -> None:
     """FR-39, AC-36: an estimated cost above the cap is announced before any consent; a model whose
     price is not confirmed makes the announcement say the cap cannot be guaranteed for it."""
@@ -1216,7 +1246,7 @@ async def run_rag(
 ) -> None:
     """One run of the real RAG graph on `model`, streamed as the route streams it."""
 
-    async def search() -> list[Passage]:
+    async def search(query: str | None) -> list[Passage]:
         return passages
 
     async def still_citable(chunk_ids: Any) -> set[uuid.UUID]:
@@ -1250,13 +1280,14 @@ async def test_recorder_captures_messages_first_token_and_error(
     found = passage("Le préavis est de deux mois.")
     question, history = "Quel est le préavis ?", [("Bonjour ?", "Bonjour.")]
     reply = f"Le préavis est de deux mois [{short_id(found.chunk_id)}]."
-    models = FakeModels(default=[reply])
+    models = FakeModels(default=["Quel est le préavis du bail ?", reply])
     recorder = CampaignRecorder(clock=ticking())
     model = attach(models(entry), recorder)
     assert attach(model, recorder) is model and model.callbacks == [recorder]  # once
 
     await run_rag(model, question, [found], history)
-    (call,) = recorder.calls
+    rewrite, call = recorder.calls  # spec 008: the follow-up is rewritten first
+    assert (rewrite.kind, call.kind) == ("contextualize", "answer")
     assert isinstance(call, ModelCall)
     assert call.messages == tuple(build_messages(question, history, [found]))
     assert call.messages[0] == SystemMessage(SYSTEM_PROMPT)
@@ -1265,7 +1296,7 @@ async def test_recorder_captures_messages_first_token_and_error(
     assert call.started < call.first_token < call.ended  # type: ignore[operator]
     assert call.error is None
     assert (call.input_tokens, call.output_tokens) == (None, None)  # the fake reports none
-    assert models.received == [list(call.messages)]
+    assert models.received == [list(rewrite.messages), list(call.messages)]
 
     failing = FakeModels(by_model={entry.id: ConnectionError("provider down")})
     with pytest.raises(ConnectionError):
@@ -2337,6 +2368,7 @@ def run_fake_level(
     calls: list[ModelCallLog] | None = None,
     started: datetime = T043_STARTED,
     backend: FakeBackend | None = None,
+    follow_ups: tuple[FollowUp, ...] = (),
 ) -> RealCampaign:
     backend = backend or FakeBackend(log, tmp_path / "space")
 
@@ -2359,7 +2391,35 @@ def run_fake_level(
         details_dir=tmp_path / "data" / "evaluations",
         clock=lambda: started,
         log=log,
+        follow_ups=follow_ups,
     )
+
+
+def test_steps_keep_the_embedding_service_for_the_remote_model_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 008, T015, T019 (ADR-0006): the rewritten questions need vectors no phase A has, so
+    the embedding service runs while the remote model answers and is gone before the local one,
+    which plays no step; the judge comes last. Other follow-up questions than those of the
+    confirmed plan start nothing."""
+    log = PhaseLog()
+    stub_phases(monkeypatch, log)
+    follow_ups = load_follow_ups()
+    robust = RobustSettings(follow_ups_fingerprint(follow_ups), JUDGE_MODEL)
+    plan = dataclasses.replace(plan_of(3), robust=robust)
+    with pytest.raises(CampaignRefused, match="Questions de suite"):
+        run_fake_level(plan, tmp_path / "refused", log, follow_ups=follow_ups[1:])
+    assert set(log.events) <= {"memory_read", "ollama_checked"}  # no phase started
+    log.events.clear()
+
+    calls: list[ModelCallLog] = []
+    run = run_fake_level(plan, tmp_path, log, calls=calls, follow_ups=follow_ups)
+    assert run.interruption is None
+    assert run.phases == phase_order(3, plan.models, judged=True)
+    alive = {model: child for handler in calls for model, _, child in handler.seen}
+    assert alive == {CLAUDE.id: True, LOCAL.id: False}
+    steps = [(record.step, record.model) for record in run.summary.memory]
+    assert steps[1:] == [("remote_with_search", CLAUDE.id), ("local_model", LOCAL.id)]
 
 
 def test_indexing_ends_before_first_local_model_call(
@@ -3010,6 +3070,13 @@ def drive_only(dataset: Dataset) -> Dataset:
     )
 
 
+class FakeTokenCounter(FakeEmbedder):
+    """The tokens of `FakeEmbedder` in place of those of bge-m3's local `tokenizer.json`."""
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__()
+
+
 @pytest.mark.parametrize("policy", ["raw-v1", "context-v1"])
 def test_real_assembly_plays_the_drive_world(
     migrated_db: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, policy: Any
@@ -3039,6 +3106,8 @@ def test_real_assembly_plays_the_drive_world(
         }[name]
         monkeypatch.setattr(campaign, name, lambda *a, _empty=empty, **k: _empty)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    # The tokens of a prepared input: never bge-m3's local tokenizer, absent of a fresh clone.
+    monkeypatch.setattr("app.ingestion.embedding_service.TokenCounter", FakeTokenCounter)
     records = campaign._Captured()
     logging.getLogger().addHandler(records)
     cache = IndexCache(tmp_path / "cache")

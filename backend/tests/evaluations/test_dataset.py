@@ -3,6 +3,7 @@ loading, the source text of its documents, its consistency check, its fingerprin
 versions. Phase 3 works on small synthetic datasets written in `tmp_path` (`synthetic.py`); the
 real dataset is written in phase 5."""
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -65,6 +66,7 @@ from tests.evaluations.dataset import (
     question_fingerprint,
     version_status,
 )
+from tests.evaluations.follow_ups import FollowUp, check_follow_ups, load_follow_ups
 from tests.evaluations.matching import (
     Detector,
     ExpectedElement,
@@ -2208,3 +2210,65 @@ def test_version_3_adds_exact_questions_and_keeps_version_2() -> None:
     report = check(dataset)
     assert report.problems == ()
     assert report.counts is not None and report.counts.questions == 65
+
+
+# --- Spec 008, T013 and T014: the follow-up questions --------------------------------------------
+
+
+def test_follow_ups_are_consistent_and_leave_the_dataset_unchanged() -> None:
+    """FR-14, AC-12: at least twelve, in French and in English, two topic changes and two whose
+    answer is in a forbidden base; the published dataset keeps its version and its fingerprint."""
+    dataset, follow_ups = load(), load_follow_ups()
+    assert check_follow_ups(dataset, follow_ups) == ()
+    kinds = [follow_up.kind for follow_up in follow_ups]
+    assert len(follow_ups) >= 12
+    assert kinds.count("topic_change") >= 2 and kinds.count("forbidden") >= 2
+    assert {follow_up.question.language for follow_up in follow_ups} == {"fr", "en"}
+    status = version_status(dataset, load_registry(DATASET_DIR))
+    assert status.published and not status.problems and len(dataset.questions) == 65
+
+
+def _altered(follow_ups: tuple[FollowUp, ...], **changes: Any) -> tuple[FollowUp, ...]:
+    return (dataclasses.replace(follow_ups[0], **changes), *follow_ups[1:])
+
+
+def test_inconsistent_follow_ups_are_named() -> None:
+    dataset, follow_ups = load(), load_follow_ups()
+    first = follow_ups[0]
+    cases = {
+        "au moins 12": follow_ups[:5],
+        "ne dépend de rien": _altered(follow_ups, standalone=first.question.text),
+        "au changement de sujet": _altered(follow_ups, kind="topic_change"),
+        "out_of_rights": _altered(follow_ups, kind="forbidden"),
+        "déjà pris": _altered(
+            follow_ups, question=dataclasses.replace(first.question, id=dataset.questions[0].id)
+        ),
+        # The rules of the isolated questions hold too: an extract absent of the document.
+        "salles-reunion.docx": _altered(
+            follow_ups,
+            question=dataclasses.replace(
+                first.question,
+                sources=(dataclasses.replace(first.question.sources[0], extract="Introuvable"),),
+            ),
+        ),
+    }
+    for expected, altered in cases.items():
+        assert any(expected in problem for problem in check_follow_ups(dataset, altered)), expected
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        ('kind = "reference"', 'kind = "autre"', "kind"),
+        ('previous = ["Combien', 'previous = [] # ["Combien', "previous"),
+        ('standalone = "Combien de personnes', 'standalone = "" # "', "standalone"),
+        ('text = "Et la salle Zénith ?"', "text = 3", "text"),
+    ],
+)
+def test_malformed_follow_up_is_refused(tmp_path: Path, old: str, new: str, expected: str) -> None:
+    text = (DATASET_DIR / "follow_ups.toml").read_text(encoding="utf-8")
+    assert old in text
+    (tmp_path / "follow_ups.toml").write_text(text.replace(old, new, 1), encoding="utf-8")
+    with pytest.raises(DatasetError) as refused:
+        load_follow_ups(tmp_path)
+    assert any("S01" in p and expected in p for p in refused.value.problems)

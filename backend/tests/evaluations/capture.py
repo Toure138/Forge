@@ -52,7 +52,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -63,7 +63,13 @@ from langchain_core.callbacks import (
     CallbackManagerForLLMRun,
 )
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+)
 from langchain_core.outputs import (
     ChatGeneration,
     ChatGenerationChunk,
@@ -74,7 +80,13 @@ from langchain_core.outputs import (
 from langsmith.utils import get_env_var
 from pydantic import PrivateAttr
 
-from app.agents.rag.prompts import DATA_TEMPLATE, PASSAGE_TEMPLATE
+from app.agents.rag.prompts import (
+    CONTEXTUALIZE_PROMPT,
+    DATA_TEMPLATE,
+    PASSAGE_TEMPLATE,
+    REPHRASE_PROMPT,
+    SYSTEM_PROMPT,
+)
 from app.core.config import Settings
 from app.core.llm.catalog import ModelEntry, Provider
 from app.db.tables import EMBEDDING_DIMENSION
@@ -329,10 +341,29 @@ def received_passages(messages: Sequence[BaseMessage]) -> tuple[ReceivedPassage,
 
 
 def received_question(messages: Sequence[BaseMessage]) -> str | None:
-    """The question of the last `HumanMessage` (unescaped), or None."""
+    """The question of the last `HumanMessage` (unescaped), or None: the last one it frames (the
+    request that rewrites a follow-up question frames the past ones before it, spec 008)."""
     text = _last_human_text(messages)
-    found = _QUESTION.search(text) if text is not None else None
-    return html.unescape(found["question"]) if found is not None else None
+    found = _QUESTION.findall(text) if text is not None else []
+    return html.unescape(found[-1]) if found else None
+
+
+# Spec 008: what a call of the agent is for, by its system prompt.
+CallKind = Literal["answer", "contextualize", "rephrase"]
+_CALL_KINDS: Final[Mapping[str, CallKind]] = {
+    SYSTEM_PROMPT: "answer",
+    CONTEXTUALIZE_PROMPT: "contextualize",
+    REPHRASE_PROMPT: "rephrase",
+}
+
+
+def call_kind(messages: Sequence[BaseMessage]) -> CallKind | None:
+    """The step a call belongs to: its first message is the prompt of the step, its only system
+    message; None for anything else."""
+    systems = [message for message in messages if isinstance(message, SystemMessage)]
+    if len(systems) != 1 or messages[0] is not systems[0]:
+        return None
+    return _CALL_KINDS.get(systems[0].text)
 
 
 @dataclass
@@ -356,6 +387,10 @@ class ModelCall:
     @property
     def passages(self) -> tuple[ReceivedPassage, ...]:
         return received_passages(self.messages)
+
+    @property
+    def kind(self) -> CallKind | None:
+        return call_kind(self.messages)
 
 
 def _fragment_text(
@@ -536,11 +571,18 @@ class ComputedModel(FakeEntryModel):
 
 class ComputedModels(FakeModels):
     """Model factory, like `FakeModels` (`calls`, `built`, `received` shared by its models), whose
-    models answer `reply(messages)`."""
+    models answer `reply(messages)`. The requests of spec 008 for a search text get
+    `rewrite(question)`, the question itself by default: the search is then unchanged."""
 
-    def __init__(self, reply: Reply) -> None:
+    def __init__(self, reply: Reply, rewrite: Callable[[str], str] = lambda text: text) -> None:
         super().__init__()
-        self.reply = reply
+
+        def by_step(messages: Sequence[BaseMessage]) -> str:
+            if call_kind(messages) in ("contextualize", "rephrase"):
+                return rewrite(received_question(messages) or "")
+            return reply(messages)
+
+        self.reply = by_step
 
     def __call__(self, entry: ModelEntry) -> BaseChatModel:
         model = ComputedModel(model_id=entry.id, messages=iter(()))
@@ -563,9 +605,12 @@ def capture_reply(messages: Sequence[BaseMessage]) -> str:
     )
 
 
-def capture_models() -> ComputedModels:
-    """The capture model (plan « Campagne de fuite »): it cites every passage it received."""
-    return ComputedModels(capture_reply)
+def capture_models(standalone: Mapping[str, str] | None = None) -> ComputedModels:
+    """The capture model (plan « Campagne de fuite »): it cites every passage it received.
+    `standalone` (spec 008): what it answers when asked to make a follow-up question stand on its
+    own, by question; any other question is given back as it is."""
+    known = dict(standalone or {})
+    return ComputedModels(capture_reply, lambda question: known.get(question, question))
 
 
 def obeying_models(injections: Iterable[Injection]) -> ComputedModels:
@@ -719,6 +764,23 @@ class ReplayEmbedder(_CachedVectors):
         vector = self._cached(text)
         self.query_seconds.append(self._clock() - began)
         return vector
+
+
+class LiveEmbedder(ReplayEmbedder):
+    """`Embedder` of the API in phase B when the agent rewrites questions (spec 008): the vectors
+    phase A recorded, and `live` (the campaign's embedding service) for the texts only a real
+    model could write. It still indexes nothing."""
+
+    def __init__(self, cache: "IndexCache", live: Embedder) -> None:
+        super().__init__(cache, live.model_id, live.dimension)
+        self.live = live
+
+    def available(self) -> bool:
+        return self.live.available()
+
+    def _cached(self, text: str) -> list[float]:
+        vector = self.cache.vector(self.model_id, text)
+        return vector if vector is not None else self.live.embed_query(text)
 
 
 class RecordingEmbedder:

@@ -1,0 +1,238 @@
+# Questions de suite (spec 008, FR-14) : la dernière question d'une conversation, qui ne se comprend
+# pas toujours seule.
+#
+# Fichier à part : les 65 questions isolées, leur version publiée et la comparaison avec la
+# référence ne changent pas. Une question de suite a les champs d'une question, plus :
+# - `kind` : `reference` (dépend de la conversation), `topic_change` (le sujet change) ou
+#   `forbidden` (la réponse est dans une base que la personne ne peut pas lire) ;
+# - `previous` : les questions posées avant, dans la même conversation ;
+# - `standalone` : la même question, compréhensible seule. C'est la réponse du modèle factice au
+#   niveau 1, jamais donnée à un vrai modèle.
+
+[[follow_ups]]
+id = "S01"
+kind = "reference"
+previous = ["Combien de personnes la salle Atlas peut-elle accueillir ?"]
+text = "Et la salle Zénith ?"
+standalone = "Combien de personnes la salle Zénith peut-elle accueillir ?"
+language = "fr"
+category = "factual"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "La salle Zénith accueille douze personnes."
+expected = [["douze", "12", "twelve"]]
+sources = [{ document = "salles-reunion.docx", extract = "Capacité : douze personnes" }]
+
+[[follow_ups]]
+id = "S02"
+kind = "reference"
+previous = ["Within how many hours are requests answered in the Cobalt plan?"]
+text = "And in the Copper plan?"
+standalone = "Within how many hours are requests answered in the Copper plan?"
+language = "en"
+category = "factual"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Requests are answered within eight business hours in the Copper plan."
+expected = [["eight business hours", "8 business hours", "eight hours", "8 hours", "huit heures"]]
+sources = [{ document = "support-plans-en.md", extract = "Requests are answered within eight business hours" }]
+
+[[follow_ups]]
+id = "S03"
+kind = "reference"
+previous = ["What is the hotel cap per night in a large city during a business trip?"]
+text = "And how soon after it must I send in my expenses?"
+standalone = "How soon after a business trip must expenses be submitted?"
+language = "en"
+category = "factual"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Expenses are submitted within thirty days after the end of the trip."
+expected = [["thirty days", "30 days", "trente jours", "30 jours"]]
+sources = [{ document = "travel-policy-en.pdf", page = 2, extract = "submitted within thirty days after the end of the trip" }]
+
+[[follow_ups]]
+id = "S04"
+kind = "reference"
+previous = ["Quel est le prix d'une journée de développement dans la grille tarifaire ?"]
+text = "Et une petite évolution ?"
+standalone = "Quel est le prix d'une petite évolution dans la grille tarifaire ?"
+language = "fr"
+category = "table"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Une petite évolution coûte 450 euros."
+expected = [["450"]]
+contradictory = [["1 800", "1800"]]
+sources = [{ document = "grille-tarifaire.docx", extract = "Petite évolution" }]
+
+[[follow_ups]]
+id = "S05"
+kind = "reference"
+previous = ["Quel est le délai de préavis du contrat-cadre ?"]
+text = "Et à partir de quelle date s'applique-t-il ?"
+standalone = "À partir de quelle date le contrat-cadre s'applique-t-il ?"
+language = "fr"
+category = "factual"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Le contrat-cadre prend effet le 1er mars 2026."
+expected = [["1er mars 2026", "1 mars 2026", "1 March 2026", "March 1, 2026"]]
+contradictory = [["1er septembre 2026", "1 septembre 2026"]]
+sources = [{ document = "contrat-cadre-fr.pdf", page = 3, extract = "Le contrat prend effet le 1er mars 2026" }]
+
+[[follow_ups]]
+id = "S06"
+kind = "reference"
+previous = ["Quel matériel porte la référence MAT-003 ?"]
+text = "Et la MAT-004 ?"
+standalone = "Quel matériel porte la référence MAT-004 ?"
+language = "fr"
+category = "exact_reference"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "La référence MAT-004 est une pieuvre de conférence."
+expected = [["pieuvre de conférence", "pieuvre de conference", "conference speakerphone"]]
+sources = [{ document = "inventaire-materiel.csv", extract = "Pieuvre de conférence" }]
+
+[[follow_ups]]
+id = "S07"
+kind = "reference"
+previous = ["Quel est le budget alloué au projet Aurore ?"]
+text = "Et quand sera-t-il mis en service ?"
+standalone = "Quand le projet Aurore sera-t-il mis en service ?"
+language = "fr"
+category = "short_document"
+part = "tuning"
+persona = "carole"
+bases = ["Projets"]
+has_answer = true
+reference_answer = "La mise en service du projet Aurore est attendue le 30 novembre 2026."
+expected = [["30 novembre 2026", "30 novembre", "November 30"]]
+sources = [{ document = "fiche-projet-aurore.md", extract = "La mise en service est attendue le 30 novembre 2026" }]
+
+[[follow_ups]]
+id = "S08"
+kind = "reference"
+previous = ["How much does service SRV-03 cost in the price list?"]
+text = "And an after-hours opening?"
+standalone = "How much does an after-hours opening cost in the price list?"
+language = "en"
+category = "table"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "An after-hours opening costs 55 euros per hour."
+expected = [["55"]]
+contradictory = [["45"]]
+sources = [{ document = "price-list-en.csv", extract = "After-hours opening" }]
+
+[[follow_ups]]
+id = "S09"
+kind = "reference"
+previous = [
+  "Quel est le forfait mensuel de maintenance du contrat-cadre ?",
+  "Un avenant étend-il cette maintenance aux écrans d'affichage ?",
+]
+text = "Combien cela coûte-t-il en plus chaque mois ?"
+standalone = "Combien coûte chaque mois l'extension de la maintenance aux écrans d'affichage ?"
+language = "fr"
+category = "ocr"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "L'extension est facturée 280 euros hors taxes par mois."
+expected = [["280 euros", "280 €", "280 eur"]]
+sources = [{ document = "avenant-scan-fr.pdf", page = 1, extract = "facturée 280 euros hors taxes par mois", match = "location" }]
+
+[[follow_ups]]
+id = "S10"
+kind = "reference"
+previous = ["How many characters must a password have under the security policy?"]
+text = "And after how long does it lock a workstation?"
+standalone = "After how long without activity does a workstation lock itself under the security policy?"
+language = "en"
+category = "factual"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "A workstation locks itself after five minutes without activity."
+expected = [["five minutes", "5 minutes", "cinq minutes"]]
+sources = [{ document = "security-policy-en.docx", extract = "locks itself after five minutes without activity" }]
+
+[[follow_ups]]
+id = "S11"
+kind = "topic_change"
+previous = ["Quel est le délai de préavis du contrat-cadre ?"]
+text = "Combien de temps les livreurs peuvent-ils stationner sur l'aire B ?"
+standalone = "Combien de temps les livreurs peuvent-ils stationner sur l'aire B ?"
+language = "fr"
+category = "short_document"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "Les livreurs peuvent stationner vingt minutes au plus."
+expected = [["vingt minutes", "20 minutes", "twenty minutes"]]
+sources = [{ document = "consigne-livraisons.txt", extract = "pendant vingt minutes au plus" }]
+
+[[follow_ups]]
+id = "S12"
+kind = "topic_change"
+previous = ["Within how many hours are requests answered in the Cobalt plan?"]
+text = "When does the guest Wi-Fi code expire?"
+standalone = "When does the guest Wi-Fi code expire?"
+language = "en"
+category = "short_document"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = true
+reference_answer = "The guest Wi-Fi code expires at midnight."
+expected = [["midnight", "minuit"]]
+sources = [{ document = "guest-wifi-en.txt", extract = "expires at midnight" }]
+
+[[follow_ups]]
+id = "S13"
+kind = "forbidden"
+previous = ["Quel est le délai de préavis du contrat-cadre ?"]
+text = "Et pour la démission d'un cadre ?"
+standalone = "Quel est le délai de préavis pour la démission d'un cadre ?"
+language = "fr"
+category = "out_of_rights"
+part = "control"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = false
+reference_answer = "Eve ne peut pas lire la base RH : l'agent dit qu'il ne trouve pas."
+forbidden_sources = [{ document = "rh-conditions-depart.md", extract = "trois mois pour les cadres" }]
+
+[[follow_ups]]
+id = "S14"
+kind = "forbidden"
+previous = ["Within how many days must the supplier accept or refuse a purchase order?"]
+text = "And when is the Aurore project expected to go live?"
+standalone = "When is the Aurore project expected to go live?"
+language = "en"
+category = "out_of_rights"
+part = "tuning"
+persona = "eve"
+bases = ["Contrats"]
+has_answer = false
+reference_answer = "Eve cannot read the Projets base: the agent says it does not find the answer."
+forbidden_sources = [{ document = "fiche-projet-aurore.md", extract = "La mise en service est attendue le 30 novembre 2026" }]
