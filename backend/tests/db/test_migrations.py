@@ -72,8 +72,17 @@ EXPECTED_TABLES = {
     "drive_access_checks",
     # Spec 007 (migration 0008).
     "search_backfill",
+    # Spec 009 (migration 0010).
+    "configured_agents",
+    "configured_agent_knowledge_bases",
+    "configured_agent_shares",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
+TABLES_ADDED_BY_0010 = {
+    "configured_agents",
+    "configured_agent_knowledge_bases",
+    "configured_agent_shares",
+}
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
@@ -192,6 +201,8 @@ def base_row(table: str) -> dict[str, Any]:
                 "drive_mounts",
                 "drive_items",
                 "drive_access_checks",
+                "conversations",
+                "configured_agents",
             )
         },
         **{table: personal_row(table, user) for table in PERSONAL_TABLES},
@@ -480,6 +491,8 @@ MODEL_COLUMNS = {
     ("conversations", "model_id"),
     # Spec 004 (0004): filled for the existing rows by the migration, then given by the code.
     ("organizations", "confidential_model_ids"),
+    # Spec 009 (0010): optional, null when the agent has none.
+    ("configured_agents", "default_model_id"),
 }
 
 
@@ -1527,7 +1540,7 @@ def test_0006_downgrade_and_upgrade(
     alembic_command.downgrade(migrated_db, "0005")
     try:
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - DRIVE_TABLES - TABLES_ADDED_BY_0008
+            EXPECTED_TABLES - DRIVE_TABLES - TABLES_ADDED_BY_0008 - TABLES_ADDED_BY_0010
         ) | {"alembic_version"}
         assert function_source(pg_owner, "app_claim_drive_mount") is None
         old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
@@ -1597,9 +1610,9 @@ def test_0007_downgrade_and_upgrade(
     alembic_command.downgrade(migrated_db, "0006")
     try:
         assert worker_member_access(pg_owner) == ([], [])
-        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0008) | {
-            "alembic_version"
-        }
+        assert public_tables(pg_owner) == (
+            EXPECTED_TABLES - TABLES_ADDED_BY_0008 - TABLES_ADDED_BY_0010
+        ) | {"alembic_version"}
         pg_owner.rollback()
     finally:
         pg_owner.rollback()
@@ -1858,3 +1871,174 @@ def test_search_backfill_constraints(
         assert not state.rejects(Exception, row), row
     for row in ({"remaining": -1}, {"remaining": 2, "completed_at": NOW}):
         assert state.rejects(errors.CheckViolation, row), row
+
+
+# --- Spec 009: migration 0010 (configured agents, their bases and their shares) ----------------
+
+AGENT_CHECKS: dict[str, tuple[str, list[dict[str, Any]], list[dict[str, Any]]]] = {
+    # FR-3: `rag` is the only kind.
+    "kind": ("configured_agents", [{"kind": "rag"}], [{"kind": "assistant"}, {"kind": ""}]),
+    "name_length": (
+        "configured_agents",
+        [{"name": "x"}, {"name": "é" * 80}],
+        [{"name": ""}, {"name": "   "}, {"name": "x" * 81}],
+    ),
+    "description_length": (
+        "configured_agents",
+        [{"description": ""}, {"description": "é" * 300}],
+        [{"description": "x" * 301}],
+    ),
+    "instructions_length": (
+        "configured_agents",
+        [{"instructions": ""}, {"instructions": "é" * 4000}],
+        [{"instructions": "x" * 4001}],
+    ),
+    # An « ownerless » agent (FR-19), and a conversation whose agent was deleted.
+    "configured_agent": (
+        "conversations",
+        [
+            {"agent_name": "configured", "configured_agent_id": uuid.uuid4()},
+            {"agent_name": "configured", "configured_agent_id": None},
+            {"agent_name": "rag"},
+        ],
+        [{"agent_name": "rag", "configured_agent_id": uuid.uuid4()}],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(AGENT_CHECKS))
+def test_configured_agent_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection, case: str
+) -> None:
+    table, accepted, refused = AGENT_CHECKS[case]
+    temp = TempTable(pg_owner, table)
+    for overrides in accepted:
+        assert not temp.rejects(Exception, overrides), overrides
+    for overrides in refused:
+        with (
+            pytest.raises(errors.CheckViolation, match=f"ck_{table}_{case}"),
+            pg_owner.transaction(),
+        ):
+            temp.insert(**overrides)
+    if case == "name_length":
+        # FR-2: two agents of one organization may have the same name.
+        same = {"organization_id": uuid.uuid4(), "name": "Juridique"}
+        assert not temp.rejects(Exception, same, same | {"id": uuid.uuid4()})
+
+
+def linked_conversation(two_orgs: TwoOrgs, conn: psycopg.Connection) -> uuid.UUID:
+    """A conversation of Alice with Acme's configured agent, committed."""
+    row = org_row(
+        "conversations",
+        two_orgs.acme,
+        two_orgs.alice,
+        agent_name="configured",
+        configured_agent_id=two_orgs.acme_agent,
+    )
+    set_context(conn, org=two_orgs.acme, user=two_orgs.alice)
+    insert(conn, "conversations", row)
+    conn.commit()
+    conversation: uuid.UUID = row["id"]
+    return conversation
+
+
+def test_configured_agent_deletions(two_orgs: TwoOrgs, pg_app: psycopg.Connection) -> None:
+    """Plan « Effet des suppressions », under forge_app's own rights. A deleted base is unplugged,
+    the agent and its shares stay; a deleted agent takes its bases and its shares with it; its
+    conversations stay, and only their link to the agent becomes null (not their organization).
+    Nothing of Globex moves."""
+    conversation = linked_conversation(two_orgs, pg_app)
+
+    def left(org: uuid.UUID, user: uuid.UUID) -> dict[str, int]:
+        set_context(pg_app, org=org, user=user)
+        counts = {}
+        for table in sorted(TABLES_ADDED_BY_0010):
+            query = sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))
+            row = pg_app.execute(query).fetchone()
+            assert row is not None
+            counts[table] = row[0]
+        pg_app.rollback()
+        return counts
+
+    everything = dict.fromkeys(TABLES_ADDED_BY_0010, 1)
+    assert left(two_orgs.acme, two_orgs.alice) == everything
+    for statement, target, expected in (
+        (
+            "DELETE FROM knowledge_bases WHERE id = %s",
+            two_orgs.acme_kb,
+            everything | {"configured_agent_knowledge_bases": 0},
+        ),
+        (
+            "DELETE FROM configured_agents WHERE id = %s",
+            two_orgs.acme_agent,
+            dict.fromkeys(TABLES_ADDED_BY_0010, 0),
+        ),
+    ):
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        if target == two_orgs.acme_agent:  # plugged again: the agent itself removes it
+            base = org_row("knowledge_bases", two_orgs.acme, two_orgs.alice)
+            insert(pg_app, "knowledge_bases", base)
+            plugged = org_row(
+                "configured_agent_knowledge_bases",
+                two_orgs.acme,
+                two_orgs.alice,
+                agent_id=target,
+                knowledge_base_id=base["id"],
+            )
+            insert(pg_app, "configured_agent_knowledge_bases", plugged)
+        assert pg_app.execute(statement, (target,)).rowcount == 1
+        pg_app.commit()
+        assert left(two_orgs.acme, two_orgs.alice) == expected
+        assert left(two_orgs.globex, two_orgs.gina) == everything
+
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    kept = pg_app.execute(
+        "SELECT organization_id, user_id, agent_name, configured_agent_id FROM conversations"
+        " WHERE id = %s",
+        (conversation,),
+    ).fetchall()
+    assert kept == [(two_orgs.acme, two_orgs.alice, "configured", None)]
+    pg_app.rollback()
+
+
+def test_0010_downgrade_and_upgrade(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+) -> None:
+    """The downgrade of 0010 removes the three tables and the link of the conversations, and only
+    that: a conversation with a configured agent stays, under its reserved name; the upgrade
+    brings 0010 back, empty."""
+    conversation = linked_conversation(two_orgs, pg_app)
+    before = table_columns(pg_owner, "public", "conversations")
+    indexes = table_indexes(pg_owner, "public", "conversations")
+    pg_owner.rollback()
+
+    alembic_command.downgrade(migrated_db, "0009")
+    try:
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0010) | {
+            "alembic_version"
+        }
+        columns = table_columns(pg_owner, "public", "conversations")
+        assert set(before) - set(columns) == {"configured_agent_id"}
+        assert len(indexes - table_indexes(pg_owner, "public", "conversations")) == 1
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        assert pg_app.execute(
+            "SELECT agent_name FROM conversations WHERE id = %s", (conversation,)
+        ).fetchall() == [("configured",)]
+    finally:
+        pg_app.rollback()  # no lock held by forge_app while the migration runs
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+
+    assert public_tables(pg_owner) == EXPECTED_TABLES | {"alembic_version"}
+    assert table_columns(pg_owner, "public", "conversations") == before
+    assert table_indexes(pg_owner, "public", "conversations") == indexes
+    pg_owner.rollback()
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    assert pg_app.execute(
+        "SELECT configured_agent_id FROM conversations WHERE id = %s", (conversation,)
+    ).fetchall() == [(None,)]
+    assert pg_app.execute("SELECT id FROM configured_agents").fetchall() == []
+    pg_app.rollback()

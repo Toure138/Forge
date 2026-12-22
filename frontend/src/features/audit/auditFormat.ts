@@ -106,6 +106,15 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'drive_mount.taken_over': 'Branchement Drive repris',
   'drive_mount.sync_requested': 'Synchronisation Drive demandée',
   'drive_document.deleted': 'Document Drive supprimé',
+  // Spec 009 (FR-22).
+  'agent.created': 'Agent créé',
+  'agent.updated': 'Agent modifié',
+  'agent.shared': 'Agent partagé',
+  'agent.unshared': "Partage d'un agent retiré",
+  'agent.owner_changed': "Propriétaire d'un agent modifié",
+  'agent.admin_access': "Administrateur devenu propriétaire d'un agent",
+  'agent.ownerless': 'Agent devenu sans propriétaire',
+  'agent.deleted': 'Agent supprimé',
 }
 
 /** FR-12, AC-17: an administrator who gave themselves access to a base's content. */
@@ -152,6 +161,10 @@ const PERMISSION_LABELS: Readonly<Record<Permission | KnowledgeBasePermission, s
   'knowledge_bases:administer': 'administrer les bases de connaissances',
   // Spec 006 (FR-55).
   'drive:connect': 'connecter son Drive',
+  // Spec 009.
+  'configured_agents:use': 'utiliser les agents partagés',
+  'configured_agents:create': 'créer des agents',
+  'configured_agents:administer': 'administrer les agents',
   'kb:read': 'lire le contenu de la base',
   // Spec 006 (FR-10): mounting a Drive folder needs the same permission as an upload.
   'kb:write': 'modifier les documents et les dossiers Drive de la base',

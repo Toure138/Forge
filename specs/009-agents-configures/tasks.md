@@ -14,9 +14,9 @@ Sauf mention contraire, les tests cités sont dans `backend/tests/api/`.
 
 ## Phase 1 — Socle
 
-- [ ] **T001** `backend` — Migration `0010` : trois tables, `conversations.configured_agent_id`, RLS forcé, droits par colonne, retour arrière. Miroir dans `db/tables.py`. **Fichiers** — `migrations/versions/0010_configured_agents.py`, `app/db/tables.py`. **Tests** — `tests/db/test_isolation.py::test_new_tables_leak[configured_agent…]` et `::test_conversation_cannot_point_at_foreign_agent` ; `tests/db/test_migrations.py::test_0010_downgrade_and_upgrade`, avec les `CHECK`, les cascades et le `SET NULL` de l'agent seul. **Inventaires** — `test_db_roles.py` (`APP_PRIVILEGES`, `COLUMN_PRIVILEGES`), `test_isolation.py` (`NEW_TABLE_ACCESS`), `test_migrations.py` (`EXPECTED_TABLES`). **Garde** — politique sans `WITH CHECK` ; `UPDATE` accordé sur `kind`. **AC-22**.
-- [ ] **T002** `backend` — Permissions `configured_agents:use`, `:create` et `:administer` pour les Propriétaires, Admins et Membres selon le plan, **aucune pour l'Invité**. Fonction pure `agent_actions`. **Fichiers** — `core/authz.py`, `schemas/common.py`, `frontend/src/lib/api.ts`, `auditFormat.ts` (libellés). **Test** — `tests/test_authz.py::test_agent_actions` : chaque combinaison de propriété, de partage et de permissions. **Inventaires** — `test_authz.py`, `test_members.py` et `test_organizations.py` (listes de permissions recopiées). **Garde** — partage avec l'organisation accordé sans `agents:use`. **Dépend de T001. AC-4**.
-- [ ] **T003** `backend` — Schémas du plan, bornes et refus des champs inconnus, avec leurs types dans `api.ts`. Actions d'audit `agent.*` et leurs libellés, exigés par les `Record` exhaustifs. **Fichiers** — `schemas/configured_agents.py`, `schemas/audit.py`, `frontend/src/lib/api.ts`, `auditFormat.ts`. **Test** — `tests/test_configured_agent_schemas.py` : type inconnu, outil, aucune base, 11 bases, doublon, textes trop longs, caractère NUL, `kind` à la modification. **Dépend de T002. AC-2**.
+- [x] **T001** `backend` — Migration `0010` : trois tables, `conversations.configured_agent_id`, RLS forcé, droits par colonne, retour arrière. Miroir dans `db/tables.py`. **Fichiers** — `migrations/versions/0010_configured_agents.py`, `app/db/tables.py`. **Tests** — `tests/db/test_isolation.py::test_new_tables_leak[configured_agent…]` et `::test_conversation_cannot_point_at_foreign_agent` ; `tests/db/test_migrations.py::test_0010_downgrade_and_upgrade`, avec les `CHECK`, les cascades et le `SET NULL` de l'agent seul. **Inventaires** — `test_db_roles.py` (`APP_PRIVILEGES`, `COLUMN_PRIVILEGES`), `test_isolation.py` (`NEW_TABLE_ACCESS`), `test_migrations.py` (`EXPECTED_TABLES`). **Garde** — politique avec `WITH CHECK (true)` ; `UPDATE` accordé sur `kind`. **AC-22**.
+- [x] **T002** `backend` — Permissions `configured_agents:use`, `:create` et `:administer` pour les Propriétaires, Admins et Membres selon le plan, **aucune pour l'Invité**. Fonction pure `agent_actions`. **Fichiers** — `core/authz.py`, `schemas/common.py`, `frontend/src/lib/api.ts`, `auditFormat.ts` (libellés). **Test** — `tests/test_authz.py::test_agent_actions` : chaque combinaison de propriété, de partage et de permissions. **Inventaires** — `test_authz.py`, `test_members.py` et `test_organizations.py` (listes de permissions recopiées). **Garde** — partage avec l'organisation accordé sans `agents:use`. **Dépend de T001. AC-4**.
+- [x] **T003** `backend` — Schémas du plan, bornes et refus des champs inconnus, avec leurs types dans `api.ts`. Actions d'audit `agent.*` et leurs libellés, exigés par les `Record` exhaustifs. **Fichiers** — `schemas/configured_agents.py`, `schemas/audit.py`, `frontend/src/lib/api.ts`, `auditFormat.ts`. **Test** — `tests/test_configured_agent_schemas.py` : type inconnu, outil, aucune base, 11 bases, doublon, textes trop longs, caractère NUL, `kind` à la modification. **Dépend de T002. AC-2**.
 
 ## Phase 2 — Gestion des agents
 
@@ -94,3 +94,18 @@ T027 et T028 couvrent tous les critères et ne sont pas répétées.
 | AC-23 | T019, T026 |
 
 ## Journal
+
+- **22 décembre 2026 — T001 à T003 (phase 1).** Suites ciblées vertes : 1 156 tests backend et 512 tests frontend ; ruff, mypy, oxlint et tsc passent. Chaque garde a été restaurée, avec la même empreinte. Suite complète verte ensuite : 3 977 tests backend et 512 tests frontend.
+  - **T001**
+    - Tests ajoutés en plus de ceux nommés : `test_configured_agent_constraints` et `test_configured_agent_deletions`. `test_membership_still_used_by_a_base_cannot_be_deleted` couvre maintenant l'agent possédé et le partage reçu.
+    - Gardes vues rouges : politique avec `WITH CHECK (true)` ; `UPDATE` accordé sur `kind` ; `SET NULL` sans liste de colonnes.
+    - Retirer la clause `WITH CHECK` ne fait rien échouer : Postgres applique alors `USING` aux écritures. La garde utilise donc `WITH CHECK (true)`.
+    - Inventaires modifiés en plus : `tests/db/conftest.py` (un agent par organisation), `WRITES` de `test_isolation.py`, `MODEL_COLUMNS` de `test_migrations.py` et `tests/evaluations/test_surface.py` (liste des tables).
+    - Les deux clés étrangères de `configured_agent_knowledge_bases` ont un nom court : le nom habituel dépasse 63 caractères.
+  - **T002**
+    - Gardes vues rouges : partage avec l'organisation accordé sans `agents:use` ; `configured_agents:use` donnée à l'Invité.
+    - Les actions `agent:*` ne sont pas encore des permissions déclarables par une route : `require_agent` les ajoutera (T005).
+  - **T003**
+    - Gardes vues rouges : champ inconnu accepté à la modification ; caractère NUL accepté ; base en double acceptée.
+    - Choix que le plan ne fixait pas : la portée de la vue de gestion vaut `private`, `people` ou `organization` ; à la modification, `null` n'est accepté que pour `default_model_id`, qu'il retire. Le caractère NUL est aussi refusé dans l'adresse d'un partage et dans la question.
+    - Inventaire modifié en plus : `tests/test_model_schemas.py` (liste des actions d'audit).

@@ -294,6 +294,15 @@ const NEW_ACTION_LABELS = [
   ['drive_mount.taken_over', 'Branchement Drive repris'],
   ['drive_mount.sync_requested', 'Synchronisation Drive demandée'],
   ['drive_document.deleted', 'Document Drive supprimé'],
+  // Spec 009 (FR-22).
+  ['agent.created', 'Agent créé'],
+  ['agent.updated', 'Agent modifié'],
+  ['agent.shared', 'Agent partagé'],
+  ['agent.unshared', "Partage d'un agent retiré"],
+  ['agent.owner_changed', "Propriétaire d'un agent modifié"],
+  ['agent.admin_access', "Administrateur devenu propriétaire d'un agent"],
+  ['agent.ownerless', 'Agent devenu sans propriétaire'],
+  ['agent.deleted', 'Agent supprimé'],
 ] as const satisfies readonly (readonly [AuditEvent['action'], string])[]
 
 const PREVIOUS_ACTIONS = [
@@ -1021,6 +1030,9 @@ describe('detailLines', () => {
   it.each([
     ['knowledge_bases:use', 'utiliser les bases de connaissances'],
     ['knowledge_bases:administer', 'administrer les bases de connaissances'],
+    ['configured_agents:use', 'utiliser les agents partagés'],
+    ['configured_agents:create', 'créer des agents'],
+    ['configured_agents:administer', 'administrer les agents'],
   ] as const)('labels the refused permission %s', (permission, label) => {
     expect(detailLines(event(1, { action: 'permission.denied', details: { permission } }))).toEqual(
       [`Permission : ${label}`],

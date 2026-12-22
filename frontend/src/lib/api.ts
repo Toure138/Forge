@@ -32,6 +32,10 @@ export type Permission =
   | 'knowledge_bases:administer'
   // Spec 006 (FR-1, FR-55)
   | 'drive:connect'
+  // Spec 009
+  | 'configured_agents:use'
+  | 'configured_agents:create'
+  | 'configured_agents:administer'
 
 /** `app/schemas/auth.py` : `UserOut`, `SessionOut` */
 export interface User {
@@ -133,6 +137,15 @@ export type AuditAction =
   | 'drive_mount.taken_over'
   | 'drive_mount.sync_requested'
   | 'drive_document.deleted'
+  // Spec 009 (FR-22): a configured agent by its id, never by its name.
+  | 'agent.created'
+  | 'agent.updated'
+  | 'agent.shared'
+  | 'agent.unshared'
+  | 'agent.owner_changed'
+  | 'agent.admin_access'
+  | 'agent.ownerless'
+  | 'agent.deleted'
 export type AuditTargetType =
   | 'organization'
   | 'member'
@@ -582,6 +595,97 @@ export interface DriveFilePage {
 export type DriveLinkView =
   | { status: 'available'; file_id: DriveId }
   | { status: 'access_removed' | 'document_deleted'; file_id: null }
+
+/** `app/schemas/configured_agents.py` (spec 009) */
+export type ConfiguredAgentKind = 'rag'
+/** Who may use an agent: its owner only, people by name, or the organization without its Guests. */
+export type ConfiguredAgentScope = 'private' | 'people' | 'organization'
+/**
+ * Body of `POST /api/configured-agents`: name 1 to 80 characters, description 300 at most,
+ * instructions 4,000 at most (trimmed), 1 to 10 distinct readable bases. Private at first. Any
+ * other field is refused (422).
+ */
+export interface ConfiguredAgentCreate {
+  kind: ConfiguredAgentKind
+  name: string
+  description?: string
+  instructions?: string
+  /** Null or absent: the organization's default. */
+  default_model_id?: string | null
+  knowledge_base_ids: string[]
+}
+/** Body of `PATCH /api/configured-agents/{id}`: an absent field is unchanged; the kind is fixed. */
+export interface ConfiguredAgentUpdate {
+  name?: string
+  description?: string
+  instructions?: string
+  /** `null` takes the default model away. */
+  default_model_id?: string | null
+  /** The whole list. */
+  knowledge_base_ids?: string[]
+  shared_with_organization?: boolean
+}
+/** An agent I may use. */
+export interface ConfiguredAgentSummary {
+  id: string
+  /** `name` and `description` are written by a user: plain text only. */
+  name: string
+  description: string
+  kind: ConfiguredAgentKind
+  /** Null: no owner left. */
+  owner_name: string | null
+  is_owner: boolean
+  /** FR-11: I can read `readable` of the `total` bases; which ones is never told. */
+  readable_knowledge_bases: number
+  total_knowledge_bases: number
+}
+export interface ConfiguredAgentKnowledgeBase {
+  id: string
+  /** Null: I can no longer read this base, but I may unplug it. */
+  name: string | null
+}
+export interface ConfiguredAgentShare {
+  user_id: string
+  name: string
+  email: string
+}
+/** The whole configuration, for the agent's owner only. */
+export interface ConfiguredAgentDetail {
+  id: string
+  kind: ConfiguredAgentKind
+  name: string
+  description: string
+  instructions: string
+  default_model_id: string | null
+  knowledge_bases: ConfiguredAgentKnowledgeBase[]
+  shared_with_organization: boolean
+  shares: ConfiguredAgentShare[]
+}
+/** Administration view (FR-16): metadata only, no description, instructions nor base. */
+export interface ConfiguredAgentAdminItem {
+  id: string
+  name: string
+  kind: ConfiguredAgentKind
+  /** Null: no owner left. */
+  owner: UserRef | null
+  scope: ConfiguredAgentScope
+  created_at: string
+}
+export interface ConfiguredAgentOwnerUpdate {
+  user_id: string
+}
+export interface ConfiguredAgentShareAdd {
+  email: string
+}
+/**
+ * Body of `POST /api/configured-agents/{id}/stream`: message 1 to 2,000 characters (trimmed), no
+ * bases (they come from the agent). `model_id`: a new conversation only.
+ */
+export interface ConfiguredRunRequest {
+  message: string
+  thread_id?: string
+  model_id?: string
+}
 
 /** `app/schemas/errors.py` */
 export interface ExistingDocument {

@@ -43,8 +43,11 @@ export const INVITATION: Invitation = {
 export const GUEST_PERMISSIONS: Permission[] = ['organization:leave', 'organization:read']
 // Spec 004 (FR-65): `knowledge_bases:use` from Member up, `knowledge_bases:administer` from Admin.
 // Spec 006 (FR-55): `drive:connect` from Member up.
+// Spec 009: `configured_agents:use` and `:create` from Member up, `:administer` from Admin.
 export const MEMBER_PERMISSIONS: Permission[] = [
   'agents:use',
+  'configured_agents:create',
+  'configured_agents:use',
   'drive:connect',
   'knowledge_bases:use',
   ...GUEST_PERMISSIONS,
@@ -52,6 +55,7 @@ export const MEMBER_PERMISSIONS: Permission[] = [
 export const ADMIN_PERMISSIONS: Permission[] = [
   ...MEMBER_PERMISSIONS,
   'audit:read',
+  'configured_agents:administer',
   'knowledge_bases:administer',
   'members:manage',
   'members:read',

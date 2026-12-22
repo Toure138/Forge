@@ -245,7 +245,23 @@ APP_PRIVILEGES = {
     "drive_authorization_requests": {"SELECT", "INSERT", "DELETE"},
     # A reader's cached live checks (organization AND user).
     "drive_access_checks": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    # Spec 009 (migration 0010): a configured agent (UPDATE: columns below), its bases and its
+    # shares (plugged or shared, then removed; never changed).
+    "configured_agents": {"SELECT", "INSERT", "DELETE"},
+    "configured_agent_knowledge_bases": {"SELECT", "INSERT", "DELETE"},
+    "configured_agent_shares": {"SELECT", "INSERT", "DELETE"},
 }
+# Spec 009 (FR-3): the only columns of an agent the API may change. Its `kind`, its id, its
+# organization and its creation date are fixed in the database.
+AGENT_WRITES = (
+    "owner_user_id",
+    "name",
+    "description",
+    "instructions",
+    "default_model_id",
+    "shared_with_organization",
+    "updated_at",
+)
 # Spec 004: the worker and the dispatcher, table by table (plan « RLS et droits »). Nothing on
 # the bases; on the members, the role of the holders of Drive mounts only (columns below).
 WORKER_PRIVILEGES: dict[str, set[str]] = {
@@ -289,7 +305,7 @@ HOLDER_ROLE_READS = {
     "knowledge_base_members": ("organization_id", "knowledge_base_id", "user_id", "role"),
 }
 COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
-    "forge_app": set(),
+    "forge_app": {("configured_agents", column, "UPDATE") for column in AGENT_WRITES},
     "forge_worker": {
         ("drive_connections", "status", "UPDATE"),
         ("drive_connections", "updated_at", "UPDATE"),

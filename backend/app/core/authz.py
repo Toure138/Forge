@@ -16,6 +16,9 @@ names have a meaning here only too (mirrors: `app/schemas/knowledge_bases.py`,
 `app/db/tables.py`), the rules of member management of a base (`can_manage_kb_member`), and the
 single gate of the routes of a base, `require_kb(perm, administer=...)` (declares `kb:*`; the
 reading of the base and of the user's base role is in `app/services/knowledge_bases.py`).
+
+Spec 009 adds the rights on a configured agent (ADR-0012): `agent_actions` is the only place that
+derives them, from the permissions, the ownership and the shares. They never give a right on a base.
 """
 
 from collections.abc import Callable, Set
@@ -76,6 +79,13 @@ OrganizationPermission = Literal[
     # Spec 006 (FR-1, FR-55): connect one's Drive. Required in at least one organization of the
     # user, whatever the active one (`require_somewhere`, precision 9 of the plan).
     "drive:connect",
+    # Spec 009 (ADR-0012): use the agents shared with me by name. An agent shared with the whole
+    # organization needs `agents:use`, which a Guest never has.
+    "configured_agents:use",
+    "configured_agents:create",  # create an agent, and be the owner of one
+    # See every agent (metadata only), delete one, designate its owner: never read its
+    # instructions nor question it (FR-16).
+    "configured_agents:administer",
 ]
 
 # Granted by a base role, inside one knowledge base only (obtained through a base membership).
@@ -117,6 +127,9 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "knowledge_bases:use",
             "knowledge_bases:administer",
             "drive:connect",
+            "configured_agents:use",
+            "configured_agents:create",
+            "configured_agents:administer",
         }
     ),
     Role.ADMIN: frozenset(
@@ -132,6 +145,9 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "knowledge_bases:use",
             "knowledge_bases:administer",
             "drive:connect",
+            "configured_agents:use",
+            "configured_agents:create",
+            "configured_agents:administer",
         }
     ),
     Role.MEMBER: frozenset(
@@ -141,8 +157,11 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "agents:use",
             "knowledge_bases:use",
             "drive:connect",
+            "configured_agents:use",
+            "configured_agents:create",
         }
     ),
+    # `configured_agents:use` comes with T018 of spec 009, once its protections are in place.
     Role.GUEST: frozenset({"organization:read", "organization:leave"}),
 }
 
@@ -178,6 +197,14 @@ KB_DESIGNATED_ROLE: Final = KnowledgeBaseRole.OWNER
 KB_CREATOR_ROLE: Final = KnowledgeBaseRole.OWNER
 
 KbMemberAction = Literal["add", "change_role", "remove"]
+
+# What a person may do with one configured agent (spec 009, plan « Actions sur un agent »).
+AgentAction = Literal[
+    "agent:run",  # question it, with one's own rights on its bases
+    "agent:manage",  # read its instructions, change it, share it
+    "agent:delete",
+    "agent:assign_owner",
+]
 
 # Route names (FastAPI operation names) exempted from authentication: the ONLY exemption list.
 PUBLIC_ROUTES: Final[frozenset[str]] = frozenset({"health", "auth_login", "auth_callback"})
@@ -223,6 +250,38 @@ def can_manage_kb_member(
     if action == "change_role":
         return designates
     return False
+
+
+def agent_actions(
+    org_perms: Set[str],
+    *,
+    is_owner: bool,
+    shared_by_name: bool,
+    shared_with_organization: bool,
+) -> frozenset[AgentAction]:
+    """What a person may do with a configured agent of the active organization (spec 009, FR-5,
+    FR-6, FR-16; ADR-0012, decision 2): empty when it must look missing.
+
+    `org_perms`: the person's permissions in the organization; `is_owner`: they own the agent;
+    `shared_by_name`: it is shared with them by name. An agent shared with the whole organization
+    needs `agents:use`, so a Guest never gets one without being named.
+    `configured_agents:administer` manages without reading: neither `agent:run` nor
+    `agent:manage`. Permissions only."""
+    administers = "configured_agents:administer" in org_perms
+    actions: set[AgentAction] = set()
+    if (
+        is_owner
+        or (shared_by_name and "configured_agents:use" in org_perms)
+        or (shared_with_organization and "agents:use" in org_perms)
+    ):
+        actions.add("agent:run")
+    if is_owner and "configured_agents:create" in org_perms:
+        actions.add("agent:manage")
+    if is_owner or administers:
+        actions.add("agent:delete")
+    if administers:
+        actions.add("agent:assign_owner")
+    return frozenset(actions)
 
 
 def can_manage_role(perms: Set[str], role: Role) -> bool:

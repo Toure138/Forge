@@ -54,6 +54,16 @@ AuditAction = Literal[
     "drive_mount.sync_requested",
     "drive_mount.taken_over",
     "drive_document.deleted",
+    # spec 009 (FR-22, plan « Audit et usage »): a configured agent by its id, never by its name;
+    # the names of the changed fields, never their values
+    "agent.created",
+    "agent.updated",
+    "agent.shared",
+    "agent.unshared",
+    "agent.owner_changed",
+    "agent.admin_access",
+    "agent.ownerless",
+    "agent.deleted",
 ]
 # Mirror the CHECK constraints of `audit_events` (migrations 0003 and 0004, `app/db/tables.py`).
 AuditTargetType = Literal[
