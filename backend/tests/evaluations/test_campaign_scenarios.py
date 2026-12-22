@@ -62,10 +62,12 @@ from tests.evaluations.campaign import (
     leak_over_time,
     level1_chain,
     level1_results,
+    paired_latency,
     probe_vectors,
     run_level1,
     search_again,
     serving_prompt_version,
+    stored_vectors,
     witness_passage,
 )
 from tests.evaluations.capture import ComputedModels, capture_reply, received_passages
@@ -272,6 +274,23 @@ def test_contextual_level1_refreshes_the_index_and_keeps_the_chain(
         nearest = max(found, key=lambda passage: passage.score)  # by sense, before the fusion
         assert normalize(witness.text) in normalize(nearest.text)
         assert nearest.score == pytest.approx(1.0, abs=1e-6)
+        # T024: both indexes searched in turn, on the vectors each names; the refreshed one stays.
+        states = chain.vectors
+        assert states is not None and states.witness != states.variant
+        assert stored_vectors(kb_world) == states.variant
+        seen: list[bool] = []
+        search = chain.database.search
+
+        def watched(*args: Any, **kwargs: Any) -> Any:
+            seen.append(stored_vectors(kb_world) == states.variant)
+            return search(*args, **kwargs)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(chain.database, "search", watched)
+            latency = paired_latency(chain, {question.id: trace}, repetitions=2)
+        assert seen == [False] * 3 + [True] * 6 + [False] * 3  # one uncounted pass by block
+        assert latency is not None and (latency.pairs, latency.repetitions) == (1, 4)
+        assert stored_vectors(kb_world) == states.variant
         run = leak_campaign(chain, dataset, LeakWatch(chain, logs), {}, matrix=[("eve", probe)])
     assert run.results.pairs_checked == 1 and run.results.findings == ()
 

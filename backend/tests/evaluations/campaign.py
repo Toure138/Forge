@@ -260,6 +260,7 @@ from tests.evaluations.reports import (
     OutboundAttempt,
     RefreshCost,
     RerankSearch,
+    SearchLatency,
     SearchResult,
     StructuralFailure,
     Summary,
@@ -1148,6 +1149,7 @@ class CampaignChain:
         drive: DriveSide | None = None,
         reranker: Reranker | None = None,
         refresh: RefreshCost | None = None,
+        vectors: "IndexVectors | None" = None,
     ) -> None:
         self.personas = personas
         self.bases = bases
@@ -1165,6 +1167,7 @@ class CampaignChain:
         self.drive = drive
         self.reranker = recording_reranker(reranker)
         self.refresh = refresh  # spec 011: what the refresh of the index cost, if it ran
+        self.vectors = vectors  # spec 011: those before and after the refresh, if it ran
 
     def organizations(self) -> dict[str, Persona]:
         """One persona per organization ({name: the first of its people})."""
@@ -1649,6 +1652,110 @@ def refresh_index(
     return cost
 
 
+StoredVectors = Mapping[UUID, Mapping[UUID, str]]  # organization -> {passage: its vector}
+
+
+def stored_vectors(world: World) -> StoredVectors:
+    """The vector of every passage of the index, as `forge_app` reads it in each organization."""
+    return {
+        organization: {
+            row["id"]: row["embedding"]
+            for row in world.query(
+                organization,
+                "SELECT id, embedding::text AS embedding FROM chunks WHERE organization_id = %s",
+                organization,
+            )
+        }
+        for organization in world.organizations.values()
+    }
+
+
+@dataclass(frozen=True)
+class IndexVectors:
+    """Spec 011, T024: the two states of one index, the same passages with the vectors of `raw-v1`
+    (before the refresh) and of the campaign's policy (after it)."""
+
+    level: int
+    witness: StoredVectors
+    variant: StoredVectors
+
+    def write(self, vectors: StoredVectors) -> None:
+        """Puts `vectors` in the campaign's index as `forge_worker`, the role of a refresh, then
+        rewrites the table as its owner: both states are searched on a table without dead rows."""
+        urls = {
+            name: database_url_from_env(f"TEST_DATABASE_{name}_URL") for name in ("WORKER", "OWNER")
+        }
+        campaign_database_guard(
+            self.level, {f"DATABASE_{name}_URL": url for name, url in urls.items()}
+        )
+        with psycopg.connect(libpq_url(urls["WORKER"]), connect_timeout=5) as conn:
+            for organization, rows in vectors.items():
+                if not rows:
+                    continue
+                conn.execute(
+                    "SELECT set_config('app.organization_id', %s, true)", (str(organization),)
+                )
+                with conn.cursor() as cursor:
+                    cursor.executemany(
+                        "UPDATE chunks SET embedding = %s::vector"
+                        " WHERE organization_id = %s AND id = %s",
+                        [(vector, organization, passage) for passage, vector in rows.items()],
+                    )
+                    if cursor.rowcount != len(rows):
+                        raise CampaignStopped(
+                            "Arrêt de la campagne : l'index a changé depuis sa reprise."
+                        )
+                conn.commit()
+        with psycopg.connect(libpq_url(urls["OWNER"]), connect_timeout=5, autocommit=True) as conn:
+            conn.execute(sql.SQL("SET lock_timeout = {}").format(sql.Literal(EMPTY_LOCK_TIMEOUT)))
+            conn.execute("VACUUM (FULL, ANALYZE) chunks")
+
+
+LATENCY_REPETITIONS: Final = 3  # searches of each question by block
+
+
+def paired_latency(
+    chain: "CampaignChain",
+    traces: Mapping[str, "QuestionTrace"],
+    *,
+    repetitions: int = LATENCY_REPETITIONS,
+    clock: Callable[[], float] = time.perf_counter,
+) -> SearchLatency | None:
+    """Spec 011, T024 (AC-8): the same questions, vectors, process and database, on the index
+    before and after its refresh. Four blocks alternate the two (witness, variant, variant,
+    witness: a drift of the computer weighs on both), each after a pass that is not counted. The
+    index is left with the vectors of the campaign's policy, even on an error. None without a
+    refresh, or with reranking (compared without it)."""
+    vectors = chain.vectors
+    if vectors is None or chain.reranker is not None:
+        return None
+    asked = {label: trace.asked for label, trace in traces.items() if trace.asked.searched}
+    embedded = {
+        label: chain.question_vector(question.searched_question, label=label)
+        for label, question in asked.items()
+    }
+    witness: dict[str, list[float]] = {label: [] for label in asked}
+    variant: dict[str, list[float]] = {label: [] for label in asked}
+    blocks = (
+        (vectors.witness, witness),
+        (vectors.variant, variant),
+        (vectors.variant, variant),
+        (vectors.witness, witness),
+    )
+    try:
+        for state, seconds in blocks:
+            vectors.write(state)
+            for turn in range(repetitions + 1):
+                for label, question in asked.items():
+                    began = clock()
+                    chain.diagnostic_search(question, label=label, vector=embedded[label])
+                    if turn:
+                        seconds[label].append(clock() - began)
+    finally:
+        vectors.write(vectors.variant)
+    return SearchLatency.paired(witness, variant)
+
+
 @contextmanager
 def level1_chain(
     world: World,
@@ -1697,8 +1804,9 @@ def level1_chain(
                 clients = {key: persona.client for key, persona in personas.items()}
                 side = mount_drive(world, dataset, clients, models=LEVEL1_MODELS)
                 index_level1_drive(side)
-            refresh = None
+            refresh = vectors = None
             if embedding_input_policy != "raw-v1":
+                before = stored_vectors(world)
                 with worker_session(
                     world,
                     reader=FakeReader({}),  # a refresh reads no file
@@ -1710,6 +1818,7 @@ def level1_chain(
                         now=world.clock.now(),
                         read_memory=lambda: available_memory_gib().gib,
                     )
+                vectors = IndexVectors(1, before, stored_vectors(world))
             database = CampaignDatabase(1, settings)
             try:
                 yield CampaignChain(
@@ -1730,6 +1839,7 @@ def level1_chain(
                     drive=side,
                     reranker=reranker,
                     refresh=refresh,
+                    vectors=vectors,
                 )
             finally:
                 database.close()
@@ -3299,7 +3409,11 @@ def real_index(
             count_tokens=count_tokens,
             limits=limits,
         )
-        state = replace(state, passages_to_embed=state.passages_to_embed + raw.passages_to_embed)
+        state = replace(
+            state,
+            passages_to_embed=state.passages_to_embed + raw.passages_to_embed,
+            passages=state.passages + raw.passages,
+        )
     return key, state
 
 
@@ -3434,6 +3548,7 @@ class ForgeEvalBackend:
         self._documents: dict[UUID, str] = {}
         self._indexing: dict[str, float] = {}
         self._refresh: RefreshCost | None = None
+        self._vectors: IndexVectors | None = None
         self._remaining: dict[str, int] = {}
         self._temporary: tuple[str, ...] = ()
 
@@ -3548,6 +3663,7 @@ class ForgeEvalBackend:
             drive=self._side,
             reranker=self.reranker,
             refresh=self._refresh,
+            vectors=self._vectors,
         )
 
     @contextmanager
@@ -3577,7 +3693,10 @@ class ForgeEvalBackend:
             raw = settings.model_copy(update={"embedding_input_policy": "raw-v1"})
             self._indexing = self._index(raw, worker_embedder)
             if contextual:
+                before = stored_vectors(self._require_world())
                 self._refresh = self._refresh_index(settings, worker_embedder)
+                after = stored_vectors(self._require_world())
+                self._vectors = IndexVectors(self.level, before, after)
             if self._side is not None:
                 self._documents |= self._side.indexed_documents()
             self.log.add("reader_stopped")
@@ -4027,6 +4146,7 @@ def real_results(
         interruption=interruption,
         planned=planned,
         refresh=phases.get("refresh"),
+        latency=phases.get("latency"),
         follow_ups=follow_up_answers(follow_ups, follow_traces or {}, catalog),
         follow_ups_fingerprint=follow_ups_fingerprint(tuple(follow_ups)) if follow_ups else None,
         faithfulness=judging.faithfulness if judging is not None else None,
@@ -4271,6 +4391,8 @@ def run_real_level(
                     embedder=replayed,
                     cap=None,
                 ) as chain_t:
+                    if plan.embedding_input_policy != "raw-v1":
+                        phases["latency"] = paired_latency(chain_t, traces)
                     phases["over_time"] = leak_over_time(
                         chain_t, dataset, LeakWatch(chain_t, logs), models=entries_a
                     )

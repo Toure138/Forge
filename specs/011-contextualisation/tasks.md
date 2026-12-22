@@ -42,8 +42,8 @@ Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour l
 T023 et T024 précèdent T020, avec un niveau 1 complet rejoué en `context-v1`. Après un renommage Drive, la reprise reste lancée par l'opérateur (décision de l'utilisateur).
 
 - [x] **T022** `backend` — Traiter `DriveError` pendant une reprise comme pendant une ingestion de contenu : branchement retardé, tentative non comptée. **Test** — Google en panne puis rétabli (P1).
-- [ ] **T023** `évaluations` — Refuser un témoin ou une variante interrompus, un modèle, un lecteur ou un découpage différents, et un témoin dont les rangs s'écartent de la 007. Ajouter les groupes catégorie et partie (P2, P3).
-- [ ] **T024** `évaluations` — Mesurer les latences dans les mêmes conditions, index alternés et recherches répétées. Préciser ce que couvre le pic mémoire, compter les contextes omis et corriger l'annonce (P4, P5, P7).
+- [x] **T023** `évaluations` — Refuser un témoin ou une variante interrompus, un modèle, un lecteur ou un découpage différents, et un témoin dont les rangs s'écartent de la 007. Ajouter les groupes catégorie et partie (P2, P3).
+- [x] **T024** `évaluations` — Mesurer les latences dans les mêmes conditions, index alternés et recherches répétées. Préciser ce que couvre le pic mémoire, compter les contextes omis et corriger l'annonce (P4, P5, P7).
 - [x] **T025** `backend` — Tester l'ouverture d'une citation après une reprise, puis après un renommage Drive suivi d'une reprise (P6).
 
 ## Récapitulatif des preuves
@@ -129,3 +129,9 @@ T023 et T024 précèdent T020, avec un niveau 1 complet rejoué en `context-v1`.
 - **22 décembre 2026 — T022 et T025** (corrections de la revue).
   - **T022** : défaut reproduit avant le code (reprise abandonnée après une panne de Google). La panne retarde maintenant tout le branchement et ne compte aucune tentative ; testé sur quatre pannes de suite, puis au retour de Google.
   - **T025** : une citation donnée avant la reprise s'ouvre sur le même passage après elle, puis après un renommage Drive et une seconde reprise, sous le nouveau nom. Aucun défaut trouvé.
+- **22 décembre 2026 — T023 et T024** (corrections de la revue).
+  - **T023** : `compare_policies` refuse un rapport partiel ou sans une question, une configuration différente et un témoin dont un rang s'écarte de la 007, avec la raison. Groupes ajoutés : catégorie et partie, interlangue et partie. Gardes vues rouges par mutation : rapport partiel, rangs, configuration.
+  - **T024** : `paired_latency` compare les deux index dans la même campagne, en les alternant (témoin, variante, variante, témoin), avec 3 recherches comptées par bloc après un passage à blanc. La table est réécrite avant chaque bloc, et l'index finit toujours sur la variante (garde vue rouge). Le rapport compte les contextes omis et précise que la mémoire mesurée exclut le modèle déjà chargé. L'annonce donne le nombre de vecteurs que le service recalculera, cache compris.
+  - Niveau 1 complet rejoué en `context-v1` après la fusion de la 008 (P10) : réussi, 65 questions sur 65, 228 couples de fuite sans trouvaille, 23 contrôles d'injection sans échec.
+  - Restent acceptés : P8 (garder le résumé de la première campagne complète, ou vider le cache), P9 (le niveau 2 affiche les deux parties) et P11 (un contexte raccourci n'est pas compté).
+  - **Vérification du lot 008-T027, 011-T023 et T024** : mêmes contrôles que `check.ps1`, en parts parallèles (`check.ps1` lui-même non relancé). Backend : 3 876 réussis, 54 sautés ; interface : 509 réussis ; ruff, mypy, oxlint et tsc verts.

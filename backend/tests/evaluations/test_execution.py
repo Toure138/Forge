@@ -477,6 +477,7 @@ def test_announcement_without_confirmation_does_nothing(monkeypatch: pytest.Monk
     index = IndexState(
         documents_to_read=(DocumentToRead("tests/corpus/x.pdf", "text_pdf", pages=2),),
         passages_to_embed=30,
+        passages=812,
     )
     announcement = announcement_for(plan, index=index)
     text = announcement.text
@@ -492,6 +493,8 @@ def test_announcement_without_confirmation_does_nothing(monkeypatch: pytest.Monk
         GEMINI.id,
         "1 document à relire",
         "30 passages à vectoriser",
+        "au moins 812 vecteurs recalculés en tout par le service",
+        "calcul de 812 vecteurs (phase A) : durée non mesurée",
         "Durée estimée",
         "non mesurée",
         "Mémoire disponible maintenant : 8.0 Gio (mesure : mesure simulée)",
@@ -1593,6 +1596,7 @@ def test_contextual_index_keeps_the_historical_key_and_its_own_vectors(tmp_path:
     ]
     assert variant.documents_to_read == ()
     assert variant.passages_to_embed == len({item.text for item in prepared})
+    assert variant.passages == len(prepared)  # what the service will compute
     RecordingEmbedder(embedder, cache).embed_documents([item.text for item in prepared])
     assert state_of(
         cache,
