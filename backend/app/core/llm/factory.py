@@ -63,6 +63,8 @@ def get_chat_model(entry: ModelEntry, settings: Settings) -> BaseChatModel:
                 api_key=_key(settings.google_api_key),
                 max_tokens=max_tokens,
                 thinking_level=_level(entry),
+                # Not the client's own default (0.7, sent to a model it does not know yet).
+                temperature=None,
                 streaming=True,
                 **_optional(base_url=settings.google_base_url, max_retries=entry.max_retries),
             )

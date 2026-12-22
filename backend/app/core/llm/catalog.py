@@ -101,6 +101,78 @@ _CLAUDE_REFUSED: frozenset[GenerationSetting] = frozenset(
     {"temperature", "thinking_budget", "thinking_disabled", "forced_tool_choice"}
 )
 
+_TOOLS: Final[frozenset[Capability]] = frozenset({"tools", "streaming", "reasoning"})
+
+
+# Entries of 2026-12-22: limits and prices read that day on each provider's official pages
+# (platform.claude.com, aistudio.google.com/docs, developers.openai.com). Only current models:
+# those a provider deprecates, reroutes, keeps in preview or restricts are left out.
+def _claude(model: str, name: str, description: str, price: tuple[float, float]) -> ModelEntry:
+    return ModelEntry(
+        id=f"anthropic:{model}",
+        provider="anthropic",
+        model_name=model,
+        display_name=name,
+        description=description,
+        capabilities=_TOOLS,
+        context_window=1_000_000,
+        max_output_tokens=128_000,
+        pricing="per_token",
+        cost=ModelCost(*price),
+        data_destination="anthropic",
+        refused_settings=_CLAUDE_REFUSED,
+        reasoning=None,
+    )
+
+
+def _gemini(model: str, name: str, description: str, price: tuple[float, float]) -> ModelEntry:
+    return ModelEntry(
+        id=f"google_genai:{model}",
+        provider="google_genai",
+        model_name=model,
+        display_name=name,
+        description=description,
+        capabilities=_TOOLS,
+        context_window=1_048_576,
+        max_output_tokens=65_536,
+        pricing="per_token",
+        cost=ModelCost(*price),
+        data_destination="google",
+        # Google asks to remove the temperature: ignored, or HTTP 400 out of its range.
+        refused_settings=frozenset({"thinking_budget", "temperature"}),
+        reasoning="medium",
+        max_retries=3,
+    )
+
+
+def _gpt(
+    model: str,
+    name: str,
+    description: str,
+    price: tuple[float, float],
+    capabilities: frozenset[Capability] = _TOOLS,
+) -> ModelEntry:
+    return ModelEntry(
+        id=f"openai:{model}",
+        provider="openai",
+        model_name=model,
+        display_name=name,
+        description=description,
+        capabilities=capabilities,
+        context_window=1_050_000,
+        max_output_tokens=128_000,
+        pricing="per_token",
+        cost=ModelCost(*price),
+        data_destination="openai",
+        refused_settings=frozenset({"temperature"}),
+        reasoning="medium",
+    )
+
+
+# GPT-6.1 Terra and GPT-6 Luna call tools through the Responses API only (or, for Luna, without
+# reasoning): the platform uses Chat Completions with reasoning, so no "tools" here.
+_NO_TOOLS: Final[frozenset[Capability]] = frozenset({"streaming", "reasoning"})
+
 PLATFORM_CATALOG: Final[Catalog] = Catalog(
     (
         ModelEntry(
@@ -122,6 +194,31 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             refused_settings=_CLAUDE_REFUSED,
             reasoning=None,
         ),
+        _claude(
+            "claude-fable-5-2",
+            "Claude Fable 5.2",
+            "Modèle haut de gamme d'Anthropic, pour les tâches les plus difficiles.",
+            (8.0, 40.0),
+        ),
+        _claude(
+            "claude-opus-5-6",
+            "Claude Opus 5.6",
+            "Successeur d'Opus 5.5, pour le raisonnement et les agents.",
+            (4.0, 20.0),
+        ),
+        _claude(
+            "claude-sonnet-5-6",
+            "Claude Sonnet 5.6",
+            "Modèle équilibré d'Anthropic, moitié moins cher qu'Opus.",
+            (2.0, 10.0),
+        ),
+        # Prompts over 100,000 tokens cost five times more (0.50 / 2.50).
+        _claude(
+            "claude-haiku-5-5",
+            "Claude Haiku 5.5",
+            "Modèle rapide et économique d'Anthropic (prix valable jusqu'à 100 000 tokens).",
+            (0.10, 0.50),
+        ),
         ModelEntry(
             id="google_genai:gemini-3.5-flash",
             provider="google_genai",
@@ -142,6 +239,43 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             # 3 requests at most on 429 / 5xx (default: 6, ~33 s); tasks.md, 2026-11-26.
             max_retries=3,
         ),
+        _gemini(
+            "gemini-4-carbon",
+            "Gemini 4 Carbon",
+            "Modèle le plus capable de Google.",
+            (4.0, 20.0),
+        ),
+        _gemini(
+            "gemini-4-neon",
+            "Gemini 4 Neon",
+            "Modèle avancé de Google, un peu moins cher que Carbon.",
+            (3.0, 15.0),
+        ),
+        _gemini(
+            "gemini-4-hydrogen",
+            "Gemini 4 Hydrogen",
+            "Modèle intermédiaire de Google, quatrième génération.",
+            (1.50, 7.50),
+        ),
+        _gemini(
+            "gemini-helium",
+            "Gemini Helium",
+            "Modèle intermédiaire de Google.",
+            (1.50, 7.50),
+        ),
+        # The price from 2027-01-01 (0.75 / 3.75 until then).
+        _gemini(
+            "gemini-3.8-flash",
+            "Gemini 3.8 Flash",
+            "Modèle rapide de Google, avec réflexion et appels d'outils.",
+            (1.50, 7.50),
+        ),
+        _gemini(
+            "gemini-3.5-flash-lite",
+            "Gemini 3.5 Flash-Lite",
+            "Modèle économique de Google, pour les réponses courtes.",
+            (0.30, 2.50),
+        ),
         ModelEntry(
             id="openai:gpt-5.5",
             provider="openai",
@@ -151,14 +285,39 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             capabilities=frozenset({"tools", "streaming", "reasoning"}),
             context_window=1_050_000,
             max_output_tokens=128_000,
-            # Not shown until read on OpenAI's official pricing page and dated (decision of
-            # 2026-11-29, review M1).
-            pricing="unconfirmed",
-            cost=None,
+            # OpenAI's official pricing page, read on 2026-12-22 (prompts under 272k tokens).
+            pricing="per_token",
+            cost=ModelCost(input_usd_per_mtok=5.0, output_usd_per_mtok=30.0),
             data_destination="openai",
             # GPT-5 reasoning models refuse a temperature with a reasoning effort above `none`.
             refused_settings=frozenset({"temperature"}),
             reasoning="medium",
+        ),
+        _gpt(
+            "gpt-6.3-astra",
+            "GPT-6.3 Astra",
+            "Modèle le plus capable d'OpenAI.",
+            (8.0, 40.0),
+        ),
+        _gpt(
+            "gpt-6.2-sol",
+            "GPT-6.2 Sol",
+            "Modèle équilibré d'OpenAI, avec appels d'outils.",
+            (2.0, 10.0),
+        ),
+        _gpt(
+            "gpt-6.1-terra",
+            "GPT-6.1 Terra",
+            "Modèle économique d'OpenAI, sans appels d'outils dans Forge.",
+            (1.0, 5.0),
+            _NO_TOOLS,
+        ),
+        _gpt(
+            "gpt-6-luna",
+            "GPT-6 Luna",
+            "Modèle le moins cher d'OpenAI, sans appels d'outils dans Forge.",
+            (0.10, 0.50),
+            _NO_TOOLS,
         ),
         ModelEntry(
             id="ollama:qwen3:1.7b",

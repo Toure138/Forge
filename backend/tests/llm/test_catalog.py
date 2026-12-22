@@ -41,6 +41,21 @@ SHIPPED_MODEL_IDS = (
     # Replaced `ollama:qwen3:8b` on 2026-11-26 (user decision, disk space): that one was never
     # shipped (unmerged branch), so it was replaced, not retired (plan, « Remarques sur la spec »).
     "ollama:qwen3:1.7b",
+    # 2026-12-22: the current models of each provider.
+    "anthropic:claude-fable-5-2",
+    "anthropic:claude-opus-5-6",
+    "anthropic:claude-sonnet-5-6",
+    "anthropic:claude-haiku-5-5",
+    "google_genai:gemini-4-carbon",
+    "google_genai:gemini-4-neon",
+    "google_genai:gemini-4-hydrogen",
+    "google_genai:gemini-helium",
+    "google_genai:gemini-3.8-flash",
+    "google_genai:gemini-3.5-flash-lite",
+    "openai:gpt-6.3-astra",
+    "openai:gpt-6.2-sol",
+    "openai:gpt-6.1-terra",
+    "openai:gpt-6-luna",
 )
 # The setting that makes each provider "configured" (FR-4).
 PROVIDER_SETTING = {
@@ -160,16 +175,30 @@ def test_local_model_is_declared_without_tools() -> None:
 
 def test_only_confirmed_prices_are_in_the_catalog() -> None:
     """FR-1 amended (decision of 2026-11-29, review M1): a price is shown only once read on the
-    provider's official pricing page and dated. Gemini 3.5 Flash and GPT-5.5: « prix non
-    communiqué », no figure at all; Claude Opus 5.5 keeps its checked price; the local model is
-    hosted by the platform."""
+    provider's official pricing page and dated. Gemini 3.5 Flash, no longer on Google's page:
+    « prix non communiqué », no figure at all; the others were read on 2026-12-22 (Claude Opus
+    5.5: 2026-11-26); the local model is hosted by the platform."""
     assert {e.id: (e.pricing, e.cost) for e in PLATFORM_CATALOG.entries} == {
         "anthropic:claude-opus-5-5": (
             "per_token",
             ModelCost(input_usd_per_mtok=4.0, output_usd_per_mtok=20.0),
         ),
         "google_genai:gemini-3.5-flash": ("unconfirmed", None),
-        "openai:gpt-5.5": ("unconfirmed", None),
+        "openai:gpt-5.5": ("per_token", ModelCost(5.0, 30.0)),
+        "anthropic:claude-fable-5-2": ("per_token", ModelCost(8.0, 40.0)),
+        "anthropic:claude-opus-5-6": ("per_token", ModelCost(4.0, 20.0)),
+        "anthropic:claude-sonnet-5-6": ("per_token", ModelCost(2.0, 10.0)),
+        "anthropic:claude-haiku-5-5": ("per_token", ModelCost(0.1, 0.5)),
+        "google_genai:gemini-4-carbon": ("per_token", ModelCost(4.0, 20.0)),
+        "google_genai:gemini-4-neon": ("per_token", ModelCost(3.0, 15.0)),
+        "google_genai:gemini-4-hydrogen": ("per_token", ModelCost(1.5, 7.5)),
+        "google_genai:gemini-helium": ("per_token", ModelCost(1.5, 7.5)),
+        "google_genai:gemini-3.8-flash": ("per_token", ModelCost(1.5, 7.5)),
+        "google_genai:gemini-3.5-flash-lite": ("per_token", ModelCost(0.3, 2.5)),
+        "openai:gpt-6.3-astra": ("per_token", ModelCost(8.0, 40.0)),
+        "openai:gpt-6.2-sol": ("per_token", ModelCost(2.0, 10.0)),
+        "openai:gpt-6.1-terra": ("per_token", ModelCost(1.0, 5.0)),
+        "openai:gpt-6-luna": ("per_token", ModelCost(0.1, 0.5)),
         "ollama:qwen3:1.7b": ("platform", None),
     }
 
@@ -232,6 +261,12 @@ def test_catalog_refuses_duplicate_ids() -> None:
         Catalog((entry, entry))
 
 
+# Models newer than the installed LangChain packages, which hold no profile for them: their entry
+# comes from the provider's page alone. Remove a name once an update of the package knows it.
+WITHOUT_PROFILE = {"claude-opus-5-6", "claude-sonnet-5-6", "gemini-helium", "gpt-6.3-astra"}
+# Tool calls exist at the provider, but not with the API and the settings of the platform.
+TOOLS_NOT_REACHABLE = {"gpt-6.1-terra", "gpt-6-luna"}
+
 HOSTED_CLASSES: dict[str, type[BaseChatModel]] = {
     "anthropic": ChatAnthropic,
     "google_genai": ChatGoogleGenerativeAI,
@@ -251,8 +286,11 @@ def test_entries_match_provider_profiles(entry: ModelEntry) -> None:
     accepts it only with the effort `none`, the catalog fixes `medium`; tasks.md, T001 point 6)."""
     model: Any = HOSTED_CLASSES[entry.provider](model=entry.model_name, api_key="canary-profile")
     profile = model.profile
-    assert profile, f"no profile for {entry.model_name}"
-    assert profile["tool_calling"] is ("tools" in entry.capabilities)
+    assert bool(profile) is (entry.model_name not in WITHOUT_PROFILE), entry.model_name
+    if not profile:
+        return
+    tools = "tools" in entry.capabilities
+    assert profile["tool_calling"] is (tools or entry.model_name in TOOLS_NOT_REACHABLE)
     assert profile["max_input_tokens"] == entry.context_window
     assert entry.max_output_tokens <= profile["max_output_tokens"]
     if profile.get("temperature") is False:
