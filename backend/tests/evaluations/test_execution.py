@@ -363,8 +363,13 @@ def test_pytest_never_runs_a_campaign_above_level_1(monkeypatch: pytest.MonkeyPa
 TODAY = date(2026, 12, 11)
 CLAUDE = PLATFORM_CATALOG.require("anthropic:claude-opus-5-5")
 LOCAL = PLATFORM_CATALOG.require("ollama:qwen3:1.7b")
-GEMINI = PLATFORM_CATALOG.require("google_genai:gemini-3.5-flash")
+# The only entry without a published price, retired since T051 (spec 003): still in use here, so
+# that the campaigns meet a model of unknown cost.
+GEMINI = dataclasses.replace(
+    PLATFORM_CATALOG.require("google_genai:gemini-3.5-flash"), retired=False
+)
 OPENAI = PLATFORM_CATALOG.require("openai:gpt-5.5")
+CAMPAIGN_CATALOG = Catalog((CLAUDE, GEMINI, OPENAI, LOCAL))
 DATASET = DatasetFacts(
     version=1,
     fingerprint="d" * 64,
@@ -382,7 +387,7 @@ MEMORY = MemoryReading(gib=8.0, source="mesure simulée")
 def plan_for(request: CampaignRequest, *, settings: Any = None, **overrides: Any) -> CampaignPlan:
     values: dict[str, Any] = {
         "settings": settings if settings is not None else settings_for_tests(),
-        "catalog": PLATFORM_CATALOG,
+        "catalog": CAMPAIGN_CATALOG,
         "dataset_fingerprint": DATASET.fingerprint,
         "index_key": INDEX_KEY,
         "today": TODAY,
@@ -393,7 +398,7 @@ def plan_for(request: CampaignRequest, *, settings: Any = None, **overrides: Any
 def announcement_for(plan: CampaignPlan, *, settings: Any = None, **overrides: Any) -> Announcement:
     values: dict[str, Any] = {
         "settings": settings if settings is not None else settings_for_tests(),
-        "catalog": PLATFORM_CATALOG,
+        "catalog": CAMPAIGN_CATALOG,
         "dataset": DATASET,
         "index": REUSABLE,
         "memory": MEMORY,
@@ -585,6 +590,13 @@ def test_default_models_are_claude_and_local() -> None:
     assert plan_for(CampaignRequest(level=2)).models == ()
     with pytest.raises(CampaignRefused, match="niveau 2"):
         plan_for(CampaignRequest(level=2, models=("claude",)))
+
+
+def test_gemini_alias_is_the_current_flash_model() -> None:
+    """Spec 003, T051: with the platform catalog, the alias skips the retired Gemini 3.5 Flash and
+    names its successor, not the most expensive model of Google."""
+    plan = plan_for(CampaignRequest(level=3, models=("gemini",)), catalog=PLATFORM_CATALOG)
+    assert plan.models == (CLAUDE.id, LOCAL.id, "google_genai:gemini-3.8-flash")
 
 
 @pytest.mark.parametrize("name", ["gemini", GEMINI.id])
@@ -2200,7 +2212,7 @@ def plan_of(level: int, *models: str, settings: Settings | None = None) -> Campa
     return plan_campaign(
         CampaignRequest(level=level, models=models),
         settings=settings or settings_for_tests(),
-        catalog=PLATFORM_CATALOG,
+        catalog=CAMPAIGN_CATALOG,
         dataset_fingerprint=PUBLISHED.fingerprint,
         index_key=INDEX_KEY,
         today=T043_DAY,
@@ -2585,7 +2597,7 @@ def test_run_command_refuses_a_wrong_or_stale_code_before_any_action(
     plan = plan_campaign(
         CampaignRequest(level=3),
         settings=settings_for_tests(),
-        catalog=PLATFORM_CATALOG,
+        catalog=CAMPAIGN_CATALOG,
         dataset_fingerprint=status.fingerprint,
         index_key=INDEX_KEY,
         today=T043_DAY,

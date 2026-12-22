@@ -145,12 +145,13 @@ def _gemini(model: str, name: str, description: str, price: tuple[float, float])
     )
 
 
+# Prices of prompts under 272,000 tokens; above, input costs twice as much and output half more.
 def _gpt(
     model: str,
     name: str,
     description: str,
     price: tuple[float, float],
-    capabilities: frozenset[Capability] = _TOOLS,
+    capabilities: frozenset[Capability],
 ) -> ModelEntry:
     return ModelEntry(
         id=f"openai:{model}",
@@ -169,8 +170,9 @@ def _gpt(
     )
 
 
-# GPT-6.1 Terra and GPT-6 Luna call tools through the Responses API only (or, for Luna, without
-# reasoning): the platform uses Chat Completions with reasoning, so no "tools" here.
+# GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna call tools through the Responses API only (or, for
+# Luna, without reasoning): the platform uses Chat Completions with reasoning, so no "tools" here.
+# GPT-6.3 Astra: not documented, the same limit is assumed until a live test proves otherwise.
 _NO_TOOLS: Final[frozenset[Capability]] = frozenset({"streaming", "reasoning"})
 
 PLATFORM_CATALOG: Final[Catalog] = Catalog(
@@ -180,7 +182,7 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             provider="anthropic",
             model_name="claude-opus-5-5",
             display_name="Claude Opus 5.5",
-            description="Modèle le plus capable d'Anthropic, pour le raisonnement et les agents.",
+            description="Modèle d'Anthropic pour le raisonnement et les agents.",
             capabilities=frozenset({"tools", "streaming", "reasoning"}),
             context_window=1_000_000,
             max_output_tokens=128_000,
@@ -238,6 +240,16 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             reasoning="medium",
             # 3 requests at most on 429 / 5xx (default: 6, ~33 s); tasks.md, 2026-11-26.
             max_retries=3,
+            # Deprecated by Google, which routes its requests to another model (2026-12-22, T051).
+            retired=True,
+        ),
+        # First current entry of Google: the alias `gemini` of the evaluations names it.
+        # The price from 2027-01-01 (0.75 / 3.75 until then).
+        _gemini(
+            "gemini-3.8-flash",
+            "Gemini 3.8 Flash",
+            "Modèle rapide de Google, avec réflexion et appels d'outils.",
+            (1.50, 7.50),
         ),
         _gemini(
             "gemini-4-carbon",
@@ -261,13 +273,6 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             "gemini-helium",
             "Gemini Helium",
             "Modèle intermédiaire de Google.",
-            (1.50, 7.50),
-        ),
-        # The price from 2027-01-01 (0.75 / 3.75 until then).
-        _gemini(
-            "gemini-3.8-flash",
-            "Gemini 3.8 Flash",
-            "Modèle rapide de Google, avec réflexion et appels d'outils.",
             (1.50, 7.50),
         ),
         _gemini(
@@ -296,14 +301,16 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
         _gpt(
             "gpt-6.3-astra",
             "GPT-6.3 Astra",
-            "Modèle le plus capable d'OpenAI.",
+            "Modèle le plus capable d'OpenAI, sans appels d'outils dans Forge.",
             (8.0, 40.0),
+            _NO_TOOLS,
         ),
         _gpt(
             "gpt-6.2-sol",
             "GPT-6.2 Sol",
-            "Modèle équilibré d'OpenAI, avec appels d'outils.",
+            "Modèle équilibré d'OpenAI, sans appels d'outils dans Forge.",
             (2.0, 10.0),
+            _NO_TOOLS,
         ),
         _gpt(
             "gpt-6.1-terra",

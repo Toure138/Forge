@@ -138,7 +138,7 @@ Acteurs : ceux des specs 001, 004, 005 et 006 (Propriétaire, Admin, Membre, Inv
 
 ### E. Erreurs et journaux
 
-- **FR-22** : Une erreur de l'une des deux recherches DOIT faire échouer la recherche entière avec l'erreur habituelle (spec 004), journalisée à champs fermés. Il NE DOIT y avoir aucun repli silencieux sur une seule recherche. L'indisponibilité du service d'embeddings garde son comportement actuel (la recherche est refusée, spec 004) : la recherche par les mots exacts ne la remplace pas.
+- **FR-22** : Une erreur de l'une des deux recherches DOIT faire échouer la recherche entière avec l'erreur habituelle (spec 004), journalisée à champs fermés. Il NE DOIT y avoir aucun repli silencieux sur une seule recherche. L'indisponibilité du service d'embeddings garde son comportement actuel (la recherche est refusée, spec 004) : la recherche par les mots exacts ne la remplace pas. *Précision du 2026-12-22* : quand la seconde recherche de l'agent RAG échoue (spec 008), la première réponse est gardée et l'erreur est journalisée sans contenu ; aucune des deux recherches ne se replie sur un seul classement.
   *Pourquoi : un repli silencieux masquerait un index cassé et rendrait les mesures mensongères.*
 
 - **FR-23** : Le **journal d'usage** (spec 004, FR-67) DOIT ajouter, pour chaque exécution de l'agent RAG et chaque recherche directe, le nombre de passages fournis trouvés **par le sens seul**, **par les mots exacts seuls** et **par les deux**, comptés sur les seuls passages réellement fournis (après l'intersection Drive). Ces compteurs ont la même visibilité que les autres compteurs de FR-67 et NE DOIVENT contenir ni mot de la question, ni texte, ni nom.

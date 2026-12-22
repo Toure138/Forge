@@ -1,6 +1,6 @@
 # ADR-0008 : Recherche par les mots exacts : plein texte de Postgres, sans statistique de corpus, fusionné par les rangs
 
-- **Statut** : proposé (2026-12-18, avec le plan de la spec 007 ; à accepter par l'utilisateur à la revue de la 007, au vu de la campagne de niveau 2 qui le confirme ou l'infirme, FR-28)
+- **Statut** : accepté par l'utilisateur le 2026-12-22, à la revue de la 007 et au vu de la campagne de niveau 2 (T022) ; proposé le 2026-12-18
 - **Date** : 2026-12-18 ; **amendé le 2026-12-18** après la tâche T011 de la spec 007 (décision 6 de la spec : vérification Drive des candidats avant le classement final)
 - **Spec liée** : specs/007-recherche-hybride
 - **Précise** : ADR-0002, section 4 (ligne « Plein texte Postgres ou vecteurs creux bge-m3 : à trancher par la mesure ») et D9 (point 3 et « Conséquences »). Ne modifie pas l'ADR-0002, accepté. Précise l'ADR-0005 (décision 4, index HNSW) pour la recherche, sans retirer l'index.

@@ -37,6 +37,14 @@ Chaque tâche suit le TDD : écrire le test → le voir échouer → implémente
 - [ ] **T021** : campagne de niveau 3, **avec l'accord et le code de l'utilisateur**, puis relecture de l'échantillon — couvre AC-14
 - [ ] **T022** : `.\scripts\check.ps1` vert de bout en bout, puis `/spec-verify 008`
 
+## Phase 7 : Corrections de la revue (review.md, validées par l'utilisateur le 2026-12-22)
+À faire avant T021. La campagne est commune avec 007-T023.
+- [ ] **T023** `docs` : ADR du juge de fidélité, qui amende la décision 7 de l'ADR-0006. Il note aussi que, au niveau 3, le service d'embeddings reste allumé et que la mesure du modèle local avec les étapes est reportée (décision de l'utilisateur) (P1)
+- [ ] **T024** `backend` : un seul budget Drive par question, 20 fichiers et 3 secondes, partagé par les deux recherches — test : une question relancée ne dépasse pas la borne (P2, 007-I1)
+- [ ] **T025** `backend` : corriger le test d'AC-7 et vérifier par `embedder.queries` que chaque formulation interdite est cherchée, à la première et à la seconde recherche (P3)
+- [ ] **T026** `backend` : question de suite dans le test des journaux ; compteur `drive_passages` de la réponse affichée (P4, P5, 007-M3)
+- [ ] **T027** `docs` : agent à deux recherches et numéro de l'Agent Analyste dans `docs/architecture.md` (P10) ; P6 à P9 corrigés ou acceptés au Journal
+
 ## Journal
 Notes d'implémentation, écarts au plan, décisions prises en cours de route (avec date).
 

@@ -108,7 +108,27 @@ def test_platform_catalog_has_each_provider_and_opus_default() -> None:
             assert entry.cost.input_usd_per_mtok > 0 and entry.cost.output_usd_per_mtok > 0
         else:
             assert entry.cost is None
-        assert not entry.retired
+
+
+def test_retired_entries() -> None:
+    """T051, FR-5: Google deprecates Gemini 3.5 Flash and routes its requests to another model. The
+    platform would name a model that did not answer (FR-19, FR-29): the entry is retired."""
+    retired = {e.id for e in PLATFORM_CATALOG.entries if e.retired}
+    assert retired == {"google_genai:gemini-3.5-flash"}
+    providers = {e.provider for e in PLATFORM_CATALOG.entries if not e.retired}
+    assert providers == {"anthropic", "google_genai", "openai", "ollama"}  # FR-2 still holds
+
+
+def test_openai_models_without_reachable_tools() -> None:
+    """T050, FR-20: the platform calls OpenAI through Chat Completions. The GPT-6 models are not
+    declared with tool calls (Responses API only, or not proven for Astra), so that `assistant`
+    never proposes them. A live test comes before giving `tools` back."""
+    with_tools = {
+        e.model_name
+        for e in PLATFORM_CATALOG.entries
+        if e.provider == "openai" and "tools" in e.capabilities
+    }
+    assert with_tools == {"gpt-5.5"}
 
 
 def _status_cases() -> list[Any]:
@@ -265,7 +285,7 @@ def test_catalog_refuses_duplicate_ids() -> None:
 # comes from the provider's page alone. Remove a name once an update of the package knows it.
 WITHOUT_PROFILE = {"claude-opus-5-6", "claude-sonnet-5-6", "gemini-helium", "gpt-6.3-astra"}
 # Tool calls exist at the provider, but not with the API and the settings of the platform.
-TOOLS_NOT_REACHABLE = {"gpt-6.1-terra", "gpt-6-luna"}
+TOOLS_NOT_REACHABLE = {"gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"}
 
 HOSTED_CLASSES: dict[str, type[BaseChatModel]] = {
     "anthropic": ChatAnthropic,

@@ -136,6 +136,12 @@ Catalogue livré (FR-2). Les identifiants et capacités sont vérifiés dans les
 | `openai:gpt-5.5` | GPT-5.5 | outils, flux, réflexion | 1 050 000 | `reasoning_effort="medium"`, `use_responses_api=False`, `streaming=True` | température (refusée par les modèles de raisonnement GPT-5) | `openai` |
 | `ollama:qwen3:1.7b` | Qwen3 1.7B (local) | flux (**pas** outils : mesure T039 du 2026-11-27, l'appel d'outil n'est pas fait) | 16 384 | `num_ctx=16384`, `reasoning=False` (pas de balises `<think>` dans le texte) | aucun | `platform` |
 
+**Amendement du 2026-12-22** (commit `daf00f9`, puis T050 et T051). Le tableau ci-dessus décrit le catalogue d'origine ; `catalog.py` fait foi.
+
+- Quatorze entrées ajoutées, avec les mêmes réglages que celle de leur fournisseur, et la température refusée aussi pour Gemini : Claude Fable 5.2, Opus 5.6, Sonnet 5.6 et Haiku 5.5 ; Gemini 4 Carbon, 4 Neon, 4 Hydrogen, Helium, 3.8 Flash et 3.5 Flash-Lite ; GPT-6.3 Astra, 6.2 Sol, 6.1 Terra et 6 Luna.
+- Les quatre GPT-6 sont **sans outils** : OpenAI réserve les appels d'outils à son API Responses (à vérifier pour Astra).
+- `google_genai:gemini-3.5-flash` est **retiré** : Google le déprécie et envoie ses requêtes à un autre modèle.
+
 Règles :
 
 - **Fournisseur configuré** : `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENAI_API_KEY` non vides ; `OLLAMA_BASE_URL` non vide pour le modèle local.

@@ -308,11 +308,19 @@ Mêmes règles communes que la phase 2.
 
 - [ ] **T023** `évaluations` — **Porte 4 : campagne de niveau 3 sur Claude et le modèle local, plafond de 5 $** — **exige l'accord de l'utilisateur et le code qu'il transmet** — dernière tâche
   - Sous-agent : orchestrateur · Dépend de : T022 (et la décision de l'utilisateur de garder la recherche hybride) · Couvre : AC-29 ; FR-27 ; SC-1, SC-5
+  - **Amendé le 2026-12-22, décision de l'utilisateur** : une seule campagne sert à T023 et à 008-T021 (`--level 3 --policy raw-v1`, 5 $ au plus) ; la 007 se lit sur les réponses « sans les étapes ». Elle attend 008-T023 à T027 et T024 ci-dessous.
   - Exécution : `plan --level 3 --models <LLM_MODEL> ollama:qwen3:1.7b --cap 5` → **annonce entière** (questions, modèles, durée, mémoire, coût estimé, plafond) → **code transmis par l'utilisateur dans son propre message** → `run --level 3 … --confirm <code>` → `compare` avec la référence ; coût réel demandé à l'utilisateur (`cost`).
   - Tests (écrits juste avant le lancement) : `ev/test_committed_reports.py::test_level3_007_report_compared_with_noise` (rapport complet ; fuite et contrôles structurels à zéro ; écarts des métriques de réponse avec le bruit de référence à côté de chacun ; plafond respecté).
   - Suites : `spec.md` en `status: review` ; `/spec-verify 007` sur instruction de l'utilisateur ; l'ADR-0008 passe en « accepté » à la revue, au vu de T022.
   - Fichiers : `ev/reports/<campagne>/summary.{json,md}`, `ev/test_committed_reports.py`, `spec.md` (statut), Journal.
   - Fin : tests verts ; `check.ps1` vert ; commit demandé à l'utilisateur.
+
+## Phase 8 : Corrections de la revue (review.md, validées par l'utilisateur le 2026-12-22)
+
+La borne Drive par question (I1) et le compteur `drive_passages` (M3) sont corrigés par 008-T024 et 008-T026.
+
+- [ ] **T024** `évaluations` — Écrire `test_v3_baseline_matches_reference_on_common_questions`, annoncé par T006 (M2) — couvre AC-27
+- [x] **T025** `docs` — ADR-0008 accepté par l'utilisateur ; exception de la seconde recherche notée dans FR-22 (M1, M4)
 
 ---
 

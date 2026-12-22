@@ -40,7 +40,7 @@ CLASSES: dict[str, type[BaseChatModel]] = {
     "openai": ChatOpenAI,
     "ollama": ChatOllama,
 }
-ENTRIES = PLATFORM_CATALOG.entries
+ENTRIES = tuple(e for e in PLATFORM_CATALOG.entries if not e.retired)
 HOSTED = [e for e in ENTRIES if e.provider != "ollama"]
 
 

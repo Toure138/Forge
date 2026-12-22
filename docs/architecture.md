@@ -196,7 +196,7 @@ Les tokens produits par les sous-agents (namespaces imbriqués) ne sont pas diff
 
 ## Passerelle modèles et confidentialité (specs 003 et 004, ADR-0004)
 
-- **Catalogue** (`app/core/llm/catalog.py`) : un tuple immuable d'entrées versionné dans le code, `anthropic:claude-opus-5-5` (défaut de la plateforme, `LLM_MODEL`), les modèles actuels de Claude, Gemini et GPT (18 entrées au total, relevées le 2026-12-22 ; GPT-6.1 Terra et GPT-6 Luna sans appels d'outils, car OpenAI les réserve à son API Responses) et `ollama:qwen3:1.7b` (local, sans appels d'outils, donc non proposé à `assistant`, mais utilisable par `rag`, qui n'exige aucune capacité). Une entrée n'est jamais supprimée : on la retire (`retired=True`). Son état (`available`, `provider_not_configured`, `retired`) se calcule depuis `Settings`, sans appel réseau.
+- **Catalogue** (`app/core/llm/catalog.py`) : un tuple immuable d'entrées versionné dans le code, `anthropic:claude-opus-5-5` (défaut de la plateforme, `LLM_MODEL`), les modèles actuels de Claude, Gemini et GPT (18 entrées au total, relevées le 2026-12-22, dont Gemini 3.5 Flash, retirée ; les quatre GPT-6 sans appels d'outils, car OpenAI les réserve à son API Responses, ce qui reste à vérifier pour GPT-6.3 Astra) et `ollama:qwen3:1.7b` (local, sans appels d'outils, donc non proposé à `assistant`, mais utilisable par `rag`, qui n'exige aucune capacité). Une entrée n'est jamais supprimée : on la retire (`retired=True`). Son état (`available`, `provider_not_configured`, `retired`) se calcule depuis `Settings`, sans appel réseau.
 - **Construction** (`app/core/llm/factory.py`) : `get_chat_model(entry, settings)` est le seul constructeur et le seul module qui importe les paquets des fournisseurs. Il ne pose jamais `temperature`, `top_p`, `tool_choice` ni budget de réflexion.
 - **Règles de l'organisation** : `organizations.allowed_model_ids` (1 à 50), `default_model_id` (parmi les autorisés) et, depuis la 004, `confidential_model_ids` (sous-ensemble des autorisés, `CHECK`), sous le RLS existant. Une nouvelle organisation, comme une organisation migrée par la 0004, permet pour le confidentiel ses modèles autorisés dont les données restent sur la plateforme (`data_destination == "platform"`, les modèles `ollama:`). Le corps du `PUT` fait foi ; un modèle retiré des autorisés sort de la liste.
 - **Décision unique** (`app/services/model_gateway.py::decide`) : fonction pure, appelée seulement par les routes d'agents, avant toute création de conversation et tout appel au modèle. Elle combine les règles, le catalogue, la configuration, les capacités exigées par l'agent, le choix de l'utilisateur, le modèle déjà fixé sur la conversation et, depuis la 004, `confidential: bool`. La route calcule ce booléen à partir des **seuls niveaux** des bases lisibles du périmètre : une base confidentielle suffit (le niveau le plus strict décide). Elle ne reçoit aucun contenu, donc un message ou un document ne peut changer ni de modèle ni de périmètre. Jamais de repli silencieux sur un autre modèle, y compris quand le niveau d'une base change pendant une conversation (409 `conversation_model_not_confidential`).
@@ -319,7 +319,8 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Recherche hybride (vecteurs et mots exacts) | D8, D9 | 007 | **en cours (007)** |
 | Reranking | D9 | 010 (juste après la 007) | Option locale. Validation réelle interrompue au contrôle de fidélité Drive. [Résultats](../specs/010-reranking/review.md) |
 | Contextualisation des passages | D9 | 011 (juste après la 010) | **en cours (011)** : code et niveau 1 faits, désactivée par défaut ; campagne réelle et décision à venir |
-| Agent RAG (graphe fixe) et Agent Analyste (deepagents) | D10 | 008 | à faire |
+| Agent RAG robuste (graphe fixe) | D10 | 008 | en cours : code livré, campagne à faire |
+| Agent Analyste (deepagents) | D10 | 012 | à faire |
 | Agents en configuration, partage, accès partiel, audit | D12 | 009 | à faire |
 | Accès de support de l'opérateur, suppression d'organisation | D3 | à définir | à faire |
 | Déploiement GCP | D14 | 010 | à faire |
@@ -340,7 +341,8 @@ Ce tableau dit ce qui sera remplacé dans l'existant, et quand, pour que personn
 | Deux niveaux de confidentialité (`standard`, `confidential`) et une seule liste de modèles permis pour le confidentiel | Niveaux et règles plus fins si une spec le demande | à définir |
 | ~~Le dépôt est le seul moyen d'alimenter une base~~ | Connecteur Drive, synchro quotidienne, intersection des droits | 006 : en cours |
 | Recherche dense seule (pgvector, HNSW), découpage structuré sans contextualisation | Recherche hybride, reranking, contextualisation | 007, 010, 011 |
-| Agent `rag` v1 : graphe fixe, une recherche par question | Agent RAG robuste et Agent Analyste (deepagents) | 008 |
+| ~~Agent `rag` v1 : une recherche par question~~ | Graphe fixe, avec une seconde recherche au plus après un « non trouvé » | 008 : en cours |
+| Pas d'agent autonome sur les documents | Agent Analyste (deepagents) | 012 |
 | `AGENTS` : dictionnaire Python codé en dur | Types d'agents dans le code + agents configurés en base par les utilisateurs | 009 |
 | Invité sans aucun accès aux agents ni aux bases | Accès aux agents partagés avec lui | 009 |
 | Originaux sur le disque local (`data/originals/`, `OriginalStore`) | Cloud Storage, par le seul module de stockage | 010 |

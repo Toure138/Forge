@@ -419,6 +419,21 @@ Aucune nouvelle dépendance frontend. Toutes les tâches suivent `frontend/CLAUD
 
 - [x] **Fin de phase 8** : `.\scripts\check.ps1` vert ; branche fusionnée dans `feat/004-bases-de-connaissances`.
 
+## Phase 9 : Corrections de la revue du 2026-12-22 (review.md, validées par l'utilisateur le 2026-12-22)
+
+- [x] **T050** `backend` — Outils retirés à GPT-6.2 Sol et GPT-6.3 Astra (P1)
+  - Sous-agent : orchestrateur · Dépend de : — · Couvre : FR-1, FR-16, FR-20, AC-23
+  - OpenAI réserve les appels d'outils de Sol à son API Responses ; pour Astra, rien ne prouve le contraire. Forge utilise Chat Completions : les deux entrées perdent `tools` et ne sont plus proposées à `assistant`. `tools` ne revient qu'après un test `live` réussi.
+  - Tests d'abord : `tests/llm/test_catalog.py::test_openai_models_without_reachable_tools`.
+- [x] **T051** `backend` — Gemini 3.5 Flash retiré du catalogue (P2)
+  - Sous-agent : orchestrateur · Dépend de : — · Couvre : FR-5, FR-19, FR-24
+  - Google déprécie ce modèle et envoie ses requêtes à un autre : `retired=True`. L'alias `gemini` des évaluations désigne Gemini 3.8 Flash.
+  - Tests d'abord : `tests/llm/test_catalog.py::test_retired_entries`, `tests/evaluations/test_execution.py::test_gemini_alias_is_the_current_flash_model`.
+- [x] **T052** `docs` — Ajout des modèles tracé, descriptions et seuils de prix (P3 à P7)
+  - Sous-agent : orchestrateur · Dépend de : T050, T051 · Couvre : définition de « terminé »
+  - `plan.md`, `docs/architecture.md`, `docs/backend/modeles.md`, description de Claude Opus 5.5. Décision de l'utilisateur (P3) : un test `live` payant seulement pour les modèles à outils que l'on compte autoriser.
+- [x] **Fin de phase 9** : `.\scripts\check.ps1` vert.
+
 ---
 
 ## Chemin critique
@@ -689,3 +704,9 @@ Comme le prévoit la fin de T001 : dépendances annulées (`git checkout -- pypr
   - **AC-42** : `test_invalid_key_gives_unavailable_without_leak[anthropic]` vert (0,53 s) ; le journal serveur donne `model_error category=authentication`, donc bien la clé invalide et non une panne de base.
   - **Modèle local** : `test_model_answers_simple_question[ollama:qwen3:1.7b]` vert lors de T039 (2026-11-27), non relancé. Cas `google_genai` et `openai`, facultatifs : non lancés. Coût : trois appels courts au plus, tokens non relevés.
   - **Fin de phase 7** : `check.ps1` et `RUN_INFRA=1` verts le 2026-12-10 (004-T079 et T080), cas `live` exigés verts. La spec reste en `review` jusqu'à la mise à jour de `review.md`.
+- 2026-12-22 : **T050, T051, T052 et « Fin de phase 9 » terminées et cochées** (orchestrateur, corrections validées par l'utilisateur).
+  - **Ajout du commit `daf00f9`, tracé après coup** : quatorze modèles de Claude, Gemini et GPT, prix et limites relevés le 2026-12-22 sur les pages des fournisseurs. Liste dans `plan.md`, amendement du 2026-12-22.
+  - **T050, T051** : trois tests vus rouges avant le code (`test_openai_models_without_reachable_tools`, `test_retired_entries`, `test_gemini_alias_is_the_current_flash_model`). GPT-6.3 Astra perd `tools` par prudence : sa limite n'est pas documentée. Les tests de campagne qui ont besoin d'un prix inconnu utilisent un catalogue de test où Gemini 3.5 Flash n'est pas retiré.
+  - **Effet visible** : une organisation qui autorise Gemini 3.5 Flash verra l'anomalie de FR-24 et devra choisir un autre modèle.
+  - **Décision (P3)** : un test `live` payant seulement pour les modèles à outils que l'on compte autoriser. Aucun lancé ce jour.
+  - **Vérification** : `scripts/check.ps1` → **ALL CHECKS PASSED** (pytest 3859 réussis, 54 sautés en 30 min 46 ; vitest 509 réussis).

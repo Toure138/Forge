@@ -37,6 +37,15 @@ Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour l
 - [ ] **T020** `évaluations` — Après accord distinct et réception du code de confirmation, mesurer la mise au point puis le contrôle en niveau 2 sur `forge_eval` avec le témoin hybride de la 007. Figer la recette avant le contrôle. **Preuves** — rapport des deux états d'indexation, des rangs, des autorisations, des seuils et des ressources. **Dépend de T018 et de l'accord de campagne. AC-5, AC-7, AC-8**.
 - [ ] **T021** `docs` — Rédiger la revue finale, comparer les résultats aux seuils et soumettre l'activation à décision. **Preuves** — `review.md`, suivi et ADR mis à jour avec les mesures et la décision utilisateur. **Dépend de T019, T020. AC-7, AC-8**.
 
+## Phase 5 — Corrections de la revue (review.md, validées par l'utilisateur le 2026-12-22)
+
+T023 et T024 précèdent T020, avec un niveau 1 complet rejoué en `context-v1`. Après un renommage Drive, la reprise reste lancée par l'opérateur (décision de l'utilisateur).
+
+- [ ] **T022** `backend` — Traiter `DriveError` pendant une reprise comme pendant une ingestion de contenu : branchement retardé, tentative non comptée. **Test** — Google en panne puis rétabli (P1).
+- [ ] **T023** `évaluations` — Refuser un témoin ou une variante interrompus, un modèle, un lecteur ou un découpage différents, et un témoin dont les rangs s'écartent de la 007. Ajouter les groupes catégorie et partie (P2, P3).
+- [ ] **T024** `évaluations` — Mesurer les latences dans les mêmes conditions, index alternés et recherches répétées. Préciser ce que couvre le pic mémoire, compter les contextes omis et corriger l'annonce (P4, P5, P7).
+- [ ] **T025** `backend` — Tester l'ouverture d'une citation après une reprise, puis après un renommage Drive suivi d'une reprise (P6).
+
 ## Récapitulatif des preuves
 
 | Critère | Tâches principales |

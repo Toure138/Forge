@@ -37,6 +37,8 @@ PROVIDER_ENV = (
     "OPENAI_BASE_URL",
 )
 QUESTION = {"messages": [{"role": "user", "content": "Quelle heure est-il ?"}]}
+# A retired entry is never built (`get_chat_model` refuses it).
+ENTRIES = tuple(e for e in PLATFORM_CATALOG.entries if not e.retired)
 PROVIDERS: tuple[Provider, ...] = ("anthropic", "google_genai", "openai", "ollama")
 
 
@@ -64,7 +66,7 @@ def _settings(base_url: str) -> Settings:
 
 
 def _entry(provider: str) -> ModelEntry:
-    return next(e for e in PLATFORM_CATALOG.entries if e.provider == provider)
+    return next(e for e in ENTRIES if e.provider == provider)
 
 
 async def _run(entry: ModelEntry, base_url: str, mode: str) -> BaseException:
@@ -163,7 +165,7 @@ async def test_opus_request_has_no_refused_setting(server: FakeProviderServer, m
 
 
 @pytest.mark.parametrize("mode", ["invoke", "stream"])
-@pytest.mark.parametrize("entry", PLATFORM_CATALOG.entries, ids=lambda e: e.id)
+@pytest.mark.parametrize("entry", ENTRIES, ids=lambda e: e.id)
 async def test_prepared_request_has_no_refused_setting(
     server: FakeProviderServer, entry: ModelEntry, mode: str
 ) -> None:
