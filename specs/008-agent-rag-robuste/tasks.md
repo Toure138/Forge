@@ -39,7 +39,7 @@ Chaque tâche suit le TDD : écrire le test → le voir échouer → implémente
 
 ## Phase 7 : Corrections de la revue (review.md, validées par l'utilisateur le 2026-12-22)
 À faire avant T021. La campagne est commune avec 007-T023.
-- [ ] **T023** `docs` : ADR du juge de fidélité, qui amende la décision 7 de l'ADR-0006. Il note aussi que, au niveau 3, le service d'embeddings reste allumé et que la mesure du modèle local avec les étapes est reportée (décision de l'utilisateur) (P1)
+- [x] **T023** `docs` : ADR du juge de fidélité, qui amende la décision 7 de l'ADR-0006. Il note aussi que, au niveau 3, le service d'embeddings reste allumé et que la mesure du modèle local avec les étapes est reportée (décision de l'utilisateur) (P1)
 - [x] **T024** `backend` : un seul budget Drive par question, 20 fichiers et 3 secondes, partagé par les deux recherches — test : une question relancée ne dépasse pas la borne (P2, 007-I1)
 - [x] **T025** `backend` : corriger le test d'AC-7 et vérifier par `embedder.queries` que chaque formulation interdite est cherchée, à la première et à la seconde recherche (P3)
 - [x] **T026** `backend` : question de suite dans le test des journaux ; compteur `drive_passages` de la réponse affichée (P4, P5, 007-M3)
@@ -69,3 +69,4 @@ Notes d'implémentation, écarts au plan, décisions prises en cours de route (a
   - **P7 accepté** : les étapes affichent chaque texte cherché. Dire laquelle des deux recherches a donné la réponse gardée demanderait une évolution de l'interface.
   - **P9 accepté** : juger aussi les réponses sans les étapes ferait dépasser le plafond de 5 $ (annonce déjà à 4,98 $ au plus). La durée « sans » d'une question relancée reste non mesurée ; le rapport le dit maintenant.
   - **Vérification du lot 008-T027, 011-T023 et T024** : mêmes contrôles que `check.ps1`, en parts parallèles (`check.ps1` lui-même non relancé). Backend : 3 876 réussis, 54 sautés ; interface : 509 réussis ; ruff, mypy, oxlint et tsc verts.
+- **22 décembre 2026 — T023** : l'utilisateur accepte l'ADR-0011 (juge Claude Opus 5.5, 20 affirmations relues par campagne). Les corrections de la revue sont terminées ; restent T021 (campagne, avec son accord et son code) et T022.
