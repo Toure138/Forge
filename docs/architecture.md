@@ -316,10 +316,10 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | RAG v1 avec citations | D9, D10 | 004 | **fait (004)** : recherche dense seule, découpage structuré |
 | Évaluations, tests de fuite et d'injection | D13 | 005 | **fait (005)** : outil de test hors plateforme (ADR-0006), référence enregistrée le 2026-12-16 |
 | Connecteur Drive, synchro quotidienne, intersection des droits | D4, D6 | 006 | **en cours (006)** : code et tests avec un faux Google faits ; essai avec le vrai Google et revue à faire |
-| Recherche hybride (vecteurs et mots exacts) | D8, D9 | 007 | **en cours (007)** |
-| Reranking | D9 | 010 (juste après la 007) | Option locale. Validation réelle interrompue au contrôle de fidélité Drive. [Résultats](../specs/010-reranking/review.md) |
-| Contextualisation des passages | D9 | 011 (juste après la 010) | **en cours (011)** : code et niveau 1 faits, désactivée par défaut ; campagne réelle et décision à venir |
-| Agent RAG robuste (graphe fixe) | D10 | 008 | en cours : code livré, campagne à faire |
+| Recherche hybride (vecteurs et mots exacts) | D8, D9 | 007 | close (22 décembre 2026) : active ; effet sur les réponses d'un vrai modèle non mesuré |
+| Reranking | D9 | 010 (juste après la 007) | close (22 décembre 2026) : option locale, désactivée par défaut, trop lente sur le poste de mesure. [Résultats](../specs/010-reranking/review.md) |
+| Contextualisation des passages | D9 | 011 (juste après la 010) | close (22 décembre 2026) : code et niveau 1 faits, désactivée par défaut ; gain non mesuré, sans campagne réelle |
+| Agent RAG robuste (graphe fixe) | D10 | 008 | close (22 décembre 2026) : active ; gain sur les réponses réelles non mesuré |
 | Agent Analyste (deepagents) | D10 | 012 | à faire |
 | Agents en configuration, partage, accès partiel, audit | D12 | 009 | à faire |
 | Accès de support de l'opérateur, suppression d'organisation | D3 | à définir | à faire |

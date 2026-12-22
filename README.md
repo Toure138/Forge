@@ -68,7 +68,7 @@ uv run python -m app.ingestion.search_backfill status
 
 ### Contexte des passages dans la recherche par le sens (facultatif)
 
-Par défaut (`EMBEDDING_INPUT_POLICY=raw-v1`), le vecteur d'un passage est calculé sur son seul texte. Avec `context-v1`, le worker place devant ce texte le nom du document et ses titres, pour mieux retrouver un passage qui n'a de sens que dans sa section. **Le gain n'est pas encore mesuré avec les vrais modèles** (spec 011, campagne à venir) : garde `raw-v1` d'ici là.
+Par défaut (`EMBEDDING_INPUT_POLICY=raw-v1`), le vecteur d'un passage est calculé sur son seul texte. Avec `context-v1`, le worker place devant ce texte le nom du document et ses titres, pour mieux retrouver un passage qui n'a de sens que dans sa section. **Le gain n'a pas été mesuré avec les vrais modèles** (spec 011, close sans campagne) : garde `raw-v1` tant qu'aucune mesure ne le prouve.
 
 Pour changer de politique :
 

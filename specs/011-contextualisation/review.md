@@ -1,5 +1,7 @@
 # Revue : spec 011
 
+> **Clôture, 22 décembre 2026.** Décision de l'utilisateur : clore la spec sans campagne réelle, `raw-v1` restant la valeur par défaut. Les corrections T022 à T025 sont faites. AC-7 et AC-8 : satisfaits en partie, faute de mesure réelle ; les lignes « à mesurer » le restent. Le verdict ci-dessous date d'avant ces corrections, et aucune nouvelle revue n'a été faite.
+
 Date : 2026-12-22 · Commit `b08e28c` (`feat/011-contextualisation`) · `check.ps1` : vert (pytest 3863 réussis, 55 sautés ; vitest 509 réussis ; ruff, mypy, oxlint et tsc verts), résultat transmis par la session principale et non relancé pendant cette revue · Verdict : **CHANGEMENTS REQUIS**
 
 Revue avant campagne : T020 (campagne de niveau 2) et T021 (bilan et activation) restent ouvertes. Aucune mesure réelle n'existe encore, et [une section](#mesures-de-la-campagne-t020) leur est réservée.

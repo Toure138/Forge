@@ -1,6 +1,6 @@
 # Tâches de la spec 011 — Contextualisation des passages
 
-**État** — plan et découpage validés le 22 décembre 2026. Implémentation en cours. [Spec](spec.md) · [Plan](plan.md) · [ADR-0010](../../docs/adr/0010-contextualisation-locale-des-passages.md)
+**État** — plan et découpage validés le 22 décembre 2026. Spec close le même jour sans campagne réelle, par décision de l'utilisateur. [Spec](spec.md) · [Plan](plan.md) · [ADR-0010](../../docs/adr/0010-contextualisation-locale-des-passages.md)
 
 Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour la raison attendue, puis consigner sa réussite après l'implémentation. Utiliser des modèles factices dans la suite ordinaire. Les suites qui écrivent dans `forge_test` s'exécutent successivement.
 
@@ -34,8 +34,8 @@ Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour l
 ## Phase 4 — Exploitation et mesure sur accord
 
 - [x] **T019** `docs` — Documenter la configuration initiale, les commandes de progression et de reprise, le retour à `raw-v1` et l'incidence sur les citations. Mettre à jour le guide, l'architecture et les consignes backend. **Preuve** — parcours opérateur reproduit avec le worker et les embeddings factices. **Dépend de T008, T010, T012, T018. AC-6, AC-8**.
-- [ ] **T020** `évaluations` — Après accord distinct et réception du code de confirmation, mesurer la mise au point puis le contrôle en niveau 2 sur `forge_eval` avec le témoin hybride de la 007. Figer la recette avant le contrôle. **Preuves** — rapport des deux états d'indexation, des rangs, des autorisations, des seuils et des ressources. **Dépend de T018 et de l'accord de campagne. AC-5, AC-7, AC-8**.
-- [ ] **T021** `docs` — Rédiger la revue finale, comparer les résultats aux seuils et soumettre l'activation à décision. **Preuves** — `review.md`, suivi et ADR mis à jour avec les mesures et la décision utilisateur. **Dépend de T019, T020. AC-7, AC-8**.
+- **T020** `évaluations` — **Abandonnée (décision de l'utilisateur, 22 décembre 2026)**, non réalisée. Prévu : Après accord distinct et réception du code de confirmation, mesurer la mise au point puis le contrôle en niveau 2 sur `forge_eval` avec le témoin hybride de la 007. Figer la recette avant le contrôle. **Preuves** — rapport des deux états d'indexation, des rangs, des autorisations, des seuils et des ressources. **Dépend de T018 et de l'accord de campagne. AC-5, AC-7, AC-8**.
+- **T021** `docs` — **Close par décision de l'utilisateur (22 décembre 2026)**, sans mesures ni nouvelle revue : `raw-v1` reste par défaut. Prévu : Rédiger la revue finale, comparer les résultats aux seuils et soumettre l'activation à décision. **Preuves** — `review.md`, suivi et ADR mis à jour avec les mesures et la décision utilisateur. **Dépend de T019, T020. AC-7, AC-8**.
 
 ## Phase 5 — Corrections de la revue (review.md, validées par l'utilisateur le 2026-12-22)
 
@@ -135,3 +135,4 @@ T023 et T024 précèdent T020, avec un niveau 1 complet rejoué en `context-v1`.
   - Niveau 1 complet rejoué en `context-v1` après la fusion de la 008 (P10) : réussi, 65 questions sur 65, 228 couples de fuite sans trouvaille, 23 contrôles d'injection sans échec.
   - Restent acceptés : P8 (garder le résumé de la première campagne complète, ou vider le cache), P9 (le niveau 2 affiche les deux parties) et P11 (un contexte raccourci n'est pas compté).
   - **Vérification du lot 008-T027, 011-T023 et T024** : mêmes contrôles que `check.ps1`, en parts parallèles (`check.ps1` lui-même non relancé). Backend : 3 876 réussis, 54 sautés ; interface : 509 réussis ; ruff, mypy, oxlint et tsc verts.
+- **Clôture, 22 décembre 2026** (décision de l'utilisateur) : T020 est abandonnée ; aucune campagne réelle n'a été lancée. Non prouvés : le gain de `context-v1` avec le vrai modèle (décision 3), et la partie réelle d'AC-7 et d'AC-8 (rangs, durée de reprise, ressources, latences). L'ADR-0010 reste proposé. Aucune nouvelle revue n'a été faite après les corrections T022 à T025. L'outil est prêt : une campagne reste possible plus tard, avec de nouvelles annonces et de nouveaux codes.
