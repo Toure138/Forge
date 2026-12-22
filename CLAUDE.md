@@ -10,7 +10,7 @@ L'utilisateur pilote, Claude exécute. On travaille en **Spec-Driven Development
 - [docs/architecture.md](docs/architecture.md) : vue d'ensemble et flux de données.
 - [docs/adr/](docs/adr/) : décisions d'architecture déjà prises. Ne pas les remettre en cause sans un nouvel ADR.
 - [specs/](specs/) : une spec par fonctionnalité (`NNN-slug/spec.md`, `plan.md`, `tasks.md`).
-- [backend/CLAUDE.md](backend/CLAUDE.md) et [frontend/CLAUDE.md](frontend/CLAUDE.md) : conventions par couche.
+- [backend/CLAUDE.md](backend/CLAUDE.md) et [frontend/CLAUDE.md](frontend/CLAUDE.md) : conventions par couche, avec leurs détails dans [docs/backend/](docs/backend/) et [docs/frontend/](docs/frontend/).
 
 ## Workflow SDD
 
@@ -42,42 +42,12 @@ Règles de passage :
 ## Commandes
 
 ```powershell
-.\scripts\dev.ps1                 # base Docker + rôles + migrations + 4 fenêtres : backend :8000, frontend :5173, service d'embeddings, worker
+.\scripts\dev.ps1                 # base Docker, migrations, API :8000, interface :5173, service d'embeddings, worker
 .\scripts\check.ps1               # TOUTES les vérifications (exige Docker ; à lancer avant de dire « fini »)
-.\scripts\db-reset.ps1            # détruit et recrée la base locale (confirmation)
-docker compose up -d db           # base Postgres seule
-docker compose --profile local-llm up -d ollama   # modèle local optionnel (voir README ; jamais chargé pendant une indexation)
-
-# Backend (dans backend/)
-uv run uvicorn app.main:app --reload --port 8000 --loop app.core.aio:selector_loop_factory   # --loop obligatoire sous Windows
-uv run python -m app.ingestion.embedding_service   # service d'embeddings : seul processus qui charge bge-m3
-uv run python -m app.ingestion.worker              # worker d'ingestion (rôle forge_worker)
-uv run python -m app.ingestion.search_backfill status  # avancement du rattrapage des mots exacts (rôle forge_worker)
-uv run python -m app.ingestion.local_models check  # modèles locaux (data/models/) ; `download` : ≈ 2,9 Go, accord de l'utilisateur
-uv run alembic upgrade head       # migrations
-uv run pytest                     # tests unitaires et d'API (faux modèles, FakeReader, FakeEmbedder, faux Google, base Docker, gratuits)
-$env:RUN_INFRA=1; uv run pytest -m infra   # tests d'infrastructure (Docker réel, projet séparé)
-$env:RUN_MODELS=1; uv run pytest -m models # vrais Docling, OCR et bge-m3 (minutes, Go de RAM, aucun modèle Ollama chargé ; accord de l'utilisateur)
-$env:RUN_LIVE=1; uv run pytest -m live     # tests contre les vrais fournisseurs configurés (payants ; RUN_MODELS=1 aussi pour tests/live/test_rag_live.py)
-$env:RUN_LIVE=1; $env:RUN_MODELS=1; uv run pytest -m live -s tests/live/test_drive_live.py   # vrai Google Drive, guidé (README ; accord de l'utilisateur)
-uv run ruff format . ; uv run ruff check --fix . ; uv run mypy
-$env:LANGGRAPH_CLI_NO_ANALYTICS="1"; $env:LANGGRAPH_NO_VERSION_CHECK="true"; uv run langgraph dev   # LangGraph Studio, sans statistique ni appel à pypi.org
-uv add <pkg>                      # jamais pip install
-
-# Évaluations du RAG (dans backend/ ; spec 005, ADR-0006)
-uv run python -m tests.evaluations check             # cohérence du jeu (version, effectifs, erreurs nommées)
-uv run python -m tests.evaluations run --level 1     # campagne gratuite (faux modèles, forge_test) : aussi dans check.ps1
-uv run python -m tests.evaluations plan --level 2|3 [--models …] [--cap 5] [--reference 1|2]   # annonce + code de confirmation
-uv run python -m tests.evaluations run --level 2|3 … --confirm <code donné par l'utilisateur>   # campagne réelle (forge_eval)
-uv run python -m tests.evaluations show|review|reference|compare|cost …   # détail, relecture, référence, comparaison, coût réel
-uv run python -m tests.evaluations clean [--cache]   # vide forge_eval (et le cache des lectures et vecteurs)
-uv run python -m tests.evaluations dataset publish   # publie la version du jeu (après relecture de l'utilisateur)
-uv run python -m tests.evaluations export-fixtures   # réponses obéissantes pour le test de l'interface
-
-# Frontend (dans frontend/)
-pnpm dev | pnpm test | pnpm lint | pnpm build
-pnpm add <pkg>                    # jamais npm ou yarn
+.\scripts\db-reset.ps1            # détruit la base locale : seulement à la demande de l'utilisateur
 ```
+
+Backend : `uv` seulement (`uv add`, `uv run`). Frontend : `pnpm` seulement. Tout le reste (worker, rattrapages, modèles locaux, tests `infra`, `models` et `live`, évaluations, LangGraph Studio) est dans [docs/commandes.md](docs/commandes.md).
 
 ## Définition de « terminé »
 
@@ -92,26 +62,22 @@ Ne déclare jamais une tâche terminée sans avoir lancé les vérifications. Si
 
 ## Conventions transverses
 
+Le détail est dans [docs/conventions.md](docs/conventions.md) : lis la partie concernée avant de toucher aux modèles, aux bases de connaissances, à Drive, à la recherche ou aux évaluations.
+
 - **Langue** : specs, docs et échanges en français. Code, identifiants, commentaires et messages de commit en anglais.
 - **Commits** : Conventional Commits avec la référence de la spec, par exemple `feat(agents): add web search tool [spec-003]`. Un commit par tâche ou par phase. Ne commite que sur demande de l'utilisateur.
 - **Branches** : `feat/NNN-slug` par spec.
-- **Contrat API** : les schémas Pydantic (`backend/app/schemas/`) font foi. Les types TS (`frontend/src/lib/api.ts`) les reflètent. Toute modification de l'un impose la mise à jour de l'autre dans la même tâche.
-- **Secrets** : uniquement dans `.env`, qui n'est pas versionné. Ajoute toute nouvelle variable à `.env.example`.
-- **Sécurité multi-organisations** (constitution X à XII, ADR-0003) : toute route déclare une permission (`require("perm")`), jamais un test de rôle ; toute table d'organisation porte `organization_id` avec RLS forcé dans la même migration ; une ressource d'une autre organisation répond comme une ressource inexistante. Détails dans [backend/CLAUDE.md](backend/CLAUDE.md).
-- **LLM** (spec 003, ADR-0004) : un modèle se construit toujours via `app.core.llm.get_chat_model(entry, settings)`, à partir d'une entrée du catalogue (`app/core/llm/catalog.py` : Claude, Gemini, OpenAI, local Ollama). Seul `app/core/llm/` importe les paquets des fournisseurs. Ajouter un modèle = une entrée de catalogue, jamais supprimée ensuite (`retired=True`). Le modèle d'une exécution est choisi par `model_gateway.decide()` selon les règles de l'organisation. `LLM_MODEL` est l'identifiant d'une entrée du catalogue, le défaut de la plateforme (`anthropic:claude-opus-5-5`), et `LLM_EFFORT` règle l'effort des modèles Claude. Avec Claude Opus 5.5, ne passe pas `temperature`, `budget_tokens`, `thinking: disabled` ni un `tool_choice` forcé (`any` ou `tool`) : l'API les rejette en 400. Pour une sortie structurée, utilise `response_format` ou des outils en `auto`.
-- **Bases de connaissances** (spec 004, ADR-0005) :
-  - **Permissions de base** : une route d'une base déclare `require_kb("kb:read" | "kb:write" | "kb:manage")` (rôles de base Propriétaire de base, Éditeur, Lecteur, nommés seulement dans `app/core/authz.py`) ; une route à plusieurs bases vérifie chacune par `knowledge_bases.require_readable`. L'admin d'organisation gère sans lire : `knowledge_bases:administer` ne donne jamais la lecture d'une base dont on n'est pas membre. Une base invisible ou d'une autre organisation répond 404, identique à une base inexistante.
-  - **Filtrage avant le modèle** : la recherche filtre l'appartenance aux bases **dans la requête SQL**, avant tout passage donné au modèle ; `decide()` reçoit la confidentialité calculée sur les seuls niveaux des bases lisibles ; l'agent `rag` n'a aucun outil et traite tout texte de document comme une donnée délimitée.
-  - **Texte brut** : l'interface affiche réponses, passages et noms en texte React, jamais en HTML, jamais en image ni en lien construits depuis le serveur. Aucun journal ne contient de nom de document, de passage, de question ni de réponse.
-  - **Modèles locaux** : seul le service d'embeddings charge bge-m3 ; l'API et le worker n'importent jamais `torch` ni `sentence_transformers`. Les tests injectent `FakeReader` et `FakeEmbedder`. Aucun téléchargement de modèle sans l'accord de l'utilisateur.
-- **Connecteur Drive** (spec 006, ADR-0007) :
-  - **Un seul paquet** : seul `backend/app/drive/` parle à Google Drive (la connexion à Forge reste dans `app/auth/google.py`). Aucun appel à Google pendant une transaction.
-  - **Intersection** : un document Drive exige les droits sur la base **et** les droits Drive : filtre dans la requête SQL, puis vérification en direct avec le jeton de **la personne qui lit**, jamais celui du titulaire du dossier. Refus, erreur, retard ou doute excluent. Tout nouveau chemin de lecture passe par `app/services/drive_access.py`.
-  - **Non-révélation** : rien ne dit à une personne qu'un document est exclu pour elle, et aucune vue d'organisation (journal compris) ne montre la connexion Drive de quelqu'un.
-  - **Vrai Google** : les tests utilisent le faux Google et le faux Drive. Aucun test `live` Drive sans l'accord de l'utilisateur pour ce lancement ; Claude ne fait aucune action dans la console Google, ni sur les comptes, ni dans `.env`.
-- **Recherche hybride** (spec 007, ADR-0008) : le sens et les mots exacts partent du même ensemble de passages admissibles. Les accès Drive des fichiers candidats sont vérifiés avec la connexion de la personne avant la fusion finale. La question est passée comme texte paramétré. Le rattrapage de la migration 0008 tourne par lots dans le worker, après le contenu et Drive. Son état est réservé à l'opérateur via la commande `search_backfill status`.
-- **Évaluations du RAG** (spec 005, ADR-0006) : un outil de test (`backend/tests/evaluations/`), jamais une fonction de la plateforme (aucune route, table, écran ni dépendance).
-  - **Niveaux** : le niveau 1 (faux modèles, sans réseau) tourne dans `check.ps1`. Les niveaux 2 (vrais lecteur et bge-m3) et 3 (vrais modèles de conversation, payant) ne sont **jamais** lancés par `pytest`, par `check.ps1` ni de la propre initiative de l'agent ; ils tournent sur la base dédiée `forge_eval`, jamais sur `forge`.
-  - **Accord** : `plan` affiche l'annonce (questions, modèles, durée, mémoire, coût, plafond) et un code de confirmation. **L'agent ne fournit jamais lui-même ce code** : il montre l'annonce entière et attend que l'utilisateur transmette le code dans son propre message, campagne par campagne. Une clé de fournisseur configurée ne vaut jamais accord.
-  - **Poste** : au moins 4 Gio libres avant une indexation réelle ; aucun modèle Ollama chargé pendant l'indexation ; plafond de 5 $ par campagne, sauf plafond fixé par l'utilisateur.
-  - **Rapports** : le résumé (sans aucun texte de passage, de question ni de réponse) est versionné dans `backend/tests/evaluations/reports/` ; le détail reste dans `data/evaluations/`, jamais versionné.
+- **Contrat API** : les schémas Pydantic (`backend/app/schemas/`) font foi. Toute modification impose celle de `frontend/src/lib/api.ts` dans la même tâche, et inversement.
+- **Secrets** : uniquement dans `.env`, non versionné. Ajoute toute nouvelle variable à `.env.example`. Claude ne modifie jamais `.env`.
+- **Multi-organisations** : toute route déclare une permission, jamais un test de rôle ; toute table d'organisation porte `organization_id` avec RLS forcé dans la même migration ; une ressource d'une autre organisation répond comme une ressource inexistante.
+- **Filtrage avant le modèle** : les droits sur les bases se filtrent dans la requête SQL. L'agent `rag` n'a aucun outil, et tout texte de document est une donnée, jamais une instruction.
+- **Aucun contenu dans les journaux** : ni nom de document, ni passage, ni question, ni réponse. L'interface affiche du texte React, jamais du HTML.
+- **LLM** : un modèle se construit toujours par `app.core.llm.get_chat_model(entry, settings)`. Une entrée du catalogue n'est jamais supprimée (`retired=True`). Avec Claude Opus 5.5, jamais de `temperature`, `budget_tokens`, `thinking: disabled` ni de `tool_choice` forcé.
+- **Drive** : seul `backend/app/drive/` parle à Google Drive. Un document exige les droits sur la base **et** ceux, vérifiés en direct, de la personne qui lit ; le doute exclut, et rien ne le révèle.
+
+## Accords de l'utilisateur (jamais d'initiative de l'agent)
+
+- **Évaluations de niveau 2 et 3** : jamais lancées par `pytest`, `check.ps1` ni par l'agent seul. `plan` affiche l'annonce et un code. **L'agent ne fournit jamais lui-même ce code** : il montre l'annonce entière et attend que l'utilisateur le transmette dans son propre message, campagne par campagne. Une clé configurée ne vaut jamais accord. Plafond de 5 $ par campagne, sauf plafond fixé par l'utilisateur ; au moins 4 Gio libres et aucun modèle Ollama chargé pendant une indexation réelle ; base `forge_eval`, jamais `forge`.
+- **Tests `live` et `models`** : seulement avec l'accord de l'utilisateur pour ce lancement.
+- **Téléchargement de modèles** : jamais sans accord.
+- **Google** : aucune action dans la console Google, ni sur les comptes. Aucun test Drive réel sans accord.
