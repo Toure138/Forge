@@ -79,13 +79,19 @@ from sqlalchemy.pool import NullPool
 
 from app.core.aio import selector_loop_factory
 from app.core.clock import Clock
-from app.core.config import DATA_DIR, EMBEDDING_SERVICE_KEY_MIN_LENGTH, Settings
+from app.core.config import (
+    DATA_DIR,
+    EMBEDDING_SERVICE_KEY_MIN_LENGTH,
+    EmbeddingInputPolicy,
+    Settings,
+)
 from app.core.llm.catalog import ModelEntry
 from app.db.engine import create_engine
 from app.ingestion import local_models, ooxml_annotations
 from app.ingestion.archive_limits import precheck
 from app.ingestion.chunker import chunk
 from app.ingestion.embedder import Embedder, expected_model_id
+from app.ingestion.embedding_input import prepare_embedding_input
 from app.ingestion.embedding_service import EmbeddingClient, EmbeddingService, listen
 from app.ingestion.reader import DocumentReader, ParsedDocument, ReadError, ReadLimits
 from app.ingestion.reader_process import (
@@ -308,6 +314,16 @@ def drive_corpus_file(dataset: Dataset, file: DriveFile) -> CorpusFile:
     return CorpusFile(file.id, path, media_type, kind, pages, exported=file.kind != "file")
 
 
+def document_names(dataset: Dataset) -> dict[str, str]:
+    """Spec 011, T014: the name each corpus file gets in Forge ({file: name}): the name of its
+    upload, or its name in the fake Drive (a native file has no extension). The contextual
+    vectors carry it."""
+    drive = dataset.world.drive
+    names = {document.id: document.upload_name for document in dataset.world.documents}
+    names |= {file.id: file.name for file in (drive.mounted_files if drive else ())}
+    return names
+
+
 def corpus_files(dataset: Dataset) -> tuple[CorpusFile, ...]:
     """Every document of the dataset's world, in the order of `world.toml`, then the files of the
     mounted folders of its fake Drive (spec 006): what a campaign reads."""
@@ -418,21 +434,33 @@ class Chunking:
 
 
 def index_key(
-    *, corpus: Mapping[str, str], reader: str, chunking: Chunking, embedding_model: str
+    *,
+    corpus: Mapping[str, str],
+    reader: str,
+    chunking: Chunking,
+    embedding_model: str,
+    embedding_input_policy: EmbeddingInputPolicy = "raw-v1",
+    document_names: Mapping[str, str] | None = None,
 ) -> str:
     """FR-40, AC-37: the fingerprint of an index: the SHA-256 of each corpus file ({file:
     digest}), the reader's fingerprint, the chunking, and the embedding model with its revision
-    (`EMBEDDING_MODEL@EMBEDDING_MODEL_REVISION`). It enters the confirmation code."""
-    return sha256_hex(
-        _canonical(
-            {
-                "corpus": dict(sorted(corpus.items())),
-                "reader": reader,
-                "chunking": asdict(chunking),
-                "embedding_model": embedding_model,
-            }
-        )
-    )
+    (`EMBEDDING_MODEL@EMBEDDING_MODEL_REVISION`). It enters the confirmation code.
+
+    Spec 011, T014: under `raw-v1` the key is the historical one (the indexes of spec 007 stay
+    valid); under `context-v1` it also holds the policy and the effective name of each document
+    ({file: name}), which enter its vectors."""
+    fields: dict[str, Any] = {
+        "corpus": dict(sorted(corpus.items())),
+        "reader": reader,
+        "chunking": asdict(chunking),
+        "embedding_model": embedding_model,
+    }
+    if embedding_input_policy != "raw-v1":
+        if document_names is None:
+            raise ValueError("the contextual index needs the effective names of the documents")
+        fields["embedding_input_policy"] = embedding_input_policy
+        fields["document_names"] = dict(sorted(document_names.items()))
+    return sha256_hex(_canonical(fields))
 
 
 def index_state(
@@ -445,13 +473,23 @@ def index_state(
     count_tokens: Callable[[str], int],
     limits: ReadLimits,
     queries: Iterable[str] = (),
+    embedding_input_policy: EmbeddingInputPolicy = "raw-v1",
+    document_names: Mapping[str, str] | None = None,
+    count_input_tokens: Callable[[str], int] | None = None,
 ) -> IndexState:
     """What phase A must compute (FR-38, FR-40), computed before the announcement and without
     indexing anything: a file refused by the prechecks (`archive_limits.precheck`: a protected
     PDF…) needs no reading, the worker refuses it the same way; a file whose reading is not in the
     cache is to read; each reading in the cache is cut by the real `chunker.chunk` and each
     passage whose vector is missing (one per distinct text) is to embed, as is each question of
-    `queries` whose vector is missing. Nothing to compute: the index is reused."""
+    `queries` whose vector is missing. Nothing to compute: the index is reused.
+
+    Spec 011, T014: a passage's vector is looked up under the exact input the worker embeds,
+    prepared by `prepare_embedding_input` with the policy, the document's effective name
+    (`document_names`) and `count_input_tokens` (special tokens included)."""
+    contextual = embedding_input_policy != "raw-v1"
+    if contextual and (document_names is None or count_input_tokens is None):
+        raise ValueError("the contextual index needs the names and the input token counter")
     to_read: list[DocumentToRead] = []
     missing: set[str] = set()
     for file in files:
@@ -472,7 +510,21 @@ def index_state(
             max_tokens=chunking.max_tokens,
             overlap_tokens=chunking.overlap_tokens,
         )
-        missing.update(d.text for d in drafts if not cache.has_vector(embedding_model, d.text))
+        if contextual:
+            assert document_names is not None and count_input_tokens is not None
+            inputs = [
+                prepare_embedding_input(
+                    embedding_input_policy,
+                    document_names[file.file],
+                    d.heading_path,
+                    d.text,
+                    count_input_tokens,
+                ).text
+                for d in drafts
+            ]
+        else:
+            inputs = [d.text for d in drafts]
+        missing.update(text for text in inputs if not cache.has_vector(embedding_model, text))
     missing.update(q for q in queries if not cache.has_vector(embedding_model, q))
     return IndexState(documents_to_read=tuple(to_read), passages_to_embed=len(missing))
 

@@ -24,6 +24,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +51,7 @@ from app.core.llm.catalog import ModelCost
 from app.ingestion import ooxml_annotations
 from app.ingestion.chunker import chunk
 from app.ingestion.embedder import Embedder, expected_model_id
+from app.ingestion.embedding_input import prepare_embedding_input
 from app.ingestion.embedding_service import EmbeddingClient, listen
 from app.ingestion.reader import Block as ReadBlock
 from app.ingestion.reader import DocumentReader, ParsedDocument, ReadError, ReadLimits
@@ -1485,6 +1487,70 @@ def test_index_reused_or_rebuilt(tmp_path: Path, change: dict[str, Any], reused:
         assert after.passages_to_embed == len(new - old)
         assert after.phase_a_step == "vectors_only" and not after.reusable
         assert key_of(files, second) != key_of(files, first)
+
+
+def test_contextual_index_keeps_the_historical_key_and_its_own_vectors(tmp_path: Path) -> None:
+    """Spec 011, T014 (AC-7): the witness (`raw-v1`) keeps the historical key of spec 007 and
+    reuses its vectors; the contextual index has its own key, which follows the policy and the
+    effective names, and its vectors are looked up under the inputs the worker prepares."""
+    cache = IndexCache(tmp_path / "cache")
+    files, readings = small_corpus(tmp_path / "corpus")
+    embedder = FakeEmbedder()
+    settings = settings_for_tests(**SMALL_CHUNKS)
+    record_phase_a(cache, files, readings, settings, embedder)
+    names = {"contrat.txt": "Contrat Nord.txt", "note.txt": "Note Sud.txt"}
+    count_input = partial(embedder.count_tokens, add_special_tokens=True)
+
+    def key(**extra: Any) -> str:
+        return index_key(
+            corpus=corpus_digests(files),
+            reader=reader_fingerprint(settings),
+            chunking=Chunking.of(settings),
+            embedding_model=expected_model_id(settings),
+            **extra,
+        )
+
+    historical = key_of(files, settings)
+    assert key(embedding_input_policy="raw-v1", document_names=names) == historical
+    contextual = key(embedding_input_policy="context-v1", document_names=names)
+    renamed = key(
+        embedding_input_policy="context-v1", document_names=names | {"note.txt": "Autre.txt"}
+    )
+    assert len({historical, contextual, renamed}) == 3
+    with pytest.raises(ValueError, match="effective names"):
+        key(embedding_input_policy="context-v1")
+
+    witness = state_of(cache, files, settings, document_names=names)
+    assert witness == IndexState() and witness.reusable
+    variant = state_of(
+        cache,
+        files,
+        settings,
+        embedding_input_policy="context-v1",
+        document_names=names,
+        count_input_tokens=count_input,
+    )
+    prepared = [
+        prepare_embedding_input("context-v1", names[file.file], d.heading_path, d.text, count_input)
+        for file in files
+        for d in chunk(
+            readings[file.file],
+            embedder.count_tokens,
+            Chunking.of(settings).max_tokens,
+            Chunking.of(settings).overlap_tokens,
+        )
+    ]
+    assert variant.documents_to_read == ()
+    assert variant.passages_to_embed == len({item.text for item in prepared})
+    RecordingEmbedder(embedder, cache).embed_documents([item.text for item in prepared])
+    assert state_of(
+        cache,
+        files,
+        settings,
+        embedding_input_policy="context-v1",
+        document_names=names,
+        count_input_tokens=count_input,
+    ).reusable
 
 
 def test_index_key_covers_corpus_reader_chunking_and_embedder(tmp_path: Path) -> None:
