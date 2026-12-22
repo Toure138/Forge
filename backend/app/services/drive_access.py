@@ -393,6 +393,23 @@ async def drive_scope(
     return DriveScope(has_mount, state)
 
 
+async def scope_now(
+    engine: AsyncEngine, principal: Principal, organization_id: UUID, scope: DriveScope
+) -> DriveScope:
+    """`scope` for a later search of the same question (spec 008), after a model wrote: without
+    its reader as soon as the connection is gone, replaced or to renew. The access token in memory
+    may outlive it when Google could not revoke it (FR-40: a disconnection takes effect at once).
+    The bounds already used stay used."""
+    if scope.reader is None:
+        return scope
+    connection = await own_connection(engine, principal, organization_id)
+    if connection is None or connection.connection_id != scope.reader.connection_id:
+        return replace(scope, state="not_connected")
+    if connection.status != "connected":
+        return replace(scope, state="reconnect_required")
+    return scope
+
+
 async def readable_passages(
     engine: AsyncEngine,
     principal: Principal,

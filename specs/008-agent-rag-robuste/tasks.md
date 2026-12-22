@@ -43,7 +43,7 @@ Chaque tâche suit le TDD : écrire le test → le voir échouer → implémente
 - [x] **T024** `backend` : un seul budget Drive par question, 20 fichiers et 3 secondes, partagé par les deux recherches — test : une question relancée ne dépasse pas la borne (P2, 007-I1)
 - [x] **T025** `backend` : corriger le test d'AC-7 et vérifier par `embedder.queries` que chaque formulation interdite est cherchée, à la première et à la seconde recherche (P3)
 - [x] **T026** `backend` : question de suite dans le test des journaux ; compteur `drive_passages` de la réponse affichée (P4, P5, 007-M3)
-- [ ] **T027** `docs` : agent à deux recherches et numéro de l'Agent Analyste dans `docs/architecture.md` (P10) ; P6 à P9 corrigés ou acceptés au Journal
+- [x] **T027** `docs` : agent à deux recherches et numéro de l'Agent Analyste dans `docs/architecture.md` (P10) ; P6 à P9 corrigés ou acceptés au Journal
 
 ## Journal
 Notes d'implémentation, écarts au plan, décisions prises en cours de route (avec date).
@@ -63,3 +63,9 @@ Notes d'implémentation, écarts au plan, décisions prises en cours de route (a
   - **Gardes vues rouges** (mutation temporaire, fichier restauré, même empreinte) : filtres d'appartenance et de bases retirés de `search.py` ; compteur pris sur la dernière recherche dans `agents.py`.
   - **Vérification** : mêmes contrôles que `check.ps1`, lancés en parts parallèles avec une base par part (`check.ps1` lui-même non relancé). ruff, mypy, oxlint, tsc et vitest verts ; pytest : 3863 réussis, 54 sautés. Dix-sept tests de `test_drive_live_scenario.py`, qui exigent la base `forge_test`, avaient échoué sur une base temporaire ; le fichier relancé sur `forge_test` passe (25 réussis).
 - **22 décembre 2026 — T023 et T027 en partie.** ADR-0011 écrit, à accepter par l'utilisateur. `docs/architecture.md` corrigé (P10) ; P6 à P9 restent à corriger ou à accepter.
+- **22 décembre 2026 — T027.**
+  - **P6 corrigé** : avant une recherche qui suit un appel au modèle, la connexion Drive est relue (`drive_access.scope_now`). Vu rouge quand Google ne révoque pas le jeton : la seconde recherche rendait encore un passage Drive.
+  - **P8 corrigé** : au même moment, les niveaux des bases et les règles sont relus (`_bases_for_model`). Une base devenue confidentielle n'est plus cherchée pour un modèle non autorisé ; les autres bases restent cherchées. Vu rouge avant le code.
+  - **P7 accepté** : les étapes affichent chaque texte cherché. Dire laquelle des deux recherches a donné la réponse gardée demanderait une évolution de l'interface.
+  - **P9 accepté** : juger aussi les réponses sans les étapes ferait dépasser le plafond de 5 $ (annonce déjà à 4,98 $ au plus). La durée « sans » d'une question relancée reste non mesurée ; le rapport le dit maintenant.
+  - **Vérification du lot 008-T027, 011-T023 et T024** : mêmes contrôles que `check.ps1`, en parts parallèles (`check.ps1` lui-même non relancé). Backend : 3 876 réussis, 54 sautés ; interface : 509 réussis ; ruff, mypy, oxlint et tsc verts.

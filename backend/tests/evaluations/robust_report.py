@@ -208,7 +208,8 @@ def robust_markdown(report: RobustReport) -> list[str]:
     lines += [
         "« Sans » : pour une question de suite, l'agent sans les étapes, dans une autre "
         "conversation ; pour une question isolée, la première tentative du même essai. "
-        "Le coût et la durée comptent la question seule, tous ses appels compris.",
+        "Le coût et la durée comptent la question seule, tous ses appels compris. Sans les "
+        "étapes, la durée d'une question isolée relancée n'est pas mesurée : la moyenne l'écarte.",
     ]
     for part, title in PART_TITLES.items():
         if not any(row.part == part for row in report.rows):

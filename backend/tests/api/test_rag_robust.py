@@ -363,7 +363,72 @@ def test_drive_passages_are_those_of_the_answer_shown(
     assert (details["second_search"], details["drive_passages"]) == (True, 1)
 
 
+def test_drive_disconnected_between_the_two_searches(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """T027, FR-40 of spec 006: Eve disconnects her Drive while the other wording is written, and
+    Google does not revoke the token: the second search gives nothing of it, although the access
+    token is still in memory."""
+    world = drive_world
+    index_drive(world, [(world.drive.tariffs, NOTICE), (world.drive.framework_contract, DEPOSIT)])
+    world.embedder = FakeEmbedder(
+        overrides={QUESTION: unit((0, 1.0)), STANDALONE: unit((0, 1.0), (1, 0.02))}
+    )
+
+    assert world.fake_google is not None
+    world.fake_google.revoke_failure = "network"  # Google still accepts the token
+
+    def disconnect() -> None:
+        client = world.client_as(world.eve, world.acme)
+        assert client.delete("/api/drive/connection").status_code == 204
+
+    for hooks, reached in (({}, True), ({2: disconnect}, False)):
+        world.connect_drive(world.eve)
+        models, model = hooked([NOT_FOUND, STANDALONE, NOT_FOUND], hooks)
+        eve = world.client_as(world.eve, world.acme, models=models, settings=ONE)
+        response = rag_run(eve, [world.contrats], QUESTION)
+        assert response.status_code == 200, response.text
+        given = "\n".join(str(m.content) for call in model._received for m in call)
+        assert "trois mois" in given
+        assert ("mille euros" in given) is reached
+        assert response.json()["rag"]["outcome"] == "not_found"
+
+
 # --- T011: confidentiality and injection ---
+
+
+def test_base_made_confidential_before_a_later_search(kb_world: World) -> None:
+    """T027, FR-9: « Projets » becomes confidential while the model writes: the model of the
+    conversation, not permitted for it, gets nothing more of it, at the second search of a
+    question as at the search of a rewritten one; « Contrats » is still searched."""
+    world = kb_world
+    acme_allows_claude_and_local(world)
+    projets = world.kb("Projets", world.acme, members={world.eve: "reader"})
+    world.indexed_document(world.contrats, [NOTICE])
+    world.indexed_document(projets, [DEPOSIT])
+
+    def set_level(level: str) -> None:
+        world.execute(
+            world.acme, "UPDATE knowledge_bases SET level = %s WHERE id = %s", level, projets.id
+        )
+
+    cases: tuple[tuple[list[str], int, bool], ...] = (
+        ([NOT_FOUND, STANDALONE, NOT_FOUND], 2, False),  # the other wording
+        ([NOT_FOUND, "Quel préavis ?", STANDALONE, NOT_FOUND], 3, True),  # the rewriting
+    )
+    for replies, at, asks_again in cases:
+        for changed in (False, True):
+            set_level("standard")
+            hooks = {at: lambda: set_level("confidential")} if changed else {}
+            models, model = hooked([*replies, *[NOT_FOUND] * 3], hooks)
+            eve = world.client_as(world.eve, world.acme, models=models, settings=ONE)
+            response = rag_run(eve, [world.contrats, projets], QUESTION)
+            if asks_again:
+                response = follow_up(eve, response.json()["thread_id"], FOLLOW_UP)
+            assert response.status_code == 200, response.text
+            given = "\n".join(str(m.content) for call in model._received for m in call)
+            assert "trois mois" in given
+            assert ("mille euros" in given) is not changed
 
 
 def test_confidential_base_uses_the_conversation_model_only(kb_world: World) -> None:
