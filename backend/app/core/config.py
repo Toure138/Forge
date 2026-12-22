@@ -21,6 +21,7 @@ DATA_DIR = REPO_ROOT / "data"
 # The embedding service's HMAC key (spec 004, P20): at least this many characters.
 EMBEDDING_SERVICE_KEY_MIN_LENGTH = 32
 RERANK_MODEL_FOLDER = "bge-reranker-v2-m3"
+EmbeddingInputPolicy = Literal["raw-v1", "context-v1"]
 
 # Why Drive is not available on this installation (spec 006, FR-6): a closed list, logged at
 # startup instead of a value.
@@ -121,6 +122,7 @@ class Settings(BaseSettings):
     # Embedding model, pinned to a revision (FR-32).
     embedding_model: str = "BAAI/bge-m3"
     embedding_model_revision: str = "5617a9f61b028005a4858fdac845db406aefb181"
+    embedding_input_policy: EmbeddingInputPolicy = "raw-v1"
     # Embedding service (P20, amended after T001): the only process that holds bge-m3. It
     # listens on the loopback; the API and the worker authenticate with an HMAC challenge on
     # `EMBEDDING_SERVICE_KEY` (a secret of `.env`, masked in the logs like every `SecretStr`).

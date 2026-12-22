@@ -41,8 +41,8 @@ class Embedder(Protocol):
         """Whether vectors can be computed now (the worker checks it before claiming a job)."""
         ...
 
-    def count_tokens(self, text: str) -> int:
-        """Tokens of `text` as the model counts them (chunk sizes); local, needs no service."""
+    def count_tokens(self, text: str, *, add_special_tokens: bool = False) -> int:
+        """Local token count, optionally including the model's special tokens."""
         ...
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
@@ -68,10 +68,10 @@ def expected_model_id(settings: "Settings") -> str:
 class TokenCounter:
     """Tokens of a text as bge-m3 counts them, from its local `tokenizer.json` (no PyTorch).
 
-    The text's own tokens: neither the special tokens the model adds around an input (the
-    chunker adds up sentences; 400 tokens of text stay within the model's 512), nor the
-    truncation the file may declare. Raises `EmbeddingUnavailable` when the file is missing or
-    unreadable (models not downloaded); its message, read by the operator, is in French."""
+    The chunker counts the text's own tokens. Embedding input preparation can also count the
+    tokens the model adds around an input. Truncation and padding are disabled so the caller
+    can check the limit before embedding. A missing or unreadable file raises
+    `EmbeddingUnavailable`."""
 
     def __init__(self, folder: Path) -> None:
         from tokenizers import Tokenizer
@@ -92,8 +92,8 @@ class TokenCounter:
         tokenizer.no_padding()
         self._tokenizer = tokenizer
 
-    def count_tokens(self, text: str) -> int:
-        return len(self._tokenizer.encode(text, add_special_tokens=False).ids)
+    def count_tokens(self, text: str, *, add_special_tokens: bool = False) -> int:
+        return len(self._tokenizer.encode(text, add_special_tokens=add_special_tokens).ids)
 
     __call__ = count_tokens
 
@@ -124,8 +124,8 @@ class SentenceTransformerEmbedder:
     def available(self) -> bool:
         return True
 
-    def count_tokens(self, text: str) -> int:
-        return self._counter.count_tokens(text)
+    def count_tokens(self, text: str, *, add_special_tokens: bool = False) -> int:
+        return self._counter.count_tokens(text, add_special_tokens=add_special_tokens)
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:

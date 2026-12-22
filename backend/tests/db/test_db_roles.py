@@ -294,8 +294,10 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
         ("drive_connections", "status", "UPDATE"),
         ("drive_connections", "updated_at", "UPDATE"),
         # Spec 007 (migration 0008): the search terms of a passage, written by the backfill and
-        # by a Drive renaming; nothing else of a passage is ever updated (FR-18).
+        # by a Drive renaming.
         ("chunks", "search_vector", "UPDATE"),
+        # Spec 011: a context refresh replaces just the vector and preserves the passage.
+        ("chunks", "embedding", "UPDATE"),
         # The count of the passages left and the end of the backfill of its organization.
         ("search_backfill", "remaining", "UPDATE"),
         ("search_backfill", "completed_at", "UPDATE"),

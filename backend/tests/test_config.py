@@ -21,6 +21,19 @@ from tests.fakes.models import fake_models
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
+
+def test_embedding_input_policy_defaults_to_historical_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("EMBEDDING_INPUT_POLICY", raising=False)
+    assert Settings(_env_file=None).embedding_input_policy == "raw-v1"
+    monkeypatch.setenv("EMBEDDING_INPUT_POLICY", "context-v1")
+    assert Settings(_env_file=None).embedding_input_policy == "context-v1"
+    monkeypatch.setenv("EMBEDDING_INPUT_POLICY", "future")
+    with pytest.raises(ValidationError, match="embedding_input_policy"):
+        Settings(_env_file=None)
+
+
 DURATION_VARS = (
     "SESSION_IDLE_TIMEOUT_HOURS",
     "SESSION_MAX_AGE_DAYS",

@@ -382,6 +382,7 @@ def settings_for_tests(**overrides: Any) -> Settings:
         "ollama_base_url": TEST_OLLAMA_BASE_URL,
         "environment": "test",
         "rerank_enabled": False,
+        "embedding_input_policy": "raw-v1",
         "database_url": database_url_from_env("TEST_DATABASE_URL"),
         "cookie_secure": True,
         # Google sign-in against the fake Google (`tests/fakes/google.py`).

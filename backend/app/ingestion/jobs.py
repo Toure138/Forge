@@ -55,6 +55,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from app.core.config import EmbeddingInputPolicy
 from app.db import tables
 from app.db.context import worker_transaction
 from app.ingestion.chunker import ChunkDraft
@@ -68,11 +69,13 @@ from app.services.storage import OriginalStore
 RenewOutcome = Literal["renewed", "document_deleted", "lease_lost"]
 StartOutcome = Literal["document_deleted", "exhausted", "lease_lost"]
 WriteOutcome = Literal["written", "document_deleted", "lease_lost"]
+ContentWriteOutcome = WriteOutcome | Literal["name_changed"]
 FailOutcome = Literal["failed", "document_deleted", "lease_lost"]
 RefuseOutcome = Literal["refused", "changed", "document_deleted", "lease_lost"]
+JobKind = Literal["content", "context"]
 
 _CLAIM = text(
-    "SELECT job_id, organization_id, document_id, attempts, lease_token"
+    "SELECT job_id, organization_id, document_id, attempts, lease_token, kind"
     " FROM app_claim_ingestion_job(:now, :lease_seconds, :max_attempts)"
 )
 
@@ -91,6 +94,7 @@ class ClaimedJob:
     document_id: UUID
     attempts: int  # this claim included
     lease_token: UUID
+    kind: JobKind = "content"
 
 
 @dataclass(frozen=True)
@@ -124,6 +128,7 @@ class StartedDocument:
 
     knowledge_base_id: UUID
     media_type: MediaType
+    name: str
     drive: DriveSource | None = None
 
 
@@ -166,6 +171,7 @@ async def claim(
         document_id=row.document_id,
         attempts=row.attempts,
         lease_token=row.lease_token,
+        kind=row.kind,
     )
 
 
@@ -202,7 +208,7 @@ async def start(
                     .where(_document_filter(job))
                     .values(status="processing", updated_at=now)
                 )
-            return StartedDocument(document.knowledge_base_id, media_type, source)
+            return StartedDocument(document.knowledge_base_id, media_type, document.name, source)
     # Committed: the row is gone for good; its original may have been left (file in use).
     await storage.delete_originals(store, job.organization_id, [job.document_id])
     return "document_deleted"
@@ -247,7 +253,9 @@ async def write_result(
     now: datetime,
     media_type: MediaType | None = None,
     content: DriveContent | None = None,
-) -> WriteOutcome:
+    embedding_input_policy: EmbeddingInputPolicy = "raw-v1",
+    expected_name: str | None = None,
+) -> ContentWriteOutcome:
     """Step 6, all or nothing (FR-29, AC-34): ONE transaction and one COMMIT that replace the
     document's passages, mark it `indexed` and delete its job. A document deleted meanwhile is
     left alone, and nothing is written (AC-41); so is a lease taken by another worker. Of a Drive
@@ -259,6 +267,8 @@ async def write_result(
             return "document_deleted"
         if not await _holds_lease(connection, job):
             return "lease_lost"
+        if embedding_input_policy == "context-v1" and document.name != expected_name:
+            return "name_changed"
         await connection.execute(
             delete(_chunks).where(
                 _chunks.c.organization_id == job.organization_id,
@@ -305,6 +315,8 @@ async def write_result(
                 page_count=page_count,
                 indexed_at=now,
                 updated_at=now,
+                embedding_input_policy=embedding_input_policy,
+                embedding_context_stale=False,
                 **read,
             )
         )

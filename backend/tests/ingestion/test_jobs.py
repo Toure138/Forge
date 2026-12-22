@@ -337,7 +337,9 @@ async def test_start_marks_processing(kb_world: World, engine: AsyncEngine) -> N
 
     started = await jobs.start(engine, job, now=T0, max_attempts=MAX_ATTEMPTS, store=_store(world))
 
-    assert started == jobs.StartedDocument(knowledge_base_id=world.contrats.id, media_type="docx")
+    assert started == jobs.StartedDocument(
+        knowledge_base_id=world.contrats.id, media_type="docx", name="Annexe.docx"
+    )
     doc = document_row(world, world.acme, document)
     assert doc is not None
     assert (doc["status"], doc["updated_at"]) == ("processing", T0)

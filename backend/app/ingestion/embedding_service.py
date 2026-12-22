@@ -476,7 +476,8 @@ class EmbeddingClient:
         self._query_timeout = settings.embedding_query_timeout_seconds
         self._documents_timeout = float(settings.ingestion_lease_seconds)
         self._model_dir = model_dir(settings)
-        self._token_counter = token_counter
+        self._token_counter = token_counter if isinstance(token_counter, TokenCounter) else None
+        self._chunk_token_counter = token_counter if self._token_counter is None else None
         self._counter_lock = threading.Lock()
 
     def available(self) -> bool:
@@ -486,14 +487,16 @@ class EmbeddingClient:
             return False
         return response.get("dimension") == self.dimension
 
-    def count_tokens(self, text: str) -> int:
+    def count_tokens(self, text: str, *, add_special_tokens: bool = False) -> int:
+        if not add_special_tokens and self._chunk_token_counter is not None:
+            return self._chunk_token_counter(text)
         counter = self._token_counter
         if counter is None:
             with self._counter_lock:
                 if self._token_counter is None:
                     self._token_counter = TokenCounter(self._model_dir)
                 counter = self._token_counter
-        return counter(text)
+        return counter.count_tokens(text, add_special_tokens=add_special_tokens)
 
     def embed_query(self, text: str) -> list[float]:
         if not 1 <= len(text) <= MAX_QUERY_CHARS:

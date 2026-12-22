@@ -85,6 +85,7 @@ from app.ingestion.chunker import ChunkDraft, chunk
 from app.ingestion.drive_schedule import retry_delay
 from app.ingestion.drive_sync import ContentAccess, DriveSync, purge_due
 from app.ingestion.embedder import Embedder, EmbeddingUnavailable, TokenCounter, model_dir
+from app.ingestion.embedding_input import prepare_embedding_input
 from app.ingestion.embedding_service import EmbeddingClient
 from app.ingestion.reader import DocumentReader, ParsedDocument, ReadError, ReadLimits
 from app.ingestion.reader_process import (
@@ -122,6 +123,7 @@ IngestionEvent = Literal[
     # Spec 007: a batch of the backfill of the search terms, and the end of an organization's.
     "search_terms_batch",
     "search_terms_done",
+    "embedding_name_changed",
 ]
 
 LEASE_RENEW_SECONDS: Final = 30
@@ -150,6 +152,7 @@ def log_event(
     pages: int | None = None,
     chunks: int | None = None,
     remaining: int | None = None,
+    context_omitted: int | None = None,
     connections: int | None = None,
     error_class: str | None = None,
     stack: Sequence[str] | None = None,
@@ -167,6 +170,7 @@ def log_event(
         ("pages", pages),
         ("chunks", chunks),
         ("remaining", remaining),
+        ("context_omitted", context_omitted),
         ("connections", connections),
         ("error_class", error_class),
         ("stack", ",".join(stack) if stack else None),
@@ -417,9 +421,13 @@ class Worker:
         try:
             if started.drive is None:
                 original = self.store.path_for(job.organization_id, job.document_id)
-                await self._index(job, _Lease(self, job), media_type, begun, original)
+                await self._index(
+                    job, _Lease(self, job), media_type, begun, original, document_name=started.name
+                )
             else:
-                await self._index_from_drive(job, media_type, begun, started.drive)
+                await self._index_from_drive(
+                    job, media_type, begun, started.drive, document_name=started.name
+                )
         except _PutOff as later:
             await jobs.defer(
                 self.engine, job, later.until, now=self.clock.now(), failed=later.failed
@@ -447,7 +455,13 @@ class Worker:
             )
 
     async def _index_from_drive(
-        self, job: jobs.ClaimedJob, media_type: MediaType, begun: datetime, source: jobs.DriveSource
+        self,
+        job: jobs.ClaimedJob,
+        media_type: MediaType,
+        begun: datetime,
+        source: jobs.DriveSource,
+        *,
+        document_name: str,
     ) -> None:
         """Fetch the content of a Drive document, then index it like an original. Its copy never
         outlives this call (FR-49). Nothing is fetched unless the mount is active and its holder
@@ -487,7 +501,9 @@ class Worker:
                     raise _Abandoned(outcome)
                 _log("unchanged", job, media_type=media_type)
                 return
-            await self._index(job, lease, media_type, begun, path, content)
+            await self._index(
+                job, lease, media_type, begun, path, content, document_name=document_name
+            )
         except ReadError as error:  # an export whose directory cannot be trusted
             await self._fail(job, media_type, error.reason, source)
         except drive_fetch.ContentRefused as refused:
@@ -528,6 +544,8 @@ class Worker:
         begun: datetime,
         path: Path,
         content: jobs.DriveContent | None = None,
+        *,
+        document_name: str,
     ) -> None:
         source = None if content is None else content.source
         exported = content is not None and content.fingerprint is not None
@@ -555,7 +573,7 @@ class Worker:
         if not drafts:
             await self._fail(job, media_type, "no_text", source)
             return
-        embedded = await self._embed(lease, drafts)
+        embedded, omitted = await self._embed(lease, drafts, document_name)
         outcome = await jobs.write_result(
             self.engine,
             job,
@@ -565,7 +583,14 @@ class Worker:
             now=self.clock.now(),
             media_type=media_type,
             content=content,
+            embedding_input_policy=self.settings.embedding_input_policy,
+            expected_name=document_name,
         )
+        if outcome == "name_changed":
+            now = self.clock.now()
+            await jobs.defer(self.engine, job, now, now=now)
+            _log("embedding_name_changed", job, media_type=media_type)
+            return
         if outcome != "written":
             raise _Abandoned(outcome)
         _log(
@@ -575,6 +600,7 @@ class Worker:
             duration_ms=_milliseconds(self.clock.now() - begun),
             pages=_page_count(parsed),
             chunks=len(embedded),
+            context_omitted=omitted or None,
         )
 
     async def _read_document(
@@ -611,14 +637,30 @@ class Worker:
                         connections=blocked,
                     )
 
-    async def _embed(self, lease: _Lease, drafts: list[ChunkDraft]) -> list[jobs.EmbeddedChunk]:
+    async def _embed(
+        self, lease: _Lease, drafts: Sequence[ChunkDraft], document_name: str
+    ) -> tuple[list[jobs.EmbeddedChunk], int]:
         embedded: list[jobs.EmbeddedChunk] = []
+        omitted = 0
         wait = timedelta(seconds=self.settings.ingestion_lease_seconds)
+        count_input_tokens = partial(self.embedder.count_tokens, add_special_tokens=True)
         for batch in itertools.batched(drafts, EMBEDDING_BATCH_SIZE):
-            texts = [draft.text for draft in batch]
+            inputs = [
+                prepare_embedding_input(
+                    self.settings.embedding_input_policy,
+                    document_name,
+                    draft.heading_path,
+                    draft.text,
+                    count_input_tokens,
+                )
+                for draft in batch
+            ]
+            omitted += sum(item.context_omitted for item in inputs)
             try:
                 vectors = await self._guarded(
-                    lease, partial(self.embedder.embed_documents, texts), wait
+                    lease,
+                    partial(self.embedder.embed_documents, [item.text for item in inputs]),
+                    wait,
                 )
             except _DeadlineExceeded:
                 raise EmbeddingUnavailable() from None
@@ -631,7 +673,7 @@ class Worker:
                 for draft, vector in zip(batch, vectors, strict=True)
             )
             await lease.keep_alive()
-        return embedded
+        return embedded, omitted
 
     async def _guarded(self, lease: _Lease, call: Callable[[], T], limit: timedelta) -> T:
         """Run the blocking `call` in a thread; every `tick_seconds`, renew the lease when due and
@@ -720,6 +762,7 @@ def _log(
     duration_ms: int | None = None,
     pages: int | None = None,
     chunks: int | None = None,
+    context_omitted: int | None = None,
     connections: int | None = None,
     error_class: str | None = None,
     stack: Sequence[str] | None = None,
@@ -736,6 +779,7 @@ def _log(
         duration_ms=duration_ms,
         pages=pages,
         chunks=chunks,
+        context_omitted=context_omitted,
         connections=connections,
         error_class=error_class,
         stack=stack,

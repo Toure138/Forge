@@ -77,6 +77,38 @@ TABLES_ADDED_BY_0008 = {"search_backfill"}
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
+def test_0009_context_defaults_for_existing_documents_and_jobs(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_worker: psycopg.Connection,
+) -> None:
+    acme = two_orgs.acme
+    alembic_command.downgrade(migrated_db, "0008")
+    try:
+        set_context(pg_worker, org=acme)
+        assert pg_worker.execute("SELECT count(*) FROM documents").fetchone() == (1,)
+        with pytest.raises(errors.UndefinedColumn):
+            pg_worker.execute("SELECT embedding_input_policy FROM documents").fetchone()
+    finally:
+        pg_worker.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+
+    set_context(pg_worker, org=acme)
+    assert pg_worker.execute(
+        "SELECT embedding_input_policy, embedding_context_stale FROM documents"
+    ).fetchall() == [("raw-v1", False)]
+    assert pg_worker.execute("SELECT kind FROM ingestion_jobs").fetchall() == [("content",)]
+    pg_worker.rollback()
+    set_context(pg_worker, org=acme)
+    with pytest.raises(errors.CheckViolation, match="ck_documents_embedding_input_policy"):
+        pg_worker.execute("UPDATE documents SET embedding_input_policy = 'future'")
+    pg_worker.rollback()
+    set_context(pg_worker, org=acme)
+    with pytest.raises(errors.CheckViolation, match="ck_ingestion_jobs_kind"):
+        pg_worker.execute("UPDATE ingestion_jobs SET kind = 'other'")
+    pg_worker.rollback()
+
+
 def public_tables(conn: psycopg.Connection) -> set[str]:
     rows = conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'").fetchall()
     return {r[0] for r in rows}

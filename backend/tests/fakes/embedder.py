@@ -60,9 +60,9 @@ class FakeEmbedder:
     def available(self) -> bool:
         return self._available
 
-    def count_tokens(self, text: str) -> int:
+    def count_tokens(self, text: str, *, add_special_tokens: bool = False) -> int:
         """Whitespace-separated words (the chunker cuts overlong sentences at spaces)."""
-        return len(text.split())
+        return len(text.split()) + (2 if add_special_tokens else 0)
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         self._require_available()

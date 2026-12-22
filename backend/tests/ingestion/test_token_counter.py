@@ -48,6 +48,8 @@ def test_counts_with_local_tokenizer_file(tmp_path: Path) -> None:
     assert counter.count_tokens("") == 0
     assert counter.count_tokens("le préavis est de trois mois . " * 100) == 700
     assert counter("le préavis") == 2  # usable as the chunker's `count_tokens`
+    assert counter.count_tokens("le préavis", add_special_tokens=True) == 4
+    assert counter.count_tokens("le préavis est de trois mois .", add_special_tokens=True) == 9
 
 
 def test_missing_tokenizer_raises_embedding_unavailable(tmp_path: Path) -> None:

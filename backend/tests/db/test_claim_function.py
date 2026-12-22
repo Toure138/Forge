@@ -50,6 +50,21 @@ def claim(conn: psycopg.Connection, now: datetime) -> Claimed | None:
     return Claimed(*row) if row else None
 
 
+def test_content_precedes_an_older_context_job(
+    queue: "Queue", pg_worker_autocommit: psycopg.Connection
+) -> None:
+    refresh, _ = queue.add_job(queue.acme, T0 - timedelta(hours=1))
+    content, _ = queue.add_job(queue.globex, T0)
+    with connect_test_database("TEST_DATABASE_WORKER_URL") as conn:
+        set_context(conn, org=queue.acme)
+        conn.execute("UPDATE ingestion_jobs SET kind = 'context' WHERE id = %s", (refresh,))
+    sql = "SELECT job_id, kind FROM app_claim_ingestion_job(%s, %s, %s)"
+    args = (T0, LEASE_SECONDS, MAX_ATTEMPTS)
+    assert pg_worker_autocommit.execute(sql, args).fetchone() == (content, "content")
+    assert pg_worker_autocommit.execute(sql, args).fetchone() == (refresh, "context")
+    assert pg_worker_autocommit.execute(sql, args).fetchone() is None
+
+
 @dataclass
 class Queue:
     """Acme and Globex, one base each; `add_job` enqueues a document and its job, as the API does

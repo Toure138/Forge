@@ -347,6 +347,9 @@ documents = Table(
     _ts("indexed_at", nullable=True),
     # Spec 006 (migration 0006): the Drive file a document comes from; one document per file.
     Column("drive_item_id", Uuid, unique=True),
+    # Spec 011: the policy of the vectors currently published, separate from the next refresh.
+    Column("embedding_input_policy", Text, nullable=False, server_default=text("'raw-v1'")),
+    Column("embedding_context_stale", Boolean, nullable=False, server_default=text("false")),
     # Targets of the composite foreign keys: a row that points at a document carries the
     # document's organization (jobs), and its base too (chunks).
     UniqueConstraint("organization_id", "id"),
@@ -368,6 +371,9 @@ documents = Table(
     CheckConstraint("char_length(name) BETWEEN 1 AND 255", name="name_length"),
     CheckConstraint(_in("media_type", MEDIA_TYPE_VALUES), name="media_type"),
     CheckConstraint(_in("status", DOCUMENT_STATUS_VALUES), name="status"),
+    CheckConstraint(
+        "embedding_input_policy IN ('raw-v1', 'context-v1')", name="embedding_input_policy"
+    ),
     # A closed reason (FR-28), given exactly when the document is in error.
     CheckConstraint(
         f"(status = 'error') = (error_reason IS NOT NULL) "
@@ -418,6 +424,7 @@ ingestion_jobs = Table(
     # counts its deferrals (a failure of Google consumes no attempt).
     _ts("available_at", nullable=True),
     Column("deferrals", Integer, nullable=False, server_default=text("0")),
+    Column("kind", Text, nullable=False, server_default=text("'content'")),
     ForeignKeyConstraint(
         ["organization_id", "document_id"],
         ["documents.organization_id", "documents.id"],
@@ -426,6 +433,7 @@ ingestion_jobs = Table(
     CheckConstraint("attempts >= 0", name="attempts"),
     CheckConstraint("(lease_token IS NULL) = (lease_expires_at IS NULL)", name="lease"),
     CheckConstraint("deferrals >= 0", name="deferrals"),
+    CheckConstraint("kind IN ('content', 'context')", name="kind"),
     # Jobs never reserved, oldest first (an expired lease is found by the same query); a
     # deferred job is skipped until `available_at`.
     Index(
@@ -447,7 +455,7 @@ chunks = Table(
     Column("knowledge_base_id", Uuid, nullable=False),
     Column("document_id", Uuid, nullable=False),
     Column("ordinal", Integer, nullable=False),  # 0, 1, 2… in the document
-    Column("text", Text, nullable=False),  # exactly the text embedded and cited
+    Column("text", Text, nullable=False),  # source text for citations and embedding input
     Column("heading_path", ARRAY(Text), nullable=False),
     Column("page_start", Integer),
     Column("page_end", Integer),

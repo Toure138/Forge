@@ -671,11 +671,18 @@ class CachedEmbedder(_CachedVectors):
         model_id: str,
         count_tokens: Callable[[str], int],
         dimension: int = EMBEDDING_DIMENSION,
+        *,
+        count_input_tokens: Callable[[str], int] | None = None,
     ) -> None:
         super().__init__(cache, model_id, dimension)
         self._count_tokens = count_tokens
+        self._count_input_tokens = count_input_tokens
 
-    def count_tokens(self, text: str) -> int:
+    def count_tokens(self, text: str, *, add_special_tokens: bool = False) -> int:
+        if add_special_tokens:
+            if self._count_input_tokens is None:
+                raise RuntimeError("an input token counter is required for contextual embeddings")
+            return self._count_input_tokens(text)
         return self._count_tokens(text)
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
@@ -701,7 +708,7 @@ class ReplayEmbedder(_CachedVectors):
         self._clock = clock
         self.query_seconds: list[float] = []
 
-    def count_tokens(self, text: str) -> int:
+    def count_tokens(self, text: str, *, add_special_tokens: bool = False) -> int:
         raise RuntimeError("phase B indexes nothing: no token is counted")
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
@@ -735,8 +742,8 @@ class RecordingEmbedder:
     def available(self) -> bool:
         return self.inner.available()
 
-    def count_tokens(self, text: str) -> int:
-        return self.inner.count_tokens(text)
+    def count_tokens(self, text: str, *, add_special_tokens: bool = False) -> int:
+        return self.inner.count_tokens(text, add_special_tokens=add_special_tokens)
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         vectors = self.inner.embed_documents(texts)

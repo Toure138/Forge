@@ -728,8 +728,7 @@ def test_worker_cannot_write_chunk_into_other_org(
 def test_search_vectors_stay_in_org(two_orgs: TwoOrgs, role: str) -> None:
     """Spec 007, AC-16 (the search terms, a column of `chunks`, migration 0008): in Acme's
     context, WITHOUT any filter, the search terms read are Acme's only; the API cannot write them;
-    the worker rewrites Acme's only (its column grant `UPDATE (search_vector)`, nothing else of a
-    passage); Globex's passages, terms included, are untouched."""
+    the worker rewrites Acme's only; Globex's passages, terms included, are untouched."""
     acme, globex = two_orgs.acme, two_orgs.globex
 
     def globex_rows() -> list[tuple[object, ...]]:
@@ -762,14 +761,36 @@ def test_search_vectors_stay_in_org(two_orgs: TwoOrgs, role: str) -> None:
             terms = conn.execute("SELECT search_vector::text FROM chunks").fetchall()
             assert terms != [(None,)]
             conn.rollback()
-        # Nothing else of a passage can be changed, by either role (FR-18: ids, vectors, text).
-        for column in ("text", "embedding", "id", "organization_id", "document_id"):
+        columns = ["text", "id", "organization_id", "document_id"]
+        if role == "app":
+            columns.append("embedding")
+        for column in columns:
             set_context(conn, org=acme)
             with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
                 conn.execute(f"UPDATE chunks SET {column} = {column}")
             conn.rollback()
 
     assert globex_rows() == globex_before
+
+
+def test_context_embedding_updates_respect_columns_and_organization(two_orgs: TwoOrgs) -> None:
+    other_vector = vector_literal(1)
+    with role_connection("worker") as conn:
+        set_context(conn, org=two_orgs.acme)
+        assert conn.execute("UPDATE chunks SET embedding = %s", (other_vector,)).rowcount == 1
+        denied = conn.execute(
+            "UPDATE chunks SET embedding = %s WHERE id = %s",
+            (other_vector, two_orgs.globex_chunk),
+        )
+        assert denied.rowcount == 0
+        conn.commit()
+        set_context(conn, org=two_orgs.acme)
+        stored = conn.execute("SELECT id, embedding::text FROM chunks").fetchall()
+        assert stored == [(two_orgs.acme_chunk, other_vector)]
+        conn.rollback()
+        set_context(conn, org=two_orgs.globex)
+        stored = conn.execute("SELECT id, embedding::text FROM chunks").fetchall()
+        assert stored == [(two_orgs.globex_chunk, vector_literal())]
 
 
 def test_document_delete_cascades_to_chunks_and_job(

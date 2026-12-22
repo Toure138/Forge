@@ -1,0 +1,55 @@
+# Tâches de la spec 011 — Contextualisation des passages
+
+**État** — plan et découpage validés le 22 décembre 2026. Implémentation en cours. [Spec](spec.md) · [Plan](plan.md) · [ADR-0010](../../docs/adr/0010-contextualisation-locale-des-passages.md)
+
+Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour la raison attendue, puis consigner sa réussite après l'implémentation. Utiliser des modèles factices dans la suite ordinaire. Les suites qui écrivent dans `forge_test` s'exécutent successivement.
+
+## Phase 1 — Préparation du texte et migration
+
+- [ ] **T001** `backend` — Définir les politiques d'entrée `raw-v1` et `context-v1` et le réglage du worker. Garder `raw-v1` par défaut. **Test** — la configuration accepte les deux valeurs et refuse une valeur inconnue. **AC-1, AC-6**.
+- [ ] **T002** `backend` — Composer l'entrée de l'encodeur à partir du nom canonique, des titres dans l'ordre et du texte source. Normaliser uniquement les métadonnées. **Test** — `test_embedding_input.py` couvre les titres en français et en anglais, l'absence de titres et la différence entre deux sources au texte identique. **Dépend de T001. AC-1, AC-2**.
+- [ ] **T003** `backend` — Borner l'entrée assemblée avec le compte exact du tokenizer et ses jetons spéciaux. Réduire les métadonnées avant de toucher au texte. Compter le retour au texte brut lorsque son entrée occupe déjà le budget. **Test** — chemin long, limites de tokens et de trame, texte source conservé. **Dépend de T002. AC-2, AC-8**.
+- [ ] **T004** `backend` — Ajouter les métadonnées de politique et de reprise aux documents, puis le type fermé à la file existante. Les lignes historiques reçoivent `raw-v1` et `content`. **Test** — migration sur des documents et des tâches existants, états fermés, retour de schéma sur base d'essai. **Dépend de T001. AC-6**.
+- [ ] **T005** `backend` — Accorder au worker la mise à jour des vecteurs sous RLS. Vérifier les droits de référence sur les colonnes, l'API et les autres organisations. **Tests** — `test_db_roles.py` et `test_isolation.py` couvrent l'écriture du vecteur sous la bonne organisation et les refus sur le texte, le rattachement et les vecteurs hors organisation. **Dépend de T004. AC-5, AC-6**.
+
+## Phase 2 — Ingestion, reprise et droits
+
+- [ ] **T006** `backend` — Appliquer la politique à l'ingestion de contenu pour les dépôts et Drive. Revalider le nom sous verrou avant publication et recalculer si le nom a changé. **Tests** — `test_context_embeddings.py` enregistre les entrées de l'embedder factice. `test_search_terms_ingestion.py` vérifie les mots exacts identiques entre politiques. **Dépend de T003, T004. AC-1, AC-3, AC-4**.
+- [ ] **T007** `backend` — Adapter la réservation existante aux deux types de tâche, avec priorité au contenu, bail et échéance conservés. **Test** — `test_claim_function.py` vérifie la priorité, la concurrence entre workers et les seuls droits d'exécution de la fonction. **Dépend de T004, T005. AC-5, AC-6**.
+- [ ] **T008** `backend` — Ajouter la commande de progression et de mise en file bornée pour une organisation explicite. Compter les documents historiques, contextualisés, à rafraîchir, en cours et à réingérer. Préserver les tâches déjà en file et accepter le retour à `raw-v1`. **Test** — `test_context_backfill.py` couvre deux organisations, plusieurs passages de la commande et un autre modèle d'embeddings. **Dépend de T004, T007. AC-5, AC-6, AC-8**.
+- [ ] **T009** `backend` — Lire un instantané des passages indexés, calculer les vecteurs hors transaction et les publier sous bail en une transaction. Vérifier l'absence de modification du document et des passages avant l'écriture. **Test** — la reprise conserve le nombre et les identifiants des passages, leur texte, leurs repères et les mots exacts. **Dépend de T003, T005, T007. AC-3, AC-6**.
+- [ ] **T010** `backend` — Préserver la dernière indexation lors des abandons, échecs et interruptions de reprise. Configurer le retour du document dans la liste des reprises à faire et journaliser le motif sans contenu. **Test** — interruption parmi deux documents, perte de bail, vecteur invalide et reprise réussie en conservant les citations. **Dépend de T008, T009. AC-3, AC-6**.
+- [ ] **T011** `backend` — Marquer le contexte à rafraîchir au renommage Drive et vérifier le branchement et l'accès du titulaire pendant la reprise. Réutiliser les mécanismes de refus et de suspension de la 006. **Tests** — `test_drive_content.py` vérifie le nouveau nom après reprise et `test_drive_suspension.py` vérifie le traitement d'un refus. **Dépend de T006, T009. AC-4, AC-5**.
+- [ ] **T012** `backend` — Promouvoir une reprise de contexte en ingestion de contenu si une nouvelle version Drive arrive, et invalider le bail précédent. **Test** — un calcul retardé ne publie rien après promotion. La tâche de contenu indexe finalement le nouveau nom et les nouveaux titres. **Dépend de T007, T010, T011. AC-4, AC-6**.
+- [ ] **T013** `backend` — Vérifier les deux parcours de recherche et les citations avec des passages contextualisés. **Tests API** — retrouver le bon document au texte identique, reconnaître le texte et les repères source, couvrir deux organisations, une base illisible et un fichier Drive inaccessible. Révoquer le droit Drive entre génération et ouverture d'une citation. **Dépend de T006, T009, T011, T012. AC-1, AC-3, AC-4, AC-5**.
+
+## Phase 3 — Comparaison et validation factice
+
+- [ ] **T014** `évaluations` — Réutiliser la préparation commune du texte pour prévoir les vecteurs de documents à calculer. Garder les caches de lecture et de question et la clé historique de la 007. Identifier l'index contextualisé par la politique et les noms effectifs des documents. **Test** — le corpus témoin accepte la clé historique, le changement de politique ou de nom modifie la clé contextualisée et les vecteurs attendus. **Dépend de T003, T006. AC-7**.
+- [ ] **T015** `évaluations` — Exposer les deux politiques dans les campagnes. Garder le reclassement désactivé pour la comparaison de la 011 et faire figurer la politique dans l'annonce et le code de confirmation du niveau 2. **Tests** — `test_execution.py` couvre un code appartenant à l'autre politique, un mode incompatible et le refus de tout niveau 2 sous pytest. **Dépend de T013, T014. AC-7, AC-8**.
+- [ ] **T016** `évaluations` — Inscrire la politique dans le rapport, conserver la lecture des anciens résumés, puis comparer les rangs, rappels et MRR. Vérifier les trois planchers et le gain attendu sur les titres seuls ou les recherches interlangues. **Test** — `test_reports.py` compare les deux politiques sur des cas synthétiques aux seuils exacts. Il vérifie les effectifs par catégorie, langue et partie. **Dépend de T014, T015. AC-7**.
+- [ ] **T017** `évaluations` — Instrumenter séparément la reprise (durée, documents, passages, mémoire de pointe) et la recherche appariée (médiane, p95). **Test** — injecter des relevés factices et vérifier les valeurs et unités du résumé. **Dépend de T008, T015, T016. AC-8**.
+- [ ] **T018** `évaluations` — Exécuter le niveau 1 contextualisé avec le jeu v3 et la suite `scripts/check.ps1`. **Preuves** — comparaison du diagnostic avec le préfixe RAG, contrôles d'accès et d'injection, aucun accès réseau externe et nettoyage de `forge_test`. **Dépend de T010, T012, T013, T016, T017. AC-1 à AC-8**.
+
+## Phase 4 — Exploitation et mesure sur accord
+
+- [ ] **T019** `docs` — Documenter la configuration initiale, les commandes de progression et de reprise, le retour à `raw-v1` et l'incidence sur les citations. Mettre à jour le guide, l'architecture et les consignes backend. **Preuve** — parcours opérateur reproduit avec le worker et les embeddings factices. **Dépend de T008, T010, T012, T018. AC-6, AC-8**.
+- [ ] **T020** `évaluations` — Après accord distinct et réception du code de confirmation, mesurer la mise au point puis le contrôle en niveau 2 sur `forge_eval` avec le témoin hybride de la 007. Figer la recette avant le contrôle. **Preuves** — rapport des deux états d'indexation, des rangs, des autorisations, des seuils et des ressources. **Dépend de T018 et de l'accord de campagne. AC-5, AC-7, AC-8**.
+- [ ] **T021** `docs` — Rédiger la revue finale, comparer les résultats aux seuils et soumettre l'activation à décision. **Preuves** — `review.md`, suivi et ADR mis à jour avec les mesures et la décision utilisateur. **Dépend de T019, T020. AC-7, AC-8**.
+
+## Récapitulatif des preuves
+
+| Critère | Tâches principales |
+|---|---|
+| AC-1 | T002, T006, T013, T018 |
+| AC-2 | T002, T003, T018 |
+| AC-3 | T006, T009, T010, T013, T018 |
+| AC-4 | T006, T011, T012, T013, T018 |
+| AC-5 | T005, T007, T008, T011, T013, T018, T020 |
+| AC-6 | T004, T007, T008, T009, T010, T012, T018, T019 |
+| AC-7 | T014, T015, T016, T018, T020, T021 |
+| AC-8 | T015, T017, T018, T019, T020, T021 |
+
+## Journal
+
+- **22 décembre 2026.** Découpage sur le plan validé. La mise au point et la validation avec les modèles factices sont planifiées avant la campagne réelle, qui garde son accord distinct.
