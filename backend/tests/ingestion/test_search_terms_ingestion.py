@@ -268,3 +268,31 @@ def document_of(texts: Sequence[str]) -> ParsedDocument:
         page_count=len(texts),
         location_kind="page",
     )
+
+
+def test_exact_words_do_not_depend_on_the_embedding_input_policy(kb_world: World) -> None:
+    """Spec 011, T006 (AC-1, AC-3): the same document indexed under `raw-v1` and under
+    `context-v1` gets the same text and the same exact words; only its vector changes."""
+    world = kb_world
+    parsed = ParsedDocument(
+        blocks=(
+            Block(kind="heading", text="Résiliation", page=1, level=1),
+            Block(kind="paragraph", text="Le préavis CTR-2024-118 est de trois mois.", page=1),
+        ),
+        page_count=1,
+        location_kind="page",
+    )
+    script = Script(world)
+    raw = script.add(parsed, name="Contrat Nord.pdf", kb=world.contrats)
+    run_worker_until_idle(world, reader=script.reader())
+    contextual = script.add(parsed, name="Contrat Nord.pdf", kb=world.rh)
+    run_worker_until_idle(
+        world, reader=script.reader(), settings={"embedding_input_policy": "context-v1"}
+    )
+
+    [before] = passages(world, raw)
+    [after] = passages(world, contextual)
+    assert after["text"] == before["text"]
+    assert after["heading_path"] == before["heading_path"]
+    assert after["terms"] == before["terms"] and after["current"] and before["current"]
+    assert after["embedding"] != before["embedding"]
