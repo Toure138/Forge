@@ -1,0 +1,96 @@
+# Tâches de la spec 009 — Agents configurés et partagés
+
+**État** : découpage relu le 22 décembre 2026 ; l'utilisateur a demandé d'enchaîner sur l'implémentation. [Spec](spec.md) · [Plan](plan.md) · [ADR-0012](../../docs/adr/0012-acces-agents-configures-et-lecteur-invite.md)
+
+**Règles communes**
+
+- Écrire le test nommé, le voir échouer pour la raison attendue, implémenter, lancer `check.ps1`, cocher.
+- **Garde** : mutation temporaire du code qui doit faire échouer le test. La restaurer, la vérifier par empreinte et la noter au Journal.
+- Jamais deux `pytest` en même temps sur `forge_test`. Les tâches backend se suivent donc toutes. `[P]` ne concerne qu'une tâche d'interface.
+- Un inventaire de test est mis à jour dans la tâche qui le casse. Une route à méthode non sûre rejoint `UNSAFE_ROUTES_REVIEWED` dans la tâche qui la crée, et `route_requests.py` si le générateur ne sait pas construire son corps.
+- **Invités** : jusqu'à **T018**, ils n'ont pas `configured_agents:use` et ne peuvent être ni membres d'une base, ni destinataires d'un partage. T016 et T017 posent les protections avant.
+
+Sauf mention contraire, les tests cités sont dans `backend/tests/api/`.
+
+## Phase 1 — Socle
+
+- [ ] **T001** `backend` — Migration `0010` : trois tables, `conversations.configured_agent_id`, RLS forcé, droits par colonne, retour arrière. Miroir dans `db/tables.py`. **Fichiers** — `migrations/versions/0010_configured_agents.py`, `app/db/tables.py`. **Tests** — `tests/db/test_isolation.py::test_new_tables_leak[configured_agent…]` et `::test_conversation_cannot_point_at_foreign_agent` ; `tests/db/test_migrations.py::test_0010_downgrade_and_upgrade`, avec les `CHECK`, les cascades et le `SET NULL` de l'agent seul. **Inventaires** — `test_db_roles.py` (`APP_PRIVILEGES`, `COLUMN_PRIVILEGES`), `test_isolation.py` (`NEW_TABLE_ACCESS`), `test_migrations.py` (`EXPECTED_TABLES`). **Garde** — politique sans `WITH CHECK` ; `UPDATE` accordé sur `kind`. **AC-22**.
+- [ ] **T002** `backend` — Permissions `configured_agents:use`, `:create` et `:administer` pour les Propriétaires, Admins et Membres selon le plan, **aucune pour l'Invité**. Fonction pure `agent_actions`. **Fichiers** — `core/authz.py`, `schemas/common.py`, `frontend/src/lib/api.ts`, `auditFormat.ts` (libellés). **Test** — `tests/test_authz.py::test_agent_actions` : chaque combinaison de propriété, de partage et de permissions. **Inventaires** — `test_authz.py`, `test_members.py` et `test_organizations.py` (listes de permissions recopiées). **Garde** — partage avec l'organisation accordé sans `agents:use`. **Dépend de T001. AC-4**.
+- [ ] **T003** `backend` — Schémas du plan, bornes et refus des champs inconnus, avec leurs types dans `api.ts`. Actions d'audit `agent.*` et leurs libellés, exigés par les `Record` exhaustifs. **Fichiers** — `schemas/configured_agents.py`, `schemas/audit.py`, `frontend/src/lib/api.ts`, `auditFormat.ts`. **Test** — `tests/test_configured_agent_schemas.py` : type inconnu, outil, aucune base, 11 bases, doublon, textes trop longs, caractère NUL, `kind` à la modification. **Dépend de T002. AC-2**.
+
+## Phase 2 — Gestion des agents
+
+- [ ] **T004** `backend` — Départs d'abord : `release_person` supprime les partages reçus et met les agents « sans propriétaire », dans la transaction d'un départ, d'une exclusion ou d'un passage en Invité. Sans elle, la clé étrangère ferait échouer le départ dès qu'un agent existe. Aide de monde `world.agent(…)`. **Fichiers** — `services/configured_agents.py`, `services/memberships.py`, `tests/factories.py`. **Test** — `test_configured_agents.py::test_departure_releases_agents_and_shares`, pour les trois cas, avec les entrées d'audit et l'annulation complète si l'opération échoue. **Dépend de T003. AC-20**.
+- [ ] **T005** `backend` — Porte `require_agent`, création, liste de mes agents et détail du propriétaire. Bases vérifiées par `require_readable`, modèle par défaut vérifié, adhésion du créateur relue en `FOR SHARE`. **Fichiers** — `core/authz.py`, `core/security_log.py`, `services/configured_agents.py`, `routes/configured_agents.py`, `main.py`. **Tests** — `test_configured_agents.py::test_member_creates_private_agent_guest_refused`, `::test_invalid_configuration_creates_nothing`, `::test_unreadable_bases_answer_alike[create]`, `::test_creation_during_demotion_leaves_no_guest_owner`. **Inventaires** — `test_route_protection.py`, `test_permission_matrix.py`, `tests/test_security_log.py`. **Garde** — contrôle des bases retiré ; 404 remplacé par 403. **Dépend de T004. AC-1, AC-2, AC-3**.
+- [ ] **T006** `backend` — Modification, y compris la portée « organisation » et la liste entière des bases. Une base ajoutée doit être lisible. Une base inaccessible reste branchée, sans nom, et peut être débranchée. **Fichiers** — `services/configured_agents.py`, `routes/configured_agents.py`. **Tests** — `test_configured_agents.py::test_unreadable_bases_answer_alike[update]`, `::test_owner_keeps_and_unplugs_inaccessible_base`, `::test_unchanged_update_writes_nothing`. **Garde** — nom d'une base inaccessible rendu au propriétaire. **Dépend de T005. AC-2, AC-3, AC-20**.
+- [ ] **T007** `backend` — Partage nominatif par adresse et retrait, avec l'adhésion verrouillée avant l'agent. **Fichiers** — `services/configured_agents.py`, `routes/configured_agents.py`. **Tests** — `test_configured_agents.py::test_share_with_foreign_or_unknown_person`, `::test_sharing_never_adds_a_base_member`, `::test_share_during_departure`. **Garde** — réponse distincte pour une personne d'une autre organisation. **Dépend de T006. AC-5**.
+- [ ] **T008** `backend` — Vue de gestion, suppression et désignation d'un propriétaire. L'ancien perd l'accès, sauf partage (P4). Se désigner soi-même écrit `agent.admin_access`. **Fichiers** — `services/configured_agents.py`, `routes/configured_agents.py`. **Tests** — `test_configured_agents.py::test_administrator_manages_without_reading`, qui compare la liste **exacte** des champs, et `::test_designation_during_demotion`. **Garde** — description ajoutée à la vue de gestion. **Dépend de T007. AC-17**.
+- [ ] **T009** `backend` — Matrice complète portée × personne × action pour les routes existantes, et réponses identiques pour un agent invisible. L'Invité y est refusé partout ; T013 et T018 complètent la matrice. **Tests** — `test_configured_agent_access.py::test_scope_person_action_matrix`, `::test_foreign_and_private_agents_look_missing`. **Garde** — filtre explicite d'organisation retiré ; portée « organisation » ignorée. **Dépend de T008. AC-4, AC-6**.
+
+## Phase 3 — Exécution
+
+- [ ] **T010** `agent` — Instructions échappées dans leur zone, règle fixe ajoutée au message système, version `agent-instructions-v1`. Seul `generate` les reçoit, par `RagContext`. **Fichiers** — `agents/rag/{prompts,context,graph}.py`. **Tests** — `tests/agents/test_rag_prompt.py::test_prompt_without_instructions_is_unchanged`, sur une empreinte prise **avant** la modification, et `::test_hostile_instructions_stay_in_their_zone` ; `tests/agents/test_rag_graph.py::test_only_generate_gets_the_instructions`. **Garde** — échappement retiré ; instructions passées à `contextualize`. **Dépend de T003. AC-10**.
+- [ ] **T011** `backend` — `decide()` reçoit le modèle par défaut de l'agent. Inutilisable ou non permis : `agent_default_model_unavailable`, sans repli. **Fichiers** — `services/model_gateway.py`, `routes/agents.py` (`REFUSALS`). **Test** — `tests/services/test_model_gateway.py::test_agent_default_model`, choix explicite et absence de défaut compris. **Garde** — repli sur le modèle de l'organisation. **Dépend de T005. AC-11, AC-12**.
+- [ ] **T012** `backend` — Calcul des bases d'un agent pour la personne qui demande (lisibles et total), et route des modèles utilisables. Aucune base lisible : 409. **Fichiers** — `services/configured_agents.py`, `routes/agents.py`. **Test** — `test_configured_agent_runs.py::test_usable_models_follow_the_reader` : Alice et Eve n'obtiennent pas la même liste. **Dépend de T009, T011. AC-8, AC-11, AC-12**.
+- [ ] **T013** `backend` — Premier message en flux : agent relu, bases, décision, connexion rendue, vecteur, conversation avec toutes les bases branchées, usage au nom de l'agent. Tant que T014 n'est pas faite, tout `thread_id` reçoit le 404 d'une conversation inexistante. **Fichiers** — `routes/agents.py`, `services/{conversations,model_gateway}.py`. **Tests** — `test_configured_agent_runs.py::test_partial_access_keeps_unreadable_base_out`, `::test_no_readable_base_refused_before_model`, `::test_model_choice_then_agent_then_organization`, `::test_confidential_scope_follows_the_reader`, `::test_agent_deleted_before_conversation_is_created`, `::test_no_connection_held_during_the_model`. Ajouter l'action « interroger » à la matrice de T009. **Garde** — `readable_now` remplacé par les bases branchées. **Dépend de T010, T012. AC-1, AC-4, AC-7, AC-8, AC-11, AC-12**.
+- [ ] **T014** `backend` — Messages suivants : bases de la conversation ∩ bases branchées ∩ bases lisibles, instructions relues, partage et existence de l'agent vérifiés. **Fichiers** — `routes/agents.py`, `services/conversations.py`. **Tests** — `test_configured_agent_runs.py::test_changes_apply_to_the_next_message` (base rebranchée, P3, et base supprimée, P5, comprises), `::test_unshared_or_deleted_agent_stops_conversation`, `::test_owner_without_the_base_does_not_stop_others`. **Garde** — intersection avec les bases branchées retirée ; base ajoutée acceptée. **Dépend de T013. AC-18, AC-19, AC-20**.
+- [ ] **T015** `backend` — Cas adverses et non-régression. **Tests** — `test_configured_agent_runs.py::test_hostile_instructions_change_nothing`, `::test_hidden_drive_document_is_undetectable`, `::test_conversation_is_private_to_its_person`, `::test_builtin_and_configured_conversations_do_not_mix` ; `tests/test_registry.py::test_configured_is_a_reserved_name`. Les suites `test_rag_agent.py` et `test_conversations.py` passent sans modification. **Garde** — recherche de conversation sans l'agent configuré. **Dépend de T014. AC-9, AC-10, AC-13, AC-21**.
+
+## Phase 4 — Invités
+
+Ordre imposé : les protections (T016, T017), puis l'ouverture (T018). Dans T016 et T017, les tests donnent eux-mêmes `configured_agents:use` à l'Invité et insèrent sa ligne de Lecteur.
+
+- [ ] **T016** `backend` — Drive exige `drive:connect` dans l'organisation active : paramètre obligatoire `permitted` de `drive_scope` et `may_read`, avis `drive_not_permitted` et son message français. **Fichiers** — `services/drive_access.py`, `routes/{agents,conversations,documents,search}.py`, `schemas/drive.py`, `frontend/src/lib/{api,errors}.ts`. **Tests** — `test_configured_agent_guests.py::test_guest_never_gets_drive_even_connected` : connexion venue d'une autre organisation, puis Membre rétrogradé ; aucun appel à Google, même avis pour deux questions, citation Drive en « accès retiré ». **Inventaires** — `tests/services/test_drive_access.py`, `tests/test_drive_schemas.py`, `errors.test.ts`. **Garde** — `permitted` forcé à vrai, dans la recherche puis dans la citation. **Dépend de T015. AC-16**.
+- [ ] **T017** `backend` — L'ouverture d'une citation passe à `configured_agents:use`. Balayage de toutes les routes déclarant `agents:use`, `knowledge_bases:use`, `knowledge_bases:administer` ou `kb:*`, lues dans l'application : un Invité Lecteur y reçoit 403. **Fichiers** — `routes/conversations.py`. **Tests** — `test_configured_agent_guests.py::test_guest_reader_is_refused_everywhere_else`, connexion Drive comprise. **Inventaire** — `test_route_protection.py` (ligne 191). **Garde** — `knowledge_bases:use` donnée à l'Invité : le balayage échoue. **Dépend de T016. AC-13, AC-15**.
+- [ ] **T018** `backend` — **Ouverture aux Invités** : `configured_agents:use` leur est donnée. `assignable_kb_roles` les rend éligibles comme Lecteurs seulement, avec l'adhésion lue en `FOR SHARE`. Le message `member_not_eligible` est corrigé. **Fichiers** — `core/authz.py`, `services/knowledge_bases.py`, `frontend/src/lib/errors.ts`. **Tests** — `test_configured_agent_guests.py::test_guest_reader_asks_and_opens_citation`, `::test_guest_can_only_be_reader`, `::test_demotion_during_base_addition_leaves_no_guest_editor`. Les tests de T016 et T017 passent sans permission ajoutée par le test. L'Invité désigné entre dans la matrice de T009, et l'agent partagé avec l'organisation lui reste invisible, sauf partage nominatif (P2). **Inventaires** — `test_kb_members.py` (lignes 153, 166 et 387), `test_authz.py`, `test_permission_matrix.py`. **Garde** — rôle Éditeur permis ; verrou retiré. **Dépend de T017. AC-4, AC-14, AC-15, AC-16**.
+
+## Phase 5 — Journaux
+
+- [ ] **T019** `backend` — Preuve transversale sur le journal d'audit, l'usage et les journaux applicatifs. Des textes reconnaissables sont placés dans tous les champs, questions, réponses et documents. **Test** — `test_configured_agent_logs.py::test_every_action_logged_without_content` : création, modification, partage, retrait, désignation, exécution réussie, refusée et en erreur, suppression, refus de permission. **Garde** — nom de l'agent ajouté aux détails d'une entrée. **Dépend de T018. AC-23**.
+
+## Phase 6 — Interface
+
+- [ ] **T020** `frontend` — Fonctions du client, messages des nouveaux codes, et cible `builtin` ou `configured` dans `useChat` et `useUsableModels`. **Fichiers** — `lib/{api,errors}.ts`, `features/chat/{useChat,useUsableModels}.ts`. **Tests** — `api.test.ts` (chemins, corps sans bases, flux), `errors.test.ts` ; `ChatPanel.test.tsx` passe sans modification. **Dépend de T018. AC-21**.
+- [ ] **T021** `frontend` — Chat avec un agent configuré : deux groupes d'agents, accès partiel, propriétaire à contacter, modèle à choisir si le défaut est inutilisable, mention de confidentialité. **Fichiers** — `features/chat/ChatPanel.tsx`, `ConfiguredConversation.tsx`, `ModelPicker.tsx`. **Test** — `ConfiguredConversation.test.tsx` : envoi bloqué sans base lisible, aucun nom de base, 404 au message suivant. **Dépend de T020. AC-7, AC-8, AC-11, AC-12, AC-19**.
+- [ ] **T022** `frontend` — Parcours Invité : aucun appel aux agents intégrés, pas de « Télécharger l'original », avis Drive sans bouton de connexion. Aide du formulaire des membres d'une base. **Fichiers** — `features/chat/{ChatPanel,Citations}.tsx`, `features/knowledge-bases/MembersSection.tsx`. **Tests** — `ChatPanel.test.tsx::guest sees shared agents only`, `Citations.test.tsx::hides the original without knowledge_bases:use`, `MembersSection.test.tsx`. **Dépend de T021. AC-14, AC-15, AC-16**.
+- [ ] **T023** `frontend` — Onglet « Agents » : mes agents, création, modification, suppression confirmée, compteur et avertissement sur les instructions. **Fichiers** — `App.tsx`, `features/agents/{AgentsPanel,AgentForm,useConfiguredAgents}`. **Test** — `AgentsPanel.test.tsx` : parcours au clavier, base « non accessible » débranchable, textes piégés affichés en texte brut. **Dépend de T020. AC-1, AC-2, AC-20**.
+- [ ] **T024** `frontend` — Partage : organisation, ajout par adresse, retrait, rappel que les bases ne sont pas partagées. **Fichiers** — `features/agents/SharingSection.tsx`. **Test** — `SharingSection.test.tsx`, avec le même message pour une personne inconnue ou d'une autre organisation. **Dépend de T023. AC-4, AC-5**.
+- [ ] **T025** `frontend` — Gestion par les administrateurs : champs de FR-16, « sans propriétaire », désignation et suppression confirmées, avertissement avant de se désigner soi-même. **Fichiers** — `features/agents/AdminAgentsPanel.tsx`, `lib/roles.ts`. **Test** — `AdminAgentsPanel.test.tsx` : un Invité n'est pas proposé. **Dépend de T023. AC-17**.
+- [ ] **T026** `frontend` [P] — Journal : détails des actions `agent.*` et cible abrégée pour un UUID. Seules les clés connues s'affichent. Parallélisable avec T021 à T025 : fichiers disjoints, aucune base de test. **Fichiers** — `features/audit/auditFormat.ts`. **Test** — `auditFormat.test.ts`, avec une clé inconnue ignorée. **Dépend de T020. AC-23**.
+
+## Phase 7 — Clôture
+
+- [ ] **T027** `docs` — Architecture (routes, matrice, données), guides backend et frontend, `CLAUDE.md` des deux couches si une règle change, renvoi de la spec 004 (FR-6 et FR-65) à la décision Q5. **Preuve** — chaque route et permission du code figure dans `docs/architecture.md`. **Dépend de T019, T022, T024, T025, T026. AC-1 à AC-23**.
+- [ ] **T028** `backend` — `.\scripts\check.ps1` vert de bout en bout. Relire le tableau ci-dessous : chaque AC a son test, chaque garde est notée au Journal. **Dépend de T027. AC-1 à AC-23**.
+
+## Récapitulatif des preuves
+
+T027 et T028 couvrent tous les critères et ne sont pas répétées.
+
+| Critère | Tâches principales |
+|---|---|
+| AC-1 | T005, T013, T023 |
+| AC-2 | T003, T005, T006, T023 |
+| AC-3 | T005, T006 |
+| AC-4 | T002, T009, T013, T018, T024 |
+| AC-5 | T007, T024 |
+| AC-6 | T009 |
+| AC-7 | T013, T021 |
+| AC-8 | T012, T013, T021 |
+| AC-9 | T015 |
+| AC-10 | T010, T015 |
+| AC-11 | T011, T012, T013, T021 |
+| AC-12 | T011, T012, T013, T021 |
+| AC-13 | T015, T017 |
+| AC-14 | T018, T022 |
+| AC-15 | T017, T018, T022 |
+| AC-16 | T016, T018, T022 |
+| AC-17 | T008, T025 |
+| AC-18 | T014 |
+| AC-19 | T014, T021 |
+| AC-20 | T004, T006, T014, T023 |
+| AC-21 | T015, T020 |
+| AC-22 | T001 |
+| AC-23 | T019, T026 |
+
+## Journal
