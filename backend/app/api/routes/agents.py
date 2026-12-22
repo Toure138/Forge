@@ -864,7 +864,12 @@ def _rag_usage(rag: RagRun, state: dict[str, Any]) -> RagRunUsage:
         citations_removed=state["citations_removed"],
         outcome=state["outcome"],
         drive=(
-            drive_access.usage_details(drive_access.total_usage([r.usage for r in rag.retrieval]))
+            drive_access.usage_details(
+                drive_access.total_usage(
+                    [r.usage for r in rag.retrieval],
+                    passages=sum(passage.drive_file_id is not None for passage in passages),
+                )
+            )
             if rag.retrieval
             else None
         ),

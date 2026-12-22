@@ -277,6 +277,36 @@ async def test_budget_of_three_seconds_excludes_late_answers(
     assert late[0].id not in cached(world, world.eve)
 
 
+async def test_two_searches_share_the_time_of_the_checks(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """FR-41, spec 008 (T024): the 3 seconds are those of the checks of the whole question. What a
+    model takes to write between two searches does not count."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    ids = [item.id for item in shared_files(world, fake_drive, 5)]
+    async with checking(world) as check:
+        reader, budget = await check.reader(world.eve), drive_access.CheckBudget()
+        fake_drive.clear_requests()
+        fake_drive.fail("delay", operation="files.get", seconds=1.2)
+        first, second = (
+            drive_access.LiveChecks(
+                check.engine, reader, settings=check.settings, clock=world.clock, budget=budget
+            )
+            for _ in range(2)
+        )
+
+        assert await first.check(ids[:1]) == {ids[0]: True}
+        world.clock.advance(seconds=30)  # the model writes another wording
+        decided = await second.check(ids[1:])
+
+        # 1.2 s spent, then answers at 2.4 s (in time) and 3.6 s (too late), the others not asked.
+        assert decided == {ids[1]: True} | dict.fromkeys(ids[2:], False)
+        assert len(checked(fake_drive)) == 3
+        assert (first.duration_ms, second.duration_ms) == (1_200, 2_400)
+        assert second.exhausted
+
+
 async def test_unverified_files_are_not_cached(drive_world: World, fake_drive: FakeDrive) -> None:
     """FR-39: an error of Google excludes, like a refusal, but only the frank answers are kept: the
     file that failed is asked again at the next question."""
@@ -503,6 +533,44 @@ async def test_candidates_query_and_checks_are_bounded(
             found = await retrieve(check, world.eve, 50)
         assert ranks(found) == [40]
         assert len(seen) == 2
+
+
+async def test_two_searches_of_a_question_share_the_twenty_checks(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """FR-41, spec 008 (T024): the second search of a question asks no more file once the first
+    has asked 20; the next question has its own bound."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    ranked = Ranked(world, fake_drive)
+    for rank in range(1, 31):
+        ranked.drive(rank, eve=True)
+    fake_drive.clear_requests()
+    async with checking(world) as check:
+        principal, bases = principal_of(world.eve), [world.contrats.id]
+        checks = []
+        for searches_made in (2, 1):
+            scope = await drive_access.drive_scope(
+                check.engine, principal, world.acme, bases, drive=check.drive
+            )
+            for _ in range(searches_made):
+                found = await drive_access.passages_in(
+                    check.engine,
+                    principal,
+                    world.acme,
+                    bases,
+                    near(0),
+                    MODEL,
+                    50,
+                    question=QUESTION,
+                    scope=scope,
+                    settings=check.settings,
+                    clock=world.clock,
+                )
+                checks.append((found.usage.checks, len(found.allowed_files)))
+
+    assert checks == [(20, 20), (0, 20), (10, 30)]
+    assert len(checked(fake_drive)) == 30
 
 
 async def test_candidates_are_checked_before_the_final_ranking(

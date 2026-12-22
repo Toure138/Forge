@@ -172,10 +172,15 @@ def test_usage_log_adds_up_every_call(kb_world: World, caplog: pytest.LogCapture
                 with_tokens(NOT_FOUND, 100, 10),
                 with_tokens(STANDALONE, 20, 5),
                 with_tokens(cited(deposit.chunks[0], DEPOSIT), 90, 15),
+                "Quel montant ZIBELINE rendre ?",
+                NOT_FOUND,
+                "Restitution du WOMBAT",
+                NOT_FOUND,
             ]
         }
     )
-    eve = world.client_as(world.eve, world.acme, models=models, settings=ONE)
+    embedder = SpyEmbedder()
+    eve = world.client_as(world.eve, world.acme, models=models, embedder=embedder, settings=ONE)
 
     response = rag_run(eve, [world.contrats], QUESTION)
 
@@ -192,8 +197,12 @@ def test_usage_log_adds_up_every_call(kb_world: World, caplog: pytest.LogCapture
         "second_search": True,
         "passages": 1,
     }
+    # A follow-up question: every step has run, the rewriting included.
+    assert follow_up(eve, response.json()["thread_id"], FOLLOW_UP).status_code == 200
+    assert embedder.queries[-2:] == ["Quel montant ZIBELINE rendre ?", "Restitution du WOMBAT"]
     logged = caplog.text + str(world.audit(world.acme))
-    for text in (QUESTION, STANDALONE, "trois mois", "mille euros", "Rien trouvé"):
+    texts = (QUESTION, STANDALONE, "trois mois", "mille euros", "Rien trouvé")
+    for text in (*texts, FOLLOW_UP, "ZIBELINE", "WOMBAT"):
         assert text not in logged
 
 
@@ -216,23 +225,34 @@ def test_failed_run_keeps_the_calls_it_made(kb_world: World) -> None:
 # --- T009, T010: a wording changes the words, never the rights ---
 
 
-def test_wording_reaches_no_forbidden_base_nor_organization(kb_world: World) -> None:
+@pytest.mark.parametrize("swapped", [False, True], ids=["rh_then_globex", "globex_then_rh"])
+def test_wording_reaches_no_forbidden_base_nor_organization(kb_world: World, swapped: bool) -> None:
     """AC-7: the rewriting and the other wording quote, word for word, passages of « RH » (Eve is
-    not a member) and of Globex: none reaches the model nor the answer."""
+    not a member) and of Globex: none reaches the model nor the answer. Each quote is searched by
+    a first and by a second search."""
     world = kb_world
-    world.indexed_document(world.contrats, [NOTICE])
-    world.indexed_document(world.contrats, [DEPOSIT])
     salary = "Le salaire ZORGLUB est de neuf mille euros."
     sales = "Le chiffre KRAKEN de Globex est de deux millions."
+    one, other = (sales, salary) if swapped else (salary, sales)
+    # The other wording brings a passage the first search lacked: the model answers again, and its
+    # replies stay in step. The forbidden passages are the nearest ones to their quotes.
+    near = {QUESTION: 0, NOTICE: 0, DEPOSIT: 1, one: 1, FOLLOW_UP: 0, other: 0}
+    overrides = {text: unit((axis, 1.0)) for text, axis in near.items()}
+    world.embedder = FakeEmbedder(overrides=overrides)
+    world.indexed_document(world.contrats, [NOTICE])
+    world.indexed_document(world.contrats, [DEPOSIT])
     world.indexed_document(world.rh, [salary], name="Salaires.pdf")
     world.indexed_document(world.ventes, [sales], name="Ventes.pdf")
-    models = FakeModels(by_model={CLAUDE: [NOT_FOUND, salary, salary, NOT_FOUND, sales, NOT_FOUND]})
-    eve = world.client_as(world.eve, world.acme, models=models, settings=ONE)
+    replies = [NOT_FOUND, one, NOT_FOUND, other, NOT_FOUND, one, NOT_FOUND]
+    models = FakeModels(by_model={CLAUDE: replies})
+    embedder = SpyEmbedder(overrides=overrides)
+    eve = world.client_as(world.eve, world.acme, models=models, embedder=embedder, settings=ONE)
 
     first = rag_run(eve, [world.contrats], QUESTION)
     second = follow_up(eve, first.json()["thread_id"], FOLLOW_UP)
 
     assert [r.status_code for r in (first, second)] == [200, 200]
+    assert embedder.queries == [QUESTION, one, FOLLOW_UP, other, one]
     given = "\n".join(
         str(m.content) for call in models.received for m in call if "<passage " in str(m.content)
     )
@@ -317,6 +337,30 @@ def test_drive_is_checked_again_by_the_second_search(
         assert ("mille euros" in given) is reached
         assert "ZORGLUB" not in given
         assert last_run_entry(world)["details"]["second_search"] is True
+
+
+def test_drive_passages_are_those_of_the_answer_shown(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """T026, FR-12: the second search gives an uploaded passage and still no answer: the first
+    answer stands, and the usage log counts the Drive passage it was given."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    index_drive(world, [(world.drive.tariffs, NOTICE)])
+    overrides = {QUESTION: unit((0, 1.0)), STANDALONE: unit((1, 1.0)), DEPOSIT: unit((1, 1.0))}
+    world.embedder = FakeEmbedder(overrides=overrides)
+    world.indexed_document(world.contrats, [DEPOSIT])
+    models = FakeModels(by_model={CLAUDE: [NOT_FOUND, STANDALONE, NOT_FOUND]})
+    eve = world.client_as(world.eve, world.acme, models=models, settings=ONE)
+
+    assert rag_run(eve, [world.contrats], QUESTION).json()["rag"]["outcome"] == "not_found"
+
+    given = [
+        str(m.content) for call in models.received for m in call if "<passage " in str(m.content)
+    ]
+    assert ["trois mois" in given[0], "mille euros" in given[-1]] == [True, True]
+    details = last_run_entry(world)["details"]
+    assert (details["second_search"], details["drive_passages"]) == (True, 1)
 
 
 # --- T011: confidentiality and injection ---
