@@ -319,7 +319,7 @@ Mêmes règles communes que la phase 2.
 
 La borne Drive par question (I1) et le compteur `drive_passages` (M3) sont corrigés par 008-T024 et 008-T026.
 
-- [ ] **T024** `évaluations` — Écrire `test_v3_baseline_matches_reference_on_common_questions`, annoncé par T006 (M2) — couvre AC-27
+- [x] **T024** `évaluations` — Écrire `test_v3_baseline_matches_reference_on_common_questions`, annoncé par T006 (M2) — couvre AC-27
 - [x] **T025** `docs` — ADR-0008 accepté par l'utilisateur ; exception de la seconde recherche notée dans FR-22 (M1, M4)
 
 ---
@@ -469,3 +469,4 @@ Notes d'implémentation, écarts au plan, décisions prises en cours de route (a
 ### 2026-12-22 — Fin de phase 2 cochée
 
 - Point de départ versionné dans `4c02cfc` avant la migration 0008 et la recherche hybride ; `check.ps1` vert à la fin de la phase 3 et sur `b08e28c`. Réserve : aucun `check.ps1` complet n'est consigné à la fin même de la phase 2. [Revue](review.md)
+- **T024** (22 décembre 2026) : `test_v3_baseline_matches_reference_on_common_questions` écrit et vert du premier coup : le rapport versionné du point de départ égale bien la référence sur les 60 questions communes (rappel@1, @3, @k et MRR).
