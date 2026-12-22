@@ -285,8 +285,8 @@ Les requêtes sont en `extra="forbid"`. Les textes sont débarrassés de leurs b
 
 | Élément | Contenu |
 |---|---|
-| Onglet « Agents » (`configured_agents:create`) | `features/agents/AgentsPanel` : mes agents, création, modification, suppression confirmée |
-| `AgentForm` | nom, description, instructions avec compteur et avertissement « n'écrivez rien de secret ici », bases (`KnowledgeBasePicker`), modèle par défaut facultatif ; base « non accessible » débranchable |
+| Onglet « Agents » (`configured_agents:create`) | `features/agents/AgentsPanel` : catalogue avec recherche sur le nom et la description, listes « Mes agents » et « Partagés avec moi » (P6) ; création, modification, suppression confirmée. Tout vient de `GET /`, trié dans le navigateur avec `is_owner` : aucune route ni aucun champ en plus |
+| `AgentForm` | trois étapes, « Présentation », « Bases et modèle », « Instructions », et un aperçu de la fiche (`AgentPreview`), sans appel à un modèle. Un seul envoi à la fin ; une erreur ramène à l'étape du champ concerné. Champs : nom, description, instructions avec compteur et avertissement « n'écrivez rien de secret ici », bases (`KnowledgeBasePicker`), modèle par défaut facultatif ; base « non accessible » débranchable |
 | `SharingSection` | toute l'organisation, sans les Invités ; ajout par adresse ; retrait. Rappel permanent : « Partager cet agent ne donne accès à aucune de ses bases. » |
 | `AdminAgentsPanel` (`configured_agents:administer`) | champs de FR-16, « sans propriétaire », désignation, suppression. Se désigner soi-même demande une confirmation qui annonce la trace au journal |
 | `ChatPanel` | liste en deux groupes, « Agents partagés » et « Agents intégrés » ; les seconds exigent `agents:use` et ne sont demandés qu'avec elle |

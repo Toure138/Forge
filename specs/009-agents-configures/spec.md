@@ -1,7 +1,7 @@
 ---
 id: "009"
 title: Agents configurés et partagés
-status: ready   # draft → planned → ready → in-progress → review → done
+status: in-progress   # draft → planned → ready → in-progress → review → done
 created: 2026-12-22
 owner: utilisateur
 ---
@@ -141,14 +141,14 @@ Tous sont automatisables sans réseau, avec un modèle factice. Acme : Alice (Pr
 ## Hors périmètre
 
 - Agent Analyste : spec 012. Il pourra devenir un type ouvert à la création.
-- Quotas par utilisateur et par organisation, y compris le stockage fixé par l'organisation (décision Q11).
+- Quotas par utilisateur et par organisation, y compris le stockage fixé par l'organisation (décision Q11) : spec 013.
 - Évaluation des agents configurés et des bases réelles d'une organisation (décision Q11).
 - Outils au choix, code fourni par un utilisateur, actions externes.
 - Coéditeurs, groupes de personnes, partage entre organisations, lien public.
 - Demande d'accès à une base depuis un agent, notifications de partage.
-- Historique des versions, duplication, import et export d'un agent.
+- Brouillon et publication, versions, duplication, questions suggérées : spec 015. Import et export d'un agent : non prévus.
 - Connexion Drive pour les Invités.
-- Liste et relecture des anciennes conversations dans l'interface : elles n'existent pas aujourd'hui (spec 004, Hors périmètre).
+- Liste et relecture des anciennes conversations dans l'interface : elles n'existent pas aujourd'hui (spec 004, Hors périmètre). Prévues dans la spec 014.
 
 ## Décisions de l'utilisateur (22 décembre 2026)
 
@@ -176,3 +176,4 @@ Q1 à Q4, Q6 à Q10 et Q12 : recommandations acceptées. Q5 et Q11 : confirmées
 - **P3** (FR-17) : une base débranchée puis rebranchée redevient utilisable dans les conversations qui l'avaient à leur début.
 - **P4** (FR-16) : quand un administrateur désigne un nouveau propriétaire, l'ancien perd l'accès à l'agent, sauf s'il est partagé avec lui.
 - **P5** (FR-11) : une base supprimée ne compte plus dans les « M bases » de l'agent.
+- **P6** (présentation, ajoutée le 22 décembre 2026) : l'onglet « Agents » est un catalogue, avec une recherche et deux listes, « Mes agents » et « Partagés avec moi ». La création et la modification suivent des étapes courtes, à côté d'un aperçu. L'aperçu montre la fiche de l'agent et n'appelle aucun modèle. Aucun réglage technique de la recherche (distance, nombre de passages, type de recherche) n'est proposé. Les droits ne changent pas.
