@@ -258,10 +258,12 @@ def _same_ranking(
 
 @dataclass(frozen=True)
 class Reproducibility:
-    """The questions compared, and those whose ranking differs between the two runs."""
+    """The questions compared, and those whose ranking differs between the two runs.
+    `outcome_changed` (spec 010): reranked in one run only, compared on their candidates."""
 
     compared: int
     differing: tuple[str, ...]
+    outcome_changed: tuple[str, ...] = ()
 
     @property
     def reproducible(self) -> bool:

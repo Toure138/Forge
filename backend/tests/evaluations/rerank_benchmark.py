@@ -56,14 +56,18 @@ from tests.evaluations.chain import (
     embedding_service_child,
 )
 from tests.evaluations.dataset import load, load_registry, version_status
-from tests.evaluations.execution import CampaignRefused, available_memory_gib, default_models
+from tests.evaluations.execution import (
+    MEMORY_THRESHOLDS,
+    CampaignRefused,
+    available_memory_gib,
+    default_models,
+)
 
 RESULT_LIMIT = 8
 SAMPLE_SIZE = 30
 WARMUP = 5
 BUDGET_SECONDS = 2.0
-RERANK_OBSERVED_PEAK_GIB = 3.20  # T019
-MIN_FREE_WITH_EMBEDDINGS_GIB = RERANK_OBSERVED_PEAK_GIB + 1.0
+MIN_FREE_WITH_EMBEDDINGS_GIB = MEMORY_THRESHOLDS["reranking"]
 
 
 @dataclass(frozen=True)

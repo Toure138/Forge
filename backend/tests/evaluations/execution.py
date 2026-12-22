@@ -381,7 +381,7 @@ MemoryStep = Literal[
     "remote_with_search",
     "local_model",
 ]
-RERANK_MEASURED_PEAK_GIB: Final = 2.91  # T002, pinned BAAI, before adding the 1 GiB reserve.
+RERANK_MEASURED_PEAK_GIB: Final = 3.20  # 010-T019, pinned BAAI, before the 1 GiB reserve.
 
 # Plan « Seuils de mémoire »: available memory needed before each step, in GiB (spec 004 measures).
 MEMORY_THRESHOLDS: Final[Mapping[MemoryStep, float]] = {
@@ -691,7 +691,7 @@ def announce(
             f"Reclassement local : {setting.model} @ {setting.revision}",
             f"  - {setting.candidates} candidats "
             f"avec un délai de {setting.timeout_seconds:g} s par appel",
-            f"  - pic résident mesuré : {RERANK_MEASURED_PEAK_GIB:.2f} Gio (T002)",
+            f"  - pic résident mesuré : {RERANK_MEASURED_PEAK_GIB:.2f} Gio (T019)",
         ]
         if not index.reusable:
             refusals.append("le reclassement exige le rejeu complet de l'index et des vecteurs")

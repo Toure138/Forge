@@ -47,6 +47,7 @@ from sqlalchemy import true
 from app.agents.rag.citations import short_id
 from app.drive import client as drive_client
 from app.services import search as search_service
+from app.services.rerank import RerankFailure, RerankUnavailable
 from tests.evaluations import campaign as campaign_module
 from tests.evaluations.campaign import (
     CHAIN_DIVERGED,
@@ -357,6 +358,79 @@ def test_reranked_diagnostic_matches_the_rag_and_rejects_a_different_order(
             chain.trace(question.id, question.persona, question.text, base_names)
         assert question.id in str(error.value)
         assert question.text not in str(error.value)
+
+
+def test_reranking_outcomes_that_differ_do_not_stop_the_campaign(
+    kb_world: World, tmp_path: Path
+) -> None:
+    """Spec 010, T023 (AC-3, AC-5, AC-8): the reranker answers one of the agent and the diagnostic
+    in time, not the other. The question is counted apart; what the model received is still
+    compared, passage by passage, with the authorized candidates in the order of the agent's own
+    outcome. A busy service is waited for before each search."""
+    dataset = load_dataset()
+    dataset = replace(dataset, world=replace(dataset.world, diagnostic_depth=4))
+    question = dataset.question("Q001")
+    contrats = [
+        d for d in dataset.world.documents if d.base == "Contrats" and d.role == "reference"
+    ]
+
+    class Scripted:
+        """Reverses the candidates, or fails with the next reason of `script`."""
+
+        def __init__(self) -> None:
+            self.script: list[RerankFailure | None] = []
+
+        async def score(self, query: str, passages: Sequence[str]) -> list[float]:
+            reason = self.script.pop(0) if self.script else None
+            if reason is not None:
+                raise RerankUnavailable(reason)
+            return [float(rank) for rank in range(len(passages))]
+
+    scripted = Scripted()
+    with level1_chain(
+        kb_world, dataset, tmp_path / "cache", documents=contrats[:3], reranker=scripted
+    ) as chain:
+
+        def trace(*script: RerankFailure | None) -> campaign_module.QuestionTrace:
+            scripted.script = list(script)
+            found = chain.trace(question.id, question.persona, question.text, question.bases)
+            assert scripted.script == []
+            return found
+
+        def outcomes(found: campaign_module.QuestionTrace) -> tuple[Any, Any]:
+            assert found.reranking is not None
+            return found.reranking.rag, found.reranking.outcome
+
+        both = trace(None, None)
+        assert outcomes(both) == ("scored", "scored")
+        # The agent in time, not the diagnostic; the service, still busy, is then waited for.
+        rag_only = trace(None, "timeout")
+        assert outcomes(rag_only) == ("scored", "timeout")
+        assert rag_only.provided == both.provided
+        diagnostic_only = trace("busy", "timeout", None, "timeout", "busy", None, None)
+        assert outcomes(diagnostic_only) == ("timeout", "scored")
+        assert diagnostic_only.provided[: chain.depth] == rag_only.ranking
+        assert diagnostic_only.provided != both.provided
+        neither = trace("timeout", None, "timeout")
+        assert outcomes(neither) == ("timeout", "timeout")
+
+        # The replay: only equal outcomes are compared by their final order.
+        scripted.script = [None, "timeout"]
+        replay = search_again(chain, {question.id: both})
+        assert replay.reproducible and replay.outcome_changed == (question.id,)
+
+        # Rights: what the agent reranked must be the candidates of the diagnostic, whatever the
+        # outcomes.
+        real = chain.diagnostic_search
+
+        def without_the_first(asked: Any, **kwargs: Any) -> Any:
+            observe = kwargs.pop("observe")
+            return real(asked, observe=lambda o, c: observe(o, c[1:]), **kwargs)[1:]
+
+        chain.diagnostic_search = without_the_first  # type: ignore[method-assign]
+        for script in ((None, None, "timeout"), (None, "timeout", None, None)):
+            with pytest.raises(ChainDiverged, match=CHAIN_DIVERGED):
+                trace(*script)
 
 
 # --- T036: citations kept and removed on a run ---------------------------------------------------

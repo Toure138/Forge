@@ -43,10 +43,10 @@ Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour l
 
 À faire avant T019. L'ADR-0009 et le réglage par défaut attendent une nouvelle mesure (décision de l'utilisateur).
 
-- [ ] **T021** `backend` — Rendre `rerank_fallback` visible avec la configuration réelle de l'API. **Test** — sans forcer le niveau des journaux (P1, AC-6).
-- [ ] **T022** `backend` — Tester le repli du RAG, `invoke` et `stream`, pour les trois situations (P6, AC-6).
-- [ ] **T023** `évaluations` — Comparer les ordres à issue de reclassement égale, compter les autres cas à part et attendre que le service soit libre avant le diagnostic. Les droits restent contrôlés strictement dans tous les cas (P2, P3 ; AC-3, AC-5, AC-8).
-- [ ] **T024** `évaluations` — Porter le pic à 3,20 Gio et le seuil à 4,20 Gio dans l'annonce, les tests, le README et le plan (P5, AC-9).
+- [x] **T021** `backend` — Rendre `rerank_fallback` visible avec la configuration réelle de l'API. **Test** — sans forcer le niveau des journaux (P1, AC-6).
+- [x] **T022** `backend` — Tester le repli du RAG, `invoke` et `stream`, pour les trois situations (P6, AC-6).
+- [x] **T023** `évaluations` — Comparer les ordres à issue de reclassement égale, compter les autres cas à part et attendre que le service soit libre avant le diagnostic. Les droits restent contrôlés strictement dans tous les cas (P2, P3 ; AC-3, AC-5, AC-8).
+- [x] **T024** `évaluations` — Porter le pic à 3,20 Gio et le seuil à 4,20 Gio dans l'annonce, les tests, le README et le plan (P5, AC-9).
 
 ## Récapitulatif des preuves
 
@@ -82,3 +82,8 @@ Pour chaque tâche qui modifie le code, écrire le test, le voir échouer pour l
 - **21 décembre 2026, T019.** La campagne autorisée sur `forge_eval` s'arrête sur un écart de fidélité Drive. Les 65 diagnostics de qualité retombent sur les rangs de la 007. Deux seuils sur trois sont manqués et le budget de 2 s échoue à 50 candidats sur ce poste. Le rapport partiel et la revue des neuf critères sont disponibles. La clôture de T019 et de T020 attend une campagne complète. [Revue et mesures](review.md)
 - **21 décembre 2026, vérification après T019.** Les tests de rapports écartent les exécutions interrompues de la sélection du dernier niveau 2 complet. `scripts/check.ps1` passe avec 3 651 tests backend réussis, 41 ignorés et 507 tests frontend réussis.
 - **T003, reprise de la mise au point.** La fenêtre de 12 conserve un passage attendu pour les 33 questions avec réponse de la tranche de mise au point de la 007. Le banc paramétrable a terminé 120 recherches en mode factice, sur deux périmètres, avec des lots de 12 et a vérifié le nettoyage de `forge_test`. L'essai réel à 12 candidats et 8 s s'est arrêté avant chargement sur un relevé de 1,45 Gio libres pour un minimum préalable de 4,20 Gio. Les durées et le taux de lots terminés restent à mesurer avec BAAI. [Protocole T003](plan.md#mise-au-point-t003)
+- **22 décembre 2026, T021 à T024** (corrections de la revue).
+  - **T021** : `rerank_fallback` passe au niveau WARNING, car l'API ne règle aucun niveau de journal. Le test ne force plus ce niveau ; vu rouge avant le code.
+  - **T022** : repli du RAG testé en `invoke` et en `stream` pour les trois situations. Le modèle reçoit exactement les messages de la recherche hybride.
+  - **T023** : la campagne enregistre les scores reçus par le RAG (`RecordingReranker`). Les passages donnés au reclasseur par l'agent doivent toujours être les candidats autorisés du diagnostic. À issue égale, l'ordre final est comparé ; sinon, l'ordre attendu est recalculé avec les scores du RAG, et la question est comptée dans `rerank/outcome_differs`. Le rejeu suit la même règle. Le service est attendu, 60 s au plus, avant chaque recherche. Gardes vues rouges par mutation : ordre du RAG ignoré, candidats non comparés, service occupé non attendu.
+  - **T024** : pic de 3,20 Gio et seuil de 4,20 Gio, une seule constante pour l'annonce et le banc. Les codes de confirmation déjà annoncés ne valent plus.

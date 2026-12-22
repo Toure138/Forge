@@ -1439,6 +1439,7 @@ def test_rerank_report_records_counts_and_compares_to_hybrid(
                 "timeout" if search.question == "Q004" else "scored",
                 old.ranking,
                 search.ranking[:8],
+                rag=None if search.question == "Q001" else "scored",
             ),
         )
         for search, old in zip(reordered.searches, hybrid.searches, strict=True)
@@ -1453,7 +1454,12 @@ def test_rerank_report_records_counts_and_compares_to_hybrid(
     assert "- Reclassement :" in markdown
     assert "reranking" not in before.to_json()["identity"]
     assert "reranking" not in before.to_json()
-    assert data["reranking"]["Q004"] == {"outcome": "timeout", "source": "below_top_k"}
+    assert data["reranking"]["Q001"] == {"outcome": "scored", "source": "top_k"}
+    assert data["reranking"]["Q004"] == {
+        "outcome": "timeout",
+        "source": "below_top_k",
+        "rag": "scored",
+    }
     assert data["reranking"]["Q005"]["source"] == "outside_candidates"
     control = next(
         group for group in after.groups if group.kind == "part" and group.key == "control"
@@ -1462,6 +1468,7 @@ def test_rerank_report_records_counts_and_compares_to_hybrid(
     assert after.metrics(control)["rerank/source_outside_candidates"] == Rate(1, 2)
     category = next(group for group in after.groups if group.kind == "category")
     assert after.metrics(category)["rerank/scored"] == 2
+    assert after.metrics(category)["rerank/outcome_differs"] == 1  # Q004 only
     assert after.metrics(category)["recall@k/passage"] == Rate(1, 3)
     assert after.metrics(category)["mrr/passage"] == Mean(1.0 + 1 / 9, 3)
     comparison = compare(before, after, Registry())

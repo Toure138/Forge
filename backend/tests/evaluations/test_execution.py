@@ -419,7 +419,7 @@ def test_rerank_confirmation_binds_settings_and_keeps_index_key() -> None:
         50,
     )
     threshold = ranking.minimum_memory_gib
-    assert threshold == 3.91
+    assert threshold == 4.2
     assert plan.index_key == hybrid.index_key
     code = confirmation_code(plan)
     delayed = plan_for(
@@ -435,7 +435,14 @@ def test_rerank_confirmation_binds_settings_and_keeps_index_key() -> None:
         assert confirmation_code(dataclasses.replace(plan, reranking=changed)) != code
     announcement = announcement_for(plan, rerank_installed=True)
     assert announcement.code == code
-    for detail in (MODEL_REVISION, "50 candidats", "2 s par appel", "3.91 Gio", plan.index_key):
+    for detail in (
+        MODEL_REVISION,
+        "50 candidats",
+        "2 s par appel",
+        "3.20 Gio",
+        "4.20 Gio",
+        plan.index_key,
+    ):
         assert detail in announcement.text
     assert (
         launch(announcement, confirmation_code(hybrid), lambda _: pytest.fail("launched")) is None

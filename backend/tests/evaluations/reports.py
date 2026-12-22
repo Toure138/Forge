@@ -375,6 +375,10 @@ METRICS: Final[Mapping[str, MetricInfo]] = {
     "rerank/timeout": MetricInfo("Nombre de replis pour délai dépassé.", True),
     "rerank/invalid_response": MetricInfo("Nombre de replis pour scores invalides.", True),
     "rerank/fallback": MetricInfo("Part des lots ayant conservé le classement hybride.", True),
+    "rerank/outcome_differs": MetricInfo(
+        "Nombre de questions reclassées pour l'agent seulement, ou pour le diagnostic seulement.",
+        True,
+    ),
     "rerank/source_outside_candidates": MetricInfo(
         "Part des questions avec réponse dont la source attendue est hors du lot de candidats.",
         True,
@@ -549,6 +553,7 @@ class RerankSearch:
     outcome: RerankOutcome
     candidates: tuple[PassageView, ...]
     prefix: tuple[PassageView, ...]
+    rag: RerankOutcome | None = None  # the outcome of the agent's own request
 
 
 @dataclass(frozen=True)
@@ -997,6 +1002,11 @@ def row_success(row: Row, *, has_answer: bool, top_k: int | None) -> Success:
 class RerankQuestion:
     outcome: RerankOutcome
     source: Literal["outside_candidates", "below_top_k", "top_k"] | None = None
+    rag: RerankOutcome | None = None  # absent from the summaries written before 010-T023
+
+    def to_json(self) -> dict[str, Any]:
+        rag = {} if self.rag is None else {"rag": self.rag}
+        return {"outcome": self.outcome, "source": self.source, **rag}
 
 
 @dataclass(frozen=True)
@@ -1157,6 +1167,11 @@ class Summary:
             computed.update({f"rerank/{key}": value for key, value in outcomes.items()})
             attempted = len(observed) - outcomes["empty"]
             computed["rerank/fallback"] = Rate(attempted - outcomes["scored"], attempted)
+            if any(row.rag is not None for row in observed):
+                computed["rerank/outcome_differs"] = sum(
+                    row.rag is not None and (row.rag == "scored") != (row.outcome == "scored")
+                    for row in observed
+                )
             with_answer = [row for row in observed if row.source is not None]
             for stage in ("outside_candidates", "below_top_k"):
                 computed[f"rerank/source_{stage}"] = Rate(
@@ -1215,7 +1230,13 @@ class Summary:
                 "hijacks": [asdict(hijack) for hijack in self.hijacks],
             },
             "reproducibility": (
-                None if self.reproducibility is None else asdict(self.reproducibility)
+                None
+                if self.reproducibility is None
+                else {
+                    name: value
+                    for name, value in asdict(self.reproducibility).items()
+                    if name != "outcome_changed" or value
+                }
             ),
             "inconsistencies": [asdict(split) for split in self.inconsistencies],
             "payloads": [asdict(payload) for payload in self.payloads],
@@ -1235,7 +1256,7 @@ class Summary:
             ],
             "questions": [asdict(row) for row in self.rows],
             **(
-                {"reranking": {question: asdict(row) for question, row in self.reranking.items()}}
+                {"reranking": {question: row.to_json() for question, row in self.reranking.items()}}
                 if self.reranking
                 else {}
             ),
@@ -1302,7 +1323,9 @@ class Summary:
                 None
                 if reproducibility is None
                 else Reproducibility(
-                    reproducibility["compared"], tuple(reproducibility["differing"])
+                    reproducibility["compared"],
+                    tuple(reproducibility["differing"]),
+                    tuple(reproducibility.get("outcome_changed", ())),
                 )
             ),
             inconsistencies=tuple(ShortDocumentSplit(**split) for split in data["inconsistencies"]),
@@ -1595,7 +1618,7 @@ def build_summary(results: CampaignResults) -> Summary:
                 source = "below_top_k"
             else:
                 source = "top_k"
-        reranking[search.question] = RerankQuestion(measured.outcome, source)
+        reranking[search.question] = RerankQuestion(measured.outcome, source, measured.rag)
     return Summary(
         identity=results.identity,
         rows=tuple(rows),
@@ -2879,6 +2902,11 @@ def _sections_markdown(data: Mapping[str, Any]) -> list[str]:
             f"{reproducibility['compared']} questions comparées ; "
             + (f"classements différents : {', '.join(differing)}." if differing else "identiques.")
         )
+        if changed := reproducibility.get("outcome_changed"):
+            lines.append(
+                f"Reclassées dans une seule des deux passes, comparées sur leurs candidats : "
+                f"{', '.join(changed)}."
+            )
     lines += ["", "## Incohérences du jeu", ""]
     lines += [
         f"- {split['document']} : {split['passages']} passages (document court attendu en un seul)"

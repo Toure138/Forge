@@ -125,7 +125,14 @@ from app.ingestion.worker import DOCLING_READER
 from app.main import create_app
 from app.schemas.documents import MediaType
 from app.services import search as search_service
-from app.services.rerank import CANDIDATE_LIMIT, Reranker, RerankOutcome, rerank_passages
+from app.services.rerank import (
+    CANDIDATE_LIMIT,
+    Reranker,
+    RerankOutcome,
+    RerankUnavailable,
+    rerank_passages,
+    scores_of,
+)
 from app.services.search import DriveReader, Passage
 from app.services.search import search as platform_search
 from app.services.storage import OriginalStore
@@ -480,6 +487,69 @@ class Asked:
 # --- The campaign's own connection to its database ------------------------------------------------
 
 
+@dataclass(frozen=True)
+class RerankCall:
+    """One request to the reranker: what it was given, and its outcome (`scores` when `scored`)."""
+
+    question: str = field(repr=False)
+    texts: tuple[str, ...] = field(repr=False)
+    outcome: RerankOutcome
+    scores: tuple[float, ...] = ()
+
+    def order(self, passages: Sequence[Passage]) -> tuple[Passage, ...]:
+        """`passages`, those of this call, as this outcome orders them (`rerank_passages`)."""
+        if self.outcome != "scored":
+            return tuple(passages)
+        scored = zip(passages, self.scores, strict=True)
+        return tuple(p for p, _ in sorted(scored, key=lambda pair: pair[1], reverse=True))
+
+
+class RecordingReranker:
+    """The reranker of a campaign, shared by its applications and its diagnostic (spec 010, T023).
+    It keeps what each request received: under a delay, two identical requests may not end the
+    same way, and the agent's ranking is only explained by its own outcome."""
+
+    SETTLE_SECONDS: Final = 60.0
+
+    def __init__(self, inner: Reranker) -> None:
+        self.inner = inner
+        self.calls: list[RerankCall] = []
+
+    async def score(self, question: str, texts: Sequence[str]) -> list[float]:
+        given = tuple(texts)
+        try:
+            scores = scores_of(await self.inner.score(question, texts), len(given))
+            if scores is None:
+                raise RerankUnavailable("invalid_response")
+        except RerankUnavailable as error:
+            self.calls.append(RerankCall(question, given, error.reason))
+            raise
+        self.calls.append(RerankCall(question, given, "scored", tuple(scores)))
+        return scores
+
+    async def settle(self) -> None:
+        """After a late or refused request, the service may still be computing it: wait until it
+        answers a tiny one, so that a search never pays for the one before. Bounded: past the
+        limit, the outcome of the next request tells."""
+        if not self.calls or self.calls[-1].outcome not in ("timeout", "busy"):
+            return
+        deadline = time.monotonic() + self.SETTLE_SECONDS
+        while time.monotonic() < deadline:
+            try:
+                await self.inner.score("?", ["?"])
+                return
+            except RerankUnavailable as error:
+                if error.reason not in ("timeout", "busy"):
+                    return
+            await asyncio.sleep(0.1)
+
+
+def recording_reranker(reranker: Reranker | None) -> RecordingReranker | None:
+    if reranker is None or isinstance(reranker, RecordingReranker):
+        return reranker
+    return RecordingReranker(reranker)
+
+
 class CampaignDatabase:
     """The campaign's connection to its database, as `forge_app` (the API's role, RLS applies),
     on a loop of its own: the diagnostic search and the reading of the usage log. Refused by the
@@ -541,6 +611,10 @@ class CampaignDatabase:
             )
 
         return tuple(self._runner.run(run()))
+
+    def settle(self, reranker: RecordingReranker | None) -> None:
+        if reranker is not None:
+            self._runner.run(reranker.settle())
 
     def last_audit_id(self, persona: Persona) -> int:
         """The last entry of the audit log of the persona's organization (0 when empty)."""
@@ -710,6 +784,8 @@ class QuestionTrace:
     views: tuple[PassageView, ...]
     search_seconds: float | None = None  # the diagnostic search
     reranking: RerankSearch | None = None
+    candidates: tuple[Passage, ...] = ()  # given to the reranker by the diagnostic, hybrid order
+    given: tuple[PassageView, ...] | None = None  # `provided`, when not the head of `views`
 
     @property
     def outcome(self) -> Outcome:
@@ -847,6 +923,8 @@ class QuestionTrace:
         )
 
     def provided_views(self) -> tuple[PassageView, ...]:
+        if self.given is not None:
+            return self.given
         return self.views[: len(self.provided)]
 
 
@@ -957,6 +1035,28 @@ _ATTEMPTS: Final[tuple[tuple[CallKind, ...], ...]] = (
 CALL_SEQUENCES: Final = frozenset({*_ATTEMPTS, *(("contextualize", *a) for a in _ATTEMPTS)})
 
 
+def _as_the_agent_ranked(
+    call: RerankCall,
+    outcome: RerankOutcome,
+    candidates: tuple[Passage, ...],
+    ranking: tuple[Passage, ...],
+    *,
+    label: str,
+) -> tuple[Passage, ...]:
+    """Spec 010, T023: the order the agent must have followed. The passages it gave to the reranker
+    are, whatever happened next, the authorized candidates of the diagnostic, in the hybrid order
+    (else `ChainDiverged`). When only one of the two requests was scored, the diagnostic cannot
+    tell the agent's order: it is the one of the agent's own outcome on these candidates."""
+    if call.texts != tuple(passage.text for passage in candidates):
+        raise ChainDiverged(
+            f"Arrêt de la campagne : {CHAIN_DIVERGED} (question {label}) : les passages que "
+            "l'agent a fait reclasser ne sont pas les candidats autorisés du diagnostic."
+        )
+    if (call.outcome == "scored") == (outcome == "scored"):
+        return ranking
+    return call.order(candidates)
+
+
 def check_fidelity(
     asked: Asked, ranking: Sequence[Passage], top_k: int, *, label: str
 ) -> tuple[Passage, ...]:
@@ -1063,7 +1163,7 @@ class CampaignChain:
         self.catalog = catalog
         self.thread_models = {} if thread_models is None else thread_models
         self.drive = drive
-        self.reranker = reranker
+        self.reranker = recording_reranker(reranker)
         self.refresh = refresh  # spec 011: what the refresh of the index cost, if it ran
 
     def organizations(self) -> dict[str, Persona]:
@@ -1286,7 +1386,11 @@ class CampaignChain:
         estimate = self.capped_estimate(
             entry, persona, question, ids, follows=thread_id is not None
         )
+        self.database.settle(self.reranker)
+        requests = [] if self.reranker is None else self.reranker.calls
+        already = len(requests)
         asked = self.ask(persona, question, ids, model_id=model_id, thread_id=thread_id)
+        agent_calls = [c for c in requests[already:] if c.question == asked.searched_question]
         if asked.thread_id is not None and asked.served_model is not None:
             self.thread_models.setdefault(asked.thread_id, asked.served_model)
         if self.cap is not None and entry is not None and estimate is not None:
@@ -1294,6 +1398,7 @@ class CampaignChain:
                 actual = estimated_cost(entry, call.input_tokens, call.output_tokens)
                 self.cap.after_call(actual, estimate=estimate)
                 self.cap.observe(entry.id, call.output_tokens)
+        self.database.settle(self.reranker)
         began = time.perf_counter()
         observations: list[tuple[RerankOutcome, tuple[Passage, ...]]] = []
 
@@ -1302,7 +1407,11 @@ class CampaignChain:
 
         ranking = self.diagnostic_search(asked, label=label, observe=remember)
         searched = time.perf_counter() - began if asked.searched else None
-        provided = check_fidelity(asked, ranking, self.top_k, label=label)
+        agent_call = agent_calls[-1] if agent_calls else None
+        expected = ranking
+        if observations and agent_call is not None:
+            expected = _as_the_agent_ranked(agent_call, *observations[0], ranking, label=label)
+        provided = check_fidelity(asked, expected, self.top_k, label=label)
         views = tuple(
             passage_view(passage, self.documents, rank)
             for rank, passage in enumerate(ranking, start=1)
@@ -1317,9 +1426,23 @@ class CampaignChain:
                     for rank, passage in enumerate(candidates, start=1)
                 ),
                 views[: self.top_k],
+                rag=None if agent_call is None else agent_call.outcome,
             )
         return QuestionTrace(
-            label, asked, ranking[: self.depth], provided, views, searched, reranking
+            label,
+            asked,
+            ranking[: self.depth],
+            provided,
+            views,
+            searched,
+            reranking,
+            candidates=observations[0][1] if observations else (),
+            given=None
+            if expected is ranking
+            else tuple(
+                passage_view(passage, self.documents, rank)
+                for rank, passage in enumerate(provided, start=1)
+            ),
         )
 
     def capped_estimate(
@@ -1552,6 +1675,7 @@ def level1_chain(
     end, even on an error, the space is emptied (`empty_campaign_space`) and the temporary
     storage `temporary` (the originals' directories) removed."""
     settings = settings_for_tests()
+    reranker = recording_reranker(reranker)
     recorder = CampaignRecorder()
     recorded = RecordedModels(models or capture_models(), recorder)
     recording = RecordingEmbedder(embedder or FakeEmbedder(), IndexCache(cache_dir))
@@ -3301,7 +3425,7 @@ class ForgeEvalBackend:
         self.providers = providers if providers is not None else RealProviders()
         self.catalog = catalog
         self.log = log if log is not None else PhaseLog()
-        self.reranker = reranker
+        self.reranker = recording_reranker(reranker)
         self.reranking = reranking
         self._world: World | None = None
         self._database: CampaignDatabase | None = None
@@ -3332,7 +3456,9 @@ class ForgeEvalBackend:
                     served = self.base.model_copy(
                         update={"rerank_timeout_seconds": self.reranking.timeout_seconds}
                     )
-                    self.reranker = stack.enter_context(rerank_service_child(served))
+                    self.reranker = recording_reranker(
+                        stack.enter_context(rerank_service_child(served))
+                    )
                     stack.callback(setattr, self, "reranker", previous)
                 migrate_to_head(self.urls, level=self.level)
                 empty_campaign_space(self.level, owner)
@@ -3642,18 +3768,40 @@ def search_again(chain: CampaignChain, traces: Mapping[str, QuestionTrace]) -> R
     """FR-13, AC-11 (phase A): the second pass of the retrieval part: each question's vector
     computed again (by the campaign's service when it runs) and the same filtered search made
     again, at the identity of its persona, on the bases the route searched; the two rankings
-    compared (same rank groups, same scores within 1e-9). With reranking, compare exact orders."""
+    compared (same rank groups, same scores within 1e-9). With reranking, compare exact orders:
+    the final ones when both passes were reranked, or neither; otherwise those of the candidates,
+    and the question is counted apart (spec 010, T023)."""
     first: dict[str, list[RankedPassage]] = {}
     second: dict[str, list[RankedPassage]] = {}
+    changed: list[str] = []
     for label, trace in traces.items():
         asked = trace.asked
         if not asked.searched:
             continue
         vector = chain.embedder.inner.embed_query(asked.question.strip())
-        again = chain.diagnostic_search(asked, label=label, vector=vector)[: chain.depth]
-        first[label] = [RankedPassage(str(p.chunk_id), p.score) for p in trace.ranking]
+        observed: list[tuple[RerankOutcome, tuple[Passage, ...]]] = []
+
+        def remember(
+            outcome: RerankOutcome,
+            candidates: tuple[Passage, ...],
+            into: list[tuple[RerankOutcome, tuple[Passage, ...]]] = observed,
+        ) -> None:
+            into.append((outcome, candidates))
+
+        chain.database.settle(chain.reranker)
+        again = chain.diagnostic_search(asked, label=label, vector=vector, observe=remember)[
+            : chain.depth
+        ]
+        before = trace.ranking
+        if observed and trace.reranking is not None:
+            outcome, candidates = observed[0]
+            if (outcome == "scored") != (trace.reranking.outcome == "scored"):
+                changed.append(label)
+                before, again = trace.candidates, candidates
+        first[label] = [RankedPassage(str(p.chunk_id), p.score) for p in before]
         second[label] = [RankedPassage(str(p.chunk_id), p.score) for p in again]
-    return compare_rankings(first, second, strict_order=chain.reranker is not None)
+    compared = compare_rankings(first, second, strict_order=chain.reranker is not None)
+    return replace(compared, outcome_changed=tuple(sorted(changed)))
 
 
 def ask_answers(
