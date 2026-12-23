@@ -32,7 +32,7 @@ export function LoginPage({ reason }: { reason: VisitorReason }) {
   useEffect(cleanLoginError, [])
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
+    <main className="theme-light flex min-h-screen items-center justify-center bg-slate-50 p-6">
       <div className="w-full max-w-sm space-y-6 rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
         <h1 className="text-3xl font-bold text-slate-900">Forge</h1>
         {reason === 'session_ended' && (

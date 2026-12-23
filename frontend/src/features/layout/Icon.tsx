@@ -1,0 +1,55 @@
+/** Line icons of the interface: the size of their grid, then their path. */
+const ICONS = {
+  chat: [18, 'M3 3.5h12v8.5H8l-3.5 3V12H3z'],
+  bases: [18, 'M3 3h4v12H3zM7 3h4v12H7zM11.5 4l3-.7 2 11-3 .7z'],
+  drive: [18, 'M2.5 14V4h4.5l1.5 2h7v8z'],
+  members: [18, 'M9 9a3 3 0 100-6 3 3 0 000 6zM3 15.5c.5-3 2.8-4.5 6-4.5s5.5 1.5 6 4.5'],
+  models: [18, 'M3 5h12M3 9h12M3 13h12M6 3.5v3M11 7.5v3M7 11.5v3'],
+  journal: [18, 'M4 2.5h10v13H4zM6.5 6h5M6.5 9h5M6.5 12h3'],
+  organization: [18, 'M3 15.5V3h7v12.5M10 7h5v8.5M1.5 15.5h15M5.5 6h2M5.5 9h2M5.5 12h2'],
+  menu: [18, 'M3 5h12M3 9h12M3 13h12'],
+  close: [16, 'M4 4l8 8M12 4l-8 8'],
+  add: [16, 'M8 3v10M3 8h10'],
+  select: [16, 'M5 6l3-3 3 3M5 10l3 3 3-3'],
+  down: [16, 'M4.5 6.5L8 10l3.5-3.5'],
+  download: [16, 'M8 2v8M4.5 7L8 10.5 11.5 7M3 14h10'],
+  check: [16, 'M3 8.5l3.2 3.2L13 4.5'],
+  running: [16, 'M8 2a6 6 0 106 6'],
+  tool: [16, 'M10.5 2.5a3.5 3.5 0 00-3.3 4.7L2.5 11.9l1.6 1.6 4.7-4.7a3.5 3.5 0 004.5-4.5l-2 2-1.8-.4-.4-1.8 2-2a3.5 3.5 0 00-.6 0z'],
+} as const
+
+export type IconName = keyof typeof ICONS
+
+/** Decorative: the text beside it, or the `aria-label` of its button, says what it means. */
+export function Icon({ name, className = 'size-4' }: { name: IconName; className?: string }) {
+  const [size, path] = ICONS[name]
+  return (
+    <svg
+      viewBox={`0 0 ${size} ${size}`}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={`shrink-0 ${className}`}
+    >
+      <path d={path} />
+    </svg>
+  )
+}
+
+/** The mark of Forge, beside its name. */
+export function Brand() {
+  return (
+    <p className="flex items-center gap-2.5 text-xl font-bold">
+      <svg viewBox="0 0 24 24" aria-hidden="true" className="size-6.5 text-brand">
+        <path
+          fill="currentColor"
+          d="M2 6h20v3.2c-4.4 0-7 1.7-7 4.3V15h3v3.5H6V15h3v-1.5C9 10.6 6.5 9.2 2 9.2z"
+        />
+      </svg>
+      Forge
+    </p>
+  )
+}

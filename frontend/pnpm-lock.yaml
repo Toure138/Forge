@@ -8,6 +8,12 @@ importers:
 
   .:
     dependencies:
+      '@fontsource-variable/noto-sans':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@fontsource-variable/noto-serif':
+        specifier: ^5.3.1
+        version: 5.3.1
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -92,6 +98,12 @@ packages:
     peerDependenciesMeta:
       '@noble/hashes':
         optional: true
+
+  '@fontsource-variable/noto-sans@5.3.1':
+    resolution: {integrity: sha512-0gTcGz9cgdVkek5D/eg611+2tb+cksWMBU76i/FJZmBIUraTDUDJKRiyxWGneubCbOUY1aQURcNzvzMFJBvQug==}
+
+  '@fontsource-variable/noto-serif@5.3.1':
+    resolution: {integrity: sha512-huxuz7yZHMGGKTV+DYNnjQ5u8cVUXjh69GaIvQJiPUQiCNKnA5KS5wnaYd5UPJDAwf28AgNNWAOqPq8uem5jVg==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1121,6 +1133,10 @@ snapshots:
     optional: true
 
   '@exodus/bytes@1.16.0': {}
+
+  '@fontsource-variable/noto-sans@5.3.1': {}
+
+  '@fontsource-variable/noto-serif@5.3.1': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

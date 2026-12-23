@@ -385,7 +385,7 @@ describe('App', () => {
     for (let i = 0; i < 10 && document.activeElement !== chat; i++) await userEvent.tab()
     expect(chat).toHaveFocus()
 
-    await userEvent.keyboard('{ArrowRight}')
+    await userEvent.keyboard('{ArrowDown}')
     const bases = screen.getByRole('tab', { name: 'Bases de connaissances' })
     expect(bases).toHaveFocus()
     expect(bases).toHaveAttribute('aria-selected', 'true')
@@ -394,33 +394,140 @@ describe('App', () => {
     ).toBeInTheDocument()
     expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
 
-    await userEvent.keyboard('{ArrowRight}')
+    await userEvent.keyboard('{ArrowDown}')
     expect(screen.getByRole('tab', { name: 'Mon Drive' })).toHaveFocus()
     expect(await screen.findByRole('heading', { name: 'Mon Drive' })).toBeInTheDocument()
 
-    await userEvent.keyboard('{ArrowRight}')
+    await userEvent.keyboard('{ArrowDown}')
     const members = screen.getByRole('tab', { name: 'Membres' })
     expect(members).toHaveFocus()
     expect(members).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByRole('tabpanel', { name: 'Membres' })).toBeInTheDocument()
 
-    await userEvent.keyboard('{ArrowRight}{ArrowRight}')
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}')
     const models = screen.getByRole('tab', { name: 'Modèles' })
     expect(models).toHaveFocus()
     expect(await screen.findByRole('tabpanel', { name: 'Modèles' })).toBeInTheDocument()
-    await userEvent.keyboard('{ArrowLeft}')
+    await userEvent.keyboard('{ArrowUp}')
     expect(screen.getByRole('tab', { name: 'Journal' })).toHaveFocus()
 
     await userEvent.keyboard('{End}')
     expect(screen.getByRole('tab', { name: 'Organisation' })).toHaveFocus()
     expect(screen.getByRole('tabpanel', { name: 'Organisation' })).toBeInTheDocument()
 
-    await userEvent.keyboard('{ArrowRight}')
+    await userEvent.keyboard('{ArrowDown}')
     expect(chat).toHaveFocus()
 
     // The selected tab is the only one in the Tab order (roving tabindex).
     await userEvent.tab()
     expect(screen.getByRole('tabpanel', { name: 'Chat' })).toHaveFocus()
+  })
+
+  it('menu vertical : haut et bas, Début et Fin ; gauche et droite ne font rien', async () => {
+    backend([ACME])
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+    expect(screen.getByRole('tablist')).toHaveAttribute('aria-orientation', 'vertical')
+    const chat = screen.getByRole('tab', { name: 'Chat' })
+    const organization = screen.getByRole('tab', { name: 'Organisation' })
+    chat.focus()
+
+    await userEvent.keyboard('{ArrowRight}{ArrowLeft}{ArrowLeft}')
+    expect(chat).toHaveFocus()
+    expect(chat).toHaveAttribute('aria-selected', 'true')
+
+    await userEvent.keyboard('{ArrowUp}')
+    expect(organization).toHaveFocus()
+    expect(organization).toHaveAttribute('aria-selected', 'true')
+    await userEvent.keyboard('{Home}')
+    expect(chat).toHaveFocus()
+    await userEvent.keyboard('{End}')
+    expect(organization).toHaveFocus()
+  })
+
+  // jsdom has no layout: the button that opens the menu on a phone is always there in the tests.
+  const menuButton = () => screen.getByRole('button', { name: 'Ouvrir le menu' })
+
+  async function openMenu() {
+    await userEvent.click(menuButton())
+    expect(menuButton()).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Fermer le menu' })).toHaveFocus()
+  }
+
+  function expectMenuClosed() {
+    expect(screen.queryByRole('button', { name: 'Fermer le menu' })).not.toBeInTheDocument()
+    expect(menuButton()).toHaveAttribute('aria-expanded', 'false')
+  }
+
+  it('téléphone : le menu se ferme par Échap ou son bouton, le focus revient', async () => {
+    backend([ACME])
+    render(<App />)
+    await screen.findByRole('combobox', { name: 'Agent' })
+    expectMenuClosed()
+
+    await openMenu()
+    await userEvent.keyboard('{Escape}')
+    expectMenuClosed()
+    expect(menuButton()).toHaveFocus()
+
+    await openMenu()
+    await userEvent.click(screen.getByRole('button', { name: 'Fermer le menu' }))
+    expectMenuClosed()
+    expect(menuButton()).toHaveFocus()
+  })
+
+  it('téléphone : le menu se ferme après un choix, pas pendant le parcours aux flèches', async () => {
+    backend([ACME])
+    render(<App />)
+    await screen.findByRole('combobox', { name: 'Agent' })
+
+    await openMenu()
+    await userEvent.click(screen.getByRole('tab', { name: 'Membres' }))
+    expect(await screen.findByRole('tabpanel', { name: 'Membres' })).toBeInTheDocument()
+    expectMenuClosed()
+    expect(menuButton()).toHaveFocus()
+
+    await openMenu()
+    screen.getByRole('tab', { name: 'Membres' }).focus()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(screen.getByRole('tab', { name: 'Journal' })).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Fermer le menu' })).toBeInTheDocument()
+    await userEvent.keyboard('{Enter}')
+    expectMenuClosed()
+    expect(screen.getByRole('tabpanel', { name: 'Journal' })).toBeInTheDocument()
+    expect(menuButton()).toHaveFocus()
+  })
+
+  it('téléphone : pendant un dépôt, un choix ferme le menu et demande confirmation', async () => {
+    backend([{ ...ACME, role: 'member' }], {
+      'GET /api/knowledge-bases/kb-contrats': json({
+        ...CONTRATS,
+        created_at: '2026-12-01T09:00:00Z',
+        permissions: ['kb:read', 'kb:write'],
+      }),
+      'GET /api/knowledge-bases/kb-contrats/documents': json({
+        items: [],
+        next_before: null,
+        counts: { pending: 0, processing: 0, indexed: 0, error: 0 },
+      }),
+      'GET /api/knowledge-bases/kb-contrats/members': json([]),
+      'GET /api/knowledge-bases/kb-contrats/drive-mounts': json({ mounts: [], max_mounts: 10 }),
+      'POST /api/knowledge-bases/kb-contrats/documents': () => new Promise<Response>(() => {}),
+    })
+    render(<App />)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Bases de connaissances' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
+    await userEvent.upload(await screen.findByLabelText('Choisir des fichiers'), [
+      new File(['%PDF-1.7'], 'a.pdf', { type: 'application/pdf' }),
+    ])
+
+    await openMenu()
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+
+    expectMenuClosed()
+    expect(screen.getByRole('alertdialog', { name: 'Dépôts en cours' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rester' })).toHaveFocus()
+    expect(screen.getByRole('heading', { name: 'Contrats' })).toBeInTheDocument()
   })
 
   it('Mon Drive : la connexion est relue à chaque ouverture, sans organisation', async () => {

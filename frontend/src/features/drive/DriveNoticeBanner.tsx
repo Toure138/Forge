@@ -10,7 +10,7 @@ import { OpenMyDriveButton } from './OpenMyDriveButton'
 export function DriveNoticeBanner({ notice }: { notice: DriveNotice }) {
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
-      <p role="status" className="text-amber-700">
+      <p role="status" className="text-warn">
         {DRIVE_NOTICE_MESSAGES[notice]}
       </p>
       {isConnectionProblem(notice) && <OpenMyDriveButton />}

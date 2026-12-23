@@ -24,7 +24,11 @@ export interface CitationViewer {
   close: () => void
   /** The title of the opened citation (`tabIndex={-1}`), focused when `moveFocus` asks for it. */
   titleRef: RefObject<HTMLParagraphElement | null>
+  /** Grows at each opening in the page: on a large screen, the citation opened last is in front. */
+  order: number
 }
+
+let openings = 0
 
 function codeOf(error: unknown): string {
   return error instanceof ApiError ? error.code : 'unknown'
@@ -48,6 +52,7 @@ export function useCitationViewer(
   const returnTo = useRef<HTMLElement | null>(null)
   /** Incremented at each opening that moves the focus: the title is rendered by then. */
   const [focusRequest, setFocusRequest] = useState(0)
+  const [order, setOrder] = useState(0)
 
   useEffect(() => {
     if (focusRequest > 0) titleRef.current?.focus()
@@ -66,6 +71,8 @@ export function useCitationViewer(
       const request = latest.current
       returnTo.current = origin?.returnTo ?? null
       if (origin?.moveFocus === true) setFocusRequest((count) => count + 1)
+      openings += 1
+      setOrder(openings)
       setOpened({ n, status: 'loading' })
       openCitation(orgId, conversationId, messageId, n).then(
         (view) => {
@@ -87,7 +94,7 @@ export function useCitationViewer(
     if (target?.isConnected === true) target.focus()
   }, [])
 
-  return { opened, open, close, titleRef }
+  return { opened, open, close, titleRef, order }
 }
 
 /**

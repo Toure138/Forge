@@ -2,6 +2,7 @@ import { useId } from 'react'
 import type { Citation } from '../../lib/api'
 import { formatPassageSource } from '../../lib/drive'
 import { CITATION_STATUS_MESSAGES, messageFor } from '../../lib/errors'
+import { Icon } from '../layout/Icon'
 import { type CitationViewer, type OpenedCitation, useOriginalDownload } from './useCitationViewer'
 
 interface Props {
@@ -10,11 +11,6 @@ interface Props {
   citations: readonly Citation[]
   /** `useCitationViewer` of the same answer (shared with the markers of `AnswerText`). */
   viewer: CitationViewer
-}
-
-/** « Contrat-A.pdf · Article 9 › page 4 », or the name alone. */
-function label(name: string, address: string): string {
-  return address === '' ? name : `${name} · ${address}`
 }
 
 /**
@@ -26,16 +22,20 @@ function label(name: string, address: string): string {
  * from the documents is untrusted (FR-59, AC-75): React text only. An opened citation is titled
  * « Citation n » (focusable, T085) and closes with its « Fermer » button, Escape or its button in
  * the list; the focus then goes back to what opened it.
+ *
+ * On a large screen, the opened citation lies over the right part of the chat (`ChatFrame`), which
+ * is its nearest positioned ancestor: nothing between the two may be positioned.
  */
 export function Citations({ orgId, citations, viewer }: Props) {
   const baseId = useId()
   const { opened } = viewer
 
   return (
-    <ol aria-label="Citations" className="mt-2 space-y-1 text-sm">
+    <ol aria-label="Citations" className="space-y-1 text-[0.9375rem] leading-normal">
       {citations.map((c) => {
         const isOpen = opened !== null && opened.n === c.n
         const regionId = `${baseId}-${c.n}`
+        const address = formatPassageSource(c)
         return (
           <li key={c.n}>
             <button
@@ -47,10 +47,28 @@ export function Citations({ orgId, citations, viewer }: Props) {
                   ? viewer.close()
                   : viewer.open(c.n, { returnTo: e.currentTarget, moveFocus: false })
               }
-              className="rounded px-1 text-left text-indigo-700 hover:bg-indigo-50 focus:outline-indigo-500"
+              className={`relative flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-control ${isOpen ? 'bg-control' : ''}`}
             >
-              <span className="font-medium">{`[${c.n}]`}</span>{' '}
-              <span className="break-all">{label(c.document_name, formatPassageSource(c))}</span>
+              <span
+                className={`grid h-6.5 min-w-6.5 shrink-0 place-items-center rounded border px-1.5 text-sm font-semibold ${
+                  isOpen ? 'border-brand bg-brand text-on-brand' : 'border-edge'
+                }`}
+              >
+                <span>
+                  <span className="sr-only">[</span>
+                  {c.n}
+                  <span className="sr-only">]</span>
+                </span>
+              </span>{' '}
+              <span className="min-w-0 break-words">
+                {c.document_name}
+                {address !== '' && (
+                  <>
+                    {' '}
+                    <span className="text-muted">{`· ${address}`}</span>
+                  </>
+                )}
+              </span>
             </button>
             {isOpen && <OpenedPanel id={regionId} orgId={orgId} opened={opened} viewer={viewer} />}
           </li>
@@ -72,6 +90,11 @@ function OpenedPanel({
   viewer: CitationViewer
 }) {
   const titleId = `${id}-title`
+  const { state, download } = useOriginalDownload(orgId)
+  const citation =
+    opened.status === 'ready' && opened.view.status === 'available' ? opened.view.citation : null
+  const address = citation === null ? '' : formatPassageSource(citation)
+
   return (
     <div
       id={id}
@@ -82,38 +105,71 @@ function OpenedPanel({
         e.stopPropagation()
         viewer.close()
       }}
-      className="mt-1 space-y-1 rounded-lg border border-slate-200 bg-white p-3 text-slate-900"
+      style={{ zIndex: viewer.order }}
+      className="mt-2 mb-4 flex flex-col overflow-hidden rounded-lg border border-line bg-desk split:absolute split:inset-y-0 split:right-0 split:m-0 split:w-(--source) split:rounded-none split:border-0 split:border-l"
     >
-      <div className="flex items-start justify-between gap-2">
-        <p
-          id={titleId}
-          ref={viewer.titleRef}
-          tabIndex={-1}
-          className="text-xs font-semibold text-slate-500 focus:outline-indigo-500"
-        >
-          {`Citation ${opened.n}`}
-        </p>
+      <div className="flex min-h-19 shrink-0 items-center gap-3 border-b border-line px-4 py-3 split:px-6 split:py-1.5">
+        <div className="min-w-0 flex-1">
+          <p
+            id={titleId}
+            ref={viewer.titleRef}
+            tabIndex={-1}
+            className="-mx-1 w-fit rounded-sm px-1 text-[0.8125rem] leading-snug text-muted outline-offset-0"
+          >
+            {`Citation ${opened.n}`}
+          </p>
+          {citation !== null && (
+            <>
+              <p className="leading-snug font-semibold break-words">{citation.document_name}</p>
+              {address !== '' && (
+                <p className="text-sm leading-snug break-words text-muted">{address}</p>
+              )}
+            </>
+          )}
+        </div>
+        {/* Forge keeps no copy of a Drive file: nothing to download (spec 006, FR-49). */}
+        {citation !== null && citation.drive_path === null && (
+          <button
+            type="button"
+            aria-label="Télécharger l'original"
+            title="Télécharger l'original"
+            disabled={state.status === 'downloading'}
+            onClick={() =>
+              void download(citation.knowledge_base_id, citation.document_id, citation.document_name)
+            }
+            className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full bg-control hover:bg-control-hover disabled:cursor-default disabled:opacity-50"
+          >
+            <Icon name="download" />
+          </button>
+        )}
         <button
           type="button"
           onClick={viewer.close}
           aria-label={`Fermer la citation ${opened.n}`}
-          className="rounded border border-slate-300 px-2 py-0.5 text-xs"
+          className="min-h-11 shrink-0 cursor-pointer rounded-full bg-control px-4 text-[0.9375rem] font-medium hover:bg-control-hover"
         >
           Fermer
         </button>
       </div>
-      <OpenedContent orgId={orgId} opened={opened} />
+      {state.status === 'error' && (
+        <p role="alert" className="border-b border-line px-4 py-3 text-danger split:px-6">
+          {messageFor(state.code)}
+        </p>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 split:px-6 split:py-7">
+        <OpenedContent opened={opened} />
+      </div>
     </div>
   )
 }
 
-function OpenedContent({ orgId, opened }: { orgId: string; opened: OpenedCitation }) {
+function OpenedContent({ opened }: { opened: OpenedCitation }) {
   if (opened.status === 'loading') {
-    return <p className="text-slate-500">Ouverture de la citation…</p>
+    return <p className="text-muted">Ouverture de la citation…</p>
   }
   if (opened.status === 'error') {
     return (
-      <p role="alert" className="text-red-600">
+      <p role="alert" className="text-danger">
         {messageFor(opened.code)}
       </p>
     )
@@ -121,40 +177,13 @@ function OpenedContent({ orgId, opened }: { orgId: string; opened: OpenedCitatio
   const { view } = opened
   if (view.status !== 'available') {
     // FR-49: nothing of the passage, only why it cannot be opened.
-    return <p className="text-amber-700">{CITATION_STATUS_MESSAGES[view.status]}</p>
+    return <p className="text-warn">{CITATION_STATUS_MESSAGES[view.status]}</p>
   }
-  const { citation } = view
-  const address = formatPassageSource(citation)
   return (
-    <>
-      <p className="font-medium break-all">{citation.document_name}</p>
-      {address !== '' && <p className="text-xs break-words text-slate-500">{address}</p>}
-      <p className="whitespace-pre-wrap break-words">{citation.text}</p>
-      {/* Forge keeps no copy of a Drive file: nothing to download (spec 006, FR-49). */}
-      {citation.drive_path === null && <OriginalDownload orgId={orgId} citation={citation} />}
-    </>
-  )
-}
-
-function OriginalDownload({ orgId, citation }: { orgId: string; citation: Citation }) {
-  const { state, download } = useOriginalDownload(orgId)
-  return (
-    <div className="space-y-1">
-      <button
-        type="button"
-        disabled={state.status === 'downloading'}
-        onClick={() =>
-          void download(citation.knowledge_base_id, citation.document_id, citation.document_name)
-        }
-        className="rounded border border-slate-300 px-2 py-1 text-xs disabled:opacity-50"
-      >
-        Télécharger l'original
-      </button>
-      {state.status === 'error' && (
-        <p role="alert" className="text-red-600">
-          {messageFor(state.code)}
-        </p>
-      )}
+    <div className="mx-auto max-w-150 bg-paper px-6 py-8 font-serif text-base leading-[1.75] text-paper-ink shadow-md split:min-h-120 split:px-14 split:py-13">
+      <p className="break-words whitespace-pre-wrap">
+        <span className="highlighter motion-safe:animate-mark">{view.citation.text}</span>
+      </p>
     </div>
   )
 }

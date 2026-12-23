@@ -27,17 +27,17 @@ export function KnowledgeBasePicker({ state, selected, onChange, disabled = fals
   const hintId = useId()
 
   if (state.status === 'loading') {
-    return <p className="text-sm text-slate-500">Chargement des bases…</p>
+    return <p className="text-muted">Chargement des bases…</p>
   }
   if (state.status === 'error') {
     return (
-      <p role="alert" className="text-sm text-red-600">
+      <p role="alert" className="text-danger">
         {messageFor(state.code)}
       </p>
     )
   }
   if (state.bases.length === 0) {
-    return <p className="text-sm text-amber-700">{NO_BASE}</p>
+    return <p className="text-warn">{NO_BASE}</p>
   }
   const full = selected.length >= MAX_CONVERSATION_KNOWLEDGE_BASES
 
@@ -50,31 +50,29 @@ export function KnowledgeBasePicker({ state, selected, onChange, disabled = fals
   }
 
   return (
-    <fieldset
-      aria-describedby={hintId}
-      className="space-y-1 rounded-lg border border-slate-200 p-3 text-sm"
-    >
-      <legend className="px-1 font-medium">Bases de la conversation</legend>
-      <ul className="flex flex-wrap gap-x-4 gap-y-1">
+    <fieldset aria-describedby={hintId}>
+      <legend className="mb-2 font-semibold">Bases de la conversation</legend>
+      <ul className="flex flex-wrap gap-2">
         {state.bases.map((base) => {
           const checked = selected.includes(base.id)
           return (
-            <li key={base.id}>
-              <label className="inline-flex items-center gap-1.5">
+            <li key={base.id} className="max-w-full">
+              <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border border-line px-3 py-2 text-[0.9375rem] leading-snug has-checked:border-edge has-checked:bg-control has-disabled:cursor-default has-disabled:opacity-60">
                 <input
                   type="checkbox"
+                  className="size-4 shrink-0 accent-brand"
                   checked={checked}
                   disabled={disabled || (full && !checked)}
                   onChange={(e) => toggle(base.id, e.target.checked)}
                 />
                 <span className="break-all">{base.name}</span>{' '}
-                <span className="text-slate-500">{`(${LEVEL_LABELS[base.level]})`}</span>
+                <span className="text-muted">{`(${LEVEL_LABELS[base.level]})`}</span>
               </label>
             </li>
           )
         })}
       </ul>
-      <p id={hintId} className={full ? 'text-amber-700' : 'text-slate-500'}>
+      <p id={hintId} className={`mt-2 text-sm ${full ? 'text-warn' : 'text-muted'}`}>
         {selected.length === 0
           ? 'Choisissez au moins une base.'
           : full
