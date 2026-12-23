@@ -357,7 +357,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Contextualisation des passages | D9 | 011 (juste après la 010) | close (22 décembre 2026) : code et niveau 1 faits, désactivée par défaut ; gain non mesuré, sans campagne réelle |
 | Agent RAG robuste (graphe fixe) | D10 | 008 | close (22 décembre 2026) : active ; gain sur les réponses réelles non mesuré |
 | Agent Analyste (deepagents), avec approbation humaine avant une action sensible et nombre d'essais limité | D10 | 012 | à faire |
-| Agents en configuration, partage, accès partiel, audit | D12 | 009 | **fait (009)** : code et tests ; revue à faire |
+| Agents en configuration, partage, accès partiel, audit | D12 | 009 | **fait (009)** |
 | Quotas par personne et par organisation | D3, D12, D15 | 013 | à faire ; avant la 012 si de vrais Invités sont accueillis plus tôt |
 | Historique des conversations, lisible par leur seul auteur | D12 | 014 | à faire |
 | Versions d'agents : brouillon et publication, duplication, questions suggérées | D12 | 015 | à faire |

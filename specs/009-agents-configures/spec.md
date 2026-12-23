@@ -1,7 +1,7 @@
 ---
 id: "009"
 title: Agents configurés et partagés
-status: review        # draft → planned → ready → in-progress → review → done
+status: done          # draft → planned → ready → in-progress → review → done
 created: 2026-12-22
 owner: utilisateur
 ---

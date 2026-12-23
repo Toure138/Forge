@@ -375,7 +375,7 @@ Nouveaux fichiers dans `backend/tests/api/` : `test_configured_agents.py` (gesti
 | AC-17 | `test_configured_agents.py::test_administrator_manages_without_reading` ; `AdminAgentsPanel.test.tsx` | API, UI |
 | AC-18 | `test_configured_agent_runs.py::test_changes_apply_to_the_next_message` | API |
 | AC-19 | `test_configured_agent_runs.py::test_unshared_or_deleted_agent_stops_conversation` | API |
-| AC-20 | `test_configured_agents.py::test_owner_loses_base_leaves_or_becomes_guest` | API |
+| AC-20 | `test_configured_agents.py::test_owner_keeps_and_unplugs_inaccessible_base`, `test_departure_releases_agents_and_shares` ; `test_configured_agent_runs.py::test_owner_without_the_base_does_not_stop_others` | API |
 | AC-21 | suites existantes `test_rag_agent.py`, `test_conversations.py`, inchangées ; `test_configured_agent_runs.py::test_builtin_and_configured_conversations_do_not_mix` | API |
 | AC-22 | `tests/db/test_isolation.py::test_new_tables_leak[…]` ; `::test_conversation_cannot_point_at_foreign_agent` | DB |
 | AC-23 | `test_configured_agent_logs.py::test_every_action_logged_without_content` | API |
