@@ -62,7 +62,11 @@ function Harness({
   agent?: string
   knowledgeBaseIds?: readonly string[]
 }) {
-  const { state, selected, select } = useUsableModels(ORG, agent, knowledgeBaseIds)
+  const { state, selected, select } = useUsableModels(
+    ORG,
+    { kind: 'builtin', name: agent },
+    knowledgeBaseIds,
+  )
   return (
     <div>
       <ModelPicker state={state} selected={selected} onSelect={select} />
@@ -193,7 +197,9 @@ describe('ModelPicker', () => {
         json(usable([GEMINI], GEMINI.id)),
       ],
     })
-    const { result } = renderHook(() => useUsableModels(ORG, 'assistant'))
+    const { result } = renderHook(() =>
+      useUsableModels(ORG, { kind: 'builtin', name: 'assistant' }),
+    )
 
     expect(result.current.state).toEqual({ status: 'loading' })
     await waitFor(() => expect(result.current.state.status).toBe('ready'))
@@ -218,6 +224,39 @@ describe('ModelPicker', () => {
     })
     expect(result.current.selected).toBe(GEMINI.id)
     expect(callsTo(spy, 'GET /api/agents/assistant/models')).toHaveLength(2)
+  })
+
+  describe('agent configuré (spec 009)', () => {
+    const AGENT = '99999999-9999-4999-8999-999999999999'
+    const AGENT_MODELS = `GET /api/configured-agents/${AGENT}/models`
+
+    it('aucune présélection sans défaut utilisable, même avec un seul modèle', async () => {
+      // FR-13: no fallback. The person chooses, even when there is only one choice.
+      const spy = mockFetch({ [AGENT_MODELS]: json(usable([GEMINI], null)) })
+      const { result } = renderHook(() =>
+        useUsableModels(ORG, { kind: 'configured', id: AGENT }),
+      )
+      await waitFor(() => expect(result.current.state.status).toBe('ready'))
+
+      expect(result.current.selected).toBeNull()
+      expect(result.current.mustChoose).toBe(true)
+      expect(canStartConversation(result.current.state, result.current.selected)).toBe(false)
+
+      act(() => result.current.select(GEMINI.id))
+      expect(result.current.selected).toBe(GEMINI.id)
+      const [call] = callsTo(spy, AGENT_MODELS)
+      expect(call.headers.get('X-Organization-Id')).toBe(ORG)
+      expect([...call.query.keys()]).toEqual([])
+    })
+
+    it('le défaut utilisable est présélectionné', async () => {
+      mockFetch({ [AGENT_MODELS]: json(usable([OPUS, GEMINI], GEMINI.id)) })
+      const { result } = renderHook(() =>
+        useUsableModels(ORG, { kind: 'configured', id: AGENT }),
+      )
+      await waitFor(() => expect(result.current.selected).toBe(GEMINI.id))
+      expect(result.current.mustChoose).toBe(false)
+    })
   })
 
   describe('agent RAG (spec 004)', () => {
@@ -305,7 +344,8 @@ describe('ModelPicker', () => {
         ],
       })
       const { result, rerender } = renderHook(
-        ({ ids }: { ids: readonly string[] }) => useUsableModels(ORG, 'rag', ids),
+        ({ ids }: { ids: readonly string[] }) =>
+          useUsableModels(ORG, { kind: 'builtin', name: 'rag' }, ids),
         { initialProps: { ids: [] as readonly string[] } },
       )
 

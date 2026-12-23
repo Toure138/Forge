@@ -39,3 +39,11 @@ export function canManageRole(permissions: readonly Permission[], role: Role): b
 export function manageableRoles(permissions: readonly Permission[]): Role[] {
   return ROLES.filter((role) => canManageRole(permissions, role))
 }
+
+/**
+ * Whether a holder of `role` may own an agent (spec 009, FR-16): the roles that may create one
+ * (`configured_agents:create`), so every role but Guest. The server refuses the others.
+ */
+export function canOwnAgent(role: Role): boolean {
+  return role !== 'guest'
+}

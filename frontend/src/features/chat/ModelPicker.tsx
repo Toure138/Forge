@@ -14,11 +14,16 @@ interface Props {
   /** The model of the next conversation (`useUsableModels().selected`). */
   selected: string | null
   onSelect: (modelId: string) => void
+  /** Configured agent without a usable default (spec 009): even a single model is to be chosen. */
+  mustChoose?: boolean
   disabled?: boolean
 }
 
 const NO_DEFAULT =
   "Le modèle par défaut de votre organisation n'est pas utilisable pour cet agent. Choisissez un modèle pour commencer."
+
+const NO_AGENT_DEFAULT =
+  "Le modèle prévu pour cet agent n'est pas utilisable. Choisissez un modèle pour commencer."
 
 const NEEDS_BASES = "Choisissez d'abord les bases de la conversation."
 
@@ -36,7 +41,13 @@ function notPermittedSentence(model: CatalogModel): string {
  * in a confidential scope, each model left out by confidentiality alone is named with the reason,
  * and when no model is left for that reason alone, the user is asked to contact an administrator.
  */
-export function ModelPicker({ state, selected, onSelect, disabled = false }: Props) {
+export function ModelPicker({
+  state,
+  selected,
+  onSelect,
+  mustChoose = false,
+  disabled = false,
+}: Props) {
   if (state.status === 'needs_bases') {
     return <p className="text-muted">{NEEDS_BASES}</p>
   }
@@ -64,7 +75,7 @@ export function ModelPicker({ state, selected, onSelect, disabled = false }: Pro
 
   return (
     <div className="space-y-3">
-      {state.models.length === 1 ? (
+      {state.models.length === 1 && !mustChoose ? (
         <p>
           <span className="text-muted">Modèle : </span>
           <span className="font-semibold">{state.models[0].display_name}</span>
@@ -96,7 +107,7 @@ export function ModelPicker({ state, selected, onSelect, disabled = false }: Pro
         </div>
       )}
       {model === undefined ? (
-        <p className="text-warn">{NO_DEFAULT}</p>
+        <p className="text-warn">{mustChoose ? NO_AGENT_DEFAULT : NO_DEFAULT}</p>
       ) : (
         <ModelDetails model={model} />
       )}

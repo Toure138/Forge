@@ -1,5 +1,7 @@
 import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { AgentsPanel } from './features/agents/AgentsPanel'
+import { UnsavedAgentBox } from './features/agents/UnsavedAgentBox'
 import { AuditLogPanel } from './features/audit/AuditLogPanel'
 import { AuthProvider } from './features/auth/AuthProvider'
 import { LoginPage } from './features/auth/LoginPage'
@@ -199,7 +201,18 @@ function Account({ user, logout }: { user: User; logout: () => Promise<void> }) 
   )
 }
 
-type TabId = 'chat' | 'knowledge-bases' | 'drive' | 'members' | 'audit' | 'models' | 'organization'
+type TabId =
+  | 'chat'
+  | 'agents'
+  | 'knowledge-bases'
+  | 'drive'
+  | 'members'
+  | 'audit'
+  | 'models'
+  | 'organization'
+
+/** The screens in the style of spec 009 (P7): their own header, and the theme of the computer. */
+const RESTYLED: ReadonlySet<TabId> = new Set(['chat', 'agents'])
 
 interface Tab {
   id: TabId
@@ -217,6 +230,8 @@ const TAB_GROUPS: readonly { label: string; tabs: readonly Tab[] }[] = [
     label: 'Travailler',
     tabs: [
       { id: 'chat', label: 'Chat', icon: 'chat', permission: null },
+      // Spec 009 (T023): whoever may create agents; a Guest only uses them, in the chat.
+      { id: 'agents', label: 'Agents', icon: 'agents', permission: 'configured_agents:create' },
       // Spec 004 (FR-68, AC-82): whoever may use knowledge bases; a Guest does not see it.
       {
         id: 'knowledge-bases',
@@ -243,8 +258,9 @@ const TAB_GROUPS: readonly { label: string; tabs: readonly Tab[] }[] = [
 /**
  * Everything that belongs to the active organization. Keyed by its id in the parent: switching
  * organization remounts it, so no state (conversation, member list) passes from one to the other.
- * Another tab unmounts the current one: while an upload is on its way in it, the change is
- * confirmed first (T083). Back from Google (`driveResult`), « Mon Drive » is open with its result.
+ * Another tab unmounts the current one: while an upload is on its way in it, or an agent is not
+ * saved (spec 009), the change is confirmed first (T083). Back from Google (`driveResult`),
+ * « Mon Drive » is open with its result.
  */
 function OrganizationShell({
   organization,
@@ -275,6 +291,8 @@ function OrganizationShell({
   const current = tabs.some((t) => t.id === selected) ? selected : 'chat'
   /** T083: the tab asked for while an upload is on its way in the current one. */
   const [pending, setPending] = useState<TabId | null>(null)
+  /** « Discuter » (spec 009): the agent that the chat opens with. */
+  const [chatAgent, setChatAgent] = useState<string | null>(null)
   const guard = useLeaveGuardScope()
   const menu = useAppMenu()
   const tabRefs = useRef(new Map<TabId, HTMLButtonElement>())
@@ -289,12 +307,18 @@ function OrganizationShell({
     if (document.activeElement !== tab) menu?.focusButton()
   }
 
-  const show = (id: TabId) => {
+  const show = (id: TabId, agentId: string | null = null) => {
     setPending(null)
+    setChatAgent(agentId)
     if (id === 'drive') void drive.reload() // may have changed since: refused by Google (FR-8)
     else onDriveResultSeen()
     setSelected(id)
     focusTab(id)
+  }
+
+  const stay = () => {
+    setPending(null)
+    focusTab(current)
   }
 
   const select = (id: TabId) => {
@@ -376,10 +400,11 @@ function OrganizationShell({
   return (
     <>
       {menu?.sections != null && createPortal(tabList, menu.sections)}
-      {current === 'chat' ? (
+      {current === 'chat' && (
         // The chat has its own header: the agent and the conversation.
         <h1 className="sr-only">{organization.name}</h1>
-      ) : (
+      )}
+      {!RESTYLED.has(current) && (
         <PageHeader>
           <div className="min-w-0">
             <h1 className="truncate text-xl leading-tight font-bold">{organization.name}</h1>
@@ -387,24 +412,23 @@ function OrganizationShell({
           </div>
         </PageHeader>
       )}
-      {pending !== null && (
-        <div className="theme-light shrink-0 bg-page px-4 pt-4 text-ink split:px-7">
-          <LeaveUploadsDialog
-            onStay={() => {
-              setPending(null)
-              focusTab(current)
-            }}
-            onLeave={() => show(pending)}
-          />
-        </div>
-      )}
+      {pending !== null &&
+        (current === 'agents' ? (
+          <div className="shrink-0 border-b border-line px-4 py-4 split:px-7">
+            <UnsavedAgentBox onStay={stay} onLeave={() => show(pending)} />
+          </div>
+        ) : (
+          <div className="theme-light shrink-0 bg-page px-4 pt-4 text-ink split:px-7">
+            <LeaveUploadsDialog onStay={stay} onLeave={() => show(pending)} />
+          </div>
+        ))}
       <div
         role="tabpanel"
         id={panelId(current)}
         aria-labelledby={tabId(current)}
         tabIndex={0}
         className={`min-h-0 flex-1 -outline-offset-2 ${
-          current === 'chat'
+          RESTYLED.has(current)
             ? ''
             : // Written for a light background, these screens keep one in both themes (P7).
               // `relative`: what they position (hidden labels) must scroll with them, not with the page.
@@ -414,7 +438,18 @@ function OrganizationShell({
         <LeaveGuardProvider value={guard.report}>
           <OpenMyDriveProvider value={() => select('drive')}>
             {current === 'chat' && (
-              <ChatPanel orgId={organization.id} permissions={organization.permissions} />
+              <ChatPanel
+                orgId={organization.id}
+                permissions={organization.permissions}
+                initialAgent={chatAgent}
+              />
+            )}
+            {current === 'agents' && (
+              <AgentsPanel
+                organization={organization}
+                currentUser={currentUser}
+                onChat={(agentId) => show('chat', agentId)}
+              />
             )}
             {current === 'knowledge-bases' && (
               <KnowledgeBasesPanel

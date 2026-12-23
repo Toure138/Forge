@@ -2,6 +2,7 @@
 const ICONS = {
   chat: [18, 'M3 3.5h12v8.5H8l-3.5 3V12H3z'],
   bases: [18, 'M3 3h4v12H3zM7 3h4v12H7zM11.5 4l3-.7 2 11-3 .7z'],
+  agents: [18, 'M4 6.5h10v8H4zM9 6.5V3M7 10v1.2M11 10v1.2'],
   drive: [18, 'M2.5 14V4h4.5l1.5 2h7v8z'],
   members: [18, 'M9 9a3 3 0 100-6 3 3 0 000 6zM3 15.5c.5-3 2.8-4.5 6-4.5s5.5 1.5 6 4.5'],
   models: [18, 'M3 5h12M3 9h12M3 13h12M6 3.5v3M11 7.5v3M7 11.5v3'],
@@ -9,6 +10,7 @@ const ICONS = {
   organization: [18, 'M3 15.5V3h7v12.5M10 7h5v8.5M1.5 15.5h15M5.5 6h2M5.5 9h2M5.5 12h2'],
   menu: [18, 'M3 5h12M3 9h12M3 13h12'],
   close: [16, 'M4 4l8 8M12 4l-8 8'],
+  back: [16, 'M10 3L5 8l5 5'],
   add: [16, 'M8 3v10M3 8h10'],
   select: [16, 'M5 6l3-3 3 3M5 10l3 3 3-3'],
   down: [16, 'M4.5 6.5L8 10l3.5-3.5'],

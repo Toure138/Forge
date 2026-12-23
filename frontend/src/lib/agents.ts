@@ -1,0 +1,55 @@
+/**
+ * Agents as named in the UI (spec 009). The name of a configured agent and of its owner are written
+ * by users (untrusted): render them as React text only.
+ */
+import type { ConfiguredAgentSummary } from './api'
+
+/** Display only: what the server gets is always the name of the agent (`rag`, `assistant`). */
+const BUILTIN_LABELS: Readonly<Record<string, string>> = {
+  assistant: 'Assistant',
+  rag: 'Documents',
+}
+
+/** The French name of an agent of Forge; an unknown one is shown as it is. */
+export function builtinAgentLabel(name: string): string {
+  return Object.hasOwn(BUILTIN_LABELS, name) ? BUILTIN_LABELS[name] : name
+}
+
+type Owned = Pick<ConfiguredAgentSummary, 'is_owner' | 'owner_name'>
+
+/** « Juridique · Alice »: in a list, two agents may have the same name (FR-2). */
+export function configuredAgentLabel({ name, ...owned }: Owned & { name: string }): string {
+  const owner = owned.is_owner ? 'votre agent' : owned.owner_name
+  return owner === null ? name : `${name} · ${owner}`
+}
+
+const VOWEL = /^[aeiouàâäéèêëîïôöùûü]/i
+
+/** « Agent de Carole », « Agent d'Alice »; null when the agent has no owner left (FR-19). */
+export function agentOwnerLine({ is_owner, owner_name }: Owned): string | null {
+  if (is_owner) return 'Votre agent'
+  if (owner_name === null) return null
+  return VOWEL.test(owner_name) ? `Agent d'${owner_name}` : `Agent de ${owner_name}`
+}
+
+/** The title that goes with it: I can read none of the bases of the agent (FR-11). */
+export const NO_READABLE_BASE_TITLE = "Vous n'avez accès à aucune base de cet agent"
+
+/** Whom to ask when I can read none of the bases of the agent (FR-11), which are never named. */
+export function agentContactMessage({ is_owner, owner_name }: Owned): string {
+  if (is_owner) {
+    return "Cet agent est à vous : demandez un accès à l'une de ses bases, ou choisissez-lui d'autres bases."
+  }
+  if (owner_name === null) {
+    return "Cet agent n'a plus de propriétaire. Contactez un administrateur de votre organisation pour demander un accès."
+  }
+  return `Contactez ${owner_name}, propriétaire de l'agent, pour demander un accès.`
+}
+
+/**
+ * What the empty conversation with an agent says first: the same words in its preview. The spaces
+ * inside the quotation marks do not break: no mark is left alone at the end of a line.
+ */
+export function agentConversationTitle(name: string): string {
+  return `Posez une question à «\u00a0${name}\u00a0»`
+}

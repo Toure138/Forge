@@ -1,0 +1,386 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ActiveOrganization, ConfiguredAgentSummary } from '../../lib/api'
+import { type Handler, apiError, calls, callsTo, json, mockFetch, noContent } from '../../test/fetch'
+import {
+  AGENT_JURIDIQUE,
+  ALICE,
+  AS_ADMIN,
+  AS_MEMBER,
+  GEMINI_MODEL,
+  HOSTILE_NAME,
+  JURIDIQUE_DETAIL,
+  KB_CONTRATS,
+  KB_RH,
+  LOST_BASE_ID,
+  OPUS_MODEL,
+  USABLE_DEFAULT_ONLY,
+} from '../../test/fixtures'
+import { AgentsPanel } from './AgentsPanel'
+
+const LIST = 'GET /api/configured-agents'
+const CREATE = 'POST /api/configured-agents'
+const DETAIL = `GET /api/configured-agents/${AGENT_JURIDIQUE.id}`
+const UPDATE = `PATCH /api/configured-agents/${AGENT_JURIDIQUE.id}`
+const DELETE = `DELETE /api/configured-agents/${AGENT_JURIDIQUE.id}`
+const MODELS = 'GET /api/agents/rag/models'
+
+const MINE: ConfiguredAgentSummary = { ...AGENT_JURIDIQUE, is_owner: true }
+const SUPPORT: ConfiguredAgentSummary = {
+  ...AGENT_JURIDIQUE,
+  id: '6c2a8d3f-0e4b-4f9c-9d7e-2b3c4d5e6f70',
+  name: 'Support produit',
+  description: 'Réponses tirées des guides.',
+  owner_name: 'Eve',
+  readable_knowledge_bases: 3,
+  total_knowledge_bases: 3,
+}
+const PAIE: ConfiguredAgentSummary = {
+  ...SUPPORT,
+  id: '7d3b9e40-1f5c-4a0d-8e8f-3c4d5e6f7081',
+  name: 'Paie',
+  description: 'Bulletins et congés.',
+  readable_knowledge_bases: 0,
+}
+
+function show(
+  routes: Record<string, Handler | Handler[]> = {},
+  organization: ActiveOrganization = AS_MEMBER,
+) {
+  const fetch = mockFetch({
+    [LIST]: json([MINE, SUPPORT, PAIE]),
+    [DETAIL]: json(JURIDIQUE_DETAIL),
+    [MODELS]: json(USABLE_DEFAULT_ONLY),
+    'GET /api/knowledge-bases': json([KB_CONTRATS, KB_RH]),
+    ...routes,
+  })
+  const onChat = vi.fn()
+  render(
+    <AgentsPanel
+      organization={organization}
+      currentUser={{ id: ALICE.user_id, name: ALICE.name }}
+      onChat={onChat}
+    />,
+  )
+  return { fetch, onChat }
+}
+
+const button = (name: string | RegExp) => screen.getByRole('button', { name })
+const sheet = () => screen.getByRole('complementary', { name: "Fiche de l'agent" })
+const preview = () => screen.getByRole('complementary', { name: 'Aperçu' })
+const openForm = async () => {
+  await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+  return screen.findByRole('textbox', { name: /^Nom/ })
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('catalogue', () => {
+  it('« Mes agents » ne montre que les miens ; un agent partagé n’offre aucune modification', async () => {
+    const { onChat } = show()
+
+    expect(await screen.findByRole('button', { name: /^Juridique/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Support produit/ })).not.toBeInTheDocument()
+    expect(within(sheet()).getByRole('button', { name: 'Modifier' })).toBeInTheDocument()
+
+    await userEvent.click(button('Partagés avec moi'))
+
+    expect(button('Partagés avec moi')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: /^Juridique/ })).not.toBeInTheDocument()
+    await userEvent.click(button(/^Support produit/))
+    expect(sheet()).toHaveTextContent('Support produit')
+    expect(sheet()).toHaveTextContent('Eve')
+    expect(
+      screen.queryByRole('button', { name: /Modifier|Supprimer|Partager|Partage$/ }),
+    ).not.toBeInTheDocument()
+
+    await userEvent.click(within(sheet()).getByRole('button', { name: 'Discuter' }))
+    expect(onChat).toHaveBeenCalledWith(SUPPORT.id)
+  })
+
+  it('dit mes accès : partiels, puis aucun, avec la personne à contacter', async () => {
+    show()
+
+    expect(await screen.findByRole('button', { name: /1 base sur 2/ })).toBeInTheDocument()
+    expect(sheet()).toHaveTextContent("Vous n'avez pas accès à 1 des 2 bases de cet agent.")
+
+    await userEvent.click(button('Partagés avec moi'))
+    await userEvent.click(button(/^Paie/))
+    expect(sheet()).toHaveTextContent('Aucune base accessible')
+    expect(sheet()).toHaveTextContent("Contactez Eve, propriétaire de l'agent")
+    expect(within(sheet()).queryByRole('button', { name: 'Discuter' })).not.toBeInTheDocument()
+  })
+
+  it('cherche dans le nom et la description, sans tenir compte des accents ni de la casse', async () => {
+    show({ [LIST]: json([MINE, { ...SUPPORT, is_owner: true }, { ...PAIE, is_owner: true }]) })
+    await screen.findByRole('button', { name: /^Juridique/ })
+    const search = screen.getByRole('searchbox', { name: 'Rechercher un agent' })
+
+    await userEvent.type(search, 'REPONSES')
+    expect(button(/^Support produit/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Juridique/ })).not.toBeInTheDocument()
+    expect(sheet()).toHaveTextContent('Support produit')
+
+    await userEvent.clear(search)
+    await userEvent.type(search, 'introuvable')
+    expect(screen.getByRole('heading', { name: 'Aucun agent trouvé' })).toBeInTheDocument()
+  })
+
+  it('vide, puis en erreur avec un nouvel essai', async () => {
+    show({ [LIST]: [apiError(500, 'internal_error'), json([])] })
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Réessayer' }))
+    expect(
+      await screen.findByRole('heading', { name: "Vous n'avez pas encore d'agent" }),
+    ).toBeInTheDocument()
+  })
+
+  it('« Gestion » exige configured_agents:administer, jamais un rôle', async () => {
+    const { fetch } = show({}, { ...AS_ADMIN, permissions: AS_MEMBER.permissions })
+    await screen.findByRole('button', { name: /^Juridique/ })
+
+    expect(screen.queryByRole('button', { name: 'Gestion' })).not.toBeInTheDocument()
+    expect(calls(fetch).some((c) => c.path.endsWith('/administration'))).toBe(false)
+  })
+})
+
+describe('création', () => {
+  it('garde la saisie d’une étape à l’autre et n’envoie qu’une fois, à la fin (AC-1)', async () => {
+    const created = {
+      ...JURIDIQUE_DETAIL,
+      name: 'Accueil',
+      description: '',
+      knowledge_bases: [{ id: KB_CONTRATS.id, name: 'Contrats' }],
+      shares: [],
+    }
+    const { fetch } = show({ [LIST]: [json([]), json([MINE])], [CREATE]: json(created, 201) })
+    await userEvent.click(await screen.findByRole('button', { name: 'Créer un agent' }))
+
+    await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
+    await userEvent.click(button('Suivant'))
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Contrats/ }))
+    await userEvent.click(button('Suivant'))
+    await userEvent.type(screen.getByRole('textbox', { name: /^Instructions/ }), 'Sois bref.')
+    expect(screen.getByText('10 sur 4 000')).toBeInTheDocument()
+    expect(screen.getByText(/N'écrivez rien de secret ici/)).toBeInTheDocument()
+
+    await userEvent.click(button('1. Présentation'))
+    expect(screen.getByRole('textbox', { name: /^Nom/ })).toHaveValue('Accueil')
+    await userEvent.click(button('2. Bases et modèle'))
+    expect(await screen.findByRole('checkbox', { name: /Contrats/ })).toBeChecked()
+    expect(callsTo(fetch, CREATE)).toHaveLength(0)
+
+    await userEvent.click(button('Créer'))
+
+    expect(await screen.findByText(/^Agent créé/)).toBeInTheDocument()
+    expect(callsTo(fetch, CREATE).map((c) => c.body)).toEqual([
+      {
+        kind: 'rag',
+        name: 'Accueil',
+        description: '',
+        instructions: 'Sois bref.',
+        default_model_id: null,
+        knowledge_base_ids: [KB_CONTRATS.id],
+      },
+    ])
+    // Then the sharing of the agent, still private.
+    expect(button('Partage')).toHaveAttribute('aria-pressed', 'true')
+    expect(callsTo(fetch, LIST)).toHaveLength(2)
+  })
+
+  it('sans nom ni base : ramène à l’étape du champ, rien n’est envoyé (AC-2)', async () => {
+    const { fetch } = show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Créer un agent' }))
+    await userEvent.click(button('3. Instructions'))
+
+    await userEvent.click(button('Créer'))
+    expect(screen.getByRole('alert')).toHaveTextContent('Donnez un nom à cet agent.')
+    expect(screen.getByRole('textbox', { name: /^Nom/ })).toHaveFocus()
+
+    await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
+    await userEvent.click(button('Créer'))
+    expect(screen.getByRole('alert')).toHaveTextContent('Choisissez au moins une base.')
+    expect(button('2. Bases et modèle')).toHaveAttribute('aria-pressed', 'true')
+    expect(callsTo(fetch, CREATE)).toHaveLength(0)
+  })
+
+  it.each([
+    [403, 'model_not_allowed', "Ce modèle n'est pas autorisé dans votre organisation."],
+    [404, 'knowledge_base_not_found', /introuvable/],
+  ])('un refus %i %s ramène à « Bases et modèle », sans perdre la saisie', async (status, code, text) => {
+    show({ [CREATE]: apiError(status, code) })
+    await userEvent.click(await screen.findByRole('button', { name: 'Créer un agent' }))
+    await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
+    await userEvent.click(button('Suivant'))
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Contrats/ }))
+    await userEvent.click(button('Suivant'))
+
+    await userEvent.click(button('Créer'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(text)
+    expect(button('2. Bases et modèle')).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(button('Précédent'))
+    expect(screen.getByRole('textbox', { name: /^Nom/ })).toHaveValue('Accueil')
+  })
+
+  it('se parcourt au clavier, du nom à la dernière étape', async () => {
+    show()
+    ;(await screen.findByRole('button', { name: 'Créer un agent' })).focus()
+    await userEvent.keyboard('{Enter}')
+
+    expect(screen.getByRole('textbox', { name: /^Nom/ })).toHaveFocus()
+    await userEvent.keyboard('Accueil{Enter}')
+    expect(button('2. Bases et modèle')).toHaveFocus()
+    await screen.findByRole('checkbox', { name: /Contrats/ })
+    await userEvent.tab() // « 3. Instructions »
+    await userEvent.tab()
+    expect(screen.getByRole('checkbox', { name: /Contrats/ })).toHaveFocus()
+    await userEvent.keyboard(' ')
+    expect(screen.getByRole('checkbox', { name: /Contrats/ })).toBeChecked()
+    button('Suivant').focus()
+    await userEvent.keyboard('{Enter}')
+    // « Suivant » is gone at the last step: the focus is not lost with it.
+    expect(button('3. Instructions')).toHaveFocus()
+  })
+
+  it('demande avant de quitter une saisie non enregistrée', async () => {
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Créer un agent' }))
+    await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
+
+    await userEvent.click(button('Retour aux agents'))
+    expect(screen.getByRole('alertdialog', { name: 'Quitter sans enregistrer ?' })).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    expect(button('Retour aux agents')).toHaveFocus()
+    expect(screen.getByRole('textbox', { name: /^Nom/ })).toHaveValue('Accueil')
+
+    await userEvent.click(button('Retour aux agents'))
+    await userEvent.click(button('Quitter'))
+    expect(await screen.findByRole('button', { name: /^Juridique/ })).toBeInTheDocument()
+  })
+})
+
+describe('modification', () => {
+  it('une base non accessible reste débranchable, sans nom (AC-20)', async () => {
+    const { fetch } = show({
+      [UPDATE]: json({
+        ...JURIDIQUE_DETAIL,
+        knowledge_bases: [{ id: KB_CONTRATS.id, name: 'Contrats' }],
+      }),
+    })
+    await openForm()
+    await userEvent.click(button('Bases et modèle'))
+
+    const lost = await screen.findByRole('checkbox', { name: /Base non accessible/ })
+    expect(lost).toBeChecked()
+    expect(document.body).not.toHaveTextContent(LOST_BASE_ID)
+    // Never sent to the list of models: the server would refuse the whole request.
+    expect(callsTo(fetch, MODELS).map((c) => c.query.getAll('knowledge_base_ids'))).toEqual([
+      [KB_CONTRATS.id],
+    ])
+
+    await userEvent.click(lost)
+    await userEvent.click(button('Enregistrer'))
+
+    expect(
+      await screen.findByText('Enregistré. Valable dès le prochain message.'),
+    ).toBeInTheDocument()
+    // Only what changed.
+    expect(callsTo(fetch, UPDATE).map((c) => c.body)).toEqual([
+      { knowledge_base_ids: [KB_CONTRATS.id] },
+    ])
+    expect(screen.queryByRole('checkbox', { name: /Base non accessible/ })).not.toBeInTheDocument()
+  })
+
+  it('le modèle par défaut est facultatif ; un modèle non permis est expliqué, pas proposé', async () => {
+    const { fetch } = show({
+      [MODELS]: json({
+        ...USABLE_DEFAULT_ONLY,
+        confidential_scope: true,
+        not_permitted_for_confidential: [GEMINI_MODEL],
+      }),
+      [UPDATE]: json({ ...JURIDIQUE_DETAIL, default_model_id: OPUS_MODEL.id }),
+    })
+    await openForm()
+    await userEvent.click(button('Bases et modèle'))
+
+    expect(await screen.findByRole('radio', { name: /Celui de l'organisation/ })).toBeChecked()
+    expect(screen.getByRole('radio', { name: /Gemini 3.5 Flash.*Non permis/ })).toBeDisabled()
+    await userEvent.click(screen.getByRole('radio', { name: /^Claude Opus 5.5/ }))
+    await userEvent.click(button('Enregistrer'))
+
+    await screen.findByText('Enregistré. Valable dès le prochain message.')
+    expect(callsTo(fetch, UPDATE)[0].body).toEqual({ default_model_id: OPUS_MODEL.id })
+  })
+
+  it('un modèle par défaut devenu inutilisable reste affiché jusqu’à un autre choix', async () => {
+    show({ [DETAIL]: json({ ...JURIDIQUE_DETAIL, default_model_id: 'openai:ancien' }) })
+    await openForm()
+    await userEvent.click(button('Bases et modèle'))
+
+    const current = await screen.findByRole('radio', { name: /openai:ancien/ })
+    expect(current).toBeChecked()
+    expect(current).toHaveAccessibleName(/plus utilisable/)
+  })
+
+  it('l’aperçu montre la fiche et n’interroge aucun modèle', async () => {
+    const { fetch } = show()
+    await openForm()
+
+    expect(preview()).toHaveTextContent('Posez une question à « Juridique »')
+    expect(preview()).toHaveTextContent("Agent d'Alice")
+    expect(preview()).not.toHaveTextContent('Réponds en trois phrases')
+    const situation = within(preview()).getByRole('combobox', { name: 'Situation de la personne' })
+    await userEvent.selectOptions(situation, 'Accès partiel')
+    expect(preview()).toHaveTextContent("Vous n'avez pas accès à 1 des 2 bases de cet agent.")
+    await userEvent.selectOptions(situation, 'Aucun accès')
+    expect(preview()).toHaveTextContent("Vous n'avez accès à aucune base de cet agent")
+    expect(preview()).toHaveTextContent('Contactez Alice')
+
+    expect(calls(fetch).filter((c) => c.method !== 'GET')).toEqual([])
+    expect(calls(fetch).some((c) => /stream|invoke/.test(c.path))).toBe(false)
+  })
+
+  it('la suppression est confirmée, puis la liste est à jour', async () => {
+    const { fetch } = show({ [LIST]: [json([MINE]), json([])], [DELETE]: noContent() })
+    await openForm()
+
+    await userEvent.click(button("Supprimer l'agent"))
+    const dialog = screen.getByRole('alertdialog', { name: 'Supprimer « Juridique » ?' })
+    expect(within(dialog).getByRole('button', { name: 'Garder' })).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(button("Supprimer l'agent")).toHaveFocus()
+    expect(callsTo(fetch, DELETE)).toHaveLength(0)
+
+    await userEvent.click(button("Supprimer l'agent"))
+    await userEvent.click(button('Supprimer'))
+
+    expect(await screen.findByText('« Juridique » est supprimé.')).toHaveFocus()
+    expect(
+      await screen.findByRole('heading', { name: "Vous n'avez pas encore d'agent" }),
+    ).toBeInTheDocument()
+  })
+
+  it('agent supprimé entre-temps : le dit, sans perdre le retour', async () => {
+    show({ [DETAIL]: apiError(404, 'agent_not_found') })
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("Cet agent n'est plus disponible.")
+    await userEvent.click(button('Retour aux agents'))
+    expect(await screen.findByRole('button', { name: /^Juridique/ })).toBeInTheDocument()
+  })
+
+  it('les textes piégés restent du texte brut', async () => {
+    const hostile = { name: HOSTILE_NAME, description: HOSTILE_NAME }
+    show({
+      [LIST]: json([{ ...MINE, ...hostile, owner_name: HOSTILE_NAME }]),
+      [DETAIL]: json({ ...JURIDIQUE_DETAIL, ...hostile, instructions: HOSTILE_NAME }),
+    })
+
+    expect(await screen.findAllByText(HOSTILE_NAME)).not.toHaveLength(0)
+    await openForm()
+    expect(preview()).toHaveTextContent('<script>alert(1)</script>')
+    expect(document.querySelector('script, img, a[href]')).toBeNull()
+  })
+})

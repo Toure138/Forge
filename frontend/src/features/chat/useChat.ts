@@ -9,8 +9,12 @@ import {
   type StreamEvent,
   type StreamOptions,
   streamAgent,
+  streamConfiguredAgent,
 } from '../../lib/api'
 import { isForbidden } from './useAgents'
+
+/** Who a conversation is with: an agent of Forge, or an agent configured by someone (spec 009). */
+export type AgentTarget = { kind: 'builtin'; name: string } | { kind: 'configured'; id: string }
 
 /** The agent that answers from knowledge bases (spec 004): its own events and its own screen. */
 export const RAG_AGENT = 'rag'
@@ -42,10 +46,28 @@ export type ChatMessage =
 
 type RagMessage = Extract<ChatMessage, { kind: 'rag' }>
 
+/** Whether `target` answers from knowledge bases, with the events of the RAG agent. */
+function answersFromBases(target: AgentTarget): boolean {
+  // The only kind of a configured agent is `rag` (spec 009, Q1).
+  return target.kind === 'configured' || target.name === RAG_AGENT
+}
+
+function stream(
+  orgId: string,
+  target: AgentTarget,
+  text: string,
+  options: StreamOptions,
+  signal: AbortSignal,
+): AsyncGenerator<StreamEvent> {
+  return target.kind === 'configured'
+    ? streamConfiguredAgent(orgId, target.id, text, options, signal)
+    : streamAgent(orgId, target.name, text, options, signal)
+}
+
 /** What a new conversation starts with (sent with its first message only). */
 export interface ConversationStart {
   modelId?: string
-  /** The RAG agent only: the bases of the conversation (FR-46). */
+  /** The agent `rag` only: the bases of the conversation (FR-46). */
   knowledgeBaseIds?: readonly string[]
 }
 
@@ -99,7 +121,7 @@ function endRag(m: RagMessage): RagMessage {
 }
 
 /**
- * One conversation with `agent` in the organization `orgId`. The conversation id (`thread_id`) and
+ * One conversation with `target` in the organization `orgId`. The conversation id (`thread_id`) and
  * its model are created by the server and taken from the `metadata` event; they are never invented
  * here. The model is fixed for the whole conversation (FR-18): `modelId` is sent with the first
  * message only, and `model` stays shown after a refusal (AC-26). Unmounting (another agent, another
@@ -110,7 +132,7 @@ function endRag(m: RagMessage): RagMessage {
  * When the stream ends without a valid `final` and without an `error` event, the error is
  * `agent_error` (decided after T056): the unverified draft is never left on screen.
  */
-export function useChat(orgId: string, agent: string) {
+export function useChat(orgId: string, target: AgentTarget) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
   /** Error code, translated by the component (lib/errors.ts). */
@@ -132,7 +154,7 @@ export function useChat(orgId: string, agent: string) {
 
   const send = useCallback(
     async (text: string, start?: ConversationStart) => {
-      const rag = agent === RAG_AGENT
+      const rag = answersFromBases(target)
       setError(null)
       setIsStreaming(true)
       setMessages((prev) => [
@@ -158,7 +180,7 @@ export function useChat(orgId: string, agent: string) {
       let verified = false
       let failed = false
       try {
-        for await (const ev of streamAgent(orgId, agent, text, options, abort.signal)) {
+        for await (const ev of stream(orgId, target, text, options, abort.signal)) {
           if (ev.type === 'metadata') {
             threadId.current = ev.thread_id
             setModel(ev.model)
@@ -188,7 +210,7 @@ export function useChat(orgId: string, agent: string) {
         setIsStreaming(false)
       }
     },
-    [orgId, agent],
+    [orgId, target],
   )
 
   const reset = () => {

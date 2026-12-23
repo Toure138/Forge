@@ -16,6 +16,10 @@ import {
   type CatalogModel,
   type Citation,
   type CitationView,
+  type ConfiguredAgentAdminItem,
+  type ConfiguredAgentDetail,
+  type ConfiguredAgentShare,
+  type ConfiguredAgentSummary,
   type Document,
   type DocumentPage,
   type KnowledgeBaseAdminItem,
@@ -28,17 +32,21 @@ import {
   type SearchResults,
   type StreamEvent,
   addKnowledgeBaseMember,
+  assignConfiguredAgentOwner,
   changeKnowledgeBaseLevel,
   changeKnowledgeBaseMemberRole,
+  createConfiguredAgent,
   createDriveMount,
   createKnowledgeBase,
   createOrganization,
+  deleteConfiguredAgent,
   deleteDocument,
   deleteDriveMount,
   deleteKnowledgeBase,
   disconnectDrive,
   downloadOriginal,
   getActiveOrganization,
+  getConfiguredAgent,
   getDriveConnection,
   getDriveLink,
   getKnowledgeBase,
@@ -47,6 +55,9 @@ import {
   invokeAgent,
   leaveOrganization,
   listAuditEvents,
+  listConfiguredAgentModels,
+  listConfiguredAgents,
+  listConfiguredAgentsForAdministration,
   listDocuments,
   listDriveFiles,
   listDriveFolders,
@@ -64,10 +75,14 @@ import {
   searchKnowledgeBases,
   setCsrfToken,
   setOnUnauthenticated,
+  shareConfiguredAgent,
   startDriveAuthorization,
   streamAgent,
+  streamConfiguredAgent,
   syncDriveMount,
   takeOverDriveMount,
+  unshareConfiguredAgent,
+  updateConfiguredAgent,
   updateOrganizationModels,
   uploadDocument,
 } from './api'
@@ -933,5 +948,180 @@ describe('api client: Google Drive (spec 006)', () => {
     expect(await refused()).toMatchObject({ reason: null, retryAfterSeconds: 540 })
     expect(await refused()).toMatchObject({ reason: null, retryAfterSeconds: null })
     expect(await refused()).toMatchObject({ retryAfterSeconds: null })
+  })
+})
+
+describe('api client: configured agents (spec 009)', () => {
+  const AGENT = '99999999-9999-4999-8999-999999999999'
+  const base = `/api/configured-agents/${AGENT}`
+  const MINE: ConfiguredAgentSummary = {
+    id: AGENT,
+    name: 'Juridique',
+    description: 'Contrats en cours.',
+    kind: 'rag',
+    owner_name: 'Alice',
+    is_owner: true,
+    readable_knowledge_bases: 1,
+    total_knowledge_bases: 2,
+  }
+  const SHARE: ConfiguredAgentShare = { user_id: USER, name: 'Eve', email: 'eve@acme.test' }
+  const CONFIGURATION: ConfiguredAgentDetail = {
+    id: AGENT,
+    kind: 'rag',
+    name: 'Juridique',
+    description: '',
+    instructions: 'Réponds en deux phrases.',
+    default_model_id: null,
+    knowledge_bases: [
+      { id: KB, name: 'Contrats' },
+      { id: KB2, name: null },
+    ],
+    shared_with_organization: false,
+    shares: [SHARE],
+  }
+  const MANAGED: ConfiguredAgentAdminItem = {
+    id: AGENT,
+    name: 'Juridique',
+    kind: 'rag',
+    owner: null,
+    scope: 'people',
+    created_at: '2026-12-22T09:00:00Z',
+  }
+  const USABLE = {
+    models: [GEMINI],
+    default_model_id: null,
+    confidential_scope: false,
+    not_permitted_for_confidential: [],
+  }
+
+  it('one function per route: method, path, body, X-Organization-Id and CSRF', async () => {
+    const created = { kind: 'rag' as const, name: 'Juridique', knowledge_base_ids: [KB] }
+    const changes = { default_model_id: null, shared_with_organization: true }
+    const cases: RouteCase[] = [
+      {
+        key: 'GET /api/configured-agents',
+        call: () => listConfiguredAgents(ORG),
+        answer: json([MINE]),
+        result: [MINE],
+      },
+      {
+        key: 'POST /api/configured-agents',
+        call: () => createConfiguredAgent(ORG, created),
+        answer: json(CONFIGURATION, 201),
+        result: CONFIGURATION,
+        body: created,
+      },
+      {
+        key: 'GET /api/configured-agents/administration',
+        call: () => listConfiguredAgentsForAdministration(ORG),
+        answer: json([MANAGED]),
+        result: [MANAGED],
+      },
+      {
+        key: `GET ${base}`,
+        call: () => getConfiguredAgent(ORG, AGENT),
+        answer: json(CONFIGURATION),
+        result: CONFIGURATION,
+      },
+      {
+        key: `PATCH ${base}`,
+        call: () => updateConfiguredAgent(ORG, AGENT, changes),
+        answer: json(CONFIGURATION),
+        result: CONFIGURATION,
+        body: changes,
+      },
+      {
+        key: `DELETE ${base}`,
+        call: () => deleteConfiguredAgent(ORG, AGENT),
+        answer: noContent(),
+        result: undefined,
+      },
+      {
+        key: `PUT ${base}/owner`,
+        call: () => assignConfiguredAgentOwner(ORG, AGENT, USER),
+        answer: json(MANAGED),
+        result: MANAGED,
+        body: { user_id: USER },
+      },
+      {
+        key: `POST ${base}/shares`,
+        call: () => shareConfiguredAgent(ORG, AGENT, 'eve@acme.test'),
+        answer: json(SHARE, 201),
+        result: SHARE,
+        body: { email: 'eve@acme.test' },
+      },
+      {
+        key: `DELETE ${base}/shares/${USER}`,
+        call: () => unshareConfiguredAgent(ORG, AGENT, USER),
+        answer: noContent(),
+        result: undefined,
+      },
+      {
+        key: `GET ${base}/models`,
+        call: () => listConfiguredAgentModels(ORG, AGENT),
+        answer: json(USABLE),
+        result: USABLE,
+      },
+    ]
+    const spy = mockFetch(Object.fromEntries(cases.map((c) => [c.key, c.answer])))
+    setCsrfToken('csrf-1')
+
+    for (const c of cases) {
+      expect(await c.call(), c.key).toEqual(c.result)
+      const sent = callsTo(spy, c.key)
+      expect(sent, c.key).toHaveLength(1)
+      const [call] = sent
+      expect(call.headers.get('X-Organization-Id'), c.key).toBe(ORG)
+      expect(call.headers.get('X-CSRF-Token'), c.key).toBe(
+        c.key.startsWith('GET ') ? null : 'csrf-1',
+      )
+      expect(call.body, c.key).toEqual(c.body)
+      expect([...call.query.keys()], c.key).toEqual([])
+    }
+    expect(spy).toHaveBeenCalledTimes(cases.length)
+  })
+
+  it('streamConfiguredAgent: typed events, and never a knowledge base in the body', async () => {
+    const stream = `POST ${base}/stream`
+    const notice = 'event: notice\ndata: {"code":"partial_access","readable":1,"total":2}\n\n'
+    const spy = mockFetch({ [stream]: sse(metadata() + notice + 'event: x\ndata: {}\n\n' + DONE) })
+    setCsrfToken('csrf-1')
+
+    expect(
+      await collect(streamConfiguredAgent(ORG, AGENT, 'Préavis ?', { modelId: GEMINI.id })),
+    ).toEqual([
+      { type: 'metadata', thread_id: 't-1', model: OPUS },
+      { type: 'notice', code: 'partial_access', readable: 1, total: 2 },
+      { type: 'done' },
+    ])
+    // Whatever the caller gives, the bases come from the agent (the server refuses the field).
+    const next = { threadId: 't-1', knowledgeBaseIds: [KB] }
+    await collect(streamConfiguredAgent(ORG, AGENT, 'Et ensuite ?', next))
+
+    const sent = callsTo(spy, stream)
+    expect(sent.map((c) => c.body)).toEqual([
+      { message: 'Préavis ?', model_id: GEMINI.id },
+      { message: 'Et ensuite ?', thread_id: 't-1' },
+    ])
+    expect(sent[0].headers.get('X-Organization-Id')).toBe(ORG)
+    expect(sent[0].headers.get('X-CSRF-Token')).toBe('csrf-1')
+  })
+
+  it('throws the refusals of a configured agent before the stream opens', async () => {
+    mockFetch({
+      [`POST ${base}/stream`]: [
+        apiError(404, 'agent_not_found'),
+        apiError(409, 'no_readable_agent_knowledge_base'),
+      ],
+    })
+
+    await expect(streamConfiguredAgent(ORG, AGENT, 'Q').next()).rejects.toMatchObject({
+      status: 404,
+      code: 'agent_not_found',
+    })
+    await expect(streamConfiguredAgent(ORG, AGENT, 'Q').next()).rejects.toMatchObject({
+      status: 409,
+      code: 'no_readable_agent_knowledge_base',
+    })
   })
 })

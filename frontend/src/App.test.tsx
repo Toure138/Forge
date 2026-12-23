@@ -15,9 +15,11 @@ import {
   noContent,
 } from './test/fetch'
 import {
+  AGENT_JURIDIQUE,
   DRIVE_CONNECTED,
   DRIVE_GUEST,
   DRIVE_NOT_CONNECTED,
+  JURIDIQUE_DETAIL,
   MEMBERS,
   OPUS_MODEL,
   PERMISSIONS_OF,
@@ -72,6 +74,7 @@ function backend(
     'GET /api/organization/invitations': json([]),
     'GET /api/organization/audit': json({ items: [], next_before_id: null }),
     'POST /api/auth/logout': noContent(),
+    'GET /api/configured-agents': json([]),
     'GET /api/agents': json([{ name: 'assistant', description: 'General assistant' }]),
     'GET /api/agents/assistant/models': json(USABLE_DEFAULT_ONLY),
     'GET /api/organization/models': json(ORGANIZATION_MODELS),
@@ -146,6 +149,7 @@ describe('App', () => {
     expect(screen.getByText('Bob Martin')).toBeInTheDocument()
     expect(tabNames()).toEqual([
       'Chat',
+      'Agents',
       'Bases de connaissances',
       'Mon Drive',
       'Membres',
@@ -162,7 +166,7 @@ describe('App', () => {
     )
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
-    expect(tabNames()).toEqual(['Chat', 'Bases de connaissances', 'Mon Drive', 'Organisation'])
+    expect(tabNames()).toEqual(['Chat', 'Agents', 'Bases de connaissances', 'Mon Drive', 'Organisation'])
     expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByRole('table', { name: 'Membres' })).not.toBeInTheDocument()
     expect(localStorage.getItem('forge.activeOrganizationId')).toBe('org-globex')
@@ -170,6 +174,7 @@ describe('App', () => {
 
   const ALL_TABS = [
     'Chat',
+    'Agents',
     'Bases de connaissances',
     'Mon Drive',
     'Membres',
@@ -178,7 +183,7 @@ describe('App', () => {
     'Organisation',
   ]
   it.each([
-    ['member', ['Chat', 'Bases de connaissances', 'Mon Drive', 'Organisation']],
+    ['member', ['Chat', 'Agents', 'Bases de connaissances', 'Mon Drive', 'Organisation']],
     ['guest', ['Chat', 'Organisation']],
     ['admin', ALL_TABS],
     ['owner', ALL_TABS],
@@ -214,6 +219,77 @@ describe('App', () => {
     expect(screen.queryByRole('tab', { name: 'Modèles' })).not.toBeInTheDocument()
     expect(screen.queryByRole('table', { name: 'Catalogue des modèles' })).not.toBeInTheDocument()
     expect(callsTo(spy, 'GET /api/organization/models')).toHaveLength(1)
+  })
+
+  // Spec 009, T023.
+  const JURIDIQUE = { ...AGENT_JURIDIQUE, is_owner: true, readable_knowledge_bases: 2 }
+
+  it('« Agents » suit configured_agents:create, jamais le rôle', async () => {
+    const withoutCreation = PERMISSIONS_OF.admin.filter((p) => p !== 'configured_agents:create')
+    backend([ACME], {
+      'GET /api/organization': json({ ...ACME, permissions: withoutCreation }),
+    })
+    render(<App />)
+
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+    expect(screen.queryByRole('tab', { name: 'Agents' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Membres' })).toBeInTheDocument()
+  })
+
+  it('après une suppression, la liste du chat est à jour quand on y revient', async () => {
+    const path = `/api/configured-agents/${JURIDIQUE.id}`
+    let agents = [JURIDIQUE]
+    backend([ACME], {
+      'GET /api/configured-agents': () => jsonResponse(agents),
+      [`GET ${path}`]: json(JURIDIQUE_DETAIL),
+      [`GET ${path}/models`]: json(USABLE_DEFAULT_ONLY),
+      'GET /api/agents/rag/models': json(USABLE_DEFAULT_ONLY),
+      [`DELETE ${path}`]: () => {
+        agents = []
+        return new Response(null, { status: 204 })
+      },
+    })
+    render(<App />)
+    expect(await screen.findByRole('option', { name: /^Juridique/ })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Agents' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    await userEvent.click(await screen.findByRole('button', { name: "Supprimer l'agent" }))
+    await userEvent.click(screen.getByRole('button', { name: 'Supprimer' }))
+    await screen.findByText('« Juridique » est supprimé.')
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    expect(await screen.findByRole('option', { name: 'Assistant' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /^Juridique/ })).not.toBeInTheDocument()
+  })
+
+  it('« Discuter » ouvre le chat sur cet agent', async () => {
+    backend([ACME], {
+      'GET /api/configured-agents': json([JURIDIQUE]),
+      [`GET /api/configured-agents/${JURIDIQUE.id}/models`]: json(USABLE_DEFAULT_ONLY),
+    })
+    render(<App />)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Agents' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Discuter' }))
+
+    expect(await screen.findByRole('combobox', { name: 'Agent' })).toHaveValue(JURIDIQUE.id)
+    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveFocus()
+  })
+
+  it('changer d’onglet demande avant de perdre un agent non enregistré', async () => {
+    backend([ACME])
+    render(<App />)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Agents' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Créer un agent' }))
+    await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+
+    expect(screen.queryByText(/dépôts/)).not.toBeInTheDocument()
+    const dialog = screen.getByRole('alertdialog', { name: 'Quitter sans enregistrer ?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Rester' }))
+    expect(screen.getByRole('tab', { name: 'Agents' })).toHaveFocus()
+    expect(screen.getByRole('textbox', { name: /^Nom/ })).toHaveValue('Accueil')
   })
 
   it('onglet Bases de connaissances avec knowledge_bases:use, absent pour un Invité', async () => {
@@ -384,6 +460,10 @@ describe('App', () => {
 
     for (let i = 0; i < 10 && document.activeElement !== chat; i++) await userEvent.tab()
     expect(chat).toHaveFocus()
+
+    await userEvent.keyboard('{ArrowDown}')
+    expect(screen.getByRole('tab', { name: 'Agents' })).toHaveFocus()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Agents' })).toBeInTheDocument()
 
     await userEvent.keyboard('{ArrowDown}')
     const bases = screen.getByRole('tab', { name: 'Bases de connaissances' })

@@ -38,11 +38,20 @@
  * reasons only: any other detail is dropped. What Drive did for a question (FR-57) is never shown
  * (`OPERATOR_ONLY_DETAILS`).
  *
+ * Spec 009 (FR-22, AC-23), target: the agent, by id. `agent.created {agent_kind,
+ * knowledge_base_ids}` · `.updated {fields}` (names of the fields, never a value) · both, refused:
+ * `{reason, model_id}` · `.shared {scope, user_id?}` · `.unshared` (the same, plus `reason` when
+ * the person left or changed role) · `.owner_changed {from_user_id (nullable), user_id}` ·
+ * `.admin_access`, `.ownerless {user_id}` · `.deleted {by_administrator}` · `agent.run` of a
+ * configured agent adds `agent_kind` · `permission.denied {permission}`, an `AgentAction`. For
+ * every `agent.*` action, any other detail is dropped (`AGENT_KEYS`): no text of an agent can show.
+ *
  * T087: `subject` names the person an entry is about (`details.user_id`, else the target of a
  * `member` entry), like `actor`. Its name replaces their id where the id was shown; without a
  * name (or without `subject`) the id stays. Never read for an entry about a document.
  */
 import type {
+  AgentAction,
   AuditAction,
   AuditDetailValue,
   AuditEvent,
@@ -144,7 +153,9 @@ const TARGET_LABELS: Readonly<Record<AuditTargetType, string>> = {
   drive_mount: 'Dossier Drive branché',
 }
 
-const PERMISSION_LABELS: Readonly<Record<Permission | KnowledgeBasePermission, string>> = {
+const PERMISSION_LABELS: Readonly<
+  Record<Permission | KnowledgeBasePermission | AgentAction, string>
+> = {
   'organization:read': "voir l'organisation",
   'organization:leave': "quitter l'organisation",
   'organization:rename': "renommer l'organisation",
@@ -169,6 +180,11 @@ const PERMISSION_LABELS: Readonly<Record<Permission | KnowledgeBasePermission, s
   // Spec 006 (FR-10): mounting a Drive folder needs the same permission as an upload.
   'kb:write': 'modifier les documents et les dossiers Drive de la base',
   'kb:manage': 'gérer la base et ses membres',
+  // Spec 009: an action on one agent, refused to a person who may only run it.
+  'agent:run': 'interroger cet agent',
+  'agent:manage': 'modifier et partager cet agent',
+  'agent:delete': 'supprimer cet agent',
+  'agent:assign_owner': 'désigner le propriétaire de cet agent',
 }
 
 const REASON_LABELS: Readonly<Record<string, string>> = {
@@ -207,6 +223,11 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   out_of_scope: 'fichier sorti du dossier ou devenu introuvable pour le titulaire',
   content_refused: 'nouvelle version refusée',
   purged: 'branchement suspendu depuis trop longtemps',
+  // Spec 009: refusals of a run of a configured agent, then why a share received was removed.
+  agent_default_model_unavailable: "modèle par défaut de l'agent indisponible",
+  no_readable_agent_knowledge_base: "aucune base de l'agent accessible à la personne",
+  left_organization: "départ de l'organisation",
+  role_changed: 'changement de rôle',
 }
 
 const MODE_LABELS: Readonly<Record<string, string>> = {
@@ -344,9 +365,72 @@ const DRIVE_KEYS: ReadonlySet<string> = new Set([
   ...Object.keys(IGNORED_COUNTERS),
 ])
 
-/** The closed list of details of an entry about a document, or null: every detail is shown. */
+/** The actions about an agent, its runs included (spec 003, FR-29; spec 009, FR-22). */
+function isAgentAction(action: AuditAction): boolean {
+  return action.startsWith('agent.')
+}
+
+/** What a RAG run used (spec 008, FR-12), in this order; null: not told by the provider. */
+const CONSUMPTION: Readonly<Record<string, string>> = {
+  model_calls: 'Appels au modèle',
+  input_tokens: 'Tokens en entrée',
+  output_tokens: 'Tokens en sortie',
+  second_search: 'Seconde recherche',
+}
+
+/** The only details shown for an agent action; anything else is dropped (spec 009, AC-23). */
+const AGENT_KEYS: ReadonlySet<string> = new Set([
+  'agent_kind',
+  'fields',
+  'scope',
+  'from_user_id',
+  'user_id',
+  'by_administrator',
+  // A run and its usage (`run_details`, `rag_run_details` of the backend).
+  'model_id',
+  'provider',
+  'mode',
+  'result',
+  'category',
+  'reason',
+  'knowledge_base_ids',
+  'partial_access',
+  'passages',
+  ...Object.keys(ORIGIN_COUNTERS),
+  'document_ids',
+  'citations_kept',
+  'citations_removed',
+  'outcome',
+  ...Object.keys(CONSUMPTION),
+])
+
+const AGENT_KIND_LABELS: Readonly<Record<string, string>> = { rag: 'agent sur documents' }
+
+const AGENT_SCOPE_LABELS: Readonly<Record<string, string>> = {
+  person: 'une personne',
+  organization: "toute l'organisation",
+}
+
+/** The fields of an agent that a change may name (`agent.updated`), never with their value. */
+const AGENT_FIELD_LABELS: Readonly<Record<string, string>> = {
+  name: 'nom',
+  description: 'description',
+  instructions: 'instructions',
+  knowledge_base_ids: 'bases',
+  default_model_id: 'modèle par défaut',
+}
+
+/** Names of fields joined by commas, in French; an unknown one is dropped. */
+function agentFields(value: AuditDetailValue): string {
+  const names = typeof value === 'string' ? value.split(',') : []
+  const known = names.filter((name) => Object.hasOwn(AGENT_FIELD_LABELS, name))
+  return known.map((name) => AGENT_FIELD_LABELS[name]).join(', ') || 'aucun'
+}
+
+/** The closed list of details of an entry (document, Drive, agent), or null: all are shown. */
 function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (isDocumentAction(action)) return DOCUMENT_KEYS
+  if (isAgentAction(action)) return AGENT_KEYS
   return isDriveAction(action) ? DRIVE_KEYS : null
 }
 
@@ -392,6 +476,8 @@ function subjectName(
   return typeof userId === 'string' && subject.user_id === userId ? subject.name : null
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
 /**
  * "Membre 1a2b3c4d": the type, and the start of the id (the full id is in the title); a member
  * named by `subject` shows their name instead (T087).
@@ -404,8 +490,10 @@ export function targetLabel(event: AuditEvent): string {
     const name = subjectName(event, event.target_id)
     if (name !== null) return `${type} ${name}`
   }
-  // An agent is named (`assistant`), not identified by a UUID.
-  if (event.target_type === 'agent') return `${type} ${event.target_id}`
+  // A built-in agent is named (`assistant`); a configured one has an id (spec 009).
+  if (event.target_type === 'agent' && !UUID_PATTERN.test(event.target_id)) {
+    return `${type} ${event.target_id}`
+  }
   return `${type} ${event.target_id.slice(0, 8)}`
 }
 
@@ -418,7 +506,7 @@ export type AuditEntry = Pick<
  * The details of `event` as short French phrases, known keys first, in a stable order. The roles
  * of a base action are a base's roles; an id equal to the target is not repeated. A document
  * action shows only its document's id, type and size, its base and its reason (FR-66); a Drive
- * action, only `DRIVE_KEYS`.
+ * action, only `DRIVE_KEYS`; an agent action, only `AGENT_KEYS`.
  */
 export function detailLines(event: AuditEntry): string[] {
   const lines: string[] = []
@@ -454,10 +542,26 @@ export function detailLines(event: AuditEntry): string[] {
   }
   const level = take('level')
   if (level !== undefined) lines.push(`Niveau : ${lookup(LEVEL_LABELS, level)}`)
+  // An agent (spec 009, FR-22): its type, the fields changed, its owner before the change.
+  const agentKind = take('agent_kind')
+  if (agentKind !== undefined) lines.push(`Type d'agent : ${lookup(AGENT_KIND_LABELS, agentKind)}`)
+  const fields = take('fields')
+  if (fields !== undefined) lines.push(`Champs modifiés : ${agentFields(fields)}`)
+  const previousOwner = take('from_user_id')
+  if (previousOwner !== undefined) {
+    lines.push(`Ancien propriétaire : ${previousOwner === null ? 'aucun' : text(previousOwner)}`)
+  }
   // The person concerned: named by `subject` (T087), else by id.
   const userId = take('user_id')
   if (userId !== undefined) {
-    lines.push(`Personne concernée : ${subjectName(event, userId) ?? text(userId)}`)
+    const who = event.action === 'agent.owner_changed' ? 'Nouveau propriétaire' : 'Personne concernée'
+    lines.push(`${who} : ${subjectName(event, userId) ?? text(userId)}`)
+  }
+  const scope = take('scope')
+  if (scope !== undefined) lines.push(`Portée : ${lookup(AGENT_SCOPE_LABELS, scope)}`)
+  const byAdministrator = take('by_administrator')
+  if (byAdministrator !== undefined) {
+    lines.push(`Supprimé par un administrateur : ${text(byAdministrator)}`)
   }
   const fromRole = take('from_role')
   const toRole = take('to_role')
@@ -520,6 +624,10 @@ export function detailLines(event: AuditEntry): string[] {
   if (removed !== undefined) lines.push(`Citations retirées : ${text(removed)}`)
   const outcome = take('outcome')
   if (outcome !== undefined) lines.push(`Issue : ${lookup(RAG_OUTCOME_LABELS, outcome)}`)
+  for (const [key, label] of Object.entries(CONSUMPTION)) {
+    const used = take(key)
+    if (used !== undefined) lines.push(`${label} : ${text(used)}`)
+  }
   // What Drive did for a question (spec 006, FR-57): for the operator of the platform only.
   for (const key of OPERATOR_ONLY_DETAILS) take(key)
   // A document (FR-66): its id (the target, else a line), type and size; then its base.

@@ -1,4 +1,12 @@
-import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type RefObject,
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { ApiError, type CitationView, downloadOriginal, openCitation } from '../../lib/api'
 
 /** The citation shown under the list, one at a time. */
@@ -24,11 +32,18 @@ export interface CitationViewer {
   close: () => void
   /** The title of the opened citation (`tabIndex={-1}`), focused when `moveFocus` asks for it. */
   titleRef: RefObject<HTMLParagraphElement | null>
-  /** Grows at each opening in the page: on a large screen, the citation opened last is in front. */
-  order: number
 }
 
-let openings = 0
+/**
+ * The answer whose citation is open, for a whole conversation: opening a citation closes the one of
+ * any other answer. On a large screen they lie at the same place: the one behind would stay within
+ * reach of the keyboard and of screen readers.
+ */
+export const OpenedAnswerContext = createContext<{
+  /** `message_id` of the answer; null before any opening. */
+  answerId: string | null
+  setAnswerId: (messageId: string) => void
+} | null>(null)
 
 function codeOf(error: unknown): string {
   return error instanceof ApiError ? error.code : 'unknown'
@@ -52,7 +67,8 @@ export function useCitationViewer(
   const returnTo = useRef<HTMLElement | null>(null)
   /** Incremented at each opening that moves the focus: the title is rendered by then. */
   const [focusRequest, setFocusRequest] = useState(0)
-  const [order, setOrder] = useState(0)
+  const conversation = useContext(OpenedAnswerContext)
+  const setAnswerId = conversation?.setAnswerId
 
   useEffect(() => {
     if (focusRequest > 0) titleRef.current?.focus()
@@ -71,8 +87,7 @@ export function useCitationViewer(
       const request = latest.current
       returnTo.current = origin?.returnTo ?? null
       if (origin?.moveFocus === true) setFocusRequest((count) => count + 1)
-      openings += 1
-      setOrder(openings)
+      setAnswerId?.(messageId)
       setOpened({ n, status: 'loading' })
       openCitation(orgId, conversationId, messageId, n).then(
         (view) => {
@@ -83,7 +98,7 @@ export function useCitationViewer(
         },
       )
     },
-    [orgId, conversationId, messageId],
+    [orgId, conversationId, messageId, setAnswerId],
   )
 
   const close = useCallback(() => {
@@ -94,7 +109,9 @@ export function useCitationViewer(
     if (target?.isConnected === true) target.focus()
   }, [])
 
-  return { opened, open, close, titleRef, order }
+  // Closed by the opening of another answer's citation, which has the focus by then.
+  const shown = conversation === null || conversation.answerId === messageId ? opened : null
+  return { opened: shown, open, close, titleRef }
 }
 
 /**

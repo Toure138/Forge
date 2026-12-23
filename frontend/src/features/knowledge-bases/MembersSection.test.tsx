@@ -216,6 +216,17 @@ describe('MembersSection', () => {
     expect(onChanged).not.toHaveBeenCalled()
   })
 
+  it("aide de l'ajout : un Invité ne peut être que Lecteur", async () => {
+    // Spec 009 (FR-15): said before the refusal, which cannot tell who is a Guest.
+    mockFetch({ [MEMBERS]: json([ALICE]) })
+    renderSection(OWNER)
+    await screen.findByRole('table', { name: 'Membres de la base' })
+
+    expect(screen.getByLabelText('Rôle dans la base')).toHaveAccessibleDescription(
+      "Un Invité de l'organisation ne peut être que Lecteur. Il interroge la base avec les agents partagés avec lui, sans voir la liste des documents ni les télécharger.",
+    )
+  })
+
   it('dernier Propriétaire de base : message du refus', async () => {
     const spy = mockFetch({
       [MEMBERS]: json([ALICE, BOB]),

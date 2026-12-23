@@ -9,6 +9,8 @@
  * Spec 006 (AC-65, FR-63): the same for Google Drive: each new code, each reason of a suspended
  * mount or of an ignored file, each result of `?drive=` and each notice of FR-43.
  *
+ * Spec 009: the same for the configured agents.
+ *
  * Independent of `api.ts` at run time (types only): `errorMessage` reads any value with a string
  * `code`, the name of `existingDocument` for `duplicate_content`, `reason` and
  * `retryAfterSeconds` for the Drive refusals.
@@ -35,7 +37,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   organization_not_found: "Cette organisation est introuvable, ou vous n'en êtes plus membre.",
   not_found: "Cet élément est introuvable. Il a peut-être déjà été modifié ou supprimé.",
   conversation_not_found: 'Cette conversation est introuvable. Commencez-en une nouvelle.',
-  agent_not_found: 'Cet agent est introuvable.',
+  // Also an agent deleted, no longer shared, or of another organization: never which (spec 009).
+  agent_not_found: "Cet agent n'est plus disponible.",
   already_member: "Cette personne est déjà membre de l'organisation.",
   invitation_already_pending: 'Une invitation est déjà en attente pour cette adresse.',
   last_owner: "L'organisation doit garder au moins un Propriétaire.",
@@ -107,6 +110,16 @@ const MESSAGES: Readonly<Record<string, string>> = {
     "Le modèle de cette conversation n'est pas permis pour une base confidentielle. Démarrez une nouvelle conversation.",
   no_confidential_model:
     "Aucun modèle n'est permis pour les bases confidentielles dans votre organisation. Contactez un administrateur.",
+  // Configured agents (spec 009). An unknown person and one of another organization are not told
+  // apart (FR-7); the bases are neither named nor counted (FR-11).
+  agent_default_model_unavailable:
+    "Le modèle par défaut de cet agent n'est pas utilisable. Choisissez un autre modèle ou contactez le propriétaire de l'agent.",
+  no_readable_agent_knowledge_base:
+    "Vous n'avez accès à aucune base de cet agent. Contactez son propriétaire ou un administrateur.",
+  person_not_eligible:
+    "Cette personne ne peut pas être choisie pour cet agent. Vérifiez qu'elle fait partie de votre organisation et que son rôle le permet.",
+  agent_already_shared: 'Cette personne a déjà accès à cet agent.',
+  share_not_found: "Cet agent n'est déjà plus partagé avec cette personne.",
   // Google Drive (spec 006).
   drive_unavailable: "Drive n'est pas disponible sur cette installation.",
   drive_unreachable: 'Google Drive est injoignable pour le moment. Réessayez dans quelques minutes.',
@@ -215,6 +228,11 @@ export const DRIVE_NOTICE_MESSAGES: Readonly<Record<DriveNotice, string>> = {
 /** FR-47: « vous n'avez plus accès à N des M bases de cette conversation ». */
 export function partialAccessMessage({ readable, total }: PartialAccess): string {
   return `Vous n'avez plus accès à ${total - readable} des ${total} bases de cette conversation. La réponse ne porte que sur celles que vous pouvez encore lire.`
+}
+
+/** Spec 009 (FR-11): the bases of a configured agent that I cannot read, never named. */
+export function agentPartialAccessMessage({ readable, total }: PartialAccess): string {
+  return `Vous n'avez pas accès à ${total - readable} des ${total} bases de cet agent. Les réponses ne portent que sur celles que vous pouvez lire.`
 }
 
 export interface MessageContext {

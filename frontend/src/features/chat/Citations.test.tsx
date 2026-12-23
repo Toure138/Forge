@@ -35,9 +35,17 @@ const available = (n: number, extra: Partial<Citation> = {}): CitationView => ({
   citation: citation(n, { text: `Texte relu à l'ouverture, passage ${n}.`, ...extra }),
 })
 
-function Harness({ citations }: { citations: Citation[] }) {
+function Harness({
+  citations,
+  canDownload = true,
+}: {
+  citations: Citation[]
+  canDownload?: boolean
+}) {
   const viewer = useCitationViewer(ORG, CONV, MSG)
-  return <Citations orgId={ORG} citations={citations} viewer={viewer} />
+  return (
+    <Citations orgId={ORG} citations={citations} viewer={viewer} canDownload={canDownload} />
+  )
 }
 
 const list = () => screen.getByRole('list', { name: 'Citations' })
@@ -218,6 +226,21 @@ describe('Citations', () => {
     expect(document.querySelector('a')).toBeNull()
     expect(open).not.toHaveBeenCalled()
     expect(callsTo(spy, ORIGINAL)[0].headers.get('X-Organization-Id')).toBe(ORG)
+  })
+
+  it('hides the original without knowledge_bases:use', async () => {
+    // Spec 009, AC-14, AC-15: a Guest reads the passage cited; the route of the original is refused.
+    mockFetch({ [route(1)]: json(available(1)) })
+    render(<Harness citations={[citation(1)]} canDownload={false} />)
+
+    await userEvent.click(toggle(1))
+
+    const opened = await region(1)
+    expect(within(opened).getByText("Texte relu à l'ouverture, passage 1.")).toBeInTheDocument()
+    expect(within(opened).getByText('Contrat-A.pdf')).toBeInTheDocument()
+    expect(
+      within(opened).queryByRole('button', { name: "Télécharger l'original" }),
+    ).not.toBeInTheDocument()
   })
 
   it("téléchargement refusé : message propre au code", async () => {
