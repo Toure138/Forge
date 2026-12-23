@@ -341,9 +341,23 @@ const DRIVE_LISTS: [string, Readonly<Record<string, string>>, string[]][] = [
   [
     'avertissements',
     DRIVE_NOTICE_MESSAGES,
-    ['drive_not_connected', 'drive_reconnect_required', 'drive_unreachable', 'drive_unavailable'],
+    [
+      'drive_not_connected',
+      'drive_reconnect_required',
+      'drive_unreachable',
+      'drive_unavailable',
+      'drive_not_permitted',
+    ],
   ],
 ]
+
+describe('spec 009 : un Invité ne peut être que Lecteur', () => {
+  it('le refus le dit, sans dire pourquoi cette personne est refusée', () => {
+    expect(messageFor('member_not_eligible')).toBe(
+      'Cette personne ne peut pas recevoir ce rôle : elle doit faire partie de votre organisation, et un Invité ne peut être que Lecteur.',
+    )
+  })
+})
 
 describe('codes, raisons et résultats Drive : messages distincts sans texte technique', () => {
   it.each(DRIVE_CODES)('code %s', (code) => {
@@ -404,6 +418,8 @@ describe('codes, raisons et résultats Drive : messages distincts sans texte tec
     expect(DRIVE_NOTICE_MESSAGES.drive_reconnect_required).toBe(
       'Les documents venus de Drive ne sont pas pris en compte : renouvelez la connexion de votre Drive.',
     )
+    // Spec 009 (FR-15): a Guest is never invited to connect a Drive.
+    expect(DRIVE_NOTICE_MESSAGES.drive_not_permitted).not.toMatch(/connect|renouvel/i)
     for (const message of Object.values(DRIVE_NOTICE_MESSAGES)) {
       expect(message).toMatch(/^Les documents venus de Drive ne sont pas pris en compte : /)
       expect(message).not.toMatch(/\d|certains|exclu|masqué|caché/i)

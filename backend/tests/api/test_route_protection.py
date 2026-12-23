@@ -177,8 +177,9 @@ def test_not_yet_protected_is_empty() -> None:
 
 def test_agent_routes_declare_agents_use() -> None:
     """FR-31: the agent routes check `agents:use` (not merely some permission), the usable models
-    of an agent included (spec 003, AC-14), and opening a citation of a conversation (spec 004,
-    FR-49: the conversation's ownership is checked by the route, plan « Contrat API »)."""
+    of an agent included (spec 003, AC-14). Opening a citation of a conversation (spec 004, FR-49:
+    the conversation's ownership is checked by the route) checks `configured_agents:use`, which a
+    Guest has too (spec 009, ADR-0012)."""
     agent_routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
     for name in ("list_agents", "invoke_agent", "stream_agent", "list_agent_models"):
         assert declared_permissions(agent_routes[name].dependant) == {"agents:use"}, name
@@ -187,7 +188,7 @@ def test_agent_routes_declare_agents_use() -> None:
         {"GET"},
         "/api/conversations/{conversation_id}/messages/{message_id}/citations/{n}",
     )
-    assert declared_permissions(citation.dependant) == {"agents:use"}
+    assert declared_permissions(citation.dependant) == {"configured_agents:use"}
 
 
 def test_model_routes_declare_expected_permissions() -> None:
@@ -308,7 +309,7 @@ KNOWLEDGE_BASE_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
     "open_citation": (
         "GET",
         "/api/conversations/{conversation_id}/messages/{message_id}/citations/{n}",
-        {"agents:use"},
+        {"configured_agents:use"},
         False,
     ),
 }

@@ -920,6 +920,7 @@ async def _with_drive(request: Request, ctx: OrgContext, rag: RagRun) -> RagRun:
         ctx.organization_id,
         rag.knowledge_base_ids,
         drive=getattr(request.app.state, "drive", None),
+        permitted="drive:connect" in ctx.permissions,
     )
     return replace(rag, drive=scope)
 

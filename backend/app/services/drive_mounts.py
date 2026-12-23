@@ -515,7 +515,9 @@ async def list_files(
     then each of its files is checked live; `next_offset` advances by the files read. Without a
     usable connection: nothing, and why. The caller holds no connection."""
     principal, organization_id = ctx.org.principal, ctx.org.organization_id
-    reader = await access.reader(principal, organization_id)
+    reader = await access.reader(
+        principal, organization_id, permitted="drive:connect" in ctx.org.permissions
+    )
     if not isinstance(reader, drive_access.Reader):
         return DriveFilePage(
             files=[], next_offset=None, drive_notice=drive_access.notice_of(reader)

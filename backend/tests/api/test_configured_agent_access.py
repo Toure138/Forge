@@ -1,6 +1,5 @@
 """Who may do what with a configured agent (spec 009, T009; plan « Actions sur un agent »): every
-scope, person and action, and the answers for an agent one may not see. T018 adds the Guest an
-agent is shared with by name.
+scope, person and action, and the answers for an agent one may not see.
 """
 
 import logging
@@ -44,8 +43,9 @@ ADMINISTER = {"delete", "assign"}
 RUN = {"models", "ask"}  # for exactly those who find the agent in their list
 
 # FR-5, FR-6, FR-15, FR-16, written out: (scope, person) -> (finds it in their list, may do). The
-# agent is Carole's. Eve and Dave are named in the last two scopes, Hugo (a Member), Bob and Alice
-# never are. Dave is a Guest: being named opens nothing to him before T018.
+# agent is Carole's. Eve and Dave are named in « people » and « organization », Hugo (a Member), Bob
+# and Alice never are; nobody is in « organization_only ». Dave is a Guest: only being named opens
+# an agent to him, shared with the organization or not (P2).
 EXPECTED: dict[tuple[str, str], tuple[bool, set[str]]] = {
     ("private", "carole"): (True, MANAGE | {"delete"}),
     ("private", "eve"): (False, set()),
@@ -58,21 +58,24 @@ EXPECTED: dict[tuple[str, str], tuple[bool, set[str]]] = {
     ("people", "hugo"): (False, set()),
     ("people", "bob"): (False, ADMINISTER),
     ("people", "alice"): (False, ADMINISTER),
-    ("people", "dave"): (False, set()),
+    ("people", "dave"): (True, set()),
     ("organization", "carole"): (True, MANAGE | {"delete"}),
     ("organization", "eve"): (True, set()),
     ("organization", "hugo"): (True, set()),
     ("organization", "bob"): (True, ADMINISTER),
     ("organization", "alice"): (True, ADMINISTER),
-    ("organization", "dave"): (False, set()),
+    ("organization", "dave"): (True, set()),
+    ("organization_only", "eve"): (True, set()),
+    ("organization_only", "dave"): (False, set()),
 }
 
 
 @pytest.mark.parametrize(("scope", "key"), EXPECTED, ids=["-".join(case) for case in EXPECTED])
 def test_scope_person_action_matrix(kb_world: World, scope: str, key: str) -> None:
     """AC-4: each action on an agent of its own. Refused, it changes nothing: 403, audited, for a
-    person who may run the agent and for the Guest; the 404 of a missing agent for anyone else."""
+    person who may run the agent; the 404 of a missing agent for anyone else."""
     world = kb_world
+    world.add_kb_member(world.contrats, world.dave, "reader")
     world.add_member(
         world.acme, world.add_person("hugo", "Hugo Faure", "hugo@acme.example"), "member"
     )
@@ -80,23 +83,18 @@ def test_scope_person_action_matrix(kb_world: World, scope: str, key: str) -> No
     client = world.client_as(person, world.acme)
     listed, allowed = EXPECTED[scope, key]
     allowed = allowed | (RUN if listed else set())
-    reads_the_base = key in {"carole", "eve"}
-    guest = key == "dave"
+    reads_the_base = key in {"carole", "eve", "dave"}
 
     def agent() -> Agent:
         return world.agent(
             world.carole,
             [world.contrats],
-            shared_with=[] if scope == "private" else [world.eve, world.dave],
-            shared_with_organization=scope == "organization",
+            shared_with=[world.eve, world.dave] if scope in ("people", "organization") else [],
+            shared_with_organization=scope in ("organization", "organization_only"),
         )
 
-    mine = client.get(AGENTS)
     found = agent()
-    if guest:
-        assert (mine.status_code, mine.json()) == (403, PERMISSION_DENIED)
-    else:
-        assert [a["id"] for a in client.get(AGENTS).json()] == ([str(found.id)] if listed else [])
+    assert [a["id"] for a in client.get(AGENTS).json()] == ([str(found.id)] if listed else [])
 
     for action, (permission, call) in ACTIONS.items():
         target = agent()
@@ -117,11 +115,7 @@ def test_scope_person_action_matrix(kb_world: World, scope: str, key: str) -> No
         denials = [
             (e["action"], e["target_id"], e["details"]) for e in world.audit(world.acme)[entries:]
         ]
-        if guest:
-            door = {"permission": "configured_agents:use"}
-            assert (answer.status_code, answer.json()) == (403, PERMISSION_DENIED), action
-            assert denials == [("permission.denied", str(world.acme), door)]
-        elif listed:
+        if listed:
             assert (answer.status_code, answer.json()) == (403, PERMISSION_DENIED), action
             assert denials == [
                 ("permission.denied", str(target.id), {"permission": permission}),
@@ -131,22 +125,32 @@ def test_scope_person_action_matrix(kb_world: World, scope: str, key: str) -> No
             assert denials == []
 
 
-def test_guest_who_still_owns_an_agent_is_stopped_at_the_door(kb_world: World) -> None:
-    """`agent_actions` leaves an owner `agent:run` and `agent:delete` whatever their role. Were a
-    Guest ever left as the owner of an agent (`release_person` prevents it), step 1 of
-    `require_agent` would still refuse every action, before the agent is read."""
+def test_guest_who_still_owns_an_agent_neither_reads_nor_changes_it(kb_world: World) -> None:
+    """Were a Guest ever left as the owner of an agent (`release_person` and the locks prevent it),
+    he could not read its instructions, change it nor share it: `agent:manage` needs
+    `configured_agents:create`. The plan leaves an owner `agent:run`, on the bases he reads (none
+    here), and `agent:delete`."""
     world = kb_world
-    agent = world.agent(world.dave, [world.contrats])
+    agent = world.agent(world.dave, [world.contrats], instructions="Consigne SECRETE")
     row = world.agent_row(agent)
     dave = world.client_as(world.dave, world.acme)
 
-    answers = [call(dave, f"{AGENTS}/{agent.id}", world) for _, call in ACTIONS.values()]
-    answers += [dave.get(AGENTS), dave.post(AGENTS, json=body(world.contrats))]
-
-    assert [(a.status_code, a.json()) for a in answers] == [(403, PERMISSION_DENIED)] * (
-        len(ACTIONS) + 2
-    )
+    answers = {
+        action: call(dave, f"{AGENTS}/{agent.id}", world)
+        for action, (_, call) in ACTIONS.items()
+        if action != "delete"
+    }
+    answers["create"] = dave.post(AGENTS, json=body(world.contrats))
     assert world.agent_row(agent) == row
+
+    texts = [answer.text for answer in answers.values()] + [dave.get(AGENTS).text]
+    assert not [text for text in texts if "SECRETE" in text]
+    for action in RUN:
+        code = answers.pop(action).json()["code"]
+        assert code == "no_readable_agent_knowledge_base", action
+    for action, answer in answers.items():
+        assert (answer.status_code, answer.json()) == (403, PERMISSION_DENIED), action
+    assert dave.delete(f"{AGENTS}/{agent.id}").status_code == 204
 
 
 @pytest.mark.parametrize("key", ["eve", "bob"], ids=["member", "admin"])

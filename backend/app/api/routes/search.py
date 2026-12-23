@@ -117,6 +117,7 @@ async def search_knowledge_bases(
         body.limit,
         question=body.query,
         drive=getattr(request.app.state, "drive", None),
+        permitted="drive:connect" in ctx.permissions,
         settings=settings,
         clock=clock,
         reranker=request.app.state.reranker,

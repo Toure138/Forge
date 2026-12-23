@@ -69,7 +69,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
     "Vous n'êtes pas membre de cette base : son contenu ne vous est pas accessible. Vous pouvez vous y ajouter depuis la gestion des bases.",
   member_not_found: "Cette personne n'est pas membre de la base.",
   member_not_eligible:
-    "Cette personne ne peut pas être ajoutée : seuls les Propriétaires, Admins et Membres de votre organisation peuvent rejoindre une base.",
+    'Cette personne ne peut pas recevoir ce rôle : elle doit faire partie de votre organisation, et un Invité ne peut être que Lecteur.',
   already_a_member: 'Cette personne est déjà membre de la base.',
   last_knowledge_base_owner: 'La base doit garder au moins un Propriétaire de base.',
   // Documents (spec 004): upload refusals.
@@ -207,6 +207,9 @@ export const DRIVE_NOTICE_MESSAGES: Readonly<Record<DriveNotice, string>> = {
     'Les documents venus de Drive ne sont pas pris en compte : Google Drive est injoignable pour le moment.',
   drive_unavailable:
     "Les documents venus de Drive ne sont pas pris en compte : Drive n'est pas disponible sur cette installation.",
+  // Spec 009 (FR-15): connecting a Drive would change nothing, so the message does not suggest it.
+  drive_not_permitted:
+    'Les documents venus de Drive ne sont pas pris en compte : votre rôle dans cette organisation ne le permet pas.',
 }
 
 /** FR-47: « vous n'avez plus accès à N des M bases de cette conversation ». */

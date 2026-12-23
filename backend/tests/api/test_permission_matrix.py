@@ -80,11 +80,10 @@ FR_55_DRIVE = """
 """
 
 # specs/009-agents-configures/plan.md, « Permissions d'organisation » (rows added to the matrix).
-# T018 opens the first row to the Guest, once its protections are in place.
 AGENTS_009 = """
   | Action | Propriétaire | Admin | Membre | Invité |
   |---|:-:|:-:|:-:|:-:|
-  | Utiliser les agents partagés nommément | ✅ | ✅ | ✅ | ❌ |
+  | Utiliser les agents partagés nommément | ✅ | ✅ | ✅ | ✅ |
   | Créer un agent, en être propriétaire | ✅ | ✅ | ✅ | ❌ |
   | Vue de gestion, suppression, désignation d'un propriétaire | ✅ | ✅ | ❌ | ❌ |
 """
@@ -265,8 +264,8 @@ ACTIONS: dict[str, dict[str, Action]] = {
             "/api/knowledge-bases", json={"name": "Juridique", "level": "standard"}
         ),
         "list_my_knowledge_bases": lambda c, _: c.get("/api/knowledge-bases"),
-        # The actor is a reader of « Mine »: even with that row, a Guest is refused (FR-6, FR-9
-        # never leave one to a Guest; the organization's permission is checked first).
+        # The actor is a reader of « Mine »: even with that row, which a Guest may have since spec
+        # 009, a Guest is refused (the organization's permission is checked first).
         "read_a_base_as_member": base_path("mine"),
     },
     "Utiliser l'agent RAG intégré (sur les bases dont on est membre)": {

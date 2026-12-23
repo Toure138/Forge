@@ -61,13 +61,17 @@ def other_session_waits(conn: psycopg.Connection) -> bool:
 
 
 def race(
-    monkeypatch: pytest.MonkeyPatch, moment: str, departure: Callable[[], httpx.Response]
+    monkeypatch: pytest.MonkeyPatch,
+    moment: str,
+    departure: Callable[[], httpx.Response],
+    *,
+    reads: tuple[Any, str] = (configured_agents, "_lock_eligible"),
 ) -> Callable[[], httpx.Response]:
     """Run `departure` (another request) while the next operation reads the person it is about
-    (`configured_agents._lock_eligible`): « before », it has committed when they are read;
+    (`reads`: a module and its function): « before », it has committed when they are read;
     « after », it starts once they are read, and is given the time to finish unless a lock makes it
     wait. Returns what waits for the departure and gives its answer."""
-    real = configured_agents._lock_eligible
+    real = getattr(*reads)
     answers: list[httpx.Response] = []
     thread = threading.Thread(target=lambda: answers.append(departure()))
 
@@ -89,7 +93,7 @@ def race(
         thread.join(10)
         return answers[0]
 
-    monkeypatch.setattr(configured_agents, "_lock_eligible", lock_eligible)
+    monkeypatch.setattr(*reads, lock_eligible)
     return finish
 
 
@@ -419,8 +423,8 @@ def test_unchanged_update_writes_nothing(kb_world: World) -> None:
 
 
 def test_share_with_foreign_or_unknown_person(kb_world: World) -> None:
-    """AC-5 (FR-7): Gina, of Globex, an unknown address and Dave, a Guest (until T018), get the
-    same answer and nothing is shared. Eve, of Acme, gets the agent until it is taken back."""
+    """AC-5 (FR-7): Gina, of Globex, and an unknown address get the same answer and nothing is
+    shared. Eve, of Acme, gets the agent until it is taken back."""
     world = kb_world
     agent = world.agent(world.carole, [world.contrats])
     carole, eve = (world.client_as(person, world.acme) for person in (world.carole, world.eve))
@@ -429,7 +433,7 @@ def test_share_with_foreign_or_unknown_person(kb_world: World) -> None:
 
     refused = [
         carole.post(path, json={"email": email})
-        for email in (world.gina.email, "personne@example.com", world.dave.email)
+        for email in (world.gina.email, "personne@example.com")
     ]
     assert (refused[0].status_code, refused[0].json()) == (422, NOT_ELIGIBLE)
     assert all(snapshot(answer) == snapshot(refused[0]) for answer in refused)

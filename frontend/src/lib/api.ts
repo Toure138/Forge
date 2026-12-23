@@ -576,6 +576,8 @@ export type DriveNotice =
   | 'drive_reconnect_required'
   | 'drive_unreachable'
   | 'drive_unavailable'
+  /** My role in this organization does not open Drive documents (spec 009: a Guest). */
+  | 'drive_not_permitted'
 export interface DriveFile {
   item_id: string
   /** `null` for an ignored file. */
@@ -763,6 +765,7 @@ const DRIVE_NOTICES: readonly DriveNotice[] = [
   'drive_reconnect_required',
   'drive_unreachable',
   'drive_unavailable',
+  'drive_not_permitted',
 ]
 const LOCATION_KINDS: readonly LocationKind[] = ['page', 'slide', 'sheet', 'none']
 
@@ -1361,7 +1364,8 @@ export function listKnowledgeBaseMembers(
 
 /**
  * Adds a member by email: 409 `already_a_member`; 422 `member_not_eligible`, the same answer for
- * a Guest, an unknown address and a person of another organization (FR-6).
+ * a role that a Guest may not have (they may only be a Reader, spec 009), an unknown address and a
+ * person of another organization (FR-6).
  */
 export function addKnowledgeBaseMember(
   orgId: string,
@@ -1373,7 +1377,10 @@ export function addKnowledgeBaseMember(
   return requestJson(`/knowledge-bases/${id(kbId)}/members`, { method: 'POST', orgId, body })
 }
 
-/** 404 `member_not_found`; 409 `last_knowledge_base_owner`. */
+/**
+ * 404 `member_not_found`; 422 `member_not_eligible` (a Guest stays a Reader); 409
+ * `last_knowledge_base_owner`.
+ */
 export function changeKnowledgeBaseMemberRole(
   orgId: string,
   kbId: string,

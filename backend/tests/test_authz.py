@@ -59,10 +59,10 @@ AGENT_ACTIONS = {"agent:run", "agent:manage", "agent:delete", "agent:assign_owne
 # `models:read` and `models:manage` for Owner and Admin only; `agents:use` unchanged. Spec 004
 # (FR-65): `knowledge_bases:use` for Owner, Admin and Member; `knowledge_bases:administer` for
 # Owner and Admin. Spec 006 (P15, FR-55): `drive:connect` for Owner, Admin and Member. Spec 009:
-# `configured_agents:use` and `:create` for Owner, Admin and Member; `:administer` for Owner and
-# Admin. The Guest gets `configured_agents:use` in T018 only, once the protections are in place.
+# `configured_agents:use` for everyone, the only thing a Guest may use; `:create` for Owner, Admin
+# and Member; `:administer` for Owner and Admin.
 EXPECTED_ROLE_PERMISSIONS = {
-    "guest": {"organization:read", "organization:leave"},
+    "guest": {"organization:read", "organization:leave", "configured_agents:use"},
     "member": {
         "organization:read",
         "organization:leave",
@@ -301,9 +301,9 @@ AGENT_PERMISSIONS = {
         "configured_agents:create",
         "configured_agents:administer",
     },
-    "guest": set[str](),
-    # The Guest of T018, then permissions taken one by one: none stands for another.
-    "guest_with_use": {"configured_agents:use"},
+    "guest": {"configured_agents:use"},
+    # Permissions taken one by one: none stands for another.
+    "without_any": set[str](),
     "without_agents_use": {"configured_agents:use", "configured_agents:create"},
     "without_configured_use": {"agents:use", "configured_agents:create"},
     "without_create": {"agents:use", "configured_agents:use"},
@@ -316,8 +316,8 @@ MANAGES = {"agent:delete", "agent:assign_owner"}
 NON_OWNER_ACTIONS = {
     "member": (NOTHING, RUN, RUN, RUN),
     "admin": (MANAGES, MANAGES | RUN, MANAGES | RUN, MANAGES | RUN),
-    "guest": (NOTHING, NOTHING, NOTHING, NOTHING),
-    "guest_with_use": (NOTHING, RUN, NOTHING, RUN),
+    "guest": (NOTHING, RUN, NOTHING, RUN),
+    "without_any": (NOTHING, NOTHING, NOTHING, NOTHING),
     "without_agents_use": (NOTHING, RUN, NOTHING, RUN),
     "without_configured_use": (NOTHING, NOTHING, RUN, RUN),
     "without_create": (NOTHING, RUN, RUN, RUN),
@@ -328,7 +328,7 @@ OWNER_ACTIONS = {
     "member": OWNS,
     "admin": OWNS | MANAGES,
     "guest": {"agent:run", "agent:delete"},
-    "guest_with_use": {"agent:run", "agent:delete"},
+    "without_any": {"agent:run", "agent:delete"},
     "without_agents_use": OWNS,
     "without_configured_use": OWNS,
     "without_create": {"agent:run", "agent:delete"},
@@ -359,6 +359,21 @@ def test_agent_actions(person: str) -> None:
             if p == "agents:use" or p.startswith("configured_agents:")
         }
         assert held == AGENT_PERMISSIONS[person]
+
+
+@pytest.mark.parametrize(
+    ("permissions", "expected"),
+    [
+        ({"knowledge_bases:use", "configured_agents:use"}, {"owner", "editor", "reader"}),
+        ({"knowledge_bases:use"}, {"owner", "editor", "reader"}),
+        ({"configured_agents:use"}, {"reader"}),
+        ({"agents:use", "organization:read"}, set()),
+    ],
+    ids=["member", "bases_only", "guest", "neither"],
+)
+def test_assignable_kb_roles(permissions: set[str], expected: set[str]) -> None:
+    """Spec 009 (plan « Devenir Lecteur »): a Guest may only be a Reader of a base."""
+    assert {role.value for role in authz.assignable_kb_roles(permissions)} == expected
 
 
 def test_can_manage_kb_member_needs_a_role_to_add_or_change() -> None:

@@ -7,9 +7,11 @@ T024: change the level of a base; delete a base really (FR-3, FR-35): its docume
 the base deleted (cascade: memberships, documents, passages, jobs), audited; the route commits,
 THEN deletes the originals (`storage.delete_originals`).
 
-T023: the members of a base. A person is eligible when they are a member of the active
-organization whose role gives `knowledge_bases:use` (a permission, never a role name: FR-6);
-anyone else, of another organization or unknown, gets the same refusal (AC-13). The only base role
+T023: the members of a base. A person is eligible for a base role when they are a member of the
+active organization whose permissions allow it (`authz.assignable_kb_roles`: FR-6; spec 009: a
+Guest may only be a Reader); anyone else, of another organization or unknown, gets the same refusal
+(AC-13). Their organization membership is locked `FOR SHARE` before the base: a demotion or a
+departure waits, then takes the base membership away. The only base role
 named here is `KnowledgeBaseRole.OWNER`, for the business invariant « a base keeps at least one
 base Owner » (FR-7), as `services/memberships.py` does for the organization: every operation that
 could take one away locks the base, then its Owners (`FOR UPDATE`, by user id), then its target, in
@@ -44,9 +46,8 @@ from datetime import datetime
 from typing import Any, Final, NoReturn
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, and_, delete, exists, func, insert, select, update
+from sqlalchemy import ColumnElement, Select, and_, delete, exists, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import IntegrityError
 
 from app.auth.users import normalize_email
 from app.core.authz import (
@@ -57,6 +58,7 @@ from app.core.authz import (
     KnowledgeBaseRole,
     OrgContext,
     Role,
+    assignable_kb_roles,
     can_manage_kb_member,
     kb_access,
     kb_permissions_for,
@@ -327,7 +329,20 @@ async def create(
 ) -> KnowledgeBaseInfo:
     """FR-1, FR-2, FR-55: a base of the active organization at the `level` chosen, whose creator
     becomes the sole base Owner; `knowledge_base.created` (name and level). Names are not unique
-    (AC-3): nothing is compared with the other bases."""
+    (AC-3): nothing is compared with the other bases. The creator's organization membership is
+    read again, locked (spec 009, FR-15): someone made a Guest since the gate is refused, and a
+    demotion that comes later takes the new base away from them."""
+    me = ctx.principal.user_id
+    people = await _lock_assignable_roles(db, ctx.organization_id, tables.users.c.id == me)
+    if KB_CREATOR_ROLE not in people.get(me, frozenset()):
+        await db.record_denial(
+            permission_denied(),
+            action="permission.denied",
+            now=now,
+            target_type="organization",
+            target_id=str(ctx.organization_id),
+            details={"permission": "knowledge_bases:use"},
+        )
     knowledge_base_id = uuid4()
     await db.connection.execute(
         insert(tables.knowledge_bases).values(
@@ -403,19 +418,9 @@ async def rename(db: RequestDb, ctx: KbContext, *, name: str, now: datetime) -> 
 # --- members (T023) ---
 
 
-# The foreign key from a base membership to the organization membership (FR-6; no cascade, T026).
-MEMBERSHIP_FOREIGN_KEY: Final = "fk_knowledge_base_members_organization_id_memberships"
-
-
-def _violates(error: IntegrityError, constraint: str) -> bool:
-    """Whether `error` is the violation of the database constraint named `constraint`."""
-    diag = getattr(error.orig, "diag", None)
-    return getattr(diag, "constraint_name", None) == constraint
-
-
 def member_not_eligible() -> ApiError:
-    """Same answer for a Guest, a person of another organization and an unknown address (FR-6,
-    AC-13): nothing tells them apart."""
+    """Same answer for a role that a Guest may not have, a person of another organization and an
+    unknown address (FR-6, AC-13): nothing tells them apart."""
     return ApiError(
         422, "member_not_eligible", "This person cannot be a member of this knowledge base."
     )
@@ -482,19 +487,34 @@ async def _get_member(db: RequestDb, ctx: KbContext, user_id: UUID) -> KbMemberI
     return _member_info((await db.connection.execute(statement)).one())
 
 
-async def find_eligible(db: RequestDb, organization_id: UUID, email: str) -> UUID | None:
-    """The user of `email` (normalized) who may be a member of a base of the organization: a
-    member of it whose role gives `knowledge_bases:use` (FR-6). None for anyone else, whatever
-    the reason (AC-13), and when the address names several eligible accounts (never guessed)."""
+async def _lock_assignable_roles(
+    db: RequestDb, organization_id: UUID, who: ColumnElement[bool]
+) -> dict[UUID, frozenset[KnowledgeBaseRole]]:
+    """The members of the organization named by `who` (a condition on `users`), with the base roles
+    each may be given (`assignable_kb_roles`); their memberships are locked `FOR SHARE`: until the
+    transaction ends, they can neither leave nor change role."""
     m, u = tables.memberships, tables.users
     statement = (
         select(u.c.id, m.c.role)
         .join(m, m.c.user_id == u.c.id)
         .where(m.c.organization_id == organization_id)
-        .where(u.c.email_normalized == normalize_email(email))
+        .where(who)
+        .order_by(u.c.id)
+        .with_for_update(read=True, of=m)
     )
     rows = (await db.connection.execute(statement)).all()
-    eligible = [row.id for row in rows if "knowledge_bases:use" in permissions_for(Role(row.role))]
+    return {row.id: assignable_kb_roles(permissions_for(Role(row.role))) for row in rows}
+
+
+async def find_eligible(
+    db: RequestDb, organization_id: UUID, email: str, role: KnowledgeBaseRole
+) -> UUID | None:
+    """The user of `email` (normalized) who may be a member of a base of the organization with
+    `role` (FR-6), their organization membership locked. None for anyone else, whatever the reason
+    (AC-13), and when the address names several eligible accounts (never guessed)."""
+    who = tables.users.c.email_normalized == normalize_email(email)
+    people = await _lock_assignable_roles(db, organization_id, who)
+    eligible = [user_id for user_id, roles in people.items() if role in roles]
     return eligible[0] if len(eligible) == 1 else None
 
 
@@ -521,16 +541,16 @@ async def add_member(
     db: RequestDb, ctx: KbContext, *, email: str, role: KnowledgeBaseRole, now: datetime
 ) -> KbMemberInfo:
     """FR-6: add the eligible person of `email` with `role`; 422 `member_not_eligible` otherwise,
-    409 `already_a_member` if they are one (their role is not changed); `kb_member.added`. A
-    person whose departure from the organization commits between the eligibility read and the
-    insert (foreign key to `memberships`) gets the same 422 `member_not_eligible`.
+    409 `already_a_member` if they are one (their role is not changed); `kb_member.added`. The
+    person is locked before the base (`find_eligible`): their departure or their demotion waits for
+    the addition, then takes it away.
 
     Through `knowledge_bases:administer` (FR-11, FR-12): adding oneself is admin access
     (`added_as_admin_at`, `knowledge_base.admin_access`), adding someone else as base Owner a
     designation (`knowledge_base.owner_designated`); anything else is refused (403) BEFORE the
     eligibility answer, so that nothing is looked up for the actor."""
+    user_id = await find_eligible(db, ctx.org.organization_id, email, role)
     await _lock_base(db, ctx, share=True)
-    user_id = await find_eligible(db, ctx.org.organization_id, email)
     is_self = user_id is not None and user_id == ctx.org.principal.user_id
     await _require_member_management(db, ctx, "add", role=role, is_self=is_self, now=now)
     if user_id is None:
@@ -552,15 +572,7 @@ async def add_member(
         .on_conflict_do_nothing(index_elements=[m.c.knowledge_base_id, m.c.user_id])
         .returning(m.c.user_id)
     )
-    try:
-        inserted = (await db.connection.execute(statement)).one_or_none()
-    except IntegrityError as error:
-        # The person left the organization after `find_eligible` read them (their departure
-        # committed meanwhile): the same answer as for anyone who is not eligible, never a 500.
-        if _violates(error, MEMBERSHIP_FOREIGN_KEY):
-            raise member_not_eligible() from None
-        raise
-    if inserted is None:
+    if (await db.connection.execute(statement)).one_or_none() is None:
         raise already_a_member()
     await audit.record(
         db,
@@ -629,7 +641,9 @@ async def change_member_role(
     settings: Settings,
     now: datetime,
 ) -> KbMemberInfo:
-    """Give `role` to the member `user_id` (FR-8): 404 `member_not_found` if not a member; 409
+    """Give `role` to the member `user_id` (FR-8): 404 `member_not_found` if not a member; 422
+    `member_not_eligible` for a role their permissions in the organization do not allow (spec 009:
+    a Guest stays a Reader; the person is locked before the base, as in `add_member`); 409
     `last_knowledge_base_owner` if the last base Owner would lose the role (refusal audited);
     `kb_member.role_changed` (nothing when the role is unchanged).
 
@@ -641,11 +655,15 @@ async def change_member_role(
     A role that no longer writes suspends at once the Drive mounts the member holds on the base
     (spec 006, FR-17)."""
     await _require_member_management(db, ctx, "change_role", role=role, now=now)
+    who = tables.users.c.id == user_id
+    people = await _lock_assignable_roles(db, ctx.org.organization_id, who)
     await _lock_base(db, ctx, share=True)
     owners = await _lock_owners(db, ctx)
     current = await _lock_member(db, ctx, user_id)
     if current is None:
         raise member_not_found()
+    if role not in people.get(user_id, frozenset()):
+        raise member_not_eligible()
     administers = ctx.access == "administer"
     admin_access = administers and user_id == ctx.org.principal.user_id
     if role is not current:

@@ -13,7 +13,8 @@ carries `__forge_permission__`, which the route-protection test looks for (FR-25
 
 Spec 004 adds the knowledge base roles (`KnowledgeBaseRole`, `KB_ROLE_PERMISSIONS`: FR-5), whose
 names have a meaning here only too (mirrors: `app/schemas/knowledge_bases.py`,
-`app/db/tables.py`), the rules of member management of a base (`can_manage_kb_member`), and the
+`app/db/tables.py`), the rules of member management of a base (`can_manage_kb_member`,
+`assignable_kb_roles`: a Guest may only be a Reader, spec 009), and the
 single gate of the routes of a base, `require_kb(perm, administer=...)` (declares `kb:*`; the
 reading of the base and of the user's base role is in `app/services/knowledge_bases.py`).
 
@@ -81,8 +82,9 @@ OrganizationPermission = Literal[
     # Spec 006 (FR-1, FR-55): connect one's Drive. Required in at least one organization of the
     # user, whatever the active one (`require_somewhere`, precision 9 of the plan).
     "drive:connect",
-    # Spec 009 (ADR-0012): use the agents shared with me by name. An agent shared with the whole
-    # organization needs `agents:use`, which a Guest never has.
+    # Spec 009 (ADR-0012): use the agents shared with me by name, open the passages they cited, be a
+    # Reader of a base. It opens no route of a base, and an agent shared with the whole organization
+    # needs `agents:use`: a Guest has neither.
     "configured_agents:use",
     "configured_agents:create",  # create an agent, and be the owner of one
     # See every agent (metadata only), delete one, designate its owner: never read its
@@ -173,8 +175,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "configured_agents:create",
         }
     ),
-    # `configured_agents:use` comes with T018 of spec 009, once its protections are in place.
-    Role.GUEST: frozenset({"organization:read", "organization:leave"}),
+    Role.GUEST: frozenset({"organization:read", "organization:leave", "configured_agents:use"}),
 }
 
 # "To invite, remove, revoke or change the role of a holder of role X, you need..."
@@ -224,6 +225,18 @@ def permissions_for(role: Role) -> frozenset[OrganizationPermission]:
 def kb_permissions_for(role: KnowledgeBaseRole) -> frozenset[KnowledgeBasePermission]:
     """Permissions of a base `role`, looked up in `KB_ROLE_PERMISSIONS` at each call."""
     return KB_ROLE_PERMISSIONS[KnowledgeBaseRole(role)]
+
+
+def assignable_kb_roles(org_perms: Set[str]) -> frozenset[KnowledgeBaseRole]:
+    """The base roles that a member of the organization holding `org_perms` may be given (spec 009,
+    FR-15; spec 004, FR-6): any with `knowledge_bases:use`, `reader` alone with only
+    `configured_agents:use` (a Guest, who reads a base through an agent and its citations), none
+    otherwise."""
+    if "knowledge_bases:use" in org_perms:
+        return frozenset(KnowledgeBaseRole)
+    if "configured_agents:use" in org_perms:
+        return frozenset({KnowledgeBaseRole.READER})
+    return frozenset()
 
 
 def can_manage_kb_member(

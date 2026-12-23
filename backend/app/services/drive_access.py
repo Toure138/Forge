@@ -40,6 +40,11 @@ person) and the notice of FR-43, which depends on the person's connection and on
 bases of the question, never on the question (FR-42, precision 3): an access token is asked
 whenever both hold.
 
+Spec 009 (ADR-0012, decision 3): every reading needs `drive:connect` in the ACTIVE organization,
+which each caller tells (`permitted`, never optional). A Guest may be connected, through another
+organization or from before they became one: without it, the connection is not read, Google is not
+asked, and the notice says so.
+
 Nothing of a file (name, path) ever reaches Google, a log or the person through these functions:
 the log `access_checks` has counters and a duration only (FR-58).
 """
@@ -75,14 +80,19 @@ from app.services.rerank import CANDIDATE_LIMIT, Reranker, rerank_passages
 MAX_PARALLEL_CHECKS: Final = 4
 
 # Why a person has no Drive document now (`open_reader`).
-NoReader = Literal["not_connected", "reconnect_required", "unavailable", "unreachable"]
+NoReader = Literal[
+    "not_connected", "reconnect_required", "unavailable", "unreachable", "not_permitted"
+]
 # The state of the person's connection, in the usage log (FR-57).
-ConnectionUse = Literal["usable", "not_connected", "reconnect_required", "unavailable"]
+ConnectionUse = Literal[
+    "usable", "not_connected", "reconnect_required", "unavailable", "not_permitted"
+]
 _NOTICES: Final[dict[NoReader, DriveNotice]] = {
     "not_connected": "drive_not_connected",
     "reconnect_required": "drive_reconnect_required",
     "unavailable": "drive_unavailable",
     "unreachable": "drive_unreachable",
+    "not_permitted": "drive_not_permitted",
 }
 
 _checks = tables.drive_access_checks
@@ -117,8 +127,13 @@ async def open_reader(
     drive: DriveConnections | None,
     principal: Principal,
     organization_id: UUID,
+    *,
+    permitted: bool,
 ) -> Reader | NoReader:
-    """The reader of a question, or why they have no Drive document now."""
+    """The person as a reader of Drive, or why they have no Drive document now. `permitted`: they
+    hold `drive:connect` in this organization."""
+    if not permitted:
+        return "not_permitted"
     if drive is None or not drive.available:
         return "unavailable"
     connection = await own_connection(engine, principal, organization_id)
@@ -373,16 +388,20 @@ async def drive_scope(
     kb_ids: Sequence[UUID],
     *,
     drive: DriveConnections | None,
+    permitted: bool,
 ) -> DriveScope:
     """The Drive side of a question on the bases `kb_ids`. When a folder is mounted on one of them
     and the person's connection is usable, an access token is asked now, whatever the question
-    (precision 3). No connection is held meanwhile."""
-    available = drive is not None and drive.available
+    (precision 3). No connection is held meanwhile. `permitted`: the person holds `drive:connect`
+    in this organization; otherwise their connection is not read."""
+    available = permitted and drive is not None and drive.available
     async with organization_transaction(engine, principal, organization_id) as db:
         has_mount = await search.mounted(db, principal.user_id, kb_ids)
         connection = await drive_connections.read_mine(db) if available else None
     state: Reader | NoReader | None = None
-    if drive is None or not available:
+    if not permitted:
+        state = "not_permitted"
+    elif drive is None or not available:
         state = "unavailable"
     elif has_mount:
         state = await reader_of(drive, principal, organization_id, connection)
@@ -421,13 +440,16 @@ async def readable_passages(
     *,
     question: str,
     drive: DriveConnections | None,
+    permitted: bool,
     settings: Settings,
     clock: Clock,
     reranker: Reranker | None = None,
 ) -> Retrieval:
     """The `k` passages of the bases `kb_ids` that the person may read now for `question` (its
     vector `vector`; module docstring)."""
-    scope = await drive_scope(engine, principal, organization_id, kb_ids, drive=drive)
+    scope = await drive_scope(
+        engine, principal, organization_id, kb_ids, drive=drive, permitted=permitted
+    )
     return await passages_in(
         engine,
         principal,
@@ -544,8 +566,12 @@ class FileAccess:
         """The files that one request may ask Google about (FR-41)."""
         return self.settings.drive_max_checks_per_question
 
-    async def reader(self, principal: Principal, organization_id: UUID) -> Reader | NoReader:
-        return await open_reader(self.engine, self.drive, principal, organization_id)
+    async def reader(
+        self, principal: Principal, organization_id: UUID, *, permitted: bool
+    ) -> Reader | NoReader:
+        return await open_reader(
+            self.engine, self.drive, principal, organization_id, permitted=permitted
+        )
 
     async def readable(self, reader: Reader, file_ids: Sequence[str]) -> set[str]:
         """The files of `file_ids` that Google lets the reader open now, from the cache when its
@@ -562,11 +588,14 @@ class FileAccess:
         file_id: str,
         acl_emails: Sequence[str],
         acl_uncertain: bool,
+        *,
+        permitted: bool,
     ) -> bool:
-        """FR-35, FR-46: the person's own usable connection, the rights copied from Drive that
-        name them or cannot tell (the filter of the SQL), and Google's yes with their own token.
-        No connection is held: the caller has released its own."""
-        reader = await self.reader(principal, organization_id)
+        """FR-35, FR-46: `drive:connect` in this organization (`permitted`), the person's own
+        usable connection, the rights copied from Drive that name them or cannot tell (the filter
+        of the SQL), and Google's yes with their own token. No connection is held: the caller has
+        released its own."""
+        reader = await self.reader(principal, organization_id, permitted=permitted)
         if not isinstance(reader, Reader):
             return False
         if not acl_uncertain and reader.email not in acl_emails:
