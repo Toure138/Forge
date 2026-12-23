@@ -127,7 +127,7 @@ Tout se passe dans la transaction de la requête, avant d'ouvrir le flux :
 3. documents gardés : au moins un, tous dans le plan, sinon 422 `documents_not_in_plan` ;
 4. bases encore lisibles et modèle permis, sinon les refus existants ;
 5. aucune autre analyse en cours, sinon 409 `analysis_already_running` ;
-6. `pending` → `running`, documents retirés notés `removed`, bail posé.
+6. `pending` → `running`, documents retirés notés `removed`, bail posé. La limite `volume` du plan est retirée si aucun document gardé n'est coupé ; les autres restent.
 
 Un refus aux étapes 3 à 5 laisse le plan en attente. Rien n'est lu.
 
@@ -168,7 +168,9 @@ Pour chaque appel, le compteur réserve :
 
 ### Maximum annoncé
 
-> le plus petit de 5 $ et de : préparation déjà dépensée + estimation des lectures + réserve d'une lecture + réserve de la rédaction
+> le plus petit de 5 $ et de : préparation déjà dépensée + estimation des lectures + **deux** réserves de la plus grande lecture + réserve de la rédaction
+
+**Deux réserves de lecture** (décision de l'utilisateur, 23 décembre 2026, après la revue) : une première lecture coupée, au coût inconnu, garde sa réserve. Avec une seule réserve, le second essai était refusé sur un petit plan, et toute l'analyse échouait. Chacune compte quatre octets par caractère, le plus long en UTF-8, dans la limite d'une partie : un texte dense, en chinois par exemple, tient donc aussi.
 
 L'estimation compte un token pour deux octets et 4 000 tokens de sortie par partie. Elle peut être fausse sans danger : le compteur, lui, reste strict et l'analyse finit plus tôt. Si le calcul dépasse 5 $, le plan prévient que l'analyse peut s'arrêter avant la fin. Retirer un document ne recalcule pas le maximum : il reste vrai.
 
@@ -176,17 +178,17 @@ Exemples **calculés, non mesurés** (prix du catalogue, 22 décembre 2026) :
 
 | Modèle | 4 documents de 12 pages | 12 documents de 10 pages | 20 documents de 30 pages |
 |---|---|---|---|
-| Claude Haiku 5.5 | 0,05 $ au plus (≈ 0,01 $ probable) | 0,08 $ (≈ 0,03 $) | 0,22 $ (≈ 0,12 $) |
-| Claude Sonnet 5.6 | 0,94 $ (≈ 0,29 $) | 1,52 $ (≈ 0,67 $) | 4,41 $ (≈ 2,32 $) |
-| Claude Opus 5.5 | 1,88 $ (≈ 0,58 $) | 3,03 $ (≈ 1,34 $) | 5 $, arrêt probable avant la fin |
-| Claude Fable 5.2 | 3,77 $ (≈ 1,16 $) | 5 $, arrêt possible | 5 $, arrêt probable avant la moitié |
-| Gemini 3.8 Flash, 4 Hydrogen, Helium | 0,71 $ (≈ 0,22 $) | 1,14 $ (≈ 0,50 $) | 3,31 $ (≈ 1,74 $) |
-| Gemini 4 Neon | 1,41 $ (≈ 0,44 $) | 2,28 $ (≈ 1,01 $) | 5 $, arrêt possible |
-| Gemini 4 Carbon | 1,88 $ (≈ 0,58 $) | 3,03 $ (≈ 1,34 $) | 5 $, arrêt probable avant la fin |
+| Claude Haiku 5.5 | 0,07 $ au plus (≈ 0,01 $ probable) | 0,10 $ (≈ 0,03 $) | 0,25 $ (≈ 0,12 $) |
+| Claude Sonnet 5.6 | 1,40 $ (≈ 0,29 $) | 1,98 $ (≈ 0,67 $) | 4,83 $ (≈ 2,32 $) |
+| Claude Opus 5.5 | 2,79 $ (≈ 0,58 $) | 3,95 $ (≈ 1,34 $) | 5 $, arrêt probable avant la fin |
+| Claude Fable 5.2 | 5 $, arrêt possible en cas d'échec (≈ 1,16 $) | 5 $, arrêt possible | 5 $, arrêt probable avant la moitié |
+| Gemini 3.8 Flash, 4 Hydrogen, Helium | 1,05 $ (≈ 0,22 $) | 1,48 $ (≈ 0,50 $) | 3,62 $ (≈ 1,74 $) |
+| Gemini 4 Neon | 2,10 $ (≈ 0,44 $) | 2,97 $ (≈ 1,01 $) | 5 $, arrêt possible |
+| Gemini 4 Carbon | 2,79 $ (≈ 0,58 $) | 3,95 $ (≈ 1,34 $) | 5 $, arrêt probable avant la fin |
 
 L'utilisateur emploiera surtout des modèles Google. Leurs lignes sont déduites des prix du catalogue, à nombre de tokens égal.
 
-Le maximum annoncé vaut donc souvent deux à trois fois la dépense probable. C'est le prix d'un maximum tenu.
+Le maximum annoncé vaut donc souvent deux à cinq fois la dépense probable, surtout pour un petit plan. C'est le prix d'un maximum tenu.
 
 ### Ce qui reste une hypothèse
 
