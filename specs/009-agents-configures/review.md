@@ -128,3 +128,16 @@ Aucun.
 - Les tests `live`, `models` et `infra`, et les évaluations.
 - La version construite de l'interface.
 - Les courses entre requêtes : vérifiées par les tests existants et la lecture des verrous, sans test de charge.
+
+## Suites données (23 décembre 2026)
+
+L'utilisateur a demandé la correction des problèmes 1 à 5 après la fusion. Chaque test a d'abord échoué sur l'ancien code.
+
+| N° | Correction | Test |
+|---|---|---|
+| 1 | Limite appliquée à la création, à l'ajout d'une base et au début d'une conversation (409 `too_many_agent_knowledge_bases`). Une conversation commencée continue, comme pour `rag`. Un agent plus ancien reste modifiable. | `test_operator_limit_of_bases_applies`, `test_operator_limit_of_bases_applies_to_a_new_conversation` |
+| 2 | Le partage nominatif du nouveau propriétaire est supprimé et journalisé (`became_owner`). | `test_new_owner_loses_the_share_they_had` |
+| 3 | Les champs sont bloqués pendant l'enregistrement. | `AgentsPanel.test.tsx`, « pendant l'enregistrement… » |
+| 4 | Niveau DEBUG bloqué pour Anthropic, OpenAI et Google. Les journaux HTTP d'Anthropic (`httpx2`, `httpcore2`) sont limités aux avertissements. | `test_provider_libraries_never_log_a_request` |
+| 5 | Un 422 commun à toutes les routes, sans la valeur reçue. | `test_invalid_unicode_is_a_validation_error` |
+| 6 | Plan corrigé avant la fusion. | — |

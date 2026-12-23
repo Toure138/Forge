@@ -143,7 +143,8 @@ REDACTED_LOGGERS: Final = ("forge.agents", "forge.security", "forge.drive", "for
 
 # The HTTP clients: at INFO, `httpx` writes the full address of each request (spec 006: with the
 # identifiers of Drive files and folders), and `httpcore` its steps at DEBUG.
-HTTP_CLIENT_LOGGERS: Final = ("httpx", "httpcore")
+# `httpx2` and `httpcore2` are the ones of the `anthropic` library.
+HTTP_CLIENT_LOGGERS: Final = ("httpx", "httpcore", "httpx2", "httpcore2")
 
 
 def hide_request_addresses() -> None:
@@ -153,14 +154,16 @@ def hide_request_addresses() -> None:
         logging.getLogger(name).setLevel(logging.WARNING)
 
 
-# At DEBUG, `sse_starlette` writes every chunk it sends: the text of the answers (spec 009, FR-22).
-STREAM_LOGGER: Final = "sse_starlette"
+# At DEBUG, `sse_starlette` writes every chunk it sends, the text of the answers, and the libraries
+# of the providers every request, with the question and the passages (spec 009, FR-22).
+CONTENT_LOGGERS: Final = ("sse_starlette", "anthropic", "openai", "google_genai")
 
 
-def hide_streamed_chunks() -> None:
-    """Keep the chunks of the streams out of the logs, whatever the level of the other logs. Called
-    by the API when it starts."""
-    logging.getLogger(STREAM_LOGGER).setLevel(logging.INFO)
+def hide_contents() -> None:
+    """Keep the contents that libraries write at DEBUG out of the logs, whatever the level of the
+    other logs, `ANTHROPIC_LOG` and `OPENAI_LOG` included. Called by the API when it starts."""
+    for name in CONTENT_LOGGERS:
+        logging.getLogger(name).setLevel(logging.INFO)
 
 
 class HiddenText(Exception):

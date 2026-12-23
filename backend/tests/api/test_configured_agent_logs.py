@@ -221,10 +221,13 @@ def test_every_action_logged_without_content(
         (alice, "agent.unshared", "success", with_dave),
     )
     to_eve = {"from_user_id": str(alice.id), "user_id": str(eve.id)}
+    with_eve = {"scope": "person", "user_id": str(eve.id)}
     done(
         as_bob.put(f"{path}/owner", json={"user_id": str(eve.id)}),
         200,
         (bob, "agent.owner_changed", "success", to_eve),
+        # An owner has no share by name (review of spec 009).
+        (bob, "agent.unshared", "success", with_eve | {"reason": "became_owner"}),
     )
     to_bob = {"from_user_id": str(eve.id), "user_id": str(bob.id)}
     done(
@@ -232,6 +235,11 @@ def test_every_action_logged_without_content(
         200,
         (bob, "agent.owner_changed", "success", to_bob),
         (bob, "agent.admin_access", "success", {"user_id": str(bob.id)}),
+    )
+    done(
+        as_bob.post(f"{path}/shares", json={"email": eve.email}),
+        201,
+        (bob, "agent.shared", "success", with_eve),
     )
 
     # Eve leaves: she loses the share she received, and her own agent has no owner any more.

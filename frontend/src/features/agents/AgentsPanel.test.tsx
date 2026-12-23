@@ -2,7 +2,16 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ActiveOrganization, ConfiguredAgentSummary } from '../../lib/api'
-import { type Handler, apiError, calls, callsTo, json, mockFetch, noContent } from '../../test/fetch'
+import {
+  type Handler,
+  apiError,
+  calls,
+  callsTo,
+  json,
+  jsonResponse,
+  mockFetch,
+  noContent,
+} from '../../test/fetch'
 import {
   AGENT_JURIDIQUE,
   ALICE,
@@ -208,6 +217,7 @@ describe('création', () => {
   it.each([
     [403, 'model_not_allowed', "Ce modèle n'est pas autorisé dans votre organisation."],
     [404, 'knowledge_base_not_found', /introuvable/],
+    [422, 'knowledge_bases_required', /sans dépasser le nombre permis/],
   ])('un refus %i %s ramène à « Bases et modèle », sans perdre la saisie', async (status, code, text) => {
     show({ [CREATE]: apiError(status, code) })
     await userEvent.click(await screen.findByRole('button', { name: 'Créer un agent' }))
@@ -262,6 +272,25 @@ describe('création', () => {
 })
 
 describe('modification', () => {
+  it('pendant l’enregistrement, les champs sont bloqués : rien de saisi n’est perdu', async () => {
+    let answer: (response: Response) => void = () => {}
+    const saved = { ...JURIDIQUE_DETAIL, name: 'Juridique A' }
+    show({ [UPDATE]: () => new Promise<Response>((resolve) => (answer = resolve)) })
+    const name = await openForm()
+    await userEvent.type(name, ' A')
+
+    await userEvent.click(button('Enregistrer'))
+    await userEvent.type(name, 'BC')
+    expect(name).toHaveValue('Juridique A')
+    expect(name).toBeDisabled()
+    await userEvent.click(button('Instructions'))
+    expect(screen.getByRole('textbox', { name: /^Instructions/ })).toBeDisabled()
+
+    answer(jsonResponse(saved))
+    expect(await screen.findByText(/^Enregistré/)).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: /^Instructions/ })).toBeEnabled()
+  })
+
   it('une base non accessible reste débranchable, sans nom (AC-20)', async () => {
     const { fetch } = show({
       [UPDATE]: json({

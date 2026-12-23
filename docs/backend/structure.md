@@ -20,7 +20,7 @@ app/
 ├── core/errors.py         ApiError(status, code, message, *, existing_document=None) → {code, message[, existing_document]}
 ├── core/security_log.py   security_event() (journal plateforme `forge.security`, champs fermés), RedactQueryFilter,
 │                          SecretRedactionFilter (toute valeur SecretStr → [redacted] sur forge.agents et forge.security),
-│                          without_texts (trace sans le texte des exceptions), hide_streamed_chunks
+│                          without_texts (trace sans le texte des exceptions), hide_contents
 ├── core/aio.py            selector_loop_factory (psycopg async sous Windows)
 ├── auth/                  provider.py (IdentityProvider), google.py (OIDC : code + PKCE + state + nonce),
 │                          sessions.py (login_requests, sessions hachées), users.py (upsert par google_sub),

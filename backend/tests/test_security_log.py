@@ -7,7 +7,9 @@ import uuid
 from dataclasses import replace
 from typing import get_args
 
+import anthropic
 import pytest
+from anthropic._models import FinalRequestOptions
 from fastapi.testclient import TestClient
 
 from app.core import security_log
@@ -307,6 +309,29 @@ def test_app_installs_access_log_redaction() -> None:
     with client_for(app):  # a second start does not stack filters
         installed = [f for f in access_logger.filters if isinstance(f, RedactQueryFilter)]
         assert len(installed) == 1
+
+
+def test_provider_libraries_never_log_a_request(caplog: pytest.LogCaptureFixture) -> None:
+    """With `ANTHROPIC_LOG=debug` or `OPENAI_LOG=debug`, the libraries of the providers write the
+    whole request, question and passages included (spec 009, FR-22): the application, when it
+    starts, keeps their DEBUG records out, whatever their level was."""
+    caplog.set_level(logging.DEBUG)
+    libraries = ("anthropic", "openai", "google_genai", "langchain_core")
+    for name in (*libraries, "httpx2", "httpcore2"):
+        caplog.set_level(logging.DEBUG, logger=name)  # restored at the end of the test
+
+    with client_for(create_app(fake_models(), settings=settings_for_tests())):
+        anthropic.Anthropic(api_key="test-key")._build_request(
+            FinalRequestOptions(method="post", url="/v1/messages", json_data={"q": "SENTINELLE"})
+        )
+        for name in ("anthropic._base_client", "openai._base_client", "google_genai.models"):
+            logging.getLogger(name).debug("SENTINELLE")
+        for name in ("httpx2", "httpcore2.http11"):
+            logging.getLogger(name).info("SENTINELLE")
+        logging.getLogger("anthropic._base_client").info("Retrying")
+
+    assert "SENTINELLE" not in caplog.text
+    assert "Retrying" in caplog.text
 
 
 def test_sql_parameters_are_never_logged(

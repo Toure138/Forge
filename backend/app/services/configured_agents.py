@@ -16,7 +16,7 @@ takes the membership `FOR UPDATE` before it touches the agents (`release_person`
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Final, Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import ColumnElement, and_, delete, exists, insert, or_, select, update
@@ -59,6 +59,8 @@ from app.services import audit, knowledge_bases, model_gateway
 
 # Why a person lost the shares they had received, in the audit log.
 ReleaseReason = Literal["left_organization", "role_changed"]
+# Why a share by name ended without being taken back by the owner (`agent.unshared`).
+BECAME_OWNER: Final = "became_owner"
 
 
 async def _record(
@@ -375,6 +377,13 @@ async def run_configuration(db: RequestDb, ctx: OrgContext, agent_id: UUID) -> R
 # --- creation (T005) ---
 
 
+def _check_base_count(knowledge_base_ids: Sequence[UUID], settings: Settings) -> None:
+    """The operator's limit, when lower than the bound of the contract: 422
+    `knowledge_bases_required`, as for a request to `rag`, before any base is read."""
+    if len(knowledge_base_ids) > knowledge_bases.max_per_request(settings):
+        raise knowledge_bases.knowledge_bases_required(settings)
+
+
 async def _check_default_model(
     db: RequestDb,
     model_id: str,
@@ -450,6 +459,7 @@ async def create(
             target_id=str(ctx.organization_id),
             details={"permission": "configured_agents:create"},
         )
+    _check_base_count(body.knowledge_base_ids, settings)
     await knowledge_bases.require_readable(db, ctx, body.knowledge_base_ids, now=now)
     if body.default_model_id is not None:
         await _check_default_model(
@@ -503,9 +513,10 @@ async def change(
 ) -> ConfiguredAgentDetail:
     """FR-4, FR-5, FR-6, FR-19: change the given fields that differ, the share with the
     organization included. `knowledge_base_ids` is the whole list: only a base ADDED must be
-    readable now; one already plugged in may stay or go, even out of the owner's reach. Only a new
-    default model is checked. `agent.updated` names the changed fields, `agent.shared` and
-    `agent.unshared` tell the scope; without a difference, nothing is written."""
+    readable now, and only then does the limit apply; one already plugged in may stay or go, even
+    out of the owner's reach. Only a new default model is checked. `agent.updated` names the changed
+    fields, `agent.shared` and `agent.unshared` tell the scope; without a difference, nothing is
+    written."""
     await authorize(db, ctx.org, ctx.agent_id, "agent:manage", now=now, lock=True)
     current = await get(db, ctx.org, ctx.agent_id)
     plugged = [base.id for base in current.knowledge_bases]
@@ -518,6 +529,7 @@ async def change(
         return current
 
     if added:
+        _check_base_count(wanted, settings)
         await knowledge_bases.require_readable(db, ctx.org, added, now=now)
     model_id = values.get("default_model_id")
     if model_id is not None:
@@ -685,7 +697,8 @@ async def assign_owner(
     db: RequestDb, ctx: AgentContext, *, user_id: UUID, now: datetime
 ) -> ConfiguredAgentAdminItem:
     """FR-16, P4: give the agent to a member who may own one (422 `person_not_eligible` for a
-    Guest and for anyone else). The former owner keeps it only if it is shared with them.
+    Guest and for anyone else). The former owner keeps it only if it is shared with them. A share by
+    name of the new owner ends: they would keep it unseen once the agent changes hands again.
     `agent.owner_changed`, and `agent.admin_access` too when administrators designate themselves,
     which opens the instructions to them. Nothing is written if they already own it."""
     person = await _lock_eligible(
@@ -712,7 +725,19 @@ async def assign_owner(
     await _record(db, "agent.owner_changed", ctx.agent_id, now, details)
     if user_id == ctx.org.principal.user_id:
         await _record(db, "agent.admin_access", ctx.agent_id, now, {"user_id": str(user_id)})
-    return current.model_copy(update={"owner": UserRef(user_id=user_id, name=person.name)})
+    s = tables.configured_agent_shares
+    ended = await db.connection.execute(
+        delete(s)
+        .where(s.c.organization_id == ctx.org.organization_id)
+        .where(s.c.agent_id == ctx.agent_id)
+        .where(s.c.user_id == user_id)
+        .returning(s.c.user_id)
+    )
+    if ended.one_or_none() is not None:
+        details = {"scope": "person", "user_id": str(user_id), "reason": BECAME_OWNER}
+        await _record(db, "agent.unshared", ctx.agent_id, now, details)
+    (assigned,) = await admin_list(db, ctx.org.organization_id, agent_id=ctx.agent_id)
+    return assigned
 
 
 async def delete_agent(db: RequestDb, ctx: AgentContext, *, now: datetime) -> None:

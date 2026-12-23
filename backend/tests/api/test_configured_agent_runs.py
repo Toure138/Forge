@@ -49,7 +49,7 @@ from tests.db.conftest import DEFAULT_MODEL_ID
 from tests.factories import Agent, KnowledgeBase, Person, World
 from tests.fakes.drive import FakeDrive
 from tests.fakes.embedder import FakeEmbedder
-from tests.fakes.models import FakeModels
+from tests.fakes.models import FakeModels, fake_models
 
 CLAUDE = DEFAULT_MODEL_ID  # its data go to Anthropic: not permitted for confidential bases
 LOCAL = "ollama:local-test"  # its data stay on the platform
@@ -214,6 +214,36 @@ def test_no_readable_base_refused_before_model(acme: World) -> None:
 
     assert embedder.queries == []
     assert conversations_of(world, world.acme, world.eve) == []
+
+
+def test_operator_limit_of_bases_applies_to_a_new_conversation(acme: World) -> None:
+    """`RAG_MAX_KNOWLEDGE_BASES` lowered after the agent was made: the person who can read more of
+    its bases than the limit starts no conversation (409, journaled, no model called) and is
+    offered no model; the one who reads fewer is answered. As for `rag`, a conversation that has
+    started goes on."""
+    world = acme
+    agent = juridique(world)
+    alice = world.client_as(world.alice, world.acme)
+    thread_id = events_of(ask(alice, agent, model_id=LOCAL))["metadata"]["thread_id"]
+    models = fake_models()
+    limited = {
+        person.id: world.client_as(
+            person, world.acme, models=models, settings={"rag_max_knowledge_bases": 1}
+        )
+        for person in (world.alice, world.eve)
+    }
+    too_many = {
+        "code": "too_many_agent_knowledge_bases",
+        "message": "This agent uses more knowledge bases than allowed. Contact its owner.",
+    }
+
+    for refused in (ask(limited[world.alice.id], agent), usable(limited[world.alice.id], agent)):
+        assert (refused.status_code, refused.json()) == (409, too_many)
+    assert_run_denied(world, world.alice, agent, "too_many_agent_knowledge_bases")
+    assert models.built == []
+
+    events_of(ask(limited[world.eve.id], agent))
+    events_of(ask(limited[world.alice.id], agent, thread_id=thread_id))
 
 
 def test_model_choice_then_agent_then_organization(acme: World) -> None:

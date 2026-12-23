@@ -116,6 +116,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
     "Le modèle par défaut de cet agent n'est pas utilisable. Choisissez un autre modèle ou contactez le propriétaire de l'agent.",
   no_readable_agent_knowledge_base:
     "Vous n'avez accès à aucune base de cet agent. Contactez son propriétaire ou un administrateur.",
+  too_many_agent_knowledge_bases:
+    "Cet agent utilise trop de bases pour démarrer une conversation. Demandez à son propriétaire d'en débrancher.",
   person_not_eligible:
     "Cette personne ne peut pas être choisie pour cet agent. Vérifiez qu'elle fait partie de votre organisation et que son rôle le permet.",
   agent_already_shared: 'Cette personne a déjà accès à cet agent.',

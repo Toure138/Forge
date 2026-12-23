@@ -2,13 +2,17 @@
 
 Raise `ApiError(status, code, message)` from a route, a dependency or a service; `create_app`
 registers the handler with `add_error_handlers`. FastAPI's 422 validation errors keep their own
-format. Spec 004: `existing_document=` adds that field next to `code` and `message`
-(`duplicate_content`); an error without it has exactly `{code, message}`. Spec 006: `reason=` (a
-value of a closed list, e.g. the reason of a suspended Drive mount) and `retry_after_seconds=` (a
-whole number of seconds, never negative) are added the same way, only when set.
+format, `{detail: [{loc, msg, type}]}`, without the value received. Spec 004: `existing_document=`
+adds that field next to `code` and `message` (`duplicate_content`); an error without it has exactly
+`{code, message}`. Spec 006: `reason=` (a value of a closed list, e.g. the reason of a suspended
+Drive mount) and `retry_after_seconds=` (a whole number of seconds, never negative) are added the
+same way, only when set.
 """
 
-from fastapi import FastAPI, Request
+import json
+
+from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.schemas.errors import ErrorBody, ExistingDocument
@@ -51,5 +55,15 @@ async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content=content)
 
 
+async def validation_error_handler(request: Request, exc: Exception) -> Response:
+    """FastAPI's 422 without `input` nor `ctx`: what was sent is not sent back. Written in ASCII:
+    the name of an unknown field (`loc`) may hold a character that UTF-8 cannot carry (half a
+    surrogate pair), which made the answer itself fail."""
+    assert isinstance(exc, RequestValidationError)  # registered for RequestValidationError only
+    detail = [{key: error[key] for key in ("loc", "msg", "type")} for error in exc.errors()]
+    return Response(json.dumps({"detail": detail}), 422, media_type="application/json")
+
+
 def add_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(ApiError, api_error_handler)
