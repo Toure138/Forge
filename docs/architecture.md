@@ -72,7 +72,7 @@ La spec 004 est terminée (`done`, revue approuvée le 2026-12-11) : vérificati
 | `backend/app/drive/` | *006* : seul paquet qui parle à Google Drive : autorisation (`oauth.py`), chiffrement et jetons d'accès en mémoire (`tokens.py`), client Drive v3 (`client.py`), transport limité aux hôtes de Google (`transport.py`), journal `forge.drive` (`log.py`) |
 | `backend/app/services/drive_*.py` | *006* : connexion personnelle (`drive_connections.py`), branchements (`drive_mounts.py`, `drive_suspensions.py`), intersection des droits (`drive_access.py`) |
 | `backend/app/agents/<nom>/` | `assistant/` : `graph.py`, `prompts.py`, `tools.py` ; `rag/` : `graph.py`, `prompts.py`, `queries.py` (texte d'une recherche, *008*), `citations.py`, `context.py` |
-| `backend/app/agents/registry.py` | liste des agents exposés par l'API (`AgentSpec` : capacités, `uses_knowledge_bases`, `persistence`) ; un graphe compilé par couple (agent, modèle), toujours sans checkpointer |
+| `backend/app/agents/registry.py` | liste des agents exposés par l'API (`AgentSpec` : capacités, `uses_knowledge_bases`, `persistence`, plafond de sortie et prix connu exigé) ; un modèle par couple (modèle, plafond) et un graphe compilé par couple (agent, modèle), toujours sans checkpointer |
 | `backend/app/agents/checkpoints.py` | `conversation_checkpointer` : `AsyncPostgresSaver` sur une connexion dédiée à une exécution d'`assistant` |
 | `backend/app/agents/studio.py` | points d'entrée pour LangGraph Studio (`langgraph.json` : `assistant`, `rag`) |
 | `backend/app/api/routes/` | routes FastAPI, montées sous `/api` |
@@ -215,6 +215,16 @@ Tous les refus (401, 403, 404 agent, organisation, base ou conversation, 409, 42
 | `final` | `{"text", "outcome", "citations": [Citation], "message_id", "searched_question"}` | `rag` seulement, après l'écriture de l'échange : la réponse **vérifiée**, qui **remplace** toujours le texte diffusé |
 | `error` | `{"code": "model_unavailable"\|"agent_error", "message": str}` | échec pendant l'exécution : `model_unavailable` pour une erreur du fournisseur, `agent_error` pour toute autre exception. `message` est générique ; l'interface affiche son propre message. Pour `rag`, `error` vient **sans** `final` et sans message enregistré |
 | `done` | `{}` | dernier événement |
+
+**Analyste** (*012*, contrat posé, flux pas encore ouverts) : `metadata`, `notice`, `error` et `done` gardent leur forme. Le code `drive_may_be_missing` s'ajoute aux `notice` ; `analysis_access_lost`, `analysis_model_not_allowed` et `analysis_stopped` s'ajoutent aux `error`. Trois événements ont leur propre forme (`schemas/analyses.py`), lue à part par l'interface (`AnalysisEvent`) :
+
+| event | data | Quand |
+|---|---|---|
+| `step` | `{"step": "understand" \| "search" \| "select" \| "write" \| "verify"}`, ou `{"step": "read", "documents_read": n, "documents_total": m}` | avant chaque étape |
+| `plan` | `AnalysisPlan` : identifiant, compréhension, documents, modèle, coût maximal, limites, avertissements, expiration | fin de la préparation |
+| `final` | `AnalysisFinal` : `RagFinal` sans `searched_question`, plus `readings`, `limits`, `incomplete` et `truncated` | résultat enregistré, ou aucun document |
+
+L'Analyste n'envoie jamais de `token`.
 
 Les tokens produits par les sous-agents (namespaces imbriqués) ne sont pas diffusés. Aucune connexion du pool n'est tenue pendant le flux. L'interface ne garde jamais le brouillon d'un flux qui se termine sans `final` valide.
 

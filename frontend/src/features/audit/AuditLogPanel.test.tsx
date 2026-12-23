@@ -303,6 +303,8 @@ const NEW_ACTION_LABELS = [
   ['agent.admin_access', "Administrateur devenu propriétaire d'un agent"],
   ['agent.ownerless', 'Agent devenu sans propriétaire'],
   ['agent.deleted', 'Agent supprimé'],
+  // Spec 012.
+  ['agent.plan_decided', "Plan d'analyse approuvé, refusé ou abandonné"],
 ] as const satisfies readonly (readonly [AuditEvent['action'], string])[]
 
 const PREVIOUS_ACTIONS = [
@@ -393,8 +395,8 @@ const DOCUMENT_ENTRIES: AuditEvent[] = [
 
 describe('AuditLogPanel (spec 004)', () => {
   it('libellé de chaque action nouvelle', async () => {
-    // Exhaustive over the actions the backend writes: the 13 previous ones, the 17 of spec 004
-    // and the 6 of spec 006.
+    // Exhaustive over the actions the backend writes: the 13 previous ones, the 17 of spec 004,
+    // then those of specs 006, 009 and 012.
     expect(Object.keys(ACTION_LABELS).sort()).toEqual(
       [...PREVIOUS_ACTIONS, ...NEW_ACTION_LABELS.map(([action]) => action)].sort(),
     )

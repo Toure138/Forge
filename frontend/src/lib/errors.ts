@@ -9,13 +9,15 @@
  * Spec 006 (AC-65, FR-63): the same for Google Drive: each new code, each reason of a suspended
  * mount or of an ignored file, each result of `?drive=` and each notice of FR-43.
  *
- * Spec 009: the same for the configured agents.
+ * Spec 009: the same for the configured agents. Spec 012: the same for the Analyst, its fixed
+ * notice about Drive and the names of its limits.
  *
  * Independent of `api.ts` at run time (types only): `errorMessage` reads any value with a string
  * `code`, the name of `existingDocument` for `duplicate_content`, `reason` and
  * `retryAfterSeconds` for the Drive refusals.
  */
 import type {
+  AnalysisLimit,
   CitationStatus,
   DocumentErrorReason,
   DriveCallbackResult,
@@ -122,6 +124,19 @@ const MESSAGES: Readonly<Record<string, string>> = {
     "Cette personne ne peut pas être choisie pour cet agent. Vérifiez qu'elle fait partie de votre organisation et que son rôle le permet.",
   agent_already_shared: 'Cette personne a déjà accès à cet agent.',
   share_not_found: "Cet agent n'est déjà plus partagé avec cette personne.",
+  // The Analyst (spec 012). A document no longer readable and one that failed are not told apart.
+  agent_requires_approval:
+    "L'Analyste propose d'abord un plan, que vous approuvez avant la lecture des documents.",
+  plan_not_pending:
+    "Ce plan n'attend plus votre accord : il a expiré, ou il a déjà été approuvé, refusé ou remplacé. Envoyez votre demande à nouveau.",
+  analysis_already_running:
+    "Vous avez déjà une analyse en cours dans cette organisation. Attendez sa fin ou arrêtez-la, puis approuvez ce plan.",
+  documents_not_in_plan: 'Gardez au moins un document du plan proposé, sans en ajouter.',
+  analysis_access_lost:
+    "L'analyse s'est arrêtée : vous n'avez plus accès aux documents du plan. Aucun résultat n'a été rédigé.",
+  analysis_model_not_allowed:
+    "L'analyse s'est arrêtée : le modèle choisi n'est plus permis pour ces documents. Aucun autre modèle n'a été utilisé.",
+  analysis_stopped: "L'analyse a été arrêtée. Aucun résultat n'a été rédigé.",
   // Google Drive (spec 006).
   drive_unavailable: "Drive n'est pas disponible sur cette installation.",
   drive_unreachable: 'Google Drive est injoignable pour le moment. Réessayez dans quelques minutes.',
@@ -225,6 +240,21 @@ export const DRIVE_NOTICE_MESSAGES: Readonly<Record<DriveNotice, string>> = {
   // Spec 009 (FR-15): connecting a Drive would change nothing, so the message does not suggest it.
   drive_not_permitted:
     'Les documents venus de Drive ne sont pas pris en compte : votre rôle dans cette organisation ne le permet pas.',
+}
+
+/**
+ * Spec 012, FR-17: a folder is mounted on a base of the conversation. A fixed sentence: it depends
+ * neither on the request nor on what was found, and says nothing of a document left out.
+ */
+export const DRIVE_MAY_BE_MISSING = 'Des documents Drive peuvent manquer.'
+
+/** Spec 012, FR-12: the limits an analysis names. The one on attempts is never among them. */
+export const ANALYSIS_LIMIT_LABELS: Readonly<Record<AnalysisLimit, string>> = {
+  documents: 'nombre de documents',
+  volume: 'volume lu',
+  searches: 'nombre de recherches',
+  duration: 'durée',
+  cost: 'coût',
 }
 
 /** FR-47: « vous n'avez plus accès à N des M bases de cette conversation ». */

@@ -46,6 +46,10 @@
  * configured agent adds `agent_kind` · `permission.denied {permission}`, an `AgentAction`. For
  * every `agent.*` action, any other detail is dropped (`AGENT_KEYS`): no text of an agent can show.
  *
+ * Spec 012 (FR-24, AC-20), target: `analyst`. `agent.run` adds `{stage, cost_micros}` and, for the
+ * stage `analysis`, `limits` (names joined by commas; an unknown one is dropped) ·
+ * `agent.plan_decided {decision, model_id, provider, documents_kept, documents_removed}`.
+ *
  * T087: `subject` names the person an entry is about (`details.user_id`, else the target of a
  * `member` entry), like `actor`. Its name replaces their id where the id was shown; without a
  * name (or without `subject`) the id stays. Never read for an entry about a document.
@@ -61,6 +65,7 @@ import type {
   ModelProvider,
   Permission,
 } from '../../lib/api'
+import { ANALYSIS_LIMIT_LABELS } from '../../lib/errors'
 import { formatBytes } from '../../lib/format'
 import {
   KB_ROLE_LABELS,
@@ -124,6 +129,8 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'agent.admin_access': "Administrateur devenu propriétaire d'un agent",
   'agent.ownerless': 'Agent devenu sans propriétaire',
   'agent.deleted': 'Agent supprimé',
+  // Spec 012 (FR-24).
+  'agent.plan_decided': "Plan d'analyse approuvé, refusé ou abandonné",
 }
 
 /** FR-12, AC-17: an administrator who gave themselves access to a base's content. */
@@ -230,6 +237,9 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   left_organization: "départ de l'organisation",
   role_changed: 'changement de rôle',
   became_owner: "devenue propriétaire de l'agent",
+  // Spec 012: why an analysis was stopped, without any result.
+  analysis_access_lost: 'plus aucun document du plan accessible à la personne',
+  analysis_model_not_allowed: "modèle devenu interdit pour l'analyse",
 }
 
 const MODE_LABELS: Readonly<Record<string, string>> = {
@@ -243,6 +253,19 @@ const RESULT_LABELS: Readonly<Record<string, string>> = {
   agent_error: "erreur de l'agent",
   interrupted: 'interrompue',
   refused: 'refusée',
+  // Spec 012: rights lost, or a model no longer permitted, during an analysis.
+  stopped: 'arrêtée par la plateforme',
+}
+
+/** Spec 012: the two runs of an analysis, and what the person decided between them. */
+const STAGE_LABELS: Readonly<Record<string, string>> = {
+  preparation: 'préparation du plan',
+  analysis: 'analyse',
+}
+const DECISION_LABELS: Readonly<Record<string, string>> = {
+  approved: 'approuvé',
+  refused: 'refusé',
+  abandoned: 'abandonné',
 }
 
 /** Categories of a provider error (`app/core/llm/errors.py`). */
@@ -404,6 +427,13 @@ const AGENT_KEYS: ReadonlySet<string> = new Set([
   'citations_removed',
   'outcome',
   ...Object.keys(CONSUMPTION),
+  // The Analyst (spec 012).
+  'stage',
+  'decision',
+  'documents_kept',
+  'documents_removed',
+  'limits',
+  'cost_micros',
 ])
 
 const AGENT_KIND_LABELS: Readonly<Record<string, string>> = { rag: 'agent sur documents' }
@@ -422,11 +452,18 @@ const AGENT_FIELD_LABELS: Readonly<Record<string, string>> = {
   default_model_id: 'modèle par défaut',
 }
 
-/** Names of fields joined by commas, in French; an unknown one is dropped. */
-function agentFields(value: AuditDetailValue): string {
+/** Names joined by commas (fields, limits), in French; an unknown one is dropped. */
+function knownNames(value: AuditDetailValue, labels: Readonly<Record<string, string>>): string {
   const names = typeof value === 'string' ? value.split(',') : []
-  const known = names.filter((name) => Object.hasOwn(AGENT_FIELD_LABELS, name))
-  return known.map((name) => AGENT_FIELD_LABELS[name]).join(', ') || 'aucun'
+  const known = names.filter((name) => Object.hasOwn(labels, name))
+  return known.map((name) => labels[name]).join(', ')
+}
+
+const DOLLARS = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 })
+
+/** An amount in millionths of a dollar (spec 012). */
+function cost(value: AuditDetailValue): string {
+  return typeof value === 'number' ? `${DOLLARS.format(value / 1_000_000)} $` : text(value)
 }
 
 /** The closed list of details of an entry (document, Drive, agent), or null: all are shown. */
@@ -548,7 +585,9 @@ export function detailLines(event: AuditEntry): string[] {
   const agentKind = take('agent_kind')
   if (agentKind !== undefined) lines.push(`Type d'agent : ${lookup(AGENT_KIND_LABELS, agentKind)}`)
   const fields = take('fields')
-  if (fields !== undefined) lines.push(`Champs modifiés : ${agentFields(fields)}`)
+  if (fields !== undefined) {
+    lines.push(`Champs modifiés : ${knownNames(fields, AGENT_FIELD_LABELS) || 'aucun'}`)
+  }
   const previousOwner = take('from_user_id')
   if (previousOwner !== undefined) {
     lines.push(`Ancien propriétaire : ${previousOwner === null ? 'aucun' : text(previousOwner)}`)
@@ -593,6 +632,11 @@ export function detailLines(event: AuditEntry): string[] {
     const after = idList(toConfidential ?? null)
     lines.push(`Modèles permis pour les bases confidentielles : ${before} → ${after}`)
   }
+  // The Analyst (spec 012): which of its two runs, or what became of its plan.
+  const stage = take('stage')
+  if (stage !== undefined) lines.push(`Étape : ${lookup(STAGE_LABELS, stage)}`)
+  const decision = take('decision')
+  if (decision !== undefined) lines.push(`Décision : ${lookup(DECISION_LABELS, decision)}`)
   // An agent run (FR-29): model, provider, mode, result.
   const modelId = take('model_id')
   const provider = take('provider') ?? null
@@ -618,6 +662,14 @@ export function detailLines(event: AuditEntry): string[] {
     const count = take(key)
     if (count !== undefined) lines.push(`${label} : ${text(count)}`)
   }
+  const planKept = take('documents_kept')
+  if (planKept !== undefined) lines.push(`Documents gardés : ${text(planKept)}`)
+  const planRemoved = take('documents_removed')
+  if (planRemoved !== undefined) lines.push(`Documents retirés : ${text(planRemoved)}`)
+  const limits = take('limits')
+  if (limits !== undefined) {
+    lines.push(`Limites atteintes : ${knownNames(limits, ANALYSIS_LIMIT_LABELS) || 'aucune'}`)
+  }
   const documents = take('document_ids')
   if (documents !== undefined) lines.push(`Documents : ${idList(documents)}`)
   const kept = take('citations_kept')
@@ -630,6 +682,8 @@ export function detailLines(event: AuditEntry): string[] {
     const used = take(key)
     if (used !== undefined) lines.push(`${label} : ${text(used)}`)
   }
+  const spent = take('cost_micros')
+  if (spent !== undefined) lines.push(`Coût : ${cost(spent)}`)
   // What Drive did for a question (spec 006, FR-57): for the operator of the platform only.
   for (const key of OPERATOR_ONLY_DETAILS) take(key)
   // A document (FR-66): its id (the target, else a line), type and size; then its base.

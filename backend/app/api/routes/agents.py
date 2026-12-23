@@ -470,11 +470,14 @@ def _usable_models(
     """The models usable in a scope; `default_model_id`, the one a run without a choice would use,
     is null when it is not one of them (no other takes its place)."""
     required = spec.required_capabilities
+    priced = spec.requires_known_price
     entries = model_gateway.usable_models(
-        rules, catalog, settings, required, confidential=confidential
+        rules, catalog, settings, required, confidential=confidential, requires_known_price=priced
     )
     left_out = (
-        model_gateway.not_permitted_for_confidential(rules, catalog, settings, required)
+        model_gateway.not_permitted_for_confidential(
+            rules, catalog, settings, required, requires_known_price=priced
+        )
         if confidential
         else []
     )
@@ -786,17 +789,19 @@ async def _decided(
     """The model of the run, by the active organization's rules; a refusal is journaled and
     raised."""
     catalog: Catalog = request.app.state.catalog
+    spec = _agent_spec(request, agent.name)
     decision = model_gateway.decide(
         rules=await model_gateway.read_rules(db),
         catalog=catalog,
         settings=request.app.state.settings,
-        required=_agent_spec(request, agent.name).required_capabilities,
+        required=spec.required_capabilities,
         requested_model_id=requested_model_id,
         conversation_model_id=conversation_model_id,
         agent_default_model_id=(
             None if agent.configured is None else agent.configured.default_model_id
         ),
         confidential=confidential,
+        requires_known_price=spec.requires_known_price,
     )
     if isinstance(decision, ModelRefusal):
         status, message = REFUSALS[decision.code]
@@ -959,6 +964,7 @@ async def _bases_for_model(
         conversation_model_id=entry.id,
         agent_default_model_id=None,
         confidential=True,
+        requires_known_price=False,  # only the confidentiality is asked again here
     )
     if isinstance(decision, ModelRefusal):
         bases = [base for base in bases if not knowledge_bases.confidential_scope([base])]

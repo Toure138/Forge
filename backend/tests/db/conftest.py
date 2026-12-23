@@ -91,6 +91,10 @@ ORG_TABLES: dict[str, str] = {
     "configured_agents": "organization_id",
     "configured_agent_knowledge_bases": "organization_id",
     "configured_agent_shares": "organization_id",
+    # Spec 012 (migration 0011): the plan of an analysis and its documents (owner only, like
+    # `conversations`).
+    "analyses": "organization_id",
+    "analysis_documents": "organization_id",
 }
 CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
 # Spec 006 (ADR-0007, decision 4): the « personal » tables, a third closed category besides the
@@ -416,6 +420,36 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "user_id": user,
             "created_at": NOW,
         },
+        # Spec 012 (migration 0011). A real conversation of `user`: pass `conversation_id=`.
+        "analyses": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "user_id": user,
+            "conversation_id": uuid.uuid4(),
+            "request": "Compare le préavis de nos contrats.",
+            "understanding": "Comparer le préavis de chaque contrat.",
+            "status": "pending",
+            "searches_used": 2,
+            "spent_micros": 12_000,
+            "max_cost_micros": 940_000,
+            "limits": [],
+            "created_at": NOW,
+            "expires_at": NOW + timedelta(hours=1),
+            "lease_expires_at": None,
+            "finished_at": None,
+            "message_id": None,
+        },
+        "analysis_documents": {
+            "organization_id": org,
+            "user_id": user,
+            "analysis_id": uuid.uuid4(),  # a real analysis: pass `analysis_id=`
+            "document_id": uuid.uuid4(),  # no foreign key: every reading is filtered again
+            "knowledge_base_id": uuid.uuid4(),
+            "position": 0,
+            "planned_characters": 36_000,
+            "total_characters": 36_000,
+            "reading": "planned",
+        },
         "checkpoint_writes": {
             "thread_id": thread,
             "checkpoint_ns": "",
@@ -526,7 +560,8 @@ class TwoOrgs:
     checkpoint table; spec 006: one Drive folder mounted on the base (held by the owner) and one
     item of its mirror (written by the worker); spec 007: one backfill state (as the migration
     writes it); spec 009: one configured agent of the owner, plugged into the base and shared by
-    name with the owner (the only member: the isolation tests need a row, not a useful share)."""
+    name with the owner (the only member: the isolation tests need a row, not a useful share);
+    spec 012: one plan waiting for the owner's approval in the conversation, with one document."""
 
     acme: uuid.UUID
     globex: uuid.UUID
@@ -548,6 +583,8 @@ class TwoOrgs:
     globex_item: uuid.UUID
     acme_agent: uuid.UUID
     globex_agent: uuid.UUID
+    acme_analysis: uuid.UUID
+    globex_analysis: uuid.UUID
 
 
 # Organization tables written by forge_worker only (forge_app may not INSERT there), and the one
@@ -567,6 +604,7 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
     mounts: dict[uuid.UUID, uuid.UUID] = {}
     items: dict[uuid.UUID, uuid.UUID] = {}
     agents: dict[uuid.UUID, uuid.UUID] = {}
+    analyses: dict[uuid.UUID, uuid.UUID] = {}
     with connect_test_database("TEST_DATABASE_URL") as conn:
         alice = insert_user(conn, "Alice")
         gina = insert_user(conn, "Gina")
@@ -593,12 +631,20 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
                     row["document_id"] = documents[org]
                 if table == "conversations":
                     conversations[org] = row["id"]
-                if table in ("conversation_knowledge_bases", "conversation_messages"):
+                if table in ("conversation_knowledge_bases", "conversation_messages", "analyses"):
                     row["conversation_id"] = conversations[org]
                 if table in ("conversation_knowledge_bases", "configured_agent_knowledge_bases"):
                     row["knowledge_base_id"] = bases[org]
                 if table == "configured_agents":
                     agents[org] = row["id"]
+                if table == "analyses":
+                    analyses[org] = row["id"]
+                if table == "analysis_documents":
+                    row |= {
+                        "analysis_id": analyses[org],
+                        "document_id": documents[org],
+                        "knowledge_base_id": bases[org],
+                    }
                 if "agent_id" in row:
                     row["agent_id"] = agents[org]
                 if table in CHECKPOINT_TABLES:
@@ -640,4 +686,6 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
         items[globex],
         agents[acme],
         agents[globex],
+        analyses[acme],
+        analyses[globex],
     )

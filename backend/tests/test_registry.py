@@ -1,5 +1,6 @@
 """Agent registry, agent x model (spec 003, T008; plan P10, FR-20, FR-30)."""
 
+import dataclasses
 import inspect
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from app.agents import registry as registry_module
 from app.agents.assistant import graph as assistant
 from app.agents.registry import AGENTS, AgentRegistry
+from app.core.llm import bounded
 from app.db.tables import CONFIGURED_AGENT_NAME
 from tests.fakes.catalog import TEST_CATALOG
 from tests.fakes.models import FakeModels
@@ -32,6 +34,32 @@ def test_model_built_once_per_model_id() -> None:
         registry.get("assistant", GEMINI)
     assert models.built == [CLAUDE.id, GEMINI.id]
     assert models.calls == []  # building a graph calls no model
+
+
+def test_model_is_built_once_per_output_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spec 012 (plan « Appels au modèle »): an agent with an output cap runs on a model of its
+    own, capped and with a single attempt; the agents without one keep the model of the catalog
+    entry, unchanged, and agents with the same cap share theirs."""
+    rag = AGENTS["rag"]
+    for name, cap in (("capped", 16_000), ("same-cap", 16_000), ("lower-cap", 2_000)):
+        spec = dataclasses.replace(rag, name=name, max_output_tokens=cap)
+        monkeypatch.setitem(AGENTS, name, spec)
+    models = FakeModels()
+    registry = AgentRegistry(models)
+
+    for name in ("capped", "rag", "same-cap", "assistant", "lower-cap", "capped"):
+        registry.get(name, GEMINI)
+
+    assert models.entries == [bounded(GEMINI, 16_000), GEMINI, bounded(GEMINI, 2_000)]
+    assert registry.get("capped", GEMINI) is registry.get("capped", GEMINI)
+
+
+def test_built_in_agents_have_neither_output_cap_nor_price_requirement() -> None:
+    """Spec 012, FR-18: `assistant` and `rag` (and the configured agents, which run on them) keep
+    their answers and their models."""
+    for name in ("assistant", "rag"):
+        assert AGENTS[name].max_output_tokens is None
+        assert AGENTS[name].requires_known_price is False
 
 
 def test_registry_builds_nothing_until_asked() -> None:

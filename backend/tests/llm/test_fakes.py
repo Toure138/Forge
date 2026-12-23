@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 from langchain_core.exceptions import ModelConnectionError
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.tools import tool
 
 from app.core.config import Settings
@@ -136,3 +136,37 @@ def test_fake_models_bind_tools() -> None:
     result = bound.invoke(QUESTION)
     assert isinstance(result, AIMessage) and result.tool_calls[0]["name"] == "ping"
     assert models.calls == ["ollama:local-test"]
+
+
+def test_computed_replies_see_the_messages_and_declare_their_usage() -> None:
+    """Spec 012: a model that never stops asking, whose cost can be counted."""
+
+    def ask_again(messages: list[BaseMessage]) -> AIMessage:
+        return AIMessage(content=f"encore après « {messages[-1].text} »")
+
+    models = FakeModels(
+        default=ask_again,
+        by_model={"openai:gpt-test": ["une", "deux"]},
+        usage=lambda messages: (len(messages[-1].text), 16_000),
+    )
+    entry = TEST_CATALOG.require("google_genai:gemini-test")
+    gemini = models(entry)
+    for question in ("Bonjour", "Et ensuite ?", "Et ensuite ?"):  # never out of replies
+        answer = gemini.invoke([HumanMessage(question)])
+        assert answer.text == f"encore après « {question} »"
+        assert answer.usage_metadata == {
+            "input_tokens": len(question),
+            "output_tokens": 16_000,
+            "total_tokens": len(question) + 16_000,
+        }
+    # Scripted replies too; a usage given by the reply itself is kept.
+    assert models(TEST_CATALOG.require("openai:gpt-test")).invoke(QUESTION).usage_metadata
+    own = AIMessage(
+        content="x", usage_metadata={"input_tokens": 1, "output_tokens": 2, "total_tokens": 3}
+    )
+    kept = FakeModels(default=[own], usage=(7, 7))(entry).invoke(QUESTION)
+    assert kept.usage_metadata == own.usage_metadata
+    assert FakeModels(default=["x"])(entry).invoke(QUESTION).usage_metadata is None
+    # The whole entry each model was built from: its cap and its attempts.
+    assert [e.id for e in models.entries] == models.built
+    assert models.entries[0] is entry

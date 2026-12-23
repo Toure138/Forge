@@ -77,6 +77,15 @@ RAG_AND_CHUNK_SETTINGS: dict[str, int] = {
     "chunk_max_tokens": 400,
     "chunk_overlap_tokens": 50,
 }
+# Spec 012 (FR-11, Q4), copied, not computed from `config.py`: the maximum of each limit of an
+# analysis is also its default, and the lowest value that still lets an analysis run.
+ANALYST_LIMITS: dict[str, tuple[float, float]] = {
+    "analyst_max_documents": (1, 20),
+    "analyst_max_characters": (1, 1_800_000),
+    "analyst_max_searches": (2, 20),  # one is kept to rank the documents that are too long
+    "analyst_max_minutes": (6, 30),  # five are kept to write
+    "analyst_max_cost_usd": (0.01, 5),
+}
 EMBEDDING_SETTINGS = (
     "embedding_model",
     "embedding_model_revision",
@@ -324,6 +333,23 @@ def test_limits_must_be_positive(field: str) -> None:
     for value in (0, -1):
         with pytest.raises(ValidationError, match=field):
             Settings(_env_file=None, **{field: value})
+
+
+def test_analyst_limits_can_only_be_lowered(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spec 012 (FR-11): the operator may lower a limit of the Analyst, never exceed Q4."""
+    defaults = Settings(_env_file=None)
+    for field, (lowest, highest) in ANALYST_LIMITS.items():
+        assert getattr(defaults, field) == highest, field
+        assert env_example_values(field.upper()) == [str(highest)], field
+        with monkeypatch.context() as env:
+            env.setenv(field.upper(), str(lowest))
+            assert getattr(Settings(_env_file=None), field) == lowest, field
+        for refused in (highest + 1, 0, -1, "nan", "inf"):
+            with pytest.raises(ValidationError, match=field):
+                Settings(_env_file=None, **{field: refused})
+    for field in ("analyst_max_searches", "analyst_max_minutes"):
+        with pytest.raises(ValidationError, match=field):
+            Settings(_env_file=None, **{field: ANALYST_LIMITS[field][0] - 1})
 
 
 def test_chunk_overlap_must_be_smaller_than_max_tokens() -> None:

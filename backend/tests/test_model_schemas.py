@@ -309,6 +309,8 @@ CONFIGURED_AGENT_AUDIT_ACTIONS = {
     "agent.ownerless",
     "agent.deleted",
 }
+# Spec 012, plan « Journal d'usage » (FR-24): a plan approved, refused or abandoned.
+ANALYST_AUDIT_ACTIONS = {"agent.plan_decided"}
 
 
 def test_audit_literals_include_knowledge_base_actions() -> None:
@@ -319,6 +321,7 @@ def test_audit_literals_include_knowledge_base_actions() -> None:
         | KNOWLEDGE_BASE_AUDIT_ACTIONS
         | DRIVE_AUDIT_ACTIONS
         | CONFIGURED_AGENT_AUDIT_ACTIONS
+        | ANALYST_AUDIT_ACTIONS
     )
     assert set(get_args(audit.AuditAction)) == known
     assert len(get_args(audit.AuditAction)) == len(known)

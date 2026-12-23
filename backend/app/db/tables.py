@@ -126,6 +126,21 @@ DRIVE_CONNECTION_STATUS_VALUES = ("connected", "reconnect_required")
 CONFIGURED_AGENT_KIND_VALUES = ("rag",)
 CONFIGURED_AGENT_NAME = "configured"
 
+# Analyses (spec 012, migration 0011): mirrors of the literals of `app/schemas/analyses.py`
+# (`tests/test_analysis_schemas.py::test_literals_mirror_the_database`).
+ANALYSIS_STATUS_VALUES = (
+    "pending",
+    "running",
+    "refused",
+    "abandoned",
+    "empty",
+    "completed",
+    "interrupted",
+    "failed",
+)
+ANALYSIS_LIMIT_VALUES = ("documents", "volume", "searches", "duration", "cost")
+ANALYSIS_READING_VALUES = ("planned", "removed", "full", "partial", "unread")
+
 # Model rules of an organization (spec 003, FR-10): 1 to 50 allowed models, the default among them.
 MAX_ALLOWED_MODELS = 50
 
@@ -843,6 +858,85 @@ conversation_messages = Table(
         name="outcome",
     ),
     CheckConstraint("seq >= 0", name="seq"),
+)
+
+# --- Analyses of the Analyst (spec 012, migration 0011, ADR-0014) -------------------------------
+
+# A request to the Analyst and its plan, visible to its person only. The approval is the move from
+# `pending` to `running`, once. forge_app may change only `status`, `limits`, `lease_expires_at`,
+# `finished_at` and `message_id`: never what was shown. No document name nor text (FR-22).
+analyses = Table(
+    "analyses",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    Column("conversation_id", Uuid, nullable=False),
+    Column("request", Text, nullable=False),
+    Column("understanding", Text, nullable=False),  # written before any document is read
+    Column("status", Text, nullable=False),
+    Column("searches_used", Integer, nullable=False),
+    Column("spent_micros", BigInteger, nullable=False),  # spent while preparing
+    Column("max_cost_micros", BigInteger, nullable=False),  # announced
+    Column("limits", ARRAY(Text), nullable=False),
+    _ts("created_at"),
+    _ts("expires_at"),
+    _ts("lease_expires_at", nullable=True),  # set while running, and only then
+    _ts("finished_at", nullable=True),
+    Column("message_id", Uuid),  # the recorded answer; no foreign key
+    UniqueConstraint("organization_id", "user_id", "id"),
+    _conversation_fk(),
+    CheckConstraint("char_length(request) BETWEEN 1 AND 2000", name="request_length"),
+    CheckConstraint("char_length(understanding) <= 1000", name="understanding_length"),
+    CheckConstraint(_in("status", ANALYSIS_STATUS_VALUES), name="status"),
+    CheckConstraint("(lease_expires_at IS NOT NULL) = (status = 'running')", name="lease"),
+    CheckConstraint("searches_used BETWEEN 0 AND 20", name="searches_used"),
+    CheckConstraint("spent_micros >= 0 AND max_cost_micros >= 0", name="costs"),
+    CheckConstraint(
+        f"limits <@ ARRAY[{', '.join(repr(v) for v in ANALYSIS_LIMIT_VALUES)}]::text[]",
+        name="limits",
+    ),
+    # One running analysis per person and organization (FR-13).
+    Index(
+        "uq_analyses_running",
+        "organization_id",
+        "user_id",
+        unique=True,
+        postgresql_where=text("status = 'running'"),
+    ),
+    # One plan waiting per conversation: only the last one shown may be approved (FR-5).
+    Index(
+        "uq_analyses_pending",
+        "conversation_id",
+        unique=True,
+        postgresql_where=text("status = 'pending'"),
+    ),
+)
+
+# The documents of a plan, by identifier. No foreign key to `documents`, as for
+# `conversation_knowledge_bases`. forge_app may change only `reading`.
+analysis_documents = Table(
+    "analysis_documents",
+    metadata,
+    Column("organization_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    Column("analysis_id", Uuid, nullable=False),
+    Column("document_id", Uuid, nullable=False),
+    Column("knowledge_base_id", Uuid, nullable=False),
+    Column("position", Integer, nullable=False),
+    Column("planned_characters", Integer, nullable=False),
+    Column("total_characters", Integer, nullable=False),
+    Column("reading", Text, nullable=False),
+    PrimaryKeyConstraint("analysis_id", "document_id"),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id", "analysis_id"],
+        ["analyses.organization_id", "analyses.user_id", "analyses.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint(
+        "position >= 0 AND planned_characters >= 0 AND total_characters >= 0", name="counters"
+    ),
+    CheckConstraint(_in("reading", ANALYSIS_READING_VALUES), name="reading"),
 )
 
 # Checkpoints of `assistant` (AsyncPostgresSaver, langgraph-checkpoint-postgres 3.2.1): the

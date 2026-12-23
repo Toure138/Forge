@@ -444,6 +444,7 @@ def run_decide(
     required: frozenset[Capability] = TOOLS,
     settings: Settings | None = None,
     confidential: bool = False,
+    requires_known_price: bool = False,
 ) -> ModelEntry | ModelRefusal:
     return decide(
         rules=model_rules,
@@ -454,6 +455,7 @@ def run_decide(
         conversation_model_id=conversation,
         agent_default_model_id=agent_default,
         confidential=confidential,
+        requires_known_price=requires_known_price,
     )
 
 
@@ -464,8 +466,9 @@ def refusal(code: RefusalCode, model_id: str | None) -> ModelRefusal:
 ACME_RULES = make_rules(CLAUDE, GEMINI)  # AC-18: Claude (default) and Gemini
 # The scope of a run: standard (spec 003, and a RAG scope without any confidential base) or
 # confidential (spec 004, FR-54: at least one readable base of the scope is confidential).
-STANDARD: dict[str, bool] = {"confidential": False}
-CONFIDENTIAL: dict[str, bool] = {"confidential": True}
+# No known price is required (spec 012): the case of every agent but the analyst.
+STANDARD: dict[str, bool] = {"confidential": False, "requires_known_price": False}
+CONFIDENTIAL: dict[str, bool] = {"confidential": True, "requires_known_price": False}
 GEMINI_DECONFIGURED: dict[str, Any] = {"google_api_key": None}
 
 # One row per situation of the plan's table « Décision unique », plus the cases listed by T020:
@@ -611,8 +614,9 @@ def test_decide_takes_no_content() -> None:
     """FR-22, AC-24 (signature): the decision sees the rules, the catalog, the configuration, the
     agent's capabilities, the user's explicit choice and, since spec 004 (FR-54, P14), whether the
     scope is confidential (a flag computed from the levels of the bases alone), and since spec 009
-    the default model of the configured agent (an id of the catalog, never its instructions),
-    nothing else: no message, prompt, document, passage or tool output can reach it."""
+    the default model of the configured agent (an id of the catalog, never its instructions), and
+    since spec 012 whether the agent requires a known price (a constant of its spec), nothing else:
+    no message, prompt, document, passage or tool output can reach it."""
     parameters = inspect.signature(decide).parameters
 
     assert list(parameters) == [
@@ -624,10 +628,12 @@ def test_decide_takes_no_content() -> None:
         "conversation_model_id",
         "agent_default_model_id",
         "confidential",
+        "requires_known_price",
     ]
     assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in parameters.values())
-    assert parameters["confidential"].annotation in (bool, "bool")
-    for name in ("agent_default_model_id", "confidential"):  # never implicit
+    for name in ("confidential", "requires_known_price"):
+        assert parameters[name].annotation in (bool, "bool")
+    for name in ("agent_default_model_id", "confidential", "requires_known_price"):  # explicit
         assert parameters[name].default is inspect.Parameter.empty
 
 
@@ -669,7 +675,7 @@ def test_platform_local_model_is_not_usable_for_assistant() -> None:
         requested_model_id=local,
         conversation_model_id=None,
         agent_default_model_id=None,
-        confidential=False,
+        **STANDARD,
     )
 
     assert [entry.id for entry in usable] == [CLAUDE]
@@ -856,7 +862,9 @@ def test_usable_models_confidential_and_not_permitted_list() -> None:
 
     standard = usable_models(model_rules, TEST_CATALOG, settings, TOOLS, **STANDARD)
     confidential = usable_models(model_rules, TEST_CATALOG, settings, TOOLS, **CONFIDENTIAL)
-    excluded = not_permitted_for_confidential(model_rules, TEST_CATALOG, settings, TOOLS)
+    excluded = not_permitted_for_confidential(
+        model_rules, TEST_CATALOG, settings, TOOLS, requires_known_price=False
+    )
 
     assert [entry.id for entry in standard] == [CLAUDE, OPENAI, LOCAL]
     assert [entry.id for entry in confidential] == [LOCAL]
@@ -868,11 +876,16 @@ def test_usable_models_confidential_and_not_permitted_list() -> None:
     assert [
         entry.id
         for entry in not_permitted_for_confidential(
-            nothing_permitted, TEST_CATALOG, settings, TOOLS
+            nothing_permitted, TEST_CATALOG, settings, TOOLS, requires_known_price=False
         )
     ] == [CLAUDE, LOCAL]
     everything_permitted = make_rules(CLAUDE, LOCAL, confidential=[CLAUDE, LOCAL])
-    assert not_permitted_for_confidential(everything_permitted, TEST_CATALOG, settings, TOOLS) == []
+    assert (
+        not_permitted_for_confidential(
+            everything_permitted, TEST_CATALOG, settings, TOOLS, requires_known_price=False
+        )
+        == []
+    )
 
 
 def test_model_without_tools_usable_when_no_capability_required() -> None:
@@ -900,7 +913,7 @@ def test_model_without_tools_usable_when_no_capability_required() -> None:
                 requested_model_id=requested,
                 conversation_model_id=None,
                 agent_default_model_id=None,
-                confidential=True,
+                **CONFIDENTIAL,
             )
             assert chosen == catalog.require(local)
         refused = decide(
@@ -911,7 +924,7 @@ def test_model_without_tools_usable_when_no_capability_required() -> None:
             requested_model_id=local,
             conversation_model_id=None,
             agent_default_model_id=None,
-            confidential=True,
+            **CONFIDENTIAL,
         )
         assert refused == refusal("model_not_allowed", local)
 
@@ -964,3 +977,45 @@ def test_agent_default_model(case: str) -> None:
         assert expected.code in REFUSALS
     else:
         assert result == TEST_CATALOG.require(expected)
+
+
+# --- a known price required by the agent (spec 012, T004: FR-18, AC-14) ---
+
+PRICE_RULES = make_rules(CLAUDE, GEMINI, OPENAI, LOCAL, confidential=[GEMINI, LOCAL])
+PRICED: dict[str, bool] = {"requires_known_price": True}
+
+
+def test_model_without_known_price_is_refused_when_required() -> None:
+    """FR-18, AC-14: when the agent requires a known price, a model whose price is not given or
+    that the platform hosts is unusable, whatever designates it, and no other takes its place. An
+    agent that does not require it can still use them."""
+    settings = settings_for_tests()
+    for model_id in (CLAUDE, GEMINI):
+        entry = TEST_CATALOG.require(model_id)
+        assert run_decide(PRICE_RULES, requested=model_id, **PRICED) == entry
+        assert run_decide(PRICE_RULES, conversation=model_id, **PRICED) == entry
+    for model_id in (OPENAI, LOCAL):
+        by_default = make_rules(model_id, CLAUDE)
+        assert run_decide(PRICE_RULES, conversation=model_id) == TEST_CATALOG.require(model_id)
+        assert run_decide(PRICE_RULES, requested=model_id, **PRICED) == refusal(
+            "model_not_allowed", model_id
+        )
+        assert run_decide(PRICE_RULES, conversation=model_id, **PRICED) == refusal(
+            "conversation_model_unavailable", model_id
+        )
+        assert run_decide(PRICE_RULES, agent_default=model_id, **PRICED) == refusal(
+            "agent_default_model_unavailable", model_id
+        )
+        assert run_decide(by_default, **PRICED) == refusal("default_model_unavailable", model_id)
+        assert run_decide(make_rules(model_id), **PRICED) == refusal("no_usable_model", None)
+
+    def usable(*, confidential: bool) -> list[str]:
+        entries = usable_models(
+            PRICE_RULES, TEST_CATALOG, settings, TOOLS, confidential=confidential, **PRICED
+        )
+        return [entry.id for entry in entries]
+
+    assert usable(confidential=False) == [CLAUDE, GEMINI]
+    assert usable(confidential=True) == [GEMINI]
+    left_out = not_permitted_for_confidential(PRICE_RULES, TEST_CATALOG, settings, TOOLS, **PRICED)
+    assert [entry.id for entry in left_out] == [CLAUDE]  # not OPENAI: its price excludes it first

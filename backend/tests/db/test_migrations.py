@@ -76,6 +76,9 @@ EXPECTED_TABLES = {
     "configured_agents",
     "configured_agent_knowledge_bases",
     "configured_agent_shares",
+    # Spec 012 (migration 0011).
+    "analyses",
+    "analysis_documents",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -83,6 +86,7 @@ TABLES_ADDED_BY_0010 = {
     "configured_agent_knowledge_bases",
     "configured_agent_shares",
 }
+TABLES_ADDED_BY_0011 = {"analyses", "analysis_documents"}
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
@@ -203,6 +207,8 @@ def base_row(table: str) -> dict[str, Any]:
                 "drive_access_checks",
                 "conversations",
                 "configured_agents",
+                "analyses",
+                "analysis_documents",
             )
         },
         **{table: personal_row(table, user) for table in PERSONAL_TABLES},
@@ -1540,7 +1546,11 @@ def test_0006_downgrade_and_upgrade(
     alembic_command.downgrade(migrated_db, "0005")
     try:
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - DRIVE_TABLES - TABLES_ADDED_BY_0008 - TABLES_ADDED_BY_0010
+            EXPECTED_TABLES
+            - DRIVE_TABLES
+            - TABLES_ADDED_BY_0008
+            - TABLES_ADDED_BY_0010
+            - TABLES_ADDED_BY_0011
         ) | {"alembic_version"}
         assert function_source(pg_owner, "app_claim_drive_mount") is None
         old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
@@ -1611,7 +1621,7 @@ def test_0007_downgrade_and_upgrade(
     try:
         assert worker_member_access(pg_owner) == ([], [])
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0008 - TABLES_ADDED_BY_0010
+            EXPECTED_TABLES - TABLES_ADDED_BY_0008 - TABLES_ADDED_BY_0010 - TABLES_ADDED_BY_0011
         ) | {"alembic_version"}
         pg_owner.rollback()
     finally:
@@ -2017,9 +2027,9 @@ def test_0010_downgrade_and_upgrade(
 
     alembic_command.downgrade(migrated_db, "0009")
     try:
-        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0010) | {
-            "alembic_version"
-        }
+        assert public_tables(pg_owner) == (
+            EXPECTED_TABLES - TABLES_ADDED_BY_0010 - TABLES_ADDED_BY_0011
+        ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "conversations")
         assert set(before) - set(columns) == {"configured_agent_id"}
         assert len(indexes - table_indexes(pg_owner, "public", "conversations")) == 1
@@ -2041,4 +2051,151 @@ def test_0010_downgrade_and_upgrade(
         "SELECT configured_agent_id FROM conversations WHERE id = %s", (conversation,)
     ).fetchall() == [(None,)]
     assert pg_app.execute("SELECT id FROM configured_agents").fetchall() == []
+    pg_app.rollback()
+
+
+# --- Spec 012: migration 0011 (the analyses and their documents) -------------------------------
+
+ANALYSIS_STATUSES = (
+    "pending",
+    "refused",
+    "abandoned",
+    "empty",
+    "completed",
+    "interrupted",
+    "failed",
+)  # and `running`, the only one that holds a lease
+ANALYSIS_CHECKS: dict[str, tuple[str, list[dict[str, Any]], list[dict[str, Any]]]] = {
+    "request_length": (
+        "analyses",
+        [{"request": "x"}, {"request": "é" * 2000}],
+        [{"request": ""}, {"request": "x" * 2001}],
+    ),
+    "understanding_length": (
+        "analyses",
+        [{"understanding": ""}, {"understanding": "é" * 1000}],
+        [{"understanding": "x" * 1001}],
+    ),
+    "status": (
+        "analyses",
+        [{"status": status} for status in ANALYSIS_STATUSES],
+        [{"status": "approved"}, {"status": ""}],
+    ),
+    "lease": (
+        "analyses",
+        [{"status": "running", "lease_expires_at": NOW}],
+        [{"status": "running"}, {"status": "completed", "lease_expires_at": NOW}],
+    ),
+    "searches_used": (
+        "analyses",
+        [{"searches_used": 0}, {"searches_used": 20}],
+        [{"searches_used": -1}, {"searches_used": 21}],
+    ),
+    "costs": (
+        "analyses",
+        [{"spent_micros": 0, "max_cost_micros": 0}],
+        [{"spent_micros": -1}, {"max_cost_micros": -1}],
+    ),
+    "limits": (
+        "analyses",
+        [{"limits": ["documents", "volume", "searches", "duration", "cost"]}],
+        # The limit on attempts is never named (FR-12, AC-8).
+        [{"limits": ["attempts"]}, {"limits": ["cost", None]}],
+    ),
+    "reading": (
+        "analysis_documents",
+        [{"reading": r} for r in ("planned", "removed", "full", "partial", "unread")],
+        [{"reading": "denied"}, {"reading": ""}],
+    ),
+    "counters": (
+        "analysis_documents",
+        [{"position": 0, "planned_characters": 0, "total_characters": 0}],
+        [{"position": -1}, {"planned_characters": -1}, {"total_characters": -1}],
+    ),
+}
+
+
+def test_analysis_constraints(
+    two_orgs: TwoOrgs, pg_owner: psycopg.Connection, pg_app: psycopg.Connection
+) -> None:
+    """The closed lists and the bounds; one running analysis per person and organization, one
+    plan waiting per conversation; a deleted conversation takes its analyses and their documents
+    with it, and nothing of Globex."""
+    temporary = {table: TempTable(pg_owner, table) for table in TABLES_ADDED_BY_0011}
+    for case, (table, accepted, refused) in ANALYSIS_CHECKS.items():
+        for overrides in accepted:
+            assert not temporary[table].rejects(Exception, overrides), (case, overrides)
+        for overrides in refused:
+            with (
+                pytest.raises(errors.CheckViolation, match=f"ck_{table}_{case}"),
+                pg_owner.transaction(),
+            ):
+                temporary[table].insert(**overrides)
+
+    analyses = temporary["analyses"]
+    mine = {"organization_id": uuid.uuid4(), "user_id": uuid.uuid4()}
+    running = mine | {"status": "running", "lease_expires_at": NOW}
+    assert analyses.rejects(errors.UniqueViolation, running, running | {"id": uuid.uuid4()})
+    for elsewhere in ("organization_id", "user_id"):
+        other = running | {"id": uuid.uuid4(), elsewhere: uuid.uuid4()}
+        assert not analyses.rejects(Exception, running, other), elsewhere
+    # A plan may wait while another analysis runs, one per conversation; the others are history.
+    pending = mine | {"conversation_id": uuid.uuid4()}
+    second = pending | {"id": uuid.uuid4()}
+    assert analyses.rejects(errors.UniqueViolation, pending, second)
+    assert not analyses.rejects(Exception, running, pending, second | {"status": "abandoned"})
+    assert not analyses.rejects(Exception, pending, second | {"conversation_id": uuid.uuid4()})
+    documents = temporary["analysis_documents"]
+    planned = {"analysis_id": uuid.uuid4(), "document_id": uuid.uuid4()}
+    assert documents.rejects(errors.UniqueViolation, planned, planned | {"position": 1})
+    pg_owner.rollback()
+
+    # Cascades: no role of the platform deletes a conversation, so its owner does, FORCE lifted
+    # inside this transaction only (rolled back).
+    with pg_owner.transaction(force_rollback=True):
+        for table in ("conversations", *TABLES_ADDED_BY_0011):
+            pg_owner.execute(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY")
+        deleted = pg_owner.execute(
+            "DELETE FROM conversations WHERE id = %s", (two_orgs.acme_conversation,)
+        )
+        assert deleted.rowcount == 1
+        assert pg_owner.execute("SELECT id FROM analyses").fetchall() == [
+            (two_orgs.globex_analysis,)
+        ]
+        assert pg_owner.execute("SELECT analysis_id FROM analysis_documents").fetchall() == [
+            (two_orgs.globex_analysis,)
+        ]
+
+
+def test_0011_downgrade_and_upgrade(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+) -> None:
+    """The downgrade of 0011 removes the two tables and nothing else: a conversation with the
+    Analyst stays; the upgrade brings them back, empty."""
+    analyst = org_row("conversations", two_orgs.acme, two_orgs.alice, agent_name="analyst")
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    insert(pg_app, "conversations", analyst)
+    pg_app.commit()
+
+    alembic_command.downgrade(migrated_db, "0010")
+    try:
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0011) | {
+            "alembic_version"
+        }
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        assert pg_app.execute(
+            "SELECT id FROM conversations WHERE agent_name = 'analyst'"
+        ).fetchall() == [(analyst["id"],)]
+    finally:
+        pg_app.rollback()  # no lock held by forge_app while the migration runs
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+
+    assert public_tables(pg_owner) == EXPECTED_TABLES | {"alembic_version"}
+    pg_owner.rollback()
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    assert pg_app.execute("SELECT id FROM analyses").fetchall() == []
     pg_app.rollback()

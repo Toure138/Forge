@@ -10,6 +10,9 @@ base of the run is confidential, a flag computed by the route from the levels of
 alone), a model is usable only if it is also permitted for confidential bases. The flag is one
 more parameter of the same decision: the rule stays in one place, and no content reaches it.
 
+Spec 012 (FR-18): an agent whose maximum cost is announced requires a model of known price
+(`requires_known_price`, from its spec): a model without a price is then unusable.
+
 The invariants of FR-10 (1 to 50 distinct allowed models, the default among them) and of spec
 004 FR-53 (the permitted models distinct and among the allowed ones) are checked three times: by
 the schema (422), here before any write (422 `invalid_model_rules`), and by the CHECK constraints
@@ -133,13 +136,17 @@ def _usable(
     catalog: Catalog,
     settings: Settings,
     required: frozenset[Capability],
+    requires_known_price: bool,
 ) -> ModelEntry | None:
     """The entry of `model_id` if it is usable (FR-16, FR-20): allowed by the active organization,
-    in the catalog, available, and with every capability the agent requires. None otherwise (an
-    id absent from the catalog included)."""
+    in the catalog, available, with every capability the agent requires and, when the agent
+    requires it, a known price (spec 012, FR-18: neither `unconfirmed` nor `platform`). None
+    otherwise (an id absent from the catalog included)."""
     if model_id not in rules.allowed_model_ids or not _is_available(model_id, catalog, settings):
         return None
     entry = catalog.require(model_id)
+    if requires_known_price and entry.cost is None:
+        return None
     return entry if required <= entry.capabilities else None
 
 
@@ -156,28 +163,38 @@ def usable_models(
     required: frozenset[Capability],
     *,
     confidential: bool,
+    requires_known_price: bool,
 ) -> list[ModelEntry]:
     """The models usable for an agent in the active organization, in catalog order (FR-16), and,
     in a confidential scope, permitted for confidential bases (spec 004, FR-54)."""
     return [
         entry
         for entry in catalog.entries
-        if _usable(entry.id, rules, catalog, settings, required) is not None
+        if _usable(entry.id, rules, catalog, settings, required, requires_known_price) is not None
         and _permitted(entry.id, rules, confidential)
     ]
 
 
 def not_permitted_for_confidential(
-    rules: ModelRules, catalog: Catalog, settings: Settings, required: frozenset[Capability]
+    rules: ModelRules,
+    catalog: Catalog,
+    settings: Settings,
+    required: frozenset[Capability],
+    *,
+    requires_known_price: bool,
 ) -> list[ModelEntry]:
     """The models set aside by the confidentiality ALONE (spec 004, FR-70, plan
     `not_permitted_for_confidential`): usable in a standard scope, not permitted for confidential
     bases. In catalog order; an unusable model is never listed (it is not offered anyway)."""
-    return [
-        entry
-        for entry in usable_models(rules, catalog, settings, required, confidential=False)
-        if not _permitted(entry.id, rules, confidential=True)
-    ]
+    standard = usable_models(
+        rules,
+        catalog,
+        settings,
+        required,
+        confidential=False,
+        requires_known_price=requires_known_price,
+    )
+    return [entry for entry in standard if not _permitted(entry.id, rules, confidential=True)]
 
 
 def decide(
@@ -190,13 +207,15 @@ def decide(
     conversation_model_id: str | None,
     agent_default_model_id: str | None,
     confidential: bool,
+    requires_known_price: bool,
 ) -> ModelEntry | ModelRefusal:
     """THE decision of the model of a run (FR-30, plan « Décision unique »), taken before anything
     is created or called. Pure: no database, no network. It receives no content (message, prompt,
     document, passage, tool or model output), so none can change the model (FR-22); `confidential`
     says whether the scope holds a confidential knowledge base, computed from the levels of the
-    bases alone (spec 004, FR-54). Never substitutes another model for an unusable or a not
-    permitted one (FR-19, FR-56): the run is refused instead.
+    bases alone (spec 004, FR-54), and `requires_known_price` is a constant of the agent (spec 012,
+    FR-18). Never substitutes another model for an unusable or a not permitted one (FR-19, FR-56):
+    the run is refused instead.
 
     A new conversation uses the user's choice, else the default of the configured agent
     (`agent_default_model_id`, spec 009, FR-13; None: it has none, or is a built-in one), else
@@ -206,10 +225,26 @@ def decide(
     Usability (spec 003) is checked before the confidentiality: a model that is unusable is
     refused as such, permitted or not; `model_not_confidential` and
     `conversation_model_not_confidential` mean « usable, but not permitted for this scope »."""
+
+    def usable(model_id: str) -> ModelEntry | None:
+        return _usable(model_id, rules, catalog, settings, required, requires_known_price)
+
+    def any_usable(*, confidential: bool) -> bool:
+        return bool(
+            usable_models(
+                rules,
+                catalog,
+                settings,
+                required,
+                confidential=confidential,
+                requires_known_price=requires_known_price,
+            )
+        )
+
     if conversation_model_id is not None:
         if requested_model_id is not None and requested_model_id != conversation_model_id:
             return ModelRefusal("conversation_model_fixed", requested_model_id)
-        entry = _usable(conversation_model_id, rules, catalog, settings, required)
+        entry = usable(conversation_model_id)
         if entry is None:
             return ModelRefusal("conversation_model_unavailable", conversation_model_id)
         if not _permitted(conversation_model_id, rules, confidential):
@@ -218,23 +253,23 @@ def decide(
     if requested_model_id is not None:
         # One answer for unknown, not allowed (here: allowed elsewhere included), unavailable and
         # incompatible: nothing about the rules of other organizations shows (AC-16).
-        entry = _usable(requested_model_id, rules, catalog, settings, required)
+        entry = usable(requested_model_id)
         if entry is None:
             return ModelRefusal("model_not_allowed", requested_model_id)
         if not _permitted(requested_model_id, rules, confidential):
             return ModelRefusal("model_not_confidential", requested_model_id)
         return entry
     if agent_default_model_id is not None:
-        entry = _usable(agent_default_model_id, rules, catalog, settings, required)
+        entry = usable(agent_default_model_id)
         if entry is None or not _permitted(agent_default_model_id, rules, confidential):
             return ModelRefusal("agent_default_model_unavailable", agent_default_model_id)
         return entry
-    if not usable_models(rules, catalog, settings, required, confidential=confidential):
-        if usable_models(rules, catalog, settings, required, confidential=False):
+    if not any_usable(confidential=confidential):
+        if any_usable(confidential=False):
             return ModelRefusal("no_confidential_model", None)  # only the confidentiality
         return ModelRefusal("no_usable_model", None)
     default = rules.default_model_id
-    entry = _usable(default, rules, catalog, settings, required)
+    entry = usable(default)
     if entry is None or not _permitted(default, rules, confidential):
         return ModelRefusal("default_model_unavailable", default)
     return entry

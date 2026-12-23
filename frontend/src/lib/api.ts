@@ -151,6 +151,8 @@ export type AuditAction =
   | 'agent.admin_access'
   | 'agent.ownerless'
   | 'agent.deleted'
+  // Spec 012 (FR-24): the plan of an analysis approved, refused or abandoned.
+  | 'agent.plan_decided'
 export type AuditTargetType =
   | 'organization'
   | 'member'
@@ -763,6 +765,99 @@ export type StreamEvent =
   | { type: 'error'; message: string; code: StreamErrorCode }
   | { type: 'done' }
 
+/** `app/schemas/analyses.py` (spec 012, the Analyst) */
+export type AnalysisLimit = 'documents' | 'volume' | 'searches' | 'duration' | 'cost'
+/** How a document of the approved plan was read; never why it was not (FR-9). */
+export type DocumentReading = 'full' | 'partial' | 'unread'
+/** `code` of an SSE `error` event of the Analyst: those of every agent, then its own stops. */
+export type AnalysisErrorCode =
+  | StreamErrorCode
+  | 'analysis_access_lost'
+  | 'analysis_model_not_allowed'
+  | 'analysis_stopped'
+/** A document of a plan. `name` is untrusted; pages are an estimate (« environ »). */
+export interface PlannedDocument {
+  document_id: string
+  name: string
+  pages: number
+  planned_pages: number
+  /** Only a part of it would be read, announced before the approval (FR-3). */
+  partial: boolean
+}
+/** `data` of the SSE `plan` event (FR-3): what the person approves, or refuses. */
+export interface AnalysisPlan {
+  analysis_id: string
+  understanding: string
+  documents: PlannedDocument[]
+  /** The model, with the provider that will receive the texts. */
+  model: ModelRef
+  /** The most the whole analysis can cost, its preparation included. */
+  max_cost_usd: number
+  /** Limits already reached while preparing. */
+  limits: AnalysisLimit[]
+  /** The maximum may be reached before the last document. */
+  may_stop_early: boolean
+  listing_incomplete: boolean
+  expires_at: string
+}
+/** Body of `POST /api/analyses/{id}/approve`: the documents kept, 1 to 20, all of the plan. */
+export interface ApproveRequest {
+  document_ids: string[]
+}
+/** `data` of an SSE `step` event of the Analyst (FR-14); the counts for `read` only. */
+export type AnalysisProgress =
+  | { step: 'understand' | 'search' | 'select' | 'write' | 'verify' }
+  | { step: 'read'; documents_read: number; documents_total: number }
+export interface DocumentReadingResult {
+  document_id: string
+  reading: DocumentReading
+}
+/** `data` of the SSE `final` event of the Analyst: the verified result, or no document at all. */
+export interface AnalysisFinal {
+  text: string
+  outcome: RagOutcome
+  citations: Citation[]
+  message_id: string
+  readings: DocumentReadingResult[]
+  limits: AnalysisLimit[]
+  /** A limit was reached, or a document was not read (FR-9, FR-12). */
+  incomplete: boolean
+  /** The text itself was cut. */
+  truncated: boolean
+}
+type MetadataEvent = Extract<StreamEvent, { type: 'metadata' }>
+type NoticeEvent = Extract<StreamEvent, { type: 'notice' }>
+/**
+ * SSE events of the Analyst, while preparing a plan and while reading. Apart from `StreamEvent`:
+ * its `step` and `final` do not have the shape of those of `rag`, and it streams no draft.
+ */
+export type AnalysisEvent =
+  | MetadataEvent
+  | NoticeEvent
+  /** A folder is mounted on a base of the conversation: fixed, whatever the request (FR-17). */
+  | { type: 'notice'; code: 'drive_may_be_missing' }
+  | ({ type: 'step' } & AnalysisProgress)
+  | ({ type: 'plan' } & AnalysisPlan)
+  | ({ type: 'final' } & AnalysisFinal)
+  | { type: 'error'; message: string; code: AnalysisErrorCode }
+  | { type: 'done' }
+
+const ANALYSIS_LIMITS: readonly AnalysisLimit[] = [
+  'documents',
+  'volume',
+  'searches',
+  'duration',
+  'cost',
+]
+const DOCUMENT_READINGS: readonly DocumentReading[] = ['full', 'partial', 'unread']
+const UNCOUNTED_STEPS = ['understand', 'search', 'select', 'write', 'verify'] as const
+const ANALYSIS_ERRORS: readonly AnalysisErrorCode[] = [
+  'model_unavailable',
+  'agent_error',
+  'analysis_access_lost',
+  'analysis_model_not_allowed',
+  'analysis_stopped',
+]
 const MODEL_PROVIDERS: readonly ModelProvider[] = ['anthropic', 'google_genai', 'openai', 'ollama']
 const RAG_OUTCOMES: readonly RagOutcome[] = ['answered', 'not_found', 'no_source', 'no_documents']
 const DRIVE_NOTICES: readonly DriveNotice[] = [
@@ -1173,22 +1268,40 @@ function toRagFinal(payload: Record<string, unknown>): RagFinal | null {
     : null
 }
 
-/** A typed event, or `null` for an unknown event or a malformed payload (ignored). */
-function toStreamEvent(event: string, data: string): StreamEvent | null {
-  let payload: unknown
+/** The JSON object of an event, or null when it is anything else. */
+function toPayload(data: string): Record<string, unknown> | null {
   try {
-    payload = JSON.parse(data)
+    const payload: unknown = JSON.parse(data)
+    return isObject(payload) && !Array.isArray(payload) ? payload : null
   } catch {
     return null
   }
-  if (!isObject(payload)) return null
+}
+
+function toMetadata(payload: Record<string, unknown>): MetadataEvent | null {
+  const model = toModelRef(payload.model)
+  return typeof payload.thread_id === 'string' && model !== null
+    ? { type: 'metadata', thread_id: payload.thread_id, model }
+    : null
+}
+
+function toNotice(payload: Record<string, unknown>): NoticeEvent | null {
+  const { code, readable, total, reason } = payload
+  if (code === 'drive_excluded') {
+    const known = DRIVE_NOTICES.find((n) => n === reason)
+    return known === undefined ? null : { type: 'notice', code, reason: known }
+  }
+  if (code !== 'partial_access' || !isCount(total, 1)) return null
+  return isCount(readable) && readable <= total ? { type: 'notice', code, readable, total } : null
+}
+
+/** A typed event, or `null` for an unknown event or a malformed payload (ignored). */
+function toStreamEvent(event: string, data: string): StreamEvent | null {
+  const payload = toPayload(data)
+  if (payload === null) return null
   switch (event) {
-    case 'metadata': {
-      const model = toModelRef(payload.model)
-      return typeof payload.thread_id === 'string' && model !== null
-        ? { type: 'metadata', thread_id: payload.thread_id, model }
-        : null
-    }
+    case 'metadata':
+      return toMetadata(payload)
     case 'token':
       return typeof payload.text === 'string' ? { type: 'token', text: payload.text } : null
     case 'tool': {
@@ -1201,17 +1314,8 @@ function toStreamEvent(event: string, data: string): StreamEvent | null {
       const step = toRagStep(payload)
       return step === null ? null : { type: 'step', step }
     }
-    case 'notice': {
-      const { code, readable, total, reason } = payload
-      if (code === 'drive_excluded') {
-        const known = DRIVE_NOTICES.find((n) => n === reason)
-        return known === undefined ? null : { type: 'notice', code, reason: known }
-      }
-      if (code !== 'partial_access' || !isCount(total, 1)) return null
-      return isCount(readable) && readable <= total
-        ? { type: 'notice', code, readable, total }
-        : null
-    }
+    case 'notice':
+      return toNotice(payload)
     case 'final': {
       const final = toRagFinal(payload)
       return final === null ? null : { type: 'final', ...final }
@@ -1221,6 +1325,124 @@ function toStreamEvent(event: string, data: string): StreamEvent | null {
         type: 'error',
         message: typeof payload.message === 'string' ? payload.message : '',
         code: payload.code === 'model_unavailable' ? 'model_unavailable' : 'agent_error',
+      }
+    case 'done':
+      return { type: 'done' }
+    default:
+      return null
+  }
+}
+
+/** Every item read by `read`, or null when the value is not a list or one item is malformed. */
+function toList<T>(value: unknown, read: (item: unknown) => T | null): T[] | null {
+  if (!Array.isArray(value)) return null
+  const items: T[] = []
+  for (const raw of value) {
+    const item = read(raw)
+    if (item === null) return null
+    items.push(item)
+  }
+  return items
+}
+
+function toAnalysisLimits(value: unknown): AnalysisLimit[] | null {
+  return toList(value, (item) => ANALYSIS_LIMITS.find((limit) => limit === item) ?? null)
+}
+
+function toPlannedDocument(value: unknown): PlannedDocument | null {
+  if (!isObject(value)) return null
+  const { document_id, name, pages, planned_pages, partial } = value
+  if (typeof document_id !== 'string' || typeof name !== 'string') return null
+  if (!isCount(pages, 1) || !isCount(planned_pages, 1) || planned_pages > pages) return null
+  return typeof partial === 'boolean' ? { document_id, name, pages, planned_pages, partial } : null
+}
+
+/** Mirror of `AnalysisPlan`: one malformed document, and nothing can be approved. */
+function toAnalysisPlan(payload: Record<string, unknown>): AnalysisPlan | null {
+  const { analysis_id, understanding, max_cost_usd, may_stop_early, listing_incomplete } = payload
+  const { expires_at } = payload
+  const documents = toList(payload.documents, toPlannedDocument)
+  const model = toModelRef(payload.model)
+  const limits = toAnalysisLimits(payload.limits)
+  if (documents === null || documents.length === 0 || model === null || limits === null) return null
+  if (typeof analysis_id !== 'string' || typeof understanding !== 'string') return null
+  if (typeof max_cost_usd !== 'number' || max_cost_usd < 0) return null
+  if (typeof may_stop_early !== 'boolean' || typeof listing_incomplete !== 'boolean') return null
+  if (typeof expires_at !== 'string' || Number.isNaN(Date.parse(expires_at))) return null
+  return {
+    analysis_id,
+    understanding,
+    documents,
+    model,
+    max_cost_usd,
+    limits,
+    may_stop_early,
+    listing_incomplete,
+    expires_at,
+  }
+}
+
+function toAnalysisProgress(payload: Record<string, unknown>): AnalysisProgress | null {
+  const { step, documents_read, documents_total } = payload
+  if (step === 'read') {
+    return isCount(documents_read) && isCount(documents_total, 1) && documents_read <= documents_total
+      ? { step, documents_read, documents_total }
+      : null
+  }
+  const known = UNCOUNTED_STEPS.find((name) => name === step)
+  return known === undefined ? null : { step: known }
+}
+
+function toDocumentReading(value: unknown): DocumentReadingResult | null {
+  if (!isObject(value) || typeof value.document_id !== 'string') return null
+  const reading = DOCUMENT_READINGS.find((known) => known === value.reading)
+  return reading === undefined ? null : { document_id: value.document_id, reading }
+}
+
+/**
+ * Mirror of `AnalysisFinal`. Every field is required: a result that does not say what was read is
+ * never shown as if everything had been (FR-9).
+ */
+function toAnalysisFinal(payload: Record<string, unknown>): AnalysisFinal | null {
+  const { text, message_id, incomplete, truncated } = payload
+  const outcome = RAG_OUTCOMES.find((known) => known === payload.outcome)
+  const citations = toList(payload.citations, toCitation)
+  const readings = toList(payload.readings, toDocumentReading)
+  const limits = toAnalysisLimits(payload.limits)
+  if (typeof text !== 'string' || typeof message_id !== 'string') return null
+  if (outcome === undefined || citations === null || readings === null || limits === null) return null
+  if (typeof incomplete !== 'boolean' || typeof truncated !== 'boolean') return null
+  return { text, outcome, citations, message_id, readings, limits, incomplete, truncated }
+}
+
+/** A typed event of the Analyst, or `null` (unknown or malformed: ignored whole). */
+export function toAnalysisEvent(event: string, data: string): AnalysisEvent | null {
+  const payload = toPayload(data)
+  if (payload === null) return null
+  switch (event) {
+    case 'metadata':
+      return toMetadata(payload)
+    case 'notice':
+      return payload.code === 'drive_may_be_missing'
+        ? { type: 'notice', code: payload.code }
+        : toNotice(payload)
+    case 'step': {
+      const progress = toAnalysisProgress(payload)
+      return progress === null ? null : { type: 'step', ...progress }
+    }
+    case 'plan': {
+      const plan = toAnalysisPlan(payload)
+      return plan === null ? null : { type: 'plan', ...plan }
+    }
+    case 'final': {
+      const final = toAnalysisFinal(payload)
+      return final === null ? null : { type: 'final', ...final }
+    }
+    case 'error':
+      return {
+        type: 'error',
+        message: typeof payload.message === 'string' ? payload.message : '',
+        code: ANALYSIS_ERRORS.find((code) => code === payload.code) ?? 'agent_error',
       }
     case 'done':
       return { type: 'done' }
