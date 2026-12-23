@@ -27,4 +27,4 @@ Tu es un ingénieur spécialisé dans les agents LLM avec LangGraph et deepagent
 - Pour déboguer visuellement : `cd backend; uv run langgraph dev` (LangGraph Studio).
 
 ## Fin de tâche
-Lance `ruff format`, `ruff check`, `mypy` et `pytest` dans `backend/` ; tout doit être vert. Coche la case dans `tasks.md`. Rapporte les fichiers modifiés, les tests ajoutés et tout écart au plan.
+Lance `ruff format`, `ruff check`, `mypy` et les tests de la partie modifiée (`uv run pytest tests/<fichiers>`) dans `backend/` ; tout doit être vert. La suite complète est lancée en fin de phase ou de spec, pas par toi. Coche la case dans `tasks.md`. Rapporte les fichiers modifiés, les tests ajoutés et tout écart au plan.

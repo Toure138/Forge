@@ -1,6 +1,10 @@
 """The whole backend suite in three parts at the same time, one database each (`check.ps1`).
 
     uv run python -m tests.run_parts    (from backend/; Docker running, roles script applied)
+    uv run python -m tests.run_parts --phase api/test_x.py services    (`check.ps1 -Phase`)
+
+`--phase` runs `SECURITY`, always, and the files or directories named (under `tests/`): the end of
+a phase. The whole suite runs before a merge into `main`.
 
 Two `pytest` never share a database, since every test empties it. The part whose tests name
 `forge_test` runs there; each of the others gets a database of its own, created here and dropped at
@@ -31,6 +35,43 @@ TEMPORARY: Final = "forge_tmp_check_"
 # The tests that check the name of their database, or run commands that require `forge_test`.
 ON_FORGE_TEST: Final = ("db", "evaluations", "test_drive_live_scenario.py")
 API: Final = ("api",)
+# Run at the end of every phase, whatever changed: who may do what, isolation between organizations
+# and bases, rights read again, nothing of a document in a log, a document is never an instruction.
+SECURITY: Final = (
+    "db",
+    "auth/test_csrf.py",
+    "auth/test_sessions.py",
+    "test_authz.py",
+    "test_security_log.py",
+    "test_single_model_path.py",
+    "agents/test_analyst_prompt.py",
+    "agents/test_blocks_alone.py",
+    "agents/test_blocks_prompts.py",
+    "agents/test_rag_prompt.py",
+    "services/test_document_access.py",
+    "services/test_drive_access.py",
+    "services/test_drive_log.py",
+    "services/test_model_gateway.py",
+    "api/test_agents_access.py",
+    "api/test_analyst_logs.py",
+    "api/test_analyst_rights.py",
+    "api/test_configured_agent_access.py",
+    "api/test_configured_agent_guests.py",
+    "api/test_configured_agent_logs.py",
+    "api/test_cross_org_ids.py",
+    "api/test_drive_intersection.py",
+    "api/test_drive_logs.py",
+    "api/test_drive_privacy.py",
+    "api/test_hybrid_security.py",
+    "api/test_kb_permission_matrix.py",
+    "api/test_model_secrets.py",
+    "api/test_model_usage_log.py",
+    "api/test_permission_matrix.py",
+    "api/test_rag_confidentiality.py",
+    "api/test_require_kb.py",
+    "api/test_require_somewhere.py",
+    "api/test_route_protection.py",
+)
 
 
 class PartsError(Exception):
@@ -51,6 +92,35 @@ def parts(tests: Path = TESTS) -> dict[str, list[str]]:
         )
     ]
     return {"forge_test": list(ON_FORGE_TEST), "api": list(API), "rest": rest}
+
+
+def of_phase(named: list[str], tests: Path = TESTS) -> dict[str, list[str]]:
+    """The parts of the end of a phase: the files of `SECURITY` and of `named`, each once, in the
+    part where the whole suite runs it, except half of the API tests. A name that gives no test is
+    refused, never ignored."""
+    files: set[Path] = set()
+    for name in (*SECURITY, *named):
+        path = tests / name
+        found = (
+            set(path.rglob("test_*.py")) if path.is_dir() else {path} & {*tests.rglob(path.name)}
+        )
+        if not found:
+            raise PartsError(f"No test under tests/{name}")
+        files |= found
+    chosen: dict[str, list[str]] = {}
+    for part, paths in parts(tests).items():
+        inside = {tests / path for path in paths}
+        chosen[part] = [
+            file.relative_to(tests).as_posix()
+            for file in sorted(files)
+            if inside & {file, *file.parents}
+        ]
+    # The API tests are most of a phase: the two other parts, short here, each take a quarter.
+    api = chosen["api"]
+    chosen["forge_test"] += api[::4]
+    chosen["rest"] += api[2::4]
+    chosen["api"] = api[1::2]
+    return {part: paths for part, paths in chosen.items() if paths}
 
 
 def _psql(database: str, statement: str) -> str:
@@ -113,21 +183,22 @@ def _run(paths: list[str], database: str | None, log: Path) -> tuple[int, float]
     return code, time.monotonic() - started
 
 
-def main() -> int:
+def main(arguments: list[str]) -> int:
     failed: list[str] = []
     created: list[str] = []
     databases: dict[str, str | None] = {}
     with tempfile.TemporaryDirectory(prefix="forge-check-", ignore_cleanup_errors=True) as folder:
         try:
-            for name in parts():
+            chosen = of_phase(arguments[1:]) if arguments[:1] == ["--phase"] else parts()
+            for name in chosen:
                 databases[name] = None if name == "forge_test" else TEMPORARY + name
                 if (database := databases[name]) is not None:
                     _create(database)
                     created.append(database)
-            print(f"{len(databases)} parts at the same time, about 15 minutes...", flush=True)
+            print(f"{len(databases)} parts at the same time...", flush=True)
             with ThreadPoolExecutor(len(databases)) as pool:
                 running = {}
-                for name, paths in parts().items():
+                for name, paths in chosen.items():
                     log = Path(folder) / f"{name}.txt"
                     running[pool.submit(_run, paths, databases[name], log)] = (name, log)
                 for done in as_completed(running):
@@ -151,4 +222,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(errors="replace")  # type: ignore[union-attr]  # cp1252 consoles
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
