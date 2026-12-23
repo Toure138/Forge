@@ -11,7 +11,7 @@ Ce fichier contient les règles à respecter dans toute modification. Les détai
 | Où se trouve quoi dans `src/`, proxy Vite | `docs/frontend/structure.md` |
 | Session, CSRF, organisation active, texte brut, citations affichées | `docs/frontend/securite.md` |
 | Écran Modèles, choix du modèle, codes d'erreur des modèles, `StreamEvent` | `docs/frontend/modeles.md` |
-| Bases, dépôt, membres, chat RAG, citations, journal, recherche | `docs/frontend/bases-de-connaissances.md` |
+| Bases, dépôt, membres, chat RAG, agents configurés, citations, journal, recherche | `docs/frontend/bases-de-connaissances.md` |
 | Google Drive | `docs/frontend/drive.md` |
 | Tests, minuteurs, accessibilité, style | `docs/frontend/regles.md` |
 
@@ -20,7 +20,7 @@ Lis le fichier du sujet **avant** la première modification, pas après un éche
 ## Sécurité (jamais d'exception)
 
 - **Le serveur est la seule autorité** : l'interface masque, elle ne protège rien.
-- **Permissions, jamais des rôles** : `organization.permissions.includes("…")`, ou les `permissions` `kb:*` d'une base. Seul `lib/roles.ts` connaît les rôles.
+- **Permissions, jamais des rôles** : `organization.permissions.includes("…")`, ou les `permissions` `kb:*` d'une base, ou `is_owner` pour un agent configuré. Seul `lib/roles.ts` connaît les rôles.
 - **Texte brut** : tout texte venu du serveur ou de Google est du texte React (`{text}`). Jamais `dangerouslySetInnerHTML`, Markdown, HTML, `<img>` ni `<a href>` construits depuis ce texte. Aucune image distante. Seuls deux liens existent : `saveBlob` et « Ouvrir dans Drive » (`driveOpenUrl`, identifiant validé).
 - **Citations** : seuls les marqueurs `[n]` vérifiés deviennent des boutons. Le passage n'est jamais affiché avant l'ouverture, et chaque ouverture appelle `openCitation`, sans cache.
 - **Brouillon** : le texte de `token` n'est pas vérifié. `final` le remplace ; sans `final` valide, il est effacé et une erreur s'affiche.
@@ -28,7 +28,7 @@ Lis le fichier du sujet **avant** la première modification, pas après un éche
 - **Organisation active** : passée explicitement (`orgId`) à chaque fonction d'organisation.
 - **Erreurs** : seulement `messageFor(code)` / `errorMessage(err)`, jamais `error.message` ni un texte brut du serveur. Tout nouveau code reçoit son message français dans `lib/errors.ts`.
 - **Drive, aucun oracle** : ne jamais dire ni laisser deviner qu'un fichier est exclu, même devant une liste vide. Navigation vers l'adresse fixe `/api/drive/authorize`, jamais vers une adresse reçue.
-- **Journal** : une entrée `document.*` n'affiche que ses clés connues ; les champs `drive_*` d'une entrée d'usage ne s'affichent jamais.
+- **Journal** : une entrée `document.*` ou `agent.*` n'affiche que ses clés connues ; les champs `drive_*` d'une entrée d'usage ne s'affichent jamais.
 - **Clés des fournisseurs** : l'interface ne connaît que `configured: boolean`.
 
 ## Architecture
@@ -42,7 +42,7 @@ Lis le fichier du sujet **avant** la première modification, pas après un éche
 ## Tests et accessibilité
 
 - Tester le comportement visible (`getByRole`, `getByLabelText`, `findByText`). `mockFetch` et `callsTo` (`src/test/fetch.ts`) : une requête non simulée fait échouer le test.
-- Tout test qui affiche le chat simule `GET /api/agents/assistant/models`.
+- Tout test qui affiche le chat simule `GET /api/agents/assistant/models` (avec `agents:use`) et `GET /api/configured-agents` (avec `configured_agents:use`).
 - Temps : minuteurs simulés (`vi.useFakeTimers()`), jamais d'attente réelle.
 - **Garde vue rouge** : un test nouveau échoue d'abord, au besoin par une mutation temporaire du code, restaurée, vérifiée par empreinte et notée au Journal de la tâche.
 - Textes visibles en français. Clavier complet : onglets WAI-ARIA, labels, `role="status"`, focus rendu après une navigation ou une fermeture.

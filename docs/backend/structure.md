@@ -14,11 +14,13 @@ app/
 │                          SEUL constructeur de modèle, SEUL import des paquets de fournisseurs), errors.py (classify_provider_error)
 ├── core/authz.py          rôles → permissions (SEUL endroit où les rôles sont nommés), require(perm), require_authenticated(perm),
 │                          PUBLIC_ROUTES ; spec 004 : KnowledgeBaseRole, KB_ROLE_PERMISSIONS, KB_CREATOR_ROLE, kb_access,
-│                          require_kb(perm, administer=…) (porte des bases), can_manage_kb_member
+│                          require_kb(perm, administer=…) (porte des bases), can_manage_kb_member ;
+│                          spec 009 : agent_actions, require_agent(action), AgentContext, assignable_kb_roles
 ├── core/clock.py          Clock (Protocol) + SystemClock : toute décision temporelle passe par l'horloge injectée
 ├── core/errors.py         ApiError(status, code, message, *, existing_document=None) → {code, message[, existing_document]}
 ├── core/security_log.py   security_event() (journal plateforme `forge.security`, champs fermés), RedactQueryFilter,
-│                          SecretRedactionFilter (toute valeur SecretStr → [redacted] sur forge.agents et forge.security)
+│                          SecretRedactionFilter (toute valeur SecretStr → [redacted] sur forge.agents et forge.security),
+│                          without_texts (trace sans le texte des exceptions), hide_streamed_chunks
 ├── core/aio.py            selector_loop_factory (psycopg async sous Windows)
 ├── auth/                  provider.py (IdentityProvider), google.py (OIDC : code + PKCE + state + nonce),
 │                          sessions.py (login_requests, sessions hachées), users.py (upsert par google_sub),
@@ -35,7 +37,8 @@ app/
 │                          knowledge_bases (bases, membres, invariant « au moins un Propriétaire de base », require_readable,
 │                          readable_now, confidential_scope, vue de gestion), documents (dépôt en flux, liste, original, suppression),
 │                          file_checks (signatures, texte, noms), zip_directory, storage (OriginalStore, journal forge.storage),
-│                          search (recherche filtrée dans le SQL, still_citable, embed_question, journal forge.search)
+│                          search (recherche filtrée dans le SQL, still_citable, embed_question, journal forge.search),
+│                          configured_agents (spec 009 : configuration, partages, propriétaire, départs)
 ├── drive/                 spec 006, SEUL accès à Google Drive : oauth.py, tokens.py (TokenCipher, AccessTokens), client.py
 │                          (DriveClient), transport.py (GoogleOnlyTransport), log.py (forge.drive, champs fermés)
 ├── ingestion/             worker.py (python -m app.ingestion.worker, rôle forge_worker), jobs.py (réservation, bail, écriture
@@ -52,7 +55,8 @@ app/
 │                          context.py (RagContext, RetrievalError)
 ├── api/dependencies.py    ClockDep, CatalogDep, SettingsDep, StoreDep, EmbedderDep
 ├── api/routes/            health, auth, organizations, members, invitations, audit, models (règles de l'organisation),
-│                          agents (modèles utilisables, invoke + stream SSE), conversations (ouvrir une citation),
+│                          agents (modèles utilisables, invoke + stream SSE, et configured_router : modèles et stream d'un
+│                          agent configuré), configured_agents (gestion et partage), conversations (ouvrir une citation),
 │                          knowledge_bases, documents, search (inclus AVANT knowledge_bases dans main.py)
 └── schemas/               modèles Pydantic = contrat API (miroir : frontend/src/lib/api.ts) ; models.py : catalogue, règles, ModelRef ;
                            knowledge_bases.py, documents.py, search.py (Citation, CitationView), agents.py (RagResult, RagFinal)
@@ -60,7 +64,8 @@ migrations/                Alembic (env.py synchrone, rôle forge_owner) : 0001 
                            0003 règles de modèles (organizations) et conversations.model_id, 0004 bases, membres, documents,
                            ingestion_jobs, chunks, confidential_model_ids, app_claim_ingestion_job, 0005 conversation_knowledge_bases,
                            conversation_messages, checkpoints / checkpoint_blobs / checkpoint_writes, 0006 tables Drive et
-                           app_claim_drive_mount, 0007 rôles des titulaires lus par le worker
+                           app_claim_drive_mount, 0007 rôles des titulaires lus par le worker, 0008 mots exacts, 0009 contexte des
+                           vecteurs, 0010 agents configurés, leurs bases, leurs partages et conversations.configured_agent_id
 tests/
 ├── conftest.py            fixtures pg_owner / pg_app / pg_worker, migrated_db, clean_db, clock, fake_google, world, kb_world,
 │                          member_client(*replies), make_client(*replies) (anonyme), settings_for_tests (TEST_KEYS, les quatre
