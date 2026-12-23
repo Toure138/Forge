@@ -118,6 +118,7 @@ from app.core.clock import Clock
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.core.llm import Catalog, ModelEntry, ProviderErrorCategory, classify_provider_error
+from app.core.security_log import without_texts
 from app.db.context import RequestDb, RequestDbDep, organization_transaction
 from app.db.tables import CONFIGURED_AGENT_NAME
 from app.ingestion.embedder import Embedder
@@ -378,7 +379,8 @@ def _report_failure(
 
     A provider failure (FR-26, R11) is logged at ERROR WITHOUT the exception (no `exc_info`): its
     text may hold a provider detail or a key; only its category and class name are logged. Any
-    other exception is an agent error, logged with its traceback (server side only)."""
+    other exception is an agent error, logged with its traceback (server side only),
+    without the texts of the exceptions, which may quote a content (spec 009, FR-22)."""
     fields = {
         "agent": agent.target_id,
         "mode": mode,
@@ -389,9 +391,10 @@ def _report_failure(
     }
     category = classify_provider_error(exc)
     if category is None:
-        logger.exception(
+        logger.error(
             "agent_error %s",
             " ".join(f"{key}={value}" for key, value in fields.items()),
+            exc_info=without_texts(exc),
             extra={"agent_error": fields},
         )
         return None

@@ -36,6 +36,7 @@ from app.core.llm.factory import ModelFactory
 from app.core.security_log import (
     RedactQueryFilter,
     hide_request_addresses,
+    hide_streamed_chunks,
     install_secret_redaction,
 )
 from app.db.engine import create_engine
@@ -113,6 +114,7 @@ def create_app(
         validate_platform_default_model(catalog, settings)
         install_access_log_redaction()
         hide_request_addresses()
+        hide_streamed_chunks()
         install_secret_redaction(settings)  # spec 003, FR-27: no key in our logs
         warn_if_drive_unavailable(settings)  # spec 006, FR-6: never fails the startup
         # Spec 004 (plan P3): the staging files of uploads cut short by a stop, older than an hour.

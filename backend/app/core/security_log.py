@@ -153,6 +153,32 @@ def hide_request_addresses() -> None:
         logging.getLogger(name).setLevel(logging.WARNING)
 
 
+# At DEBUG, `sse_starlette` writes every chunk it sends: the text of the answers (spec 009, FR-22).
+STREAM_LOGGER: Final = "sse_starlette"
+
+
+def hide_streamed_chunks() -> None:
+    """Keep the chunks of the streams out of the logs, whatever the level of the other logs. Called
+    by the API when it starts."""
+    logging.getLogger(STREAM_LOGGER).setLevel(logging.INFO)
+
+
+class HiddenText(Exception):
+    """Stands in a log for an exception whose text may quote a content: its class name only."""
+
+
+def without_texts(exc: BaseException, *, depth: int = 10) -> HiddenText:
+    """`exc` as a log may show it (spec 009, FR-22): the class names and the traces of the exception
+    and of its causes, at most `depth`, without their texts, which may quote a question, an answer
+    or a passage."""
+    shown = HiddenText(type(exc).__name__)
+    shown.__traceback__ = exc.__traceback__
+    cause = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
+    if cause is not None and depth > 1:
+        shown.__cause__ = without_texts(cause, depth=depth - 1)
+    return shown
+
+
 class SecretRedactionFilter(logging.Filter):
     """Replace each of `secrets` by `[redacted]` in a record: its message, its arguments (an
     argument that is not a string, e.g. an exception, is replaced by its redacted text when that

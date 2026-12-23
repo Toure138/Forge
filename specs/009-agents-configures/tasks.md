@@ -46,7 +46,7 @@ Ordre imposé : les protections (T016, T017), puis l'ouverture (T018). Dans T016
 
 ## Phase 5 — Journaux
 
-- [ ] **T019** `backend` — Preuve transversale sur le journal d'audit, l'usage et les journaux applicatifs. Des textes reconnaissables sont placés dans tous les champs, questions, réponses et documents. **Test** — `test_configured_agent_logs.py::test_every_action_logged_without_content` : création, modification, partage, retrait, désignation, exécution réussie, refusée et en erreur, suppression, refus de permission. **Garde** — nom de l'agent ajouté aux détails d'une entrée. **Dépend de T018. AC-23**.
+- [x] **T019** `backend` — Preuve transversale sur le journal d'audit, l'usage et les journaux applicatifs. Des textes reconnaissables sont placés dans tous les champs, questions, réponses et documents. **Test** — `test_configured_agent_logs.py::test_every_action_logged_without_content` : création, modification, partage, retrait, désignation, exécution réussie, refusée et en erreur, suppression, refus de permission. **Garde** — nom de l'agent ajouté aux détails d'une entrée. **Dépend de T018. AC-23**.
 
 ## Phase 6 — Interface
 
@@ -173,6 +173,12 @@ T027 et T028 couvrent tous les critères et ne sont pas répétées.
     - Inventaires modifiés en plus : `test_configured_agents.py` et `test_conversation_persistence.py` (un Invité reçoit 404 pour la citation d'autrui). `test_guest_cannot_be_added` est remplacé par `test_guest_can_only_be_reader`.
     - Un Invité qui serait encore propriétaire d'un agent ne peut ni lire ses instructions, ni le modifier, ni le partager. Le plan lui laisse l'exécution et la suppression ; aucun parcours de l'API ne mène à cet état.
     - Faille fermée en plus : `knowledge_bases.create` relit et verrouille l'adhésion du créateur. Sans cela, un Membre rétrogradé pendant la création restait Propriétaire de la base, et pouvait la lire par un agent. Test : `test_demotion_during_base_creation_leaves_no_guest_owner`. Gardes : verrou retiré ; contrôle retiré.
+- **23 décembre 2026 — T019 (phase 5).** Preuve transversale ajoutée. Le journal d'audit et l'usage ne contenaient aucun texte et aucune action ne manquait. Deux fuites trouvées dans les journaux applicatifs, corrigées.
+  - **Fuite 1, erreur interne d'une exécution** : la trace écrite sur `forge.agents` contenait le texte de l'exception, qui peut citer la question ou la réponse. Elle garde maintenant les classes et les lignes de code, sans ce texte (`security_log.without_texts`). Étendu à `assistant` et `rag` avec l'accord de l'utilisateur du 23 décembre 2026 : cela remplace le choix de la spec 003 (trace complète). Tests adaptés : `test_agents_errors.py`, `test_model_errors.py`, `test_rag_agent.py`.
+  - **Fuite 2, au niveau DEBUG seulement** : `sse_starlette` écrivait chaque morceau de réponse envoyé. Ce journal est limité au niveau INFO au démarrage de l'API, pour tous les agents (`hide_streamed_chunks`).
+  - Gardes vues rouges, puis restaurées avec la même empreinte sha256 : nom de l'agent ajouté aux détails de `agent.updated` ; instructions mises dans une clé permise de l'usage ; question ajoutée à un journal applicatif ; trace complète rétablie ; limite de `sse_starlette` retirée.
+  - Test instable corrigé, sans lien avec la phase : `test_rerank_service.py` (spec 010) libérait le calcul à la fin du délai de l'appelant, quelques millisecondes avant celle du service. 40 réussites sur 40 ; il échoue toujours si le contrôle du délai est retiré.
+  - Vérification complète verte : 4 090 tests backend réussis, 54 sautés, 518 tests frontend.
 - **23 décembre 2026 — T029 et T030 (nouveau style).** Faites avant T020, dans une copie séparée. Lint, types et construction verts.
   - Couleurs en variables Tailwind à deux valeurs, thème de l'ordinateur, polices Noto livrées avec l'application. Sur téléphone, le menu s'ouvre par un bouton et rend le focus. Les écrans pas encore refaits restent sur fond clair (`theme-light`) jusqu'à la spec 016.
   - Aucun test de `features/chat/` modifié. `tabs are keyboard reachable` passe des flèches gauche et droite aux flèches haut et bas. Quatre tests ajoutés pour le menu, vus rouges ; pour « pendant un dépôt, un choix ferme le menu », par le retrait temporaire de `menu?.close()`, restauré avec la même empreinte.
