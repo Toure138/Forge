@@ -11,9 +11,11 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 - **Messages d'erreur** : n'afficher que `messageFor(code)` / `errorMessage(err)`, jamais `error.message` ni un texte brut du serveur (FR-47). Un événement SSE `error` s'affiche aussi avec un message générique.
 - **Clés des fournisseurs** : l'écran Modèles ne reçoit que `configured: boolean` par fournisseur ; aucune partie de clé n'existe côté interface.
 
-## Texte brut (spec 004, constitution XII)
-- **Tout texte venu du serveur** (réponse, brouillon, passage, nom de document, nom de base, titre, email) est rendu comme **texte React** (`{text}`) : jamais `dangerouslySetInnerHTML`, jamais de rendu Markdown ou HTML, jamais un `<img>` ni un `<a href>` construit depuis ce texte. Une image ou un lien écrit dans une réponse reste du texte.
-- Seuls les marqueurs `[n]` d'une citation **vérifiée** deviennent des boutons (`AnswerText`) ; tout autre texte entre crochets reste du texte.
+## Texte brut (spec 004, constitution XII ; `RichText`, spec 012)
+- **Tout texte venu du serveur** (réponse, brouillon, passage, nom de document, nom de base, titre, email) est rendu comme **texte React** (`{text}`) : jamais `dangerouslySetInnerHTML`, jamais de rendu HTML, jamais un `<img>` ni un `<a href>` construit depuis ce texte. Une image ou un lien écrit dans une réponse reste du texte.
+- **Mise en forme : seulement par `RichText`**, et seulement pour le résultat de l'Analyste (FR-10). Il connaît quatre formes, rendues en éléments React : titres (`#` devient `h3`, sous la demande qui est un `h2`), listes, tableaux et gras. Tout le reste (lien, image, HTML) reste du texte, tel qu'il est écrit. Un bloc de code n'est pas reconnu : ses lignes sont lues comme les autres. `rag`, l'assistant et les agents configurés restent en texte brut. Ne pas y ajouter une forme qui porte une adresse.
+- `RichText` lit un texte non fiable et parfois long : analyse linéaire, sans expression régulière à retour en arrière coûteux, profondeur des listes bornée. Un tableau dont une ligne a trop de cases reste en texte : une case sous la mauvaise colonne serait une fausse comparaison.
+- Seuls les marqueurs `[n]` d'une citation **vérifiée** deviennent des boutons (`CitedText`, partagé par `AnswerText` et `RichText`) ; tout autre texte entre crochets reste du texte.
 - Une citation affiche le numéro, le nom et l'adresse reçus avec `final`, mais **jamais son texte** tant qu'elle n'est pas ouverte : chaque ouverture appelle `openCitation` (droits revérifiés, aucun cache) et affiche le passage relu, ou le message de `document_deleted` / `access_removed` sans texte.
 - Le seul lien créé est celui de `saveBlob` (téléchargement d'un original reçu en `Blob`), ajouté hors de React, cliqué puis retiré.
 - Les tests le prouvent avec des contenus piégés (balises, images et liens distants) : aucun élément créé et aucune requête émise (la garde « requête non simulée » de `src/test/setup.ts`).
