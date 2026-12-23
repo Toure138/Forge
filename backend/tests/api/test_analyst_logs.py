@@ -257,9 +257,9 @@ def test_every_outcome_is_logged_without_content(
         ]
     ]
     analyses = [entry for entry in entries if entry.get("stage") == "analysis"]
-    assert [entry["model_calls"] for entry in analyses] == [3, 3, 2, 1, 4]
-    # A reading that fails without saying what it cost keeps its whole reservation: a second one
-    # would exceed the maximum of so small a plan.
+    assert [entry["model_calls"] for entry in analyses] == [3, 3, 2, 2, 4]
+    # A reading that fails without saying what it cost keeps its whole reservation: the maximum of
+    # so small a plan leaves room for a second attempt, not for the next document.
     assert [entry["limits"] for entry in analyses] == ["", "", "duration", "cost", ""]
     read = [len(list(filter(None, entry["document_ids"].split(",")))) for entry in analyses]
     assert read == [2, 2, 1, 0, 2]

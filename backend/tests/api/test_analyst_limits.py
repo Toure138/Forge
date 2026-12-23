@@ -2,12 +2,15 @@
 « Coût maximal »; FR-11, FR-12; AC-8): with a model of Gemini that never stops asking for more."""
 
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
 import pytest
+from langchain_core.exceptions import ModelConnectionError
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.messages.ai import UsageMetadata
 
+from app.agents.blocks import limits
 from tests.agents.bench import MAX_TOKENS, noted, sent
 from tests.api.analyst import (
     GEMINI,
@@ -73,7 +76,7 @@ CASES = {
     "duration": Case(
         documents=4, readings=["full", "full", "unread", "unread"], calls=2, limits=["duration"]
     ),
-    "cost": Case(documents=6, readings=["full", "full", *["unread"] * 4], calls=2, limits=["cost"]),
+    "cost": Case(documents=6, readings=["full"] * 4 + ["unread"] * 2, calls=4, limits=["cost"]),
     "attempts": Case(documents=3, readings=["unread", "full", "full"], calls=4, limits=[]),
 }
 
@@ -204,3 +207,47 @@ def test_volume_is_a_limit_only_with_a_document_it_cuts(kb_world: World, kept: s
     assert (final["limits"], final["incomplete"], reading["reading"]) == expected
     assert [row["limits"] for row in rows(world, "analyses")] == [expected[0]]
     assert runs(world)[-1]["limits"] == ",".join(expected[0])
+
+
+@pytest.mark.parametrize("documents", [1, 3])
+def test_one_failure_of_unknown_cost_leaves_the_second_attempt(
+    kb_world: World, monkeypatch: pytest.MonkeyPatch, documents: int
+) -> None:
+    """AC-6, FR-11, decision of 2026-12-23: the connection is lost during the first reading, whose
+    cost is then unknown and stays reserved. The maximum announced leaves room for the second
+    attempt, even for a small plan: all is read."""
+    monkeypatch.setattr(limits, "RETRY_PAUSE", timedelta(0))
+    world = kb_world
+    allow(world, GEMINI)
+    for n in range(documents):
+        world.indexed_document(world.contrats, [f"Préavis {n}"], name=f"{n}.pdf")
+    failures = iter([ModelConnectionError("lost")])
+
+    def reading(messages: list[BaseMessage]) -> str:
+        for failure in failures:
+            raise failure
+        return noted(messages)
+
+    models = FakeModels(default=Worker(read=reading), usage=(1_000, 100))
+    carole = world.client_as(world.carole, world.acme, models=models)
+    plan = data_of(events_of(ask(carole, world.contrats)), "plan")
+    final = data_of(events_of(approve(carole, plan)), "final")
+    assert [r["reading"] for r in final["readings"]] == ["full"] * documents
+    assert (final["limits"], final["incomplete"]) == ([], False)
+    spent = sum(run.get("cost_micros", 0) for run in runs(world))
+    assert spent <= plan["max_cost_usd"] * 1_000_000
+
+
+def test_dense_text_fits_in_the_announced_maximum(kb_world: World) -> None:
+    """FR-3, FR-12: three bytes for each character of this document: the maximum announced leaves
+    room for its reading, so what was approved is read."""
+    world = kb_world
+    allow(world, GEMINI)
+    world.indexed_document(world.contrats, ["\u7ea6" * 1_000] * 24, name="Accord.pdf")
+    models = FakeModels(default=Worker(), usage=(1_000, 100))
+    carole = world.client_as(world.carole, world.acme, models=models)
+    plan = data_of(events_of(ask(carole, world.contrats)), "plan")
+    assert (plan["limits"], plan["may_stop_early"]) == ([], False)
+    final = data_of(events_of(approve(carole, plan)), "final")
+    assert [r["reading"] for r in final["readings"]] == ["full"]
+    assert (final["limits"], final["incomplete"]) == ([], False)

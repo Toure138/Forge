@@ -62,6 +62,8 @@ RETRY_PAUSE: Final = timedelta(seconds=15)  # before trying a provider that is b
 # and what accents, escaping and delimiters add to a character.
 ESTIMATED_OUTPUT_TOKENS: Final = 4_000
 ESTIMATED_BYTES_PER_CHARACTER: Final = 1.2
+# For the reserve of a reading: the longest character in UTF-8, so that a dense text still fits.
+MOST_BYTES_PER_CHARACTER: Final = 4
 
 # `prepare` comes before the approval; `read` and `write` need it.
 Stage = Literal["prepare", "read", "write"]
@@ -262,9 +264,9 @@ class Meter:
     def announce(self, shares: Sequence[int]) -> tuple[int, bool]:
         """The maximum cost to show for a plan that reads `shares` characters of its documents, in
         their order, and whether it may be reached before the last one (plan « Maximum annoncé »):
-        what was spent, an estimate of the readings, then the largest reading and the writing at
-        their most. `LimitReached`: the first reading would already be refused, the plan could
-        only fail."""
+        what was spent, an estimate of the readings, then the writing and two attempts at the
+        largest reading, at their most: the cost of the first one may stay unknown.
+        `LimitReached`: the first reading would already be refused, the plan could only fail."""
         most = self._limits.cost_micros
         first = reserved_micros(self._entry, min(shares[0], PART_BYTES))
         if self.spent_micros + first + self._writing_reserve > most:
@@ -278,8 +280,9 @@ class Meter:
         estimate = spent_micros(self._entry, tokens)
         assert estimate is not None  # the usage is given
         around = MAX_INPUT_BYTES - PART_BYTES  # the prompt
-        reading = reserved_micros(self._entry, min(max(sizes), PART_BYTES) + around)
-        wanted = self.spent_micros + estimate + reading + self._writing_reserve
+        largest = min(max(shares) * MOST_BYTES_PER_CHARACTER, PART_BYTES)
+        reading = reserved_micros(self._entry, largest + around)
+        wanted = self.spent_micros + estimate + MAX_FAILURES * reading + self._writing_reserve
         return min(wanted, most), wanted > most
 
     def count_search(self, *, ranking: bool = False) -> None:

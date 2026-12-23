@@ -66,6 +66,14 @@ describe('PlanCard', () => {
     expect(warnings()).toEqual([expect.stringMatching(expected)])
   })
 
+  it("« trop de texte » disparaît avec le seul document lu en partie, et revient avec lui", async () => {
+    show()
+    await userEvent.click(box(EST.name))
+    expect(screen.queryByRole('list', { name: 'À savoir' })).toBeNull()
+    await userEvent.click(box(EST.name))
+    expect(warnings()).toEqual([expect.stringMatching(/trop de texte/)])
+  })
+
   it('un plan sans rien à signaler ne montre aucun avertissement', () => {
     show(SMALL_PLAN)
     expect(screen.queryByRole('list', { name: 'À savoir' })).toBeNull()

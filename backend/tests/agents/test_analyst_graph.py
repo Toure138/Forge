@@ -281,7 +281,8 @@ async def test_understanding_is_always_usable(bench: Bench) -> None:
 @BOTH
 async def test_announced_maximum_covers_the_reserves(bench: Bench, entry: ModelEntry) -> None:
     """FR-3, AC-8, plan « Maximum annoncé »: what the preparation spent, the estimate of the
-    readings, one reading and the writing at their most; never above the operator's maximum."""
+    readings, two attempts at one reading and the writing at their most; never above the operator's
+    maximum."""
     world = bench.world
     for name, size in (("a.pdf", 1_000), ("b.pdf", 100_000)):
         world.indexed_document(world.contrats, ["a" * size], name=name)
@@ -300,7 +301,7 @@ async def test_announced_maximum_covers_the_reserves(bench: Bench, entry: ModelE
     spent = 2 * (1_000 * read + 100 * written)
     # 1.2 byte for a character, a token for two bytes, 4 000 tokens written for each part.
     estimate = 1.2 * 101_000 / 2 * read + 3 * 4_000 * written  # one part, then two
-    whole = int(spent + estimate + 2 * reserve)
+    whole = int(spent + estimate + 3 * reserve)
     proposal = await proposed()
     assert (proposal.plan.max_cost_micros, proposal.may_stop_early) == (whole, False)
     assert proposal.plan.spent_micros == spent

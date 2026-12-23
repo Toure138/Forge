@@ -28,7 +28,7 @@ export function PlanCard({ plan, busy, refusal, onApprove, onRefuse }: Props) {
   const title = useArrival<HTMLHeadingElement>()
   const [removed, setRemoved] = useState<readonly string[]>([])
   const kept = plan.documents.filter((d) => !removed.includes(d.document_id))
-  const warnings = warningsOf(plan)
+  const warnings = warningsOf(plan, kept)
 
   const toggle = (id: string, keep: boolean) =>
     setRemoved((ids) => (keep ? ids.filter((other) => other !== id) : [...ids, id]))
@@ -183,8 +183,11 @@ function selectionSentence(kept: number, total: number): string {
     : `${count} sur ${total} ${read}.`
 }
 
-function warningsOf(plan: AnalysisPlan): string[] {
-  const warnings = plan.limits.map((limit) => PLAN_LIMIT_MESSAGES[limit])
+/** What may go wrong with the documents `kept`: « volume » needs one read in part, as on the server. */
+function warningsOf(plan: AnalysisPlan, kept: readonly PlannedDocument[]): string[] {
+  const warnings = plan.limits
+    .filter((limit) => limit !== 'volume' || kept.some((d) => d.partial))
+    .map((limit) => PLAN_LIMIT_MESSAGES[limit])
   if (plan.listing_incomplete) {
     warnings.push(
       "Vos bases contiennent beaucoup de documents : l'Analyste n'a pas pu tous les examiner pour proposer ce plan.",

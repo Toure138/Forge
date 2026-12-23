@@ -42,6 +42,9 @@ PLAN_LIFETIME: Final = timedelta(hours=1)
 # (5 minutes at most), before which it is extended. After a crash of the server, the person may
 # start another one once it is over.
 LEASE: Final = timedelta(minutes=6)
+# After a plan expired, no stream of its analysis can be open any more: approved at the latest
+# then, it lasts 30 minutes at most (`ANALYST_MAX_MINUTES`), and one lease.
+LAST_STREAM: Final = timedelta(minutes=30) + LEASE
 
 Decision = Literal["approved", "refused", "abandoned"]
 
@@ -407,9 +410,14 @@ async def approve(
 async def _require_none_running(db: RequestDb, *, catalog: Catalog, now: datetime) -> None:
     """FR-13. An analysis whose lease is over was cut by a crash of the server: it ends here, and
     its end is logged here, since nobody else will (C3). So is the end of one that was stopped
-    (`stop`) after its stream had died."""
+    (`stop`) after its stream had died, but only once no stream can be open: until then, the end
+    is left to the stream, which alone knows what was used (`close`)."""
     a = _analyses
-    unlogged = and_(a.c.status == "interrupted", a.c.finished_at.is_(None))
+    unlogged = and_(
+        a.c.status == "interrupted",
+        a.c.finished_at.is_(None),
+        a.c.expires_at <= now - LAST_STREAM,
+    )
     for other in await _select(db, or_(a.c.status == "running", unlogged)):
         if other.lease_expires_at is not None and other.lease_expires_at > now:
             raise analysis_already_running()
@@ -479,7 +487,7 @@ async def end(
 async def stop(db: RequestDb, analysis_id: UUID) -> None:
     """FR-14: the person stops their analysis (404 for any other); nothing if it is over. Without a
     `finished_at`, its end is still to be logged: by its stream (`close`), which knows what it
-    used, or by the next approval if the stream is dead (`_require_none_running`)."""
+    used, or by a later approval if the stream is dead (`_require_none_running`)."""
     await _lock(db)
     await find(db, analysis_id)
     await _change(db, analysis_id, "running", status="interrupted", lease_expires_at=None)

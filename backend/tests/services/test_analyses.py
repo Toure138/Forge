@@ -531,11 +531,12 @@ async def test_stopped_or_superseded_analysis_cannot_write(desk: Desk, case: str
     assert desk.journal() == journal
 
 
-@pytest.mark.parametrize("case", ["alone", "stopped", "stream dead", "superseded"])
+@pytest.mark.parametrize("case", ["alone", "stopped", "stopped late", "stream dead", "superseded"])
 async def test_each_end_is_logged_once(desk: Desk, case: str) -> None:
     """FR-24, AC-9, C3: the end of an analysis is logged by its stream, which `close` tells how it
-    ended; « interrupted » once its person stopped it, whatever the stream was about to say. When
-    the stream is dead, the next approval logs it. Never both."""
+    ended; « interrupted » once its person stopped it, whatever the stream was about to say, even
+    after another analysis was approved: it alone knows what was used. When the stream is dead, an
+    approval logs it, once no stream can be open any more. Never both."""
     world = desk.world
     analysis = await running_analysis(desk)
     plan = await desk.plan(await desk.conversation())
@@ -545,19 +546,19 @@ async def test_each_end_is_logged_once(desk: Desk, case: str) -> None:
         async with desk.as_person(world.carole) as db:
             return await analyses.close(db, analysis.id, "failed", now=world.now)
 
-    if case in ("stopped", "stream dead"):
+    if case in ("stopped", "stopped late", "stream dead"):
         async with desk.as_person(world.carole) as db:
             await analyses.stop(db, analysis.id)
         assert desk.statuses()[analysis.id] == "interrupted"
-    if case == "superseded":
-        world.clock.advance(minutes=6)
+    if case in ("superseded", "stream dead"):
+        world.clock.advance(minutes=6 if case == "superseded" else 96)
         plan = await desk.plan(plan.conversation_id)
         before += 1  # the plan abandoned
 
     if case in ("alone", "stopped"):
         assert await close() == ("failed" if case == "alone" else "interrupted")
     await approve(desk, plan)
-    assert await close() is None
+    assert await close() == ("interrupted" if case == "stopped late" else None)
 
     logged = [e["action"] for e in desk.journal()[before:]]
     by_the_approval = ["agent.run"] if case in ("stream dead", "superseded") else []
