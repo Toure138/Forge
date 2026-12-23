@@ -356,7 +356,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Reranking | D9 | 010 (juste après la 007) | close (22 décembre 2026) : option locale, désactivée par défaut, trop lente sur le poste de mesure. [Résultats](../specs/010-reranking/review.md) |
 | Contextualisation des passages | D9 | 011 (juste après la 010) | close (22 décembre 2026) : code et niveau 1 faits, désactivée par défaut ; gain non mesuré, sans campagne réelle |
 | Agent RAG robuste (graphe fixe) | D10 | 008 | close (22 décembre 2026) : active ; gain sur les réponses réelles non mesuré |
-| Agent Analyste (deepagents), avec approbation humaine avant une action sensible et nombre d'essais limité ; ses parties serviront de blocs aux workflows (ADR-0013) | D10 | 012 | spec en cours d'écriture |
+| Agent Analyste : graphe fixe ([ADR-0014](adr/0014-analyste-graphe-fixe-et-accord-en-base.md)), avec approbation humaine avant chaque analyse et coût maximal ; ses parties serviront de blocs aux workflows (ADR-0013) | D10 | 012 | plan validé |
 | Agents en configuration, partage, accès partiel, audit | D12 | 009 | **fait (009)** |
 | Quotas par personne et par organisation | D3, D12, D15 | 013 | à faire ; avant la 012 si de vrais Invités sont accueillis plus tôt |
 | Workflows créés par chacun : suite de 2 à 6 étapes choisies parmi des blocs, avec coût maximal affiché avant le lancement ([ADR-0013](adr/0013-workflows-assembles-par-blocs.md)) | D12 | 018 | à faire, juste après la 013 |

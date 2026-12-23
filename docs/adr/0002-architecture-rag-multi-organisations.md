@@ -313,6 +313,8 @@
 - la vérification que la réponse est fondée est **mesurée dans les évaluations**, pas faite en direct. Elle pourra être ajoutée si la mesure le justifie. La vérification des citations reste faite à chaque réponse ;
 - l'Agent Analyste passe dans la **spec 012**.
 
+*Amendement du 2026-12-23* : l'Agent Analyste est un graphe LangGraph **fixe**, et non un agent `deepagents`. Chaque document est lu dans un appel séparé, et l'accord de la personne est enregistré en base. [ADR-0014](0014-analyste-graphe-fixe-et-accord-en-base.md)
+
 ---
 
 ### D11. Passerelle modèles : catalogue, règles par organisation, niveaux de confidentialité

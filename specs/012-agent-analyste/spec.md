@@ -1,7 +1,7 @@
 ---
 id: "012"
 title: Agent Analyste
-status: draft          # draft → planned → ready → in-progress → review → done
+status: planned        # draft → planned → ready → in-progress → review → done
 created: 2026-12-23
 owner: utilisateur
 ---
@@ -54,7 +54,7 @@ Acteurs : Propriétaire, Admin, Membre et Invité de l'organisation (spec 001).
 ### Limites et arrêt
 
 - **FR-11** : Chaque analyse DOIT être bornée en nombre de documents, volume lu, recherches, essais, durée et coût, avec les valeurs de Q4. Un document dont la lecture échoue est essayé deux fois au plus. Ces limites sont fixées par la plateforme : ni la demande, ni le modèle, ni un document ne peuvent les changer.
-- **FR-12** : Quand une limite est atteinte, l'Analyste DOIT cesser de lire et rédiger avec ce qu'il a déjà lu. Le résultat est marqué « incomplet » et nomme la limite atteinte. La rédaction est comprise dans le coût maximal.
+- **FR-12** : Quand une limite est atteinte, l'Analyste DOIT cesser de lire et rédiger avec ce qu'il a déjà lu. Le résultat est marqué « incomplet » et nomme la limite atteinte, sauf le nombre d'essais : le document est alors seulement « non lu » (FR-9), car nommer cette limite révélerait, par son absence, un droit retiré. La rédaction est comprise dans le coût maximal.
 - **FR-13** : Une personne NE DOIT avoir qu'une analyse en cours à la fois dans une organisation, plan en attente non compris.
 - **FR-14** : Pendant l'analyse, la personne DOIT voir l'étape en cours et le nombre de documents lus sur le total. Elle DOIT pouvoir arrêter à tout moment : plus aucun appel au modèle n'est lancé, et aucun résultat n'est rédigé. Fermer la page a le même effet.
 
@@ -112,7 +112,7 @@ Tous sont automatisables sans réseau, avec un modèle factice et un faux Drive.
 
 ### Limites et arrêt
 
-- **AC-8** (US-5, FR-11, FR-12) : **Pour chaque** limite de FR-11, **étant donné** un modèle factice qui demande sans fin d'autres lectures, **quand** la limite est atteinte, **alors** la lecture cesse, le résultat est marqué « incomplet » avec la limite atteinte, et le coût compté, rédaction comprise, ne dépasse pas le maximum annoncé.
+- **AC-8** (US-5, FR-11, FR-12) : **Pour chaque** limite de FR-11, **étant donné** un modèle factice qui demande sans fin d'autres lectures, **quand** la limite est atteinte, **alors** la lecture cesse, le résultat est marqué « incomplet » avec la limite atteinte (sauf le nombre d'essais, qui n'est pas nommé), et le coût compté, rédaction comprise, ne dépasse pas le maximum annoncé.
 - **AC-9** (FR-14) : **Étant donné** une analyse en cours, **quand** Carole l'arrête ou ferme la page, **alors** aucun nouvel appel au modèle n'est lancé, aucun résultat n'est enregistré et le journal indique « interrompue ». Avant l'arrêt, l'étape et le nombre de documents lus étaient visibles.
 - **AC-10** (FR-1, FR-13) : **Étant donné** Dave, **quand** il cherche ou appelle l'Analyste, **alors** il ne le voit pas et la demande est refusée et journalisée. **Étant donné** Carole avec une analyse en cours, **quand** elle en approuve une autre, **alors** la seconde est refusée avec une explication.
 
