@@ -19,12 +19,12 @@ src/
 │                                 code ; PROCESSING_ERROR_MESSAGES, OUTCOME_MESSAGES, CITATION_STATUS_MESSAGES,
 │                                 partialAccessMessage (spec 004)
 ├── lib/models.ts                 libellés des fournisseurs, capacités, états et destinations (Record exhaustifs), formatCost,
-│                                 formatContextWindow, modelRefLabel (« Gemini 3.5 Flash · Google »)
+│                                 formatContextWindow, modelRefLabel (« Gemini 3.5 Flash · Google »), formatMaxCost
 ├── lib/knowledgeBases.ts         libellés des niveaux, rôles de base, statuts, raisons d'erreur, issues, formats (Record
 │                                 exhaustifs) ; ACCEPTED_EXTENSIONS, ACCEPT_ATTRIBUTE, isAcceptedFileName, formatAddress
 ├── lib/drive.ts                  libellés Drive (spec 006), formatDrivePath, isDriveId, driveOpenUrl (seul lien construit
 │                                 depuis une donnée de Drive), parseFolderInput ; lib/driveNavigation.ts (aller à « Mon Drive »)
-├── lib/agents.ts                 noms affichés des agents (« Documents » pour `rag`, « Assistant »), propriétaire, qui contacter
+├── lib/agents.ts                 noms affichés des agents (« Documents » pour `rag`, « Assistant », « Analyste »), propriétaire, qui contacter
 │                                 sans base lisible (spec 009) ; l'identifiant envoyé au serveur ne change pas
 ├── lib/roles.ts                  libellés des rôles, canManageRole, manageableRoles, canOwnAgent (miroir d'authz.py, affichage
 │                                 seulement)
@@ -60,9 +60,12 @@ src/
 │                                 rag), ConfiguredConversation (agent configuré, spec 009), ConversationLayout (fil et champ de
 │                                 message, communs), ChatFrame (en-tête et place du passage cité), useUsableModels,
 │                                 ModelPicker, KnowledgeBasePicker, AnswerText, Citations, useCitationViewer, useFollowEnd
-│                                 (fil gardé à la fin, sauf si la personne est remontée lire)
+│                                 (fil gardé à la fin, sauf si la personne est remontée lire) ;
+│                                 spec 012 : AnalystConversation, useAnalysis (un état par demande), PlanCard (plan à approuver),
+│                                 AnalysisProgress, AnalysisResult, RichText (titres, listes, tableaux), useArrival (focus à
+│                                 ce qui arrive) ; communs avec rag : ConversationFrame, BasesAndModel, useBasesAndModel
 └── test/                         setup.ts (jest-dom, cleanup, requête non simulée = échec), fetch.ts (mockFetch,
                                   callsTo), fixtures.ts (session, organisations, membres, AS_MEMBER, QWEN_MODEL, KB_RH,
-                                  KB_CONTRATS…)
+                                  KB_CONTRATS…), analysis.ts (plans, étapes et résultats de l'Analyste)
 ```
 En dev, Vite redirige `/api/*` vers `http://localhost:8000` (`vite.config.ts`). Le code appelle donc toujours `/api/...`, sans URL absolue. Le frontend et l'API sont ainsi sur la **même origine**, ce qui est indispensable pour le cookie de session (`SameSite=Lax`) et pour l'URI de redirection Google (`http://localhost:5173/api/auth/callback`).

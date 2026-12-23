@@ -39,5 +39,12 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Corpus** (`tests/corpus/`) : fichiers entièrement fictifs (Acme, Globex, `example.com`), chacun recensé dans `INVENTORY.md` avec son origine (`tests/test_corpus_inventory.py` : fichier non recensé, taille bornée à 2 Mio). Les fichiers sont générés de façon déterministe : `uv run python -m tests.corpus.generate_corpus` (depuis `backend/`) les reproduit octet pour octet dans l'environnement de `uv.lock` ; une montée de version de Pillow, python-docx, python-pptx, openpyxl ou pypdf peut demander de les régénérer (`test_generator_reproduces_the_corpus` donne la commande). `.gitattributes` du corpus garde PDF, PNG et paquets OOXML en `binary`. Les constantes (`TEXT_PDF`, `SCANNED_PDF`, `SCAN_REFERENCE`, `INJECTION_TXT`…) servent aux tests `models` et `live`.
 - **Garde vue rouge** : un test de garde (introspection, analyse de code, isolation déjà assurée par le RLS) se voit d'abord échouer sur un cas synthétique ou par une mutation temporaire du code, restaurée et vérifiée ensuite (empreinte), notée au Journal de la tâche.
 
+## Tests de l'Analyste (spec 012)
+- **Aides** : `tests/api/analyst.py` (`Worker`, modèle qui cherche, choisit, lit et rédige ; `ask`, `approve`, `events_of`, `data_of`, `rows`, `runs`, `allow`) pour les tests d'API ; `tests/agents/bench.py` pour les parties et le graphe, sans API.
+- **Pause** : mettre `limits.RETRY_PAUSE` à zéro quand un faux modèle lève une erreur de fournisseur, sinon le test attend 15 s.
+- **Parties** : `test_blocks_alone.py` prouve que chaque partie refuse par elle-même. Une nouvelle partie y ajoute sa ligne.
+- **Contenu** : `test_analyst_logs.py` cherche un mot inventé par sorte de texte dans toutes les tables et tous les journaux. Complète-le pour tout nouveau texte ou toute nouvelle trace.
+- **Routes** : une nouvelle route rejoint aussi la liste de `tests/db/test_db_roles.py` (`ROUTES_ADDED_BY_012`).
+
 ### Tests d'infrastructure
 `$env:RUN_INFRA=1; uv run pytest -m infra` : lance un projet compose séparé (`forge-smoke`, port 5434, volume neuf), vérifie le démarrage, les migrations, la persistance et la réinitialisation, puis le supprime. La base `forge` du développeur n'est pas touchée. `check.ps1` ne les lance pas (lents).

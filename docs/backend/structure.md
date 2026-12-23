@@ -11,7 +11,8 @@ app/
 ├── core/config.py         Settings (pydantic-settings, lit ../.env) ; clés en SecretStr (EMBEDDING_SERVICE_KEY comprise, ≥ 32 car.) ;
 │                          refuse COOKIE_SECURE=false en prod ; EMBEDDING_SERVICE_HOST : IPv4 de boucle locale seulement
 ├── core/llm/              catalog.py (ModelEntry, PLATFORM_CATALOG, model_status), factory.py (get_chat_model(entry, settings) :
-│                          SEUL constructeur de modèle, SEUL import des paquets de fournisseurs), errors.py (classify_provider_error)
+│                          SEUL constructeur de modèle, SEUL import des paquets de fournisseurs), errors.py (classify_provider_error,
+│                          refusal_status), costs.py (réserve, coût réel, réponse vide ou coupée ; spec 012)
 ├── core/authz.py          rôles → permissions (SEUL endroit où les rôles sont nommés), require(perm), require_authenticated(perm),
 │                          PUBLIC_ROUTES ; spec 004 : KnowledgeBaseRole, KB_ROLE_PERMISSIONS, KB_CREATOR_ROLE, kb_access,
 │                          require_kb(perm, administer=…) (porte des bases), can_manage_kb_member ;
@@ -38,7 +39,9 @@ app/
 │                          readable_now, confidential_scope, vue de gestion), documents (dépôt en flux, liste, original, suppression),
 │                          file_checks (signatures, texte, noms), zip_directory, storage (OriginalStore, journal forge.storage),
 │                          search (recherche filtrée dans le SQL, still_citable, embed_question, journal forge.search),
-│                          configured_agents (spec 009 : configuration, partages, propriétaire, départs)
+│                          configured_agents (spec 009 : configuration, partages, propriétaire, départs),
+│                          spec 012 : analyses (plan, accord, refus, arrêt, bail, fin), document_access (DocumentAccess :
+│                          liste, recherche et lecture avec les droits de la personne)
 ├── drive/                 spec 006, SEUL accès à Google Drive : oauth.py, tokens.py (TokenCipher, AccessTokens), client.py
 │                          (DriveClient), transport.py (GoogleOnlyTransport), log.py (forge.drive, champs fermés)
 ├── ingestion/             worker.py (python -m app.ingestion.worker, rôle forge_worker), jobs.py (réservation, bail, écriture
@@ -46,26 +49,36 @@ app/
 │                          docling_reader.py, archive_limits.py, sentences.py, chunker.py, embedder.py (Embedder, TokenCounter,
 │                          SentenceTransformerEmbedder, model_dir), embedding_service.py (service, EmbeddingClient,
 │                          python -m app.ingestion.embedding_service), local_models.py (download / check)
-├── agents/registry.py     AGENTS {name: AgentSpec(…, uses_knowledge_bases, persistence)} + AgentRegistry (fabrique de modèles,
+├── agents/registry.py     AGENTS {name: AgentSpec(…, uses_knowledge_bases, persistence,
+│                          max_output_tokens, requires_known_price, requires_approval)} + AgentRegistry (fabrique de modèles,
 │                          cache par modèle et par (agent, modèle) ; graphes compilés SANS checkpointer)
 ├── agents/checkpoints.py  conversation_checkpointer(settings, organization_id, user_id) : AsyncPostgresSaver d'une exécution
-├── agents/studio.py       graphes exposés à LangGraph Studio (modèle par défaut de la plateforme) : assistant_graph, rag_graph
+├── agents/studio.py       graphes exposés à LangGraph Studio (modèle par défaut de la plateforme) : assistant_graph, rag_graph,
+│                          analyst_graph
 ├── agents/assistant/      graph.py (NAME, DESCRIPTION, REQUIRED_CAPABILITIES, build) · prompts.py · tools.py
 ├── agents/rag/            graph.py (StateGraph fixe, sans outil) · prompts.py (RAG_PROMPT_VERSION) · citations.py (pur) ·
 │                          context.py (RagContext, RetrievalError)
+├── agents/analyst/        spec 012 : graph.py (StateGraph fixe : understand, search, select, puis read, write, verify) ·
+│                          prompts.py · context.py (Preparing, Analyzing, Proposal, Analyzed)
+├── agents/blocks/         spec 012, parties réutilisables : limits.py (Limits, Meter, exceptions), search.py, read.py,
+│                          write.py (write, verify), prompts.py (READ_ et WRITE_PROMPT_VERSION)
+├── api/analysis_runs.py   spec 012 : flux `preparation` et `analysis`, fin écrite une seule fois ; api/events.py : sse, model_ref
 ├── api/dependencies.py    ClockDep, CatalogDep, SettingsDep, StoreDep, EmbedderDep
 ├── api/routes/            health, auth, organizations, members, invitations, audit, models (règles de l'organisation),
 │                          agents (modèles utilisables, invoke + stream SSE, et configured_router : modèles et stream d'un
 │                          agent configuré), configured_agents (gestion et partage), conversations (ouvrir une citation),
-│                          knowledge_bases, documents, search (inclus AVANT knowledge_bases dans main.py)
+│                          knowledge_bases, documents, search (inclus AVANT knowledge_bases dans main.py),
+│                          analyses (approve, refuse, stop ; spec 012)
 └── schemas/               modèles Pydantic = contrat API (miroir : frontend/src/lib/api.ts) ; models.py : catalogue, règles, ModelRef ;
-                           knowledge_bases.py, documents.py, search.py (Citation, CitationView), agents.py (RagResult, RagFinal)
+                           knowledge_bases.py, documents.py, search.py (Citation, CitationView), agents.py (RagResult, RagFinal),
+                           analyses.py (AnalysisPlan, AnalysisProgress, AnalysisFinal, ApproveRequest)
 migrations/                Alembic (env.py synchrone, rôle forge_owner) : 0001 tables, 0002 RLS + droits + SECURITY DEFINER,
                            0003 règles de modèles (organizations) et conversations.model_id, 0004 bases, membres, documents,
                            ingestion_jobs, chunks, confidential_model_ids, app_claim_ingestion_job, 0005 conversation_knowledge_bases,
                            conversation_messages, checkpoints / checkpoint_blobs / checkpoint_writes, 0006 tables Drive et
                            app_claim_drive_mount, 0007 rôles des titulaires lus par le worker, 0008 mots exacts, 0009 contexte des
-                           vecteurs, 0010 agents configurés, leurs bases, leurs partages et conversations.configured_agent_id
+                           vecteurs, 0010 agents configurés, leurs bases, leurs partages et conversations.configured_agent_id,
+                           0011 analyses et analysis_documents
 tests/
 ├── conftest.py            fixtures pg_owner / pg_app / pg_worker, migrated_db, clean_db, clock, fake_google, world, kb_world,
 │                          member_client(*replies), make_client(*replies) (anonyme), settings_for_tests (TEST_KEYS, les quatre
@@ -82,7 +95,7 @@ tests/
 ├── db/                    isolation (fuite entre organisations, par l'API et par le worker), rôles, migrations, SECURITY DEFINER
 ├── ingestion/             worker, enfant, file, découpage, service d'embeddings ; conftest.py : run_worker_until_idle,
 │                          worker_session, worker_in_background, wait_until
-├── agents/                graphe RAG, prompt, citations
+├── agents/                graphe RAG, prompt, citations ; spec 012 : bench.py (banc sans API), parties et graphe de l'Analyste
 ├── auth/ · api/ · services/
 ├── models/                @pytest.mark.models : vrais Docling, OCR et bge-m3 (test_local_models.py), RUN_MODELS=1
 ├── infra/                 @pytest.mark.infra posé test par test : Docker réel (projet compose forge-smoke), RUN_INFRA=1 ;

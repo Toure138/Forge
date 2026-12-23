@@ -14,6 +14,15 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 - Fins de ligne LF (règle `* text=auto eol=lf`).
 - Vérifications : `pnpm lint`, `pnpm typecheck` et `pnpm test`, tous verts.
 
+## Analyste (spec 012)
+- **États** : chaque demande a un état dans `useAnalysis` (`preparing`, `planned`, `reading`, `finished`, `refused`, `replaced`, `stopped`, `failed`). Le serveur décide seul. Seuls `plan_not_pending` et `conversation_not_found` retirent le plan ; tout autre refus le laisse en attente, avec son message.
+- **Arrêter** : la route d'abord, puis la fermeture du flux. Quitter l'écran ferme le flux, ce qui arrête aussi l'analyse. Un flux terminé sans `final` valide ne montre aucun résultat.
+- **« Non lu »** : jamais de raison, ni dans le texte ni en info-bulle : elle pourrait révéler un droit.
+- **Résultat incomplet** : il est annoncé avant le texte, avec les limites atteintes.
+- **Coût** : `formatMaxCost` arrondit au centime **supérieur**, car le serveur ne dépasse jamais ce maximum.
+- **Focus** : `useArrival` le donne au titre du plan, puis à celui du résultat. Pendant un envoi, un bouton prend `aria-disabled`, pas `disabled`, pour ne pas perdre le focus.
+- **Tests** : données communes dans `src/test/analysis.ts`. Un test qui affiche l'Analyste simule aussi `GET /api/agents/analyst/models`.
+
 ## Style (spec 009, P7)
 - **Couleurs** : seulement les variables de `src/index.css` (`bg-page`, `text-ink`, `text-muted`, `border-line`, `border-edge`, `bg-control`, `text-warn`, `text-danger`, `bg-brand`…). Aucune couleur en dur dans un écran au nouveau style. Chaque variable porte sa valeur claire et sa valeur sombre (`light-dark()`) : pas de préfixe `dark:`.
 - **Couleurs à deux valeurs** : elles restent dans `@theme inline` et s'emploient par une classe ou `@apply`, jamais par `var(--color-…)`. Sinon, `theme-light` et `theme-dark` marchent avec `pnpm dev` mais plus dans la version construite (menu illisible). Aucun test ne le voit : après une modification de `index.css`, regarde aussi la version de `pnpm build`, dans les deux thèmes.
