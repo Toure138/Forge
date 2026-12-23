@@ -147,7 +147,7 @@ export function ModelsPanel({ orgId }: { orgId: string }) {
           <button
             type="submit"
             disabled={!dirty || saving}
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-white disabled:opacity-50"
+            className="rounded-lg bg-action px-4 py-2 text-white disabled:opacity-50"
           >
             Enregistrer
           </button>

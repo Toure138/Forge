@@ -47,7 +47,7 @@ export function LoginPage({ reason }: { reason: VisitorReason }) {
         )}
         <a
           href={LOGIN_URL}
-          className="block rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+          className="block rounded-lg bg-action px-4 py-2 font-medium text-white hover:bg-action-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
         >
           Se connecter avec Google
         </a>

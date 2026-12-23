@@ -329,7 +329,7 @@ function SelfAdditionConfirm({
           type="button"
           disabled={busy}
           onClick={onConfirm}
-          className="rounded bg-indigo-600 px-2 py-1 text-white disabled:opacity-50"
+          className="rounded bg-action px-2 py-1 text-white disabled:opacity-50"
         >
           Confirmer mon ajout
         </button>

@@ -40,7 +40,7 @@ export function LeaveUploadsDialog({ onStay, onLeave }: Props) {
           ref={stay}
           type="button"
           onClick={onStay}
-          className="rounded bg-indigo-600 px-2 py-1 text-white"
+          className="rounded bg-action px-2 py-1 text-white"
         >
           Rester
         </button>

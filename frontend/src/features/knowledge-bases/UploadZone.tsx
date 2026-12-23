@@ -69,7 +69,7 @@ export function UploadZone({ orgId, kbId, onUploaded }: Props) {
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
         className={`space-y-3 rounded-lg border-2 border-dashed p-4 ${
-          over ? 'border-indigo-500 bg-indigo-50' : 'border-slate-300'
+          over ? 'border-action bg-control' : 'border-slate-300'
         }`}
       >
         <p className="text-sm text-slate-600">

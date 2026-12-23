@@ -236,7 +236,7 @@ function LevelSection({
               type="button"
               disabled={busy}
               onClick={() => void onConfirm()}
-              className="rounded bg-indigo-600 px-2 py-1 text-white disabled:opacity-50"
+              className="rounded bg-action px-2 py-1 text-white disabled:opacity-50"
             >
               Confirmer le changement
             </button>

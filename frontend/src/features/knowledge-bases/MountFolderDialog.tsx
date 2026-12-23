@@ -52,7 +52,7 @@ export function MountFolderDialog({ onMount, onClose }: Props) {
         e.stopPropagation()
         onClose()
       }}
-      className="space-y-3 rounded-lg border border-indigo-200 bg-indigo-50/40 p-4 text-sm"
+      className="space-y-3 rounded-lg border border-line bg-control/40 p-4 text-sm"
     >
       <h4
         id={titleId}
@@ -103,7 +103,7 @@ function FolderPicker({
             type="button"
             aria-pressed={place.root === root}
             onClick={() => folders.openRoot(root)}
-            className={`${button} ${place.root === root ? 'border-indigo-600 font-medium text-indigo-700' : ''}`}
+            className={`${button} ${place.root === root ? 'border-action font-semibold text-ink' : ''}`}
           >
             {ROOT_LABELS[root]}
           </button>
@@ -275,7 +275,7 @@ function MountConfirm({
           disabled={submitting}
           aria-describedby={warningId}
           onClick={() => void onConfirm()}
-          className="rounded bg-indigo-600 px-3 py-1.5 text-white disabled:opacity-50"
+          className="rounded bg-action px-3 py-1.5 text-white disabled:opacity-50"
         >
           Brancher ce dossier
         </button>

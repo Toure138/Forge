@@ -15,6 +15,9 @@
   --color-brand: #d92b26;
   --color-brand-hover: #bd231f;
   --color-on-brand: #ffffff;
+  /* The buttons of the screens written before this style (until spec 016), under white text. */
+  --color-action: #2b2b2e;
+  --color-action-hover: #45444b;
   --color-menu: #141415;
   --color-paper-ink: #1d1d1f;
   --color-mark: #f7d5d4;
