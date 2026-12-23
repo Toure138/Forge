@@ -170,8 +170,12 @@ class DocumentAccess:
         )
         return await readable(reader, allowed) if allowed else None
 
-    async def still_citable(self, chunk_ids: Sequence[UUID]) -> set[UUID]:
-        """Of `chunk_ids`, the passages this person may still read."""
+    async def still_citable(
+        self, chunk_ids: Sequence[UUID], *, bounds: CheckBounds | None = None
+    ) -> set[UUID]:
+        """Of `chunk_ids`, the passages this person may still read. `bounds` of the live checks:
+        those of the writing, unless told otherwise (`READING`, before a part of a document)."""
+        bounds = bounds or WRITING
         user_id = self._principal.user_id
 
         async def files(db: RequestDb, reader: DriveReader) -> list[str]:
@@ -182,7 +186,7 @@ class DocumentAccess:
         if uploaded.issuperset(chunk_ids):
             return uploaded
         reader, allowed = await self._allowed(
-            await self._scope(WRITING, CheckBudget()), WRITING, files
+            await self._scope(bounds, CheckBudget()), bounds, files
         )
         async with self._transaction() as db:  # all of them again: Google took its time
             return await search.still_citable(

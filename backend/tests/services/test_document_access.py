@@ -419,6 +419,10 @@ async def test_preparation_and_reading_have_their_own_bounds(
         world.clock.advance(minutes=6)
         fake_drive.fail("delay", operation="files.get", seconds=5.5)
         assert await access.read(documents[0][0], max_characters=EVERYTHING) is None
+        # The same answer is in time for the writing, not before a part of a document.
+        chunks = drive_base.chunks(documents[0][0])
+        assert await access.still_citable(chunks, bounds=document_access.READING) == set()
+        assert await access.still_citable(chunks) == set(chunks)
 
 
 async def test_hidden_file_takes_the_place_of_no_other(
