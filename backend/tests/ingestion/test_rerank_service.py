@@ -77,6 +77,9 @@ async def test_timeout_stops_at_the_running_micro_batch_and_the_service_recovers
                 await client(service).score("concurrent", ["card"])
             with pytest.raises(RerankUnavailable, match="timeout"):
                 await trial
+            # The service counts its own deadline from the reception, a few milliseconds later
+            # than the client, on a clock that ticks every 16 ms on Windows.
+            await anyio.sleep(0.1)
         finally:
             release.set()
         with anyio.fail_after(2):

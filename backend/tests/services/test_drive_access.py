@@ -12,6 +12,7 @@ The real `DriveConnections` of the application, on the fake Google and the fake 
 """
 
 import asyncio
+import inspect
 import logging
 import time
 import uuid
@@ -64,7 +65,7 @@ class Checking:
 
     async def reader(self, person: Person) -> drive_access.Reader:
         reader = await drive_access.open_reader(
-            self.engine, self.drive, principal_of(person), self.world.acme
+            self.engine, self.drive, principal_of(person), self.world.acme, permitted=True
         )
         assert isinstance(reader, drive_access.Reader), reader
         return reader
@@ -150,12 +151,12 @@ async def test_check_uses_the_readers_own_token(drive_world: World, fake_drive: 
 
         # Frank has no connection: Carole's, who holds the mount, is never his.
         frank = await drive_access.open_reader(
-            check.engine, check.drive, principal_of(world.frank), world.acme
+            check.engine, check.drive, principal_of(world.frank), world.acme, permitted=True
         )
         assert frank == "not_connected"
         world.connect_drive(world.frank, status="reconnect_required")
         frank = await drive_access.open_reader(
-            check.engine, check.drive, principal_of(world.frank), world.acme
+            check.engine, check.drive, principal_of(world.frank), world.acme, permitted=True
         )
         assert frank == "reconnect_required"
 
@@ -405,6 +406,7 @@ async def retrieve(
     *,
     bases: Sequence[KnowledgeBase] = (),
     available: bool = True,
+    permitted: bool = True,
 ) -> drive_access.Retrieval:
     world = check.world
     return await drive_access.readable_passages(
@@ -417,6 +419,7 @@ async def retrieve(
         k,
         question=QUESTION,
         drive=check.drive if available else None,
+        permitted=permitted,
         settings=check.settings,
         clock=world.clock,
     )
@@ -551,7 +554,7 @@ async def test_two_searches_of_a_question_share_the_twenty_checks(
         checks = []
         for searches_made in (2, 1):
             scope = await drive_access.drive_scope(
-                check.engine, principal, world.acme, bases, drive=check.drive
+                check.engine, principal, world.acme, bases, drive=check.drive, permitted=True
             )
             for _ in range(searches_made):
                 found = await drive_access.passages_in(
@@ -685,6 +688,7 @@ NOTICES = {
     "indisponible": ("drive_unavailable", "unavailable"),
     "injoignable": ("drive_unreachable", "usable"),
     "aucune": (None, "usable"),
+    "non_permis": ("drive_not_permitted", "not_permitted"),
 }
 
 
@@ -696,20 +700,40 @@ async def test_notice(drive_world: World, fake_drive: FakeDrive, case: str) -> N
     world = drive_world
     ranked = Ranked(world, fake_drive)
     ranked.uploaded(1)
-    if case in ("a_renouveler", "injoignable", "aucune"):
+    if case in ("a_renouveler", "injoignable", "aucune", "non_permis"):
         status = "reconnect_required" if case == "a_renouveler" else "connected"
         world.connect_drive(world.frank, status=status)
     if case == "injoignable":
         world.fake_google.unavailable = True
     fake_drive.clear_requests()
     async with checking(world) as check:
-        found = await retrieve(check, world.frank, 3, available=case != "indisponible")
+        found = await retrieve(
+            check,
+            world.frank,
+            3,
+            available=case != "indisponible",
+            permitted=case != "non_permis",
+        )
 
     notice, connection = NOTICES[case]
     assert (found.notice, found.usage.connection) == (notice, connection)
     assert ranks(found) == [1]
     assert fake_drive.requests == []  # nothing to check: the token only, from the fake Google
     assert (found.reader is None) == (case != "aucune")
+
+
+def test_permission_cannot_be_forgotten() -> None:
+    """Spec 009 (ADR-0012, decision 3): every way to read Drive makes its caller tell whether the
+    person holds `drive:connect` in the active organization; none has a default."""
+    for read in (
+        drive_access.open_reader,
+        drive_access.drive_scope,
+        drive_access.readable_passages,
+        drive_access.FileAccess.reader,
+        drive_access.FileAccess.may_read,
+    ):
+        permitted = inspect.signature(read).parameters["permitted"]
+        assert permitted.default is inspect.Parameter.empty, read.__qualname__
 
 
 async def test_notice_needs_a_base_with_a_mount(drive_world: World, fake_drive: FakeDrive) -> None:
@@ -728,3 +752,5 @@ async def test_notice_needs_a_base_with_a_mount(drive_world: World, fake_drive: 
         found = await retrieve(check, world.frank, 3, bases=[projets])
         assert (found.notice, found.usage.connection) == (None, "usable")
         assert len(found.passages) == 1
+        found = await retrieve(check, world.frank, 3, bases=[projets], permitted=False)
+        assert (found.notice, found.usage.connection) == (None, "not_permitted")

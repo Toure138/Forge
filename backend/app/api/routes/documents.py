@@ -66,6 +66,7 @@ async def _may_open(files: FileAccess, ctx: KbContext, source: documents.DriveSo
         source.file_id,
         source.acl_emails,
         source.acl_uncertain,
+        permitted="drive:connect" in ctx.org.permissions,
     )
 
 

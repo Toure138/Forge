@@ -1,21 +1,21 @@
-"""AC-27 (FR-23), spec 003 AC-12 (FR-13), spec 004 AC-6 (FR-65) and spec 006 AC-56 (FR-55): every
-cell of the role matrix, through the API.
+"""AC-27 (FR-23), spec 003 AC-12 (FR-13), spec 004 AC-6 (FR-65), spec 006 AC-56 (FR-55) and spec 009
+(FR-1): every cell of the role matrix, through the API.
 
-The matrix is the specs' tables (spec 001 FR-23, extended by spec 003 FR-13, spec 004 FR-65 and
-spec 006 FR-55), copied AS IS below (not computed from `app/core/authz.py`): each row is tried by
-one or more API actions, by a user holding each role. ✅ → 2xx, ❌ → 403 `permission_denied`; on a
-knowledge base the actor is not a member of (spec 004), ❌ is the refusal of that base (plan
-« Réponses de refus »): 404 `knowledge_base_not_found` for a Member of the organization (FR-4), 403
-`not_a_knowledge_base_member` for an Owner or an Admin (FR-13), 403 `permission_denied` for a Guest
-(no `knowledge_bases:use` nor `agents:use`).
+The matrix is the specs' tables (spec 001 FR-23, extended by spec 003 FR-13, spec 004 FR-65, spec
+006 FR-55 and the plan of spec 009), copied AS IS below (not computed from `app/core/authz.py`):
+each row is tried by one or more API actions, by a user holding each role. ✅ → 2xx, ❌ → 403
+`permission_denied`; on a knowledge base the actor is not a member of (spec 004), ❌ is the refusal
+of that base (plan « Réponses de refus »): 404 `knowledge_base_not_found` for a Member of the
+organization (FR-4), 403 `not_a_knowledge_base_member` for an Owner or an Admin (FR-13), 403
+`permission_denied` for a Guest (no `knowledge_bases:use` nor `agents:use`).
 
-The world is rebuilt for each case (empty database, then one organization with the acting user,
-one target of each role, one pending invitation of each role, and three knowledge bases owned by
-the target Owner: « Mine », where the actor is a reader, « Other » and « Secret », confidential,
-where the actor is not a member), so no case depends on another. To keep the suite fast (172
-cases), the cases share ONE application, started once for the module, and each world is written in
-a single transaction by `build_case` (local to this file): only the acting user gets a session,
-and the browser switches to it.
+The world is rebuilt for each case (empty database, then one organization with the acting user, one
+target of each role, one pending invitation of each role, and three knowledge bases owned by the
+target Owner: « Mine », where the actor is a reader, « Other » and « Secret », confidential, where
+the actor is not a member), so no case depends on another. To keep the suite fast (some 180 cases),
+the cases share ONE application, started once for the module, and each world is written in a single
+transaction by `build_case` (local to this file): only the acting user gets a session, and the
+browser switches to it.
 """
 
 import uuid
@@ -79,6 +79,15 @@ FR_55_DRIVE = """
   | Connecter son Drive | ✅ | ✅ | ✅ | ❌ |
 """
 
+# specs/009-agents-configures/plan.md, « Permissions d'organisation » (rows added to the matrix).
+AGENTS_009 = """
+  | Action | Propriétaire | Admin | Membre | Invité |
+  |---|:-:|:-:|:-:|:-:|
+  | Utiliser les agents partagés nommément | ✅ | ✅ | ✅ | ✅ |
+  | Créer un agent, en être propriétaire | ✅ | ✅ | ✅ | ❌ |
+  | Vue de gestion, suppression, désignation d'un propriétaire | ✅ | ✅ | ❌ | ❌ |
+"""
+
 ROLES = ("owner", "admin", "member", "guest")  # the table's columns, in order
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
 KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
@@ -102,7 +111,13 @@ def parse_matrix(table: str) -> dict[str, dict[str, bool]]:
     return matrix
 
 
-MATRIX = parse_matrix(FR_23) | parse_matrix(FR_13) | parse_matrix(FR_65) | parse_matrix(FR_55_DRIVE)
+MATRIX = (
+    parse_matrix(FR_23)
+    | parse_matrix(FR_13)
+    | parse_matrix(FR_65)
+    | parse_matrix(FR_55_DRIVE)
+    | parse_matrix(AGENTS_009)
+)
 
 
 @dataclass(frozen=True)
@@ -249,8 +264,8 @@ ACTIONS: dict[str, dict[str, Action]] = {
             "/api/knowledge-bases", json={"name": "Juridique", "level": "standard"}
         ),
         "list_my_knowledge_bases": lambda c, _: c.get("/api/knowledge-bases"),
-        # The actor is a reader of « Mine »: even with that row, a Guest is refused (FR-6, FR-9
-        # never leave one to a Guest; the organization's permission is checked first).
+        # The actor is a reader of « Mine »: even with that row, which a Guest may have since spec
+        # 009, a Guest is refused (the organization's permission is checked first).
         "read_a_base_as_member": base_path("mine"),
     },
     "Utiliser l'agent RAG intégré (sur les bases dont on est membre)": {
@@ -289,6 +304,23 @@ ACTIONS: dict[str, dict[str, Action]] = {
     "Connecter son Drive": {
         "connect_drive": lambda c, _: c.post("/api/drive/authorizations"),
     },
+    # spec 009 (the actions on one agent: `test_configured_agent_access.py`)
+    "Utiliser les agents partagés nommément": {
+        "list_configured_agents": lambda c, _: c.get("/api/configured-agents"),
+    },
+    "Créer un agent, en être propriétaire": {
+        "create_configured_agent": lambda c, case: c.post(
+            "/api/configured-agents",
+            json={
+                "kind": "rag",
+                "name": "Juridique",
+                "knowledge_base_ids": [str(case.bases["mine"])],
+            },
+        ),
+    },
+    "Vue de gestion, suppression, désignation d'un propriétaire": {
+        "list_all_agents": lambda c, _: c.get("/api/configured-agents/administration"),
+    },
 }
 
 # Spec 004: the actions on a knowledge base the actor is not a member of, refused with the answer
@@ -326,9 +358,10 @@ CASES = [
 
 def test_every_row_of_the_matrix_is_tried() -> None:
     assert list(ACTIONS) == list(MATRIX)
-    assert len(MATRIX) == 19  # 9 rows of spec 001, 3 of spec 003, 6 of spec 004, 1 of spec 006
+    # 9 rows of spec 001, 3 of spec 003, 6 of spec 004, 1 of spec 006, 3 of spec 009
+    assert len(MATRIX) == 22
     assert all(ACTIONS[label] for label in MATRIX)
-    assert len(CASES) == len(set(CASES)) == 172  # 43 actions, 4 roles
+    assert len(CASES) == len(set(CASES)) == 184  # 46 actions, 4 roles
     assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE
 
 

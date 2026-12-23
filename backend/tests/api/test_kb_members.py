@@ -25,6 +25,7 @@ from app.core.authz import (
 )
 from app.core.errors import ApiError
 from app.services import knowledge_bases
+from tests.api.test_configured_agents import race
 from tests.conftest import RequestDbFactory, settings_for_tests
 from tests.factories import KnowledgeBase, Person, World
 
@@ -150,27 +151,16 @@ def test_unchanged_role_is_not_audited(kb_world: World) -> None:
     assert world.audit(world.acme) == before
 
 
-def test_guest_cannot_be_added(kb_world: World) -> None:
-    """AC-2 (FR-6): Carole cannot add Dave, Guest of Acme: refused, and Dave is not a member."""
-    world = kb_world
-    carole = world.client_as(world.carole, world.acme)
-    response = carole.post(
-        f"/api/knowledge-bases/{world.contrats.id}/members",
-        json={"email": world.dave.email, "role": "reader"},
-    )
-    assert (response.status_code, response.json()) == (422, NOT_ELIGIBLE)
-    assert world.dave.id not in members_of(world, world.acme, world.contrats.id)
-
-
 def test_other_org_and_unknown_get_same_refusal(kb_world: World) -> None:
-    """AC-13 (FR-6): Gina (Globex), an unknown address and Dave (Guest) get exactly the same
-    answer (status, headers, body), and none of them becomes a member."""
+    """AC-13 (FR-6): Gina (Globex), an unknown address and Dave, a Guest, who may only be a Reader
+    (spec 009, `test_configured_agent_guests.py`), get exactly the same answer (status, headers,
+    body), and none of them becomes a member."""
     world = kb_world
     carole = world.client_as(world.carole, world.acme)
     path = f"/api/knowledge-bases/{world.contrats.id}/members"
 
     answers = [
-        carole.post(path, json={"email": email, "role": "reader"})
+        carole.post(path, json={"email": email, "role": "editor"})
         for email in (world.gina.email, "personne@inconnu.example", world.dave.email)
     ]
 
@@ -251,39 +241,31 @@ def test_already_a_member_conflict(kb_world: World) -> None:
     assert world.audit(world.acme) == before
 
 
-def test_person_leaving_while_being_added_is_not_eligible(
-    kb_world: World, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("moment", ["before", "after"])
+def test_person_leaving_while_being_added(
+    kb_world: World, monkeypatch: pytest.MonkeyPatch, moment: str
 ) -> None:
-    """Race « add a base member / leave the organization » (found in T026): Bob is found eligible,
-    then his departure from Acme commits before the base membership is written. The insert then
-    meets the foreign key to `memberships`: the answer is the 422 of any person who is not
-    eligible (same body), never a 500; nothing is written nor audited."""
+    """Race « add a base member / leave the organization » (found in T026; spec 009, « Verrous »):
+    Bob is removed from Acme while Carole adds him. Removed first, he is not eligible; removed
+    afterwards, his removal waits for the addition, then takes the base membership away: neither
+    fails, and nothing is left behind."""
     world = kb_world
-    before = world.audit(world.acme)
-    real_find_eligible = knowledge_bases.find_eligible
+    carole, alice = (world.client_as(person, world.acme) for person in (world.carole, world.alice))
+    removal = f"/api/organization/members/{world.bob.id}"
+    reads = (knowledge_bases, "_lock_assignable_roles")
+    finish = race(monkeypatch, moment, lambda: alice.delete(removal), reads=reads)
 
-    async def find_then_departure_commits(*args: Any, **kwargs: Any) -> uuid.UUID | None:
-        found = await real_find_eligible(*args, **kwargs)
-        assert found == world.bob.id
-        world.execute(  # another connection: the departure, committed meanwhile
-            world.acme,
-            "DELETE FROM memberships WHERE organization_id = %s AND user_id = %s",
-            world.acme,
-            world.bob.id,
-        )
-        return found
-
-    monkeypatch.setattr(knowledge_bases, "find_eligible", find_then_departure_commits)
-    carole = world.client_as(world.carole, world.acme)
-
-    response = carole.post(
+    added = carole.post(
         f"/api/knowledge-bases/{world.contrats.id}/members",
         json={"email": world.bob.email, "role": "reader"},
     )
 
-    assert (response.status_code, response.json()) == (422, NOT_ELIGIBLE)
+    assert finish().status_code == 204
+    if moment == "before":
+        assert (added.status_code, added.json()) == (422, NOT_ELIGIBLE)
+    else:
+        assert added.status_code == 201
     assert set(members_of(world, world.acme, world.contrats.id)) == {world.carole.id, world.eve.id}
-    assert world.audit(world.acme) == before
 
 
 @pytest.mark.parametrize("method", ["PUT", "DELETE"])
@@ -382,12 +364,16 @@ async def test_eligibility_filters_the_organization_explicitly(
     async with request_db_factory() as db:
         await db.set_user(world.carole.id, world.carole.email)
         await db.set_organization(world.acme)
-        found = await knowledge_bases.find_eligible(db, world.acme, world.eve.email)
-        crossed = await knowledge_bases.find_eligible(db, world.globex, world.eve.email)
-        guest = await knowledge_bases.find_eligible(db, world.acme, world.dave.email)
+        editor, reader = KnowledgeBaseRole.EDITOR, KnowledgeBaseRole.READER
+        found = await knowledge_bases.find_eligible(db, world.acme, world.eve.email, editor)
+        crossed = await knowledge_bases.find_eligible(db, world.globex, world.eve.email, reader)
+        guest = [
+            await knowledge_bases.find_eligible(db, world.acme, world.dave.email, role)
+            for role in KnowledgeBaseRole
+        ]
     assert found == world.eve.id
     assert crossed is None
-    assert guest is None
+    assert guest == [None, None, world.dave.id]  # owner, editor, reader
 
 
 def kb_context(person: Person, kb: KnowledgeBase, role: KnowledgeBaseRole) -> KbContext:

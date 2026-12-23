@@ -17,6 +17,10 @@ away every base membership of the person in the organization, in the SAME transa
 (`knowledge_bases.revoke_all_memberships`, called before the organization membership is written):
 an error after it undoes everything. The same call suspends the Drive mounts the person holds
 (spec 006, FR-17).
+
+Spec 009 (FR-19): the same operations, for a role without `configured_agents:create`, take away the
+agent shares the person received and leave their agents « ownerless »
+(`configured_agents.release_person`), in the same transaction too.
 """
 
 from collections.abc import Set
@@ -32,7 +36,7 @@ from app.core.config import Settings
 from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
-from app.services import audit, knowledge_bases
+from app.services import audit, configured_agents, knowledge_bases
 
 
 def last_owner() -> ApiError:
@@ -112,6 +116,7 @@ async def leave(db: RequestDb, *, settings: Settings, now: datetime) -> None:
             details={"role": me.role.value, "reason": "last_owner"},
         )
     await knowledge_bases.revoke_all_memberships(db, me.user_id, now, settings=settings)
+    await configured_agents.release_person(db, me.user_id, reason="left_organization", now=now)
     await _delete(db, me.user_id)
     await audit.record(
         db,
@@ -211,6 +216,8 @@ async def change_role(
             )
         if "knowledge_bases:use" not in permissions_for(role):
             await knowledge_bases.revoke_all_memberships(db, user_id, now, settings=settings)
+        if "configured_agents:create" not in permissions_for(role):
+            await configured_agents.release_person(db, user_id, reason="role_changed", now=now)
         m = tables.memberships
         await db.connection.execute(
             update(m)
@@ -264,6 +271,7 @@ async def remove(
             details={"role": target.role.value, "reason": "last_owner"},
         )
     await knowledge_bases.revoke_all_memberships(db, user_id, now, settings=settings)
+    await configured_agents.release_person(db, user_id, reason="left_organization", now=now)
     await _delete(db, user_id)
     await audit.record(
         db,

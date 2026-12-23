@@ -414,22 +414,23 @@ def test_citation_cannot_probe_unprovided_passage(kb_world: World) -> None:
     )
 
 
-def test_guest_cannot_open_citation(kb_world: World) -> None:
-    """FR-31 (constitution X): opening a citation needs `agents:use`: Dave, Guest of Acme, is
-    refused (403 `permission_denied`, journaled) whatever the ids."""
+def test_guest_cannot_open_citation_of_someone_else(kb_world: World) -> None:
+    """FR-31, spec 009 FR-15: a Guest may open the citations of their own answers only. Dave,
+    even a Reader of the base, gets for Eve's citation the 404 of an unknown one."""
     world = kb_world
+    document = world.indexed_document(world.contrats, ["Pénalité Tlaloc de retard."])
+    world.add_kb_member(world.contrats, world.dave, "reader")
+    models = FakeModels(by_model={CLAUDE: [cited(document.chunks[0], "Pénalité")]})
+    eve = world.client_as(world.eve, world.acme, models=models)
+    conversation_id, message_id, _ = answered(rag_run(eve, [world.contrats]))
     dave = world.client_as(world.dave, world.acme)
 
-    response = open_citation(dave, uuid.uuid4(), uuid.uuid4(), 1)
+    theirs = open_citation(dave, conversation_id, message_id, 1)
+    unknown = open_citation(dave, uuid.uuid4(), uuid.uuid4(), 1)
 
-    assert response.status_code == 403, response.text
-    assert response.json() == {"code": "permission_denied", "message": "Permission denied."}
-    last = world.audit(world.acme)[-1]
-    assert (last["actor_user_id"], last["action"], last["details"]) == (
-        world.dave.id,
-        "permission.denied",
-        {"permission": "agents:use"},
-    )
+    assert open_citation(eve, conversation_id, message_id, 1).status_code == 200
+    assert (theirs.status_code, theirs.json()["code"]) == (404, "conversation_not_found")
+    assert snapshot(theirs) == snapshot(unknown)
 
 
 # --- T052: `assistant` persisted by `AsyncPostgresSaver`, conversations survive a restart ---

@@ -35,6 +35,9 @@ ADMIN_PERMISSIONS = sorted(
         "knowledge_bases:use",
         "knowledge_bases:administer",
         "drive:connect",  # spec 006 (P15, FR-55)
+        "configured_agents:use",  # spec 009
+        "configured_agents:create",
+        "configured_agents:administer",
     ]
 )
 MEMBER_PERMISSIONS = sorted(
@@ -44,6 +47,8 @@ MEMBER_PERMISSIONS = sorted(
         "agents:use",
         "knowledge_bases:use",
         "drive:connect",
+        "configured_agents:use",
+        "configured_agents:create",
     ]
 )
 OWNER_PERMISSIONS = [

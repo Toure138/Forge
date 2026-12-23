@@ -34,6 +34,10 @@ ORG_PERMISSIONS = {
     "knowledge_bases:administer",
     # spec 006 (plan P15, FR-1, FR-55)
     "drive:connect",
+    # spec 009 (plan, « Permissions d'organisation »)
+    "configured_agents:use",
+    "configured_agents:create",
+    "configured_agents:administer",
 }
 USER_PERMISSIONS = {
     "session:read",
@@ -48,18 +52,25 @@ USER_PERMISSIONS = {
 # Permissions inside a knowledge base (spec 004, plan « Permissions de base (FR-5) »).
 KB_PERMISSIONS = {"kb:read", "kb:write", "kb:manage"}
 
+# Actions on a configured agent (spec 009, plan « Actions sur un agent »).
+AGENT_ACTIONS = {"agent:run", "agent:manage", "agent:delete", "agent:assign_owner"}
+
 # Plan, « Rôles → permissions » (spec 001), extended by the plan of spec 003 (« Autorisation »):
 # `models:read` and `models:manage` for Owner and Admin only; `agents:use` unchanged. Spec 004
 # (FR-65): `knowledge_bases:use` for Owner, Admin and Member; `knowledge_bases:administer` for
-# Owner and Admin. Spec 006 (P15, FR-55): `drive:connect` for Owner, Admin and Member.
+# Owner and Admin. Spec 006 (P15, FR-55): `drive:connect` for Owner, Admin and Member. Spec 009:
+# `configured_agents:use` for everyone, the only thing a Guest may use; `:create` for Owner, Admin
+# and Member; `:administer` for Owner and Admin.
 EXPECTED_ROLE_PERMISSIONS = {
-    "guest": {"organization:read", "organization:leave"},
+    "guest": {"organization:read", "organization:leave", "configured_agents:use"},
     "member": {
         "organization:read",
         "organization:leave",
         "agents:use",
         "knowledge_bases:use",
         "drive:connect",
+        "configured_agents:use",
+        "configured_agents:create",
     },
     "admin": {
         "organization:read",
@@ -73,6 +84,9 @@ EXPECTED_ROLE_PERMISSIONS = {
         "knowledge_bases:use",
         "knowledge_bases:administer",
         "drive:connect",
+        "configured_agents:use",
+        "configured_agents:create",
+        "configured_agents:administer",
     },
     "owner": ORG_PERMISSIONS,
 }
@@ -141,7 +155,10 @@ def test_no_permission_spans_organizations() -> None:
     assert set(authz.ORGANIZATION_PERMISSIONS) == ORG_PERMISSIONS
     assert set(authz.USER_PERMISSIONS) == USER_PERMISSIONS
     assert set(authz.KNOWLEDGE_BASE_PERMISSIONS) == KB_PERMISSIONS
-    assert set(authz.ALL_PERMISSIONS) == ORG_PERMISSIONS | USER_PERMISSIONS | KB_PERMISSIONS
+    assert set(authz.AGENT_ACTIONS) == AGENT_ACTIONS
+    assert set(authz.ALL_PERMISSIONS) == (
+        ORG_PERMISSIONS | USER_PERMISSIONS | KB_PERMISSIONS | AGENT_ACTIONS
+    )
     # Organization permissions are only ever obtained through a membership (a role)...
     granted_by_roles = set().union(*authz.ROLE_PERMISSIONS.values())
     assert granted_by_roles == ORG_PERMISSIONS
@@ -151,6 +168,8 @@ def test_no_permission_spans_organizations() -> None:
     # ...and what any signed-in user gets reads or writes no organization's data.
     assert not set(authz.USER_PERMISSIONS) & ORG_PERMISSIONS
     assert not KB_PERMISSIONS & (ORG_PERMISSIONS | USER_PERMISSIONS)
+    # ...and the actions on an agent only through `agent_actions`, never through a role.
+    assert not AGENT_ACTIONS & (ORG_PERMISSIONS | USER_PERMISSIONS | KB_PERMISSIONS)
     for perm in authz.ALL_PERMISSIONS:
         assert not {"*", "all", "any", "platform", "superadmin"} & set(perm.split(":"))
 
@@ -270,6 +289,91 @@ def test_can_manage_kb_member(
         )
         is allowed
     )
+
+
+# Plan of spec 009, « Actions sur un agent » (FR-5, FR-6, FR-16, AC-4): what each person may do,
+# by the way the agent reaches them. Copied, not computed from `authz.py`.
+AGENT_PERMISSIONS = {
+    "member": {"agents:use", "configured_agents:use", "configured_agents:create"},
+    "admin": {
+        "agents:use",
+        "configured_agents:use",
+        "configured_agents:create",
+        "configured_agents:administer",
+    },
+    "guest": {"configured_agents:use"},
+    # Permissions taken one by one: none stands for another.
+    "without_any": set[str](),
+    "without_agents_use": {"configured_agents:use", "configured_agents:create"},
+    "without_configured_use": {"agents:use", "configured_agents:create"},
+    "without_create": {"agents:use", "configured_agents:use"},
+}
+NOTHING = set[str]()
+RUN = {"agent:run"}
+OWNS = {"agent:run", "agent:manage", "agent:delete"}
+MANAGES = {"agent:delete", "agent:assign_owner"}
+# Actions of someone who does not own the agent: (private, by name, organization, both).
+NON_OWNER_ACTIONS = {
+    "member": (NOTHING, RUN, RUN, RUN),
+    "admin": (MANAGES, MANAGES | RUN, MANAGES | RUN, MANAGES | RUN),
+    "guest": (NOTHING, RUN, NOTHING, RUN),
+    "without_any": (NOTHING, NOTHING, NOTHING, NOTHING),
+    "without_agents_use": (NOTHING, RUN, NOTHING, RUN),
+    "without_configured_use": (NOTHING, NOTHING, RUN, RUN),
+    "without_create": (NOTHING, RUN, RUN, RUN),
+}
+# Actions of its owner, the same whatever the shares. Without `configured_agents:create`, no
+# reading of the instructions nor any change (a state that `release_person` prevents).
+OWNER_ACTIONS = {
+    "member": OWNS,
+    "admin": OWNS | MANAGES,
+    "guest": {"agent:run", "agent:delete"},
+    "without_any": {"agent:run", "agent:delete"},
+    "without_agents_use": OWNS,
+    "without_configured_use": OWNS,
+    "without_create": {"agent:run", "agent:delete"},
+}
+SHARES = ((False, False), (True, False), (False, True), (True, True))  # (by name, organization)
+
+
+@pytest.mark.parametrize("person", sorted(AGENT_PERMISSIONS))
+def test_agent_actions(person: str) -> None:
+    """AC-4 (spec 009): every combination of ownership, sharing and permissions. An agent shared
+    with the organization needs `agents:use`: a Guest must be named (FR-6). Administering gives
+    neither the reading nor the use of an agent (FR-16)."""
+    for (by_name, organization), expected in zip(SHARES, NON_OWNER_ACTIONS[person], strict=True):
+        for is_owner, actions in ((False, expected), (True, OWNER_ACTIONS[person])):
+            assert (
+                authz.agent_actions(
+                    AGENT_PERMISSIONS[person],
+                    is_owner=is_owner,
+                    shared_by_name=by_name,
+                    shared_with_organization=organization,
+                )
+                == actions
+            ), (is_owner, by_name, organization)
+    if person in ("member", "admin", "guest"):  # the permissions above are the role's own
+        held = {
+            p
+            for p in authz.permissions_for(Role(person))
+            if p == "agents:use" or p.startswith("configured_agents:")
+        }
+        assert held == AGENT_PERMISSIONS[person]
+
+
+@pytest.mark.parametrize(
+    ("permissions", "expected"),
+    [
+        ({"knowledge_bases:use", "configured_agents:use"}, {"owner", "editor", "reader"}),
+        ({"knowledge_bases:use"}, {"owner", "editor", "reader"}),
+        ({"configured_agents:use"}, {"reader"}),
+        ({"agents:use", "organization:read"}, set()),
+    ],
+    ids=["member", "bases_only", "guest", "neither"],
+)
+def test_assignable_kb_roles(permissions: set[str], expected: set[str]) -> None:
+    """Spec 009 (plan « Devenir Lecteur »): a Guest may only be a Reader of a base."""
+    assert {role.value for role in authz.assignable_kb_roles(permissions)} == expected
 
 
 def test_can_manage_kb_member_needs_a_role_to_add_or_change() -> None:

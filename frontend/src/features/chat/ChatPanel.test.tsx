@@ -15,9 +15,11 @@ import {
   messageFor,
   partialAccessMessage,
 } from '../../lib/errors'
-import { type Handler, apiError, callsTo, json, mockFetch, sse } from '../../test/fetch'
+import { type Handler, apiError, calls, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import {
+  AGENT_JURIDIQUE,
   GEMINI_MODEL,
+  GUEST_PERMISSIONS,
   KB_CONTRATS,
   KB_RH,
   OPUS_MODEL,
@@ -919,8 +921,8 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
     await screen.findByRole('combobox', { name: 'Agent' })
 
-    expect(agentOptions()).toEqual(['assistant'])
-    expect(screen.queryByRole('option', { name: 'rag' })).not.toBeInTheDocument()
+    expect(agentOptions()).toEqual(['Assistant'])
+    expect(screen.queryByRole('option', { name: 'Documents' })).not.toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Bases de la conversation' })).not.toBeInTheDocument()
     expect(callsTo(spy, KB_LIST)).toHaveLength(0)
     expect(callsTo(spy, RAG_MODELS)).toHaveLength(0)
@@ -931,7 +933,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     render(<ChatPanel orgId={ORG} permissions={ALICE} />)
     await screen.findByRole('combobox', { name: 'Agent' })
 
-    expect(agentOptions()).toEqual(['assistant', 'rag'])
+    expect(agentOptions()).toEqual(['Assistant', 'Documents'])
     expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('assistant')
   })
 
@@ -947,11 +949,11 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
 
     rerender(<ChatPanel orgId={ORG} permissions={MEMBER} />)
 
-    expect(agentOptions()).toEqual(['assistant'])
+    expect(agentOptions()).toEqual(['Assistant'])
     expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('assistant')
     expect(screen.queryByText(/Le préavis est de 3 mois/)).not.toBeInTheDocument()
     expect(screen.queryByText('Bases : RH')).not.toBeInTheDocument()
-    expect(screen.getByText("Envoie un message à l'agent « assistant ».")).toBeInTheDocument()
+    expect(screen.getByText("Envoyez un message à l'agent « Assistant ».")).toBeInTheDocument()
     expect(callsTo(spy, RAG_STREAM)).toHaveLength(1)
   })
 
@@ -1012,6 +1014,55 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     await userEvent.click(screen.getByRole('button', { name: /^\[1\] Politique-conges\.pdf/ }))
     expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
     expect(marker).toHaveFocus()
+  })
+})
+
+describe('ChatPanel — une seule citation ouverte (spec 009)', () => {
+  it("ouvrir une citation ferme celle d'une autre réponse, le focus revient au bon marqueur", async () => {
+    // On a large screen, both would lie at the same place, the hidden one still in the tab order.
+    const second = '1c9d2f5e-3c1a-4d7e-9f00-1a2b3c4d5e70'
+    const of = (id: string) => sse(ragMetadata + STEPS + final({ message_id: id }) + DONE)
+    ragBackend({
+      [RAG_STREAM]: [of(MSG_ID), of(second)],
+      [citationRoute(1)]: json({ status: 'available', citation: CITATION_1 }),
+      [citationRoute(1).replace(MSG_ID, second)]: json({
+        status: 'available',
+        citation: { ...CITATION_1, text: 'Passage de la seconde réponse.' },
+      }),
+    })
+    await openRag()
+    await chooseBase('RH')
+    await screen.findByText('Qwen3 1.7B (local)')
+    await send('Quel préavis ?')
+    await screen.findByRole('button', { name: 'Ouvrir la citation 1' })
+    await send('Et pour un cadre ?')
+    await vi.waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Ouvrir la citation 1' })).toHaveLength(2),
+    )
+    const [first, last] = screen.getAllByRole('button', { name: 'Ouvrir la citation 1' })
+    const opened = () => screen.getAllByRole('region', { name: 'Citation 1' })
+
+    await userEvent.click(first)
+    await screen.findByText(CITATION_1.text)
+    await userEvent.click(last)
+
+    expect(await screen.findByText('Passage de la seconde réponse.')).toBeInTheDocument()
+    expect(opened()).toHaveLength(1)
+    expect(screen.queryByText(CITATION_1.text)).not.toBeInTheDocument()
+    expect(within(opened()[0]).getByText('Citation 1')).toHaveFocus()
+    const buttons = screen.getAllByRole('button', { name: /^\[1\] Politique-conges\.pdf/ })
+    expect(buttons.map((b) => b.getAttribute('aria-expanded'))).toEqual(['false', 'true'])
+
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    expect(last).toHaveFocus()
+
+    // From the first answer again: asked again, alone, and closed back to its own marker.
+    await userEvent.click(first)
+    expect(await screen.findByText(CITATION_1.text)).toBeInTheDocument()
+    expect(opened()).toHaveLength(1)
+    await userEvent.keyboard('{Escape}')
+    expect(first).toHaveFocus()
   })
 })
 
@@ -1090,5 +1141,61 @@ describe('ChatPanel — documents Drive (spec 006)', () => {
     }
     expect(screens[0]).toBe(screens[1])
     expect(screens[0]).not.toMatch(/drive|exclu|masqu|écart|laissé/i)
+  })
+})
+
+describe('ChatPanel — Invité (spec 009)', () => {
+  const agent = `/api/configured-agents/${AGENT_JURIDIQUE.id}`
+  const MINE = 'GET /api/configured-agents'
+
+  it('guest sees shared agents only', async () => {
+    // AC-14, AC-15, AC-16: Dave, Reader of « Contrats », whose mounted folder is not for him.
+    const spy = mockFetch({
+      [MINE]: json([AGENT_JURIDIQUE]),
+      [`GET ${agent}/models`]: json(USABLE_DEFAULT_ONLY),
+      [`POST ${agent}/stream`]: sse(
+        metadata() +
+          ev('notice', { code: 'drive_excluded', reason: 'drive_not_permitted' }) +
+          STEPS +
+          final() +
+          DONE,
+      ),
+      [citationRoute(1)]: json({ status: 'available', citation: CITATION_1 }),
+    })
+    render(
+      <OpenMyDriveProvider value={vi.fn()}>
+        <ChatPanel orgId={ORG} permissions={GUEST_PERMISSIONS} />
+      </OpenMyDriveProvider>,
+    )
+
+    // The only agent shared with him is open; no agent of Forge is offered.
+    expect(await screen.findByRole('combobox', { name: 'Agent' })).toHaveValue(AGENT_JURIDIQUE.id)
+    expect(
+      screen.getAllByRole('option').map((o) => o.textContent),
+    ).toEqual(['Juridique · Alice'])
+    expect(screen.queryByRole('group', { name: 'Agents intégrés' })).not.toBeInTheDocument()
+    await send('Quel préavis ?')
+
+    // The Drive notice, without a way to connect: it would change nothing.
+    expect(await screen.findByText(DRIVE_NOTICE_MESSAGES.drive_not_permitted)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ouvrir Mon Drive' })).not.toBeInTheDocument()
+    // The passage cited, without its original.
+    await userEvent.click(await screen.findByRole('button', { name: 'Ouvrir la citation 1' }))
+    expect(await screen.findByText(CITATION_1.text)).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: "Télécharger l'original" }),
+    ).not.toBeInTheDocument()
+
+    const paths = calls(spy).map((c) => c.path)
+    expect(paths.filter((p) => /^\/api\/(agents|knowledge-bases|drive)/.test(p))).toEqual([])
+  })
+
+  it("sans agent partagé : le message, sans aucun appel de plus", async () => {
+    const spy = mockFetch({ [MINE]: json([]) })
+    render(<ChatPanel orgId={ORG} permissions={GUEST_PERMISSIONS} />)
+
+    expect(await screen.findByText(NO_AGENT)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Message')).not.toBeInTheDocument()
+    expect(calls(spy).map((c) => c.path)).toEqual(['/api/configured-agents'])
   })
 })

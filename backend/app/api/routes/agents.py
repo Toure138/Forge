@@ -75,6 +75,13 @@ message; the client only gets a generic message, never the exception's text. A p
 for `invoke`, an `error` event with `code: "model_unavailable"` for `stream`, logged without the
 exception's text. Any other exception is an agent error: 500 `agent_error`, or
 `code: "agent_error"`.
+
+Spec 009, the configured agents (`configured_router`; ADR-0012): the same graph, preparation and
+events as `rag`, on an agent let in by `require_agent("agent:run")` and read again at each message.
+GET  /configured-agents/{agent_id}/models -> the models usable by this person with this agent
+POST /configured-agents/{agent_id}/stream -> the events of the RAG agent
+The bases come from the agent, never from the request (`_prepare_configured`): the rights are those
+of the person who asks. The journals name the agent by its id.
 """
 
 import json
@@ -99,12 +106,21 @@ from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext
 from app.agents.registry import AgentRegistry, AgentSpec
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.api.routes.models import catalog_model
-from app.core.authz import OrgContext, require
+from app.core.authz import (
+    AgentContext,
+    KbContext,
+    OrgContext,
+    agent_not_found,
+    require,
+    require_agent,
+)
 from app.core.clock import Clock
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.core.llm import Catalog, ModelEntry, ProviderErrorCategory, classify_provider_error
+from app.core.security_log import without_texts
 from app.db.context import RequestDb, RequestDbDep, organization_transaction
+from app.db.tables import CONFIGURED_AGENT_NAME
 from app.ingestion.embedder import Embedder
 from app.schemas.agents import (
     AgentInfo,
@@ -115,19 +131,23 @@ from app.schemas.agents import (
     RunResponse,
 )
 from app.schemas.audit import AuditDetailValue
+from app.schemas.configured_agents import ConfiguredRunRequest
 from app.schemas.models import ModelRef, UsableModels
 from app.schemas.search import MAX_SEARCH_KNOWLEDGE_BASES, SearchQuery
 from app.services import (
     audit,
+    configured_agents,
     conversations,
     drive_access,
     knowledge_bases,
     model_gateway,
     search,
 )
+from app.services.configured_agents import RunConfiguration
 from app.services.drive_access import DriveScope, Retrieval
 from app.services.model_gateway import (
     ModelRefusal,
+    ModelRules,
     RagRunUsage,
     RefusalCode,
     RunMode,
@@ -135,6 +155,8 @@ from app.services.model_gateway import (
 )
 
 router = APIRouter(prefix="/agents", tags=["agents"])
+# Spec 009: the routes that run a configured agent are here, next to the only calls of `decide`.
+configured_router = APIRouter(prefix="/configured-agents", tags=["configured-agents"])
 logger = logging.getLogger("forge.agents")
 
 AGENT_ERROR_MESSAGE = "The agent encountered an error."
@@ -181,16 +203,17 @@ REFUSALS: dict[RefusalCode, tuple[int, str]] = {
         "No model is permitted for confidential knowledge bases in your organization. Contact an "
         "administrator.",
     ),
+    # Spec 009 (FR-13): never replaced by the organization's default.
+    "agent_default_model_unavailable": (
+        409,
+        "The default model of this agent cannot be used here. Choose another model.",
+    ),
 }
 
 
 def _registry(request: Request) -> AgentRegistry:
     registry: AgentRegistry = request.app.state.registry
     return registry
-
-
-def agent_not_found() -> ApiError:
-    return ApiError(404, "agent_not_found", "Agent not found.")
 
 
 def _agent_spec(request: Request, name: str) -> AgentSpec:
@@ -210,6 +233,31 @@ def model_ref(entry: ModelEntry) -> ModelRef:
 
 
 AgentsUse = Annotated[OrgContext, require("agents:use")]
+
+
+@dataclass(frozen=True)
+class RunAgent:
+    """The agent of a run: `name`, its graph in the registry, and for a configured agent (spec
+    009) its configuration, read for this message."""
+
+    name: str
+    configured: RunConfiguration | None = None
+
+    @property
+    def target_id(self) -> str:
+        """What the audit log and `forge.agents` call it: a configured agent by its id only."""
+        return self.name if self.configured is None else str(self.configured.agent_id)
+
+    @property
+    def configured_kind(self) -> str | None:
+        return None if self.configured is None else self.configured.kind
+
+    @property
+    def conversation_key(self) -> tuple[str, UUID | None]:
+        """What its conversations carry (`conversations.find`): (agent name, configured agent)."""
+        if self.configured is None:
+            return self.name, None
+        return CONFIGURED_AGENT_NAME, self.configured.agent_id
 
 
 def max_knowledge_bases(settings: Settings) -> int:
@@ -248,6 +296,15 @@ def no_readable_knowledge_base() -> ApiError:
     )
 
 
+def no_readable_agent_knowledge_base() -> ApiError:
+    """Spec 009 (FR-11): neither the bases nor their number; the list names the agent's owner."""
+    return ApiError(
+        409,
+        "no_readable_agent_knowledge_base",
+        "You cannot read any knowledge base of this agent. Contact its owner.",
+    )
+
+
 @dataclass(frozen=True)
 class KnowledgeBaseScope:
     """The bases of a RAG request that the user can read (those searched), whether one is
@@ -262,6 +319,14 @@ class KnowledgeBaseScope:
     def partial_access(self) -> PartialAccess | None:
         readable = len(self.knowledge_base_ids)
         return PartialAccess(readable=readable, total=self.total) if readable < self.total else None
+
+
+def _readable_scope(readable: list[KbContext], total: int) -> KnowledgeBaseScope:
+    return KnowledgeBaseScope(
+        [base.knowledge_base_id for base in readable],
+        knowledge_bases.confidential_scope(readable),
+        total=total,
+    )
 
 
 def _check_knowledge_base_ids(knowledge_base_ids: list[UUID] | None, settings: Settings) -> None:
@@ -306,7 +371,7 @@ async def _knowledge_base_scope(
 
 
 def _report_failure(
-    ctx: OrgContext, name: str, mode: RunMode, entry: ModelEntry, exc: Exception
+    ctx: OrgContext, agent: RunAgent, mode: RunMode, entry: ModelEntry, exc: Exception
 ) -> ProviderErrorCategory | None:
     """Log the failure being handled on `forge.agents`, with who, where and which model; never
     the user's message (constitution VIII). Returns the provider error category, None for an
@@ -314,9 +379,10 @@ def _report_failure(
 
     A provider failure (FR-26, R11) is logged at ERROR WITHOUT the exception (no `exc_info`): its
     text may hold a provider detail or a key; only its category and class name are logged. Any
-    other exception is an agent error, logged with its traceback (server side only)."""
+    other exception is an agent error, logged with its traceback (server side only),
+    without the texts of the exceptions, which may quote a content (spec 009, FR-22)."""
     fields = {
-        "agent": name,
+        "agent": agent.target_id,
         "mode": mode,
         "organization_id": str(ctx.organization_id),
         "user_id": str(ctx.principal.user_id),
@@ -325,9 +391,10 @@ def _report_failure(
     }
     category = classify_provider_error(exc)
     if category is None:
-        logger.exception(
+        logger.error(
             "agent_error %s",
             " ".join(f"{key}={value}" for key, value in fields.items()),
+            exc_info=without_texts(exc),
             extra={"agent_error": fields},
         )
         return None
@@ -372,8 +439,28 @@ async def list_agent_models(
     in a confidential scope, those left out by confidentiality alone are listed too."""
     spec = _agent_spec(request, name)
     scope = await _knowledge_base_scope(db, ctx, spec, knowledge_base_ids, settings, clock.now())
-    confidential = scope is not None and scope.confidential
     rules = await model_gateway.read_rules(db)
+    return _usable_models(
+        rules,
+        catalog,
+        settings,
+        spec,
+        confidential=scope is not None and scope.confidential,
+        default_model_id=rules.default_model_id,
+    )
+
+
+def _usable_models(
+    rules: ModelRules,
+    catalog: Catalog,
+    settings: Settings,
+    spec: AgentSpec,
+    *,
+    confidential: bool,
+    default_model_id: str,
+) -> UsableModels:
+    """The models usable in a scope; `default_model_id`, the one a run without a choice would use,
+    is null when it is not one of them (no other takes its place)."""
     required = spec.required_capabilities
     entries = model_gateway.usable_models(
         rules, catalog, settings, required, confidential=confidential
@@ -386,9 +473,40 @@ async def list_agent_models(
     usable_ids = {entry.id for entry in entries}
     return UsableModels(
         models=[catalog_model(entry, settings) for entry in entries],
-        default_model_id=rules.default_model_id if rules.default_model_id in usable_ids else None,
+        default_model_id=default_model_id if default_model_id in usable_ids else None,
         confidential_scope=confidential,
         not_permitted_for_confidential=[catalog_model(entry, settings) for entry in left_out],
+    )
+
+
+AgentRun = Annotated[AgentContext, require_agent("agent:run")]
+
+
+@configured_router.get(
+    "/{agent_id}/models", name="list_configured_agent_models", response_model=UsableModels
+)
+async def list_configured_agent_models(
+    ctx: AgentRun,
+    db: RequestDbDep,
+    catalog: CatalogDep,
+    settings: SettingsDep,
+    request: Request,
+) -> UsableModels:
+    """Spec 009 (FR-13): the usable models for a NEW conversation of this person with this agent,
+    in the scope of the bases they can read now, never the owner's. Preselected: the agent's
+    default, else the organization's."""
+    agent = await configured_agents.run_configuration(db, ctx.org, ctx.agent_id)
+    readable = await knowledge_bases.readable_now(db, ctx.org, agent.knowledge_base_ids)
+    if not readable:
+        raise no_readable_agent_knowledge_base()
+    rules = await model_gateway.read_rules(db)
+    return _usable_models(
+        rules,
+        catalog,
+        settings,
+        _agent_spec(request, agent.kind),
+        confidential=knowledge_bases.confidential_scope(readable),
+        default_model_id=agent.default_model_id or rules.default_model_id,
     )
 
 
@@ -412,6 +530,8 @@ class RagRun:
     retrieval: list[Retrieval] = field(default_factory=list)
     # The finished calls to the model, for the usage log (spec 008, FR-12).
     calls: list[ModelCall] = field(default_factory=list)
+    # Spec 009: the untrusted instructions of the configured agent, for the prompt alone.
+    instructions: str = ""
 
 
 @dataclass(frozen=True)
@@ -426,24 +546,21 @@ class PreparedRun:
 
 
 def _run_refusal_details(
-    model_id: str | None, catalog: Catalog, mode: RunMode, reason: str
+    agent: RunAgent, model_id: str | None, catalog: Catalog, mode: RunMode, reason: str
 ) -> dict[str, AuditDetailValue]:
     """Flat details of a refused run: ids from the catalog or closed lists, and at most the
     requested `model_id`, bounded by the `ModelId` pattern. Never any content (FR-29)."""
     entry = catalog.get(model_id) if model_id is not None else None
-    return {
+    details: dict[str, AuditDetailValue] = {
         "model_id": model_id,
         "provider": entry.provider if entry is not None else None,
         "mode": mode,
         "result": "refused",
         "reason": reason,
     }
-
-
-def _refusal_details(
-    refusal: ModelRefusal, catalog: Catalog, mode: RunMode
-) -> dict[str, AuditDetailValue]:
-    return _run_refusal_details(refusal.model_id, catalog, mode, refusal.code)
+    if agent.configured_kind is not None:
+        details["agent_kind"] = agent.configured_kind
+    return details
 
 
 async def _conversation_scope(
@@ -455,7 +572,7 @@ async def _conversation_scope(
     model_id: str,
     catalog: Catalog,
     clock: Clock,
-    name: str,
+    agent: RunAgent,
     mode: RunMode,
 ) -> KnowledgeBaseScope:
     """The scope of a next message of a RAG conversation (FR-46, FR-47, FR-8), recomputed at
@@ -466,34 +583,31 @@ async def _conversation_scope(
     stored = await conversations.knowledge_bases_of(db, conversation_id)
     if knowledge_base_ids is not None and set(knowledge_base_ids) != set(stored):
         await _refuse_run(
-            db, conversation_knowledge_bases_fixed(), model_id, catalog, clock, name, mode
+            db, conversation_knowledge_bases_fixed(), model_id, catalog, clock, agent, mode
         )
     readable = await knowledge_bases.readable_now(db, ctx, stored)
     if not readable:
-        await _refuse_run(db, no_readable_knowledge_base(), model_id, catalog, clock, name, mode)
-    return KnowledgeBaseScope(
-        [base.knowledge_base_id for base in readable],
-        knowledge_bases.confidential_scope(readable),
-        total=len(stored),
-    )
+        await _refuse_run(db, no_readable_knowledge_base(), model_id, catalog, clock, agent, mode)
+    return _readable_scope(readable, len(stored))
 
 
 async def _refuse_run(
     db: RequestDb,
     error: ApiError,
-    model_id: str,
+    model_id: str | None,
     catalog: Catalog,
     clock: Clock,
-    name: str,
+    agent: RunAgent,
     mode: RunMode,
 ) -> NoReturn:
+    """A refused run is journaled `agent.run`, then its error raised."""
     await db.record_denial(
         error,
         action="agent.run",
         now=clock.now(),
         target_type="agent",
-        target_id=name,
-        details=_run_refusal_details(model_id, catalog, mode, error.code),
+        target_id=agent.target_id,
+        details=_run_refusal_details(agent, model_id, catalog, mode, error.code),
     )
 
 
@@ -526,7 +640,7 @@ async def _embed_rag_question(
     request: Request,
     ctx: OrgContext,
     clock: Clock,
-    name: str,
+    agent: RunAgent,
     mode: RunMode,
     entry: ModelEntry,
     question: str,
@@ -553,14 +667,10 @@ async def _embed_rag_question(
                 outcome="denied",
                 now=clock.now(),
                 target_type="agent",
-                target_id=name,
-                details={
-                    "model_id": entry.id,
-                    "provider": entry.provider,
-                    "mode": mode,
-                    "result": "refused",
-                    "reason": error.code,
-                },
+                target_id=agent.target_id,
+                details=_run_refusal_details(
+                    agent, entry.id, request.app.state.catalog, mode, error.code
+                ),
             )
         raise
 
@@ -588,26 +698,29 @@ async def _prepare(
     `conversation_model_not_confidential`, no other model) -> released -> embedded. Both modes
     share this order: every refusal comes before a stream's first event."""
     spec = _agent_spec(request, name)
+    agent = RunAgent(name)
     settings: Settings = request.app.state.settings
-    catalog: Catalog = request.app.state.catalog
     question = body.message
     history: list[tuple[str, str]] = []
+    thread_id: UUID | None = None
     conversation_model_id: str | None = None
     if spec.uses_knowledge_bases:
         question = _rag_question(body.message)
     if spec.uses_knowledge_bases and body.thread_id is not None:
         if body.knowledge_base_ids is not None:
             _check_knowledge_base_ids(body.knowledge_base_ids, settings)
-        thread_id, conversation_model_id = await conversations.find(db, body.thread_id, name)
+        thread_id, conversation_model_id = await conversations.find(
+            db, body.thread_id, *agent.conversation_key
+        )
         scope: KnowledgeBaseScope | None = await _conversation_scope(
             db,
             ctx,
             thread_id,
             body.knowledge_base_ids,
             model_id=conversation_model_id,
-            catalog=catalog,
+            catalog=request.app.state.catalog,
             clock=clock,
-            name=name,
+            agent=agent,
             mode=mode,
         )
         history = await conversations.history(db, thread_id, settings.rag_history_turns)
@@ -616,41 +729,105 @@ async def _prepare(
             db, ctx, spec, body.knowledge_base_ids, settings, clock.now()
         )
         if body.thread_id is not None:
-            thread_id, conversation_model_id = await conversations.find(db, body.thread_id, name)
-    rules = await model_gateway.read_rules(db)
-    decision = model_gateway.decide(
-        rules=rules,
-        catalog=catalog,
-        settings=settings,
-        required=spec.required_capabilities,
+            thread_id, conversation_model_id = await conversations.find(
+                db, body.thread_id, *agent.conversation_key
+            )
+    entry = await _decided(
+        db,
+        clock,
+        request,
+        mode,
+        agent,
         requested_model_id=body.model_id,
         conversation_model_id=conversation_model_id,
         confidential=scope is not None and scope.confidential,
     )
+    if scope is None:
+        if thread_id is None:
+            thread_id = await conversations.create(db, name, entry.id, clock.now())
+        await db.release()
+        return PreparedRun(entry, thread_id, _config(ctx, thread_id))
+    return await _start_rag(
+        db,
+        ctx,
+        clock,
+        request,
+        mode,
+        agent,
+        entry,
+        question,
+        scope,
+        thread_id=thread_id,
+        conversation_bases=scope.knowledge_base_ids,
+        history=history,
+    )
+
+
+async def _decided(
+    db: RequestDb,
+    clock: Clock,
+    request: Request,
+    mode: RunMode,
+    agent: RunAgent,
+    *,
+    requested_model_id: str | None,
+    conversation_model_id: str | None,
+    confidential: bool,
+) -> ModelEntry:
+    """The model of the run, by the active organization's rules; a refusal is journaled and
+    raised."""
+    catalog: Catalog = request.app.state.catalog
+    decision = model_gateway.decide(
+        rules=await model_gateway.read_rules(db),
+        catalog=catalog,
+        settings=request.app.state.settings,
+        required=_agent_spec(request, agent.name).required_capabilities,
+        requested_model_id=requested_model_id,
+        conversation_model_id=conversation_model_id,
+        agent_default_model_id=(
+            None if agent.configured is None else agent.configured.default_model_id
+        ),
+        confidential=confidential,
+    )
     if isinstance(decision, ModelRefusal):
         status, message = REFUSALS[decision.code]
-        await db.record_denial(
-            ApiError(status, decision.code, message),
-            action="agent.run",
-            now=clock.now(),
-            target_type="agent",
-            target_id=name,
-            details=_refusal_details(decision, catalog, mode),
-        )
-    if scope is None:
-        if body.thread_id is None:
-            thread_id = await conversations.create(db, name, decision.id, clock.now())
-        await db.release()
-        return PreparedRun(decision, thread_id, _config(ctx, thread_id))
-    # The RAG agent: nothing is held while the question is embedded (up to
-    # `EMBEDDING_QUERY_TIMEOUT_SECONDS`); its search reads the memberships again in the SQL.
+        error = ApiError(status, decision.code, message)
+        await _refuse_run(db, error, decision.model_id, catalog, clock, agent, mode)
+    return decision
+
+
+async def _start_rag(
+    db: RequestDb,
+    ctx: OrgContext,
+    clock: Clock,
+    request: Request,
+    mode: RunMode,
+    agent: RunAgent,
+    entry: ModelEntry,
+    question: str,
+    scope: KnowledgeBaseScope,
+    *,
+    thread_id: UUID | None,
+    conversation_bases: Sequence[UUID],
+    history: list[tuple[str, str]],
+) -> PreparedRun:
+    """The end of the preparation of a RAG run, its model decided: nothing is held while the
+    question is embedded (up to `EMBEDDING_QUERY_TIMEOUT_SECONDS`), then a new conversation
+    (`thread_id` None) is created on `conversation_bases` in a short transaction. The search reads
+    the memberships again in the SQL."""
     await db.release()
-    vector = await _embed_rag_question(request, ctx, clock, name, mode, decision, question)
-    if body.thread_id is None:
+    vector = await _embed_rag_question(request, ctx, clock, agent, mode, entry, question)
+    if thread_id is None:
         engine: AsyncEngine = request.app.state.engine
+        agent_name, configured_agent_id = agent.conversation_key
         async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
             thread_id = await conversations.create(
-                tx, name, decision.id, clock.now(), knowledge_base_ids=scope.knowledge_base_ids
+                tx,
+                agent_name,
+                entry.id,
+                clock.now(),
+                knowledge_base_ids=conversation_bases,
+                configured_agent_id=configured_agent_id,
             )
     rag = RagRun(
         question,
@@ -659,8 +836,76 @@ async def _prepare(
         _embedder(request).model_id,
         history=history,
         partial_access=scope.partial_access,
+        instructions="" if agent.configured is None else agent.configured.instructions,
     )
-    return PreparedRun(decision, thread_id, _config(ctx, thread_id), rag)
+    return PreparedRun(entry, thread_id, _config(ctx, thread_id), rag)
+
+
+async def _prepare_configured(
+    body: ConfiguredRunRequest,
+    ctx: OrgContext,
+    agent_id: UUID,
+    db: RequestDb,
+    clock: Clock,
+    request: Request,
+) -> tuple[RunAgent, PreparedRun]:
+    """A message to a configured agent (spec 009, plan « Flux d'un message », steps 3 to 8), like
+    `_prepare` for `rag` except for its bases, never named by the request. A new conversation
+    records ALL the bases plugged into the agent: an access obtained later then counts. A next
+    message keeps, of those, the ones still plugged in (FR-17): a base added since is for new
+    conversations only. Of either, only those the person who asks can read now are searched
+    (FR-10); none -> 409, journaled, before the model is decided."""
+    configuration = await configured_agents.run_configuration(db, ctx, agent_id)
+    agent = RunAgent(configuration.kind, configuration)
+    settings: Settings = request.app.state.settings
+    bases = configuration.knowledge_base_ids
+    history: list[tuple[str, str]] = []
+    thread_id: UUID | None = None
+    conversation_model_id: str | None = None
+    if body.thread_id is not None:
+        thread_id, conversation_model_id = await conversations.find(
+            db, body.thread_id, *agent.conversation_key
+        )
+        recorded = await conversations.knowledge_bases_of(db, thread_id)
+        bases = [base for base in recorded if base in bases]
+        history = await conversations.history(db, thread_id, settings.rag_history_turns)
+    readable = await knowledge_bases.readable_now(db, ctx, bases)
+    if not readable:
+        await _refuse_run(
+            db,
+            no_readable_agent_knowledge_base(),
+            conversation_model_id or body.model_id,
+            request.app.state.catalog,
+            clock,
+            agent,
+            "stream",
+        )
+    scope = _readable_scope(readable, len(bases))
+    entry = await _decided(
+        db,
+        clock,
+        request,
+        "stream",
+        agent,
+        requested_model_id=body.model_id,
+        conversation_model_id=conversation_model_id,
+        confidential=scope.confidential,
+    )
+    run = await _start_rag(
+        db,
+        ctx,
+        clock,
+        request,
+        "stream",
+        agent,
+        entry,
+        body.message,
+        scope,
+        thread_id=thread_id,
+        conversation_bases=bases,
+        history=history,
+    )
+    return agent, run
 
 
 def _config(ctx: OrgContext, thread_id: UUID) -> dict[str, Any]:
@@ -678,6 +923,7 @@ async def _with_drive(request: Request, ctx: OrgContext, rag: RagRun) -> RagRun:
         ctx.organization_id,
         rag.knowledge_base_ids,
         drive=getattr(request.app.state, "drive", None),
+        permitted="drive:connect" in ctx.permissions,
     )
     return replace(rag, drive=scope)
 
@@ -700,6 +946,7 @@ async def _bases_for_model(
         required=frozenset(),
         requested_model_id=None,
         conversation_model_id=entry.id,
+        agent_default_model_id=None,
         confidential=True,
     )
     if isinstance(decision, ModelRefusal):
@@ -777,6 +1024,7 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, entry: ModelEnt
         top_k=settings.rag_top_k,
         robust=settings.rag_robust_steps,
         record_call=rag.calls.append,
+        instructions=rag.instructions,
     )
 
 
@@ -784,7 +1032,7 @@ async def _record_run(
     ctx: OrgContext,
     request: Request,
     clock: Clock,
-    name: str,
+    agent: RunAgent,
     entry: ModelEntry,
     mode: RunMode,
     result: RunResult,
@@ -799,18 +1047,19 @@ async def _record_run(
         await model_gateway.record_run(
             engine,
             ctx,
-            agent=name,
+            agent=agent.target_id,
             entry=entry,
             mode=mode,
             result=result,
             category=category,
             now=clock.now(),
             rag=rag,
+            agent_kind=agent.configured_kind,
         )
     except Exception:
         logger.exception(
             "usage_log_error agent=%s mode=%s organization_id=%s user_id=%s model_id=%s",
-            name,
+            agent.target_id,
             mode,
             ctx.organization_id,
             ctx.principal.user_id,
@@ -827,15 +1076,15 @@ async def _fail_invoke(
     ctx: OrgContext,
     request: Request,
     clock: Clock,
-    name: str,
+    agent: RunAgent,
     entry: ModelEntry,
     rag: RagRunUsage | None = None,
 ) -> ApiError:
     """A run of `invoke` failed: logged, journaled, and the error to raise. No other model is
     tried (FR-19): the failure is reported as it is."""
-    category = _report_failure(ctx, name, "invoke", entry, exc)
+    category = _report_failure(ctx, agent, "invoke", entry, exc)
     await _record_run(
-        ctx, request, clock, name, entry, "invoke", _failure_result(category), category, rag
+        ctx, request, clock, agent, entry, "invoke", _failure_result(category), category, rag
     )
     if category is not None:
         return ApiError(503, "model_unavailable", MODEL_UNAVAILABLE_MESSAGE)
@@ -932,24 +1181,29 @@ async def _append_exchange(
 
 
 async def _invoke_rag(
-    name: str, ctx: OrgContext, clock: Clock, request: Request, run: PreparedRun, rag: RagRun
+    agent: RunAgent,
+    ctx: OrgContext,
+    clock: Clock,
+    request: Request,
+    run: PreparedRun,
+    rag: RagRun,
 ) -> RunResponse:
     """A RAG run (plan « Après le graphe »): the graph, built inside the error handling, runs with
     the past turns and a `RagContext` (no connection held while the model answers); then the
     exchange is appended to the conversation's memory, without any passage text, in a short
     transaction; then the usage log entry (FR-67). The answer is the verified one."""
     try:
-        agent = _registry(request).get(name, run.entry)
-        state = await agent.ainvoke(
+        graph = _registry(request).get(agent.name, run.entry)
+        state = await graph.ainvoke(
             _rag_input(rag), config=run.config, context=_rag_context(request, ctx, rag, run.entry)
         )
         message_id = await _append_exchange(ctx, request, clock, run, rag, state)
     except Exception as exc:
         raise await _fail_invoke(
-            exc, ctx, request, clock, name, run.entry, _rag_scope(rag)
+            exc, ctx, request, clock, agent, run.entry, _rag_scope(rag)
         ) from None
     usage = _rag_usage(rag, state)
-    await _record_run(ctx, request, clock, name, run.entry, "invoke", "completed", rag=usage)
+    await _record_run(ctx, request, clock, agent, run.entry, "invoke", "completed", rag=usage)
     return RunResponse(
         thread_id=run.thread_id,
         output=state["answer"],
@@ -979,20 +1233,20 @@ async def invoke(
     run = await _prepare(name, body, ctx, db, clock, request, "invoke")
     if run.rag is not None:
         rag = await _with_drive(request, ctx, run.rag)
-        return await _invoke_rag(name, ctx, clock, request, run, rag)
+        return await _invoke_rag(RunAgent(name), ctx, clock, request, run, rag)
     try:
         # Built inside the error handling: a graph that cannot be built for the decided model is
         # an agent error, logged and journaled like any other (review m2).
-        async with _graph_for_run(request, ctx, name, run.entry) as agent:
-            result = await agent.ainvoke(
+        async with _graph_for_run(request, ctx, name, run.entry) as graph:
+            result = await graph.ainvoke(
                 {"messages": [{"role": "user", "content": body.message}]},
                 config=run.config,
                 durability="sync",
             )
         output = _text(result["messages"][-1])
     except Exception as exc:
-        raise await _fail_invoke(exc, ctx, request, clock, name, run.entry) from None
-    await _record_run(ctx, request, clock, name, run.entry, "invoke", "completed")
+        raise await _fail_invoke(exc, ctx, request, clock, RunAgent(name), run.entry) from None
+    await _record_run(ctx, request, clock, RunAgent(name), run.entry, "invoke", "completed")
     return RunResponse(thread_id=run.thread_id, output=output, model=model_ref(run.entry))
 
 
@@ -1008,10 +1262,10 @@ async def stream(
     # Database work done here, before the response: the generator below never touches `db` (the
     # usage log is written by a transaction of its own, after the run).
     run = await _prepare(name, body, ctx, db, clock, request, "stream")
-    metadata = {"thread_id": str(run.thread_id), "model": model_ref(run.entry).model_dump()}
+    agent = RunAgent(name)
     if run.rag is not None:
-        rag = await _with_drive(request, ctx, run.rag)
-        return EventSourceResponse(_rag_events(name, ctx, clock, request, run, rag, metadata))
+        return await _rag_response(agent, ctx, clock, request, run, run.rag)
+    metadata = _metadata(run)
 
     async def events() -> AsyncIterator[dict[str, str]]:
         # Until the run ends, a cancellation (the client went away) or a closed generator leaves
@@ -1025,8 +1279,8 @@ async def stream(
                 # checkpointer that cannot connect, is an `error` event `agent_error`, journaled
                 # like any other failure of the run. The run's checkpointer connection is closed
                 # when this block ends, also by a cancellation (the client went away).
-                async with _graph_for_run(request, ctx, name, run.entry) as agent:
-                    async for msg, meta in agent.astream(
+                async with _graph_for_run(request, ctx, name, run.entry) as graph:
+                    async for msg, meta in graph.astream(
                         {"messages": [{"role": "user", "content": body.message}]},
                         config=run.config,
                         stream_mode="messages",
@@ -1054,7 +1308,7 @@ async def stream(
                             yield _sse("tool", {"name": msg.name, "status": "end"})
                 result = "completed"
             except Exception as exc:
-                category = _report_failure(ctx, name, "stream", run.entry, exc)
+                category = _report_failure(ctx, agent, "stream", run.entry, exc)
                 result = _failure_result(category)
                 code = "agent_error" if category is None else "model_unavailable"
                 message = AGENT_ERROR_MESSAGE if category is None else MODEL_UNAVAILABLE_MESSAGE
@@ -1062,9 +1316,40 @@ async def stream(
             yield _sse("done", {})
         finally:
             with anyio.CancelScope(shield=True):
-                await _record_run(ctx, request, clock, name, run.entry, "stream", result, category)
+                await _record_run(ctx, request, clock, agent, run.entry, "stream", result, category)
 
     return EventSourceResponse(events())
+
+
+@configured_router.post("/{agent_id}/stream", name="stream_configured_agent")
+async def stream_configured(
+    body: ConfiguredRunRequest,
+    ctx: AgentRun,
+    db: RequestDbDep,
+    clock: ClockDep,
+    request: Request,
+) -> EventSourceResponse:
+    """Spec 009: a message to a configured agent, with the events of the RAG agent. Every refusal is
+    a JSON error before any of them, with nothing created and no model called."""
+    agent, run = await _prepare_configured(body, ctx.org, ctx.agent_id, db, clock, request)
+    assert run.rag is not None  # `_start_rag`: every kind works on knowledge bases
+    return await _rag_response(agent, ctx.org, clock, request, run, run.rag)
+
+
+def _metadata(run: PreparedRun) -> dict[str, Any]:
+    return {"thread_id": str(run.thread_id), "model": model_ref(run.entry).model_dump()}
+
+
+async def _rag_response(
+    agent: RunAgent,
+    ctx: OrgContext,
+    clock: Clock,
+    request: Request,
+    run: PreparedRun,
+    rag: RagRun,
+) -> EventSourceResponse:
+    rag = await _with_drive(request, ctx, rag)
+    return EventSourceResponse(_rag_events(agent, ctx, clock, request, run, rag))
 
 
 def _sse(event: str, data: dict[str, Any]) -> dict[str, str]:
@@ -1083,13 +1368,12 @@ def _generation_text(message: Any, meta: dict[str, Any]) -> str:
 
 
 async def _rag_events(
-    name: str,
+    agent: RunAgent,
     ctx: OrgContext,
     clock: Clock,
     request: Request,
     run: PreparedRun,
     rag: RagRun,
-    metadata: dict[str, Any],
 ) -> AsyncIterator[dict[str, str]]:
     """The events of a streamed RAG run (module docstring; plan « Événements SSE »). The graph,
     built inside the error handling, streams its steps (`custom`), the fragments of its model
@@ -1102,15 +1386,15 @@ async def _rag_events(
     category: ProviderErrorCategory | None = None
     usage: RagRunUsage | None = None
     try:
-        yield _sse("metadata", metadata)
+        yield _sse("metadata", _metadata(run))
         if rag.partial_access is not None:
             yield _sse("notice", {"code": "partial_access", **rag.partial_access.model_dump()})
         if rag.drive is not None and rag.drive.notice is not None:
             yield _sse("notice", {"code": "drive_excluded", "reason": rag.drive.notice})
         try:
-            agent = _registry(request).get(name, run.entry)
+            graph = _registry(request).get(agent.name, run.entry)
             state: dict[str, Any] = {}
-            async for stream_mode, chunk in agent.astream(
+            async for stream_mode, chunk in graph.astream(
                 _rag_input(rag),
                 config=run.config,
                 context=_rag_context(request, ctx, rag, run.entry),
@@ -1135,7 +1419,7 @@ async def _rag_events(
             )
             yield _sse("final", final.model_dump(mode="json"))
         except Exception as exc:
-            category = _report_failure(ctx, name, "stream", run.entry, exc)
+            category = _report_failure(ctx, agent, "stream", run.entry, exc)
             result = _failure_result(category)
             code = "agent_error" if category is None else "model_unavailable"
             message_text = AGENT_ERROR_MESSAGE if category is None else MODEL_UNAVAILABLE_MESSAGE
@@ -1147,7 +1431,7 @@ async def _rag_events(
                 ctx,
                 request,
                 clock,
-                name,
+                agent,
                 run.entry,
                 "stream",
                 result,

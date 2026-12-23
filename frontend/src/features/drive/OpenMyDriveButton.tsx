@@ -8,7 +8,7 @@ export function OpenMyDriveButton() {
     <button
       type="button"
       onClick={openMyDrive}
-      className="rounded border border-slate-300 bg-white px-2 py-1 text-sm text-slate-900"
+      className="rounded border border-edge bg-field px-2 py-1 text-sm text-ink"
     >
       Ouvrir Mon Drive
     </button>

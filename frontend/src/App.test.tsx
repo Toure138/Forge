@@ -15,9 +15,11 @@ import {
   noContent,
 } from './test/fetch'
 import {
+  AGENT_JURIDIQUE,
   DRIVE_CONNECTED,
   DRIVE_GUEST,
   DRIVE_NOT_CONNECTED,
+  JURIDIQUE_DETAIL,
   MEMBERS,
   OPUS_MODEL,
   PERMISSIONS_OF,
@@ -72,6 +74,7 @@ function backend(
     'GET /api/organization/invitations': json([]),
     'GET /api/organization/audit': json({ items: [], next_before_id: null }),
     'POST /api/auth/logout': noContent(),
+    'GET /api/configured-agents': json([]),
     'GET /api/agents': json([{ name: 'assistant', description: 'General assistant' }]),
     'GET /api/agents/assistant/models': json(USABLE_DEFAULT_ONLY),
     'GET /api/organization/models': json(ORGANIZATION_MODELS),
@@ -146,6 +149,7 @@ describe('App', () => {
     expect(screen.getByText('Bob Martin')).toBeInTheDocument()
     expect(tabNames()).toEqual([
       'Chat',
+      'Agents',
       'Bases de connaissances',
       'Mon Drive',
       'Membres',
@@ -162,7 +166,7 @@ describe('App', () => {
     )
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
-    expect(tabNames()).toEqual(['Chat', 'Bases de connaissances', 'Mon Drive', 'Organisation'])
+    expect(tabNames()).toEqual(['Chat', 'Agents', 'Bases de connaissances', 'Mon Drive', 'Organisation'])
     expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByRole('table', { name: 'Membres' })).not.toBeInTheDocument()
     expect(localStorage.getItem('forge.activeOrganizationId')).toBe('org-globex')
@@ -170,6 +174,7 @@ describe('App', () => {
 
   const ALL_TABS = [
     'Chat',
+    'Agents',
     'Bases de connaissances',
     'Mon Drive',
     'Membres',
@@ -178,7 +183,7 @@ describe('App', () => {
     'Organisation',
   ]
   it.each([
-    ['member', ['Chat', 'Bases de connaissances', 'Mon Drive', 'Organisation']],
+    ['member', ['Chat', 'Agents', 'Bases de connaissances', 'Mon Drive', 'Organisation']],
     ['guest', ['Chat', 'Organisation']],
     ['admin', ALL_TABS],
     ['owner', ALL_TABS],
@@ -214,6 +219,77 @@ describe('App', () => {
     expect(screen.queryByRole('tab', { name: 'Modèles' })).not.toBeInTheDocument()
     expect(screen.queryByRole('table', { name: 'Catalogue des modèles' })).not.toBeInTheDocument()
     expect(callsTo(spy, 'GET /api/organization/models')).toHaveLength(1)
+  })
+
+  // Spec 009, T023.
+  const JURIDIQUE = { ...AGENT_JURIDIQUE, is_owner: true, readable_knowledge_bases: 2 }
+
+  it('« Agents » suit configured_agents:create, jamais le rôle', async () => {
+    const withoutCreation = PERMISSIONS_OF.admin.filter((p) => p !== 'configured_agents:create')
+    backend([ACME], {
+      'GET /api/organization': json({ ...ACME, permissions: withoutCreation }),
+    })
+    render(<App />)
+
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+    expect(screen.queryByRole('tab', { name: 'Agents' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Membres' })).toBeInTheDocument()
+  })
+
+  it('après une suppression, la liste du chat est à jour quand on y revient', async () => {
+    const path = `/api/configured-agents/${JURIDIQUE.id}`
+    let agents = [JURIDIQUE]
+    backend([ACME], {
+      'GET /api/configured-agents': () => jsonResponse(agents),
+      [`GET ${path}`]: json(JURIDIQUE_DETAIL),
+      [`GET ${path}/models`]: json(USABLE_DEFAULT_ONLY),
+      'GET /api/agents/rag/models': json(USABLE_DEFAULT_ONLY),
+      [`DELETE ${path}`]: () => {
+        agents = []
+        return new Response(null, { status: 204 })
+      },
+    })
+    render(<App />)
+    expect(await screen.findByRole('option', { name: /^Juridique/ })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Agents' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    await userEvent.click(await screen.findByRole('button', { name: "Supprimer l'agent" }))
+    await userEvent.click(screen.getByRole('button', { name: 'Supprimer' }))
+    await screen.findByText('« Juridique » est supprimé.')
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    expect(await screen.findByRole('option', { name: 'Assistant' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /^Juridique/ })).not.toBeInTheDocument()
+  })
+
+  it('« Discuter » ouvre le chat sur cet agent', async () => {
+    backend([ACME], {
+      'GET /api/configured-agents': json([JURIDIQUE]),
+      [`GET /api/configured-agents/${JURIDIQUE.id}/models`]: json(USABLE_DEFAULT_ONLY),
+    })
+    render(<App />)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Agents' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Discuter' }))
+
+    expect(await screen.findByRole('combobox', { name: 'Agent' })).toHaveValue(JURIDIQUE.id)
+    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveFocus()
+  })
+
+  it('changer d’onglet demande avant de perdre un agent non enregistré', async () => {
+    backend([ACME])
+    render(<App />)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Agents' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Créer un agent' }))
+    await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+
+    expect(screen.queryByText(/dépôts/)).not.toBeInTheDocument()
+    const dialog = screen.getByRole('alertdialog', { name: 'Quitter sans enregistrer ?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Rester' }))
+    expect(screen.getByRole('tab', { name: 'Agents' })).toHaveFocus()
+    expect(screen.getByRole('textbox', { name: /^Nom/ })).toHaveValue('Accueil')
   })
 
   it('onglet Bases de connaissances avec knowledge_bases:use, absent pour un Invité', async () => {
@@ -385,7 +461,11 @@ describe('App', () => {
     for (let i = 0; i < 10 && document.activeElement !== chat; i++) await userEvent.tab()
     expect(chat).toHaveFocus()
 
-    await userEvent.keyboard('{ArrowRight}')
+    await userEvent.keyboard('{ArrowDown}')
+    expect(screen.getByRole('tab', { name: 'Agents' })).toHaveFocus()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Agents' })).toBeInTheDocument()
+
+    await userEvent.keyboard('{ArrowDown}')
     const bases = screen.getByRole('tab', { name: 'Bases de connaissances' })
     expect(bases).toHaveFocus()
     expect(bases).toHaveAttribute('aria-selected', 'true')
@@ -394,33 +474,140 @@ describe('App', () => {
     ).toBeInTheDocument()
     expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
 
-    await userEvent.keyboard('{ArrowRight}')
+    await userEvent.keyboard('{ArrowDown}')
     expect(screen.getByRole('tab', { name: 'Mon Drive' })).toHaveFocus()
     expect(await screen.findByRole('heading', { name: 'Mon Drive' })).toBeInTheDocument()
 
-    await userEvent.keyboard('{ArrowRight}')
+    await userEvent.keyboard('{ArrowDown}')
     const members = screen.getByRole('tab', { name: 'Membres' })
     expect(members).toHaveFocus()
     expect(members).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByRole('tabpanel', { name: 'Membres' })).toBeInTheDocument()
 
-    await userEvent.keyboard('{ArrowRight}{ArrowRight}')
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}')
     const models = screen.getByRole('tab', { name: 'Modèles' })
     expect(models).toHaveFocus()
     expect(await screen.findByRole('tabpanel', { name: 'Modèles' })).toBeInTheDocument()
-    await userEvent.keyboard('{ArrowLeft}')
+    await userEvent.keyboard('{ArrowUp}')
     expect(screen.getByRole('tab', { name: 'Journal' })).toHaveFocus()
 
     await userEvent.keyboard('{End}')
     expect(screen.getByRole('tab', { name: 'Organisation' })).toHaveFocus()
     expect(screen.getByRole('tabpanel', { name: 'Organisation' })).toBeInTheDocument()
 
-    await userEvent.keyboard('{ArrowRight}')
+    await userEvent.keyboard('{ArrowDown}')
     expect(chat).toHaveFocus()
 
     // The selected tab is the only one in the Tab order (roving tabindex).
     await userEvent.tab()
     expect(screen.getByRole('tabpanel', { name: 'Chat' })).toHaveFocus()
+  })
+
+  it('menu vertical : haut et bas, Début et Fin ; gauche et droite ne font rien', async () => {
+    backend([ACME])
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+    expect(screen.getByRole('tablist')).toHaveAttribute('aria-orientation', 'vertical')
+    const chat = screen.getByRole('tab', { name: 'Chat' })
+    const organization = screen.getByRole('tab', { name: 'Organisation' })
+    chat.focus()
+
+    await userEvent.keyboard('{ArrowRight}{ArrowLeft}{ArrowLeft}')
+    expect(chat).toHaveFocus()
+    expect(chat).toHaveAttribute('aria-selected', 'true')
+
+    await userEvent.keyboard('{ArrowUp}')
+    expect(organization).toHaveFocus()
+    expect(organization).toHaveAttribute('aria-selected', 'true')
+    await userEvent.keyboard('{Home}')
+    expect(chat).toHaveFocus()
+    await userEvent.keyboard('{End}')
+    expect(organization).toHaveFocus()
+  })
+
+  // jsdom has no layout: the button that opens the menu on a phone is always there in the tests.
+  const menuButton = () => screen.getByRole('button', { name: 'Ouvrir le menu' })
+
+  async function openMenu() {
+    await userEvent.click(menuButton())
+    expect(menuButton()).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Fermer le menu' })).toHaveFocus()
+  }
+
+  function expectMenuClosed() {
+    expect(screen.queryByRole('button', { name: 'Fermer le menu' })).not.toBeInTheDocument()
+    expect(menuButton()).toHaveAttribute('aria-expanded', 'false')
+  }
+
+  it('téléphone : le menu se ferme par Échap ou son bouton, le focus revient', async () => {
+    backend([ACME])
+    render(<App />)
+    await screen.findByRole('combobox', { name: 'Agent' })
+    expectMenuClosed()
+
+    await openMenu()
+    await userEvent.keyboard('{Escape}')
+    expectMenuClosed()
+    expect(menuButton()).toHaveFocus()
+
+    await openMenu()
+    await userEvent.click(screen.getByRole('button', { name: 'Fermer le menu' }))
+    expectMenuClosed()
+    expect(menuButton()).toHaveFocus()
+  })
+
+  it('téléphone : le menu se ferme après un choix, pas pendant le parcours aux flèches', async () => {
+    backend([ACME])
+    render(<App />)
+    await screen.findByRole('combobox', { name: 'Agent' })
+
+    await openMenu()
+    await userEvent.click(screen.getByRole('tab', { name: 'Membres' }))
+    expect(await screen.findByRole('tabpanel', { name: 'Membres' })).toBeInTheDocument()
+    expectMenuClosed()
+    expect(menuButton()).toHaveFocus()
+
+    await openMenu()
+    screen.getByRole('tab', { name: 'Membres' }).focus()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(screen.getByRole('tab', { name: 'Journal' })).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Fermer le menu' })).toBeInTheDocument()
+    await userEvent.keyboard('{Enter}')
+    expectMenuClosed()
+    expect(screen.getByRole('tabpanel', { name: 'Journal' })).toBeInTheDocument()
+    expect(menuButton()).toHaveFocus()
+  })
+
+  it('téléphone : pendant un dépôt, un choix ferme le menu et demande confirmation', async () => {
+    backend([{ ...ACME, role: 'member' }], {
+      'GET /api/knowledge-bases/kb-contrats': json({
+        ...CONTRATS,
+        created_at: '2026-12-01T09:00:00Z',
+        permissions: ['kb:read', 'kb:write'],
+      }),
+      'GET /api/knowledge-bases/kb-contrats/documents': json({
+        items: [],
+        next_before: null,
+        counts: { pending: 0, processing: 0, indexed: 0, error: 0 },
+      }),
+      'GET /api/knowledge-bases/kb-contrats/members': json([]),
+      'GET /api/knowledge-bases/kb-contrats/drive-mounts': json({ mounts: [], max_mounts: 10 }),
+      'POST /api/knowledge-bases/kb-contrats/documents': () => new Promise<Response>(() => {}),
+    })
+    render(<App />)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Bases de connaissances' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
+    await userEvent.upload(await screen.findByLabelText('Choisir des fichiers'), [
+      new File(['%PDF-1.7'], 'a.pdf', { type: 'application/pdf' }),
+    ])
+
+    await openMenu()
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+
+    expectMenuClosed()
+    expect(screen.getByRole('alertdialog', { name: 'Dépôts en cours' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rester' })).toHaveFocus()
+    expect(screen.getByRole('heading', { name: 'Contrats' })).toBeInTheDocument()
   })
 
   it('Mon Drive : la connexion est relue à chaque ouverture, sans organisation', async () => {

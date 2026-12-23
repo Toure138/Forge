@@ -42,16 +42,19 @@ class Writes:
     can_delete: bool
     # Tables whose rows reference this one without CASCADE: emptied first (in Acme's context).
     dependents: tuple[str, ...] = ()
+    # UPDATE granted on some columns only, the organization not among them (spec 009).
+    columns_only: bool = False
 
 
 WRITES = {
     "organizations": Writes("name = 'hacked'", can_update=True, can_delete=False),
-    # A membership still used by a base membership cannot be deleted (no CASCADE, spec 004).
+    # A membership still used by a base membership (spec 004), or by an agent or a share (spec
+    # 009; deleting the agent deletes its shares), cannot be deleted: no CASCADE.
     "memberships": Writes(
         "role = 'guest'",
         can_update=True,
         can_delete=True,
-        dependents=("knowledge_base_members",),
+        dependents=("knowledge_base_members", "configured_agents"),
     ),
     "invitations": Writes("status = 'revoked'", can_update=True, can_delete=False),
     "conversations": Writes("agent_name = 'hacked'", can_update=False, can_delete=False),
@@ -70,6 +73,14 @@ WRITES = {
     # caches the live checks of a reader's access (organization AND user).
     "drive_mounts": Writes("folder_name = 'hacked'", can_update=True, can_delete=True),
     "drive_access_checks": Writes("allowed = false", can_update=True, can_delete=True),
+    # Spec 009 (migration 0010).
+    "configured_agents": Writes(
+        "name = 'hacked'", can_update=True, can_delete=True, columns_only=True
+    ),
+    "configured_agent_knowledge_bases": Writes(
+        "created_at = created_at", can_update=False, can_delete=True
+    ),
+    "configured_agent_shares": Writes("created_at = created_at", can_update=False, can_delete=True),
 }
 # `ingestion_jobs` (forge_app may only INSERT there), `chunks` and `drive_items` (forge_app may
 # only SELECT) and the checkpoint tables (generated organization column): these tests skip them;
@@ -154,7 +165,8 @@ def test_insert_or_move_row_into_other_org_is_rejected(
     move = sql.SQL("UPDATE {} SET {} = %s").format(
         sql.Identifier(table), sql.Identifier(org_column)
     )
-    expected = "row-level security" if WRITES[table].can_update else "permission denied"
+    can_move = WRITES[table].can_update and not WRITES[table].columns_only
+    expected = "row-level security" if can_move else "permission denied"
     with pytest.raises(errors.InsufficientPrivilege, match=expected):
         pg_app.execute(move, (globex,))
     pg_app.rollback()
@@ -433,6 +445,10 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("search_backfill", "worker"): Access(
         "remaining = remaining", can_insert=False, can_delete=False
     ),
+    # Spec 009 (migration 0010, AC-22): forge_app only; the worker has nothing there.
+    ("configured_agents", "app"): Access("name = 'hacked'", can_insert=True, can_delete=True),
+    ("configured_agent_knowledge_bases", "app"): Access(None, can_insert=True, can_delete=True),
+    ("configured_agent_shares", "app"): Access(None, can_insert=True, can_delete=True),
 }
 # Variants of a table: the same table, a row of another kind (spec 006: a Drive document).
 TABLE_VARIANTS = {"documents_drive": "documents", "ingestion_jobs_drive": "ingestion_jobs"}
@@ -454,8 +470,12 @@ def globex_row(two_orgs: TwoOrgs, table: str) -> dict[str, object]:
     row = conversation_row(table, two_orgs.globex, two_orgs.gina, two_orgs.globex_conversation)
     if "knowledge_base_id" in row and table != "conversation_knowledge_bases":
         row["knowledge_base_id"] = two_orgs.globex_kb
-    if table == "knowledge_base_members":
+    if table in ("knowledge_base_members", "configured_agent_shares"):
         row["user_id"] = insert_globex_member(two_orgs)
+    if table == "configured_agent_knowledge_bases":
+        row["agent_id"] = insert_globex_agent(two_orgs)  # not plugged into Globex's base yet
+    if table == "configured_agent_shares":
+        row["agent_id"] = two_orgs.globex_agent
     if "document_id" in row:
         row["document_id"] = insert_globex_document(two_orgs)  # one job per document
     if "mount_id" in row:
@@ -496,6 +516,15 @@ def insert_globex_drive_document(two_orgs: TwoOrgs) -> uuid.UUID:
         set_context(conn, org=two_orgs.globex)
         insert(conn, "documents", document)
     return document["id"]
+
+
+def insert_globex_agent(two_orgs: TwoOrgs) -> uuid.UUID:
+    """A second configured agent of Globex, without any base."""
+    agent = org_row("configured_agents", two_orgs.globex, two_orgs.gina)
+    with role_connection("app") as conn:
+        set_context(conn, org=two_orgs.globex, user=two_orgs.gina)
+        insert(conn, "configured_agents", agent)
+    return agent["id"]
 
 
 def insert_globex_member(two_orgs: TwoOrgs) -> uuid.UUID:
@@ -588,6 +617,72 @@ def test_new_tables_leak(two_orgs: TwoOrgs, table: str, role: str) -> None:
     assert globex_rows() == globex_before
 
 
+def test_conversation_cannot_point_at_foreign_agent(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection
+) -> None:
+    """AC-22 (spec 009): under Acme's organization, a conversation, a plugged base or a share
+    cannot reach Globex's agent, nor an agent of Acme a base or a person of Globex (composite
+    foreign keys: a foreign id is refused like an unknown one). A conversation is linked at its
+    creation only."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+
+    def linked(agent: uuid.UUID) -> dict[str, object]:
+        return org_row(
+            "conversations", acme, alice, agent_name="configured", configured_agent_id=agent
+        )
+
+    def plugged(agent: uuid.UUID, base: uuid.UUID) -> dict[str, object]:
+        return org_row(
+            "configured_agent_knowledge_bases", acme, alice, agent_id=agent, knowledge_base_id=base
+        )
+
+    def shared(agent: uuid.UUID, user: uuid.UUID) -> dict[str, object]:
+        return org_row("configured_agent_shares", acme, user, agent_id=agent)
+
+    refused: list[tuple[str, dict[str, object], str]] = []
+    for agent in (two_orgs.globex_agent, uuid.uuid4()):
+        refused += [
+            ("conversations", linked(agent), "configured_agents"),
+            (
+                "configured_agent_knowledge_bases",
+                plugged(agent, two_orgs.acme_kb),
+                "configured_agents",
+            ),
+            ("configured_agent_shares", shared(agent, alice), "configured_agents"),
+        ]
+    second = org_row("configured_agents", acme, alice)
+    refused += [
+        (
+            "configured_agent_knowledge_bases",
+            plugged(second["id"], two_orgs.globex_kb),
+            "knowledge_bases",
+        ),
+        ("configured_agent_shares", shared(second["id"], two_orgs.gina), "memberships"),
+        (
+            "configured_agents",
+            org_row("configured_agents", acme, two_orgs.gina),
+            "memberships",
+        ),
+    ]
+    for table, row, referenced in refused:
+        set_context(pg_app, org=acme, user=alice)
+        insert(pg_app, "configured_agents", second)
+        with pytest.raises(errors.ForeignKeyViolation, match=f'table "{referenced}"'):
+            insert(pg_app, table, row)
+        pg_app.rollback()
+
+    # Acme's own agent is accepted, and the link then never changes (no UPDATE).
+    set_context(pg_app, org=acme, user=alice)
+    insert(pg_app, "conversations", linked(two_orgs.acme_agent))
+    pg_app.commit()
+    set_context(pg_app, org=acme, user=alice)
+    with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+        pg_app.execute(
+            "UPDATE conversations SET configured_agent_id = %s", (two_orgs.globex_agent,)
+        )
+    pg_app.rollback()
+
+
 def test_base_delete_cascades_to_its_members(two_orgs: TwoOrgs, pg_app: psycopg.Connection) -> None:
     """Deleting a base (forge_app, under RLS) removes its members (composite FK, CASCADE), and
     nothing of Globex."""
@@ -603,18 +698,28 @@ def test_base_delete_cascades_to_its_members(two_orgs: TwoOrgs, pg_app: psycopg.
 def test_membership_still_used_by_a_base_cannot_be_deleted(
     two_orgs: TwoOrgs, pg_app: psycopg.Connection
 ) -> None:
-    """No CASCADE from `memberships`: leaving the organization must revoke the base memberships
-    first (explicitly, with their audit entries); otherwise the deletion fails."""
-    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
-    with pytest.raises(errors.ForeignKeyViolation, match="knowledge_base_members"):
-        pg_app.execute("DELETE FROM memberships WHERE user_id = %s", (two_orgs.alice,))
-    pg_app.rollback()
-
-    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
-    pg_app.execute("DELETE FROM knowledge_base_members WHERE user_id = %s", (two_orgs.alice,))
-    deleted = pg_app.execute("DELETE FROM memberships WHERE user_id = %s", (two_orgs.alice,))
-    assert deleted.rowcount == 1
-    pg_app.rollback()
+    """No CASCADE from `memberships`: leaving the organization must revoke the base memberships,
+    release the agents owned and remove the shares received (spec 009) first, explicitly, with
+    their audit entries; a single one forgotten makes the deletion fail."""
+    releases = {
+        "knowledge_base_members": "DELETE FROM knowledge_base_members WHERE user_id = %s",
+        "configured_agents": (
+            "UPDATE configured_agents SET owner_user_id = NULL WHERE owner_user_id = %s"
+        ),
+        "configured_agent_shares": "DELETE FROM configured_agent_shares WHERE user_id = %s",
+    }
+    for forgotten in (*releases, None):
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        for table, release in releases.items():
+            if table != forgotten:
+                assert pg_app.execute(release, (two_orgs.alice,)).rowcount == 1, table
+        delete = "DELETE FROM memberships WHERE user_id = %s"
+        if forgotten is None:
+            assert pg_app.execute(delete, (two_orgs.alice,)).rowcount == 1
+        else:
+            with pytest.raises(errors.ForeignKeyViolation, match=f"fk_{forgotten}_"):
+                pg_app.execute(delete, (two_orgs.alice,))
+        pg_app.rollback()
 
 
 def test_worker_unfiltered_reads_stay_in_org(

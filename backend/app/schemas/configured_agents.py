@@ -1,0 +1,203 @@
+"""Configured agents and their shares: API contract (spec 009, plan « Contrat API »).
+
+GET    /api/configured-agents                        -> list[ConfiguredAgentSummary] (mine, shared)
+POST   /api/configured-agents                        -> body `ConfiguredAgentCreate`, 201 Detail
+GET    /api/configured-agents/administration         -> list[ConfiguredAgentAdminItem] (FR-16)
+GET    /api/configured-agents/{agent_id}             -> ConfiguredAgentDetail (its owner)
+PATCH  /api/configured-agents/{agent_id}             -> body `ConfiguredAgentUpdate`, Detail
+PUT    /api/configured-agents/{agent_id}/owner       -> body `ConfiguredAgentOwnerUpdate`, AdminItem
+POST   /api/configured-agents/{agent_id}/shares      -> body `ConfiguredAgentShareAdd`, 201 Share
+POST   /api/configured-agents/{agent_id}/stream      -> body `ConfiguredRunRequest`, SSE
+
+The kinds and the bounds of the texts mirror the CHECK constraints of `configured_agents`
+(`app/db/tables.py`, migration 0010). Every request refuses an unknown field: a configuration holds
+neither code nor tool (FR-3).
+"""
+
+from datetime import datetime
+from typing import Annotated, Any, Final, Literal
+from uuid import UUID
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+)
+
+from app.schemas.invitations import UserRef
+from app.schemas.models import ModelId
+from app.schemas.search import SearchQuery
+
+ConfiguredAgentKind = Literal["rag"]
+# Who may use an agent, derived from its shares (plan « La portée n'est pas stockée »): nobody but
+# its owner, the people it is shared with by name, or the organization without its Guests (FR-6).
+ConfiguredAgentScope = Literal["private", "people", "organization"]
+
+MAX_NAME_LENGTH: Final = 80
+MAX_DESCRIPTION_LENGTH: Final = 300
+MAX_INSTRUCTIONS_LENGTH: Final = 4000
+MAX_KNOWLEDGE_BASES: Final = 10
+
+
+def _no_nul(value: str) -> str:
+    if "\x00" in value:  # Postgres cannot store it: refused here (422), not a failure later
+        raise ValueError("the NUL character is not allowed")
+    return value
+
+
+def _distinct(value: list[UUID]) -> list[UUID]:
+    if len(set(value)) != len(value):
+        raise ValueError("knowledge_base_ids are distinct")
+    return value
+
+
+# Blanks are removed at both ends BEFORE the length check: a blank name is refused.
+AgentName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_NAME_LENGTH),
+    AfterValidator(_no_nul),
+]
+AgentDescription = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=MAX_DESCRIPTION_LENGTH),
+    AfterValidator(_no_nul),
+]
+# Untrusted (FR-12): never in the system message, always escaped in its own zone.
+AgentInstructions = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=MAX_INSTRUCTIONS_LENGTH),
+    AfterValidator(_no_nul),
+]
+AgentKnowledgeBaseIds = Annotated[
+    list[UUID], Field(min_length=1, max_length=MAX_KNOWLEDGE_BASES), AfterValidator(_distinct)
+]
+
+
+class ConfiguredAgentCreate(BaseModel):
+    """A new agent, private at first (FR-1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: ConfiguredAgentKind
+    name: AgentName
+    description: AgentDescription = ""
+    instructions: AgentInstructions = ""
+    default_model_id: ModelId | None = None  # null: the organization's default (FR-13)
+    knowledge_base_ids: AgentKnowledgeBaseIds
+
+
+class ConfiguredAgentUpdate(BaseModel):
+    """The fields to change; an absent one is left alone (`model_fields_set`). The kind never
+    changes (FR-3). `default_model_id: null` takes the default model away; any other field refuses
+    `null`. `knowledge_base_ids` is the whole list: a base already plugged in may stay or go, even
+    out of its owner's reach (FR-19)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: AgentName | None = None
+    description: AgentDescription | None = None
+    instructions: AgentInstructions | None = None
+    default_model_id: ModelId | None = None
+    knowledge_base_ids: AgentKnowledgeBaseIds | None = None
+    shared_with_organization: bool | None = None
+
+    @field_validator(
+        "name",
+        "description",
+        "instructions",
+        "knowledge_base_ids",
+        "shared_with_organization",
+        mode="before",
+    )
+    @classmethod
+    def _not_null(cls, value: Any) -> Any:
+        """Runs on a given value only: an absent field keeps its default, `None`."""
+        if value is None:
+            raise ValueError("omit the field to leave it unchanged")
+        return value
+
+
+class ConfiguredAgentSummary(BaseModel):
+    """An agent I may use. Partial access is two numbers, never an id nor a name (FR-11)."""
+
+    id: UUID
+    name: str
+    description: str
+    kind: ConfiguredAgentKind
+    owner_name: str | None  # null: no owner left (FR-19)
+    is_owner: bool
+    readable_knowledge_bases: int = Field(ge=0)
+    total_knowledge_bases: int = Field(ge=0)  # 0: every base was deleted
+
+
+class ConfiguredAgentKnowledgeBase(BaseModel):
+    """A plugged base, as its agent's owner sees it. `name` is null when they can no longer read
+    the base: they may still unplug it (FR-19)."""
+
+    id: UUID
+    name: str | None
+
+
+class ConfiguredAgentShare(BaseModel):
+    user_id: UUID
+    name: str
+    email: str
+
+
+class ConfiguredAgentDetail(BaseModel):
+    """The whole configuration, for the agent's owner only (FR-5)."""
+
+    id: UUID
+    kind: ConfiguredAgentKind
+    name: str
+    description: str
+    instructions: str
+    default_model_id: str | None
+    knowledge_bases: list[ConfiguredAgentKnowledgeBase]
+    shared_with_organization: bool
+    shares: list[ConfiguredAgentShare]
+
+
+class ConfiguredAgentAdminItem(BaseModel):
+    """The administration view of an agent (FR-16): metadata only. No description, no
+    instructions, no knowledge base."""
+
+    id: UUID
+    name: str
+    kind: ConfiguredAgentKind
+    owner: UserRef | None  # null: no owner left (FR-19)
+    scope: ConfiguredAgentScope
+    created_at: datetime
+
+
+class ConfiguredAgentOwnerUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: UUID
+
+
+class ConfiguredAgentShareAdd(BaseModel):
+    """Share by email (FR-7): a minimal pattern, not `EmailStr` (same rule as
+    `InvitationCreate`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: Annotated[
+        str,
+        Field(max_length=320, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$"),
+        AfterValidator(_no_nul),
+    ]
+
+
+class ConfiguredRunRequest(BaseModel):
+    """A question to a configured agent. No knowledge base: they come from the agent. The question
+    has the bounds of the `rag` agent's."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    message: Annotated[SearchQuery, AfterValidator(_no_nul)]
+    thread_id: UUID | None = None  # one of my conversations with this agent; omit to start one
+    model_id: ModelId | None = None  # a new conversation only (FR-13)

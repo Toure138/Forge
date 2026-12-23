@@ -95,7 +95,7 @@ function InvitationItem({
           disabled={busy}
           onClick={onAccept}
           aria-label={`Accepter l'invitation à ${name}`}
-          className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm text-white disabled:opacity-50"
+          className="rounded-lg bg-action px-3 py-1.5 text-sm text-white disabled:opacity-50"
         >
           Accepter
         </button>

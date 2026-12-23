@@ -2,7 +2,8 @@
 
 GET /conversations/{conversation_id}/messages/{message_id}/citations/{n} -> `CitationView`
 
-Needs `agents:use` in the active organization, like the agent routes that made the conversation;
+Needs `configured_agents:use` in the active organization, which every role has (spec 009, ADR-0012):
+a Guest checks the answers of the agents shared with them, and reads nothing else of a base;
 the conversation must be the current user's (`conversation_not_found` otherwise, the same answer
 as one that does not exist), the message one of its answers and `n` one of that answer's citations
 (`citation_not_found` otherwise). The rights are checked again at EVERY opening
@@ -40,7 +41,7 @@ async def open_citation(
     conversation_id: UUID,
     message_id: UUID,
     n: Annotated[int, Path(ge=1, description="The number of the citation in the answer, from 1.")],
-    ctx: Annotated[OrgContext, require("agents:use")],
+    ctx: Annotated[OrgContext, require("configured_agents:use")],
     db: RequestDbDep,
     clock: ClockDep,
     files: FileAccessDep,
@@ -48,7 +49,12 @@ async def open_citation(
     async def drive_check(file_id: str, acl_emails: Sequence[str], acl_uncertain: bool) -> bool:
         # Spec 006 (FR-48): the reader's own access to the file, checked now (cache permitted).
         return await files.may_read(
-            ctx.principal, ctx.organization_id, file_id, acl_emails, acl_uncertain
+            ctx.principal,
+            ctx.organization_id,
+            file_id,
+            acl_emails,
+            acl_uncertain,
+            permitted="drive:connect" in ctx.permissions,
         )
 
     return await conversations.open_citation(

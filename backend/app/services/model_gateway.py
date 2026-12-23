@@ -112,6 +112,8 @@ RefusalCode = Literal[
     "model_not_confidential",
     "conversation_model_not_confidential",
     "no_confidential_model",
+    # Spec 009 (FR-13): a configured agent.
+    "agent_default_model_unavailable",
 ]
 
 
@@ -186,6 +188,7 @@ def decide(
     required: frozenset[Capability],
     requested_model_id: str | None,
     conversation_model_id: str | None,
+    agent_default_model_id: str | None,
     confidential: bool,
 ) -> ModelEntry | ModelRefusal:
     """THE decision of the model of a run (FR-30, plan « Décision unique »), taken before anything
@@ -194,6 +197,11 @@ def decide(
     says whether the scope holds a confidential knowledge base, computed from the levels of the
     bases alone (spec 004, FR-54). Never substitutes another model for an unusable or a not
     permitted one (FR-19, FR-56): the run is refused instead.
+
+    A new conversation uses the user's choice, else the default of the configured agent
+    (`agent_default_model_id`, spec 009, FR-13; None: it has none, or is a built-in one), else
+    the organization's. An agent's default that is unusable, or not permitted for this scope, is
+    refused: the organization's is not tried.
 
     Usability (spec 003) is checked before the confidentiality: a model that is unusable is
     refused as such, permitted or not; `model_not_confidential` and
@@ -215,6 +223,11 @@ def decide(
             return ModelRefusal("model_not_allowed", requested_model_id)
         if not _permitted(requested_model_id, rules, confidential):
             return ModelRefusal("model_not_confidential", requested_model_id)
+        return entry
+    if agent_default_model_id is not None:
+        entry = _usable(agent_default_model_id, rules, catalog, settings, required)
+        if entry is None or not _permitted(agent_default_model_id, rules, confidential):
+            return ModelRefusal("agent_default_model_unavailable", agent_default_model_id)
         return entry
     if not usable_models(rules, catalog, settings, required, confidential=confidential):
         if usable_models(rules, catalog, settings, required, confidential=False):
@@ -418,13 +431,17 @@ async def record_run(
     category: ProviderErrorCategory | None,
     now: datetime,
     rag: RagRunUsage | None = None,
+    agent_kind: str | None = None,
 ) -> None:
     """Journal a run in the active organization's audit log (`agent.run`), AFTER it, in a short
     transaction of its own: no connection is held while the model answers. A RAG run adds its
-    usage (`rag_run_details`)."""
+    usage (`rag_run_details`). A configured agent (spec 009) is journaled by its id (`agent`), with
+    its `agent_kind`; never by its name."""
     details = run_details(entry, mode, result, category)
     if rag is not None:
         details |= rag_run_details(rag)
+    if agent_kind is not None:
+        details["agent_kind"] = agent_kind
     async with organization_transaction(engine, ctx.principal, ctx.organization_id) as db:
         await audit.record(
             db,

@@ -236,7 +236,7 @@ function LevelSection({
               type="button"
               disabled={busy}
               onClick={() => void onConfirm()}
-              className="rounded bg-indigo-600 px-2 py-1 text-white disabled:opacity-50"
+              className="rounded bg-action px-2 py-1 text-white disabled:opacity-50"
             >
               Confirmer le changement
             </button>
@@ -381,6 +381,7 @@ function AddMemberForm({
   const emailId = useId()
   const roleId = useId()
   const errorId = useId()
+  const roleHelpId = useId()
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -429,6 +430,7 @@ function AddMemberForm({
           </label>
           <select
             id={roleId}
+            aria-describedby={roleHelpId}
             value={role}
             onChange={(e) => isKbRole(e.target.value) && setRole(e.target.value)}
             className={select}
@@ -444,6 +446,10 @@ function AddMemberForm({
           Ajouter à la base
         </button>
       </div>
+      <p id={roleHelpId} className="max-w-prose text-sm text-slate-500">
+        Un Invité de l'organisation ne peut être que Lecteur. Il interroge la base avec les agents
+        partagés avec lui, sans voir la liste des documents ni les télécharger.
+      </p>
       {error !== null && (
         <p id={errorId} role="alert" className="text-sm text-red-600">
           {error}

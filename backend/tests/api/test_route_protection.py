@@ -177,8 +177,9 @@ def test_not_yet_protected_is_empty() -> None:
 
 def test_agent_routes_declare_agents_use() -> None:
     """FR-31: the agent routes check `agents:use` (not merely some permission), the usable models
-    of an agent included (spec 003, AC-14), and opening a citation of a conversation (spec 004,
-    FR-49: the conversation's ownership is checked by the route, plan « Contrat API »)."""
+    of an agent included (spec 003, AC-14). Opening a citation of a conversation (spec 004, FR-49:
+    the conversation's ownership is checked by the route) checks `configured_agents:use`, which a
+    Guest has too (spec 009, ADR-0012)."""
     agent_routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
     for name in ("list_agents", "invoke_agent", "stream_agent", "list_agent_models"):
         assert declared_permissions(agent_routes[name].dependant) == {"agents:use"}, name
@@ -187,7 +188,7 @@ def test_agent_routes_declare_agents_use() -> None:
         {"GET"},
         "/api/conversations/{conversation_id}/messages/{message_id}/citations/{n}",
     )
-    assert declared_permissions(citation.dependant) == {"agents:use"}
+    assert declared_permissions(citation.dependant) == {"configured_agents:use"}
 
 
 def test_model_routes_declare_expected_permissions() -> None:
@@ -308,7 +309,7 @@ KNOWLEDGE_BASE_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
     "open_citation": (
         "GET",
         "/api/conversations/{conversation_id}/messages/{message_id}/citations/{n}",
-        {"agents:use"},
+        {"configured_agents:use"},
         False,
     ),
 }
@@ -373,6 +374,76 @@ PERSONAL_DRIVE_ROUTES: dict[str, tuple[str, str, set[str]]] = {
     "drive_callback": ("GET", "/api/drive/callback", {"drive:manage_own"}),
     "list_drive_folders": ("GET", "/api/drive/folders", {"drive:connect"}),
 }
+
+
+# Spec 009 (plan « Contrat API »): the routes of the configured agents, completed by each task that
+# adds one. Every route of one agent goes through `require_agent`: `configured_agents:use`, then the
+# action on that agent.
+CONFIGURED_AGENT_ROUTES: dict[str, tuple[str, str, set[str]]] = {
+    "list_configured_agents": ("GET", "/api/configured-agents", {"configured_agents:use"}),
+    "create_configured_agent": ("POST", "/api/configured-agents", {"configured_agents:create"}),
+    "get_configured_agent": (
+        "GET",
+        "/api/configured-agents/{agent_id}",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "update_configured_agent": (
+        "PATCH",
+        "/api/configured-agents/{agent_id}",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "list_configured_agents_for_administration": (
+        "GET",
+        "/api/configured-agents/administration",
+        {"configured_agents:administer"},
+    ),
+    "delete_configured_agent": (
+        "DELETE",
+        "/api/configured-agents/{agent_id}",
+        {"configured_agents:use", "agent:delete"},
+    ),
+    "assign_configured_agent_owner": (
+        "PUT",
+        "/api/configured-agents/{agent_id}/owner",
+        {"configured_agents:use", "agent:assign_owner"},
+    ),
+    "share_configured_agent": (
+        "POST",
+        "/api/configured-agents/{agent_id}/shares",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "unshare_configured_agent": (
+        "DELETE",
+        "/api/configured-agents/{agent_id}/shares/{user_id}",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    # Declared in `routes/agents.py`, with the only caller of `decide`.
+    "list_configured_agent_models": (
+        "GET",
+        "/api/configured-agents/{agent_id}/models",
+        {"configured_agents:use", "agent:run"},
+    ),
+    "stream_configured_agent": (
+        "POST",
+        "/api/configured-agents/{agent_id}/stream",
+        {"configured_agents:use", "agent:run"},
+    ),
+}
+
+
+def test_configured_agent_routes_declare_expected_permissions() -> None:
+    """Spec 009 (FR-21): every route under `/configured-agents` exists and declares exactly its
+    permissions."""
+    routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
+    assert {
+        name
+        for name, route in routes.items()
+        if name is not None and route.path.startswith("/api/configured-agents")
+    } == set(CONFIGURED_AGENT_ROUTES)
+    for name, (method, path, permissions) in CONFIGURED_AGENT_ROUTES.items():
+        route = routes[name]
+        assert (set(route.methods), route.path) == ({method}, path), name
+        assert declared_permissions(route.dependant) == permissions, name
 
 
 def test_drive_routes_declare_expected_permissions() -> None:
@@ -458,6 +529,14 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}"),
         ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/sync"),
         ("POST", "/api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/takeover"),
+        # spec 009: configured agents, which name a model of the catalog and never change it
+        ("POST", "/api/configured-agents"),
+        ("PATCH", "/api/configured-agents/{agent_id}"),
+        ("DELETE", "/api/configured-agents/{agent_id}"),
+        ("PUT", "/api/configured-agents/{agent_id}/owner"),
+        ("POST", "/api/configured-agents/{agent_id}/shares"),
+        ("DELETE", "/api/configured-agents/{agent_id}/shares/{user_id}"),
+        ("POST", "/api/configured-agents/{agent_id}/stream"),
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")

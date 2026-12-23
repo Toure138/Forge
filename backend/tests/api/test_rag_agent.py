@@ -34,6 +34,7 @@ Claude Opus 5.5, only (no model permitted for confidential bases).
 
 import asyncio
 import json
+import logging
 import socket
 import threading
 import uuid
@@ -1254,17 +1255,20 @@ def test_stream_refusals_arrive_before_sse(kb_world: World) -> None:
     assert len(messages_of(world, world.eve, thread_id)) == 2
 
 
-def test_rag_stream_failure_is_an_error_event_without_final(kb_world: World) -> None:
+def test_rag_stream_failure_is_an_error_event_without_final(
+    kb_world: World, caplog: pytest.LogCaptureFixture
+) -> None:
     """Plan « Événements SSE » (constitution VIII): the model fails during a streamed RAG run: an
     `error` event (`agent_error`, or `model_unavailable` for a provider failure) after the
     generation step, then `done`; no `final`, no answer stored, and the run journaled as failed
-    with its scope only."""
+    with its scope only. The error quotes the question and the passage: neither is in a log."""
     world = kb_world
     world.indexed_document(world.contrats, [PASSAGE])
     failures = {
-        "agent_error": ValueError("boom 4242"),
-        "model_unavailable": ModelConnectionError("provider down 4242"),
+        "agent_error": ValueError(f"boom 4242 {QUESTION} {PASSAGE}"),
+        "model_unavailable": ModelConnectionError(f"provider down 4242 {QUESTION} {PASSAGE}"),
     }
+    caplog.set_level(logging.DEBUG)
 
     for code, error in failures.items():
         models = FakeModels(by_model={CLAUDE: error})
@@ -1293,6 +1297,9 @@ def test_rag_stream_failure_is_an_error_event_without_final(kb_world: World) -> 
             "output_tokens": 0,
             "second_search": False,
         }
+    assert "HiddenText: ValueError" in caplog.text
+    for text in ("4242", QUESTION, PASSAGE):
+        assert text not in caplog.text
 
 
 def test_assistant_stream_events_unchanged(world: World) -> None:

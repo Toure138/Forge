@@ -25,4 +25,8 @@ Permission = Literal[
     "knowledge_bases:use",
     "knowledge_bases:administer",
     "drive:connect",  # spec 006 (FR-1, FR-55)
+    # spec 009 (plan, « Permissions d'organisation »)
+    "configured_agents:use",
+    "configured_agents:create",
+    "configured_agents:administer",
 ]

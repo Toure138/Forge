@@ -121,6 +121,11 @@ DRIVE_SKIP_REASON_VALUES = (
 )
 DRIVE_CONNECTION_STATUS_VALUES = ("connected", "reconnect_required")
 
+# Configured agents (spec 009, migration 0010): the kinds open to creation (FR-3), and the name
+# that marks a conversation with a configured agent (reserved: no agent of the registry has it).
+CONFIGURED_AGENT_KIND_VALUES = ("rag",)
+CONFIGURED_AGENT_NAME = "configured"
+
 # Model rules of an organization (spec 003, FR-10): 1 to 50 allowed models, the default among them.
 MAX_ALLOWED_MODELS = 50
 
@@ -249,7 +254,25 @@ conversations = Table(
     _ts("created_at"),
     # Fixed at creation (FR-18): forge_app has no UPDATE on this table. No server default.
     Column("model_id", Text, nullable=False),
+    # Spec 009 (migration 0010): the configured agent of the conversation, whose `agent_name` is
+    # then `configured`. Null for a built-in agent, and once the configured agent is deleted.
+    Column("configured_agent_id", Uuid),
     Index("ix_conversations_organization_id_user_id", "organization_id", "user_id"),
+    Index(
+        "ix_conversations_organization_id_configured_agent_id",
+        "organization_id",
+        "configured_agent_id",
+        postgresql_where=text("configured_agent_id IS NOT NULL"),
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "configured_agent_id"],
+        ["configured_agents.organization_id", "configured_agents.id"],
+        ondelete="SET NULL (configured_agent_id)",
+    ),
+    CheckConstraint(
+        f"configured_agent_id IS NULL OR agent_name = '{CONFIGURED_AGENT_NAME}'",
+        name="configured_agent",
+    ),
     # Target of the composite foreign keys of the conversation tables (spec 004, migration 0005):
     # a row of a conversation carries its organization and its owner.
     UniqueConstraint("organization_id", "user_id", "id"),
@@ -691,6 +714,82 @@ drive_authorization_requests = Table(
     Column("code_verifier", Text, nullable=False),
     _ts("created_at"),
     _ts("expires_at"),
+)
+
+# --- Configured agents (spec 009, migration 0010, ADR-0012) -------------------------------------
+
+# A configured agent: a row run by the `rag` graph with the rights of the person who asks, never
+# its owner's. forge_app may change neither its kind, its id, its organization nor `created_at`.
+configured_agents = Table(
+    "configured_agents",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, ForeignKey("organizations.id"), nullable=False),
+    Column("owner_user_id", Uuid),  # None: « ownerless » (FR-19)
+    Column("kind", Text, nullable=False),
+    Column("name", Text, nullable=False),  # NOT unique (FR-2)
+    Column("description", Text, nullable=False),  # "" if none
+    Column("instructions", Text, nullable=False),  # untrusted; "" if none
+    Column("default_model_id", Text),  # a catalog id, checked by the service
+    Column("shared_with_organization", Boolean, nullable=False),
+    _ts("created_at"),
+    _ts("updated_at"),
+    UniqueConstraint("organization_id", "id"),
+    # No CASCADE: a departure releases the agents explicitly, with their audit entries.
+    ForeignKeyConstraint(
+        ["organization_id", "owner_user_id"],
+        ["memberships.organization_id", "memberships.user_id"],
+    ),
+    CheckConstraint(_in("kind", CONFIGURED_AGENT_KIND_VALUES), name="kind"),
+    CheckConstraint("char_length(name) BETWEEN 1 AND 80 AND btrim(name) <> ''", name="name_length"),
+    CheckConstraint("char_length(description) <= 300", name="description_length"),
+    CheckConstraint("char_length(instructions) <= 4000", name="instructions_length"),
+)
+
+# The bases plugged into an agent. It gives nobody any right on them (FR-8).
+configured_agent_knowledge_bases = Table(
+    "configured_agent_knowledge_bases",
+    metadata,
+    Column("organization_id", Uuid, nullable=False),
+    Column("agent_id", Uuid, nullable=False),
+    Column("knowledge_base_id", Uuid, nullable=False),
+    _ts("created_at"),
+    PrimaryKeyConstraint("agent_id", "knowledge_base_id"),
+    # Named: the usual names would exceed the 63 characters of a Postgres identifier.
+    ForeignKeyConstraint(
+        ["organization_id", "agent_id"],
+        ["configured_agents.organization_id", "configured_agents.id"],
+        ondelete="CASCADE",
+        name="fk_configured_agent_knowledge_bases_agent",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "knowledge_base_id"],
+        ["knowledge_bases.organization_id", "knowledge_bases.id"],
+        ondelete="CASCADE",
+        name="fk_configured_agent_knowledge_bases_knowledge_base",
+    ),
+)
+
+# The people an agent is shared with by name (a Guest is always one of them, never « the
+# organization »). No CASCADE from `memberships`, as for the owner.
+configured_agent_shares = Table(
+    "configured_agent_shares",
+    metadata,
+    Column("organization_id", Uuid, nullable=False),
+    Column("agent_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    _ts("created_at"),
+    PrimaryKeyConstraint("agent_id", "user_id"),
+    ForeignKeyConstraint(
+        ["organization_id", "agent_id"],
+        ["configured_agents.organization_id", "configured_agents.id"],
+        ondelete="CASCADE",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id"],
+        ["memberships.organization_id", "memberships.user_id"],
+    ),
+    Index("ix_configured_agent_shares_organization_id_user_id", "organization_id", "user_id"),
 )
 
 # --- Conversation persistence (spec 004, migration 0005) --------------------------------------

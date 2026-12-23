@@ -39,6 +39,9 @@ SecurityEventName = Literal[
     # organization is not a member of (all answered 404); an Owner or Admin who is not a member is
     # refused in the organization's audit log instead (FR-13).
     "knowledge_base_access_denied",
+    # Spec 009: an agent that does not exist, of another organization, or not shared with the user
+    # (all answered 404).
+    "configured_agent_access_denied",
     # Spec 006 (FR-56, plan « Journaux »): the Drive connection, a datum of the person, belongs to
     # no organization. Never a token, an authorization code nor a `state` (closed fields).
     "drive_connected",
@@ -77,6 +80,7 @@ _WARNINGS: Final = frozenset(
         "session_rejected",
         "organization_access_denied",
         "knowledge_base_access_denied",
+        "configured_agent_access_denied",
         "drive_revocation_failed",
         "drive_wrong_account",
         "drive_connect_denied",
@@ -147,6 +151,32 @@ def hide_request_addresses() -> None:
     FR-58). Called by the API and by the worker when they start."""
     for name in HTTP_CLIENT_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)
+
+
+# At DEBUG, `sse_starlette` writes every chunk it sends: the text of the answers (spec 009, FR-22).
+STREAM_LOGGER: Final = "sse_starlette"
+
+
+def hide_streamed_chunks() -> None:
+    """Keep the chunks of the streams out of the logs, whatever the level of the other logs. Called
+    by the API when it starts."""
+    logging.getLogger(STREAM_LOGGER).setLevel(logging.INFO)
+
+
+class HiddenText(Exception):
+    """Stands in a log for an exception whose text may quote a content: its class name only."""
+
+
+def without_texts(exc: BaseException, *, depth: int = 10) -> HiddenText:
+    """`exc` as a log may show it (spec 009, FR-22): the class names and the traces of the exception
+    and of its causes, at most `depth`, without their texts, which may quote a question, an answer
+    or a passage."""
+    shown = HiddenText(type(exc).__name__)
+    shown.__traceback__ = exc.__traceback__
+    cause = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
+    if cause is not None and depth > 1:
+        shown.__cause__ = without_texts(cause, depth=depth - 1)
+    return shown
 
 
 class SecretRedactionFilter(logging.Filter):

@@ -89,7 +89,7 @@ def test_leaving_keeps_other_memberships(world: World) -> None:
 # --- list and change a role (T029) ---
 
 ROLE_OF_KEY = {"owner": "alice", "admin": "bob", "member": "carole", "guest": "dave"}
-PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not computed; + specs 003-006)
+PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not computed; + specs 003-009)
     "member": sorted(
         [
             "organization:read",
@@ -97,6 +97,8 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "agents:use",
             "knowledge_bases:use",
             "drive:connect",
+            "configured_agents:use",
+            "configured_agents:create",
         ]
     ),
     "admin": sorted(
@@ -112,6 +114,9 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "knowledge_bases:use",
             "knowledge_bases:administer",
             "drive:connect",
+            "configured_agents:use",
+            "configured_agents:create",
+            "configured_agents:administer",
         ]
     ),
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { AuditAction, AuditDetailValue } from '../../lib/api'
-import { type AuditEntry, detailLines } from './auditFormat'
+import type { AuditAction, AuditDetailValue, AuditEvent } from '../../lib/api'
+import { type AuditEntry, detailLines, targetLabel } from './auditFormat'
 
 const entry = (action: AuditAction, details: Record<string, AuditDetailValue>): AuditEntry => ({
   action,
@@ -38,5 +38,166 @@ describe('detailLines', () => {
       lines.indexOf('Passages : 6') + 1,
     )
     expect(lines.join('\n')).not.toMatch(/passages_|drive/i)
+  })
+})
+
+/** Spec 009 (FR-22, AC-23): what the backend writes about an agent, and nothing else. */
+describe('actions agent.*', () => {
+  const AGENT_ID = '0a1b2c3d-0000-4000-8000-000000000001'
+  const EVE = 'e0000000-0000-4000-8000-00000000000e'
+  const ALICE = 'a0000000-0000-4000-8000-00000000000a'
+  const about = (
+    action: AuditAction,
+    details: Record<string, AuditDetailValue>,
+    fields: Partial<AuditEntry> = {},
+  ): AuditEntry => ({
+    action,
+    target_type: 'agent',
+    target_id: AGENT_ID,
+    details,
+    subject: null,
+    ...fields,
+  })
+
+  it.each([
+    [
+      'agent.created',
+      { agent_kind: 'rag', knowledge_base_ids: 'kb-1,kb-2' },
+      ["Type d'agent : agent sur documents", 'Bases : kb-1, kb-2'],
+    ],
+    [
+      'agent.created',
+      { reason: 'model_not_allowed', model_id: 'openai:gpt-5.5' },
+      ['Modèle : openai:gpt-5.5', 'Motif : modèle non autorisé'],
+    ],
+    [
+      'agent.updated',
+      { fields: 'default_model_id,description,instructions,knowledge_base_ids,name' },
+      ['Champs modifiés : modèle par défaut, description, instructions, bases, nom'],
+    ],
+    ['agent.updated', { fields: 'name,secret text' }, ['Champs modifiés : nom']],
+    ['agent.shared', { scope: 'organization' }, ["Portée : toute l'organisation"]],
+    [
+      'agent.unshared',
+      { scope: 'person', user_id: ALICE, reason: 'left_organization' },
+      [
+        `Personne concernée : ${ALICE}`,
+        'Portée : une personne',
+        "Motif : départ de l'organisation",
+      ],
+    ],
+    [
+      'agent.unshared',
+      { scope: 'person', user_id: ALICE, reason: 'role_changed' },
+      [`Personne concernée : ${ALICE}`, 'Portée : une personne', 'Motif : changement de rôle'],
+    ],
+    [
+      'agent.owner_changed',
+      { from_user_id: EVE, user_id: ALICE },
+      [`Ancien propriétaire : ${EVE}`, `Nouveau propriétaire : ${ALICE}`],
+    ],
+    [
+      'agent.owner_changed',
+      { from_user_id: null, user_id: ALICE },
+      ['Ancien propriétaire : aucun', `Nouveau propriétaire : ${ALICE}`],
+    ],
+    ['agent.admin_access', { user_id: ALICE }, [`Personne concernée : ${ALICE}`]],
+    ['agent.ownerless', { user_id: EVE }, [`Personne concernée : ${EVE}`]],
+    ['agent.deleted', { by_administrator: true }, ['Supprimé par un administrateur : oui']],
+  ] as const)('%s : %o', (action, details, expected) => {
+    expect(detailLines(about(action, details))).toEqual(expected)
+  })
+
+  it('nomme la personne désignée quand le serveur la donne', () => {
+    const entry = about(
+      'agent.owner_changed',
+      { from_user_id: EVE, user_id: ALICE },
+      { subject: { user_id: ALICE, name: 'Alice' } },
+    )
+
+    expect(detailLines(entry)).toContain('Nouveau propriétaire : Alice')
+  })
+
+  it.each([
+    'agent.created',
+    'agent.updated',
+    'agent.shared',
+    'agent.unshared',
+    'agent.owner_changed',
+    'agent.admin_access',
+    'agent.ownerless',
+    'agent.deleted',
+    'agent.run',
+  ] as const)('clé inconnue ignorée [%s]', (action) => {
+    // A text of the agent must never reach the screen, even written by mistake.
+    const canary = { name: 'CANARI', description: 'CANARI', instructions: 'CANARI', secret: 'CANARI' }
+
+    expect(detailLines(about(action, canary))).toEqual([])
+  })
+
+  it.each([
+    ['agent_default_model_unavailable', "modèle par défaut de l'agent indisponible"],
+    ['no_readable_agent_knowledge_base', "aucune base de l'agent accessible à la personne"],
+  ])("refus d'exécution : %s", (reason, label) => {
+    const lines = detailLines(
+      about('agent.run', {
+        model_id: null,
+        provider: null,
+        mode: 'stream',
+        result: 'refused',
+        reason,
+        agent_kind: 'rag',
+      }),
+    )
+
+    expect(lines).toEqual([
+      "Type d'agent : agent sur documents",
+      'Mode : en flux',
+      'Résultat : refusée',
+      `Motif : ${label}`,
+    ])
+  })
+
+  // Spec 008: these keys were shown as they are, in English.
+  it("nomme en français ce qu'une exécution a consommé", () => {
+    const lines = detailLines(
+      about('agent.run', {
+        model_calls: 2,
+        input_tokens: 1200,
+        output_tokens: null,
+        second_search: true,
+      }),
+    )
+
+    expect(lines).toEqual([
+      'Appels au modèle : 2',
+      'Tokens en entrée : 1200',
+      'Tokens en sortie : —',
+      'Seconde recherche : oui',
+    ])
+  })
+
+  it.each([
+    ['agent:run', 'interroger cet agent'],
+    ['agent:manage', 'modifier et partager cet agent'],
+    ['agent:delete', 'supprimer cet agent'],
+    ['agent:assign_owner', 'désigner le propriétaire de cet agent'],
+  ])('permission refusée sur un agent : %s', (permission, label) => {
+    expect(detailLines(about('permission.denied', { permission }))).toEqual([
+      `Permission : ${label}`,
+    ])
+  })
+
+  it("abrège l'identifiant d'un agent configuré et garde le nom d'un agent intégré", () => {
+    const event = (target_id: string): AuditEvent => ({
+      ...about('agent.run', {}, { target_id }),
+      id: 1,
+      occurred_at: '2026-12-22T10:00:00Z',
+      actor: { user_id: ALICE, name: 'Alice' },
+      outcome: 'success',
+    })
+
+    expect(targetLabel(event(AGENT_ID))).toBe('Agent 0a1b2c3d')
+    expect(targetLabel(event('assistant'))).toBe('Agent assistant')
   })
 })

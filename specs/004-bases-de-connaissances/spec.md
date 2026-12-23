@@ -120,6 +120,7 @@ Un rôle de base ne remplace pas le rôle d'organisation : il s'y ajoute. Pour �
   *Pourquoi : c'est la matrice D3. Le remplacement de document et le branchement d'un dossier Drive, prévus par D3, arrivent avec la 006.*
 
 - **FR-6** : Seuls les Propriétaires, Admins et Membres de l'organisation active PEUVENT être membres d'une base. Un Invité NE DOIT pas pouvoir être ajouté à une base dans cette spec. Une personne d'une autre organisation, ou un identifiant inconnu, DOIT recevoir le même refus qu'une personne inexistante.
+  *Modifié par la spec 009 (décision Q5, 22 décembre 2026) : un Invité peut être membre d'une base, comme Lecteur seulement, pour l'interroger par les agents partagés avec lui.*
   *Pourquoi : un Invité n'a accès à aucun agent avant la 009 (spec 001, FR-31). Lui ouvrir des bases maintenant reviendrait à décider de son rôle sans la spec qui le définit. Le refus identique évite de révéler qui est membre d'une autre organisation.*
 
 - **FR-7** : Une base PEUT avoir plusieurs Propriétaires de base. Elle DOIT toujours en garder au moins un, sauf dans le cas de FR-9. Toute action d'un membre de la base qui retirerait ou rétrograderait le dernier Propriétaire de base DOIT être refusée.
@@ -362,6 +363,7 @@ Un rôle de base ne remplace pas le rôle d'organisation : il s'y ajoute. Pour �
 
   Les droits **sur une base** sont ceux de FR-5. Chaque action est associée à une permission nommée ; le contrôle porte sur la permission, jamais sur le nom d'un rôle, et toute nouvelle fonction exposée déclare sa permission (spec 001, FR-24, FR-25 ; constitution XI).
   *Pourquoi : c'est la matrice D3, limitée à ce qui existe dans cette spec.*
+  *Modifié par la spec 009 (décision Q5, 22 décembre 2026) : un Invité peut être Lecteur d'une base. Il n'a toujours ni liste, ni originaux, ni recherche directe, ni agent RAG intégré.*
 
 - **FR-66** : Le journal d'audit de l'organisation DOIT recevoir au moins : création, renommage, changement de niveau et suppression d'une base ; ajout, retrait et changement de rôle d'un membre de base ; perte d'adhésion par départ de l'organisation ; « accès administrateur à une base » (FR-12) ; désignation d'un Propriétaire de base par un administrateur ; base devenue sans propriétaire ; dépôt accepté, dépôt refusé pour raison de sécurité, suppression d'un document ; changement des modèles permis pour les bases confidentielles ; et chaque refus de permission. Les entrées relatives aux documents DOIVENT désigner le document par un identifiant, son type et sa taille, **jamais par son nom ni par son contenu**.
   *Pourquoi : en cas d'incident, il faut savoir qui a donné quel accès à quelle base. Mais le journal est lu par les admins, qui ne lisent pas les bases (D3, règle 1) : le nom d'un document y serait une fuite.*

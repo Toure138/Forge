@@ -100,7 +100,7 @@ export function MyDrivePanel({ drive, result, onAction }: Props) {
                 disabled={busy}
                 aria-describedby={hintId}
                 onClick={onConnect}
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm text-white disabled:opacity-50"
+                className="rounded-lg bg-action px-4 py-2 text-sm text-white disabled:opacity-50"
               >
                 {state.connection.state === 'not_connected'
                   ? 'Connecter mon Drive'

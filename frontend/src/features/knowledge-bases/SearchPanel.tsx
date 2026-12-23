@@ -69,7 +69,7 @@ export function SearchPanel({ orgId, knowledgeBaseIds }: Props) {
             aria-describedby={error !== null ? errorId : undefined}
             className="w-full max-w-xl rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
-          <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm text-white">
+          <button type="submit" className="rounded-lg bg-action px-4 py-2 text-sm text-white">
             Rechercher
           </button>
         </div>

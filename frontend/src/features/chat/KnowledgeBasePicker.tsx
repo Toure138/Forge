@@ -13,7 +13,52 @@ interface Props {
   selected: readonly string[]
   onChange: (ids: string[]) => void
   disabled?: boolean
+  /** The bases of a conversation (default), or those plugged into an agent (spec 009). */
+  purpose?: Purpose
+  /**
+   * Bases already plugged into the agent that I can no longer read (spec 009, FR-19): never named,
+   * they can only be unplugged.
+   */
+  unreadable?: readonly string[]
 }
+
+type Purpose = 'conversation' | 'agent'
+
+interface Wording {
+  legend: string
+  full: string
+  /** Under the list, once a base is chosen. */
+  chosen: string | null
+  list: string
+  item: string
+  /** The level of a base, beside its name or under it. */
+  level: (label: string) => string
+  levelClass: string
+}
+
+const WORDING: Readonly<Record<Purpose, Wording>> = {
+  conversation: {
+    legend: 'Bases de la conversation',
+    full: `${MAX_CONVERSATION_KNOWLEDGE_BASES} bases au plus par conversation.`,
+    chosen: 'Les bases restent fixées pour toute la conversation.',
+    list: 'flex flex-wrap gap-2',
+    item: 'flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border border-line px-3 py-2 text-[0.9375rem] leading-snug has-checked:border-edge has-checked:bg-control has-disabled:cursor-default has-disabled:opacity-60',
+    level: (label) => `(${label})`,
+    levelClass: 'text-muted',
+  },
+  agent: {
+    legend: 'Bases interrogées',
+    full: `${MAX_CONVERSATION_KNOWLEDGE_BASES} bases au plus par agent.`,
+    chosen: null,
+    list: '',
+    item: 'grid min-h-15 cursor-pointer grid-cols-[auto_1fr] items-center gap-x-3 border-b border-line py-2 has-disabled:cursor-default has-disabled:opacity-60 [&>input]:row-span-2 [&>input]:size-5',
+    level: (label) => `Niveau ${label.toLowerCase()}`,
+    levelClass: 'text-sm text-muted',
+  },
+}
+
+const UNREADABLE_NOTE =
+  "Vous n'y avez plus accès. Elle sert encore aux personnes qui peuvent la lire."
 
 const NO_BASE =
   "Vous n'êtes membre d'aucune base de connaissances. Créez-en une ou demandez à y être ajouté."
@@ -22,22 +67,31 @@ const NO_BASE =
  * Choice of the bases of a new conversation with the RAG agent (FR-46, FR-70, AC-84), before its
  * first message: one native check box per base I can read, from 1 to 10. Only my bases are
  * offered, never the administration list of every base. The names are plain text.
+ * `purpose="agent"`: the bases of a configured agent (spec 009), in its form.
  */
-export function KnowledgeBasePicker({ state, selected, onChange, disabled = false }: Props) {
+export function KnowledgeBasePicker({
+  state,
+  selected,
+  onChange,
+  disabled = false,
+  purpose = 'conversation',
+  unreadable = [],
+}: Props) {
   const hintId = useId()
+  const wording = WORDING[purpose]
 
   if (state.status === 'loading') {
-    return <p className="text-sm text-slate-500">Chargement des bases…</p>
+    return <p className="text-muted">Chargement des bases…</p>
   }
   if (state.status === 'error') {
     return (
-      <p role="alert" className="text-sm text-red-600">
+      <p role="alert" className="text-danger">
         {messageFor(state.code)}
       </p>
     )
   }
-  if (state.bases.length === 0) {
-    return <p className="text-sm text-amber-700">{NO_BASE}</p>
+  if (state.bases.length === 0 && unreadable.length === 0) {
+    return <p className="text-warn">{NO_BASE}</p>
   }
   const full = selected.length >= MAX_CONVERSATION_KNOWLEDGE_BASES
 
@@ -50,36 +104,51 @@ export function KnowledgeBasePicker({ state, selected, onChange, disabled = fals
   }
 
   return (
-    <fieldset
-      aria-describedby={hintId}
-      className="space-y-1 rounded-lg border border-slate-200 p-3 text-sm"
-    >
-      <legend className="px-1 font-medium">Bases de la conversation</legend>
-      <ul className="flex flex-wrap gap-x-4 gap-y-1">
+    <fieldset aria-describedby={hintId}>
+      <legend className="mb-2 font-semibold">{wording.legend}</legend>
+      <ul className={wording.list}>
         {state.bases.map((base) => {
           const checked = selected.includes(base.id)
           return (
-            <li key={base.id}>
-              <label className="inline-flex items-center gap-1.5">
+            <li key={base.id} className="max-w-full">
+              <label className={wording.item}>
                 <input
                   type="checkbox"
+                  className="size-4 shrink-0 accent-brand"
                   checked={checked}
                   disabled={disabled || (full && !checked)}
                   onChange={(e) => toggle(base.id, e.target.checked)}
                 />
                 <span className="break-all">{base.name}</span>{' '}
-                <span className="text-slate-500">{`(${LEVEL_LABELS[base.level]})`}</span>
+                <span className={wording.levelClass}>
+                  {wording.level(LEVEL_LABELS[base.level])}
+                </span>
               </label>
             </li>
           )
         })}
+        {unreadable.map((id, i) => (
+          <li key={id} className="max-w-full">
+            <label className={wording.item}>
+              <input
+                type="checkbox"
+                className="shrink-0 accent-brand"
+                checked={selected.includes(id)}
+                disabled={disabled || (full && !selected.includes(id))}
+                onChange={(e) => toggle(id, e.target.checked)}
+              />
+              <span>Base non accessible{unreadable.length > 1 && ` (${i + 1})`}</span>{' '}
+              <span className={wording.levelClass}>{UNREADABLE_NOTE}</span>
+            </label>
+          </li>
+        ))}
       </ul>
-      <p id={hintId} className={full ? 'text-amber-700' : 'text-slate-500'}>
+      <p id={hintId} className={`mt-2 text-sm ${full ? 'text-warn' : 'text-muted'}`}>
         {selected.length === 0
           ? 'Choisissez au moins une base.'
           : full
-            ? `${MAX_CONVERSATION_KNOWLEDGE_BASES} bases au plus par conversation.`
-            : 'Les bases restent fixées pour toute la conversation.'}
+            ? wording.full
+            : wording.chosen}
       </p>
     </fieldset>
   )

@@ -341,9 +341,67 @@ const DRIVE_LISTS: [string, Readonly<Record<string, string>>, string[]][] = [
   [
     'avertissements',
     DRIVE_NOTICE_MESSAGES,
-    ['drive_not_connected', 'drive_reconnect_required', 'drive_unreachable', 'drive_unavailable'],
+    [
+      'drive_not_connected',
+      'drive_reconnect_required',
+      'drive_unreachable',
+      'drive_unavailable',
+      'drive_not_permitted',
+    ],
   ],
 ]
+
+describe('spec 009 : un Invité ne peut être que Lecteur', () => {
+  it('le refus le dit, sans dire pourquoi cette personne est refusée', () => {
+    expect(messageFor('member_not_eligible')).toBe(
+      'Cette personne ne peut pas recevoir ce rôle : elle doit faire partie de votre organisation, et un Invité ne peut être que Lecteur.',
+    )
+  })
+})
+
+// Every code of the configured agents (spec 009, « Contrat API »), `agent_not_found` included.
+const AGENT_CODES = [
+  'agent_not_found',
+  'agent_default_model_unavailable',
+  'no_readable_agent_knowledge_base',
+  'person_not_eligible',
+  'agent_already_shared',
+  'share_not_found',
+]
+
+describe('agents configurés (spec 009)', () => {
+  it.each(AGENT_CODES)('code %s', (code) => {
+    expectHumanMessage(messageFor(code))
+    expect(errorMessage({ code, status: 409, message: 'Raw server message.' })).toBe(
+      messageFor(code),
+    )
+  })
+
+  it('chaque code a son propre message', () => {
+    const all = [
+      ...AGENT_CODES.map((code) => messageFor(code)),
+      ...spec004Messages(),
+      ...DRIVE_CODES.map((code) => messageFor(code)),
+      ...[...BACKEND_CODES, ...CLIENT_CODES, ...MODEL_CODES]
+        .filter((code) => code !== 'agent_not_found')
+        .map((code) => messageFor(code)),
+    ]
+    expect(new Set(all).size).toBe(all.length)
+  })
+
+  it('ne disent pas pourquoi un agent, une personne ou une base manque', () => {
+    // FR-9: deleted, unshared or of another organization, the agent looks the same.
+    expect(messageFor('agent_not_found')).toBe("Cet agent n'est plus disponible.")
+    // FR-7, AC-5: an unknown person and one of another organization get this same text.
+    expect(messageFor('person_not_eligible')).toBe(
+      "Cette personne ne peut pas être choisie pour cet agent. Vérifiez qu'elle fait partie de votre organisation et que son rôle le permet.",
+    )
+    // FR-11: neither the bases nor their number.
+    expect(messageFor('no_readable_agent_knowledge_base')).toBe(
+      "Vous n'avez accès à aucune base de cet agent. Contactez son propriétaire ou un administrateur.",
+    )
+  })
+})
 
 describe('codes, raisons et résultats Drive : messages distincts sans texte technique', () => {
   it.each(DRIVE_CODES)('code %s', (code) => {
@@ -404,6 +462,8 @@ describe('codes, raisons et résultats Drive : messages distincts sans texte tec
     expect(DRIVE_NOTICE_MESSAGES.drive_reconnect_required).toBe(
       'Les documents venus de Drive ne sont pas pris en compte : renouvelez la connexion de votre Drive.',
     )
+    // Spec 009 (FR-15): a Guest is never invited to connect a Drive.
+    expect(DRIVE_NOTICE_MESSAGES.drive_not_permitted).not.toMatch(/connect|renouvel/i)
     for (const message of Object.values(DRIVE_NOTICE_MESSAGES)) {
       expect(message).toMatch(/^Les documents venus de Drive ne sont pas pris en compte : /)
       expect(message).not.toMatch(/\d|certains|exclu|masqué|caché/i)

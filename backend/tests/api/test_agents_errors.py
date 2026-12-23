@@ -1,8 +1,9 @@
 """Agent errors (constitution VIII, FR-41, FR-47; review m1): an exception raised while the agent
-runs is logged on the server (logger `forge.agents`: the exception, the agent, the organization
-and the user, never the user's message), and the client only gets a generic message: an SSE
+runs is logged on the server (logger `forge.agents`: the class of the exception and its trace, the
+agent, the organization and the user, never the user's message nor the exception's text, which may
+quote it: spec 009, T019), and the client only gets a generic message: an SSE
 `error` event for `stream`, a 500 `agent_error` for `invoke`. The exception's own text (an internal
-detail) never reaches the client.
+detail) never reaches the client either.
 
 The same holds when the agent's graph cannot be built for the decided model (review m2): 500
 `agent_error` or an SSE `error` event, and an `agent.run` entry `agent_error`."""
@@ -17,6 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.llm import ModelEntry
+from app.core.security_log import HiddenText
 from app.main import create_app
 from tests.api.test_conversations import act_as, sse_events
 from tests.conftest import FakeToolModel, client_for, settings_for_tests
@@ -96,8 +98,8 @@ def describe(records: list[logging.LogRecord]) -> str:
 
 
 def assert_logged(caplog: pytest.LogCaptureFixture, world: World, mode: str) -> None:
-    """One ERROR record on `forge.agents`, with the exception and who / where it happened; neither
-    the user's message nor a session secret in it."""
+    """One ERROR record on `forge.agents`, with the class and the trace of the exception and who /
+    where it happened; neither its text, the user's message nor a session secret in it."""
     records = [r for r in caplog.records if r.name == "forge.agents"]
     # On failure, show what was logged (on `forge.agents`, and the warnings of any other logger)
     # instead of a bare unpacking error (review m3).
@@ -109,7 +111,7 @@ def assert_logged(caplog: pytest.LogCaptureFixture, world: World, mode: str) -> 
     [record] = records
     assert record.levelno == logging.ERROR, received
     assert record.exc_info is not None, received
-    assert isinstance(record.exc_info[1], RuntimeError), received
+    assert isinstance(record.exc_info[1], HiddenText), received
     assert getattr(record, "agent_error", None) == {
         "agent": "assistant",
         "mode": mode,
@@ -120,7 +122,9 @@ def assert_logged(caplog: pytest.LogCaptureFixture, world: World, mode: str) -> 
         "provider": "anthropic",
     }, received
     logged = logging.Formatter().format(record)
-    assert INTERNAL_DETAIL in logged  # the traceback is on the server side
+    # What failed and where is on the server side, without the text of the exception.
+    assert "HiddenText: RuntimeError" in logged and "raise RuntimeError(INTERNAL_DETAIL)" in logged
+    assert INTERNAL_DETAIL not in logged
     for field in ("assistant", str(world.acme), str(world.carole.id), "anthropic:claude-opus-5-5"):
         assert field in record.getMessage()
     for forbidden in (USER_MESSAGE, "4970", world.carole.session_token, world.carole.csrf_token):

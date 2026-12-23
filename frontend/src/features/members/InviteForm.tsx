@@ -86,7 +86,7 @@ export function InviteForm({ orgId, permissions, onInvited }: Props) {
         <button
           type="submit"
           disabled={submitting}
-          className="rounded-lg bg-indigo-600 px-4 py-2 text-white disabled:opacity-50"
+          className="rounded-lg bg-action px-4 py-2 text-white disabled:opacity-50"
         >
           Inviter
         </button>

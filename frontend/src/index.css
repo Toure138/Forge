@@ -1,1 +1,82 @@
+@import "@fontsource-variable/noto-sans";
+@import "@fontsource-variable/noto-serif";
 @import "tailwindcss";
+
+/* Theme of the interface (spec 009, P7). */
+@theme {
+  --font-sans: "Noto Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Noto Serif Variable", Georgia, serif;
+
+  /* From `split`, the source of an answer is beside it; from `wide`, the menu is always shown. */
+  --breakpoint-split: 51.25rem;
+  --breakpoint-wide: 68.75rem;
+
+  /* The same in both themes. */
+  --color-brand: #d92b26;
+  --color-brand-hover: #bd231f;
+  --color-on-brand: #ffffff;
+  /* The buttons of the screens written before this style (until spec 016), under white text. */
+  --color-action: #2b2b2e;
+  --color-action-hover: #45444b;
+  --color-menu: #141415;
+  --color-paper-ink: #1d1d1f;
+  --color-mark: #f7d5d4;
+
+  --animate-mark: mark 0.45s ease-out;
+  @keyframes mark {
+    from {
+      background-size: 0 100%;
+    }
+  }
+}
+
+/*
+ * Each of these colours holds its light and its dark value: the one used follows `color-scheme`,
+ * so the setting of the computer (`:root`), or the nearest `theme-light` / `theme-dark` around the
+ * element. They must stay `inline`: the build turns `light-dark()` into variables, and a shared
+ * `--color-*` would be worked out once for the whole page. So: classes or `@apply`, never `var()`.
+ */
+@theme inline {
+  --color-page: light-dark(#ffffff, #1c1c1d);
+  --color-desk: light-dark(#e6e6e9, #2b2b2e);
+  --color-line: light-dark(#d6d6da, #3d3d42);
+  --color-edge: light-dark(#7b7b84, #85848f);
+  --color-ink: light-dark(#1b1b1d, #f4f4f5);
+  --color-muted: light-dark(#56565e, #b9b9c0);
+  --color-field: light-dark(#ffffff, #2f2f33);
+  --color-control: light-dark(#ededf0, #3a393f);
+  --color-control-hover: light-dark(#dfdfe3, #4a4950);
+  --color-warn: light-dark(#8f4200, #ffb27a);
+  --color-danger: light-dark(#b3201b, #ff9c95);
+  --color-paper: light-dark(#ffffff, #f7f6f3);
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+  body {
+    @apply bg-page text-ink antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ink;
+  }
+  ::placeholder {
+    @apply text-muted opacity-100;
+  }
+}
+
+/* The screens written for a light background keep one, whatever the theme (until spec 016). */
+@utility theme-light {
+  color-scheme: light;
+}
+@utility theme-dark {
+  color-scheme: dark;
+}
+
+/* The passage cited by an answer, as if underlined with a highlighter, line by line. */
+@utility highlighter {
+  padding-block: 3px;
+  background: linear-gradient(var(--color-mark), var(--color-mark)) no-repeat 0 0 / 100% 100%;
+  box-decoration-break: clone;
+}

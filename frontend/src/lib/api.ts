@@ -32,6 +32,15 @@ export type Permission =
   | 'knowledge_bases:administer'
   // Spec 006 (FR-1, FR-55)
   | 'drive:connect'
+  // Spec 009
+  | 'configured_agents:use'
+  | 'configured_agents:create'
+  | 'configured_agents:administer'
+/**
+ * Spec 009: what a person may do with one configured agent (`AgentAction`, `app/core/authz.py`).
+ * Derived by the server, never granted by a role: only met in a refusal of the audit log.
+ */
+export type AgentAction = 'agent:run' | 'agent:manage' | 'agent:delete' | 'agent:assign_owner'
 
 /** `app/schemas/auth.py` : `UserOut`, `SessionOut` */
 export interface User {
@@ -133,6 +142,15 @@ export type AuditAction =
   | 'drive_mount.taken_over'
   | 'drive_mount.sync_requested'
   | 'drive_document.deleted'
+  // Spec 009 (FR-22): a configured agent by its id, never by its name.
+  | 'agent.created'
+  | 'agent.updated'
+  | 'agent.shared'
+  | 'agent.unshared'
+  | 'agent.owner_changed'
+  | 'agent.admin_access'
+  | 'agent.ownerless'
+  | 'agent.deleted'
 export type AuditTargetType =
   | 'organization'
   | 'member'
@@ -563,6 +581,8 @@ export type DriveNotice =
   | 'drive_reconnect_required'
   | 'drive_unreachable'
   | 'drive_unavailable'
+  /** My role in this organization does not open Drive documents (spec 009: a Guest). */
+  | 'drive_not_permitted'
 export interface DriveFile {
   item_id: string
   /** `null` for an ignored file. */
@@ -582,6 +602,97 @@ export interface DriveFilePage {
 export type DriveLinkView =
   | { status: 'available'; file_id: DriveId }
   | { status: 'access_removed' | 'document_deleted'; file_id: null }
+
+/** `app/schemas/configured_agents.py` (spec 009) */
+export type ConfiguredAgentKind = 'rag'
+/** Who may use an agent: its owner only, people by name, or the organization without its Guests. */
+export type ConfiguredAgentScope = 'private' | 'people' | 'organization'
+/**
+ * Body of `POST /api/configured-agents`: name 1 to 80 characters, description 300 at most,
+ * instructions 4,000 at most (trimmed), 1 to 10 distinct readable bases. Private at first. Any
+ * other field is refused (422).
+ */
+export interface ConfiguredAgentCreate {
+  kind: ConfiguredAgentKind
+  name: string
+  description?: string
+  instructions?: string
+  /** Null or absent: the organization's default. */
+  default_model_id?: string | null
+  knowledge_base_ids: string[]
+}
+/** Body of `PATCH /api/configured-agents/{id}`: an absent field is unchanged; the kind is fixed. */
+export interface ConfiguredAgentUpdate {
+  name?: string
+  description?: string
+  instructions?: string
+  /** `null` takes the default model away. */
+  default_model_id?: string | null
+  /** The whole list. */
+  knowledge_base_ids?: string[]
+  shared_with_organization?: boolean
+}
+/** An agent I may use. */
+export interface ConfiguredAgentSummary {
+  id: string
+  /** `name` and `description` are written by a user: plain text only. */
+  name: string
+  description: string
+  kind: ConfiguredAgentKind
+  /** Null: no owner left. */
+  owner_name: string | null
+  is_owner: boolean
+  /** FR-11: I can read `readable` of the `total` bases; which ones is never told. */
+  readable_knowledge_bases: number
+  total_knowledge_bases: number
+}
+export interface ConfiguredAgentKnowledgeBase {
+  id: string
+  /** Null: I can no longer read this base, but I may unplug it. */
+  name: string | null
+}
+export interface ConfiguredAgentShare {
+  user_id: string
+  name: string
+  email: string
+}
+/** The whole configuration, for the agent's owner only. */
+export interface ConfiguredAgentDetail {
+  id: string
+  kind: ConfiguredAgentKind
+  name: string
+  description: string
+  instructions: string
+  default_model_id: string | null
+  knowledge_bases: ConfiguredAgentKnowledgeBase[]
+  shared_with_organization: boolean
+  shares: ConfiguredAgentShare[]
+}
+/** Administration view (FR-16): metadata only, no description, instructions nor base. */
+export interface ConfiguredAgentAdminItem {
+  id: string
+  name: string
+  kind: ConfiguredAgentKind
+  /** Null: no owner left. */
+  owner: UserRef | null
+  scope: ConfiguredAgentScope
+  created_at: string
+}
+export interface ConfiguredAgentOwnerUpdate {
+  user_id: string
+}
+export interface ConfiguredAgentShareAdd {
+  email: string
+}
+/**
+ * Body of `POST /api/configured-agents/{id}/stream`: message 1 to 2,000 characters (trimmed), no
+ * bases (they come from the agent). `model_id`: a new conversation only.
+ */
+export interface ConfiguredRunRequest {
+  message: string
+  thread_id?: string
+  model_id?: string
+}
 
 /** `app/schemas/errors.py` */
 export interface ExistingDocument {
@@ -659,6 +770,7 @@ const DRIVE_NOTICES: readonly DriveNotice[] = [
   'drive_reconnect_required',
   'drive_unreachable',
   'drive_unavailable',
+  'drive_not_permitted',
 ]
 const LOCATION_KINDS: readonly LocationKind[] = ['page', 'slide', 'sheet', 'none']
 
@@ -1174,18 +1286,133 @@ export async function* streamAgent(
   options: StreamOptions = {},
   signal?: AbortSignal,
 ): AsyncGenerator<StreamEvent> {
-  const body = runRequest(message, options)
-  const res = await request(`/agents/${id(agent)}/stream`, {
-    method: 'POST',
-    orgId,
-    body,
-    signal,
-  })
+  yield* streamRun(`/agents/${id(agent)}/stream`, orgId, runRequest(message, options), signal)
+}
+
+async function* streamRun(
+  path: string,
+  orgId: string,
+  body: RunRequest | ConfiguredRunRequest,
+  signal: AbortSignal | undefined,
+): AsyncGenerator<StreamEvent> {
+  const res = await request(path, { method: 'POST', orgId, body, signal })
   if (res.body === null) throw new ApiError(res.status, 'http_error', 'Empty stream.')
   for await (const msg of readSSE(res.body)) {
     const event = toStreamEvent(msg.event, msg.data)
     if (event !== null) yield event
   }
+}
+
+// --- Configured agents (spec 009, in the active organization) --------------------------------
+//
+// 404 `agent_not_found` for an agent that does not exist, of another organization, or not shared
+// with me (identical answers, FR-9); 403 `permission_denied` when I may use it but not manage it.
+
+/** The agents I may use, mine included, by name (`configured_agents:use`). */
+export function listConfiguredAgents(orgId: string): Promise<ConfiguredAgentSummary[]> {
+  return requestJson('/configured-agents', { orgId })
+}
+
+/**
+ * Creates a private agent, mine (`configured_agents:create`). Refusals: 422, those of an
+ * unreadable base (404, 403), 403 `model_not_allowed`.
+ */
+export function createConfiguredAgent(
+  orgId: string,
+  agent: ConfiguredAgentCreate,
+): Promise<ConfiguredAgentDetail> {
+  return requestJson('/configured-agents', { method: 'POST', orgId, body: agent })
+}
+
+/** Every agent of the organization, metadata only (`configured_agents:administer`). */
+export function listConfiguredAgentsForAdministration(
+  orgId: string,
+): Promise<ConfiguredAgentAdminItem[]> {
+  return requestJson('/configured-agents/administration', { orgId })
+}
+
+/** The whole configuration, for the agent's owner. */
+export function getConfiguredAgent(orgId: string, agentId: string): Promise<ConfiguredAgentDetail> {
+  return requestJson(`/configured-agents/${id(agentId)}`, { orgId })
+}
+
+/** Changes the given fields only (its owner); same refusals as the creation. */
+export function updateConfiguredAgent(
+  orgId: string,
+  agentId: string,
+  changes: ConfiguredAgentUpdate,
+): Promise<ConfiguredAgentDetail> {
+  return requestJson(`/configured-agents/${id(agentId)}`, {
+    method: 'PATCH',
+    orgId,
+    body: changes,
+  })
+}
+
+/** Deletes the agent (its owner, or `configured_agents:administer`). */
+export function deleteConfiguredAgent(orgId: string, agentId: string): Promise<void> {
+  return requestVoid(`/configured-agents/${id(agentId)}`, { method: 'DELETE', orgId })
+}
+
+/** Designates its owner (`configured_agents:administer`); 422 `person_not_eligible`. */
+export function assignConfiguredAgentOwner(
+  orgId: string,
+  agentId: string,
+  userId: string,
+): Promise<ConfiguredAgentAdminItem> {
+  const body: ConfiguredAgentOwnerUpdate = { user_id: userId }
+  return requestJson(`/configured-agents/${id(agentId)}/owner`, { method: 'PUT', orgId, body })
+}
+
+/** Shares by address (its owner); 422 `person_not_eligible`, 409 `agent_already_shared`. */
+export function shareConfiguredAgent(
+  orgId: string,
+  agentId: string,
+  email: string,
+): Promise<ConfiguredAgentShare> {
+  const body: ConfiguredAgentShareAdd = { email }
+  return requestJson(`/configured-agents/${id(agentId)}/shares`, { method: 'POST', orgId, body })
+}
+
+/** Takes a share back (its owner); 404 `share_not_found`. */
+export function unshareConfiguredAgent(
+  orgId: string,
+  agentId: string,
+  userId: string,
+): Promise<void> {
+  return requestVoid(`/configured-agents/${id(agentId)}/shares/${id(userId)}`, {
+    method: 'DELETE',
+    orgId,
+  })
+}
+
+/**
+ * The models usable for a NEW conversation with this agent, for the bases I can read now. A null
+ * `default_model_id`: the default cannot be used, and no other model takes its place (FR-13). 409
+ * `no_readable_agent_knowledge_base`.
+ */
+export function listConfiguredAgentModels(orgId: string, agentId: string): Promise<UsableModels> {
+  return requestJson(`/configured-agents/${id(agentId)}/models`, { orgId })
+}
+
+/** What a run of a configured agent may say: its bases come from the agent, never from here. */
+export type ConfiguredStreamOptions = Pick<StreamOptions, 'threadId' | 'modelId'>
+
+/**
+ * A message to a configured agent, with the events of the RAG agent (`streamAgent`). Refused before
+ * the stream opens: 404 `agent_not_found` (no longer shared, deleted...) or
+ * `conversation_not_found`, 409 `no_readable_agent_knowledge_base`, 409
+ * `agent_default_model_unavailable`, and the refusals of a model.
+ */
+export function streamConfiguredAgent(
+  orgId: string,
+  agentId: string,
+  message: string,
+  { threadId, modelId }: ConfiguredStreamOptions = {},
+  signal?: AbortSignal,
+): AsyncGenerator<StreamEvent> {
+  const body: ConfiguredRunRequest = runRequest(message, { threadId, modelId })
+  return streamRun(`/configured-agents/${id(agentId)}/stream`, orgId, body, signal)
 }
 
 // --- Knowledge bases (spec 004, in the active organization) ----------------------------------
@@ -1257,7 +1484,8 @@ export function listKnowledgeBaseMembers(
 
 /**
  * Adds a member by email: 409 `already_a_member`; 422 `member_not_eligible`, the same answer for
- * a Guest, an unknown address and a person of another organization (FR-6).
+ * a role that a Guest may not have (they may only be a Reader, spec 009), an unknown address and a
+ * person of another organization (FR-6).
  */
 export function addKnowledgeBaseMember(
   orgId: string,
@@ -1269,7 +1497,10 @@ export function addKnowledgeBaseMember(
   return requestJson(`/knowledge-bases/${id(kbId)}/members`, { method: 'POST', orgId, body })
 }
 
-/** 404 `member_not_found`; 409 `last_knowledge_base_owner`. */
+/**
+ * 404 `member_not_found`; 422 `member_not_eligible` (a Guest stays a Reader); 409
+ * `last_knowledge_base_owner`.
+ */
 export function changeKnowledgeBaseMemberRole(
   orgId: string,
   kbId: string,

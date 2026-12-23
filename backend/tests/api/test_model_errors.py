@@ -259,7 +259,8 @@ def test_tool_network_error_is_an_agent_error(
     [record] = [r for r in caplog.records if r.name == "forge.agents"]
     assert record.levelno == logging.ERROR
     assert getattr(record, "model_error", None) is None
-    assert record.exc_info is not None and isinstance(record.exc_info[1], native)
+    trace = logging.Formatter().format(record)
+    assert f"HiddenText: {native.__name__}" in trace and TOOL_TEXT not in trace
     assert getattr(record, "agent_error", None) == {
         "agent": "assistant",
         "mode": mode,

@@ -2,6 +2,8 @@
 import type {
   ActiveOrganization,
   CatalogModel,
+  ConfiguredAgentDetail,
+  ConfiguredAgentSummary,
   DriveConnection,
   DriveFile,
   DriveFilePage,
@@ -40,11 +42,18 @@ export const INVITATION: Invitation = {
   expires_at: '2026-11-27T09:00:00Z',
 }
 
-export const GUEST_PERMISSIONS: Permission[] = ['organization:leave', 'organization:read']
+// Spec 009 (FR-15): a Guest only uses the agents shared with them.
+export const GUEST_PERMISSIONS: Permission[] = [
+  'configured_agents:use',
+  'organization:leave',
+  'organization:read',
+]
 // Spec 004 (FR-65): `knowledge_bases:use` from Member up, `knowledge_bases:administer` from Admin.
 // Spec 006 (FR-55): `drive:connect` from Member up.
+// Spec 009: `configured_agents:create` from Member up, `:administer` from Admin.
 export const MEMBER_PERMISSIONS: Permission[] = [
   'agents:use',
+  'configured_agents:create',
   'drive:connect',
   'knowledge_bases:use',
   ...GUEST_PERMISSIONS,
@@ -52,6 +61,7 @@ export const MEMBER_PERMISSIONS: Permission[] = [
 export const ADMIN_PERMISSIONS: Permission[] = [
   ...MEMBER_PERMISSIONS,
   'audit:read',
+  'configured_agents:administer',
   'knowledge_bases:administer',
   'members:manage',
   'members:read',
@@ -149,6 +159,35 @@ export const KB_CONTRATS: KnowledgeBaseSummary = {
   level: 'standard',
   my_role: 'reader',
   document_count: 12,
+}
+
+/** « Juridique » (spec 009), Alice's, as Eve sees it: she reads « Contrats » but not « RH ». */
+export const AGENT_JURIDIQUE: ConfiguredAgentSummary = {
+  id: '5b1f7c2e-9d3a-4e8b-8c6d-1a2b3c4d5e6f',
+  name: 'Juridique',
+  description: 'Répond sur les contrats en cours et leurs avenants.',
+  kind: 'rag',
+  owner_name: ALICE.name,
+  is_owner: false,
+  readable_knowledge_bases: 1,
+  total_knowledge_bases: 2,
+}
+
+/** The same agent for Alice, its owner: she lost her access to one of its bases (AC-20). */
+export const LOST_BASE_ID = '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a'
+export const JURIDIQUE_DETAIL: ConfiguredAgentDetail = {
+  id: AGENT_JURIDIQUE.id,
+  kind: 'rag',
+  name: AGENT_JURIDIQUE.name,
+  description: AGENT_JURIDIQUE.description,
+  instructions: 'Réponds en trois phrases au plus.',
+  default_model_id: null,
+  knowledge_bases: [
+    { id: KB_CONTRATS.id, name: KB_CONTRATS.name },
+    { id: LOST_BASE_ID, name: null },
+  ],
+  shared_with_organization: false,
+  shares: [{ user_id: DAVE.user_id, name: DAVE.name, email: DAVE.email }],
 }
 
 // --- Google Drive (spec 006) -------------------------------------------------------------------

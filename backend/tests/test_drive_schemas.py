@@ -108,6 +108,7 @@ def test_closed_lists_match_the_plan() -> None:
         "drive_reconnect_required",
         "drive_unreachable",
         "drive_unavailable",
+        "drive_not_permitted",
     )
     # The values of `?drive=` after `/drive/callback` (plan « Contrat API »).
     assert get_args(drive.DriveCallbackResult) == (

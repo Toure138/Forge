@@ -1,4 +1,7 @@
 import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { AgentsPanel } from './features/agents/AgentsPanel'
+import { UnsavedAgentBox } from './features/agents/UnsavedAgentBox'
 import { AuditLogPanel } from './features/audit/AuditLogPanel'
 import { AuthProvider } from './features/auth/AuthProvider'
 import { LoginPage } from './features/auth/LoginPage'
@@ -9,6 +12,10 @@ import { type MyDrive, useDriveConnection } from './features/drive/useDriveConne
 import { useDriveResult } from './features/drive/useDriveResult'
 import { KnowledgeBasesPanel } from './features/knowledge-bases/KnowledgeBasesPanel'
 import { LeaveUploadsDialog } from './features/knowledge-bases/LeaveUploadsDialog'
+import { AppFrame } from './features/layout/AppFrame'
+import { Brand, Icon, type IconName } from './features/layout/Icon'
+import { PageHeader } from './features/layout/PageHeader'
+import { useAppMenu } from './features/layout/useAppMenu'
 import { MembersPanel } from './features/members/MembersPanel'
 import { ModelsPanel } from './features/models/ModelsPanel'
 import { MyInvitations } from './features/organizations/MyInvitations'
@@ -49,7 +56,7 @@ function Root() {
 
 function Loading() {
   return (
-    <p role="status" className="p-6 text-slate-500">
+    <p role="status" className="p-6 text-muted">
       Chargement…
     </p>
   )
@@ -58,10 +65,14 @@ function Loading() {
 function Failure({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <div className="space-y-3 p-6">
-      <p role="alert" className="text-red-600">
+      <p role="alert" className="text-danger">
         {message}
       </p>
-      <button type="button" onClick={onRetry} className="rounded-lg border px-3 py-1.5">
+      <button
+        type="button"
+        onClick={onRetry}
+        className="min-h-11 cursor-pointer rounded-full bg-control px-4 font-medium hover:bg-control-hover"
+      >
         Réessayer
       </button>
     </div>
@@ -72,35 +83,45 @@ function Failure({ message, onRetry }: { message: string; onRetry: () => void })
 function SignedIn({ user, logout }: { user: User; logout: () => Promise<void> }) {
   const { state, switchTo, refresh } = useOrganizations()
   const { result: driveResult, clear: clearDriveResult } = useDriveResult()
+  const account = <Account user={user} logout={logout} />
 
-  return (
-    <div className="mx-auto flex min-h-screen max-w-5xl flex-col">
-      <Header user={user} logout={logout}>
-        {state.status === 'ready' && (
-          <OrganizationSwitcher
-            organizations={state.organizations}
-            activeId={state.active.id}
-            onSwitch={(id) => {
-              clearDriveResult()
-              switchTo(id)
-            }}
-            disabled={state.switching}
-          />
-        )}
-      </Header>
-      {state.status === 'loading' && <Loading />}
-      {state.status === 'error' && (
-        <Failure message={messageFor(state.code)} onRetry={() => refresh()} />
-      )}
-      {state.status === 'none' && (
-        <>
+  switch (state.status) {
+    case 'loading':
+      return (
+        <BareFrame account={account}>
+          <Loading />
+        </BareFrame>
+      )
+    case 'error':
+      return (
+        <BareFrame account={account}>
+          <Failure message={messageFor(state.code)} onRetry={() => refresh()} />
+        </BareFrame>
+      )
+    case 'none':
+      return (
+        <BareFrame account={account}>
           <NoOrganizationScreen onChanged={refresh} />
           <RemainingDrive result={driveResult} onAction={clearDriveResult} />
-        </>
-      )}
-      {state.status === 'ready' && (
-        <>
-          <div className="px-6 pt-4">
+        </BareFrame>
+      )
+    case 'ready':
+      return (
+        <AppFrame
+          switcher={
+            <OrganizationSwitcher
+              organizations={state.organizations}
+              activeId={state.active.id}
+              onSwitch={(id) => {
+                clearDriveResult()
+                switchTo(id)
+              }}
+              disabled={state.switching}
+            />
+          }
+          account={account}
+        >
+          <div className="theme-light max-h-2/5 shrink-0 overflow-y-auto border-b border-line bg-page px-4 py-4 text-ink empty:hidden split:px-7">
             <MyInvitations hideWhenEmpty onAccepted={() => refresh()} />
           </div>
           <OrganizationShell
@@ -111,8 +132,20 @@ function SignedIn({ user, logout }: { user: User; logout: () => Promise<void> })
             driveResult={driveResult}
             onDriveResultSeen={clearDriveResult}
           />
-        </>
-      )}
+        </AppFrame>
+      )
+  }
+}
+
+/** Signed in without an active organization: no menu, only the user and « Déconnexion ». */
+function BareFrame({ account, children }: { account: ReactNode; children: ReactNode }) {
+  return (
+    <div className="theme-light min-h-dvh bg-page text-ink">
+      <header className="theme-dark flex flex-wrap items-center justify-between gap-x-6 gap-y-2 bg-menu px-4 py-3 text-ink split:px-7">
+        <Brand />
+        {account}
+      </header>
+      {children}
     </div>
   )
 }
@@ -134,21 +167,13 @@ function RemainingDrive({
   const drive = useDriveConnection()
   if (!hasDrive(drive)) return null
   return (
-    <div className="p-6">
+    <div className="mx-auto max-w-2xl p-6">
       <MyDrivePanel drive={drive} result={result} onAction={onAction} />
     </div>
   )
 }
 
-function Header({
-  user,
-  logout,
-  children,
-}: {
-  user: User
-  logout: () => Promise<void>
-  children: ReactNode
-}) {
+function Account({ user, logout }: { user: User; logout: () => Promise<void> }) {
   const [error, setError] = useState<string | null>(null)
   const onLogout = () => {
     setError(null)
@@ -156,49 +181,86 @@ function Header({
   }
 
   return (
-    <header className="flex flex-wrap items-center gap-4 border-b border-slate-200 px-6 py-3">
-      <p className="text-xl font-bold">Forge</p>
-      {children}
-      <div className="ml-auto flex items-center gap-3 text-sm">
-        <span>{user.name}</span>
+    <div className="text-[0.9375rem]">
+      <div className="flex items-center justify-between gap-2 pl-3">
+        <span className="min-w-0 truncate font-medium">{user.name}</span>
         <button
           type="button"
           onClick={onLogout}
-          className="rounded-lg border border-slate-300 px-3 py-1.5"
+          className="min-h-11 cursor-pointer rounded-lg px-3 text-sm underline underline-offset-3 hover:bg-control"
         >
           Déconnexion
         </button>
       </div>
       {error !== null && (
-        <p role="alert" className="w-full text-sm text-red-600">
+        <p role="alert" className="px-3 pt-1 text-sm text-danger">
           {error}
         </p>
       )}
-    </header>
+    </div>
   )
 }
 
-type TabId = 'chat' | 'knowledge-bases' | 'drive' | 'members' | 'audit' | 'models' | 'organization'
+type TabId =
+  | 'chat'
+  | 'agents'
+  | 'knowledge-bases'
+  | 'drive'
+  | 'members'
+  | 'audit'
+  | 'models'
+  | 'organization'
 
-/** Tabs of the shell; `permission` hides the tab without it (FR-44: the server stays the authority). */
-const TABS: readonly { id: TabId; label: string; permission: Permission | null }[] = [
-  { id: 'chat', label: 'Chat', permission: null },
-  // Spec 004 (FR-68, AC-82): whoever may use knowledge bases; a Guest does not see it.
-  { id: 'knowledge-bases', label: 'Bases de connaissances', permission: 'knowledge_bases:use' },
-  // Spec 006 (FR-59): my own Drive; also shown without the permission when a connection is left.
-  { id: 'drive', label: 'Mon Drive', permission: 'drive:connect' },
-  { id: 'members', label: 'Membres', permission: 'members:read' },
-  { id: 'audit', label: 'Journal', permission: 'audit:read' },
-  // FR-31: the Models screen, for whoever may manage the organization's models.
-  { id: 'models', label: 'Modèles', permission: 'models:manage' },
-  { id: 'organization', label: 'Organisation', permission: null },
+/** The screens in the style of spec 009 (P7): their own header, and the theme of the computer. */
+const RESTYLED: ReadonlySet<TabId> = new Set(['chat', 'agents'])
+
+interface Tab {
+  id: TabId
+  label: string
+  icon: IconName
+  permission: Permission | null
+}
+
+/**
+ * Tabs of the shell, in the two groups of the menu; `permission` hides the tab without it (FR-44:
+ * the server stays the authority).
+ */
+const TAB_GROUPS: readonly { label: string; tabs: readonly Tab[] }[] = [
+  {
+    label: 'Travailler',
+    tabs: [
+      { id: 'chat', label: 'Chat', icon: 'chat', permission: null },
+      // Spec 009 (T023): whoever may create agents; a Guest only uses them, in the chat.
+      { id: 'agents', label: 'Agents', icon: 'agents', permission: 'configured_agents:create' },
+      // Spec 004 (FR-68, AC-82): whoever may use knowledge bases; a Guest does not see it.
+      {
+        id: 'knowledge-bases',
+        label: 'Bases de connaissances',
+        icon: 'bases',
+        permission: 'knowledge_bases:use',
+      },
+      // Spec 006 (FR-59): my own Drive; also shown without the permission when a connection is left.
+      { id: 'drive', label: 'Mon Drive', icon: 'drive', permission: 'drive:connect' },
+    ],
+  },
+  {
+    label: 'Administrer',
+    tabs: [
+      { id: 'members', label: 'Membres', icon: 'members', permission: 'members:read' },
+      { id: 'audit', label: 'Journal', icon: 'journal', permission: 'audit:read' },
+      // FR-31: the Models screen, for whoever may manage the organization's models.
+      { id: 'models', label: 'Modèles', icon: 'models', permission: 'models:manage' },
+      { id: 'organization', label: 'Organisation', icon: 'organization', permission: null },
+    ],
+  },
 ]
 
 /**
  * Everything that belongs to the active organization. Keyed by its id in the parent: switching
  * organization remounts it, so no state (conversation, member list) passes from one to the other.
- * Another tab unmounts the current one: while an upload is on its way in it, the change is
- * confirmed first (T083). Back from Google (`driveResult`), « Mon Drive » is open with its result.
+ * Another tab unmounts the current one: while an upload is on its way in it, or an agent is not
+ * saved (spec 009), the change is confirmed first (T083). Back from Google (`driveResult`),
+ * « Mon Drive » is open with its result.
  */
 function OrganizationShell({
   organization,
@@ -215,45 +277,67 @@ function OrganizationShell({
 }) {
   const [selected, setSelected] = useState<TabId>(driveResult === null ? 'chat' : 'drive')
   const drive = useDriveConnection()
-  const tabs = TABS.filter(
-    (t) =>
-      t.permission === null ||
-      organization.permissions.includes(t.permission) ||
-      // Kept while it is open: the last connection of a Guest may just have been disconnected.
-      (t.id === 'drive' && (selected === 'drive' || hasDrive(drive))),
-  )
+  const groups = TAB_GROUPS.map((group) => ({
+    label: group.label,
+    tabs: group.tabs.filter(
+      (t) =>
+        t.permission === null ||
+        organization.permissions.includes(t.permission) ||
+        // Kept while it is open: the last connection of a Guest may just have been disconnected.
+        (t.id === 'drive' && (selected === 'drive' || hasDrive(drive))),
+    ),
+  }))
+  const tabs = groups.flatMap((group) => group.tabs)
   const current = tabs.some((t) => t.id === selected) ? selected : 'chat'
   /** T083: the tab asked for while an upload is on its way in the current one. */
   const [pending, setPending] = useState<TabId | null>(null)
+  /** « Discuter » (spec 009): the agent that the chat opens with. */
+  const [chatAgent, setChatAgent] = useState<string | null>(null)
   const guard = useLeaveGuardScope()
+  const menu = useAppMenu()
   const tabRefs = useRef(new Map<TabId, HTMLButtonElement>())
   const baseId = useId()
   const tabId = (id: TabId) => `${baseId}-tab-${id}`
   const panelId = (id: TabId) => `${baseId}-panel-${id}`
 
-  const show = (id: TabId) => {
+  /** In a closed menu (phone), a tab cannot take the focus: the button of the menu does. */
+  const focusTab = (id: TabId) => {
+    const tab = tabRefs.current.get(id)
+    tab?.focus()
+    if (document.activeElement !== tab) menu?.focusButton()
+  }
+
+  const show = (id: TabId, agentId: string | null = null) => {
     setPending(null)
+    setChatAgent(agentId)
     if (id === 'drive') void drive.reload() // may have changed since: refused by Google (FR-8)
     else onDriveResultSeen()
     setSelected(id)
-    tabRefs.current.get(id)?.focus()
+    focusTab(id)
+  }
+
+  const stay = () => {
+    setPending(null)
+    focusTab(current)
   }
 
   const select = (id: TabId) => {
-    if (id !== current && guard.blocked) setPending(id)
-    else show(id)
+    if (id !== current && guard.blocked) {
+      setPending(id)
+      menu?.close() // the question is asked on the screen, behind the open menu
+    } else show(id)
   }
 
-  // WAI-ARIA tabs pattern: arrows, Home and End move and select (automatic activation).
+  // WAI-ARIA tabs pattern, vertical: up, down, Home and End move and select (automatic activation).
   const onKeyDown = (e: KeyboardEvent) => {
     const index = tabs.findIndex((t) => t.id === current)
     const last = tabs.length - 1
     const next =
-      e.key === 'ArrowRight'
+      e.key === 'ArrowDown'
         ? index === last
           ? 0
           : index + 1
-        : e.key === 'ArrowLeft'
+        : e.key === 'ArrowUp'
           ? index === 0
             ? last
             : index - 1
@@ -267,62 +351,105 @@ function OrganizationShell({
     select(tabs[next].id)
   }
 
+  const tabList = (
+    <div
+      role="tablist"
+      aria-label="Sections de l'organisation"
+      aria-orientation="vertical"
+      onKeyDown={onKeyDown}
+      className="flex flex-col gap-5.5"
+    >
+      {groups.map((group) => (
+        <div key={group.label} role="presentation" className="flex flex-col gap-0.5">
+          {/* « Organisation » alone, open to everyone, is not a section to administer. */}
+          {group.tabs.some((t) => t.permission !== null) && (
+            <p aria-hidden="true" className="px-3 pb-1.5 text-[0.8125rem] text-muted">
+              {group.label}
+            </p>
+          )}
+          {group.tabs.map((t) => (
+            <button
+              key={t.id}
+              ref={(el) => {
+                if (el === null) tabRefs.current.delete(t.id)
+                else tabRefs.current.set(t.id, el)
+              }}
+              type="button"
+              role="tab"
+              id={tabId(t.id)}
+              aria-selected={t.id === current}
+              aria-controls={panelId(t.id)}
+              tabIndex={t.id === current ? 0 : -1}
+              onClick={() => {
+                select(t.id)
+                menu?.close()
+              }}
+              className={`flex min-h-11 cursor-pointer items-center gap-2.75 rounded-lg px-3 text-left ${
+                t.id === current ? 'bg-control font-semibold' : 'hover:bg-control/50'
+              }`}
+            >
+              <Icon name={t.icon} className="size-4.5" />
+              {t.label}
+            </button>
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+
   return (
-    <main className="flex min-h-0 flex-1 flex-col gap-4 p-6">
-      <div>
-        <h1 className="text-2xl font-bold">{organization.name}</h1>
-        <p className="text-sm text-slate-500">Votre rôle : {ROLE_LABELS[organization.role]}</p>
-      </div>
-      <div
-        role="tablist"
-        aria-label="Sections de l'organisation"
-        onKeyDown={onKeyDown}
-        className="flex gap-1 border-b border-slate-200"
-      >
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            ref={(el) => {
-              if (el === null) tabRefs.current.delete(t.id)
-              else tabRefs.current.set(t.id, el)
-            }}
-            type="button"
-            role="tab"
-            id={tabId(t.id)}
-            aria-selected={t.id === current}
-            aria-controls={panelId(t.id)}
-            tabIndex={t.id === current ? 0 : -1}
-            onClick={() => select(t.id)}
-            className={`-mb-px border-b-2 px-4 py-2 text-sm ${
-              t.id === current
-                ? 'border-indigo-600 font-medium text-indigo-700'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-      {pending !== null && (
-        <LeaveUploadsDialog
-          onStay={() => {
-            setPending(null)
-            tabRefs.current.get(current)?.focus()
-          }}
-          onLeave={() => show(pending)}
-        />
+    <>
+      {menu?.sections != null && createPortal(tabList, menu.sections)}
+      {current === 'chat' && (
+        // The chat has its own header: the agent and the conversation.
+        <h1 className="sr-only">{organization.name}</h1>
       )}
+      {!RESTYLED.has(current) && (
+        <PageHeader>
+          <div className="min-w-0">
+            <h1 className="truncate text-xl leading-tight font-bold">{organization.name}</h1>
+            <p className="text-sm text-muted">Votre rôle : {ROLE_LABELS[organization.role]}</p>
+          </div>
+        </PageHeader>
+      )}
+      {pending !== null &&
+        (current === 'agents' ? (
+          <div className="shrink-0 border-b border-line px-4 py-4 split:px-7">
+            <UnsavedAgentBox onStay={stay} onLeave={() => show(pending)} />
+          </div>
+        ) : (
+          <div className="theme-light shrink-0 bg-page px-4 pt-4 text-ink split:px-7">
+            <LeaveUploadsDialog onStay={stay} onLeave={() => show(pending)} />
+          </div>
+        ))}
       <div
         role="tabpanel"
         id={panelId(current)}
         aria-labelledby={tabId(current)}
         tabIndex={0}
-        className="min-h-0 flex-1 focus:outline-none"
+        className={`min-h-0 flex-1 -outline-offset-2 ${
+          RESTYLED.has(current)
+            ? ''
+            : // Written for a light background, these screens keep one in both themes (P7).
+              // `relative`: what they position (hidden labels) must scroll with them, not with the page.
+              'theme-light relative overflow-y-auto bg-page p-4 text-ink *:max-w-6xl split:p-7'
+        }`}
       >
         <LeaveGuardProvider value={guard.report}>
           <OpenMyDriveProvider value={() => select('drive')}>
             {current === 'chat' && (
-              <ChatPanel orgId={organization.id} permissions={organization.permissions} />
+              <ChatPanel
+                orgId={organization.id}
+                permissions={organization.permissions}
+                initialAgent={chatAgent}
+              />
+            )}
+            {current === 'agents' && (
+              <AgentsPanel
+                organization={organization}
+                currentUser={currentUser}
+                onChat={(agentId) => show('chat', agentId)}
+              />
             )}
             {current === 'knowledge-bases' && (
               <KnowledgeBasesPanel
@@ -348,6 +475,6 @@ function OrganizationShell({
           )}
         </LeaveGuardProvider>
       </div>
-    </main>
+    </>
   )
 }

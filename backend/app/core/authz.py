@@ -13,9 +13,15 @@ carries `__forge_permission__`, which the route-protection test looks for (FR-25
 
 Spec 004 adds the knowledge base roles (`KnowledgeBaseRole`, `KB_ROLE_PERMISSIONS`: FR-5), whose
 names have a meaning here only too (mirrors: `app/schemas/knowledge_bases.py`,
-`app/db/tables.py`), the rules of member management of a base (`can_manage_kb_member`), and the
+`app/db/tables.py`), the rules of member management of a base (`can_manage_kb_member`,
+`assignable_kb_roles`: a Guest may only be a Reader, spec 009), and the
 single gate of the routes of a base, `require_kb(perm, administer=...)` (declares `kb:*`; the
 reading of the base and of the user's base role is in `app/services/knowledge_bases.py`).
+
+Spec 009 adds the rights on a configured agent (ADR-0012): `agent_actions` is the only place that
+derives them, from the permissions, the ownership and the shares. They never give a right on a base.
+`require_agent(action)` is the single gate of the routes of an agent (declares `agent:*`; the
+reading of the agent is in `app/services/configured_agents.py`).
 """
 
 from collections.abc import Callable, Set
@@ -76,6 +82,14 @@ OrganizationPermission = Literal[
     # Spec 006 (FR-1, FR-55): connect one's Drive. Required in at least one organization of the
     # user, whatever the active one (`require_somewhere`, precision 9 of the plan).
     "drive:connect",
+    # Spec 009 (ADR-0012): use the agents shared with me by name, open the passages they cited, be a
+    # Reader of a base. It opens no route of a base, and an agent shared with the whole organization
+    # needs `agents:use`: a Guest has neither.
+    "configured_agents:use",
+    "configured_agents:create",  # create an agent, and be the owner of one
+    # See every agent (metadata only), delete one, designate its owner: never read its
+    # instructions nor question it (FR-16).
+    "configured_agents:administer",
 ]
 
 # Granted by a base role, inside one knowledge base only (obtained through a base membership).
@@ -85,7 +99,16 @@ KnowledgeBasePermission = Literal[
     "kb:manage",  # manage the members, rename, change the level, delete the base
 ]
 
-Permission = Literal[UserPermission, OrganizationPermission, KnowledgeBasePermission]
+# What a person may do with one configured agent (spec 009, plan « Actions sur un agent »): derived
+# by `agent_actions`, never granted by a role.
+AgentAction = Literal[
+    "agent:run",  # question it, with one's own rights on its bases
+    "agent:manage",  # read its instructions, change it, share it
+    "agent:delete",
+    "agent:assign_owner",
+]
+
+Permission = Literal[UserPermission, OrganizationPermission, KnowledgeBasePermission, AgentAction]
 
 USER_PERMISSIONS: Final[frozenset[UserPermission]] = frozenset(get_args(UserPermission))
 ORGANIZATION_PERMISSIONS: Final[frozenset[OrganizationPermission]] = frozenset(
@@ -94,8 +117,9 @@ ORGANIZATION_PERMISSIONS: Final[frozenset[OrganizationPermission]] = frozenset(
 KNOWLEDGE_BASE_PERMISSIONS: Final[frozenset[KnowledgeBasePermission]] = frozenset(
     get_args(KnowledgeBasePermission)
 )
+AGENT_ACTIONS: Final[frozenset[AgentAction]] = frozenset(get_args(AgentAction))
 ALL_PERMISSIONS: Final[frozenset[Permission]] = (
-    USER_PERMISSIONS | ORGANIZATION_PERMISSIONS | KNOWLEDGE_BASE_PERMISSIONS
+    USER_PERMISSIONS | ORGANIZATION_PERMISSIONS | KNOWLEDGE_BASE_PERMISSIONS | AGENT_ACTIONS
 )
 
 # Role -> permissions (plan, « Rôles → permissions »). Read at each call by `permissions_for`:
@@ -117,6 +141,9 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "knowledge_bases:use",
             "knowledge_bases:administer",
             "drive:connect",
+            "configured_agents:use",
+            "configured_agents:create",
+            "configured_agents:administer",
         }
     ),
     Role.ADMIN: frozenset(
@@ -132,6 +159,9 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "knowledge_bases:use",
             "knowledge_bases:administer",
             "drive:connect",
+            "configured_agents:use",
+            "configured_agents:create",
+            "configured_agents:administer",
         }
     ),
     Role.MEMBER: frozenset(
@@ -141,9 +171,11 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "agents:use",
             "knowledge_bases:use",
             "drive:connect",
+            "configured_agents:use",
+            "configured_agents:create",
         }
     ),
-    Role.GUEST: frozenset({"organization:read", "organization:leave"}),
+    Role.GUEST: frozenset({"organization:read", "organization:leave", "configured_agents:use"}),
 }
 
 # "To invite, remove, revoke or change the role of a holder of role X, you need..."
@@ -195,6 +227,18 @@ def kb_permissions_for(role: KnowledgeBaseRole) -> frozenset[KnowledgeBasePermis
     return KB_ROLE_PERMISSIONS[KnowledgeBaseRole(role)]
 
 
+def assignable_kb_roles(org_perms: Set[str]) -> frozenset[KnowledgeBaseRole]:
+    """The base roles that a member of the organization holding `org_perms` may be given (spec 009,
+    FR-15; spec 004, FR-6): any with `knowledge_bases:use`, `reader` alone with only
+    `configured_agents:use` (a Guest, who reads a base through an agent and its citations), none
+    otherwise."""
+    if "knowledge_bases:use" in org_perms:
+        return frozenset(KnowledgeBaseRole)
+    if "configured_agents:use" in org_perms:
+        return frozenset({KnowledgeBaseRole.READER})
+    return frozenset()
+
+
 def can_manage_kb_member(
     org_perms: Set[str],
     kb_perms: Set[str],
@@ -223,6 +267,38 @@ def can_manage_kb_member(
     if action == "change_role":
         return designates
     return False
+
+
+def agent_actions(
+    org_perms: Set[str],
+    *,
+    is_owner: bool,
+    shared_by_name: bool,
+    shared_with_organization: bool,
+) -> frozenset[AgentAction]:
+    """What a person may do with a configured agent of the active organization (spec 009, FR-5,
+    FR-6, FR-16; ADR-0012, decision 2): empty when it must look missing.
+
+    `org_perms`: the person's permissions in the organization; `is_owner`: they own the agent;
+    `shared_by_name`: it is shared with them by name. An agent shared with the whole organization
+    needs `agents:use`, so a Guest never gets one without being named.
+    `configured_agents:administer` manages without reading: neither `agent:run` nor
+    `agent:manage`. Permissions only."""
+    administers = "configured_agents:administer" in org_perms
+    actions: set[AgentAction] = set()
+    if (
+        is_owner
+        or (shared_by_name and "configured_agents:use" in org_perms)
+        or (shared_with_organization and "agents:use" in org_perms)
+    ):
+        actions.add("agent:run")
+    if is_owner and "configured_agents:create" in org_perms:
+        actions.add("agent:manage")
+    if is_owner or administers:
+        actions.add("agent:delete")
+    if administers:
+        actions.add("agent:assign_owner")
+    return frozenset(actions)
 
 
 def can_manage_role(perms: Set[str], role: Role) -> bool:
@@ -514,6 +590,60 @@ def require_kb(permission: KnowledgeBasePermission, *, administer: bool = False)
     )
     setattr(check, KB_ADMINISTER_ATTRIBUTE, administer)
     return Depends(declare_permission(check, permission))
+
+
+# --- configured agents (spec 009) ---
+
+
+@dataclass(frozen=True)
+class AgentContext:
+    """The configured agent of a request (path `{agent_id}`), as `require_agent` let the user in."""
+
+    org: OrgContext
+    agent_id: UUID
+    is_owner: bool
+    actions: frozenset[AgentAction]
+
+
+def agent_not_found() -> ApiError:
+    """Same answer for an agent that does not exist, of another organization, or not shared with
+    the user (FR-9, AC-6)."""
+    return ApiError(404, "agent_not_found", "Agent not found.")
+
+
+def require_agent(action: AgentAction) -> Any:
+    """Route dependency for an action on the agent of the path (`{agent_id}`), the single gate of
+    the routes of a configured agent (plan « Permissions »):
+
+    1. session, CSRF, active organization and `configured_agents:use` (`require`: 403
+       `permission_denied`, audited). An owner or a person named in a share who lost that
+       permission stops here, whatever `agent_actions` would say;
+    2. the agent, filtered on the organization AND by RLS, with the user's share;
+    3. `action` among the user's actions on it (`agent_actions`) -> access;
+    4. otherwise, a user who may run it -> 403 `permission_denied`, audited with the agent;
+    5. otherwise, or without such an agent -> 404 `agent_not_found`, on the platform log only
+       (`configured_agent_access_denied`): an administrator the agent is not shared with included.
+
+    Returns the `AgentContext`. Usage:
+    `ctx: Annotated[AgentContext, require_agent("agent:manage")]`."""
+    if action not in AGENT_ACTIONS:
+        raise ValueError(f"{action!r} is not an action on a configured agent")
+    # `app.services.configured_agents` imports this module: imported here, once this one is loaded.
+    from app.services import configured_agents
+
+    organization_gate = require("configured_agents:use")
+
+    async def check(
+        request: Request,
+        agent_id: UUID,
+        ctx: Annotated[OrgContext, organization_gate],
+        db: RequestDbDep,
+    ) -> AgentContext:
+        clock: Clock = request.app.state.clock
+        return await configured_agents.authorize(db, ctx, agent_id, action, now=clock.now())
+
+    check.__name__ = f"require_{action.replace(':', '_')}"
+    return Depends(declare_permission(check, action))
 
 
 def missing_role_permission(perms: Set[str], *roles: Role) -> OrganizationPermission | None:

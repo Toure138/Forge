@@ -1,5 +1,7 @@
 import type { OrganizationSummary } from '../../lib/api'
 import { ROLE_LABELS } from '../../lib/roles'
+import { FacedSelect } from '../layout/FacedSelect'
+import { Icon } from '../layout/Icon'
 
 interface Props {
   organizations: OrganizationSummary[]
@@ -8,21 +10,33 @@ interface Props {
   disabled?: boolean
 }
 
-/** Native select: keyboard and screen readers work out of the box. */
+/** The active organization and my role in it, and the choice of another one. */
 export function OrganizationSwitcher({ organizations, activeId, onSwitch, disabled = false }: Props) {
+  const active = organizations.find((o) => o.id === activeId)
   return (
-    <select
+    <FacedSelect
       aria-label="Organisation"
-      className="rounded border border-slate-300 bg-white px-2 py-1 text-sm disabled:opacity-60"
       value={activeId}
       disabled={disabled}
       onChange={(e) => onSwitch(e.target.value)}
+      className={`border border-edge ${disabled ? 'opacity-60' : 'hover:bg-control/50'}`}
+      face={
+        <div className="flex min-h-12 items-center justify-between gap-2 px-3 py-1.5">
+          <div className="min-w-0">
+            <p className="truncate font-semibold">{active?.name}</p>
+            <p className="text-[0.8125rem] text-muted">
+              {active !== undefined && ROLE_LABELS[active.role]}
+            </p>
+          </div>
+          <Icon name="select" />
+        </div>
+      }
     >
       {organizations.map((o) => (
         <option key={o.id} value={o.id}>
           {o.name} ({ROLE_LABELS[o.role]})
         </option>
       ))}
-    </select>
+    </FacedSelect>
   )
 }

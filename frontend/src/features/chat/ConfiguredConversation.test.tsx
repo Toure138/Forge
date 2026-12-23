@@ -1,0 +1,310 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  type Citation,
+  type ConfiguredAgentSummary,
+  type UsableModels,
+  setCsrfToken,
+} from '../../lib/api'
+import { type Handler, apiError, calls, callsTo, json, mockFetch, sse } from '../../test/fetch'
+import {
+  AGENT_JURIDIQUE,
+  GEMINI_MODEL,
+  HOSTILE_NAME,
+  KB_CONTRATS,
+  MEMBER_PERMISSIONS,
+  OPUS_MODEL,
+  QWEN_MODEL,
+  USABLE_DEFAULT_ONLY,
+} from '../../test/fixtures'
+import { ChatPanel } from './ChatPanel'
+
+const ORG = 'org-acme'
+const THREAD = '6f1c1a52-8a52-4f55-9a3e-7f1f6b1d2c11'
+const MSG_ID = '0b9d2f5e-3c1a-4d7e-9f00-1a2b3c4d5e6f'
+const LIST = 'GET /api/configured-agents'
+const modelsOf = (id: string) => `GET /api/configured-agents/${id}/models`
+const streamOf = (id: string) => `POST /api/configured-agents/${id}/stream`
+const MODELS = modelsOf(AGENT_JURIDIQUE.id)
+const STREAM = streamOf(AGENT_JURIDIQUE.id)
+const CITATION_ROUTE = `GET /api/conversations/${THREAD}/messages/${MSG_ID}/citations/1`
+const PARTIAL =
+  "Vous n'avez pas accès à 1 des 2 bases de cet agent. Les réponses ne portent que sur celles que vous pouvez lire."
+const GONE = "Cet agent n'est plus disponible."
+const NO_BASE = "Vous n'avez accès à aucune base de cet agent"
+
+const CITATION: Citation = {
+  n: 1,
+  chunk_id: 'a1b2c3d4-0000-4000-8000-000000000001',
+  document_id: 'doc-nord',
+  document_name: 'Contrat Nord.pdf',
+  knowledge_base_id: KB_CONTRATS.id,
+  address: { location_kind: 'page', page_start: 4, page_end: 4, heading_path: ['Article 9'] },
+  text: 'Le préavis est de trois mois.',
+  drive_path: null,
+}
+const ev = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+const answered = (notice = '') =>
+  sse(
+    ev('metadata', {
+      thread_id: THREAD,
+      model: { id: OPUS_MODEL.id, display_name: OPUS_MODEL.display_name, provider: 'anthropic' },
+    }) +
+      notice +
+      ev('step', { name: 'generation' }) +
+      ev('final', {
+        text: 'Trois mois [1].',
+        outcome: 'answered',
+        citations: [CITATION],
+        message_id: MSG_ID,
+      }) +
+      ev('done', {}),
+  )
+
+const agent = (changes: Partial<ConfiguredAgentSummary> = {}): ConfiguredAgentSummary => ({
+  ...AGENT_JURIDIQUE,
+  ...changes,
+})
+
+/** Eve's backend: the agents shared with her, then Forge's own. */
+function backend(
+  agents: readonly ConfiguredAgentSummary[],
+  routes: Record<string, Handler | Handler[]> = {},
+) {
+  return mockFetch({
+    [LIST]: json(agents),
+    'GET /api/agents': json([
+      { name: 'assistant', description: 'General assistant' },
+      { name: 'rag', description: 'Answers from your documents' },
+    ]),
+    'GET /api/agents/assistant/models': json(USABLE_DEFAULT_ONLY),
+    [MODELS]: json(USABLE_DEFAULT_ONLY),
+    ...routes,
+  })
+}
+
+const picker = () => screen.findByRole('combobox', { name: 'Agent' })
+
+async function openAgent(id: string = AGENT_JURIDIQUE.id) {
+  render(<ChatPanel orgId={ORG} permissions={MEMBER_PERMISSIONS} />)
+  await userEvent.selectOptions(await picker(), id)
+}
+
+const sendButton = () => screen.getByRole('button', { name: 'Envoyer' })
+
+async function send(text: string) {
+  await userEvent.type(screen.getByLabelText('Message'), text)
+  await vi.waitFor(() => expect(sendButton()).toBeEnabled())
+  await userEvent.click(sendButton())
+}
+
+beforeEach(() => setCsrfToken('csrf-eve'))
+afterEach(() => {
+  setCsrfToken(null)
+  vi.restoreAllMocks()
+})
+
+describe('discussion avec un agent configuré', () => {
+  it("deux groupes d'agents, l'assistant reste l'agent de départ", async () => {
+    const mine = agent({ id: 'ag-mine', name: 'Paie', owner_name: 'Eve', is_owner: true })
+    const orphan = agent({ id: 'ag-orphan', name: 'Achats', owner_name: null })
+    backend([orphan, agent(), mine])
+    render(<ChatPanel orgId={ORG} permissions={MEMBER_PERMISSIONS} />)
+
+    expect(await picker()).toHaveValue('assistant')
+    const options = (group: string) =>
+      within(screen.getByRole('group', { name: group }))
+        .getAllByRole('option')
+        .map((o) => o.textContent)
+    expect(options('Agents partagés')).toEqual([
+      'Achats',
+      'Juridique · Alice',
+      'Paie · votre agent',
+    ])
+    expect(options('Agents intégrés')).toEqual(['Assistant', 'Documents'])
+  })
+
+  it('une question sans choisir de base, puis la suite de la conversation', async () => {
+    const spy = backend([agent({ readable_knowledge_bases: 2 })], { [STREAM]: answered() })
+    await openAgent()
+
+    expect(screen.getByText("Agent d'Alice")).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Posez une question à «\u00a0Juridique\u00a0»' })).toBeVisible()
+    expect(screen.getByText(AGENT_JURIDIQUE.description)).toBeInTheDocument()
+    expect(screen.getByText('Vous seul pouvez lire cette conversation.')).toBeInTheDocument()
+    expect(screen.queryByText(/Vous n'avez pas accès/)).not.toBeInTheDocument()
+    await send('Quel préavis ?')
+    await screen.findByText(/Trois mois/)
+    await send('Et pour le Sud ?')
+    await vi.waitFor(() => expect(callsTo(spy, STREAM)).toHaveLength(2))
+
+    // The bases come from the agent: neither asked for nor sent.
+    expect(callsTo(spy, STREAM).map((c) => c.body)).toEqual([
+      { message: 'Quel préavis ?', model_id: OPUS_MODEL.id },
+      { message: 'Et pour le Sud ?', thread_id: THREAD },
+    ])
+    expect(calls(spy).filter((c) => c.path.startsWith('/api/knowledge-bases'))).toEqual([])
+    expect(screen.getByText('Modèle : Claude Opus 5.5 · Anthropic')).toBeInTheDocument()
+    expect(screen.getByText('Vous seul pouvez lire cette conversation.')).toBeInTheDocument()
+  })
+
+  it('accès partiel : deux nombres, avant et après la réponse, jamais un nom de base', async () => {
+    // AC-7: were the server to leak the name of the base, the screen would not show it.
+    const leaky = { ...agent(), knowledge_bases: [{ id: 'kb-rh', name: 'Base RH' }] }
+    const notice = ev('notice', {
+      code: 'partial_access',
+      readable: 1,
+      total: 2,
+      missing: ['Base RH'],
+    })
+    backend([leaky], { [STREAM]: answered(notice) })
+    await openAgent()
+
+    expect(await screen.findByText(PARTIAL)).toBeInTheDocument()
+    await send('Quel préavis ?')
+    await screen.findByText(/Trois mois/)
+
+    expect(screen.getAllByText(PARTIAL)).toHaveLength(1)
+    // Those of a conversation of the agent `rag`, whose access was lost since: not these words.
+    expect(screen.queryByText(/n'avez plus accès/)).not.toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/Base RH|kb-rh/)
+  })
+
+  it.each([
+    [
+      'propriétaire nommé',
+      { owner_name: 'Alice' },
+      "Contactez Alice, propriétaire de l'agent, pour demander un accès.",
+    ],
+    [
+      'sans propriétaire',
+      { owner_name: null },
+      "Cet agent n'a plus de propriétaire. Contactez un administrateur de votre organisation pour demander un accès.",
+    ],
+    [
+      'mon agent',
+      { owner_name: 'Eve', is_owner: true },
+      "Cet agent est à vous : demandez un accès à l'une de ses bases, ou choisissez-lui d'autres bases.",
+    ],
+  ])('aucune base lisible : envoi bloqué, qui contacter [%s]', async (_case, owner, contact) => {
+    // AC-8.
+    const spy = backend([agent({ readable_knowledge_bases: 0, ...owner })])
+    await openAgent()
+
+    expect(screen.getByRole('heading', { name: NO_BASE })).toBeInTheDocument()
+    expect(screen.getByText(contact)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Message')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Envoyer' })).not.toBeInTheDocument()
+    // Neither how many bases, nor any request for this agent.
+    expect(screen.getByRole('heading', { name: NO_BASE }).parentElement).not.toHaveTextContent(/2/)
+    expect(callsTo(spy, MODELS)).toHaveLength(0)
+  })
+
+  it('accès perdu depuis la liste : même explication, avant ou pendant la conversation', async () => {
+    const refused = apiError(409, 'no_readable_agent_knowledge_base')
+    backend([agent()], { [MODELS]: [refused, json(USABLE_DEFAULT_ONLY)], [STREAM]: refused })
+    await openAgent()
+
+    expect(await screen.findByRole('heading', { name: NO_BASE })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Message')).not.toBeInTheDocument()
+
+    // Open again: the models are asked again. Access given back, then lost before the message.
+    await userEvent.selectOptions(await picker(), 'assistant')
+    await userEvent.selectOptions(await picker(), AGENT_JURIDIQUE.id)
+    await send('Quel préavis ?')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `${NO_BASE}. Contactez Alice, propriétaire de l'agent, pour demander un accès.`,
+    )
+  })
+
+  it("défaut inutilisable : rien de présélectionné, même s'il ne reste qu'un modèle", async () => {
+    // AC-12: Alice reads the confidential base; the agent's default is not permitted for it.
+    const confidential: UsableModels = {
+      models: [QWEN_MODEL],
+      default_model_id: null,
+      confidential_scope: true,
+      not_permitted_for_confidential: [GEMINI_MODEL],
+    }
+    const spy = backend([agent()], { [MODELS]: json(confidential), [STREAM]: answered() })
+    await openAgent()
+
+    const models = await screen.findByRole('combobox', { name: 'Modèle' })
+    expect(models).toHaveValue('')
+    expect(
+      screen.getByText(
+        "Le modèle prévu pour cet agent n'est pas utilisable. Choisissez un modèle pour commencer.",
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/^Gemini 3.5 Flash n'est pas permis/)).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Message'), 'Quel préavis ?{Enter}')
+    expect(sendButton()).toBeDisabled()
+    expect(callsTo(spy, STREAM)).toHaveLength(0)
+
+    await userEvent.selectOptions(models, QWEN_MODEL.id)
+    // The choice stays a choice: the focus is not lost.
+    expect(screen.getByRole('combobox', { name: 'Modèle' })).toHaveValue(QWEN_MODEL.id)
+    await userEvent.click(sendButton())
+    await screen.findByText(/Trois mois/)
+    expect(callsTo(spy, STREAM)[0].body).toEqual({
+      message: 'Quel préavis ?',
+      model_id: QWEN_MODEL.id,
+    })
+  })
+
+  it("agent retiré : le message suivant le dit, l'envoi s'arrête, la citation s'ouvre encore", async () => {
+    // AC-19: unshared or deleted, the same answer.
+    const spy = backend([], {
+      [LIST]: [json([agent()]), json([])],
+      [STREAM]: [answered(), apiError(404, 'agent_not_found')],
+      [CITATION_ROUTE]: json({ status: 'available', citation: CITATION }),
+    })
+    await openAgent()
+    await send('Quel préavis ?')
+    await screen.findByText(/Trois mois/)
+
+    await send('Et pour le Sud ?')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(GONE)
+    await userEvent.type(screen.getByLabelText('Message'), 'Encore ?{Enter}')
+    expect(sendButton()).toBeDisabled()
+    expect(callsTo(spy, STREAM)).toHaveLength(2)
+    await userEvent.click(screen.getByRole('button', { name: 'Ouvrir la citation 1' }))
+    expect(await screen.findByText(CITATION.text)).toBeInTheDocument()
+
+    // « Nouveau » asks for the agents again: this one is gone, the focus is not lost with it.
+    await userEvent.click(screen.getByRole('button', { name: 'Nouveau' }))
+    await vi.waitFor(async () => expect(await picker()).toHaveValue('assistant'))
+    expect(await picker()).toHaveFocus()
+    expect(screen.queryByRole('option', { name: /Juridique/ })).not.toBeInTheDocument()
+  })
+
+  it('textes piégés en texte brut ; deux agents du même nom restent distincts', async () => {
+    const twin = agent({ id: 'ag-twin', name: HOSTILE_NAME, owner_name: HOSTILE_NAME })
+    const spy = backend(
+      [agent({ name: HOSTILE_NAME }), { ...twin, description: HOSTILE_NAME }],
+      { [modelsOf(twin.id)]: json(USABLE_DEFAULT_ONLY), [streamOf(twin.id)]: answered() },
+    )
+    await openAgent(twin.id)
+
+    expect(await picker()).toHaveValue(twin.id)
+    expect(
+      screen.getByRole('heading', { name: `Posez une question à «\u00a0${HOSTILE_NAME}\u00a0»` }),
+    ).toBeInTheDocument()
+    expect(screen.getByText(`Agent de ${HOSTILE_NAME}`)).toBeInTheDocument()
+    await send('Quel préavis ?')
+    await screen.findByText(/Trois mois/)
+    expect(callsTo(spy, streamOf(twin.id))).toHaveLength(1)
+    expect(callsTo(spy, STREAM)).toHaveLength(0)
+    expect(document.querySelector('img, a, script')).toBeNull()
+  })
+
+  it('les agents partagés seuls refusés : les agents intégrés restent', async () => {
+    backend([], { [LIST]: apiError(403, 'permission_denied') })
+    render(<ChatPanel orgId={ORG} permissions={MEMBER_PERMISSIONS} />)
+
+    expect(await picker()).toHaveValue('assistant')
+    expect(screen.queryByRole('group', { name: 'Agents partagés' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+})

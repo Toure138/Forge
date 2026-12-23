@@ -143,7 +143,7 @@ function MyBases({
                   type="button"
                   ref={base.id === focusId ? returnRef : undefined}
                   onClick={() => onOpen(base.id)}
-                  className="text-left font-medium text-indigo-700 underline-offset-2 hover:underline"
+                  className="text-left font-medium text-ink underline decoration-edge underline-offset-3 hover:decoration-ink"
                 >
                   {/* Untrusted (FR-59): React text only. */}
                   {base.name}
@@ -248,7 +248,7 @@ function CreateKnowledgeBaseForm({
         <button
           type="submit"
           disabled={submitting}
-          className="rounded-lg bg-indigo-600 px-4 py-2 text-white disabled:opacity-50"
+          className="rounded-lg bg-action px-4 py-2 text-white disabled:opacity-50"
         >
           Créer la base
         </button>

@@ -56,7 +56,7 @@ export function OpenInDrive({ orgId, kbId, documentId, name }: Props) {
         rel="noopener noreferrer"
         referrerPolicy="no-referrer"
         aria-label={`Accéder à ${name} dans Drive (nouvel onglet)`}
-        className="text-indigo-700 underline"
+        className="text-ink underline underline-offset-3"
       >
         Accéder au fichier (nouvel onglet)
       </a>

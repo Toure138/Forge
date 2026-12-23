@@ -6,9 +6,12 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 ```
 src/
 ├── App.tsx                       coquille : AuthProvider → LoginPage | NoOrganizationScreen | zone d'organisation
-│                                 (sélecteur, onglets Chat · Bases de connaissances · Mon Drive · Membres · Journal · Modèles ·
-│                                 Organisation selon les permissions ; Bases exige knowledge_bases:use, Modèles
-│                                 models:manage), zone remontée avec key={organisation active}
+│                                 (menu latéral AppFrame ; onglets de TAB_GROUPS, « Travailler » : Chat · Agents ·
+│                                 Bases de connaissances · Mon Drive, « Administrer » : Membres · Journal · Modèles ·
+│                                 Organisation, selon les permissions ; Agents exige configured_agents:create, Bases
+│                                 knowledge_bases:use, Modèles models:manage),
+│                                 zone remontée avec key={organisation active}
+├── index.css                     thème : polices locales, couleurs claires et sombres, tailles d'écran (voir regles.md, « Style »)
 ├── lib/api.ts                    client typé du backend (miroir exact de backend/app/schemas) : request() (JSON, corps brut,
 │                                 en-têtes, paramètre répété), ApiError (existingDocument pour duplicate_content),
 │                                 setCsrfToken(), setOnUnauthenticated(), une fonction par endpoint, StreamEvent validé
@@ -21,11 +24,16 @@ src/
 │                                 exhaustifs) ; ACCEPTED_EXTENSIONS, ACCEPT_ATTRIBUTE, isAcceptedFileName, formatAddress
 ├── lib/drive.ts                  libellés Drive (spec 006), formatDrivePath, isDriveId, driveOpenUrl (seul lien construit
 │                                 depuis une donnée de Drive), parseFolderInput ; lib/driveNavigation.ts (aller à « Mon Drive »)
-├── lib/roles.ts                  libellés des rôles, canManageRole, manageableRoles (miroir d'authz.py, affichage seulement)
+├── lib/agents.ts                 noms affichés des agents (« Documents » pour `rag`, « Assistant »), propriétaire, qui contacter
+│                                 sans base lisible (spec 009) ; l'identifiant envoyé au serveur ne change pas
+├── lib/roles.ts                  libellés des rôles, canManageRole, manageableRoles, canOwnAgent (miroir d'authz.py, affichage
+│                                 seulement)
 ├── lib/format.ts                 dates, formatBytes
 ├── lib/leaveGuard.ts             useLeaveGuard(active) (beforeunload + signal aux portées englobantes),
 │                                 useLeaveGuardScope() / LeaveGuardProvider (portée : `blocked` si un travail est en cours)
 ├── lib/sse.ts                    parseur SSE pour fetch POST (parseSSE pur + readSSE)
+├── features/layout/              AppFrame (menu latéral, tiroir sur téléphone), useAppMenu, PageHeader (en-tête d'écran, avec
+│                                 le bouton du menu), FacedSelect (select natif sous une apparence libre), Icon, Brand
 ├── features/auth/                AuthProvider (contexte de session), useAuth, LoginPage
 ├── features/organizations/       useOrganizations, OrganizationSwitcher, NoOrganizationScreen, MyInvitations,
 │                                 CreateOrganizationForm, OrganizationSettings
@@ -41,9 +49,18 @@ src/
 │                                 useSearch + SearchPanel (recherche directe), LeaveUploadsDialog (« Dépôts en cours »)
 ├── features/drive/               useDriveConnection + MyDrivePanel (« Mon Drive »), useDriveResult (retour `?drive=`),
 │                                 OpenInDrive, DriveNoticeBanner, ConfirmDialog, DriveErrorAlert
-├── features/chat/                useAgents, useChat (messages user / assistant / rag), ChatPanel (liste des agents ; parcours
-│                                 assistant, ou RagConversation pour rag, dans ConversationLayout), useUsableModels,
-│                                 ModelPicker, KnowledgeBasePicker, AnswerText, Citations, useCitationViewer
+├── features/agents/              AgentsPanel (listes, recherche et fiche), Catalogue (lignes et fiche, communes),
+│                                 AgentEditor (lecture de la configuration) + AgentForm (étapes, un seul envoi), agentDraft
+│                                 (brouillon, champs changés), DefaultModelField, AgentPreview, SharingSection,
+│                                 useAdminAgents + AdminAgentsPanel (« Gestion », configured_agents:administer),
+│                                 SidePane (volet de droite, plein écran sur téléphone), ConfirmBox,
+│                                 UnsavedAgentBox
+├── features/chat/                useAgents (agents partagés et intégrés), useChat (messages user / assistant / rag, cible
+│                                 AgentTarget), ChatPanel (liste en deux groupes ; parcours assistant, ou RagConversation pour
+│                                 rag), ConfiguredConversation (agent configuré, spec 009), ConversationLayout (fil et champ de
+│                                 message, communs), ChatFrame (en-tête et place du passage cité), useUsableModels,
+│                                 ModelPicker, KnowledgeBasePicker, AnswerText, Citations, useCitationViewer, useFollowEnd
+│                                 (fil gardé à la fin, sauf si la personne est remontée lire)
 └── test/                         setup.ts (jest-dom, cleanup, requête non simulée = échec), fetch.ts (mockFetch,
                                   callsTo), fixtures.ts (session, organisations, membres, AS_MEMBER, QWEN_MODEL, KB_RH,
                                   KB_CONTRATS…)

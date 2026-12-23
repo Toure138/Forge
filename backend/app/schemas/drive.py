@@ -161,7 +161,11 @@ class DriveSyncRequest(BaseModel):
 
 # Why Drive documents are left out for me (FR-42, FR-43): never how many, nor which ones.
 DriveNotice = Literal[
-    "drive_not_connected", "drive_reconnect_required", "drive_unreachable", "drive_unavailable"
+    "drive_not_connected",
+    "drive_reconnect_required",
+    "drive_unreachable",
+    "drive_unavailable",
+    "drive_not_permitted",  # my role in the active organization lacks `drive:connect` (spec 009)
 ]
 
 

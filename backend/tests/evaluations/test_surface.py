@@ -147,6 +147,26 @@ TABLES_ADDED_BY_006 = frozenset(
 # The platform changes, not the evaluation tool; no route is added.
 TABLES_ADDED_BY_007 = frozenset({"search_backfill"})
 
+# Spec 009 (agents configurés, migration 0010): the evaluation uses none of them (decision Q11).
+TABLES_ADDED_BY_009 = frozenset(
+    {"configured_agent_knowledge_bases", "configured_agent_shares", "configured_agents"}
+)
+ROUTES_ADDED_BY_009: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/configured-agents"),
+        ("POST", "/api/configured-agents"),
+        ("GET", "/api/configured-agents/{agent_id}"),
+        ("PATCH", "/api/configured-agents/{agent_id}"),
+        ("GET", "/api/configured-agents/administration"),
+        ("DELETE", "/api/configured-agents/{agent_id}"),
+        ("PUT", "/api/configured-agents/{agent_id}/owner"),
+        ("POST", "/api/configured-agents/{agent_id}/shares"),
+        ("DELETE", "/api/configured-agents/{agent_id}/shares/{user_id}"),
+        ("GET", "/api/configured-agents/{agent_id}/models"),
+        ("POST", "/api/configured-agents/{agent_id}/stream"),
+    }
+)
+
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
 # not a direct one and is allowed.
@@ -227,17 +247,19 @@ def test_evaluation_stays_out_of_the_platform() -> None:
     )
 
     routes = route_inventory(inventory_app())
-    expected_routes = ROUTES_AT_END_OF_004 | ROUTES_ADDED_BY_006
+    expected_routes = ROUTES_AT_END_OF_004 | ROUTES_ADDED_BY_006 | ROUTES_ADDED_BY_009
     assert routes == expected_routes, (
-        "the routes differ from those of the end of spec 004 and of spec 006 (FR-47, AC-45): "
+        "the routes differ from those of the end of spec 004, 006 and 009 (FR-47, AC-45): "
         f"added {sorted(routes - expected_routes)}, "
         f"removed {sorted(expected_routes - routes)}"
     )
 
     names = table_names(tables.metadata)
-    expected_tables = TABLES_AT_END_OF_004 | TABLES_ADDED_BY_006 | TABLES_ADDED_BY_007
+    expected_tables = (
+        TABLES_AT_END_OF_004 | TABLES_ADDED_BY_006 | TABLES_ADDED_BY_007 | TABLES_ADDED_BY_009
+    )
     assert names == expected_tables, (
-        "the tables differ from those of the end of spec 004 and of specs 006 and 007 "
+        "the tables differ from those of the end of spec 004 and of specs 006, 007 and 009 "
         "(FR-47, AC-45): "
         f"added {sorted(names - expected_tables)}, "
         f"removed {sorted(expected_tables - names)}"

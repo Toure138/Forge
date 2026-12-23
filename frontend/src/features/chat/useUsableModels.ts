@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, type CatalogModel, listUsableModels } from '../../lib/api'
+import {
+  ApiError,
+  type CatalogModel,
+  listConfiguredAgentModels,
+  listUsableModels,
+} from '../../lib/api'
+import type { AgentTarget } from './useChat'
 
 export type UsableModelsState =
   /** An agent with knowledge bases (`rag`) before any base is chosen: nothing is asked yet. */
@@ -7,8 +13,8 @@ export type UsableModelsState =
   | { status: 'loading' }
   | { status: 'error'; code: string }
   /**
-   * `defaultModelId`: the organization's default if usable here, else null. Spec 004 (FR-54,
-   * FR-70): `confidentialScope` when a chosen base is confidential; `notPermittedForConfidential`,
+   * `defaultModelId`: the default (the agent's, else the organization's) if usable here, else
+   * null. Spec 004 (FR-54, FR-70): `confidentialScope` when a chosen base is confidential; `notPermittedForConfidential`,
    * the models left out by that rule alone (for the explanation). False and empty otherwise.
    */
   | {
@@ -22,15 +28,23 @@ export type UsableModelsState =
 /**
  * The model of a new conversation: the user's choice if still in the list, else the default, else
  * the only usable model (shown without a choice, FR-32), else none (the user must choose: FR-25).
+ * With a configured agent, the only model left never replaces its default by itself (spec 009,
+ * FR-13: no fallback).
  */
-function resolve(state: UsableModelsState, choice: string | null): string | null {
+function resolve(
+  state: UsableModelsState,
+  choice: string | null,
+  kind: AgentTarget['kind'],
+): string | null {
   if (state.status !== 'ready') return null
   const ids = state.models.map((m) => m.id)
   if (choice !== null && ids.includes(choice)) return choice
-  if (state.defaultModelId !== null && ids.includes(state.defaultModelId)) {
-    return state.defaultModelId
-  }
-  return ids.length === 1 ? ids[0] : null
+  if (hasDefault(state)) return state.defaultModelId
+  return ids.length === 1 && kind === 'builtin' ? ids[0] : null
+}
+
+function hasDefault(state: Extract<UsableModelsState, { status: 'ready' }>): boolean {
+  return state.models.some((m) => m.id === state.defaultModelId)
 }
 
 /** A new conversation may start only with a model chosen among the usable ones. */
@@ -48,9 +62,9 @@ interface Answer {
 }
 
 /**
- * Models usable for `agent` in the active organization (`agents:use`), and the model chosen for
- * the next conversation. The list only guides the user: the server decides again before any run
- * (FR-17). `reload()` is called for each new conversation.
+ * Models usable for `target` in the active organization, and the model chosen for the next
+ * conversation; `mustChoose` when a configured agent has no usable default (spec 009). The list only
+ * guides the user: the server decides again before any run (FR-17). `reload()` is called for each new conversation.
  *
  * `knowledgeBaseIds` (spec 004): the bases chosen for a new conversation with the RAG agent; the
  * list is asked again whenever they change (their levels decide which models are permitted,
@@ -58,7 +72,7 @@ interface Answer {
  */
 export function useUsableModels(
   orgId: string,
-  agent: string,
+  target: AgentTarget,
   knowledgeBaseIds?: readonly string[],
 ) {
   const [answer, setAnswer] = useState<Answer | null>(null)
@@ -66,7 +80,10 @@ export function useUsableModels(
   const [version, setVersion] = useState(0)
   // A stable key: the caller may give a new array with the same bases at each render.
   const basesKey = knowledgeBaseIds === undefined ? null : knowledgeBaseIds.join(SEPARATOR)
-  const key = JSON.stringify([orgId, agent, basesKey, version])
+  // The same for the target, by its two parts.
+  const { kind } = target
+  const agent = target.kind === 'configured' ? target.id : target.name
+  const key = JSON.stringify([orgId, kind, agent, basesKey, version])
 
   // Derived during render: no base chosen yet, or the answer to the current request, else loading.
   let state: UsableModelsState
@@ -77,7 +94,11 @@ export function useUsableModels(
   useEffect(() => {
     if (basesKey === '') return
     let mounted = true
-    listUsableModels(orgId, agent, basesKey === null ? undefined : basesKey.split(SEPARATOR))
+    const request =
+      kind === 'configured'
+        ? listConfiguredAgentModels(orgId, agent)
+        : listUsableModels(orgId, agent, basesKey === null ? undefined : basesKey.split(SEPARATOR))
+    request
       .then((usable) => {
         if (!mounted) return
         setAnswer({
@@ -99,12 +120,18 @@ export function useUsableModels(
     return () => {
       mounted = false
     }
-  }, [orgId, agent, basesKey, key])
+  }, [orgId, kind, agent, basesKey, key])
 
   const reload = useCallback(() => {
     setChoice(null)
     setVersion((v) => v + 1)
   }, [])
 
-  return { state, selected: resolve(state, choice), select: setChoice, reload }
+  return {
+    state,
+    selected: resolve(state, choice, kind),
+    mustChoose: kind === 'configured' && state.status === 'ready' && !hasDefault(state),
+    select: setChoice,
+    reload,
+  }
 }

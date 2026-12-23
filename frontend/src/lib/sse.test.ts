@@ -63,6 +63,13 @@ afterEach(() => {
 })
 
 describe('RAG stream events', () => {
+  it('spec 009: the notice of a role without Drive is read', async () => {
+    const reason = 'drive_not_permitted'
+    expect(await ragEvents(ev('notice', { code: 'drive_excluded', reason }))).toEqual([
+      { type: 'notice', code: 'drive_excluded', reason },
+    ])
+  })
+
   it('step, notice and final are read as typed events, without any extra field', async () => {
     const events = await ragEvents(
       ev('metadata', METADATA) +

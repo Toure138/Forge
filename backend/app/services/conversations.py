@@ -5,6 +5,10 @@ query filters explicitly on the active organization AND the current user, with R
 (`organization_id = app_current_org() AND user_id = app_current_user()`). Anything else — unknown
 id, another user's, another organization's, another agent's — gets the same 404 (FR-37).
 
+Spec 009: a conversation with a configured agent has the reserved agent name `configured`
+(`tables.CONFIGURED_AGENT_NAME`) and the id of that agent: neither a built-in agent nor another
+configured one ever finds it, and nobody does once the agent is deleted.
+
 Spec 004, the memory of a RAG conversation (FR-61, FR-62; plan « Conversations et mémoire »):
 `conversation_messages`, appended by `append_exchange` once the run is over, in a short
 transaction of its own: the question and the displayed (verified) answer, its outcome, its
@@ -30,9 +34,10 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, func, insert, null, select, text
+from sqlalchemy.exc import IntegrityError
 
 from app.agents.rag.citations import strip_citation_markers
-from app.core.authz import OrgContext
+from app.core.authz import OrgContext, agent_not_found
 from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
@@ -51,11 +56,16 @@ def _owner(db: RequestDb) -> tuple[UUID, UUID]:
     return db.organization_id, db.user_id
 
 
-async def find(db: RequestDb, conversation_id: UUID, agent_name: str) -> tuple[UUID, str]:
+async def find(
+    db: RequestDb,
+    conversation_id: UUID,
+    agent_name: str,
+    configured_agent_id: UUID | None = None,
+) -> tuple[UUID, str]:
     """(id, model id) of `conversation_id` if it is one of the current user's conversations with
-    `agent_name` in the active organization; 404 `conversation_not_found` otherwise. Its model is
-    the one fixed at its creation (FR-18): read here, never changed (`forge_app` has no UPDATE on
-    this table)."""
+    `agent_name` (and exactly `configured_agent_id`) in the active organization; 404
+    `conversation_not_found` otherwise. Its model is the one fixed at its creation (FR-18): read
+    here, never changed (`forge_app` has no UPDATE on this table)."""
     organization_id, user_id = _owner(db)
     c = tables.conversations
     statement = (
@@ -64,6 +74,7 @@ async def find(db: RequestDb, conversation_id: UUID, agent_name: str) -> tuple[U
         .where(c.c.organization_id == organization_id)
         .where(c.c.user_id == user_id)
         .where(c.c.agent_name == agent_name)
+        .where(c.c.configured_agent_id.is_not_distinct_from(configured_agent_id))
     )
     row = (await db.connection.execute(statement)).one_or_none()
     if row is None:
@@ -78,6 +89,7 @@ async def create(
     now: datetime,
     *,
     knowledge_base_ids: Sequence[UUID] = (),
+    configured_agent_id: UUID | None = None,
 ) -> UUID:
     """A new conversation of the current user with `agent_name` in the active organization, made
     by the server, with `model_id` as its model for its whole life (FR-18). Called only once the
@@ -85,19 +97,28 @@ async def create(
 
     Spec 004 (FR-46): a RAG conversation records its bases, checked readable by the route, in the
     same transaction; they are fixed for its whole life (`forge_app` has neither UPDATE nor DELETE
-    on `conversation_knowledge_bases`)."""
+    on `conversation_knowledge_bases`).
+
+    Spec 009: a conversation with a configured agent records its id and ALL its bases, readable or
+    not. If the agent was deleted meanwhile (foreign key), it answers as one that does not
+    exist."""
     organization_id, user_id = _owner(db)
     conversation_id = uuid4()
-    await db.connection.execute(
-        insert(tables.conversations).values(
-            id=conversation_id,
-            organization_id=organization_id,
-            user_id=user_id,
-            agent_name=agent_name,
-            created_at=now,
-            model_id=model_id,
-        )
+    statement = insert(tables.conversations).values(
+        id=conversation_id,
+        organization_id=organization_id,
+        user_id=user_id,
+        agent_name=agent_name,
+        created_at=now,
+        model_id=model_id,
+        configured_agent_id=configured_agent_id,
     )
+    try:
+        await db.connection.execute(statement)
+    except IntegrityError:
+        if configured_agent_id is None:
+            raise
+        raise agent_not_found() from None
     if knowledge_base_ids:
         await db.connection.execute(
             insert(tables.conversation_knowledge_bases),

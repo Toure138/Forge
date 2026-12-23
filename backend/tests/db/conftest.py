@@ -87,6 +87,10 @@ ORG_TABLES: dict[str, str] = {
     # migration (here by `insert_backfill_state`), read and updated by the worker only; forge_app
     # has no right on it. The generic tests of `forge_app` skip it.
     "search_backfill": "organization_id",
+    # Spec 009 (migration 0010): a configured agent, the bases plugged into it, its named shares.
+    "configured_agents": "organization_id",
+    "configured_agent_knowledge_bases": "organization_id",
+    "configured_agent_shares": "organization_id",
 }
 CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
 # Spec 006 (ADR-0007, decision 4): the « personal » tables, a third closed category besides the
@@ -386,6 +390,32 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
         },
         # Spec 007 (migration 0008).
         "search_backfill": {"organization_id": org, "remaining": 3, "completed_at": None},
+        # Spec 009 (migration 0010).
+        "configured_agents": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "owner_user_id": user,
+            "kind": "rag",
+            "name": "Juridique",
+            "description": "",
+            "instructions": "",
+            "default_model_id": None,
+            "shared_with_organization": False,
+            "created_at": NOW,
+            "updated_at": NOW,
+        },
+        "configured_agent_knowledge_bases": {
+            "organization_id": org,
+            "agent_id": uuid.uuid4(),  # a real agent: pass `agent_id=`
+            "knowledge_base_id": uuid.uuid4(),  # a real base: pass `knowledge_base_id=`
+            "created_at": NOW,
+        },
+        "configured_agent_shares": {
+            "organization_id": org,
+            "agent_id": uuid.uuid4(),  # a real agent: pass `agent_id=`
+            "user_id": user,
+            "created_at": NOW,
+        },
         "checkpoint_writes": {
             "thread_id": thread,
             "checkpoint_ns": "",
@@ -495,7 +525,8 @@ class TwoOrgs:
     worker); one conversation of the owner, with one base, one RAG message and one row of each
     checkpoint table; spec 006: one Drive folder mounted on the base (held by the owner) and one
     item of its mirror (written by the worker); spec 007: one backfill state (as the migration
-    writes it)."""
+    writes it); spec 009: one configured agent of the owner, plugged into the base and shared by
+    name with the owner (the only member: the isolation tests need a row, not a useful share)."""
 
     acme: uuid.UUID
     globex: uuid.UUID
@@ -515,6 +546,8 @@ class TwoOrgs:
     globex_mount: uuid.UUID
     acme_item: uuid.UUID
     globex_item: uuid.UUID
+    acme_agent: uuid.UUID
+    globex_agent: uuid.UUID
 
 
 # Organization tables written by forge_worker only (forge_app may not INSERT there), and the one
@@ -533,6 +566,7 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
     conversations: dict[uuid.UUID, uuid.UUID] = {}
     mounts: dict[uuid.UUID, uuid.UUID] = {}
     items: dict[uuid.UUID, uuid.UUID] = {}
+    agents: dict[uuid.UUID, uuid.UUID] = {}
     with connect_test_database("TEST_DATABASE_URL") as conn:
         alice = insert_user(conn, "Alice")
         gina = insert_user(conn, "Gina")
@@ -561,8 +595,12 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
                     conversations[org] = row["id"]
                 if table in ("conversation_knowledge_bases", "conversation_messages"):
                     row["conversation_id"] = conversations[org]
-                if table == "conversation_knowledge_bases":
+                if table in ("conversation_knowledge_bases", "configured_agent_knowledge_bases"):
                     row["knowledge_base_id"] = bases[org]
+                if table == "configured_agents":
+                    agents[org] = row["id"]
+                if "agent_id" in row:
+                    row["agent_id"] = agents[org]
                 if table in CHECKPOINT_TABLES:
                     row["thread_id"] = thread_key(org, owner, conversations[org])
                 insert(conn, table, row)
@@ -600,4 +638,6 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
         mounts[globex],
         items[acme],
         items[globex],
+        agents[acme],
+        agents[globex],
     )
