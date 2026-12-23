@@ -49,6 +49,11 @@ Spec 007 (P11, FR-22, FR-24): any failure of the database during the hybrid sear
 ranking, the fusion, the candidates) is `SearchFailed`, logged `search_failed` on `forge.search`
 with closed fields; never a fallback on one ranking, never the message of Postgres.
 
+Spec 012 (plan « Droits et Drive »): `list_documents` and `read_document` give the Analyst whole
+documents under the same filters, in the bases asked for: a document is the sequence of its
+passages. `files_to_list` and `files_of` say which Drive files to check live before them. Called
+through `services/document_access.py` only.
+
 T040: `embed_question` turns a question into a vector through the application's embedder (the
 client of the embedding service, P20), in a worker thread, within
 `EMBEDDING_QUERY_TIMEOUT_SECONDS`; a service down, refused or too slow gives 503
@@ -59,7 +64,7 @@ question, a text nor a name.
 
 import logging
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Final
 from uuid import UUID
@@ -69,9 +74,11 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     ColumnElement,
+    Float,
     Numeric,
     and_,
     any_,
+    case,
     cast,
     func,
     literal,
@@ -170,6 +177,43 @@ class DriveReader:
     connection, which can be used now."""
 
     email: str = field(repr=False)
+
+
+def _passage_columns() -> list[ColumnElement[Any]]:
+    """The columns of a `Passage` (`_passage`), but its score and its ranks."""
+    c, d, i = tables.chunks, tables.documents, tables.drive_items
+    return [
+        c.c.id,
+        c.c.document_id,
+        d.c.name,
+        c.c.knowledge_base_id,
+        c.c.text,
+        c.c.heading_path,
+        c.c.page_start,
+        c.c.page_end,
+        c.c.location_kind,
+        c.c.embedding_model,
+        i.c.file_id,
+        i.c.path,
+    ]
+
+
+def _passage(row: Any) -> Passage:
+    return Passage(
+        chunk_id=row.id,
+        document_id=row.document_id,
+        document_name=row.name,
+        knowledge_base_id=row.knowledge_base_id,
+        text=row.text,
+        heading_path=list(row.heading_path),
+        page_start=row.page_start,
+        page_end=row.page_end,
+        location_kind=row.location_kind,
+        embedding_model=row.embedding_model,
+        score=float(row.score),
+        drive_file_id=row.file_id,
+        drive_path=None if row.path is None else list(row.path),
+    )
 
 
 def _organization(db: RequestDb) -> UUID:
@@ -345,19 +389,8 @@ def _statement(
     admissible, fused = _rankings(scope, query_vector, query_text)
     return (
         select(
-            c.c.id,
-            c.c.document_id,
-            d.c.name,
-            c.c.knowledge_base_id,
-            c.c.text,
-            c.c.heading_path,
-            c.c.page_start,
-            c.c.page_end,
-            c.c.location_kind,
-            c.c.embedding_model,
+            *_passage_columns(),
             (1 - admissible.c.distance).label("score"),
-            i.c.file_id,
-            i.c.path,
             fused.c.sense_rank,
             fused.c.word_rank,
         )
@@ -478,24 +511,7 @@ async def search(
     )
     rows = await _rows(db, user_id, _statement(scope, query_vector, query_text, k))
     return [
-        Passage(
-            chunk_id=row.id,
-            document_id=row.document_id,
-            document_name=row.name,
-            knowledge_base_id=row.knowledge_base_id,
-            text=row.text,
-            heading_path=list(row.heading_path),
-            page_start=row.page_start,
-            page_end=row.page_end,
-            location_kind=row.location_kind,
-            embedding_model=row.embedding_model,
-            score=float(row.score),
-            drive_file_id=row.file_id,
-            drive_path=None if row.path is None else list(row.path),
-            sense_rank=row.sense_rank,
-            word_rank=row.word_rank,
-        )
-        for row in rows
+        replace(_passage(row), sense_rank=row.sense_rank, word_rank=row.word_rank) for row in rows
     ]
 
 
@@ -559,6 +575,205 @@ async def still_citable(
         .where(_of_files(allowed_files))
     )
     return set((await db.connection.execute(statement)).scalars().all())
+
+
+@dataclass(frozen=True)
+class ListedDocument:
+    """A document this person may read, with its length in characters: the sum of its passages
+    (their overlap included, since it is sent as well)."""
+
+    document_id: UUID
+    knowledge_base_id: UUID
+    name: str  # untrusted (FR-20)
+    characters: int
+
+
+def _readable_documents(
+    organization_id: UUID, user_id: UUID, kb_ids: Sequence[UUID], drive: DriveReader | None
+) -> Any:
+    """The `indexed` documents of the bases `kb_ids` that the user is a member of, those of Drive
+    for their reader only: `_citable_chunks`, document by document."""
+    d, i = tables.documents, tables.drive_items
+    return (
+        select()
+        .select_from(
+            d.outerjoin(
+                i, and_(i.c.organization_id == d.c.organization_id, i.c.id == d.c.drive_item_id)
+            )
+        )
+        .where(d.c.organization_id == organization_id)
+        .where(d.c.knowledge_base_id.in_(list(kb_ids)))
+        .where(d.c.knowledge_base_id.in_(_member_bases(organization_id, user_id)))
+        .where(d.c.status == "indexed")
+        .where(_passes_drive_filter(drive))
+    )
+
+
+async def list_documents(
+    db: RequestDb,
+    user_id: UUID,
+    kb_ids: Sequence[UUID],
+    limit: int,
+    *,
+    document_ids: Collection[UUID] | None = None,
+    drive: DriveReader | None = None,
+    allowed_files: Collection[str] = (),
+) -> list[ListedDocument]:
+    """Spec 012: the `limit` first documents, by name, that `user_id` may read now in the bases
+    `kb_ids`; only those of `document_ids` when given. Of the Drive documents, those of
+    `allowed_files` only, as for `still_citable`."""
+    if not kb_ids:
+        return []
+    organization_id = _organization(db)
+    c, d = tables.chunks, tables.documents
+    characters = (
+        select(func.coalesce(func.sum(func.char_length(c.c.text)), 0))
+        .where(c.c.organization_id == organization_id)
+        .where(c.c.knowledge_base_id == d.c.knowledge_base_id)
+        .where(c.c.document_id == d.c.id)
+        .correlate(d)
+        .scalar_subquery()
+    )
+    statement = (
+        _readable_documents(organization_id, user_id, kb_ids, drive)
+        .add_columns(d.c.id, d.c.knowledge_base_id, d.c.name, characters.label("characters"))
+        .where(_of_files(allowed_files))
+        .order_by(d.c.name_key, d.c.id)
+        .limit(limit)
+    )
+    if document_ids is not None:
+        statement = statement.where(d.c.id.in_(list(document_ids)))
+    rows = await _rows(db, user_id, statement)
+    return [
+        ListedDocument(row.id, row.knowledge_base_id, row.name, int(row.characters)) for row in rows
+    ]
+
+
+async def files_to_list(
+    db: RequestDb,
+    user_id: UUID,
+    kb_ids: Sequence[UUID],
+    limit: int,
+    *,
+    document_ids: Collection[UUID] | None = None,
+    drive: DriveReader,
+) -> list[str]:
+    """Spec 012: the Drive files, in the order of `list_documents`, that could be among its
+    `limit` first documents if Google confirmed them: `limit` uploaded documents do not already
+    come before them. Identifiers only, to check live."""
+    if not kb_ids:
+        return []
+    d, i = tables.documents, tables.drive_items
+    by_name = (d.c.name_key, d.c.id)
+    uploaded = d.c.drive_item_id.is_(None)
+    placed = _readable_documents(_organization(db), user_id, kb_ids, drive).add_columns(
+        i.c.file_id,
+        func.row_number().over(order_by=by_name).label("place"),
+        func.count().filter(uploaded).over(order_by=by_name, rows=(None, 0)).label("uploaded"),
+    )
+    if document_ids is not None:
+        placed = placed.where(d.c.id.in_(list(document_ids)))
+    placed = placed.subquery("placed")
+    statement = (
+        select(placed.c.file_id)
+        .where(placed.c.file_id.is_not(None))
+        .where(placed.c.uploaded < limit)
+        .order_by(placed.c.place)
+    )
+    return [row.file_id for row in await _rows(db, user_id, statement)]
+
+
+async def files_of(
+    db: RequestDb,
+    user_id: UUID,
+    *,
+    document_id: UUID | None = None,
+    chunk_ids: Sequence[UUID] = (),
+    drive: DriveReader,
+) -> list[str]:
+    """Spec 012: the Drive files of these passages, or of this document, that the filters above
+    let through for `drive`: to check live before the final query."""
+    c, i = tables.chunks, tables.drive_items
+    wanted = c.c.id.in_(list(chunk_ids)) if document_id is None else c.c.document_id == document_id
+    statement = (
+        _citable_chunks(_organization(db), user_id, drive)
+        .add_columns(i.c.file_id)
+        .where(i.c.file_id.is_not(None))
+        .where(wanted)
+        .distinct()
+        .order_by(i.c.file_id)
+    )
+    return [row.file_id for row in await _rows(db, user_id, statement)]
+
+
+@dataclass(frozen=True)
+class DocumentText:
+    """What was read of a document: its passages, in the order of the text, and its whole length
+    in characters."""
+
+    document_id: UUID
+    name: str  # untrusted (FR-20)
+    characters: int
+    passages: list[Passage]
+
+    @property
+    def complete(self) -> bool:
+        return sum(len(passage.text) for passage in self.passages) == self.characters
+
+
+async def read_document(
+    db: RequestDb,
+    user_id: UUID,
+    kb_ids: Sequence[UUID],
+    document_id: UUID,
+    *,
+    max_characters: int,
+    near: tuple[Sequence[float], str] | None = None,
+    drive: DriveReader | None = None,
+    allowed_files: Collection[str] = (),
+) -> DocumentText | None:
+    """Spec 012, plan « Lire un document »: the passages of a document that `user_id` may read now
+    in the bases `kb_ids`, `max_characters` in all at most, in the order of the text. They are
+    taken from its start or, with `near` (a vector and its embedding model), nearest to it first,
+    their score being then their similarity to it. None: nothing to read, whatever the reason."""
+    if not kb_ids:
+        return None
+    organization_id = _organization(db)
+    c = tables.chunks
+    distance: ColumnElement[Any] = cast(null(), Float)
+    if near is not None:
+        vector, model_id = near  # the vectors of another model cannot be compared to it
+        distance = case(
+            (c.c.embedding_model == model_id, c.c.embedding.cosine_distance(list(vector)))
+        )
+    length = func.char_length(c.c.text)
+    taken = func.sum(length).over(
+        order_by=(distance.asc().nulls_last(), c.c.ordinal), rows=(None, 0)
+    )
+    readable = (
+        _citable_chunks(organization_id, user_id, drive)
+        .add_columns(
+            *_passage_columns(),
+            func.coalesce(1 - distance, 0).label("score"),
+            c.c.ordinal,
+            func.sum(length).over().label("characters"),
+            taken.label("taken"),
+        )
+        .where(c.c.knowledge_base_id.in_(list(kb_ids)))
+        .where(c.c.document_id == document_id)
+        .where(_of_files(allowed_files))
+        .subquery("readable")
+    )
+    rows = await _rows(
+        db,
+        user_id,
+        select(readable).where(readable.c.taken <= max_characters).order_by(readable.c.ordinal),
+    )
+    if not rows:
+        return None
+    return DocumentText(
+        document_id, rows[0].name, int(rows[0].characters), [_passage(row) for row in rows]
+    )
 
 
 def embedding_model_unavailable() -> ApiError:
