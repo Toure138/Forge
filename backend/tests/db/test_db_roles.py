@@ -12,6 +12,7 @@ from tests.db.conftest import ORG_TABLES, PERSONAL_TABLES, TwoOrgs, set_context
 from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_006,
     ROUTES_ADDED_BY_009,
+    ROUTES_ADDED_BY_012,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -251,6 +252,10 @@ APP_PRIVILEGES = {
     "configured_agents": {"SELECT", "INSERT", "DELETE"},
     "configured_agent_knowledge_bases": {"SELECT", "INSERT", "DELETE"},
     "configured_agent_shares": {"SELECT", "INSERT", "DELETE"},
+    # Spec 012 (migration 0011): a plan is written once, then moves from status to status
+    # (UPDATE: columns below); no DELETE.
+    "analyses": {"SELECT", "INSERT"},
+    "analysis_documents": {"SELECT", "INSERT"},
 }
 # Spec 009 (FR-3): the only columns of an agent the API may change. Its `kind`, its id, its
 # organization and its creation date are fixed in the database.
@@ -263,6 +268,11 @@ AGENT_WRITES = (
     "shared_with_organization",
     "updated_at",
 )
+# Spec 012 (FR-5): the progress of an analysis, never its request, its maximum nor its documents.
+ANALYSIS_WRITES = {
+    "analyses": ("status", "limits", "lease_expires_at", "finished_at", "message_id"),
+    "analysis_documents": ("reading",),
+}
 # Spec 004: the worker and the dispatcher, table by table (plan « RLS et droits »). Nothing on
 # the bases; on the members, the role of the holders of Drive mounts only (columns below).
 WORKER_PRIVILEGES: dict[str, set[str]] = {
@@ -306,7 +316,12 @@ HOLDER_ROLE_READS = {
     "knowledge_base_members": ("organization_id", "knowledge_base_id", "user_id", "role"),
 }
 COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
-    "forge_app": {("configured_agents", column, "UPDATE") for column in AGENT_WRITES},
+    "forge_app": {("configured_agents", column, "UPDATE") for column in AGENT_WRITES}
+    | {
+        (table, column, "UPDATE")
+        for table, columns in ANALYSIS_WRITES.items()
+        for column in columns
+    },
     "forge_worker": {
         ("drive_connections", "status", "UPDATE"),
         ("drive_connections", "updated_at", "UPDATE"),
@@ -777,7 +792,9 @@ def test_backfill_state_is_hidden_from_the_api(
     pg_app.rollback()
 
     routes = route_inventory(inventory_app())
-    assert routes == ROUTES_AT_END_OF_004 | ROUTES_ADDED_BY_006 | ROUTES_ADDED_BY_009
+    assert routes == (
+        ROUTES_AT_END_OF_004 | ROUTES_ADDED_BY_006 | ROUTES_ADDED_BY_009 | ROUTES_ADDED_BY_012
+    )
     api_sources = [
         path
         for folder in ("api", "services", "schemas", "core", "auth", "agents")

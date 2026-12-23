@@ -1381,16 +1381,8 @@ async def test_interrupted_rag_stream_is_logged(kb_world: World) -> None:
     assert messages_of(world, world.eve, str(conversation["id"])) == []
 
 
-async def stream_until_disconnect(
-    app: FastAPI,
-    world: World,
-    person: Person,
-    path: str,
-    body: bytes,
-    entered: threading.Event,
-) -> list[dict[str, Any]]:
-    """POST `body` to `path` as `person` in Acme, straight through ASGI, and disconnect once
-    `entered` is set (the model runs); the messages the application sent."""
+def asgi_scope(world: World, person: Person, path: str, body: bytes) -> dict[str, Any]:
+    """The ASGI scope of `person` who posts `body` to `path`, in Acme."""
     headers = [
         (b"host", b"testserver"),
         (b"content-type", b"application/json"),
@@ -1399,7 +1391,7 @@ async def stream_until_disconnect(
         (CSRF_HEADER.lower().encode(), person.csrf_token.encode()),
         (ORG_HEADER.lower().encode(), str(world.acme).encode()),
     ]
-    scope = {
+    return {
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": "2.4"},
         "http_version": "1.1",
@@ -1414,6 +1406,19 @@ async def stream_until_disconnect(
         "server": (TEST_BASE_URL.removeprefix("https://"), 443),
         "state": {},
     }
+
+
+async def stream_until_disconnect(
+    app: FastAPI,
+    world: World,
+    person: Person,
+    path: str,
+    body: bytes,
+    entered: threading.Event,
+) -> list[dict[str, Any]]:
+    """POST `body` to `path` as `person` in Acme, straight through ASGI, and disconnect once
+    `entered` is set (the model runs); the messages the application sent."""
+    scope = asgi_scope(world, person, path, body)
     loop = asyncio.get_running_loop()
     disconnected = asyncio.Event()
     request_sent = False

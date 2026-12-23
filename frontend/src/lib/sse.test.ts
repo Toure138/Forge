@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockFetch, sse } from '../test/fetch'
-import { type Citation, type StreamEvent, streamAgent } from './api'
+import { type Citation, type StreamEvent, streamAgent, toAnalysisEvent } from './api'
 import { parseSSE } from './sse'
 
 describe('parseSSE', () => {
@@ -245,6 +245,140 @@ describe('RAG stream events', () => {
       { type: 'tool', name: 'get_current_time', status: 'start' },
       { type: 'tool', name: 'get_current_time', status: 'end' },
       { type: 'error', code: 'model_unavailable', message: 'x' },
+      { type: 'done' },
+    ])
+  })
+})
+
+// --- Events of the Analyst (spec 012, plan « Événements SSE »): a union of their own ----------
+
+const PLAN = {
+  analysis_id: '99999999-9999-4999-8999-999999999999',
+  understanding: 'Comparer le préavis de chaque contrat.',
+  documents: [
+    {
+      document_id: '44444444-4444-4444-8444-444444444444',
+      name: 'Contrat <b>Nord</b>.pdf',
+      pages: 400,
+      planned_pages: 210,
+      partial: true,
+    },
+  ],
+  model: { id: 'google_genai:gemini-3.8-flash', display_name: 'Gemini', provider: 'google_genai' },
+  max_cost_usd: 0.71,
+  limits: ['volume'],
+  may_stop_early: false,
+  listing_incomplete: false,
+  expires_at: '2026-12-23T13:00:00Z',
+}
+const RESULT = {
+  text: 'Trois mois [1].',
+  outcome: 'answered',
+  citations: [CITATION],
+  message_id: MSG,
+  readings: [{ document_id: CITATION.document_id, reading: 'partial' }],
+  limits: ['volume', 'cost'],
+  incomplete: true,
+  truncated: false,
+}
+
+const read = (event: string, data: unknown) => toAnalysisEvent(event, JSON.stringify(data))
+
+describe('Analyst stream events', () => {
+  it('every event is read, without any extra field', () => {
+    const [document] = PLAN.documents
+    const [reading] = RESULT.readings
+    expect(read('metadata', { ...METADATA, extra: 1 })).toEqual({ type: 'metadata', ...METADATA })
+    expect(read('step', { step: 'write', extra: 1 })).toEqual({ type: 'step', step: 'write' })
+    expect(read('step', { step: 'read', documents_read: 3, documents_total: 12 })).toEqual({
+      type: 'step',
+      step: 'read',
+      documents_read: 3,
+      documents_total: 12,
+    })
+    expect(
+      read('plan', { ...PLAN, documents: [{ ...document, why: 'x' }], hidden_documents: 2 }),
+    ).toEqual({ type: 'plan', ...PLAN })
+    expect(read('final', { ...RESULT, readings: [{ ...reading, reason: 'denied' }] })).toEqual({
+      type: 'final',
+      ...RESULT,
+    })
+    expect(read('notice', { code: 'drive_may_be_missing', count: 2 })).toEqual({
+      type: 'notice',
+      code: 'drive_may_be_missing',
+    })
+    expect(read('notice', { code: 'partial_access', readable: 1, total: 3 })).toEqual({
+      type: 'notice',
+      code: 'partial_access',
+      readable: 1,
+      total: 3,
+    })
+    expect(read('error', { code: 'analysis_access_lost', message: 'x' })).toEqual({
+      type: 'error',
+      code: 'analysis_access_lost',
+      message: 'x',
+    })
+    expect(read('error', { code: 'quota' })).toEqual({
+      type: 'error',
+      code: 'agent_error',
+      message: '',
+    })
+    expect(read('done', {})).toEqual({ type: 'done' })
+  })
+
+  it('a malformed event is ignored whole', () => {
+    const [document] = PLAN.documents
+    const documents = (fields: object) => ({ ...PLAN, documents: [{ ...document, ...fields }] })
+    const malformed: [string, unknown][] = [
+      ['step', { name: 'retrieval', status: 'start' }], // the shape of `rag`
+      ['step', { step: 'approve' }],
+      ['step', { step: 'read' }],
+      ['step', { step: 'read', documents_read: 13, documents_total: 12 }],
+      ['step', { step: 'read', documents_read: '3', documents_total: 12 }],
+      ['plan', { ...PLAN, analysis_id: 7 }],
+      ['plan', { ...PLAN, understanding: null }],
+      ['plan', { ...PLAN, documents: [] }],
+      ['plan', { ...PLAN, documents: [document, null] }],
+      ['plan', documents({ name: undefined })],
+      ['plan', documents({ planned_pages: 401 })],
+      ['plan', documents({ partial: 'yes' })],
+      ['plan', { ...PLAN, model: { id: 'x' } }],
+      ['plan', { ...PLAN, max_cost_usd: '0.71' }],
+      ['plan', { ...PLAN, max_cost_usd: -1 }],
+      ['plan', { ...PLAN, limits: ['attempts'] }],
+      ['plan', { ...PLAN, may_stop_early: undefined }],
+      ['plan', { ...PLAN, listing_incomplete: 1 }],
+      ['plan', { ...PLAN, expires_at: 'soon' }],
+      ['final', { ...RESULT, text: 42 }],
+      ['final', { ...RESULT, outcome: 'maybe' }],
+      ['final', { ...RESULT, citations: [{ ...CITATION, n: 0 }] }],
+      ['final', { ...RESULT, message_id: null }],
+      ['final', { ...RESULT, readings: undefined }],
+      ['final', { ...RESULT, readings: [{ document_id: 'd', reading: 'removed' }] }],
+      ['final', { ...RESULT, limits: 'cost' }],
+      ['final', { ...RESULT, incomplete: undefined }],
+      ['final', { ...RESULT, truncated: 0 }],
+      ['final', FINAL], // the shape of `rag`: never shown as a complete reading
+      ['token', { text: 'draft' }], // the draft is never streamed
+      ['metadata', { thread_id: 't-1' }],
+      ['plan', []],
+    ]
+    for (const [event, data] of malformed) {
+      expect(read(event, data), JSON.stringify(data)).toBeNull()
+    }
+    expect(toAnalysisEvent('plan', 'not json')).toBeNull()
+  })
+
+  it('the stream of `rag` ignores the events of the Analyst', async () => {
+    const events = await ragEvents(
+      ev('plan', PLAN) +
+        ev('step', { step: 'read', documents_read: 0, documents_total: 1 }) +
+        ev('notice', { code: 'drive_may_be_missing' }) +
+        ev('error', { code: 'analysis_stopped', message: 'x' }) +
+        ev('done', {}),
+    )
+    expect(events).toEqual([
+      { type: 'error', code: 'agent_error', message: 'x' },
       { type: 'done' },
     ])
   })

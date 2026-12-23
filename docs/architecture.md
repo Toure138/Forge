@@ -2,7 +2,7 @@
 
 Ce document a deux parties :
 
-- **Partie A, ce qui existe aujourd'hui** : le socle des specs 000, 001, 003, 004 et 005, la recherche et le RAG des specs 007, 008, 010 et 011, les agents configurés de la spec 009, et le connecteur Drive de la spec 006, en cours. C'est la référence pour le code actuel.
+- **Partie A, ce qui existe aujourd'hui** : le socle des specs 000, 001, 003, 004 et 005, la recherche et le RAG des specs 007, 008, 010 et 011, les agents configurés de la spec 009, l'agent Analyste de la spec 012, et le connecteur Drive de la spec 006, en cours. C'est la référence pour le code actuel.
 - **Partie B, l'architecture cible** : la plateforme RAG multi-organisations décidée dans l'[ADR-0002](adr/0002-architecture-rag-multi-organisations.md). Elle se construit spec par spec.
 
 À chaque spec terminée, ce qu'elle a construit passe de la partie B à la partie A. Si une ligne n'est pas dans la partie A, elle n'existe pas encore dans le code.
@@ -33,6 +33,7 @@ La spec 004 est terminée (`done`, revue approuvée le 2026-12-11) : vérificati
 │ core/authz.py (rôles → perms,     audit, conversations, model_gateway, bases,   │
 │   rôles de base → perms kb:*)     documents, file_checks, storage, search)      │
 │ agents/registry.py ── assistant (deepagents) · rag (StateGraph fixe, sans outil)│
+│   · analyst (StateGraph fixe, aucun outil exécuté ; parties dans agents/blocks/) │
 │ agents/checkpoints.py : AsyncPostgresSaver par exécution d'assistant            │
 │ core/llm/ : catalog · get_chat_model(entry, settings) · errors                  │
 │ ingestion/embedding_service.EmbeddingClient (question → vecteur)                │
@@ -48,7 +49,8 @@ La spec 004 est terminée (`done`, revue approuvée le 2026-12-11) : vérificati
 │  (vector(1024), HNSW) · conversation_        │   │               │ HMAC (passages)
 │  knowledge_bases · conversation_messages ·   │   │  ┌────────────┴─────────────┐
 │  checkpoints · checkpoint_blobs ·            │◀──┼──│ worker : python -m       │
-│  checkpoint_writes                           │   └──│ app.ingestion.worker     │
+│  checkpoint_writes · analyses ·              │   └──│ app.ingestion.worker     │
+│  analysis_documents                          │      │                          │
 │ SECURITY DEFINER : app_my_* (forge_self_     │      │ (forge_worker)           │
 │  reader), app_claim_ingestion_job            │      │  └─ enfant de lecture    │
 │  (forge_dispatcher)                          │      │     spawn : Docling, OCR │
@@ -62,19 +64,21 @@ La spec 004 est terminée (`done`, revue approuvée le 2026-12-11) : vérificati
 | Chemin | Rôle |
 |---|---|
 | `compose.yaml`, `infra/postgres/initdb/` | Postgres 18 + pgvector en local ; `10-roles-and-databases.sql` crée `forge_owner`, `forge_app`, `forge_self_reader` et les bases `forge`, `forge_test` ; `20-knowledge-bases.sql` (idempotent, rejoué par `dev.ps1` et `check.ps1`) crée `forge_worker`, `forge_dispatcher` et l'extension `vector` ; `30-evaluations.sql` (idempotent, rejoué de même) crée la base `forge_eval` des évaluations ; service `ollama` optionnel (profil `local-llm`) |
-| `backend/migrations/` | Alembic : tables (0001), RLS forcé, droits minimaux, fonctions `SECURITY DEFINER` (0002), règles de modèles et modèle des conversations (0003), bases, membres, documents, tâches, passages, modèles permis pour le confidentiel et `app_claim_ingestion_job` (0004), mémoire des conversations et tables du checkpointer (0005), tables Drive, RLS personnel et `app_claim_drive_mount` (0006), lecture par le worker du rôle des titulaires de branchement (0007), recherche par mots exacts (0008), contexte des vecteurs (0009), agents configurés, leurs bases et leurs partages (0010) |
+| `backend/migrations/` | Alembic : tables (0001), RLS forcé, droits minimaux, fonctions `SECURITY DEFINER` (0002), règles de modèles et modèle des conversations (0003), bases, membres, documents, tâches, passages, modèles permis pour le confidentiel et `app_claim_ingestion_job` (0004), mémoire des conversations et tables du checkpointer (0005), tables Drive, RLS personnel et `app_claim_drive_mount` (0006), lecture par le worker du rôle des titulaires de branchement (0007), recherche par mots exacts (0008), contexte des vecteurs (0009), agents configurés, leurs bases et leurs partages (0010), analyses et leurs documents (0011) |
 | `backend/app/core/` | configuration, paquet `llm/` (catalogue, fabrique de modèles, classement des erreurs de fournisseur), `authz.py` (rôles → permissions, rôles de base → `kb:*`, `agent_actions`, `require`, `require_kb`, `require_agent`), horloge, erreurs, journal de sécurité et masquage des clés, boucle selector |
 | `backend/app/auth/` | fournisseur d'identité Google (OIDC), demandes de connexion, sessions, utilisateurs, dépendance de session |
 | `backend/app/db/` | moteur, tables (SQLAlchemy Core, `Vector(1024)`), `RequestDb` (transaction et contexte RLS par requête), `organization_transaction` (transaction courte hors requête) |
-| `backend/app/services/` | logique métier : organisations, adhésions, invitations, audit, conversations (dont la mémoire RAG et l'ouverture des citations), passerelle modèles (`model_gateway`), bases et membres (`knowledge_bases`), dépôt (`documents`, `file_checks`, `zip_directory`), originaux (`storage`), recherche (`search`), agents configurés (`configured_agents`, *009*) |
+| `backend/app/services/` | logique métier : organisations, adhésions, invitations, audit, conversations (dont la mémoire RAG et l'ouverture des citations), passerelle modèles (`model_gateway`), bases et membres (`knowledge_bases`), dépôt (`documents`, `file_checks`, `zip_directory`), originaux (`storage`), recherche (`search`), agents configurés (`configured_agents`, *009*), analyses et accord (`analyses`), documents lisibles d'une personne (`document_access`, *012*) |
 | `backend/app/ingestion/` | worker (`worker.py`), file (`jobs.py`), enfant de lecture (`reader_process.py`), contrat de lecture (`reader.py`), lecteur Docling (`docling_reader.py`), contrôles d'archive (`archive_limits.py`), découpage (`sentences.py`, `chunker.py`), embeddings (`embedder.py` : `Embedder`, `TokenCounter`, `SentenceTransformerEmbedder`), service d'embeddings et son client (`embedding_service.py`), modèles locaux (`local_models.py`) |
 | `backend/app/ingestion/drive_*.py`, `ooxml_annotations.py` | *006* : synchronisation des dossiers branchés (`drive_sync.py`), miroir du dossier (`drive_mirror.py`), téléchargement et exports (`drive_fetch.py`), horaire et délais (`drive_schedule.py`), retrait des commentaires et suggestions d'un export |
 | `backend/app/drive/` | *006* : seul paquet qui parle à Google Drive : autorisation (`oauth.py`), chiffrement et jetons d'accès en mémoire (`tokens.py`), client Drive v3 (`client.py`), transport limité aux hôtes de Google (`transport.py`), journal `forge.drive` (`log.py`) |
 | `backend/app/services/drive_*.py` | *006* : connexion personnelle (`drive_connections.py`), branchements (`drive_mounts.py`, `drive_suspensions.py`), intersection des droits (`drive_access.py`) |
-| `backend/app/agents/<nom>/` | `assistant/` : `graph.py`, `prompts.py`, `tools.py` ; `rag/` : `graph.py`, `prompts.py`, `queries.py` (texte d'une recherche, *008*), `citations.py`, `context.py` |
-| `backend/app/agents/registry.py` | liste des agents exposés par l'API (`AgentSpec` : capacités, `uses_knowledge_bases`, `persistence`) ; un graphe compilé par couple (agent, modèle), toujours sans checkpointer |
+| `backend/app/agents/<nom>/` | `assistant/` : `graph.py`, `prompts.py`, `tools.py` ; `rag/` : `graph.py`, `prompts.py`, `queries.py` (texte d'une recherche, *008*), `citations.py`, `context.py` ; `analyst/` (*012*) : `graph.py`, `prompts.py`, `context.py` |
+| `backend/app/agents/blocks/` | *012* : les parties de l'Analyste, réutilisables par les workflows (ADR-0013) : chercher (`search.py`), lire (`read.py`), rédiger et vérifier (`write.py`), limites et coût (`limits.py`), consignes (`prompts.py`). « Faire valider » est `services/analyses.py` |
+| `backend/app/api/analysis_runs.py`, `api/events.py` | *012* : flux de préparation et d'analyse, fin de chaque exécution ; forme commune des événements SSE |
+| `backend/app/agents/registry.py` | liste des agents exposés par l'API (`AgentSpec` : capacités, `uses_knowledge_bases`, `persistence`, plafond de sortie, prix connu exigé et accord exigé, *012*) ; un modèle par couple (modèle, plafond) et un graphe compilé par couple (agent, modèle), toujours sans checkpointer |
 | `backend/app/agents/checkpoints.py` | `conversation_checkpointer` : `AsyncPostgresSaver` sur une connexion dédiée à une exécution d'`assistant` |
-| `backend/app/agents/studio.py` | points d'entrée pour LangGraph Studio (`langgraph.json` : `assistant`, `rag`) |
+| `backend/app/agents/studio.py` | points d'entrée pour LangGraph Studio (`langgraph.json` : `assistant`, `rag`, `analyst`) |
 | `backend/app/api/routes/` | routes FastAPI, montées sous `/api` |
 | `backend/app/schemas/` | modèles Pydantic des requêtes et réponses (contrat API) |
 | `backend/tests/` | tests avec faux modèles, `FakeReader`, `FakeEmbedder`, catalogue de test, faux serveur de fournisseur, faux Google et vraie base `forge_test` ; `tests/corpus/` (corpus fictif recensé) ; `tests/models/` (`RUN_MODELS=1`) ; `tests/infra/` (`RUN_INFRA=1`) ; `tests/live/` (`RUN_LIVE=1`) |
@@ -120,10 +124,13 @@ Toutes les routes sont sous `/api`. **Refus par défaut** : une route sans permi
 | GET | `/organization/audit` | `audit:read` | ✓ | journal d'audit et d'usage, lecture seule, paginé (`before_id`, `limit`) |
 | GET | `/organization/models` | `models:read` | ✓ | catalogue avec état, règles de l'organisation (`allowed`, `is_default`, *004* : `confidential`), fournisseurs (`configured` seulement) |
 | PUT | `/organization/models` | `models:manage` | ✓ | `{allowed_model_ids, default_model_id, confidential_model_ids}` (*004* : le troisième champ est obligatoire, sous-ensemble des autorisés) ; 409 `model_not_available`, 422 `invalid_model_rules` |
-| GET | `/agents` | `agents:use` | ✓ | `[{name, description}]` : `assistant`, `rag` |
-| GET | `/agents/{name}/models` | `agents:use` (+ `kb:read` sur chaque base pour `rag`) | ✓ | modèles utilisables ; *004* : `?knowledge_base_ids=` répété, exigé pour `rag` (1 à `min(RAG_MAX_KNOWLEDGE_BASES, 10)`, sinon 422 `knowledge_bases_required`), refusé pour `assistant` (422 `knowledge_bases_not_supported`) ; réponse avec `confidential_scope` et `not_permitted_for_confidential` |
-| POST | `/agents/{name}/invoke` | `agents:use` (+ `kb:read` sur chaque base pour `rag`) | ✓ | `{message, thread_id?, model_id?, knowledge_base_ids?}` → `{thread_id, output, model, rag}` ; *004* : `rag` (`outcome`, `citations`, `partial_access`, `message_id` ; *008* : `searched_question`, la question réellement cherchée si un modèle l'a reformulée) pour l'agent `rag`, `null` pour `assistant` |
-| POST | `/agents/{name}/stream` | `agents:use` (+ `kb:read` sur chaque base pour `rag`) | ✓ | même corps → flux SSE ; *004* : `step`, `notice`, `final` pour `rag` |
+| GET | `/agents` | `agents:use` | ✓ | `[{name, description}]` : `assistant`, `rag`, `analyst` |
+| GET | `/agents/{name}/models` | `agents:use` (+ `kb:read` sur chaque base pour `rag` et `analyst`) | ✓ | modèles utilisables ; *004* : `?knowledge_base_ids=` répété, exigé pour `rag` et `analyst` (1 à `min(RAG_MAX_KNOWLEDGE_BASES, 10)`, sinon 422 `knowledge_bases_required`), refusé pour `assistant` (422 `knowledge_bases_not_supported`) ; réponse avec `confidential_scope` et `not_permitted_for_confidential` |
+| POST | `/agents/{name}/invoke` | `agents:use` (+ `kb:read` sur chaque base pour `rag`) | ✓ | `{message, thread_id?, model_id?, knowledge_base_ids?}` → `{thread_id, output, model, rag}` ; *004* : `rag` (`outcome`, `citations`, `partial_access`, `message_id` ; *008* : `searched_question`, la question réellement cherchée si un modèle l'a reformulée) pour l'agent `rag`, `null` pour `assistant` ; *012* : 422 `agent_requires_approval` pour `analyst` |
+| POST | `/agents/{name}/stream` | `agents:use` (+ `kb:read` sur chaque base pour `rag` et `analyst`) | ✓ | même corps → flux SSE ; *004* : `step`, `notice`, `final` pour `rag` ; *012* : pour `analyst`, prépare seulement un plan |
+| POST | `/analyses/{analysis_id}/approve` | `agents:use` (+ être la personne de l'analyse) | ✓ | *012* : `{document_ids}`, 1 à 20 documents du plan → flux SSE de l'analyse. Accord à usage unique ; bases et modèle vérifiés de nouveau. 404 `conversation_not_found`, 409 `plan_not_pending`, 409 `analysis_already_running`, 422 `documents_not_in_plan` |
+| POST | `/analyses/{analysis_id}/refuse` | `agents:use` (+ être la personne de l'analyse) | ✓ | *012* : refuse le plan (204) ; rien n'a été lu et rien ne le sera ; 404 et 409 `plan_not_pending` |
+| POST | `/analyses/{analysis_id}/stop` | `agents:use` (+ être la personne de l'analyse) | ✓ | *012* : arrête l'analyse (204, même si elle est déjà finie) ; aucun autre appel au modèle, aucun résultat enregistré ; 404 |
 | GET | `/knowledge-bases` | `knowledge_bases:use` | ✓ | mes bases (rôle, niveau, nombre de documents) |
 | POST | `/knowledge-bases` | `knowledge_bases:use` | ✓ | `{name, level}` (niveau obligatoire) → 201 ; le créateur en est le seul Propriétaire de base |
 | GET | `/knowledge-bases/administration` | `knowledge_bases:administer` | ✓ | toutes les bases de l'organisation : métadonnées, membres, volume, `ownerless` ; aucun nom de document |
@@ -172,7 +179,7 @@ La matrice des permissions est dans `backend/app/core/authz.py`, seul endroit o�
 |---|:-:|:-:|:-:|:-:|
 | `knowledge_bases:use` (bases, recherche, condition pour être membre d'une base) | ✅ | ✅ | ✅ | ❌ |
 | `knowledge_bases:administer` (vue de gestion, supprimer, désigner un Propriétaire de base, s'ajouter, changer le niveau) | ✅ | ✅ | ❌ | ❌ |
-| `agents:use` (agents, dont `rag` sur les bases dont on est membre) | ✅ | ✅ | ✅ | ❌ |
+| `agents:use` (agents, dont `rag` et l'Analyste sur les bases dont on est membre) | ✅ | ✅ | ✅ | ❌ |
 | `members:read`, `members:manage` (membres et invitations, pour les rôles Membre et Invité) | ✅ | ✅ | ❌ | ❌ |
 | `admins:manage`, `owners:manage` (donner ou retirer le rôle Admin, Propriétaire) | ✅ | ❌ | ❌ | ❌ |
 | `models:read`, `models:manage` (dont les modèles permis pour le confidentiel), `audit:read` | ✅ | ✅ | ❌ | ❌ |
@@ -200,7 +207,7 @@ Aucune permission ne donne la lecture d'une base dont on n'est pas membre : **l'
 
 Le corps de `invoke` et `stream` refuse tout champ inconnu (422), donc tout réglage de génération (`temperature`, etc.). Refus du modèle, en JSON avant toute exécution : 403 `model_not_allowed` (une seule réponse pour un modèle inconnu, non autorisé, indisponible ou incompatible), 403 `model_not_confidential` ; 409 `conversation_model_fixed`, `conversation_model_unavailable`, `default_model_unavailable`, `no_usable_model`, `no_confidential_model`, `conversation_model_not_confidential`. Propres au RAG : 422 `knowledge_bases_required` (bases absentes, vides, en double ou trop nombreuses), 422 `knowledge_bases_not_supported` (bases données à `assistant`), 409 `conversation_knowledge_bases_fixed`, 409 `no_readable_knowledge_base`, 503 `embedding_model_unavailable`, et 422 de validation pour une question de plus de 2 000 caractères.
 
-### Protocole SSE (`/agents/{name}/stream` et `/configured-agents/{agent_id}/stream`)
+### Protocole SSE (`/agents/{name}/stream`, `/configured-agents/{agent_id}/stream` et `/analyses/{analysis_id}/approve`)
 
 Tous les refus (401, 403, 404 agent, organisation, base ou conversation, 409, 422, refus du modèle, 503 du service d'embeddings) arrivent en JSON **avant** l'ouverture du flux. Une fois le flux ouvert :
 
@@ -215,6 +222,16 @@ Tous les refus (401, 403, 404 agent, organisation, base ou conversation, 409, 42
 | `final` | `{"text", "outcome", "citations": [Citation], "message_id", "searched_question"}` | `rag` seulement, après l'écriture de l'échange : la réponse **vérifiée**, qui **remplace** toujours le texte diffusé |
 | `error` | `{"code": "model_unavailable"\|"agent_error", "message": str}` | échec pendant l'exécution : `model_unavailable` pour une erreur du fournisseur, `agent_error` pour toute autre exception. `message` est générique ; l'interface affiche son propre message. Pour `rag`, `error` vient **sans** `final` et sans message enregistré |
 | `done` | `{}` | dernier événement |
+
+**Analyste** (*012*) : deux flux. La préparation finit par `plan`, ou par `final` (`no_documents`) si rien n'est à lire ; l'analyse, ouverte par l'accord, finit par `final`. Dans les deux, `metadata`, `notice`, `error` et `done` gardent leur forme. Le code `drive_may_be_missing` s'ajoute aux `notice` ; `analysis_access_lost`, `analysis_model_not_allowed` et `analysis_stopped` s'ajoutent aux `error`. Trois événements ont leur propre forme (`schemas/analyses.py`), lue à part par l'interface (`AnalysisEvent`) :
+
+| event | data | Quand |
+|---|---|---|
+| `step` | `{"step": "understand" \| "search" \| "select" \| "write" \| "verify"}`, ou `{"step": "read", "documents_read": n, "documents_total": m}` | avant chaque étape |
+| `plan` | `AnalysisPlan` : identifiant, compréhension, documents, modèle, coût maximal, limites, avertissements, expiration | fin de la préparation |
+| `final` | `AnalysisFinal` : `RagFinal` sans `searched_question`, plus `readings`, `limits`, `incomplete` et `truncated` | résultat enregistré, ou aucun document |
+
+L'Analyste n'envoie jamais de `token`.
 
 Les tokens produits par les sous-agents (namespaces imbriqués) ne sont pas diffusés. Aucune connexion du pool n'est tenue pendant le flux. L'interface ne garde jamais le brouillon d'un flux qui se termine sans `final` valide.
 
@@ -263,6 +280,16 @@ Les tokens produits par les sous-agents (namespaces imbriqués) ne sont pas diff
 - **Départs** : quitter l'organisation, ou devenir Invité, retire les partages reçus et laisse ses agents sans propriétaire (`agent.unshared`, `agent.ownerless`). Un administrateur en désigne un autre ; se désigner soi-même est journalisé `agent.admin_access`.
 - **Verrous**, toujours dans cet ordre : l'adhésion de la personne, puis la ligne de l'agent.
 
+## Agent Analyste (spec 012, ADR-0014)
+
+- **Deux exécutions, un accord en base** : la préparation comprend la demande, cherche et propose un plan (`analyses`, statut `pending`). Rien n'est lu en entier avant l'accord, qui est le passage unique de `pending` à `running`. Une analyse sans accord n'existe pas ; ni un document, ni le modèle ne peut le donner. Un plan vaut une heure ; un nouveau message dans la conversation l'abandonne.
+- **Graphe fixe** (`agents/analyst/graph.py`) : `understand` → `search` → `select`, puis, après l'accord, `read` en boucle → `write` → `verify`. Deux outils sont décrits au modèle (`ProposeSearches`, `ChooseDocuments`), jamais exécutés : le code lit et contrôle leurs arguments. Aucun checkpointer, car l'état contient des textes de documents.
+- **Droits** : ceux de la personne qui lance, sur les bases et dans Drive. Ils sont relus avant chaque lecture, avant la rédaction et après elle. Un document dont le droit est perdu est « non lu », sans raison donnée ; s'il n'en reste aucun, `analysis_access_lost`.
+- **Limites** (`agents/blocks/limits.py`, réglages `ANALYST_*`, dont la valeur par défaut est aussi le maximum) : 20 documents (`ANALYST_MAX_DOCUMENTS`), 1 800 000 caractères, soit environ 600 pages (`ANALYST_MAX_CHARACTERS`), 20 recherches (`ANALYST_MAX_SEARCHES`), 30 minutes (`ANALYST_MAX_MINUTES`, les cinq dernières pour rédiger), 5 $ (`ANALYST_MAX_COST_USD`), deux essais par document. Une limite atteinte après une lecture donne un résultat dit incomplet, qui la nomme ; celle des essais n'est jamais nommée. Si rien n'a pu être lu, il n'y a pas de résultat : l'analyse échoue avec `agent_error`. `volume` est retirée à l'accord si aucun document gardé n'est coupé.
+- **Coût maximal** (`core/llm/costs.py`) : chaque appel réserve d'avance son coût le plus élevé, puis ne garde que son coût réel. Le maximum affiché dans le plan est donc tenu. Il prévoit deux essais de la plus grande lecture, pour qu'une coupure ne fasse pas échouer une petite analyse. Un appel refusé sans être facturé (429 ; 5xx de Google) libère sa réserve ; un appel au coût inconnu (délai, coupure) la garde. Le modèle doit savoir appeler des outils et avoir un prix connu.
+- **Fin** : une seule écriture, dans une transaction protégée de l'annulation, avec l'entrée du journal d'usage. Une seule analyse à la fois par personne et par organisation ; un bail de 6 minutes, renouvelé, libère celle dont le serveur s'est arrêté. Une analyse arrêtée est journalisée par son flux, qui seul connaît sa dépense ; un accord suivant ne le fait à sa place que lorsqu'aucun flux ne peut plus être ouvert (36 minutes après l'expiration du plan).
+- **Délai du flux** : l'analyse vit dans la requête d'accord, jusqu'à 30 minutes, plus la fin de l'appel en cours. Sur Cloud Run (D14), le délai d'une requête doit donc dépasser 30 minutes (5 par défaut, 60 au plus), et tout proxy doit laisser passer le flux sans le garder en mémoire.
+
 ## Connecteur Google Drive (spec 006, ADR-0007 proposé)
 
 Un document venu de Drive n'est lisible que par qui est membre de la base **et** peut ouvrir le fichier dans Drive (constitution XI). Tout vaut aussi pour un Propriétaire ou un Admin.
@@ -272,7 +299,7 @@ Un document venu de Drive n'est lisible que par qui est membre de la base **et**
 - **Synchronisation** (worker) : chaque nuit à partir de 2 h (Europe/Paris), étalée sur une heure, ou à la demande. Premier parcours complet, puis seuls les changements sont lus ; seuls les contenus changés sont retraités. `app_claim_drive_mount` (`SECURITY DEFINER`, `forge_dispatcher`) réserve un branchement ; son bail est vérifié à chaque écriture ; aucun appel à Google pendant une transaction. Une panne de Google ne supprime rien et retarde tout le branchement (5 min, doublées jusqu'à 6 h).
 - **Contenu** : fichiers natifs exportés en DOCX, PPTX ou XLSX, commentaires et suggestions retirés dans l'enfant de lecture ; mêmes contrôles qu'un dépôt ; **aucune copie gardée** après la lecture.
 - **Intersection** (`services/search.py`, `services/drive_access.py`) : le SQL écarte les fichiers dont les partages copiés excluent la personne. Les fichiers Drive qui apparaissent dans les 50 premiers rangs de l'un des deux classements sont candidats à la vérification avec le jeton de la personne qui lit. Les réponses franches sont gardées 5 min. Les vérifications sont bornées à 20 fichiers et 3 s par question, à raison de 4 à la fois ; les deux recherches possibles d'une question (008) se partagent ces bornes, sans compter le temps où le modèle écrit. La fusion finale classe les dépôts et les fichiers Drive dont l'accès est confirmé.
-- **Où elle s'applique** : agent `rag`, recherche directe, ouverture d'une citation, liste des fichiers, lien « ouvrir dans Drive », refus de suppression.
+- **Où elle s'applique** : agents `rag` et Analyste, recherche directe, ouverture d'une citation, liste des fichiers, lien « ouvrir dans Drive », refus de suppression.
 - **Non-révélation** : rien ne dit à une personne qu'un document a été exclu. Le seul avertissement dépend de sa connexion et de la présence d'un dossier branché, jamais de la question.
 
 ## Évaluations (spec 005, ADR-0006)
@@ -290,11 +317,12 @@ Un document venu de Drive n'est lisible que par qui est membre de la base **et**
 - **Requête dans une organisation** : cookie → session valide (24 h d'inactivité, 7 jours au maximum) → CSRF si écriture → `set_user` → en-tête d'organisation → `set_organization` → adhésion relue (filtre explicite + RLS) → permission (et, pour une base, rôle de base relu) → logique métier dans la même transaction. Un refus de permission est journalisé dans une transaction séparée, puis la requête répond 403.
 - **Ingestion** : dépôt (`pending`, tâche créée) → le worker réserve la tâche (`processing`) → enfant de lecture → découpage → vecteurs par le service d'embeddings → `indexed` ou `error` avec sa raison. L'interface relit la liste toutes les 3 s tant qu'un document est `pending` ou `processing`.
 - **Question RAG** : bases lisibles → niveaux → `decide(…, confidential)` → connexion rendue → vecteur de la question → conversation et bases créées (transaction courte) → graphe (réécriture d'une question de suite, recherche filtrée, génération, vérification, au plus une seconde recherche ; après un appel au modèle, les niveaux des bases, les règles et la connexion Drive sont relus avant de chercher) → échange écrit dans `conversation_messages` (transaction courte) → `final` → journal d'usage.
+- **Analyse** (*012*) : demande → bases, niveaux et `decide()` → préparation (flux) → `plan` et ses documents écrits → accord de la personne, bases et modèle relus, transaction validée → lectures une à une, rédaction, vérification → résultat dans `conversation_messages`, lecture de chaque document, statut et journal d'usage écrits ensemble → `final`.
 - **Interface** : `GET /auth/session` (jeton CSRF gardé en mémoire) → `GET /organizations` → organisation active de l'onglet → zone d'organisation remontée à chaque changement d'organisation.
 
 ## Isolation des organisations
 
-- Toute table métier porte `organization_id` et a un RLS **forcé** (`FORCE ROW LEVEL SECURITY`), avec des politiques `TO forge_app` et, pour les tables du worker, `TO forge_worker`. Sans organisation posée, une requête ne voit aucune ligne. Les tables de conversation (`conversations`, `conversation_knowledge_bases`, `conversation_messages`, `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`) sont filtrées sur l'organisation **et** le propriétaire.
+- Toute table métier porte `organization_id` et a un RLS **forcé** (`FORCE ROW LEVEL SECURITY`), avec des politiques `TO forge_app` et, pour les tables du worker, `TO forge_worker`. Sans organisation posée, une requête ne voit aucune ligne. Les tables de conversation (`conversations`, `conversation_knowledge_bases`, `conversation_messages`, `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`) et d'analyse (`analyses`, `analysis_documents`, *012*) sont filtrées sur l'organisation **et** le propriétaire.
 - Le code filtre **aussi** explicitement par organisation : deux barrières indépendantes (constitution X). Les clés étrangères composites `(organization_id, id)` empêchent une ligne de pointer vers une autre organisation.
 - **Rôles Postgres** : `forge_owner` (migrations), `forge_app` (l'API, sans `BYPASSRLS`, ne possède rien), `forge_self_reader` (`NOLOGIN`, propriétaire des fonctions `app_my_*`), `forge_worker` (le worker, `LOGIN NOSUPERUSER NOBYPASSRLS` : documents, passages, tâches, `INSERT` dans `audit_events` ; ni sessions ni utilisateurs ; *006* : branchements et miroir Drive, connexion et rôles des seuls titulaires de l'organisation en cours), `forge_dispatcher` (`NOLOGIN`, propriétaire de `app_claim_ingestion_job` et `app_claim_drive_mount`, ne voit que `ingestion_jobs` et les colonnes d'horaire et de bail de `drive_mounts`).
 - Les lectures « à moi » qui traversent les organisations (mes organisations, mes invitations) passent par trois fonctions `SECURITY DEFINER` possédées par `forge_self_reader`, lui-même soumis à des politiques limitées à l'utilisateur courant. Les deux autres fonctions de la liste blanche réservent une tâche et un branchement Drive.
@@ -308,11 +336,13 @@ Une conversation appartient à un utilisateur dans une organisation (table `conv
 - **`assistant`** : checkpointer `AsyncPostgresSaver` (`langgraph-checkpoint-postgres`), sous la clé `organisation/utilisateur/conversation`. `app/agents/checkpoints.py` ouvre pour chaque exécution une connexion **dédiée** `forge_app`, hors du pool (`autocommit`), y pose le contexte RLS pour toute sa durée et la ferme à la fin, annulation comprise ; la route exécute `graph.copy(update={"checkpointer": saver})` avec `durability="sync"`. Les tables `checkpoints`, `checkpoint_blobs` et `checkpoint_writes` sont créées par la migration 0005 (DDL recopié de la bibliothèque, `setup()` n'est jamais appelé), avec `organization_id` et `user_id` générés depuis la clé.
 - **`rag`** : aucun checkpointer (son état contient le texte des passages). Sa mémoire est `conversation_messages` : questions, réponses affichées et **références** des citations (`{n, chunk_id, document_id, knowledge_base_id, address}`, une contrainte `CHECK` refuse toute autre clé). Jamais le texte d'un passage ni le nom d'un document. Les bases de la conversation sont dans `conversation_knowledge_bases`.
 - **Agent configuré** (*009*) : la même mémoire que `rag`, avec `agent_name = 'configured'` et `configured_agent_id`. Supprimer l'agent vide cette seule colonne : plus aucun agent ne peut continuer la conversation, mais ses citations restent ouvrables par son auteur, avec ses droits du moment.
+- **Analyste** (*012*) : `conversation_messages`, comme `rag`, pour la demande et le résultat affiché. `analyses` garde la demande, sa reformulation, le statut, la dépense de la préparation, le maximum, les limites et le lien vers le résultat ; `analysis_documents`, les identifiants des documents du plan et la façon dont chacun a été lu. Jamais une note, un brouillon, un passage ni un nom de document. Sans checkpointer.
 
 ## Journaux
 
 - **Audit d'organisation** (table `audit_events`, append-only pour `forge_app`, `INSERT` seul pour `forge_worker`) : création, renommage, invitations, changements de rôle, retraits, départs, refus de permission, règles de modèles modifiées (`models.rules_updated`, avant et après, modèles permis pour le confidentiel compris). Depuis la 004 : `knowledge_base.created`, `.renamed`, `.level_changed`, `.deleted`, `.admin_access`, `.owner_designated`, `.ownerless`, `.access_denied` ; `kb_member.added`, `.removed`, `.role_changed`, `.lost` ; `document.uploaded`, `.upload_rejected`, `.rejected_dangerous` (écrite par le worker, sans acteur), `.deleted`. Une entrée de document ne contient que `document_id`, `knowledge_base_id`, `media_type`, `size_bytes` et une raison fermée : jamais le nom ni le contenu. Lisible par les Propriétaires et les Admins.
 - **Journal d'usage** (entrées du même journal) : `agent.run`, une par exécution ou refus, avec utilisateur, agent, modèle, fournisseur, mode et résultat (`completed`, `provider_error`, `agent_error`, `interrupted`, `refused`) ; pour `rag`, en plus `knowledge_base_ids`, `partial_access` et, pour une exécution terminée, `passages`, `document_ids`, `citations_kept`, `citations_removed`, `outcome` ; *008* : `model_calls`, `input_tokens`, `output_tokens` (totaux des appels, `null` si un fournisseur ne les donne pas tous) et `second_search`, aussi pour une exécution en échec. `knowledge_base.search` pour la recherche directe (`knowledge_base_ids`, `passages`, `document_ids`). Écrit après l'exécution dans une transaction courte (`organization_transaction`), protégée de l'annulation dans le flux. Jamais de question, de réponse, de texte ni de nom. *006* : six champs `drive_*` (passages, exclusions, vérifications, état de la connexion) y sont enregistrés pour l'opérateur seulement : `GET /organization/audit` les retire (`audit.OPERATOR_ONLY_DETAILS`).
+- **Analyste** (*012*) : `agent.plan_decided` pour chaque plan approuvé, refusé ou abandonné (décision, modèle, nombre de documents gardés et retirés), et un `agent.run` par préparation et par analyse : `stage`, `knowledge_base_ids`, `model_calls`, `input_tokens`, `output_tokens` (`null` si un appel ne les a pas donnés), `cost_micros` ; pour une analyse, en plus, `limits`, `document_ids` et, terminée, les nombres de citations. Jamais la demande, la reformulation, une recherche, une note ni un nom. `forge.agents` ne reçoit que des classes d'exception, sans trace.
 - **Journal plateforme** (logger `forge.security`) : connexions réussies ou refusées, déconnexions, sessions rejetées, tentatives sur une organisation dont on n'est pas membre ou sur une base dont un Membre n'est pas membre. Aucun secret : champs fermés, paramètres SQL masqués, query string du callback masquée dans le journal d'accès.
 - **Journaux techniques de la 004**, à champs fermés (identifiants, codes, compteurs, durées ; jamais un nom de document, un texte, une question ni un message d'exception) : `forge.ingestion` (worker), `forge.embeddings` (service d'embeddings), `forge.search` (503 de la recherche), `forge.storage` (original non supprimé), `forge.documents` (dépôt interrompu).
 - **Erreurs d'agent** (logger `forge.agents`, niveau ERROR) : l'agent, le mode (`invoke` ou `stream`), l'organisation, l'utilisateur, le modèle et le fournisseur. Une erreur de fournisseur (`model_error`) est journalisée **sans** trace, avec sa catégorie et le nom de sa classe ; toute autre exception (`agent_error`) avec sa trace, qui garde les classes et les lignes de code, sans le texte des exceptions, qui peut citer un contenu (`security_log.without_texts`, *009*). Jamais le message de l'utilisateur. Le client ne reçoit qu'un message générique (constitution VIII).
@@ -321,7 +351,7 @@ Une conversation appartient à un utilisateur dans une organisation (table `conv
 ## Ajouter un agent (socle actuel)
 
 1. Créer `backend/app/agents/<nom>/` avec `graph.py` et `prompts.py` (copier `assistant/` pour un agent à outils, `rag/` pour un graphe fixe). `graph.py` expose `NAME`, `DESCRIPTION`, `REQUIRED_CAPABILITIES` (ce qu'un modèle doit savoir faire : `{"tools"}` pour `assistant`, rien pour `rag`) et `build(model, checkpointer)`.
-2. L'enregistrer dans `AGENTS` (`registry.py`) avec `uses_knowledge_bases` et `persistence` (`checkpointer` ou `messages`), et dans `studio.py` et `langgraph.json`.
+2. L'enregistrer dans `AGENTS` (`registry.py`) avec `uses_knowledge_bases` et `persistence` (`checkpointer` ou `messages`) et, si besoin, `max_output_tokens`, `requires_known_price` et `requires_approval`, et dans `studio.py` et `langgraph.json`.
 3. Écrire les tests : outils (purs) et API avec `member_client(*replies)` (un Membre authentifié, faux modèles) ou `world.client_as(..., models=FakeModels(...))`.
 4. Il apparaît automatiquement dans le sélecteur du frontend, pour les rôles qui ont `agents:use`, avec les modèles utilisables pour lui.
 
@@ -356,9 +386,11 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Reranking | D9 | 010 (juste après la 007) | close (22 décembre 2026) : option locale, désactivée par défaut, trop lente sur le poste de mesure. [Résultats](../specs/010-reranking/review.md) |
 | Contextualisation des passages | D9 | 011 (juste après la 010) | close (22 décembre 2026) : code et niveau 1 faits, désactivée par défaut ; gain non mesuré, sans campagne réelle |
 | Agent RAG robuste (graphe fixe) | D10 | 008 | close (22 décembre 2026) : active ; gain sur les réponses réelles non mesuré |
-| Agent Analyste (deepagents), avec approbation humaine avant une action sensible et nombre d'essais limité | D10 | 012 | à faire |
+| Agent Analyste : graphe fixe ([ADR-0014](adr/0014-analyste-graphe-fixe-et-accord-en-base.md)), avec approbation humaine avant chaque analyse et coût maximal ; ses parties serviront de blocs aux workflows (ADR-0013) | D10 | 012 | **fait (012)** : revue approuvée le 2026-12-23 ; qualité et coûts réels non mesurés |
 | Agents en configuration, partage, accès partiel, audit | D12 | 009 | **fait (009)** |
 | Quotas par personne et par organisation | D3, D12, D15 | 013 | à faire ; avant la 012 si de vrais Invités sont accueillis plus tôt |
+| Workflows créés par chacun : suite de 2 à 6 étapes choisies parmi des blocs, avec coût maximal affiché avant le lancement ([ADR-0013](adr/0013-workflows-assembles-par-blocs.md)) | D12 | 018 | à faire, juste après la 013 |
+| Modèles de workflows prêts à copier | D12 | 019 | à faire, juste après la 018 |
 | Historique des conversations, lisible par leur seul auteur | D12 | 014 | à faire |
 | Versions d'agents : brouillon et publication, duplication, questions suggérées | D12 | 015 | à faire |
 | Refonte de l'interface : style commun, page du document autour du passage cité | — | 016 | à faire |
@@ -383,7 +415,8 @@ Ce tableau dit ce qui sera remplacé dans l'existant, et quand, pour que personn
 | ~~Le dépôt est le seul moyen d'alimenter une base~~ | Connecteur Drive, synchro quotidienne, intersection des droits | 006 : en cours |
 | Recherche dense seule (pgvector, HNSW), découpage structuré sans contextualisation | Recherche hybride, reranking, contextualisation | 007, 010, 011 |
 | ~~Agent `rag` v1 : une recherche par question~~ | Graphe fixe, avec une seconde recherche au plus après un « non trouvé » ; gain sur les réponses réelles non mesuré | 008 : close (22 décembre 2026) |
-| Pas d'agent autonome sur les documents | Agent Analyste (deepagents) | 012 |
+| ~~Aucun agent ne lit de documents entiers~~ | Agent Analyste : graphe fixe, accord humain avant chaque analyse (ADR-0014) | 012 : **fait** |
+| Un seul déroulé pour tous les agents configurés | Workflows : chacun assemble ses étapes | 018 |
 | ~~`AGENTS` : dictionnaire Python codé en dur~~ | Types d'agents dans le code + agents configurés en base par les utilisateurs | 009 : **fait** |
 | ~~Invité sans aucun accès aux agents ni aux bases~~ | Accès aux agents partagés avec lui | 009 : **fait** |
 | Originaux sur le disque local (`data/originals/`, `OriginalStore`) | Cloud Storage, par le seul module de stockage | 010 |

@@ -16,6 +16,7 @@ from app.agents.assistant import graph as assistant
 from app.core.config import Settings
 from app.core.llm import PLATFORM_CATALOG, ModelEntry, get_chat_model
 from app.core.llm.catalog import GenerationSetting, Provider
+from app.core.llm.costs import bounded
 from app.core.llm.errors import classify_provider_error
 from tests.fakes.catalog import TEST_KEYS
 from tests.fakes.provider_server import (
@@ -203,6 +204,30 @@ async def test_gemini_500_sends_at_most_3_requests(server: FakeProviderServer, m
     error = await _run(_entry("google_genai"), server.base_url, mode)
     assert 1 <= server.request_count <= 3
     assert classify_provider_error(error) == "provider_error"
+
+
+# Where each provider's request carries its maximum output.
+OUTPUT_CAP: dict[str, tuple[str, ...]] = {
+    "anthropic": ("max_tokens",),
+    "google_genai": ("generationConfig", "maxOutputTokens"),
+    "openai": ("max_completion_tokens",),
+}
+
+
+@pytest.mark.parametrize("mode", ["invoke", "stream"])
+@pytest.mark.parametrize("provider", list(OUTPUT_CAP))
+async def test_bounded_model_sends_one_request(
+    server: FakeProviderServer, provider: str, mode: str
+) -> None:
+    """Spec 012 (FR-11): the hidden retries of the SDKs are off, else a call would cost several
+    times what was reserved for it; the output is capped in the request itself."""
+    server.respond(500, {"error": {"code": 500, "message": "fake", "status": "INTERNAL"}})
+    error = await _run(bounded(_entry(provider), 16_000), server.base_url, mode)
+    assert classify_provider_error(error) == "provider_error"
+    body: Any = _model_request(server).json  # exactly one request
+    for key in OUTPUT_CAP[provider]:
+        body = body[key]
+    assert body == 16_000
 
 
 def _closed_port() -> int:

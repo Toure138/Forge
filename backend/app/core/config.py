@@ -121,6 +121,17 @@ class Settings(BaseSettings):
     rag_robust_steps: bool = True
     """Spec 008: follow-up questions made to stand on their own, and one second search."""
     search_max_results: int = Field(default=20, gt=0)
+    # Limits of one analysis of the Analyst (spec 012, FR-11, Q4). Each default is also the
+    # maximum: the operator can only lower them. The two attempts per document are fixed.
+    analyst_max_documents: int = Field(default=20, ge=1, le=20)
+    analyst_max_characters: int = Field(default=1_800_000, ge=1, le=1_800_000)
+    """Volume read: 600 pages of 3 000 characters."""
+    analyst_max_searches: int = Field(default=20, ge=2, le=20)
+    """One of them is kept to rank the passages of the documents that are too long."""
+    analyst_max_minutes: int = Field(default=30, ge=6, le=30)
+    """From the approval; the last five are kept to write."""
+    analyst_max_cost_usd: float = Field(default=5, gt=0, le=5, allow_inf_nan=False)
+    """The preparation of the plan and the writing included."""
     # Embedding model, pinned to a revision (FR-32).
     embedding_model: str = "BAAI/bge-m3"
     embedding_model_revision: str = "5617a9f61b028005a4858fdac845db406aefb181"

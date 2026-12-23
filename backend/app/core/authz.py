@@ -444,6 +444,15 @@ async def _membership(db: RequestDb, organization_id: UUID, user_id: UUID) -> An
     return (await db.connection.execute(statement)).one_or_none()
 
 
+async def permissions_now(
+    db: RequestDb, organization_id: UUID, user_id: UUID
+) -> frozenset[OrganizationPermission]:
+    """The permissions of the user in the organization, read again after a long wait (spec 012):
+    none once they left it."""
+    membership = await _membership(db, organization_id, user_id)
+    return frozenset() if membership is None else permissions_for(Role(membership.role))
+
+
 def require(permission: OrganizationPermission) -> Any:
     """Route dependency for an action in the active organization.
 

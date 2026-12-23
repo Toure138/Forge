@@ -45,6 +45,9 @@ which each caller tells (`permitted`, never optional). A Guest may be connected,
 organization or from before they became one: without it, the connection is not read, Google is not
 asked, and the notice says so.
 
+Spec 012: `CheckBounds` replaces the two bounds of a question for the Analyst
+(`services/document_access.py`), which lists and reads whole documents.
+
 Nothing of a file (name, path) ever reaches Google, a log or the person through these functions:
 the log `access_checks` has counters and a duration only (FR-58).
 """
@@ -167,6 +170,14 @@ async def reader_of(
     return Reader(principal, organization_id, connection.connection_id, email, client)
 
 
+@dataclass(frozen=True)
+class CheckBounds:
+    """The files asked to Google and the time they may take, for the checks that share a budget."""
+
+    files: int
+    seconds: float
+
+
 @dataclass
 class CheckBudget:
     """What the live checks of ONE question have used of its bounds (FR-41), all its searches
@@ -179,7 +190,8 @@ class CheckBudget:
 
 class LiveChecks:
     """The live checks of one search (module docstring). `check` may be called several times: a
-    file keeps its decision, and the bounds hold for every search given the same `budget`."""
+    file keeps its decision, and the bounds hold for every search given the same `budget`.
+    `bounds`: those of a question unless given."""
 
     def __init__(
         self,
@@ -189,13 +201,17 @@ class LiveChecks:
         settings: Settings,
         clock: Clock,
         budget: CheckBudget | None = None,
+        bounds: CheckBounds | None = None,
     ) -> None:
+        bounds = bounds or CheckBounds(
+            settings.drive_max_checks_per_question, settings.drive_check_budget_seconds
+        )
         self._engine = engine
         self._reader = reader
         self._clock = clock
         self._cache = timedelta(seconds=settings.drive_access_cache_seconds)
-        self._max_checks = settings.drive_max_checks_per_question
-        self._max_time = timedelta(seconds=settings.drive_check_budget_seconds)
+        self._max_checks = bounds.files
+        self._max_time = timedelta(seconds=bounds.seconds)
         self._budget = CheckBudget() if budget is None else budget
         self._decided: dict[str, bool] = {}
         self.checks = 0  # files asked to Google by this search
@@ -480,11 +496,15 @@ async def passages_in(
     settings: Settings,
     clock: Clock,
     reranker: Reranker | None = None,
+    bounds: CheckBounds | None = None,
 ) -> Retrieval:
-    """`readable_passages`, the Drive side of the question known (`drive_scope`)."""
+    """`readable_passages`, the Drive side of the question known (`drive_scope`). `bounds`: those
+    of a question unless given."""
     user_id, reader = principal.user_id, scope.reader
     checks = (
-        LiveChecks(engine, reader, settings=settings, clock=clock, budget=scope.budget)
+        LiveChecks(
+            engine, reader, settings=settings, clock=clock, budget=scope.budget, bounds=bounds
+        )
         if reader
         else None
     )

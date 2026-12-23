@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.agents.registry import AgentRegistry
 from app.api.routes import (
     agents,
+    analyses,
     audit,
     auth,
     configured_agents,
@@ -169,6 +170,7 @@ def create_app(
     app.include_router(audit.router, prefix="/api")
     app.include_router(model_rules.router, prefix="/api")
     app.include_router(agents.router, prefix="/api")
+    app.include_router(analyses.router, prefix="/api")
     app.include_router(configured_agents.router, prefix="/api")
     app.include_router(agents.configured_router, prefix="/api")
     app.include_router(conversations.router, prefix="/api")

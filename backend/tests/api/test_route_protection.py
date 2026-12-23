@@ -176,13 +176,18 @@ def test_not_yet_protected_is_empty() -> None:
 
 
 def test_agent_routes_declare_agents_use() -> None:
-    """FR-31: the agent routes check `agents:use` (not merely some permission), the usable models
+    """FR-31: the agent routes check `agents:use` (not merely some permission), the answers to a
+    plan of the Analyst (spec 012, FR-1) and the usable models
     of an agent included (spec 003, AC-14). Opening a citation of a conversation (spec 004, FR-49:
     the conversation's ownership is checked by the route) checks `configured_agents:use`, which a
     Guest has too (spec 009, ADR-0012)."""
     agent_routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
     for name in ("list_agents", "invoke_agent", "stream_agent", "list_agent_models"):
         assert declared_permissions(agent_routes[name].dependant) == {"agents:use"}, name
+    analyses = {r.name: r for r in agent_routes.values() if r.path.startswith("/api/analyses")}
+    assert set(analyses) == {"approve_analysis", "refuse_analysis", "stop_analysis"}
+    for name, route in analyses.items():
+        assert declared_permissions(route.dependant) == {"agents:use"}, name
     citation = agent_routes["open_citation"]
     assert (set(citation.methods), citation.path) == (
         {"GET"},
@@ -537,6 +542,10 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/configured-agents/{agent_id}/shares"),
         ("DELETE", "/api/configured-agents/{agent_id}/shares/{user_id}"),
         ("POST", "/api/configured-agents/{agent_id}/stream"),
+        # spec 012: the answers to a plan, whose model was decided before; no body names one
+        ("POST", "/api/analyses/{analysis_id}/approve"),
+        ("POST", "/api/analyses/{analysis_id}/refuse"),
+        ("POST", "/api/analyses/{analysis_id}/stop"),
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")

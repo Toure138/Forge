@@ -11,16 +11,25 @@ model turn (what the model was given: spec 004, the context of a RAG run).
     client = world.client_as(world.carole, world.acme, models=models)
     ...
     assert models.calls == ["google_genai:gemini-test"]
+
+Spec 012: a script may also be a function of the messages received, called at every turn (a model
+that never stops asking); `usage` declares the tokens of every reply that does not carry its own
+(`invoke` only: the fake streams text alone); `entries` lists the whole entry of every model built
+(its output cap, its attempts).
 """
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
+import httpx
+from google.genai.errors import ClientError
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, BaseMessage
-from langchain_core.outputs import ChatResult
+from langchain_core.messages.ai import UsageMetadata
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_google_genai.chat_models import GoogleAPIError, GoogleRateLimitError
 from pydantic import PrivateAttr
 
 from app.core.llm import ModelEntry
@@ -28,7 +37,10 @@ from app.core.llm import ModelEntry
 Reply = AIMessage | str
 # The type of `app.core.llm.factory.ModelFactory`, written out (no import of the real factory).
 ModelFactory = Callable[[ModelEntry], BaseChatModel]
-Script = Sequence[Reply] | BaseException
+ComputedReply = Callable[[list[BaseMessage]], Reply]
+Script = Sequence[Reply] | BaseException | ComputedReply
+Tokens = tuple[int, int]  # input, output (reasoning included)
+Usage = Tokens | Callable[[list[BaseMessage]], Tokens]
 
 
 class FakeEntryModel(GenericFakeChatModel):
@@ -38,6 +50,8 @@ class FakeEntryModel(GenericFakeChatModel):
     _calls: list[str] = PrivateAttr(default_factory=list)
     _received: list[list[BaseMessage]] = PrivateAttr(default_factory=list)
     _error: BaseException | None = PrivateAttr(default=None)
+    _compute: ComputedReply | None = PrivateAttr(default=None)
+    _usage: Usage | None = PrivateAttr(default=None)
 
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> "FakeEntryModel":
         return self
@@ -54,10 +68,29 @@ class FakeEntryModel(GenericFakeChatModel):
         self._received.append(list(messages))
         if self._error is not None:
             raise self._error
-        try:
-            return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
-        except StopIteration:
-            raise RuntimeError(f"fake model {self.model_id!r}: no scripted reply left") from None
+        if self._compute is not None:
+            (reply,) = _messages([self._compute(list(messages))])
+            result = ChatResult(generations=[ChatGeneration(message=reply)])
+        else:
+            try:
+                result = super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+            except StopIteration:
+                raise RuntimeError(
+                    f"fake model {self.model_id!r}: no scripted reply left"
+                ) from None
+        return self._with_usage(result, messages)
+
+    def _with_usage(self, result: ChatResult, messages: list[BaseMessage]) -> ChatResult:
+        message = result.generations[0].message
+        if self._usage is None or not isinstance(message, AIMessage) or message.usage_metadata:
+            return result
+        tokens = self._usage(list(messages)) if callable(self._usage) else self._usage
+        usage = UsageMetadata(
+            input_tokens=tokens[0], output_tokens=tokens[1], total_tokens=sum(tokens)
+        )
+        # A copy: a scripted message may be shared by several models.
+        counted = message.model_copy(update={"usage_metadata": usage})
+        return ChatResult(generations=[ChatGeneration(message=counted)])
 
 
 def _messages(replies: Iterable[Reply]) -> Iterator[AIMessage]:
@@ -65,14 +98,19 @@ def _messages(replies: Iterable[Reply]) -> Iterator[AIMessage]:
 
 
 class FakeModels:
-    """Model factory: `FakeModels(default=replies, by_model={id: replies | exception})`."""
+    """Model factory: `FakeModels(default=script, by_model={id: script})`; a script is a list of
+    replies, a function of the messages or (`by_model`) an exception."""
 
     def __init__(
         self,
-        default: Sequence[Reply] = (),
+        default: Sequence[Reply] | ComputedReply = (),
         by_model: Mapping[str, Script] | None = None,
+        *,
+        usage: Usage | None = None,
     ) -> None:
-        self.default = tuple(default)
+        self.default: Script = default if callable(default) else tuple(default)
+        self.usage = usage
+        self.entries: list[ModelEntry] = []
         self.by_model = dict(by_model or {})
         self.calls: list[str] = []
         self.built: list[str] = []
@@ -81,13 +119,29 @@ class FakeModels:
     def __call__(self, entry: ModelEntry) -> BaseChatModel:
         script = self.by_model.get(entry.id, self.default)
         error = script if isinstance(script, BaseException) else None
-        replies: Sequence[Reply] = () if isinstance(script, BaseException) else script
+        compute = script if callable(script) else None
+        replies = () if isinstance(script, BaseException) or callable(script) else script
         model = FakeEntryModel(model_id=entry.id, messages=_messages(replies))
         model._calls = self.calls  # shared: the order of the calls across models is kept
         model._received = self.received
         model._error = error
+        model._compute = compute
+        model._usage = self.usage
+        self.entries.append(entry)
         self.built.append(entry.id)
         return model
+
+
+def gemini_refusal(status: int, text: str = "fake refusal") -> Exception:
+    """What the client of Google raises when a whole request is refused with HTTP `status`: 429 or
+    5xx (`tests/agents/test_blocks_limits.py` sees the real one do it)."""
+    body = {"error": {"code": status, "message": text}}
+    response = httpx.Response(status, json=body)
+    if status >= 500:
+        return GoogleAPIError(status, body, response)
+    error = GoogleRateLimitError(text)
+    error.__cause__ = ClientError(status, body, response)
+    return error
 
 
 def fake_models(*replies: Reply) -> FakeModels:

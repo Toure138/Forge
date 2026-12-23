@@ -64,6 +64,9 @@ AuditAction = Literal[
     "agent.admin_access",
     "agent.ownerless",
     "agent.deleted",
+    # spec 012 (FR-24): the plan of an analysis approved, refused or abandoned; numbers and
+    # identifiers only, never the request nor a document name
+    "agent.plan_decided",
 ]
 # Mirror the CHECK constraints of `audit_events` (migrations 0003 and 0004, `app/db/tables.py`).
 AuditTargetType = Literal[

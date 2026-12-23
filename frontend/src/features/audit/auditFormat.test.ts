@@ -137,6 +137,7 @@ describe('actions agent.*', () => {
     'agent.ownerless',
     'agent.deleted',
     'agent.run',
+    'agent.plan_decided',
   ] as const)('clé inconnue ignorée [%s]', (action) => {
     // A text of the agent must never reach the screen, even written by mistake.
     const canary = { name: 'CANARI', description: 'CANARI', instructions: 'CANARI', secret: 'CANARI' }
@@ -185,6 +186,43 @@ describe('actions agent.*', () => {
       'Tokens en sortie : —',
       'Seconde recherche : oui',
     ])
+  })
+
+  // Spec 012 (FR-24, AC-20): the plan of the Analyst, its preparation and its analysis.
+  it.each([
+    [
+      'agent.plan_decided',
+      { decision: 'approved', model_id: 'google_genai:g', documents_kept: 3, documents_removed: 1 },
+      ['Décision : approuvé', 'Modèle : google_genai:g', 'Documents gardés : 3', 'Documents retirés : 1'],
+    ],
+    ['agent.plan_decided', { decision: 'refused' }, ['Décision : refusé']],
+    ['agent.plan_decided', { decision: 'abandoned' }, ['Décision : abandonné']],
+    [
+      'agent.run',
+      { stage: 'preparation', result: 'interrupted', cost_micros: 12_345 },
+      ['Étape : préparation du plan', 'Résultat : interrompue', 'Coût : 0,0123 $'],
+    ],
+    [
+      'agent.run',
+      {
+        stage: 'analysis',
+        result: 'stopped',
+        reason: 'analysis_access_lost',
+        limits: 'cost,volume,CANARI',
+        document_ids: 'doc-1,doc-2',
+        cost_micros: 5_000_000,
+      },
+      [
+        'Étape : analyse',
+        'Résultat : arrêtée par la plateforme',
+        'Limites atteintes : coût, volume lu',
+        'Documents : doc-1, doc-2',
+        'Coût : 5 $',
+        'Motif : plus aucun document du plan accessible à la personne',
+      ],
+    ],
+  ] as const)('Analyste, %s : %o', (action, details, expected) => {
+    expect(detailLines(about(action, details, { target_id: 'analyst' }))).toEqual(expected)
   })
 
   it.each([

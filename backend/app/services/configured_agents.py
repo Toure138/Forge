@@ -399,7 +399,9 @@ async def _check_default_model(
     (spec 003, AC-16). Whether it is permitted for confidential bases depends on the person who
     asks: checked at each message (AC-12)."""
     rules = await model_gateway.read_rules(db)
-    usable = model_gateway.usable_models(rules, catalog, settings, frozenset(), confidential=False)
+    usable = model_gateway.usable_models(
+        rules, catalog, settings, frozenset(), confidential=False, requires_known_price=False
+    )
     if model_id in {entry.id for entry in usable}:
         return
     await db.record_denial(

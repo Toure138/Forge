@@ -313,6 +313,8 @@
 - la vérification que la réponse est fondée est **mesurée dans les évaluations**, pas faite en direct. Elle pourra être ajoutée si la mesure le justifie. La vérification des citations reste faite à chaque réponse ;
 - l'Agent Analyste passe dans la **spec 012**.
 
+*Amendement du 2026-12-23* : l'Agent Analyste est un graphe LangGraph **fixe**, et non un agent `deepagents`. Chaque document est lu dans un appel séparé, et l'accord de la personne est enregistré en base. [ADR-0014](0014-analyste-graphe-fixe-et-accord-en-base.md)
+
 ---
 
 ### D11. Passerelle modèles : catalogue, règles par organisation, niveaux de confidentialité
@@ -354,6 +356,8 @@
 
 **Écarté.**
 - *Laisser les utilisateurs écrire des outils (code)* : ce serait l'exécution de code arbitraire sur notre serveur, un risque majeur.
+
+*Amendement du 2026-12-23* : chacun pourra aussi créer des **workflows**, suites d'étapes choisies dans une liste fermée de blocs ([ADR-0013](0013-workflows-assembles-par-blocs.md)). Les mêmes règles s'appliquent : aucun code d'utilisateur, aucun droit en plus.
 
 **Conséquences.** Le prompt d'un agent est considéré comme **non fiable**. Il est inséré à un emplacement délimité, et les instructions de sécurité du type d'agent passent toujours en priorité.
 
@@ -481,6 +485,8 @@
 *Quatrième amendement du 2026-12-23*, décisions de l'utilisateur. Deux specs s'ajoutent.
 - **016**, refonte des écrans que la 009 ne touche pas. Elle ajoute la page du document autour du passage cité ; un Invité ne voit que le passage (spec 009, Q5). Sa place dans l'ordre reste à fixer.
 - **017**, fichiers joints à une discussion, faite **juste après la 014**, car la durée de vie d'un fichier suit celle de sa conversation. Un fichier joint n'est lisible que par la personne qui l'a joint, et seulement dans cette conversation. Il passe les mêmes contrôles qu'un dépôt (D15), suit la règle des documents confidentiels pour le choix du modèle (D11), est supprimé avec la conversation et se cite comme un autre document.
+
+*Cinquième amendement du 2026-12-23*, décision de l'utilisateur : chacun doit pouvoir créer ses propres **workflows d'agents**, en assemblant des blocs fournis par Forge. Cette décision remplace, dans le troisième amendement, le refus de multiplier les types d'enchaînement d'agents. L'ordre devient **012**, **013**, **018** (premiers workflows), **019** (modèles prêts à copier), puis 014, 017 et 015. [ADR-0013](0013-workflows-assembles-par-blocs.md)
 
 *Décision du 2026-12-21* — après la calibration sur le poste cible, l'utilisateur conserve la recherche hybride de la spec 007 par défaut et autorise ensuite l'ajout d'un reclassement facultatif. La campagne de qualité de la 010 est reportée. [Décision de mise à disposition](../../specs/010-reranking/plan.md#mise-à-disposition-facultative)
 

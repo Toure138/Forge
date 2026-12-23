@@ -9,6 +9,7 @@ import {
   driveFiles,
   driveMounts,
 } from '../test/fixtures'
+import * as analyst from '../test/analysis'
 import {
   ApiError,
   DRIVE_AUTHORIZE_URL,
@@ -30,8 +31,8 @@ import {
   type OrganizationModels,
   type RunResponse,
   type SearchResults,
-  type StreamEvent,
   addKnowledgeBaseMember,
+  approveAnalysis,
   assignConfiguredAgentOwner,
   changeKnowledgeBaseLevel,
   changeKnowledgeBaseMemberRole,
@@ -69,6 +70,8 @@ import {
   listUsableModels,
   logout,
   openCitation,
+  prepareAnalysis,
+  refuseAnalysis,
   removeKnowledgeBaseMember,
   removeMember,
   renameKnowledgeBase,
@@ -77,6 +80,7 @@ import {
   setOnUnauthenticated,
   shareConfiguredAgent,
   startDriveAuthorization,
+  stopAnalysis,
   streamAgent,
   streamConfiguredAgent,
   syncDriveMount,
@@ -114,8 +118,8 @@ const DONE = 'event: done\ndata: {}\n\n'
 const metadata = (model: unknown = OPUS, threadId = 't-1') =>
   `event: metadata\ndata: ${JSON.stringify({ thread_id: threadId, model })}\n\n`
 
-async function collect(stream: AsyncGenerator<StreamEvent>): Promise<StreamEvent[]> {
-  const events: StreamEvent[] = []
+async function collect<T>(stream: AsyncGenerator<T>): Promise<T[]> {
+  const events: T[] = []
   for await (const ev of stream) events.push(ev)
   return events
 }
@@ -1122,6 +1126,66 @@ describe('api client: configured agents (spec 009)', () => {
     await expect(streamConfiguredAgent(ORG, AGENT, 'Q').next()).rejects.toMatchObject({
       status: 409,
       code: 'no_readable_agent_knowledge_base',
+    })
+  })
+})
+
+describe('api client: the Analyst (spec 012)', () => {
+  const { ANALYSIS, APPROVE, PLAN, PREPARE, REFUSE, RESULT, STOP } = analyst
+
+  it('one function per route: path, body, X-Organization-Id and CSRF', async () => {
+    const spy = mockFetch({
+      [PREPARE]: analyst.planned(),
+      [APPROVE]: analyst.analyzed(),
+      [REFUSE]: noContent(),
+      [STOP]: noContent(),
+    })
+    setCsrfToken('csrf-1')
+
+    const start = { modelId: PLAN.model.id, knowledgeBaseIds: ['kb-1'] }
+    expect(await collect(prepareAnalysis(ORG, 'Compare', start))).toContainEqual({
+      type: 'plan',
+      ...PLAN,
+    })
+    await collect(prepareAnalysis(ORG, 'Et les pénalités ?', { threadId: 't-1' }))
+    const events = await collect(approveAnalysis(ORG, ANALYSIS, ['doc-nord', 'doc-sud']))
+    expect(events).toContainEqual({
+      type: 'step',
+      step: 'read',
+      documents_read: 1,
+      documents_total: 2,
+    })
+    expect(events).toContainEqual({ type: 'final', ...RESULT })
+    await refuseAnalysis(ORG, ANALYSIS)
+    await stopAnalysis(ORG, ANALYSIS)
+
+    const bodies: [string, unknown[]][] = [
+      [
+        PREPARE,
+        [
+          { message: 'Compare', model_id: PLAN.model.id, knowledge_base_ids: ['kb-1'] },
+          { message: 'Et les pénalités ?', thread_id: 't-1' },
+        ],
+      ],
+      [APPROVE, [{ document_ids: ['doc-nord', 'doc-sud'] }]],
+      [REFUSE, [undefined]],
+      [STOP, [undefined]],
+    ]
+    for (const [route, expected] of bodies) {
+      const sent = callsTo(spy, route)
+      expect(sent.map((c) => c.body), route).toEqual(expected)
+      for (const call of sent) {
+        expect(call.headers.get('X-Organization-Id'), route).toBe(ORG)
+        expect(call.headers.get('X-CSRF-Token'), route).toBe('csrf-1')
+      }
+    }
+  })
+
+  it('throws the refusal of an approval before the stream opens', async () => {
+    mockFetch({ [APPROVE]: apiError(409, 'analysis_already_running') })
+    await expect(approveAnalysis(ORG, ANALYSIS, ['doc-nord']).next()).rejects.toMatchObject({
+      status: 409,
+      code: 'analysis_already_running',
     })
   })
 })

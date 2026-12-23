@@ -10,6 +10,9 @@ export const DANGER_BUTTON = `${BUTTON} text-warn`
 
 export const MAIN_BUTTON = `${PILL} bg-brand font-semibold text-on-brand hover:bg-brand-hover disabled:bg-control disabled:text-muted`
 
+/** The decision asked in the middle of a conversation, apart from « Envoyer ». */
+export const DARK_BUTTON = `${PILL} bg-ink font-semibold text-page hover:bg-muted disabled:bg-control disabled:text-muted`
+
 export const ROUND_BUTTON =
   'grid size-11 shrink-0 cursor-pointer place-items-center rounded-full bg-control hover:bg-control-hover'
 

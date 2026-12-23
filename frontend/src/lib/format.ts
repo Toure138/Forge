@@ -3,6 +3,13 @@
 const DATE_TIME = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
 const DATE = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long' })
 
+const TIME = new Intl.DateTimeFormat('fr-FR', { timeStyle: 'short' })
+
+/** « 14:05 ». */
+export function formatTime(iso: string): string {
+  return TIME.format(new Date(iso))
+}
+
 export function formatDateTime(iso: string): string {
   return DATE_TIME.format(new Date(iso))
 }

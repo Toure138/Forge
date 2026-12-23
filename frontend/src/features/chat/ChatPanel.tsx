@@ -1,16 +1,22 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { agentOwnerLine, builtinAgentLabel, configuredAgentLabel } from '../../lib/agents'
-import type { AgentInfo, ConfiguredAgentSummary, Permission } from '../../lib/api'
+import {
+  ANALYST_AGENT,
+  type AgentInfo,
+  type ConfiguredAgentSummary,
+  type Permission,
+} from '../../lib/api'
 import { messageFor } from '../../lib/errors'
-import { useKnowledgeBases } from '../knowledge-bases/useKnowledgeBases'
 import { FacedSelect } from '../layout/FacedSelect'
 import { Icon } from '../layout/Icon'
+import { AnalystConversation } from './AnalystConversation'
+import { BasesAndModel } from './BasesAndModel'
 import { ChatFrame, NoSharedAgent, Notice } from './ChatFrame'
 import { ConfiguredConversation } from './ConfiguredConversation'
 import { ConversationLayout } from './ConversationLayout'
-import { KnowledgeBasePicker } from './KnowledgeBasePicker'
 import { ModelPicker } from './ModelPicker'
 import { useAgents } from './useAgents'
+import { useBasesAndModel } from './useBasesAndModel'
 import { RAG_AGENT, useChat } from './useChat'
 import { canStartConversation, useUsableModels } from './useUsableModels'
 
@@ -25,8 +31,9 @@ interface Props {
  * Chat with the agents of the active organization, in two groups (spec 009): those configured and
  * shared (`configured_agents:use`, Guests included), and those of Forge (`agents:use`). A group
  * without its permission is neither shown nor asked for; without any, or when the server refuses
- * with 403, a clear message instead of an error (FR-45). The RAG agent is offered only with
- * `knowledge_bases:use` (T086, a permission, never a role); the server stays the only protection.
+ * with 403, a clear message instead of an error (FR-45). The agents that read my bases (`rag` and
+ * the Analyst) are offered only with `knowledge_bases:use` (T086, a permission, never a role); the
+ * server stays the only protection.
  */
 export function ChatPanel(props: Props) {
   const { permissions } = props
@@ -44,6 +51,9 @@ export function ChatPanel(props: Props) {
 type Choice =
   | { kind: 'configured'; key: string; agent: ConfiguredAgentSummary }
   | { kind: 'builtin'; key: string; agent: AgentInfo }
+
+/** The agents of Forge that answer from my bases: chosen for each conversation, then cited. */
+const READS_BASES: readonly string[] = [RAG_AGENT, ANALYST_AGENT]
 
 function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
   const canUseBuiltin = permissions.includes('agents:use')
@@ -65,7 +75,7 @@ function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
     agent,
   }))
   const own: Choice[] = (builtin ?? [])
-    .filter((agent) => canUseBases || agent.name !== RAG_AGENT)
+    .filter((agent) => canUseBases || !READS_BASES.includes(agent.name))
     .map((agent) => ({ kind: 'builtin', key: agent.name, agent }))
   const choices = [...shared, ...own]
   // `assistant` is the default of spec 000.
@@ -143,6 +153,8 @@ function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
           canDownload={canUseBases}
           onReload={reload}
         />
+      ) : current.key === ANALYST_AGENT ? (
+        <AnalystConversation key={current.key} orgId={orgId} />
       ) : current.key === RAG_AGENT ? (
         <RagConversation key={current.key} orgId={orgId} agent={current.key} />
       ) : (
@@ -157,7 +169,7 @@ function sourcesHint(choice: Choice): string | undefined {
   if (choice.kind === 'configured' && choice.agent.readable_knowledge_bases === 0) {
     return 'Aucun document à afficher.'
   }
-  return choice.kind === 'configured' || choice.key === RAG_AGENT
+  return choice.kind === 'configured' || READS_BASES.includes(choice.key)
     ? "Le passage cité s'affichera ici."
     : undefined
 }
@@ -236,59 +248,27 @@ function Conversation({ orgId, agent }: { orgId: string; agent: string }) {
  */
 function RagConversation({ orgId, agent }: { orgId: string; agent: string }) {
   const chat = useChat(orgId, { kind: 'builtin', name: agent })
-  const bases = useKnowledgeBases(orgId)
-  const [chosen, setChosen] = useState<string[]>([])
-  const usable = useUsableModels(orgId, { kind: 'builtin', name: agent }, chosen)
+  const choice = useBasesAndModel(orgId, agent)
 
   if (chat.forbidden) return <NoSharedAgent />
 
   const started = chat.model !== null
-  const canSend =
-    started || (chosen.length > 0 && canStartConversation(usable.state, usable.selected))
 
   const onNew = () => {
     chat.reset()
-    setChosen([])
-    usable.reload()
-    void bases.reload()
+    choice.reset()
   }
-
-  // The names of the chosen bases, in the order of my bases (plain text).
-  const names =
-    bases.state.status === 'ready'
-      ? bases.state.bases.filter((b) => chosen.includes(b.id)).map((b) => b.name)
-      : []
 
   return (
     <ConversationLayout
       orgId={orgId}
       chat={chat}
       title={`Envoyez un message à l'agent « ${builtinAgentLabel(agent)} ».`}
-      setup={
-        <>
-          <KnowledgeBasePicker
-            state={bases.state}
-            selected={chosen}
-            onChange={setChosen}
-            disabled={chat.isStreaming}
-          />
-          <ModelPicker
-            state={usable.state}
-            selected={usable.selected}
-            onSelect={usable.select}
-            disabled={chat.isStreaming}
-          />
-        </>
-      }
-      scope={started && <p className="break-all">Bases : {names.join(', ')}</p>}
-      canSend={canSend}
+      setup={<BasesAndModel choice={choice} disabled={chat.isStreaming} />}
+      scope={started && <p className="break-all">Bases : {choice.names.join(', ')}</p>}
+      canSend={started || choice.canStart}
       canDownload // this agent is offered only with `knowledge_bases:use`
-      onSend={(text) =>
-        chat.send(
-          text,
-          started ? undefined : { modelId: usable.selected ?? undefined, knowledgeBaseIds: chosen },
-        )
-      }
+      onSend={(text) => chat.send(text, started ? undefined : choice.start)}
       onNew={onNew}
     />
   )

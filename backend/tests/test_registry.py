@@ -1,12 +1,15 @@
 """Agent registry, agent x model (spec 003, T008; plan P10, FR-20, FR-30)."""
 
+import dataclasses
 import inspect
 
 import pytest
 
 from app.agents import registry as registry_module
 from app.agents.assistant import graph as assistant
+from app.agents.blocks.limits import OUTPUT_TOKENS
 from app.agents.registry import AGENTS, AgentRegistry
+from app.core.llm import bounded
 from app.db.tables import CONFIGURED_AGENT_NAME
 from tests.fakes.catalog import TEST_CATALOG
 from tests.fakes.models import FakeModels
@@ -32,6 +35,32 @@ def test_model_built_once_per_model_id() -> None:
         registry.get("assistant", GEMINI)
     assert models.built == [CLAUDE.id, GEMINI.id]
     assert models.calls == []  # building a graph calls no model
+
+
+def test_model_is_built_once_per_output_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spec 012 (plan « Appels au modèle »): an agent with an output cap runs on a model of its
+    own, capped and with a single attempt; the agents without one keep the model of the catalog
+    entry, unchanged, and agents with the same cap share theirs."""
+    rag = AGENTS["rag"]
+    for name, cap in (("capped", 16_000), ("same-cap", 16_000), ("lower-cap", 2_000)):
+        spec = dataclasses.replace(rag, name=name, max_output_tokens=cap)
+        monkeypatch.setitem(AGENTS, name, spec)
+    models = FakeModels()
+    registry = AgentRegistry(models)
+
+    for name in ("capped", "rag", "same-cap", "assistant", "lower-cap", "capped"):
+        registry.get(name, GEMINI)
+
+    assert models.entries == [bounded(GEMINI, 16_000), GEMINI, bounded(GEMINI, 2_000)]
+    assert registry.get("capped", GEMINI) is registry.get("capped", GEMINI)
+
+
+def test_built_in_agents_have_neither_output_cap_nor_price_requirement() -> None:
+    """Spec 012, FR-18: `assistant` and `rag` (and the configured agents, which run on them) keep
+    their answers and their models."""
+    for name in ("assistant", "rag"):
+        assert AGENTS[name].max_output_tokens is None
+        assert AGENTS[name].requires_known_price is False
 
 
 def test_registry_builds_nothing_until_asked() -> None:
@@ -90,12 +119,25 @@ def test_agent_specs_declare_knowledge_bases_and_persistence() -> None:
     assert AGENTS["assistant"].persistence == "checkpointer"
     assert AGENTS["rag"].uses_knowledge_bases is True
     assert AGENTS["rag"].persistence == "messages"
-    assert [spec.name for spec in AgentRegistry(FakeModels()).list()] == ["assistant", "rag"]
+    names = [spec.name for spec in AgentRegistry(FakeModels()).list()]
+    assert names == ["assistant", "rag", "analyst"]
 
     registry = AgentRegistry(FakeModels())
     assert registry.get("rag", CLAUDE).checkpointer is None
     assert registry.get("rag", CLAUDE) is registry.get("rag", CLAUDE)
     assert registry.get("rag", GEMINI) is not registry.get("rag", CLAUDE)
+
+
+def test_analyst_is_bounded_and_needs_an_approval() -> None:
+    """Spec 012 (plan « Coût maximal »): the most a call can cost holds only for a model with a
+    known price, capped at the output its meter reserves; and no run reads before an approval."""
+    analyst = AGENTS["analyst"]
+    assert analyst.uses_knowledge_bases is True
+    assert analyst.persistence == "messages"
+    assert analyst.required_capabilities == frozenset({"tools"})
+    assert analyst.requires_known_price is True
+    assert analyst.max_output_tokens == OUTPUT_TOKENS
+    assert [spec.name for spec in AGENTS.values() if spec.requires_approval] == ["analyst"]
 
 
 def test_configured_is_a_reserved_name() -> None:

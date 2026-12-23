@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   CITATION_STATUS_MESSAGES,
+  DRIVE_MAY_BE_MISSING,
   DRIVE_NOTICE_MESSAGES,
   DRIVE_RESULT_MESSAGES,
   GENERIC_ERROR,
@@ -475,5 +476,36 @@ describe('codes, raisons et résultats Drive : messages distincts sans texte tec
     expect(CITATION_STATUS_MESSAGES.access_removed).toBe(
       "Accès retiré : vous n'avez plus accès à ce document.",
     )
+  })
+})
+
+// Spec 012, plan « Contrat API » and « Événements SSE ».
+describe("codes de l'Analyste (spec 012)", () => {
+  const ANALYSIS_CODES = [
+    'agent_requires_approval',
+    'plan_not_pending',
+    'analysis_already_running',
+    'documents_not_in_plan',
+    'analysis_access_lost',
+    'analysis_model_not_allowed',
+    'analysis_stopped',
+  ]
+
+  it('chaque code a son propre message, sans texte du serveur', () => {
+    const others = [...BACKEND_CODES, ...CLIENT_CODES, ...MODEL_CODES]
+    const all = [...ANALYSIS_CODES, ...others].map((code) => messageFor(code))
+    for (const code of ANALYSIS_CODES) {
+      expect(messageFor(code)).not.toBe(GENERIC_ERROR)
+      expect(errorMessage({ code, message: 'Raw server message.' })).toBe(messageFor(code))
+    }
+    expect(new Set(all).size).toBe(all.length)
+  })
+
+  it("l'avis Drive est fixe : ni nombre, ni raison, ni certitude", () => {
+    expect(DRIVE_MAY_BE_MISSING).toBe('Des documents Drive peuvent manquer.')
+  })
+
+  it("l'accès perdu ne dit pas quel droit manque, ni pour quel document", () => {
+    expect(messageFor('analysis_access_lost')).not.toMatch(/drive|base|\d/i)
   })
 })

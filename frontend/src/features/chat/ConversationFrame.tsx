@@ -1,0 +1,123 @@
+import { type FormEvent, type ReactNode, type RefObject, useState } from 'react'
+import type { ModelRef } from '../../lib/api'
+import { modelRefLabel } from '../../lib/models'
+import { Icon } from '../layout/Icon'
+
+/** What the screen of an agent says around its conversation. */
+export interface FrameProps {
+  /** The title of an empty conversation, then a few words about the agent (plain text). */
+  title: string
+  lead?: string
+  /** The choices of a new conversation, until the server has started it. */
+  setup: ReactNode
+  /** What the conversation covers, at its top. */
+  scope?: ReactNode
+  /** Under the message field. */
+  footnote?: string
+  canSend: boolean
+  onSend: (text: string) => Promise<void>
+  onNew: () => void
+}
+
+interface Props extends FrameProps {
+  isEmpty: boolean
+  /** An answer is on its way: nothing can be sent. */
+  isBusy: boolean
+  /** The model of the conversation; null until the server has started it. */
+  model: ModelRef | null
+  /** The part that scrolls (`useFollowEnd`). */
+  thread: RefObject<HTMLDivElement | null>
+  /** The exchanges. */
+  children: ReactNode
+}
+
+/** The place of a conversation, « Nouveau » and the message field, whatever the agent. */
+export function ConversationFrame({
+  title,
+  lead,
+  setup,
+  scope,
+  footnote,
+  canSend,
+  onSend,
+  onNew,
+  isEmpty,
+  isBusy,
+  model,
+  thread,
+  children,
+}: Props) {
+  const [input, setInput] = useState('')
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    const text = input.trim()
+    if (!text || isBusy || !canSend) return
+    setInput('')
+    void onSend(text)
+  }
+
+  return (
+    <div className="mr-(--source) flex min-h-0 flex-1 flex-col">
+      <button
+        type="button"
+        onClick={onNew}
+        className="absolute top-4 right-[calc(var(--source)+1rem)] inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full bg-control px-4 text-[0.9375rem] font-medium hover:bg-control-hover split:right-[calc(var(--source)+1.75rem)]"
+      >
+        <Icon name="add" />
+        Nouveau
+      </button>
+      <div ref={thread} className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-180 px-4 pt-6 pb-8 split:px-7">
+          {scope && <div className="mb-6.5 text-sm text-pretty text-muted">{scope}</div>}
+          {isEmpty && (
+            <div className="mb-7 pt-4 split:pt-12">
+              <h2 className="text-[1.75rem] leading-tight font-bold break-words text-balance">
+                {title}
+              </h2>
+              {lead !== undefined && (
+                <p className="mt-2.5 max-w-[46ch] break-words whitespace-pre-line text-pretty text-muted">
+                  {lead}
+                </p>
+              )}
+            </div>
+          )}
+          {model === null && <div className="mb-8 space-y-6">{setup}</div>}
+          {children}
+        </div>
+      </div>
+      <form onSubmit={onSubmit} className="mx-auto w-full max-w-180 px-4 pb-5 split:px-7">
+        <div className="rounded-lg border border-edge bg-field has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-1 has-[input:focus-visible]:outline-ink">
+          <input
+            className="w-full bg-transparent px-4 pt-3.5 pb-2 outline-none"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Votre message…"
+            aria-label="Message"
+          />
+          <div className="flex items-center justify-between gap-3 pr-2 pb-2 pl-4">
+            <div className="min-w-0 text-sm text-muted">
+              {model !== null && <p className="truncate">Modèle : {modelRefLabel(model)}</p>}
+            </div>
+            <button
+              type="submit"
+              disabled={isBusy || !input.trim() || !canSend}
+              className="min-h-11 shrink-0 cursor-pointer rounded-full bg-brand px-4 text-[0.9375rem] font-semibold text-on-brand hover:bg-brand-hover disabled:cursor-default disabled:bg-control disabled:text-muted"
+            >
+              Envoyer
+            </button>
+          </div>
+        </div>
+        {footnote !== undefined && <p className="mt-2 text-[0.8125rem] text-muted">{footnote}</p>}
+      </form>
+    </div>
+  )
+}
+
+/** What the person asked, as the title of what follows. */
+export function RequestTitle({ text }: { text: string }) {
+  // A long text pasted as a question is not a title.
+  const style =
+    text.length > 200 ? 'font-medium' : 'text-[1.3125rem] leading-snug font-bold text-pretty'
+  return <h2 className={`mb-3 break-words whitespace-pre-wrap ${style}`}>{text}</h2>
+}

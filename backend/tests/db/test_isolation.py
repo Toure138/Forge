@@ -81,6 +81,11 @@ WRITES = {
         "created_at = created_at", can_update=False, can_delete=True
     ),
     "configured_agent_shares": Writes("created_at = created_at", can_update=False, can_delete=True),
+    # Spec 012 (migration 0011): an analysis moves from status to status; its plan never changes.
+    "analyses": Writes("status = 'refused'", can_update=True, can_delete=False, columns_only=True),
+    "analysis_documents": Writes(
+        "reading = 'unread'", can_update=True, can_delete=False, columns_only=True
+    ),
 }
 # `ingestion_jobs` (forge_app may only INSERT there), `chunks` and `drive_items` (forge_app may
 # only SELECT) and the checkpoint tables (generated organization column): these tests skip them;
@@ -449,6 +454,13 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("configured_agents", "app"): Access("name = 'hacked'", can_insert=True, can_delete=True),
     ("configured_agent_knowledge_bases", "app"): Access(None, can_insert=True, can_delete=True),
     ("configured_agent_shares", "app"): Access(None, can_insert=True, can_delete=True),
+    # Spec 012 (migration 0011, AC-18): the plan of a person and its documents, hers only.
+    ("analyses", "app"): Access(
+        "status = 'refused'", can_insert=True, can_delete=False, owner_only=True
+    ),
+    ("analysis_documents", "app"): Access(
+        "reading = 'unread'", can_insert=True, can_delete=False, owner_only=True
+    ),
 }
 # Variants of a table: the same table, a row of another kind (spec 006: a Drive document).
 TABLE_VARIANTS = {"documents_drive": "documents", "ingestion_jobs_drive": "ingestion_jobs"}
@@ -480,6 +492,8 @@ def globex_row(two_orgs: TwoOrgs, table: str) -> dict[str, object]:
         row["document_id"] = insert_globex_document(two_orgs)  # one job per document
     if "mount_id" in row:
         row["mount_id"] = two_orgs.globex_mount
+    if "analysis_id" in row:
+        row["analysis_id"] = two_orgs.globex_analysis
     return row
 
 
@@ -681,6 +695,56 @@ def test_conversation_cannot_point_at_foreign_agent(
             "UPDATE conversations SET configured_agent_id = %s", (two_orgs.globex_agent,)
         )
     pg_app.rollback()
+
+
+# Spec 012 (FR-5): what the person approved is what was shown (table, column, new value).
+ANALYSIS_FIXED_VALUES: tuple[tuple[str, str, object], ...] = (
+    ("analyses", "request", "Une autre demande"),
+    ("analyses", "understanding", "Une autre compréhension"),
+    ("analyses", "max_cost_micros", 5_000_000),
+    ("analyses", "spent_micros", 0),
+    ("analyses", "searches_used", 0),
+    ("analyses", "expires_at", datetime(2030, 1, 1, tzinfo=UTC)),
+    ("analyses", "conversation_id", uuid.uuid4()),
+    ("analyses", "user_id", uuid.uuid4()),
+    ("analysis_documents", "document_id", uuid.uuid4()),
+    ("analysis_documents", "knowledge_base_id", uuid.uuid4()),
+    ("analysis_documents", "analysis_id", uuid.uuid4()),
+    ("analysis_documents", "user_id", uuid.uuid4()),
+    ("analysis_documents", "position", 7),
+    ("analysis_documents", "planned_characters", 1_800_000),
+    ("analysis_documents", "total_characters", 1_800_000),
+)
+
+
+def test_shown_plan_cannot_be_rewritten(two_orgs: TwoOrgs, pg_app: psycopg.Connection) -> None:
+    """Spec 012: the API itself can change neither the request, nor the maximum, nor a document
+    of a recorded plan, nor delete one; nor attach its rows to an analysis or a conversation of
+    somebody else (composite foreign keys)."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    for table, column, value in ANALYSIS_FIXED_VALUES:
+        set_context(pg_app, org=acme, user=alice)
+        update = sql.SQL("UPDATE {} SET {} = %s").format(
+            sql.Identifier(table), sql.Identifier(column)
+        )
+        with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+            pg_app.execute(update, (value,))
+        pg_app.rollback()
+
+    for foreign in (two_orgs.globex_conversation, uuid.uuid4()):
+        set_context(pg_app, org=acme, user=alice)
+        with pytest.raises(errors.ForeignKeyViolation, match='table "conversations"'):
+            row = org_row(
+                "analyses", acme, alice, conversation_id=foreign, status="abandoned"
+            )  # not `pending`: Globex's conversation already has its waiting plan
+            insert(pg_app, "analyses", row)
+        pg_app.rollback()
+    for foreign in (two_orgs.globex_analysis, uuid.uuid4()):
+        set_context(pg_app, org=acme, user=alice)
+        with pytest.raises(errors.ForeignKeyViolation, match='table "analyses"'):
+            row = org_row("analysis_documents", acme, alice, analysis_id=foreign)
+            insert(pg_app, "analysis_documents", row)
+        pg_app.rollback()
 
 
 def test_base_delete_cascades_to_its_members(two_orgs: TwoOrgs, pg_app: psycopg.Connection) -> None:
