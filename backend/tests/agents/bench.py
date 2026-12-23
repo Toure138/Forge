@@ -43,10 +43,15 @@ class Bench:
     def __init__(self, world: World, engine: AsyncEngine) -> None:
         self.world, self.engine = world, engine
         self.desk = Desk(world, engine)
+        self.pauses: list[float] = []  # those of the meters, which never really wait
 
     def access(self, *bases: KnowledgeBase, person: Person | None = None) -> DocumentAccess:
         world = self.world
         return access_of(world, self.engine, person or world.carole, bases or [world.contrats])
+
+    async def pause(self, seconds: float) -> None:
+        assert self.engine.sync_engine.pool.checkedout() == 0  # type: ignore[attr-defined]
+        self.pauses.append(seconds)
 
     async def approved(self) -> ApprovedAnalysis:
         return self.approval(await running_analysis(self.desk))
@@ -75,6 +80,7 @@ class Bench:
         still_permitted: Any = permitted,
         spent_micros: int = 0,
         searches_used: int = 0,
+        sleep: Any = None,
         **limits: Any,
     ) -> Meter:
         return Meter(
@@ -85,6 +91,7 @@ class Bench:
             clock=self.world.clock,
             spent_micros=spent_micros,
             searches_used=searches_used,
+            sleep=sleep or self.pause,
         )
 
     def leave(self, kb: KnowledgeBase, person: Person | None = None) -> None:

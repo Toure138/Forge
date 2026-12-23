@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, insert, select, text, update
+from sqlalchemy import and_, insert, or_, select, text, update
 
 from app.agents.rag.citations import strip_citation_markers
 from app.core.errors import ApiError
@@ -188,8 +188,11 @@ async def find(db: RequestDb, analysis_id: UUID) -> Analysis:
     return found[0]
 
 
-async def _change(db: RequestDb, analysis_id: UUID, before: AnalysisStatus, **values: Any) -> bool:
-    """Change the current person's analysis if its status is still `before`; whether it was."""
+async def _change(
+    db: RequestDb, analysis_id: UUID, before: AnalysisStatus, *conditions: Any, **values: Any
+) -> bool:
+    """Change the current person's analysis if its status is still `before` (and `conditions` are
+    met); whether it was."""
     organization_id, user_id = _owner(db)
     a = _analyses
     result = await db.connection.execute(
@@ -198,6 +201,7 @@ async def _change(db: RequestDb, analysis_id: UUID, before: AnalysisStatus, **va
         .where(a.c.user_id == user_id)
         .where(a.c.id == analysis_id)
         .where(a.c.status == before)
+        .where(*conditions)
         .values(**values)
     )
     return result.rowcount == 1
@@ -388,28 +392,29 @@ async def approve(
 
 async def _require_none_running(db: RequestDb, *, catalog: Catalog, now: datetime) -> None:
     """FR-13. An analysis whose lease is over was cut by a crash of the server: it ends here, and
-    its end is logged here, since nobody else will (C3)."""
-    for other in await _select(db, _analyses.c.status == "running"):
-        if other.lease_expires_at is None or other.lease_expires_at > now:
+    its end is logged here, since nobody else will (C3). So is the end of one that was stopped
+    (`stop`) after its stream had died."""
+    a = _analyses
+    unlogged = and_(a.c.status == "interrupted", a.c.finished_at.is_(None))
+    for other in await _select(db, or_(a.c.status == "running", unlogged)):
+        if other.lease_expires_at is not None and other.lease_expires_at > now:
             raise analysis_already_running()
         await _change(
             db,
             other.id,
-            "running",
+            other.status,
             status="interrupted",
             lease_expires_at=None,
             finished_at=now,
         )
         entry = catalog.require(other.model_id)
-        await audit.record(
+        await model_gateway.journal_run(
             db,
-            action="agent.run",
-            outcome=model_gateway.RUN_OUTCOMES["interrupted"],
-            now=now,
-            target_type="agent",
-            target_id=AGENT_NAME,
+            agent=AGENT_NAME,
+            result="interrupted",
             details=model_gateway.run_details(entry, "stream", "interrupted")
             | {"stage": "analysis"},
+            now=now,
         )
 
 
@@ -457,10 +462,31 @@ async def end(
     )
 
 
-async def stop(db: RequestDb, analysis_id: UUID, *, now: datetime) -> None:
-    """FR-14: the person stops their analysis (404 for any other); nothing if it is over."""
+async def stop(db: RequestDb, analysis_id: UUID) -> None:
+    """FR-14: the person stops their analysis (404 for any other); nothing if it is over. Without a
+    `finished_at`, its end is still to be logged: by its stream (`close`), which knows what it
+    used, or by the next approval if the stream is dead (`_require_none_running`)."""
+    await _lock(db)
     await find(db, analysis_id)
-    await end(db, analysis_id, "interrupted", now=now)
+    await _change(db, analysis_id, "running", status="interrupted", lease_expires_at=None)
+
+
+async def close(
+    db: RequestDb,
+    analysis_id: UUID,
+    status: Literal["interrupted", "failed"],
+    *,
+    now: datetime,
+) -> Literal["interrupted", "failed"] | None:
+    """The end of an analysis without a result, for its stream: how it ended, which the caller logs
+    in this same transaction. « interrupted », whatever `status`, once its person stopped it. None:
+    its end is already logged. Hence one entry for each analysis, whoever ends it."""
+    if await end(db, analysis_id, status, now=now):
+        return status
+    stopped = _analyses.c.finished_at.is_(None)
+    if await _change(db, analysis_id, "interrupted", stopped, finished_at=now):
+        return "interrupted"
+    return None
 
 
 async def finish(

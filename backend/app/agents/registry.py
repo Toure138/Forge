@@ -26,7 +26,9 @@ from typing import Any, Literal
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
+from app.agents.analyst import graph as analyst
 from app.agents.assistant import graph as assistant
+from app.agents.blocks.limits import OUTPUT_TOKENS
 from app.agents.rag import graph as rag
 from app.core.llm.catalog import Capability, ModelEntry
 from app.core.llm.costs import bounded
@@ -49,6 +51,9 @@ class AgentSpec:
     # (None: those of the catalog entry), and whether only a model of known price can run it.
     max_output_tokens: int | None = None
     requires_known_price: bool = False
+    # Spec 012: a run only prepares a plan, that the person then approves (`api/analysis_runs.py`):
+    # there is no full answer to give at once (`invoke`).
+    requires_approval: bool = False
 
 
 AGENTS: dict[str, AgentSpec] = {
@@ -67,6 +72,17 @@ AGENTS: dict[str, AgentSpec] = {
         rag.REQUIRED_CAPABILITIES,
         uses_knowledge_bases=True,
         persistence="messages",
+    ),
+    analyst.NAME: AgentSpec(
+        analyst.NAME,
+        analyst.DESCRIPTION,
+        analyst.build,
+        analyst.REQUIRED_CAPABILITIES,
+        uses_knowledge_bases=True,
+        persistence="messages",
+        max_output_tokens=OUTPUT_TOKENS,
+        requires_known_price=True,
+        requires_approval=True,
     ),
 }
 

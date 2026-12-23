@@ -25,6 +25,14 @@ class AccessLost(Exception):
     """FR-16: this person can read none of the documents any more. No result."""
 
 
+class NothingRead(Exception):
+    """Not one document of the plan was read, whatever the reason: no result, not even « not
+    found », which would say that something was looked at."""
+
+    def __init__(self) -> None:
+        super().__init__("no document of the plan could be read")
+
+
 class WritingFailed(Exception):
     """C2: the model wrote nothing, and may not try again."""
 
@@ -58,13 +66,35 @@ async def write(
     documents: Sequence[DocumentNotes],
 ) -> Draft:
     """The draft of the result from the notes of `documents`, those of the plan, read or not.
-    Nothing noted: « not found », without a call."""
-    readable = await _still_readable(access, documents)
-    if not any(document.lines for document in readable):
-        return Draft(NOT_FOUND, readable)
-    fitted = _fitted(request, understanding, readable)
-    text, truncated = await _text(model, meter, _messages(request, understanding, fitted))
-    return Draft(text, fitted, truncated)
+    Nothing noted: « not found », without a call. An empty text or an error is tried again once,
+    if the limits allow it, with the rights of that moment."""
+    failure: Exception = WritingFailed()
+    for first in (True, False):
+        try:
+            if isinstance(failure, CallFailed):
+                await meter.pause(failure, "write")
+            documents = await _still_readable(access, documents)
+            if not any(document.lines for document in documents):
+                return Draft(NOT_FOUND, list(documents))
+            fitted = _fitted(request, understanding, documents)
+            messages = _messages(request, understanding, fitted)
+            answer = await meter.call(model, messages, stage="write")
+        except LimitReached:
+            if first:
+                raise
+            break
+        except CallFailed as failed:
+            if failed.fatal:
+                raise
+            failure = failed
+            continue
+        text, truncated = str(answer.text), output_problem(answer) == "cut"
+        if truncated:  # up to its last whole line
+            text = text.rpartition("\n")[0]
+        if text.strip():
+            return Draft(text, fitted, truncated)
+        failure = WritingFailed()
+    raise failure
 
 
 async def verify(access: DocumentAccess, draft: Draft) -> Result:
@@ -78,7 +108,8 @@ async def verify(access: DocumentAccess, draft: Draft) -> Result:
 async def _still_readable(
     access: DocumentAccess, documents: Sequence[DocumentNotes]
 ) -> list[DocumentNotes]:
-    """`documents`, those whose rights were lost being « unread », without their notes."""
+    """`documents`, those whose rights were lost being « unread », without their notes. At least
+    one of them was read."""
     chunk_ids = [chunk_id for document in documents for chunk_id in document.to_check]
     citable = await access.still_citable(chunk_ids) if chunk_ids else set()
     kept = [
@@ -89,8 +120,7 @@ async def _still_readable(
     ]
     if all(document.reading == "unread" for document in kept):
         listing = await access.list_documents([document.document_id for document in documents])
-        if not listing.documents:
-            raise AccessLost
+        raise NothingRead if listing.documents else AccessLost
     return kept
 
 
@@ -123,30 +153,3 @@ def _cut(document: DocumentNotes, share: int) -> DocumentNotes:
         if used > share:
             return replace(document, reading="partial", lines=document.lines[:n])
     return document
-
-
-async def _text(
-    model: BaseChatModel, meter: Meter, messages: list[BaseMessage]
-) -> tuple[str, bool]:
-    """The text of the model, and whether its maximum output cut it: it then ends on its last
-    whole line. An empty text or an error is tried again once, if the limits allow it."""
-    failure: Exception = WritingFailed()
-    for first in (True, False):
-        try:
-            answer = await meter.call(model, messages, stage="write")
-        except LimitReached:
-            if first:
-                raise
-            break
-        except CallFailed as failed:
-            if failed.fatal:
-                raise
-            failure = failed
-            continue
-        text, truncated = str(answer.text), output_problem(answer) == "cut"
-        if truncated:
-            text = text.rpartition("\n")[0]
-        if text.strip():
-            return text, truncated
-        failure = WritingFailed()
-    raise failure

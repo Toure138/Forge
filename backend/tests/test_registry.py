@@ -7,6 +7,7 @@ import pytest
 
 from app.agents import registry as registry_module
 from app.agents.assistant import graph as assistant
+from app.agents.blocks.limits import OUTPUT_TOKENS
 from app.agents.registry import AGENTS, AgentRegistry
 from app.core.llm import bounded
 from app.db.tables import CONFIGURED_AGENT_NAME
@@ -118,12 +119,25 @@ def test_agent_specs_declare_knowledge_bases_and_persistence() -> None:
     assert AGENTS["assistant"].persistence == "checkpointer"
     assert AGENTS["rag"].uses_knowledge_bases is True
     assert AGENTS["rag"].persistence == "messages"
-    assert [spec.name for spec in AgentRegistry(FakeModels()).list()] == ["assistant", "rag"]
+    names = [spec.name for spec in AgentRegistry(FakeModels()).list()]
+    assert names == ["assistant", "rag", "analyst"]
 
     registry = AgentRegistry(FakeModels())
     assert registry.get("rag", CLAUDE).checkpointer is None
     assert registry.get("rag", CLAUDE) is registry.get("rag", CLAUDE)
     assert registry.get("rag", GEMINI) is not registry.get("rag", CLAUDE)
+
+
+def test_analyst_is_bounded_and_needs_an_approval() -> None:
+    """Spec 012 (plan « Coût maximal »): the most a call can cost holds only for a model with a
+    known price, capped at the output its meter reserves; and no run reads before an approval."""
+    analyst = AGENTS["analyst"]
+    assert analyst.uses_knowledge_bases is True
+    assert analyst.persistence == "messages"
+    assert analyst.required_capabilities == frozenset({"tools"})
+    assert analyst.requires_known_price is True
+    assert analyst.max_output_tokens == OUTPUT_TOKENS
+    assert [spec.name for spec in AGENTS.values() if spec.requires_approval] == ["analyst"]
 
 
 def test_configured_is_a_reserved_name() -> None:

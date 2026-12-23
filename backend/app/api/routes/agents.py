@@ -82,14 +82,18 @@ GET  /configured-agents/{agent_id}/models -> the models usable by this person wi
 POST /configured-agents/{agent_id}/stream -> the events of the RAG agent
 The bases come from the agent, never from the request (`_prepare_configured`): the rights are those
 of the person who asks. The journals name the agent by its id.
+
+Spec 012, the Analyst (`AgentSpec.requires_approval`; ADR-0014): `stream` only prepares a plan, with
+the checks of `rag` and a model of known price; its events are in `api/analysis_runs.py`, and the
+approval in `routes/analyses.py`. `invoke` is a 422 `agent_requires_approval`.
 """
 
-import json
 import logging
 from collections.abc import AsyncIterator, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import partial
 from typing import Annotated, Any, NoReturn
 from uuid import UUID
 
@@ -101,16 +105,22 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sse_starlette.sse import EventSourceResponse
 
+from app.agents.analyst.prompts import HISTORY_TURNS
+from app.agents.blocks.write import AccessLost
 from app.agents.checkpoints import conversation_checkpointer
 from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext
 from app.agents.registry import AgentRegistry, AgentSpec
+from app.api import analysis_runs
+from app.api.analysis_runs import AnalystRun
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
+from app.api.events import AGENT_ERROR_MESSAGE, MODEL_UNAVAILABLE_MESSAGE, model_ref, sse
 from app.api.routes.models import catalog_model
 from app.core.authz import (
     AgentContext,
     KbContext,
     OrgContext,
     agent_not_found,
+    permissions_now,
     require,
     require_agent,
 )
@@ -132,9 +142,10 @@ from app.schemas.agents import (
 )
 from app.schemas.audit import AuditDetailValue
 from app.schemas.configured_agents import ConfiguredRunRequest
-from app.schemas.models import ModelRef, UsableModels
+from app.schemas.models import UsableModels
 from app.schemas.search import SearchQuery
 from app.services import (
+    analyses,
     audit,
     configured_agents,
     conversations,
@@ -143,6 +154,7 @@ from app.services import (
     model_gateway,
     search,
 )
+from app.services.analyses import Analysis
 from app.services.configured_agents import RunConfiguration
 from app.services.drive_access import DriveScope, Retrieval
 from app.services.model_gateway import (
@@ -158,12 +170,6 @@ router = APIRouter(prefix="/agents", tags=["agents"])
 # Spec 009: the routes that run a configured agent are here, next to the only calls of `decide`.
 configured_router = APIRouter(prefix="/configured-agents", tags=["configured-agents"])
 logger = logging.getLogger("forge.agents")
-
-AGENT_ERROR_MESSAGE = "The agent encountered an error."
-MODEL_UNAVAILABLE_MESSAGE = (
-    "The model is temporarily unavailable. Try again later or start a conversation with another "
-    "model."
-)
 
 # The answer to each refusal of `decide` (plan « Décision unique »). `model_not_allowed` is ONE
 # answer for an unknown, not allowed (allowed elsewhere included), unavailable or incompatible
@@ -227,11 +233,6 @@ def _text(message: BaseMessage) -> str:
     return str(message.text)
 
 
-def model_ref(entry: ModelEntry) -> ModelRef:
-    """The model of a conversation, as shown to its user (FR-21)."""
-    return ModelRef(id=entry.id, display_name=entry.display_name, provider=entry.provider)
-
-
 AgentsUse = Annotated[OrgContext, require("agents:use")]
 
 
@@ -263,6 +264,14 @@ class RunAgent:
 def knowledge_bases_not_supported() -> ApiError:
     return ApiError(
         422, "knowledge_bases_not_supported", "This agent does not use knowledge bases."
+    )
+
+
+def agent_requires_approval() -> ApiError:
+    return ApiError(
+        422,
+        "agent_requires_approval",
+        "This agent only answers once its plan is approved: use the stream.",
     )
 
 
@@ -687,6 +696,18 @@ async def _embed_rag_question(
         raise
 
 
+@dataclass(frozen=True)
+class Asked:
+    """A message whose agent, bases and model are decided, still in the request's transaction:
+    `question` (stripped for the agents that use bases), the conversation it continues, if any,
+    and its bases."""
+
+    entry: ModelEntry
+    question: str
+    thread_id: UUID | None
+    scope: KnowledgeBaseScope | None
+
+
 async def _prepare(
     name: str,
     body: RunRequest,
@@ -696,9 +717,9 @@ async def _prepare(
     request: Request,
     mode: RunMode,
 ) -> PreparedRun:
-    """Decide the model, then create the conversation; a refusal is journaled and raised before
-    anything is created, built or called (FR-17). Ends with the request's transaction committed
-    and its connection released.
+    """Decide the model (`_ask`), then create the conversation; a refusal is journaled and raised
+    before anything is created, built or called (FR-17). Ends with the request's transaction
+    committed and its connection released.
 
     Spec 004, the RAG agent (FR-46, FR-54): agent known -> question (`_rag_question`) -> bases
     (`_knowledge_base_scope`) -> rules -> `decide(…, confidential)` -> refusal journaled, OR the
@@ -709,11 +730,47 @@ async def _prepare(
     more) -> its last turns -> rules -> `decide(…, conversation's model, confidential)` (409
     `conversation_model_not_confidential`, no other model) -> released -> embedded. Both modes
     share this order: every refusal comes before a stream's first event."""
+    asked = await _ask(name, body, ctx, db, clock, request, mode)
+    thread_id = asked.thread_id
+    if asked.scope is None:
+        if thread_id is None:
+            thread_id = await conversations.create(db, name, asked.entry.id, clock.now())
+        await db.release()
+        return PreparedRun(asked.entry, thread_id, _config(ctx, thread_id))
+    history: list[tuple[str, str]] = []
+    if thread_id is not None:
+        settings: Settings = request.app.state.settings
+        history = await conversations.history(db, thread_id, settings.rag_history_turns)
+    return await _start_rag(
+        db,
+        ctx,
+        clock,
+        request,
+        mode,
+        RunAgent(name),
+        asked.entry,
+        asked.question,
+        asked.scope,
+        thread_id=thread_id,
+        conversation_bases=asked.scope.knowledge_base_ids,
+        history=history,
+    )
+
+
+async def _ask(
+    name: str,
+    body: RunRequest,
+    ctx: OrgContext,
+    db: RequestDb,
+    clock: Clock,
+    request: Request,
+    mode: RunMode,
+) -> Asked:
+    """The checks of a message to a built-in agent, in the order of `_prepare`."""
     spec = _agent_spec(request, name)
     agent = RunAgent(name)
     settings: Settings = request.app.state.settings
     question = body.message
-    history: list[tuple[str, str]] = []
     thread_id: UUID | None = None
     conversation_model_id: str | None = None
     if spec.uses_knowledge_bases:
@@ -735,7 +792,6 @@ async def _prepare(
             agent=agent,
             mode=mode,
         )
-        history = await conversations.history(db, thread_id, settings.rag_history_turns)
     else:
         scope = await _knowledge_base_scope(
             db, ctx, spec, body.knowledge_base_ids, settings, clock.now()
@@ -754,25 +810,7 @@ async def _prepare(
         conversation_model_id=conversation_model_id,
         confidential=scope is not None and scope.confidential,
     )
-    if scope is None:
-        if thread_id is None:
-            thread_id = await conversations.create(db, name, entry.id, clock.now())
-        await db.release()
-        return PreparedRun(entry, thread_id, _config(ctx, thread_id))
-    return await _start_rag(
-        db,
-        ctx,
-        clock,
-        request,
-        mode,
-        agent,
-        entry,
-        question,
-        scope,
-        thread_id=thread_id,
-        conversation_bases=scope.knowledge_base_ids,
-        history=history,
-    )
+    return Asked(entry, question, thread_id, scope)
 
 
 async def _decided(
@@ -927,6 +965,113 @@ async def _prepare_configured(
 def _config(ctx: OrgContext, thread_id: UUID) -> dict[str, Any]:
     key = conversations.checkpoint_key(ctx.organization_id, ctx.principal.user_id, thread_id)
     return {"configurable": {"thread_id": key}}
+
+
+# --- the Analyst (spec 012): its streams are in `api/analysis_runs.py` ---
+
+
+async def _stream_plan(
+    name: str, body: RunRequest, ctx: OrgContext, db: RequestDb, clock: Clock, request: Request
+) -> EventSourceResponse:
+    """The preparation of a plan, every refusal coming first, as for `rag`. The plan that waited in
+    the conversation is abandoned by the message itself, whatever comes of it."""
+    asked = await _ask(name, body, ctx, db, clock, request, "stream")
+    assert asked.scope is not None  # `uses_knowledge_bases`
+    thread_id, history = asked.thread_id, []
+    if thread_id is None:
+        thread_id = await conversations.create(
+            db,
+            name,
+            asked.entry.id,
+            clock.now(),
+            knowledge_base_ids=asked.scope.knowledge_base_ids,
+        )
+    else:
+        history = await analyses.history(db, thread_id, HISTORY_TURNS)
+        catalog: Catalog = request.app.state.catalog
+        await analyses.abandon_pending(db, thread_id, catalog=catalog, now=clock.now())
+    run = await _analyst_run(db, ctx, request, asked.entry, thread_id, asked.scope)
+    return analysis_runs.preparation(run, asked.question, history)
+
+
+async def approved_run(
+    db: RequestDb, ctx: OrgContext, clock: Clock, request: Request, plan: Analysis
+) -> AnalystRun:
+    """What the approval of `plan` starts (`routes/analyses.py`), its bases and its model checked
+    now as for the next message of a RAG conversation: a refusal is journaled, then raised."""
+    agent, catalog = RunAgent(analyses.AGENT_NAME), request.app.state.catalog
+    scope = await _conversation_scope(
+        db,
+        ctx,
+        plan.conversation_id,
+        None,
+        model_id=plan.model_id,
+        catalog=catalog,
+        clock=clock,
+        agent=agent,
+        mode="stream",
+    )
+    entry = await _decided(
+        db,
+        clock,
+        request,
+        "stream",
+        agent,
+        requested_model_id=None,
+        conversation_model_id=plan.model_id,
+        confidential=scope.confidential,
+    )
+    return await _analyst_run(db, ctx, request, entry, plan.conversation_id, scope)
+
+
+async def _analyst_run(
+    db: RequestDb,
+    ctx: OrgContext,
+    request: Request,
+    entry: ModelEntry,
+    thread_id: UUID,
+    scope: KnowledgeBaseScope,
+) -> AnalystRun:
+    bases = scope.knowledge_base_ids
+    return AnalystRun(
+        state=request.app.state,
+        ctx=ctx,
+        entry=entry,
+        conversation_id=thread_id,
+        knowledge_base_ids=bases,
+        partial_access=scope.partial_access,
+        drive_may_be_missing=await search.mounted(db, ctx.principal.user_id, bases),
+        still_permitted=partial(_still_permitted, request, ctx, bases, entry),
+    )
+
+
+async def _still_permitted(
+    request: Request, ctx: OrgContext, knowledge_base_ids: Sequence[UUID], entry: ModelEntry
+) -> bool:
+    """Whether `entry` may still be given the bases of a run of the Analyst, asked before each call
+    to it (FR-15, FR-18): the person's permission, the bases they can read, their levels and the
+    rules, all read again. `AccessLost` when they can read none."""
+    spec = _agent_spec(request, analyses.AGENT_NAME)
+    async with organization_transaction(
+        request.app.state.engine, ctx.principal, ctx.organization_id
+    ) as tx:
+        permissions = await permissions_now(tx, ctx.organization_id, ctx.principal.user_id)
+        readable = await knowledge_bases.readable_now(tx, ctx, knowledge_base_ids)
+        if "agents:use" not in permissions or not readable:
+            raise AccessLost
+        rules = await model_gateway.read_rules(tx)
+    decision = model_gateway.decide(
+        rules=rules,
+        catalog=request.app.state.catalog,
+        settings=request.app.state.settings,
+        required=spec.required_capabilities,
+        requested_model_id=None,
+        conversation_model_id=entry.id,
+        agent_default_model_id=None,
+        confidential=knowledge_bases.confidential_scope(readable),
+        requires_known_price=spec.requires_known_price,
+    )
+    return isinstance(decision, ModelEntry)
 
 
 async def _with_drive(request: Request, ctx: OrgContext, rag: RagRun) -> RagRun:
@@ -1245,6 +1390,8 @@ async def invoke(
     clock: ClockDep,
     request: Request,
 ) -> RunResponse:
+    if _agent_spec(request, name).requires_approval:
+        raise agent_requires_approval()
     # Committed and connection released by `_prepare` before the model runs: no connection held,
     # no row (session, conversation) locked while it answers.
     run = await _prepare(name, body, ctx, db, clock, request, "invoke")
@@ -1276,6 +1423,8 @@ async def stream(
     clock: ClockDep,
     request: Request,
 ) -> EventSourceResponse:
+    if _agent_spec(request, name).requires_approval:
+        return await _stream_plan(name, body, ctx, db, clock, request)
     # Database work done here, before the response: the generator below never touches `db` (the
     # usage log is written by a transaction of its own, after the run).
     run = await _prepare(name, body, ctx, db, clock, request, "stream")
@@ -1290,7 +1439,7 @@ async def stream(
         result: RunResult = "interrupted"
         category: ProviderErrorCategory | None = None
         try:
-            yield _sse("metadata", metadata)
+            yield sse("metadata", metadata)
             try:
                 # Built inside the error handling (review m2): a graph that cannot be built, or a
                 # checkpointer that cannot connect, is an `error` event `agent_error`, journaled
@@ -1310,27 +1459,27 @@ async def stream(
                         if isinstance(msg, AIMessageChunk):
                             for chunk in msg.tool_call_chunks or []:
                                 if chunk.get("name"):
-                                    yield _sse("tool", {"name": chunk["name"], "status": "start"})
+                                    yield sse("tool", {"name": chunk["name"], "status": "start"})
                             if text := _text(msg):
-                                yield _sse("token", {"text": text})
+                                yield sse("token", {"text": text})
                         elif isinstance(msg, AIMessage):
                             # A whole message: the model did not stream (« Comportement de
                             # l'agent »). LangGraph sends it only when no chunk of it was streamed:
                             # never twice.
                             for call in msg.tool_calls:
-                                yield _sse("tool", {"name": call["name"], "status": "start"})
+                                yield sse("tool", {"name": call["name"], "status": "start"})
                             if text := _text(msg):
-                                yield _sse("token", {"text": text})
+                                yield sse("token", {"text": text})
                         elif isinstance(msg, ToolMessage):
-                            yield _sse("tool", {"name": msg.name, "status": "end"})
+                            yield sse("tool", {"name": msg.name, "status": "end"})
                 result = "completed"
             except Exception as exc:
                 category = _report_failure(ctx, agent, "stream", run.entry, exc)
                 result = _failure_result(category)
                 code = "agent_error" if category is None else "model_unavailable"
                 message = AGENT_ERROR_MESSAGE if category is None else MODEL_UNAVAILABLE_MESSAGE
-                yield _sse("error", {"code": code, "message": message})
-            yield _sse("done", {})
+                yield sse("error", {"code": code, "message": message})
+            yield sse("done", {})
         finally:
             with anyio.CancelScope(shield=True):
                 await _record_run(ctx, request, clock, agent, run.entry, "stream", result, category)
@@ -1369,10 +1518,6 @@ async def _rag_response(
     return EventSourceResponse(_rag_events(agent, ctx, clock, request, run, rag))
 
 
-def _sse(event: str, data: dict[str, Any]) -> dict[str, str]:
-    return {"event": event, "data": json.dumps(data)}
-
-
 def _generation_text(message: Any, meta: dict[str, Any]) -> str:
     """The text of a fragment of the RAG graph's model: only from the node `generate` (spec 008:
     the nodes that write the text of a search call the model too, their fragments are dropped), ""
@@ -1403,11 +1548,11 @@ async def _rag_events(
     category: ProviderErrorCategory | None = None
     usage: RagRunUsage | None = None
     try:
-        yield _sse("metadata", _metadata(run))
+        yield sse("metadata", _metadata(run))
         if rag.partial_access is not None:
-            yield _sse("notice", {"code": "partial_access", **rag.partial_access.model_dump()})
+            yield sse("notice", {"code": "partial_access", **rag.partial_access.model_dump()})
         if rag.drive is not None and rag.drive.notice is not None:
-            yield _sse("notice", {"code": "drive_excluded", "reason": rag.drive.notice})
+            yield sse("notice", {"code": "drive_excluded", "reason": rag.drive.notice})
         try:
             graph = _registry(request).get(agent.name, run.entry)
             state: dict[str, Any] = {}
@@ -1421,9 +1566,9 @@ async def _rag_events(
                     state = chunk
                 elif stream_mode == "custom":
                     if chunk.get("event") == "step":
-                        yield _sse("step", chunk["data"])
+                        yield sse("step", chunk["data"])
                 elif text := _generation_text(*chunk):
-                    yield _sse("token", {"text": text})
+                    yield sse("token", {"text": text})
             message_id = await _append_exchange(ctx, request, clock, run, rag, state)
             usage = _rag_usage(rag, state)
             result = "completed"
@@ -1434,14 +1579,14 @@ async def _rag_events(
                 message_id=message_id,
                 searched_question=state["query"],
             )
-            yield _sse("final", final.model_dump(mode="json"))
+            yield sse("final", final.model_dump(mode="json"))
         except Exception as exc:
             category = _report_failure(ctx, agent, "stream", run.entry, exc)
             result = _failure_result(category)
             code = "agent_error" if category is None else "model_unavailable"
             message_text = AGENT_ERROR_MESSAGE if category is None else MODEL_UNAVAILABLE_MESSAGE
-            yield _sse("error", {"code": code, "message": message_text})
-        yield _sse("done", {})
+            yield sse("error", {"code": code, "message": message_text})
+        yield sse("done", {})
     finally:
         with anyio.CancelScope(shield=True):
             await _record_run(

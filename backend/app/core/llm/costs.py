@@ -18,6 +18,7 @@ from typing import Any, Final, Literal
 from langchain_core.messages import AIMessage, BaseMessage
 
 from app.core.llm.catalog import ModelCost, ModelEntry
+from app.core.llm.errors import refusal_status
 
 # Covers what surrounds the texts of a call: the message structure, the definition of the tools.
 INPUT_MARGIN_TOKENS: Final = 2_000
@@ -67,6 +68,15 @@ def spent_micros(entry: ModelEntry, usage: Mapping[str, Any] | None) -> int | No
     if not isinstance(read, int) or not isinstance(written, int) or read <= 0 or written < 0:
         return None
     return _micros(_price(entry), read, written)
+
+
+def refused_unbilled(entry: ModelEntry, error: BaseException) -> bool:
+    """Whether the provider refused the call without billing it (decision of 2026-12-23): HTTP 429
+    for all of them; HTTP 5xx for Google only, which documents it. Any doubt is billed."""
+    status = refusal_status(error)
+    if status is None:
+        return False
+    return status == 429 or (entry.provider == "google_genai" and status >= 500)
 
 
 def output_problem(message: AIMessage) -> OutputProblem | None:

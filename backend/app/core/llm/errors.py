@@ -104,6 +104,21 @@ def classify_provider_error(exc: BaseException) -> ProviderErrorCategory | None:
     return None
 
 
+def refusal_status(exc: BaseException) -> int | None:
+    """The HTTP status (4xx or 5xx) a provider refused the whole request with, None for any other
+    failure. The category is not enough: the client of Google reports an answer that began
+    (HTTP 200), then broke off in the stream, with the class and the code of a refusal."""
+    item: BaseException | None = exc
+    for _ in range(MAX_CHAIN_DEPTH):
+        if item is None:
+            break
+        status = getattr(getattr(item, "response", None), "status_code", None)
+        if isinstance(status, int):
+            return status if status >= 400 else None
+        item = item.__cause__
+    return None
+
+
 def _from_provider_transport(exc: BaseException) -> bool:
     """Whether the class of `exc` comes from a provider client's transport (module name only)."""
     module = type(exc).__module__

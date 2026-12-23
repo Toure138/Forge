@@ -169,6 +169,13 @@ ROUTES_ADDED_BY_009: frozenset[tuple[str, str]] = frozenset(
 
 # Spec 012 (agent Analyste, migration 0011): the evaluation uses none of them.
 TABLES_ADDED_BY_012 = frozenset({"analyses", "analysis_documents"})
+ROUTES_ADDED_BY_012: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("POST", "/api/analyses/{analysis_id}/approve"),
+        ("POST", "/api/analyses/{analysis_id}/refuse"),
+        ("POST", "/api/analyses/{analysis_id}/stop"),
+    }
+)
 
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
@@ -250,9 +257,11 @@ def test_evaluation_stays_out_of_the_platform() -> None:
     )
 
     routes = route_inventory(inventory_app())
-    expected_routes = ROUTES_AT_END_OF_004 | ROUTES_ADDED_BY_006 | ROUTES_ADDED_BY_009
+    expected_routes = (
+        ROUTES_AT_END_OF_004 | ROUTES_ADDED_BY_006 | ROUTES_ADDED_BY_009 | ROUTES_ADDED_BY_012
+    )
     assert routes == expected_routes, (
-        "the routes differ from those of the end of spec 004, 006 and 009 (FR-47, AC-45): "
+        "the routes differ from those of the end of spec 004, 006, 009 and 012 (FR-47, AC-45): "
         f"added {sorted(routes - expected_routes)}, "
         f"removed {sorted(expected_routes - routes)}"
     )

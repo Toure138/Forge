@@ -12,6 +12,7 @@ from tests.db.conftest import ORG_TABLES, PERSONAL_TABLES, TwoOrgs, set_context
 from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_006,
     ROUTES_ADDED_BY_009,
+    ROUTES_ADDED_BY_012,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -791,7 +792,9 @@ def test_backfill_state_is_hidden_from_the_api(
     pg_app.rollback()
 
     routes = route_inventory(inventory_app())
-    assert routes == ROUTES_AT_END_OF_004 | ROUTES_ADDED_BY_006 | ROUTES_ADDED_BY_009
+    assert routes == (
+        ROUTES_AT_END_OF_004 | ROUTES_ADDED_BY_006 | ROUTES_ADDED_BY_009 | ROUTES_ADDED_BY_012
+    )
     api_sources = [
         path
         for folder in ("api", "services", "schemas", "core", "auth", "agents")

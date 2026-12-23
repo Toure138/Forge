@@ -6,13 +6,13 @@ from collections.abc import Sequence
 from typing import Any
 
 import pytest
-from langchain_core.exceptions import ModelAPIError, ModelAuthenticationError
-from langchain_core.messages import AIMessage
+from langchain_core.exceptions import ModelAPIError, ModelAuthenticationError, ModelRateLimitError
+from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.messages.ai import UsageMetadata
 
 from app.agents.blocks.limits import CallFailed, LimitReached, Meter
 from app.agents.blocks.read import DocumentNotes
-from app.agents.blocks.write import AccessLost, Draft, WritingFailed, verify, write
+from app.agents.blocks.write import AccessLost, Draft, NothingRead, WritingFailed, verify, write
 from app.agents.rag.citations import short_id
 from app.core.llm import ModelEntry, bounded, input_bytes, reserved_micros
 from app.services.document_access import DocumentAccess
@@ -100,6 +100,31 @@ async def test_lost_document_never_reaches_the_writing(bench: Bench) -> None:
     assert len(models.calls) == 2
 
 
+async def test_right_lost_before_the_second_attempt(bench: Bench) -> None:
+    """FR-15, FR-16: a call may last minutes, and a busy provider is given a moment: the rights
+    are asked again before the second attempt, once this moment is over."""
+    world = bench.world
+    other = world.kb("Projets", world.acme, members={world.alice: "owner", world.carole: "reader"})
+    kept, lost = (world.indexed_document(kb, ["Préavis"]) for kb in (world.contrats, other))
+    documents = [notes_of(kept, "Trois mois"), notes_of(lost, "Secret perdu")]
+    good = f"Trois mois [{short_id(kept.chunks[0])}]"
+
+    def answer(messages: list[BaseMessage]) -> str:
+        if len(models.calls) == 1:
+            raise ModelRateLimitError("429")
+        return good
+
+    async def sleep(seconds: float) -> None:
+        bench.leave(other)
+
+    models = FakeModels(default=answer)
+    meter = bench.meter(await bench.approved(), sleep=sleep)
+    draft = await draft_of(bench.access(world.contrats, other), meter, documents, models)
+    assert draft.text == good
+    assert ["Secret" in sent(messages) for messages in models.received] == [True, False]
+    assert [d.reading for d in draft.documents] == ["full", "unread"]
+
+
 async def test_only_read_and_readable_passages_are_cited(bench: Bench) -> None:
     """FR-8, AC-5: of a passage noted, one never read, one invented and one whose right was lost
     while the result was written, only the first keeps its citation. None: no result."""
@@ -135,15 +160,19 @@ async def test_only_read_and_readable_passages_are_cited(bench: Bench) -> None:
 
 
 async def test_nothing_noted_is_not_found_without_a_call(bench: Bench) -> None:
-    """Plan « Conception de l'agent »: documents read, or failed, and nothing useful."""
+    """Plan « Conception de l'agent »: documents read and nothing useful. When none could be read,
+    there is no result at all, and the error does not tell why."""
     world = bench.world
     document = world.indexed_document(world.contrats, ["Préavis"])
     models = FakeModels(default=["Inventé"])
     access, meter = bench.access(), bench.meter(await bench.approved())
-    for documents in ([notes_of(document)], [DocumentNotes(document.id)]):
+    unread = DocumentNotes(document.id)
+    for documents in ([notes_of(document)], [notes_of(document), unread]):
         result = await verify(access, await draft_of(access, meter, documents, models))
         assert (result.answer.outcome, result.answer.answer) == ("not_found", "")
         assert result.documents == documents
+    with pytest.raises(NothingRead, match="no document of the plan could be read"):
+        await draft_of(access, meter, [unread], models)
     assert models.calls == []
 
 

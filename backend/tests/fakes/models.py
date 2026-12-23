@@ -21,12 +21,15 @@ that never stops asking); `usage` declares the tokens of every reply that does n
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
+import httpx
+from google.genai.errors import ClientError
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_google_genai.chat_models import GoogleAPIError, GoogleRateLimitError
 from pydantic import PrivateAttr
 
 from app.core.llm import ModelEntry
@@ -127,6 +130,18 @@ class FakeModels:
         self.entries.append(entry)
         self.built.append(entry.id)
         return model
+
+
+def gemini_refusal(status: int, text: str = "fake refusal") -> Exception:
+    """What the client of Google raises when a whole request is refused with HTTP `status`: 429 or
+    5xx (`tests/agents/test_blocks_limits.py` sees the real one do it)."""
+    body = {"error": {"code": status, "message": text}}
+    response = httpx.Response(status, json=body)
+    if status >= 500:
+        return GoogleAPIError(status, body, response)
+    error = GoogleRateLimitError(text)
+    error.__cause__ = ClientError(status, body, response)
+    return error
 
 
 def fake_models(*replies: Reply) -> FakeModels:

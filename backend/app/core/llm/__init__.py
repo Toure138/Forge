@@ -10,6 +10,7 @@ from app.core.llm.costs import (
     bounded,
     input_bytes,
     output_problem,
+    refused_unbilled,
     reserved_micros,
     spent_micros,
 )
@@ -27,6 +28,7 @@ __all__ = [
     "input_bytes",
     "model_status",
     "output_problem",
+    "refused_unbilled",
     "reserved_micros",
     "spent_micros",
 ]

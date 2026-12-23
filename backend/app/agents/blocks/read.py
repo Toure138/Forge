@@ -5,7 +5,8 @@ The passages are read through the access of the person, up to the share of the p
 part by part, each in a call of its own. Before each call, the rights on the passages it holds are
 read again, Drive included: once lost, what was noted is dropped and the document is « unread »,
 like one that failed, without a reason. Two failures at most per document; an empty or cut output
-is one of them. Notes live in memory only (FR-22).
+is one of them, and a busy provider is given a moment before the second attempt. Notes live in
+memory only (FR-22).
 """
 
 from collections.abc import Sequence
@@ -16,7 +17,13 @@ from uuid import UUID
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 
-from app.agents.blocks.limits import MAX_INPUT_BYTES, CallFailed, LimitReached, Meter
+from app.agents.blocks.limits import (
+    MAX_INPUT_BYTES,
+    PART_BYTES,
+    CallFailed,
+    LimitReached,
+    Meter,
+)
 from app.agents.blocks.prompts import passage_element, read_messages
 from app.agents.rag.citations import cited_chunk_ids
 from app.agents.rag.prompts import escape_text
@@ -26,7 +33,6 @@ from app.services.analyses import PlannedReading
 from app.services.document_access import READING, DocumentAccess
 from app.services.search import Passage
 
-PART_BYTES: Final = 90_000  # escaped and delimited
 # The notes, measured as they are sent to write: escaped.
 NOTES_BYTES: Final = 80_000  # of the whole analysis
 DOCUMENT_NOTES_BYTES: Final = 20_000
@@ -90,15 +96,23 @@ async def read_document(
         messages = read_messages(understanding, text.name, part, characters=room * 2 // 3)
         chunk_ids = [passage.chunk_id for passage in part]
         meter.count_characters(sum(len(passage.text) for passage in part))
-        answer = None
+        answer: str | None = None
+        failed: CallFailed | None = None
         while answer is None and meter.may_try(document.document_id):
-            if not await access.still_citable(chunk_ids, bounds=READING) >= set(chunk_ids):
-                return unread
             try:
+                if failed is not None:
+                    await meter.pause(failed, "read")
+                if not await access.still_citable(chunk_ids, bounds=READING) >= set(chunk_ids):
+                    return unread
+                failed = None
                 answer = await _answer(model, meter, messages)
             except LimitReached as reached:
                 found = replace(found, limits=(*found.limits, reached.limit))
                 break
+            except CallFailed as error:
+                if error.fatal:
+                    raise
+                failed = error
             if answer is None:
                 meter.count_failure(document.document_id)
         if answer is None:
@@ -138,14 +152,9 @@ def _parts(passages: Sequence[Passage], room: int) -> tuple[list[list[Passage]],
 
 
 async def _answer(model: BaseChatModel, meter: Meter, messages: list[BaseMessage]) -> str | None:
-    """The text of one call; None for a failure of this document: an error, an output that is
-    empty or cut, or a tool call instead of notes."""
-    try:
-        answer = await meter.call(model, messages, stage="read")
-    except CallFailed as failed:
-        if failed.fatal:
-            raise
-        return None
+    """The text of one call; None when it cannot be used: an output that is empty or cut, or a tool
+    call instead of notes."""
+    answer = await meter.call(model, messages, stage="read")
     text = str(answer.text)
     return None if output_problem(answer) or not text.strip() else text
 

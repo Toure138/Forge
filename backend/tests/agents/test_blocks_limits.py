@@ -3,12 +3,15 @@
 
 import asyncio
 import contextlib
+import json
 import random
+import socket
 import time
 from datetime import timedelta
 from typing import Any
 
 import pytest
+from langchain_core.exceptions import ModelConnectionError, ModelRateLimitError
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
 from app.agents.blocks import limits
@@ -20,10 +23,20 @@ from app.agents.blocks.limits import (
     LimitReached,
     ModelNotPermitted,
 )
-from app.core.llm import PLATFORM_CATALOG, ModelEntry, bounded, input_bytes, reserved_micros
+from app.agents.blocks.read import read_document
+from app.core.llm import (
+    PLATFORM_CATALOG,
+    ModelEntry,
+    bounded,
+    get_chat_model,
+    input_bytes,
+    reserved_micros,
+)
 from app.services import analyses
-from tests.agents.bench import CLAUDE, GEMINI, MAX_TOKENS, Bench, forbidden, model_of
+from tests.agents.bench import CLAUDE, GEMINI, MAX_TOKENS, Bench, forbidden, model_of, planned
+from tests.conftest import settings_for_tests
 from tests.fakes.models import FakeModels
+from tests.fakes.provider_server import FakeProviderServer
 
 PRICED = [
     PLATFORM_CATALOG.require("google_genai:gemini-3.8-flash"),
@@ -135,6 +148,69 @@ async def test_reservation_holds_until_the_usage_is_known(bench: Bench) -> None:
     assert meter.calls == 3
 
 
+def broken_off(status: int) -> str:
+    """The body of an answer of Gemini that began (HTTP 200), then broke off with an error."""
+    begun = {"candidates": [{"content": {"role": "model", "parts": [{"text": "Trois"}]}}]}
+    error = {"error": {"code": status, "message": "fake", "status": "UNAVAILABLE"}}
+    return "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in (begun, error))
+
+
+@pytest.mark.parametrize(
+    ("entry", "how", "category", "released"),
+    [
+        (GEMINI, 429, "rate_limit", True),
+        (GEMINI, 503, "provider_error", True),
+        (CLAUDE, 429, "rate_limit", True),
+        (CLAUDE, 503, "provider_error", False),
+        (GEMINI, "broken off 503", "provider_error", False),
+        (GEMINI, "broken off 429", "rate_limit", False),
+        (GEMINI, "silent", "timeout", False),
+        (GEMINI, "unreachable", "connection", False),
+    ],
+    ids=lambda value: value.provider if isinstance(value, ModelEntry) else str(value),
+)
+async def test_only_a_call_refused_without_a_bill_is_released(
+    bench: Bench,
+    monkeypatch: pytest.MonkeyPatch,
+    entry: ModelEntry,
+    how: int | str,
+    category: str,
+    released: bool,
+) -> None:
+    """FR-11, decision of 2026-12-23: a request refused with HTTP 429, or with HTTP 5xx by Google,
+    is not billed: its reservation is given back, and its usage is known, nothing. Anything else
+    keeps the whole of it. With the real clients, which report an answer broken off like a
+    refusal."""
+    request_ = request()
+    whole = reserved_micros(bounded(entry, OUTPUT_TOKENS), input_bytes(request_))
+    meter = bench.meter(None, entry=entry)
+    counted = FakeModels(default=[AIMessage("Trois mois", usage_metadata=usage(300, 20))])
+    await meter.call(model_of(counted, entry), request_, stage="prepare")
+    before = meter.spent_micros
+
+    with FakeProviderServer() as server, socket.create_server(("127.0.0.1", 0)) as mute:
+        url = server.base_url
+        if how == "silent":
+            url = f"http://127.0.0.1:{mute.getsockname()[1]}"  # accepts, never answers
+            monkeypatch.setattr(limits, "CALL_TIME", timedelta(seconds=0.5))
+        elif isinstance(how, int):
+            server.respond(how, {"error": {"code": how, "message": "fake", "status": "FAKE"}})
+        elif "broken off" in how:
+            server.respond(200, broken_off(int(how[-3:])), "text/event-stream")
+        settings = settings_for_tests(anthropic_base_url=url, google_base_url=url)
+        model = get_chat_model(bounded(entry, OUTPUT_TOKENS), settings)
+        if how == "unreachable":
+            model = model_of(FakeModels(by_model={entry.id: ModelConnectionError("fake")}))
+        with pytest.raises(CallFailed) as failed:
+            await meter.call(model, request_, stage="prepare")
+
+    assert failed.value.category == category
+    assert meter.spent_micros == before + (0 if released else whole)
+    assert meter.calls == 2
+    known = (300, 20) if released else (None, None)
+    assert (meter.input_tokens, meter.output_tokens) == known
+
+
 async def test_no_connection_is_held_during_a_call(bench: Bench) -> None:
     """Plan « Meter.call », step 4: the lease is extended in a transaction of its own, over when
     the model is called."""
@@ -181,7 +257,7 @@ async def test_forbidden_model_or_stopped_analysis_is_never_called(
             await bench.meter(None).call(model, request(), stage=stage)
 
     async with bench.desk.as_person(world.carole) as db:
-        await analyses.stop(db, analysis.analysis_id, now=world.now)
+        await analyses.stop(db, analysis.analysis_id)
     for stage in ("prepare", "read", "write"):
         with pytest.raises(AnalysisStopped):
             await bench.meter(analysis).call(model, request(), stage=stage)
@@ -265,3 +341,62 @@ async def test_searches_volume_and_attempts_are_counted(bench: Bench) -> None:
         meter.count_failure(one)
     assert not meter.may_try(one)
     assert meter.may_try(other)
+
+
+async def test_pause_stays_within_the_time_left(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-11: only a provider that is saturated or unavailable is given a moment, never beyond the
+    time of the reading or of the writing."""
+    meter = bench.meter(await bench.approved())
+    for category in ("rate_limit", "provider_error", "connection"):
+        await meter.pause(CallFailed(category), "read")
+    assert bench.pauses == [limits.RETRY_PAUSE.total_seconds()] * 3
+    for other in (None, "timeout", "invalid_request", "refusal", "context_overflow"):
+        await meter.pause(CallFailed(other), "read")  # type: ignore[arg-type]
+    assert len(bench.pauses) == 3
+
+    busy = CallFailed("rate_limit")
+    bench.world.clock.advance(minutes=24, seconds=50)
+    with pytest.raises(LimitReached, match="duration"):
+        await meter.pause(busy, "read")
+    await meter.pause(busy, "write")
+    bench.world.clock.advance(minutes=5)
+    with pytest.raises(LimitReached, match="duration"):
+        await meter.pause(busy, "write")
+    assert len(bench.pauses) == 4
+
+
+@pytest.mark.parametrize("how", ["stopped", "cancelled"])
+async def test_nothing_is_called_after_a_stop_during_the_pause(bench: Bench, how: str) -> None:
+    """FR-14: stopped by its route or by the end of the stream, no second attempt follows."""
+    world = bench.world
+    document = world.indexed_document(world.contrats, ["Préavis"])
+    analysis = await bench.approved()
+    models = FakeModels(by_model={GEMINI.id: ModelRateLimitError("429")})
+    waiting = asyncio.Event()
+
+    async def sleep(seconds: float) -> None:
+        if how == "cancelled":
+            waiting.set()
+            await asyncio.sleep(seconds)
+        async with bench.desk.as_person(world.carole) as db:
+            await analyses.stop(db, analysis.analysis_id)
+
+    reading = asyncio.create_task(
+        read_document(
+            model_of(models),
+            bench.access(),
+            bench.meter(analysis, sleep=sleep),
+            planned(document, 7),
+            understanding="Préavis",
+            near=None,
+            notes_bytes=4_000,
+        )
+    )
+    if how == "cancelled":
+        await waiting.wait()
+        reading.cancel()
+    with pytest.raises(asyncio.CancelledError if how == "cancelled" else AnalysisStopped):
+        await reading
+    assert len(models.calls) == 1

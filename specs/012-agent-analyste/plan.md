@@ -163,6 +163,7 @@ Pour chaque appel, le compteur réserve :
 - Les nouvelles tentatives cachées des bibliothèques sont coupées. Un second essai est un appel comme un autre, réservé et compté.
 - Une lecture n'est lancée que si **dépense + réserve de cette lecture + réserve de la rédaction ≤ maximum**.
 - Après l'appel, l'usage réel remplace la réserve. Usage inconnu (coupure, délai dépassé) : la réserve entière reste comptée.
+- **Appel refusé** (décision de l'utilisateur, 23 décembre 2026) : rien n'est compté pour une erreur 429, chez tous les fournisseurs, ni pour une erreur 5xx de Google. Google écrit que les erreurs HTTP 4xx et 5xx ne sont [pas facturées](https://aistudio.google.com/docs/billing) (lu le 23 décembre 2026). Pour le 429 d'Anthropic et d'OpenAI, c'est une hypothèse : l'appel est refusé avant d'être traité, mais leurs pages ne parlent pas de facturation. Leurs erreurs 5xx gardent la réserve entière. Sans cette règle, deux refus sur un document pouvaient épuiser le maximum et empêcher de lire les autres (AC-6).
 - Montants en millionièmes de dollar, en entiers arrondis au-dessus.
 
 ### Maximum annoncé
@@ -193,6 +194,7 @@ Le maximum annoncé vaut donc souvent deux à trois fois la dépense probable. C
 - Le compte suppose que le fournisseur respecte la sortie maximale, réflexion comprise. Google le documente ([réflexion](https://aistudio.google.com/docs/thinking), lu le 23 décembre 2026) : la limite inclut la réflexion et coupe la réponse ; la réflexion est facturée au prix de sortie. Cette page décrit l'API Interactions ; la référence de `generateContent`, utilisée par `langchain-google-genai`, ne le précise pas. Un appel réel, avec l'accord de l'utilisateur, le confirmera.
 - `langchain-google-genai` ajoute les tokens de réflexion à la sortie (vérifié dans le paquet installé) : le compteur les voit.
 - Chez Google, une réflexion longue peut consommer toute la sortie et rendre une réponse vide, facturée. Elle est traitée comme une sortie coupée : second essai pour une lecture. Test avec un modèle factice.
+- Un 429 d'Anthropic ou d'OpenAI est supposé non facturé (voir « Garantie »).
 - La page des [prix de Google](https://aistudio.google.com/docs/pricing) lue ne mentionne aucun supplément pour une entrée longue.
 - Le compte se fie à l'usage déclaré par le fournisseur. Sa facture fait foi.
 

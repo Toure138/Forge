@@ -376,12 +376,13 @@ async def update_rules(
 RunMode = Literal["invoke", "stream"]
 # How a run ended (a refusal, decided before any run, is journaled by the route with
 # `db.record_denial`, `result: "refused"`).
-RunResult = Literal["completed", "provider_error", "agent_error", "interrupted"]
+RunResult = Literal["completed", "provider_error", "agent_error", "interrupted", "stopped"]
 RUN_OUTCOMES: Final[dict[RunResult, AuditOutcome]] = {
     "completed": "success",
     "provider_error": "error",
     "agent_error": "error",
     "interrupted": "error",  # the client went away: the run did not complete
+    "stopped": "denied",  # spec 012: rights lost, or a model no longer permitted, meanwhile
 }
 
 
@@ -455,6 +456,62 @@ def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
     return details
 
 
+@dataclass(frozen=True)
+class AnalysisRunUsage:
+    """What the usage log keeps of a run of the Analyst (spec 012, FR-24), whatever its end:
+    identifiers, counts and names of limits. The tokens are None when a call did not tell them;
+    `cost_micros` is then what stays reserved for it. Of an analysis (None for a preparation): the
+    limits reached, the documents read; and, once completed, its citations."""
+
+    stage: Literal["preparation", "analysis"]
+    knowledge_base_ids: Sequence[UUID]
+    model_calls: int
+    input_tokens: int | None
+    output_tokens: int | None
+    cost_micros: int  # of this run alone
+    limits: Sequence[str] | None = None
+    document_ids: Sequence[UUID] | None = None
+    citations: tuple[int, int] | None = None  # kept, removed
+
+
+def analysis_run_details(usage: AnalysisRunUsage) -> dict[str, AuditDetailValue]:
+    details: dict[str, AuditDetailValue] = {
+        "stage": usage.stage,
+        "knowledge_base_ids": AUDIT_ID_SEPARATOR.join(map(str, usage.knowledge_base_ids)),
+        "model_calls": usage.model_calls,
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "cost_micros": usage.cost_micros,
+    }
+    if usage.limits is not None:
+        details["limits"] = AUDIT_ID_SEPARATOR.join(usage.limits)
+    if usage.document_ids is not None:
+        details["document_ids"] = AUDIT_ID_SEPARATOR.join(map(str, usage.document_ids))
+    if usage.citations is not None:
+        details["citations_kept"], details["citations_removed"] = usage.citations
+    return details
+
+
+async def journal_run(
+    db: RequestDb,
+    *,
+    agent: str,
+    result: RunResult,
+    details: Mapping[str, AuditDetailValue],
+    now: datetime,
+) -> None:
+    """The `agent.run` entry of a run that is over, in the caller's transaction."""
+    await audit.record(
+        db,
+        action="agent.run",
+        outcome=RUN_OUTCOMES[result],
+        now=now,
+        target_type="agent",
+        target_id=agent,
+        details=details,
+    )
+
+
 async def record_run(
     engine: AsyncEngine,
     ctx: "OrgContext",
@@ -478,12 +535,4 @@ async def record_run(
     if agent_kind is not None:
         details["agent_kind"] = agent_kind
     async with organization_transaction(engine, ctx.principal, ctx.organization_id) as db:
-        await audit.record(
-            db,
-            action="agent.run",
-            outcome=RUN_OUTCOMES[result],
-            now=now,
-            target_type="agent",
-            target_id=agent,
-            details=details,
-        )
+        await journal_run(db, agent=agent, result=result, details=details, now=now)
