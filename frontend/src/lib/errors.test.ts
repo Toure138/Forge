@@ -364,6 +364,7 @@ const AGENT_CODES = [
   'agent_not_found',
   'agent_default_model_unavailable',
   'no_readable_agent_knowledge_base',
+  'too_many_agent_knowledge_bases',
   'person_not_eligible',
   'agent_already_shared',
   'share_not_found',

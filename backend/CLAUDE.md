@@ -50,7 +50,7 @@ Lis le fichier du sujet **avant** la première modification, pas après un éche
 
 ## Tests
 
-- **Jamais deux `pytest` en même temps** : ils partagent `forge_test`. La base Docker doit tourner.
+- **Jamais deux `pytest` en même temps** : ils partagent `forge_test` (sauf `tests/run_parts.py`, une base par partie). La base Docker doit tourner.
 - Aucun réseau, aucun vrai modèle : `FakeModels`, `FakeEmbedder`, `FakeReader`, faux Google. Mondes : `world`, `kb_world`, `drive_world`. Client : `client_for(app)`, jamais `TestClient(app)` nu.
 - Marqueurs `live`, `models`, `infra` : à la demande, avec l'accord de l'utilisateur.
 - **Garde vue rouge** : un test de garde doit d'abord échouer sur une mutation temporaire du code, restaurée, vérifiée par empreinte et notée au Journal de la tâche.

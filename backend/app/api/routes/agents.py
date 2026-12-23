@@ -133,7 +133,7 @@ from app.schemas.agents import (
 from app.schemas.audit import AuditDetailValue
 from app.schemas.configured_agents import ConfiguredRunRequest
 from app.schemas.models import ModelRef, UsableModels
-from app.schemas.search import MAX_SEARCH_KNOWLEDGE_BASES, SearchQuery
+from app.schemas.search import SearchQuery
 from app.services import (
     audit,
     configured_agents,
@@ -260,20 +260,6 @@ class RunAgent:
         return CONFIGURED_AGENT_NAME, self.configured.agent_id
 
 
-def max_knowledge_bases(settings: Settings) -> int:
-    """The most bases of one request (FR-46, R9): `RAG_MAX_KNOWLEDGE_BASES`, never above the bound
-    of the contract (`MAX_SEARCH_KNOWLEDGE_BASES`, the platform default)."""
-    return min(settings.rag_max_knowledge_bases, MAX_SEARCH_KNOWLEDGE_BASES)
-
-
-def knowledge_bases_required(settings: Settings) -> ApiError:
-    return ApiError(
-        422,
-        "knowledge_bases_required",
-        f"This agent needs 1 to {max_knowledge_bases(settings)} distinct knowledge bases.",
-    )
-
-
 def knowledge_bases_not_supported() -> ApiError:
     return ApiError(
         422, "knowledge_bases_not_supported", "This agent does not use knowledge bases."
@@ -321,6 +307,28 @@ class KnowledgeBaseScope:
         return PartialAccess(readable=readable, total=self.total) if readable < self.total else None
 
 
+def too_many_agent_knowledge_bases() -> ApiError:
+    """Only an agent made before the operator lowered `RAG_MAX_KNOWLEDGE_BASES`."""
+    return ApiError(
+        409,
+        "too_many_agent_knowledge_bases",
+        "This agent uses more knowledge bases than allowed. Contact its owner.",
+    )
+
+
+def _scope_refusal(
+    readable: Sequence[KbContext], settings: Settings, *, new_conversation: bool
+) -> ApiError | None:
+    """Why a person who can read `readable`, of the bases of a configured agent, cannot ask it:
+    none, or more than one request may search. As for `rag`, the limit is that of a NEW
+    conversation."""
+    if not readable:
+        return no_readable_agent_knowledge_base()
+    if new_conversation and len(readable) > knowledge_bases.max_per_request(settings):
+        return too_many_agent_knowledge_bases()
+    return None
+
+
 def _readable_scope(readable: list[KbContext], total: int) -> KnowledgeBaseScope:
     return KnowledgeBaseScope(
         [base.knowledge_base_id for base in readable],
@@ -330,14 +338,14 @@ def _readable_scope(readable: list[KbContext], total: int) -> KnowledgeBaseScope
 
 
 def _check_knowledge_base_ids(knowledge_base_ids: list[UUID] | None, settings: Settings) -> None:
-    """1 to `max_knowledge_bases` distinct bases (422 `knowledge_bases_required`), before any is
-    read."""
+    """1 to `knowledge_bases.max_per_request` distinct bases (422 `knowledge_bases_required`),
+    before any is read."""
     if (
         knowledge_base_ids is None
-        or not 1 <= len(knowledge_base_ids) <= max_knowledge_bases(settings)
+        or not 1 <= len(knowledge_base_ids) <= knowledge_bases.max_per_request(settings)
         or len(set(knowledge_base_ids)) != len(knowledge_base_ids)
     ):
-        raise knowledge_bases_required(settings)
+        raise knowledge_bases.knowledge_bases_required(settings)
 
 
 async def _knowledge_base_scope(
@@ -351,10 +359,10 @@ async def _knowledge_base_scope(
     """The bases of a request, by the agent's spec (spec 004, FR-46, FR-51, FR-54).
 
     An agent without knowledge bases refuses any (422 `knowledge_bases_not_supported`) and gets
-    None: a standard scope. The RAG agent requires 1 to `max_knowledge_bases` distinct bases (422
-    `knowledge_bases_required`, before any base is read), each readable by the user
-    (`require_readable`: the first one that is not refuses the whole request with its own answer,
-    404 as a base that does not exist or 403 `not_a_knowledge_base_member`); the scope is
+    None: a standard scope. The RAG agent requires 1 to `knowledge_bases.max_per_request`
+    distinct bases (422 `knowledge_bases_required`, before any base is read), each readable by
+    the user (`require_readable`: the first one that is not refuses the whole request with its own
+    answer, 404 as a base that does not exist or 403 `not_a_knowledge_base_member`); the scope is
     confidential when one of them is (their levels only, never any content)."""
     if not spec.uses_knowledge_bases:
         if knowledge_base_ids is not None:
@@ -497,8 +505,9 @@ async def list_configured_agent_models(
     default, else the organization's."""
     agent = await configured_agents.run_configuration(db, ctx.org, ctx.agent_id)
     readable = await knowledge_bases.readable_now(db, ctx.org, agent.knowledge_base_ids)
-    if not readable:
-        raise no_readable_agent_knowledge_base()
+    refusal = _scope_refusal(readable, settings, new_conversation=True)
+    if refusal is not None:
+        raise refusal
     rules = await model_gateway.read_rules(db)
     return _usable_models(
         rules,
@@ -854,7 +863,8 @@ async def _prepare_configured(
     records ALL the bases plugged into the agent: an access obtained later then counts. A next
     message keeps, of those, the ones still plugged in (FR-17): a base added since is for new
     conversations only. Of either, only those the person who asks can read now are searched
-    (FR-10); none -> 409, journaled, before the model is decided."""
+    (FR-10); none, or too many for a new conversation -> 409, journaled, before the model is
+    decided."""
     configuration = await configured_agents.run_configuration(db, ctx, agent_id)
     agent = RunAgent(configuration.kind, configuration)
     settings: Settings = request.app.state.settings
@@ -870,10 +880,11 @@ async def _prepare_configured(
         bases = [base for base in recorded if base in bases]
         history = await conversations.history(db, thread_id, settings.rag_history_turns)
     readable = await knowledge_bases.readable_now(db, ctx, bases)
-    if not readable:
+    refusal = _scope_refusal(readable, settings, new_conversation=thread_id is None)
+    if refusal is not None:
         await _refuse_run(
             db,
-            no_readable_agent_knowledge_base(),
+            refusal,
             conversation_model_id or body.model_id,
             request.app.state.catalog,
             clock,

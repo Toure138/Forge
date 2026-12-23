@@ -92,6 +92,15 @@ describe('actions agent.*', () => {
       [`Personne concernée : ${ALICE}`, 'Portée : une personne', 'Motif : changement de rôle'],
     ],
     [
+      'agent.unshared',
+      { scope: 'person', user_id: ALICE, reason: 'became_owner' },
+      [
+        `Personne concernée : ${ALICE}`,
+        'Portée : une personne',
+        "Motif : devenue propriétaire de l'agent",
+      ],
+    ],
+    [
       'agent.owner_changed',
       { from_user_id: EVE, user_id: ALICE },
       [`Ancien propriétaire : ${EVE}`, `Nouveau propriétaire : ${ALICE}`],
@@ -138,6 +147,7 @@ describe('actions agent.*', () => {
   it.each([
     ['agent_default_model_unavailable', "modèle par défaut de l'agent indisponible"],
     ['no_readable_agent_knowledge_base', "aucune base de l'agent accessible à la personne"],
+    ['too_many_agent_knowledge_bases', "trop de bases branchées sur l'agent"],
   ])("refus d'exécution : %s", (reason, label) => {
     const lines = detailLines(
       about('agent.run', {

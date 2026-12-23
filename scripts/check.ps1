@@ -1,5 +1,8 @@
 # Runs every quality gate. Exit code != 0 if anything fails.
 # Usage (from repo root):  .\scripts\check.ps1   or   powershell -File scripts/check.ps1
+#   -OneByOne  run the backend tests one after the other, on forge_test only: slower, but with less
+#              memory. Without it, they run in three parts at the same time (tests/run_parts.py).
+param([switch]$OneByOne)
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 $failed = @()
@@ -33,7 +36,9 @@ Invoke-Step 'infra: evaluation database' '.' {
         Write-Host 'The evaluation database script (infra/postgres/initdb/30-evaluations.sql) failed: see the output above.' -ForegroundColor Red
     }
 }
-Invoke-Step 'backend: pytest'      'backend' { uv run pytest }
+Invoke-Step 'backend: pytest'      'backend' {
+    if ($OneByOne) { uv run pytest } else { uv run python -m tests.run_parts }
+}
 Invoke-Step 'frontend: lint'       'frontend' { pnpm lint }
 Invoke-Step 'frontend: typecheck'  'frontend' { pnpm typecheck }
 Invoke-Step 'frontend: test'       'frontend' { pnpm test }

@@ -14,7 +14,7 @@ export const ROUND_BUTTON =
   'grid size-11 shrink-0 cursor-pointer place-items-center rounded-full bg-control hover:bg-control-hover'
 
 export const FIELD =
-  'w-full min-w-0 rounded-md border border-edge bg-field px-3.5 py-2.5 focus-visible:-outline-offset-1'
+  'w-full min-w-0 rounded-md border border-edge bg-field px-3.5 py-2.5 focus-visible:-outline-offset-1 disabled:text-muted'
 
 export const FIELD_LABEL = 'mb-1.5 flex items-baseline justify-between gap-3 font-semibold'
 

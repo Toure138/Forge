@@ -72,6 +72,7 @@ from app.core.errors import ApiError
 from app.core.security_log import security_event
 from app.db import tables
 from app.db.context import RequestDb
+from app.schemas.search import MAX_SEARCH_KNOWLEDGE_BASES
 from app.services import audit, drive_suspensions
 
 
@@ -231,6 +232,21 @@ async def refuse_known_non_member(
 
 
 CONFIDENTIAL_LEVEL: Final = "confidential"
+
+
+def max_per_request(settings: Settings) -> int:
+    """The most bases of one request (FR-46, R9), a configured agent's included:
+    `RAG_MAX_KNOWLEDGE_BASES`, never above the bound of the contract
+    (`MAX_SEARCH_KNOWLEDGE_BASES`, the platform default)."""
+    return min(settings.rag_max_knowledge_bases, MAX_SEARCH_KNOWLEDGE_BASES)
+
+
+def knowledge_bases_required(settings: Settings) -> ApiError:
+    return ApiError(
+        422,
+        "knowledge_bases_required",
+        f"This agent needs 1 to {max_per_request(settings)} distinct knowledge bases.",
+    )
 
 
 def readable_levels(bases: Sequence[KbContext]) -> frozenset[str]:

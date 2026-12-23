@@ -3,7 +3,7 @@
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.errors import ApiError, add_error_handlers
 from app.schemas.errors import ErrorBody, ExistingDocument
@@ -13,6 +13,14 @@ EXISTING_ID = "1a2b3c4d-0000-4000-8000-000000000000"
 
 class Payload(BaseModel):
     name: str
+
+
+class StrictPayload(BaseModel):
+    """Like the bodies of the application: each text is bounded, no other field is accepted."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
 
 
 def minimal_app() -> FastAPI:
@@ -45,6 +53,10 @@ def minimal_app() -> FastAPI:
 
     @app.post("/echo")
     async def echo(payload: Payload) -> Payload:
+        return payload
+
+    @app.post("/strict")
+    async def strict(payload: StrictPayload) -> StrictPayload:
         return payload
 
     return app
@@ -94,6 +106,20 @@ def test_validation_errors_keep_fastapi_format() -> None:
     assert set(body) == {"detail"}
     assert body["detail"][0]["loc"] == ["body", "name"]
     assert body["detail"][0]["type"] == "missing"
+
+
+@pytest.mark.parametrize(
+    "content", [b'{"name": "\\ud800"}', b'{"name": "x", "\\ud800": 1}'], ids=["value", "field"]
+)
+def test_invalid_unicode_is_a_validation_error(content: bytes) -> None:
+    """Half a surrogate pair, in a value or in the name of a field, cannot be written in UTF-8: it
+    answered 500. It is refused as any invalid value is, and what was sent is not sent back."""
+    client = TestClient(minimal_app(), raise_server_exceptions=False)
+    res = client.post("/strict", content=content, headers={"content-type": "application/json"})
+    assert res.status_code == 422
+    (error,) = res.json()["detail"]
+    assert error["type"] == "string_unicode"
+    assert set(error) == {"loc", "msg", "type"}
 
 
 # --- spec 006 (T003, plan « Codes d'erreur nouveaux »): `reason` and `retry_after_seconds` ---

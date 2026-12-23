@@ -507,7 +507,79 @@ def test_share_during_departure(
     assert world.agent_row(agent)["shares"] == set()  # type: ignore[index]
 
 
+def test_operator_limit_of_bases_applies(kb_world: World) -> None:
+    """`RAG_MAX_KNOWLEDGE_BASES`, below the bound of the contract, limits an agent as it limits a
+    request to `rag`: neither created nor extended above it (422, nothing written). An agent made
+    before the limit was lowered can still be renamed, and lose bases one at a time."""
+    world = kb_world
+    carole_owns = {world.carole: "owner"}
+    bases = [
+        world.contrats,
+        *(world.kb(f"Base {i}", world.acme, members=carole_owns) for i in range(3)),
+    ]
+    old = world.agent(world.carole, bases)
+    small = world.agent(world.carole, bases[:2], name="Petit")
+    carole = world.client_as(world.carole, world.acme, settings={"rag_max_knowledge_bases": 2})
+    refusal = {
+        "code": "knowledge_bases_required",
+        "message": "This agent needs 1 to 2 distinct knowledge bases.",
+    }
+    before = world.audit(world.acme)
+
+    def plug(agent: Agent, *wanted: KnowledgeBase, **fields: Any) -> httpx.Response:
+        given = {"knowledge_base_ids": [str(base.id) for base in wanted], **fields}
+        return carole.patch(f"{AGENTS}/{agent.id}", json=given)
+
+    for refused in (
+        carole.post(AGENTS, json=body(*bases[:3])),
+        plug(small, *bases[:3], name="Grand"),
+        plug(old, *bases[:2], world.kb("Autre", world.acme, members=carole_owns)),
+    ):
+        assert (refused.status_code, refused.json()) == (422, refusal)
+    assert entries_since(world, before) == []
+    assert {row["name"] for row in agent_rows(world)} == {old.name, "Petit"}
+
+    assert carole.post(AGENTS, json=body(*bases[:2])).status_code == 201
+    assert carole.patch(f"{AGENTS}/{old.id}", json={"name": "Ancien"}).status_code == 200
+    assert plug(old, *bases[:3]).status_code == 200
+
+
 # --- administration (T008) ---
+
+
+def test_new_owner_loses_the_share_they_had(kb_world: World) -> None:
+    """The share by name of the person designated as owner ends with the designation, audited: the
+    agent is not said to be shared, and they keep nothing if it changes hands again. The shares of
+    the others stay."""
+    world = kb_world
+    agent = world.agent(world.alice, [world.contrats], shared_with=[world.eve])
+    paie = world.agent(
+        world.alice, [world.contrats], name="Paie", shared_with=[world.eve, world.dave]
+    )
+    bob, eve = (world.client_as(person, world.acme) for person in (world.bob, world.eve))
+    before = world.audit(world.acme)
+
+    def designate(target: Agent, person: Person) -> dict[str, Any]:
+        path = f"{AGENTS}/{target.id}/owner"
+        answer = bob.put(path, json={"user_id": str(person.id)})
+        assert answer.status_code == 200
+        item: dict[str, Any] = answer.json()
+        return item
+
+    assert designate(agent, world.eve)["scope"] == "private"
+    assert eve.get(f"{AGENTS}/{agent.id}").json()["shares"] == []
+    assert designate(paie, world.eve)["scope"] == "people"
+    assert world.agent_row(paie)["shares"] == {world.dave.id}  # type: ignore[index]
+    taken = [e for e in entries_since(world, before) if e[1] == "agent.unshared"]
+    details = {"scope": "person", "user_id": str(world.eve.id), "reason": "became_owner"}
+    assert taken == [
+        (world.bob.id, "agent.unshared", "success", str(target.id), details)
+        for target in (agent, paie)
+    ]
+
+    designate(agent, world.carole)
+    assert eve.get(f"{AGENTS}/{agent.id}").status_code == 404
+    assert str(agent.id) not in {found["id"] for found in eve.get(AGENTS).json()}
 
 
 def test_administrator_manages_without_reading(kb_world: World) -> None:

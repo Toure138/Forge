@@ -226,8 +226,10 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   // Spec 009: refusals of a run of a configured agent, then why a share received was removed.
   agent_default_model_unavailable: "modèle par défaut de l'agent indisponible",
   no_readable_agent_knowledge_base: "aucune base de l'agent accessible à la personne",
+  too_many_agent_knowledge_bases: "trop de bases branchées sur l'agent",
   left_organization: "départ de l'organisation",
   role_changed: 'changement de rôle',
+  became_owner: "devenue propriétaire de l'agent",
 }
 
 const MODE_LABELS: Readonly<Record<string, string>> = {

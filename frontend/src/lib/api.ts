@@ -1389,7 +1389,8 @@ export function unshareConfiguredAgent(
 /**
  * The models usable for a NEW conversation with this agent, for the bases I can read now. A null
  * `default_model_id`: the default cannot be used, and no other model takes its place (FR-13). 409
- * `no_readable_agent_knowledge_base`.
+ * `no_readable_agent_knowledge_base`, or `too_many_agent_knowledge_bases` (the operator lowered the
+ * limit after the agent was made).
  */
 export function listConfiguredAgentModels(orgId: string, agentId: string): Promise<UsableModels> {
   return requestJson(`/configured-agents/${id(agentId)}/models`, { orgId })
@@ -1401,8 +1402,9 @@ export type ConfiguredStreamOptions = Pick<StreamOptions, 'threadId' | 'modelId'
 /**
  * A message to a configured agent, with the events of the RAG agent (`streamAgent`). Refused before
  * the stream opens: 404 `agent_not_found` (no longer shared, deleted...) or
- * `conversation_not_found`, 409 `no_readable_agent_knowledge_base`, 409
- * `agent_default_model_unavailable`, and the refusals of a model.
+ * `conversation_not_found`, 409 `no_readable_agent_knowledge_base`,
+ * `too_many_agent_knowledge_bases` (a new conversation only) or `agent_default_model_unavailable`,
+ * and the refusals of a model.
  */
 export function streamConfiguredAgent(
   orgId: string,

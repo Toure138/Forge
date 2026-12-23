@@ -317,7 +317,7 @@ Cible `agent`, identifiant = UUID. Aucun nom, description, instruction ni questi
 |---|---|
 | `agent.created` | `agent_kind`, `knowledge_base_ids` |
 | `agent.updated` | `fields` : noms des champs changés |
-| `agent.shared`, `agent.unshared` | `scope` (`person`, `organization`), `user_id` ; `reason` si le partage est perdu par un départ ou un passage en Invité |
+| `agent.shared`, `agent.unshared` | `scope` (`person`, `organization`), `user_id` ; `reason` si le partage est perdu par un départ, un passage en Invité ou la désignation comme propriétaire (`became_owner`, corrigé après la revue) |
 | `agent.owner_changed` | `from_user_id`, `user_id` |
 | `agent.admin_access` | `user_id` : un administrateur s'est désigné lui-même |
 | `agent.ownerless` | `user_id` |

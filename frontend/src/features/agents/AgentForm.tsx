@@ -78,6 +78,7 @@ interface Failure {
 const FIELD_OF_CODE: Readonly<Record<string, Failure['field']>> = {
   knowledge_base_not_found: 'bases',
   not_a_knowledge_base_member: 'bases',
+  knowledge_bases_required: 'bases', // more than the operator allows
   model_not_allowed: 'model',
 }
 
@@ -284,38 +285,41 @@ export function AgentForm({ orgId, agent, ownerName, onChanged, onClose }: Props
               if (index < steps.length - 1) goTo(steps[index + 1])
             }}
           >
-            {step === 'presentation' && (
-              <Presentation
-                draft={draft}
-                onEdit={edit}
-                nameRef={nameRef}
-                error={error('name')}
-                invalid={failure?.field === 'name'}
-              />
-            )}
-            {step === 'bases' && (
-              <div className="space-y-8">
-                <div>
-                  <KnowledgeBasePicker
-                    purpose="agent"
-                    state={bases.state}
-                    selected={draft.knowledgeBaseIds}
-                    unreadable={unreadable}
-                    onChange={(knowledgeBaseIds) => edit({ knowledgeBaseIds })}
-                  />
-                  {error('bases')}
+            {/* What is typed while saving would be replaced by the answer. */}
+            <fieldset disabled={busy} className="min-w-0">
+              {step === 'presentation' && (
+                <Presentation
+                  draft={draft}
+                  onEdit={edit}
+                  nameRef={nameRef}
+                  error={error('name')}
+                  invalid={failure?.field === 'name'}
+                />
+              )}
+              {step === 'bases' && (
+                <div className="space-y-8">
+                  <div>
+                    <KnowledgeBasePicker
+                      purpose="agent"
+                      state={bases.state}
+                      selected={draft.knowledgeBaseIds}
+                      unreadable={unreadable}
+                      onChange={(knowledgeBaseIds) => edit({ knowledgeBaseIds })}
+                    />
+                    {error('bases')}
+                  </div>
+                  <div>
+                    <DefaultModelField
+                      state={usable}
+                      value={draft.defaultModelId}
+                      onChange={(defaultModelId) => edit({ defaultModelId })}
+                    />
+                    {error('model')}
+                  </div>
                 </div>
-                <div>
-                  <DefaultModelField
-                    state={usable}
-                    value={draft.defaultModelId}
-                    onChange={(defaultModelId) => edit({ defaultModelId })}
-                  />
-                  {error('model')}
-                </div>
-              </div>
-            )}
-            {step === 'instructions' && <Instructions draft={draft} onEdit={edit} />}
+              )}
+              {step === 'instructions' && <Instructions draft={draft} onEdit={edit} />}
+            </fieldset>
             {step !== 'sharing' && (
               <StepButtons
                 onPrevious={index === 0 ? null : () => goTo(steps[index - 1])}
