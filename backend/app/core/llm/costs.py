@@ -118,6 +118,12 @@ def stopped_by_maximum(message: AIMessage) -> bool:
     )
 
 
+def told_its_end(metadata: Mapping[str, Any]) -> bool:
+    """Whether the provider says, in the metadata of a message, why its output ended. A stream that
+    stops without saying it was cut: the usage it told so far is not the whole one."""
+    return any(bool(metadata.get(key)) for key in _REASON_KEYS)
+
+
 def _price(entry: ModelEntry) -> ModelCost:
     if entry.cost is None:
         raise ValueError(f"Model {entry.id!r} has no known price: its cost cannot be bounded.")

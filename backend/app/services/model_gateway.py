@@ -10,8 +10,9 @@ base of the run is confidential, a flag computed by the route from the levels of
 alone), a model is usable only if it is also permitted for confidential bases. The flag is one
 more parameter of the same decision: the rule stays in one place, and no content reaches it.
 
-Spec 012 (FR-18): an agent whose maximum cost is announced requires a model of known price
-(`requires_known_price`, from its spec): a model without a price is then unusable.
+Spec 013 (FR-8): a paid model whose price is not known is unusable for every agent: what a call
+could cost cannot be bounded. Spec 012 (FR-18): an agent whose maximum cost is announced also
+leaves out the models hosted by the platform (`requires_known_price`, from its spec).
 
 The invariants of FR-10 (1 to 50 distinct allowed models, the default among them) and of spec
 004 FR-53 (the permitted models distinct and among the allowed ones) are checked three times: by
@@ -139,13 +140,13 @@ def _usable(
     requires_known_price: bool,
 ) -> ModelEntry | None:
     """The entry of `model_id` if it is usable (FR-16, FR-20): allowed by the active organization,
-    in the catalog, available, with every capability the agent requires and, when the agent
-    requires it, a known price (spec 012, FR-18: neither `unconfirmed` nor `platform`). None
+    in the catalog, available, with every capability the agent requires and a known price, unless
+    the platform hosts it and the agent does not require one (`requires_known_price`). None
     otherwise (an id absent from the catalog included)."""
     if model_id not in rules.allowed_model_ids or not _is_available(model_id, catalog, settings):
         return None
     entry = catalog.require(model_id)
-    if requires_known_price and entry.cost is None:
+    if entry.cost is None and (requires_known_price or entry.pricing != "platform"):
         return None
     return entry if required <= entry.capabilities else None
 

@@ -68,7 +68,22 @@ TEST_CATALOG: Final[Catalog] = Catalog(
             capabilities=frozenset({"tools", "streaming", "reasoning"}),
             context_window=400_000,
             max_output_tokens=128_000,
-            pricing="unconfirmed",  # « prix non communiqué » (FR-1 amended, review M1)
+            pricing="per_token",
+            cost=_COST,
+            data_destination="openai",
+            refused_settings=frozenset({"temperature"}),
+            reasoning="medium",
+        ),
+        ModelEntry(
+            id="openai:gpt-unpriced-test",
+            provider="openai",
+            model_name="gpt-unpriced-test",
+            display_name="GPT sans prix (test)",
+            description="Modèle OpenAI de test, au prix non communiqué.",
+            capabilities=frozenset({"tools", "streaming", "reasoning"}),
+            context_window=400_000,
+            max_output_tokens=128_000,
+            pricing="unconfirmed",  # « prix non communiqué »: never usable (spec 013, FR-8)
             cost=None,
             data_destination="openai",
             refused_settings=frozenset({"temperature"}),

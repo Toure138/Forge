@@ -76,7 +76,7 @@ La spec 004 est terminée (`done`, revue approuvée le 2026-12-11) : vérificati
 | `backend/app/agents/<nom>/` | `assistant/` : `graph.py`, `prompts.py`, `tools.py` ; `rag/` : `graph.py`, `prompts.py`, `queries.py` (texte d'une recherche, *008*), `citations.py`, `context.py` ; `analyst/` (*012*) : `graph.py`, `prompts.py`, `context.py` |
 | `backend/app/agents/blocks/` | *012* : les parties de l'Analyste, réutilisables par les workflows (ADR-0013) : chercher (`search.py`), lire (`read.py`), rédiger et vérifier (`write.py`), limites et coût (`limits.py`), consignes (`prompts.py`). « Faire valider » est `services/analyses.py` |
 | `backend/app/api/analysis_runs.py`, `api/events.py` | *012* : flux de préparation et d'analyse, fin de chaque exécution ; forme commune des événements SSE |
-| `backend/app/agents/registry.py` | liste des agents exposés par l'API (`AgentSpec` : capacités, `uses_knowledge_bases`, `persistence`, plafond de sortie, prix connu exigé et accord exigé, *012*) ; un modèle par couple (modèle, plafond) et un graphe compilé par couple (agent, modèle), toujours sans checkpointer |
+| `backend/app/agents/registry.py` | liste des agents exposés par l'API (`AgentSpec` : capacités, `uses_knowledge_bases`, `persistence`, plafond de sortie, prix connu exigé et accord exigé, *012*) ; un client de fournisseur par couple (modèle, plafond), jamais donné seul : chaque exécution reçoit un graphe compilé pour elle, sur un `MeteredModel` qui porte le compte de la personne (*013*, ADR-0015), toujours sans checkpointer |
 | `backend/app/agents/checkpoints.py` | `conversation_checkpointer` : `AsyncPostgresSaver` sur une connexion dédiée à une exécution d'`assistant` |
 | `backend/app/agents/studio.py` | points d'entrée pour LangGraph Studio (`langgraph.json` : `assistant`, `rag`, `analyst`) |
 | `backend/app/api/routes/` | routes FastAPI, montées sous `/api` |
@@ -352,7 +352,7 @@ Une conversation appartient à un utilisateur dans une organisation (table `conv
 ## Ajouter un agent (socle actuel)
 
 1. Créer `backend/app/agents/<nom>/` avec `graph.py` et `prompts.py` (copier `assistant/` pour un agent à outils, `rag/` pour un graphe fixe). `graph.py` expose `NAME`, `DESCRIPTION`, `REQUIRED_CAPABILITIES` (ce qu'un modèle doit savoir faire : `{"tools"}` pour `assistant`, rien pour `rag`) et `build(model, checkpointer)`.
-2. L'enregistrer dans `AGENTS` (`registry.py`) avec `uses_knowledge_bases` et `persistence` (`checkpointer` ou `messages`) et, si besoin, `max_output_tokens`, `requires_known_price` et `requires_approval`, et dans `studio.py` et `langgraph.json`.
+2. L'enregistrer dans `AGENTS` (`registry.py`) avec `uses_knowledge_bases` et `persistence` (`checkpointer` ou `messages`), `max_output_tokens` et, si besoin, `requires_known_price` et `requires_approval`, et dans `studio.py` et `langgraph.json`.
 3. Écrire les tests : outils (purs) et API avec `member_client(*replies)` (un Membre authentifié, faux modèles) ou `world.client_as(..., models=FakeModels(...))`.
 4. Il apparaît automatiquement dans le sélecteur du frontend, pour les rôles qui ont `agents:use`, avec les modèles utilisables pour lui.
 

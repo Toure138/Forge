@@ -40,7 +40,7 @@ def test_amount_bounds() -> None:
 
 
 def test_refusal_tells_no_amount_of_others() -> None:
-    """FR-17, FR-20: what is left is only told for the person's own limit, whoever calls; her own
+    """FR-17, FR-20: what is left is only told for the person's own limit, whoever calls; their own
     view says nothing of the organization."""
     fields: dict[str, Any] = {"renews_on": date(2027, 1, 1), "free_model_available": False}
     mine = SpendingRefusal(limit="person", needed_usd=0.7, available_usd=0.2, **fields)

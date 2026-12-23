@@ -13,6 +13,9 @@ Order, over the exception and its `__cause__` / `__context__` chain (bounded dep
    without importing `httpx2`. A native exception alone (a tool of the agent that fails on the
    network, an internal deadline) is an agent error.
 
+A `SpendingError` (spec 013) is a `ModelError` too, so that nobody tries the call again, but it is
+no failure of the provider, which was not called: it is recognized before the rest, None.
+
 Only types and the HTTP status are read, never the text of an exception: it may hold a key.
 """
 
@@ -84,10 +87,18 @@ _OLLAMA_STATUS: Final[dict[int, ProviderErrorCategory]] = {
 }
 
 
+class SpendingError(ModelError):
+    """The call did not take place: a spending limit is reached, or the account cannot be used
+    (`app/services/spending.py`). `is_retryable` stays False: `SummarizationMiddleware` tries again
+    whatever is not a `ModelError` that says so."""
+
+
 def classify_provider_error(exc: BaseException) -> ProviderErrorCategory | None:
     """Category of a provider failure, or None for any other exception (an agent error)."""
     chain = list(_chain(exc))
     for item in chain:
+        if isinstance(item, SpendingError):
+            return None
         if isinstance(item, ModelError):
             return _model_error_category(item)
     for item in chain:

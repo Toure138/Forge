@@ -31,8 +31,11 @@ from alembic.config import Config as AlembicConfig
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from langchain_core.language_models import LanguageModelInput
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
+from langchain_core.runnables import Runnable
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from psycopg import sql
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
@@ -369,8 +372,10 @@ class FakeToolModel(GenericFakeChatModel):
     that fails, or that probes the pool), given to `create_app` as `lambda _entry: model`. For
     scripted replies, use `fake_models(*replies)` / `FakeModels`."""
 
-    def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> "FakeToolModel":
-        return self
+    def bind_tools(
+        self, tools: Sequence[Any], **kwargs: Any
+    ) -> Runnable[LanguageModelInput, AIMessage]:
+        return self.bind(tools=[convert_to_openai_tool(tool) for tool in tools])
 
 
 # The local model's URL in tests: on the loopback (nothing listens there; no test reaches it).

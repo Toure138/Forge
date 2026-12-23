@@ -42,7 +42,13 @@ from app.agents.blocks.limits import (
     ModelNotPermitted,
 )
 from app.agents.blocks.write import AccessLost
-from app.api.events import AGENT_ERROR_MESSAGE, MODEL_UNAVAILABLE_MESSAGE, model_ref, sse
+from app.api.events import (
+    AGENT_ERROR_MESSAGE,
+    MODEL_UNAVAILABLE_MESSAGE,
+    model_ref,
+    run_account,
+    sse,
+)
 from app.core.authz import OrgContext
 from app.core.llm import ModelEntry, ProviderErrorCategory
 from app.db.context import RequestDb, organization_transaction
@@ -188,7 +194,9 @@ class _Stream(ABC):
             yield sse("notice", {"code": "drive_may_be_missing"})
         try:
             output: dict[str, Any] = {}
-            graph = run.state.registry.get(analyses.AGENT_NAME, run.entry)
+            graph = run.state.registry.get(
+                analyses.AGENT_NAME, run.entry, run_account(run.state, run.ctx)
+            )
             # Never the mode `messages`: it would show the notes and the draft.
             chunks = graph.astream({}, context=self._context(), stream_mode=["custom", "values"])
             async with aclosing(chunks):

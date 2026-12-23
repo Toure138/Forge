@@ -113,7 +113,13 @@ from app.agents.registry import AgentRegistry, AgentSpec
 from app.api import analysis_runs
 from app.api.analysis_runs import AnalystRun
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
-from app.api.events import AGENT_ERROR_MESSAGE, MODEL_UNAVAILABLE_MESSAGE, model_ref, sse
+from app.api.events import (
+    AGENT_ERROR_MESSAGE,
+    MODEL_UNAVAILABLE_MESSAGE,
+    model_ref,
+    run_account,
+    sse,
+)
 from app.api.routes.models import catalog_model
 from app.core.authz import (
     AgentContext,
@@ -1257,12 +1263,13 @@ async def _fail_invoke(
 async def _graph_for_run(
     request: Request, ctx: OrgContext, name: str, entry: ModelEntry
 ) -> AsyncIterator[Any]:
-    """The graph of (agent, model) for one run. With a `checkpointer` memory (`assistant`), a copy
-    of it with the run's own checkpointer: a dedicated connection, set on the run's user and
-    organization, closed when the block ends, whatever the end (`conversation_checkpointer`).
+    """The graph of (agent, model) for one run, its calls paid by the person who asks. With a
+    `checkpointer` memory (`assistant`), a copy of it with the run's own checkpointer: a dedicated
+    connection, set on the run's user and organization, closed when the block ends, whatever the
+    end (`conversation_checkpointer`).
     Entered inside the error handling: a graph that cannot be built, or a database that refuses
     the connection, is an agent error like any other."""
-    graph = _registry(request).get(name, entry)
+    graph = _registry(request).get(name, entry, run_account(request.app.state, ctx))
     spec = _agent_spec(request, name)
     if spec.persistence != "checkpointer":
         yield graph
@@ -1355,7 +1362,7 @@ async def _invoke_rag(
     exchange is appended to the conversation's memory, without any passage text, in a short
     transaction; then the usage log entry (FR-67). The answer is the verified one."""
     try:
-        graph = _registry(request).get(agent.name, run.entry)
+        graph = _registry(request).get(agent.name, run.entry, run_account(request.app.state, ctx))
         state = await graph.ainvoke(
             _rag_input(rag), config=run.config, context=_rag_context(request, ctx, rag, run.entry)
         )
@@ -1554,7 +1561,9 @@ async def _rag_events(
         if rag.drive is not None and rag.drive.notice is not None:
             yield sse("notice", {"code": "drive_excluded", "reason": rag.drive.notice})
         try:
-            graph = _registry(request).get(agent.name, run.entry)
+            graph = _registry(request).get(
+                agent.name, run.entry, run_account(request.app.state, ctx)
+            )
             state: dict[str, Any] = {}
             async for stream_mode, chunk in graph.astream(
                 _rag_input(rag),

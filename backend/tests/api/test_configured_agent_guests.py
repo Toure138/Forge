@@ -156,7 +156,12 @@ def test_guest_reader_is_refused_everywhere_else(drive_world: World) -> None:
     dave = world.client_as(world.dave, world.acme)
     before = world.audit(world.acme)
     tables = ("knowledge_bases", "knowledge_base_members", "documents", "drive_mounts")
-    state = [world.query(world.acme, f"SELECT * FROM {table}") for table in tables]
+
+    def rows() -> list[list[str]]:
+        """Sorted: without ORDER BY, the database promises no order between two reads."""
+        return [sorted(map(repr, world.query(world.acme, f"SELECT * FROM {t}"))) for t in tables]
+
+    state = rows()
 
     routes = {route.name or "": route for route in api_routes()}
     held = permissions_for(Role.GUEST) | USER_PERMISSIONS
@@ -186,7 +191,7 @@ def test_guest_reader_is_refused_everywhere_else(drive_world: World) -> None:
         ("permission.denied", world.dave.id)
     }
     assert len(denials) == len(swept) - 2
-    assert [world.query(world.acme, f"SELECT * FROM {table}") for table in tables] == state
+    assert rows() == state
 
 
 # --- T018: what is open to a Guest ---

@@ -32,8 +32,9 @@ from app.services.search import Passage
 from tests.agents import make_passage
 from tests.fakes.catalog import TEST_CATALOG
 from tests.fakes.models import FakeEntryModel
+from tests.fakes.spending import FakeAccount
 
-USABLE = [entry for entry in TEST_CATALOG.entries if not entry.retired]
+USABLE = [e for e in TEST_CATALOG.entries if not e.retired and (e.cost or e.pricing == "platform")]
 CLAUDE = TEST_CATALOG.require("anthropic:claude-opus-5-5")
 
 
@@ -128,7 +129,7 @@ def _ref(passage: Passage) -> str:
 
 
 def _graph(models: RecordingModels, entry: ModelEntry = CLAUDE) -> Any:
-    return AgentRegistry(models).get("rag", entry)
+    return AgentRegistry(models).get("rag", entry, FakeAccount())
 
 
 def _input(question: str = "Quel est le préavis ?") -> dict[str, Any]:

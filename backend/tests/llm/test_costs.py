@@ -224,7 +224,7 @@ def test_amounts_are_whole_and_rounded_up() -> None:
     assert reserved_micros(cheap, 1) == 201  # 200.1 + 0.4 = 200.5
     assert spent_micros(cheap, _usage(1, 1)) == 1  # 0.5
     assert spent_micros(cheap, _usage(6, 1)) == 1  # exactly 1, in decimal (not 1.0000000000000002)
-    for unpriced in ("openai:gpt-test", "ollama:local-test"):
+    for unpriced in ("openai:gpt-unpriced-test", "ollama:local-test"):
         with pytest.raises(ValueError, match="no known price"):
             reserved_micros(TEST_CATALOG.require(unpriced), 1)
 

@@ -16,22 +16,26 @@ limit reached (`SpendingRefused`).
 
 import logging
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Final, Self
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.auth.dependencies import Principal
 from app.core.authz import Role, spending_limit_for
+from app.core.clock import Clock
 from app.core.config import Settings
+from app.core.llm.errors import SpendingError
 from app.db import tables
-from app.db.context import RequestDb
+from app.db.context import RequestDb, organization_transaction
 from app.schemas.spending import SpendingLimit
 
 logger = logging.getLogger("forge.agents")
@@ -50,9 +54,9 @@ _reservations = tables.spending_reservations
 _COUNT_PLATFORM = text("SELECT app_count_platform_spending(:month, :delta, :cap)")
 
 
-class SpendingRefused(Exception):
+class SpendingRefused(SpendingError):
     """A limit does not leave enough for the call: which one, and when it renews (FR-11).
-    `available_micros`: what is left to the person, for her own limit only (FR-17, FR-20)."""
+    `available_micros`: what is left to the person, for their own limit only (FR-17, FR-20)."""
 
     def __init__(
         self, limit: SpendingLimit, renews_on: date, available_micros: int | None = None
@@ -63,7 +67,7 @@ class SpendingRefused(Exception):
         self.available_micros = available_micros
 
 
-class SpendingUnavailable(Exception):
+class SpendingUnavailable(SpendingError):
     """The account cannot be read or cannot cover the call: the call must not take place."""
 
 
@@ -109,8 +113,9 @@ def applied_limits(
     particular_micros: int | None,
     organization_cap_micros: int,
 ) -> AppliedLimits:
-    """The person: her particular limit (FR-4; 0 is one: free models only), otherwise the one of
-    her role. The organization: its own limit or the operator's cap, whichever is lower (FR-5)."""
+    """The person: their particular limit (FR-4; 0 is one: free models only), otherwise the one
+    of their role. The organization: its own limit or the operator's cap, whichever is lower
+    (FR-5)."""
     of_role = {"member": limits.member_micros, "guest": limits.guest_micros}
     return AppliedLimits(
         person_micros=(
@@ -258,6 +263,129 @@ async def settle(db: RequestDb, reservation_id: UUID, spent_micros: int, *, now:
     return True
 
 
+# --- the accounts of a run: what a `MeteredModel` asks (`app.core.llm.Account`) ---
+
+
+@dataclass(frozen=True)
+class Opening:
+    """The reservation of one call, made in the transaction that opens the run, so that a refusal
+    leaves nothing behind. `answer`: kept for the call marked as the answer; otherwise the first
+    call takes it."""
+
+    reservation_id: UUID
+    amount_micros: int
+    answer: bool
+
+
+class _RunCosts:
+    """What the calls of a run count for: their real cost once settled, their whole reservation
+    until then."""
+
+    def __init__(self) -> None:
+        self._counted: dict[UUID, int] = {}
+
+    @property
+    def spent_micros(self) -> int:
+        """The total of the run, for the usage log: what its account went up by."""
+        return sum(self._counted.values())
+
+
+class RunAccount(_RunCosts):
+    """The ordinary account: each call sets its own cost aside, for `principal` in the
+    organization, in a short transaction of its own. No connection is held in between."""
+
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        principal: Principal,
+        organization_id: UUID,
+        *,
+        caps: Caps,
+        clock: Clock,
+        opening: Opening | None = None,
+    ) -> None:
+        super().__init__()
+        self._engine, self._principal, self._organization_id = engine, principal, organization_id
+        self._caps, self._clock = caps, clock
+        self._opening = opening  # None as soon as it is used or given back
+        if opening is not None:
+            self._counted[opening.reservation_id] = opening.amount_micros
+
+    async def reserve(self, amount_micros: int, *, answer: bool) -> UUID:
+        opening = self._opening
+        if opening is not None and (answer or not opening.answer):
+            self._opening = None  # before any wait: two calls at the same time never share it
+            if amount_micros <= opening.amount_micros:
+                return opening.reservation_id
+            await self.settle(opening.reservation_id, 0)
+        reservation_id = uuid4()
+        with _unavailable_on_error():
+            async with self._transaction() as db:
+                await reserve(
+                    db,
+                    reservation_id,
+                    amount_micros,
+                    caps=self._caps,
+                    now=self._clock.now(),
+                    lifetime=CALL_LIFETIME,
+                )
+        self._counted[reservation_id] = amount_micros
+        return reservation_id
+
+    async def settle(self, reservation_id: UUID, spent_micros: int | None) -> None:
+        """Never raises: the answer is there. What cannot be written stays counted in full."""
+        spent = self._counted[reservation_id] if spent_micros is None else spent_micros
+        try:
+            with _unavailable_on_error():
+                async with self._transaction() as db:
+                    await settle(db, reservation_id, spent, now=self._clock.now())
+        except Exception:
+            logger.error(
+                "spending_not_settled organization_id=%s user_id=%s reservation_id=%s",
+                self._organization_id,
+                self._principal.user_id,
+                reservation_id,
+            )
+        else:
+            self._counted[reservation_id] = spent
+
+    async def close(self) -> None:
+        """The end of the run, whatever it was: an opening that paid for nothing is given back."""
+        opening, self._opening = self._opening, None
+        if opening is not None:
+            await self.settle(opening.reservation_id, 0)
+
+    def _transaction(self) -> AbstractAsyncContextManager[RequestDb]:
+        return organization_transaction(self._engine, self._principal, self._organization_id)
+
+
+class PrepaidAccount(_RunCosts):
+    """The account of an analysis (FR-14): one reservation, made when it was approved, pays for all
+    its calls. The database is written once, by `close`."""
+
+    def __init__(self, reservation_id: UUID, amount_micros: int) -> None:
+        super().__init__()
+        self._reservation_id, self._amount_micros = reservation_id, amount_micros
+        self._closed = False
+
+    async def reserve(self, amount_micros: int, *, answer: bool) -> UUID:
+        if self._closed or self.spent_micros + amount_micros > self._amount_micros:
+            raise SpendingUnavailable("the reservation of the run cannot cover the call")
+        call_id = uuid4()
+        self._counted[call_id] = amount_micros
+        return call_id
+
+    async def settle(self, reservation_id: UUID, spent_micros: int | None) -> None:
+        if spent_micros is not None:
+            self._counted[reservation_id] = spent_micros
+
+    async def close(self, db: RequestDb, *, now: datetime) -> None:
+        """Give the rest back, as the last step of the transaction that ends the run. No call
+        passes after it; a second `close` changes nothing."""
+        self._closed = True
+        await settle(db, self._reservation_id, self.spent_micros, now=now)
+
+
 @dataclass(frozen=True)
 class _Reservation:
     month: date
@@ -299,8 +427,8 @@ async def _lock_platform(db: RequestDb, month: date) -> None:
 
 
 async def _settings_of(db: RequestDb) -> tuple[Role, OrganizationLimits, int | None]:
-    """The role of the current person, the limits of the organization and her particular limit, as
-    they are now (FR-2). She may have left since the last call: no account then."""
+    """The role of the current person, the limits of the organization and their particular limit,
+    as they are now (FR-2). They may have left since the last call: no account then."""
     organization_id, user_id = _owner(db)
     m, o = tables.memberships, tables.organizations
     row = (

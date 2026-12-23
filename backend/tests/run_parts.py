@@ -48,6 +48,7 @@ SECURITY: Final = (
     "agents/test_blocks_alone.py",
     "agents/test_blocks_prompts.py",
     "agents/test_rag_prompt.py",
+    "llm/test_metered.py",
     "services/test_document_access.py",
     "services/test_drive_access.py",
     "services/test_drive_log.py",

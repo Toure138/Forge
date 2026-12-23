@@ -9,16 +9,19 @@ import asyncio
 import logging
 import uuid
 from collections.abc import AsyncIterator, Coroutine, Iterator
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import psycopg
 import pytest
-from sqlalchemy import text, update
+from langchain_core.messages import AIMessage, BaseMessage
+from sqlalchemy import event, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.pool import AsyncAdaptedQueuePool
 
 from app.core.authz import Role
+from app.core.llm import MeteredModel, bounded
 from app.db import tables
 from app.db.context import organization_transaction
 from app.services import analyses, spending
@@ -26,6 +29,7 @@ from tests.conftest import connect_test_database, create_test_engine, settings_f
 from tests.db.conftest import set_context
 from tests.factories import Person, World
 from tests.fakes.catalog import TEST_CATALOG
+from tests.fakes.models import FakeModels
 from tests.services.test_analyses import Desk
 from tests.services.test_drive_access import principal_of
 
@@ -50,7 +54,7 @@ CAP = 100 * DOLLAR
 )
 def test_applied_limit(role: Role, particular: int | None, person: int) -> None:
     """AC-3, AC-14 (FR-1, FR-4, FR-5): the particular limit of a person, 0 included, before the one
-    of her role; the lowest of the limit of the organization and of the operator's cap."""
+    of their role; the lowest of the limit of the organization and of the operator's cap."""
     applied = spending.applied_limits(
         role, LIMITS, particular_micros=particular, organization_cap_micros=CAP
     )
@@ -149,6 +153,20 @@ class Accounts:
             yield
             other.rollback()
 
+    @asynccontextmanager
+    async def muted(self) -> AsyncIterator[None]:
+        """The accounts cannot be reached: any connection of the application fails."""
+
+        def refuse(*_: Any) -> None:
+            raise OSError("no database")
+
+        await self.engine.dispose()  # no connection left to reuse
+        event.listen(self.engine.sync_engine, "do_connect", refuse)
+        try:
+            yield
+        finally:
+            event.remove(self.engine.sync_engine, "do_connect", refuse)
+
     async def waiting(self, sessions: int) -> None:
         """Until `sessions` transactions wait for a lock."""
         for _ in range(400):
@@ -202,7 +220,7 @@ async def test_concurrent_reservations_never_exceed(accounts: Accounts, limit: s
     (refused,) = [r for r in results if isinstance(r, spending.SpendingRefused)]
     assert len([r for r in results if isinstance(r, uuid.UUID)]) == 1, results
     assert refused.limit == limit
-    # FR-11, FR-20: what is left is told for her own limit only.
+    # FR-11, FR-20: what is left is told for their own limit only.
     assert refused.available_micros == (ROOM - CALL if limit == "person" else None)
     assert str(ROOM - CALL) not in str(refused)
     assert accounts.total() == CALL
@@ -397,3 +415,161 @@ async def test_cost_above_the_reservation_is_counted_and_reported(
         f"spending_above_reservation organization_id={world.acme} user_id={world.eve.id}"
         f" reservation_id={call} reserved_micros=1000 spent_micros=1800"
     )
+
+
+# --- T008: the accounts of a run ---
+
+
+def run_account(
+    accounts: Accounts, person: Person, opening: spending.Opening | None = None
+) -> spending.RunAccount:
+    return spending.RunAccount(
+        accounts.engine,
+        principal_of(person),
+        accounts.world.acme,
+        caps=accounts.caps,
+        clock=accounts.world.clock,
+        opening=opening,
+    )
+
+
+async def test_run_account_counts_each_call(
+    accounts: Accounts, caplog: pytest.LogCaptureFixture
+) -> None:
+    """FR-6, FR-7, FR-9, AC-5: one reservation per call, each refused or passed with the limits of
+    the moment, then its real cost, or the whole of it when it is not known. What the run tells
+    for the log is what the account went up by, even when a refund could not be written."""
+    world = accounts.world
+    world.set_spending_limits(world.acme, member=5_000)
+    run = run_account(accounts, world.eve)
+
+    first = await run.reserve(CALL, answer=False)
+    second = await run.reserve(CALL, answer=True)
+    assert first != second
+    assert run.spent_micros == accounts.used(world.eve) == accounts.total() == 2 * CALL
+    await run.settle(first, 300)
+    await run.settle(second, None)
+    assert run.spent_micros == accounts.used(world.eve) == accounts.total() == 300 + CALL
+    assert sorted(counted for _, _, counted in accounts.reservations()) == [300, CALL]
+
+    world.set_spending_limits(world.acme, member=1_500)
+    with pytest.raises(spending.SpendingRefused) as refused:
+        await run.reserve(CALL, answer=False)
+    assert refused.value.available_micros == 200
+    assert run.spent_micros == accounts.total() == 300 + CALL
+
+    # The account fails while the answer is there: nothing is raised, all of it stays counted.
+    world.set_spending_limits(world.acme, member=5_000)
+    third = await run.reserve(CALL, answer=False)
+    with caplog.at_level(logging.INFO, logger="forge.agents"):
+        async with accounts.muted():
+            await run.settle(third, 1)
+            with pytest.raises(spending.SpendingUnavailable):
+                await run.reserve(CALL, answer=False)
+    await run.close()
+    assert run.spent_micros == accounts.used(world.eve) == accounts.total() == 300 + 2 * CALL
+    (record,) = [r for r in caplog.records if r.name == "forge.agents"]
+    assert record.levelno == logging.ERROR
+    assert record.getMessage() == (
+        f"spending_not_settled organization_id={world.acme} user_id={world.eve.id}"
+        f" reservation_id={third}"
+    )
+
+
+async def test_opening_is_used_once_or_given_back(accounts: Accounts) -> None:
+    """Plan « Enveloppe d'ouverture »: what was set aside with the conversation pays for one call:
+    the answer (`rag`), or the first one (`assistant`). Not used, or too small, it is given back,
+    once; the call that does not fit reserves its own cost."""
+    world = accounts.world
+
+    async def opened(answer: bool) -> tuple[spending.RunAccount, uuid.UUID]:
+        opening = spending.Opening(await accounts.reserve(world.eve), CALL, answer=answer)
+        return run_account(accounts, world.eve, opening), opening.reservation_id
+
+    # The answer: neither the rewriting before it, nor a second answer.
+    run, opening = await opened(answer=True)
+    assert run.spent_micros == CALL
+    assert await run.reserve(CALL, answer=False) != opening
+    assert await run.reserve(CALL, answer=True) == opening
+    assert await run.reserve(CALL, answer=True) != opening
+    assert run.spent_micros == accounts.total() == 3 * CALL
+    await run.settle(opening, 200)
+    await run.close()  # used: nothing to give back
+    assert run.spent_micros == accounts.total() == 2 * CALL + 200
+
+    # The first call, whatever it is; two at the same time never share it.
+    run, opening = await opened(answer=False)
+    calls = await asyncio.gather(run.reserve(CALL, answer=False), run.reserve(CALL, answer=False))
+    assert calls[0] == opening and calls[1] != opening
+    before = accounts.total()
+
+    # Never used: given back at the end, once.
+    run, opening = await opened(answer=True)
+    await run.close()
+    await run.close()
+    assert (run.spent_micros, accounts.total()) == (0, before)
+    assert await run.reserve(CALL, answer=True) != opening
+
+    # Too small: given back first, so that the limit applies to the call alone.
+    before = accounts.total()
+    world.set_spending_limits(world.acme, member=before + CALL + 1)
+    run, opening = await opened(answer=True)
+    assert await run.reserve(CALL + 1, answer=True) != opening
+    assert run.spent_micros == CALL + 1 == accounts.total() - before
+
+
+async def test_prepaid_account_writes_once_at_the_end(accounts: Accounts) -> None:
+    """FR-14, AC-10: the calls of an analysis are paid by its reservation, without the database;
+    together they never exceed it. The end gives the rest back, once."""
+    world, launch = accounts.world, uuid.uuid4()
+    await accounts.reserve(
+        world.carole, 4_000, reservation=launch, lifetime=spending.LAUNCH_LIFETIME
+    )
+    run = spending.PrepaidAccount(launch, 4_000)
+    async with accounts.muted():
+        first = await run.reserve(2_000, answer=False)
+        second = await run.reserve(2_000, answer=False)
+        with pytest.raises(spending.SpendingUnavailable):
+            await run.reserve(1, answer=False)
+        await run.settle(first, 100)
+        await run.settle(second, None)
+        await run.reserve(500, answer=True)  # still running at the end: counted in full
+        assert run.spent_micros == 2_600
+    assert accounts.used(world.carole) == accounts.total() == 4_000
+    assert len(accounts.reservations()) == 1
+
+    for _ in range(2):
+        async with organization_transaction(
+            accounts.engine, principal_of(world.carole), world.acme
+        ) as db:
+            await run.close(db, now=world.now)
+        assert accounts.used(world.carole) == accounts.total() == 2_600
+    with pytest.raises(spending.SpendingUnavailable):
+        await run.reserve(1, answer=False)
+
+
+async def test_no_connection_is_held_during_a_call(accounts: Accounts) -> None:
+    """Plan « Contention » (constitution): the model writes for minutes; meanwhile the run holds
+    neither a connection nor the turn of the others."""
+    world = accounts.world
+    held: list[int] = []
+    pool = accounts.engine.pool
+    assert isinstance(pool, AsyncAdaptedQueuePool)
+
+    def answer(messages: list[BaseMessage]) -> AIMessage:
+        held.append(pool.checkedout())
+        with connect_test_database("TEST_DATABASE_URL") as other:  # another call, at once
+            other.execute("SET lock_timeout = '100ms'")
+            month = spending.spending_month(world.now)
+            other.execute("SELECT app_count_platform_spending(%s, 0, NULL)", (month,))
+            other.rollback()
+        return AIMessage("Trois mois")
+
+    entry = bounded(TEST_CATALOG.require("google_genai:gemini-test"), 16_000)
+    run = run_account(accounts, world.eve)
+    model = MeteredModel(FakeModels(default=answer, usage=(1_000, 50))(entry), entry, run)
+    await model.ainvoke("Quel est le préavis ?")
+    async for _ in model.astream("Quel est le préavis ?"):
+        held.append(pool.checkedout())
+    assert set(held) == {0}
+    assert run.spent_micros == accounts.used(world.eve) == accounts.total() == 2 * 1_100

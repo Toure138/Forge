@@ -47,5 +47,12 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Contenu** : `test_analyst_logs.py` cherche un mot inventé par sorte de texte dans toutes les tables et tous les journaux. Complète-le pour tout nouveau texte ou toute nouvelle trace.
 - **Routes** : une nouvelle route rejoint aussi la liste de `tests/db/test_db_roles.py` (`ROUTES_ADDED_BY_012`).
 
+## Tests des dépenses (spec 013)
+
+- **Compte factice** : `FakeAccount` (`tests/fakes/spending.py`) pour tester un graphe ou `MeteredModel` sans base. Un modèle payant sans compte n'est pas construit.
+- **Sans `usage`**, un `FakeModels` ne dit pas ce qu'il a consommé : toute la réserve reste comptée.
+- **Pauses** : un refus 429 (ou 5xx de Google) est rejoué deux fois. Donne `sleep=` à `MeteredModel`, ou remplace `metered.RETRY_PAUSES`, sinon le test attend 4 s.
+- **`bind_tools`** d'un faux modèle doit rendre une liaison (`self.bind(tools=…)`), jamais lui-même : `MeteredModel` refuse le reste.
+
 ### Tests d'infrastructure
 `$env:RUN_INFRA=1; uv run pytest -m infra` : lance un projet compose séparé (`forge-smoke`, port 5434, volume neuf), vérifie le démarrage, les migrations, la persistance et la réinitialisation, puis le supprime. La base `forge` du développeur n'est pas touchée. `check.ps1` ne les lance pas (lents).

@@ -46,7 +46,7 @@ class SpendingRefusal(BaseModel):
     available_usd: float | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
-    def _only_her_own_amount(self) -> Self:
+    def _only_their_own_amount(self) -> Self:
         if self.available_usd is not None and self.limit != "person":
             raise ValueError("available_usd is only told for the limit of the person")
         return self
@@ -83,7 +83,7 @@ class MemberLimitUpdate(BaseModel):
 
 
 class PersonLimit(BaseModel):
-    """The limit that applies to a person: her particular one, or the one of her role."""
+    """The limit that applies to a person: their particular one, or the one of their role."""
 
     limit_usd: float
     particular: bool

@@ -12,7 +12,8 @@ app/
 │                          refuse COOKIE_SECURE=false en prod ; EMBEDDING_SERVICE_HOST : IPv4 de boucle locale seulement
 ├── core/llm/              catalog.py (ModelEntry, PLATFORM_CATALOG, model_status), factory.py (get_chat_model(entry, settings) :
 │                          SEUL constructeur de modèle, SEUL import des paquets de fournisseurs), errors.py (classify_provider_error,
-│                          refusal_status), costs.py (réserve, coût réel, réponse vide ou coupée ; spec 012)
+│                          refusal_status), costs.py (réserve, coût réel, réponse vide ou coupée ; spec 012),
+│                          metered.py (MeteredModel, SEUL modèle donné à un agent, et Account ; spec 013)
 ├── core/authz.py          rôles → permissions (SEUL endroit où les rôles sont nommés), require(perm), require_authenticated(perm),
 │                          PUBLIC_ROUTES ; spec 004 : KnowledgeBaseRole, KB_ROLE_PERMISSIONS, KB_CREATOR_ROLE, kb_access,
 │                          require_kb(perm, administer=…) (porte des bases), can_manage_kb_member ;
@@ -51,7 +52,7 @@ app/
 │                          python -m app.ingestion.embedding_service), local_models.py (download / check)
 ├── agents/registry.py     AGENTS {name: AgentSpec(…, uses_knowledge_bases, persistence,
 │                          max_output_tokens, requires_known_price, requires_approval)} + AgentRegistry (fabrique de modèles,
-│                          cache par modèle et par (agent, modèle) ; graphes compilés SANS checkpointer)
+│                          cache des clients seuls ; get(name, entry, account) : graphe compilé par exécution, SANS checkpointer)
 ├── agents/checkpoints.py  conversation_checkpointer(settings, organization_id, user_id) : AsyncPostgresSaver d'une exécution
 ├── agents/studio.py       graphes exposés à LangGraph Studio (modèle par défaut de la plateforme) : assistant_graph, rag_graph,
 │                          analyst_graph
