@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.schemas.spending import SpendingRefusal
+
 
 class ExistingDocument(BaseModel):
     """The document a refused upload duplicates (spec 004, `duplicate_content`, AC-28). Its name
@@ -24,6 +26,9 @@ class ErrorBody(BaseModel):
     value of a closed list that refines the code (the reason of a suspended Drive mount,
     `drive_mount_suspended`), and `retry_after_seconds`, the whole seconds left before the action
     is allowed again (`drive_sync_too_soon`).
+
+    Spec 013 (FR-11), on `spending_limit_reached` only: `spending`, which limit is reached, when it
+    renews and whether a free model would do.
     """
 
     code: str
@@ -31,3 +36,4 @@ class ErrorBody(BaseModel):
     existing_document: ExistingDocument | None = None
     reason: str | None = None
     retry_after_seconds: Annotated[int, Field(ge=0, strict=True)] | None = None
+    spending: SpendingRefusal | None = None

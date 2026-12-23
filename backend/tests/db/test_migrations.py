@@ -7,7 +7,7 @@ tests keep working once the organization tables are under FORCE ROW LEVEL SECURI
 
 import uuid
 import warnings
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -23,11 +23,13 @@ from sqlalchemy import create_engine, pool
 from sqlalchemy.exc import SAWarning
 
 from app.db.tables import metadata
+from app.services.organizations import INITIAL_SPENDING_LIMITS
 from tests.conftest import connect_test_database, database_url_from_env
 from tests.db.conftest import (
     CHECKPOINT_TABLES,
     EMBEDDING_DIMENSION,
     PERSONAL_TABLES,
+    SPENDING_MONTH,
     TwoOrgs,
     citation,
     document_row,
@@ -79,6 +81,10 @@ EXPECTED_TABLES = {
     # Spec 012 (migration 0011).
     "analyses",
     "analysis_documents",
+    # Spec 013 (migration 0012).
+    "person_spending",
+    "spending_reservations",
+    "platform_spending",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -87,6 +93,7 @@ TABLES_ADDED_BY_0010 = {
     "configured_agent_shares",
 }
 TABLES_ADDED_BY_0011 = {"analyses", "analysis_documents"}
+TABLES_ADDED_BY_0012 = {"person_spending", "spending_reservations", "platform_spending"}
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
@@ -209,10 +216,13 @@ def base_row(table: str) -> dict[str, Any]:
                 "configured_agents",
                 "analyses",
                 "analysis_documents",
+                "person_spending",
+                "spending_reservations",
             )
         },
         **{table: personal_row(table, user) for table in PERSONAL_TABLES},
         "search_backfill": org_row("search_backfill", org, user),
+        "platform_spending": {"month": SPENDING_MONTH, "used_micros": 0},
     }
     return rows[table]
 
@@ -1551,6 +1561,7 @@ def test_0006_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0008
             - TABLES_ADDED_BY_0010
             - TABLES_ADDED_BY_0011
+            - TABLES_ADDED_BY_0012
         ) | {"alembic_version"}
         assert function_source(pg_owner, "app_claim_drive_mount") is None
         old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
@@ -1621,7 +1632,11 @@ def test_0007_downgrade_and_upgrade(
     try:
         assert worker_member_access(pg_owner) == ([], [])
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0008 - TABLES_ADDED_BY_0010 - TABLES_ADDED_BY_0011
+            EXPECTED_TABLES
+            - TABLES_ADDED_BY_0008
+            - TABLES_ADDED_BY_0010
+            - TABLES_ADDED_BY_0011
+            - TABLES_ADDED_BY_0012
         ) | {"alembic_version"}
         pg_owner.rollback()
     finally:
@@ -2028,7 +2043,7 @@ def test_0010_downgrade_and_upgrade(
     alembic_command.downgrade(migrated_db, "0009")
     try:
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0010 - TABLES_ADDED_BY_0011
+            EXPECTED_TABLES - TABLES_ADDED_BY_0010 - TABLES_ADDED_BY_0011 - TABLES_ADDED_BY_0012
         ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "conversations")
         assert set(before) - set(columns) == {"configured_agent_id"}
@@ -2182,9 +2197,9 @@ def test_0011_downgrade_and_upgrade(
 
     alembic_command.downgrade(migrated_db, "0010")
     try:
-        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0011) | {
-            "alembic_version"
-        }
+        assert public_tables(pg_owner) == (
+            EXPECTED_TABLES - TABLES_ADDED_BY_0011 - TABLES_ADDED_BY_0012
+        ) | {"alembic_version"}
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
         assert pg_app.execute(
             "SELECT id FROM conversations WHERE agent_name = 'analyst'"
@@ -2198,4 +2213,179 @@ def test_0011_downgrade_and_upgrade(
     pg_owner.rollback()
     set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
     assert pg_app.execute("SELECT id FROM analyses").fetchall() == []
+    pg_app.rollback()
+
+
+# --- Spec 013: migration 0012 (limits, spending, reservations) ----------------------------------
+
+LIMIT_COLUMNS = ("organization_limit_micros", "member_limit_micros", "guest_limit_micros")
+
+
+def test_existing_organizations_get_default_limits(
+    clean_db: None,
+    migrated_db: AlembicConfig,
+    pg_app: psycopg.Connection,
+    pg_owner: psycopg.Connection,
+) -> None:
+    """AC-2, FR-3, Q3: an organization written at revision 0011 gets 50 $, 10 $ per Member and
+    2 $ per Guest, the values the code gives to a new one, and its people no particular limit.
+    No DEFAULT is left: an organization without its limits is refused."""
+    org = uuid.uuid4()
+    rules = {k: v for k, v in organization_rules().items() if k not in LIMIT_COLUMNS}
+    legacy = {"id": org, "name": "Legacy", "created_at": NOW, **rules}
+    alembic_command.downgrade(migrated_db, "0011")
+    try:
+        alice = insert_user(pg_app, "Alice")
+        set_context(pg_app, org=org, user=alice)
+        insert(pg_app, "organizations", legacy)
+        insert(pg_app, "memberships", org_row("memberships", org, alice))
+        pg_app.commit()  # no lock held by forge_app while the migration runs
+    finally:
+        pg_app.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+
+    set_context(pg_app, org=org, user=alice)
+    limits = pg_app.execute(f"SELECT {', '.join(LIMIT_COLUMNS)} FROM organizations").fetchall()
+    assert limits == [(50_000_000, 10_000_000, 2_000_000)]
+    assert dict(zip(LIMIT_COLUMNS, limits[0], strict=True)) == INITIAL_SPENDING_LIMITS
+    assert pg_app.execute("SELECT spending_limit_micros FROM memberships").fetchall() == [(None,)]
+    pg_app.rollback()
+
+    defaults = pg_owner.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public'"
+        " AND column_name LIKE '%%_micros' AND column_default IS NOT NULL"
+    ).fetchall()
+    pg_owner.rollback()
+    assert defaults == []
+    other = uuid.uuid4()
+    set_context(pg_app, org=other, user=alice)
+    with pytest.raises(errors.NotNullViolation, match="limit_micros"):
+        insert(pg_app, "organizations", legacy | {"id": other})
+    pg_app.rollback()
+
+
+def test_0012_downgrade_and_upgrade(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+) -> None:
+    """The downgrade of 0012 removes the three tables, the limits and the function, and nothing
+    else; the upgrade brings them back, with nothing spent."""
+    before = {
+        table: set(table_columns(pg_owner, "public", table))
+        for table in ("organizations", "memberships")
+    }
+    pg_owner.rollback()
+    alembic_command.downgrade(migrated_db, "0011")
+    try:
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0012) | {
+            "alembic_version"
+        }
+        removed = {
+            table: columns - set(table_columns(pg_owner, "public", table))
+            for table, columns in before.items()
+        }
+        assert removed == {
+            "organizations": set(LIMIT_COLUMNS),
+            "memberships": {"spending_limit_micros"},
+        }
+        assert function_source(pg_owner, "app_count_platform_spending") is None
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        assert pg_app.execute("SELECT id FROM organizations").fetchall() == [(two_orgs.acme,)]
+    finally:
+        pg_app.rollback()  # no lock held by forge_app while the migration runs
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+
+    assert public_tables(pg_owner) == EXPECTED_TABLES | {"alembic_version"}
+    assert function_source(pg_owner, "app_count_platform_spending") is not None
+    pg_owner.rollback()
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    assert pg_app.execute("SELECT user_id FROM person_spending").fetchall() == []
+    pg_app.rollback()
+
+
+SPENDING_CHECKS: dict[str, tuple[str, list[dict[str, Any]], list[dict[str, Any]]]] = {
+    "ck_organizations_spending_limits": (
+        "organizations",
+        [dict.fromkeys(LIMIT_COLUMNS, 0)],
+        [{column: -1} for column in LIMIT_COLUMNS],
+    ),
+    "ck_memberships_spending_limit": (
+        "memberships",
+        [{"spending_limit_micros": value} for value in (None, 0, 10_000_000)],
+        [{"spending_limit_micros": -1}],
+    ),
+    "ck_person_spending_month": ("person_spending", [], [{"month": date(2026, 11, 2)}]),
+    "ck_person_spending_used": (
+        "person_spending",
+        [{"used_micros": 0}],
+        [{"used_micros": -1}],
+    ),
+    "ck_spending_reservations_month": (
+        "spending_reservations",
+        [],
+        [{"month": date(2026, 11, 30)}],
+    ),
+    "ck_spending_reservations_amounts": (
+        "spending_reservations",
+        [
+            {"amount_micros": 0},
+            # A provider that ignored the maximum output: counted in full.
+            {"amount_micros": 1, "spent_micros": 2, "settled_at": NOW},
+        ],
+        [{"amount_micros": -1}, {"spent_micros": -1, "settled_at": NOW}],
+    ),
+    "ck_spending_reservations_settled": (
+        "spending_reservations",
+        [{"spent_micros": 0, "settled_at": NOW}],
+        [{"spent_micros": 0}, {"settled_at": NOW}],
+    ),
+    "ck_platform_spending_month": ("platform_spending", [], [{"month": date(2026, 12, 31)}]),
+    "ck_platform_spending_used": (
+        "platform_spending",
+        [{"used_micros": 0}],
+        [{"used_micros": -1}],
+    ),
+}
+
+
+def test_spending_constraints(
+    two_orgs: TwoOrgs, pg_owner: psycopg.Connection, pg_app: psycopg.Connection
+) -> None:
+    """No negative amount, the first day of a month only, a reservation settled with its cost;
+    one account per person, organization and month, one reservation per identifier; a reservation
+    points at an account of the same person, organization and month."""
+    temporary = {
+        table: TempTable(pg_owner, table)
+        for table in {case[0] for case in SPENDING_CHECKS.values()}
+    }
+    for constraint, (table, accepted, refused) in SPENDING_CHECKS.items():
+        for overrides in ({}, *accepted):
+            assert not temporary[table].rejects(Exception, overrides), (constraint, overrides)
+        for overrides in refused:
+            with pytest.raises(errors.CheckViolation, match=constraint), pg_owner.transaction():
+                temporary[table].insert(**overrides)
+
+    mine = {"organization_id": uuid.uuid4(), "user_id": uuid.uuid4()}
+    account = temporary["person_spending"]
+    assert account.rejects(errors.UniqueViolation, mine, mine)
+    for other in (
+        {"organization_id": uuid.uuid4()},
+        {"user_id": uuid.uuid4()},
+        {"month": date(2026, 12, 1)},
+    ):
+        assert not account.rejects(Exception, mine, mine | other), other
+    launch = mine | {"id": uuid.uuid4()}
+    assert temporary["spending_reservations"].rejects(errors.UniqueViolation, launch, launch)
+    assert temporary["platform_spending"].rejects(errors.UniqueViolation, {}, {})
+    pg_owner.rollback()
+
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    without_account = org_row(
+        "spending_reservations", two_orgs.acme, two_orgs.alice, month=date(2026, 12, 1)
+    )
+    with pytest.raises(errors.ForeignKeyViolation, match='table "person_spending"'):
+        insert(pg_app, "spending_reservations", without_account)
     pg_app.rollback()

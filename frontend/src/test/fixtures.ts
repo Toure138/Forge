@@ -47,10 +47,12 @@ export const GUEST_PERMISSIONS: Permission[] = [
   'configured_agents:use',
   'organization:leave',
   'organization:read',
+  'spending:read_own',
 ]
 // Spec 004 (FR-65): `knowledge_bases:use` from Member up, `knowledge_bases:administer` from Admin.
 // Spec 006 (FR-55): `drive:connect` from Member up.
 // Spec 009: `configured_agents:create` from Member up, `:administer` from Admin.
+// Spec 013: `spending:read_own` for everyone, `spending:manage` from Admin.
 export const MEMBER_PERMISSIONS: Permission[] = [
   'agents:use',
   'configured_agents:create',
@@ -67,6 +69,7 @@ export const ADMIN_PERMISSIONS: Permission[] = [
   'members:read',
   'models:manage',
   'models:read',
+  'spending:manage',
 ]
 export const OWNER_PERMISSIONS: Permission[] = [
   ...ADMIN_PERMISSIONS,

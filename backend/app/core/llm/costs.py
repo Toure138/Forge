@@ -1,4 +1,5 @@
-"""Cost of one model call, in millionths of a dollar (spec 012, plan « Coût maximal »).
+"""Cost of one model call, in millionths of a dollar (spec 012, plan « Coût maximal »; spec 013,
+plan « Coût maximal d'un appel »).
 
 A price in dollars per million tokens is also a number of millionths of a dollar per token. Pure
 functions of a catalog entry: whoever calls the model reserves `reserved_micros` before the call,
@@ -11,18 +12,22 @@ whose invoice is authoritative (plan, « Ce qui reste une hypothèse »).
 
 import dataclasses
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from decimal import ROUND_CEILING, Decimal
 from typing import Any, Final, Literal
 
-from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from langchain_core.tools import BaseTool
+from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from app.core.llm.catalog import ModelCost, ModelEntry
 from app.core.llm.errors import refusal_status
 
-# Covers what surrounds the texts of a call: the message structure, the definition of the tools.
+# Covers the structure around what `input_bytes` counts: roles, separators, names of the fields.
 INPUT_MARGIN_TOKENS: Final = 2_000
 
+# A tool, as given to `bind_tools` or already in the form of a provider.
+Tool = dict[str, Any] | type | Callable[..., Any] | BaseTool
 OutputProblem = Literal["empty", "cut"]
 
 # What the clients report when the maximum stopped the output: `MAX_TOKENS` (Google), `max_tokens`
@@ -43,13 +48,28 @@ def bounded(entry: ModelEntry, output_tokens: int) -> ModelEntry:
     )
 
 
-def input_bytes(messages: Iterable[BaseMessage]) -> int:
-    """UTF-8 bytes of the content of `messages`: a token covers at least one of them."""
-    return sum(_content_bytes(message.content) for message in messages)
+def input_bytes(messages: Iterable[BaseMessage], tools: Iterable[Tool] = ()) -> int:
+    """UTF-8 bytes of what a call sends: a token covers at least one of them. The only measure of
+    a call (spec 013, R8). Whole messages: content, tool calls, the result a tool gave back and
+    the fields a client added (signatures, for example); then the definition of the tools, the
+    same whether they were already put in the form of a provider. A call that a client writes
+    twice in a message is counted twice: too much, never too little."""
+    return sum(map(_message_bytes, messages)) + sum(
+        _bytes(convert_to_openai_tool(tool)) for tool in tools
+    )
 
 
-def _content_bytes(content: Any) -> int:
-    text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+def _message_bytes(message: BaseMessage) -> int:
+    around: list[Any] = [message.name, message.additional_kwargs]
+    if isinstance(message, AIMessage):
+        around += [message.tool_calls, message.invalid_tool_calls]
+    if isinstance(message, ToolMessage):
+        around.append(message.tool_call_id)
+    return _bytes(message.content) + sum(_bytes(field) for field in around if field)
+
+
+def _bytes(value: Any) -> int:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
     return len(text.encode("utf-8", "surrogatepass"))
 
 
@@ -71,12 +91,13 @@ def spent_micros(entry: ModelEntry, usage: Mapping[str, Any] | None) -> int | No
 
 
 def refused_unbilled(entry: ModelEntry, error: BaseException) -> bool:
-    """Whether the provider refused the call without billing it (decision of 2026-12-23): HTTP 429
-    for all of them; HTTP 5xx for Google only, which documents it. Any doubt is billed."""
+    """Whether the provider refused the call without billing it: any HTTP 4xx, for all of them
+    (spec 013, decision P2: documented by Google, assumed for Anthropic and OpenAI); HTTP 5xx for
+    Google only, which documents it. Any doubt is billed."""
     status = refusal_status(error)
     if status is None:
         return False
-    return status == 429 or (entry.provider == "google_genai" and status >= 500)
+    return status < 500 or entry.provider == "google_genai"
 
 
 def output_problem(message: AIMessage) -> OutputProblem | None:
@@ -84,12 +105,17 @@ def output_problem(message: AIMessage) -> OutputProblem | None:
     example when the reasoning used the whole output), or `cut` by its maximum."""
     if not message.text.strip() and not message.tool_calls:
         return "empty"
+    return "cut" if stopped_by_maximum(message) else None
+
+
+def stopped_by_maximum(message: AIMessage) -> bool:
+    """Whether its maximum stopped the output, even without any text: the reasoning may have used
+    all of it (spec 013, FR-13)."""
     reasons = (message.response_metadata.get(key) for key in _REASON_KEYS)
-    cut = any(
+    return any(
         isinstance(reason, str) and any(known in reason.lower() for known in _CUT_REASONS)
         for reason in reasons
     )
-    return "cut" if cut else None
 
 
 def _price(entry: ModelEntry) -> ModelCost:
@@ -99,8 +125,10 @@ def _price(entry: ModelEntry) -> ModelCost:
 
 
 def _micros(price: ModelCost, input_tokens: int, output_tokens: int) -> int:
+    long = price.long_prompt
+    rate = long if long is not None and input_tokens > long.over_tokens else price
     # Through the decimal form of the prices: a float product may fall just under or over.
-    amount = input_tokens * Decimal(str(price.input_usd_per_mtok)) + output_tokens * Decimal(
-        str(price.output_usd_per_mtok)
+    amount = input_tokens * Decimal(str(rate.input_usd_per_mtok)) + output_tokens * Decimal(
+        str(rate.output_usd_per_mtok)
     )
     return int(amount.to_integral_value(rounding=ROUND_CEILING))

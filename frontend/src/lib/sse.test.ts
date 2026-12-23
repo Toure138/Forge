@@ -44,7 +44,10 @@ const FINAL = {
   citations: [CITATION],
   message_id: MSG,
   searched_question: null,
+  truncated: false,
 }
+/** Spec 013 (FR-11): `spending` of a refusal, of a `notice` or of an `error`. */
+const SPENDING = { limit: 'organization', renews_on: '2027-01-01', free_model_available: true }
 
 const ev = (event: string, data: unknown) =>
   `event: ${event}\ndata: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`
@@ -130,13 +133,14 @@ describe('RAG stream events', () => {
       address: { location_kind: 'sheet', page_start: 2, page_end: 2, heading_path: [] },
       drive_path: ['Contrats partagés', 'Archives'],
     }
-    const empty = { citations: [], message_id: MSG, searched_question: null }
+    const empty = { citations: [], message_id: MSG, searched_question: null, truncated: false }
     const finals = [
       { ...FINAL, citations: [CITATION, slide, none, sheet] },
       { ...empty, text: 'Je ne trouve pas cette information.', outcome: 'not_found' },
       { ...empty, text: '', outcome: 'no_source' },
       { ...empty, text: '', outcome: 'no_documents' },
       { ...FINAL, searched_question: 'Quel est le préavis du contrat Sud ?' },
+      { ...FINAL, truncated: true },
     ]
 
     const events = await ragEvents(finals.map((f) => ev('final', f)).join('') + ev('done', {}))
@@ -171,6 +175,13 @@ describe('RAG stream events', () => {
       ev('notice', { code: 'partial_access', readable: -1, total: 2 }),
       ev('notice', { code: 'partial_access', readable: 0, total: 0 }),
       ev('notice', { code: 'partial_access', readable: 1.5, total: 2 }),
+      ev('notice', { code: 'spending_limit_reached' }),
+      ev('notice', { code: 'spending_limit_reached', spending: { ...SPENDING, limit: 'team' } }),
+      ev('notice', { code: 'spending_limit_reached', spending: { ...SPENDING, renews_on: 'soon' } }),
+      ev('notice', {
+        code: 'spending_limit_reached',
+        spending: { ...SPENDING, free_model_available: 1 },
+      }),
       // final
       ev('final', { ...FINAL, text: undefined }),
       ev('final', { ...FINAL, text: 42 }),
@@ -178,6 +189,7 @@ describe('RAG stream events', () => {
       ev('final', { ...FINAL, message_id: undefined }),
       ev('final', { ...FINAL, message_id: 7 }),
       ev('final', { ...FINAL, searched_question: 7 }),
+      ev('final', { ...FINAL, truncated: 'yes' }),
       ev('final', { ...FINAL, citations: undefined }),
       ev('final', { ...FINAL, citations: 'none' }),
       ev('final', { ...FINAL, citations: [null] }),
@@ -223,6 +235,28 @@ describe('RAG stream events', () => {
       ])
       vi.restoreAllMocks()
     }
+  })
+
+  it('a final of before spec 013 is still read, as a whole answer', async () => {
+    const { truncated: _, ...before } = FINAL
+    expect(await ragEvents(ev('final', before))).toEqual([{ type: 'final', ...FINAL }])
+  })
+
+  it('a run stopped by a limit or cut by its maximum length is told', async () => {
+    const events = await ragEvents(
+      ev('notice', { code: 'spending_limit_reached', spending: { ...SPENDING, spent_usd: 49 } }) +
+        ev('notice', { code: 'answer_truncated', length: 16_000 }) +
+        ev('done', {}),
+    )
+    expect(events).toEqual([
+      {
+        type: 'notice',
+        code: 'spending_limit_reached',
+        spending: { ...SPENDING, needed_usd: null, available_usd: null },
+      },
+      { type: 'notice', code: 'answer_truncated' },
+      { type: 'done' },
+    ])
   })
 
   it("the assistant's events are unchanged", async () => {
@@ -318,6 +352,14 @@ describe('Analyst stream events', () => {
       code: 'analysis_access_lost',
       message: 'x',
     })
+    // Spec 013: the limit reached; an error is never ignored, even if its details are unreadable.
+    const stopped = { type: 'error', code: 'spending_limit_reached', message: 'x' }
+    const { type: _, ...sent } = stopped
+    expect(read('error', { ...sent, spending: SPENDING })).toEqual({
+      ...stopped,
+      spending: { ...SPENDING, needed_usd: null, available_usd: null },
+    })
+    expect(read('error', { ...sent, spending: 'x' })).toEqual({ ...stopped, spending: null })
     expect(read('error', { code: 'quota' })).toEqual({
       type: 'error',
       code: 'agent_error',

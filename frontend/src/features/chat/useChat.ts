@@ -89,9 +89,10 @@ function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | 
             : m.answer,
       }
     case 'notice':
-      return ev.code === 'drive_excluded'
-        ? { ...m, driveNotice: ev.reason }
-        : { ...m, partialAccess: { readable: ev.readable, total: ev.total } }
+      if (ev.code === 'drive_excluded') return { ...m, driveNotice: ev.reason }
+      return ev.code === 'partial_access'
+        ? { ...m, partialAccess: { readable: ev.readable, total: ev.total } }
+        : m
     case 'token':
       return m.answer.status === 'streaming'
         ? { ...m, answer: { status: 'streaming', draft: m.answer.draft + ev.text } }
@@ -105,6 +106,7 @@ function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | 
         citations: ev.citations,
         message_id: ev.message_id,
         searched_question: ev.searched_question,
+        truncated: ev.truncated,
       }
       return { ...m, answer: { status: 'verified', final, conversationId } }
     }

@@ -1,8 +1,9 @@
--- Roles and extension of spec 004 (knowledge bases, plan P16, ADR-0005).
+-- Roles and extension of spec 004 (knowledge bases, plan P16, ADR-0005), and the role of
+-- spec 013 (spending limits, ADR-0015).
 -- Run as superuser:
 --   * by the Postgres image entrypoint, once, when the data volume is empty (after 10-...);
 --   * and replayed by scripts/dev.ps1 and scripts/check.ps1 on every run, for volumes created
---     before spec 004:
+--     before spec 004 (or 013):
 --       docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 \
 --         -f /docker-entrypoint-initdb.d/20-knowledge-bases.sql
 -- Hence IDEMPOTENT: every statement can run again on a database where it already ran.
@@ -48,6 +49,14 @@ ALTER ROLE forge_dispatcher NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATER
 -- Lets migrations (forge_owner) hand that function over to forge_dispatcher
 -- (ALTER FUNCTION ... OWNER TO), without forge_owner inheriting its privileges.
 GRANT forge_dispatcher TO forge_owner WITH INHERIT FALSE, SET TRUE;
+
+-- Owns the single function that moves the platform's monthly total
+-- (app_count_platform_spending, migration 0012, spec 013). Cannot log in, does not bypass RLS,
+-- has rights on platform_spending only. Must exist before migration 0012 runs.
+SELECT 'CREATE ROLE forge_spending NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE'
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'forge_spending') \gexec
+ALTER ROLE forge_spending NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+GRANT forge_spending TO forge_owner WITH INHERIT FALSE, SET TRUE;
 
 GRANT CONNECT ON DATABASE forge, forge_test TO forge_worker;
 

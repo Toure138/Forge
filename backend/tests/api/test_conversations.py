@@ -165,6 +165,7 @@ def test_owner_continues_own_conversation(world: World) -> None:
         "output": "Deuxième réponse",
         "model": DEFAULT_MODEL_REF,  # spec 003: the conversation's model (FR-21)
         "rag": None,  # spec 004: the RAG agent's result, null for `assistant`
+        "incomplete": None,  # spec 013: the whole answer
     }
 
     with alice.stream(
@@ -383,6 +384,7 @@ def test_no_db_connection_held_during_invoke(world: World) -> None:
         "output": "Hello world",
         "model": DEFAULT_MODEL_REF,
         "rag": None,
+        "incomplete": None,
     }
     assert observed and observed[0] == (0, 1)
 

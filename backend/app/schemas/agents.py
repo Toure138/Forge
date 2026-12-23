@@ -79,6 +79,12 @@ class RagResult(BaseModel):
     drive_notice: DriveNotice | None
     # Spec 008 (FR-4): the text searched for this answer, when it is not the question as written.
     searched_question: str | None = None
+    # Spec 013 (FR-13): the answer was cut, its maximum length being reached.
+    truncated: bool = False
+
+
+# A spending limit was reached between two calls, or the maximum length of an answer.
+IncompleteReason = Literal["spending_limit", "max_output"]
 
 
 class RunResponse(BaseModel):
@@ -88,6 +94,8 @@ class RunResponse(BaseModel):
     # The RAG agent's result (spec 004): its outcome, verified citations, partial access and the
     # id of the stored answer; null for `assistant`.
     rag: RagResult | None = None
+    # Spec 013 (FR-12, FR-13): why the answer of `assistant` stops early; null when it is whole.
+    incomplete: IncompleteReason | None = None
 
 
 class RagFinal(BaseModel):
@@ -101,3 +109,4 @@ class RagFinal(BaseModel):
     citations: list[Citation]
     message_id: UUID
     searched_question: str | None = None  # spec 008 (FR-4): as in `RagResult`
+    truncated: bool = False  # spec 013 (FR-13): as in `RagResult`

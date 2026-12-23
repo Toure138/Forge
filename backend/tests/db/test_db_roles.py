@@ -8,7 +8,13 @@ import pytest
 from sqlalchemy.engine import make_url
 
 from tests.conftest import BACKEND_DIR, connect_test_database, database_url_from_env, libpq_url
-from tests.db.conftest import ORG_TABLES, PERSONAL_TABLES, TwoOrgs, set_context
+from tests.db.conftest import (
+    ORG_TABLES,
+    PERSONAL_TABLES,
+    SPENDING_MONTH,
+    TwoOrgs,
+    set_context,
+)
 from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_006,
     ROUTES_ADDED_BY_009,
@@ -22,8 +28,15 @@ from tests.route_requests import inventory_app
 BOOTSTRAP_SUPERUSER_OID = 10
 
 
-# Every login or group role of the platform (specs 001 and 004).
-FORGE_ROLES = {"forge_owner", "forge_app", "forge_self_reader", "forge_worker", "forge_dispatcher"}
+# Every login or group role of the platform (specs 001, 004 and 013).
+FORGE_ROLES = {
+    "forge_owner",
+    "forge_app",
+    "forge_self_reader",
+    "forge_worker",
+    "forge_dispatcher",
+    "forge_spending",
+}
 
 
 def test_no_role_bypasses_rls(pg_app: psycopg.Connection) -> None:
@@ -210,8 +223,9 @@ def test_evaluation_database_exists_with_vector_and_worker_access(
 
 # --- T004: RLS and minimal grants of forge_app (migration 0002) ----------------------------
 
-# Global tables (constitution X whitelist): no organization, hence no RLS.
-GLOBAL_TABLES = {"users", "sessions", "login_requests", "alembic_version"}
+# Global tables (constitution X whitelist): no organization, hence no RLS. `platform_spending`
+# (spec 013, ADR-0015): a month and an amount, which no login role can read.
+GLOBAL_TABLES = {"users", "sessions", "login_requests", "alembic_version", "platform_spending"}
 
 # Exactly the "Droits forge_app" table of the plan.
 APP_PRIVILEGES = {
@@ -256,6 +270,10 @@ APP_PRIVILEGES = {
     # (UPDATE: columns below); no DELETE.
     "analyses": {"SELECT", "INSERT"},
     "analysis_documents": {"SELECT", "INSERT"},
+    # Spec 013 (migration 0012): counted, then settled (UPDATE: columns below); no DELETE.
+    # `platform_spending` is absent on purpose (ADR-0015).
+    "person_spending": {"SELECT", "INSERT"},
+    "spending_reservations": {"SELECT", "INSERT"},
 }
 # Spec 009 (FR-3): the only columns of an agent the API may change. Its `kind`, its id, its
 # organization and its creation date are fixed in the database.
@@ -273,6 +291,13 @@ ANALYSIS_WRITES = {
     "analyses": ("status", "limits", "lease_expires_at", "finished_at", "message_id"),
     "analysis_documents": ("reading",),
 }
+# Spec 013: the counter of a person, and the end of a reservation, never its amount nor its month.
+SPENDING_WRITES = {
+    "person_spending": ("used_micros",),
+    "spending_reservations": ("spent_micros", "settled_at"),
+}
+# Owner of `app_count_platform_spending`, and nothing else than the total of the platform.
+SPENDING_PRIVILEGES = {"platform_spending": {"SELECT", "INSERT", "UPDATE"}}
 # Spec 004: the worker and the dispatcher, table by table (plan « RLS et droits »). Nothing on
 # the bases; on the members, the role of the holders of Drive mounts only (columns below).
 WORKER_PRIVILEGES: dict[str, set[str]] = {
@@ -319,9 +344,10 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
     "forge_app": {("configured_agents", column, "UPDATE") for column in AGENT_WRITES}
     | {
         (table, column, "UPDATE")
-        for table, columns in ANALYSIS_WRITES.items()
+        for table, columns in (ANALYSIS_WRITES | SPENDING_WRITES).items()
         for column in columns
     },
+    "forge_spending": set(),
     "forge_worker": {
         ("drive_connections", "status", "UPDATE"),
         ("drive_connections", "updated_at", "UPDATE"),
@@ -508,6 +534,7 @@ def test_app_table_privileges_are_exactly_the_plan(
         "forge_app": APP_PRIVILEGES,
         "forge_worker": WORKER_PRIVILEGES,
         "forge_dispatcher": DISPATCHER_PRIVILEGES,
+        "forge_spending": SPENDING_PRIVILEGES,
     }
     for role, privileges in expected.items():
         assert table_privileges(pg_app, role) == privileges, role
@@ -626,6 +653,16 @@ SECURITY_DEFINER_WHITELIST = {
         False,  # EXECUTE revoked from PUBLIC
         False,  # no organization view shows it (FR-20)
         True,  # the worker only
+    ),
+    # Spec 013 (ADR-0015): the total of the platform, which the API may move under a cap but
+    # never read: the function answers true or false. The only one that writes for the API.
+    "app_count_platform_spending": (
+        "forge_spending",  # owner: NOLOGIN, no BYPASSRLS, rights on `platform_spending` only
+        FROZEN_SEARCH_PATH,
+        "v",  # VOLATILE: it moves the total
+        False,  # EXECUTE revoked from PUBLIC
+        True,  # the API only
+        False,  # the worker spends nothing
     ),
 }
 
@@ -810,3 +847,88 @@ def test_backfill_state_is_hidden_from_the_api(
     ).fetchall()
     pg_worker.rollback()
     assert state == sorted([(two_orgs.acme, 3, None), (two_orgs.globex, 3, None)])
+
+
+# --- Spec 013, T001: the total of the platform, out of the API's reach (ADR-0015) --------------
+
+
+def test_platform_spending_is_hidden_from_the_api(
+    two_orgs: TwoOrgs, pg_owner: psycopg.Connection, pg_app: psycopg.Connection
+) -> None:
+    """FR-20, ADR-0015: `forge_app` neither reads nor writes `platform_spending`; the function
+    moves the total under the cap and answers a boolean, never an amount; no other role executes
+    it; its owner cannot log in, inherits nothing and reaches this table only."""
+    count = "SELECT app_count_platform_spending(%s, %s, %s)"
+    month = SPENDING_MONTH
+
+    def counted(delta: int, cap: int | None) -> object:
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        row = pg_app.execute(count, (month, delta, cap)).fetchone()
+        pg_app.commit()
+        assert row is not None and len(row) == 1
+        return row[0]
+
+    # The first amount of a month, up to the cap exactly, one micro-dollar above, a refund (no
+    # cap), then the room it gives back.
+    assert counted(600, 1000) is True
+    assert counted(400, 1000) is True
+    assert counted(1, 1000) is False
+    assert counted(-300, None) is True
+    assert counted(301, 1000) is False
+    assert counted(300, 1000) is True
+    # `forge_owner` owns the table (it has no RLS): the only way to read the amount here.
+    total = pg_owner.execute("SELECT month, used_micros FROM platform_spending").fetchall()
+    assert total == [(month, 1000)]
+    pg_owner.rollback()
+    returned = pg_app.execute(
+        "SELECT pg_get_function_result('app_count_platform_spending(date, bigint, bigint)'"
+        "::regprocedure)"
+    ).fetchone()
+    assert returned == ("boolean",)
+    pg_app.rollback()
+
+    for statement in (
+        "SELECT used_micros FROM platform_spending",
+        "SELECT month FROM platform_spending",
+        "SELECT count(*) FROM platform_spending",
+        "INSERT INTO platform_spending (month, used_micros) VALUES ('2026-12-01', 0)",
+        "UPDATE platform_spending SET used_micros = 0",
+        "DELETE FROM platform_spending",
+        "TRUNCATE platform_spending",
+    ):
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+            pg_app.execute(statement)
+        pg_app.rollback()
+
+    # Every other role of the platform, on the table and on the function.
+    others = sorted(FORGE_ROLES - {"forge_app", "forge_owner", "forge_spending"})
+    for role in others:
+        reached = pg_owner.execute(
+            "SELECT has_table_privilege(%(r)s, 'platform_spending',"
+            " 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE'), has_function_privilege(%(r)s,"
+            " 'app_count_platform_spending(date, bigint, bigint)', 'EXECUTE')",
+            {"r": role},
+        ).fetchone()
+        assert reached == (False, False), role
+
+    # Its owner: no login, a member of nothing, handed over by `forge_owner` without inheritance;
+    # the rights of one table, one function, no creation.
+    attributes = pg_owner.execute(
+        "SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole,"
+        " has_schema_privilege(oid, 'public', 'CREATE') FROM pg_roles"
+        " WHERE rolname = 'forge_spending'"
+    ).fetchall()
+    assert attributes == [(False, False, False, False, False, False)]
+    members = pg_owner.execute(
+        "SELECT roleid::regrole::text, member::regrole::text, inherit_option, set_option,"
+        " admin_option FROM pg_auth_members"
+        " WHERE 'forge_spending'::regrole IN (roleid, member)"
+    ).fetchall()
+    assert members == [("forge_spending", "forge_owner", False, True, False)]
+    assert table_privileges(pg_owner, "forge_spending") == SPENDING_PRIVILEGES
+    owned = pg_owner.execute(
+        "SELECT proname FROM pg_proc WHERE proowner = 'forge_spending'::regrole"
+        " UNION ALL SELECT relname FROM pg_class WHERE relowner = 'forge_spending'::regrole"
+    ).fetchall()
+    assert owned == [("app_count_platform_spending",)]

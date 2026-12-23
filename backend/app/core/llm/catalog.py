@@ -32,11 +32,22 @@ GenerationSetting = Literal[
 
 
 @dataclass(frozen=True)
+class LongPromptCost:
+    """The price of a whole call, input and output, once its prompt is over `over_tokens`."""
+
+    over_tokens: int
+    input_usd_per_mtok: float
+    output_usd_per_mtok: float
+
+
+@dataclass(frozen=True)
 class ModelCost:
-    """Indicative public price, in US dollars per million tokens."""
+    """Indicative public price, in US dollars per million tokens. `long_prompt`: the higher price
+    some providers publish for a long prompt (spec 013), None when there is a single price."""
 
     input_usd_per_mtok: float
     output_usd_per_mtok: float
+    long_prompt: LongPromptCost | None = None
 
 
 @dataclass(frozen=True)
@@ -107,7 +118,13 @@ _TOOLS: Final[frozenset[Capability]] = frozenset({"tools", "streaming", "reasoni
 # Entries of 2026-12-22: limits and prices read that day on each provider's official pages
 # (platform.claude.com, aistudio.google.com/docs, developers.openai.com). Only current models:
 # those a provider deprecates, reroutes, keeps in preview or restricts are left out.
-def _claude(model: str, name: str, description: str, price: tuple[float, float]) -> ModelEntry:
+def _claude(
+    model: str,
+    name: str,
+    description: str,
+    price: tuple[float, float],
+    long_prompt: LongPromptCost | None = None,
+) -> ModelEntry:
     return ModelEntry(
         id=f"anthropic:{model}",
         provider="anthropic",
@@ -118,7 +135,7 @@ def _claude(model: str, name: str, description: str, price: tuple[float, float])
         context_window=1_000_000,
         max_output_tokens=128_000,
         pricing="per_token",
-        cost=ModelCost(*price),
+        cost=ModelCost(*price, long_prompt),
         data_destination="anthropic",
         refused_settings=_CLAUDE_REFUSED,
         reasoning=None,
@@ -145,7 +162,11 @@ def _gemini(model: str, name: str, description: str, price: tuple[float, float])
     )
 
 
-# Prices of prompts under 272,000 tokens; above, input costs twice as much and output half more.
+def _gpt_cost(read: float, written: float) -> ModelCost:
+    """Above 272,000 tokens, input costs twice as much and output half more."""
+    return ModelCost(read, written, LongPromptCost(272_000, 2 * read, 1.5 * written))
+
+
 def _gpt(
     model: str,
     name: str,
@@ -163,7 +184,7 @@ def _gpt(
         context_window=1_050_000,
         max_output_tokens=128_000,
         pricing="per_token",
-        cost=ModelCost(*price),
+        cost=_gpt_cost(*price),
         data_destination="openai",
         refused_settings=frozenset({"temperature"}),
         reasoning="medium",
@@ -214,12 +235,13 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             "Modèle équilibré d'Anthropic, moitié moins cher qu'Opus.",
             (2.0, 10.0),
         ),
-        # Prompts over 100,000 tokens cost five times more (0.50 / 2.50).
+        # Prompts over 100,000 tokens cost five times more.
         _claude(
             "claude-haiku-5-5",
             "Claude Haiku 5.5",
             "Modèle rapide et économique d'Anthropic (prix valable jusqu'à 100 000 tokens).",
             (0.10, 0.50),
+            LongPromptCost(100_000, 0.50, 2.50),
         ),
         ModelEntry(
             id="google_genai:gemini-3.5-flash",
@@ -290,9 +312,9 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             capabilities=frozenset({"tools", "streaming", "reasoning"}),
             context_window=1_050_000,
             max_output_tokens=128_000,
-            # OpenAI's official pricing page, read on 2026-12-22 (prompts under 272k tokens).
+            # OpenAI's official pricing page, read on 2026-12-22.
             pricing="per_token",
-            cost=ModelCost(input_usd_per_mtok=5.0, output_usd_per_mtok=30.0),
+            cost=_gpt_cost(5.0, 30.0),
             data_destination="openai",
             # GPT-5 reasoning models refuse a temperature with a reasoning effort above `none`.
             refused_settings=frozenset({"temperature"}),

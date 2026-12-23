@@ -86,6 +86,11 @@ ANALYST_LIMITS: dict[str, tuple[float, float]] = {
     "analyst_max_minutes": (6, 30),  # five are kept to write
     "analyst_max_cost_usd": (0.01, 5),
 }
+# Spec 013 (FR-5, Q8): dollars per calendar month.
+SPENDING_CAPS: dict[str, int] = {
+    "organization_monthly_cap_usd": 100,
+    "platform_monthly_cap_usd": 200,
+}
 EMBEDDING_SETTINGS = (
     "embedding_model",
     "embedding_model_revision",
@@ -665,3 +670,18 @@ def test_search_backfill_batch_size() -> None:
         with pytest.raises(ValidationError, match=r"(?i)search_backfill_batch_size"):
             Settings(_env_file=None, search_backfill_batch_size=refused)
     assert env_example_values("SEARCH_BACKFILL_BATCH_SIZE") == ["500"]
+
+
+def test_spending_caps_are_positive(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spec 013 (FR-5, Q8): 100 $ per organization and 200 $ for the platform, never « unlimited »
+    nor 0; `.env.example` gives both."""
+    defaults = Settings(_env_file=None)
+    for field, default in SPENDING_CAPS.items():
+        assert getattr(defaults, field) == default, field
+        assert env_example_values(field.upper()) == [str(default)], field
+        with monkeypatch.context() as env:
+            env.setenv(field.upper(), "0.5")
+            assert getattr(Settings(_env_file=None), field) == 0.5, field
+        for refused in (0, -1, "", "nan", "inf"):
+            with pytest.raises(ValidationError, match=field):
+                Settings(_env_file=None, **{field: refused})

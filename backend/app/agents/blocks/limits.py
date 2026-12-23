@@ -13,7 +13,6 @@ output capped, the reasoning included.
 """
 
 import asyncio
-import json
 import logging
 import math
 from collections import Counter
@@ -26,8 +25,6 @@ from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_core.tools import BaseTool
-from langchain_core.utils.function_calling import convert_to_openai_tool
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.auth.dependencies import Principal
@@ -36,6 +33,7 @@ from app.core.config import Settings
 from app.core.llm import (
     ModelEntry,
     ProviderErrorCategory,
+    Tool,
     bounded,
     classify_provider_error,
     input_bytes,
@@ -67,7 +65,6 @@ MOST_BYTES_PER_CHARACTER: Final = 4
 
 # `prepare` comes before the approval; `read` and `write` need it.
 Stage = Literal["prepare", "read", "write"]
-Tool = dict[str, Any] | type | Callable[..., Any] | BaseTool
 _FATAL: Final = ("authentication", "permission", "not_found")
 _NOTHING: Final = {"input_tokens": 0, "output_tokens": 0}  # the usage of a call not billed
 _BUSY: Final = ("rate_limit", "provider_error", "connection")
@@ -273,12 +270,15 @@ class Meter:
             raise LimitReached("cost")
         sizes = [math.ceil(share * ESTIMATED_BYTES_PER_CHARACTER) for share in shares]
         parts = sum(math.ceil(size / PART_BYTES) for size in sizes)
+        # Priced as calls of the average part: all of them as one call would be a long prompt, at
+        # a price that none of them has.
         tokens = {
-            "input_tokens": math.ceil(sum(sizes) / 2),
-            "output_tokens": parts * ESTIMATED_OUTPUT_TOKENS,
+            "input_tokens": math.ceil(sum(sizes) / 2 / parts),
+            "output_tokens": ESTIMATED_OUTPUT_TOKENS,
         }
-        estimate = spent_micros(self._entry, tokens)
-        assert estimate is not None  # the usage is given
+        reading_estimate = spent_micros(self._entry, tokens)
+        assert reading_estimate is not None  # the usage is given
+        estimate = parts * reading_estimate
         around = MAX_INPUT_BYTES - PART_BYTES  # the prompt
         largest = min(max(shares) * MOST_BYTES_PER_CHARACTER, PART_BYTES)
         reading = reserved_micros(self._entry, largest + around)
@@ -304,15 +304,14 @@ class Meter:
 
 
 def _size(messages: Sequence[BaseMessage], tools: Sequence[Tool]) -> int:
-    """The bytes of a call, its tools included. Only plain texts of the system and of the user:
-    `input_bytes` would not see anything else, and the margin only covers the structure."""
+    """The bytes of a call, its tools included (`input_bytes`, the measure of every paid call).
+    Only plain texts of the system and of the user: the Analyst sends nothing else."""
     if not all(
         isinstance(message, SystemMessage | HumanMessage) and isinstance(message.content, str)
         for message in messages
     ):
         raise ValueError("a call holds only texts of the system and of the user")
-    definitions = [json.dumps(convert_to_openai_tool(tool), ensure_ascii=False) for tool in tools]
-    size = input_bytes(messages) + sum(len(text.encode()) for text in definitions)
+    size = input_bytes(messages, tools)
     if size > MAX_INPUT_BYTES:
         raise ValueError("a call is larger than the maximum its cost is reserved for")
     return size

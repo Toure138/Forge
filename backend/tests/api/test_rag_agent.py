@@ -1123,6 +1123,7 @@ def test_stream_event_order(kb_world: World) -> None:
         ],
         "message_id": str(answer["id"]),
         "searched_question": None,  # spec 008: the question as written was searched
+        "truncated": False,  # spec 013: the maximum length was not reached
     }
     assert data["done"] == {}
     assert "Zorglub" not in response.text

@@ -797,7 +797,9 @@ describe('api client: knowledge bases (spec 004)', () => {
         message_id: MSG,
         drive_notice: null,
         searched_question: null,
+        truncated: false,
       },
+      incomplete: null,
     }
     const spy = mockFetch({ 'POST /api/agents/rag/invoke': json(response) })
     setCsrfToken('csrf-1')
@@ -952,6 +954,38 @@ describe('api client: Google Drive (spec 006)', () => {
     expect(await refused()).toMatchObject({ reason: null, retryAfterSeconds: 540 })
     expect(await refused()).toMatchObject({ reason: null, retryAfterSeconds: null })
     expect(await refused()).toMatchObject({ retryAfterSeconds: null })
+  })
+})
+
+describe('api client: spending limits (spec 013)', () => {
+  it('ApiError reads spending on its own code only, when well formed', async () => {
+    const spending = {
+      limit: 'person',
+      renews_on: '2027-01-01',
+      free_model_available: false,
+      needed_usd: 0.71,
+      available_usd: 0.2,
+    }
+    const refusals = [
+      { code: 'spending_limit_reached', spending: { ...spending, extra: 1 } },
+      { code: 'spending_limit_reached', spending: { ...spending, needed_usd: '1' } },
+      { code: 'spending_limit_reached', spending: { ...spending, available_usd: -1 } },
+      // An amount left is only the person's own (FR-20).
+      { code: 'spending_limit_reached', spending: { ...spending, limit: 'organization' } },
+      { code: 'spending_limit_reached' },
+      { code: 'agent_error', spending },
+    ]
+    mockFetch({
+      'POST /api/agents/rag/invoke': refusals.map((body) => json({ message: 'x', ...body }, 409)),
+    })
+
+    const read: unknown[] = []
+    for (const { code } of refusals) {
+      const error: unknown = await invokeAgent(ORG, 'rag', 'Préavis ?').catch((e: unknown) => e)
+      expect(error).toMatchObject({ code })
+      read.push(error instanceof ApiError ? error.spending : 'not an ApiError')
+    }
+    expect(read).toEqual([spending, null, null, null, null, null])
   })
 })
 

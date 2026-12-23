@@ -36,6 +36,9 @@ export type Permission =
   | 'configured_agents:use'
   | 'configured_agents:create'
   | 'configured_agents:administer'
+  // Spec 013: my own spending; the organization's, and its limits.
+  | 'spending:read_own'
+  | 'spending:manage'
 /**
  * Spec 009: what a person may do with one configured agent (`AgentAction`, `app/core/authz.py`).
  * Derived by the server, never granted by a role: only met in a refusal of the audit log.
@@ -153,6 +156,9 @@ export type AuditAction =
   | 'agent.deleted'
   // Spec 012 (FR-24): the plan of an analysis approved, refused or abandoned.
   | 'agent.plan_decided'
+  // Spec 013 (FR-22): the limits, before and after.
+  | 'spending.limits_updated'
+  | 'spending.member_limit_updated'
 export type AuditTargetType =
   | 'organization'
   | 'member'
@@ -312,6 +318,8 @@ export interface RagResult {
   drive_notice: DriveNotice | null
   /** Spec 008 (FR-4): the text searched for this answer; null when it is the question itself. */
   searched_question: string | null
+  /** Spec 013 (FR-13): cut, its maximum length being reached. */
+  truncated: boolean
 }
 export interface RunResponse {
   thread_id: string
@@ -320,6 +328,8 @@ export interface RunResponse {
   model: ModelRef
   /** The RAG agent's result; null for `assistant`. */
   rag: RagResult | null
+  /** Spec 013: why the answer of `assistant` stops early; null when it is whole. */
+  incomplete: 'spending_limit' | 'max_output' | null
 }
 
 /** `app/schemas/knowledge_bases.py` (spec 004) */
@@ -696,6 +706,65 @@ export interface ConfiguredRunRequest {
   model_id?: string
 }
 
+/** `app/schemas/spending.py` (spec 013). Amounts are dollars, computed by Forge. */
+export type SpendingLimit = 'person' | 'organization' | 'platform'
+/** Why a message is refused, or a run stopped; no amount but the person's own (FR-20). */
+export interface SpendingRefusal {
+  /** The first limit reached. */
+  limit: SpendingLimit
+  /** First day of the next month (`YYYY-MM-DD`). */
+  renews_on: string
+  /** A free model is permitted for this agent and these bases. */
+  free_model_available: boolean
+  /** Approval of an analysis: its maximum. */
+  needed_usd: number | null
+  /** Approval of an analysis, for the person's own limit only: what is left. */
+  available_usd: number | null
+}
+/** My account of the month in the active organization. */
+export interface MySpending {
+  spent_usd: number
+  /** Set aside for what is running. */
+  reserved_usd: number
+  limit_usd: number
+  remaining_usd: number
+  renews_on: string
+}
+/** The three monthly limits, and the body that replaces them: 0 to the cap, in cents. */
+export interface SpendingLimits {
+  organization_limit_usd: number
+  member_limit_usd: number
+  guest_limit_usd: number
+}
+/** Null removes the particular limit; the field is required. */
+export interface MemberLimitUpdate {
+  limit_usd: number | null
+}
+export interface PersonSpending {
+  user_id: string
+  name: string
+  role: Role
+  /** What is set aside included. */
+  spent_usd: number
+  /** The limit that applies; current month only. */
+  limit: { limit_usd: number; particular: boolean } | null
+}
+export interface MonthSpending {
+  /** First day of the month. */
+  month: string
+  total_usd: number
+  people: PersonSpending[]
+  /** The people who left, together. */
+  departed_usd: number
+}
+export interface SpendingOverview {
+  limits: SpendingLimits
+  /** Set by the operator: no limit goes beyond. */
+  organization_cap_usd: number
+  current: MonthSpending
+  previous: MonthSpending
+}
+
 /** `app/schemas/errors.py` */
 export interface ExistingDocument {
   id: string
@@ -713,6 +782,8 @@ export interface ErrorBody {
   /** Spec 006, only when set: whole seconds (>= 0) before the action is allowed again
    *  (`drive_sync_too_soon`). */
   retry_after_seconds?: number
+  /** Spec 013, only on `spending_limit_reached`. */
+  spending?: SpendingRefusal
 }
 
 /** `code` of an SSE `error` event (spec 003). */
@@ -741,6 +812,8 @@ export interface RagFinal {
   message_id: string
   /** Spec 008 (FR-4): the text searched for this answer; null when it is the question itself. */
   searched_question: string | null
+  /** Spec 013 (FR-13): cut, its maximum length being reached. */
+  truncated: boolean
 }
 
 /** SSE events of `POST /api/agents/{name}/stream` (docs/architecture.md). */
@@ -755,6 +828,10 @@ export type StreamEvent =
   | { type: 'notice'; code: 'partial_access'; readable: number; total: number }
   /** RAG agent only (spec 006, FR-43): the Drive documents are left out, and why; at most once. */
   | { type: 'notice'; code: 'drive_excluded'; reason: DriveNotice }
+  /** `assistant` only (spec 013): stopped between two calls; the text already sent stays. */
+  | { type: 'notice'; code: 'spending_limit_reached'; spending: SpendingRefusal }
+  /** `assistant` only (spec 013): cut, its maximum length being reached. */
+  | { type: 'notice'; code: 'answer_truncated' }
   /** RAG agent only: the verified answer, its citations and the id of the stored answer. */
   | ({ type: 'final' } & RagFinal)
   /**
@@ -769,7 +846,8 @@ export type StreamEvent =
 export type AnalysisLimit = 'documents' | 'volume' | 'searches' | 'duration' | 'cost'
 /** How a document of the approved plan was read; never why it was not (FR-9). */
 export type DocumentReading = 'full' | 'partial' | 'unread'
-/** `code` of an SSE `error` event of the Analyst: those of every agent, then its own stops. */
+/** `code` of an SSE `error` event of the Analyst: those of every agent, then its own stops.
+ * `spending_limit_reached` (spec 013) comes apart, with its details. */
 export type AnalysisErrorCode =
   | StreamErrorCode
   | 'analysis_access_lost'
@@ -840,6 +918,13 @@ export type AnalysisEvent =
   | ({ type: 'plan' } & AnalysisPlan)
   | ({ type: 'final' } & AnalysisFinal)
   | { type: 'error'; message: string; code: AnalysisErrorCode }
+  /** While preparing a plan (spec 013). `spending`: null when unreadable. */
+  | {
+      type: 'error'
+      message: string
+      code: 'spending_limit_reached'
+      spending: SpendingRefusal | null
+    }
   | { type: 'done' }
 
 const ANALYSIS_LIMITS: readonly AnalysisLimit[] = [
@@ -867,6 +952,7 @@ const DRIVE_NOTICES: readonly DriveNotice[] = [
   'drive_unavailable',
   'drive_not_permitted',
 ]
+const SPENDING_LIMITS: readonly SpendingLimit[] = ['person', 'organization', 'platform']
 const LOCATION_KINDS: readonly LocationKind[] = ['page', 'slide', 'sheet', 'none']
 
 // --- Errors ----------------------------------------------------------------------------------
@@ -878,6 +964,7 @@ const LOCATION_KINDS: readonly LocationKind[] = ['page', 'slide', 'sheet', 'none
  * `existingDocument`: the document a refused upload duplicates (`duplicate_content`, AC-28), read
  * from `ErrorBody.existing_document`; null for any other error. `reason` (a value of a closed list)
  * and `retryAfterSeconds` refine a Drive refusal (spec 006); null when absent or malformed.
+ * `spending` (spec 013): the limit reached, on `spending_limit_reached` only.
  */
 export class ApiError extends Error {
   readonly status: number
@@ -885,6 +972,7 @@ export class ApiError extends Error {
   readonly existingDocument: ExistingDocument | null
   readonly reason: string | null
   readonly retryAfterSeconds: number | null
+  readonly spending: SpendingRefusal | null
 
   constructor(
     status: number,
@@ -894,6 +982,7 @@ export class ApiError extends Error {
       existingDocument?: ExistingDocument | null
       reason?: string | null
       retryAfterSeconds?: number | null
+      spending?: SpendingRefusal | null
     } = {},
   ) {
     super(message)
@@ -903,6 +992,7 @@ export class ApiError extends Error {
     this.existingDocument = details.existingDocument ?? null
     this.reason = details.reason ?? null
     this.retryAfterSeconds = details.retryAfterSeconds ?? null
+    this.spending = details.spending ?? null
   }
 }
 
@@ -959,6 +1049,36 @@ function toExistingDocument(value: unknown): ExistingDocument | null {
     : null
 }
 
+/** A date of the contract (`YYYY-MM-DD`). */
+function isDay(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    !Number.isNaN(Date.parse(value))
+  )
+}
+
+/** An amount in dollars, null when absent; undefined when malformed. */
+function toAmount(value: unknown): number | null | undefined {
+  if (value === undefined || value === null) return null
+  return typeof value === 'number' && value >= 0 ? value : undefined
+}
+
+/** Mirror of `SpendingRefusal` and of its rule, without any other field; null when malformed. */
+function toSpendingRefusal(value: unknown): SpendingRefusal | null {
+  if (!isObject(value)) return null
+  const { renews_on, free_model_available } = value
+  const limit = SPENDING_LIMITS.find((known) => known === value.limit)
+  const needed = toAmount(value.needed_usd)
+  const available = toAmount(value.available_usd)
+  if (limit === undefined || !isDay(renews_on) || typeof free_model_available !== 'boolean') {
+    return null
+  }
+  if (needed === undefined || available === undefined) return null
+  if (available !== null && limit !== 'person') return null
+  return { limit, renews_on, free_model_available, needed_usd: needed, available_usd: available }
+}
+
 async function toApiError(res: Response): Promise<ApiError> {
   let body: unknown = null
   try {
@@ -974,6 +1094,7 @@ async function toApiError(res: Response): Promise<ApiError> {
         body.code === 'duplicate_content' ? toExistingDocument(body.existing_document) : null,
       reason: typeof reason === 'string' ? reason : null,
       retryAfterSeconds: isCount(retryAfter) ? retryAfter : null,
+      spending: body.code === 'spending_limit_reached' ? toSpendingRefusal(body.spending) : null,
     })
   }
   if (res.status === 422) return new ApiError(422, 'validation_error', 'Validation error.')
@@ -1255,6 +1376,8 @@ function toRagFinal(payload: Record<string, unknown>): RagFinal | null {
   if (!Array.isArray(citations)) return null
   const searched = payload.searched_question ?? null
   if (searched !== null && typeof searched !== 'string') return null
+  const truncated = payload.truncated ?? false
+  if (typeof truncated !== 'boolean') return null
   const read = citations.map(toCitation)
   const valid = read.filter((c): c is Citation => c !== null)
   return valid.length === read.length
@@ -1264,6 +1387,7 @@ function toRagFinal(payload: Record<string, unknown>): RagFinal | null {
         citations: valid,
         message_id: messageId,
         searched_question: searched,
+        truncated,
       }
     : null
 }
@@ -1291,6 +1415,11 @@ function toNotice(payload: Record<string, unknown>): NoticeEvent | null {
     const known = DRIVE_NOTICES.find((n) => n === reason)
     return known === undefined ? null : { type: 'notice', code, reason: known }
   }
+  if (code === 'spending_limit_reached') {
+    const spending = toSpendingRefusal(payload.spending)
+    return spending === null ? null : { type: 'notice', code, spending }
+  }
+  if (code === 'answer_truncated') return { type: 'notice', code }
   if (code !== 'partial_access' || !isCount(total, 1)) return null
   return isCount(readable) && readable <= total ? { type: 'notice', code, readable, total } : null
 }
@@ -1438,12 +1567,16 @@ export function toAnalysisEvent(event: string, data: string): AnalysisEvent | nu
       const final = toAnalysisFinal(payload)
       return final === null ? null : { type: 'final', ...final }
     }
-    case 'error':
-      return {
-        type: 'error',
-        message: typeof payload.message === 'string' ? payload.message : '',
-        code: ANALYSIS_ERRORS.find((code) => code === payload.code) ?? 'agent_error',
+    case 'error': {
+      const message = typeof payload.message === 'string' ? payload.message : ''
+      if (payload.code === 'spending_limit_reached') {
+        // Never ignored, unlike a malformed `notice`: the run is over.
+        const spending = toSpendingRefusal(payload.spending)
+        return { type: 'error', message, code: payload.code, spending }
       }
+      const code = ANALYSIS_ERRORS.find((known) => known === payload.code) ?? 'agent_error'
+      return { type: 'error', message, code }
+    }
     case 'done':
       return { type: 'done' }
     default:

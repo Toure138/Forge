@@ -38,13 +38,15 @@ AnalysisReading = Literal["planned", "removed", "full", "partial", "unread"]
 # How a document of the approved plan was read, once the analysis is over.
 DocumentReading = Literal["full", "partial", "unread"]
 AnalysisStep = Literal["understand", "search", "select", "read", "write", "verify"]
-# `code` of the SSE `error` event: the two of every agent, then why an analysis stopped.
+# `code` of the SSE `error` event: the two of every agent, then why an analysis stopped. Spec 013:
+# `spending_limit_reached` while preparing a plan, with `spending` (`SpendingRefusal`).
 AnalysisErrorCode = Literal[
     "model_unavailable",
     "agent_error",
     "analysis_access_lost",
     "analysis_model_not_allowed",
     "analysis_stopped",
+    "spending_limit_reached",
 ]
 
 

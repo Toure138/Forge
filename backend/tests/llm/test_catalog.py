@@ -13,9 +13,10 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 
+from app.api.routes.models import catalog_model
 from app.core.config import Settings
 from app.core.llm import PLATFORM_CATALOG, Catalog, ModelEntry, model_status
-from app.core.llm.catalog import ModelCost, provider_configured
+from app.core.llm.catalog import LongPromptCost, ModelCost, provider_configured
 from tests.fakes.catalog import TEST_CATALOG
 
 PROVIDER_ENV = (
@@ -197,30 +198,47 @@ def test_only_confirmed_prices_are_in_the_catalog() -> None:
     """FR-1 amended (decision of 2026-11-29, review M1): a price is shown only once read on the
     provider's official pricing page and dated. Gemini 3.5 Flash, no longer on Google's page:
     « prix non communiqué », no figure at all; the others were read on 2026-12-22 (Claude Opus
-    5.5: 2026-11-26); the local model is hosted by the platform."""
+    5.5: 2026-11-26); the local model is hosted by the platform. Spec 013: the higher price of a
+    long prompt is declared too, or its cost would be counted too low."""
+
+    def gpt(read: float, written: float) -> ModelCost:  # twice the input, half more the output
+        above = LongPromptCost(272_000, 2 * read, 1.5 * written)
+        return ModelCost(read, written, above)
+
     assert {e.id: (e.pricing, e.cost) for e in PLATFORM_CATALOG.entries} == {
         "anthropic:claude-opus-5-5": (
             "per_token",
             ModelCost(input_usd_per_mtok=4.0, output_usd_per_mtok=20.0),
         ),
         "google_genai:gemini-3.5-flash": ("unconfirmed", None),
-        "openai:gpt-5.5": ("per_token", ModelCost(5.0, 30.0)),
+        "openai:gpt-5.5": ("per_token", gpt(5.0, 30.0)),
         "anthropic:claude-fable-5-2": ("per_token", ModelCost(8.0, 40.0)),
         "anthropic:claude-opus-5-6": ("per_token", ModelCost(4.0, 20.0)),
         "anthropic:claude-sonnet-5-6": ("per_token", ModelCost(2.0, 10.0)),
-        "anthropic:claude-haiku-5-5": ("per_token", ModelCost(0.1, 0.5)),
+        "anthropic:claude-haiku-5-5": (
+            "per_token",
+            ModelCost(0.1, 0.5, LongPromptCost(100_000, 0.5, 2.5)),
+        ),
         "google_genai:gemini-4-carbon": ("per_token", ModelCost(4.0, 20.0)),
         "google_genai:gemini-4-neon": ("per_token", ModelCost(3.0, 15.0)),
         "google_genai:gemini-4-hydrogen": ("per_token", ModelCost(1.5, 7.5)),
         "google_genai:gemini-helium": ("per_token", ModelCost(1.5, 7.5)),
         "google_genai:gemini-3.8-flash": ("per_token", ModelCost(1.5, 7.5)),
         "google_genai:gemini-3.5-flash-lite": ("per_token", ModelCost(0.3, 2.5)),
-        "openai:gpt-6.3-astra": ("per_token", ModelCost(8.0, 40.0)),
-        "openai:gpt-6.2-sol": ("per_token", ModelCost(2.0, 10.0)),
-        "openai:gpt-6.1-terra": ("per_token", ModelCost(1.0, 5.0)),
-        "openai:gpt-6-luna": ("per_token", ModelCost(0.1, 0.5)),
+        "openai:gpt-6.3-astra": ("per_token", gpt(8.0, 40.0)),
+        "openai:gpt-6.2-sol": ("per_token", gpt(2.0, 10.0)),
+        "openai:gpt-6.1-terra": ("per_token", gpt(1.0, 5.0)),
+        "openai:gpt-6-luna": ("per_token", gpt(0.1, 0.5)),
         "ollama:qwen3:1.7b": ("platform", None),
     }
+
+
+def test_shown_price_is_the_published_one() -> None:
+    """The contract of `/api/models` does not change: the price of a long prompt only counts."""
+    haiku = PLATFORM_CATALOG.require("anthropic:claude-haiku-5-5")
+    shown = catalog_model(haiku, _settings()).cost
+    assert shown is not None
+    assert shown.model_dump() == {"input_usd_per_mtok": 0.1, "output_usd_per_mtok": 0.5}
 
 
 @pytest.mark.parametrize(

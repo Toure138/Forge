@@ -69,6 +69,7 @@ MESSAGES: Final[dict[AnalysisErrorCode, str]] = {
     "analysis_access_lost": "You can no longer read the documents of this analysis.",
     "analysis_model_not_allowed": "The model may no longer be used for these knowledge bases.",
     "analysis_stopped": "The analysis was stopped.",
+    "spending_limit_reached": "The spending limit of the month is reached.",
 }
 
 

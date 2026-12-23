@@ -249,3 +249,48 @@ describe('actions agent.*', () => {
     expect(targetLabel(event('assistant'))).toBe('Agent assistant')
   })
 })
+
+/** Spec 013 (FR-22, AC-19): the limits, by amounts only; the keys are those of `services/spending`. */
+describe('actions spending.*', () => {
+  const EVE = 'e0000000-0000-4000-8000-00000000000e'
+
+  it.each([
+    [
+      'spending.limits_updated',
+      {
+        from_organization_limit_micros: 50_000_000,
+        to_organization_limit_micros: 80_000_000,
+        from_guest_limit_micros: 2_000_000,
+        to_guest_limit_micros: 0,
+        note: 'CANARI',
+      },
+      ["Limite de l'organisation : 50 $ → 80 $", "Limite d'un Invité : 2 $ → 0 $"],
+    ],
+    [
+      'spending.member_limit_updated',
+      { user_id: EVE, from_limit_micros: null, to_limit_micros: 12_500_000, question: 'CANARI' },
+      ['Personne concernée : Eve', 'Limite particulière : aucune → 12,5 $'],
+    ],
+    [
+      'spending.member_limit_updated',
+      { user_id: EVE, from_limit_micros: 0, to_limit_micros: null },
+      ['Personne concernée : Eve', 'Limite particulière : 0 $ → aucune'],
+    ],
+  ] as const)('%s : %o', (action, details, expected) => {
+    const event = { ...entry(action, details), subject: { user_id: EVE, name: 'Eve' } }
+    expect(detailLines(event)).toEqual(expected)
+  })
+
+  it.each([
+    ['person', 'celle de la personne'],
+    ['organization', "celle de l'organisation"],
+    ['platform', 'celle de la plateforme'],
+  ])('refus : la limite atteinte est nommée [%s]', (spending_limit, label) => {
+    const details = { result: 'refused', reason: 'spending_limit_reached', spending_limit }
+    expect(detailLines(entry('agent.run', details))).toEqual([
+      'Résultat : refusée',
+      `Limite de dépense atteinte : ${label}`,
+      'Motif : limite de dépense atteinte',
+    ])
+  })
+})

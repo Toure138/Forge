@@ -1,7 +1,9 @@
 """Organizations: creation, the user's own list, rename (FR-13, FR-13 bis, FR-16)."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Final
 from uuid import UUID, uuid4
 
 from sqlalchemy import insert, select, text, update
@@ -15,6 +17,14 @@ from app.services import audit
 # SECURITY DEFINER function (migration 0002): the current user's memberships, across
 # organizations, and nothing else (R1). Already sorted by organization name.
 _MY_MEMBERSHIPS = text("SELECT organization_id, organization_name, role FROM app_my_memberships()")
+
+# Monthly limits of a new organization, in millionths of a dollar (spec 013, FR-3, Q3): 50 $ in
+# all, 10 $ per Member, 2 $ per Guest. Migration 0012 gives the same to the older ones.
+INITIAL_SPENDING_LIMITS: Final[Mapping[str, int]] = {
+    "organization_limit_micros": 50_000_000,
+    "member_limit_micros": 10_000_000,
+    "guest_limit_micros": 2_000_000,
+}
 
 
 @dataclass(frozen=True)
@@ -41,7 +51,8 @@ async def create(
 
     Its model rules start with `default_model`, the platform default at creation time
     (`LLM_MODEL`), as sole allowed model and default (spec 003, FR-9), permitted for confidential
-    bases if its data stay on the platform (spec 004, FR-53).
+    bases if its data stay on the platform (spec 004, FR-53). Its spending limits are
+    `INITIAL_SPENDING_LIMITS` (spec 013, FR-3).
 
     The id is generated here and the context set on it BEFORE the INSERT: the RLS `WITH CHECK`
     only accepts rows of the active organization."""
@@ -57,6 +68,7 @@ async def create(
             allowed_model_ids=[default_model.id],
             default_model_id=default_model.id,
             confidential_model_ids=initial_confidential_model_ids(default_model),
+            **INITIAL_SPENDING_LIMITS,
         )
     )
     await db.connection.execute(

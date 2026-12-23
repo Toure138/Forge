@@ -7,12 +7,14 @@ Provider packages (`langchain_anthropic`, `langchain_google_genai`, `langchain_o
 
 from app.core.llm.catalog import PLATFORM_CATALOG, Catalog, ModelEntry, model_status
 from app.core.llm.costs import (
+    Tool,
     bounded,
     input_bytes,
     output_problem,
     refused_unbilled,
     reserved_micros,
     spent_micros,
+    stopped_by_maximum,
 )
 from app.core.llm.errors import ProviderErrorCategory, classify_provider_error
 from app.core.llm.factory import get_chat_model
@@ -22,6 +24,7 @@ __all__ = [
     "Catalog",
     "ModelEntry",
     "ProviderErrorCategory",
+    "Tool",
     "bounded",
     "classify_provider_error",
     "get_chat_model",
@@ -31,4 +34,5 @@ __all__ = [
     "refused_unbilled",
     "reserved_micros",
     "spent_micros",
+    "stopped_by_maximum",
 ]
