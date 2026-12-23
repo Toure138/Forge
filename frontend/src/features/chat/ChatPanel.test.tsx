@@ -937,6 +937,27 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('assistant')
   })
 
+  it("l'Analyste : proposé avec les deux permissions, jamais à un Invité", async () => {
+    // Spec 012 (FR-1): `agents:use` and `knowledge_bases:use`, whatever the server lists.
+    const list = json([{ name: 'analyst', description: 'Reads whole documents' }])
+    const routes = { 'GET /api/agents': list, 'GET /api/configured-agents': json([]) }
+    const spy = ragBackend(routes)
+    const { unmount } = render(<ChatPanel orgId={ORG} permissions={ALICE} />)
+    await screen.findByRole('combobox', { name: 'Agent' })
+    expect(agentOptions()).toEqual(['Analyste'])
+    unmount()
+
+    render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
+    expect(await screen.findByText('Aucun agent disponible.')).toBeInTheDocument()
+    expect(screen.queryByText('Analyste')).not.toBeInTheDocument()
+    cleanup()
+
+    const before = callsTo(spy, 'GET /api/agents').length
+    render(<ChatPanel orgId={ORG} permissions={GUEST_PERMISSIONS} />)
+    expect(await screen.findByText(NO_AGENT)).toBeInTheDocument()
+    expect(callsTo(spy, 'GET /api/agents')).toHaveLength(before)
+  })
+
   it("permission retirée : la conversation rag n'est plus ouverte, assistant reste", async () => {
     // The permissions of the active organization are read again (e.g. after a change of role).
     const spy = ragBackend({ [RAG_STREAM]: ANSWERED })

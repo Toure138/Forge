@@ -384,7 +384,21 @@ async def approve(
     await still_permitted(plan)
     await _require_none_running(db, catalog=catalog, now=now)
 
-    await _change(db, analysis_id, "pending", status="running", lease_expires_at=now + LEASE)
+    cut = any(
+        document.planned_characters < document.total_characters
+        for document in plan.documents
+        if document.document_id in kept
+    )
+    # The documents removed may be the only ones that the volume cut (FR-12).
+    limits = [limit for limit in plan.limits if limit != "volume" or cut]
+    await _change(
+        db,
+        analysis_id,
+        "pending",
+        status="running",
+        lease_expires_at=now + LEASE,
+        limits=limits,
+    )
     await _set_reading(db, analysis_id, planned - kept, "removed")
     await _record_decision(db, plan, "approved", kept=len(kept), catalog=catalog, now=now)
     return await find(db, analysis_id)

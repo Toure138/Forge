@@ -39,7 +39,19 @@ export const DESTINATION_SENTENCES: Readonly<Record<DataDestination, string>> = 
   platform: "Vos messages restent sur l'infrastructure de la plateforme.",
 }
 
+/** Where the documents of an analysis go (spec 012, FR-3), said before the person approves. */
+export const DOCUMENTS_SENTENCES: Readonly<Record<ModelProvider, string>> = {
+  anthropic: 'Le texte des documents sera envoyé à Anthropic.',
+  google_genai: 'Le texte des documents sera envoyé à Google.',
+  openai: 'Le texte des documents sera envoyé à OpenAI.',
+  ollama: "Le texte des documents restera sur l'infrastructure de la plateforme.",
+}
+
 const PRICE = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
+const AMOUNT = new Intl.NumberFormat('fr-FR', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
 const COUNT = new Intl.NumberFormat('fr-FR')
 
 /**
@@ -59,6 +71,13 @@ export function formatCost({ pricing, cost }: Pick<CatalogModel, 'pricing' | 'co
       return `${input} $ / ${output} $ par million de tokens (entrée / sortie)`
     }
   }
+}
+
+/** « 1,88 $ » for a maximum of 1.871234 $: rounded up, so never less than the real maximum. */
+export function formatMaxCost(usd: number): string {
+  // The server counts in millionths of a dollar: a whole number of them, or 0.07 would round up.
+  const cents = Math.ceil(Math.round(usd * 1_000_000) / 10_000)
+  return `${AMOUNT.format(cents / 100)}\u00a0$`
 }
 
 export function formatContextWindow(tokens: number): string {

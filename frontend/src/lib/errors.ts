@@ -257,6 +257,24 @@ export const ANALYSIS_LIMIT_LABELS: Readonly<Record<AnalysisLimit, string>> = {
   cost: 'coût',
 }
 
+/** Spec 012, FR-3: what a limit reached while preparing changes in the plan. */
+export const PLAN_LIMIT_MESSAGES: Readonly<Record<AnalysisLimit, string>> = {
+  documents:
+    "Le plan contient déjà le nombre maximal de documents : d'autres pouvaient aussi correspondre à votre demande.",
+  volume:
+    'Il y a trop de texte pour tout lire : les documents les plus longs seront lus en partie.',
+  searches: "La recherche s'est arrêtée à sa limite : des documents utiles peuvent manquer.",
+  duration: 'La préparation a atteint sa durée maximale : des documents utiles peuvent manquer.',
+  cost: 'La préparation a atteint son coût maximal : des documents utiles peuvent manquer.',
+}
+
+/**
+ * Spec 012, FR-6: nothing to read. Always the same words: they say nothing of a document that
+ * exists but cannot be read.
+ */
+export const NO_MATCHING_DOCUMENT =
+  "Aucun document ne correspond à votre demande dans les bases choisies. Aucune lecture n'a été lancée."
+
 /** FR-47: « vous n'avez plus accès à N des M bases de cette conversation ». */
 export function partialAccessMessage({ readable, total }: PartialAccess): string {
   return `Vous n'avez plus accès à ${total - readable} des ${total} bases de cette conversation. La réponse ne porte que sur celles que vous pouvez encore lire.`

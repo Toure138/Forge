@@ -77,7 +77,7 @@ function List({ list, inline }: { list: ListBlock; inline: RenderInline }) {
   )
 }
 
-const CELL = 'min-w-32 px-3 py-2 align-top'
+const CELL = 'min-w-36 px-3 py-2 align-top'
 
 function Table({ table, inline }: { table: TableBlock; inline: RenderInline }) {
   return (

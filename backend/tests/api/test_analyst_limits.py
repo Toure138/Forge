@@ -177,3 +177,30 @@ def test_gemini_reasoning_counts_in_the_announced_maximum(kb_world: World) -> No
     assert prepared["output_tokens"] + ran["output_tokens"] == OUTPUT * len(billed)
     assert prepared["cost_micros"] + ran["cost_micros"] == sum(billed)
     assert sum(billed) <= round(plan["max_cost_usd"] * 1_000_000)
+
+
+@pytest.mark.parametrize("kept", ["short", "long"])
+def test_volume_is_a_limit_only_with_a_document_it_cuts(kb_world: World, kept: str) -> None:
+    """FR-9, FR-12: the plan announces a long document in part. Without it, all that Carole approved
+    is read whole: the result is complete. With it alone, it is not."""
+    world = kb_world
+    allow(world, GEMINI)
+    pages = [f"Préavis {n} " + "x" * 400 for n in range(4)]
+    short = world.indexed_document(world.contrats, ["Préavis de trois mois"], name="Bail.pdf")
+    long = world.indexed_document(world.contrats, pages, name="Cadre.pdf")
+    carole = world.client_as(
+        world.carole,
+        world.acme,
+        models=FakeModels(default=Worker(), usage=(1_000, 100)),
+        settings={"analyst_max_characters": 1_000},
+    )
+    plan = data_of(events_of(ask(carole, world.contrats)), "plan")
+    assert plan["limits"] == ["volume"]
+
+    removed = long if kept == "short" else short
+    final = data_of(events_of(approve(carole, plan, str(removed.id))), "final")
+    expected = ([], False, "full") if kept == "short" else (["volume"], True, "partial")
+    (reading,) = final["readings"]
+    assert (final["limits"], final["incomplete"], reading["reading"]) == expected
+    assert [row["limits"] for row in rows(world, "analyses")] == [expected[0]]
+    assert runs(world)[-1]["limits"] == ",".join(expected[0])

@@ -4,8 +4,9 @@
  */
 import type { ConfiguredAgentSummary } from './api'
 
-/** Display only: what the server gets is always the name of the agent (`rag`, `assistant`). */
+/** Display only: what the server gets is always the name of the agent (`rag`, `analyst`). */
 const BUILTIN_LABELS: Readonly<Record<string, string>> = {
+  analyst: 'Analyste',
   assistant: 'Assistant',
   rag: 'Documents',
 }

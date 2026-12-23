@@ -6,6 +6,7 @@ import {
   STATUS_LABELS,
   formatContextWindow,
   formatCost,
+  formatMaxCost,
   modelRefLabel,
 } from './models'
 
@@ -71,6 +72,15 @@ describe('lib/models', () => {
       openai: 'Vos messages sont envoyés à OpenAI.',
       platform: "Vos messages restent sur l'infrastructure de la plateforme.",
     })
+  })
+
+  it('a maximum cost is never shown lower than it is', () => {
+    const shown = (usd: number) => formatMaxCost(usd).replace(/\s/g, ' ')
+    expect(shown(1.871234)).toBe('1,88 $')
+    expect(shown(1.880001)).toBe('1,89 $')
+    expect(shown(0.000001)).toBe('0,01 $')
+    // Exact amounts, although their binary value is a little higher.
+    expect([0.07, 1.1, 2.01, 5].map(shown)).toEqual(['0,07 $', '1,10 $', '2,01 $', '5,00 $'])
   })
 
   it('formats the context window and names a model with its provider', () => {

@@ -15,6 +15,20 @@ interface Props {
   canDownload: boolean
 }
 
+/** The citations under an answer, with how many were verified; nothing without any. */
+export function VerifiedCitations(props: Props) {
+  const count = props.citations.length
+  if (count === 0) return null
+  return (
+    <>
+      <p className="mt-4 mb-1 text-sm text-muted">
+        {count > 1 ? `${count} citations vérifiées` : 'Citation vérifiée'}
+      </p>
+      <Citations {...props} />
+    </>
+  )
+}
+
 /**
  * The numbered citations of an answer (FR-49, FR-70, AC-84): each one is a button, so it opens
  * with the keyboard; opening it asks the server again (`viewer.open`), and shows the passage read

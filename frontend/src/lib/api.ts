@@ -1511,18 +1511,80 @@ export async function* streamAgent(
   yield* streamRun(`/agents/${id(agent)}/stream`, orgId, runRequest(message, options), signal)
 }
 
-async function* streamRun(
+function streamRun(
   path: string,
   orgId: string,
   body: RunRequest | ConfiguredRunRequest,
   signal: AbortSignal | undefined,
 ): AsyncGenerator<StreamEvent> {
+  return streamEvents(path, orgId, body, toStreamEvent, signal)
+}
+
+/** The events of a stream, typed by `read`; those it does not know are ignored. */
+async function* streamEvents<T>(
+  path: string,
+  orgId: string,
+  body: unknown,
+  read: (event: string, data: string) => T | null,
+  signal: AbortSignal | undefined,
+): AsyncGenerator<T> {
   const res = await request(path, { method: 'POST', orgId, body, signal })
   if (res.body === null) throw new ApiError(res.status, 'http_error', 'Empty stream.')
   for await (const msg of readSSE(res.body)) {
-    const event = toStreamEvent(msg.event, msg.data)
+    const event = read(msg.event, msg.data)
     if (event !== null) yield event
   }
+}
+
+// --- The Analyst (spec 012, in the active organization: `agents:use`) ------------------------
+//
+// The analysis of anyone else, or one that does not exist: 404 `conversation_not_found`. Refusals
+// are JSON errors thrown as `ApiError` before the stream opens; after it, an `error` event.
+
+/** The agent of Forge that reads whole documents, once a plan is approved. */
+export const ANALYST_AGENT = 'analyst'
+
+/**
+ * Prepares a plan: ends with a `plan` event, or with `final` (`no_documents`) when no document
+ * matches. Same body and same refusals as `streamAgent` for `rag`.
+ */
+export function prepareAnalysis(
+  orgId: string,
+  message: string,
+  options: StreamOptions = {},
+  signal?: AbortSignal,
+): AsyncGenerator<AnalysisEvent> {
+  const path = `/agents/${ANALYST_AGENT}/stream`
+  return streamEvents(path, orgId, runRequest(message, options), toAnalysisEvent, signal)
+}
+
+/**
+ * Approves a plan for the documents kept, and yields the events of the analysis. 409
+ * `plan_not_pending`: the plan can no longer be used. After 422 `documents_not_in_plan`, 409
+ * `analysis_already_running` or a refusal of the bases or of the model, it still waits.
+ */
+export function approveAnalysis(
+  orgId: string,
+  analysisId: string,
+  documentIds: readonly string[],
+  signal?: AbortSignal,
+): AsyncGenerator<AnalysisEvent> {
+  const body: ApproveRequest = { document_ids: [...documentIds] }
+  const path = `/analyses/${id(analysisId)}/approve`
+  return streamEvents(path, orgId, body, toAnalysisEvent, signal)
+}
+
+/** Nothing of the plan is read (409 `plan_not_pending` if it no longer waits). */
+export function refuseAnalysis(orgId: string, analysisId: string): Promise<void> {
+  return requestVoid(`/analyses/${id(analysisId)}/refuse`, { method: 'POST', orgId })
+}
+
+/**
+ * No other call to the model starts; accepted even if the analysis is over. It does not cut the
+ * call in progress: the caller then closes the stream of `approveAnalysis`, which does.
+ */
+export function stopAnalysis(orgId: string, analysisId: string): Promise<void> {
+  return requestVoid(`/analyses/${id(analysisId)}/stop`, { method: 'POST', orgId })
 }
 
 // --- Configured agents (spec 009, in the active organization) --------------------------------

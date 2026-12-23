@@ -1,5 +1,4 @@
 import { type RefObject, useLayoutEffect, useRef } from 'react'
-import type { ChatMessage } from './useChat'
 
 /** How far from the end, in pixels, the reader still follows the conversation. */
 const NEAR_END = 80
@@ -9,7 +8,7 @@ const NEAR_END = 80
  * unless the reader has scrolled up to read something else.
  */
 export function useFollowEnd(
-  messages: readonly ChatMessage[],
+  messages: readonly unknown[],
   error: string | null,
 ): RefObject<HTMLDivElement | null> {
   const thread = useRef<HTMLDivElement>(null)
