@@ -10,6 +10,7 @@ Windows: psycopg's async API refuses the default Proactor loop. Async tests run 
 """
 
 import asyncio
+import os
 import socket
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -140,9 +142,18 @@ def libpq_url(sqlalchemy_url: str) -> str:
     return url.render_as_string(hide_password=False)
 
 
+@lru_cache(maxsize=1)
+def _database_test_settings(_state: tuple[object, ...]) -> DatabaseTestSettings:
+    return DatabaseTestSettings()
+
+
 def database_url_from_env(var: str) -> str:
-    """Return the SQLAlchemy URL in `var`, or fail the test with an explicit message."""
-    value = getattr(DatabaseTestSettings(), var.lower())
+    """Return the SQLAlchemy URL in `var`, or fail the test with an explicit message. `.env` is read
+    again only when it or the environment changed: several reads per test cost 10% of the suite."""
+    env_file = REPO_ROOT / ".env"
+    written = env_file.stat().st_mtime_ns if env_file.exists() else None
+    given = (os.environ.get(name.upper()) for name in DatabaseTestSettings.model_fields)
+    value = getattr(_database_test_settings((written, *given)), var.lower())
     if not value:
         pytest.fail(
             f"{var} is not set: add it to the repo-root .env (see .env.example).", pytrace=False

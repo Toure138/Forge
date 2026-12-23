@@ -1,0 +1,25 @@
+"""The parts of `tests/run_parts.py` (`check.ps1`): no test file is forgotten, none runs twice."""
+
+from pathlib import Path
+
+from tests.run_parts import TESTS, parts
+
+
+def files_of(paths: list[str], tests: Path) -> list[Path]:
+    found: list[Path] = []
+    for name in paths:
+        path = tests / name
+        found += path.rglob("test_*.py") if path.is_dir() else [path]
+    return found
+
+
+def test_each_test_file_is_in_one_part() -> None:
+    files = [file for paths in parts().values() for file in files_of(paths, TESTS)]
+    assert sorted(files) == sorted(TESTS.rglob("test_*.py"))
+
+
+def test_a_new_file_or_directory_goes_to_the_rest(tmp_path: Path) -> None:
+    for name in ("api/test_a.py", "db/test_b.py", "new/deep/test_c.py", "test_d.py", "fakes/e.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).touch()
+    assert parts(tmp_path)["rest"] == ["new", "test_d.py"]

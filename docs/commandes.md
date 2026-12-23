@@ -7,6 +7,7 @@ Les règles essentielles sont dans `CLAUDE.md`, à la racine.
 ```powershell
 .\scripts\dev.ps1                 # base Docker + rôles + migrations + 4 fenêtres : backend :8000, frontend :5173, service d'embeddings, worker
 .\scripts\check.ps1               # TOUTES les vérifications (exige Docker ; à lancer avant de dire « fini »)
+.\scripts\check.ps1 -OneByOne    # les mêmes, tests backend l'un après l'autre : plus lent, moins de mémoire
 .\scripts\db-reset.ps1            # détruit et recrée la base locale (confirmation)
 docker compose up -d db           # base Postgres seule
 docker compose --profile local-llm up -d ollama   # modèle local optionnel (voir README ; jamais chargé pendant une indexation)
