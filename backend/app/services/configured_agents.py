@@ -332,6 +332,46 @@ async def get(db: RequestDb, ctx: OrgContext, agent_id: UUID) -> ConfiguredAgent
     )
 
 
+# --- running (T012 to T014) ---
+
+
+@dataclass(frozen=True)
+class RunConfiguration:
+    """What a run needs of an agent, read at each message (FR-17): the graph of its `kind`, its
+    untrusted instructions, its default model, and the bases plugged into it now, readable or not:
+    the caller keeps those the person who asks can read (`knowledge_bases.readable_now`)."""
+
+    agent_id: UUID
+    kind: str
+    instructions: str
+    default_model_id: str | None
+    knowledge_base_ids: list[UUID]
+
+
+async def run_configuration(db: RequestDb, ctx: OrgContext, agent_id: UUID) -> RunConfiguration:
+    """The configuration of an agent the caller may run (`agent:run`, checked). ONE statement: a
+    change made meanwhile is seen whole or not at all."""
+    a, p = tables.configured_agents, tables.configured_agent_knowledge_bases
+    plugged = and_(p.c.organization_id == a.c.organization_id, p.c.agent_id == a.c.id)
+    statement = (
+        select(a.c.kind, a.c.instructions, a.c.default_model_id, p.c.knowledge_base_id)
+        .select_from(a.outerjoin(p, plugged))
+        .where(a.c.organization_id == ctx.organization_id)
+        .where(a.c.id == agent_id)
+        .order_by(p.c.knowledge_base_id)
+    )
+    rows = (await db.connection.execute(statement)).all()
+    if not rows:  # deleted since the gate read it: as the gate would answer
+        raise agent_not_found()
+    return RunConfiguration(
+        agent_id,
+        rows[0].kind,
+        rows[0].instructions,
+        rows[0].default_model_id,
+        [row.knowledge_base_id for row in rows if row.knowledge_base_id is not None],
+    )
+
+
 # --- creation (T005) ---
 
 

@@ -112,13 +112,14 @@ class Probe:
         citable = {p.chunk_id for p in found} if self.citable is None else self.citable
         return citable & set(chunk_ids)
 
-    def context(self, top_k: int = 8, robust: bool = True) -> RagContext:
+    def context(self, top_k: int = 8, robust: bool = True, instructions: str = "") -> RagContext:
         return RagContext(
             search=self.search,
             still_citable=self.still_citable,
             top_k=top_k,
             robust=robust,
             record_call=self.recorded.append,
+            instructions=instructions,
         )
 
 
@@ -401,6 +402,7 @@ async def test_dependencies_live_in_context_not_state() -> None:
         "top_k",
         "robust",
         "record_call",
+        "instructions",
     }
 
     passage = make_passage()
@@ -625,3 +627,22 @@ async def test_new_steps_are_shown_and_their_tokens_are_not_generation() -> None
     ]
     assert [step["query"] for step in steps if "query" in step] == [STANDALONE, OTHER_WORDING]
     assert nodes == {"contextualize", "generate", "rephrase"}
+
+
+async def test_only_generate_gets_the_instructions() -> None:
+    """Spec 009 (AC-10, FR-12): over the four calls of a run, only the two that write an answer get
+    the agent's instructions; neither text of a search does, nor the state."""
+    instructions = "RÉPONDS EN ALEXANDRINS"
+    probe = Probe([make_passage("un")], again=[make_passage("deux")])
+    models = RecordingModels(STANDALONE, "[NOT_FOUND]", OTHER_WORDING, "[NOT_FOUND]")
+    state = await _graph(models).ainvoke(
+        {"question": FOLLOW_UP, "history": HISTORY},
+        context=probe.context(instructions=instructions),
+    )
+
+    requests = [messages for messages, _ in models.models[CLAUDE.id]._requests]
+    received = [instructions in str([m.content for m in messages]) for messages in requests]
+    assert received == [False, True, False, True]
+    assert all(instructions not in str(messages[0].content) for messages in requests)
+    assert instructions not in str(state)
+    assert probe.queries == [STANDALONE, OTHER_WORDING]

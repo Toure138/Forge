@@ -168,6 +168,7 @@ def create_app(
     app.include_router(model_rules.router, prefix="/api")
     app.include_router(agents.router, prefix="/api")
     app.include_router(configured_agents.router, prefix="/api")
+    app.include_router(agents.configured_router, prefix="/api")
     app.include_router(conversations.router, prefix="/api")
     # `/knowledge-bases/search` before `/knowledge-bases/{kb_id}` (plan « Contrat API », RP20).
     app.include_router(search.router, prefix="/api")

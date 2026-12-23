@@ -162,6 +162,8 @@ ROUTES_ADDED_BY_009: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/api/configured-agents/{agent_id}/owner"),
         ("POST", "/api/configured-agents/{agent_id}/shares"),
         ("DELETE", "/api/configured-agents/{agent_id}/shares/{user_id}"),
+        ("GET", "/api/configured-agents/{agent_id}/models"),
+        ("POST", "/api/configured-agents/{agent_id}/stream"),
     }
 )
 

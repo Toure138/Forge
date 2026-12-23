@@ -13,6 +13,9 @@ The route builds one `RagContext` per run and passes it with `ainvoke(..., conte
   passages of the LAST search;
 - `top_k` bounds the passages given to the model, whatever `search` returns;
 - `robust` turns on the steps of spec 008 (`RAG_ROBUST_STEPS`);
+- `instructions` are those of the configured agent of the run (spec 009), "" for the built-in one.
+  Untrusted: only the node `generate` reads them, for the prompt. The compiled graph is shared
+  between agents, so they come with the run, never with the graph nor its state;
 - `record_call` is told of each finished call to the model, for the usage log (numbers only).
 
 `RetrievalError` wraps any failure of the search or of the check. It is neither a
@@ -56,3 +59,4 @@ class RagContext:
     top_k: int
     robust: bool = True
     record_call: Callable[[ModelCall], None] = _ignore
+    instructions: str = ""

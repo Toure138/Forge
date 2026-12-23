@@ -1,6 +1,6 @@
 """Who may do what with a configured agent (spec 009, T009; plan « Actions sur un agent »): every
-scope, person and action, and the answers for an agent one may not see. T013 adds « interroger »,
-T018 the Guest an agent is shared with by name.
+scope, person and action, and the answers for an agent one may not see. T018 adds the Guest an
+agent is shared with by name.
 """
 
 import logging
@@ -36,9 +36,12 @@ ACTIONS: dict[str, tuple[str, Action]] = {
         "agent:assign_owner",
         lambda c, path, w: c.put(f"{path}/owner", json={"user_id": str(w.eve.id)}),
     ),
+    "models": ("agent:run", lambda c, path, _: c.get(f"{path}/models")),
+    "ask": ("agent:run", lambda c, path, _: c.post(f"{path}/stream", json={"message": "Quoi ?"})),
 }
 MANAGE = {"read", "change", "share", "unshare"}
 ADMINISTER = {"delete", "assign"}
+RUN = {"models", "ask"}  # for exactly those who find the agent in their list
 
 # FR-5, FR-6, FR-15, FR-16, written out: (scope, person) -> (finds it in their list, may do). The
 # agent is Carole's. Eve and Dave are named in the last two scopes, Hugo (a Member), Bob and Alice
@@ -76,6 +79,8 @@ def test_scope_person_action_matrix(kb_world: World, scope: str, key: str) -> No
     person = world.people[key]
     client = world.client_as(person, world.acme)
     listed, allowed = EXPECTED[scope, key]
+    allowed = allowed | (RUN if listed else set())
+    reads_the_base = key in {"carole", "eve"}
     guest = key == "dave"
 
     def agent() -> Agent:
@@ -97,6 +102,13 @@ def test_scope_person_action_matrix(kb_world: World, scope: str, key: str) -> No
         target = agent()
         row, entries = world.agent_row(target), len(world.audit(world.acme))
         answer = call(client, f"{AGENTS}/{target.id}", world)
+        if action in RUN and listed and not reads_the_base:
+            # The agent opens, never its base (FR-8).
+            assert (answer.status_code, answer.json()["code"]) == (
+                409,
+                "no_readable_agent_knowledge_base",
+            )
+            continue
         if action in allowed:
             nobody_named = scope == "private" and action == "unshare"
             assert answer.is_success or (nobody_named and "share_not_found" in answer.text), action
@@ -131,7 +143,9 @@ def test_guest_who_still_owns_an_agent_is_stopped_at_the_door(kb_world: World) -
     answers = [call(dave, f"{AGENTS}/{agent.id}", world) for _, call in ACTIONS.values()]
     answers += [dave.get(AGENTS), dave.post(AGENTS, json=body(world.contrats))]
 
-    assert [(a.status_code, a.json()) for a in answers] == [(403, PERMISSION_DENIED)] * 8
+    assert [(a.status_code, a.json()) for a in answers] == [(403, PERMISSION_DENIED)] * (
+        len(ACTIONS) + 2
+    )
     assert world.agent_row(agent) == row
 
 
@@ -199,6 +213,8 @@ async def test_queries_filter_the_organization_explicitly(
         await db.set_user(world.alice.id, world.alice.email)
         await db.set_organization(world.acme)
         assert (await configured_agents.get(db, here, agent.id)).name == agent.name
+        configuration = await configured_agents.run_configuration(db, here, agent.id)
+        assert configuration.knowledge_base_ids == [world.contrats.id]
         for ctx, count in ((here, 1), (crossed, 0)):
             organization_id = ctx.organization_id
             bases = await configured_agents._knowledge_bases(db, ctx, [agent.id])
@@ -210,6 +226,7 @@ async def test_queries_filter_the_organization_explicitly(
             assert len(bases[agent.id]) == count
             assert (person is not None) == bool(count)
         for read in (
+            configured_agents.run_configuration(db, crossed, agent.id),
             configured_agents.get(db, crossed, agent.id),
             configured_agents.authorize(db, crossed, agent.id, "agent:manage", now=world.now),
         ):

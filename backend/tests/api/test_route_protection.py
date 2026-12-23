@@ -416,6 +416,17 @@ CONFIGURED_AGENT_ROUTES: dict[str, tuple[str, str, set[str]]] = {
         "/api/configured-agents/{agent_id}/shares/{user_id}",
         {"configured_agents:use", "agent:manage"},
     ),
+    # Declared in `routes/agents.py`, with the only caller of `decide`.
+    "list_configured_agent_models": (
+        "GET",
+        "/api/configured-agents/{agent_id}/models",
+        {"configured_agents:use", "agent:run"},
+    ),
+    "stream_configured_agent": (
+        "POST",
+        "/api/configured-agents/{agent_id}/stream",
+        {"configured_agents:use", "agent:run"},
+    ),
 }
 
 
@@ -524,6 +535,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/api/configured-agents/{agent_id}/owner"),
         ("POST", "/api/configured-agents/{agent_id}/shares"),
         ("DELETE", "/api/configured-agents/{agent_id}/shares/{user_id}"),
+        ("POST", "/api/configured-agents/{agent_id}/stream"),
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")

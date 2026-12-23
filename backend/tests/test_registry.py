@@ -7,6 +7,7 @@ import pytest
 from app.agents import registry as registry_module
 from app.agents.assistant import graph as assistant
 from app.agents.registry import AGENTS, AgentRegistry
+from app.db.tables import CONFIGURED_AGENT_NAME
 from tests.fakes.catalog import TEST_CATALOG
 from tests.fakes.models import FakeModels
 
@@ -95,3 +96,12 @@ def test_agent_specs_declare_knowledge_bases_and_persistence() -> None:
     assert registry.get("rag", CLAUDE).checkpointer is None
     assert registry.get("rag", CLAUDE) is registry.get("rag", CLAUDE)
     assert registry.get("rag", GEMINI) is not registry.get("rag", CLAUDE)
+
+
+def test_configured_is_a_reserved_name() -> None:
+    """Spec 009 (plan « Modèle de données »): the conversations of the configured agents carry this
+    agent name. A built-in agent of that name could continue them, without the checks of
+    `require_agent`: `/agents/configured` must stay an unknown agent."""
+    assert CONFIGURED_AGENT_NAME == "configured"
+    assert CONFIGURED_AGENT_NAME not in AGENTS
+    assert all(spec.name != CONFIGURED_AGENT_NAME for spec in AGENTS.values())

@@ -15,6 +15,7 @@ import psycopg
 import pytest
 
 from app.agents.registry import AGENTS
+from app.api.routes.agents import REFUSALS
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.core.llm import PLATFORM_CATALOG, ModelEntry, model_status
@@ -439,6 +440,7 @@ def run_decide(
     *,
     requested: str | None = None,
     conversation: str | None = None,
+    agent_default: str | None = None,
     required: frozenset[Capability] = TOOLS,
     settings: Settings | None = None,
     confidential: bool = False,
@@ -450,6 +452,7 @@ def run_decide(
         required=required,
         requested_model_id=requested,
         conversation_model_id=conversation,
+        agent_default_model_id=agent_default,
         confidential=confidential,
     )
 
@@ -607,8 +610,9 @@ def test_usable_models_are_allowed_available_and_compatible() -> None:
 def test_decide_takes_no_content() -> None:
     """FR-22, AC-24 (signature): the decision sees the rules, the catalog, the configuration, the
     agent's capabilities, the user's explicit choice and, since spec 004 (FR-54, P14), whether the
-    scope is confidential (a flag computed from the levels of the bases alone), nothing else: no
-    message, prompt, document, passage or tool output can reach it."""
+    scope is confidential (a flag computed from the levels of the bases alone), and since spec 009
+    the default model of the configured agent (an id of the catalog, never its instructions),
+    nothing else: no message, prompt, document, passage or tool output can reach it."""
     parameters = inspect.signature(decide).parameters
 
     assert list(parameters) == [
@@ -618,11 +622,13 @@ def test_decide_takes_no_content() -> None:
         "required",
         "requested_model_id",
         "conversation_model_id",
+        "agent_default_model_id",
         "confidential",
     ]
     assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in parameters.values())
     assert parameters["confidential"].annotation in (bool, "bool")
-    assert parameters["confidential"].default is inspect.Parameter.empty  # never implicit
+    for name in ("agent_default_model_id", "confidential"):  # never implicit
+        assert parameters[name].default is inspect.Parameter.empty
 
 
 def test_decide_never_substitutes_another_model() -> None:
@@ -662,6 +668,7 @@ def test_platform_local_model_is_not_usable_for_assistant() -> None:
         required=required,
         requested_model_id=local,
         conversation_model_id=None,
+        agent_default_model_id=None,
         confidential=False,
     )
 
@@ -892,6 +899,7 @@ def test_model_without_tools_usable_when_no_capability_required() -> None:
                 required=NONE_REQUIRED,
                 requested_model_id=requested,
                 conversation_model_id=None,
+                agent_default_model_id=None,
                 confidential=True,
             )
             assert chosen == catalog.require(local)
@@ -902,6 +910,57 @@ def test_model_without_tools_usable_when_no_capability_required() -> None:
             required=assistant,
             requested_model_id=local,
             conversation_model_id=None,
+            agent_default_model_id=None,
             confidential=True,
         )
         assert refused == refusal("model_not_allowed", local)
+
+
+# --- the default model of a configured agent (spec 009, T011: FR-13) ---
+
+# Claude is the organization's default, usable in every row; the local model alone is permitted for
+# confidential bases: (decide arguments, settings overrides, expected entry id or refusal).
+AGENT_RULES = make_rules(CLAUDE, GEMINI, LOCAL, confidential=[LOCAL])
+AGENT_DECISIONS: dict[str, tuple[dict[str, Any], dict[str, Any], str | ModelRefusal]] = {
+    "agent_default": ({"agent_default": GEMINI}, {}, GEMINI),
+    "explicit_choice_first": ({"agent_default": GEMINI, "requested": LOCAL}, {}, LOCAL),
+    "conversation_model_first": ({"agent_default": GEMINI, "conversation": LOCAL}, {}, LOCAL),
+    "no_agent_default": ({}, {}, CLAUDE),
+    "unavailable": (
+        {"agent_default": GEMINI},
+        GEMINI_DECONFIGURED,
+        refusal("agent_default_model_unavailable", GEMINI),
+    ),
+    "no_longer_allowed": (
+        {"agent_default": OPENAI},
+        {},
+        refusal("agent_default_model_unavailable", OPENAI),
+    ),
+    "not_permitted": (
+        {"agent_default": GEMINI, **CONFIDENTIAL},
+        {},
+        refusal("agent_default_model_unavailable", GEMINI),
+    ),
+    "permitted": ({"agent_default": LOCAL, **CONFIDENTIAL}, {}, LOCAL),
+    "explicit_choice_saves_an_unusable_default": (
+        {"agent_default": OPENAI, "requested": GEMINI},
+        {},
+        GEMINI,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(AGENT_DECISIONS))
+def test_agent_default_model(case: str) -> None:
+    """AC-11, AC-12: the person's choice, else the agent's default, else the organization's. An
+    agent's default that is unusable or not permitted is refused: neither the organization's
+    default nor any other model takes its place."""
+    kwargs, overrides, expected = AGENT_DECISIONS[case]
+
+    result = run_decide(AGENT_RULES, settings=settings_for_tests(**overrides), **kwargs)
+
+    if isinstance(expected, ModelRefusal):
+        assert result == expected
+        assert expected.code in REFUSALS
+    else:
+        assert result == TEST_CATALOG.require(expected)
