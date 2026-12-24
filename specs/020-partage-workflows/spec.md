@@ -1,7 +1,7 @@
 ---
 id: "020"
 title: Partage des workflows
-status: draft          # draft → planned → ready → in-progress → review → done
+status: planned        # draft → planned → ready → in-progress → review → done
 created: 2026-12-24
 owner: utilisateur
 ---

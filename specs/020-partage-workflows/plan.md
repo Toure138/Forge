@@ -1,6 +1,6 @@
 # Plan technique de la spec 020 — Partage des workflows
 
-**État** : à valider par l'utilisateur. [Spec 020](spec.md) · [Revue de la 018](../018-premiers-workflows/review.md) · amendement **proposé** de l'[ADR-0016](../../docs/adr/0016-pause-longue-et-budget-mis-de-cote.md)
+**État** : validé par l'utilisateur le 2026-12-25. [Spec 020](spec.md) · [Revue de la 018](../018-premiers-workflows/review.md) · amendement accepté de l'[ADR-0016](../../docs/adr/0016-pause-longue-et-budget-mis-de-cote.md)
 
 ## Résumé de l'approche
 
@@ -368,9 +368,11 @@ La spec 018 prévoyait 6 à 8 tâches pour le partage. L'écart vient des correc
 
 ## ADR créés
 
-Aucun nouveau. Amendement **proposé** de l'ADR-0016 : fin des exécutions coupées, fonction de fin des exécutions d'autres personnes, droits de `forge_expiry`.
+Aucun nouveau. Amendement accepté de l'ADR-0016 : fin des exécutions coupées, fonction de fin des exécutions d'autres personnes, droits de `forge_expiry`.
 
-## Points à valider par l'utilisateur
+## Points validés par l'utilisateur (2026-12-25)
+
+Les quatre recommandations sont acceptées.
 
 | N° | Point | Recommandation |
 |---|---|---|

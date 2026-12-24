@@ -41,9 +41,9 @@ Or chaque ligne privée n'est visible que par sa personne (RLS), et une réserva
 - Un arrêt du serveur **pendant** une étape laisse toute la réserve en cours comptée, comme dans la 013.
 - Aucune reprise d'une étape interrompue n'est possible, puisque rien n'en est gardé.
 
-## Amendement du 2026-12-24 — proposé
+## Amendement du 2026-12-25 — accepté
 
-**Statut** : proposé, à valider avec le [plan de la spec 020](../../specs/020-partage-workflows/plan.md) (FR-12, FR-21). Il complète les points 3 à 5 de la décision.
+**Statut** : accepté par l'utilisateur le 2026-12-25, avec le [plan de la spec 020](../../specs/020-partage-workflows/plan.md) (FR-12, FR-21). Il complète les points 3 à 5 de la décision.
 
 1. **Le worker termine aussi les exécutions coupées** par un arrêt du serveur, 10 minutes après la fin du délai de leur étape. Leur réserve reste comptée. Une exécution arrêtée garde ce délai jusqu'à ce que sa fin soit écrite.
 2. **Une troisième fonction de `forge_expiry`**, `app_end_workflow_runs`, exécutable par `forge_app` seul et limitée à l'organisation active. Elle termine les exécutions des personnes qui perdent l'accès à un workflow, ou de toutes s'il est supprimé. Elle ne rend que ce qu'exige le journal.
