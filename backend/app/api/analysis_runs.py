@@ -39,7 +39,7 @@ from starlette.datastructures import State
 from app.agents.analyst.context import AnalystContext, Analyzed, Analyzing, Preparing, Proposal
 from app.agents.blocks.limits import (
     AnalysisStopped,
-    ApprovedAnalysis,
+    ApprovedRun,
     CallFailed,
     LimitReached,
     Limits,
@@ -378,7 +378,7 @@ class _Preparation(_Stream):
             run.entry,
             Limits.from_settings(state.settings),
             still_permitted=run.still_permitted,
-            analysis=None,
+            run=None,
             clock=state.clock,
         )
         super().__init__(run, meter)
@@ -447,14 +447,12 @@ class _Analysis(_Stream):
     def __init__(
         self, run: AnalystRun, plan: Analysis, approved_at: datetime, account: PrepaidAccount
     ) -> None:
-        state, ctx = run.state, run.ctx
+        state = run.state
         meter = Meter(
             run.entry,
             _approved_limits(plan, state.settings),
             still_permitted=run.still_permitted,
-            analysis=ApprovedAnalysis(
-                state.engine, ctx.principal, ctx.organization_id, plan.id, approved_at
-            ),
+            run=ApprovedRun(approved_at, self._keep_running),
             clock=state.clock,
             spent_micros=plan.spent_micros,
             searches_used=plan.searches_used,
@@ -465,6 +463,11 @@ class _Analysis(_Stream):
         self._plan = plan
         self._reached += plan.limits
         self._read: list[UUID] = []  # what the model was given, even if a right was lost since
+
+    async def _keep_running(self) -> bool:
+        """Asked as the person of the run, in a transaction of its own (`Meter.check`)."""
+        async with self._transaction() as db:
+            return await analyses.keep_running(db, self._plan.id, now=self.run.state.clock.now())
 
     def _context(self) -> Analyzing:
         return Analyzing(self.access, self.meter, self._plan, self._note_reading)

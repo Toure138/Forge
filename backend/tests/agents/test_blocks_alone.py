@@ -63,6 +63,25 @@ async def _write(
     )
 
 
+async def _write_from_passages(
+    model: Any, access: DocumentAccess, meter: Meter, document: IndexedDocument
+) -> Any:
+    found = [notes_of(document, "Trois mois")]
+    return await write.write_from_passages(
+        model, access, meter, documents=found, messages_of=lambda given: request()
+    )
+
+
+async def _rewrite(
+    model: Any, access: DocumentAccess, meter: Meter, document: IndexedDocument
+) -> Any:
+    source = document.chunks[0]
+    text = write.WrittenText(f"Trois mois [{short_id(source)}]", (source,), (source,))
+    return await write.rewrite(
+        model, access, meter, previous=text, messages_of=lambda given: request()
+    )
+
+
 async def _limit(
     model: Any, access: DocumentAccess, meter: Meter, document: IndexedDocument
 ) -> Any:
@@ -74,6 +93,8 @@ PARTS: dict[str, Part] = {
     "rank": _rank,
     "read": _read,
     "write": _write,
+    "write from passages": _write_from_passages,
+    "rewrite": _rewrite,
     "limit": _limit,
 }
 # What each part answers to each refusal: an exception, or its value for « nothing ».
@@ -82,10 +103,14 @@ EXPECTED: dict[tuple[str, str], Any] = {
     ("search", "unreadable"): [],
     ("read", "unreadable"): UNREAD,
     ("write", "unreadable"): AccessLost,
+    ("write from passages", "unreadable"): AccessLost,
+    ("rewrite", "unreadable"): AccessLost,
     ("search", "limit"): LimitReached,
     ("rank", "limit"): LimitReached,
     ("read", "limit"): UNREAD,
     ("write", "limit"): LimitReached,
+    ("write from passages", "limit"): LimitReached,
+    ("rewrite", "limit"): LimitReached,
     ("limit", "limit"): LimitReached,
     **{(part, "model"): ModelNotPermitted for part in PARTS},
     **{(part, "another person"): AnalysisStopped for part in PARTS},
@@ -186,7 +211,7 @@ async def test_approval_refuses_by_itself(bench: Bench, refusal: str) -> None:
 
 def test_access_and_meter_cannot_be_forgotten() -> None:
     """FR-25: the access and the meter are mandatory for every part that reads or calls the model
-    (`verify` calls none), as are the check of the model and the analysis for the meter."""
+    (`verify` and `read_again` call none), as are the check of the model and the run, for it."""
     parts = {
         name: inspect.signature(function).parameters
         for module in (search, read, write)
@@ -198,14 +223,135 @@ def test_access_and_meter_cannot_be_forgotten() -> None:
         "ranking_vector",
         "read_document",
         "write",
+        "write_from_passages",
+        "rewrite",
+        "read_again",
         "verify",
     }
     for name, parameters in parts.items():
-        for wanted in ("access",) if name == "verify" else ("access", "meter"):
+        checks = name in ("read_again", "verify")
+        for wanted in ("access",) if checks else ("access", "meter"):
             assert parameters[wanted].default is inspect.Parameter.empty, (name, wanted)
     meter = inspect.signature(Meter).parameters
-    for wanted in ("entry", "limits", "still_permitted", "analysis"):
+    for wanted in ("entry", "limits", "still_permitted", "run"):
         assert meter[wanted].default is inspect.Parameter.empty, wanted
+
+
+# What belongs to one caller of the parts: they serve the workflows too (spec 018).
+CALLERS = (
+    "app.services.analyses",
+    "app.services.workflow_runs",
+    "app.agents.analyst",
+    "app.agents.workflow",
+    "app.api",
+)
+
+
+def imports_of_callers(source: str) -> list[str]:
+    """The modules of `CALLERS` that `source` imports, or names in a string; every relative import,
+    which would hide them."""
+    named: list[str] = []
+    relative: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            named += [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            package = node.module or ""
+            found = [package, *(f"{package}.{alias.name}" for alias in node.names)]
+            (relative if node.level else named).extend(found)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            named.append(node.value)
+    known = {name for name in named if any(f"{name}.".startswith(f"{c}.") for c in CALLERS)}
+    return sorted(known.union(relative))
+
+
+def test_blocks_do_not_know_the_analyses() -> None:
+    """Spec 018 (plan « Ce qui change dans les blocs »): whoever calls a part gives it what is its
+    own: whether its run goes on, its texts, its shares."""
+    for wrong in (
+        "from app.services import analyses",
+        "from app.services.analyses import keep_running",
+        "import app.services.analyses as service",
+        "import_module('app.services.analyses')",
+        "from app.agents.analyst.prompts import SELECT_PROMPT",
+        "from ...services import analyses",
+        "def call():\n    from app.services import analyses",
+    ):
+        assert imports_of_callers(wrong), wrong
+    assert not imports_of_callers("from app.schemas.analyses import AnalysisLimit")
+
+    sources = {path.name: path for path in (APP / "agents" / "blocks").rglob("*.py")}
+    assert {"limits.py", "read.py", "search.py", "write.py"} <= set(sources)
+    found = {
+        name: known
+        for name, path in sources.items()
+        if (known := imports_of_callers(path.read_text(encoding="utf-8")))
+    }
+    assert found == {}
+
+
+# The parts that write a call. Two of them write that of the Analyst when they are not told: a
+# workflow that forgets it would read and write with the wrong rules, without any error.
+WRITERS = ("read_document", "write", "write_from_passages", "rewrite")
+ANALYST_MESSAGES = ("read_messages", "write_messages")
+
+
+def forgotten_messages(source: str) -> list[str]:
+    """What `source` does with these parts otherwise than calling them with a `messages_of` of its
+    own: the argument missing or hidden in `**`, a part handed over or renamed, the messages of the
+    Analyst used."""
+    tree, found, called = ast.parse(source), [], set()
+    named: dict[ast.expr, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            for alias in node.names:
+                if alias.name in WRITERS and module == "app.agents.blocks" and alias.asname is None:
+                    found.append(f"import {alias.name}")  # the module `write`, taken for the part
+                elif alias.name in WRITERS and alias.asname and module != "app.agents.blocks":
+                    found.append(f"import {alias.name} as {alias.asname}")
+                elif alias.name in ANALYST_MESSAGES and module == "app.agents.blocks.prompts":
+                    found.append(f"import {alias.name}")
+        elif isinstance(node, ast.Name | ast.Attribute):
+            name = node.id if isinstance(node, ast.Name) else node.attr
+            if name in WRITERS:
+                named[node] = name
+        elif isinstance(node, ast.Constant) and node.value in WRITERS:
+            found.append(f"string {node.value}")
+        elif isinstance(node, ast.Call) and any(k.arg == "messages_of" for k in node.keywords):
+            called.add(node.func)
+    return sorted([*found, *(name for node, name in named.items() if node not in called)])
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from app.agents.blocks.read import read_document\nawait read_document(model, access)",
+        "from app.agents.blocks.write import write\nawait write(model, access, **options)",
+        "from app.agents.blocks import write as part\nawait part.write(model, access)",
+        "from app.agents.blocks.write import write as part\nawait part(model, access)",
+        "from app.agents.blocks.write import write\ncall = write",
+        "partial(read_document, model)",
+        "getattr(part, 'write')(model)",
+        "from app.agents.blocks.prompts import read_messages",
+    ],
+)
+def test_finder_flags_forgotten_messages(source: str) -> None:
+    assert forgotten_messages(source)
+
+
+def test_a_workflow_always_writes_its_own_messages() -> None:
+    """Spec 018, T009: nothing under `agents/workflow/` relies on the default of a part."""
+    assert not forgotten_messages("await part.write(model, access, messages_of=mine)")
+    sources = {
+        path.name: path.read_text(encoding="utf-8")
+        for path in (APP / "agents" / "workflow").rglob("*.py")
+    }
+    assert {
+        name: found for name, text in sources.items() if (found := forgotten_messages(text))
+    } == {}
+    everything = "".join(sources.values())
+    assert all(f".{part}(" in everything for part in WRITERS)  # they are looked for where they are
 
 
 # Every way to run a chat model, or to hand it to something that runs it.
@@ -276,10 +422,10 @@ def test_finder_flags_synthetic_calls(source: str) -> None:
 
 
 def test_only_the_meter_calls_a_model() -> None:
-    """AC-21: `agents/blocks/` and `agents/analyst/` reach a model by `Meter.call` only."""
+    """AC-21: `agents/blocks/` and the agents made of them reach a model by `Meter.call` only."""
     sources = {
         path.relative_to(APP).as_posix(): path.read_text(encoding="utf-8")
-        for package in ("blocks", "analyst")
+        for package in ("blocks", "analyst", "workflow")
         for path in (APP / "agents" / package).rglob("*.py")
     }
     assert {f"agents/blocks/{name}.py" for name in ("limits", "search", "read", "write")} <= set(

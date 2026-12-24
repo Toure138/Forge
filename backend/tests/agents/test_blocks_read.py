@@ -1,6 +1,7 @@
 """« Lire »: one document, part by part, with the rights of the moment (spec 012, T012; plan
 « Lire un document », « Limites »; FR-7, FR-9, FR-11, FR-15, FR-20, FR-25; AC-6, AC-13, AC-21)."""
 
+import dataclasses
 from datetime import timedelta
 from typing import Any
 
@@ -9,7 +10,7 @@ from langchain_core.exceptions import ModelAPIError, ModelAuthenticationError
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.messages.ai import UsageMetadata
 
-from app.agents.blocks.limits import ApprovedAnalysis, CallFailed, Meter
+from app.agents.blocks.limits import CallFailed, Meter
 from app.agents.blocks.read import (
     DOCUMENT_NOTES_BYTES,
     PART_BYTES,
@@ -21,8 +22,7 @@ from app.agents.blocks.search import ranking_vector
 from app.agents.rag.citations import short_id
 from app.agents.rag.prompts import escape_text
 from app.core.llm import ModelEntry, input_bytes
-from app.services.analyses import PlannedReading
-from app.services.document_access import DocumentAccess
+from app.services.document_access import DocumentAccess, PlannedReading
 from tests.agents.bench import (
     CLAUDE,
     GEMINI,
@@ -255,13 +255,7 @@ async def test_limit_reached_in_a_document_keeps_its_first_parts(bench: Bench) -
     world = bench.world
     document = world.indexed_document(world.contrats, ["a" * 60_000, "b" * 60_000])
     analysis = await bench.approved()
-    late = ApprovedAnalysis(
-        analysis.engine,
-        analysis.principal,
-        analysis.organization_id,
-        analysis.analysis_id,
-        world.now - timedelta(minutes=24),
-    )
+    late = dataclasses.replace(analysis, started_at=world.now - timedelta(minutes=24))
 
     def slowly(messages: list[BaseMessage]) -> str:
         world.clock.advance(minutes=1)

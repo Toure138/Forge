@@ -35,6 +35,7 @@ from app.schemas.audit import AuditDetailValue
 from app.schemas.search import Citation
 from app.services import audit, person_runs
 from app.services.conversations import append_exchange, conversation_not_found
+from app.services.document_access import PlannedReading
 
 AGENT_NAME: Final = person_runs.ANALYST
 PLAN_LIFETIME: Final = timedelta(hours=1)
@@ -44,16 +45,6 @@ Decision = Literal["approved", "refused", "abandoned"]
 
 _analyses = tables.analyses
 _documents = tables.analysis_documents
-
-
-@dataclass(frozen=True)
-class PlannedReading:
-    """A document of a plan, by identifier, with its share and its length in characters."""
-
-    document_id: UUID
-    knowledge_base_id: UUID
-    planned_characters: int
-    total_characters: int
 
 
 @dataclass(frozen=True)

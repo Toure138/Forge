@@ -1,7 +1,7 @@
-"""« Lire »: the notes of one document of the approved plan (spec 012; plan « Lire un document »,
-« Limites »; FR-7, FR-9, FR-11, FR-15, FR-16, FR-20, FR-25).
+"""« Lire »: the notes of one document of the approved plan, or of a list (spec 012; plan « Lire un
+document », « Limites »; FR-7, FR-9, FR-11, FR-15, FR-16, FR-20, FR-25; spec 018).
 
-The passages are read through the access of the person, up to the share of the plan, then sent
+The passages are read through the access of the person, up to the document's share, then sent
 part by part, each in a call of its own. Before each call, the rights on the passages it holds are
 read again, Drive included: once lost, what was noted is dropped and the document is « unread »,
 like one that failed, without a reason. Two failures at most per document; an empty or cut output
@@ -11,7 +11,7 @@ memory only (FR-22).
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Final
+from typing import Final, Protocol
 from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
@@ -29,13 +29,22 @@ from app.agents.rag.citations import cited_chunk_ids
 from app.agents.rag.prompts import escape_text
 from app.core.llm import input_bytes, output_problem
 from app.schemas.analyses import AnalysisLimit, DocumentReading
-from app.services.analyses import PlannedReading
-from app.services.document_access import READING, DocumentAccess
+from app.services.document_access import READING, DocumentAccess, PlannedReading
 from app.services.search import Passage
 
 # The notes, measured as they are sent to write: escaped.
 NOTES_BYTES: Final = 80_000  # of the whole analysis
 DOCUMENT_NOTES_BYTES: Final = 20_000
+
+
+class ReadingMessages(Protocol):
+    """Writes the call that reads `passages`, one part of the document `name`: everything escaped,
+    each passage as a `prompts.passage_element`, by which the parts are measured. `characters`: the
+    length the notes should stay under."""
+
+    def __call__(
+        self, understanding: str, name: str, passages: Sequence[Passage], /, *, characters: int
+    ) -> list[BaseMessage]: ...
 
 
 @dataclass(frozen=True)
@@ -62,6 +71,16 @@ def notes_share(documents: int) -> int:
     return min(DOCUMENT_NOTES_BYTES, NOTES_BYTES // documents)
 
 
+def shares(sizes: Sequence[int], volume: int) -> list[int]:
+    """How many characters to read of documents of `sizes`: the shortest ones whole, the long ones
+    sharing the rest equally (plan « Répartition du volume »)."""
+    given = [0] * len(sizes)
+    for n, place in enumerate(sorted(range(len(sizes)), key=lambda place: sizes[place])):
+        given[place] = min(sizes[place], volume // (len(sizes) - n))
+        volume -= given[place]
+    return given
+
+
 async def read_document(
     model: BaseChatModel,
     access: DocumentAccess,
@@ -71,10 +90,12 @@ async def read_document(
     understanding: str,
     near: Sequence[float] | None,
     notes_bytes: int,
+    messages_of: ReadingMessages = read_messages,
 ) -> DocumentNotes:
     """Read `document` once. `near` (`search.ranking_vector`, the same for the whole analysis)
-    chooses the passages of a document longer than its share; None: its beginning. A model no
-    longer permitted, a stopped analysis and a refused key are raised: they concern them all."""
+    chooses the passages of a document longer than its share; None: its beginning. `messages_of`
+    writes each call, from `understanding` as it is: by default, that of the Analyst. A model no
+    longer permitted, a stopped run and a refused key are raised: they concern them all."""
     unread = DocumentNotes(document.document_id)
     share = min(document.planned_characters, meter.characters_left)
     if share < document.planned_characters:
@@ -85,7 +106,7 @@ async def read_document(
     if text is None:
         return unread
     found = replace(unread, name=text.name)
-    empty = read_messages(understanding, text.name, [], characters=DOCUMENT_NOTES_BYTES)
+    empty = messages_of(understanding, text.name, [], characters=DOCUMENT_NOTES_BYTES)
     parts, complete = _parts(text.passages, min(PART_BYTES, MAX_INPUT_BYTES - input_bytes(empty)))
     complete = complete and text.complete
     left = min(notes_bytes, DOCUMENT_NOTES_BYTES)
@@ -93,7 +114,7 @@ async def read_document(
     for n, part in enumerate(parts):
         room = left // (len(parts) - n)
         # Fewer characters than bytes: accents and quotes take several once escaped.
-        messages = read_messages(understanding, text.name, part, characters=room * 2 // 3)
+        messages = messages_of(understanding, text.name, part, characters=room * 2 // 3)
         chunk_ids = [passage.chunk_id for passage in part]
         meter.count_characters(sum(len(passage.text) for passage in part))
         answer: str | None = None

@@ -1,5 +1,6 @@
 """The documents a person may give to an analysis (spec 012, T005 and T006; plan « Droits et
-Drive »; FR-7, FR-15, FR-17, FR-19; AC-11 to AC-13, service side).
+Drive »; FR-7, FR-15, FR-17, FR-19; AC-11 to AC-13, service side) or to a workflow (spec 018, T007;
+FR-26, FR-28, FR-29, FR-32; AC-17, AC-19, AC-20, service side).
 
 `DocumentAccess` is bound to one person, one organization and the bases of a conversation. It only
 lists, searches, reads one document and checks citations; each of them is a short transaction that
@@ -12,6 +13,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -20,10 +22,19 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.errors import ApiError
 from app.services import document_access, search
-from app.services.document_access import DocumentAccess
+from app.services.document_access import DocumentAccess, plugged_bases
 from app.services.drive_access import CheckBounds
 from tests.conftest import RequestDbFactory, create_test_engine, settings_for_tests
-from tests.factories import Block, KnowledgeBase, Person, SeededFile, World
+from tests.db.conftest import set_context
+from tests.factories import (
+    Block,
+    IndexedDocument,
+    KnowledgeBase,
+    Person,
+    SeededFile,
+    Workflow,
+    World,
+)
 from tests.fakes.drive import DriveItem, FakeDrive
 from tests.fakes.embedder import FakeEmbedder
 from tests.services.test_drive_access import Checking, checked, checking, principal_of
@@ -499,3 +510,323 @@ async def test_no_connection_is_held_while_google_answers(drive_base: DriveBase)
         await access.still_citable(drive_base.chunks(document_id))
     assert len(checked(fake_drive)) == 3
     assert set(held) == {0}
+
+
+# --- spec 018, T007: the documents of a workflow ---
+
+
+def workflow_access(
+    world: World,
+    engine: AsyncEngine,
+    person: Person,
+    workflow: Workflow,
+    launched: Sequence[KnowledgeBase],
+    **drive: Any,
+) -> DocumentAccess:
+    """The access of a run of `workflow`, launched on the bases `launched`."""
+    return DocumentAccess(
+        engine,
+        principal_of(person),
+        world.acme,
+        plugged_bases(workflow.id, [kb.id for kb in launched]),
+        **{
+            "drive": None,
+            "embedder": world.embedder,
+            "settings": settings_for_tests(),
+            "clock": world.clock,
+            **drive,
+        },
+    )
+
+
+def as_owner(world: World, workflow: Workflow, statement: str, *params: Any) -> None:
+    """Change the workflow in the context of its owner: Postgres shows it to nobody else."""
+    set_context(world.conn, org=workflow.organization_id, user=workflow.owner.id)
+    assert world.conn.execute(statement, params).rowcount == 1  # type: ignore[arg-type]
+    world.conn.commit()
+
+
+def unplug(world: World, workflow: Workflow, kb: KnowledgeBase) -> None:
+    as_owner(
+        world,
+        workflow,
+        "DELETE FROM workflow_knowledge_bases WHERE workflow_id = %s AND knowledge_base_id = %s",
+        workflow.id,
+        kb.id,
+    )
+
+
+def plug(world: World, workflow: Workflow, kb: KnowledgeBase) -> None:
+    as_owner(
+        world,
+        workflow,
+        "INSERT INTO workflow_knowledge_bases VALUES (%s, %s, %s, %s, %s)",
+        workflow.organization_id,
+        workflow.owner.id,
+        workflow.id,
+        kb.id,
+        world.now,
+    )
+
+
+EVERY_WORKFLOW_READING = {*EVERY_READING, "passages", "recent"}
+
+
+async def given(access: DocumentAccess, *documents: IndexedDocument) -> list[set[str]]:
+    """What comes out of each document, by each reading of a workflow."""
+    listed = {d.document_id for d in (await access.list_documents()).documents}
+    since = access._clock.now() - timedelta(days=7)
+    recent = {d.document_id for d in (await access.list_documents(added_since=since)).documents}
+    searched = {p.document_id for p in await access.search("Texte", 60)}
+    results = []
+    for document in documents:
+        found = {
+            "list": document.id in listed,
+            "recent": document.id in recent,
+            "search": document.id in searched,
+            "read": await access.read(document.id, max_characters=EVERYTHING) is not None,
+            "cite": bool(await access.still_citable(document.chunks)),
+            "passages": bool(await access.passages(document.chunks)),
+        }
+        results.append({reading for reading, yes in found.items() if yes})
+    return results
+
+
+async def test_bases_are_read_again_each_time(kb_world: World) -> None:
+    """FR-26, FR-32, AC-20: one access, used all along a run. A base unplugged, or that Eve can no
+    longer read, gives nothing more from the next reading on; one plugged after the launch gives
+    nothing; a workflow deleted, nothing at all. The fixed list of the Analyst knows no workflow,
+    and its bases follow the memberships only."""
+    world, every, nothing = kb_world, EVERY_WORKFLOW_READING, set[str]()
+    readers = {world.carole: "owner", world.eve: "reader"}
+    projects = world.kb("Projets", world.acme, members=readers)
+    later = world.kb("Achats", world.acme, members=readers)
+    launched = [world.contrats, projects]
+    documents = [world.indexed_document(kb, [f"Texte {kb.name}"]) for kb in (*launched, later)]
+    workflow = world.workflow(world.eve, launched)
+    hers = world.workflow(world.carole, launched)
+
+    async with engine_of_the_test() as engine:
+        access = workflow_access(world, engine, world.eve, workflow, launched)
+        fixed = access_of(world, engine, world.eve, launched)
+        assert await given(access, *documents) == [every, every, nothing]
+        assert await given(fixed, *documents) == [every, every, nothing]
+
+        plug(world, workflow, later)
+        assert await given(access, *documents) == [every, every, nothing]
+        unplug(world, workflow, projects)
+        assert await given(access, *documents) == [every, nothing, nothing]
+        assert await given(fixed, *documents) == [every, every, nothing]
+        plug(world, workflow, projects)
+        assert await given(access, *documents) == [every, every, nothing]
+
+        leave(world, world.eve, projects)  # still plugged
+        assert await given(access, *documents) == [every, nothing, nothing]
+        assert await given(fixed, *documents) == [every, nothing, nothing]
+
+        # The workflow of someone else says nothing of what Eve may read.
+        other = workflow_access(world, engine, world.eve, hers, launched)
+        assert await given(other, *documents) == [nothing] * 3
+
+        as_owner(world, workflow, "DELETE FROM workflows WHERE id = %s", workflow.id)
+        assert await given(access, *documents) == [nothing] * 3
+
+
+async def test_base_unplugged_while_google_answers(drive_base: DriveBase) -> None:
+    """AC-20: the bases are read again after the answer of Google too, which takes its time."""
+    world, fake_drive = drive_base.world, drive_base.fake_drive
+    workflow = world.workflow(world.eve, [world.contrats])
+    document_id, _ = drive_base.file("a.pdf")
+    chunks = drive_base.chunks(document_id)
+    plugged = True
+
+    def unplugging(request: httpx.Request) -> httpx.Response:
+        nonlocal plugged
+        if plugged and "/files/" in request.url.path:
+            unplug(world, workflow, world.contrats)
+            plugged = False
+        return fake_drive.handler(request)
+
+    async with checking(world, unplugging) as check:
+        access = workflow_access(
+            world,
+            check.engine,
+            world.eve,
+            workflow,
+            [world.contrats],
+            drive=check.drive,
+            settings=check.settings,
+        )
+        for reading in (
+            lambda: access.read(document_id, max_characters=EVERYTHING),
+            lambda: access.passages(chunks),
+            lambda: access.still_citable(chunks),
+            lambda: names(access),
+            lambda: access.search("Texte", 60),
+        ):
+            if not plugged:
+                plug(world, workflow, world.contrats)
+                plugged = True
+                world.clock.advance(minutes=6)  # Google is asked again
+            assert not await reading()
+            assert not plugged, "Google was not asked"
+
+
+async def test_recent_documents_newest_first(drive_base: DriveBase) -> None:
+    """FR-29, AC-17, AC-19: of the documents added 10, 30 and 40 days ago, those of the last 30
+    days, the last added first. A Drive file that Eve may not open, or about which Google says
+    nothing, changes nothing: neither the list, nor what is said of the others."""
+    world, fake_drive = drive_base.world, drive_base.fake_drive
+    world.indexed_document(world.contrats, ["Texte"], name="a.pdf")
+    _, too_old = drive_base.file("b.pdf")
+    world.clock.advance(days=10)
+    world.indexed_document(world.contrats, ["Texte"], name="z.pdf")
+    world.clock.advance(days=20)
+    world.indexed_document(world.contrats, ["Texte", "Suite"], name="y.pdf")
+    drive_base.file("x.pdf")
+    world.clock.advance(days=10)
+    since = world.now - timedelta(days=30)
+
+    async def listings() -> list[document_access.Listing]:
+        async with checking(world) as check:
+            access = drive_access_of(check, world.eve)
+            return [await access.list_documents(added_since=since, limit=limit) for limit in (2, 3)]
+
+    without = await listings()
+    assert [([d.name for d in found.documents], found.incomplete) for found in without] == [
+        (["x.pdf", "y.pdf"], True),  # the same day: by name
+        (["x.pdf", "y.pdf", "z.pdf"], False),
+    ]
+    assert without[0].documents[1].characters == len("TexteSuite")
+    assert too_old.id not in {file_id for _, file_id in checked(fake_drive)}
+
+    for name in ("0.pdf", "00.pdf", "000.pdf"):  # with « 1.pdf », as many as the list and one more
+        drive_base.file(name, shared=False)
+    _, silent = drive_base.file("1.pdf")
+    fake_drive.fail("server_error", operation="files.get", file_id=silent.id)
+    drive_base.file("2.pdf", acl=[world.carole.email])
+    assert await listings() == without
+    assert silent.id in {file_id for _, file_id in checked(fake_drive)}
+
+    async with engine_of_the_test() as engine:
+        access = access_of(world, engine, world.eve, [world.contrats])
+        day = world.now - timedelta(days=30, seconds=-1)
+        found = await access.list_documents(added_since=day)
+        assert [d.name for d in found.documents] == ["y.pdf"]
+
+
+async def test_passages_by_id_need_the_rights_of_now(drive_base: DriveBase) -> None:
+    """FR-26, FR-28, FR-29, AC-20: the texts of passages known by their identifiers, in the order
+    asked, with what a source shows. One of a base lost, of a document deleted, of another
+    organization, or of a Drive file refused or without an answer is absent, like one that never
+    existed."""
+    world, fake_drive = drive_base.world, drive_base.fake_drive
+    lost = world.kb("Projets", world.acme, members={world.carole: "owner", world.eve: "reader"})
+    world.add_member(world.globex, world.eve, "member")
+    world.add_kb_member(world.ventes, world.eve, "reader")
+    kept = world.indexed_document(
+        world.contrats,
+        [Block("Préavis", heading_path=("Fin",), page=3), "Pénalités"],
+        name="contrat.pdf",
+    )
+    deleted = world.indexed_document(world.contrats, ["Supprimé"])
+    project = world.indexed_document(lost, ["Projet"])
+    globex = world.indexed_document(world.ventes, ["Globex"])
+    files = {name: drive_base.file(f"{name}.pdf") for name in ("open", "refused", "silent")}
+    chunk = {name: drive_base.chunks(document_id)[0] for name, (document_id, _) in files.items()}
+    bases = [world.contrats, lost, world.ventes]
+    asked = [
+        chunk["silent"],
+        kept.chunks[1],
+        *project.chunks,
+        chunk["refused"],
+        *globex.chunks,
+        chunk["open"],
+        *deleted.chunks,
+        uuid.uuid4(),
+        kept.chunks[0],
+    ]
+
+    async with checking(world) as check:
+        access = DocumentAccess(
+            check.engine,
+            principal_of(world.eve),
+            world.acme,
+            [kb.id for kb in bases],
+            drive=check.drive,
+            embedder=world.embedder,
+            settings=check.settings,
+            clock=world.clock,
+        )
+
+        async def texts() -> list[str]:
+            found = await access.passages(asked)
+            assert {p.chunk_id for p in found} == await access.still_citable(asked)
+            return [p.text for p in found]
+
+        everything = [
+            "Texte de silent.pdf",
+            "Pénalités",
+            "Projet",
+            "Texte de refused.pdf",
+            "Texte de open.pdf",
+            "Supprimé",
+            "Préavis",
+        ]
+        assert await texts() == everything
+
+        leave(world, world.eve, lost)
+        world.execute(world.acme, "DELETE FROM documents WHERE id = %s", deleted.id)
+        fake_drive.unshare(files["refused"][1].id, world.eve.email)
+        fake_drive.fail("server_error", operation="files.get", file_id=files["silent"][1].id)
+        world.clock.advance(minutes=6)
+        assert await texts() == ["Pénalités", "Texte de open.pdf", "Préavis"]
+
+        source = (await access.passages([kept.chunks[0]]))[0]
+        assert (source.chunk_id, source.document_id, source.knowledge_base_id) == (
+            kept.chunks[0],
+            kept.id,
+            world.contrats.id,
+        )
+        assert (source.document_name, source.page_start, source.heading_path) == (
+            "contrat.pdf",
+            3,
+            ["Fin"],
+        )
+        assert (source.location_kind, source.drive_path) == ("page", None)
+        from_drive = (await access.passages([chunk["open"]]))[0]
+        assert from_drive.drive_path == [drive_base.mount.folder_name]
+        assert await access.passages([]) == []
+
+
+async def test_queries_of_a_workflow_filter_explicitly(
+    kb_world: World, request_db_factory: RequestDbFactory
+) -> None:
+    """Constitution X: the plugged bases and the passages by identifier name the organization and
+    the person, in addition to RLS: under Eve's context, asked as if someone else, or Globex, were
+    active, nothing is found."""
+    world, bases = kb_world, [kb_world.contrats.id]
+    document = world.indexed_document(world.contrats, ["Préavis"])
+    workflow = world.workflow(world.eve, [world.contrats])
+    now = plugged_bases(workflow.id, bases)
+
+    async with request_db_factory() as db:
+        await as_user(db, world.eve, world.acme)
+        with statements(db.connection) as seen:
+            assert list(await now(db)) == bases
+            found = await search.passages_by_id(db, world.eve.id, bases, document.chunks)
+            assert set(found) == set(document.chunks)
+        assert [
+            all(f"{table}.organization_id = %(" in sql for table in tables)
+            for (sql, _), tables in zip(
+                seen,
+                (["workflow_knowledge_bases"], ["chunks", "documents", "knowledge_base_members"]),
+                strict=True,
+            )
+        ] == [True, True]
+        db.user_id = world.carole.id
+        assert list(await now(db)) == []
+        assert await search.passages_by_id(db, world.bob.id, bases, document.chunks) == {}
+        db.user_id, db.organization_id = world.eve.id, world.globex
+        assert list(await now(db)) == []
+        assert await search.passages_by_id(db, world.eve.id, bases, document.chunks) == {}

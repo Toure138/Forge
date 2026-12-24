@@ -1,8 +1,9 @@
-"""« Limiter »: the only way to the model, and what an analysis has left (spec 012; plan « Les cinq
-parties », « Coût maximal », « Limites »; FR-11, FR-12, FR-18, FR-25).
+"""« Limiter »: the only way to the model, and what a run has left, an analysis of the Analyst or a
+segment of a workflow (spec 012; plan « Les cinq parties », « Coût maximal », « Limites »; FR-11,
+FR-12, FR-18, FR-25; spec 018, FR-22, FR-23).
 
-`Meter.call` does, in this order: is the model still permitted, is the analysis still running (its
-lease extended), is there time, does the most this call can cost fit; then the call, with no
+`Meter.call` does, in this order: is the model still permitted, is the run still at work (its lease
+extended), is there time, does the most this call can cost fit; then the call, with no
 connection held; then the real cost replaces the reservation. A call that the provider refused
 without billing it costs nothing (`refused_unbilled`); any other that fails, is cut or does not say
 what it used keeps its whole reservation. A `SpendingError` (spec 013: the account of the person
@@ -27,9 +28,7 @@ from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.auth.dependencies import Principal
 from app.core.clock import Clock
 from app.core.config import Settings
 from app.core.llm import (
@@ -44,9 +43,7 @@ from app.core.llm import (
     spent_micros,
 )
 from app.core.llm.errors import SpendingError
-from app.db.context import organization_transaction
 from app.schemas.analyses import AnalysisLimit
-from app.services import analyses
 from app.services.spending import PrepaidAccount
 
 logger = logging.getLogger("forge.agents")
@@ -56,14 +53,15 @@ logger = logging.getLogger("forge.agents")
 OUTPUT_TOKENS: Final = 16_000
 MAX_INPUT_BYTES: Final = 95_000
 PART_BYTES: Final = 90_000  # of a document in one reading, escaped and delimited
-CALL_TIME: Final = timedelta(minutes=5)  # shorter than the lease of the analysis
-WRITING_TIME: Final = timedelta(minutes=5)  # kept at the end of the analysis
+CALL_TIME: Final = timedelta(minutes=5)  # shorter than the lease of a run
+WRITING_TIME: Final = timedelta(minutes=5)  # kept at the end for one writing
 MAX_FAILURES: Final = 2  # per document (FR-11)
 RETRY_PAUSE: Final = timedelta(seconds=15)  # before trying a provider that is busy again
 # The estimate shown in the plan, never the account: a token for two bytes, this output per part,
 # and what accents, escaping and delimiters add to a character.
 ESTIMATED_OUTPUT_TOKENS: Final = 4_000
 ESTIMATED_BYTES_PER_CHARACTER: Final = 1.2
+PAGE_CHARACTERS: Final = 3_000  # a document has no page once extracted: this many make one
 # For the reserve of a reading: the longest character in UTF-8, so that a dense text still fits.
 MOST_BYTES_PER_CHARACTER: Final = 4
 
@@ -87,7 +85,7 @@ class ModelNotPermitted(Exception):
 
 
 class AnalysisStopped(Exception):
-    """The analysis is not running: stopped, over, replaced, or approved by someone else."""
+    """The run is not at work: stopped, over, replaced, or approved by someone else."""
 
 
 class CallFailed(Exception):
@@ -105,7 +103,7 @@ class CallFailed(Exception):
 
 @dataclass(frozen=True)
 class Limits:
-    """What one analysis may use, its preparation included (Q4)."""
+    """What one run may use; for an analysis, its preparation included (Q4)."""
 
     documents: int
     cost_micros: int
@@ -125,23 +123,26 @@ class Limits:
 
 
 @dataclass(frozen=True)
-class ApprovedAnalysis:
-    """The analysis that a person approved, and when. The meter asks the database about it before
-    each call, as this person: an approval given by anyone else is worth nothing."""
+class ApprovedRun:
+    """A run that its person started or approved, `started_at`. `keep_running`, given by the
+    caller, tells whether it is still at work, and extends its lease: the meter asks before each
+    call. It must ask the database AS this person: an approval given by anyone else is worth
+    nothing. `worked`: the time it already used before (spec 018: what came before a wait)."""
 
-    engine: AsyncEngine
-    principal: Principal
-    organization_id: UUID
-    analysis_id: UUID
-    approved_at: datetime
+    started_at: datetime
+    keep_running: Callable[[], Awaitable[bool]]
+    worked: timedelta = timedelta(0)
 
 
 class Meter:
-    """The account of one preparation (`analysis` None) or of one analysis. `still_permitted` reads
-    the levels of the bases and the rules again: given by the route, the only caller of
-    `decide()`. `spent_micros` and `searches_used` are what the preparation already used.
+    """The account of one preparation (`run` None) or of one run. `still_permitted` reads the
+    levels of the bases and the rules again: given by the route, the only caller of `decide()`.
+    `spent_micros` and `searches_used` are what was already used before, while preparing.
 
-    `account`, which pays for the calls of an analysis, tells what they cost: it knows better than
+    A reading always leaves enough for the `writings` still to come, each at the most one call can
+    cost, and `writing_time` for all of them.
+
+    `account`, which pays for the calls of a run, tells what they cost: it knows better than
     their usage when a call broke off (spec 013). Its reservation is what `limits` leave, so the
     meter always stops first, with enough left to write."""
 
@@ -151,20 +152,23 @@ class Meter:
         limits: Limits,
         *,
         still_permitted: Callable[[], Awaitable[bool]],
-        analysis: ApprovedAnalysis | None,
+        run: ApprovedRun | None,
         clock: Clock,
         spent_micros: int = 0,
         searches_used: int = 0,
         account: PrepaidAccount | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        writings: int = 1,
+        writing_time: timedelta = WRITING_TIME,
     ) -> None:
         self._entry = bounded(entry, OUTPUT_TOKENS)
         self._limits = limits
         self._still_permitted = still_permitted
-        self._analysis = analysis
+        self._run = run
         self._clock = clock
         self._sleep = sleep
-        self._writing_reserve = reserved_micros(self._entry, MAX_INPUT_BYTES)
+        self._writing_reserve = writings * reserved_micros(self._entry, MAX_INPUT_BYTES)
+        self._writing_time = writing_time
         self._failures: Counter[UUID] = Counter()
         self._account, self._spent_before = account, spent_micros
         self.spent_micros = spent_micros
@@ -177,17 +181,10 @@ class Meter:
         self.output_tokens: int | None = 0
 
     async def check(self) -> None:
-        """The model is still permitted, then the analysis still running, its lease extended."""
+        """The model is still permitted, then the run still at work, its lease extended."""
         if not await self._still_permitted():
             raise ModelNotPermitted
-        analysis = self._analysis
-        if analysis is None:
-            return
-        async with organization_transaction(
-            analysis.engine, analysis.principal, analysis.organization_id
-        ) as db:
-            running = await analyses.keep_running(db, analysis.analysis_id, now=self._clock.now())
-        if not running:
+        if self._run is not None and not await self._run.keep_running():
             raise AnalysisStopped
 
     async def call(
@@ -251,7 +248,7 @@ class Meter:
     async def pause(self, failed: CallFailed, stage: Stage) -> None:
         """Before a second attempt: a provider that is saturated or unavailable is given a moment;
         any other failure is tried again at once. Nothing is held meanwhile, and the next `call`
-        asks again whether the analysis is still running. `LimitReached`: no time left for it."""
+        asks again whether the run is still at work. `LimitReached`: no time left for it."""
         if failed.category not in _BUSY:
             return
         seconds, _ = self._seconds(stage)
@@ -260,15 +257,15 @@ class Meter:
         await self._sleep(RETRY_PAUSE.total_seconds())
 
     def _seconds(self, stage: Stage) -> tuple[float, bool]:
-        """How long the call may last, and whether the time of the analysis ends it."""
+        """How long the call may last, and whether the time of the run ends it."""
         most = CALL_TIME.total_seconds()
-        if self._analysis is None:
+        if self._run is None:
             if stage != "prepare":
                 raise AnalysisStopped  # nothing is read nor written before the approval
             return most, False
-        end = self._analysis.approved_at + self._limits.duration
+        end = self._run.started_at + self._limits.duration - self._run.worked
         if stage == "read":
-            end -= WRITING_TIME
+            end -= self._writing_time
         left = (end - self._clock.now()).total_seconds()
         if left <= 0:
             raise LimitReached("duration")
@@ -284,17 +281,7 @@ class Meter:
         first = reserved_micros(self._entry, min(shares[0], PART_BYTES))
         if self.spent_micros + first + self._writing_reserve > most:
             raise LimitReached("cost")
-        sizes = [math.ceil(share * ESTIMATED_BYTES_PER_CHARACTER) for share in shares]
-        parts = sum(math.ceil(size / PART_BYTES) for size in sizes)
-        # Priced as calls of the average part: all of them as one call would be a long prompt, at
-        # a price that none of them has.
-        tokens = {
-            "input_tokens": math.ceil(sum(sizes) / 2 / parts),
-            "output_tokens": ESTIMATED_OUTPUT_TOKENS,
-        }
-        reading_estimate = spent_micros(self._entry, tokens)
-        assert reading_estimate is not None  # the usage is given
-        estimate = parts * reading_estimate
+        estimate = estimated_readings(self._entry, shares)
         around = MAX_INPUT_BYTES - PART_BYTES  # the prompt
         largest = min(max(shares) * MOST_BYTES_PER_CHARACTER, PART_BYTES)
         reading = reserved_micros(self._entry, largest + around)
@@ -319,9 +306,24 @@ class Meter:
         self._failures[document_id] += 1
 
 
+def estimated_readings(entry: ModelEntry, shares: Sequence[int]) -> int:
+    """What reading `shares` characters of as many documents should cost: shown, never the account.
+    Priced as calls of the average part: all of them as one call would be a long prompt, at a price
+    that none of them has."""
+    sizes = [math.ceil(share * ESTIMATED_BYTES_PER_CHARACTER) for share in shares]
+    parts = sum(math.ceil(size / PART_BYTES) for size in sizes)
+    tokens = {
+        "input_tokens": math.ceil(sum(sizes) / 2 / parts),
+        "output_tokens": ESTIMATED_OUTPUT_TOKENS,
+    }
+    estimate = spent_micros(entry, tokens)
+    assert estimate is not None  # the usage is given
+    return parts * estimate
+
+
 def _size(messages: Sequence[BaseMessage], tools: Sequence[Tool]) -> int:
     """The bytes of a call, its tools included (`input_bytes`, the measure of every paid call).
-    Only plain texts of the system and of the user: the Analyst sends nothing else."""
+    Only plain texts of the system and of the user: the parts send nothing else."""
     if not all(
         isinstance(message, SystemMessage | HumanMessage) and isinstance(message.content, str)
         for message in messages

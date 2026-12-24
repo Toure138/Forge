@@ -2,22 +2,45 @@
 « Lecture et rédaction », « Limites »; case C2; FR-8, FR-10, FR-12, FR-16, FR-25; AC-5, AC-13,
 AC-21)."""
 
+import dataclasses
 from collections.abc import Sequence
 from typing import Any
 
 import pytest
 from langchain_core.exceptions import ModelAPIError, ModelAuthenticationError, ModelRateLimitError
-from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.messages.ai import UsageMetadata
 
-from app.agents.blocks.limits import CallFailed, LimitReached, Meter
-from app.agents.blocks.read import DocumentNotes
-from app.agents.blocks.write import AccessLost, Draft, NothingRead, WritingFailed, verify, write
+from app.agents.blocks.limits import ApprovedRun, CallFailed, LimitReached, Meter
+from app.agents.blocks.prompts import passage_element
+from app.agents.blocks.read import DOCUMENT_NOTES_BYTES, DocumentNotes, read_document
+from app.agents.blocks.write import (
+    AccessLost,
+    Draft,
+    NothingRead,
+    WritingFailed,
+    WrittenText,
+    rewrite,
+    to_keep,
+    verify,
+    write,
+    write_from_passages,
+)
 from app.agents.rag.citations import short_id
 from app.core.llm import ModelEntry, bounded, input_bytes, reserved_micros
 from app.services.document_access import DocumentAccess
 from tests.agents import make_passage
-from tests.agents.bench import CLAUDE, GEMINI, MAX_TOKENS, Bench, model_of, sent
+from tests.agents.bench import (
+    CLAUDE,
+    GEMINI,
+    MAX_TOKENS,
+    Bench,
+    model_of,
+    noted,
+    permitted,
+    planned,
+    sent,
+)
 from tests.factories import IndexedDocument
 from tests.fakes.models import FakeModels
 
@@ -265,3 +288,210 @@ async def test_notes_are_measured_once_escaped(bench: Bench) -> None:
     (received,) = models.received
     assert input_bytes(received) <= 95_000
     assert [d.reading for d in draft.documents] == ["full", *["partial"] * 19]
+
+
+def again(text: str) -> list[BaseMessage]:
+    return [SystemMessage("Réécriture"), HumanMessage(text)]
+
+
+async def first_text(
+    bench: Bench, access: DocumentAccess, documents: Sequence[DocumentNotes], text: str
+) -> WrittenText:
+    """What a first writing hands to the next step."""
+    meter = bench.meter(ApprovedRun(bench.world.now, permitted))
+    draft = await draft_of(access, meter, documents, FakeModels([text]))
+    return to_keep(draft, await verify(access, draft))
+
+
+@pytest.mark.parametrize(
+    "lost", ["cited", "never cited", "while it was written", "between attempts"]
+)
+async def test_rewriting_stops_if_a_support_is_lost(bench: Bench, lost: str) -> None:
+    """Spec 018 (FR-28; plan « Reprendre un texte »): a text owes something to every document its
+    writing was given, cited or not. One of them lost, it is not sent again: the run stops, without
+    saying which one. A text taken up twice keeps the supports of the first one."""
+    world = bench.world
+    other = world.kb("Projets", world.acme, members={world.alice: "owner", world.carole: "reader"})
+    kept = world.indexed_document(world.contrats, ["Préavis"])
+    gone = world.indexed_document(other, ["Pénalités"])
+    documents = [notes_of(kept, "Trois mois"), notes_of(gone, "5 %", name="Secret.pdf")]
+    cited = f"Trois mois [{short_id(kept.chunks[0])}]"
+    if lost == "cited":
+        cited += f"\nPénalités : 5 % [{short_id(gone.chunks[0])}]"
+    access = bench.access(world.contrats, other)
+    if lost == "while it was written":
+        meter = bench.meter(await bench.approved())
+        draft = await draft_of(access, meter, documents, FakeModels([cited]))
+        bench.leave(other)
+        text = to_keep(draft, await verify(access, draft))
+    else:
+        text = await first_text(bench, access, documents, cited)
+    assert (set(text.supports), text.text) == ({kept.chunks[0], gone.chunks[0]}, cited)
+
+    async def sleep(seconds: float) -> None:
+        bench.leave(other)
+
+    models = FakeModels(default=[cited] * 9)
+    model, meter = model_of(models), bench.meter(ApprovedRun(world.now, permitted), sleep=sleep)
+    if lost == "between attempts":  # the rights are read again before the second one
+
+        def busy(messages: list[BaseMessage]) -> str:
+            if len(models.calls) == 1:
+                raise ModelRateLimitError("429")
+            return cited
+
+        models = FakeModels(default=busy)
+        with pytest.raises(AccessLost):
+            await rewrite(model_of(models), access, meter, previous=text, messages_of=again)
+        assert len(models.calls) == 1
+        return
+    if lost != "while it was written":
+        draft = await rewrite(model, access, meter, previous=text, messages_of=again)
+        text = to_keep(draft, await verify(access, draft))
+        assert set(text.supports) == {kept.chunks[0], gone.chunks[0]}
+        bench.leave(other)
+    calls = len(models.calls)
+    with pytest.raises(AccessLost) as stopped:
+        await rewrite(model, access, meter, previous=text, messages_of=again)
+    assert len(models.calls) == calls
+    assert "Secret" not in str(stopped.value)
+
+
+async def test_rewriting_keeps_only_known_sources(bench: Bench) -> None:
+    """FR-20, AC-13: the sources of the previous text, written by identifier, and no other: neither
+    an invented one, nor a passage of the same document that it did not cite, nor a number. A
+    source lost while it is written again is not shown. The rights are read before each attempt."""
+    world = bench.world
+    other = world.kb("Projets", world.acme, members={world.alice: "owner", world.carole: "reader"})
+    read = world.indexed_document(world.contrats, ["Préavis", "Durée"])
+    lost = world.indexed_document(other, ["Pénalités"])
+    one, uncited, two = (short_id(c) for c in (*read.chunks, *lost.chunks))
+    documents = [notes_of(read, "Trois mois", "Un an"), notes_of(lost, "5 %")]
+    access = bench.access(world.contrats, other)
+    text = await first_text(
+        bench, access, documents, f"5 % [{two}, ffffffff] et trois mois [{one}] [1]"
+    )
+    assert text == WrittenText(
+        f"5 % [{two}] et trois mois [{one}]",
+        (lost.chunks[0], read.chunks[0]),
+        (read.chunks[0], lost.chunks[0]),
+    )
+
+    second = f"Madame, trois mois [{one}][{uncited}] [ffffffff] [2], 5 % [{two}]."
+    models = FakeModels(default=[EMPTY, second])
+    meter = bench.meter(await bench.approved())
+    draft = await rewrite(model_of(models), access, meter, previous=text, messages_of=again)
+    assert [sent(messages) for messages in models.received] == [f"Réécriture\n{text.text}"] * 2
+    result = await verify(access, draft)
+    assert result.answer.answer == "Madame, trois mois [1], 5 % [2]."
+    assert [c.chunk_id for c in result.answer.citations] == [read.chunks[0], lost.chunks[0]]
+    bench.leave(other)
+    result = await verify(access, draft)
+    assert result.answer.answer == "Madame, trois mois [1], 5 %."
+
+    # No known source, not even that of a document only given to the first writing: the usual
+    # message replaces it. A text without a source is not even sent.
+    alone = WrittenText(f"Trois mois [{one}]", (read.chunks[0],), (read.chunks[0],))
+    supported = dataclasses.replace(alone, supports=(read.chunks[0], read.chunks[1]))
+    for previous, reply, outcome in (
+        (alone, "Madame [ffffffff]", "no_source"),
+        (supported, f"Madame [{uncited}]", "no_source"),
+        (WrittenText("Rien", (), (read.chunks[0],)), None, "not_found"),
+    ):
+        models = FakeModels([reply] if reply else [])
+        draft = await rewrite(model_of(models), access, meter, previous=previous, messages_of=again)
+        result = await verify(access, draft)
+        assert (result.answer.outcome, result.answer.answer) == (outcome, "")
+        assert len(models.calls) == (1 if reply else 0)
+
+
+async def test_passages_lost_before_the_call_are_not_sent(bench: Bench) -> None:
+    """Spec 018 (FR-26, FR-28): right after a search, the rights on the passages are read again just
+    before each attempt; what they leave is what may be cited."""
+    world = bench.world
+    other = world.kb("Projets", world.acme, members={world.alice: "owner", world.carole: "reader"})
+    kept = world.indexed_document(world.contrats, ["Préavis"])
+    lost = world.indexed_document(other, ["Pénalités"])
+    documents = [
+        dataclasses.replace(notes_of(document, fact), lines=())
+        for document, fact in ((kept, "Trois mois"), (lost, "Secret perdu"))
+    ]
+    good = f"Trois mois [{short_id(kept.chunks[0])}] [{short_id(lost.chunks[0])}]"
+
+    def messages_of(given: Sequence[tuple[str, Any]]) -> list[BaseMessage]:
+        texts = [passage.text for _, passages in given for passage in passages]
+        return [SystemMessage("Écriture"), HumanMessage("\n".join(texts))]
+
+    def answer(messages: list[BaseMessage]) -> str:
+        if len(models.calls) == 1:
+            raise ModelRateLimitError("429")
+        return good
+
+    async def sleep(seconds: float) -> None:
+        bench.leave(other)
+
+    models = FakeModels(default=answer)
+    access = bench.access(world.contrats, other)
+    meter = bench.meter(await bench.approved(), sleep=sleep)
+    draft = await write_from_passages(
+        model_of(models), access, meter, documents=documents, messages_of=messages_of
+    )
+    assert [sent(m) for m in models.received] == [
+        "Écriture\nTrois mois\nSecret perdu",
+        "Écriture\nTrois mois",
+    ]
+    assert [d.reading for d in draft.documents] == ["full", "unread"]
+    assert (await verify(access, draft)).answer.answer == "Trois mois [1]"
+
+    bench.leave(world.contrats)
+    with pytest.raises(AccessLost):
+        await write_from_passages(
+            model_of(models), access, meter, documents=documents, messages_of=messages_of
+        )
+    assert len(models.calls) == 2
+
+
+async def test_caller_writes_the_messages_of_each_call(bench: Bench) -> None:
+    """Spec 018 (plan « Ce qui change dans les blocs »): a workflow reads and writes with its own
+    messages, never those of the Analyst. Whatever they weigh, each call fits: a document in more
+    parts, the notes cut."""
+    world, heavy = bench.world, "Consigne " * 5_000  # 45 000 bytes
+    document = world.indexed_document(world.contrats, ["a" * 30_000, "b" * 30_000])
+
+    def reading(understanding: str, name: str, passages: Any, *, characters: int) -> Any:
+        texts = "\n".join(map(passage_element, passages))
+        return [SystemMessage("Lecture"), HumanMessage(f"{heavy}{understanding}{name}{texts}")]
+
+    def writing(request: str, understanding: str, notes: Any) -> Any:
+        texts = "\n".join(line for _, lines in notes for line in lines)
+        return [SystemMessage("Écriture"), HumanMessage(f"{heavy}{request}{texts}")]
+
+    models = FakeModels(default=lambda messages: noted(messages) or "Trois mois")
+    model, access, meter = model_of(models), bench.access(), bench.meter(await bench.approved())
+    found = await read_document(
+        model,
+        access,
+        meter,
+        planned(document, 60_000),
+        understanding="Préavis",
+        near=None,
+        notes_bytes=DOCUMENT_NOTES_BYTES,
+        messages_of=reading,
+    )
+    assert (found.reading, len(found.lines)) == ("full", 2)
+    long = DocumentNotes(
+        document.id, "full", "Bail", ("n" * 40_000, "n" * 40_000), found.passages, found.first_read
+    )
+    draft = await write(
+        model,
+        access,
+        meter,
+        request="Compare",
+        understanding="",
+        documents=[long],
+        messages_of=writing,
+    )
+    assert [d.reading for d in draft.documents] == ["partial"]
+    told = [str(messages[0].content) for messages in models.received]
+    assert told == ["Lecture", "Lecture", "Écriture"]
+    assert all(input_bytes(messages) <= 95_000 for messages in models.received)
