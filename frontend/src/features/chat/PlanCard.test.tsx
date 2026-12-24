@@ -148,6 +148,17 @@ describe('PlanCard', () => {
     expect(onRefuse).toHaveBeenCalledOnce()
   })
 
+  // Spec 018, FR-14: a workflow at work also refuses the agreement.
+  it("accord refusé pendant l'exécution d'un workflow : le plan reste, l'accord aussi", async () => {
+    const { onApprove } = show(PLAN, { refusal: { code: 'run_in_progress' } })
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Une exécution ou une analyse est déjà en cours. Attendez sa fin, ou arrêtez-la.',
+    )
+    expect(box(NORD.name)).toBeChecked()
+    await userEvent.click(approve())
+    expect(onApprove).toHaveBeenCalledExactlyOnceWith(PLAN.documents.map((d) => d.document_id))
+  })
+
   it('un nom ou un texte piégé reste du texte', () => {
     show({
       ...SMALL_PLAN,

@@ -1040,6 +1040,31 @@ describe('api client: spending limits (spec 013)', () => {
     }
     expect(read).toEqual([spending, null, null, null, null, null])
   })
+
+  it('ApiError reads workflow on its own code only, when well formed (spec 018)', async () => {
+    const workflow = { rule: 'write_last', step_index: 4 }
+    const refusals: [object, unknown][] = [
+      [{ code: 'invalid_workflow', workflow: { ...workflow, extra: 1 } }, workflow],
+      // The number of steps: no step to name.
+      [
+        { code: 'invalid_workflow', workflow: { rule: 'step_count' } },
+        { rule: 'step_count', step_index: null },
+      ],
+      [{ code: 'invalid_workflow', workflow: { ...workflow, rule: 'no_loop' } }, null],
+      [{ code: 'invalid_workflow', workflow: { ...workflow, step_index: -1 } }, null],
+      [{ code: 'invalid_workflow' }, null],
+      [{ code: 'agent_error', workflow }, null],
+    ]
+    mockFetch({
+      'POST /api/agents/rag/invoke': refusals.map(([body]) =>
+        json({ message: 'x', ...body }, 422),
+      ),
+    })
+    for (const [body, expected] of refusals) {
+      const error: unknown = await invokeAgent(ORG, 'rag', 'x').catch((e: unknown) => e)
+      expect(error, JSON.stringify(body)).toMatchObject({ workflow: expected })
+    }
+  })
 })
 
 describe('api client: configured agents (spec 009)', () => {

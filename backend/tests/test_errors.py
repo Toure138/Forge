@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.core.errors import ApiError, add_error_handlers
 from app.schemas.errors import ErrorBody, ExistingDocument
 from app.schemas.spending import SpendingRefusal
+from app.schemas.workflows import WorkflowRefusal
 
 EXISTING_ID = "1a2b3c4d-0000-4000-8000-000000000000"
 
@@ -60,6 +61,11 @@ def minimal_app() -> FastAPI:
             limit="organization", renews_on=date(2027, 1, 1), free_model_available=True
         )
         raise ApiError(409, "spending_limit_reached", "Spending limit reached.", spending=refusal)
+
+    @app.post("/invalid-workflow")
+    async def invalid_workflow() -> None:
+        refusal = WorkflowRefusal(rule="ask_first", step_index=0)
+        raise ApiError(422, "invalid_workflow", "Invalid workflow.", workflow=refusal)
 
     @app.post("/echo")
     async def echo(payload: Payload) -> Payload:
@@ -200,3 +206,22 @@ def test_spending_is_present_only_when_set() -> None:
     assert ErrorBody.model_validate(res.json()).spending is not None
     for path in ("/duplicate", "/suspended", "/too-soon"):
         assert "spending" not in client.post(path).json()
+
+
+# --- spec 018 (T002, plan « Contrat API »): `workflow` ---
+
+
+def test_workflow_is_present_only_when_set() -> None:
+    """AC-2 (FR-5): the rule broken and the step to change, the first one included (0); no trace of
+    the field in any other error."""
+    client = TestClient(minimal_app())
+    res = client.post("/invalid-workflow")
+    assert res.status_code == 422
+    assert res.json() == {
+        "code": "invalid_workflow",
+        "message": "Invalid workflow.",
+        "workflow": {"rule": "ask_first", "step_index": 0},
+    }
+    assert ErrorBody.model_validate(res.json()).workflow is not None
+    for path in ("/duplicate", "/suspended", "/too-soon", "/spent"):
+        assert "workflow" not in client.post(path).json()

@@ -68,6 +68,10 @@ Google).
 
 Spec 009: `world.agent(owner, kbs, shared_with=…, shared_with_organization=…)` writes a configured
 agent, whatever the rights of its owner; `world.agent_row(agent)` reads it back.
+
+Spec 018: `world.workflow(owner, kbs, steps=…)` writes a workflow of `owner`, the comparison of
+the spec by default, whatever their rights; `world.workflow_row(workflow)` reads it back, as its
+owner: Postgres shows it to nobody else.
 """
 
 import asyncio
@@ -85,6 +89,7 @@ import psycopg
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from sqlalchemy.pool import NullPool
 
 from app.auth.provider import VerifiedIdentity
@@ -197,6 +202,38 @@ class Agent:
     id: uuid.UUID
     organization_id: uuid.UUID
     name: str
+
+
+@dataclass(frozen=True)
+class Workflow:
+    """A workflow of the test world (spec 018, `world.workflow`)."""
+
+    id: uuid.UUID
+    organization_id: uuid.UUID
+    owner: Person
+    name: str
+
+
+# The first example of spec 018: ask, search, approve, read, write.
+WORKFLOW_STEPS: tuple[dict[str, Any], ...] = (
+    {
+        "block": "ask",
+        "name": "Que comparer ?",
+        "questions": [{"text": "Quel sujet ?", "kind": "short", "required": True}],
+    },
+    {
+        "block": "search",
+        "name": "Trouver les contrats",
+        "mode": "topic",
+        "text": "contrat",
+        "question_indexes": [0],
+        "recent_days": 30,
+        "max_documents": 12,
+    },
+    {"block": "approve", "name": "Choisir les contrats", "message": ""},
+    {"block": "read", "name": "Lire", "instructions": "Notez les préavis."},
+    {"block": "write", "name": "Comparer", "instructions": "Comparez les préavis."},
+)
 
 
 @dataclass(frozen=True)
@@ -819,6 +856,49 @@ class World:
             }
             for key, (table, column) in links.items()
         }
+
+    def workflow(
+        self,
+        owner: Person,
+        kbs: Sequence[KnowledgeBase],
+        *,
+        name: str = "Comparer des contrats",
+        description: str = "",
+        default_model_id: str | None = None,
+        steps: Sequence[Mapping[str, Any]] = WORKFLOW_STEPS,
+        org: uuid.UUID | None = None,
+    ) -> Workflow:
+        """A workflow of `owner` plugged into `kbs`, as `forge_app` under their context (`org`, by
+        default that of its bases), in one transaction. Nothing is checked nor audited."""
+        org = org or kbs[0].organization_id
+        workflow = Workflow(uuid.uuid4(), org, owner, name)
+        whose = {"organization_id": org, "owner_user_id": owner.id, "created_at": self.now}
+        row = {
+            "id": workflow.id,
+            "name": name,
+            "description": description,
+            "default_model_id": default_model_id,
+            "steps": Jsonb(list(steps)),
+            "updated_at": self.now,
+        }
+        with _transaction(self.conn):
+            set_context(self.conn, org=org, user=owner.id)
+            insert(self.conn, "workflows", whose | row)
+            for kb in kbs:
+                plug = {"workflow_id": workflow.id, "knowledge_base_id": kb.id}
+                insert(self.conn, "workflow_knowledge_bases", whose | plug)
+        return workflow
+
+    def workflow_row(self, workflow: Workflow) -> dict[str, Any] | None:
+        """The row of `workflow`, with its bases (`bases`: a set of ids); None once deleted."""
+        with _transaction(self.conn), self.conn.cursor(row_factory=dict_row) as cursor:
+            set_context(self.conn, org=workflow.organization_id, user=workflow.owner.id)
+            row = cursor.execute("SELECT * FROM workflows WHERE id = %s", (workflow.id,)).fetchone()
+            plugged = cursor.execute(
+                "SELECT knowledge_base_id FROM workflow_knowledge_bases WHERE workflow_id = %s",
+                (workflow.id,),
+            ).fetchall()
+        return None if row is None else row | {"bases": {p["knowledge_base_id"] for p in plugged}}
 
     def document(
         self,

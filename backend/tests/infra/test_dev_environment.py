@@ -331,6 +331,7 @@ def test_db_up_creates_and_migrates_database(smoke: SmokeProject) -> None:
     assert [r[0] for r in roles] == [
         "forge_app",
         "forge_dispatcher",
+        "forge_expiry",
         "forge_owner",
         "forge_self_reader",
         "forge_spending",
@@ -448,12 +449,15 @@ def assert_knowledge_base_roles(smoke: SmokeProject, password: str) -> None:
         SELECT string_agg(format('%s:%s%s%s%s%s', rolname, rolcanlogin::int, rolsuper::int,
                                  rolbypassrls::int, rolcreatedb::int, rolcreaterole::int),
                           ' ' ORDER BY rolname)
-        FROM pg_roles WHERE rolname IN ('forge_worker', 'forge_dispatcher', 'forge_spending')
+        FROM pg_roles
+        WHERE rolname IN ('forge_worker', 'forge_dispatcher', 'forge_spending', 'forge_expiry')
         """,
     )
     # (login, superuser, bypassrls, createdb, createrole)
-    assert roles == "forge_dispatcher:00000 forge_spending:00000 forge_worker:10000"
-    for role in ("forge_dispatcher", "forge_spending"):
+    assert roles == (
+        "forge_dispatcher:00000 forge_expiry:00000 forge_spending:00000 forge_worker:10000"
+    )
+    for role in ("forge_dispatcher", "forge_spending", "forge_expiry"):
         grant = superuser_sql(
             smoke,
             "postgres",
@@ -494,7 +498,7 @@ def test_knowledge_base_roles_script_is_idempotent(smoke: SmokeProject) -> None:
         smoke,
         "postgres",
         "REVOKE CONNECT ON DATABASE forge, forge_test FROM forge_worker; "
-        "DROP ROLE forge_worker, forge_dispatcher, forge_spending",
+        "DROP ROLE forge_worker, forge_dispatcher, forge_spending, forge_expiry",
     )
 
     # dev.ps1 replays the script, then migrates.

@@ -70,8 +70,15 @@ AuditAction = Literal[
     # spec 013 (FR-22): old and new values, in millionths of a dollar
     "spending.limits_updated",
     "spending.member_limit_updated",
+    # spec 018 (FR-35, plan « Journal »): a workflow by its id and its steps by their number, never
+    # by their name; the names of the changed fields; one `workflow.run` per launch
+    "workflow.created",
+    "workflow.updated",
+    "workflow.deleted",
+    "workflow.run",
 ]
-# Mirror the CHECK constraints of `audit_events` (migrations 0003 and 0004, `app/db/tables.py`).
+# Mirror the CHECK constraints of `audit_events` (last changed by migration 0013,
+# `app/db/tables.py`).
 AuditTargetType = Literal[
     "organization",
     "member",
@@ -80,6 +87,7 @@ AuditTargetType = Literal[
     "knowledge_base",
     "document",
     "drive_mount",  # spec 006
+    "workflow",  # spec 018
 ]
 AuditOutcome = Literal["success", "denied", "error"]
 AuditDetailValue = str | int | bool | None

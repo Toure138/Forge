@@ -36,7 +36,7 @@ from app.core.llm import Catalog, ModelEntry, ProviderErrorCategory, model_statu
 from app.core.llm.catalog import Capability
 from app.db import tables
 from app.db.context import RequestDb, organization_transaction
-from app.schemas.audit import AuditDetailValue, AuditOutcome
+from app.schemas.audit import AuditAction, AuditDetailValue, AuditOutcome, AuditTargetType
 from app.schemas.spending import SpendingLimit
 from app.services import audit
 
@@ -175,6 +175,44 @@ def usable_models(
         if _usable(entry.id, rules, catalog, settings, required, requires_known_price) is not None
         and _permitted(entry.id, rules, confidential)
     ]
+
+
+async def check_default_model(
+    db: RequestDb,
+    model_id: str,
+    *,
+    catalog: Catalog,
+    settings: Settings,
+    requires_known_price: bool,
+    action: AuditAction,
+    target_type: AuditTargetType,
+    target_id: UUID | None,
+    now: datetime,
+) -> None:
+    """The default model of a configured agent or of a workflow (spec 009, FR-13; spec 018, FR-13)
+    is allowed by the organization and available when it is chosen; otherwise 403
+    `model_not_allowed`, audited as a refused `action`. ONE answer, as for a run (spec 003, AC-16).
+    Whether it is permitted for confidential bases depends on the person who asks: checked at each
+    message, or at each launch."""
+    rules = await read_rules(db)
+    usable = usable_models(
+        rules,
+        catalog,
+        settings,
+        frozenset(),
+        confidential=False,
+        requires_known_price=requires_known_price,
+    )
+    if model_id in {entry.id for entry in usable}:
+        return
+    await db.record_denial(
+        ApiError(403, "model_not_allowed", "This model is not allowed in your organization."),
+        action=action,
+        now=now,
+        target_type=target_type,
+        target_id=None if target_id is None else str(target_id),
+        details={"reason": "model_not_allowed", "model_id": model_id},
+    )
 
 
 def not_permitted_for_confidential(

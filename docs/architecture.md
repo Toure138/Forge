@@ -260,6 +260,18 @@ Tous les refus (401, 403, 404 agent, organisation, base ou conversation, 409, 42
 
 L'Analyste n'envoie jamais de `token`.
 
+**Workflows** (*018*, contrat écrit avant ses routes) : un flux par lancement et un par accord. `notice` (`drive_excluded`) et `done` gardent leur forme ; les autres ont la leur (`schemas/workflows.py`), lue à part par l'interface (`WorkflowEvent`). Une étape est désignée par sa position, à partir de 0 :
+
+| event | data | Quand |
+|---|---|---|
+| `metadata` | `{"run_id", "steps": [{"block", "name"}], "model"}` | premier événement |
+| `step` | `{"step_index", "block": "search" \| "write"}`, ou `{"step_index", "block": "read", "documents_read": n, "documents_total": m}` | début de l'étape, puis chaque document lu |
+| `approval` | `WorkflowRun` : étape, heure limite, liste ou texte avec ses sources, montants dépensé et mis de côté | l'exécution attend ; le flux finit |
+| `final` | `WorkflowFinal` : texte, sources, lecture de chaque document, limites, `incomplete`, `truncated`, `failed_step`, coût | résultat, texte précédent après une panne, ou aucun document |
+| `error` | `{"code": "model_unavailable" \| "agent_error" \| "access_lost" \| "model_not_allowed" \| "run_stopped", "message", "step_index"}` | fin sans résultat |
+
+Un workflow n'envoie jamais de `token`.
+
 Les tokens produits par les sous-agents (namespaces imbriqués) ne sont pas diffusés. Aucune connexion du pool n'est tenue pendant le flux. L'interface ne garde jamais le brouillon d'un flux qui se termine sans `final` valide.
 
 `POST /agents/{name}/invoke` suit le même schéma : décision du modèle, conversation contrôlée ou créée et transaction validée (connexion rendue au pool) **avant** l'appel au modèle. Une erreur du fournisseur y répond 503 `model_unavailable`, toute autre exception 500 `agent_error`, journalisées comme pour le flux. `RunResponse.incomplete` (*013*) dit une réponse incomplète : `spending_limit` (arrêt entre deux appels, `output` garde le texte déjà écrit pour ce message) ou `max_output`.

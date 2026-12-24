@@ -308,6 +308,11 @@ const NEW_ACTION_LABELS = [
   // Spec 013.
   ['spending.limits_updated', 'Limites de dépense modifiées'],
   ['spending.member_limit_updated', "Limite de dépense d'une personne modifiée"],
+  // Spec 018.
+  ['workflow.created', 'Workflow créé'],
+  ['workflow.updated', 'Workflow modifié'],
+  ['workflow.deleted', 'Workflow supprimé'],
+  ['workflow.run', 'Exécution de workflow'],
 ] as const satisfies readonly (readonly [AuditEvent['action'], string])[]
 
 const PREVIOUS_ACTIONS = [
@@ -1040,6 +1045,7 @@ describe('detailLines', () => {
     ['configured_agents:administer', 'administrer les agents'],
     ['spending:read_own', 'voir sa dépense'],
     ['spending:manage', "voir la dépense de l'organisation et gérer ses limites"],
+    ['workflows:use', 'créer et lancer ses workflows'],
   ] as const)('labels the refused permission %s', (permission, label) => {
     expect(detailLines(event(1, { action: 'permission.denied', details: { permission } }))).toEqual(
       [`Permission : ${label}`],

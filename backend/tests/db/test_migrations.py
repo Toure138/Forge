@@ -85,6 +85,10 @@ EXPECTED_TABLES = {
     "person_spending",
     "spending_reservations",
     "platform_spending",
+    # Spec 018 (migration 0013).
+    "workflows",
+    "workflow_knowledge_bases",
+    "workflow_runs",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -94,6 +98,7 @@ TABLES_ADDED_BY_0010 = {
 }
 TABLES_ADDED_BY_0011 = {"analyses", "analysis_documents"}
 TABLES_ADDED_BY_0012 = {"person_spending", "spending_reservations", "platform_spending"}
+TABLES_ADDED_BY_0013 = {"workflows", "workflow_knowledge_bases", "workflow_runs"}
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
@@ -218,6 +223,9 @@ def base_row(table: str) -> dict[str, Any]:
                 "analysis_documents",
                 "person_spending",
                 "spending_reservations",
+                "workflows",
+                "workflow_knowledge_bases",
+                "workflow_runs",
             )
         },
         **{table: personal_row(table, user) for table in PERSONAL_TABLES},
@@ -509,6 +517,9 @@ MODEL_COLUMNS = {
     ("organizations", "confidential_model_ids"),
     # Spec 009 (0010): optional, null when the agent has none.
     ("configured_agents", "default_model_id"),
+    # Spec 018 (0013): the same for a workflow; the model of a run is given at its launch.
+    ("workflows", "default_model_id"),
+    ("workflow_runs", "model_id"),
 }
 
 
@@ -1562,6 +1573,7 @@ def test_0006_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0010
             - TABLES_ADDED_BY_0011
             - TABLES_ADDED_BY_0012
+            - TABLES_ADDED_BY_0013
         ) | {"alembic_version"}
         assert function_source(pg_owner, "app_claim_drive_mount") is None
         old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
@@ -1637,6 +1649,7 @@ def test_0007_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0010
             - TABLES_ADDED_BY_0011
             - TABLES_ADDED_BY_0012
+            - TABLES_ADDED_BY_0013
         ) | {"alembic_version"}
         pg_owner.rollback()
     finally:
@@ -2043,7 +2056,11 @@ def test_0010_downgrade_and_upgrade(
     alembic_command.downgrade(migrated_db, "0009")
     try:
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0010 - TABLES_ADDED_BY_0011 - TABLES_ADDED_BY_0012
+            EXPECTED_TABLES
+            - TABLES_ADDED_BY_0010
+            - TABLES_ADDED_BY_0011
+            - TABLES_ADDED_BY_0012
+            - TABLES_ADDED_BY_0013
         ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "conversations")
         assert set(before) - set(columns) == {"configured_agent_id"}
@@ -2198,7 +2215,7 @@ def test_0011_downgrade_and_upgrade(
     alembic_command.downgrade(migrated_db, "0010")
     try:
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0011 - TABLES_ADDED_BY_0012
+            EXPECTED_TABLES - TABLES_ADDED_BY_0011 - TABLES_ADDED_BY_0012 - TABLES_ADDED_BY_0013
         ) | {"alembic_version"}
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
         assert pg_app.execute(
@@ -2279,9 +2296,9 @@ def test_0012_downgrade_and_upgrade(
     pg_owner.rollback()
     alembic_command.downgrade(migrated_db, "0011")
     try:
-        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0012) | {
-            "alembic_version"
-        }
+        assert public_tables(pg_owner) == (
+            EXPECTED_TABLES - TABLES_ADDED_BY_0012 - TABLES_ADDED_BY_0013
+        ) | {"alembic_version"}
         removed = {
             table: columns - set(table_columns(pg_owner, "public", table))
             for table, columns in before.items()
@@ -2388,4 +2405,296 @@ def test_spending_constraints(
     )
     with pytest.raises(errors.ForeignKeyViolation, match='table "person_spending"'):
         insert(pg_app, "spending_reservations", without_account)
+    pg_app.rollback()
+
+
+# --- Spec 018: migration 0013 (workflows and their runs) ----------------------------------------
+
+WAITING: dict[str, Any] = {"status": "waiting"}  # the sample run: pending, answers, deadline
+RUNNING: dict[str, Any] = {
+    "status": "running",
+    "pending": None,
+    "deadline": None,
+    "lease_expires_at": NOW,
+}
+ENDED: dict[str, Any] = {
+    "status": "completed",
+    "pending": None,
+    "answers": None,
+    "deadline": None,
+    "finished_at": NOW,
+}
+ENDED_STATUSES = (
+    "completed",
+    "empty",
+    "refused",
+    "stopped",
+    "expired",
+    "failed",
+    "interrupted",
+)
+ENDED_REASONS = (
+    "model_unavailable",
+    "agent_error",
+    "access_lost",
+    "model_not_allowed",
+    "member_left",
+)
+RUN_COUNTERS = ("worked_seconds", "approvals", "model_calls", "input_tokens", "output_tokens")
+REFERENCE = citation()
+
+WORKFLOW_CHECKS: dict[str, tuple[str, list[dict[str, Any]], list[dict[str, Any]]]] = {
+    "ck_workflows_name_length": (
+        "workflows",
+        [{"name": "x"}, {"name": "é" * 80}],
+        [{"name": ""}, {"name": "   "}, {"name": "x" * 81}],
+    ),
+    "ck_workflows_description_length": (
+        "workflows",
+        [{"description": "é" * 300}],
+        [{"description": "x" * 301}],
+    ),
+    "ck_workflows_steps": (
+        "workflows",
+        [{"steps": Jsonb([{}] * count)} for count in (2, 6)],
+        [{"steps": Jsonb(steps)} for steps in ([{}], [{}] * 7, {}, None)],
+    ),
+    "ck_workflow_runs_status": (
+        "workflow_runs",
+        [ENDED | {"status": status} for status in ENDED_STATUSES],
+        [ENDED | {"status": status} for status in ("pending", "")],
+    ),
+    # Waiting if and only if there is a time limit; the text to approve, below.
+    "ck_workflow_runs_deadline": (
+        "workflow_runs",
+        [WAITING, RUNNING],
+        [WAITING | {"deadline": None}, RUNNING | {"deadline": NOW}, ENDED | {"deadline": NOW}],
+    ),
+    "ck_workflow_runs_lease": (
+        "workflow_runs",
+        [],
+        [
+            RUNNING | {"lease_expires_at": None},
+            WAITING | {"lease_expires_at": NOW},
+            ENDED | {"lease_expires_at": NOW},
+        ],
+    ),
+    # Nothing of what was asked, answered or written is left at the end (FR-34). A JSON null is
+    # not « nothing ».
+    "ck_workflow_runs_pending": (
+        "workflow_runs",
+        [],
+        [
+            ENDED | {"pending": Jsonb({"text": "x"})},
+            ENDED | {"pending": Jsonb(None)},
+            RUNNING | {"pending": Jsonb({"text": "x"})},
+            WAITING | {"pending": None},
+            WAITING | {"pending": Jsonb(None)},
+        ],
+    ),
+    "ck_workflow_runs_answers": (
+        "workflow_runs",
+        [WAITING | {"answers": Jsonb([])}],
+        [
+            ENDED | {"answers": Jsonb(["x"])},
+            ENDED | {"answers": Jsonb(None)},
+            WAITING | {"answers": None},
+            WAITING | {"answers": Jsonb(None)},
+        ],
+    ),
+    "ck_workflow_runs_ended_reason": (
+        "workflow_runs",
+        [ENDED | {"status": "failed", "ended_reason": reason} for reason in ENDED_REASONS],
+        [
+            ENDED | {"status": "failed", "ended_reason": "other"},
+            WAITING | {"ended_reason": "access_lost"},
+        ],
+    ),
+    # `finished_at` stays empty until the stream of a stopped run has told its costs.
+    "ck_workflow_runs_finished": (
+        "workflow_runs",
+        [ENDED | {"finished_at": None}],
+        [WAITING | {"finished_at": NOW}, RUNNING | {"finished_at": NOW}],
+    ),
+    "ck_workflow_runs_steps": (
+        "workflow_runs",
+        [],
+        [{"steps": Jsonb(steps)} for steps in ([{}], [{}] * 7, {})],
+    ),
+    # Closed list of blocks: an audit entry copies them (R1).
+    "ck_workflow_runs_blocks": (
+        "workflow_runs",
+        [{"blocks": ["ask", "search", "approve", "read", "write"]}],
+        [
+            {"blocks": ["search", "code"]},
+            {"blocks": ["search", None]},
+            {"blocks": ["write"]},
+            {"blocks": ["write"] * 7},
+        ],
+    ),
+    "ck_workflow_runs_limits": (
+        "workflow_runs",
+        [{"limits": ["documents", "volume", "duration", "cost"]}],
+        [{"limits": ["attempts"]}, {"limits": [None]}],
+    ),
+    "ck_workflow_runs_knowledge_bases": (
+        "workflow_runs",
+        [{"knowledge_base_ids": [uuid.uuid4()] * 10}],
+        [
+            {"knowledge_base_ids": []},
+            {"knowledge_base_ids": [uuid.uuid4()] * 11},
+            {"knowledge_base_ids": [None]},
+        ],
+    ),
+    "ck_workflow_runs_step_index": (
+        "workflow_runs",
+        [{"step_index": 0}, {"step_index": 5}],
+        [{"step_index": -1}, {"step_index": 6}],
+    ),
+    "ck_workflow_runs_costs": (
+        "workflow_runs",
+        [{"spent_micros": 0, "max_cost_micros": 0}],
+        [{"spent_micros": -1}, {"max_cost_micros": -1}],
+    ),
+    "ck_workflow_runs_counters": (
+        "workflow_runs",
+        [dict.fromkeys(RUN_COUNTERS, 0), dict.fromkeys(RUN_COUNTERS[2:])],
+        [{column: -1} for column in RUN_COUNTERS],
+    ),
+    # References only: neither a passage nor a document name (FR-34).
+    "ck_workflow_runs_citations": (
+        "workflow_runs",
+        [{"citations": Jsonb([REFERENCE])}],
+        [
+            {"citations": Jsonb(None)},
+            {"citations": Jsonb(["x"])},
+            {"citations": Jsonb([REFERENCE | {"text": "x"}])},
+            {"citations": Jsonb([REFERENCE | {"address": {"document_name": "x"}}])},
+        ],
+    ),
+}
+
+
+def test_workflow_run_constraints(
+    two_orgs: TwoOrgs, pg_owner: psycopg.Connection, pg_app: psycopg.Connection
+) -> None:
+    """The closed lists, the bounds and what each status holds; one run at work per person and
+    organization, however many wait; a base plugged once; a deleted workflow takes its bases and
+    its runs with it, a deleted base is unplugged, and nothing of Globex moves."""
+    temporary = {table: TempTable(pg_owner, table) for table in TABLES_ADDED_BY_0013}
+    for constraint, (table, accepted, refused) in WORKFLOW_CHECKS.items():
+        for overrides in accepted:
+            assert not temporary[table].rejects(Exception, overrides), (constraint, overrides)
+        for overrides in refused:
+            with pytest.raises(errors.CheckViolation, match=constraint), pg_owner.transaction():
+                temporary[table].insert(**overrides)
+
+    runs = temporary["workflow_runs"]
+    mine = {"organization_id": uuid.uuid4(), "user_id": uuid.uuid4()}
+    running = mine | RUNNING
+    assert runs.rejects(errors.UniqueViolation, running, running | {"id": uuid.uuid4()})
+    for elsewhere in ("organization_id", "user_id"):
+        other = running | {"id": uuid.uuid4(), elsewhere: uuid.uuid4()}
+        assert not runs.rejects(Exception, running, other), elsewhere
+    waiting = [mine | WAITING | {"id": uuid.uuid4()} for _ in range(3)]
+    assert not runs.rejects(Exception, running, *waiting)
+    plugged = {"workflow_id": uuid.uuid4(), "knowledge_base_id": uuid.uuid4()}
+    assert temporary["workflow_knowledge_bases"].rejects(errors.UniqueViolation, plugged, plugged)
+    pg_owner.rollback()
+
+    def left(org: uuid.UUID, user: uuid.UUID) -> dict[str, int]:
+        set_context(pg_app, org=org, user=user)
+        counts = {}
+        for table in TABLES_ADDED_BY_0013:
+            query = sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))
+            row = pg_app.execute(query).fetchone()
+            assert row is not None
+            counts[table] = row[0]
+        pg_app.rollback()
+        return counts
+
+    everything = dict.fromkeys(TABLES_ADDED_BY_0013, 1)
+    for table, target, expected in (
+        ("knowledge_bases", two_orgs.acme_kb, everything | {"workflow_knowledge_bases": 0}),
+        ("workflows", two_orgs.acme_workflow, dict.fromkeys(TABLES_ADDED_BY_0013, 0)),
+    ):
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        delete = sql.SQL("DELETE FROM {} WHERE id = %s").format(sql.Identifier(table))
+        assert pg_app.execute(delete, (target,)).rowcount == 1
+        pg_app.commit()
+        assert left(two_orgs.acme, two_orgs.alice) == expected
+        assert left(two_orgs.globex, two_orgs.gina) == everything
+
+
+def test_0013_downgrade_and_upgrade(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+) -> None:
+    """The downgrade of 0013 removes the three tables, the two functions and every right of
+    forge_expiry, and keeps the audit entries of a workflow and the spending; the upgrade brings
+    0013 back, empty."""
+    functions = ("app_expire_workflow_run", "app_end_member_workflow_runs")
+
+    def rights() -> list[Any]:
+        """What forge_expiry holds: grants on tables, columns and functions, policies, objects."""
+        found = pg_owner.execute(
+            """
+            SELECT c.relname, x.privilege_type FROM pg_class c
+              CROSS JOIN LATERAL aclexplode(c.relacl) x
+             WHERE x.grantee = 'forge_expiry'::regrole
+            UNION ALL SELECT c.relname || '.' || a.attname, x.privilege_type
+              FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+              CROSS JOIN LATERAL aclexplode(a.attacl) x
+             WHERE x.grantee = 'forge_expiry'::regrole
+            UNION ALL SELECT p.proname, x.privilege_type FROM pg_proc p
+              CROSS JOIN LATERAL aclexplode(p.proacl) x
+             WHERE x.grantee = 'forge_expiry'::regrole
+            UNION ALL SELECT c.relname, p.polname FROM pg_policy p
+              JOIN pg_class c ON c.oid = p.polrelid
+             WHERE 'forge_expiry'::regrole = ANY (p.polroles)
+            UNION ALL SELECT proname, 'owner' FROM pg_proc
+             WHERE proowner = 'forge_expiry'::regrole
+            ORDER BY 1, 2
+            """
+        ).fetchall()
+        pg_owner.rollback()
+        return found
+
+    audit = org_row(
+        "audit_events", two_orgs.acme, two_orgs.alice, target_type="workflow", target_id="w"
+    )
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    insert(pg_app, "audit_events", audit)
+    pg_app.commit()
+    before = rights()
+    assert before != []
+
+    alembic_command.downgrade(migrated_db, "0012")
+    try:
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0013) | {
+            "alembic_version"
+        }
+        for name in functions:
+            assert function_source(pg_owner, name) is None
+        assert function_source(pg_owner, "app_count_platform_spending") is not None
+        assert rights() == []
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        assert pg_app.execute(
+            "SELECT target_type FROM audit_events WHERE target_id = 'w'"
+        ).fetchall() == [("workflow",)]
+        assert pg_app.execute("SELECT used_micros FROM person_spending").fetchall() == [(320_000,)]
+        with pytest.raises(errors.CheckViolation, match="ck_audit_events_target_type"):
+            insert(pg_app, "audit_events", audit | {"target_id": "w2"})
+    finally:
+        pg_app.rollback()  # no lock held by forge_app while the migration runs
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+
+    assert public_tables(pg_owner) == EXPECTED_TABLES | {"alembic_version"}
+    assert rights() == before
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    assert pg_app.execute("SELECT id FROM workflows").fetchall() == []
+    insert(pg_app, "audit_events", audit | {"target_id": "w2"})
     pg_app.rollback()

@@ -56,6 +56,13 @@
  * to_limit_micros}` (null: none), target: the member · a refusal adds `spending_limit` to
  * `agent.run`. For every `spending.*` action, any other detail is dropped (`SPENDING_KEYS`).
  *
+ * Spec 018 (FR-35, AC-24), target: the workflow, by id. `workflow.created`, `.updated`, `.deleted`
+ * `{fields?, step_count, knowledge_base_count}` · `workflow.run {run_id, model_id, provider, blocks,
+ * result, reason?, failed_step?, limits, approvals, model_calls, input_tokens, output_tokens,
+ * cost_micros}`, one per launch; `result` is the status of the run, or `not_launched` for a refused
+ * launch (which adds `spending_limit` if one is reached); `failed_step` counts from 0. An expired
+ * run has no actor: `user_id` tells whose it was. Any other detail is dropped (`WORKFLOW_KEYS`).
+ *
  * T087: `subject` names the person an entry is about (`details.user_id`, else the target of a
  * `member` entry), like `actor`. Its name replaces their id where the id was shown; without a
  * name (or without `subject`) the id stays. Never read for an entry about a document.
@@ -81,6 +88,7 @@ import {
 } from '../../lib/knowledgeBases'
 import { PROVIDER_LABELS } from '../../lib/models'
 import { ROLE_LABELS, isRole } from '../../lib/roles'
+import { BLOCK_LABELS } from '../../lib/workflows'
 
 export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'organization.created': 'Organisation créée',
@@ -140,6 +148,11 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   // Spec 013 (FR-22).
   'spending.limits_updated': 'Limites de dépense modifiées',
   'spending.member_limit_updated': "Limite de dépense d'une personne modifiée",
+  // Spec 018 (FR-35).
+  'workflow.created': 'Workflow créé',
+  'workflow.updated': 'Workflow modifié',
+  'workflow.deleted': 'Workflow supprimé',
+  'workflow.run': 'Exécution de workflow',
 }
 
 /** FR-12, AC-17: an administrator who gave themselves access to a base's content. */
@@ -167,6 +180,8 @@ const TARGET_LABELS: Readonly<Record<AuditTargetType, string>> = {
   document: 'Document',
   // Spec 006: a Drive mount, by id only (never a folder name).
   drive_mount: 'Dossier Drive branché',
+  // Spec 018: by id only (never its name).
+  workflow: 'Workflow',
 }
 
 const PERMISSION_LABELS: Readonly<
@@ -195,6 +210,8 @@ const PERMISSION_LABELS: Readonly<
   // Spec 013.
   'spending:read_own': 'voir sa dépense',
   'spending:manage': "voir la dépense de l'organisation et gérer ses limites",
+  // Spec 018.
+  'workflows:use': 'créer et lancer ses workflows',
   'kb:read': 'lire le contenu de la base',
   // Spec 006 (FR-10): mounting a Drive folder needs the same permission as an upload.
   'kb:write': 'modifier les documents et les dossiers Drive de la base',
@@ -256,6 +273,21 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   spending_limit_reached: 'limite de dépense atteinte',
 }
 
+/** Spec 018: why a launch was refused, or a run ended; else one of `REASON_LABELS`. */
+const WORKFLOW_REASON_LABELS: Readonly<Record<string, string>> = {
+  ...REASON_LABELS,
+  no_readable_knowledge_base: 'aucune base du workflow accessible à la personne',
+  model_unavailable: 'modèle indisponible',
+  agent_error: "erreur de l'agent",
+  access_lost: 'accès perdu à une partie des informations',
+  member_left: "départ de l'organisation ou passage à Invité",
+  launch_changed: "workflow, bases ou coût changés depuis l'affichage",
+  invalid_answers: 'réponse manquante ou trop longue',
+  answers_too_long: 'réponses trop longues ensemble',
+  run_in_progress: 'autre exécution ou analyse en cours',
+  too_many_waiting_runs: 'trop de validations en attente',
+}
+
 const MODE_LABELS: Readonly<Record<string, string>> = {
   invoke: 'réponse complète',
   stream: 'en flux',
@@ -269,6 +301,18 @@ const RESULT_LABELS: Readonly<Record<string, string>> = {
   refused: 'refusée',
   // Spec 012: rights lost, or a model no longer permitted, during an analysis.
   stopped: 'arrêtée par la plateforme',
+}
+
+/** Spec 018: how a run of a workflow ended, or a launch that did not take place. */
+const WORKFLOW_RESULT_LABELS: Readonly<Record<string, string>> = {
+  completed: 'terminée',
+  empty: 'aucun document trouvé',
+  refused: 'refusée à une validation',
+  stopped: 'arrêtée',
+  expired: 'validation expirée',
+  failed: 'en échec',
+  interrupted: 'interrompue',
+  not_launched: 'lancement refusé',
 }
 
 /** Spec 012: the two runs of an analysis, and what the person decided between them. */
@@ -472,6 +516,33 @@ const AGENT_KEYS: ReadonlySet<string> = new Set([
   'spending_limit',
 ])
 
+/** The actions about a workflow and its runs (spec 018, FR-35). */
+function isWorkflowAction(action: AuditAction): boolean {
+  return action.startsWith('workflow.')
+}
+
+/** The only details shown for a workflow; anything else is dropped (spec 018, AC-24). */
+const WORKFLOW_KEYS: ReadonlySet<string> = new Set([
+  'fields',
+  'step_count',
+  'knowledge_base_count',
+  'user_id',
+  'run_id',
+  'model_id',
+  'provider',
+  'blocks',
+  'result',
+  'reason',
+  'failed_step',
+  'limits',
+  'approvals',
+  'model_calls',
+  'input_tokens',
+  'output_tokens',
+  'cost_micros',
+  'spending_limit',
+])
+
 const AGENT_KIND_LABELS: Readonly<Record<string, string>> = { rag: 'agent sur documents' }
 
 const AGENT_SCOPE_LABELS: Readonly<Record<string, string>> = {
@@ -479,13 +550,14 @@ const AGENT_SCOPE_LABELS: Readonly<Record<string, string>> = {
   organization: "toute l'organisation",
 }
 
-/** The fields of an agent that a change may name (`agent.updated`), never with their value. */
-const AGENT_FIELD_LABELS: Readonly<Record<string, string>> = {
+/** The fields that a change of an agent or of a workflow may name, never with their value. */
+const FIELD_LABELS: Readonly<Record<string, string>> = {
   name: 'nom',
   description: 'description',
   instructions: 'instructions',
   knowledge_base_ids: 'bases',
   default_model_id: 'modèle par défaut',
+  steps: 'étapes',
 }
 
 /** Names joined by commas (fields, limits), in French; an unknown one is dropped. */
@@ -502,11 +574,12 @@ function cost(value: AuditDetailValue): string {
   return typeof value === 'number' ? `${DOLLARS.format(value / 1_000_000)} $` : text(value)
 }
 
-/** The closed list of details of an entry (document, Drive, agent, spending); null: all of them. */
+/** The closed list of details of an entry (document, Drive, agent, spending, workflow); null: all of them. */
 function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (isDocumentAction(action)) return DOCUMENT_KEYS
   if (isAgentAction(action)) return AGENT_KEYS
   if (action.startsWith('spending.')) return SPENDING_KEYS
+  if (isWorkflowAction(action)) return WORKFLOW_KEYS
   return isDriveAction(action) ? DRIVE_KEYS : null
 }
 
@@ -528,12 +601,14 @@ function lookup(labels: Readonly<Record<string, string>>, value: AuditDetailValu
 }
 
 /**
- * The author: a person's name; the platform for an entry written by the ingestion worker (no
- * actor: `document.rejected_dangerous`); « Inconnu » for an account that no longer exists.
+ * The author: a person's name; the platform for an entry written by the worker (no actor:
+ * `document.rejected_dangerous`, an expired `workflow.run`); « Inconnu » for an account that no
+ * longer exists.
  */
 export function actorLabel(event: Pick<AuditEvent, 'action' | 'actor'>): string {
   if (event.actor.name !== null) return event.actor.name
-  if (event.actor.user_id === null && event.action === 'document.rejected_dangerous') {
+  const byWorker = event.action === 'document.rejected_dangerous' || event.action === 'workflow.run'
+  if (event.actor.user_id === null && byWorker) {
     return 'Plateforme (contrôle automatique)'
   }
   return 'Inconnu'
@@ -582,7 +657,8 @@ export type AuditEntry = Pick<
  * The details of `event` as short French phrases, known keys first, in a stable order. The roles
  * of a base action are a base's roles; an id equal to the target is not repeated. A document
  * action shows only its document's id, type and size, its base and its reason (FR-66); a Drive
- * action, only `DRIVE_KEYS`; an agent action, only `AGENT_KEYS`; a spending one, `SPENDING_KEYS`.
+ * action, only `DRIVE_KEYS`; an agent action, only `AGENT_KEYS`; a spending one, `SPENDING_KEYS`; a
+ * workflow one, `WORKFLOW_KEYS`.
  */
 export function detailLines(event: AuditEntry): string[] {
   const lines: string[] = []
@@ -601,6 +677,7 @@ export function detailLines(event: AuditEntry): string[] {
   const baseRoles = isKnowledgeBaseAction(event.action)
   const roleOf = baseRoles ? kbRole : role
   const roleWord = baseRoles ? 'Rôle dans la base' : 'Rôle'
+  const ofWorkflow = isWorkflowAction(event.action)
 
   const fromName = take('from_name')
   const toName = take('to_name')
@@ -623,8 +700,15 @@ export function detailLines(event: AuditEntry): string[] {
   if (agentKind !== undefined) lines.push(`Type d'agent : ${lookup(AGENT_KIND_LABELS, agentKind)}`)
   const fields = take('fields')
   if (fields !== undefined) {
-    lines.push(`Champs modifiés : ${knownNames(fields, AGENT_FIELD_LABELS) || 'aucun'}`)
+    lines.push(`Champs modifiés : ${knownNames(fields, FIELD_LABELS) || 'aucun'}`)
   }
+  // A workflow (spec 018, FR-35): its size; then its run, by id.
+  const stepCount = take('step_count')
+  if (stepCount !== undefined) lines.push(`Nombre d'étapes : ${text(stepCount)}`)
+  const baseCount = take('knowledge_base_count')
+  if (baseCount !== undefined) lines.push(`Nombre de bases : ${text(baseCount)}`)
+  const runId = take('run_id')
+  if (runId !== undefined) lines.push(`Exécution : ${text(runId)}`)
   const previousOwner = take('from_user_id')
   if (previousOwner !== undefined) {
     lines.push(`Ancien propriétaire : ${previousOwner === null ? 'aucun' : text(previousOwner)}`)
@@ -684,7 +768,16 @@ export function detailLines(event: AuditEntry): string[] {
   const mode = take('mode')
   if (mode !== undefined) lines.push(`Mode : ${lookup(MODE_LABELS, mode)}`)
   const result = take('result')
-  if (result !== undefined) lines.push(`Résultat : ${lookup(RESULT_LABELS, result)}`)
+  if (result !== undefined) {
+    const labels = ofWorkflow ? WORKFLOW_RESULT_LABELS : RESULT_LABELS
+    lines.push(`Résultat : ${lookup(labels, result)}`)
+  }
+  const blocks = take('blocks')
+  if (blocks !== undefined) lines.push(`Blocs : ${knownNames(blocks, BLOCK_LABELS)}`)
+  const failedStep = take('failed_step')
+  if (typeof failedStep === 'number') lines.push(`Étape en échec : ${failedStep + 1}`)
+  const approvals = take('approvals')
+  if (approvals !== undefined) lines.push(`Validations accordées : ${text(approvals)}`)
   const category = take('category')
   if (category !== undefined) lines.push(`Catégorie : ${lookup(CATEGORY_LABELS, category)}`)
   // Usage of the bases (FR-67, AC-81): a RAG run or a direct search; ids and counts only.
@@ -776,7 +869,10 @@ export function detailLines(event: AuditEntry): string[] {
     if (ignored.length > 0) lines.push(`Fichiers ignorés : ${ignored.join(', ')}`)
   }
   const reason = take('reason')
-  if (reason !== undefined) lines.push(`Motif : ${lookup(REASON_LABELS, reason)}`)
+  if (reason !== undefined) {
+    const labels = ofWorkflow ? WORKFLOW_REASON_LABELS : REASON_LABELS
+    lines.push(`Motif : ${lookup(labels, reason)}`)
+  }
   for (const [key, value] of Object.entries(rest)) lines.push(`${key} : ${text(value)}`)
   return lines
 }

@@ -114,6 +114,24 @@ class Accounts:
         ) as db:
             return await spending.settle(db, reservation, spent, now=self.world.now)
 
+    async def split(
+        self, person: Person, reservation: uuid.UUID, spent: int, *, lifetime: timedelta
+    ) -> spending.Rest:
+        async with organization_transaction(
+            self.engine, principal_of(person), self.world.acme
+        ) as db:
+            return await spending.split(
+                db, reservation, spent, now=self.world.now, lifetime=lifetime
+            )
+
+    async def shown(self, person: Person) -> tuple[int, int]:
+        """(spent, set aside) this month, as the person sees it in « Dépenses »."""
+        async with organization_transaction(
+            self.engine, principal_of(person), self.world.acme
+        ) as db:
+            account = await spending.my_account(db, caps=self.caps, now=self.world.now)
+        return account.spent_micros, account.reserved_micros
+
     def used(self, person: Person, month: date | None = None) -> int:
         return self.world.spending(self.world.acme, month).get(person.id, 0)
 
@@ -280,6 +298,90 @@ async def test_launch_reservation_alone_counts_once(accounts: Accounts) -> None:
     with pytest.raises(spending.SpendingUnavailable):
         await reserve()
     assert accounts.total() == 700
+
+
+# --- spec 018 (T003, plan « Couper la réserve »): what a paused run has spent, and the rest ---
+
+WAIT = timedelta(hours=25)  # an approval waits for 24 hours
+
+
+async def test_split_keeps_the_total_and_the_month(accounts: Accounts) -> None:
+    """AC-12 (FR-11, FR-19): 4 $ set aside become 1 $ spent and 3 $ set aside, whatever became of
+    the limits, and the rest stays in the month of the launch until it is settled."""
+    world, launch = accounts.world, uuid.uuid4()
+    december, january = date(2026, 12, 1), date(2027, 1, 1)
+    end_of_december = datetime(2026, 12, 31, 12, tzinfo=UTC)
+    world.clock.advance(seconds=(end_of_december - world.now).total_seconds())
+    world.set_spending_limits(world.acme, member=4 * DOLLAR)
+    await accounts.reserve(
+        world.carole, 4 * DOLLAR, reservation=launch, lifetime=spending.LAUNCH_LIFETIME
+    )
+    # The total does not change: no limit has a say, even lowered meanwhile (AC-7).
+    world.set_spending_limits(world.acme, member=0, organization=0)
+
+    rest = await accounts.split(world.carole, launch, 1 * DOLLAR, lifetime=WAIT)
+    assert rest.amount_micros == 3 * DOLLAR
+    assert await accounts.shown(world.carole) == (1 * DOLLAR, 3 * DOLLAR)
+    assert accounts.used(world.carole, december) == accounts.total() == 4 * DOLLAR
+
+    # Once only, and never for a reservation that does not exist, nor for someone else's.
+    for person, reservation in (
+        (world.carole, launch),
+        (world.carole, uuid.uuid4()),
+        (world.eve, rest.reservation_id),
+    ):
+        with pytest.raises(spending.SpendingUnavailable):
+            await accounts.split(person, reservation, 0, lifetime=WAIT)
+    assert len(accounts.reservations()) == 2
+    assert accounts.total() == 4 * DOLLAR
+
+    # The next month: approved, the rest is split again, and always counts in the old one.
+    world.clock.advance(hours=20)
+    assert spending.spending_month(world.now) == january
+    second = await accounts.split(
+        world.carole, rest.reservation_id, 0, lifetime=spending.LAUNCH_LIFETIME
+    )
+    assert second.amount_micros == 3 * DOLLAR
+    assert (accounts.used(world.carole, december), accounts.used(world.carole, january)) == (
+        4 * DOLLAR,
+        0,
+    )
+    assert await accounts.shown(world.carole) == (0, 0)
+    assert {month for _, month, _ in accounts.reservations()} == {december}
+
+    assert await accounts.settle(world.carole, second.reservation_id, DOLLAR // 2) is True
+    assert accounts.used(world.carole, december) == accounts.total() == 3 * DOLLAR // 2
+
+
+async def test_split_rest_is_shown_as_set_aside_for_its_lifetime(accounts: Accounts) -> None:
+    """FR-19: during the whole wait, the rest is set aside, never spent; past its own time, it is
+    money spent like any reservation that nobody settled."""
+    world = accounts.world
+    launch = await accounts.reserve(world.carole, 4_000, lifetime=spending.LAUNCH_LIFETIME)
+    await accounts.split(world.carole, launch, 1_000, lifetime=WAIT)
+    world.clock.advance(hours=24)
+    assert await accounts.shown(world.carole) == (1_000, 3_000)
+    world.clock.advance(hours=1)
+    assert await accounts.shown(world.carole) == (4_000, 0)
+
+
+async def test_split_rest_cannot_be_taken(accounts: Accounts) -> None:
+    """AC-12 (FR-19): another launch that waits for its turn while a run is split finds nothing
+    more: the rest is never given back, even for an instant."""
+    world = accounts.world
+    world.set_spending_limits(world.acme, member=4_000)
+    launch = await accounts.reserve(world.carole, 4_000, lifetime=spending.LAUNCH_LIFETIME)
+
+    rest, refused = await accounts.at_once(
+        accounts.split(world.carole, launch, 1_000, lifetime=WAIT),
+        accounts.reserve(world.carole, 1),
+    )
+
+    assert isinstance(rest, spending.Rest), rest
+    assert rest.amount_micros == 3_000
+    assert isinstance(refused, spending.SpendingRefused), refused
+    assert (refused.limit, refused.available_micros) == ("person", 0)
+    assert accounts.used(world.carole) == accounts.total() == 4_000
 
 
 @pytest.mark.parametrize(

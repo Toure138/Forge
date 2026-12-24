@@ -53,6 +53,7 @@ SECURITY: Final = (
     "services/test_drive_access.py",
     "services/test_drive_log.py",
     "services/test_model_gateway.py",
+    "services/test_person_runs.py",
     "services/test_spending.py",
     "api/test_agents_access.py",
     "api/test_analyst_logs.py",
@@ -79,6 +80,7 @@ SECURITY: Final = (
     "api/test_spending_refusals.py",
     "api/test_spending_rights.py",
     "api/test_spending_view.py",
+    "api/test_workflow_rights.py",
 )
 
 

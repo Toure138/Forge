@@ -384,36 +384,6 @@ def _check_base_count(knowledge_base_ids: Sequence[UUID], settings: Settings) ->
         raise knowledge_bases.knowledge_bases_required(settings)
 
 
-async def _check_default_model(
-    db: RequestDb,
-    model_id: str,
-    *,
-    catalog: Catalog,
-    settings: Settings,
-    action: AuditAction,
-    agent_id: UUID | None,
-    now: datetime,
-) -> None:
-    """FR-13: a default model is allowed by the organization and available when it is chosen;
-    otherwise 403 `model_not_allowed`, audited as a refused `action`. ONE answer, as for a run
-    (spec 003, AC-16). Whether it is permitted for confidential bases depends on the person who
-    asks: checked at each message (AC-12)."""
-    rules = await model_gateway.read_rules(db)
-    usable = model_gateway.usable_models(
-        rules, catalog, settings, frozenset(), confidential=False, requires_known_price=False
-    )
-    if model_id in {entry.id for entry in usable}:
-        return
-    await db.record_denial(
-        ApiError(403, "model_not_allowed", "This model is not allowed in your organization."),
-        action=action,
-        now=now,
-        target_type="agent",
-        target_id=None if agent_id is None else str(agent_id),
-        details={"reason": "model_not_allowed", "model_id": model_id},
-    )
-
-
 async def _plug(
     db: RequestDb, organization_id: UUID, agent_id: UUID, bases: Sequence[UUID], now: datetime
 ) -> None:
@@ -464,13 +434,15 @@ async def create(
     _check_base_count(body.knowledge_base_ids, settings)
     await knowledge_bases.require_readable(db, ctx, body.knowledge_base_ids, now=now)
     if body.default_model_id is not None:
-        await _check_default_model(
+        await model_gateway.check_default_model(
             db,
             body.default_model_id,
             catalog=catalog,
             settings=settings,
+            requires_known_price=False,
             action="agent.created",
-            agent_id=None,
+            target_type="agent",
+            target_id=None,
             now=now,
         )
     agent_id = uuid4()
@@ -535,13 +507,15 @@ async def change(
         await knowledge_bases.require_readable(db, ctx.org, added, now=now)
     model_id = values.get("default_model_id")
     if model_id is not None:
-        await _check_default_model(
+        await model_gateway.check_default_model(
             db,
             model_id,
             catalog=catalog,
             settings=settings,
+            requires_known_price=False,
             action="agent.updated",
-            agent_id=ctx.agent_id,
+            target_type="agent",
+            target_id=ctx.agent_id,
             now=now,
         )
     organization_id = ctx.org.organization_id

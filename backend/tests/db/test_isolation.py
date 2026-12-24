@@ -96,6 +96,15 @@ WRITES = {
         can_delete=False,
         columns_only=True,
     ),
+    # Spec 018 (migration 0013): a workflow is changed and deleted by its person; a run moves on
+    # and is never deleted, but with its workflow.
+    "workflows": Writes("name = 'hacked'", can_update=True, can_delete=True, columns_only=True),
+    "workflow_knowledge_bases": Writes(
+        "created_at = created_at", can_update=False, can_delete=True
+    ),
+    "workflow_runs": Writes(
+        "approvals = approvals + 1", can_update=True, can_delete=False, columns_only=True
+    ),
 }
 # `ingestion_jobs` (forge_app may only INSERT there), `chunks` and `drive_items` (forge_app may
 # only SELECT) and the checkpoint tables (generated organization column): these tests skip them;
@@ -486,6 +495,17 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
         can_delete=False,
         owner_only=True,
     ),
+    # Spec 018 (migration 0013, AC-23): forge_app only, and a person's own rows only. What
+    # forge_expiry reaches is in `test_db_roles.py`.
+    ("workflows", "app"): Access(
+        "name = 'hacked'", can_insert=True, can_delete=True, owner_only=True
+    ),
+    ("workflow_knowledge_bases", "app"): Access(
+        None, can_insert=True, can_delete=True, owner_only=True
+    ),
+    ("workflow_runs", "app"): Access(
+        "approvals = approvals + 1", can_insert=True, can_delete=False, owner_only=True
+    ),
 }
 # Variants of a table: the same table, a row of another kind (spec 006: a Drive document).
 TABLE_VARIANTS = {"documents_drive": "documents", "ingestion_jobs_drive": "ingestion_jobs"}
@@ -519,6 +539,10 @@ def globex_row(two_orgs: TwoOrgs, table: str) -> dict[str, object]:
         row["mount_id"] = two_orgs.globex_mount
     if "analysis_id" in row:
         row["analysis_id"] = two_orgs.globex_analysis
+    if table == "workflow_runs":
+        row["workflow_id"] = two_orgs.globex_workflow
+    if table == "workflow_knowledge_bases":
+        row["workflow_id"] = insert_globex_workflow(two_orgs)  # not plugged into the base yet
     return row
 
 
@@ -564,6 +588,15 @@ def insert_globex_agent(two_orgs: TwoOrgs) -> uuid.UUID:
         set_context(conn, org=two_orgs.globex, user=two_orgs.gina)
         insert(conn, "configured_agents", agent)
     return agent["id"]
+
+
+def insert_globex_workflow(two_orgs: TwoOrgs) -> uuid.UUID:
+    """A second workflow of Gina, without any base."""
+    workflow = org_row("workflows", two_orgs.globex, two_orgs.gina)
+    with role_connection("app") as conn:
+        set_context(conn, org=two_orgs.globex, user=two_orgs.gina)
+        insert(conn, "workflows", workflow)
+    return workflow["id"]
 
 
 def insert_globex_member(two_orgs: TwoOrgs) -> uuid.UUID:
@@ -769,6 +802,44 @@ def test_shown_plan_cannot_be_rewritten(two_orgs: TwoOrgs, pg_app: psycopg.Conne
         with pytest.raises(errors.ForeignKeyViolation, match='table "analyses"'):
             row = org_row("analysis_documents", acme, alice, analysis_id=foreign)
             insert(pg_app, "analysis_documents", row)
+        pg_app.rollback()
+
+
+def test_workflow_rows_stay_with_their_person(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection
+) -> None:
+    """AC-23 (spec 018): a plugged base or a run cannot reach the workflow of another
+    organization, nor of another person of the same one, nor a workflow a base of Globex
+    (composite foreign keys: a foreign id is refused like an unknown one)."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    bob = insert_user(pg_app, "Bob")
+    bobs = org_row("workflows", acme, bob)
+    set_context(pg_app, org=acme, user=bob)
+    insert(pg_app, "workflows", bobs)
+    pg_app.commit()
+
+    refused = [
+        (table, org_row(table, acme, alice, workflow_id=workflow, **values), "workflows")
+        for workflow in (two_orgs.globex_workflow, bobs["id"], uuid.uuid4())
+        for table, values in (
+            ("workflow_knowledge_bases", {"knowledge_base_id": two_orgs.acme_kb}),
+            ("workflow_runs", {}),
+        )
+    ]
+    plugged = org_row(
+        "workflow_knowledge_bases",
+        acme,
+        alice,
+        workflow_id=two_orgs.acme_workflow,
+        knowledge_base_id=two_orgs.globex_kb,
+    )
+    for table, row, referenced in [
+        *refused,
+        ("workflow_knowledge_bases", plugged, "knowledge_bases"),
+    ]:
+        set_context(pg_app, org=acme, user=alice)
+        with pytest.raises(errors.ForeignKeyViolation, match=f'table "{referenced}"'):
+            insert(pg_app, table, row)
         pg_app.rollback()
 
 

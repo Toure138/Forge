@@ -11,7 +11,8 @@
  *
  * Spec 009: the same for the configured agents. Spec 012: the same for the Analyst, its fixed
  * notice about Drive and the names of its limits. Spec 013: the same for the spending limits; which
- * one is reached, when it starts again and what to do come from `spending`.
+ * one is reached, when it starts again and what to do come from `spending`. Spec 018: the same for
+ * the workflows; the rule that a list of steps breaks comes from `workflow`.
  *
  * Independent of `api.ts` at run time (types only): `errorMessage` reads any value with a string
  * `code`, the name of `existingDocument` for `duplicate_content`, `reason` and
@@ -29,6 +30,8 @@ import type {
   RagOutcome,
   SpendingLimit,
   SpendingRefusal,
+  WorkflowRefusal,
+  WorkflowRule,
 } from './api'
 import { formatRenewal } from './format'
 import { formatRemaining, formatSpending } from './models'
@@ -146,6 +149,23 @@ const MESSAGES: Readonly<Record<string, string>> = {
   spending_limit_reached:
     'Une limite de dépense du mois est atteinte. Contactez un administrateur.',
   limit_above_platform_cap: 'Aucune limite ne peut dépasser le plafond fixé par la plateforme.',
+  // Workflows (spec 018). A lost right is never explained: neither which, nor for what (FR-28).
+  invalid_workflow: "Cette suite d'étapes ne peut pas fonctionner. Revoyez l'ordre des étapes.",
+  too_many_workflows:
+    'Vous avez atteint le nombre maximal de workflows. Supprimez-en un pour en créer un autre.',
+  launch_changed: 'Le workflow, ses bases ou son coût ont changé. Vérifiez avant de lancer.',
+  invalid_answers:
+    'Une réponse manque ou est trop longue. Vérifiez vos réponses avant de lancer.',
+  answers_too_long: 'Vos réponses sont trop longues. Raccourcissez la plus longue.',
+  run_in_progress:
+    'Une exécution ou une analyse est déjà en cours. Attendez sa fin, ou arrêtez-la.',
+  too_many_waiting_runs:
+    "Trois exécutions attendent déjà votre accord. Répondez à l'une d'elles d'abord.",
+  approval_closed: "Cette exécution n'attend plus votre accord. Relancez le workflow si besoin.",
+  approval_expired: 'Le délai de 24 heures est passé. Relancez le workflow.',
+  documents_not_in_list: 'Gardez au moins un document de la liste, sans en ajouter.',
+  access_lost: "L'exécution s'est arrêtée : une partie des informations n'est plus disponible.",
+  run_stopped: "L'exécution a été arrêtée. Aucun résultat n'a été rédigé.",
   // Google Drive (spec 006).
   drive_unavailable: "Drive n'est pas disponible sur cette installation.",
   drive_unreachable: 'Google Drive est injoignable pour le moment. Réessayez dans quelques minutes.',
@@ -167,6 +187,17 @@ const MESSAGES: Readonly<Record<string, string>> = {
   drive_sync_too_soon: 'Ce dossier vient d\'être synchronisé. Réessayez dans quelques minutes.',
   drive_document_not_deletable:
     'Ce document vient de Drive : retirez-le du dossier dans Drive (puis resynchronisez), ou débranchez le dossier.',
+}
+
+/** Spec 018, FR-5: why a list of steps cannot work, and what to do. */
+export const WORKFLOW_RULE_MESSAGES: Readonly<Record<WorkflowRule, string>> = {
+  step_count: 'Un workflow compte de 2 à 6 étapes.',
+  ask_first: 'Placez Demander au début : les questions sont posées avant le lancement.',
+  search_once: 'Ajoutez Chercher : les étapes suivantes ont besoin de documents.',
+  read_after_search: 'Placez Lire après Chercher : il lit les documents trouvés.',
+  approve_before_step:
+    'Placez Faire valider avant une autre étape : ici, rien ne dépend de cet accord.',
+  write_last: "Terminez par Rédiger : c'est l'étape qui écrit le résultat.",
 }
 
 /** FR-28: why a document could not be indexed (shown with its `error` status). */
@@ -355,6 +386,8 @@ export interface MessageContext {
   spending?: SpendingRefusal
   /** `spending:manage` in the active organization; unknown is no: `spending_limit_reached`. */
   canManageSpending?: boolean
+  /** The rule broken (closed list, else ignored): `invalid_workflow`. */
+  workflow?: Pick<WorkflowRefusal, 'rule'>
   /** The highest limit permitted: `limit_above_platform_cap`. */
   platformCapUsd?: number
 }
@@ -377,6 +410,10 @@ export function messageFor(code: string, context: MessageContext = {}): string {
   if (code === 'limit_above_platform_cap' && context.platformCapUsd !== undefined) {
     const cap = formatSpending(context.platformCapUsd)
     return `Aucune limite ne peut dépasser ${cap}, le plafond fixé par la plateforme.`
+  }
+  const rule = context.workflow?.rule
+  if (code === 'invalid_workflow' && rule && Object.hasOwn(WORKFLOW_RULE_MESSAGES, rule)) {
+    return WORKFLOW_RULE_MESSAGES[rule]
   }
   const { reason, retryAfterSeconds } = context
   if (code === 'drive_mount_suspended' && reason !== undefined && isSuspensionReason(reason)) {
@@ -408,16 +445,25 @@ function driveContext(error: object): Pick<MessageContext, 'reason' | 'retryAfte
   }
 }
 
+/** The rule of a caught value (`ApiError` of `invalid_workflow`), checked by `messageFor`. */
+function brokenRule(error: object): MessageContext['workflow'] {
+  if (!('workflow' in error)) return undefined
+  const { workflow } = error
+  if (typeof workflow !== 'object' || workflow === null || !('rule' in workflow)) return undefined
+  return typeof workflow.rule === 'string' ? { rule: workflow.rule as WorkflowRule } : undefined
+}
+
 /**
  * French message for a caught value: its string `code` if any, never its text. The name of the
- * existing document, the reason and the delay are taken from the error itself.
+ * existing document, the reason, the delay and the broken rule are taken from the error itself.
  */
 export function errorMessage(error: unknown, context: MessageContext = {}): string {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const { code } = error
     if (typeof code === 'string') {
       const existingDocument = context.existingDocument ?? existingDocumentName(error)
-      return messageFor(code, { ...driveContext(error), ...context, existingDocument })
+      const own = { ...driveContext(error), workflow: brokenRule(error) }
+      return messageFor(code, { ...own, ...context, existingDocument })
     }
   }
   return GENERIC_ERROR

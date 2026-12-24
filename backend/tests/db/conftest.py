@@ -109,6 +109,11 @@ ORG_TABLES: dict[str, str] = {
     # organization, written by the person only), and her reservations (hers only).
     "person_spending": "organization_id",
     "spending_reservations": "organization_id",
+    # Spec 018 (migration 0013): a workflow, the bases plugged into it and its runs, visible to
+    # their person only, like `conversations`.
+    "workflows": "organization_id",
+    "workflow_knowledge_bases": "organization_id",
+    "workflow_runs": "organization_id",
 }
 CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
 # Spec 006 (ADR-0007, decision 4): the « personal » tables, a third closed category besides the
@@ -223,6 +228,13 @@ def insert_user(conn: psycopg.Connection, name: str, email: str | None = None) -
         },
     )
     return user_id
+
+
+# Spec 018: the shape of the steps is the code's (`app/schemas/workflows.py`); the database only
+# counts them.
+WORKFLOW_STEPS: list[dict[str, Any]] = [
+    {"block": block} for block in ("search", "approve", "read", "write")
+]
 
 
 def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> dict[str, Any]:
@@ -482,6 +494,54 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "expires_at": NOW + timedelta(minutes=10),
             "settled_at": None,
         },
+        # Spec 018 (migration 0013). A run that waits for its person's answer, before Read.
+        "workflows": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "owner_user_id": user,
+            "name": "Comparer des contrats",
+            "description": "",
+            "default_model_id": None,
+            "steps": Jsonb(WORKFLOW_STEPS),
+            "created_at": NOW,
+            "updated_at": NOW,
+        },
+        "workflow_knowledge_bases": {
+            "organization_id": org,
+            "owner_user_id": user,
+            "workflow_id": uuid.uuid4(),  # a real workflow of `user`: pass `workflow_id=`
+            "knowledge_base_id": uuid.uuid4(),  # a real base: pass `knowledge_base_id=`
+            "created_at": NOW,
+        },
+        "workflow_runs": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "user_id": user,
+            "workflow_id": uuid.uuid4(),  # a real workflow of `user`: pass `workflow_id=`
+            "model_id": DEFAULT_MODEL_ID,
+            "steps": Jsonb(WORKFLOW_STEPS),
+            "answers": Jsonb(["nettoyage"]),
+            "knowledge_base_ids": [uuid.uuid4()],  # no foreign key: read again at each step
+            "status": "waiting",
+            "ended_reason": None,
+            "step_index": 1,
+            "pending": Jsonb({"document_ids": [str(uuid.uuid4())]}),
+            "citations": Jsonb([]),
+            "max_cost_micros": 4_000_000,
+            "spent_micros": 1_000_000,
+            "reservation_id": uuid.uuid4(),  # no foreign key: the run is written before it
+            "worked_seconds": 12,
+            "blocks": [step["block"] for step in WORKFLOW_STEPS],
+            "approvals": 0,
+            "model_calls": 0,
+            "input_tokens": None,
+            "output_tokens": None,
+            "limits": [],
+            "lease_expires_at": None,
+            "deadline": NOW + timedelta(hours=24),
+            "created_at": NOW,
+            "finished_at": None,
+        },
         "checkpoint_writes": {
             "thread_id": thread,
             "checkpoint_ns": "",
@@ -594,7 +654,9 @@ class TwoOrgs:
     writes it); spec 009: one configured agent of the owner, plugged into the base and shared by
     name with the owner (the only member: the isolation tests need a row, not a useful share);
     spec 012: one plan waiting for the owner's approval in the conversation, with one document;
-    spec 013: the owner's spending of the month, with one reservation in progress."""
+    spec 013: the owner's spending of the month, with one reservation in progress; spec 018: one
+    workflow of the owner, plugged into the base, and one of its runs, waiting for an answer with
+    that reservation."""
 
     acme: uuid.UUID
     globex: uuid.UUID
@@ -618,6 +680,10 @@ class TwoOrgs:
     globex_agent: uuid.UUID
     acme_analysis: uuid.UUID
     globex_analysis: uuid.UUID
+    acme_workflow: uuid.UUID
+    globex_workflow: uuid.UUID
+    acme_run: uuid.UUID
+    globex_run: uuid.UUID
 
 
 # Organization tables written by forge_worker only (forge_app may not INSERT there), and the one
@@ -638,6 +704,9 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
     items: dict[uuid.UUID, uuid.UUID] = {}
     agents: dict[uuid.UUID, uuid.UUID] = {}
     analyses: dict[uuid.UUID, uuid.UUID] = {}
+    reservations: dict[uuid.UUID, uuid.UUID] = {}
+    workflows: dict[uuid.UUID, uuid.UUID] = {}
+    runs: dict[uuid.UUID, uuid.UUID] = {}
     with connect_test_database("TEST_DATABASE_URL") as conn:
         alice = insert_user(conn, "Alice")
         gina = insert_user(conn, "Gina")
@@ -666,7 +735,11 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
                     conversations[org] = row["id"]
                 if table in ("conversation_knowledge_bases", "conversation_messages", "analyses"):
                     row["conversation_id"] = conversations[org]
-                if table in ("conversation_knowledge_bases", "configured_agent_knowledge_bases"):
+                if table in (
+                    "conversation_knowledge_bases",
+                    "configured_agent_knowledge_bases",
+                    "workflow_knowledge_bases",
+                ):
                     row["knowledge_base_id"] = bases[org]
                 if table == "configured_agents":
                     agents[org] = row["id"]
@@ -678,6 +751,18 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
                         "document_id": documents[org],
                         "knowledge_base_id": bases[org],
                     }
+                if table == "spending_reservations":
+                    reservations[org] = row["id"]
+                if table == "workflows":
+                    workflows[org] = row["id"]
+                if table == "workflow_runs":
+                    runs[org] = row["id"]
+                    row |= {
+                        "knowledge_base_ids": [bases[org]],
+                        "reservation_id": reservations[org],
+                    }
+                if "workflow_id" in row:
+                    row["workflow_id"] = workflows[org]
                 if "agent_id" in row:
                     row["agent_id"] = agents[org]
                 if table in CHECKPOINT_TABLES:
@@ -721,4 +806,8 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
         agents[globex],
         analyses[acme],
         analyses[globex],
+        workflows[acme],
+        workflows[globex],
+        runs[acme],
+        runs[globex],
     )
