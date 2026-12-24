@@ -2282,6 +2282,115 @@ export function streamConfiguredAgent(
   return streamRun(`/configured-agents/${id(agentId)}/stream`, orgId, body, signal)
 }
 
+// --- Workflows (spec 018, in the active organization: `workflows:use`) -----------------------
+//
+// Mine only: the workflow or the run of anyone else, or one that does not exist, is 404
+// `not_found`. A launch and an approval are refused by a JSON error thrown as `ApiError` before
+// the stream opens; after it, by an `error` event.
+
+/** The name under which `listUsableModels` gives the models of a workflow (known price only). */
+export const WORKFLOW_AGENT = 'workflow'
+
+const workflowPath = (workflowId: string) => `/workflows/${id(workflowId)}`
+const runPath = (runId: string) => `/workflow-runs/${id(runId)}`
+
+/** My workflows by name, with their runs that wait for me. */
+export function listWorkflows(orgId: string): Promise<WorkflowSummary[]> {
+  return requestJson('/workflows', { orgId })
+}
+
+/**
+ * Creates a workflow, mine alone. 422 `invalid_workflow` (`ApiError.workflow`) when its steps
+ * cannot follow each other, 409 `too_many_workflows`, and the refusals of a base (404, 403) or of
+ * the default model (403 `model_not_allowed`).
+ */
+export function createWorkflow(orgId: string, workflow: WorkflowInput): Promise<WorkflowDetail> {
+  return requestJson('/workflows', { method: 'POST', orgId, body: workflow })
+}
+
+export function getWorkflow(orgId: string, workflowId: string): Promise<WorkflowDetail> {
+  return requestJson(workflowPath(workflowId), { orgId })
+}
+
+/** Replaces the whole workflow; only a base ADDED must be readable. Same refusals as creation. */
+export function updateWorkflow(
+  orgId: string,
+  workflowId: string,
+  workflow: WorkflowInput,
+): Promise<WorkflowDetail> {
+  return requestJson(workflowPath(workflowId), { method: 'PUT', orgId, body: workflow })
+}
+
+/** Its runs that wait end with it, and the rest of their budget is given back. */
+export function deleteWorkflow(orgId: string, workflowId: string): Promise<void> {
+  return requestVoid(workflowPath(workflowId), { method: 'DELETE', orgId })
+}
+
+/**
+ * What a launch would do and cost at most; nothing is called nor set aside. `modelId`: omit it for
+ * the default of the workflow, else of the organization. 409 `no_readable_knowledge_base`, and the
+ * refusals of a model.
+ */
+export function previewLaunch(
+  orgId: string,
+  workflowId: string,
+  modelId?: string,
+): Promise<LaunchPreview> {
+  return requestJson(`${workflowPath(workflowId)}/launch`, { orgId, query: { model_id: modelId } })
+}
+
+/**
+ * Launches what was shown, and yields its events up to an approval or the end. Closing the stream
+ * stops the run. 409 `launch_changed`, `run_in_progress`, `too_many_waiting_runs`,
+ * `spending_limit_reached`; 422 `invalid_answers`, `answers_too_long`: nothing is created then.
+ */
+export function launchWorkflow(
+  orgId: string,
+  workflowId: string,
+  launch: LaunchRequest,
+  signal?: AbortSignal,
+): AsyncGenerator<WorkflowEvent> {
+  const path = `${workflowPath(workflowId)}/runs`
+  return streamEvents(path, orgId, launch, toWorkflowEvent, signal)
+}
+
+/** Where a run is, and what waits for my answer. */
+export function getWorkflowRun(orgId: string, runId: string): Promise<WorkflowRun> {
+  return requestJson(runPath(runId), { orgId })
+}
+
+/**
+ * Approves what was shown, once, and yields the events that follow. 409 `approval_closed`,
+ * `approval_expired`, `access_lost`, `model_not_allowed`: it no longer waits. After any other
+ * refusal (409 `run_in_progress`, 422 `documents_not_in_list`), it still does.
+ */
+export function approveWorkflowRun(
+  orgId: string,
+  runId: string,
+  approval: ApprovalRequest,
+  signal?: AbortSignal,
+): AsyncGenerator<WorkflowEvent> {
+  return streamEvents(`${runPath(runId)}/approve`, orgId, approval, toWorkflowEvent, signal)
+}
+
+/** Ends the run that waits (409 `approval_closed` if it no longer does). */
+export function refuseWorkflowRun(orgId: string, runId: string): Promise<void> {
+  return requestVoid(`${runPath(runId)}/refuse`, { method: 'POST', orgId })
+}
+
+/**
+ * Stops a run at work or that waits (409 `approval_closed` once it is over). It does not cut the
+ * call in progress: the caller then closes the stream, which does.
+ */
+export function stopWorkflowRun(orgId: string, runId: string): Promise<void> {
+  return requestVoid(`${runPath(runId)}/stop`, { method: 'POST', orgId })
+}
+
+/** The source `[n]` of the text that waits, or of the result, read with my rights of the moment. */
+export function openWorkflowSource(orgId: string, runId: string, n: number): Promise<CitationView> {
+  return requestJson(`${runPath(runId)}/sources/${id(String(n))}`, { orgId })
+}
+
 // --- Knowledge bases (spec 004, in the active organization) ----------------------------------
 //
 // Refusals: 404 `knowledge_base_not_found` for a base of another organization, that does not

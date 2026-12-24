@@ -325,6 +325,11 @@ export function agentPartialAccessMessage({ readable, total }: PartialAccess): s
   return `Vous n'avez pas accès à ${total - readable} des ${total} bases de cet agent. Les réponses ne portent que sur celles que vous pouvez lire.`
 }
 
+/** Spec 018 (FR-27): the same for the bases of a workflow, before its launch. */
+export function workflowPartialAccessMessage({ readable, total }: PartialAccess): string {
+  return `Vous n'avez pas accès à ${total - readable} des ${total} bases de ce workflow. Seules celles que vous pouvez lire seront utilisées.`
+}
+
 /** Spec 013, FR-12: an answer of the assistant stopped between two calls. What is shown stays. */
 export const STOPPED_BY_LIMIT = 'Incomplet : limite de dépense atteinte.'
 /** Spec 013, FR-13. */
@@ -358,12 +363,17 @@ function spendingAdvice(
 }
 
 /** Spec 013, FR-11: which limit is reached, when it starts again and what to do. */
-function spendingMessage(spending: SpendingRefusal, canManage: boolean): string {
+function spendingMessage(
+  spending: SpendingRefusal,
+  canManage: boolean,
+  purpose?: 'workflow',
+): string {
   const { limit, needed_usd: needed, available_usd: available } = spending
   let reached = LIMIT_REACHED[limit]
   if (needed !== null) {
     // Its preparation is already paid: a little less than the maximum shown in the plan.
-    reached = `Cette analyse peut encore coûter ${formatSpending(needed)} au plus`
+    const what = purpose === 'workflow' ? 'Cette exécution peut' : 'Cette analyse peut encore'
+    reached = `${what} coûter ${formatSpending(needed)} au plus`
     reached +=
       available === null
         ? TOO_LITTLE_LEFT[limit]
@@ -373,7 +383,23 @@ function spendingMessage(spending: SpendingRefusal, canManage: boolean): string 
   return `${reached} se renouvelle le ${formatRenewal(spending.renews_on)}. ${advice}`
 }
 
+/** Spec 018: where the usual message speaks of a conversation or of an agent. */
+const WORKFLOW_MESSAGES: Readonly<Record<string, string>> = {
+  not_found: "Ce workflow n'est plus disponible.",
+  no_readable_knowledge_base:
+    "Vous n'avez accès à aucune des bases de ce workflow. Demandez un accès, ou choisissez d'autres bases dans le workflow.",
+  agent_default_model_unavailable:
+    "Le modèle par défaut de ce workflow n'est pas utilisable. Choisissez un autre modèle.",
+  no_usable_model:
+    "Aucun modèle n'est utilisable pour ce workflow dans votre organisation. Contactez un administrateur.",
+  model_unavailable:
+    'Le modèle est momentanément indisponible. Relancez plus tard, ou avec un autre modèle.',
+  agent_error: "L'exécution a rencontré une erreur. Relancez le workflow.",
+}
+
 export interface MessageContext {
+  /** The screens of a workflow (spec 018) have their own words for some codes. */
+  purpose?: 'workflow'
   /** Display name of the conversation's model (from the catalog): named by `model_unavailable`. */
   model?: string
   /** Name of the document already in the base (untrusted, plain text): `duplicate_content`. */
@@ -398,6 +424,9 @@ function isSuspensionReason(reason: string): reason is DriveSuspensionReason {
 
 /** French message for an error code; a generic message for any unknown code. */
 export function messageFor(code: string, context: MessageContext = {}): string {
+  if (context.purpose === 'workflow' && Object.hasOwn(WORKFLOW_MESSAGES, code)) {
+    return WORKFLOW_MESSAGES[code]
+  }
   if (code === 'model_unavailable' && context.model !== undefined) {
     return `Le modèle ${context.model} est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.`
   }
@@ -405,7 +434,8 @@ export function messageFor(code: string, context: MessageContext = {}): string {
     return `Ce contenu existe déjà dans cette base sous le nom « ${context.existingDocument} ».`
   }
   if (code === 'spending_limit_reached' && context.spending !== undefined) {
-    return spendingMessage(context.spending, context.canManageSpending ?? false)
+    const { spending, canManageSpending = false, purpose } = context
+    return spendingMessage(spending, canManageSpending, purpose)
   }
   if (code === 'limit_above_platform_cap' && context.platformCapUsd !== undefined) {
     const cap = formatSpending(context.platformCapUsd)

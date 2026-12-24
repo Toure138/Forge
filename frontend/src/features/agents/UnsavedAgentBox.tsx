@@ -1,6 +1,6 @@
 import { ConfirmBox } from './ConfirmBox'
 
-/** Asked before leaving an agent that is not saved: back to the lists, or to another tab. */
+/** Asked before leaving an agent or a workflow not saved: back to the lists, or to another tab. */
 export function UnsavedAgentBox({ onStay, onLeave }: { onStay: () => void; onLeave: () => void }) {
   return (
     <ConfirmBox
@@ -10,7 +10,7 @@ export function UnsavedAgentBox({ onStay, onLeave }: { onStay: () => void; onLea
       onConfirm={onLeave}
       onCancel={onStay}
     >
-      Ce que vous avez saisi pour cet agent sera perdu.
+      Ce que vous avez saisi sera perdu.
     </ConfirmBox>
   )
 }

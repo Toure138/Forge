@@ -77,6 +77,7 @@ function backend(
     'GET /api/organization/audit': json({ items: [], next_before_id: null }),
     'POST /api/auth/logout': noContent(),
     'GET /api/configured-agents': json([]),
+    'GET /api/workflows': json([]),
     'GET /api/agents': json([{ name: 'assistant', description: 'General assistant' }]),
     'GET /api/agents/assistant/models': json(USABLE_DEFAULT_ONLY),
     'GET /api/organization/models': json(ORGANIZATION_MODELS),
@@ -320,7 +321,8 @@ describe('App', () => {
     backend([ACME])
     render(<App />)
     await userEvent.click(await screen.findByRole('tab', { name: 'Agents' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Créer un agent' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Créer' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Agent simple/ }))
     await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
 
     await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))

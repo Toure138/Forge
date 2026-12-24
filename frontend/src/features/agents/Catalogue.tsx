@@ -16,6 +16,8 @@ export interface CatalogueView {
 
 interface RowProps {
   name: string
+  /** What it is, when it is not an agent: « Workflow » (spec 018). */
+  tag?: string
   detail: string
   side: string
   /** Which of the two texts tells something to look at. */
@@ -25,7 +27,7 @@ interface RowProps {
 }
 
 /** One agent of a list: opens its sheet. Its texts are untrusted: React text only. */
-export function AgentRow({ name, detail, side, warn, current, onOpen }: RowProps) {
+export function AgentRow({ name, tag, detail, side, warn, current, onOpen }: RowProps) {
   return (
     <li>
       <button
@@ -35,7 +37,14 @@ export function AgentRow({ name, detail, side, warn, current, onOpen }: RowProps
         className="flex min-h-17 w-full cursor-pointer items-center justify-between gap-5 rounded-lg px-3.5 py-2.5 text-left hover:bg-control/50 aria-[current=true]:bg-control"
       >
         <span className="min-w-0">
-          <span className="block truncate text-[1.0625rem] font-semibold">{name}</span>{' '}
+          <span className="flex items-center gap-2.5">
+            <span className="truncate text-[1.0625rem] font-semibold">{name}</span>{' '}
+            {tag !== undefined && (
+              <span className="shrink-0 rounded border border-line px-1.5 text-[0.8125rem] text-muted">
+                {tag}
+              </span>
+            )}
+          </span>{' '}
           <span
             className={`block truncate text-[0.9375rem] ${warn === 'detail' ? 'text-warn' : 'text-muted'}`}
           >
@@ -70,9 +79,17 @@ export function Facts({ facts }: { facts: readonly Fact[] }) {
 }
 
 /** The sheet of the agent shown, beside the list; a few words when there is none. */
-export function SheetFrame({ view, children }: { view: CatalogueView; children?: ReactNode }) {
+export function SheetFrame({
+  view,
+  label = "Fiche de l'agent",
+  children,
+}: {
+  view: CatalogueView
+  label?: string
+  children?: ReactNode
+}) {
   return (
-    <SidePane label="Fiche de l'agent" open={view.sheetOpen} onClose={view.onCloseSheet}>
+    <SidePane label={label} open={view.sheetOpen} onClose={view.onCloseSheet}>
       {children ?? (
         <p className="mx-auto max-w-[30ch] py-10 text-center text-muted">
           La fiche de l'agent s'affichera ici.

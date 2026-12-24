@@ -14,6 +14,7 @@ import {
   updateConfiguredAgent,
 } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
+import { formatCounter } from '../../lib/format'
 import { useLeaveGuard } from '../../lib/leaveGuard'
 import { KnowledgeBasePicker } from '../chat/KnowledgeBasePicker'
 import { RAG_AGENT } from '../chat/useChat'
@@ -22,8 +23,8 @@ import { useKnowledgeBases } from '../knowledge-bases/useKnowledgeBases'
 import { Icon } from '../layout/Icon'
 import { PageHeader } from '../layout/PageHeader'
 import { AgentPreview } from './AgentPreview'
-import { ConfirmBox } from './ConfirmBox'
 import { DefaultModelField } from './DefaultModelField'
+import { Deletion } from './Deletion'
 import { SharingSection } from './SharingSection'
 import { UnsavedAgentBox } from './UnsavedAgentBox'
 import {
@@ -37,7 +38,6 @@ import {
 } from './agentDraft'
 import {
   BUTTON,
-  DANGER_BUTTON,
   FIELD,
   FIELD_HINT,
   FIELD_LABEL,
@@ -80,12 +80,6 @@ const FIELD_OF_CODE: Readonly<Record<string, Failure['field']>> = {
   not_a_knowledge_base_member: 'bases',
   knowledge_bases_required: 'bases', // more than the operator allows
   model_not_allowed: 'model',
-}
-
-const COUNT = new Intl.NumberFormat('fr-FR')
-/** « 10 sur 4 000 », with plain spaces. */
-function counter(length: number, max: number): string {
-  return `${COUNT.format(length)} sur ${COUNT.format(max)}`.replace(/\s/g, ' ')
 }
 
 /**
@@ -347,7 +341,16 @@ export function AgentForm({ orgId, agent, ownerName, onChanged, onClose }: Props
             </>
           )}
           {step === 'presentation' && saved !== null && (
-            <Deletion orgId={orgId} agent={saved} onDeleted={onClose} />
+            <Deletion
+              label="Supprimer l'agent"
+              name={saved.name}
+              onDelete={async () => {
+                await deleteConfiguredAgent(orgId, saved.id)
+                onClose(`« ${saved.name} » est supprimé.`)
+              }}
+            >
+              Plus personne ne pourra continuer ses conversations. C'est définitif.
+            </Deletion>
           )}
         </div>
       </div>
@@ -397,7 +400,7 @@ function Presentation({
       <div>
         <label htmlFor={`${id}-name`} className={FIELD_LABEL}>
           Nom
-          <span className={FIELD_HINT}>{counter(draft.name.length, NAME_MAX)}</span>
+          <span className={FIELD_HINT}>{formatCounter(draft.name.length, NAME_MAX)}</span>
         </label>
         <input
           ref={nameRef}
@@ -436,7 +439,7 @@ function Instructions({ draft, onEdit }: StepProps) {
     <div>
       <label htmlFor={id} className={FIELD_LABEL}>
         Instructions
-        <span className={FIELD_HINT}>{counter(draft.instructions.length, INSTRUCTIONS_MAX)}</span>
+        <span className={FIELD_HINT}>{formatCounter(draft.instructions.length, INSTRUCTIONS_MAX)}</span>
       </label>
       <textarea
         id={id}
@@ -479,62 +482,6 @@ function StepButtons({
         <button type="submit" className={`${BUTTON} split:ml-auto`}>
           Suivant
         </button>
-      )}
-    </div>
-  )
-}
-
-function Deletion({
-  orgId,
-  agent,
-  onDeleted,
-}: {
-  orgId: string
-  agent: ConfiguredAgentDetail
-  onDeleted: (message: string) => void
-}) {
-  const [asking, setAsking] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const remove = async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      await deleteConfiguredAgent(orgId, agent.id)
-      onDeleted(`« ${agent.name} » est supprimé.`)
-    } catch (err) {
-      setError(messageFor(codeOf(err)))
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="mt-14 border-t border-line pt-5.5">
-      <button
-        type="button"
-        hidden={asking}
-        onClick={() => setAsking(true)}
-        className={DANGER_BUTTON}
-      >
-        Supprimer l'agent
-      </button>
-      {asking && (
-        <ConfirmBox
-          title={`Supprimer « ${agent.name} » ?`}
-          confirmLabel="Supprimer"
-          cancelLabel="Garder"
-          busy={busy}
-          onConfirm={() => void remove()}
-          onCancel={() => setAsking(false)}
-        >
-          Plus personne ne pourra continuer ses conversations. C'est définitif.
-        </ConfirmBox>
-      )}
-      {error !== null && (
-        <p role="alert" className="mt-2 text-sm text-danger">
-          {error}
-        </p>
       )}
     </div>
   )

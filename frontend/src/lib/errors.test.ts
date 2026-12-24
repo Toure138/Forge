@@ -653,4 +653,23 @@ describe('workflows (spec 018)', () => {
   it("l'accès perdu ne dit pas quel droit manque, ni pour quel document", () => {
     expect(messageFor('access_lost')).not.toMatch(/drive|base|document|\d/i)
   })
+
+  it("l'écran d'un workflow ne parle ni de conversation ni d'agent ; le chat ne change pas", () => {
+    const inWorkflow = (code: string) => messageFor(code, { purpose: 'workflow' })
+    for (const code of [
+      'not_found',
+      'no_readable_knowledge_base',
+      'agent_default_model_unavailable',
+      'no_usable_model',
+      'model_unavailable',
+      'agent_error',
+    ]) {
+      expectHumanMessage(inWorkflow(code))
+      expect(inWorkflow(code)).not.toMatch(/conversation|agent/i)
+      expect(inWorkflow(code)).not.toBe(messageFor(code))
+    }
+    expect(messageFor('no_readable_knowledge_base')).toMatch(/cette conversation/)
+    expect(messageFor('agent_default_model_unavailable')).toMatch(/cet agent/)
+    expect(inWorkflow('launch_changed')).toBe(messageFor('launch_changed'))
+  })
 })

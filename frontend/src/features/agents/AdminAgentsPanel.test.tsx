@@ -39,6 +39,7 @@ const ORPHAN: ConfiguredAgentAdminItem = {
 async function open(routes: Record<string, Handler | Handler[]> = {}) {
   const fetch = mockFetch({
     'GET /api/configured-agents': json([]),
+    'GET /api/workflows': json([]), // his own only (spec 018)
     [LIST]: json([JURIDIQUE, ORPHAN]),
     'GET /api/organization/members': json(MEMBERS),
     ...routes,
@@ -82,6 +83,7 @@ describe('AdminAgentsPanel', () => {
       '/api/configured-agents',
       '/api/configured-agents/administration',
       '/api/organization/members',
+      '/api/workflows',
     ])
   })
 
