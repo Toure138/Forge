@@ -635,22 +635,32 @@ async def refuse(db: RequestDb, run_id: UUID, *, catalog: Catalog, now: datetime
 
 async def before_delete(
     db: RequestDb, workflow_id: UUID, *, catalog: Catalog, now: datetime
-) -> None:
+) -> UUID | None:
     """The workflow is about to be deleted, and its runs with it: those that wait end here, and so
     do those whose stream is dead. One at work is ended by its stream, without its row (R4). The
-    caller holds the lock."""
+    caller holds the lock.
+    Returns the run whose end is still to be logged, the one at work before one just stopped: its
+    stream may die before it does, and nothing else would tell that this run existed."""
     await person_runs.at_work(db, catalog=catalog, now=now)
     organization_id, user_id = person_runs.owner(db)
-    statement = (
+    of_the_workflow = (
         select(_runs.c.id)
         .where(_runs.c.organization_id == organization_id)
         .where(_runs.c.user_id == user_id)
         .where(_runs.c.workflow_id == workflow_id)
-        .where(_runs.c.status == "waiting")
     )
-    found = (await db.connection.execute(statement)).scalars().all()
+    waiting = of_the_workflow.where(_runs.c.status == "waiting")
+    found = (await db.connection.execute(waiting)).scalars().all()
     runs = [await find(db, run_id) for run_id in found]
     await end_waits(db, runs, "stopped", catalog=catalog, now=now)
+    unlogged = (
+        of_the_workflow.where(_runs.c.status.in_(("running", "stopped")))
+        .where(_runs.c.finished_at.is_(None))
+        .order_by(_runs.c.status, _runs.c.created_at.desc())
+        .limit(1)
+    )
+    left: UUID | None = (await db.connection.execute(unlogged)).scalar_one_or_none()
+    return left
 
 
 _END_MEMBER_RUNS: Final = text("SELECT * FROM app_end_member_workflow_runs(:user_id, :now)")

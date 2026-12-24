@@ -383,7 +383,7 @@ Dans l'onglet « Agents », au style de la 009 (`PageHeader`, `SidePane`, `style
 
 | Action | Détails |
 |---|---|
-| `workflow.created`, `.updated`, `.deleted` | noms des champs changés, nombre d'étapes et de bases |
+| `workflow.created`, `.updated`, `.deleted` | noms des champs changés, nombre d'étapes et de bases ; à la suppression, `run_id` de l'exécution encore au travail, s'il y en a une : sa fin est écrite après |
 | `workflow.run`, une par fin d'exécution | personne, `run_id`, modèle, blocs dans l'ordre, issue, raison, étape en échec, limites, validations, appels, tokens, coût |
 | `workflow.run` refusé | raison ; montants comme dans la 013 |
 | `permission.denied` | existant |

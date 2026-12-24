@@ -164,10 +164,14 @@ async def _record(
     knowledge_base_count: int,
     now: datetime,
     fields: Sequence[str] = (),
+    run_id: UUID | None = None,
 ) -> None:
-    """FR-35: the names of the fields that changed, and the size of the workflow."""
+    """FR-35: the names of the fields that changed, and the size of the workflow; `run_id`: the run
+    at work when it was deleted, if any."""
     details: dict[str, AuditDetailValue] = {"fields": ",".join(sorted(fields))} if fields else {}
     details |= {"step_count": step_count, "knowledge_base_count": knowledge_base_count}
+    if run_id is not None:
+        details["run_id"] = str(run_id)
     await audit.record(
         db,
         action=action,
@@ -362,11 +366,12 @@ async def delete_workflow(
     db: RequestDb, workflow_id: UUID, *, catalog: Catalog, now: datetime
 ) -> None:
     """Delete the workflow, its links to the bases and its runs (`ON DELETE CASCADE`). What was set
-    aside for its runs that wait is given back, and their end logged, before they go (FR-19)."""
+    aside for its runs that wait is given back, and their end logged, before they go (FR-19). The
+    entry names the run at work, whose stream logs the end later."""
     await person_runs.lock(db)
     row = await _row(db, workflow_id)
     plugged = await _plugged_ids(db, workflow_id)
-    await workflow_runs.before_delete(db, workflow_id, catalog=catalog, now=now)
+    unlogged = await workflow_runs.before_delete(db, workflow_id, catalog=catalog, now=now)
     organization_id, user_id = person_runs.owner(db)
     await db.connection.execute(
         delete(_workflows)
@@ -381,4 +386,5 @@ async def delete_workflow(
         step_count=len(row.steps),
         knowledge_base_count=len(plugged),
         now=now,
+        run_id=unlogged,
     )

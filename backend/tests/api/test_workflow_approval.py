@@ -424,10 +424,12 @@ def test_right_lost_at_the_approval_ends_the_run(kb_world: World, lost: str) -> 
     assert office.journal() == [logged | {"outcome": "denied"}]
 
 
-@pytest.mark.parametrize("state", ["waiting", "at work"])
+@pytest.mark.parametrize("state", ["waiting", "at work", "stopping"])
 async def test_deleted_workflow_gives_the_rest_back(kb_world: World, state: str) -> None:
-    """R4 (FR-6, FR-19, FR-35): Eve deletes a workflow while one of its runs waits, or works. The
-    run goes with it; all the same, its budget is given back and its end is logged, once."""
+    """R4 (FR-6, FR-19, FR-35): Eve deletes a workflow while one of its runs waits, works, or was
+    just stopped at work. The run goes with it; all the same, its budget is given back and its end
+    is logged, once. The entry of the deletion names the run whose end is still to come: if the
+    server dies meanwhile, the journal says which one is missing."""
     world, office = kb_world, Office(kb_world)
     world.indexed_document(world.contrats, ["contrat Acme : préavis"], name="Acme.pdf")
     workflow = office.workflow(LETTER)
@@ -443,21 +445,25 @@ async def test_deleted_workflow_gives_the_rest_back(kb_world: World, state: str)
                 await page.over.wait()
             else:
                 await blocked.reached()
-            expected = {"waiting": "waiting", "at work": "running"}[state]
-            assert office.run()["status"] == expected
+            assert office.run()["status"] == ("waiting" if state == "waiting" else "running")
             run_id = office.run()["id"]
             logged = entry(office, workflow, run_id, "stopped", **usage(1))
+            if state == "stopping":
+                assert office.client().post(f"{RUNS}/{run_id}/stop").status_code == 204
             assert office.client().delete(path).status_code == 204
         finally:
             blocked.release.set()
         await reading
-    if state == "at work":
+    if state != "waiting":
         assert data_of(page.events, "error")["code"] == "run_stopped"
     assert office.runs() == []
     assert office.used == COST
     assert [spent for _, spent in office.reservations()][-1] in (0, COST)
     assert office.journal() == [logged]
-    assert len(office.journal("workflow.deleted")) == 1
+    (deleted,) = office.journal("workflow.deleted")
+    named = {} if state == "waiting" else {"run_id": str(run_id)}
+    size = {"step_count": 5, "knowledge_base_count": 1}
+    assert deleted == {"outcome": "success", "target_id": str(workflow.id)} | size | named
 
 
 def test_stop_while_waiting_and_account_out_of_use(
