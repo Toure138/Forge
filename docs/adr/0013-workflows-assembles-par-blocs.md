@@ -52,3 +52,13 @@ L'[ADR-0002](0002-architecture-rag-multi-organisations.md) (troisième amendemen
 - La confidentialité suit le contenu : une étape qui reçoit un texte tiré d'une base confidentielle n'utilise qu'un modèle permis pour ce niveau.
 - Le lancement programmé demandera une décision à part : personne n'est alors présent pour donner ses droits ni sa validation.
 - L'envoi de courriels ferait sortir des données : validation humaine obligatoire (constitution IV et XII).
+
+## Amendement du 2026-12-24 — proposé, à accepter par l'utilisateur
+
+Demandé par les décisions Q2 et Q10 de la [spec 018](../../specs/018-premiers-workflows/spec.md#décisions-de-lutilisateur-2026-12-24).
+
+- **Point 3** : la première version permet de créer, d'essayer et de lancer **ses propres** workflows. Leur partage passe dans une spec séparée, la **020**, car l'ensemble dépassait 30 tâches.
+- **Point 5** : l'ordre des travaux devient **018** (créer et lancer ses workflows), **020** (partage), puis **019** (modèles prêts à copier).
+- **Invités** : ils ne voient, ne reçoivent et ne lancent aucun workflow.
+
+Les cinq blocs et les trois règles du point 4 ne changent pas.
