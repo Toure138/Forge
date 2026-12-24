@@ -30,8 +30,10 @@ src/
 ├── lib/roles.ts                  libellés des rôles, canManageRole, manageableRoles, canOwnAgent (miroir d'authz.py, affichage
 │                                 seulement)
 ├── lib/format.ts                 dates, formatBytes
-├── lib/leaveGuard.ts             useLeaveGuard(active) (beforeunload + signal aux portées englobantes),
-│                                 useLeaveGuardScope() / LeaveGuardProvider (portée : `blocked` si un travail est en cours)
+├── lib/leaveGuard.ts             useLeaveGuard(active, reason) (beforeunload + signal aux portées englobantes),
+│                                 useLeaveGuardScope() / LeaveGuardProvider (portée : `blocked` si un travail est en cours, et
+│                                 `reason` : `unsaved` ou `run`, une exécution de workflow que quitter arrêterait)
+├── lib/workflows.ts              noms des blocs, titre d'une étape, heure limite d'une attente (spec 018)
 ├── lib/sse.ts                    parseur SSE pour fetch POST (parseSSE pur + readSSE)
 ├── features/layout/              AppFrame (menu latéral, tiroir sur téléphone), useAppMenu, PageHeader (en-tête d'écran, avec
 │                                 le bouton du menu), FacedSelect (select natif sous une apparence libre), Icon, Brand
@@ -57,7 +59,11 @@ src/
 │                                 (brouillon, champs changés), DefaultModelField, AgentPreview, SharingSection,
 │                                 useAdminAgents + AdminAgentsPanel (« Gestion », configured_agents:administer),
 │                                 SidePane (volet de droite, plein écran sur téléphone), ConfirmBox,
-│                                 UnsavedAgentBox
+│                                 UnsavedAgentBox ; CreateMenu (agent simple ou workflow) et Deletion (spec 018)
+├── features/workflows/           spec 018 : WorkflowScreen (éditeur, lancement, exécution) ; WorkflowEditor, StepCard, TextField,
+│                                 workflowDraft (règles et brouillon) ; WorkflowLaunch, LaunchQuestions, useLaunch,
+│                                 launchAnswers ; WorkflowRun, useWorkflowRun, ApprovalStep, StopRunBox ; WorkflowResult,
+│                                 copyResult ; useWorkflows, WorkflowRow, WorkflowFrame
 ├── features/chat/                useAgents (agents partagés et intégrés), useChat (messages user / assistant / rag, cible
 │                                 AgentTarget), ChatPanel (liste en deux groupes ; parcours assistant, ou RagConversation pour
 │                                 rag), ConfiguredConversation (agent configuré, spec 009), ConversationLayout (fil et champ de
@@ -66,9 +72,11 @@ src/
 │                                 (fil gardé à la fin, sauf si la personne est remontée lire) ;
 │                                 spec 012 : AnalystConversation, useAnalysis (un état par demande), PlanCard (plan à approuver),
 │                                 AnalysisProgress, AnalysisResult, RichText (titres, listes, tableaux), useArrival (focus à
-│                                 ce qui arrive) ; communs avec rag : ConversationFrame, BasesAndModel, useBasesAndModel
+│                                 ce qui arrive) ; communs avec rag : ConversationFrame, BasesAndModel, useBasesAndModel ;
+│                                 communs avec les workflows : RunProgress, DocumentChoice, Readings, CopyButton
 └── test/                         setup.ts (jest-dom, cleanup, requête non simulée = échec), fetch.ts (mockFetch,
                                   callsTo), fixtures.ts (session, organisations, membres, AS_MEMBER, QWEN_MODEL, KB_RH,
-                                  KB_CONTRATS…), analysis.ts (plans, étapes et résultats de l'Analyste)
+                                  KB_CONTRATS…), analysis.ts (plans, étapes et résultats de l'Analyste),
+                                  workflowRun.ts (exécutions, validations et résultats d'un workflow)
 ```
 En dev, Vite redirige `/api/*` vers `http://localhost:8000` (`vite.config.ts`). Le code appelle donc toujours `/api/...`, sans URL absolue. Le frontend et l'API sont ainsi sur la **même origine**, ce qui est indispensable pour le cookie de session (`SameSite=Lax`) et pour l'URI de redirection Google (`http://localhost:5173/api/auth/callback`).

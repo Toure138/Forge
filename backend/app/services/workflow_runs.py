@@ -1,0 +1,755 @@
+"""The runs of a workflow (spec 018; plan « Statuts d'une exécution »; FR-14, FR-33, FR-34).
+
+A run belongs to the person who launched it, in one organization. Every query names both
+explicitly, with RLS underneath: the run of anyone else, administrators included, is `not_found`,
+like one that does not exist. What was launched (its steps, bases, model and maximum) never changes.
+
+Every change starts with the lock of the person (`person_runs.lock`), taken before any other. A run
+ends once: whoever ends it, `end` tells how it ended, and the caller logs it in the same
+transaction. Its answers and the text that waited are erased with it.
+
+A run that waits (`wait`) keeps identifiers, sizes and at most a verified text (`Held`): neither the
+name nor a passage of a document. The rest of its budget is set aside for as long. `approve` puts it
+back to work, once, for what was shown. `end_waits` ends it without such an answer, and gives this
+rest back.
+
+What the launch announces is an `Offer`, worked out in the same way for the screen and for the
+launch itself: its fingerprint says whether the person agreed to the same thing (FR-12).
+"""
+
+import hashlib
+import json
+import logging
+import math
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timedelta
+from typing import Any, Final, Literal, get_args
+from uuid import UUID, uuid4
+
+from pydantic import TypeAdapter
+from sqlalchemy import insert, select, text, update
+
+from app.agents.blocks.limits import Limits
+from app.agents.blocks.write import AccessLost, WrittenText
+from app.agents.workflow.context import Found, Held
+from app.agents.workflow.cost import check_answers, documents_at_most, maximum_micros
+from app.core.authz import KbContext, permission_denied, permissions_now
+from app.core.errors import ApiError
+from app.core.llm import Catalog, ModelEntry
+from app.db import tables
+from app.db.context import RequestDb
+from app.schemas.search import Citation
+from app.schemas.workflows import (
+    MAX_SHORT_ANSWER_LENGTH,
+    ApprovalRequest,
+    AskStep,
+    WaitingRun,
+    WorkflowEndedReason,
+    WorkflowLimit,
+    WorkflowRunStatus,
+    WorkflowStep,
+)
+from app.services import person_runs, spending
+from app.services.conversations import citation_reference
+from app.services.person_runs import EndedRun
+from app.services.spending import Rest, SpendingUnavailable
+
+logger = logging.getLogger("forge.agents")
+
+EndedStatus = Literal[
+    "completed", "empty", "refused", "stopped", "expired", "failed", "interrupted"
+]
+_ACTIVE: Final = tuple(
+    status for status in get_args(WorkflowRunStatus) if status not in get_args(EndedStatus)
+)
+STEPS: Final[TypeAdapter[tuple[WorkflowStep, ...]]] = TypeAdapter(tuple[WorkflowStep, ...])
+
+# A wait, and one hour more than its deadline: whoever ends it may be late.
+_WAIT_LIFETIME: Final = person_runs.APPROVAL_LIFETIME + timedelta(hours=1)
+_HELD: Final = TypeAdapter(Held)
+
+_runs = tables.workflow_runs
+
+
+@dataclass(frozen=True)
+class Offer:
+    """What a person agrees to: the steps, the bases they can read now, the model and the most the
+    run can cost."""
+
+    steps: tuple[WorkflowStep, ...]
+    knowledge_bases: Sequence[KbContext]
+    entry: ModelEntry
+    max_documents: int
+    max_cost_micros: int
+
+    @property
+    def reads_without_approval(self) -> bool:
+        """FR-10: documents are read, and paid for, without the list being shown before."""
+        blocks = [step.block for step in self.steps]
+        return "read" in blocks and "approve" not in blocks[: blocks.index("read")]
+
+    @property
+    def fingerprint(self) -> str:
+        """Of all that is agreed to; nothing about the bases out of reach."""
+        agreed = {
+            "steps": [step.model_dump(mode="json") for step in self.steps],
+            "knowledge_bases": sorted(
+                [str(base.knowledge_base_id), base.level] for base in self.knowledge_bases
+            ),
+            "model_id": self.entry.id,
+            "max_cost_micros": self.max_cost_micros,
+        }
+        return hashlib.sha256(json.dumps(agreed, sort_keys=True).encode()).hexdigest()
+
+
+def offer(
+    steps: tuple[WorkflowStep, ...],
+    readable: Sequence[KbContext],
+    entry: ModelEntry,
+    limits: Limits,
+) -> Offer:
+    """`readable`: at least one base. `limits`: those of the operator."""
+    return Offer(
+        steps,
+        readable,
+        entry,
+        documents_at_most(steps, limits),
+        maximum_micros(entry, steps, limits),
+    )
+
+
+def launch_changed() -> ApiError:
+    return ApiError(
+        409, "launch_changed", "The workflow, its knowledge bases or its cost have changed."
+    )
+
+
+def require_answers(steps: Sequence[WorkflowStep], answers: Sequence[str]) -> None:
+    """422 unless `answers` has one text for each question of `steps`, in order: not empty if the
+    question is required, short if it is a short one; then if they are too long together."""
+    questions = [q for step in steps if isinstance(step, AskStep) for q in step.questions]
+    if len(answers) != len(questions) or any(
+        (question.required and not answer)
+        or (question.kind == "short" and len(answer) > MAX_SHORT_ANSWER_LENGTH)
+        for question, answer in zip(questions, answers, strict=True)
+    ):
+        raise ApiError(422, "invalid_answers", "An answer is missing or too long.")
+    check_answers(steps, answers)
+
+
+@dataclass(frozen=True)
+class NewRun:
+    """What a person launches. `knowledge_base_ids`: those they can read now."""
+
+    workflow_id: UUID
+    model_id: str
+    steps: Sequence[WorkflowStep]
+    answers: Sequence[str]
+    knowledge_base_ids: Sequence[UUID]
+    max_cost_micros: int
+
+
+@dataclass(frozen=True)
+class Usage:
+    """What a run has done so far, all its segments together: numbers and closed values only. The
+    counters: None if unknown."""
+
+    step_index: int
+    spent_micros: int
+    model_calls: int | None
+    input_tokens: int | None
+    output_tokens: int | None
+    limits: tuple[WorkflowLimit, ...]
+
+
+@dataclass(frozen=True)
+class Run:
+    id: UUID
+    user_id: UUID
+    workflow_id: UUID
+    model_id: str
+    steps: tuple[WorkflowStep, ...]
+    knowledge_base_ids: tuple[UUID, ...]
+    max_cost_micros: int
+    status: WorkflowRunStatus
+    ended_reason: WorkflowEndedReason | None
+    held: Held | None  # while it waits
+    citations: tuple[UUID, ...]  # the passages that its result cites, in order, once it is over
+    answers: tuple[str, ...] | None  # None once it is over
+    usage: Usage  # of the segments that are over
+    worked_seconds: int  # by them: a wait does not count
+    reservation_id: UUID  # of the segment in progress, or of the wait
+    approvals: int
+    lease_expires_at: datetime | None
+    deadline: datetime | None
+    created_at: datetime
+
+
+def not_found() -> ApiError:
+    """A workflow or a run of anyone else, or that does not exist: nothing tells them apart."""
+    return ApiError(404, "not_found", "Not found.")
+
+
+async def find(db: RequestDb, run_id: UUID) -> Run:
+    """The current person's run; 404 `not_found` for any other."""
+    run = await look(db, run_id)
+    if run is None:
+        raise not_found()
+    return run
+
+
+async def look(db: RequestDb, run_id: UUID) -> Run | None:
+    """The same; None for any other, or once its workflow is deleted."""
+    organization_id, user_id = person_runs.owner(db)
+    statement = (
+        select(_runs)
+        .where(_runs.c.organization_id == organization_id)
+        .where(_runs.c.user_id == user_id)
+        .where(_runs.c.id == run_id)
+    )
+    row = (await db.connection.execute(statement)).one_or_none()
+    if row is None:
+        return None
+    return Run(
+        id=row.id,
+        user_id=row.user_id,
+        workflow_id=row.workflow_id,
+        model_id=row.model_id,
+        steps=STEPS.validate_python(row.steps),
+        knowledge_base_ids=tuple(row.knowledge_base_ids),
+        max_cost_micros=row.max_cost_micros,
+        status=row.status,
+        ended_reason=row.ended_reason,
+        held=None if row.pending is None else _HELD.validate_python(row.pending),
+        citations=tuple(UUID(citation["chunk_id"]) for citation in row.citations),
+        answers=None if row.answers is None else tuple(row.answers),
+        usage=Usage(
+            step_index=row.step_index,
+            spent_micros=row.spent_micros,
+            model_calls=row.model_calls,
+            input_tokens=row.input_tokens,
+            output_tokens=row.output_tokens,
+            limits=tuple(row.limits),
+        ),
+        worked_seconds=row.worked_seconds,
+        reservation_id=row.reservation_id,
+        approvals=row.approvals,
+        lease_expires_at=row.lease_expires_at,
+        deadline=row.deadline,
+        created_at=row.created_at,
+    )
+
+
+async def waiting(db: RequestDb) -> dict[UUID, list[WaitingRun]]:
+    """The runs that wait for the current person, by workflow, the first to expire first."""
+    organization_id, user_id = person_runs.owner(db)
+    statement = (
+        select(_runs.c.id, _runs.c.workflow_id, _runs.c.step_index, _runs.c.deadline)
+        .where(_runs.c.organization_id == organization_id)
+        .where(_runs.c.user_id == user_id)
+        .where(_runs.c.status == "waiting")
+        .order_by(_runs.c.deadline, _runs.c.id)
+    )
+    found: dict[UUID, list[WaitingRun]] = {}
+    for row in (await db.connection.execute(statement)).all():
+        run = WaitingRun(run_id=row.id, step_index=row.step_index, deadline=row.deadline)
+        found.setdefault(row.workflow_id, []).append(run)
+    return found
+
+
+async def create(db: RequestDb, new: NewRun, *, catalog: Catalog, now: datetime) -> Run:
+    """A run at work, in the transaction of its launch: 409 `run_in_progress` if anything else is
+    at work, 409 `too_many_waiting_runs` if three runs wait, 404 if the workflow is not (or no
+    longer) the person's, 403 `permission_denied` if they lost `workflows:use` while they waited
+    for the lock (R3). The caller sets `max_cost_micros` aside under its `reservation_id`, as the
+    LAST step of the same transaction (`spending.reserve`): a refusal undoes the run."""
+    await person_runs.lock(db)
+    await _require_workflow(db, new.workflow_id)
+    await require_permission(db)
+    if await person_runs.at_work(db, catalog=catalog, now=now) is not None:
+        raise person_runs.run_in_progress()
+    await person_runs.require_room_to_wait(db, now=now)
+    organization_id, user_id = person_runs.owner(db)
+    run_id = uuid4()
+    await db.connection.execute(
+        insert(_runs).values(
+            id=run_id,
+            organization_id=organization_id,
+            user_id=user_id,
+            workflow_id=new.workflow_id,
+            model_id=new.model_id,
+            steps=[step.model_dump(mode="json") for step in new.steps],
+            blocks=[step.block for step in new.steps],
+            knowledge_base_ids=list(new.knowledge_base_ids),
+            max_cost_micros=new.max_cost_micros,
+            status="running",
+            step_index=0,
+            answers=list(new.answers),
+            citations=[],
+            spent_micros=0,
+            reservation_id=uuid4(),
+            worked_seconds=0,
+            approvals=0,
+            limits=[],
+            lease_expires_at=now + person_runs.LEASE,
+            created_at=now,
+        )
+    )
+    return await find(db, run_id)
+
+
+async def require_permission(db: RequestDb) -> None:
+    """403 unless the person holds `workflows:use` now. The caller holds their lock, which a
+    departure takes first: the answer stays true until the transaction ends."""
+    organization_id, user_id = person_runs.owner(db)
+    if "workflows:use" not in await permissions_now(db, organization_id, user_id):
+        raise permission_denied()
+
+
+async def _require_workflow(db: RequestDb, workflow_id: UUID) -> None:
+    organization_id, user_id = person_runs.owner(db)
+    w = tables.workflows
+    statement = (
+        select(w.c.id)
+        .where(w.c.organization_id == organization_id)
+        .where(w.c.owner_user_id == user_id)
+        .where(w.c.id == workflow_id)
+    )
+    if (await db.connection.execute(statement)).one_or_none() is None:
+        raise not_found()
+
+
+async def keep_running(
+    db: RequestDb, run_id: UUID, *, now: datetime, step_index: int | None = None
+) -> bool:
+    """Whether the person's run is still at work, its lease then extended: asked before each call
+    to the model. False once it was stopped, ended, deleted, or replaced after its lease.
+    `step_index`: the step at work, to show to whoever comes back."""
+    await person_runs.lock(db)
+    organization_id, user_id = person_runs.owner(db)
+    result = await db.connection.execute(
+        update(_runs)
+        .where(_runs.c.organization_id == organization_id)
+        .where(_runs.c.user_id == user_id)
+        .where(_runs.c.id == run_id)
+        .where(_runs.c.status == "running")
+        .values(
+            lease_expires_at=now + person_runs.LEASE,
+            **({} if step_index is None else {"step_index": step_index}),
+        )
+    )
+    return result.rowcount == 1
+
+
+async def end(
+    db: RequestDb,
+    run_id: UUID,
+    status: EndedStatus,
+    *,
+    now: datetime,
+    reason: WorkflowEndedReason | None = None,
+    usage: Usage | None = None,
+    citations: Sequence[Citation] = (),
+) -> EndedStatus | None:
+    """End the person's run, at work or waiting; its answers and the text that waited are erased.
+    `usage`: what it did, told by its stream; `citations`: those of the result shown, kept as
+    references only, to open its sources.
+    Returns how it ended, which the caller logs in this same transaction
+    (`person_runs.journal_run`): « stopped », whatever `status`, if it was stopped while at work.
+    None: there is no such run (any more), or its end is already logged."""
+    await person_runs.lock(db)
+    organization_id, user_id = person_runs.owner(db)
+    mine = (
+        update(_runs)
+        .where(_runs.c.organization_id == organization_id)
+        .where(_runs.c.user_id == user_id)
+        .where(_runs.c.id == run_id)
+    )
+    done: dict[str, Any] = {} if usage is None else _columns(usage)
+    ended = await db.connection.execute(
+        mine.where(_runs.c.status.in_(_ACTIVE)).values(
+            **done,
+            citations=[citation_reference(citation) for citation in citations],
+            status=status,
+            ended_reason=reason,
+            answers=None,
+            pending=None,
+            lease_expires_at=None,
+            deadline=None,
+            finished_at=now,
+        )
+    )
+    if ended.rowcount == 1:
+        return status
+    stopped = await db.connection.execute(
+        mine.where(_runs.c.status == "stopped")
+        .where(_runs.c.finished_at.is_(None))
+        .values(**done, finished_at=now)
+    )
+    return "stopped" if stopped.rowcount == 1 else None
+
+
+def _columns(usage: Usage) -> dict[str, Any]:
+    return asdict(usage) | {"limits": list(usage.limits)}
+
+
+def ended_run(
+    run: Run,
+    status: EndedStatus,
+    usage: Usage,
+    *,
+    reason: WorkflowEndedReason | None = None,
+    failed_step: int | None = None,
+) -> EndedRun:
+    """What the journal keeps of `run`."""
+    return EndedRun(
+        run_id=run.id,
+        workflow_id=run.workflow_id,
+        user_id=run.user_id,
+        model_id=run.model_id,
+        blocks=[step.block for step in run.steps],
+        status=status,
+        limits=usage.limits,
+        approvals=run.approvals,
+        model_calls=usage.model_calls,
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        cost_micros=usage.spent_micros,
+        reason=reason,
+        failed_step=failed_step,
+    )
+
+
+# --- a run that waits (FR-16, FR-18, FR-19) ---
+
+
+async def wait(
+    db: RequestDb,
+    run: Run,
+    held: Held,
+    usage: Usage,
+    *,
+    spent_micros: int,
+    worked: timedelta,
+    now: datetime,
+) -> bool:
+    """`run`, at work, waits for its person from the step `usage.step_index`, for 24 hours: what it
+    `held`, all that it has done, and the time it `worked` since its start or its last approval.
+    `spent_micros` of what was set aside for it are used, the rest is set aside for the wait: the
+    last step of the transaction. False if it is not at work any more: nothing is written."""
+    await person_runs.lock(db)
+    organization_id, user_id = person_runs.owner(db)
+    mine = (
+        update(_runs)
+        .where(_runs.c.organization_id == organization_id)
+        .where(_runs.c.user_id == user_id)
+        .where(_runs.c.id == run.id)
+    )
+    waiting = await db.connection.execute(
+        mine.where(_runs.c.status == "running").values(
+            **_columns(usage),
+            status="waiting",
+            pending=_HELD.dump_python(held, mode="json"),
+            deadline=now + person_runs.APPROVAL_LIFETIME,
+            lease_expires_at=None,
+            worked_seconds=run.worked_seconds + math.ceil(worked.total_seconds()),
+        )
+    )
+    if waiting.rowcount == 0:
+        return False
+    rest = await spending.split(
+        db, run.reservation_id, spent_micros, now=now, lifetime=_WAIT_LIFETIME
+    )
+    await db.connection.execute(mine.values(reservation_id=rest.reservation_id))
+    return True
+
+
+async def end_waits(
+    db: RequestDb,
+    runs: Sequence[Run],
+    status: EndedStatus,
+    *,
+    catalog: Catalog,
+    now: datetime,
+    reason: WorkflowEndedReason | None = None,
+) -> bool:
+    """End `runs`, which wait for the current person: their texts and answers are erased, one entry
+    each, and what was set aside for them is given back, the last steps of the transaction. The
+    caller holds the lock. The rows by identifier, then the months from the oldest: the same order
+    for everyone (plan « Verrous »). `SpendingUnavailable`: the transaction is to be undone.
+    False: none of them waited any more, the worker ended them meanwhile."""
+    ended = [
+        run
+        for run in sorted(runs, key=lambda run: run.id)
+        if await end(db, run.id, status, now=now, reason=reason) == status
+    ]
+    for run in ended:
+        entry = ended_run(run, status, run.usage, reason=reason)
+        await person_runs.journal_run(db, entry, catalog=catalog, now=now)
+    for run in sorted(ended, key=lambda run: run.created_at):
+        await spending.settle(db, run.reservation_id, 0, now=now)
+    return bool(ended)
+
+
+async def expire(db: RequestDb, *, catalog: Catalog, now: datetime) -> None:
+    """The current person is back: their waits whose time is over end here, without waiting for the
+    worker (plan « Qui termine quoi »). An account that cannot be used leaves them to it: they are
+    not approved for all that."""
+    organization_id, user_id = person_runs.owner(db)
+    overdue = (
+        select(_runs.c.id)
+        .where(_runs.c.organization_id == organization_id)
+        .where(_runs.c.user_id == user_id)
+        .where(_runs.c.status == "waiting")
+        .where(_runs.c.deadline <= now)
+    )
+    if not (await db.connection.execute(overdue)).first():
+        return
+    await person_runs.lock(db)
+    found = (await db.connection.execute(overdue)).scalars().all()
+    await _end_overdue(db, [await find(db, i) for i in found], catalog=catalog, now=now)
+
+
+async def _end_overdue(
+    db: RequestDb, runs: Sequence[Run], *, catalog: Catalog, now: datetime
+) -> None:
+    try:
+        async with db.connection.begin_nested():
+            await end_waits(db, runs, "expired", catalog=catalog, now=now)
+    except SpendingUnavailable:
+        logger.warning("workflow_expiry_postponed organization_id=%s", db.organization_id)
+
+
+@dataclass(frozen=True)
+class Approved:
+    """What goes on after an approval: `run`, as it was while it waited, with what its segments did
+    until then; `held`, without the documents removed; `rest`, set aside for the work to come."""
+
+    run: Run
+    held: Held
+    rest: Rest
+
+
+async def approve(
+    db: RequestDb,
+    run_id: UUID,
+    body: ApprovalRequest,
+    *,
+    may_go_on: Callable[[Run], Awaitable[bool]],
+    catalog: Catalog,
+    now: datetime,
+) -> Approved:
+    """The person approves what their run showed them (404 for any other), and it is at work again.
+    Under their lock, in this order: it still waits, for this step (409 `approval_closed`); its time
+    is not over (409 `approval_expired`); nothing else is at work (409 `run_in_progress`: it still
+    waits); the documents kept are in its list (422 `documents_not_in_list`); then the permission,
+    the bases and the model, read again by `may_go_on`, which raises `AccessLost` as in a segment.
+
+    A wait whose time is over, or whose rights are lost, ends HERE, and the refusal is told all the
+    same: both are committed (R5). What was set aside for the wait is split again, for the time of
+    the work, as the last step."""
+    await person_runs.lock(db)
+    run = await find(db, run_id)
+    if run.status != "waiting":
+        raise approval_closed()
+    assert run.held is not None and run.deadline is not None
+    if run.deadline <= now:
+        await _end_overdue(db, [run], catalog=catalog, now=now)
+        await db.commit_and_raise(approval_expired())
+    if body.step_index != run.usage.step_index:
+        raise approval_closed()
+    if await person_runs.at_work(db, catalog=catalog, now=now) is not None:
+        raise person_runs.run_in_progress()
+    held = _kept(run.held, body.document_ids)
+    lost = await _lost(run, may_go_on)
+    if lost is not None:
+        reason, message = lost
+        await end_waits(db, [run], "failed", catalog=catalog, now=now, reason=reason)
+        await db.commit_and_raise(ApiError(409, reason, message))
+
+    organization_id, user_id = person_runs.owner(db)
+    mine = (
+        update(_runs)
+        .where(_runs.c.organization_id == organization_id)
+        .where(_runs.c.user_id == user_id)
+        .where(_runs.c.id == run_id)
+    )
+    approved = await db.connection.execute(
+        mine.where(_runs.c.status == "waiting").values(
+            status="running",
+            step_index=run.usage.step_index + 1,
+            approvals=run.approvals + 1,
+            pending=None,
+            deadline=None,
+            lease_expires_at=now + person_runs.LEASE,
+            # Unknown again until this segment ends: if it dies, its calls are not known.
+            model_calls=None,
+            input_tokens=None,
+            output_tokens=None,
+        )
+    )
+    if approved.rowcount != 1:  # the worker, which does not take the lock, ended it meanwhile
+        ended = await find(db, run_id)
+        raise approval_expired() if ended.status == "expired" else approval_closed()
+    rest = await spending.split(
+        db, run.reservation_id, 0, now=now, lifetime=spending.LAUNCH_LIFETIME
+    )
+    await db.connection.execute(mine.values(reservation_id=rest.reservation_id))
+    going_on = replace(run, approvals=run.approvals + 1, reservation_id=rest.reservation_id)
+    return Approved(going_on, held, rest)
+
+
+def _kept(held: Held, document_ids: Sequence[UUID] | None) -> Held:
+    """`held` with the documents kept only, in the order of the list. A text has no list: naming a
+    document is then an error, as is approving a list without saying what is kept."""
+    if not isinstance(held.material, Found):
+        if document_ids is not None:
+            raise documents_not_in_list()
+        return held
+    listed = held.material.documents
+    if document_ids is None or not {d.document_id for d in listed}.issuperset(document_ids):
+        raise documents_not_in_list()
+    kept = tuple(document for document in listed if document.document_id in document_ids)
+    return replace(held, material=replace(held.material, documents=kept))
+
+
+async def _lost(
+    run: Run, may_go_on: Callable[[Run], Awaitable[bool]]
+) -> tuple[WorkflowEndedReason, str] | None:
+    """Why `run` can no longer go on, and what is told of it; None if it can."""
+    try:
+        if await may_go_on(run):
+            return None
+    except AccessLost:
+        return "access_lost", "Some of the information of this run is no longer available."
+    return "model_not_allowed", "The model may no longer be used for these knowledge bases."
+
+
+async def refuse(db: RequestDb, run_id: UUID, *, catalog: Catalog, now: datetime) -> None:
+    """The person refuses what their run showed them: it is over (404 for any other, 409
+    `approval_closed` if it does not wait)."""
+    await person_runs.lock(db)
+    run = await find(db, run_id)
+    if run.status != "waiting":
+        raise approval_closed()
+    if not await end_waits(db, [run], "refused", catalog=catalog, now=now):
+        raise approval_closed()
+
+
+async def before_delete(
+    db: RequestDb, workflow_id: UUID, *, catalog: Catalog, now: datetime
+) -> UUID | None:
+    """The workflow is about to be deleted, and its runs with it: those that wait end here, and so
+    do those whose stream is dead. One at work is ended by its stream, without its row (R4). The
+    caller holds the lock.
+    Returns the run whose end is still to be logged, the one at work before one just stopped: its
+    stream may die before it does, and nothing else would tell that this run existed."""
+    await person_runs.at_work(db, catalog=catalog, now=now)
+    organization_id, user_id = person_runs.owner(db)
+    of_the_workflow = (
+        select(_runs.c.id)
+        .where(_runs.c.organization_id == organization_id)
+        .where(_runs.c.user_id == user_id)
+        .where(_runs.c.workflow_id == workflow_id)
+    )
+    waiting = of_the_workflow.where(_runs.c.status == "waiting")
+    found = (await db.connection.execute(waiting)).scalars().all()
+    runs = [await find(db, run_id) for run_id in found]
+    await end_waits(db, runs, "stopped", catalog=catalog, now=now)
+    unlogged = (
+        of_the_workflow.where(_runs.c.status.in_(("running", "stopped")))
+        .where(_runs.c.finished_at.is_(None))
+        .order_by(_runs.c.status, _runs.c.created_at.desc())
+        .limit(1)
+    )
+    left: UUID | None = (await db.connection.execute(unlogged)).scalar_one_or_none()
+    return left
+
+
+_END_MEMBER_RUNS: Final = text("SELECT * FROM app_end_member_workflow_runs(:user_id, :now)")
+
+
+async def end_for_departure(
+    db: RequestDb, user_id: UUID, *, catalog: Catalog, now: datetime
+) -> None:
+    """The person `user_id` leaves the active organization, or its role loses `workflows:use`
+    (FR-8): their runs end, in the transaction of the departure. Their rows are visible to nobody
+    else, the administrator who removes them included: a function of the database ends them, and
+    tells only what the journal keeps.
+
+    A run that waits is over: its texts are erased, its budget given back, one entry. The one at
+    work is stopped: its stream finds it before its next call to the model, then gives the rest
+    back and logs it itself (`end`). The workflows stay, out of everybody's reach.
+
+    The caller took the lock of this PERSON (`person_runs.lock(db, user_id)`) before any other: no
+    launch nor approval of theirs can slip in. The turn of the platform, which every account of
+    every organization waits for, is taken here: call this last, once all the rest is written."""
+    await spending.limit_waits(db)
+    rows = await db.connection.execute(_END_MEMBER_RUNS, {"user_id": user_id, "now": now})
+    for row in rows.all():
+        if row.previous_status == "running":
+            continue
+        ended = EndedRun(
+            run_id=row.run_id,
+            workflow_id=row.workflow_id,
+            user_id=user_id,
+            model_id=row.model_id,
+            blocks=row.blocks,
+            status="stopped",
+            limits=row.limits,
+            approvals=row.approvals,
+            model_calls=row.model_calls,
+            input_tokens=row.input_tokens,
+            output_tokens=row.output_tokens,
+            cost_micros=row.spent_micros,
+            reason="member_left",
+        )
+        await person_runs.journal_run(db, ended, catalog=catalog, now=now)
+
+
+async def source(db: RequestDb, run_id: UUID, n: int) -> tuple[Run, UUID]:
+    """The person's run, and the passage of the source `n` of the text that waits or of the result
+    that was shown; 404 if there is none."""
+    run = await find(db, run_id)
+    known = run.citations
+    if run.held is not None and isinstance(run.held.material, WrittenText):
+        known = run.held.material.sources
+    if not 1 <= n <= len(known):
+        raise not_found()
+    return run, known[n - 1]
+
+
+async def stop(db: RequestDb, run_id: UUID, *, catalog: Catalog, now: datetime) -> None:
+    """The person stops their run (404 for any other). At work: its answers are erased; without a
+    `finished_at`, its end is still to be logged and paid, by its stream (`end`), which knows what
+    it used, or by a later launch if the stream is dead (`person_runs.at_work`). Waiting: it ends
+    here. Over: 409."""
+    await person_runs.lock(db)
+    run = await find(db, run_id)
+    if run.status == "waiting":
+        if not await end_waits(db, [run], "stopped", catalog=catalog, now=now):
+            raise approval_closed()
+        return
+    if run.status != "running":
+        raise approval_closed()
+    organization_id, user_id = person_runs.owner(db)
+    await db.connection.execute(
+        update(_runs)
+        .where(_runs.c.organization_id == organization_id)
+        .where(_runs.c.user_id == user_id)
+        .where(_runs.c.id == run_id)
+        .values(status="stopped", answers=None, lease_expires_at=None)
+    )
+
+
+def documents_not_in_list() -> ApiError:
+    return ApiError(422, "documents_not_in_list", "Keep documents of the list only, at least one.")
+
+
+def approval_closed() -> ApiError:
+    return ApiError(409, "approval_closed", "This run is over, or no longer waits for you.")
+
+
+def approval_expired() -> ApiError:
+    return ApiError(409, "approval_expired", "The time to approve this step is over.")

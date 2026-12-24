@@ -37,6 +37,12 @@ their search terms to one batch of the passages written before migration 0008
 no call to Google. Once every organization is done, it remembers it until its next start: no
 passage without terms can appear again (`ck_chunks_search_vector`).
 
+Spec 018 (FR-18, FR-19): BESIDE this loop, a task ends the runs of workflows whose approval is
+overdue (`workflow_expiry`), when the worker starts, then every five minutes of the injected clock:
+a long reading does not delay it. An error is logged and stops neither the task nor the worker. A
+run that cannot be ended is passed over until the next pass, and holds no other back. The worker
+stops once the transaction in progress is over.
+
 The platform log `forge.ingestion` has closed fields (identifiers, codes, counters, the class
 name of an exception and its stack frames as `module:function:line`): never a document name, a
 path, a passage text, an exception message nor a variable's value (the message of a reader's
@@ -60,6 +66,7 @@ import math
 import os
 import sys
 from collections.abc import Callable, Coroutine, Sequence
+from contextlib import suppress
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -74,6 +81,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.aio import ensure_selector_event_loop, selector_loop_factory
 from app.core.clock import Clock, SystemClock
 from app.core.config import Settings, get_settings
+from app.core.llm import PLATFORM_CATALOG, Catalog
 from app.core.security_log import hide_request_addresses
 from app.db import tables
 from app.db.context import worker_transaction
@@ -81,7 +89,7 @@ from app.db.engine import create_engine
 from app.drive.client import DriveError, is_refusal
 from app.drive.log import log_event as log_drive_event
 from app.drive.transport import GoogleOnlyTransport
-from app.ingestion import drive_fetch, jobs, local_models, search_backfill
+from app.ingestion import drive_fetch, jobs, local_models, search_backfill, workflow_expiry
 from app.ingestion.chunker import ChunkDraft, chunk
 from app.ingestion.drive_schedule import retry_delay
 from app.ingestion.drive_sync import ContentAccess, DriveSync, purge_due
@@ -133,6 +141,9 @@ IngestionEvent = Literal[
     "context_exhausted",
     "context_not_indexed",
     "context_reingest",
+    # Spec 018: a run of a workflow whose approval was overdue, and a pass that failed.
+    "workflow_run_expired",
+    "workflow_expiry_error",
 ]
 
 LEASE_RENEW_SECONDS: Final = 30
@@ -252,10 +263,12 @@ class Worker:
         poll_seconds: float | None = None,
         tick_seconds: float = TICK_SECONDS,
         drive_transport: httpx.AsyncBaseTransport | None = None,
+        catalog: Catalog = PLATFORM_CATALOG,
     ) -> None:
         """`runner="process"` reads in a child built from `reader`, a `ReaderFactory`;
         `runner="inline"` (tests) calls `reader`, a `DocumentReader`, in a thread.
-        `drive_transport` (tests): what sends the requests to Google instead of the network."""
+        `drive_transport` (tests): what sends the requests to Google instead of the network.
+        `catalog`: names the provider of a run in the journal; no model is called here."""
         self.reader_process: ReaderProcess | None = None
         if runner == "process":
             if not isinstance(reader, ReaderFactory):
@@ -281,6 +294,7 @@ class Worker:
         self.embedder = embedder
         self.settings = settings
         self.clock = clock
+        self.catalog = catalog
         self.runner = runner
         self.poll_seconds = (
             poll_seconds if poll_seconds is not None else settings.ingestion_poll_seconds
@@ -303,6 +317,51 @@ class Worker:
         self._search_terms_done = False
 
     async def run(self, *, stop: Callable[[], bool] = lambda: False) -> None:
+        """Process jobs until `stop()` is true, and end the overdue runs of workflows beside."""
+        stopping = asyncio.Event()
+        beside = asyncio.create_task(self._expire_workflow_runs(stopping))
+        try:
+            await self._process_jobs(stop)
+        finally:
+            stopping.set()
+            await beside
+
+    async def _expire_workflow_runs(self, stopping: asyncio.Event) -> None:
+        """One pass at the start, then every `EXPIRY_EVERY` (injected clock), until `stopping`."""
+        passed_at: datetime | None = None
+        while not stopping.is_set():
+            now = self.clock.now()
+            if passed_at is None or now - passed_at >= workflow_expiry.EXPIRY_EVERY:
+                passed_at = now
+                await self._expiry_pass(stopping)
+            with suppress(TimeoutError):
+                await asyncio.wait_for(stopping.wait(), self.poll_seconds)
+
+    async def _expiry_pass(self, stopping: asyncio.Event) -> None:
+        """End every overdue run. One that fails is logged and passed over: nothing is tried twice
+        in a pass. It ends after `MAX_FAILURES`, or as soon as an error is not about one run."""
+        failures = 0
+        while failures < workflow_expiry.MAX_FAILURES and not stopping.is_set():
+            try:
+                ended = await workflow_expiry.expire_one(
+                    self.engine, catalog=self.catalog, now=self.clock.now(), skip=failures
+                )
+            except Exception as exc:
+                log_event(
+                    "workflow_expiry_error",
+                    level=logging.ERROR,
+                    error_class=type(exc).__name__,
+                    stack=stack_frames(exc),
+                )
+                if workflow_expiry.concerns_everyone(exc):
+                    return
+                failures += 1
+                continue
+            if ended is None:
+                return
+            log_event("workflow_run_expired", organization_id=ended)
+
+    async def _process_jobs(self, stop: Callable[[], bool]) -> None:
         """Process jobs until `stop()` is true; wait `poll_seconds` when nothing was claimed. The
         orphaned originals are swept first, then every `SWEEP_EVERY` (injected clock). An error
         outside of a job (database or service unreachable) is logged, never fatal."""

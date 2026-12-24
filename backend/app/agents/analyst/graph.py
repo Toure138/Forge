@@ -56,8 +56,8 @@ from app.agents.analyst.prompts import (
     select_messages,
     understand_messages,
 )
-from app.agents.blocks.limits import CallFailed, LimitReached, Meter
-from app.agents.blocks.read import DocumentNotes, notes_share, read_document
+from app.agents.blocks.limits import PAGE_CHARACTERS, CallFailed, LimitReached, Meter
+from app.agents.blocks.read import DocumentNotes, notes_share, read_document, shares
 from app.agents.blocks.search import ranking_vector, search_passages
 from app.agents.blocks.write import Draft, write
 from app.agents.blocks.write import verify as verify_draft
@@ -69,8 +69,8 @@ from app.schemas.analyses import (
     AnalysisProgress,
     PlannedDocument,
 )
-from app.services.analyses import AGENT_NAME, NewPlan, PlannedReading
-from app.services.document_access import MAX_LISTED_DOCUMENTS
+from app.services.analyses import AGENT_NAME, NewPlan
+from app.services.document_access import MAX_LISTED_DOCUMENTS, PlannedReading
 from app.services.search import ListedDocument, Passage
 
 NAME: Final = AGENT_NAME
@@ -79,8 +79,6 @@ DESCRIPTION: Final = (
     "summary or a comparison with verified citations."
 )
 REQUIRED_CAPABILITIES: Final[frozenset[Capability]] = frozenset({"tools"})  # Q6
-
-PAGE_CHARACTERS: Final = 3_000
 
 
 class AnalystInput(TypedDict):
@@ -211,16 +209,6 @@ def numbered(numbers: Sequence[str], shown: int) -> list[int]:
     known = {f"d{n + 1}": n for n in range(shown)}
     asked = (number.strip().lower() for number in numbers)
     return list(dict.fromkeys(known[number] for number in asked if number in known))
-
-
-def shares(sizes: Sequence[int], volume: int) -> list[int]:
-    """How many characters to read of documents of `sizes`: the shortest ones whole, the long ones
-    sharing the rest equally (plan « Répartition du volume »)."""
-    given = [0] * len(sizes)
-    for n, place in enumerate(sorted(range(len(sizes)), key=lambda place: sizes[place])):
-        given[place] = min(sizes[place], volume // (len(sizes) - n))
-        volume -= given[place]
-    return given
 
 
 def _pages(characters: int) -> int:

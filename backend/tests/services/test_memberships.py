@@ -19,6 +19,7 @@ from tests.api.spending import spend
 from tests.conftest import RequestDbFactory, settings_for_tests
 from tests.db.conftest import NOW, TwoOrgs, insert, insert_user, org_row, set_context
 from tests.factories import Person, World
+from tests.fakes.catalog import TEST_CATALOG
 
 OWNER_PERMISSIONS = permissions_for(Role.OWNER)
 
@@ -80,6 +81,7 @@ async def test_concurrent_owner_demotions_keep_one_owner(
                 user_id=target,
                 role=Role.ADMIN,
                 settings=settings_for_tests(),
+                catalog=TEST_CATALOG,
                 now=NOW,
             )
 
@@ -155,10 +157,15 @@ async def test_kb_revocation_in_same_transaction(
             owner = permissions_for(Role.OWNER)
             if operation == "remove":
                 await memberships.remove(
-                    db, permissions=owner, user_id=world.eve.id, settings=settings, now=NOW
+                    db,
+                    permissions=owner,
+                    user_id=world.eve.id,
+                    settings=settings,
+                    catalog=TEST_CATALOG,
+                    now=NOW,
                 )
             elif operation == "leave":
-                await memberships.leave(db, settings=settings, now=NOW)
+                await memberships.leave(db, settings=settings, catalog=TEST_CATALOG, now=NOW)
             else:
                 await memberships.change_role(
                     db,
@@ -166,6 +173,7 @@ async def test_kb_revocation_in_same_transaction(
                     user_id=world.eve.id,
                     role=Role.GUEST,
                     settings=settings,
+                    catalog=TEST_CATALOG,
                     now=NOW,
                 )
 
@@ -193,13 +201,16 @@ async def test_return_keeps_the_spending_of_the_month(
         await db.set_user(actor.id, actor.email)
         await db.set_organization(world.acme)
         if operation == "leave":
-            await memberships.leave(db, settings=settings_for_tests(), now=world.now)
+            await memberships.leave(
+                db, settings=settings_for_tests(), catalog=TEST_CATALOG, now=world.now
+            )
         else:
             await memberships.remove(
                 db,
                 permissions=OWNER_PERMISSIONS,
                 user_id=world.eve.id,
                 settings=settings_for_tests(),
+                catalog=TEST_CATALOG,
                 now=world.now,
             )
     assert world.role_of(world.acme, world.eve) is None

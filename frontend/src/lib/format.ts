@@ -14,6 +14,16 @@ export function formatDateTime(iso: string): string {
   return DATE_TIME.format(new Date(iso))
 }
 
+/** After « jusqu'à »: « 17 h 05 » today, « demain 9 h 12 », else the whole date. */
+export function formatDeadline(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso)
+  const time = `${date.getHours()}\u00a0h\u00a0${String(date.getMinutes()).padStart(2, '0')}`
+  if (date.toDateString() === now.toDateString()) return time
+  const tomorrow = new Date(now)
+  tomorrow.setDate(now.getDate() + 1)
+  return date.toDateString() === tomorrow.toDateString() ? `demain ${time}` : formatDateTime(iso)
+}
+
 export function formatDate(iso: string): string {
   return DATE.format(new Date(iso))
 }
@@ -43,6 +53,13 @@ export function formatMonth(date: string): string {
   return month.charAt(0).toUpperCase() + month.slice(1)
 }
 
+const COUNT = new Intl.NumberFormat('fr-FR')
+
+/** The length of a text and its maximum: « 10 sur 4 000 », with plain spaces. */
+export function formatCounter(length: number, max: number): string {
+  return `${COUNT.format(length)} sur ${COUNT.format(max)}`.replace(/\s/g, ' ')
+}
+
 const NUMBER = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 })
 const BYTE_UNITS = ['o', 'Ko', 'Mo', 'Go', 'To'] as const
 
@@ -55,4 +72,9 @@ export function formatBytes(bytes: number): string {
     unit += 1
   }
   return `${NUMBER.format(value)} ${BYTE_UNITS[unit]}`
+}
+
+/** « 4 documents lus sur 12 » */
+export function readCount(done: number, total: number): string {
+  return `${done} ${done > 1 ? 'documents lus' : 'document lu'} sur ${total}`
 }

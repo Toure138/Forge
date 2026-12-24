@@ -313,6 +313,13 @@ CONFIGURED_AGENT_AUDIT_ACTIONS = {
 ANALYST_AUDIT_ACTIONS = {"agent.plan_decided"}
 # Spec 013, plan « Journal » (FR-22): the limits of an organization, or of one of its members.
 SPENDING_AUDIT_ACTIONS = {"spending.limits_updated", "spending.member_limit_updated"}
+# Spec 018, plan « Journal » (FR-35): a workflow by its id, never by its name.
+WORKFLOW_AUDIT_ACTIONS = {
+    "workflow.created",
+    "workflow.updated",
+    "workflow.deleted",
+    "workflow.run",
+}
 
 
 def test_audit_literals_include_knowledge_base_actions() -> None:
@@ -325,6 +332,7 @@ def test_audit_literals_include_knowledge_base_actions() -> None:
         | CONFIGURED_AGENT_AUDIT_ACTIONS
         | ANALYST_AUDIT_ACTIONS
         | SPENDING_AUDIT_ACTIONS
+        | WORKFLOW_AUDIT_ACTIONS
     )
     assert set(get_args(audit.AuditAction)) == known
     assert len(get_args(audit.AuditAction)) == len(known)

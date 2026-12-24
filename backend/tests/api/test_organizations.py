@@ -40,6 +40,7 @@ ADMIN_PERMISSIONS = sorted(
         "configured_agents:administer",
         "spending:read_own",  # spec 013
         "spending:manage",
+        "workflows:use",  # spec 018
     ]
 )
 MEMBER_PERMISSIONS = sorted(
@@ -52,6 +53,7 @@ MEMBER_PERMISSIONS = sorted(
         "configured_agents:use",
         "configured_agents:create",
         "spending:read_own",
+        "workflows:use",
     ]
 )
 OWNER_PERMISSIONS = [

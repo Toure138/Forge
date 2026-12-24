@@ -130,8 +130,9 @@ export function PeopleSpending({ overview, onSaveLimit }: Props) {
         <Total month={month} limitUsd={previous ? null : appliedLimit(overview)} />
       </table>
       <p className="mt-3 max-w-[68ch] text-sm text-pretty text-muted">
-        Ce qui est mis de côté pour les réponses en cours est compris. Chaque montant est arrondi au
-        centime supérieur : le total peut différer de quelques centimes de la somme des lignes.
+        Ce qui est mis de côté pour les réponses en cours et pour les workflows en attente est
+        compris. Chaque montant est arrondi au centime supérieur : le total peut différer de quelques
+        centimes de la somme des lignes.
       </p>
     </section>
   )

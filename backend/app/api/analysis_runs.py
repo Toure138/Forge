@@ -22,13 +22,11 @@ only class names and a line of our code.
 """
 
 import logging
-import traceback
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, aclosing
 from dataclasses import dataclass, replace
 from datetime import datetime
-from pathlib import Path
 from typing import Any, ClassVar, Final, Literal
 from uuid import UUID
 
@@ -39,7 +37,7 @@ from starlette.datastructures import State
 from app.agents.analyst.context import AnalystContext, Analyzed, Analyzing, Preparing, Proposal
 from app.agents.blocks.limits import (
     AnalysisStopped,
-    ApprovedAnalysis,
+    ApprovedRun,
     CallFailed,
     LimitReached,
     Limits,
@@ -52,6 +50,7 @@ from app.api.events import (
     MODEL_UNAVAILABLE_MESSAGE,
     SPENDING_LIMIT_MESSAGE,
     RunStream,
+    line_of,
     model_ref,
     spending_refusal,
     sse,
@@ -84,7 +83,6 @@ from app.services.spending import (
 
 logger = logging.getLogger("forge.agents")
 
-APP_DIR: Final = Path(__file__).resolve().parents[1]
 MESSAGES: Final[dict[AnalysisErrorCode, str]] = {
     "model_unavailable": MODEL_UNAVAILABLE_MESSAGE,
     "agent_error": AGENT_ERROR_MESSAGE,
@@ -344,21 +342,12 @@ class _Stream(ABC):
             "provider": self.run.entry.provider,
             "exception": type(exc).__name__,
             "cause": None if cause is None else type(cause).__name__,
-            "at": _where(exc),
+            "at": line_of(exc),
             **more,
         }
         shown = {key: value for key, value in fields.items() if value is not None}
         text = " ".join(f"{key}={value}" for key, value in shown.items())
         logger.error("%s %s", name, text, extra={name: shown})
-
-
-def _where(exc: BaseException) -> str | None:
-    """The last line of our code that the exception went through."""
-    for frame in reversed(traceback.extract_tb(exc.__traceback__)):
-        path = Path(frame.filename)
-        if path.is_relative_to(APP_DIR):
-            return f"{path.relative_to(APP_DIR).as_posix()}:{frame.lineno}"
-    return None
 
 
 class _Preparation(_Stream):
@@ -378,7 +367,7 @@ class _Preparation(_Stream):
             run.entry,
             Limits.from_settings(state.settings),
             still_permitted=run.still_permitted,
-            analysis=None,
+            run=None,
             clock=state.clock,
         )
         super().__init__(run, meter)
@@ -447,14 +436,12 @@ class _Analysis(_Stream):
     def __init__(
         self, run: AnalystRun, plan: Analysis, approved_at: datetime, account: PrepaidAccount
     ) -> None:
-        state, ctx = run.state, run.ctx
+        state = run.state
         meter = Meter(
             run.entry,
             _approved_limits(plan, state.settings),
             still_permitted=run.still_permitted,
-            analysis=ApprovedAnalysis(
-                state.engine, ctx.principal, ctx.organization_id, plan.id, approved_at
-            ),
+            run=ApprovedRun(approved_at, self._keep_running),
             clock=state.clock,
             spent_micros=plan.spent_micros,
             searches_used=plan.searches_used,
@@ -465,6 +452,11 @@ class _Analysis(_Stream):
         self._plan = plan
         self._reached += plan.limits
         self._read: list[UUID] = []  # what the model was given, even if a right was lost since
+
+    async def _keep_running(self) -> bool:
+        """Asked as the person of the run, in a transaction of its own (`Meter.check`)."""
+        async with self._transaction() as db:
+            return await analyses.keep_running(db, self._plan.id, now=self.run.state.clock.now())
 
     def _context(self) -> Analyzing:
         return Analyzing(self.access, self.meter, self._plan, self._note_reading)

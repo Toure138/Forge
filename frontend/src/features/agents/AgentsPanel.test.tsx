@@ -1,7 +1,8 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ActiveOrganization, ConfiguredAgentSummary } from '../../lib/api'
+import type { ActiveOrganization, ConfiguredAgentSummary, WaitingRun } from '../../lib/api'
+import { controlledStream } from '../../test/analysis'
 import {
   type Handler,
   apiError,
@@ -11,6 +12,7 @@ import {
   jsonResponse,
   mockFetch,
   noContent,
+  sse,
 } from '../../test/fetch'
 import {
   AGENT_JURIDIQUE,
@@ -22,10 +24,25 @@ import {
   JURIDIQUE_DETAIL,
   KB_CONTRATS,
   KB_RH,
+  LAUNCH_PREVIEW,
   LOST_BASE_ID,
   OPUS_MODEL,
+  PRICED_GEMINI,
   USABLE_DEFAULT_ONLY,
+  WORKFLOW,
 } from '../../test/fixtures'
+import {
+  APPROVE_RUN,
+  READ_RUN,
+  REFUSE_RUN,
+  RUN,
+  RUN_STARTED,
+  STOP_RUN,
+  approvalEvent,
+  finalEvent,
+  reading,
+  waitingRun,
+} from '../../test/workflowRun'
 import { AgentsPanel } from './AgentsPanel'
 
 const LIST = 'GET /api/configured-agents'
@@ -34,6 +51,8 @@ const DETAIL = `GET /api/configured-agents/${AGENT_JURIDIQUE.id}`
 const UPDATE = `PATCH /api/configured-agents/${AGENT_JURIDIQUE.id}`
 const DELETE = `DELETE /api/configured-agents/${AGENT_JURIDIQUE.id}`
 const MODELS = 'GET /api/agents/rag/models'
+const WORKFLOWS = 'GET /api/workflows'
+const DELETE_WORKFLOW = `DELETE /api/workflows/${WORKFLOW.id}`
 
 const MINE: ConfiguredAgentSummary = { ...AGENT_JURIDIQUE, is_owner: true }
 const SUPPORT: ConfiguredAgentSummary = {
@@ -53,12 +72,12 @@ const PAIE: ConfiguredAgentSummary = {
   readable_knowledge_bases: 0,
 }
 
-function show(
-  routes: Record<string, Handler | Handler[]> = {},
-  organization: ActiveOrganization = AS_MEMBER,
-) {
+type Routes = Record<string, Handler | Handler[]>
+
+function show(routes: Routes = {}, organization: ActiveOrganization = AS_MEMBER) {
   const fetch = mockFetch({
     [LIST]: json([MINE, SUPPORT, PAIE]),
+    [WORKFLOWS]: json([]),
     [DETAIL]: json(JURIDIQUE_DETAIL),
     [MODELS]: json(USABLE_DEFAULT_ONLY),
     'GET /api/knowledge-bases': json([KB_CONTRATS, KB_RH]),
@@ -78,6 +97,10 @@ function show(
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
 const sheet = () => screen.getByRole('complementary', { name: "Fiche de l'agent" })
 const preview = () => screen.getByRole('complementary', { name: 'Aperçu' })
+const createAgent = async () => {
+  await userEvent.click(await screen.findByRole('button', { name: 'Créer' }))
+  await userEvent.click(button(/^Agent simple/))
+}
 const openForm = async () => {
   await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
   return screen.findByRole('textbox', { name: /^Nom/ })
@@ -164,7 +187,7 @@ describe('création', () => {
       shares: [],
     }
     const { fetch } = show({ [LIST]: [json([]), json([MINE])], [CREATE]: json(created, 201) })
-    await userEvent.click(await screen.findByRole('button', { name: 'Créer un agent' }))
+    await createAgent()
 
     await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
     await userEvent.click(button('Suivant'))
@@ -200,7 +223,7 @@ describe('création', () => {
 
   it('sans nom ni base : ramène à l’étape du champ, rien n’est envoyé (AC-2)', async () => {
     const { fetch } = show()
-    await userEvent.click(await screen.findByRole('button', { name: 'Créer un agent' }))
+    await createAgent()
     await userEvent.click(button('3. Instructions'))
 
     await userEvent.click(button('Créer'))
@@ -220,7 +243,7 @@ describe('création', () => {
     [422, 'knowledge_bases_required', /sans dépasser le nombre permis/],
   ])('un refus %i %s ramène à « Bases et modèle », sans perdre la saisie', async (status, code, text) => {
     show({ [CREATE]: apiError(status, code) })
-    await userEvent.click(await screen.findByRole('button', { name: 'Créer un agent' }))
+    await createAgent()
     await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
     await userEvent.click(button('Suivant'))
     await userEvent.click(await screen.findByRole('checkbox', { name: /Contrats/ }))
@@ -236,7 +259,9 @@ describe('création', () => {
 
   it('se parcourt au clavier, du nom à la dernière étape', async () => {
     show()
-    ;(await screen.findByRole('button', { name: 'Créer un agent' })).focus()
+    ;(await screen.findByRole('button', { name: 'Créer' })).focus()
+    await userEvent.keyboard('{Enter}')
+    expect(button(/^Agent simple/)).toHaveFocus()
     await userEvent.keyboard('{Enter}')
 
     expect(screen.getByRole('textbox', { name: /^Nom/ })).toHaveFocus()
@@ -256,7 +281,7 @@ describe('création', () => {
 
   it('demande avant de quitter une saisie non enregistrée', async () => {
     show()
-    await userEvent.click(await screen.findByRole('button', { name: 'Créer un agent' }))
+    await createAgent()
     await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
 
     await userEvent.click(button('Retour aux agents'))
@@ -267,6 +292,7 @@ describe('création', () => {
 
     await userEvent.click(button('Retour aux agents'))
     await userEvent.click(button('Quitter'))
+    expect(screen.getByRole('heading', { name: 'Agents' })).toHaveFocus()
     expect(await screen.findByRole('button', { name: /^Juridique/ })).toBeInTheDocument()
   })
 })
@@ -410,6 +436,226 @@ describe('modification', () => {
     expect(await screen.findAllByText(HOSTILE_NAME)).not.toHaveLength(0)
     await openForm()
     expect(preview()).toHaveTextContent('<script>alert(1)</script>')
+    expect(document.querySelector('script, img, a[href]')).toBeNull()
+  })
+})
+
+describe('workflows (spec 018)', () => {
+  /** Local times: the notice is written in the time of the computer. */
+  const at = (day: number, hours: number, minutes: number) =>
+    new Date(2026, 11, day, hours, minutes).toISOString()
+  const waiting = (deadline: string, run_id = 'run-1') => ({ run_id, step_index: 2, deadline })
+  const workflowSheet = () => screen.getByRole('complementary', { name: 'Fiche du workflow' })
+
+  afterEach(() => vi.useRealTimers())
+
+  it('« Créer » propose un agent simple ou un workflow, au clavier (FR-1)', async () => {
+    show()
+    const create = await screen.findByRole('button', { name: 'Créer' })
+    create.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(create).toHaveAttribute('aria-expanded', 'true')
+    expect(button(/^Agent simple/)).toHaveFocus()
+
+    await userEvent.keyboard('{Escape}')
+    expect(create).toHaveFocus()
+    expect(screen.queryByRole('button', { name: /^Workflow/ })).not.toBeInTheDocument()
+
+    await userEvent.keyboard('{Enter}')
+    await userEvent.tab()
+    expect(button(/^Workflow/)).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    expect(screen.getByRole('heading', { level: 1, name: 'Nouveau workflow' })).toBeInTheDocument()
+  })
+
+  it('sans workflows:use, « Créer » ouvre un agent et rien n’est demandé au serveur', async () => {
+    const permissions = AS_MEMBER.permissions.filter((p) => p !== 'workflows:use')
+    const { fetch } = show({}, { ...AS_MEMBER, permissions })
+    await userEvent.click(await screen.findByRole('button', { name: 'Créer' }))
+
+    expect(screen.getByRole('textbox', { name: /^Nom/ })).toBeInTheDocument()
+    expect(callsTo(fetch, WORKFLOWS)).toHaveLength(0)
+  })
+
+  it('« Mes agents » les montre avec leur étiquette et ce qui attend mon accord (AC-1, AC-11)', async () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 24, 14, 0), toFake: ['Date'] })
+    const other = {
+      ...WORKFLOW,
+      id: '9f5db0c2-3b7e-4c2f-8fa1-5e6f708192a3',
+      name: 'Zones de livraison',
+      waiting_runs: [waiting(at(24, 13, 59), 'run-expired')], // out of time since the list was read
+    }
+    show({
+      [WORKFLOWS]: json([{ ...WORKFLOW, waiting_runs: [waiting(at(25, 9, 12))] }, other]),
+    })
+
+    // By name, among the agents: the workflow comes first, and its sheet is shown.
+    const row = await screen.findByRole('button', { name: /^Comparer des contrats Workflow/ })
+    expect(row).toHaveAttribute('aria-current', 'true')
+    expect(row).toHaveTextContent("Attend votre accord, jusqu'à demain 9 h 12")
+    expect(workflowSheet()).toHaveTextContent("jusqu'à demain 9 h 12 (étape 3)")
+    expect(within(workflowSheet()).getByRole('button', { name: 'Lancer' })).toBeInTheDocument()
+    expect(button(/^Zones de livraison Workflow/)).not.toHaveTextContent('Attend votre accord')
+
+    await userEvent.click(button('Partagés avec moi'))
+    expect(screen.queryByRole('button', { name: /^Comparer/ })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['la liste', () => button('Répondre à « Comparer des contrats »')],
+    ['la fiche', () => within(workflowSheet()).getByRole('button', { name: 'Répondre' })],
+  ])('une attente se rouvre depuis %s (FR-18, AC-11)', async (_, answer) => {
+    const run = { ...waitingRun(), steps: [] }
+    const soon = new Date(Date.now() + 3_600_000).toISOString()
+    const { fetch } = show({
+      [WORKFLOWS]: [json([{ ...WORKFLOW, waiting_runs: [waiting(soon, RUN)] }]), json([WORKFLOW])],
+      [READ_RUN]: json(run),
+    })
+    await screen.findByRole('button', { name: /^Comparer des contrats Workflow/ })
+    await userEvent.click(answer())
+    expect(await screen.findByRole('heading', { name: 'Documents à approuver' })).toHaveFocus()
+
+    // Back: the list is read again, and nothing was asked.
+    await userEvent.click(button('Retour aux agents'))
+    expect(screen.getByRole('heading', { name: 'Agents' })).toHaveFocus()
+    expect(await screen.findByRole('button', { name: /^Comparer/ })).toBeInTheDocument()
+    expect(callsTo(fetch, WORKFLOWS)).toHaveLength(2)
+  })
+
+  /** What each way out of a run leaves in the list, once back: an old wait, or none. */
+  const back = async (before: WaitingRun[], after: WaitingRun[], routes: Routes) => {
+    const { fetch } = show({
+      [WORKFLOWS]: [
+        json([{ ...WORKFLOW, waiting_runs: before }]),
+        json([{ ...WORKFLOW, waiting_runs: after }]),
+      ],
+      [READ_RUN]: json(waitingRun()),
+      [`GET /api/workflows/${WORKFLOW.id}/launch`]: json({ ...LAUNCH_PREVIEW, questions: [] }),
+      'GET /api/agents/workflow/models': json({ ...USABLE_DEFAULT_ONLY, models: [PRICED_GEMINI] }),
+      ...routes,
+    })
+    await screen.findByRole('button', { name: /^Comparer des contrats Workflow/ })
+    return async () => {
+      await userEvent.click(button('Retour aux agents'))
+      await screen.findByRole('button', { name: /^Comparer des contrats Workflow/ })
+      await waitFor(() => expect(callsTo(fetch, WORKFLOWS)).toHaveLength(2))
+    }
+  }
+  const answerIt = 'Répondre à « Comparer des contrats »'
+  const inOneHour = () => waiting(new Date(Date.now() + 3_600_000).toISOString(), RUN)
+
+  it('quittée en plein travail : le focus va au titre de la liste, pas à l’arrivée (AC-25)', async () => {
+    const stream = controlledStream()
+    await back([inOneHour()], [], { [APPROVE_RUN]: stream.handler })
+    // The section was only chosen in the menu, which keeps the focus.
+    expect(screen.getByRole('heading', { name: 'Agents' })).not.toHaveFocus()
+
+    await userEvent.click(button(answerIt))
+    await userEvent.click(await screen.findByRole('button', { name: 'Approuver' }))
+    stream.push(RUN_STARTED + reading(1, 2))
+    await screen.findByText('1 document lu sur 2')
+    await userEvent.click(button('Retour aux agents'))
+    await userEvent.click(button('Arrêter et quitter'))
+    expect(screen.getByRole('heading', { name: 'Agents' })).toHaveFocus()
+  })
+
+  it('refusée : au retour, l’attente n’est plus dans la liste', async () => {
+    const goBack = await back([inOneHour()], [], { [REFUSE_RUN]: noContent() })
+    await userEvent.click(button(answerIt))
+    await userEvent.click(await screen.findByRole('button', { name: 'Refuser' }))
+    await screen.findByText(/Vous avez refusé/)
+
+    await goBack()
+    await waitFor(() => expect(screen.queryByText(/Attend votre accord/)).not.toBeInTheDocument())
+  })
+
+  it('approuvée, puis arrêtée : au retour, l’attente n’est plus dans la liste', async () => {
+    const stream = controlledStream()
+    const goBack = await back([inOneHour()], [], {
+      [APPROVE_RUN]: stream.handler,
+      [STOP_RUN]: noContent(),
+    })
+    await userEvent.click(button(answerIt))
+    await userEvent.click(await screen.findByRole('button', { name: 'Approuver' }))
+    stream.push(RUN_STARTED + reading(1, 2))
+    await userEvent.click(await screen.findByRole('button', { name: 'Arrêter' }))
+    await screen.findByText(/Aucun résultat n'a été rédigé/)
+
+    await goBack()
+    await waitFor(() => expect(screen.queryByText(/Attend votre accord/)).not.toBeInTheDocument())
+  })
+
+  it('approuvée, puis terminée : au retour, l’attente n’est plus dans la liste', async () => {
+    const goBack = await back([inOneHour()], [], { [APPROVE_RUN]: sse(RUN_STARTED + finalEvent()) })
+    await userEvent.click(button(answerIt))
+    await userEvent.click(await screen.findByRole('button', { name: 'Approuver' }))
+    await screen.findByRole('heading', { name: 'Résultat' })
+
+    await goBack()
+    await waitFor(() => expect(screen.queryByText(/Attend votre accord/)).not.toBeInTheDocument())
+  })
+
+  it('lancée, puis mise en attente : au retour, la nouvelle attente est dans la liste', async () => {
+    const goBack = await back([], [inOneHour()], {
+      [`POST /api/workflows/${WORKFLOW.id}/runs`]: sse(RUN_STARTED + approvalEvent()),
+    })
+    expect(screen.queryByText(/Attend votre accord/)).not.toBeInTheDocument()
+    await userEvent.click(within(workflowSheet()).getByRole('button', { name: 'Lancer' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Lancer \(/ }))
+    await screen.findByRole('heading', { name: 'Documents à approuver' })
+
+    await goBack()
+    expect(await screen.findByRole('button', { name: answerIt })).toBeInTheDocument()
+  })
+
+  it('aucun agent ni workflow : dit à quoi sert un workflow', async () => {
+    show({ [LIST]: json([]) })
+    expect(
+      await screen.findByRole('heading', { name: "Vous n'avez pas encore d'agent" }),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/créez un workflow/)).toBeInTheDocument()
+  })
+
+  it('une erreur des workflows ne cache pas les agents, et se réessaie', async () => {
+    show({ [WORKFLOWS]: [apiError(500, 'internal_error'), json([WORKFLOW])] })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Vos workflows n'ont pas pu être chargés.",
+    )
+    expect(button(/^Juridique/)).toBeInTheDocument()
+    await userEvent.click(button('Réessayer'))
+    expect(await screen.findByRole('button', { name: /^Comparer/ })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('la suppression est confirmée, et annonce la fin des attentes (FR-32)', async () => {
+    const soon = new Date(Date.now() + 3_600_000).toISOString()
+    const { fetch } = show({
+      [LIST]: json([]),
+      [WORKFLOWS]: [
+        json([{ ...WORKFLOW, waiting_runs: [waiting(soon), waiting(soon, 'run-2')] }]),
+        json([]),
+      ],
+      [DELETE_WORKFLOW]: [apiError(500, 'internal_error'), noContent()],
+    })
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Supprimer le workflow' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Supprimer « Comparer des contrats » ?' })
+    expect(dialog).toHaveTextContent("Les 2 exécutions qui attendent votre accord s'arrêteront")
+    expect(callsTo(fetch, DELETE_WORKFLOW)).toHaveLength(0)
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Supprimer' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Une erreur est survenue.')
+    expect(button(/^Comparer/)).toBeInTheDocument()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Supprimer' }))
+    expect(await screen.findByText('« Comparer des contrats » est supprimé.')).toHaveFocus()
+    expect(screen.queryByRole('button', { name: /^Comparer/ })).not.toBeInTheDocument()
+  })
+
+  it('un nom piégé reste du texte brut', async () => {
+    show({ [WORKFLOWS]: json([{ ...WORKFLOW, name: HOSTILE_NAME, description: HOSTILE_NAME }]) })
+    expect(await screen.findAllByText(HOSTILE_NAME)).not.toHaveLength(0)
     expect(document.querySelector('script, img, a[href]')).toBeNull()
   })
 })

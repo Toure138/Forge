@@ -39,6 +39,8 @@ export type Permission =
   // Spec 013: my own spending; the organization's, and its limits.
   | 'spending:read_own'
   | 'spending:manage'
+  // Spec 018: one's own workflows; a Guest has none.
+  | 'workflows:use'
 /**
  * Spec 009: what a person may do with one configured agent (`AgentAction`, `app/core/authz.py`).
  * Derived by the server, never granted by a role: only met in a refusal of the audit log.
@@ -159,6 +161,11 @@ export type AuditAction =
   // Spec 013 (FR-22): the limits, before and after.
   | 'spending.limits_updated'
   | 'spending.member_limit_updated'
+  // Spec 018 (FR-35): a workflow by its id, a step by its number, never by their names.
+  | 'workflow.created'
+  | 'workflow.updated'
+  | 'workflow.deleted'
+  | 'workflow.run'
 export type AuditTargetType =
   | 'organization'
   | 'member'
@@ -167,6 +174,8 @@ export type AuditTargetType =
   | 'knowledge_base'
   | 'document'
   | 'drive_mount'
+  // Spec 018: a workflow by its id, never by its name.
+  | 'workflow'
 export type AuditOutcome = 'success' | 'denied' | 'error'
 export type AuditDetailValue = string | number | boolean | null
 /**
@@ -784,6 +793,8 @@ export interface ErrorBody {
   retry_after_seconds?: number
   /** Spec 013, only on `spending_limit_reached`. */
   spending?: SpendingRefusal
+  /** Spec 018, only on `invalid_workflow`; `step_index` is absent when no step is wrong. */
+  workflow?: { rule: WorkflowRule; step_index?: number }
 }
 
 /** `code` of an SSE `error` event (spec 003). */
@@ -927,6 +938,228 @@ export type AnalysisEvent =
     }
   | { type: 'done' }
 
+/** `app/schemas/workflows.py` (spec 018). A step is designated by its position, from 0. */
+export type WorkflowBlock = 'ask' | 'search' | 'read' | 'write' | 'approve'
+export type WorkflowRunStatus =
+  | 'running'
+  | 'waiting'
+  | 'completed'
+  | 'empty'
+  | 'refused'
+  | 'stopped'
+  | 'expired'
+  | 'failed'
+  | 'interrupted'
+export type WorkflowEndedReason =
+  | 'model_unavailable'
+  | 'agent_error'
+  | 'access_lost'
+  | 'model_not_allowed'
+  | 'member_left'
+export type WorkflowLimit = Exclude<AnalysisLimit, 'searches'>
+/** The rules of FR-5, in the order in which they are checked. */
+export type WorkflowRule =
+  | 'step_count'
+  | 'ask_first'
+  | 'search_once'
+  | 'read_after_search'
+  | 'approve_before_step'
+  | 'write_last'
+/** Which rule is broken, and the step to change; null: the number of steps. */
+export interface WorkflowRefusal {
+  rule: WorkflowRule
+  step_index: number | null
+}
+/** 1 to 200 characters; its answer: 200 at most if `short`, 4,000 if `long`. */
+export interface WorkflowQuestion {
+  text: string
+  kind: 'short' | 'long'
+  required: boolean
+}
+/** The name of a step: 1 to 80 characters. Names, texts and instructions are untrusted. */
+interface StepBase {
+  name: string
+}
+export interface AskStep extends StepBase {
+  block: 'ask'
+  /** 1 to 5. */
+  questions: WorkflowQuestion[]
+}
+export interface SearchStep extends StepBase {
+  block: 'search'
+  /** Each mode ignores the settings of the other. */
+  mode: 'topic' | 'recent'
+  /** By topic: 1 to 300 characters, then the short answers to these questions (positions). */
+  text: string
+  question_indexes: number[]
+  /** By date of addition to the base. */
+  recent_days: 7 | 30 | 90
+  /** 1 to 20. */
+  max_documents: number
+}
+export interface ReadStep extends StepBase {
+  block: 'read'
+  /** 1 to 4,000 characters. */
+  instructions: string
+}
+export interface WriteStep extends StepBase {
+  block: 'write'
+  /** 1 to 4,000 characters. */
+  instructions: string
+}
+export interface ApproveStep extends StepBase {
+  block: 'approve'
+  /** 300 characters at most; empty: none. */
+  message: string
+}
+export type WorkflowStep = AskStep | SearchStep | ReadStep | WriteStep | ApproveStep
+/**
+ * Body of `POST /api/workflows` and `PUT /api/workflows/{id}`: the whole workflow. Name 1 to 80
+ * characters, description 300 at most (trimmed), 1 to 10 distinct bases. An order of steps that
+ * cannot work: 422 `invalid_workflow`. Any other field is refused (422).
+ */
+export interface WorkflowInput {
+  name: string
+  description: string
+  /** Null: the organization's default. */
+  default_model_id: string | null
+  knowledge_base_ids: string[]
+  steps: WorkflowStep[]
+}
+/** A run that waits for my approval, until `deadline` (FR-18). */
+export interface WaitingRun {
+  run_id: string
+  step_index: number
+  deadline: string
+}
+export interface WorkflowSummary {
+  id: string
+  /** `name` and `description` are written by a user: plain text only. */
+  name: string
+  description: string
+  /** The first to expire first; 3 at most in the whole organization. */
+  waiting_runs: WaitingRun[]
+}
+export interface WorkflowKnowledgeBase {
+  id: string
+  /** Null: I can no longer read this base, but I may unplug it. */
+  name: string | null
+}
+export interface WorkflowDetail extends WorkflowSummary {
+  default_model_id: string | null
+  knowledge_bases: WorkflowKnowledgeBase[]
+  steps: WorkflowStep[]
+}
+/** What the screens of a run show of a step. */
+export interface WorkflowRunStep {
+  block: WorkflowBlock
+  name: string
+}
+/** `GET /api/workflows/{id}/launch`: what the person agrees to (FR-9). */
+export interface LaunchPreview {
+  workflow_id: string
+  name: string
+  steps: WorkflowRunStep[]
+  questions: WorkflowQuestion[]
+  /** Those I can read, out of `total_knowledge_bases`; the others are never named (FR-27). */
+  knowledge_bases: { id: string; name: string }[]
+  total_knowledge_bases: number
+  max_documents: number
+  /** The model, with the provider that will receive the texts. */
+  model: ModelRef
+  max_cost_usd: number
+  /** The documents are read without showing their list first (FR-10). */
+  reads_without_approval: boolean
+  drive_notice: DriveNotice | null
+  /** Sent back with the agreement: 409 `launch_changed` if anything shown has changed. */
+  fingerprint: string
+}
+/** Body of `POST /api/workflows/{id}/runs`: one answer per question, in order ("" for none). */
+export interface LaunchRequest {
+  model_id: string
+  fingerprint: string
+  answers: string[]
+}
+export interface ApprovalDocument {
+  document_id: string
+  name: string
+  /** An estimate (« environ »). */
+  pages: number
+}
+/** What waits for my answer, read again with my rights of the moment. */
+export interface WorkflowApproval {
+  kind: 'documents' | 'text'
+  /** Of the step, written by a user; empty if none. */
+  message: string
+  deadline: string
+  documents: ApprovalDocument[]
+  /** Null for a list, and for a text that can no longer be shown (never why). */
+  text: string | null
+  citations: Citation[]
+  spent_usd: number
+  /** Set aside until the answer, or the deadline (FR-19). */
+  reserved_usd: number
+  /** The budget may not be enough to read everything. */
+  may_stop_early: boolean
+}
+/** `GET /api/workflow-runs/{id}`, and `data` of the SSE `approval` event. */
+export interface WorkflowRun {
+  run_id: string
+  workflow_id: string
+  status: WorkflowRunStatus
+  ended_reason: WorkflowEndedReason | null
+  steps: WorkflowRunStep[]
+  step_index: number
+  model: ModelRef
+  /** Exactly when `status` is `waiting`. */
+  approval: WorkflowApproval | null
+}
+/** Body of `POST /api/workflow-runs/{id}/approve`: for a list, the documents kept, at least one. */
+export interface ApprovalRequest {
+  step_index: number
+  document_ids?: string[]
+}
+/** `code` of an SSE `error` event of a workflow. */
+export type WorkflowErrorCode =
+  | StreamErrorCode
+  | 'access_lost'
+  | 'model_not_allowed'
+  | 'run_stopped'
+/** `data` of an SSE `step` event of a workflow (FR-15); the counts for `read` only. */
+export type WorkflowProgress =
+  | { step_index: number; block: 'search' | 'write' }
+  | { step_index: number; block: 'read'; documents_read: number; documents_total: number }
+export interface WorkflowReading extends DocumentReadingResult {
+  /** Untrusted: plain text only. */
+  name: string
+}
+/** `data` of the SSE `final` event of a workflow. It cannot be read again once the page closed. */
+export interface WorkflowFinal {
+  text: string
+  /** `no_documents`: nothing was found, no model was called (FR-25). */
+  outcome: RagOutcome
+  citations: Citation[]
+  readings: WorkflowReading[]
+  limits: WorkflowLimit[]
+  incomplete: boolean
+  /** The text itself was cut. */
+  truncated: boolean
+  /** The step that failed twice: `text` is then that of an earlier step (FR-24). */
+  failed_step: number | null
+  /** Of the whole run. */
+  cost_usd: number
+}
+/** SSE events of a launch and of an approval (docs/architecture.md). */
+export type WorkflowEvent =
+  | { type: 'metadata'; run_id: string; steps: WorkflowRunStep[]; model: ModelRef }
+  | ({ type: 'step' } & WorkflowProgress)
+  | NoticeEvent
+  /** The run waits: the stream is over, and the page may be closed. */
+  | ({ type: 'approval' } & WorkflowRun & { approval: WorkflowApproval })
+  | ({ type: 'final' } & WorkflowFinal)
+  | { type: 'error'; message: string; code: WorkflowErrorCode; step_index: number | null }
+  | { type: 'done' }
+
 const ANALYSIS_LIMITS: readonly AnalysisLimit[] = [
   'documents',
   'volume',
@@ -942,6 +1175,23 @@ const ANALYSIS_ERRORS: readonly AnalysisErrorCode[] = [
   'analysis_access_lost',
   'analysis_model_not_allowed',
   'analysis_stopped',
+]
+const WORKFLOW_BLOCKS: readonly WorkflowBlock[] = ['ask', 'search', 'read', 'write', 'approve']
+const WORKFLOW_LIMITS: readonly WorkflowLimit[] = ['documents', 'volume', 'duration', 'cost']
+const WORKFLOW_RULES: readonly WorkflowRule[] = [
+  'step_count',
+  'ask_first',
+  'search_once',
+  'read_after_search',
+  'approve_before_step',
+  'write_last',
+]
+const WORKFLOW_ERRORS: readonly WorkflowErrorCode[] = [
+  'model_unavailable',
+  'agent_error',
+  'access_lost',
+  'model_not_allowed',
+  'run_stopped',
 ]
 const MODEL_PROVIDERS: readonly ModelProvider[] = ['anthropic', 'google_genai', 'openai', 'ollama']
 const RAG_OUTCOMES: readonly RagOutcome[] = ['answered', 'not_found', 'no_source', 'no_documents']
@@ -964,7 +1214,8 @@ const LOCATION_KINDS: readonly LocationKind[] = ['page', 'slide', 'sheet', 'none
  * `existingDocument`: the document a refused upload duplicates (`duplicate_content`, AC-28), read
  * from `ErrorBody.existing_document`; null for any other error. `reason` (a value of a closed list)
  * and `retryAfterSeconds` refine a Drive refusal (spec 006); null when absent or malformed.
- * `spending` (spec 013): the limit reached, on `spending_limit_reached` only.
+ * `spending` (spec 013): the limit reached, on `spending_limit_reached` only. `workflow` (spec
+ * 018): the rule broken and the step to change, on `invalid_workflow` only.
  */
 export class ApiError extends Error {
   readonly status: number
@@ -973,6 +1224,7 @@ export class ApiError extends Error {
   readonly reason: string | null
   readonly retryAfterSeconds: number | null
   readonly spending: SpendingRefusal | null
+  readonly workflow: WorkflowRefusal | null
 
   constructor(
     status: number,
@@ -983,6 +1235,7 @@ export class ApiError extends Error {
       reason?: string | null
       retryAfterSeconds?: number | null
       spending?: SpendingRefusal | null
+      workflow?: WorkflowRefusal | null
     } = {},
   ) {
     super(message)
@@ -993,6 +1246,7 @@ export class ApiError extends Error {
     this.reason = details.reason ?? null
     this.retryAfterSeconds = details.retryAfterSeconds ?? null
     this.spending = details.spending ?? null
+    this.workflow = details.workflow ?? null
   }
 }
 
@@ -1079,6 +1333,15 @@ function toSpendingRefusal(value: unknown): SpendingRefusal | null {
   return { limit, renews_on, free_model_available, needed_usd: needed, available_usd: available }
 }
 
+/** Mirror of `WorkflowRefusal`, without any other field; null when malformed. */
+function toWorkflowRefusal(value: unknown): WorkflowRefusal | null {
+  if (!isObject(value)) return null
+  const rule = WORKFLOW_RULES.find((known) => known === value.rule)
+  const stepIndex = value.step_index ?? null
+  if (rule === undefined || (stepIndex !== null && !isCount(stepIndex))) return null
+  return { rule, step_index: stepIndex }
+}
+
 async function toApiError(res: Response): Promise<ApiError> {
   let body: unknown = null
   try {
@@ -1095,6 +1358,7 @@ async function toApiError(res: Response): Promise<ApiError> {
       reason: typeof reason === 'string' ? reason : null,
       retryAfterSeconds: isCount(retryAfter) ? retryAfter : null,
       spending: body.code === 'spending_limit_reached' ? toSpendingRefusal(body.spending) : null,
+      workflow: body.code === 'invalid_workflow' ? toWorkflowRefusal(body.workflow) : null,
     })
   }
   if (res.status === 422) return new ApiError(422, 'validation_error', 'Validation error.')
@@ -1624,6 +1888,150 @@ export function toAnalysisEvent(event: string, data: string): AnalysisEvent | nu
   }
 }
 
+function toRunStep(value: unknown): WorkflowRunStep | null {
+  if (!isObject(value) || typeof value.name !== 'string') return null
+  const block = WORKFLOW_BLOCKS.find((known) => known === value.block)
+  return block === undefined ? null : { block, name: value.name }
+}
+
+function toWorkflowProgress(payload: Record<string, unknown>): WorkflowProgress | null {
+  const { step_index, block, documents_read, documents_total } = payload
+  if (!isCount(step_index)) return null
+  if (block === 'search' || block === 'write') return { step_index, block }
+  if (block !== 'read' || !isCount(documents_read) || !isCount(documents_total, 1)) return null
+  return documents_read <= documents_total
+    ? { step_index, block, documents_read, documents_total }
+    : null
+}
+
+function toApprovalDocument(value: unknown): ApprovalDocument | null {
+  if (!isObject(value)) return null
+  const { document_id, name, pages } = value
+  if (typeof document_id !== 'string' || typeof name !== 'string') return null
+  return isCount(pages, 1) ? { document_id, name, pages } : null
+}
+
+/** Mirror of `WorkflowApproval` and of its rules: a list, or a text with its sources. */
+function toWorkflowApproval(value: unknown): WorkflowApproval | null {
+  if (!isObject(value)) return null
+  const { kind, message, deadline, may_stop_early } = value
+  const text = value.text ?? null
+  const documents = toList(value.documents, toApprovalDocument)
+  const citations = toList(value.citations, toCitation)
+  const spent = toAmount(value.spent_usd) ?? null
+  const reserved = toAmount(value.reserved_usd) ?? null
+  if (documents === null || citations === null || spent === null || reserved === null) return null
+  if (typeof message !== 'string' || typeof may_stop_early !== 'boolean') return null
+  if (typeof deadline !== 'string' || Number.isNaN(Date.parse(deadline))) return null
+  if (text !== null && typeof text !== 'string') return null
+  if (kind !== 'documents' && kind !== 'text') return null
+  if (kind === 'documents' ? text !== null : documents.length > 0) return null
+  if (text === null && citations.length > 0) return null
+  return {
+    kind,
+    message,
+    deadline,
+    documents,
+    text,
+    citations,
+    spent_usd: spent,
+    reserved_usd: reserved,
+    may_stop_early,
+  }
+}
+
+/** A run that waits, else null: nothing malformed can be approved. */
+function toWaitingRun(
+  payload: Record<string, unknown>,
+): (WorkflowRun & { approval: WorkflowApproval }) | null {
+  const { run_id, workflow_id, status, step_index } = payload
+  const steps = toList(payload.steps, toRunStep)
+  const model = toModelRef(payload.model)
+  const approval = toWorkflowApproval(payload.approval)
+  if (typeof run_id !== 'string' || typeof workflow_id !== 'string') return null
+  if (status !== 'waiting' || !isCount(step_index)) return null
+  if (steps === null || model === null || approval === null) return null
+  return { run_id, workflow_id, status, ended_reason: null, steps, step_index, model, approval }
+}
+
+function toWorkflowReading(value: unknown): WorkflowReading | null {
+  const reading = toDocumentReading(value)
+  if (reading === null || !isObject(value) || typeof value.name !== 'string') return null
+  return { ...reading, name: value.name }
+}
+
+/**
+ * Mirror of `WorkflowFinal`. Every field is required, and a limit or a failure makes the result
+ * incomplete: a partial result is never shown as if it were whole (FR-23, FR-24).
+ */
+function toWorkflowFinal(payload: Record<string, unknown>): WorkflowFinal | null {
+  const { text, incomplete, truncated, failed_step } = payload
+  const outcome = RAG_OUTCOMES.find((known) => known === payload.outcome)
+  const citations = toList(payload.citations, toCitation)
+  const readings = toList(payload.readings, toWorkflowReading)
+  const limits = toList(payload.limits, (item) => WORKFLOW_LIMITS.find((l) => l === item) ?? null)
+  const cost = toAmount(payload.cost_usd) ?? null
+  if (typeof text !== 'string' || outcome === undefined || cost === null) return null
+  if (citations === null || readings === null || limits === null) return null
+  if (typeof incomplete !== 'boolean' || typeof truncated !== 'boolean') return null
+  if (failed_step !== null && !isCount(failed_step)) return null
+  if ((limits.length > 0 || failed_step !== null) && !incomplete) return null
+  return {
+    text,
+    outcome,
+    citations,
+    readings,
+    limits,
+    incomplete,
+    truncated,
+    failed_step,
+    cost_usd: cost,
+  }
+}
+
+/** A typed event of a workflow, or `null` (unknown or malformed: ignored whole). */
+export function toWorkflowEvent(event: string, data: string): WorkflowEvent | null {
+  const payload = toPayload(data)
+  if (payload === null) return null
+  switch (event) {
+    case 'metadata': {
+      const steps = toList(payload.steps, toRunStep)
+      const model = toModelRef(payload.model)
+      return typeof payload.run_id === 'string' && steps !== null && model !== null
+        ? { type: 'metadata', run_id: payload.run_id, steps, model }
+        : null
+    }
+    case 'step': {
+      const progress = toWorkflowProgress(payload)
+      return progress === null ? null : { type: 'step', ...progress }
+    }
+    case 'notice':
+      return toNotice(payload)
+    case 'approval': {
+      const run = toWaitingRun(payload)
+      return run === null ? null : { type: 'approval', ...run }
+    }
+    case 'final': {
+      const final = toWorkflowFinal(payload)
+      return final === null ? null : { type: 'final', ...final }
+    }
+    case 'error': {
+      // Never ignored: the run is over.
+      const { message, step_index } = payload
+      return {
+        type: 'error',
+        message: typeof message === 'string' ? message : '',
+        code: WORKFLOW_ERRORS.find((known) => known === payload.code) ?? 'agent_error',
+        step_index: isCount(step_index) ? step_index : null,
+      }
+    }
+    case 'done':
+      return { type: 'done' }
+    default:
+      return null
+  }
+}
+
 export interface StreamOptions {
   /** Omit for a new conversation; else the id of a previous `metadata` event (server-created). */
   threadId?: string
@@ -1872,6 +2280,115 @@ export function streamConfiguredAgent(
 ): AsyncGenerator<StreamEvent> {
   const body: ConfiguredRunRequest = runRequest(message, { threadId, modelId })
   return streamRun(`/configured-agents/${id(agentId)}/stream`, orgId, body, signal)
+}
+
+// --- Workflows (spec 018, in the active organization: `workflows:use`) -----------------------
+//
+// Mine only: the workflow or the run of anyone else, or one that does not exist, is 404
+// `not_found`. A launch and an approval are refused by a JSON error thrown as `ApiError` before
+// the stream opens; after it, by an `error` event.
+
+/** The name under which `listUsableModels` gives the models of a workflow (known price only). */
+export const WORKFLOW_AGENT = 'workflow'
+
+const workflowPath = (workflowId: string) => `/workflows/${id(workflowId)}`
+const runPath = (runId: string) => `/workflow-runs/${id(runId)}`
+
+/** My workflows by name, with their runs that wait for me. */
+export function listWorkflows(orgId: string): Promise<WorkflowSummary[]> {
+  return requestJson('/workflows', { orgId })
+}
+
+/**
+ * Creates a workflow, mine alone. 422 `invalid_workflow` (`ApiError.workflow`) when its steps
+ * cannot follow each other, 409 `too_many_workflows`, and the refusals of a base (404, 403) or of
+ * the default model (403 `model_not_allowed`).
+ */
+export function createWorkflow(orgId: string, workflow: WorkflowInput): Promise<WorkflowDetail> {
+  return requestJson('/workflows', { method: 'POST', orgId, body: workflow })
+}
+
+export function getWorkflow(orgId: string, workflowId: string): Promise<WorkflowDetail> {
+  return requestJson(workflowPath(workflowId), { orgId })
+}
+
+/** Replaces the whole workflow; only a base ADDED must be readable. Same refusals as creation. */
+export function updateWorkflow(
+  orgId: string,
+  workflowId: string,
+  workflow: WorkflowInput,
+): Promise<WorkflowDetail> {
+  return requestJson(workflowPath(workflowId), { method: 'PUT', orgId, body: workflow })
+}
+
+/** Its runs that wait end with it, and the rest of their budget is given back. */
+export function deleteWorkflow(orgId: string, workflowId: string): Promise<void> {
+  return requestVoid(workflowPath(workflowId), { method: 'DELETE', orgId })
+}
+
+/**
+ * What a launch would do and cost at most; nothing is called nor set aside. `modelId`: omit it for
+ * the default of the workflow, else of the organization. 409 `no_readable_knowledge_base`, and the
+ * refusals of a model.
+ */
+export function previewLaunch(
+  orgId: string,
+  workflowId: string,
+  modelId?: string,
+): Promise<LaunchPreview> {
+  return requestJson(`${workflowPath(workflowId)}/launch`, { orgId, query: { model_id: modelId } })
+}
+
+/**
+ * Launches what was shown, and yields its events up to an approval or the end. Closing the stream
+ * stops the run. 409 `launch_changed`, `run_in_progress`, `too_many_waiting_runs`,
+ * `spending_limit_reached`; 422 `invalid_answers`, `answers_too_long`: nothing is created then.
+ */
+export function launchWorkflow(
+  orgId: string,
+  workflowId: string,
+  launch: LaunchRequest,
+  signal?: AbortSignal,
+): AsyncGenerator<WorkflowEvent> {
+  const path = `${workflowPath(workflowId)}/runs`
+  return streamEvents(path, orgId, launch, toWorkflowEvent, signal)
+}
+
+/** Where a run is, and what waits for my answer. */
+export function getWorkflowRun(orgId: string, runId: string): Promise<WorkflowRun> {
+  return requestJson(runPath(runId), { orgId })
+}
+
+/**
+ * Approves what was shown, once, and yields the events that follow. 409 `approval_closed`,
+ * `approval_expired`, `access_lost`, `model_not_allowed`: it no longer waits. After any other
+ * refusal (409 `run_in_progress`, 422 `documents_not_in_list`), it still does.
+ */
+export function approveWorkflowRun(
+  orgId: string,
+  runId: string,
+  approval: ApprovalRequest,
+  signal?: AbortSignal,
+): AsyncGenerator<WorkflowEvent> {
+  return streamEvents(`${runPath(runId)}/approve`, orgId, approval, toWorkflowEvent, signal)
+}
+
+/** Ends the run that waits (409 `approval_closed` if it no longer does). */
+export function refuseWorkflowRun(orgId: string, runId: string): Promise<void> {
+  return requestVoid(`${runPath(runId)}/refuse`, { method: 'POST', orgId })
+}
+
+/**
+ * Stops a run at work or that waits (409 `approval_closed` once it is over). It does not cut the
+ * call in progress: the caller then closes the stream, which does.
+ */
+export function stopWorkflowRun(orgId: string, runId: string): Promise<void> {
+  return requestVoid(`${runPath(runId)}/stop`, { method: 'POST', orgId })
+}
+
+/** The source `[n]` of the text that waits, or of the result, read with my rights of the moment. */
+export function openWorkflowSource(orgId: string, runId: string, n: number): Promise<CitationView> {
+  return requestJson(`${runPath(runId)}/sources/${id(String(n))}`, { orgId })
 }
 
 // --- Knowledge bases (spec 004, in the active organization) ----------------------------------

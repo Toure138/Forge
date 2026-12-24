@@ -94,6 +94,8 @@ OrganizationPermission = Literal[
     # change its limits (FR-2, FR-18).
     "spending:read_own",
     "spending:manage",
+    # Spec 018 (FR-1): create, change, launch and delete one's own workflows. A Guest has none.
+    "workflows:use",
 ]
 
 # Granted by a base role, inside one knowledge base only (obtained through a base membership).
@@ -150,6 +152,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "configured_agents:administer",
             "spending:read_own",
             "spending:manage",
+            "workflows:use",
         }
     ),
     Role.ADMIN: frozenset(
@@ -170,6 +173,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "configured_agents:administer",
             "spending:read_own",
             "spending:manage",
+            "workflows:use",
         }
     ),
     Role.MEMBER: frozenset(
@@ -182,6 +186,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "configured_agents:use",
             "configured_agents:create",
             "spending:read_own",
+            "workflows:use",
         }
     ),
     Role.GUEST: frozenset(

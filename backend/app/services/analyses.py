@@ -6,23 +6,23 @@ both explicitly, with RLS underneath: the analysis of anyone else, administrator
 `conversation_not_found`, like one that does not exist. The approval is the move from `pending` to
 `running`, once. Nothing here ever holds a document name, a passage nor a note.
 
-Every change starts with a lock of the transaction, one per person and organization, taken BEFORE
-the lock of the conversation (`conversations.append_exchange`): one order, hence no deadlock. The
-statuses are read under it; the two unique indexes of migration 0011 remain a second barrier.
+Every change starts with a lock of the transaction, one per person and organization, shared with
+the runs of the workflows (`person_runs.lock`, spec 018), taken BEFORE the lock of the conversation
+(`conversations.append_exchange`): one order, hence no deadlock. The statuses are read under it;
+the two unique indexes of migration 0011 remain a second barrier.
 
 Postgres lets `forge_app` add a row to `analysis_documents` (it can neither change nor delete
 one, but its reading): the documents are only ever written with their plan, here, in the same
 transaction.
 """
 
-import hashlib
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, insert, or_, select, text, update
+from sqlalchemy import and_, insert, select, update
 
 from app.agents.rag.citations import strip_citation_markers
 from app.core.errors import ApiError
@@ -33,33 +33,18 @@ from app.schemas.agents import RagOutcome
 from app.schemas.analyses import AnalysisLimit, AnalysisReading, AnalysisStatus, DocumentReading
 from app.schemas.audit import AuditDetailValue
 from app.schemas.search import Citation
-from app.services import audit, model_gateway, spending
+from app.services import audit, person_runs
 from app.services.conversations import append_exchange, conversation_not_found
+from app.services.document_access import PlannedReading
 
-AGENT_NAME: Final = "analyst"
+AGENT_NAME: Final = person_runs.ANALYST
 PLAN_LIFETIME: Final = timedelta(hours=1)
-# How long an analysis counts as running without a sign of life: longer than one call to the model
-# (5 minutes at most), before which it is extended. After a crash of the server, the person may
-# start another one once it is over.
-LEASE: Final = timedelta(minutes=6)
-# After a plan expired, no stream of its analysis can be open any more: approved at the latest
-# then, it lasts 30 minutes at most (`ANALYST_MAX_MINUTES`), and one lease.
-LAST_STREAM: Final = timedelta(minutes=30) + LEASE
+LEASE: Final = person_runs.LEASE
 
 Decision = Literal["approved", "refused", "abandoned"]
 
 _analyses = tables.analyses
 _documents = tables.analysis_documents
-
-
-@dataclass(frozen=True)
-class PlannedReading:
-    """A document of a plan, by identifier, with its share and its length in characters."""
-
-    document_id: UUID
-    knowledge_base_id: UUID
-    planned_characters: int
-    total_characters: int
 
 
 @dataclass(frozen=True)
@@ -96,16 +81,6 @@ def _owner(db: RequestDb) -> tuple[UUID, UUID]:
     if db.organization_id is None or db.user_id is None:
         raise RuntimeError("analyses need the active organization and the current user")
     return db.organization_id, db.user_id
-
-
-async def _lock(db: RequestDb) -> None:
-    """Serializes every change to the analyses of this person in this organization."""
-    organization_id, user_id = _owner(db)
-    digest = hashlib.blake2b(
-        b"analyses" + organization_id.bytes + user_id.bytes, digest_size=8
-    ).digest()
-    key = int.from_bytes(digest, "big", signed=True)
-    await db.connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
 
 
 async def _select(db: RequestDb, *conditions: Any) -> list[Analysis]:
@@ -255,7 +230,7 @@ async def abandon_pending(
     db: RequestDb, conversation_id: UUID, *, catalog: Catalog, now: datetime
 ) -> None:
     """A new message in the conversation: its waiting plan, if any, can no longer be approved."""
-    await _lock(db)
+    await person_runs.lock(db)
     for plan in await _select(
         db, _analyses.c.conversation_id == conversation_id, _analyses.c.status == "pending"
     ):
@@ -357,7 +332,7 @@ async def _waiting_plan(
 ) -> Analysis:
     """The person's plan, still to be answered; 409 `plan_not_pending` otherwise. A plan found
     expired is abandoned, and that is committed although the request is refused."""
-    await _lock(db)
+    await person_runs.lock(db)
     plan = await find(db, analysis_id)
     if plan.status != "pending":
         raise plan_not_pending()
@@ -379,13 +354,13 @@ async def approve(
     """Start the analysis of a plan with the documents kept (plan « Accord »), in the request's
     transaction, before any stream is opened. The checks come in this order: the person's plan
     (404), still waiting (409), the documents kept, all of the plan (422), the bases and the model
-    (`still_permitted`), no other analysis running (409). A refusal leaves the plan waiting."""
+    (`still_permitted`), nothing else at work (409). A refusal leaves the plan waiting."""
     plan = await _waiting_plan(db, analysis_id, catalog=catalog, now=now)
     kept, planned = set(document_ids), {document.document_id for document in plan.documents}
     if not kept or not kept <= planned:
         raise documents_not_in_plan()
     await still_permitted(plan)
-    await _require_none_running(db, catalog=catalog, now=now)
+    await _require_none_at_work(db, catalog=catalog, now=now)
 
     cut = any(
         document.planned_characters < document.total_characters
@@ -407,37 +382,13 @@ async def approve(
     return await find(db, analysis_id)
 
 
-async def _require_none_running(db: RequestDb, *, catalog: Catalog, now: datetime) -> None:
-    """FR-13. An analysis whose lease is over was cut by a crash of the server: it ends here, and
-    its end is logged here, since nobody else will (C3). So is the end of one that was stopped
-    (`stop`) after its stream had died, but only once no stream can be open: until then, the end
-    is left to the stream, which alone knows what was used (`close`)."""
-    a = _analyses
-    unlogged = and_(
-        a.c.status == "interrupted",
-        a.c.finished_at.is_(None),
-        a.c.expires_at <= now - LAST_STREAM,
-    )
-    for other in await _select(db, or_(a.c.status == "running", unlogged)):
-        if other.lease_expires_at is not None and other.lease_expires_at > now:
+async def _require_none_at_work(db: RequestDb, *, catalog: Catalog, now: datetime) -> None:
+    """FR-13, and spec 018, FR-14: neither another analysis nor a run of a workflow at work."""
+    match await person_runs.at_work(db, catalog=catalog, now=now):
+        case "analysis":
             raise analysis_already_running()
-        await _change(
-            db,
-            other.id,
-            other.status,
-            status="interrupted",
-            lease_expires_at=None,
-            finished_at=now,
-        )
-        entry = catalog.require(other.model_id)
-        details = model_gateway.run_details(entry, "stream", "interrupted") | {"stage": "analysis"}
-        # What it set aside stays counted (spec 013, FR-15).
-        cost = await spending.counted_micros(db, other.id)
-        if cost is not None:
-            details["cost_micros"] = cost
-        await model_gateway.journal_run(
-            db, agent=AGENT_NAME, result="interrupted", details=details, now=now
-        )
+        case "workflow":
+            raise person_runs.run_in_progress()
 
 
 async def _set_reading(
@@ -466,7 +417,7 @@ async def refuse(db: RequestDb, analysis_id: UUID, *, catalog: Catalog, now: dat
 async def keep_running(db: RequestDb, analysis_id: UUID, *, now: datetime) -> bool:
     """Whether the person's analysis is still running, its lease then extended: asked before each
     call to the model. False once it was stopped, ended, or replaced after its lease."""
-    await _lock(db)
+    await person_runs.lock(db)
     return await _change(db, analysis_id, "running", lease_expires_at=now + LEASE)
 
 
@@ -478,7 +429,7 @@ async def end(
     now: datetime,
 ) -> bool:
     """End a running analysis without a result; False if it was not running any more."""
-    await _lock(db)
+    await person_runs.lock(db)
     return await _change(
         db, analysis_id, "running", status=status, lease_expires_at=None, finished_at=now
     )
@@ -487,8 +438,8 @@ async def end(
 async def stop(db: RequestDb, analysis_id: UUID) -> None:
     """FR-14: the person stops their analysis (404 for any other); nothing if it is over. Without a
     `finished_at`, its end is still to be logged: by its stream (`close`), which knows what it
-    used, or by a later approval if the stream is dead (`_require_none_running`)."""
-    await _lock(db)
+    used, or by a later approval if the stream is dead (`person_runs.at_work`)."""
+    await person_runs.lock(db)
     await find(db, analysis_id)
     await _change(db, analysis_id, "running", status="interrupted", lease_expires_at=None)
 
@@ -525,7 +476,7 @@ async def finish(
     """Record the verified result, in one transaction: the exchange, how each document was read
     (« unread » when `readings` does not tell) and the status. Returns the id of the answer; None,
     with nothing written, if the analysis is not running any more."""
-    await _lock(db)
+    await person_runs.lock(db)
     if (await find(db, analysis.id)).status != "running":
         return None
     message_id = await append_exchange(

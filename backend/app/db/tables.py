@@ -66,6 +66,7 @@ AUDIT_TARGET_TYPE_VALUES = (
     "knowledge_base",
     "document",
     "drive_mount",  # spec 006 (migration 0006)
+    "workflow",  # spec 018 (migration 0013)
 )
 # Knowledge bases (spec 004). The base roles mirror `authz.KnowledgeBaseRole` (same rule as
 # `ROLE_VALUES`, checked by `tests/test_authz.py` from T019 on).
@@ -142,6 +143,28 @@ ANALYSIS_STATUS_VALUES = (
 )
 ANALYSIS_LIMIT_VALUES = ("documents", "volume", "searches", "duration", "cost")
 ANALYSIS_READING_VALUES = ("planned", "removed", "full", "partial", "unread")
+
+# Workflows (spec 018, migration 0013): mirrors of the literals of `app/schemas/workflows.py`.
+WORKFLOW_BLOCK_VALUES = ("ask", "search", "read", "write", "approve")
+WORKFLOW_RUN_ACTIVE_VALUES = ("running", "waiting")
+WORKFLOW_RUN_STATUS_VALUES = (
+    *WORKFLOW_RUN_ACTIVE_VALUES,
+    "completed",
+    "empty",
+    "refused",
+    "stopped",
+    "expired",
+    "failed",
+    "interrupted",
+)
+WORKFLOW_ENDED_REASON_VALUES = (
+    "model_unavailable",
+    "agent_error",
+    "access_lost",
+    "model_not_allowed",
+    "member_left",
+)
+WORKFLOW_LIMIT_VALUES = ("documents", "volume", "duration", "cost")
 
 # Model rules of an organization (spec 003, FR-10): 1 to 50 allowed models, the default among them.
 MAX_ALLOWED_MODELS = 50
@@ -1012,6 +1035,166 @@ platform_spending = Table(
     Column("used_micros", BigInteger, nullable=False),
     _month(),
     CheckConstraint("used_micros >= 0", name="used"),
+)
+
+# --- Workflows (spec 018, migration 0013, ADR-0013, ADR-0016) ------------------------------------
+# Visible to their person only (RLS « organization AND person »), administrators excluded.
+
+
+def _array(values: tuple[str, ...]) -> str:
+    return f"ARRAY[{', '.join(repr(v) for v in values)}]::text[]"
+
+
+def _steps() -> CheckConstraint:
+    return CheckConstraint(
+        "CASE WHEN jsonb_typeof(steps) = 'array' "
+        "THEN jsonb_array_length(steps) BETWEEN 2 AND 6 ELSE false END",
+        name="steps",
+    )
+
+
+_ACTIVE = _in("status", WORKFLOW_RUN_ACTIVE_VALUES)
+
+# Written by one person. The owner points at `users`, not at `memberships`: a workflow survives a
+# departure (FR-8). forge_app may change only the name, the description, the model, the steps and
+# `updated_at`.
+workflows = Table(
+    "workflows",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, ForeignKey("organizations.id"), nullable=False),
+    Column("owner_user_id", Uuid, ForeignKey("users.id"), nullable=False),
+    Column("name", Text, nullable=False),
+    Column("description", Text, nullable=False),  # "" if none
+    Column("default_model_id", Text),  # a catalog id, checked by the service
+    Column("steps", JSONB, nullable=False),  # untrusted texts; checked by the schemas
+    _ts("created_at"),
+    _ts("updated_at"),
+    UniqueConstraint("organization_id", "owner_user_id", "id"),
+    CheckConstraint("char_length(name) BETWEEN 1 AND 80 AND btrim(name) <> ''", name="name_length"),
+    CheckConstraint("char_length(description) <= 300", name="description_length"),
+    _steps(),
+)
+
+# The bases plugged into a workflow. It gives nobody any right on them (FR-26).
+workflow_knowledge_bases = Table(
+    "workflow_knowledge_bases",
+    metadata,
+    Column("organization_id", Uuid, nullable=False),
+    Column("owner_user_id", Uuid, nullable=False),
+    Column("workflow_id", Uuid, nullable=False),
+    Column("knowledge_base_id", Uuid, nullable=False),
+    _ts("created_at"),
+    PrimaryKeyConstraint("workflow_id", "knowledge_base_id"),
+    ForeignKeyConstraint(
+        ["organization_id", "owner_user_id", "workflow_id"],
+        ["workflows.organization_id", "workflows.owner_user_id", "workflows.id"],
+        ondelete="CASCADE",
+        name="fk_workflow_knowledge_bases_workflow",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "knowledge_base_id"],
+        ["knowledge_bases.organization_id", "knowledge_bases.id"],
+        ondelete="CASCADE",
+        name="fk_workflow_knowledge_bases_knowledge_base",
+    ),
+)
+
+# One launch. At work while it has a lease, waiting while it has a time limit and something
+# pending; `answers` and `pending` are null (SQL, never a JSON null) once it is over. An ended run
+# without `finished_at` was stopped while at work: its stream still has to tell what it used.
+# forge_app changes neither what was launched (steps, blocks, model, bases, maximum) nor whose it
+# is. The CHECK that keeps `citations` to references only is in the migration.
+workflow_runs = Table(
+    "workflow_runs",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    Column("workflow_id", Uuid, nullable=False),
+    Column("model_id", Text, nullable=False),
+    Column("steps", JSONB, nullable=False),
+    Column("blocks", ARRAY(Text), nullable=False),  # those of `steps`, for the journal
+    Column("knowledge_base_ids", ARRAY(Uuid), nullable=False),  # at the launch; no foreign key
+    Column("max_cost_micros", BigInteger, nullable=False),  # announced
+    Column("status", Text, nullable=False),
+    Column("ended_reason", Text),
+    Column("step_index", Integer, nullable=False),
+    Column("answers", JSONB(none_as_null=True)),
+    # Identifiers, and the text to approve if there is one: never a passage nor a note (FR-34).
+    Column("pending", JSONB(none_as_null=True)),
+    Column("citations", JSONB, nullable=False),  # references only
+    Column("spent_micros", BigInteger, nullable=False),  # by the segments that are over
+    Column("reservation_id", Uuid, nullable=False),  # the one in progress; no foreign key
+    Column("worked_seconds", Integer, nullable=False),  # the waits are not in it
+    Column("approvals", Integer, nullable=False),
+    Column("model_calls", Integer),  # these three: None if unknown
+    Column("input_tokens", BigInteger),
+    Column("output_tokens", BigInteger),
+    Column("limits", ARRAY(Text), nullable=False),
+    _ts("lease_expires_at", nullable=True),
+    _ts("deadline", nullable=True),
+    _ts("created_at"),
+    _ts("finished_at", nullable=True),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id", "workflow_id"],
+        ["workflows.organization_id", "workflows.owner_user_id", "workflows.id"],
+        ondelete="CASCADE",
+    ),
+    _steps(),
+    CheckConstraint(
+        f"cardinality(blocks) BETWEEN 2 AND 6 AND blocks <@ {_array(WORKFLOW_BLOCK_VALUES)}",
+        name="blocks",
+    ),
+    CheckConstraint(
+        "cardinality(knowledge_base_ids) BETWEEN 1 AND 10 "
+        "AND array_position(knowledge_base_ids, NULL) IS NULL",
+        name="knowledge_bases",
+    ),
+    CheckConstraint(_in("status", WORKFLOW_RUN_STATUS_VALUES), name="status"),
+    CheckConstraint(
+        f"ended_reason IS NULL OR (NOT {_ACTIVE} "
+        f"AND {_in('ended_reason', WORKFLOW_ENDED_REASON_VALUES)})",
+        name="ended_reason",
+    ),
+    CheckConstraint("(lease_expires_at IS NOT NULL) = (status = 'running')", name="lease"),
+    CheckConstraint("(deadline IS NOT NULL) = (status = 'waiting')", name="deadline"),
+    CheckConstraint(
+        "(pending IS NOT NULL) = (status = 'waiting') "
+        "AND (pending IS NULL OR jsonb_typeof(pending) = 'object')",
+        name="pending",
+    ),
+    CheckConstraint(
+        f"(answers IS NOT NULL) = ({_ACTIVE}) "
+        "AND (answers IS NULL OR jsonb_typeof(answers) = 'array')",
+        name="answers",
+    ),
+    CheckConstraint(f"finished_at IS NULL OR NOT {_ACTIVE}", name="finished"),
+    CheckConstraint("step_index BETWEEN 0 AND 5", name="step_index"),
+    CheckConstraint("spent_micros >= 0 AND max_cost_micros >= 0", name="costs"),
+    CheckConstraint(
+        "worked_seconds >= 0 AND approvals >= 0 "
+        "AND (model_calls IS NULL OR model_calls >= 0) "
+        "AND (input_tokens IS NULL OR input_tokens >= 0) "
+        "AND (output_tokens IS NULL OR output_tokens >= 0)",
+        name="counters",
+    ),
+    CheckConstraint(f"limits <@ {_array(WORKFLOW_LIMIT_VALUES)}", name="limits"),
+    # One run at work per person and organization (FR-14).
+    Index(
+        "uq_workflow_runs_running",
+        "organization_id",
+        "user_id",
+        unique=True,
+        postgresql_where=text("status = 'running'"),
+    ),
+    Index("ix_workflow_runs_deadline", "deadline", postgresql_where=text("status = 'waiting'")),
+    Index(
+        "ix_workflow_runs_organization_id_user_id_workflow_id",
+        "organization_id",
+        "user_id",
+        "workflow_id",
+    ),
 )
 
 # Checkpoints of `assistant` (AsyncPostgresSaver, langgraph-checkpoint-postgres 3.2.1): the

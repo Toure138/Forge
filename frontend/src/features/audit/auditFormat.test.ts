@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AuditAction, AuditDetailValue, AuditEvent } from '../../lib/api'
-import { type AuditEntry, detailLines, targetLabel } from './auditFormat'
+import { type AuditEntry, actorLabel, detailLines, targetLabel } from './auditFormat'
 
 const entry = (action: AuditAction, details: Record<string, AuditDetailValue>): AuditEntry => ({
   action,
@@ -247,6 +247,8 @@ describe('actions agent.*', () => {
 
     expect(targetLabel(event(AGENT_ID))).toBe('Agent 0a1b2c3d')
     expect(targetLabel(event('assistant'))).toBe('Agent assistant')
+    // Spec 018: a workflow by the start of its id, never by its name.
+    expect(targetLabel({ ...event(AGENT_ID), target_type: 'workflow' })).toBe('Workflow 0a1b2c3d')
   })
 })
 
@@ -292,5 +294,76 @@ describe('actions spending.*', () => {
       `Limite de dépense atteinte : ${label}`,
       'Motif : limite de dépense atteinte',
     ])
+  })
+})
+
+/** Spec 018 (FR-35, AC-24): a step by its number, a closed list of details, no text of anyone. */
+describe('actions workflow.*', () => {
+  it('modification : les champs changés, jamais leur valeur', () => {
+    const details = {
+      fields: 'name,steps,note',
+      step_count: 5,
+      knowledge_base_count: 2,
+      name: 'CANARI',
+      step_name: 'CANARI',
+    }
+    expect(detailLines(entry('workflow.updated', details))).toEqual([
+      'Champs modifiés : nom, étapes',
+      "Nombre d'étapes : 5",
+      'Nombre de bases : 2',
+    ])
+  })
+
+  it('exécution : tous les champs de FR-35', () => {
+    const details = {
+      run_id: 'run-1',
+      model_id: 'google_genai:gemini-3.8-flash',
+      provider: 'google_genai',
+      blocks: 'ask,search,write,approve,write,CANARI',
+      result: 'failed',
+      reason: 'model_unavailable',
+      failed_step: 4,
+      limits: 'cost,CANARI',
+      approvals: 1,
+      model_calls: 3,
+      input_tokens: 1200,
+      output_tokens: null,
+      cost_micros: 1_250_000,
+      question: 'CANARI',
+      answer: 'CANARI',
+      text: 'CANARI',
+    }
+    expect(detailLines(entry('workflow.run', details))).toEqual([
+      'Exécution : run-1',
+      'Modèle : google_genai:gemini-3.8-flash (Google)',
+      'Résultat : en échec',
+      'Blocs : Demander, Chercher, Rédiger, Faire valider, Rédiger',
+      // Counted from 0 by the server, from 1 on every screen.
+      'Étape en échec : 5',
+      'Validations accordées : 1',
+      'Limites atteintes : coût',
+      'Appels au modèle : 3',
+      'Tokens en entrée : 1200',
+      'Tokens en sortie : —',
+      'Coût : 1,25 $',
+      'Motif : modèle indisponible',
+    ])
+  })
+
+  it.each([
+    ['completed', 'terminée'],
+    ['empty', 'aucun document trouvé'],
+    ['refused', 'refusée à une validation'],
+    ['stopped', 'arrêtée'],
+    ['expired', 'validation expirée'],
+    ['interrupted', 'interrompue'],
+    ['not_launched', 'lancement refusé'],
+  ])('issue %s', (result, label) => {
+    expect(detailLines(entry('workflow.run', { result }))).toEqual([`Résultat : ${label}`])
+  })
+
+  it("une exécution expirée n'a pas d'auteur : la plateforme l'a terminée", () => {
+    const actor = { user_id: null, name: null }
+    expect(actorLabel({ action: 'workflow.run', actor })).toBe('Plateforme (contrôle automatique)')
   })
 })

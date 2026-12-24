@@ -1,9 +1,11 @@
-"""What one person may give to an analysis, now (spec 012; plan « Droits et Drive »; FR-7, FR-15,
-FR-17, FR-19).
+"""What one person may give to an analysis (spec 012; plan « Droits et Drive »; FR-7, FR-15, FR-17,
+FR-19) or to a run of a workflow (spec 018; FR-26, FR-28, FR-29, FR-32), now.
 
-`DocumentAccess` is bound to one person, one organization and the bases of a conversation. It only
-lists the documents, searches passages, reads one document and tells which passages may still be
-cited: no other capability reaches the parts of the Analyst (`app/agents/blocks/`). Each of them
+`DocumentAccess` is bound to one person, one organization and some bases: those of a conversation,
+fixed, or those of a workflow (`plugged_bases`), read again each time, so that a base unplugged
+takes effect at the next reading. It only lists the documents, searches passages, reads one document
+or passages known by their identifiers, and tells which ones may still be cited: no other capability
+reaches the parts of an agent (`app/agents/blocks/`). Each of them
 reads the memberships again in the SQL (`services/search.py`), so a right lost meanwhile takes
 effect at the next one, whatever the caller believes. A document out of reach, not indexed or
 never written gives the same nothing, without a reason.
@@ -23,15 +25,18 @@ import time
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
-from typing import Final
+from datetime import datetime
+from typing import Final, Protocol
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.auth.dependencies import Principal
 from app.core.authz import permissions_now
 from app.core.clock import Clock
 from app.core.config import Settings
+from app.db import tables
 from app.db.context import RequestDb, organization_transaction
 from app.ingestion.embedder import Embedder
 from app.services import drive_access, search
@@ -46,7 +51,42 @@ PREPARATION: Final = CheckBounds(files=200, seconds=20)  # the list and the sear
 READING: Final = CheckBounds(files=1, seconds=5)  # before each reading
 WRITING: Final = CheckBounds(files=20, seconds=10)  # before the writing, then after it
 
+# The bases to read, asked again in the transaction of each reading.
+BasesNow = Callable[[RequestDb], Awaitable[Sequence[UUID]]]
+
 _FilesToCheck = Callable[[RequestDb, DriveReader], Awaitable[list[str]]]
+
+
+class _ReadPassages[Found: Collection[UUID]](Protocol):
+    """Of the passages asked for, those found by one query on the bases `kb_ids`."""
+
+    async def __call__(
+        self,
+        db: RequestDb,
+        kb_ids: Sequence[UUID],
+        drive: DriveReader | None = None,
+        allowed_files: Collection[str] = (),
+    ) -> Found: ...
+
+
+def plugged_bases(workflow_id: UUID, launched: Collection[UUID]) -> BasesNow:
+    """The bases of a run of a workflow of the person who reads: of those of its launch, the ones
+    still plugged into the workflow now (FR-32); none once it is deleted. That the person may still
+    read them is a filter of each reading."""
+
+    async def now(db: RequestDb) -> list[UUID]:
+        p = tables.workflow_knowledge_bases
+        statement = (
+            select(p.c.knowledge_base_id)
+            .where(p.c.organization_id == db.organization_id)
+            .where(p.c.owner_user_id == db.user_id)
+            .where(p.c.workflow_id == workflow_id)
+            .where(p.c.knowledge_base_id.in_(list(launched)))
+            .order_by(p.c.knowledge_base_id)
+        )
+        return list((await db.connection.execute(statement)).scalars())
+
+    return now
 
 
 @dataclass(frozen=True)
@@ -57,16 +97,26 @@ class Listing:
     incomplete: bool
 
 
+@dataclass(frozen=True)
+class PlannedReading:
+    """A document to read, by identifier, with its share and its length in characters."""
+
+    document_id: UUID
+    knowledge_base_id: UUID
+    planned_characters: int
+    total_characters: int
+
+
 class DocumentAccess:
-    """One instance per preparation or analysis: its lists and searches share the bounds of one
-    preparation."""
+    """One instance per preparation, analysis or segment of a workflow: its lists and searches
+    share the bounds of one preparation. `kb_ids`: a fixed list, or `plugged_bases`."""
 
     def __init__(
         self,
         engine: AsyncEngine,
         principal: Principal,
         organization_id: UUID,
-        kb_ids: Sequence[UUID],
+        kb_ids: Sequence[UUID] | BasesNow,
         *,
         drive: DriveConnections | None,
         embedder: Embedder,
@@ -76,7 +126,7 @@ class DocumentAccess:
         self._engine = engine
         self._principal = principal
         self._organization_id = organization_id
-        self._kb_ids = tuple(kb_ids)
+        self._kb_ids = kb_ids if callable(kb_ids) else tuple(kb_ids)
         self._drive = drive
         self._embedder = embedder
         self._settings = settings
@@ -94,14 +144,28 @@ class DocumentAccess:
             user_id=self._principal.user_id,
         )
 
-    async def list_documents(self, document_ids: Collection[UUID] | None = None) -> Listing:
-        """The first documents by name, `MAX_LISTED_DOCUMENTS` at most; only those of
-        `document_ids` when given."""
-        user_id, limit = self._principal.user_id, MAX_LISTED_DOCUMENTS + 1  # are there others?
+    async def list_documents(
+        self,
+        document_ids: Collection[UUID] | None = None,
+        *,
+        added_since: datetime | None = None,
+        limit: int | None = None,
+    ) -> Listing:
+        """The first documents by name, `limit` at most (by default, and never more than,
+        `MAX_LISTED_DOCUMENTS`); only those of `document_ids` when given. With `added_since`: only
+        those added to their base since then, the last added first."""
+        user_id = self._principal.user_id
+        most = MAX_LISTED_DOCUMENTS if limit is None else min(limit, MAX_LISTED_DOCUMENTS)
 
         async def files(db: RequestDb, reader: DriveReader) -> list[str]:
             return await search.files_to_list(
-                db, user_id, self._kb_ids, limit, document_ids=document_ids, drive=reader
+                db,
+                user_id,
+                await self._bases(db),
+                most + 1,  # are there others?
+                document_ids=document_ids,
+                added_since=added_since,
+                drive=reader,
             )
 
         reader, allowed = await self._allowed(await self._prepare(), PREPARATION, files)
@@ -109,32 +173,38 @@ class DocumentAccess:
             found = await search.list_documents(
                 db,
                 user_id,
-                self._kb_ids,
-                limit,
+                await self._bases(db),
+                most + 1,
                 document_ids=document_ids,
+                added_since=added_since,
                 drive=reader,
                 allowed_files=allowed,
             )
-        return Listing(found[:MAX_LISTED_DOCUMENTS], len(found) > MAX_LISTED_DOCUMENTS)
+        return Listing(found[:most], len(found) > most)
 
     async def search(self, text: str, k: int) -> list[Passage]:
-        """The `k` most relevant passages for `text`, as for a question to `rag`."""
+        """The `k` most relevant passages for `text`, as for a question to `rag`: from either
+        ranking, so more than `search.CHANNEL_DEPTH` may be asked."""
         vector = await self.vector_of(text)
+        scope = await self._prepare()
         retrieval = await drive_access.passages_in(
             self._engine,
             self._principal,
             self._organization_id,
-            self._kb_ids,
+            await self._bases_now(),
             vector,
             self._embedder.model_id,
             k,
             question=text,
-            scope=await self._prepare(),
+            scope=scope,
             settings=self._settings,
             clock=self._clock,
             bounds=PREPARATION,
         )
-        return retrieval.passages
+        if not callable(self._kb_ids):
+            return retrieval.passages
+        plugged = await self._bases_now()  # again: Google took its time
+        return [p for p in retrieval.passages if p.knowledge_base_id in plugged]
 
     async def read(
         self, document_id: UUID, *, max_characters: int, near: Sequence[float] | None = None
@@ -149,7 +219,7 @@ class DocumentAccess:
                 return await search.read_document(
                     db,
                     self._principal.user_id,
-                    self._kb_ids,
+                    await self._bases(db),
                     document_id,
                     max_characters=max_characters,
                     near=None if near is None else (near, self._embedder.model_id),
@@ -159,7 +229,11 @@ class DocumentAccess:
 
         async def files(db: RequestDb, reader: DriveReader) -> list[str]:
             return await search.files_of(
-                db, self._principal.user_id, document_id=document_id, drive=reader
+                db,
+                self._principal.user_id,
+                document_id=document_id,
+                kb_ids=await self._bases(db),
+                drive=reader,
             )
 
         uploaded = await readable()
@@ -175,23 +249,82 @@ class DocumentAccess:
     ) -> set[UUID]:
         """Of `chunk_ids`, the passages this person may still read. `bounds` of the live checks:
         those of the writing, unless told otherwise (`READING`, before a part of a document)."""
-        bounds = bounds or WRITING
-        user_id = self._principal.user_id
+
+        async def citable(
+            db: RequestDb,
+            kb_ids: Sequence[UUID],
+            drive: DriveReader | None = None,
+            allowed_files: Collection[str] = (),
+        ) -> set[UUID]:
+            return await search.still_citable(
+                db,
+                self._principal.user_id,
+                chunk_ids,
+                kb_ids=kb_ids,
+                drive=drive,
+                allowed_files=allowed_files,
+            )
+
+        return await self._checked(chunk_ids, bounds or WRITING, citable)
+
+    async def passages(
+        self, chunk_ids: Sequence[UUID], *, bounds: CheckBounds | None = None
+    ) -> list[Passage]:
+        """Of `chunk_ids`, the passages this person may still read, with their texts, in the order
+        given: to write again from known sources, or to show one (FR-28). One that is missing is
+        out of reach now, for whatever reason, or Google did not say. `bounds` as above."""
+
+        async def readable(
+            db: RequestDb,
+            kb_ids: Sequence[UUID],
+            drive: DriveReader | None = None,
+            allowed_files: Collection[str] = (),
+        ) -> dict[UUID, Passage]:
+            return await search.passages_by_id(
+                db,
+                self._principal.user_id,
+                kb_ids,
+                chunk_ids,
+                drive=drive,
+                allowed_files=allowed_files,
+            )
+
+        return list((await self._checked(chunk_ids, bounds or WRITING, readable)).values())
+
+    async def _checked[Found: Collection[UUID]](
+        self, chunk_ids: Sequence[UUID], bounds: CheckBounds, read: _ReadPassages[Found]
+    ) -> Found:
+        """What `read` finds of `chunk_ids`. Google is asked only when some of them are not in an
+        uploaded document that this person may read."""
 
         async def files(db: RequestDb, reader: DriveReader) -> list[str]:
-            return await search.files_of(db, user_id, chunk_ids=chunk_ids, drive=reader)
+            return await search.files_of(
+                db,
+                self._principal.user_id,
+                chunk_ids=chunk_ids,
+                kb_ids=await self._bases(db),
+                drive=reader,
+            )
 
         async with self._transaction() as db:
-            uploaded = await search.still_citable(db, user_id, chunk_ids)
-        if uploaded.issuperset(chunk_ids):
+            uploaded = await read(db, await self._bases(db))
+        if all(chunk_id in uploaded for chunk_id in chunk_ids):
             return uploaded
         reader, allowed = await self._allowed(
             await self._scope(bounds, CheckBudget()), bounds, files
         )
         async with self._transaction() as db:  # all of them again: Google took its time
-            return await search.still_citable(
-                db, user_id, chunk_ids, drive=reader, allowed_files=allowed
-            )
+            return await read(db, await self._bases(db), reader, allowed)
+
+    async def _bases(self, db: RequestDb) -> Sequence[UUID]:
+        """The bases to read now, in the transaction of the reading."""
+        return await self._kb_ids(db) if callable(self._kb_ids) else self._kb_ids
+
+    async def _bases_now(self) -> Sequence[UUID]:
+        if not callable(self._kb_ids):
+            return self._kb_ids
+        async with self._transaction() as db:
+            return await self._bases(db)
 
     def _transaction(self) -> AbstractAsyncContextManager[RequestDb]:
         return organization_transaction(self._engine, self._principal, self._organization_id)
@@ -209,6 +342,7 @@ class DocumentAccess:
         token is part of the time of the checks: Google may be asked for it."""
         async with self._transaction() as db:
             permissions = await permissions_now(db, self._organization_id, self._principal.user_id)
+            kb_ids = await self._bases(db)
         began = time.monotonic()
         try:
             async with asyncio.timeout(bounds.seconds):
@@ -216,7 +350,7 @@ class DocumentAccess:
                     self._engine,
                     self._principal,
                     self._organization_id,
-                    self._kb_ids,
+                    kb_ids,
                     drive=self._drive,
                     permitted="drive:connect" in permissions,
                 )

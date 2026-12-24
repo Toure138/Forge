@@ -45,8 +45,8 @@ from app.core.errors import ApiError
 from app.core.llm import ModelEntry, bounded, input_bytes, reserved_micros
 from app.schemas.analyses import AnalysisProgress
 from app.services import analyses
-from app.services.analyses import Analysis, NewPlan, PlannedReading
-from app.services.document_access import DocumentAccess
+from app.services.analyses import Analysis, NewPlan
+from app.services.document_access import DocumentAccess, PlannedReading
 from tests.agents.bench import CLAUDE, GEMINI, MAX_TOKENS, Bench, model_of, noted, planned, sent
 from tests.factories import IndexedDocument
 from tests.fakes.catalog import TEST_CATALOG

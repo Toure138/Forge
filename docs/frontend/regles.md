@@ -24,6 +24,15 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 - **Focus** : `useArrival` le donne au titre du plan, puis à celui du résultat. Pendant un envoi, un bouton prend `aria-disabled`, pas `disabled`, pour ne pas perdre le focus.
 - **Tests** : données communes dans `src/test/analysis.ts`. Un test qui affiche l'Analyste simule aussi `GET /api/agents/analyst/models`.
 
+## Workflows (spec 018)
+- **Le serveur décide** : `workflowDraft.ts` contrôle les mêmes règles avant l'envoi, seulement pour placer l'erreur à son étape. Un refus ne fait jamais perdre une saisie ni une réponse.
+- **Lancement** : l'accord porte sur l'empreinte affichée. Après `launch_changed`, le nouvel écran remplace l'ancien et chaque réponse suit sa question. Rien ne se lance pendant le recalcul du coût.
+- **Exécution** (`useWorkflowRun`) : états `opening`, `unreachable`, `working`, `waiting`, `finished`, `over`, `failed`. Un refus d'accord laisse l'exécution en attente, sauf si le serveur dit qu'elle n'attend plus. On n'approuve que ce qui est affiché.
+- **Quitter** : `useLeaveGuard(actif, 'run')` pendant qu'une étape travaille, car quitter l'arrête ; `'unsaved'` pour une saisie. Une exécution en attente ne bloque pas.
+- **Résultat** : il n'existe que dans la page, et l'écran le dit. « Copier sans les numéros » ne retire que les marqueurs des sources connues.
+- **Boutons** : `MAIN_BUTTON` pour créer et enregistrer, `DARK_BUTTON` pour une décision (lancer, approuver) ; une seule action principale par écran.
+- **Tests** : données communes dans `src/test/workflowRun.ts`.
+
 ## Style (spec 009, P7)
 - **Couleurs** : seulement les variables de `src/index.css` (`bg-page`, `text-ink`, `text-muted`, `border-line`, `border-edge`, `bg-control`, `text-warn`, `text-danger`, `bg-brand`…). Aucune couleur en dur dans un écran au nouveau style. Chaque variable porte sa valeur claire et sa valeur sombre (`light-dark()`) : pas de préfixe `dark:`.
 - **Couleurs à deux valeurs** : elles restent dans `@theme inline` et s'emploient par une classe ou `@apply`, jamais par `var(--color-…)`. Sinon, `theme-light` et `theme-dark` marchent avec `pnpm dev` mais plus dans la version construite (menu illisible). Aucun test ne le voit : après une modification de `index.css`, regarde aussi la version de `pnpm build`, dans les deux thèmes.

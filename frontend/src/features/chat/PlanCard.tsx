@@ -4,6 +4,7 @@ import { PLAN_LIMIT_MESSAGES } from '../../lib/errors'
 import { formatTime } from '../../lib/format'
 import { DOCUMENTS_SENTENCES, formatSpending, modelRefLabel } from '../../lib/models'
 import { BUTTON, DARK_BUTTON } from '../agents/styles'
+import { DocumentChoice } from './DocumentChoice'
 import { type Refusal, useRefusalMessage } from './refusal'
 import { useArrival } from './useArrival'
 
@@ -66,11 +67,13 @@ export function PlanCard({ plan, busy, refusal, onApprove, onRefuse }: Props) {
         <legend className="font-semibold">Documents à lire</legend>
         <ul className="mt-2 border-t border-line">
           {plan.documents.map((document) => (
-            <DocumentRow
+            <DocumentChoice
               key={document.document_id}
-              document={document}
+              name={document.name}
+              note={kept.includes(document) ? pagesOf(document) : 'ne sera pas lu'}
+              warn={kept.includes(document) && document.partial}
               kept={kept.includes(document)}
-              onToggle={toggle}
+              onToggle={(keep) => toggle(document.document_id, keep)}
             />
           ))}
         </ul>
@@ -135,38 +138,6 @@ export function PlanCard({ plan, busy, refusal, onApprove, onRefuse }: Props) {
         </button>
       </div>
     </section>
-  )
-}
-
-function DocumentRow({
-  document,
-  kept,
-  onToggle,
-}: {
-  document: PlannedDocument
-  kept: boolean
-  onToggle: (id: string, keep: boolean) => void
-}) {
-  const partial = kept && document.partial
-  return (
-    <li className="border-b border-line">
-      <label className="flex min-h-13 cursor-pointer items-center gap-3 py-2 has-disabled:cursor-default">
-        <input
-          type="checkbox"
-          className="size-5 shrink-0 accent-brand"
-          checked={kept}
-          onChange={(e) => onToggle(document.document_id, e.target.checked)}
-        />
-        <span className="min-w-0 leading-snug">
-          <span className={`wrap-anywhere ${kept ? '' : 'text-muted line-through'}`}>
-            {document.name}
-          </span>{' '}
-          <span className={`block text-sm ${partial ? 'text-warn' : 'text-muted'}`}>
-            {kept ? pagesOf(document) : 'ne sera pas lu'}
-          </span>
-        </span>
-      </label>
-    </li>
   )
 }
 

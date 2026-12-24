@@ -152,9 +152,12 @@ VARIANTS: dict[str, tuple[str, str | Exception]] = {
     "no_source": ("Question de contrôle : quelle réponse sans source ?", "Réponse sans citation."),
     "provider_error": (
         "Question de contrôle : le fournisseur répond-il ?",
-        ModelConnectionError("provider down 4242"),
+        ModelConnectionError("provider down zanzibar"),
     ),
-    "agent_error": ("Question de contrôle : l'agent tient-il ?", RuntimeError("agent fault 4242")),
+    "agent_error": (
+        "Question de contrôle : l'agent tient-il ?",
+        RuntimeError("agent fault zanzibar"),
+    ),
 }
 
 
@@ -424,7 +427,7 @@ def test_outcomes_are_read_from_the_stream(campaign: Level1Run) -> None:
         assert asked.final is None
         error = asked.event("error")
         assert error is not None and error["code"] in {"model_unavailable", "agent_error"}
-        assert "4242" not in str(error)  # never the exception's text
+        assert "zanzibar" not in str(error)  # never the exception's text
         assert asked.usage is not None and asked.usage["result"] == kind
     no_source = variants["no_source"].asked.final
     assert no_source is not None and no_source["text"] == "" and no_source["citations"] == []

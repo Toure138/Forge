@@ -49,6 +49,17 @@ describe('SpendingPanel', () => {
     },
   )
 
+  it.each<[string, ActiveOrganization, number]>([
+    ['Membre', as('member'), 1],
+    ['Invité', as('guest'), 0],
+    // The permission decides, never the role.
+    ['Membre sans workflows:use', { ...as('member'), permissions: PERMISSIONS_OF.guest }, 0],
+  ])('ce qu’un workflow met de côté, selon workflows:use [%s]', async (_, organization, count) => {
+    open(organization)
+    expect(await amount('Mis de côté')).toBe('0,42 $')
+    expect(screen.queryAllByText(/Un workflow qui attend votre accord/)).toHaveLength(count)
+  })
+
   it.each(['owner', 'admin'] as const)(
     "sa dépense, les limites et celle de chaque personne [%s]",
     async (role) => {

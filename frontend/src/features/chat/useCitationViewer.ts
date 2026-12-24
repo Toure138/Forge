@@ -7,7 +7,13 @@ import {
   useRef,
   useState,
 } from 'react'
-import { ApiError, type CitationView, downloadOriginal, openCitation } from '../../lib/api'
+import {
+  ApiError,
+  type CitationView,
+  downloadOriginal,
+  openCitation,
+  openWorkflowSource,
+} from '../../lib/api'
 
 /** The citation shown under the list, one at a time. */
 export type OpenedCitation =
@@ -49,17 +55,34 @@ function codeOf(error: unknown): string {
   return error instanceof ApiError ? error.code : 'unknown'
 }
 
-/**
- * The citations of one stored answer (`messageId`) of the conversation `conversationId`: opening
- * citation n always calls `GET …/citations/{n}`, never a cache (FR-49), so a document deleted or
- * an access removed since the answer shows as such, without any text. A late answer of an older
- * opening is dropped. T085: opened from a marker, the citation takes the focus (its title);
- * closed, it gives the focus back to what opened it.
- */
+/** The citations of one stored answer (`messageId`) of the conversation `conversationId`. */
 export function useCitationViewer(
   orgId: string,
   conversationId: string,
   messageId: string,
+): CitationViewer {
+  const read = useCallback(
+    (n: number) => openCitation(orgId, conversationId, messageId, n),
+    [orgId, conversationId, messageId],
+  )
+  return useSourceViewer(messageId, read)
+}
+
+/** The sources of the text of a run (spec 018): the one that waits, or its result. */
+export function useRunSourceViewer(orgId: string, runId: string): CitationViewer {
+  const read = useCallback((n: number) => openWorkflowSource(orgId, runId, n), [orgId, runId])
+  return useSourceViewer(runId, read)
+}
+
+/**
+ * Opening source n always asks the server (`read`), never a cache (FR-49), so a document deleted or
+ * an access removed since the answer shows as such, without any text. A late answer of an older
+ * opening is dropped. T085: opened from a marker, the citation takes the focus (its title);
+ * closed, it gives the focus back to what opened it.
+ */
+function useSourceViewer(
+  messageId: string,
+  read: (n: number) => Promise<CitationView>,
 ): CitationViewer {
   const [opened, setOpened] = useState<OpenedCitation | null>(null)
   const latest = useRef(0)
@@ -89,7 +112,7 @@ export function useCitationViewer(
       if (origin?.moveFocus === true) setFocusRequest((count) => count + 1)
       setAnswerId?.(messageId)
       setOpened({ n, status: 'loading' })
-      openCitation(orgId, conversationId, messageId, n).then(
+      read(n).then(
         (view) => {
           if (latest.current === request) setOpened({ n, status: 'ready', view })
         },
@@ -98,7 +121,7 @@ export function useCitationViewer(
         },
       )
     },
-    [orgId, conversationId, messageId, setAnswerId],
+    [read, messageId, setAnswerId],
   )
 
   const close = useCallback(() => {

@@ -32,3 +32,13 @@ Il faut donc séparer deux choses que le rôle Lecteur réunissait : pouvoir êt
 - L'ouverture d'une citation passe de `agents:use` à `configured_agents:use`, que tous les rôles possèdent. L'appartenance de la conversation reste contrôlée.
 - Les règles FR-6 et FR-65 de la spec 004 sont modifiées : un Invité peut être Lecteur d'une base, et rien de plus.
 - Donner plus tard un accès complet à un Invité demandera de changer son rôle dans l'organisation, pas dans la base.
+
+## Amendement du 2026-12-24 — accepté par l'utilisateur
+
+Demandé par la [spec 018](../../specs/018-premiers-workflows/spec.md) (FR-3, FR-4, FR-31).
+
+Le point 4 dit que seule la rédaction de la réponse reçoit les instructions. Dans un **workflow**, l'étape Lire et chaque étape Rédiger reçoivent les consignes de l'utilisateur, le nom de l'étape et les réponses données au lancement.
+
+La règle de sécurité ne change pas : ces textes restent une donnée non fiable, échappée dans une zone délimitée du message utilisateur, jamais dans le message système. Ils ne changent ni les étapes, ni les bases, ni les droits, ni le modèle, ni les limites, ni une validation, ni la vérification des sources. Chercher n'appelle aucun modèle et ne reçoit pas ces consignes, seulement un texte à chercher.
+
+Rien ne change pour les agents configurés de la 009.

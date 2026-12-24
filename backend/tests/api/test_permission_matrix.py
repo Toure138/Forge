@@ -1,8 +1,8 @@
 """AC-27 (FR-23), spec 003 AC-12 (FR-13), spec 004 AC-6 (FR-65), spec 006 AC-56 (FR-55), spec 009
-(FR-1) and spec 013 (AC-1): every cell of the role matrix, through the API.
+(FR-1), spec 013 (AC-1) and spec 018 (FR-1): every cell of the role matrix, through the API.
 
 The matrix is the specs' tables (spec 001 FR-23, extended by spec 003 FR-13, spec 004 FR-65, spec
-006 FR-55 and the plans of specs 009 and 013), copied AS IS below (not computed from
+006 FR-55, the plans of specs 009 and 013, spec 018 FR-1), copied AS IS below (not computed from
 `app/core/authz.py`): each row is tried by one or more API actions, by a user holding each role.
 ✅ → 2xx, ❌ → 403
 `permission_denied`; on a knowledge base the actor is not a member of (spec 004), ❌ is the refusal
@@ -13,7 +13,7 @@ organization (FR-4), 403 `not_a_knowledge_base_member` for an Owner or an Admin 
 The world is rebuilt for each case (empty database, then one organization with the acting user, one
 target of each role, one pending invitation of each role, and three knowledge bases owned by the
 target Owner: « Mine », where the actor is a reader, « Other » and « Secret », confidential, where
-the actor is not a member), so no case depends on another. To keep the suite fast (200 cases),
+the actor is not a member), so no case depends on another. To keep the suite fast (208 cases),
 the cases share ONE application, started once for the module, and each world is written in a single
 transaction by `build_case` (local to this file): only the acting user gets a session, and the
 browser switches to it.
@@ -97,6 +97,13 @@ SPENDING_013 = """
   | Voir la dépense de chaque personne, changer les limites | ✅ | ✅ | ❌ | ❌ |
 """
 
+# specs/018-premiers-workflows/spec.md, FR-1 (row added to the matrix).
+WORKFLOWS_018 = """
+  | Action | Propriétaire | Admin | Membre | Invité |
+  |---|:-:|:-:|:-:|:-:|
+  | Créer un workflow, voir et lancer les siens | ✅ | ✅ | ✅ | ❌ |
+"""
+
 ROLES = ("owner", "admin", "member", "guest")  # the table's columns, in order
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
 KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
@@ -127,6 +134,7 @@ MATRIX = (
     | parse_matrix(FR_55_DRIVE)
     | parse_matrix(AGENTS_009)
     | parse_matrix(SPENDING_013)
+    | parse_matrix(WORKFLOWS_018)
 )
 
 
@@ -347,6 +355,21 @@ ACTIONS: dict[str, dict[str, Action]] = {
             json={"limit_usd": 5},
         ),
     },
+    # spec 018 (the workflow of someone else: `test_workflow_rights.py`)
+    "Créer un workflow, voir et lancer les siens": {
+        "list_workflows": lambda c, _: c.get("/api/workflows"),
+        "create_workflow": lambda c, case: c.post(
+            "/api/workflows",
+            json={
+                "name": "Nouveautés",
+                "knowledge_base_ids": [str(case.bases["mine"])],
+                "steps": [
+                    {"block": "search", "name": "Chercher", "mode": "recent", "max_documents": 5},
+                    {"block": "write", "name": "Résumer", "instructions": "Résumez."},
+                ],
+            },
+        ),
+    },
 }
 
 # Spec 004: the actions on a knowledge base the actor is not a member of, refused with the answer
@@ -385,10 +408,10 @@ CASES = [
 def test_every_row_of_the_matrix_is_tried() -> None:
     assert list(ACTIONS) == list(MATRIX)
     # 9 rows of spec 001, 3 of spec 003, 6 of spec 004, 1 of spec 006, 3 of spec 009,
-    # 2 of spec 013
-    assert len(MATRIX) == 24
+    # 2 of spec 013, 1 of spec 018
+    assert len(MATRIX) == 25
     assert all(ACTIONS[label] for label in MATRIX)
-    assert len(CASES) == len(set(CASES)) == 200  # 50 actions, 4 roles
+    assert len(CASES) == len(set(CASES)) == 208  # 52 actions, 4 roles
     assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE
 
 

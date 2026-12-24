@@ -252,7 +252,7 @@ def test_not_allowed_model_refused_before_stream(world: World, mode: str) -> Non
     models = FakeModels(default=["Jamais"])
     carole = world.client_as(world.carole, world.acme, models=models)
 
-    response = run(carole, "Mon secret 4242", mode=mode, model_id=OPENAI)
+    response = run(carole, "Mon secret zanzibar", mode=mode, model_id=OPENAI)
 
     assert_refused_before_anything(response, 403, "model_not_allowed", models)
     assert response.json() == MODEL_NOT_ALLOWED
@@ -271,7 +271,7 @@ def test_not_allowed_model_refused_before_stream(world: World, mode: str) -> Non
         "result": "refused",
         "reason": "model_not_allowed",
     }
-    assert "4242" not in str(last)
+    assert "zanzibar" not in str(last)
 
 
 def test_model_without_tools_refused_when_requested(world: World) -> None:

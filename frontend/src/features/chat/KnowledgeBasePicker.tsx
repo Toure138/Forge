@@ -13,16 +13,19 @@ interface Props {
   selected: readonly string[]
   onChange: (ids: string[]) => void
   disabled?: boolean
-  /** The bases of a conversation (default), or those plugged into an agent (spec 009). */
+  /**
+   * The bases of a conversation (default), or those plugged into an agent (spec 009) or a workflow
+   * (spec 018).
+   */
   purpose?: Purpose
   /**
-   * Bases already plugged into the agent that I can no longer read (spec 009, FR-19): never named,
+   * Bases already plugged into it that I can no longer read (spec 009, FR-19): never named,
    * they can only be unplugged.
    */
   unreadable?: readonly string[]
 }
 
-type Purpose = 'conversation' | 'agent'
+type Purpose = 'conversation' | 'agent' | 'workflow'
 
 interface Wording {
   legend: string
@@ -34,6 +37,15 @@ interface Wording {
   /** The level of a base, beside its name or under it. */
   level: (label: string) => string
   levelClass: string
+  /** Under a base that I can no longer read. */
+  unreadable: string
+}
+
+const ROWS = {
+  list: '',
+  item: 'grid min-h-15 cursor-pointer grid-cols-[auto_1fr] items-center gap-x-3 border-b border-line py-2 has-disabled:cursor-default has-disabled:opacity-60 [&>input]:row-span-2 [&>input]:size-5',
+  level: (label: string) => `Niveau ${label.toLowerCase()}`,
+  levelClass: 'text-sm text-muted',
 }
 
 const WORDING: Readonly<Record<Purpose, Wording>> = {
@@ -45,20 +57,23 @@ const WORDING: Readonly<Record<Purpose, Wording>> = {
     item: 'flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border border-line px-3 py-2 text-[0.9375rem] leading-snug has-checked:border-edge has-checked:bg-control has-disabled:cursor-default has-disabled:opacity-60',
     level: (label) => `(${label})`,
     levelClass: 'text-muted',
+    unreadable: '',
   },
   agent: {
     legend: 'Bases interrogées',
     full: `${MAX_CONVERSATION_KNOWLEDGE_BASES} bases au plus par agent.`,
     chosen: null,
-    list: '',
-    item: 'grid min-h-15 cursor-pointer grid-cols-[auto_1fr] items-center gap-x-3 border-b border-line py-2 has-disabled:cursor-default has-disabled:opacity-60 [&>input]:row-span-2 [&>input]:size-5',
-    level: (label) => `Niveau ${label.toLowerCase()}`,
-    levelClass: 'text-sm text-muted',
+    ...ROWS,
+    unreadable: "Vous n'y avez plus accès. Elle sert encore aux personnes qui peuvent la lire.",
+  },
+  workflow: {
+    legend: 'Bases où chercher',
+    full: `${MAX_CONVERSATION_KNOWLEDGE_BASES} bases au plus par workflow.`,
+    chosen: null,
+    ...ROWS,
+    unreadable: "Vous n'y avez plus accès : rien n'y sera cherché. Décochez-la pour la débrancher.",
   },
 }
-
-const UNREADABLE_NOTE =
-  "Vous n'y avez plus accès. Elle sert encore aux personnes qui peuvent la lire."
 
 const NO_BASE =
   "Vous n'êtes membre d'aucune base de connaissances. Créez-en une ou demandez à y être ajouté."
@@ -67,7 +82,7 @@ const NO_BASE =
  * Choice of the bases of a new conversation with the RAG agent (FR-46, FR-70, AC-84), before its
  * first message: one native check box per base I can read, from 1 to 10. Only my bases are
  * offered, never the administration list of every base. The names are plain text.
- * `purpose="agent"`: the bases of a configured agent (spec 009), in its form.
+ * Another `purpose`: the bases of a configured agent (spec 009) or of a workflow, in its form.
  */
 export function KnowledgeBasePicker({
   state,
@@ -138,7 +153,7 @@ export function KnowledgeBasePicker({
                 onChange={(e) => toggle(id, e.target.checked)}
               />
               <span>Base non accessible{unreadable.length > 1 && ` (${i + 1})`}</span>{' '}
-              <span className={wording.levelClass}>{UNREADABLE_NOTE}</span>
+              <span className={wording.levelClass}>{wording.unreadable}</span>
             </label>
           </li>
         ))}

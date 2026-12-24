@@ -52,7 +52,8 @@ with closed fields; never a fallback on one ranking, never the message of Postgr
 Spec 012 (plan « Droits et Drive »): `list_documents` and `read_document` give the Analyst whole
 documents under the same filters, in the bases asked for: a document is the sequence of its
 passages. `files_to_list` and `files_of` say which Drive files to check live before them. Called
-through `services/document_access.py` only.
+through `services/document_access.py` only. Spec 018: so do the workflows, which also list the last
+documents added, and read passages again by their identifiers (`passages_by_id`).
 
 T040: `embed_question` turns a question into a vector through the application's embedder (the
 client of the embedding service, P20), in a worker thread, within
@@ -561,10 +562,12 @@ async def still_citable(
     user_id: UUID,
     chunk_ids: Sequence[UUID],
     *,
+    kb_ids: Sequence[UUID] | None = None,
     drive: DriveReader | None = None,
     allowed_files: Collection[str] = (),
 ) -> set[UUID]:
-    """Of `chunk_ids`, those still citable by `user_id` now (module docstring), in one query."""
+    """Of `chunk_ids`, those still citable by `user_id` now (module docstring), in one query; only
+    those of the bases `kb_ids` when given."""
     if not chunk_ids:
         return set()
     c = tables.chunks
@@ -574,7 +577,35 @@ async def still_citable(
         .where(c.c.id.in_(list(chunk_ids)))
         .where(_of_files(allowed_files))
     )
+    if kb_ids is not None:
+        statement = statement.where(c.c.knowledge_base_id.in_(list(kb_ids)))
     return set((await db.connection.execute(statement)).scalars().all())
+
+
+async def passages_by_id(
+    db: RequestDb,
+    user_id: UUID,
+    kb_ids: Sequence[UUID],
+    chunk_ids: Sequence[UUID],
+    *,
+    drive: DriveReader | None = None,
+    allowed_files: Collection[str] = (),
+) -> dict[UUID, Passage]:
+    """Spec 018 (FR-26, FR-28): of `chunk_ids`, the passages that `user_id` may read now in the
+    bases `kb_ids`, with their texts, in the order given. The same filters as `still_citable`: one
+    out of reach is absent, whatever the reason. Nothing was searched: their score is 0."""
+    if not kb_ids or not chunk_ids:
+        return {}
+    c = tables.chunks
+    statement = (
+        _citable_chunks(_organization(db), user_id, drive)
+        .add_columns(*_passage_columns(), literal(0.0).label("score"))
+        .where(c.c.knowledge_base_id.in_(list(kb_ids)))
+        .where(c.c.id.in_(list(chunk_ids)))
+        .where(_of_files(allowed_files))
+    )
+    found = {row.id: _passage(row) for row in await _rows(db, user_id, statement)}
+    return {chunk_id: found[chunk_id] for chunk_id in chunk_ids if chunk_id in found}
 
 
 @dataclass(frozen=True)
@@ -609,6 +640,13 @@ def _readable_documents(
     )
 
 
+def _list_order(added_since: datetime | None) -> tuple[ColumnElement[Any], ...]:
+    """The order of a list: by name, or the last added first when it is limited to a period."""
+    d = tables.documents
+    by_name = (d.c.name_key, d.c.id)
+    return by_name if added_since is None else (d.c.created_at.desc(), *by_name)
+
+
 async def list_documents(
     db: RequestDb,
     user_id: UUID,
@@ -616,11 +654,13 @@ async def list_documents(
     limit: int,
     *,
     document_ids: Collection[UUID] | None = None,
+    added_since: datetime | None = None,
     drive: DriveReader | None = None,
     allowed_files: Collection[str] = (),
 ) -> list[ListedDocument]:
     """Spec 012: the `limit` first documents, by name, that `user_id` may read now in the bases
-    `kb_ids`; only those of `document_ids` when given. Of the Drive documents, those of
+    `kb_ids`; only those of `document_ids` when given. With `added_since` (spec 018), only those
+    added to their base since then, the last added first. Of the Drive documents, those of
     `allowed_files` only, as for `still_citable`."""
     if not kb_ids:
         return []
@@ -638,11 +678,13 @@ async def list_documents(
         _readable_documents(organization_id, user_id, kb_ids, drive)
         .add_columns(d.c.id, d.c.knowledge_base_id, d.c.name, characters.label("characters"))
         .where(_of_files(allowed_files))
-        .order_by(d.c.name_key, d.c.id)
+        .order_by(*_list_order(added_since))
         .limit(limit)
     )
     if document_ids is not None:
         statement = statement.where(d.c.id.in_(list(document_ids)))
+    if added_since is not None:
+        statement = statement.where(d.c.created_at >= added_since)
     rows = await _rows(db, user_id, statement)
     return [
         ListedDocument(row.id, row.knowledge_base_id, row.name, int(row.characters)) for row in rows
@@ -656,6 +698,7 @@ async def files_to_list(
     limit: int,
     *,
     document_ids: Collection[UUID] | None = None,
+    added_since: datetime | None = None,
     drive: DriveReader,
 ) -> list[str]:
     """Spec 012: the Drive files, in the order of `list_documents`, that could be among its
@@ -664,15 +707,17 @@ async def files_to_list(
     if not kb_ids:
         return []
     d, i = tables.documents, tables.drive_items
-    by_name = (d.c.name_key, d.c.id)
+    order = _list_order(added_since)
     uploaded = d.c.drive_item_id.is_(None)
     placed = _readable_documents(_organization(db), user_id, kb_ids, drive).add_columns(
         i.c.file_id,
-        func.row_number().over(order_by=by_name).label("place"),
-        func.count().filter(uploaded).over(order_by=by_name, rows=(None, 0)).label("uploaded"),
+        func.row_number().over(order_by=order).label("place"),
+        func.count().filter(uploaded).over(order_by=order, rows=(None, 0)).label("uploaded"),
     )
     if document_ids is not None:
         placed = placed.where(d.c.id.in_(list(document_ids)))
+    if added_since is not None:
+        placed = placed.where(d.c.created_at >= added_since)
     placed = placed.subquery("placed")
     statement = (
         select(placed.c.file_id)
@@ -689,16 +734,18 @@ async def files_of(
     *,
     document_id: UUID | None = None,
     chunk_ids: Sequence[UUID] = (),
+    kb_ids: Sequence[UUID],
     drive: DriveReader,
 ) -> list[str]:
-    """Spec 012: the Drive files of these passages, or of this document, that the filters above
-    let through for `drive`: to check live before the final query."""
+    """Spec 012: the Drive files of these passages, or of this document, in the bases `kb_ids`,
+    that the filters above let through for `drive`: to check live before the final query."""
     c, i = tables.chunks, tables.drive_items
     wanted = c.c.id.in_(list(chunk_ids)) if document_id is None else c.c.document_id == document_id
     statement = (
         _citable_chunks(_organization(db), user_id, drive)
         .add_columns(i.c.file_id)
         .where(i.c.file_id.is_not(None))
+        .where(c.c.knowledge_base_id.in_(list(kb_ids)))
         .where(wanted)
         .distinct()
         .order_by(i.c.file_id)

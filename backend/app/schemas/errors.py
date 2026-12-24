@@ -4,6 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.schemas.spending import SpendingRefusal
+from app.schemas.workflows import WorkflowRefusal
 
 
 class ExistingDocument(BaseModel):
@@ -29,6 +30,8 @@ class ErrorBody(BaseModel):
 
     Spec 013 (FR-11), on `spending_limit_reached` only: `spending`, which limit is reached, when it
     renews and whether a free model would do.
+
+    Spec 018 (FR-5), on `invalid_workflow` only: `workflow`, the rule broken and the step to change.
     """
 
     code: str
@@ -37,3 +40,4 @@ class ErrorBody(BaseModel):
     reason: str | None = None
     retry_after_seconds: Annotated[int, Field(ge=0, strict=True)] | None = None
     spending: SpendingRefusal | None = None
+    workflow: WorkflowRefusal | None = None

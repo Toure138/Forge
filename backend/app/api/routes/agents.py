@@ -90,6 +90,9 @@ Spec 012, the Analyst (`AgentSpec.requires_approval`; ADR-0014): `stream` only p
 the checks of `rag` and a model of known price; its events are in `api/analysis_runs.py`, and the
 approval in `routes/analyses.py`. `invoke` is a 422 `agent_requires_approval`.
 
+Spec 018, the graph of the workflows (`AgentSpec.listed`): here, only its usable models can be asked
+for. It is not in the list, and `invoke` and `stream` answer as for an unknown agent.
+
 Spec 013, the spending limits: once every right is checked, the first necessary call is paid in the
 transaction that creates the conversation (`_open_account`): 409 `spending_limit_reached`, with
 `spending`, and nothing is created. The other calls pay for themselves on the way
@@ -127,6 +130,8 @@ from app.agents.checkpoints import conversation_checkpointer, kept_messages
 from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext
 from app.agents.rag.prompts import answer_bytes
 from app.agents.registry import AgentRegistry, AgentSpec
+from app.agents.workflow import graph as workflow
+from app.agents.workflow.context import Held
 from app.api import analysis_runs
 from app.api.analysis_runs import AnalystRun
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
@@ -135,6 +140,7 @@ from app.api.events import (
     MODEL_UNAVAILABLE_MESSAGE,
     SPENDING_LIMIT_MESSAGE,
     RunStream,
+    drive_scope,
     model_ref,
     paying,
     run_account,
@@ -142,10 +148,12 @@ from app.api.events import (
     sse,
 )
 from app.api.routes.models import catalog_model
+from app.api.workflow_streams import NOTHING_HELD, Segment
 from app.core.aio import whatever_happens
 from app.core.authz import (
     AgentContext,
     KbContext,
+    OrganizationPermission,
     OrgContext,
     agent_not_found,
     permissions_now,
@@ -195,6 +203,7 @@ from app.services import (
 )
 from app.services.analyses import Analysis
 from app.services.configured_agents import RunConfiguration
+from app.services.document_access import BasesNow, plugged_bases
 from app.services.drive_access import DriveScope, Retrieval
 from app.services.model_gateway import (
     ModelRefusal,
@@ -205,6 +214,7 @@ from app.services.model_gateway import (
     RunResult,
 )
 from app.services.spending import PrepaidAccount, RunAccount, SpendingRefused
+from app.services.workflow_runs import Run as WorkflowRun
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 # Spec 009: the routes that run a configured agent are here, next to the only calls of `decide`.
@@ -265,6 +275,14 @@ def _registry(request: Request) -> AgentRegistry:
 def _agent_spec(request: Request, name: str) -> AgentSpec:
     spec = _registry(request).spec(name)
     if spec is None:
+        raise agent_not_found()
+    return spec
+
+
+def _spoken_to(request: Request, name: str) -> AgentSpec:
+    """The agent a message is sent to: one that is not listed (spec 018) is an unknown one."""
+    spec = _agent_spec(request, name)
+    if not spec.listed:
         raise agent_not_found()
     return spec
 
@@ -888,7 +906,7 @@ async def _ask(
     mode: RunMode,
 ) -> Asked:
     """The checks of a message to a built-in agent, in the order of `_prepare`."""
-    spec = _agent_spec(request, name)
+    spec = _spoken_to(request, name)
     agent = RunAgent(name)
     settings: Settings = request.app.state.settings
     question = body.message
@@ -947,9 +965,42 @@ async def _decided(
 ) -> Decided:
     """The model of the run, by the active organization's rules; a refusal is journaled and
     raised."""
+    decided = await _choice(
+        db,
+        request,
+        agent.name,
+        requested_model_id=requested_model_id,
+        conversation_model_id=conversation_model_id,
+        agent_default_model_id=(
+            None if agent.configured is None else agent.configured.default_model_id
+        ),
+        confidential=confidential,
+    )
+    if isinstance(decided, ModelRefusal):
+        catalog: Catalog = request.app.state.catalog
+        error = _model_refused(decided)
+        await _refuse_run(db, error, decided.model_id, catalog, clock, agent, mode)
+    return decided
+
+
+def _model_refused(refusal: ModelRefusal) -> ApiError:
+    status, message = REFUSALS[refusal.code]
+    return ApiError(status, refusal.code, message)
+
+
+async def _choice(
+    db: RequestDb,
+    request: Request,
+    agent_name: str,
+    *,
+    requested_model_id: str | None,
+    conversation_model_id: str | None,
+    agent_default_model_id: str | None,
+    confidential: bool,
+) -> Decided | ModelRefusal:
     catalog: Catalog = request.app.state.catalog
     settings: Settings = request.app.state.settings
-    spec = _agent_spec(request, agent.name)
+    spec = _agent_spec(request, agent_name)
     rules = await model_gateway.read_rules(db)
     decision = model_gateway.decide(
         rules=rules,
@@ -958,16 +1009,12 @@ async def _decided(
         required=spec.required_capabilities,
         requested_model_id=requested_model_id,
         conversation_model_id=conversation_model_id,
-        agent_default_model_id=(
-            None if agent.configured is None else agent.configured.default_model_id
-        ),
+        agent_default_model_id=agent_default_model_id,
         confidential=confidential,
         requires_known_price=spec.requires_known_price,
     )
     if isinstance(decision, ModelRefusal):
-        status, message = REFUSALS[decision.code]
-        error = ApiError(status, decision.code, message)
-        await _refuse_run(db, error, decision.model_id, catalog, clock, agent, mode)
+        return decision
     usable = model_gateway.usable_models(
         rules,
         catalog,
@@ -1003,7 +1050,7 @@ async def _start_rag(
     await db.release()
     entry = decided.entry
     vector = await _embed_rag_question(request, ctx, clock, agent, mode, entry, question)
-    drive = await _drive_scope(request, ctx, scope.knowledge_base_ids)
+    drive = await drive_scope(request.app.state, ctx, scope.knowledge_base_ids)
     instructions = "" if agent.configured is None else agent.configured.instructions
     size = answer_bytes(question, history, instructions)
     engine: AsyncEngine = request.app.state.engine
@@ -1236,15 +1283,32 @@ async def _still_permitted(
     """Whether `entry` may still be given the bases of a run of the Analyst, asked before each call
     to it (FR-15, FR-18): the person's permission, the bases they can read, their levels and the
     rules, all read again. `AccessLost` when they can read none."""
-    spec = _agent_spec(request, analyses.AGENT_NAME)
+
+    async def bases(db: RequestDb) -> Sequence[UUID]:
+        return knowledge_base_ids
+
     async with organization_transaction(
         request.app.state.engine, ctx.principal, ctx.organization_id
     ) as tx:
-        permissions = await permissions_now(tx, ctx.organization_id, ctx.principal.user_id)
-        readable = await knowledge_bases.readable_now(tx, ctx, knowledge_base_ids)
-        if "agents:use" not in permissions or not readable:
-            raise AccessLost
-        rules = await model_gateway.read_rules(tx)
+        return await _may_receive(tx, request, ctx, analyses.AGENT_NAME, "agents:use", bases, entry)
+
+
+async def _may_receive(
+    db: RequestDb,
+    request: Request,
+    ctx: OrgContext,
+    agent_name: str,
+    permission: OrganizationPermission,
+    bases_now: BasesNow,
+    entry: ModelEntry,
+) -> bool:
+    """What `_still_permitted` asks, for the run of any agent, in the transaction `db`."""
+    spec = _agent_spec(request, agent_name)
+    permissions = await permissions_now(db, ctx.organization_id, ctx.principal.user_id)
+    readable = await knowledge_bases.readable_now(db, ctx, await bases_now(db))
+    if permission not in permissions or not readable:
+        raise AccessLost
+    rules = await model_gateway.read_rules(db)
     decision = model_gateway.decide(
         rules=rules,
         catalog=request.app.state.catalog,
@@ -1259,19 +1323,73 @@ async def _still_permitted(
     return isinstance(decision, ModelEntry)
 
 
-async def _drive_scope(
-    request: Request, ctx: OrgContext, knowledge_base_ids: list[UUID]
-) -> DriveScope:
-    """Spec 006: the reader of the question, or why there is none, before the graph runs (no
-    connection held: Google may be asked for an access token). The notice is then known before the
-    steps (FR-43)."""
-    return await drive_access.drive_scope(
-        request.app.state.engine,
-        ctx.principal,
-        ctx.organization_id,
-        knowledge_base_ids,
-        drive=getattr(request.app.state, "drive", None),
-        permitted="drive:connect" in ctx.permissions,
+# --- the workflows (spec 018): their routes are in `routes/workflows.py` ---
+
+
+async def workflow_model(
+    db: RequestDb,
+    request: Request,
+    *,
+    requested_model_id: str | None,
+    default_model_id: str | None,
+    confidential: bool,
+) -> Decided:
+    """The model of a launch (FR-13): the one the person chose, else that of the workflow, else
+    that of the organization. A refusal is raised; the caller journals that of a launch."""
+    decided = await _choice(
+        db,
+        request,
+        workflow.NAME,
+        requested_model_id=requested_model_id,
+        conversation_model_id=None,
+        agent_default_model_id=default_model_id,
+        confidential=confidential,
+    )
+    if isinstance(decided, ModelRefusal):
+        raise _model_refused(decided)
+    return decided
+
+
+async def workflow_may_go_on(
+    db: RequestDb, request: Request, ctx: OrgContext, run: WorkflowRun, entry: ModelEntry
+) -> bool:
+    """Whether `entry` may still be given the bases of `run`: those of its launch that are still
+    plugged into the workflow, and that the person can read now (FR-28, FR-30, FR-32). `AccessLost`
+    when none is left, or without `workflows:use`."""
+    bases = plugged_bases(run.workflow_id, run.knowledge_base_ids)
+    return await _may_receive(db, request, ctx, workflow.NAME, "workflows:use", bases, entry)
+
+
+def workflow_segment(
+    request: Request,
+    ctx: OrgContext,
+    entry: ModelEntry,
+    run: WorkflowRun,
+    account: PrepaidAccount,
+    *,
+    started_at: datetime,
+    start: int = 0,
+    held: Held = NOTHING_HELD,
+) -> Segment:
+    """What a launch or an approval opens the stream of. Before each call to the model, it asks
+    again whether the run may go on (`workflow_may_go_on`), in a transaction of its own."""
+
+    async def still_permitted() -> bool:
+        async with organization_transaction(
+            request.app.state.engine, ctx.principal, ctx.organization_id
+        ) as tx:
+            return await workflow_may_go_on(tx, request, ctx, run, entry)
+
+    return Segment(
+        state=request.app.state,
+        ctx=ctx,
+        entry=entry,
+        run=run,
+        account=account,
+        still_permitted=still_permitted,
+        started_at=started_at,
+        start=start,
+        held=held,
     )
 
 
@@ -1608,7 +1726,7 @@ async def invoke(
     clock: ClockDep,
     request: Request,
 ) -> RunResponse:
-    if _agent_spec(request, name).requires_approval:
+    if _spoken_to(request, name).requires_approval:
         raise agent_requires_approval()
     # Committed and connection released by `_prepare` before the model runs: no connection held,
     # no row (session, conversation) locked while it answers.
@@ -1678,7 +1796,7 @@ async def stream(
     clock: ClockDep,
     request: Request,
 ) -> EventSourceResponse:
-    if _agent_spec(request, name).requires_approval:
+    if _spoken_to(request, name).requires_approval:
         return await _stream_plan(name, body, ctx, db, clock, request)
     # Database work done here, before the response: the generator below never touches `db` (the
     # usage log is written by a transaction of its own, after the run).

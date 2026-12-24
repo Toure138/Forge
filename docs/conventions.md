@@ -23,7 +23,7 @@ Les règles essentielles sont dans `CLAUDE.md`, à la racine.
   - **Vrai Google** : les tests utilisent le faux Google et le faux Drive. Aucun test `live` Drive sans l'accord de l'utilisateur pour ce lancement ; Claude ne fait aucune action dans la console Google, ni sur les comptes, ni dans `.env`.
 - **Analyste** (spec 012, ADR-0014) :
   - **Accord** : aucun document n'est lu en entier sans l'accord de la personne, écrit en base et à usage unique. Un modèle, un document ou un réglage ne le remplace jamais.
-  - **Parties** : tout appel à un modèle passe par `Meter.call` et toute lecture par `DocumentAccess`, avec les droits de la personne qui lance. Une partie refuse d'elle-même : les workflows (ADR-0013) les réutiliseront.
+  - **Parties** : tout appel à un modèle passe par `Meter.call` et toute lecture par `DocumentAccess`, avec les droits de la personne qui lance. Une partie refuse d'elle-même : les workflows (ADR-0013) les réutilisent.
   - **Limites** : fixées par le serveur ; les réglages `ANALYST_*` ne peuvent que les baisser. Le coût maximal affiché n'est jamais dépassé.
   - **Honnêteté du résultat** : un résultat incomplet le dit. Un document « non lu » l'est sans raison, pour ne rien révéler des droits.
 - **Dépenses** (spec 013, ADR-0015) :
@@ -31,6 +31,11 @@ Les règles essentielles sont dans `CLAUDE.md`, à la racine.
   - **Réserver avant, régler après** : le coût maximal est compté avant l'appel, le coût réel ensuite. Dans le doute, toute la réserve reste comptée.
   - **Droits d'abord** : le budget est le dernier contrôle, pour qu'une ressource inaccessible réponde pareil, limite atteinte ou non. Un refus ne donne aucun montant de l'organisation ni de la plateforme.
   - **Longueur** : 16 000 tokens de sortie au plus par appel pour tous les agents (`AgentSpec.max_output_tokens`, obligatoire). Une réponse coupée le dit.
+- **Workflows** (spec 018, ADR-0013 et ADR-0016) :
+  - **Accord** : rien ne démarre sans l'accord de la personne sur ce qui est affiché, coût maximal compris. Un accord ne sert qu'une fois ; ni un modèle, ni un document, ni une consigne, ni une réponse ne le remplace.
+  - **Droits** : un workflow n'en donne aucun. Bases, Drive et modèle sont relus à chaque étape avec les droits de la personne qui lance.
+  - **Rien n'est gardé** : réponses et texte en attente sont effacés à la fin, et après 24 heures au plus. Exception provisoire, à corriger au début de la 020 : si le serveur s'arrête pendant une étape, les réponses restent jusqu'à ce que la personne relance, approuve, supprime ou parte. Le journal ne connaît que des blocs, des numéros d'étape et des nombres.
+  - **Une nouvelle étape** est un bloc fourni par Forge, jamais du code d'utilisateur, et refuse d'elle-même ce que la personne ne peut pas lire.
 - **Recherche hybride** (spec 007, ADR-0008) : le sens et les mots exacts partent du même ensemble de passages admissibles. Les accès Drive des fichiers candidats sont vérifiés avec la connexion de la personne avant la fusion finale. La question est passée comme texte paramétré. Le rattrapage de la migration 0008 tourne par lots dans le worker, après le contenu et Drive. Son état est réservé à l'opérateur via la commande `search_backfill status`.
 - **Évaluations du RAG** (spec 005, ADR-0006) : un outil de test (`backend/tests/evaluations/`), jamais une fonction de la plateforme (aucune route, table, écran ni dépendance).
   - **Niveaux** : le niveau 1 (faux modèles, sans réseau) tourne dans `check.ps1`. Les niveaux 2 (vrais lecteur et bge-m3) et 3 (vrais modèles de conversation, payant) ne sont **jamais** lancés par `pytest`, par `check.ps1` ni de la propre initiative de l'agent ; ils tournent sur la base dédiée `forge_eval`, jamais sur `forge`.

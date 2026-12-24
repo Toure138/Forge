@@ -4,10 +4,10 @@ at its real cost (spec 013; plan « Compter et réserver »; ADR-0015).
 Amounts are whole millionths of a dollar. A month is its first day, in Paris time.
 
 **One order.** The total of the platform comes first: the row of its month is the only lock, taken
-by `reserve` and `settle` before they read anything that decides. The reservations of the whole
-platform pass one by one, so two people of an organization never read the same sum. `reserve` is
-the LAST step of its transaction: the ones that hold other locks (an analysis, a conversation) take
-this one after them, and none does the reverse. No connection is held during the call itself.
+by `reserve`, `settle` and `split` before they read anything that decides. The reservations of the
+whole platform pass one by one, so two people of an organization never read the same sum. `reserve`
+is the LAST step of its transaction: the ones that hold other locks (an analysis, a conversation)
+take this one after them, and none does the reverse. No connection is held during the call itself.
 
 **When in doubt, count.** What is never settled (the server stopped, the refund failed) stays
 counted, and an account that cannot be read allows nothing: `SpendingUnavailable`, which is not a
@@ -220,33 +220,8 @@ async def reserve(
         if not await _count_platform(db, month, amount_micros, caps.platform_micros):
             raise SpendingRefused("platform", renews_on)
 
-        await db.connection.execute(
-            upsert(_accounts)
-            .values(
-                organization_id=organization_id,
-                user_id=user_id,
-                month=month,
-                used_micros=amount_micros,
-            )
-            .on_conflict_do_update(
-                index_elements=[
-                    _accounts.c.organization_id,
-                    _accounts.c.user_id,
-                    _accounts.c.month,
-                ],
-                set_={"used_micros": _accounts.c.used_micros + amount_micros},
-            )
-        )
-        await db.connection.execute(
-            insert(_reservations).values(
-                id=reservation_id,
-                organization_id=organization_id,
-                user_id=user_id,
-                month=month,
-                amount_micros=amount_micros,
-                created_at=now,
-                expires_at=now + lifetime,
-            )
+        await _set_aside(
+            db, reservation_id, amount_micros, month=month, expires_at=now + lifetime, now=now
         )
 
 
@@ -290,6 +265,46 @@ async def settle(db: RequestDb, reservation_id: UUID, spent_micros: int, *, now:
             spent_micros,
         )
     return True
+
+
+@dataclass(frozen=True)
+class Rest:
+    """What a paused run keeps aside: a reservation of its own."""
+
+    reservation_id: UUID
+    amount_micros: int
+
+
+async def split(
+    db: RequestDb,
+    reservation_id: UUID,
+    spent_micros: int,
+    *,
+    now: datetime,
+    lifetime: timedelta,
+) -> Rest:
+    """Settle a reservation of the current person at its real cost and set its rest aside under a
+    new one, for `lifetime`, in the month of the first (spec 018, FR-19). The last step of its
+    transaction too.
+
+    No limit is checked: the total does not change, and the lock of the platform is held until the
+    end, so nobody can take the rest in between. A reservation unknown or already settled:
+    `SpendingUnavailable`, and nothing is written."""
+    with _unavailable_on_error():
+        known = await _reservation(db, reservation_id)
+        if known is None or not await settle(db, reservation_id, spent_micros, now=now):
+            raise SpendingUnavailable("this reservation cannot be split")
+        rest = Rest(uuid4(), max(0, known.amount_micros - spent_micros))
+        await _count_platform(db, known.month, rest.amount_micros, None)
+        await _set_aside(
+            db,
+            rest.reservation_id,
+            rest.amount_micros,
+            month=known.month,
+            expires_at=now + lifetime,
+            now=now,
+        )
+    return rest
 
 
 # --- the accounts of a run: what a `MeteredModel` asks (`app.core.llm.Account`) ---
@@ -735,6 +750,48 @@ def _unavailable_on_error() -> Iterator[None]:
         raise SpendingUnavailable("the spending account is unavailable") from exc
 
 
+async def _set_aside(
+    db: RequestDb,
+    reservation_id: UUID,
+    amount_micros: int,
+    *,
+    month: date,
+    expires_at: datetime,
+    now: datetime,
+) -> None:
+    """Write a reservation of the current person and count it in their account. The total of the
+    platform already counts it, in the same transaction."""
+    organization_id, user_id = _owner(db)
+    await db.connection.execute(
+        upsert(_accounts)
+        .values(
+            organization_id=organization_id,
+            user_id=user_id,
+            month=month,
+            used_micros=amount_micros,
+        )
+        .on_conflict_do_update(
+            index_elements=[
+                _accounts.c.organization_id,
+                _accounts.c.user_id,
+                _accounts.c.month,
+            ],
+            set_={"used_micros": _accounts.c.used_micros + amount_micros},
+        )
+    )
+    await db.connection.execute(
+        insert(_reservations).values(
+            id=reservation_id,
+            organization_id=organization_id,
+            user_id=user_id,
+            month=month,
+            amount_micros=amount_micros,
+            created_at=now,
+            expires_at=expires_at,
+        )
+    )
+
+
 async def _count_platform(
     db: RequestDb, month: date, delta_micros: int, cap_micros: int | None
 ) -> bool:
@@ -744,12 +801,18 @@ async def _count_platform(
     return bool(counted.scalar_one())
 
 
-async def _lock_platform(db: RequestDb, month: date) -> None:
-    """Take the turn of this transaction for `month`; what is read next is up to date."""
+async def limit_waits(db: RequestDb) -> None:
+    """From here to the end of the transaction, a lock is waited for a few seconds at most: before
+    a function of the database that takes the turn of the platform by itself."""
     await db.connection.execute(
         text("SELECT set_config('lock_timeout', :timeout, true)"),
         {"timeout": f"{LOCK_TIMEOUT_MS}ms"},
     )
+
+
+async def _lock_platform(db: RequestDb, month: date) -> None:
+    """Take the turn of this transaction for `month`; what is read next is up to date."""
+    await limit_waits(db)
     await _count_platform(db, month, 0, None)
 
 

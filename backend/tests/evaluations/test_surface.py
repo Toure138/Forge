@@ -188,6 +188,26 @@ ROUTES_ADDED_BY_013: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
+# Spec 018 (premiers workflows, migration 0013): the evaluation uses none of them. Each task that
+# adds a route extends the second set.
+TABLES_ADDED_BY_018 = frozenset({"workflow_knowledge_bases", "workflow_runs", "workflows"})
+ROUTES_ADDED_BY_018: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/workflows"),
+        ("POST", "/api/workflows"),
+        ("GET", "/api/workflows/{workflow_id}"),
+        ("PUT", "/api/workflows/{workflow_id}"),
+        ("DELETE", "/api/workflows/{workflow_id}"),
+        ("GET", "/api/workflows/{workflow_id}/launch"),
+        ("POST", "/api/workflows/{workflow_id}/runs"),
+        ("POST", "/api/workflow-runs/{run_id}/stop"),
+        ("POST", "/api/workflow-runs/{run_id}/approve"),
+        ("POST", "/api/workflow-runs/{run_id}/refuse"),
+        ("GET", "/api/workflow-runs/{run_id}"),
+        ("GET", "/api/workflow-runs/{run_id}/sources/{n}"),
+    }
+)
+
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
 # not a direct one and is allowed.
@@ -274,9 +294,10 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_009
         | ROUTES_ADDED_BY_012
         | ROUTES_ADDED_BY_013
+        | ROUTES_ADDED_BY_018
     )
     assert routes == expected_routes, (
-        "the routes differ from those of the end of spec 004, 006, 009, 012 and 013 "
+        "the routes differ from those of the end of spec 004, 006, 009, 012, 013 and 018 "
         "(FR-47, AC-45): "
         f"added {sorted(routes - expected_routes)}, "
         f"removed {sorted(expected_routes - routes)}"
@@ -290,10 +311,11 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_009
         | TABLES_ADDED_BY_012
         | TABLES_ADDED_BY_013
+        | TABLES_ADDED_BY_018
     )
     assert names == expected_tables, (
-        "the tables differ from those of the end of spec 004 and of specs 006, 007, 009, 012 "
-        "and 013 (FR-47, AC-45): "
+        "the tables differ from those of the end of spec 004 and of specs 006, 007, 009, 012, "
+        "013 and 018 (FR-47, AC-45): "
         f"added {sorted(names - expected_tables)}, "
         f"removed {sorted(expected_tables - names)}"
     )

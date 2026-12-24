@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { NO_READABLE_BASE_TITLE, agentContactMessage } from '../../lib/agents'
-import type { ActiveOrganization, ConfiguredAgentSummary } from '../../lib/api'
-import { agentPartialAccessMessage } from '../../lib/errors'
+import type {
+  ActiveOrganization,
+  ConfiguredAgentSummary,
+  WaitingRun,
+  WorkflowSummary,
+} from '../../lib/api'
+import { agentPartialAccessMessage, messageFor } from '../../lib/errors'
+import { useArrival } from '../chat/useArrival'
 import { PageHeader } from '../layout/PageHeader'
+import { WorkflowRow, WorkflowSheet } from '../workflows/WorkflowRow'
+import { WorkflowScreen, type WorkflowView } from '../workflows/WorkflowScreen'
+import { type WorkflowsState, useWorkflows } from '../workflows/useWorkflows'
 import { AdminAgentsPanel } from './AdminAgentsPanel'
 import { AgentEditor } from './AgentEditor'
 import {
@@ -15,6 +24,7 @@ import {
   NothingFound,
   SheetFrame,
 } from './Catalogue'
+import { CreateMenu } from './CreateMenu'
 import { matches } from './search'
 import { BUTTON, FIELD, MAIN_BUTTON, TOGGLE, coveredBy } from './styles'
 import { type ConfiguredAgentsState, useConfiguredAgents } from './useConfiguredAgents'
@@ -26,18 +36,26 @@ interface Props {
   onChat: (agentId: string) => void
 }
 
-type View = { kind: 'catalogue' } | { kind: 'create' } | { kind: 'edit'; agentId: string }
+type View =
+  /** `returned`: back from a form or a workflow, whose buttons are gone. */
+  | { kind: 'catalogue'; returned: boolean }
+  | { kind: 'create' }
+  | { kind: 'edit'; agentId: string }
+  | { kind: 'workflow'; open: WorkflowView }
 type List = 'mine' | 'shared' | 'admin'
 
 /**
- * The « Agents » tab (`configured_agents:create`): my agents, those shared with me, and for whoever
- * administers them (`configured_agents:administer`) every agent of the organization; then the form
- * of one of mine. Another tab unmounts it: the chat reads its list again when it opens.
+ * The « Agents » tab (`configured_agents:create`): my agents, with my workflows (`workflows:use`,
+ * spec 018), those shared with me, and every agent of the organization for whoever administers them
+ * (`configured_agents:administer`); then the form of one of mine, or one of my workflows. Another
+ * tab unmounts it: the chat reads its list again when it opens.
  */
 export function AgentsPanel({ organization, currentUser, onChat }: Props) {
-  const [view, setView] = useState<View>({ kind: 'catalogue' })
+  const [view, setView] = useState<View>({ kind: 'catalogue', returned: false })
   const [notice, setNotice] = useState<string | null>(null)
   const { state, reload, retry } = useConfiguredAgents(organization.id)
+  const canUseWorkflows = organization.permissions.includes('workflows:use')
+  const workflows = useWorkflows(organization.id, canUseWorkflows)
 
   if (view.kind === 'catalogue') {
     return (
@@ -46,11 +64,28 @@ export function AgentsPanel({ organization, currentUser, onChat }: Props) {
         currentUser={currentUser}
         state={state}
         notice={notice}
+        takesFocus={view.returned}
         onReload={reload}
         onRetry={retry}
         onChat={onChat}
         onCreate={() => setView({ kind: 'create' })}
         onEdit={(agentId) => setView({ kind: 'edit', agentId })}
+        workflows={workflows}
+        onWorkflow={canUseWorkflows ? (open) => setView({ kind: 'workflow', open }) : null}
+      />
+    )
+  }
+  if (view.kind === 'workflow') {
+    return (
+      <WorkflowScreen
+        organization={organization}
+        initial={view.open}
+        onChanged={workflows.reload}
+        onClose={() => {
+          setNotice(null)
+          setView({ kind: 'catalogue', returned: true })
+          workflows.reload() // a run may wait, or no longer
+        }}
       />
     )
   }
@@ -62,7 +97,7 @@ export function AgentsPanel({ organization, currentUser, onChat }: Props) {
       onChanged={reload}
       onClose={(message) => {
         setNotice(message ?? null)
-        setView({ kind: 'catalogue' })
+        setView({ kind: 'catalogue', returned: true })
         reload()
       }}
     />
@@ -73,10 +108,15 @@ interface CatalogueProps extends Props {
   state: ConfiguredAgentsState
   /** What was just done in the form (an agent deleted). */
   notice: string | null
+  /** The title takes the focus of the screen just left; a notice, if any, then takes it. */
+  takesFocus: boolean
   onReload: () => void
   onRetry: () => void
   onCreate: () => void
   onEdit: (agentId: string) => void
+  workflows: ReturnType<typeof useWorkflows>
+  /** Opens one of my workflows, or a new one; null without `workflows:use`. */
+  onWorkflow: ((open: WorkflowView) => void) | null
 }
 
 function AgentCatalogue({
@@ -84,11 +124,14 @@ function AgentCatalogue({
   currentUser,
   state,
   notice,
+  takesFocus,
   onReload,
   onRetry,
   onChat,
   onCreate,
   onEdit,
+  workflows,
+  onWorkflow,
 }: CatalogueProps) {
   const canAdminister = organization.permissions.includes('configured_agents:administer')
   const [chosen, setList] = useState<List>('mine')
@@ -96,10 +139,12 @@ function AgentCatalogue({
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
-  const [message, setMessage] = useState(notice)
+  // An object: the same words said twice are still something new.
+  const [message, setMessage] = useState(notice === null ? null : { text: notice })
+  const title = useArrival<HTMLHeadingElement>(takesFocus)
   const noticeRef = useRef<HTMLParagraphElement>(null)
-  // Back from the form, what had the focus is gone with it.
-  useEffect(() => noticeRef.current?.focus(), [])
+  // Back from the form, or once a workflow is deleted, what had the focus is gone with it.
+  useEffect(() => noticeRef.current?.focus(), [message])
 
   const lists: readonly { id: List; label: string }[] = [
     { id: 'mine', label: 'Mes agents' },
@@ -121,12 +166,21 @@ function AgentCatalogue({
     <div className="relative isolate flex h-full flex-col split:[--source:min(28.25rem,46%)]">
       <PageHeader className={`mr-(--source,0px) ${coveredBy(sheetOpen)}`}>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-xl leading-tight font-bold">Agents</h1>
+          <h1
+            ref={title}
+            tabIndex={-1}
+            className="truncate text-xl leading-tight font-bold outline-none"
+          >
+            Agents
+          </h1>
           <p className="truncate text-sm text-muted">{organization.name}</p>
         </div>
-        <button type="button" onClick={onCreate} className={MAIN_BUTTON}>
-          Créer un agent
-        </button>
+        <CreateMenu
+          onAgent={onCreate}
+          onWorkflow={
+            onWorkflow === null ? null : () => onWorkflow({ screen: 'edit', workflowId: null })
+          }
+        />
       </PageHeader>
       <div
         className={`mr-(--source,0px) min-h-0 flex-1 overflow-y-auto ${coveredBy(sheetOpen)}`}
@@ -167,7 +221,7 @@ function AgentCatalogue({
               tabIndex={-1}
               className="mx-3.5 mt-3 text-sm wrap-anywhere text-muted"
             >
-              {message}
+              {message.text}
             </p>
           )}
           {list === 'admin' ? (
@@ -186,6 +240,14 @@ function AgentCatalogue({
               onRetry={onRetry}
               onChat={onChat}
               onEdit={onEdit}
+              workflows={list === 'mine' ? workflows.state : NO_WORKFLOW}
+              onRetryWorkflows={workflows.retry}
+              onWorkflow={onWorkflow}
+              onDeleteWorkflow={async ({ id, name }) => {
+                await workflows.remove(id)
+                setSheetOpen(false)
+                setMessage({ text: `« ${name} » est supprimé.` })
+              }}
             />
           )}
         </div>
@@ -202,6 +264,34 @@ function accessLabel(agent: ConfiguredAgentSummary): string {
   return readable === total ? bases : `${bases} sur ${total}`
 }
 
+/** Workflows are mine only: none is shared with me (spec 018, FR-6). */
+const NO_WORKFLOW: WorkflowsState = { status: 'ready', workflows: [] }
+
+/** A line of the list: `id` is that of the agent or of the workflow, never the same for two. */
+type Item =
+  | { kind: 'agent'; id: string; name: string; agent: ConfiguredAgentSummary }
+  | { kind: 'workflow'; id: string; name: string; workflow: WorkflowSummary }
+
+const byName = new Intl.Collator('fr').compare
+
+/** The agents as the server orders them, by name; my workflows find their place among them. */
+function itemsOf(agents: ConfiguredAgentSummary[], workflows: WorkflowSummary[]): Item[] {
+  const items: Item[] = agents.map((agent) => {
+    const { id, name } = agent
+    return { kind: 'agent', id, name, agent }
+  })
+  if (workflows.length === 0) return items
+  const mine = workflows.map((workflow): Item => {
+    const { id, name } = workflow
+    return { kind: 'workflow', id, name, workflow }
+  })
+  return [...items, ...mine].sort((a, b) => byName(a.name, b.name))
+}
+
+function descriptionOf(item: Item): string {
+  return item.kind === 'agent' ? item.agent.description : item.workflow.description
+}
+
 function MyAgents({
   state,
   mine,
@@ -209,6 +299,10 @@ function MyAgents({
   onRetry,
   onChat,
   onEdit,
+  workflows,
+  onRetryWorkflows,
+  onWorkflow,
+  onDeleteWorkflow,
 }: {
   state: ConfiguredAgentsState
   /** Mine, or those shared with me: only the server says whose an agent is. */
@@ -217,22 +311,38 @@ function MyAgents({
   onRetry: () => void
   onChat: (agentId: string) => void
   onEdit: (agentId: string) => void
+  workflows: WorkflowsState
+  onRetryWorkflows: () => void
+  onWorkflow: CatalogueProps['onWorkflow']
+  /** Throws the refusal of the server. */
+  onDeleteWorkflow: (workflow: WorkflowSummary) => Promise<void>
 }) {
-  if (state.status === 'loading') return <ListLoading />
+  const onAnswer = ({ id, name }: WorkflowSummary, { run_id }: WaitingRun) =>
+    onWorkflow?.({ screen: 'run', workflowId: id, name, runId: run_id })
+  if (state.status === 'loading' || workflows.status === 'loading') return <ListLoading />
   if (state.status === 'error') return <ListFailure code={state.code} onRetry={onRetry} />
-  const agents = state.agents.filter((a) => a.is_owner === mine)
-  const found = agents.filter((a) => matches(view.query, a.name, a.description))
-  const shown = found.find((a) => a.id === view.selected) ?? found.at(0)
+  const items = itemsOf(
+    state.agents.filter((a) => a.is_owner === mine),
+    workflows.status === 'ready' ? workflows.workflows : [],
+  )
+  const found = items.filter((item) => matches(view.query, item.name, descriptionOf(item)))
+  const shown = found.find((item) => item.id === view.selected) ?? found.at(0)
+  const failure = workflows.status === 'error' && (
+    <WorkflowsFailure code={workflows.code} onRetry={onRetryWorkflows} />
+  )
 
   if (shown === undefined) {
     return (
       <>
-        {agents.length > 0 ? (
+        {failure}
+        {items.length > 0 ? (
           <NothingFound />
         ) : mine ? (
           <ListEmpty title="Vous n'avez pas encore d'agent">
             Un agent réunit des bases et des instructions. Créez-en un, puis partagez-le si vous le
             souhaitez.
+            {onWorkflow !== null &&
+              ' Pour une tâche qui revient souvent, créez un workflow : il enchaîne plusieurs étapes.'}
           </ListEmpty>
         ) : (
           <ListEmpty title="Aucun agent partagé avec vous">
@@ -245,27 +355,65 @@ function MyAgents({
   }
   return (
     <>
+      {failure}
       <ul className="mt-3">
-        {found.map((agent) => (
-          <AgentRow
-            key={agent.id}
-            name={agent.name}
-            detail={agent.description}
-            side={accessLabel(agent)}
-            warn={agent.readable_knowledge_bases === 0 ? 'side' : undefined}
-            current={agent === shown}
-            onOpen={() => view.onSelect(agent.id)}
-          />
-        ))}
+        {found.map((item) =>
+          item.kind === 'workflow' ? (
+            <WorkflowRow
+              key={item.id}
+              workflow={item.workflow}
+              current={item === shown}
+              onOpen={() => view.onSelect(item.id)}
+              onAnswer={(run) => onAnswer(item.workflow, run)}
+            />
+          ) : (
+            <AgentRow
+              key={item.id}
+              name={item.name}
+              detail={item.agent.description}
+              side={accessLabel(item.agent)}
+              warn={item.agent.readable_knowledge_bases === 0 ? 'side' : undefined}
+              current={item === shown}
+              onOpen={() => view.onSelect(item.id)}
+            />
+          ),
+        )}
       </ul>
-      <SheetFrame view={view}>
-        <AgentSheet
-          agent={shown}
-          onChat={() => onChat(shown.id)}
-          onEdit={() => onEdit(shown.id)}
-        />
-      </SheetFrame>
+      {shown.kind === 'workflow' ? (
+        <SheetFrame view={view} label="Fiche du workflow">
+          <WorkflowSheet
+            key={shown.id}
+            workflow={shown.workflow}
+            onLaunch={() => onWorkflow?.({ screen: 'launch', workflowId: shown.id })}
+            onEdit={() => onWorkflow?.({ screen: 'edit', workflowId: shown.id })}
+            onAnswer={(run) => onAnswer(shown.workflow, run)}
+            onDelete={() => onDeleteWorkflow(shown.workflow)}
+          />
+        </SheetFrame>
+      ) : (
+        <SheetFrame view={view}>
+          <AgentSheet
+            agent={shown.agent}
+            onChat={() => onChat(shown.id)}
+            onEdit={() => onEdit(shown.id)}
+          />
+        </SheetFrame>
+      )}
     </>
+  )
+}
+
+/** My agents stay usable when my workflows alone cannot be read. */
+function WorkflowsFailure({ code, onRetry }: { code: string; onRetry: () => void }) {
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-3 px-3.5">
+      <p role="alert" className="text-danger">
+        Vos workflows n'ont pas pu être chargés. {messageFor(code)}
+      </p>
+      <button type="button" onClick={onRetry} className={BUTTON}>
+        Réessayer
+      </button>
+    </div>
   )
 }
 

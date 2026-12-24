@@ -1,13 +1,9 @@
-import { useId, useState } from 'react'
-import type {
-  AnalysisFinal,
-  AnalysisLimit,
-  DocumentReading,
-  PlannedDocument,
-} from '../../lib/api'
-import { ANALYSIS_LIMIT_LABELS, OUTCOME_MESSAGES } from '../../lib/errors'
-import { BUTTON } from '../agents/styles'
+import { useId } from 'react'
+import type { AnalysisFinal, PlannedDocument } from '../../lib/api'
+import { OUTCOME_MESSAGES, limitsSentence } from '../../lib/errors'
 import { VerifiedCitations } from './Citations'
+import { CopyButton } from './CopyButton'
+import { Readings } from './Readings'
 import { RichText } from './RichText'
 import { useArrival } from './useArrival'
 import { useCitationViewer } from './useCitationViewer'
@@ -31,6 +27,13 @@ export function AnalysisResult({ orgId, conversationId, documents, final }: Prop
   const title = useArrival<HTMLHeadingElement>()
   const viewer = useCitationViewer(orgId, conversationId, final.message_id)
   const text = final.text.trim() === '' ? null : final.text
+  const readingOf = new Map(final.readings.map((r) => [r.document_id, r.reading]))
+  // A document of which nothing was said is never shown as read.
+  const read = documents.map(({ document_id, name }) => ({
+    document_id,
+    name,
+    reading: readingOf.get(document_id) ?? 'unread',
+  }))
 
   return (
     <section aria-labelledby={titleId} className="space-y-5 pt-2">
@@ -45,7 +48,7 @@ export function AnalysisResult({ orgId, conversationId, documents, final }: Prop
         </h3>
         {final.limits.length > 0 && <p>{limitsSentence(final.limits)}</p>}
         {final.truncated && <p>Le texte ci-dessous a été coupé avant la fin.</p>}
-        <Readings documents={documents} final={final} />
+        <Readings label="Documents de l'analyse" documents={read} open={final.incomplete} />
       </div>
 
       {text === null ? (
@@ -73,90 +76,5 @@ export function AnalysisResult({ orgId, conversationId, documents, final }: Prop
         />
       </div>
     </section>
-  )
-}
-
-function limitsSentence(limits: readonly AnalysisLimit[]): string {
-  const names = limits.map((limit) => ANALYSIS_LIMIT_LABELS[limit]).join(', ')
-  return `${limits.length > 1 ? 'Limites atteintes' : 'Limite atteinte'} : ${names}.`
-}
-
-const READING_LABELS: Readonly<Record<DocumentReading, string>> = {
-  full: 'lu en entier',
-  partial: 'lu en partie',
-  unread: 'non lu',
-}
-const MANY_LABELS: Readonly<Record<DocumentReading, string>> = {
-  full: 'lus en entier',
-  partial: 'lus en partie',
-  unread: 'non lus',
-}
-
-/** How many documents were read whole, in part or not at all, and which ones (FR-9). */
-function Readings({ documents, final }: Pick<Props, 'documents' | 'final'>) {
-  const readingOf = new Map(final.readings.map((r) => [r.document_id, r.reading]))
-  // A document of which nothing was said is never shown as read.
-  const read = documents.map(({ document_id: id, name }) => ({
-    id,
-    name,
-    reading: readingOf.get(id) ?? 'unread',
-  }))
-  const counts = (['full', 'partial', 'unread'] as const).flatMap((reading) => {
-    const count = read.filter((d) => d.reading === reading).length
-    return count === 0 ? [] : `${count} ${(count > 1 ? MANY_LABELS : READING_LABELS)[reading]}`
-  })
-  return (
-    <details open={final.incomplete} className="rounded-lg border border-line">
-      <summary className="cursor-pointer rounded-lg px-4 py-3 hover:bg-control">
-        <span className="font-semibold">Documents : </span>
-        <span>{counts.join(', ')}</span>
-      </summary>
-      <ul aria-label="Documents de l'analyse" className="px-4 pb-2 text-[0.9375rem]">
-        {read.map(({ id, name, reading }) => (
-          <li
-            key={id}
-            className="flex justify-between gap-4 border-t border-line py-2 leading-snug"
-          >
-            <span className="min-w-0 wrap-anywhere">{name}</span>{' '}
-            <span className={`shrink-0 ${reading === 'full' ? 'text-muted' : 'text-warn'}`}>
-              {READING_LABELS[reading]}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </details>
-  )
-}
-
-/** Copies the text as it was received, its citation numbers included. */
-function CopyButton({ text }: { text: string }) {
-  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
-
-  const copy = async () => {
-    setState('idle')
-    try {
-      await navigator.clipboard.writeText(text)
-      setState('copied')
-    } catch {
-      // Refused by the browser, or absent (a page without HTTPS).
-      setState('failed')
-    }
-  }
-
-  return (
-    <div className="flex flex-wrap items-center gap-3">
-      <button type="button" onClick={() => void copy()} className={BUTTON}>
-        Copier
-      </button>
-      {state === 'failed' ? (
-        <p role="alert" className="text-sm text-danger">
-          La copie a échoué. Sélectionnez le texte pour le copier vous-même.
-        </p>
-      ) : (
-        <p role="status" className="text-sm text-muted">
-          {state === 'copied' && 'Texte copié.'}
-        </p>
-      )}
-    </div>
   )
 }

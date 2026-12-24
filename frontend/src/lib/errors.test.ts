@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { SpendingRefusal } from './api'
+import type { SpendingRefusal, WorkflowRule } from './api'
 import {
   CITATION_STATUS_MESSAGES,
   DRIVE_MAY_BE_MISSING,
@@ -10,6 +10,7 @@ import {
   PROCESSING_ERROR_MESSAGES,
   SKIP_REASON_MESSAGES,
   SUSPENSION_MESSAGES,
+  WORKFLOW_RULE_MESSAGES,
   errorMessage,
   messageFor,
   partialAccessMessage,
@@ -592,5 +593,83 @@ describe("codes de l'Analyste (spec 012)", () => {
 
   it("l'accès perdu ne dit pas quel droit manque, ni pour quel document", () => {
     expect(messageFor('analysis_access_lost')).not.toMatch(/drive|base|\d/i)
+  })
+})
+
+// Spec 018, FR-5 and plan « Messages principaux », word for word.
+describe('workflows (spec 018)', () => {
+  const RULES: Readonly<Record<WorkflowRule, string>> = {
+    step_count: 'Un workflow compte de 2 à 6 étapes.',
+    ask_first: 'Placez Demander au début : les questions sont posées avant le lancement.',
+    search_once: 'Ajoutez Chercher : les étapes suivantes ont besoin de documents.',
+    read_after_search: 'Placez Lire après Chercher : il lit les documents trouvés.',
+    approve_before_step:
+      'Placez Faire valider avant une autre étape : ici, rien ne dépend de cet accord.',
+    write_last: "Terminez par Rédiger : c'est l'étape qui écrit le résultat.",
+  }
+  const MESSAGES = {
+    launch_changed: 'Le workflow, ses bases ou son coût ont changé. Vérifiez avant de lancer.',
+    run_in_progress:
+      'Une exécution ou une analyse est déjà en cours. Attendez sa fin, ou arrêtez-la.',
+    too_many_waiting_runs:
+      "Trois exécutions attendent déjà votre accord. Répondez à l'une d'elles d'abord.",
+    approval_expired: 'Le délai de 24 heures est passé. Relancez le workflow.',
+    access_lost:
+      "L'exécution s'est arrêtée : une partie des informations n'est plus disponible.",
+    answers_too_long: 'Vos réponses sont trop longues. Raccourcissez la plus longue.',
+  }
+  const OTHERS = [
+    'invalid_workflow',
+    'too_many_workflows',
+    'invalid_answers',
+    'approval_closed',
+    'documents_not_in_list',
+    'run_stopped',
+  ]
+
+  it.each(Object.entries(RULES))('règle %s', (rule, message) => {
+    const workflow = { rule: rule as WorkflowRule, step_index: 1 }
+    expect(errorMessage({ code: 'invalid_workflow', status: 422, workflow })).toBe(message)
+    expect(WORKFLOW_RULE_MESSAGES[workflow.rule]).toBe(message)
+  })
+
+  it.each(Object.entries(MESSAGES))('code %s', (code, message) => {
+    expect(errorMessage({ code, message: 'Raw server message.' })).toBe(message)
+  })
+
+  it('chaque code et chaque règle a son propre message, sans texte du serveur', () => {
+    const codes = [...Object.keys(MESSAGES), ...OTHERS]
+    const others = [...BACKEND_CODES, ...CLIENT_CODES, ...MODEL_CODES]
+    const all = [...codes, ...others].map((code) => messageFor(code))
+    for (const code of codes) expectHumanMessage(messageFor(code))
+    expect(new Set([...all, ...Object.values(RULES)]).size).toBe(
+      all.length + Object.keys(RULES).length,
+    )
+    // An unknown rule: the general message, never what the server wrote.
+    const unknown = { code: 'invalid_workflow', workflow: { rule: 'constructor', step_index: 0 } }
+    expect(errorMessage(unknown)).toBe(messageFor('invalid_workflow'))
+  })
+
+  it("l'accès perdu ne dit pas quel droit manque, ni pour quel document", () => {
+    expect(messageFor('access_lost')).not.toMatch(/drive|base|document|\d/i)
+  })
+
+  it("l'écran d'un workflow ne parle ni de conversation ni d'agent ; le chat ne change pas", () => {
+    const inWorkflow = (code: string) => messageFor(code, { purpose: 'workflow' })
+    for (const code of [
+      'not_found',
+      'no_readable_knowledge_base',
+      'agent_default_model_unavailable',
+      'no_usable_model',
+      'model_unavailable',
+      'agent_error',
+    ]) {
+      expectHumanMessage(inWorkflow(code))
+      expect(inWorkflow(code)).not.toMatch(/conversation|agent/i)
+      expect(inWorkflow(code)).not.toBe(messageFor(code))
+    }
+    expect(messageFor('no_readable_knowledge_base')).toMatch(/cette conversation/)
+    expect(messageFor('agent_default_model_unavailable')).toMatch(/cet agent/)
+    expect(inWorkflow('launch_changed')).toBe(messageFor('launch_changed'))
   })
 })

@@ -1,9 +1,9 @@
--- Roles and extension of spec 004 (knowledge bases, plan P16, ADR-0005), and the role of
--- spec 013 (spending limits, ADR-0015).
+-- Roles and extension of spec 004 (knowledge bases, plan P16, ADR-0005), and the roles of
+-- spec 013 (spending limits, ADR-0015) and spec 018 (first workflows, ADR-0016).
 -- Run as superuser:
 --   * by the Postgres image entrypoint, once, when the data volume is empty (after 10-...);
 --   * and replayed by scripts/dev.ps1 and scripts/check.ps1 on every run, for volumes created
---     before spec 004 (or 013):
+--     before spec 004 (or 013, or 018):
 --       docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 \
 --         -f /docker-entrypoint-initdb.d/20-knowledge-bases.sql
 -- Hence IDEMPOTENT: every statement can run again on a database where it already ran.
@@ -57,6 +57,15 @@ SELECT 'CREATE ROLE forge_spending NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NO
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'forge_spending') \gexec
 ALTER ROLE forge_spending NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 GRANT forge_spending TO forge_owner WITH INHERIT FALSE, SET TRUE;
+
+-- Owns the two functions that end the workflow runs nobody will answer any more
+-- (app_expire_workflow_run, app_end_member_workflow_runs, migration 0013, spec 018). Cannot log
+-- in, does not bypass RLS, erases the waiting texts without being able to read them. Must exist
+-- before migration 0013 runs.
+SELECT 'CREATE ROLE forge_expiry NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE'
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'forge_expiry') \gexec
+ALTER ROLE forge_expiry NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+GRANT forge_expiry TO forge_owner WITH INHERIT FALSE, SET TRUE;
 
 GRANT CONNECT ON DATABASE forge, forge_test TO forge_worker;
 

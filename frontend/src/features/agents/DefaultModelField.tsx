@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import type { CatalogModel } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
-import { DESTINATION_SENTENCES } from '../../lib/models'
+import { DESTINATION_SENTENCES, DOCUMENTS_SENTENCES } from '../../lib/models'
 import type { UsableModelsState } from '../chat/useUsableModels'
 
 interface Props {
@@ -10,28 +10,40 @@ interface Props {
   /** Null: the organization's default. */
   value: string | null
   onChange: (modelId: string | null) => void
+  purpose?: Purpose
 }
 
-const NOT_PERMITTED = 'Non permis : une base de cet agent est confidentielle.'
-const NO_LONGER_USABLE =
-  "Il n'est plus utilisable. Choisissez-en un autre, sinon chaque personne devra choisir son modèle."
+/** An agent is used by several people; a workflow (spec 018), by the one who writes it. */
+type Purpose = 'agent' | 'workflow'
+
+const WORDING: Readonly<Record<Purpose, { notPermitted: string; otherwise: string }>> = {
+  agent: {
+    notPermitted: 'Non permis : une base de cet agent est confidentielle.',
+    otherwise: 'chaque personne devra choisir son modèle.',
+  },
+  workflow: {
+    notPermitted: 'Non permis : une base de ce workflow est confidentielle.',
+    otherwise: 'vous devrez en choisir un à chaque lancement.',
+  },
+}
 
 /**
- * The default model of an agent (optional, FR-13). It only prepares the choice of each
- * conversation, checked again at each message. The one already chosen always stays in the list,
- * even if it can no longer be used: it changes only when its owner picks another one.
+ * The default model of an agent, or of a workflow (optional, FR-13). It only prepares the choice of
+ * each conversation or launch, checked again by the server. The one already chosen always stays in
+ * the list, even if it can no longer be used: it changes only when its owner picks another one.
  */
-export function DefaultModelField({ state, value, onChange }: Props) {
+export function DefaultModelField(props: Props) {
   return (
     <fieldset>
       <legend className="font-semibold">Modèle par défaut</legend>
-      <Choices state={state} value={value} onChange={onChange} />
+      <Choices {...props} />
     </fieldset>
   )
 }
 
-function Choices({ state, value, onChange }: Props) {
+function Choices({ state, value, onChange, purpose = 'agent' }: Props) {
   const name = useId()
+  const { notPermitted, otherwise } = WORDING[purpose]
   if (state.status === 'needs_bases') {
     return (
       <p className="mt-2 text-sm text-muted">Choisissez d'abord une base que vous pouvez lire.</p>
@@ -66,12 +78,18 @@ function Choices({ state, value, onChange }: Props) {
       />
       <span className="min-w-0">
         <span className="block font-medium wrap-anywhere">{label}</span>{' '}
-        <span className="block text-sm text-muted">{note}</span>
+        <span className="block text-sm text-pretty text-muted">{note}</span>
       </span>
     </label>
   )
   const known = (model: CatalogModel) =>
-    choice(model.id, model.display_name, DESTINATION_SENTENCES[model.data_destination])
+    choice(
+      model.id,
+      model.display_name,
+      purpose === 'workflow'
+        ? DOCUMENTS_SENTENCES[model.provider]
+        : DESTINATION_SENTENCES[model.data_destination],
+    )
 
   return (
     <>
@@ -79,12 +97,17 @@ function Choices({ state, value, onChange }: Props) {
         null,
         "Celui de l'organisation",
         organizationDefault === undefined
-          ? 'Il ne peut pas être utilisé avec ces bases : chaque personne devra choisir son modèle.'
+          ? `Il ne peut pas être utilisé avec ces bases : ${otherwise}`
           : `${organizationDefault.display_name} aujourd'hui.`,
       )}
       {models.map(known)}
-      {refused.map((model) => choice(model.id, model.display_name, NOT_PERMITTED, true))}
-      {value !== null && !listed && choice(value, value, NO_LONGER_USABLE)}
+      {refused.map((model) => choice(model.id, model.display_name, notPermitted, true))}
+      {value !== null && !listed &&
+        choice(
+          value,
+          value,
+          `Il n'est plus utilisable. Choisissez-en un autre, sinon ${otherwise}`,
+        )}
     </>
   )
 }

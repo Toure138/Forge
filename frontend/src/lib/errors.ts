@@ -11,7 +11,8 @@
  *
  * Spec 009: the same for the configured agents. Spec 012: the same for the Analyst, its fixed
  * notice about Drive and the names of its limits. Spec 013: the same for the spending limits; which
- * one is reached, when it starts again and what to do come from `spending`.
+ * one is reached, when it starts again and what to do come from `spending`. Spec 018: the same for
+ * the workflows; the rule that a list of steps breaks comes from `workflow`.
  *
  * Independent of `api.ts` at run time (types only): `errorMessage` reads any value with a string
  * `code`, the name of `existingDocument` for `duplicate_content`, `reason` and
@@ -29,6 +30,8 @@ import type {
   RagOutcome,
   SpendingLimit,
   SpendingRefusal,
+  WorkflowRefusal,
+  WorkflowRule,
 } from './api'
 import { formatRenewal } from './format'
 import { formatRemaining, formatSpending } from './models'
@@ -146,6 +149,23 @@ const MESSAGES: Readonly<Record<string, string>> = {
   spending_limit_reached:
     'Une limite de dépense du mois est atteinte. Contactez un administrateur.',
   limit_above_platform_cap: 'Aucune limite ne peut dépasser le plafond fixé par la plateforme.',
+  // Workflows (spec 018). A lost right is never explained: neither which, nor for what (FR-28).
+  invalid_workflow: "Cette suite d'étapes ne peut pas fonctionner. Revoyez l'ordre des étapes.",
+  too_many_workflows:
+    'Vous avez atteint le nombre maximal de workflows. Supprimez-en un pour en créer un autre.',
+  launch_changed: 'Le workflow, ses bases ou son coût ont changé. Vérifiez avant de lancer.',
+  invalid_answers:
+    'Une réponse manque ou est trop longue. Vérifiez vos réponses avant de lancer.',
+  answers_too_long: 'Vos réponses sont trop longues. Raccourcissez la plus longue.',
+  run_in_progress:
+    'Une exécution ou une analyse est déjà en cours. Attendez sa fin, ou arrêtez-la.',
+  too_many_waiting_runs:
+    "Trois exécutions attendent déjà votre accord. Répondez à l'une d'elles d'abord.",
+  approval_closed: "Cette exécution n'attend plus votre accord. Relancez le workflow si besoin.",
+  approval_expired: 'Le délai de 24 heures est passé. Relancez le workflow.',
+  documents_not_in_list: 'Gardez au moins un document de la liste, sans en ajouter.',
+  access_lost: "L'exécution s'est arrêtée : une partie des informations n'est plus disponible.",
+  run_stopped: "L'exécution a été arrêtée. Aucun résultat n'a été rédigé.",
   // Google Drive (spec 006).
   drive_unavailable: "Drive n'est pas disponible sur cette installation.",
   drive_unreachable: 'Google Drive est injoignable pour le moment. Réessayez dans quelques minutes.',
@@ -167,6 +187,17 @@ const MESSAGES: Readonly<Record<string, string>> = {
   drive_sync_too_soon: 'Ce dossier vient d\'être synchronisé. Réessayez dans quelques minutes.',
   drive_document_not_deletable:
     'Ce document vient de Drive : retirez-le du dossier dans Drive (puis resynchronisez), ou débranchez le dossier.',
+}
+
+/** Spec 018, FR-5: why a list of steps cannot work, and what to do. */
+export const WORKFLOW_RULE_MESSAGES: Readonly<Record<WorkflowRule, string>> = {
+  step_count: 'Un workflow compte de 2 à 6 étapes.',
+  ask_first: 'Placez Demander au début : les questions sont posées avant le lancement.',
+  search_once: 'Ajoutez Chercher : les étapes suivantes ont besoin de documents.',
+  read_after_search: 'Placez Lire après Chercher : il lit les documents trouvés.',
+  approve_before_step:
+    'Placez Faire valider avant une autre étape : ici, rien ne dépend de cet accord.',
+  write_last: "Terminez par Rédiger : c'est l'étape qui écrit le résultat.",
 }
 
 /** FR-28: why a document could not be indexed (shown with its `error` status). */
@@ -266,6 +297,12 @@ export const ANALYSIS_LIMIT_LABELS: Readonly<Record<AnalysisLimit, string>> = {
   cost: 'coût',
 }
 
+/** « Limite atteinte : volume lu. » */
+export function limitsSentence(limits: readonly AnalysisLimit[]): string {
+  const names = limits.map((limit) => ANALYSIS_LIMIT_LABELS[limit]).join(', ')
+  return `${limits.length > 1 ? 'Limites atteintes' : 'Limite atteinte'} : ${names}.`
+}
+
 /** Spec 012, FR-3: what a limit reached while preparing changes in the plan. */
 export const PLAN_LIMIT_MESSAGES: Readonly<Record<AnalysisLimit, string>> = {
   documents:
@@ -292,6 +329,11 @@ export function partialAccessMessage({ readable, total }: PartialAccess): string
 /** Spec 009 (FR-11): the bases of a configured agent that I cannot read, never named. */
 export function agentPartialAccessMessage({ readable, total }: PartialAccess): string {
   return `Vous n'avez pas accès à ${total - readable} des ${total} bases de cet agent. Les réponses ne portent que sur celles que vous pouvez lire.`
+}
+
+/** Spec 018 (FR-27): the same for the bases of a workflow, before its launch. */
+export function workflowPartialAccessMessage({ readable, total }: PartialAccess): string {
+  return `Vous n'avez pas accès à ${total - readable} des ${total} bases de ce workflow. Seules celles que vous pouvez lire seront utilisées.`
 }
 
 /** Spec 013, FR-12: an answer of the assistant stopped between two calls. What is shown stays. */
@@ -327,12 +369,17 @@ function spendingAdvice(
 }
 
 /** Spec 013, FR-11: which limit is reached, when it starts again and what to do. */
-function spendingMessage(spending: SpendingRefusal, canManage: boolean): string {
+function spendingMessage(
+  spending: SpendingRefusal,
+  canManage: boolean,
+  purpose?: 'workflow',
+): string {
   const { limit, needed_usd: needed, available_usd: available } = spending
   let reached = LIMIT_REACHED[limit]
   if (needed !== null) {
     // Its preparation is already paid: a little less than the maximum shown in the plan.
-    reached = `Cette analyse peut encore coûter ${formatSpending(needed)} au plus`
+    const what = purpose === 'workflow' ? 'Cette exécution peut' : 'Cette analyse peut encore'
+    reached = `${what} coûter ${formatSpending(needed)} au plus`
     reached +=
       available === null
         ? TOO_LITTLE_LEFT[limit]
@@ -342,7 +389,23 @@ function spendingMessage(spending: SpendingRefusal, canManage: boolean): string 
   return `${reached} se renouvelle le ${formatRenewal(spending.renews_on)}. ${advice}`
 }
 
+/** Spec 018: where the usual message speaks of a conversation or of an agent. */
+const WORKFLOW_MESSAGES: Readonly<Record<string, string>> = {
+  not_found: "Ce workflow n'est plus disponible.",
+  no_readable_knowledge_base:
+    "Vous n'avez accès à aucune des bases de ce workflow. Demandez un accès, ou choisissez d'autres bases dans le workflow.",
+  agent_default_model_unavailable:
+    "Le modèle par défaut de ce workflow n'est pas utilisable. Choisissez un autre modèle.",
+  no_usable_model:
+    "Aucun modèle n'est utilisable pour ce workflow dans votre organisation. Contactez un administrateur.",
+  model_unavailable:
+    'Le modèle est momentanément indisponible. Relancez plus tard, ou avec un autre modèle.',
+  agent_error: "L'exécution a rencontré une erreur. Relancez le workflow.",
+}
+
 export interface MessageContext {
+  /** The screens of a workflow (spec 018) have their own words for some codes. */
+  purpose?: 'workflow'
   /** Display name of the conversation's model (from the catalog): named by `model_unavailable`. */
   model?: string
   /** Name of the document already in the base (untrusted, plain text): `duplicate_content`. */
@@ -355,6 +418,8 @@ export interface MessageContext {
   spending?: SpendingRefusal
   /** `spending:manage` in the active organization; unknown is no: `spending_limit_reached`. */
   canManageSpending?: boolean
+  /** The rule broken (closed list, else ignored): `invalid_workflow`. */
+  workflow?: Pick<WorkflowRefusal, 'rule'>
   /** The highest limit permitted: `limit_above_platform_cap`. */
   platformCapUsd?: number
 }
@@ -365,6 +430,9 @@ function isSuspensionReason(reason: string): reason is DriveSuspensionReason {
 
 /** French message for an error code; a generic message for any unknown code. */
 export function messageFor(code: string, context: MessageContext = {}): string {
+  if (context.purpose === 'workflow' && Object.hasOwn(WORKFLOW_MESSAGES, code)) {
+    return WORKFLOW_MESSAGES[code]
+  }
   if (code === 'model_unavailable' && context.model !== undefined) {
     return `Le modèle ${context.model} est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.`
   }
@@ -372,11 +440,16 @@ export function messageFor(code: string, context: MessageContext = {}): string {
     return `Ce contenu existe déjà dans cette base sous le nom « ${context.existingDocument} ».`
   }
   if (code === 'spending_limit_reached' && context.spending !== undefined) {
-    return spendingMessage(context.spending, context.canManageSpending ?? false)
+    const { spending, canManageSpending = false, purpose } = context
+    return spendingMessage(spending, canManageSpending, purpose)
   }
   if (code === 'limit_above_platform_cap' && context.platformCapUsd !== undefined) {
     const cap = formatSpending(context.platformCapUsd)
     return `Aucune limite ne peut dépasser ${cap}, le plafond fixé par la plateforme.`
+  }
+  const rule = context.workflow?.rule
+  if (code === 'invalid_workflow' && rule && Object.hasOwn(WORKFLOW_RULE_MESSAGES, rule)) {
+    return WORKFLOW_RULE_MESSAGES[rule]
   }
   const { reason, retryAfterSeconds } = context
   if (code === 'drive_mount_suspended' && reason !== undefined && isSuspensionReason(reason)) {
@@ -408,16 +481,25 @@ function driveContext(error: object): Pick<MessageContext, 'reason' | 'retryAfte
   }
 }
 
+/** The rule of a caught value (`ApiError` of `invalid_workflow`), checked by `messageFor`. */
+function brokenRule(error: object): MessageContext['workflow'] {
+  if (!('workflow' in error)) return undefined
+  const { workflow } = error
+  if (typeof workflow !== 'object' || workflow === null || !('rule' in workflow)) return undefined
+  return typeof workflow.rule === 'string' ? { rule: workflow.rule as WorkflowRule } : undefined
+}
+
 /**
  * French message for a caught value: its string `code` if any, never its text. The name of the
- * existing document, the reason and the delay are taken from the error itself.
+ * existing document, the reason, the delay and the broken rule are taken from the error itself.
  */
 export function errorMessage(error: unknown, context: MessageContext = {}): string {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const { code } = error
     if (typeof code === 'string') {
       const existingDocument = context.existingDocument ?? existingDocumentName(error)
-      return messageFor(code, { ...driveContext(error), ...context, existingDocument })
+      const own = { ...driveContext(error), workflow: brokenRule(error) }
+      return messageFor(code, { ...own, ...context, existingDocument })
     }
   }
   return GENERIC_ERROR

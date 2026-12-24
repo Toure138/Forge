@@ -163,7 +163,7 @@ class Page:
         on_message: Callable[[dict[str, Any]], None] = lambda message: None,
     ) -> None:
         content = json.dumps(body or {}).encode()
-        self._app, self._content, self._on_message = app, content, on_message
+        self.app, self._content, self._on_message = app, content, on_message
         self._scope = asgi_scope(world, person or world.carole, path, content)
         self.messages: list[dict[str, Any]] = []
         self.closed = asyncio.Event()  # by the person
@@ -198,7 +198,7 @@ class Page:
             self.messages.append(message)
 
         try:
-            await asyncio.wait_for(self._app(self._scope, receive, send), timeout=WAIT_SECONDS)
+            await asyncio.wait_for(self.app(self._scope, receive, send), timeout=WAIT_SECONDS)
         finally:
             self.over.set()
         return self

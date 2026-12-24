@@ -6,6 +6,9 @@ import {
   DRIVE_FILE_ID,
   DRIVE_FOLDER,
   DRIVE_MOUNT,
+  LAUNCH_PREVIEW,
+  WORKFLOW,
+  WORKFLOW_DETAIL,
   driveFiles,
   driveMounts,
 } from '../test/fixtures'
@@ -34,8 +37,12 @@ import {
   type SearchResults,
   type SpendingLimits,
   type SpendingOverview,
+  type WorkflowFinal,
+  type WorkflowInput,
+  type WorkflowRun,
   addKnowledgeBaseMember,
   approveAnalysis,
+  approveWorkflowRun,
   assignConfiguredAgentOwner,
   changeKnowledgeBaseLevel,
   changeKnowledgeBaseMemberRole,
@@ -43,10 +50,12 @@ import {
   createDriveMount,
   createKnowledgeBase,
   createOrganization,
+  createWorkflow,
   deleteConfiguredAgent,
   deleteDocument,
   deleteDriveMount,
   deleteKnowledgeBase,
+  deleteWorkflow,
   disconnectDrive,
   downloadOriginal,
   getActiveOrganization,
@@ -58,7 +67,10 @@ import {
   getOrganizationModels,
   getSession,
   getSpending,
+  getWorkflow,
+  getWorkflowRun,
   invokeAgent,
+  launchWorkflow,
   leaveOrganization,
   listAuditEvents,
   listConfiguredAgentModels,
@@ -73,10 +85,14 @@ import {
   listKnowledgeBasesForAdministration,
   listMyOrganizations,
   listUsableModels,
+  listWorkflows,
   logout,
   openCitation,
+  openWorkflowSource,
   prepareAnalysis,
+  previewLaunch,
   refuseAnalysis,
+  refuseWorkflowRun,
   removeKnowledgeBaseMember,
   removeMember,
   renameKnowledgeBase,
@@ -87,6 +103,7 @@ import {
   shareConfiguredAgent,
   startDriveAuthorization,
   stopAnalysis,
+  stopWorkflowRun,
   streamAgent,
   streamConfiguredAgent,
   syncDriveMount,
@@ -95,6 +112,7 @@ import {
   updateConfiguredAgent,
   updateOrganizationModels,
   updateSpendingLimits,
+  updateWorkflow,
   uploadDocument,
 } from './api'
 
@@ -1040,6 +1058,31 @@ describe('api client: spending limits (spec 013)', () => {
     }
     expect(read).toEqual([spending, null, null, null, null, null])
   })
+
+  it('ApiError reads workflow on its own code only, when well formed (spec 018)', async () => {
+    const workflow = { rule: 'write_last', step_index: 4 }
+    const refusals: [object, unknown][] = [
+      [{ code: 'invalid_workflow', workflow: { ...workflow, extra: 1 } }, workflow],
+      // The number of steps: no step to name.
+      [
+        { code: 'invalid_workflow', workflow: { rule: 'step_count' } },
+        { rule: 'step_count', step_index: null },
+      ],
+      [{ code: 'invalid_workflow', workflow: { ...workflow, rule: 'no_loop' } }, null],
+      [{ code: 'invalid_workflow', workflow: { ...workflow, step_index: -1 } }, null],
+      [{ code: 'invalid_workflow' }, null],
+      [{ code: 'agent_error', workflow }, null],
+    ]
+    mockFetch({
+      'POST /api/agents/rag/invoke': refusals.map(([body]) =>
+        json({ message: 'x', ...body }, 422),
+      ),
+    })
+    for (const [body, expected] of refusals) {
+      const error: unknown = await invokeAgent(ORG, 'rag', 'x').catch((e: unknown) => e)
+      expect(error, JSON.stringify(body)).toMatchObject({ workflow: expected })
+    }
+  })
 })
 
 describe('api client: configured agents (spec 009)', () => {
@@ -1274,5 +1317,144 @@ describe('api client: the Analyst (spec 012)', () => {
       status: 409,
       code: 'analysis_already_running',
     })
+  })
+})
+
+describe('api client: workflows (spec 018)', () => {
+  const RUN = '99999999-9999-4999-8999-999999999999'
+  const workflow = `/api/workflows/${WORKFLOW.id}`
+  const run = `/api/workflow-runs/${RUN}`
+  const { model, steps } = LAUNCH_PREVIEW
+  const INPUT: WorkflowInput = {
+    name: WORKFLOW.name,
+    description: '',
+    default_model_id: null,
+    knowledge_base_ids: [KB],
+    steps: WORKFLOW_DETAIL.steps,
+  }
+  const LAUNCH = {
+    model_id: model.id,
+    fingerprint: LAUNCH_PREVIEW.fingerprint,
+    answers: ['nettoyage', ''],
+  }
+  const WAITING: WorkflowRun = {
+    run_id: RUN,
+    workflow_id: WORKFLOW.id,
+    status: 'waiting',
+    ended_reason: null,
+    steps,
+    step_index: 2,
+    model,
+    approval: {
+      kind: 'documents',
+      message: 'Retirez les contrats inutiles.',
+      deadline: '2026-12-25T08:12:00Z',
+      documents: [{ document_id: 'doc-nord', name: 'Contrat Nord.pdf', pages: 12 }],
+      text: null,
+      citations: [],
+      spent_usd: 0,
+      reserved_usd: 2.07,
+      may_stop_early: false,
+    },
+  }
+  const FINAL: WorkflowFinal = {
+    text: 'Trois mois [1].',
+    outcome: 'answered',
+    citations: [analyst.CITATION],
+    readings: [{ document_id: 'doc-nord', name: 'Contrat Nord.pdf', reading: 'full' }],
+    limits: [],
+    incomplete: false,
+    truncated: false,
+    failed_step: null,
+    cost_usd: 0.76,
+  }
+  const { ev } = analyst
+  const STARTED = ev('metadata', { run_id: RUN, steps, model })
+
+  it('one function per route: path, body, X-Organization-Id and CSRF', async () => {
+    const spy = mockFetch({
+      'GET /api/workflows': json([WORKFLOW]),
+      'POST /api/workflows': json(WORKFLOW_DETAIL, 201),
+      [`GET ${workflow}`]: json(WORKFLOW_DETAIL),
+      [`PUT ${workflow}`]: json(WORKFLOW_DETAIL),
+      [`DELETE ${workflow}`]: noContent(),
+      [`GET ${workflow}/launch`]: json(LAUNCH_PREVIEW),
+      [`POST ${workflow}/runs`]: sse(
+        STARTED + ev('step', { step_index: 1, block: 'search' }) + ev('approval', WAITING) + DONE,
+      ),
+      [`GET ${run}`]: json(WAITING),
+      [`POST ${run}/approve`]: sse(
+        STARTED +
+          ev('step', { step_index: 3, block: 'read', documents_read: 1, documents_total: 1 }) +
+          ev('final', FINAL) +
+          DONE,
+      ),
+      [`POST ${run}/refuse`]: noContent(),
+      [`POST ${run}/stop`]: noContent(),
+      [`GET ${run}/sources/1`]: json({ status: 'access_removed', citation: null }),
+    })
+    setCsrfToken('csrf-1')
+
+    expect(await listWorkflows(ORG)).toEqual([WORKFLOW])
+    expect(await createWorkflow(ORG, INPUT)).toEqual(WORKFLOW_DETAIL)
+    expect(await getWorkflow(ORG, WORKFLOW.id)).toEqual(WORKFLOW_DETAIL)
+    expect(await updateWorkflow(ORG, WORKFLOW.id, INPUT)).toEqual(WORKFLOW_DETAIL)
+    await deleteWorkflow(ORG, WORKFLOW.id)
+    expect(await previewLaunch(ORG, WORKFLOW.id)).toEqual(LAUNCH_PREVIEW)
+    await previewLaunch(ORG, WORKFLOW.id, model.id)
+    expect(await collect(launchWorkflow(ORG, WORKFLOW.id, LAUNCH))).toEqual([
+      { type: 'metadata', run_id: RUN, steps, model },
+      { type: 'step', step_index: 1, block: 'search' },
+      { type: 'approval', ...WAITING },
+      { type: 'done' },
+    ])
+    expect(await getWorkflowRun(ORG, RUN)).toEqual(WAITING)
+    const approval = { step_index: 2, document_ids: ['doc-nord'] }
+    const events = await collect(approveWorkflowRun(ORG, RUN, approval))
+    expect(events[1]).toMatchObject({ type: 'step', documents_read: 1, documents_total: 1 })
+    expect(events[2]).toEqual({ type: 'final', ...FINAL })
+    await refuseWorkflowRun(ORG, RUN)
+    await stopWorkflowRun(ORG, RUN)
+    expect(await openWorkflowSource(ORG, RUN, 1)).toMatchObject({ status: 'access_removed' })
+
+    const launches = callsTo(spy, `GET ${workflow}/launch`)
+    expect(launches.map((c) => c.query.get('model_id'))).toEqual([null, model.id])
+    const bodies: [string, unknown][] = [
+      ['POST /api/workflows', INPUT],
+      [`PUT ${workflow}`, INPUT],
+      [`DELETE ${workflow}`, undefined],
+      [`POST ${workflow}/runs`, LAUNCH],
+      [`POST ${run}/approve`, approval],
+      [`POST ${run}/refuse`, undefined],
+      [`POST ${run}/stop`, undefined],
+    ]
+    for (const [route, body] of bodies) {
+      const sent = callsTo(spy, route)
+      expect(sent.map((c) => c.body), route).toEqual([body])
+      expect(sent[0].headers.get('X-CSRF-Token'), route).toBe('csrf-1')
+    }
+    expect(calls(spy).every((c) => c.headers.get('X-Organization-Id') === ORG)).toBe(true)
+  })
+
+  it('throws the refusal of a launch before the stream opens', async () => {
+    mockFetch({ [`POST ${workflow}/runs`]: apiError(409, 'launch_changed') })
+    await expect(launchWorkflow(ORG, WORKFLOW.id, LAUNCH).next()).rejects.toMatchObject({
+      status: 409,
+      code: 'launch_changed',
+    })
+  })
+
+  it('ignores a malformed result or wait whole, and never an error', async () => {
+    mockFetch({
+      [`POST ${workflow}/runs`]: sse(
+        ev('final', { ...FINAL, limits: ['cost'] }) + // a limit, but not « incomplete »
+          ev('approval', { ...WAITING, status: 'running' }) +
+          ev('step', { step_index: 3, block: 'read' }) +
+          ev('error', { code: 'unheard_of', step_index: 3 }),
+      ),
+    })
+    expect(await collect(launchWorkflow(ORG, WORKFLOW.id, LAUNCH))).toEqual([
+      { type: 'error', message: '', code: 'agent_error', step_index: 3 },
+    ])
   })
 })

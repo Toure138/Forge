@@ -185,12 +185,12 @@ def test_start_on_unreadable_or_invalid_bases_refused(kb_world: World, case: str
 
     for bases, status, expected in attempts[case]:
         for mode in MODES:
-            response = rag_run(carole, bases, "Mon secret 4242", mode=mode)
+            response = rag_run(carole, bases, "Mon secret zanzibar", mode=mode)
 
             assert_refused_before_anything(response, status, expected, models)
     assert embedder.queries == []
     assert conversations_of(world, world.acme, world.carole) == []
-    assert "4242" not in str(world.audit(world.acme))
+    assert "zanzibar" not in str(world.audit(world.acme))
 
 
 def test_start_creates_conversation_with_its_bases(kb_world: World) -> None:
@@ -276,9 +276,9 @@ def test_embedding_unavailable_refused_before_conversation(kb_world: World, mome
 
     for mode in MODES:
         if thread_id is None:
-            response = rag_run(eve, [world.contrats], "Mon secret 4242", mode=mode)
+            response = rag_run(eve, [world.contrats], "Mon secret zanzibar", mode=mode)
         else:
-            response = follow_up(eve, thread_id, "Mon secret 4242", mode=mode)
+            response = follow_up(eve, thread_id, "Mon secret zanzibar", mode=mode)
 
         assert response.status_code == 503, response.text
         assert response.headers["content-type"] == "application/json"
@@ -305,7 +305,7 @@ def test_embedding_unavailable_refused_before_conversation(kb_world: World, mome
     else:
         assert [str(c["id"]) for c in conversations] == [thread_id]
         assert len(messages_of(world, world.eve, thread_id)) == 2
-    assert "4242" not in str(world.audit(world.acme))
+    assert "zanzibar" not in str(world.audit(world.acme))
 
 
 # --- T047, additions: the question's bound, the order of the checks ---
@@ -1277,8 +1277,8 @@ def test_rag_stream_failure_is_an_error_event_without_final(
     world = kb_world
     world.indexed_document(world.contrats, [PASSAGE])
     failures = {
-        "agent_error": ValueError(f"boom 4242 {QUESTION} {PASSAGE}"),
-        "model_unavailable": ModelConnectionError(f"provider down 4242 {QUESTION} {PASSAGE}"),
+        "agent_error": ValueError(f"boom zanzibar {QUESTION} {PASSAGE}"),
+        "model_unavailable": ModelConnectionError(f"provider down zanzibar {QUESTION} {PASSAGE}"),
     }
     caplog.set_level(logging.DEBUG)
 
@@ -1292,7 +1292,7 @@ def test_rag_stream_failure_is_an_error_event_without_final(
         events = sse_events(response.text)
         assert collapsed(events) == ["metadata", "step", "step", "step", "error", "done"]
         assert dict(events)["error"]["code"] == code
-        assert "4242" not in response.text
+        assert "zanzibar" not in response.text
         thread_id = dict(events)["metadata"]["thread_id"]
         assert messages_of(world, world.eve, thread_id) == []
         provider = {} if code == "agent_error" else {"category": "connection"}
@@ -1311,7 +1311,7 @@ def test_rag_stream_failure_is_an_error_event_without_final(
             "cost_micros": last_run_cost(world),
         }
     assert "HiddenText: ValueError" in caplog.text
-    for text in ("4242", QUESTION, PASSAGE):
+    for text in ("zanzibar", QUESTION, PASSAGE):
         assert text not in caplog.text
 
 

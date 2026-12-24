@@ -4,9 +4,12 @@ pays for the calls, and the end of a run, which is written whatever happens."""
 
 import asyncio
 import json
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine
+import traceback
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import aclosing, asynccontextmanager
+from pathlib import Path
 from typing import Any, Final
+from uuid import UUID
 
 from sse_starlette.sse import EventSourceResponse
 from starlette.datastructures import State
@@ -17,6 +20,8 @@ from app.core.authz import OrgContext
 from app.core.llm import ModelEntry
 from app.schemas.models import ModelRef
 from app.schemas.spending import SpendingRefusal
+from app.services import drive_access
+from app.services.drive_access import DriveScope
 from app.services.spending import (
     MICROS_PER_DOLLAR,
     Caps,
@@ -25,6 +30,7 @@ from app.services.spending import (
     SpendingRefused,
 )
 
+APP_DIR: Final = Path(__file__).resolve().parents[1]
 AGENT_ERROR_MESSAGE: Final = "The agent encountered an error."
 MODEL_UNAVAILABLE_MESSAGE: Final = (
     "The model is temporarily unavailable. Try again later or start a conversation with another "
@@ -40,6 +46,22 @@ def sse(event: str, data: dict[str, Any]) -> dict[str, str]:
 def model_ref(entry: ModelEntry) -> ModelRef:
     """The model of a conversation, as shown to its user (FR-21)."""
     return ModelRef(id=entry.id, display_name=entry.display_name, provider=entry.provider)
+
+
+async def drive_scope(
+    state: State, ctx: OrgContext, knowledge_base_ids: Sequence[UUID]
+) -> DriveScope:
+    """Spec 006: the reader of a run, or why there is none, before its graph runs (no connection
+    held: Google may be asked for an access token). The notice is then known before the steps
+    (FR-43)."""
+    return await drive_access.drive_scope(
+        state.engine,
+        ctx.principal,
+        ctx.organization_id,
+        knowledge_base_ids,
+        drive=getattr(state, "drive", None),
+        permitted="drive:connect" in ctx.permissions,
+    )
 
 
 def run_account(
@@ -86,6 +108,15 @@ async def paying(account: RunAccount) -> AsyncIterator[None]:
         yield
     finally:
         await whatever_happens(account.close())
+
+
+def line_of(exc: BaseException) -> str | None:
+    """The last line of our code that the exception went through."""
+    for frame in reversed(traceback.extract_tb(exc.__traceback__)):
+        path = Path(frame.filename)
+        if path.is_relative_to(APP_DIR):
+            return f"{path.relative_to(APP_DIR).as_posix()}:{frame.lineno}"
+    return None
 
 
 class RunStream(EventSourceResponse):

@@ -1,7 +1,10 @@
 """Postgres roles and databases (AC-45, AC-46): introspection against the real test database."""
 
 import re
+import uuid
 from collections.abc import Iterable
+from datetime import date, datetime, timedelta
+from typing import Any
 
 import psycopg
 import pytest
@@ -9,10 +12,14 @@ from sqlalchemy.engine import make_url
 
 from tests.conftest import BACKEND_DIR, connect_test_database, database_url_from_env, libpq_url
 from tests.db.conftest import (
+    NOW,
     ORG_TABLES,
     PERSONAL_TABLES,
     SPENDING_MONTH,
     TwoOrgs,
+    insert,
+    insert_user,
+    org_row,
     set_context,
 )
 from tests.evaluations.test_surface import (
@@ -20,6 +27,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_009,
     ROUTES_ADDED_BY_012,
     ROUTES_ADDED_BY_013,
+    ROUTES_ADDED_BY_018,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -29,7 +37,7 @@ from tests.route_requests import inventory_app
 BOOTSTRAP_SUPERUSER_OID = 10
 
 
-# Every login or group role of the platform (specs 001, 004 and 013).
+# Every login or group role of the platform (specs 001, 004, 013 and 018).
 FORGE_ROLES = {
     "forge_owner",
     "forge_app",
@@ -37,6 +45,7 @@ FORGE_ROLES = {
     "forge_worker",
     "forge_dispatcher",
     "forge_spending",
+    "forge_expiry",
 }
 
 
@@ -275,6 +284,11 @@ APP_PRIVILEGES = {
     # `platform_spending` is absent on purpose (ADR-0015).
     "person_spending": {"SELECT", "INSERT"},
     "spending_reservations": {"SELECT", "INSERT"},
+    # Spec 018 (migration 0013): a workflow (UPDATE: columns below), its bases, and its runs,
+    # which leave with it only.
+    "workflows": {"SELECT", "INSERT", "DELETE"},
+    "workflow_knowledge_bases": {"SELECT", "INSERT", "DELETE"},
+    "workflow_runs": {"SELECT", "INSERT"},
 }
 # Spec 009 (FR-3): the only columns of an agent the API may change. Its `kind`, its id, its
 # organization and its creation date are fixed in the database.
@@ -296,6 +310,64 @@ ANALYSIS_WRITES = {
 SPENDING_WRITES = {
     "person_spending": ("used_micros",),
     "spending_reservations": ("spent_micros", "settled_at"),
+}
+# Spec 018: what a person changes of a workflow; the progress of a run, never what was launched
+# (steps, blocks, model, bases, maximum), nor whose it is.
+WORKFLOW_WRITES = {
+    "workflows": ("name", "description", "default_model_id", "steps", "updated_at"),
+    "workflow_runs": (
+        "status",
+        "ended_reason",
+        "step_index",
+        "pending",
+        "answers",
+        "citations",
+        "spent_micros",
+        "reservation_id",
+        "worked_seconds",
+        "approvals",
+        "model_calls",
+        "input_tokens",
+        "output_tokens",
+        "limits",
+        "lease_expires_at",
+        "deadline",
+        "finished_at",
+    ),
+}
+# Spec 018 (ADR-0016): the owner of the two functions that end the runs nobody will answer. It
+# gives a reservation back and erases a waiting text without reading it: neither `pending`, nor
+# `answers`, nor `steps` are among its reads.
+EXPIRY_PRIVILEGES = {"spending_reservations": {"SELECT"}, "person_spending": {"SELECT"}}
+EXPIRY_RUN_READS = (
+    "id",
+    "organization_id",
+    "user_id",
+    "workflow_id",
+    "model_id",
+    "status",
+    "deadline",
+    "reservation_id",
+    "spent_micros",
+    "blocks",
+    "approvals",
+    "model_calls",
+    "input_tokens",
+    "output_tokens",
+    "limits",
+)
+EXPIRY_WRITES = {
+    "workflow_runs": (
+        "status",
+        "ended_reason",
+        "pending",
+        "answers",
+        "deadline",
+        "lease_expires_at",
+        "finished_at",
+    ),
+    "spending_reservations": ("spent_micros", "settled_at"),
+    "person_spending": ("used_micros",),
 }
 # Owner of `app_count_platform_spending`, and nothing else than the total of the platform.
 SPENDING_PRIVILEGES = {"platform_spending": {"SELECT", "INSERT", "UPDATE"}}
@@ -345,10 +417,12 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
     "forge_app": {("configured_agents", column, "UPDATE") for column in AGENT_WRITES}
     | {
         (table, column, "UPDATE")
-        for table, columns in (ANALYSIS_WRITES | SPENDING_WRITES).items()
+        for table, columns in (ANALYSIS_WRITES | SPENDING_WRITES | WORKFLOW_WRITES).items()
         for column in columns
     },
     "forge_spending": set(),
+    "forge_expiry": {("workflow_runs", column, "SELECT") for column in EXPIRY_RUN_READS}
+    | {(table, column, "UPDATE") for table, columns in EXPIRY_WRITES.items() for column in columns},
     "forge_worker": {
         ("drive_connections", "status", "UPDATE"),
         ("drive_connections", "updated_at", "UPDATE"),
@@ -536,6 +610,7 @@ def test_app_table_privileges_are_exactly_the_plan(
         "forge_worker": WORKER_PRIVILEGES,
         "forge_dispatcher": DISPATCHER_PRIVILEGES,
         "forge_spending": SPENDING_PRIVILEGES,
+        "forge_expiry": EXPIRY_PRIVILEGES,
     }
     for role, privileges in expected.items():
         assert table_privileges(pg_app, role) == privileges, role
@@ -662,8 +737,28 @@ SECURITY_DEFINER_WHITELIST = {
         FROZEN_SEARCH_PATH,
         "v",  # VOLATILE: it moves the total
         False,  # EXECUTE revoked from PUBLIC
-        True,  # the API only
+        True,  # the API only (and forge_expiry, spec 018)
         False,  # the worker spends nothing
+    ),
+    # Spec 018 (ADR-0016): the end of a waiting run past its time, across organizations, without
+    # seeing its texts (identifiers, counters and cost only).
+    "app_expire_workflow_run": (
+        "forge_expiry",  # owner: NOLOGIN, no BYPASSRLS, reads neither text nor answer
+        FROZEN_SEARCH_PATH,
+        "v",  # VOLATILE: it ends the run
+        False,  # EXECUTE revoked from PUBLIC
+        False,  # the API ends the runs of its person only
+        True,  # the worker only
+    ),
+    # Spec 018 (FR-8, ADR-0016): the end of the runs of a person who leaves the active
+    # organization, whom the administrator removes without seeing her rows.
+    "app_end_member_workflow_runs": (
+        "forge_expiry",
+        FROZEN_SEARCH_PATH,
+        "v",
+        False,  # EXECUTE revoked from PUBLIC
+        True,  # the API only, in the active organization only
+        False,
     ),
 }
 
@@ -836,6 +931,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_009
         | ROUTES_ADDED_BY_012
         | ROUTES_ADDED_BY_013
+        | ROUTES_ADDED_BY_018
     )
     api_sources = [
         path
@@ -862,7 +958,8 @@ def test_platform_spending_is_hidden_from_the_api(
 ) -> None:
     """FR-20, ADR-0015: `forge_app` neither reads nor writes `platform_spending`; the function
     moves the total under the cap and answers a boolean, never an amount; no other role executes
-    it; its owner cannot log in, inherits nothing and reaches this table only."""
+    it, but forge_expiry (spec 018), which gives amounts back without reading the table either;
+    its owner cannot log in, inherits nothing and reaches this table only."""
     count = "SELECT app_count_platform_spending(%s, %s, %s)"
     month = SPENDING_MONTH
 
@@ -915,7 +1012,7 @@ def test_platform_spending_is_hidden_from_the_api(
             " 'app_count_platform_spending(date, bigint, bigint)', 'EXECUTE')",
             {"r": role},
         ).fetchone()
-        assert reached == (False, False), role
+        assert reached == (False, role == "forge_expiry"), role
 
     # Its owner: no login, a member of nothing, handed over by `forge_owner` without inheritance;
     # the rights of one table, one function, no creation.
@@ -937,3 +1034,402 @@ def test_platform_spending_is_hidden_from_the_api(
         " UNION ALL SELECT relname FROM pg_class WHERE relowner = 'forge_spending'::regrole"
     ).fetchall()
     assert owned == [("app_count_platform_spending",)]
+
+
+# --- Spec 018, T001: the runs that nobody will answer any more (ADR-0016) -----------------------
+
+EXPIRE = "SELECT * FROM app_expire_workflow_run(%s, %s)"  # migration 0014
+END_MEMBER = "SELECT * FROM app_end_member_workflow_runs(%s, %s)"
+DEADLINE = NOW + timedelta(hours=24)  # of the sample run
+NEXT_MONTH = date(2026, 12, 1)
+# What the journal needs (FR-35, R1): identifiers, a model, counters, closed lists and a cost.
+ENDED_RUN_COLUMNS = {
+    "run_id",
+    "workflow_id",
+    "model_id",
+    "blocks",
+    "approvals",
+    "model_calls",
+    "input_tokens",
+    "output_tokens",
+    "limits",
+    "spent_micros",
+}
+
+
+def add_run(
+    conn: psycopg.Connection,
+    org: uuid.UUID,
+    user: uuid.UUID,
+    *,
+    amount: int = 3_000_000,
+    month: date = SPENDING_MONTH,
+    **values: Any,
+) -> uuid.UUID:
+    """A workflow of `user` in `org` and one of its runs, waiting unless told otherwise, whose
+    rest (`amount`) is set aside in `month`: counted for the person and for the platform."""
+    set_context(conn, org=org, user=user)
+    workflow = org_row("workflows", org, user)
+    insert(conn, "workflows", workflow)
+    reservation = org_row(
+        "spending_reservations", org, user, month=month, amount_micros=amount, expires_at=DEADLINE
+    )
+    conn.execute("SELECT app_count_platform_spending(%s, %s, NULL)", (month, amount))
+    conn.execute(
+        "INSERT INTO person_spending (organization_id, user_id, month, used_micros)"
+        " VALUES (%s, %s, %s, %s) ON CONFLICT (organization_id, user_id, month)"
+        " DO UPDATE SET used_micros = person_spending.used_micros + EXCLUDED.used_micros",
+        (org, user, month, amount),
+    )
+    insert(conn, "spending_reservations", reservation)
+    run = org_row(
+        "workflow_runs",
+        org,
+        user,
+        workflow_id=workflow["id"],
+        reservation_id=reservation["id"],
+        **values,
+    )
+    insert(conn, "workflow_runs", run)
+    conn.commit()
+    run_id: uuid.UUID = run["id"]
+    return run_id
+
+
+AT_WORK = {
+    "status": "running",
+    "pending": None,
+    "deadline": None,
+    "lease_expires_at": NOW + timedelta(minutes=6),
+}
+
+
+def rows_as_dicts(
+    conn: psycopg.Connection, statement: str, values: tuple[Any, ...]
+) -> list[dict[str, Any]]:
+    cursor = conn.execute(statement, values)
+    assert cursor.description is not None
+    names = [column.name for column in cursor.description]
+    return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+
+
+def run_state(
+    conn: psycopg.Connection, org: uuid.UUID, user: uuid.UUID, run: uuid.UUID
+) -> tuple[Any, ...]:
+    """(status, reason, anything left of its texts, lease, deadline, finished_at)"""
+    set_context(conn, org=org, user=user)
+    row = conn.execute(
+        "SELECT status, ended_reason, pending IS NOT NULL OR answers IS NOT NULL,"
+        " lease_expires_at, deadline, finished_at FROM workflow_runs WHERE id = %s",
+        (run,),
+    ).fetchone()
+    conn.rollback()
+    assert row is not None
+    return tuple(row)
+
+
+def used_by(conn: psycopg.Connection, org: uuid.UUID, user: uuid.UUID) -> dict[date, int]:
+    set_context(conn, org=org, user=user)
+    rows = conn.execute(
+        "SELECT month, used_micros FROM person_spending WHERE user_id = %s", (user,)
+    ).fetchall()
+    conn.rollback()
+    return dict(rows)
+
+
+def used_on_platform(conn: psycopg.Connection) -> dict[date, int]:
+    rows = conn.execute("SELECT month, used_micros FROM platform_spending").fetchall()
+    conn.rollback()
+    return dict(rows)
+
+
+def test_expiry_role_reads_no_text(
+    two_orgs: TwoOrgs,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+    pg_worker: psycopg.Connection,
+) -> None:
+    """ADR-0016, FR-33, FR-34: forge_expiry erases the waiting text and the answers without being
+    able to read them, nor the steps; the worker does not read the table at all; each function is
+    executed by its role only, and tells identifiers, counters and a cost."""
+    # Its attributes: no login, no RLS bypass, a member of nothing; handed over by forge_owner.
+    attributes = pg_owner.execute(
+        "SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole,"
+        " has_schema_privilege(oid, 'public', 'CREATE') FROM pg_roles"
+        " WHERE rolname = 'forge_expiry'"
+    ).fetchall()
+    assert attributes == [(False, False, False, False, False, False)]
+    members = pg_owner.execute(
+        "SELECT roleid::regrole::text, member::regrole::text, inherit_option, set_option,"
+        " admin_option FROM pg_auth_members WHERE 'forge_expiry'::regrole IN (roleid, member)"
+    ).fetchall()
+    assert members == [("forge_expiry", "forge_owner", False, True, False)]
+    owned = pg_owner.execute(
+        "SELECT proname FROM pg_proc WHERE proowner = 'forge_expiry'::regrole"
+        " UNION ALL SELECT relname FROM pg_class WHERE relowner = 'forge_expiry'::regrole"
+        " ORDER BY 1"
+    ).fetchall()
+    assert owned == [("app_end_member_workflow_runs",), ("app_expire_workflow_run",)]
+    policies = pg_owner.execute(
+        "SELECT c.relname, cardinality(p.polroles) FROM pg_policy p"
+        " JOIN pg_class c ON c.oid = p.polrelid"
+        " WHERE 'forge_expiry'::regrole = ANY (p.polroles) ORDER BY 1"
+    ).fetchall()
+    assert policies == [("person_spending", 1), ("spending_reservations", 1), ("workflow_runs", 1)]
+
+    # Under its identity: every text is out of reach, and so is everything it has no use for.
+    for statement in (
+        "SELECT pending FROM workflow_runs",
+        "SELECT answers FROM workflow_runs",
+        "SELECT steps FROM workflow_runs",
+        "SELECT citations FROM workflow_runs",
+        "SELECT * FROM workflow_runs",
+        "UPDATE workflow_runs SET ended_reason = pending::text",
+        "UPDATE workflow_runs SET answers = NULL RETURNING answers",
+        "UPDATE workflow_runs SET spent_micros = 0",
+        "UPDATE workflow_runs SET user_id = user_id",
+        "DELETE FROM workflow_runs",
+        "SELECT id FROM workflows",
+        "SELECT workflow_id FROM workflow_knowledge_bases",
+        "SELECT user_id FROM memberships",
+        "SELECT id FROM documents",
+        "SELECT used_micros FROM platform_spending",
+        "UPDATE spending_reservations SET amount_micros = 0",
+        "DELETE FROM spending_reservations",
+        "INSERT INTO audit_events (organization_id) VALUES (gen_random_uuid())",
+    ):
+        with pg_owner.transaction(force_rollback=True):
+            pg_owner.execute("SET LOCAL ROLE forge_expiry")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+                pg_owner.execute(statement)
+    pg_owner.rollback()
+
+    # The worker, even in the context of the organization and of the person.
+    for table in ("workflow_runs", "workflows", "workflow_knowledge_bases"):
+        set_context(pg_worker, org=two_orgs.acme, user=two_orgs.alice)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+            pg_worker.execute(f"SELECT organization_id FROM {table}")
+        pg_worker.rollback()
+
+    # Each function by its role only.
+    executed_by = {
+        signature: {
+            role
+            for role in FORGE_ROLES - {"forge_expiry"}  # its owner
+            if pg_owner.execute(
+                "SELECT has_function_privilege(%s, %s, 'EXECUTE')", (role, signature)
+            ).fetchone()
+            == (True,)
+        }
+        for signature in (
+            "app_expire_workflow_run(timestamptz, integer)",
+            "app_end_member_workflow_runs(uuid, timestamptz)",
+        )
+    }
+    assert executed_by == {
+        "app_expire_workflow_run(timestamptz, integer)": {"forge_worker"},
+        "app_end_member_workflow_runs(uuid, timestamptz)": {"forge_app"},
+    }
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+        pg_app.execute(EXPIRE, (DEADLINE, 0))
+    pg_app.rollback()
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+        pg_worker.execute(END_MEMBER, (two_orgs.alice, NOW))
+    pg_worker.rollback()
+
+    # What they tell. The platform counts the two sample reservations first.
+    pg_app.execute("SELECT app_count_platform_spending(%s, 640000, NULL)", (SPENDING_MONTH,))
+    pg_app.commit()
+    now = DEADLINE + timedelta(minutes=1)
+    columns = {}
+    for conn, statement, values in (
+        (pg_worker, EXPIRE, (now, 0)),
+        (pg_app, END_MEMBER, (two_orgs.alice, now)),
+    ):
+        set_context(conn, org=two_orgs.acme, user=two_orgs.alice)
+        [columns[statement]] = [set(row) for row in rows_as_dicts(conn, statement, values)]
+        conn.rollback()
+    assert columns == {
+        EXPIRE: ENDED_RUN_COLUMNS | {"organization_id", "user_id"},
+        END_MEMBER: ENDED_RUN_COLUMNS | {"previous_status"},
+    }
+
+
+def test_end_member_runs_stays_in_the_active_organization(
+    two_orgs: TwoOrgs, pg_owner: psycopg.Connection, pg_app: psycopg.Connection
+) -> None:
+    """FR-8, AC-4: Eve leaves Acme, whose administrator sees none of her rows. Her run at work is
+    stopped and keeps its reservation, which its own stream gives back; those that wait end, their
+    text erased and their rest given back to the month it came from. Nothing of Alice's moves, nor
+    of Eve's in Globex."""
+    acme, globex, alice = two_orgs.acme, two_orgs.globex, two_orgs.alice
+    eve = insert_user(pg_app, "Eve")
+    pg_app.commit()
+    for org in (acme, globex):
+        set_context(pg_app, org=org, user=eve)
+        insert(pg_app, "memberships", org_row("memberships", org, eve, role="member"))
+        pg_app.commit()
+    november = add_run(pg_app, acme, eve, amount=3_000_000, approvals=1, limits=["volume"])
+    december = add_run(pg_app, acme, eve, amount=500_000, month=NEXT_MONTH)
+    at_work = add_run(pg_app, acme, eve, amount=2_000_000, **AT_WORK)
+    elsewhere = add_run(pg_app, globex, eve, amount=700_000)
+    alices = add_run(pg_app, acme, alice, amount=900_000)
+    assert used_on_platform(pg_owner) == {SPENDING_MONTH: 6_600_000, NEXT_MONTH: 500_000}
+
+    now = NOW + timedelta(hours=1)
+    set_context(pg_app, org=acme, user=alice)
+    assert pg_app.execute("SELECT DISTINCT user_id FROM workflow_runs").fetchall() == [(alice,)]
+    ended = {row["run_id"]: row for row in rows_as_dicts(pg_app, END_MEMBER, (eve, now))}
+    pg_app.commit()
+
+    assert {run: row["previous_status"] for run, row in ended.items()} == {
+        november: "waiting",
+        december: "waiting",
+        at_work: "running",
+    }
+    told = ended[november]
+    assert (told["approvals"], told["limits"], told["spent_micros"]) == (1, ["volume"], 1_000_000)
+    assert told["blocks"] == ["search", "approve", "read", "write"]
+    for run in (november, december):
+        assert run_state(pg_app, acme, eve, run) == (
+            "stopped",
+            "member_left",
+            False,
+            None,
+            None,
+            now,
+        )
+    # Its stream still has to tell what it used: no `finished_at` until then.
+    stopped = ("stopped", "member_left", False, None, None, None)
+    assert run_state(pg_app, acme, eve, at_work) == stopped
+    assert used_by(pg_app, acme, eve) == {SPENDING_MONTH: 2_000_000, NEXT_MONTH: 0}
+
+    for org, person, run in ((globex, eve, elsewhere), (acme, alice, alices)):
+        assert run_state(pg_app, org, person, run)[0] == "waiting"
+    assert used_by(pg_app, globex, eve) == {SPENDING_MONTH: 700_000}
+    assert used_on_platform(pg_owner) == {SPENDING_MONTH: 3_600_000, NEXT_MONTH: 0}
+
+    # A second time, or without any active organization: nothing left to end.
+    set_context(pg_app, org=acme, user=alice)
+    assert pg_app.execute(END_MEMBER, (eve, now)).fetchall() == []
+    pg_app.rollback()
+    assert pg_app.execute(END_MEMBER, (eve, now)).fetchall() == []
+    pg_app.commit()
+    assert run_state(pg_app, globex, eve, elsewhere)[0] == "waiting"
+    assert used_on_platform(pg_owner) == {SPENDING_MONTH: 3_600_000, NEXT_MONTH: 0}
+
+
+def test_expire_run_ends_one_and_gives_back_once(
+    clean_db: None,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+    pg_worker: psycopg.Connection,
+) -> None:
+    """FR-18, FR-19, AC-12: called by the worker without any context, one waiting run per call,
+    the oldest time limit first, from its time on and not before; a run that somebody holds (an
+    approval under way) is skipped; its rest returns once to the month it came from."""
+    acme, globex = uuid.uuid4(), uuid.uuid4()
+    alice, gina = insert_user(pg_app, "Alice"), insert_user(pg_app, "Gina")
+    pg_app.commit()
+    for org, owner in ((acme, alice), (globex, gina)):
+        set_context(pg_app, org=org, user=owner)
+        insert(pg_app, "organizations", org_row("organizations", org, owner))
+        insert(pg_app, "memberships", org_row("memberships", org, owner))
+        pg_app.commit()
+    first = add_run(pg_app, acme, alice, amount=3_000_000)
+    second = add_run(pg_app, globex, gina, amount=500_000, deadline=DEADLINE + timedelta(minutes=1))
+    # Already settled, by whatever ended it: nothing is given back a second time.
+    settled = add_run(
+        pg_app, globex, gina, amount=200_000, deadline=DEADLINE + timedelta(minutes=2)
+    )
+    at_work = add_run(pg_app, acme, alice, amount=1_000_000, **AT_WORK)
+    set_context(pg_app, org=globex, user=gina)
+    pg_app.execute(
+        "UPDATE spending_reservations SET spent_micros = 200000, settled_at = %s"
+        " WHERE id = (SELECT reservation_id FROM workflow_runs WHERE id = %s)",
+        (NOW, settled),
+    )
+    pg_app.commit()
+    assert used_on_platform(pg_owner) == {SPENDING_MONTH: 4_700_000}
+
+    def expire(now: datetime) -> list[uuid.UUID]:
+        rows = rows_as_dicts(pg_worker, EXPIRE, (now, 0))
+        pg_worker.commit()
+        return [row["run_id"] for row in rows]
+
+    assert expire(DEADLINE - timedelta(minutes=1)) == []
+    late = DEADLINE + timedelta(hours=1)
+
+    # Alice's transaction holds the oldest one: the worker takes the next, without waiting.
+    set_context(pg_app, org=acme, user=alice)
+    pg_app.execute("SELECT id FROM workflow_runs WHERE id = %s FOR UPDATE", (first,))
+    pg_worker.execute("SET statement_timeout = '5s'")
+    pg_worker.commit()
+    assert expire(late) == [second]
+    pg_app.rollback()
+    expired = ("expired", None, False, None, None, late)
+    assert run_state(pg_app, globex, gina, second) == expired
+    assert run_state(pg_app, acme, alice, first)[0] == "waiting"
+    assert used_by(pg_app, globex, gina) == {SPENDING_MONTH: 200_000}
+    assert used_on_platform(pg_owner) == {SPENDING_MONTH: 4_200_000}
+
+    assert expire(late) == [first]
+    assert run_state(pg_app, acme, alice, first) == expired
+    assert used_by(pg_app, acme, alice) == {SPENDING_MONTH: 1_000_000}  # the run at work
+
+    assert expire(late) == [settled]
+    assert run_state(pg_app, globex, gina, settled) == expired
+    assert used_by(pg_app, globex, gina) == {SPENDING_MONTH: 200_000}
+
+    assert expire(late) == []  # each one once, and never a run at work
+    assert run_state(pg_app, acme, alice, at_work)[0] == "running"
+    assert used_on_platform(pg_owner) == {SPENDING_MONTH: 1_200_000}
+
+
+def test_expire_run_passes_over_the_first_ones(
+    two_orgs: TwoOrgs,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+    pg_worker: psycopg.Connection,
+) -> None:
+    """T018 (migration 0014): `p_skip` passes over the oldest overdue runs, those that just failed:
+    they stay as they are, their rest set aside, and free again after the transaction. A run that
+    somebody holds is not counted among them. Null, or below 0: none is passed over."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    runs = [
+        add_run(pg_app, acme, alice, amount=100_000, deadline=DEADLINE - timedelta(hours=10 - n))
+        for n in range(6)
+    ]
+    now = DEADLINE - timedelta(hours=1)  # the sample run is not overdue
+
+    def expire(skip: int | None) -> list[uuid.UUID]:
+        rows = rows_as_dicts(pg_worker, EXPIRE, (now, skip))
+        return [row["run_id"] for row in rows]
+
+    before = run_state(pg_app, acme, alice, runs[0])
+    assert expire(2) == [runs[2]]
+    # Passed over, but held until this transaction ends: another worker would take none of them.
+    set_context(pg_app, org=acme, user=alice)
+    held = "SELECT id FROM workflow_runs WHERE id = ANY (%s) FOR UPDATE SKIP LOCKED"
+    assert pg_app.execute(held, (runs[:4],)).fetchall() == [(runs[3],)]
+    pg_app.rollback()
+    pg_worker.commit()
+    assert [run_state(pg_app, acme, alice, run) for run in runs[:2]] == [
+        (*before[:4], d, None)
+        for d in (DEADLINE - timedelta(hours=10), DEADLINE - timedelta(hours=9))
+    ]
+
+    # The oldest is being approved: the first free one is passed over, the next one ends.
+    set_context(pg_app, org=acme, user=alice)
+    pg_app.execute("SELECT id FROM workflow_runs WHERE id = %s FOR UPDATE", (runs[0],))
+    assert expire(1) == [runs[3]]
+    pg_worker.commit()
+    pg_app.rollback()
+
+    for skip, expected in ((None, [runs[0]]), (-1, [runs[1]]), (2, []), (1, [runs[5]])):
+        assert expire(skip) == expected, skip
+        pg_worker.commit()
+    assert expire(0) == [runs[4]]
+    pg_worker.commit()
+    assert used_on_platform(pg_owner) == {SPENDING_MONTH: 0}

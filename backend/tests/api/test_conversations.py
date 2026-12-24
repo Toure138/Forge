@@ -222,7 +222,7 @@ def test_other_user_cannot_continue_conversation(world: World, who: str) -> None
     Alice's conversation: same answer as an unknown id, nothing of Alice's context appears, and the
     model is not called (its only scripted reply was used by Alice: calling it would fail)."""
     client = world.client_as(world.alice, world.acme, replies=["Secret d'Alice"])
-    thread_id = run(client, "Mon code est 4242").json()["thread_id"]
+    thread_id = run(client, "Mon code est zanzibar").json()["thread_id"]
     alice_key = key(world.acme, world.alice, thread_id)
     alice_checkpoint = checkpoint_messages(client, alice_key)
     other = world.people[who]
@@ -234,7 +234,7 @@ def test_other_user_cannot_continue_conversation(world: World, who: str) -> None
     assert foreign.status_code == 404
     assert foreign.json() == CONVERSATION_NOT_FOUND
     assert snapshot(foreign) == snapshot(missing)
-    assert "4242" not in foreign.text and "Secret" not in foreign.text
+    assert "zanzibar" not in foreign.text and "Secret" not in foreign.text
     assert conversations_of(world, world.acme, other) == []
     assert checkpoint_messages(client, key(world.acme, other, thread_id)) == []
     assert checkpoint_messages(client, alice_key) == alice_checkpoint

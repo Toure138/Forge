@@ -4,7 +4,8 @@ analysis they approved, and a meter. The person is Carole, in Acme, unless told 
 import dataclasses
 import re
 from collections.abc import Sequence
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -12,10 +13,13 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.agents.blocks.limits import OUTPUT_TOKENS, ApprovedAnalysis, Limits, Meter
+from app.agents.blocks.limits import OUTPUT_TOKENS, WRITING_TIME, ApprovedRun, Limits, Meter
+from app.auth.dependencies import Principal
 from app.core.llm import ModelEntry, bounded
-from app.services.analyses import Analysis, PlannedReading
-from app.services.document_access import DocumentAccess
+from app.db.context import organization_transaction
+from app.services import analyses
+from app.services.analyses import Analysis
+from app.services.document_access import DocumentAccess, PlannedReading
 from tests.conftest import settings_for_tests
 from tests.factories import IndexedDocument, KnowledgeBase, Person, World
 from tests.fakes.catalog import TEST_CATALOG
@@ -39,6 +43,14 @@ async def forbidden() -> bool:
     return False
 
 
+@dataclass(frozen=True, kw_only=True)
+class Approval(ApprovedRun):
+    """What the meter is given of an analysis, and whose it is said to be."""
+
+    principal: Principal
+    analysis_id: UUID
+
+
 class Bench:
     def __init__(self, world: World, engine: AsyncEngine) -> None:
         self.world, self.engine = world, engine
@@ -53,7 +65,7 @@ class Bench:
         assert self.engine.sync_engine.pool.checkedout() == 0  # type: ignore[attr-defined]
         self.pauses.append(seconds)
 
-    async def approved(self) -> ApprovedAnalysis:
+    async def approved(self) -> Approval:
         return self.approval(await running_analysis(self.desk))
 
     def approval(
@@ -62,36 +74,46 @@ class Bench:
         person: Person | None = None,
         org: UUID | None = None,
         at: datetime | None = None,
-    ) -> ApprovedAnalysis:
-        world = self.world
-        return ApprovedAnalysis(
-            self.engine,
-            principal_of(person or world.carole),
-            org or world.acme,
-            analysis.id,
-            at or world.now,
+    ) -> Approval:
+        """As the stream of the Analyst does it: the database is asked as this person."""
+        world, engine = self.world, self.engine
+        principal, organization_id = principal_of(person or world.carole), org or world.acme
+
+        async def keep_running() -> bool:
+            async with organization_transaction(engine, principal, organization_id) as db:
+                return await analyses.keep_running(db, analysis.id, now=world.clock.now())
+
+        return Approval(
+            started_at=at or world.now,
+            keep_running=keep_running,
+            principal=principal,
+            analysis_id=analysis.id,
         )
 
     def meter(
         self,
-        analysis: ApprovedAnalysis | None,
+        run: ApprovedRun | None,
         *,
         entry: ModelEntry = GEMINI,
         still_permitted: Any = permitted,
         spent_micros: int = 0,
         searches_used: int = 0,
         sleep: Any = None,
+        writings: int = 1,
+        writing_time: timedelta = WRITING_TIME,
         **limits: Any,
     ) -> Meter:
         return Meter(
             entry,
             dataclasses.replace(Limits.from_settings(settings_for_tests()), **limits),
             still_permitted=still_permitted,
-            analysis=analysis,
+            run=run,
             clock=self.world.clock,
             spent_micros=spent_micros,
             searches_used=searches_used,
             sleep=sleep or self.pause,
+            writings=writings,
+            writing_time=writing_time,
         )
 
     def leave(self, kb: KnowledgeBase, person: Person | None = None) -> None:

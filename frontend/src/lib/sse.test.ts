@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockFetch, sse } from '../test/fetch'
-import { type Citation, type StreamEvent, streamAgent, toAnalysisEvent } from './api'
+import {
+  type Citation,
+  type StreamEvent,
+  streamAgent,
+  toAnalysisEvent,
+  toWorkflowEvent,
+} from './api'
 import { parseSSE } from './sse'
 
 describe('parseSSE', () => {
@@ -423,5 +429,128 @@ describe('Analyst stream events', () => {
       { type: 'error', code: 'agent_error', message: 'x' },
       { type: 'done' },
     ])
+  })
+})
+
+// --- Events of a workflow (spec 018, plan « Contrat API »): a union of their own --------------
+
+describe('workflow stream events', () => {
+  const readEvent = (event: string, data: unknown) => toWorkflowEvent(event, JSON.stringify(data))
+  const STEPS = [
+    { block: 'search', name: 'Trouver <b>les</b> contrats' },
+    { block: 'approve', name: 'Vérifier la liste' },
+    { block: 'read', name: 'Lire' },
+    { block: 'write', name: 'Tableau' },
+  ]
+  const STARTED = { run_id: PLAN.analysis_id, steps: STEPS, model: PLAN.model }
+  const APPROVAL = {
+    kind: 'documents',
+    message: 'Retirez les contrats inutiles.',
+    deadline: '2026-12-25T09:12:00Z',
+    documents: [{ document_id: CITATION.document_id, name: 'Contrat.pdf', pages: 12 }],
+    text: null,
+    citations: [],
+    spent_usd: 1,
+    reserved_usd: 3,
+    may_stop_early: false,
+  }
+  const TEXT = { ...APPROVAL, kind: 'text', documents: [], text: 'Trois mois [1].' }
+  const RUN = {
+    run_id: STARTED.run_id,
+    workflow_id: MSG,
+    status: 'waiting',
+    ended_reason: null,
+    steps: STEPS,
+    step_index: 1,
+    model: PLAN.model,
+    approval: APPROVAL,
+  }
+  const DONE = {
+    text: 'Trois mois [1].',
+    outcome: 'answered',
+    citations: [CITATION],
+    readings: [{ document_id: CITATION.document_id, name: 'Contrat.pdf', reading: 'partial' }],
+    limits: ['cost'],
+    incomplete: true,
+    truncated: false,
+    failed_step: null,
+    cost_usd: 0.76,
+  }
+
+  it('every event is read, without any extra field', () => {
+    const extra = { hidden_documents: 2 }
+    expect(readEvent('metadata', { ...STARTED, ...extra })).toEqual({ type: 'metadata', ...STARTED })
+    expect(readEvent('step', { step_index: 0, block: 'search', ...extra })).toEqual({
+      type: 'step',
+      step_index: 0,
+      block: 'search',
+    })
+    const reading = { step_index: 2, block: 'read', documents_read: 4, documents_total: 12 }
+    expect(readEvent('step', { ...reading, ...extra })).toEqual({ type: 'step', ...reading })
+    const notice = { code: 'drive_excluded', reason: 'drive_unreachable' }
+    expect(readEvent('notice', { ...notice, ...extra })).toEqual({ type: 'notice', ...notice })
+    const shown = { ...RUN, approval: { ...APPROVAL, ...extra }, ...extra }
+    expect(readEvent('approval', shown)).toEqual({ type: 'approval', ...RUN })
+    const text = { ...RUN, approval: { ...TEXT, citations: [CITATION] } }
+    expect(readEvent('approval', text)).toEqual({ type: 'approval', ...text })
+    // The text relies on something that can no longer be read: it is not shown (FR-28).
+    const hidden = { ...RUN, approval: { ...TEXT, text: null } }
+    expect(readEvent('approval', hidden)).toEqual({ type: 'approval', ...hidden })
+    expect(readEvent('final', { ...DONE, ...extra })).toEqual({ type: 'final', ...DONE })
+    expect(readEvent('error', { code: 'access_lost', message: 'x', step_index: 3 })).toEqual({
+      type: 'error',
+      code: 'access_lost',
+      message: 'x',
+      step_index: 3,
+    })
+    // Never ignored: the run is over.
+    expect(readEvent('error', { code: 'quota', step_index: 'x' })).toEqual({
+      type: 'error',
+      code: 'agent_error',
+      message: '',
+      step_index: null,
+    })
+    expect(readEvent('done', {})).toEqual({ type: 'done' })
+  })
+
+  it('a malformed event is ignored whole', () => {
+    const approval = (fields: object) => ({ ...RUN, approval: { ...APPROVAL, ...fields } })
+    const malformed: [string, unknown][] = [
+      ['metadata', { ...STARTED, run_id: 1 }],
+      ['metadata', { ...STARTED, steps: [{ block: 'code', name: 'x' }] }],
+      ['metadata', { ...STARTED, model: null }],
+      ['step', { step_index: -1, block: 'search' }],
+      ['step', { step_index: 1, block: 'approve' }],
+      ['step', { step_index: 2, block: 'read' }],
+      ['step', { step_index: 2, block: 'read', documents_read: 13, documents_total: 12 }],
+      ['step', { step: 'write' }], // the shape of the Analyst
+      ['approval', { ...RUN, approval: null }],
+      ['approval', { ...RUN, status: 'running' }],
+      ['approval', { ...RUN, step_index: 'x' }],
+      ['approval', approval({ kind: 'notes' })],
+      ['approval', approval({ deadline: 'demain' })],
+      ['approval', approval({ documents: [{ document_id: 'd', name: 'x', pages: 0 }] })],
+      ['approval', approval({ text: 'x' })],
+      ['approval', approval({ reserved_usd: '3' })],
+      ['approval', approval({ may_stop_early: undefined })],
+      ['approval', { ...RUN, approval: { ...TEXT, documents: APPROVAL.documents } }],
+      ['approval', { ...RUN, approval: { ...TEXT, text: null, citations: [CITATION] } }],
+      // A result that does not say what is missing is never shown as whole.
+      ...Object.keys(DONE).map(
+        (key): [string, unknown] => ['final', { ...DONE, [key]: undefined }],
+      ),
+      ['final', { ...DONE, incomplete: false }],
+      ['final', { ...DONE, limits: [], failed_step: 3, incomplete: false }],
+      ['final', { ...DONE, limits: ['searches'] }],
+      ['final', { ...DONE, citations: [{ ...CITATION, n: 0 }] }],
+      ['final', { ...DONE, readings: [{ document_id: 'd', reading: 'full' }] }],
+      ['final', RESULT], // the shape of the Analyst
+      ['plan', PLAN],
+      ['token', { text: 'draft' }],
+    ]
+    for (const [event, data] of malformed) {
+      expect(readEvent(event, data), `${event} ${JSON.stringify(data)}`).toBeNull()
+    }
+    expect(toWorkflowEvent('final', 'not json')).toBeNull()
   })
 })

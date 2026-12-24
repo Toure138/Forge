@@ -100,7 +100,8 @@ async def leave_organization(
     _: Annotated[OrgContext, require("organization:leave")],
     db: RequestDbDep,
     settings: SettingsDep,
+    catalog: CatalogDep,
     clock: ClockDep,
 ) -> Response:
-    await memberships.leave(db, settings=settings, now=clock.now())
+    await memberships.leave(db, settings=settings, catalog=catalog, now=clock.now())
     return Response(status_code=204)

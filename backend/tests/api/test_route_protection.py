@@ -549,6 +549,15 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         # spec 013: amounts only, never the catalog nor its prices
         ("PUT", "/api/organization/spending/limits"),
         ("PUT", "/api/organization/members/{user_id}/spending-limit"),
+        # spec 018: my workflows, which name a model of the catalog and never change it
+        ("POST", "/api/workflows"),
+        ("PUT", "/api/workflows/{workflow_id}"),
+        ("DELETE", "/api/workflows/{workflow_id}"),
+        # their runs, on a model of the catalog
+        ("POST", "/api/workflows/{workflow_id}/runs"),
+        ("POST", "/api/workflow-runs/{run_id}/approve"),
+        ("POST", "/api/workflow-runs/{run_id}/refuse"),
+        ("POST", "/api/workflow-runs/{run_id}/stop"),
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")

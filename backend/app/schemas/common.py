@@ -32,4 +32,5 @@ Permission = Literal[
     # spec 013 (plan, « Contrat API »)
     "spending:read_own",
     "spending:manage",
+    "workflows:use",  # spec 018 (plan P7)
 ]

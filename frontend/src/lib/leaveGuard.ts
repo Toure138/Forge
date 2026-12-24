@@ -1,7 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 
+/**
+ * What leaving would lose, so the screen that asks says the right thing: work not finished here (an
+ * upload, a form not saved), or a run of a workflow, which it would stop (spec 018, FR-15).
+ */
+export type LeaveReason = 'unsaved' | 'run'
+
 /** Tells the enclosing scopes that one more (+1) or one less (-1) piece of work is in progress. */
-type Report = (delta: 1 | -1) => void
+type Report = (delta: 1 | -1, reason: LeaveReason) => void
 
 const LeaveGuardContext = createContext<Report | null>(null)
 
@@ -17,11 +23,11 @@ export const LeaveGuardProvider = LeaveGuardContext.Provider
  * enclosing scope (`useLeaveGuardScope`) knows something is in progress, to confirm a navigation
  * inside the application. Both are removed as soon as `active` is false, or on unmount.
  */
-export function useLeaveGuard(active: boolean): void {
+export function useLeaveGuard(active: boolean, reason: LeaveReason = 'unsaved'): void {
   const report = useContext(LeaveGuardContext)
   useEffect(() => {
     if (!active) return
-    report?.(1)
+    report?.(1, reason)
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault()
       // Older browsers show their warning only when `returnValue` is set (any text is ignored).
@@ -30,25 +36,34 @@ export function useLeaveGuard(active: boolean): void {
     window.addEventListener('beforeunload', warn)
     return () => {
       window.removeEventListener('beforeunload', warn)
-      report?.(-1)
+      report?.(-1, reason)
     }
-  }, [active, report])
+  }, [active, reason, report])
 }
 
 /**
  * A part of the screen that unmounts what it renders (a base's screen, a tab of the application):
- * `blocked` while some work declared by `useLeaveGuard` below it is in progress. Its `report` is
- * given to a `LeaveGuardProvider` around its children; it also tells the enclosing scope.
+ * `blocked` while some work declared by `useLeaveGuard` below it is in progress, and `reason` says
+ * which. Its `report` is given to a `LeaveGuardProvider` around its children; it also tells the
+ * enclosing scope.
  */
-export function useLeaveGuardScope(): { blocked: boolean; report: Report } {
+export function useLeaveGuardScope(): {
+  blocked: boolean
+  reason: LeaveReason | null
+  report: Report
+} {
   const parent = useContext(LeaveGuardContext)
-  const [count, setCount] = useState(0)
+  const [counts, setCounts] = useState<Readonly<Record<LeaveReason, number>>>({
+    unsaved: 0,
+    run: 0,
+  })
   const report = useCallback<Report>(
-    (delta) => {
-      setCount((current) => current + delta)
-      parent?.(delta)
+    (delta, reason) => {
+      setCounts((current) => ({ ...current, [reason]: current[reason] + delta }))
+      parent?.(delta, reason)
     },
     [parent],
   )
-  return { blocked: count > 0, report }
+  const reason = counts.run > 0 ? 'run' : counts.unsaved > 0 ? 'unsaved' : null
+  return { blocked: reason !== null, reason, report }
 }

@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Response
 
-from app.api.dependencies import ClockDep, SettingsDep
+from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.core.authz import OrgContext, Role, require
 from app.db.context import RequestDbDep
 from app.schemas.members import Member, MemberRoleUpdate
@@ -44,6 +44,7 @@ async def change_member_role(
     ctx: Annotated[OrgContext, require("members:manage")],
     db: RequestDbDep,
     settings: SettingsDep,
+    catalog: CatalogDep,
     clock: ClockDep,
 ) -> Member:
     info = await memberships.change_role(
@@ -52,6 +53,7 @@ async def change_member_role(
         user_id=user_id,
         role=Role(body.role),
         settings=settings,
+        catalog=catalog,
         now=clock.now(),
     )
     return _member(info)
@@ -63,9 +65,15 @@ async def remove_member(
     ctx: Annotated[OrgContext, require("members:manage")],
     db: RequestDbDep,
     settings: SettingsDep,
+    catalog: CatalogDep,
     clock: ClockDep,
 ) -> Response:
     await memberships.remove(
-        db, permissions=ctx.permissions, user_id=user_id, settings=settings, now=clock.now()
+        db,
+        permissions=ctx.permissions,
+        user_id=user_id,
+        settings=settings,
+        catalog=catalog,
+        now=clock.now(),
     )
     return Response(status_code=204)

@@ -3,6 +3,7 @@
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import random
 import socket
@@ -19,6 +20,7 @@ from app.agents.blocks.limits import (
     MAX_INPUT_BYTES,
     OUTPUT_TOKENS,
     AnalysisStopped,
+    ApprovedRun,
     CallFailed,
     LimitReached,
     ModelNotPermitted,
@@ -35,7 +37,16 @@ from app.core.llm import (
 )
 from app.services import analyses
 from app.services.spending import SpendingRefused, SpendingUnavailable
-from tests.agents.bench import CLAUDE, GEMINI, MAX_TOKENS, Bench, forbidden, model_of, planned
+from tests.agents.bench import (
+    CLAUDE,
+    GEMINI,
+    MAX_TOKENS,
+    Bench,
+    forbidden,
+    model_of,
+    permitted,
+    planned,
+)
 from tests.conftest import settings_for_tests
 from tests.fakes.models import FakeModels
 from tests.fakes.provider_server import FakeProviderServer
@@ -333,13 +344,7 @@ async def test_time_is_kept_for_writing(bench: Bench, monkeypatch: pytest.Monkey
     silent = Silent(model_id=GEMINI.id, messages=iter([]))
     began = time.monotonic()
     approved_at = world.now - timedelta(minutes=25) + timedelta(seconds=0.2)
-    late = limits.ApprovedAnalysis(
-        analysis.engine,
-        analysis.principal,
-        analysis.organization_id,
-        analysis.analysis_id,
-        approved_at,
-    )
+    late = dataclasses.replace(analysis, started_at=approved_at)
     meter = bench.meter(late)
     with pytest.raises(LimitReached, match="duration"):  # cut by the 25th minute
         await meter.call(silent, request(), stage="read")
@@ -353,6 +358,67 @@ async def test_time_is_kept_for_writing(bench: Bench, monkeypatch: pytest.Monkey
     assert (failed.value.category, failed.value.fatal) == ("timeout", False)
     assert meter.spent_micros == 2 * whole
     assert time.monotonic() - began < 10
+
+
+@pytest.mark.parametrize("writings", [1, 2])
+async def test_reading_leaves_enough_for_each_writing(bench: Bench, writings: int) -> None:
+    """Spec 018, FR-22, FR-23, AC-15: a reading stops while each writing still to come can be paid
+    at its most, and has its five minutes. Any run will do: the meter knows nothing else of it."""
+    entry = bounded(GEMINI, OUTPUT_TOKENS)
+    largest = request("a" * (MAX_INPUT_BYTES - input_bytes(request(""))))
+    assert input_bytes(largest) == MAX_INPUT_BYTES
+    reading = reserved_micros(entry, input_bytes(request()))
+    writing = reserved_micros(entry, MAX_INPUT_BYTES)
+    models = FakeModels(default=["Trois mois"] * 9)  # never tells its usage: all is kept
+    model, run = model_of(models), ApprovedRun(bench.world.now, permitted)
+
+    def meter(cost_micros: int) -> Any:
+        kept = {"writings": writings, "writing_time": timedelta(minutes=5 * writings)}
+        return bench.meter(run, cost_micros=cost_micros, **kept)
+
+    with pytest.raises(LimitReached, match="cost"):
+        await meter(reading + writings * writing - 1).call(model, request(), stage="read")
+    assert models.calls == []
+
+    paid = meter(reading + writings * writing)
+    await paid.call(model, request(), stage="read")
+    with pytest.raises(LimitReached, match="cost"):
+        await paid.call(model, request(), stage="read")
+    for _ in range(writings):
+        await paid.call(model, largest, stage="write")
+    with pytest.raises(LimitReached, match="cost"):
+        await paid.call(model, request(), stage="write")
+    assert len(models.calls) == 1 + writings
+
+    timed = meter(5_000_000)
+    bench.world.clock.advance(minutes=30 - 5 * writings, seconds=-1)
+    await timed.call(model, request(), stage="read")
+    bench.world.clock.advance(seconds=1)
+    with pytest.raises(LimitReached, match="duration"):
+        await timed.call(model, request(), stage="read")
+    await timed.call(model, request(), stage="write")
+
+
+async def test_time_already_worked_counts(bench: Bench) -> None:
+    """Spec 018, FR-22, AC-15: a run that goes on after an approval has what is left of its 30
+    minutes, not 30 new ones; the wait itself is not counted, whatever it lasted."""
+    world, models = bench.world, FakeModels(default=["Trois mois"] * 9)
+    model = model_of(models)
+    world.clock.advance(hours=20)
+    run = ApprovedRun(world.clock.now(), permitted, worked=timedelta(minutes=20))
+    meter = bench.meter(run)
+    world.clock.advance(minutes=4, seconds=59)
+    await meter.call(model, request(), stage="read")
+    world.clock.advance(seconds=1)
+    with pytest.raises(LimitReached, match="duration"):
+        await meter.call(model, request(), stage="read")
+    with pytest.raises(LimitReached, match="duration"):
+        await meter.pause(CallFailed("rate_limit"), "read")
+    await meter.call(model, request(), stage="write")
+    world.clock.advance(minutes=5)
+    with pytest.raises(LimitReached, match="duration"):
+        await meter.call(model, request(), stage="write")
+    assert len(models.calls) == 2
 
 
 async def test_searches_volume_and_attempts_are_counted(bench: Bench) -> None:

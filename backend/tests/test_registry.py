@@ -4,6 +4,7 @@ import asyncio
 import dataclasses
 import inspect
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
@@ -16,6 +17,7 @@ from app.agents.registry import AGENTS, AgentRegistry
 from app.core.llm import MeteredModel, ModelEntry, bounded
 from app.db.tables import CONFIGURED_AGENT_NAME
 from app.services.spending import SpendingRefused
+from tests.factories import World
 from tests.fakes.catalog import TEST_CATALOG
 from tests.fakes.models import FakeEntryModel, FakeModels
 from tests.fakes.spending import FakeAccount
@@ -75,7 +77,7 @@ def test_every_agent_receives_a_metered_model(name: str, monkeypatch: pytest.Mon
     (model,) = given
     assert isinstance(model, MeteredModel)
     assert model._account is account
-    assert model._retries == (0 if name == "analyst" else 2)
+    assert model._retries == (0 if name in ("analyst", "workflow") else 2)
     assert model.max_output_tokens == 16_000
 
 
@@ -187,6 +189,43 @@ def test_analyst_is_bounded_and_needs_an_approval() -> None:
     assert analyst.requires_known_price is True
     assert analyst.max_output_tokens == OUTPUT_TOKENS
     assert [spec.name for spec in AGENTS.values() if spec.requires_approval] == ["analyst"]
+
+
+@pytest.mark.parametrize("call", ["invoke", "stream"])
+def test_unlisted_agent_is_unknown_to_its_callers(world: World, call: str) -> None:
+    """Spec 018 (plan « Registre »; FR-3): the graph of the workflows has its models and its account
+    like any agent, but it runs a workflow only: `/agents` does not show it, and a message to it
+    answers exactly as to an agent that does not exist, whatever the message."""
+    spec = AGENTS["workflow"]
+    assert (spec.listed, spec.requires_known_price, spec.retries) == (False, True, 0)
+    assert spec.required_capabilities == frozenset()
+    assert spec.max_output_tokens == OUTPUT_TOKENS
+    assert [name for name, known in AGENTS.items() if not known.listed] == ["workflow"]
+    assert AgentRegistry(FakeModels()).get("workflow", GEMINI, FakeAccount()).checkpointer is None
+
+    carole = world.client_as(world.carole, world.acme)
+    names = [agent["name"] for agent in carole.get("/api/agents").json()]
+    assert names == ["assistant", "rag", "analyst"]
+    base = str(world.kb("Contrats", world.acme, members={world.carole: "owner"}).id)
+    for body in (
+        {"message": "Bonjour"},
+        {"message": "Bonjour", "knowledge_base_ids": [base]},
+        {"message": "Bonjour", "knowledge_base_ids": [base], "thread_id": str(uuid4())},
+        {"message": ""},
+    ):
+        known, unknown = (
+            carole.post(f"/api/agents/{name}/{call}", json=body) for name in ("workflow", "nope")
+        )
+        assert unknown.status_code == (404 if body["message"] else 422)
+        assert (known.status_code, known.json()) == (unknown.status_code, unknown.json())
+        assert known.headers["content-type"] == unknown.headers["content-type"]
+    assert world.query(world.acme, "SELECT * FROM conversations") == []
+
+    models = carole.get("/api/agents/workflow/models", params={"knowledge_base_ids": base})
+    assert models.status_code == 200
+    ids = [model["id"] for model in models.json()["models"]]
+    assert CLAUDE.id in ids
+    assert "ollama:local-notools" not in ids  # no known price
 
 
 def test_configured_is_a_reserved_name() -> None:

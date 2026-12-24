@@ -12,6 +12,7 @@ import type {
   DriveMountList,
   Invitation,
   KnowledgeBaseSummary,
+  LaunchPreview,
   Member,
   MySpending,
   Permission,
@@ -19,6 +20,8 @@ import type {
   SpendingOverview,
   SpendingRefusal,
   UsableModels,
+  WorkflowDetail,
+  WorkflowSummary,
 } from '../lib/api'
 import { type Handler, json } from './fetch'
 
@@ -59,11 +62,13 @@ export const GUEST_PERMISSIONS: Permission[] = [
 // Spec 006 (FR-55): `drive:connect` from Member up.
 // Spec 009: `configured_agents:create` from Member up, `:administer` from Admin.
 // Spec 013: `spending:read_own` for everyone, `spending:manage` from Admin.
+// Spec 018 (FR-1): `workflows:use` from Member up.
 export const MEMBER_PERMISSIONS: Permission[] = [
   'agents:use',
   'configured_agents:create',
   'drive:connect',
   'knowledge_bases:use',
+  'workflows:use',
   ...GUEST_PERMISSIONS,
 ]
 export const ADMIN_PERMISSIONS: Permission[] = [
@@ -197,6 +202,81 @@ export const JURIDIQUE_DETAIL: ConfiguredAgentDetail = {
   ],
   shared_with_organization: false,
   shares: [{ user_id: DAVE.user_id, name: DAVE.name, email: DAVE.email }],
+}
+
+// --- Workflows (spec 018) ------------------------------------------------------------------------
+
+/** Example A of the spec, Carole's: she can no longer read one of its two bases. */
+export const WORKFLOW_DETAIL: WorkflowDetail = {
+  id: '8e4cafb1-2a6d-4b1e-9f90-4d5e6f708192',
+  name: 'Comparer des contrats',
+  description: 'Préavis, pénalités et durée, contrat par contrat.',
+  waiting_runs: [],
+  default_model_id: null,
+  knowledge_bases: [
+    { id: KB_CONTRATS.id, name: KB_CONTRATS.name },
+    { id: LOST_BASE_ID, name: null },
+  ],
+  steps: [
+    {
+      block: 'ask',
+      name: 'Que voulez-vous comparer ?',
+      questions: [
+        { text: 'Type de contrat', kind: 'short', required: true },
+        { text: 'Points à comparer', kind: 'long', required: false },
+      ],
+    },
+    {
+      block: 'search',
+      name: 'Trouver les contrats',
+      mode: 'topic',
+      text: 'contrat',
+      question_indexes: [0],
+      recent_days: 30,
+      max_documents: 12,
+    },
+    { block: 'approve', name: 'Vérifier la liste', message: 'Retirez les contrats inutiles.' },
+    { block: 'read', name: 'Lire chaque contrat', instructions: 'Relève le préavis et la durée.' },
+    { block: 'write', name: 'Tableau des différences', instructions: 'Une ligne par contrat.' },
+  ],
+}
+export const WORKFLOW: WorkflowSummary = {
+  id: WORKFLOW_DETAIL.id,
+  name: WORKFLOW_DETAIL.name,
+  description: WORKFLOW_DETAIL.description,
+  waiting_runs: [],
+}
+
+/** A model of known price: the others are never offered for a workflow. */
+export const PRICED_GEMINI: CatalogModel = {
+  ...GEMINI_MODEL,
+  id: 'google_genai:gemini-3.8-flash',
+  display_name: 'Gemini 3.8 Flash',
+  pricing: 'per_token',
+  cost: { input_usd_per_mtok: 1.5, output_usd_per_mtok: 9 },
+}
+
+/** What Carole is shown before she launches `WORKFLOW_DETAIL`. */
+export const LAUNCH_PREVIEW: LaunchPreview = {
+  workflow_id: WORKFLOW_DETAIL.id,
+  name: WORKFLOW_DETAIL.name,
+  steps: WORKFLOW_DETAIL.steps.map(({ block, name }) => ({ block, name })),
+  questions: [
+    { text: 'Type de contrat', kind: 'short', required: true },
+    { text: 'Points à comparer', kind: 'long', required: false },
+  ],
+  knowledge_bases: [{ id: KB_CONTRATS.id, name: KB_CONTRATS.name }],
+  total_knowledge_bases: 2,
+  max_documents: 12,
+  model: {
+    id: PRICED_GEMINI.id,
+    display_name: PRICED_GEMINI.display_name,
+    provider: PRICED_GEMINI.provider,
+  },
+  max_cost_usd: 2.074321,
+  reads_without_approval: false,
+  drive_notice: null,
+  fingerprint: 'a'.repeat(64),
 }
 
 // --- Spending (spec 013) -----------------------------------------------------------------------

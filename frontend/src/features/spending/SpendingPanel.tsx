@@ -25,7 +25,11 @@ export function SpendingPanel({ organization }: { organization: ActiveOrganizati
       {/* `relative`: a hidden text must scroll with this part, not with the page. */}
       <div className="relative min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-215 space-y-12 px-4 pt-7 pb-12 split:px-7">
-          <MySpending state={spending.mine} onRetry={() => void spending.retryMine()} />
+          <MySpending
+            state={spending.mine}
+            usesWorkflows={organization.permissions.includes('workflows:use')}
+            onRetry={() => void spending.retryMine()}
+          />
           {canManage && (
             <Loaded state={spending.overview} onRetry={() => void spending.retryOverview()}>
               {(overview) => (

@@ -20,8 +20,8 @@ app/
 │                          spec 009 : agent_actions, require_agent(action), AgentContext, assignable_kb_roles ;
 │                          spec 013 : spending_limit_for (quelle limite suit un rôle)
 ├── core/clock.py          Clock (Protocol) + SystemClock : toute décision temporelle passe par l'horloge injectée
-├── core/errors.py         ApiError(status, code, message, *, existing_document=None, spending=None) →
-│                          {code, message[, existing_document][, spending]}
+├── core/errors.py         ApiError(status, code, message, *, existing_document=None, spending=None, workflow=None) →
+│                          {code, message[, existing_document][, spending][, workflow]}
 ├── core/security_log.py   security_event() (journal plateforme `forge.security`, champs fermés), RedactQueryFilter,
 │                          SecretRedactionFilter (toute valeur SecretStr → [redacted] sur forge.agents et forge.security),
 │                          without_texts (trace sans le texte des exceptions), hide_contents
@@ -46,16 +46,19 @@ app/
 │                          search (recherche filtrée dans le SQL, still_citable, embed_question, journal forge.search),
 │                          configured_agents (spec 009 : configuration, partages, propriétaire, départs),
 │                          spec 012 : analyses (plan, accord, refus, arrêt, bail, fin), document_access (DocumentAccess :
-│                          liste, recherche et lecture avec les droits de la personne)
+│                          liste, recherche et lecture avec les droits de la personne),
+│                          spec 018 : workflows (configuration), workflow_runs (exécution, validation, fin),
+│                          person_runs (verrou de la personne, une exécution au travail, trois attentes)
 ├── drive/                 spec 006, SEUL accès à Google Drive : oauth.py, tokens.py (TokenCipher, AccessTokens), client.py
 │                          (DriveClient), transport.py (GoogleOnlyTransport), log.py (forge.drive, champs fermés)
 ├── ingestion/             worker.py (python -m app.ingestion.worker, rôle forge_worker), jobs.py (réservation, bail, écriture
 │                          tout ou rien), reader.py (DocumentReader, ParsedDocument, ReadError), reader_process.py (enfant spawn),
 │                          docling_reader.py, archive_limits.py, sentences.py, chunker.py, embedder.py (Embedder, TokenCounter,
 │                          SentenceTransformerEmbedder, model_dir), embedding_service.py (service, EmbeddingClient,
-│                          python -m app.ingestion.embedding_service), local_models.py (download / check)
+│                          python -m app.ingestion.embedding_service), local_models.py (download / check),
+│                          workflow_expiry.py (spec 018 : fin des validations sans réponse, à côté de la boucle)
 ├── agents/registry.py     AGENTS {name: AgentSpec(…, uses_knowledge_bases, persistence,
-│                          max_output_tokens, requires_known_price, requires_approval, parallel_calls, retries)} + AgentRegistry (fabrique de modèles,
+│                          max_output_tokens, requires_known_price, requires_approval, parallel_calls, retries, listed)} + AgentRegistry (fabrique de modèles,
 │                          cache des clients seuls ; get(name, entry, account) : graphe compilé par exécution, SANS checkpointer)
 ├── agents/checkpoints.py  conversation_checkpointer(settings, organization_id, user_id) : AsyncPostgresSaver d'une exécution
 ├── agents/studio.py       graphes exposés à LangGraph Studio (modèle par défaut de la plateforme) : assistant_graph, rag_graph,
@@ -67,24 +70,30 @@ app/
 │                          prompts.py · context.py (Preparing, Analyzing, Proposal, Analyzed)
 ├── agents/blocks/         spec 012, parties réutilisables : limits.py (Limits, Meter, exceptions), search.py, read.py,
 │                          write.py (write, verify), prompts.py (READ_ et WRITE_PROMPT_VERSION)
+├── agents/workflow/       spec 018 : graph.py (StateGraph à un nœud `step`) · context.py · search.py · steps.py · prompts.py ·
+│                          cost.py (coût maximal)
 ├── api/analysis_runs.py   spec 012 : flux `preparation` et `analysis`, fin écrite une seule fois ; api/events.py : sse, model_ref, run_account, paying, RunStream (spec 013)
+├── api/workflow_streams.py spec 018 : flux d'un segment (lancement ou accord), fin écrite une seule fois
 ├── api/dependencies.py    ClockDep, CatalogDep, SettingsDep, StoreDep, EmbedderDep
 ├── api/routes/            health, auth, organizations, members, invitations, audit, models (règles de l'organisation),
 │                          agents (modèles utilisables, invoke + stream SSE, et configured_router : modèles et stream d'un
 │                          agent configuré), configured_agents (gestion et partage), conversations (ouvrir une citation),
 │                          knowledge_bases, documents, search (inclus AVANT knowledge_bases dans main.py),
-│                          analyses (approve, refuse, stop ; spec 012), spending (ma dépense, vue d'ensemble, limites ; spec 013)
+│                          analyses (approve, refuse, stop ; spec 012), spending (ma dépense, vue d'ensemble, limites ; spec 013),
+│                          workflows (gestion, écran de lancement, lancement), workflow_runs (validation, arrêt, sources ; spec 018)
 └── schemas/               modèles Pydantic = contrat API (miroir : frontend/src/lib/api.ts) ; models.py : catalogue, règles, ModelRef ;
                            knowledge_bases.py, documents.py, search.py (Citation, CitationView), agents.py (RagResult, RagFinal),
                            analyses.py (AnalysisPlan, AnalysisProgress, AnalysisFinal, ApproveRequest),
-                           spending.py (MySpending, SpendingOverview, SpendingLimits, SpendingRefusal)
+                           spending.py (MySpending, SpendingOverview, SpendingLimits, SpendingRefusal),
+                           workflows.py (WorkflowInput et ses blocs, LaunchPreview, WorkflowRun, WorkflowFinal, règles d'enchaînement)
 migrations/                Alembic (env.py synchrone, rôle forge_owner) : 0001 tables, 0002 RLS + droits + SECURITY DEFINER,
                            0003 règles de modèles (organizations) et conversations.model_id, 0004 bases, membres, documents,
                            ingestion_jobs, chunks, confidential_model_ids, app_claim_ingestion_job, 0005 conversation_knowledge_bases,
                            conversation_messages, checkpoints / checkpoint_blobs / checkpoint_writes, 0006 tables Drive et
                            app_claim_drive_mount, 0007 rôles des titulaires lus par le worker, 0008 mots exacts, 0009 contexte des
                            vecteurs, 0010 agents configurés, leurs bases, leurs partages et conversations.configured_agent_id,
-                           0011 analyses et analysis_documents
+                           0011 analyses et analysis_documents, 0012 dépenses, 0013 workflows, leurs bases, leurs exécutions et leurs
+                           deux fonctions, 0014 expiration qui saute une exécution impossible à terminer, 0015 un seul dossier Drive par réservation
 tests/
 ├── conftest.py            fixtures pg_owner / pg_app / pg_worker, migrated_db, clean_db, clock, fake_google, world, kb_world,
 │                          member_client(*replies), make_client(*replies) (anonyme), settings_for_tests (TEST_KEYS, les quatre
@@ -101,7 +110,8 @@ tests/
 ├── db/                    isolation (fuite entre organisations, par l'API et par le worker), rôles, migrations, SECURITY DEFINER
 ├── ingestion/             worker, enfant, file, découpage, service d'embeddings ; conftest.py : run_worker_until_idle,
 │                          worker_session, worker_in_background, wait_until
-├── agents/                graphe RAG, prompt, citations ; spec 012 : bench.py (banc sans API), parties et graphe de l'Analyste
+├── agents/                graphe RAG, prompt, citations ; spec 012 : bench.py (banc sans API), parties et graphe de l'Analyste ;
+│                          spec 018 : graphe, consignes, Chercher et coût maximal d'un workflow
 ├── auth/ · api/ · services/
 ├── models/                @pytest.mark.models : vrais Docling, OCR et bge-m3 (test_local_models.py), RUN_MODELS=1
 ├── infra/                 @pytest.mark.infra posé test par test : Docker réel (projet compose forge-smoke), RUN_INFRA=1 ;

@@ -77,7 +77,7 @@ def test_reached_limit_refuses_before_anything(
     eve = world.client_as(desk.person, world.acme, models=models, settings=settings)
 
     for more in ({}, {"thread_id": str(thread_id)}):
-        refused = desk.ask(eve, agent, mode, "Mon secret 4242", **more)
+        refused = desk.ask(eve, agent, mode, "Mon secret zanzibar", **more)
 
         assert refused.status_code == 409, refused.text
         assert refused.headers["content-type"] == "application/json"
@@ -87,7 +87,7 @@ def test_reached_limit_refuses_before_anything(
         details = entry["details"]
         assert (details["model_id"], details["mode"]) == (GEMINI, mode)
         assert (details["result"], details["reason"]) == ("refused", "spending_limit_reached")
-        assert "4242" not in str(entry)
+        assert "zanzibar" not in str(entry)
     assert len(models.calls) == calls
     assert desk.conversations() == [thread_id]
     assert (desk.used, desk.reservations()) == (used, kept)

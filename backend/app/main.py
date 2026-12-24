@@ -26,6 +26,8 @@ from app.api.routes import (
     organizations,
     search,
     spending,
+    workflow_runs,
+    workflows,
 )
 from app.api.routes import models as model_rules  # `models` is create_app's model factory
 from app.auth.google import GoogleOIDCProvider
@@ -175,6 +177,8 @@ def create_app(
     app.include_router(analyses.router, prefix="/api")
     app.include_router(configured_agents.router, prefix="/api")
     app.include_router(agents.configured_router, prefix="/api")
+    app.include_router(workflows.router, prefix="/api")
+    app.include_router(workflow_runs.router, prefix="/api")
     app.include_router(conversations.router, prefix="/api")
     # `/knowledge-bases/search` before `/knowledge-bases/{kb_id}` (plan « Contrat API », RP20).
     app.include_router(search.router, prefix="/api")

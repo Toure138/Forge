@@ -6,7 +6,8 @@ format, `{detail: [{loc, msg, type}]}`, without the value received. Spec 004: `e
 adds that field next to `code` and `message` (`duplicate_content`); an error without it has exactly
 `{code, message}`. Spec 006: `reason=` (a value of a closed list, e.g. the reason of a suspended
 Drive mount) and `retry_after_seconds=` (a whole number of seconds, never negative) are added the
-same way, only when set. Spec 013: so is `spending=` (`spending_limit_reached`).
+same way, only when set. Spec 013: so is `spending=` (`spending_limit_reached`). Spec 018: so is
+`workflow=` (`invalid_workflow`).
 """
 
 import json
@@ -17,6 +18,7 @@ from fastapi.responses import JSONResponse
 
 from app.schemas.errors import ErrorBody, ExistingDocument
 from app.schemas.spending import SpendingRefusal
+from app.schemas.workflows import WorkflowRefusal
 
 
 class ApiError(Exception):
@@ -30,6 +32,7 @@ class ApiError(Exception):
         reason: str | None = None,
         retry_after_seconds: int | None = None,
         spending: SpendingRefusal | None = None,
+        workflow: WorkflowRefusal | None = None,
     ) -> None:
         if retry_after_seconds is not None and (
             type(retry_after_seconds) is not int or retry_after_seconds < 0
@@ -43,6 +46,7 @@ class ApiError(Exception):
         self.reason = reason
         self.retry_after_seconds = retry_after_seconds
         self.spending = spending
+        self.workflow = workflow
 
 
 async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -54,6 +58,7 @@ async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
         reason=exc.reason,
         retry_after_seconds=exc.retry_after_seconds,
         spending=exc.spending,
+        workflow=exc.workflow,
     )
     content = body.model_dump(mode="json", exclude_none=True)
     return JSONResponse(status_code=exc.status_code, content=content)

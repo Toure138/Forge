@@ -104,13 +104,14 @@ def _valid_sample(annotation: Any) -> Any:
 
 # The first one matching a string's `pattern` is used. `ModelId` (spec 003): the platform default
 # model, so that a list of one id with that id as default is valid (`OrganizationModelsUpdate`).
-# `DriveId` (spec 006): the identifier of no folder.
+# `DriveId` (spec 006): the identifier of no folder. Then a fingerprint (spec 018): of no launch.
 _STRING_CANDIDATES = (
     "x",
     "user@example.com",
     "2026-11-24T12:00:00Z",
     "anthropic:claude-opus-5-5",
     "1sampleFolder0001",
+    "0" * 64,
 )
 
 

@@ -1,0 +1,129 @@
+"""The runs of my workflows (spec 018; plan « Contrat API », « Statuts d'une exécution »).
+
+GET  /workflow-runs/{run_id}              -> where it is, and what waits for me
+GET  /workflow-runs/{run_id}/sources/{n}  -> the source [n] of the text that waits, or of the result
+POST /workflow-runs/{run_id}/approve      -> it goes on: Server-Sent Events, as for a launch
+POST /workflow-runs/{run_id}/refuse       -> 204: it is over
+POST /workflow-runs/{run_id}/stop         -> 204: no other call to the model
+
+Every route requires `workflows:use`. A run is the current person's: that of anyone else,
+administrators included, answers 404 `not_found`, like one that does not exist (FR-33).
+
+An approval serves once, for what was shown (`workflow_runs.approve`). Out of time, or without the
+rights it needs, it is refused AND the run ends, in one transaction (R5). Any other refusal, or a
+budget that cannot be split, leaves the run waiting.
+
+The stop of a run at work only changes its status and erases its answers: the stream, still open or
+not, finds it before its next call to the model and before it shows a result, then writes the end of
+the run and gives the rest of the budget back. The page then closes its stream, which cancels the
+call in progress.
+"""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Path, Request, Response
+from sse_starlette.sse import EventSourceResponse
+
+from app.agents.rag.citations import citation_of
+from app.api import workflow_streams
+from app.api.dependencies import CatalogDep, ClockDep
+from app.api.routes.agents import workflow_may_go_on, workflow_segment
+from app.api.routes.workflows import WorkflowsUser
+from app.core.errors import ApiError
+from app.db.context import RequestDbDep
+from app.schemas.search import CitationView
+from app.schemas.workflows import ApprovalRequest, WorkflowRun
+from app.services import workflow_runs
+from app.services.spending import PrepaidAccount
+from app.services.workflow_runs import Run
+
+router = APIRouter(prefix="/workflow-runs", tags=["workflows"])
+
+
+@router.get("/{run_id}", name="get_workflow_run", response_model=WorkflowRun)
+async def get_workflow_run(
+    run_id: UUID,
+    ctx: WorkflowsUser,
+    db: RequestDbDep,
+    clock: ClockDep,
+    catalog: CatalogDep,
+    request: Request,
+) -> WorkflowRun:
+    await workflow_runs.expire(db, catalog=catalog, now=clock.now())
+    run = await workflow_runs.find(db, run_id)
+    await db.release()  # Google may be asked
+    return await workflow_streams.shown_run(request.app.state, ctx, run)
+
+
+@router.get("/{run_id}/sources/{n}", name="open_workflow_source", response_model=CitationView)
+async def open_workflow_source(
+    run_id: UUID,
+    n: Annotated[int, Path(ge=1)],
+    ctx: WorkflowsUser,
+    db: RequestDbDep,
+    request: Request,
+) -> CitationView:
+    """FR-20, FR-28: the passage, read now with the rights of the moment. Out of reach, whatever the
+    reason: « access removed », and nothing of it."""
+    run, chunk_id = await workflow_runs.source(db, run_id, n)
+    await db.release()
+    access = workflow_streams.access_of(request.app.state, ctx, run)
+    for passage in await access.passages([chunk_id]):
+        return CitationView(status="available", citation=citation_of(n, passage))
+    return CitationView(status="access_removed", citation=None)
+
+
+@router.post("/{run_id}/approve", name="approve_workflow_run")
+async def approve_workflow_run(
+    run_id: UUID,
+    body: ApprovalRequest,
+    ctx: WorkflowsUser,
+    db: RequestDbDep,
+    clock: ClockDep,
+    catalog: CatalogDep,
+    request: Request,
+) -> EventSourceResponse:
+    async def may_go_on(run: Run) -> bool:
+        return await workflow_may_go_on(db, request, ctx, run, catalog.require(run.model_id))
+
+    now, waiting = clock.now(), await workflow_runs.find(db, run_id)
+    try:
+        approved = await workflow_runs.approve(
+            db, run_id, body, may_go_on=may_go_on, catalog=catalog, now=now
+        )
+    except ApiError:
+        raise
+    except Exception as exc:
+        raise workflow_streams.not_started(ctx, waiting.model_id, exc) from None
+    run, rest = approved.run, approved.rest
+    # The transaction is committed when this function returns, before the stream is opened.
+    segment = workflow_segment(
+        request,
+        ctx,
+        catalog.require(run.model_id),
+        run,
+        PrepaidAccount(rest.reservation_id, rest.amount_micros),
+        started_at=now,
+        start=run.usage.step_index + 1,
+        held=approved.held,
+    )
+    return workflow_streams.stream(segment)
+
+
+@router.post(
+    "/{run_id}/refuse", name="refuse_workflow_run", status_code=204, response_class=Response
+)
+async def refuse_workflow_run(
+    run_id: UUID, ctx: WorkflowsUser, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
+) -> Response:
+    await workflow_runs.refuse(db, run_id, catalog=catalog, now=clock.now())
+    return Response(status_code=204)
+
+
+@router.post("/{run_id}/stop", name="stop_workflow_run", status_code=204, response_class=Response)
+async def stop_workflow_run(
+    run_id: UUID, ctx: WorkflowsUser, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
+) -> Response:
+    await workflow_runs.stop(db, run_id, catalog=catalog, now=clock.now())
+    return Response(status_code=204)
