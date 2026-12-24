@@ -292,6 +292,7 @@ describe('création', () => {
 
     await userEvent.click(button('Retour aux agents'))
     await userEvent.click(button('Quitter'))
+    expect(screen.getByRole('heading', { name: 'Agents' })).toHaveFocus()
     expect(await screen.findByRole('button', { name: /^Juridique/ })).toBeInTheDocument()
   })
 })
@@ -516,6 +517,7 @@ describe('workflows (spec 018)', () => {
 
     // Back: the list is read again, and nothing was asked.
     await userEvent.click(button('Retour aux agents'))
+    expect(screen.getByRole('heading', { name: 'Agents' })).toHaveFocus()
     expect(await screen.findByRole('button', { name: /^Comparer/ })).toBeInTheDocument()
     expect(callsTo(fetch, WORKFLOWS)).toHaveLength(2)
   })
@@ -541,6 +543,21 @@ describe('workflows (spec 018)', () => {
   }
   const answerIt = 'Répondre à « Comparer des contrats »'
   const inOneHour = () => waiting(new Date(Date.now() + 3_600_000).toISOString(), RUN)
+
+  it('quittée en plein travail : le focus va au titre de la liste, pas à l’arrivée (AC-25)', async () => {
+    const stream = controlledStream()
+    await back([inOneHour()], [], { [APPROVE_RUN]: stream.handler })
+    // The section was only chosen in the menu, which keeps the focus.
+    expect(screen.getByRole('heading', { name: 'Agents' })).not.toHaveFocus()
+
+    await userEvent.click(button(answerIt))
+    await userEvent.click(await screen.findByRole('button', { name: 'Approuver' }))
+    stream.push(RUN_STARTED + reading(1, 2))
+    await screen.findByText('1 document lu sur 2')
+    await userEvent.click(button('Retour aux agents'))
+    await userEvent.click(button('Arrêter et quitter'))
+    expect(screen.getByRole('heading', { name: 'Agents' })).toHaveFocus()
+  })
 
   it('refusée : au retour, l’attente n’est plus dans la liste', async () => {
     const goBack = await back([inOneHour()], [], { [REFUSE_RUN]: noContent() })

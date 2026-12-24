@@ -7,6 +7,7 @@ import type {
   WorkflowSummary,
 } from '../../lib/api'
 import { agentPartialAccessMessage, messageFor } from '../../lib/errors'
+import { useArrival } from '../chat/useArrival'
 import { PageHeader } from '../layout/PageHeader'
 import { WorkflowRow, WorkflowSheet } from '../workflows/WorkflowRow'
 import { WorkflowScreen, type WorkflowView } from '../workflows/WorkflowScreen'
@@ -36,7 +37,8 @@ interface Props {
 }
 
 type View =
-  | { kind: 'catalogue' }
+  /** `returned`: back from a form or a workflow, whose buttons are gone. */
+  | { kind: 'catalogue'; returned: boolean }
   | { kind: 'create' }
   | { kind: 'edit'; agentId: string }
   | { kind: 'workflow'; open: WorkflowView }
@@ -49,7 +51,7 @@ type List = 'mine' | 'shared' | 'admin'
  * tab unmounts it: the chat reads its list again when it opens.
  */
 export function AgentsPanel({ organization, currentUser, onChat }: Props) {
-  const [view, setView] = useState<View>({ kind: 'catalogue' })
+  const [view, setView] = useState<View>({ kind: 'catalogue', returned: false })
   const [notice, setNotice] = useState<string | null>(null)
   const { state, reload, retry } = useConfiguredAgents(organization.id)
   const canUseWorkflows = organization.permissions.includes('workflows:use')
@@ -62,6 +64,7 @@ export function AgentsPanel({ organization, currentUser, onChat }: Props) {
         currentUser={currentUser}
         state={state}
         notice={notice}
+        takesFocus={view.returned}
         onReload={reload}
         onRetry={retry}
         onChat={onChat}
@@ -80,7 +83,7 @@ export function AgentsPanel({ organization, currentUser, onChat }: Props) {
         onChanged={workflows.reload}
         onClose={() => {
           setNotice(null)
-          setView({ kind: 'catalogue' })
+          setView({ kind: 'catalogue', returned: true })
           workflows.reload() // a run may wait, or no longer
         }}
       />
@@ -94,7 +97,7 @@ export function AgentsPanel({ organization, currentUser, onChat }: Props) {
       onChanged={reload}
       onClose={(message) => {
         setNotice(message ?? null)
-        setView({ kind: 'catalogue' })
+        setView({ kind: 'catalogue', returned: true })
         reload()
       }}
     />
@@ -105,6 +108,8 @@ interface CatalogueProps extends Props {
   state: ConfiguredAgentsState
   /** What was just done in the form (an agent deleted). */
   notice: string | null
+  /** The title takes the focus of the screen just left; a notice, if any, then takes it. */
+  takesFocus: boolean
   onReload: () => void
   onRetry: () => void
   onCreate: () => void
@@ -119,6 +124,7 @@ function AgentCatalogue({
   currentUser,
   state,
   notice,
+  takesFocus,
   onReload,
   onRetry,
   onChat,
@@ -135,6 +141,7 @@ function AgentCatalogue({
   const [sheetOpen, setSheetOpen] = useState(false)
   // An object: the same words said twice are still something new.
   const [message, setMessage] = useState(notice === null ? null : { text: notice })
+  const title = useArrival<HTMLHeadingElement>(takesFocus)
   const noticeRef = useRef<HTMLParagraphElement>(null)
   // Back from the form, or once a workflow is deleted, what had the focus is gone with it.
   useEffect(() => noticeRef.current?.focus(), [message])
@@ -159,7 +166,13 @@ function AgentCatalogue({
     <div className="relative isolate flex h-full flex-col split:[--source:min(28.25rem,46%)]">
       <PageHeader className={`mr-(--source,0px) ${coveredBy(sheetOpen)}`}>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-xl leading-tight font-bold">Agents</h1>
+          <h1
+            ref={title}
+            tabIndex={-1}
+            className="truncate text-xl leading-tight font-bold outline-none"
+          >
+            Agents
+          </h1>
           <p className="truncate text-sm text-muted">{organization.name}</p>
         </div>
         <CreateMenu

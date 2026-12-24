@@ -40,7 +40,7 @@ export function WorkflowFrame({
     <div
       className={`relative isolate flex h-full flex-col [--source:0%] ${withSources ? 'split:[--source:46%]' : ''}`}
     >
-      {/* On a phone, the title takes two lines, and the status goes under it and the button. */}
+      {/* On a phone, a title beside no button takes two lines; otherwise it goes under the buttons. The status is last. */}
       <PageHeader className="mr-(--source) gap-y-1.5 max-split:flex-wrap">
         <button
           type="button"
@@ -54,7 +54,7 @@ export function WorkflowFrame({
           <h1
             ref={heading}
             tabIndex={-1}
-            className="min-w-0 text-xl leading-tight font-bold outline-none max-split:line-clamp-2 max-split:flex-1 max-split:wrap-anywhere split:truncate"
+            className={`min-w-0 text-xl leading-tight font-bold outline-none max-split:line-clamp-2 max-split:wrap-anywhere split:truncate ${action ? 'max-split:order-1 max-split:basis-full' : 'max-split:flex-1'}`}
           >
             {title}
           </h1>
@@ -65,7 +65,7 @@ export function WorkflowFrame({
             {status}
           </p>
         </div>
-        {action}
+        {action && <div className="shrink-0 max-split:ml-auto">{action}</div>}
       </PageHeader>
       {/* `relative`: a hidden text must scroll with this part, not with the page. */}
       <div
