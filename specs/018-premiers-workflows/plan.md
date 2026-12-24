@@ -83,7 +83,7 @@ graph TD
 | `failed` | panne, accès perdu, modèle non permis | fin |
 | `interrupted` | serveur arrêté pendant une étape | fin |
 
-`ended_reason` précise la fin : `model_unavailable`, `agent_error`, `access_lost`, `model_not_allowed`, `member_left`. À toute fin, réponses et textes sont effacés dans la même transaction.
+`ended_reason` précise la fin : `model_unavailable`, `agent_error`, `access_lost`, `model_not_allowed`, `member_left`. À toute fin, réponses et textes sont effacés dans la même transaction. Une exécution coupée par un arrêt du serveur n'a pas de fin tant que la personne ne relance, n'approuve ou ne supprime rien : exception de FR-35, à corriger au début de la 020.
 
 ### Ce qui est gardé pendant une validation
 
