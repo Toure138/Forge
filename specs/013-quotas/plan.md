@@ -95,7 +95,7 @@ Le mois est le premier jour du mois civil à `Europe/Paris`, calculé avec l'hor
 - **Octets envoyés** : les messages entiers (texte, appels d'outils, champs ajoutés) et la définition des outils, telle que le fournisseur la reçoit. `input_bytes` ne compte aujourd'hui que le texte, ce qui ne suffit pas pour `assistant`.
 - **Suppléments** : `ModelCost` gagne un palier facultatif (seuil, prix d'entrée, prix de sortie). Claude Haiku 5.5 : au-delà de 100 000 tokens. GPT-5.5 et les autres GPT concernés : au-delà de 272 000. La réserve l'applique dès que les octets dépassent le seuil ; le coût réel, selon les tokens déclarés.
 - **Sortie** : 16 000 tokens, réflexion comprise, pour tous les agents (Q6). `LLM_MAX_TOKENS` reste un maximum que l'exploitant peut baisser.
-- **Coût réel** : usage déclaré du dernier morceau. Les tokens lus dans un cache du fournisseur sont comptés au prix plein : au pire, Forge compte un peu trop.
+- **Coût réel** : somme de l'usage déclaré par tous les morceaux du flux (R1). Les tokens lus dans un cache du fournisseur sont comptés au prix plein : au pire, Forge compte un peu trop.
 - **Appel non facturé** : règle de la 012 (429, et 5xx de Google). Étendue à toute erreur 4xx, chez tous les fournisseurs (« Validé », point 2).
 
 Réserves **calculées, non mesurées**, au prix du catalogue :
@@ -414,6 +414,29 @@ Aucune.
 4. **Administrateurs** : un Admin peut changer la limite d'un Propriétaire et la sienne. FR-4 ne fait pas d'exception.
 5. **Personne et organisation à 0 $** : seuls les modèles de la plateforme restent, sauf pour `assistant` et l'Analyste, qui n'en ont pas.
 6. **Préparation de l'Analyste** : elle peut s'arrêter entre ses appels faute de budget. FR-12 ne parle que de `rag` et d'`assistant`.
+
+## Corrections trouvées en codant
+
+Le code suit ces corrections, qui l'emportent sur le texte plus haut. Le détail est dans [tasks.md](tasks.md), « Précisions au plan » et Journal. Aucune ne change ce que la spec promet.
+
+| N° | Correction |
+|---|---|
+| R1 | L'usage d'un flux est la somme de ses morceaux, et compte seulement si le flux est allé à son terme. |
+| R2 | Le refus et le compte indisponible sont des `ModelError` non réessayables, reconnues avant le classement des pannes du fournisseur. |
+| R3 | Nouvel essai seulement pour un 429, ou un 5xx de Google, même si toute erreur 4xx est gratuite. |
+| R4 | L'enveloppe d'ouverture de `rag` paie l'appel marqué « réponse », pas le premier. |
+| R5 | Drive est préparé avant la transaction qui réserve. |
+| R6 | La conversation d'`assistant` se mesure par l'état du graphe, pas par un checkpoint seul. |
+| R7 | « Coupée par le maximum » se dit même si la réponse est vide. |
+| R8 | Une seule fonction de taille, pour `Meter` et pour l'enveloppe. |
+| R9 à R11 | Prix et limites de test posés avant le registre ; valeurs de départ écrites dès la migration. |
+| R12 | L'enveloppe reprend `callbacks`, `profile`, `model_name` et `_get_ls_params` du modèle contenu. |
+
+Trois autres points viennent du Journal :
+
+- **Ordre de `reserve`** : la ligne de la plateforme est verrouillée d'abord, mais le montant n'y est ajouté qu'après les contrôles de la personne et de l'organisation. Un refus n'écrit donc rien.
+- **Page fermée** : `RunStream` mène chaque exécution dans sa propre tâche, annulée une seule fois. Avant, un appel payé pouvait continuer seul.
+- **`needed_usd`** : ce que l'analyse peut encore coûter, donc le maximum du plan moins sa préparation.
 
 ## Validé par l'utilisateur (2026-12-23)
 

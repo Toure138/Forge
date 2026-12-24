@@ -1918,6 +1918,9 @@ def test_campaign_settings_differ_only_by_isolation_overrides(
         # Spec 006: the fake Drive, with a key drawn by the campaign.
         "drive_token_encryption_key",
         "drive_oauth_redirect_uri",
+        # Spec 013: only the campaign's own cap stops it.
+        "organization_monthly_cap_usd",
+        "platform_monthly_cap_usd",
     } == ISOLATION_OVERRIDES
     assert {*TEST_KEYS, "ollama_base_url"} == TEST_PROVIDER_OVERRIDES
     assert not (ISOLATION_OVERRIDES | TEST_PROVIDER_OVERRIDES) & MEASURED_SETTINGS
@@ -2392,6 +2395,7 @@ def run_fake_level(
     started: datetime = T043_STARTED,
     backend: FakeBackend | None = None,
     follow_ups: tuple[FollowUp, ...] = (),
+    base: Settings | None = None,
 ) -> RealCampaign:
     backend = backend or FakeBackend(log, tmp_path / "space")
 
@@ -2406,7 +2410,7 @@ def run_fake_level(
         dataset=load_dataset(),
         status=PUBLISHED,
         index=index,
-        base=settings_for_tests(),
+        base=base or settings_for_tests(),
         urls=EVAL_URLS,
         cache=IndexCache(tmp_path / "cache"),
         providers=fake_providers(log, [] if calls is None else calls, service_up),
@@ -2470,6 +2474,23 @@ def test_indexing_ends_before_first_local_model_call(
     assert seen == {CLAUDE.id: (False, False), LOCAL.id: (False, False)}  # service gone
     assert run.interruption is None and run.phases == phase_order(3, plan.models)
     assert events[-1] == "space_emptied"
+
+
+@pytest.mark.parametrize(("setting", "applied"), [(64_000, 16_000), (12_000, 12_000)])
+def test_report_keeps_the_applied_output_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: int, applied: int
+) -> None:
+    """Spec 013, FR-13: the report notes the longest answer `rag` could give, its own maximum or a
+    lower `LLM_MAX_TOKENS`, not the setting that no answer reaches."""
+    log = PhaseLog()
+    stub_phases(monkeypatch, log)
+    base = settings_for_tests(llm_max_tokens=setting)
+    run = run_fake_level(plan_of(3, settings=base), tmp_path, log, base=base)
+
+    data = json.loads((run.summary_directory / "summary.json").read_text(encoding="utf-8"))
+    assert data["identity"]["llm_max_tokens"] == applied
+    markdown = (run.summary_directory / "summary.md").read_text(encoding="utf-8")
+    assert f"- LLM_MAX_TOKENS : {applied}\n" in markdown
 
 
 def test_real_campaign_records_memory_of_each_phase(

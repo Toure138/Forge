@@ -1,7 +1,7 @@
 ---
 id: "013"
 title: Quotas par personne et par organisation
-status: in-progress    # draft → planned → ready → in-progress → review → done
+status: review    # draft → planned → ready → in-progress → review → done
 created: 2026-12-23
 owner: utilisateur
 ---

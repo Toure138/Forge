@@ -4,6 +4,7 @@ T022; plan « Mémoire », « Journal d'usage »; FR-22, FR-24; AC-19, AC-20).""
 import gc
 import json
 import logging
+from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
 
@@ -57,20 +58,20 @@ WORDS = {
 QUOTED = " / ".join(WORDS.values())
 
 
-def words_in(text: str) -> set[str]:
-    """The texts of `WORDS` that `text` holds, as they are or in hexadecimal (a `bytea`)."""
+def words_in(text: str, words: Mapping[str, str] = WORDS) -> set[str]:
+    """The texts of `words` that `text` holds, as they are or in hexadecimal (a `bytea`)."""
     text = text.casefold()
     return {
         kind
-        for kind, word in WORDS.items()
+        for kind, word in words.items()
         if word.casefold() in text or word.encode().hex() in text
     }
 
 
-def failure(kind: type[Exception]) -> Exception:
+def failure(kind: type[Exception], quoted: str = QUOTED) -> Exception:
     """An exception that quotes everything, and so does its cause."""
-    error = kind(f"Bearer {QUOTED}")
-    error.__cause__ = ValueError(QUOTED)
+    error = kind(f"Bearer {quoted}")
+    error.__cause__ = ValueError(quoted)
     return error
 
 
@@ -208,17 +209,19 @@ CITED = ANALYSIS | {"citations_kept", "citations_removed"}
 DECIDED = {"decision", "model_id", "provider", "documents_kept", "documents_removed"}
 
 
-def assert_no_content(world: World, caplog: pytest.LogCaptureFixture) -> None:
+def assert_no_content(
+    world: World, caplog: pytest.LogCaptureFixture, words: Mapping[str, str] = WORDS
+) -> None:
     """Neither the audit and usage log, nor any record at DEBUG, its trace included."""
     audited = [world.audit(org) for org in (world.acme, world.globex)]
-    assert words_in(json.dumps(audited, default=str, ensure_ascii=False)) == set()
+    assert words_in(json.dumps(audited, default=str, ensure_ascii=False), words) == set()
     leaks = {
         record.name: found
         for record in caplog.records
-        if (found := words_in(caplog.handler.format(record)))
+        if (found := words_in(caplog.handler.format(record), words))
     }
     assert leaks == {}
-    assert words_in(logged_by_the_platform(caplog)) == set()
+    assert words_in(logged_by_the_platform(caplog), words) == set()
 
 
 def test_every_outcome_is_logged_without_content(

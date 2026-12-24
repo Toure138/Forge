@@ -102,11 +102,11 @@ T020 vient d'abord. T021 et T023 n'ont ensuite aucun fichier commun et peuvent a
 
 ## Phase 6 — Clôture
 
-- [ ] **T024** `backend` — Droits et non-révélation, tests complets. **Tests** — `test_spending_rights.py::test_inaccessible_targets_answer_the_same` : agent, base et conversation, d'une autre personne, d'une autre organisation ou inexistants ; même statut, même corps, limite atteinte ou non ; `::test_excluded_drive_document_changes_no_amount` : montants, réserves, refus et envois au modèle comparés avec et sans le document, interdit puis Google muet ; `::test_platform_refusal_says_nothing_of_others` : même réponse quelle que soit l'organisation qui a dépensé. **Fichiers** — corrections éventuelles. **Inventaire** — `SECURITY` (`api/test_spending_rights.py`). **Garde** — budget contrôlé avant l'agent, puis avant la conversation ; taille réservée tirée des passages trouvés ; document exclu compté. **Dépend de T023. FR-20, FR-21. AC-17, AC-18**.
-- [ ] **T025** `backend` — Journaux et injection, tests complets. Un mot inventé par sorte de texte. **Tests** — `test_spending_logs.py::test_every_fact_is_logged_without_content` : limite changée, limite particulière, dépense, refus, arrêt, page fermée ; tous les journaux au niveau DEBUG et les trois nouvelles tables ; champs exacts de FR-22 ; `test_spending_rights.py::test_obedient_model_changes_nothing` : instructions d'un agent et document hostiles, modèle factice qui obéit, limite, modèle et compte inchangés. **Fichiers** — corrections éventuelles. **Inventaire** — `SECURITY` (`api/test_spending_logs.py`). **Garde** — question ajoutée aux détails d'un refus ; texte d'une exception dans une trace ; nom de l'agent partagé au journal. **Dépend de T024. FR-6, FR-22. AC-19, AC-20**.
-- [ ] **T026** `backend` — Évaluations. Le monde d'une campagne relève les plafonds et les limites de ses organisations, à tous les niveaux : seul son plafond de 5 $ joue. Le rapport note la longueur réellement appliquée, le minimum entre 16 000 et `LLM_MAX_TOKENS`. Aucune campagne n'est lancée. **Fichiers** — `tests/evaluations/campaign.py`. **Tests** — `tests/evaluations/test_campaign.py::test_quotas_never_stop_a_campaign` ; `tests/evaluations/test_execution.py::test_report_keeps_the_applied_output_limit`. Les rapports déjà versionnés ne changent pas. **Garde** — plafonds de production laissés à une campagne. **Dépend de T025. FR-13**.
-- [ ] **T027** `docs` — `docs/architecture.md` (routes, flux d'un appel payant, tables, événements, réglages), `docs/conventions.md` (règle « jamais de modèle nu », longueur de 16 000), `docs/backend/{base-de-donnees,modeles,regles,structure,tests,evaluations}.md` (rôle `forge_spending` à créer avant la migration en production, septième fonction `SECURITY DEFINER`), `docs/frontend/{structure,regles}.md`, `backend/CLAUDE.md`. Reporter R1 à R12 dans `plan.md`. **Test** — relecture : chaque route, table, réglage et code d'erreur nouveau est présent dans `architecture.md`. **Dépend de T026. FR-5, FR-19**.
-- [ ] **T028** `docs` — Clôture : `.\scripts\check.ps1` complet et vert, `pnpm build`. Chaque test nommé ici existe, chaque garde est notée au Journal, chaque critère du tableau ci-dessous a son test. Noter la durée mesurée d'une réservation sous concurrence. **Dépend de T027. AC-1 à AC-20**.
+- [x] **T024** `backend` — Droits et non-révélation, tests complets. **Tests** — `test_spending_rights.py::test_inaccessible_targets_answer_the_same` : agent, base et conversation, d'une autre personne, d'une autre organisation ou inexistants ; même statut, même corps, limite atteinte ou non ; `::test_excluded_drive_document_changes_no_amount` : montants, réserves, refus et envois au modèle comparés avec et sans le document, interdit puis Google muet ; `::test_platform_refusal_says_nothing_of_others` : même réponse quelle que soit l'organisation qui a dépensé. **Fichiers** — corrections éventuelles. **Inventaire** — `SECURITY` (`api/test_spending_rights.py`). **Garde** — budget contrôlé avant l'agent, puis avant la conversation ; taille réservée tirée des passages trouvés ; document exclu compté. **Dépend de T023. FR-20, FR-21. AC-17, AC-18**.
+- [x] **T025** `backend` — Journaux et injection, tests complets. Un mot inventé par sorte de texte. **Tests** — `test_spending_logs.py::test_every_fact_is_logged_without_content` : limite changée, limite particulière, dépense, refus, arrêt, page fermée ; tous les journaux au niveau DEBUG et les trois nouvelles tables ; champs exacts de FR-22 ; `test_spending_rights.py::test_obedient_model_changes_nothing` : instructions d'un agent et document hostiles, modèle factice qui obéit, limite, modèle et compte inchangés. **Fichiers** — corrections éventuelles. **Inventaire** — `SECURITY` (`api/test_spending_logs.py`). **Garde** — question ajoutée aux détails d'un refus ; texte d'une exception dans une trace ; nom de l'agent partagé au journal. **Dépend de T024. FR-6, FR-22. AC-19, AC-20**.
+- [x] **T026** `backend` — Évaluations. Le monde d'une campagne relève les plafonds et les limites de ses organisations, à tous les niveaux : seul son plafond de 5 $ joue. Le rapport note la longueur réellement appliquée, le minimum entre 16 000 et `LLM_MAX_TOKENS`. Aucune campagne n'est lancée. **Fichiers** — `tests/evaluations/campaign.py`. **Tests** — `tests/evaluations/test_campaign.py::test_quotas_never_stop_a_campaign` ; `tests/evaluations/test_execution.py::test_report_keeps_the_applied_output_limit`. Les rapports déjà versionnés ne changent pas. **Garde** — plafonds de production laissés à une campagne. **Dépend de T025. FR-13**.
+- [x] **T027** `docs` — `docs/architecture.md` (routes, flux d'un appel payant, tables, événements, réglages), `docs/conventions.md` (règle « jamais de modèle nu », longueur de 16 000), `docs/backend/{base-de-donnees,modeles,regles,structure,tests,evaluations}.md` (rôle `forge_spending` à créer avant la migration en production, septième fonction `SECURITY DEFINER`), `docs/frontend/{structure,regles}.md`, `backend/CLAUDE.md`. Reporter R1 à R12 dans `plan.md`. **Test** — relecture : chaque route, table, réglage et code d'erreur nouveau est présent dans `architecture.md`. **Dépend de T026. FR-5, FR-19**.
+- [x] **T028** `docs` — Clôture : `.\scripts\check.ps1` complet et vert, `pnpm build`. Chaque test nommé ici existe, chaque garde est notée au Journal, chaque critère du tableau ci-dessous a son test. Noter la durée mesurée d'une réservation sous concurrence. **Dépend de T027. AC-1 à AC-20**.
 
 **Fin de phase 6** — `.\scripts\check.ps1` complet (T028), avant `/spec-verify 013`.
 
@@ -320,3 +320,34 @@ Notes d'implémentation, écarts au plan, gardes vues rouges, avec la date.
 - `pnpm lint`, `pnpm typecheck` et `pnpm build` verts ; `pnpm test` : 771 tests, 46 fichiers.
 - Écrans regardés avec des données fictives, au bureau et au téléphone, en clair et en sombre. Défaut corrigé : la colonne « Limite » n'était pas alignée avec le total.
 - `check.ps1 -Phase` vert : 1 563 tests backend (sécurité et contrat), 771 frontend, 6 minutes de tests backend. Socle non touché.
+
+**T024 (2026-12-24)**
+
+- Gardes vues rouges, puis restaurées (empreinte vérifiée) : budget contrôlé avant l'agent ; avant la conversation ; taille réservée tirée des passages trouvés ; document exclu compté. Trois gardes ajoutées : budget contrôlé avant le plan à approuver ; document exclu compté sans être donné au modèle ; refus de la plateforme qui dépend de qui a dépensé.
+- Aucun défaut trouvé dans l'application.
+
+**T025 (2026-12-24)**
+
+- Gardes vues rouges, puis restaurées (empreinte vérifiée) : question ajoutée aux détails d'un refus, dans un champ de plus puis dans un champ existant ; texte d'une exception dans une trace ; nom de l'agent partagé au journal. Garde ajoutée : modèle obéissant dont les appels ne comptent plus.
+- Les aides de `test_analyst_logs.py` prennent la liste des mots en paramètre, pour servir aux deux fichiers.
+- Le journal couvre aussi un compte illisible (rien n'est appelé, aucune entrée au journal d'usage), un règlement impossible et un appel plus cher que sa réserve.
+- Aucun défaut trouvé dans l'application.
+
+**T026 (2026-12-24)**
+
+- Gardes vues rouges, puis restaurées (empreinte vérifiée) : plafonds de production laissés à une campagne. Trois gardes ajoutées : limites des organisations non relevées ; réglage noté à la place de la longueur appliquée ; longueur de `rag` notée seule.
+- Écart : `tests/evaluations/chain.py` change aussi. Les deux plafonds rejoignent `ISOLATION_OVERRIDES`, la liste fermée de ce qu'une campagne change aux réglages de `.env`. Les limites sont relevées dans `level1_personas`, commun à tous les niveaux.
+- Le libellé du rapport reste `LLM_MAX_TOKENS` : les rapports versionnés ne changent pas. Une nouvelle campagne y note 16 000 et les anciennes 64 000 : leur comparaison signale cette différence.
+- Aucune campagne lancée aux niveaux 2 et 3. Le test monte l'assemblage de ces niveaux sur `forge_test`, avec des modèles factices.
+
+**T027 (2026-12-24)**
+
+- Routes, tables, réglages, actions d'audit, événements et codes d'erreur cherchés un par un dans `architecture.md` : tous présents. R1 à R12 reportés dans `plan.md`.
+- Deux passages devenus faux corrigés dans `modeles.md` : erreurs non facturées (toute erreur 4xx, plus seulement 429) et modèle sans prix (refusé pour tous les agents, plus seulement l'Analyste). `README.md` cite le nouveau rôle.
+
+**T028 (2026-12-24)**
+
+- `check.ps1` complet vert : 4 690 tests backend (2 457 + 786 + 1 447 ; 54 sautés), 771 frontend, 23 minutes de tests backend. `pnpm build` vert. `test_rerank_service.py`, corrigé en phase 3, est passé dans cette série.
+- Les 87 tests et fichiers de tests nommés ici existent.
+- Durée d'une réservation, 100 à chaque fois, trois personnes de deux organisations, poste chargé (0,5 Gio libre) : une à la fois, 18 ms en médiane et 31 ms au plus ; cinq à la fois, 51 ms et 144 ms ; dix à la fois, 190 ms et 379 ms. L'attente maximale permise est de 5 s. Mesure par un test temporaire, non gardé.
+- C'est plus que les « quelques millisecondes » supposées au plan, attente du verrou et connexion comprises. Sans effet visible à côté de la durée d'une réponse ; à mesurer de nouveau sur la machine de production.

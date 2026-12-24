@@ -54,6 +54,8 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Pauses** : un refus 429 (ou 5xx de Google) est rejoué deux fois. Donne `sleep=` à `MeteredModel`, ou remplace `metered.RETRY_PAUSES`, sinon le test attend 4 s.
 - **`bind_tools`** d'un faux modèle doit rendre une liaison (`self.bind(tools=…)`), jamais lui-même : `MeteredModel` refuse le reste.
 - **Par l'API** : `Desk` (`tests/api/spending.py`) pose une personne, ses limites et lit ses réservations. L'horloge est figée : les réservations n'ont pas d'ordre, elles se trient par montant.
+- **Limites de test** : très hautes par défaut (`settings_for_tests`, `organization_rules`). Un test de limite pose les siennes avec `world.set_spending_limits` et `world.set_spending_limit`.
+- **Non-révélation et journaux** : `test_spending_rights.py` (même réponse, limite atteinte ou non) et `test_spending_logs.py` (un mot inventé par sorte de texte, cherché dans tous les journaux et dans les trois tables). Un nouvel agent ou bloc payant les rejoint.
 
 ### Tests d'infrastructure
 `$env:RUN_INFRA=1; uv run pytest -m infra` : lance un projet compose séparé (`forge-smoke`, port 5434, volume neuf), vérifie le démarrage, les migrations, la persistance et la réinitialisation, puis le supprime. La base `forge` du développeur n'est pas touchée. `check.ps1` ne les lance pas (lents).

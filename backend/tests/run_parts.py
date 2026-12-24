@@ -75,7 +75,9 @@ SECURITY: Final = (
     "api/test_route_protection.py",
     "api/test_spending_analyses.py",
     "api/test_spending_limits.py",
+    "api/test_spending_logs.py",
     "api/test_spending_refusals.py",
+    "api/test_spending_rights.py",
     "api/test_spending_view.py",
 )
 
