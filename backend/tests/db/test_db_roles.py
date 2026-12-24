@@ -19,6 +19,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_006,
     ROUTES_ADDED_BY_009,
     ROUTES_ADDED_BY_012,
+    ROUTES_ADDED_BY_013,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -830,7 +831,11 @@ def test_backfill_state_is_hidden_from_the_api(
 
     routes = route_inventory(inventory_app())
     assert routes == (
-        ROUTES_AT_END_OF_004 | ROUTES_ADDED_BY_006 | ROUTES_ADDED_BY_009 | ROUTES_ADDED_BY_012
+        ROUTES_AT_END_OF_004
+        | ROUTES_ADDED_BY_006
+        | ROUTES_ADDED_BY_009
+        | ROUTES_ADDED_BY_012
+        | ROUTES_ADDED_BY_013
     )
     api_sources = [
         path

@@ -20,11 +20,11 @@ from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Final, Self
+from typing import Any, Final, Self
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, insert, select, text, update
+from sqlalchemy import Column, Row, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -33,10 +33,12 @@ from app.auth.dependencies import Principal
 from app.core.authz import Role, spending_limit_for
 from app.core.clock import Clock
 from app.core.config import Settings
+from app.core.errors import ApiError
 from app.core.llm.errors import SpendingError
 from app.db import tables
 from app.db.context import RequestDb, organization_transaction
 from app.schemas.spending import SpendingLimit
+from app.services import audit
 
 logger = logging.getLogger("forge.agents")
 
@@ -52,6 +54,15 @@ _reservations = tables.spending_reservations
 # SECURITY DEFINER (migration 0012): true or false, never an amount. A null cap: no limit, to take
 # the lock or to correct a total.
 _COUNT_PLATFORM = text("SELECT app_count_platform_spending(:month, :delta, :cap)")
+
+
+def to_micros(dollars: float) -> int:
+    """Exact: the decimal digits of the amount, not its binary value."""
+    return int(Decimal(str(dollars)) * MICROS_PER_DOLLAR)
+
+
+def to_dollars(micros: int) -> float:
+    return micros / MICROS_PER_DOLLAR
 
 
 class SpendingRefused(SpendingError):
@@ -89,12 +100,9 @@ class Caps:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Self:
-        def micros(dollars: float) -> int:
-            return int(Decimal(str(dollars)) * MICROS_PER_DOLLAR)
-
         return cls(
-            organization_micros=micros(settings.organization_monthly_cap_usd),
-            platform_micros=micros(settings.platform_monthly_cap_usd),
+            organization_micros=to_micros(settings.organization_monthly_cap_usd),
+            platform_micros=to_micros(settings.platform_monthly_cap_usd),
         )
 
 
@@ -123,6 +131,25 @@ def applied_limits(
         ),
         organization_micros=min(limits.organization_micros, organization_cap_micros),
     )
+
+
+def shown_limit(
+    role: Role,
+    limits: OrganizationLimits,
+    *,
+    particular_micros: int | None,
+    organization_cap_micros: int,
+) -> int:
+    """The limit told to a person, or about them: theirs, or the operator's cap of an organization
+    once it was lowered under it (FR-5), since nobody can go beyond. Neither the limit of the
+    organization nor the cap of the platform is told by it (FR-17, FR-20)."""
+    applied = applied_limits(
+        role,
+        limits,
+        particular_micros=particular_micros,
+        organization_cap_micros=organization_cap_micros,
+    )
+    return min(applied.person_micros, organization_cap_micros)
 
 
 def spending_month(now: datetime) -> date:
@@ -400,6 +427,211 @@ class PrepaidAccount(_RunCosts):
             raise
 
 
+# --- changing a limit (FR-2, FR-5): it applies to the next paid call ---
+
+
+def require_under_cap(caps: Caps, *limits_micros: int) -> None:
+    """FR-5: no limit goes beyond the operator's cap of an organization."""
+    if any(micros > caps.organization_micros for micros in limits_micros):
+        raise ApiError(
+            422,
+            "limit_above_platform_cap",
+            "This limit is above the maximum set by the platform.",
+        )
+
+
+async def set_limits(
+    db: RequestDb, limits: OrganizationLimits, *, caps: Caps, now: datetime
+) -> None:
+    """Replace the three limits of the active organization; `spending.limits_updated` names the
+    ones that changed, before and after. Nothing changed: nothing written."""
+    organization_id, _ = _owner(db)
+    require_under_cap(caps, limits.organization_micros, limits.member_micros, limits.guest_micros)
+    o = tables.organizations
+    # The row is held until the entry is written: two changes at the same time are logged in the
+    # order in which they apply. Without its key: nobody's reservation waits for it.
+    current = _organization_limits(
+        (
+            await db.connection.execute(
+                select(*_limit_columns())
+                .where(o.c.id == organization_id)
+                .with_for_update(key_share=True)
+            )
+        ).one()
+    )
+    details: dict[str, int] = {}
+    for name in ("organization", "member", "guest"):
+        before, after = getattr(current, f"{name}_micros"), getattr(limits, f"{name}_micros")
+        if before != after:
+            details[f"from_{name}_limit_micros"] = before
+            details[f"to_{name}_limit_micros"] = after
+    if not details:
+        return
+    await db.connection.execute(
+        update(o)
+        .where(o.c.id == organization_id)
+        .values(
+            organization_limit_micros=limits.organization_micros,
+            member_limit_micros=limits.member_micros,
+            guest_limit_micros=limits.guest_micros,
+        )
+    )
+    await audit.record(
+        db,
+        action="spending.limits_updated",
+        outcome="success",
+        now=now,
+        target_type="organization",
+        target_id=str(organization_id),
+        details=details,
+    )
+
+
+# --- what is shown (FR-17, FR-18): the database lets the whole organization be read, for its sum;
+# who sees what is decided here and by the permissions of the routes ---
+
+
+@dataclass(frozen=True)
+class MyAccount:
+    """The account of one person in the organization, this month."""
+
+    used_micros: int  # what is set aside included
+    reserved_micros: int
+    limit_micros: int
+    renews_on: date
+
+    @property
+    def spent_micros(self) -> int:
+        return self.used_micros - self.reserved_micros
+
+    @property
+    def remaining_micros(self) -> int:
+        """Never negative: a limit may be lowered under what is spent."""
+        return max(0, self.limit_micros - self.used_micros)
+
+
+async def my_account(db: RequestDb, *, caps: Caps, now: datetime) -> MyAccount:
+    """The account of the current person, and nothing of anyone else. A reservation past its time
+    is money spent: the call it paid for never told its cost (FR-15)."""
+    organization_id, user_id = _owner(db)
+    month = spending_month(now)
+    role, limits, particular = await _settings_of(db)
+    a, r = _accounts, _reservations
+    # One statement: a call that ends between two of them would be counted twice, or not at all.
+    row = (
+        await db.connection.execute(
+            select(
+                select(func.coalesce(func.sum(a.c.used_micros), 0))
+                .where(a.c.organization_id == organization_id)
+                .where(a.c.user_id == user_id)
+                .where(a.c.month == month)
+                .scalar_subquery()
+                .label("used"),
+                select(func.coalesce(func.sum(r.c.amount_micros), 0))
+                .where(r.c.organization_id == organization_id)
+                .where(r.c.user_id == user_id)
+                .where(r.c.month == month)
+                .where(r.c.settled_at.is_(None))
+                .where(r.c.expires_at > now)
+                .scalar_subquery()
+                .label("reserved"),
+            )
+        )
+    ).one()
+    return MyAccount(
+        used_micros=int(row.used),
+        reserved_micros=int(row.reserved),
+        limit_micros=shown_limit(
+            role,
+            limits,
+            particular_micros=particular,
+            organization_cap_micros=caps.organization_micros,
+        ),
+        renews_on=renewal_date(month),
+    )
+
+
+@dataclass(frozen=True)
+class PersonUse:
+    """What a member used in a month, what is set aside included."""
+
+    user_id: UUID
+    name: str
+    role: Role
+    used_micros: int
+    limit_micros: int
+    particular: bool
+
+
+@dataclass(frozen=True)
+class MonthUse:
+    month: date
+    people: list[PersonUse]  # by name, those who spent nothing included
+    departed_micros: int  # the people who left, together
+
+    @property
+    def total_micros(self) -> int:
+        return sum(person.used_micros for person in self.people) + self.departed_micros
+
+
+@dataclass(frozen=True)
+class Overview:
+    limits: OrganizationLimits
+    current: MonthUse
+    previous: MonthUse
+
+
+async def overview(db: RequestDb, *, caps: Caps, now: datetime) -> Overview:
+    """The active organization, this month and the one before: its members, then the others on one
+    line. Amounts only: no conversation, agent, base nor document (FR-18)."""
+    organization_id, _ = _owner(db)
+    current = spending_month(now)
+    previous = (current - timedelta(days=1)).replace(day=1)
+    o, m, u = tables.organizations, tables.memberships, tables.users
+    limits = _organization_limits(
+        (
+            await db.connection.execute(select(*_limit_columns()).where(o.c.id == organization_id))
+        ).one()
+    )
+    members = (
+        await db.connection.execute(
+            select(m.c.user_id, u.c.name, m.c.role, m.c.spending_limit_micros)
+            .join(u, u.c.id == m.c.user_id)
+            .where(m.c.organization_id == organization_id)
+            .order_by(u.c.name, m.c.user_id)
+        )
+    ).all()
+    used: dict[date, dict[UUID, int]] = {current: {}, previous: {}}
+    for row in await db.connection.execute(
+        select(_accounts.c.month, _accounts.c.user_id, _accounts.c.used_micros)
+        .where(_accounts.c.organization_id == organization_id)
+        .where(_accounts.c.month.in_(list(used)))
+    ):
+        used[row.month][row.user_id] = row.used_micros
+
+    def of(month: date) -> MonthUse:
+        others = dict(used[month])
+        people = [
+            PersonUse(
+                user_id=row.user_id,
+                name=row.name,
+                role=Role(row.role),
+                used_micros=others.pop(row.user_id, 0),
+                limit_micros=shown_limit(
+                    Role(row.role),
+                    limits,
+                    particular_micros=row.spending_limit_micros,
+                    organization_cap_micros=caps.organization_micros,
+                ),
+                particular=row.spending_limit_micros is not None,
+            )
+            for row in members
+        ]
+        return MonthUse(month, people, departed_micros=sum(others.values()))
+
+    return Overview(limits, of(current), of(previous))
+
+
 def _not_settled(organization_id: UUID | None, user_id: UUID | None, reservation_id: UUID) -> None:
     logger.error(
         "spending_not_settled organization_id=%s user_id=%s reservation_id=%s",
@@ -473,9 +705,7 @@ async def _settings_of(db: RequestDb) -> tuple[Role, OrganizationLimits, int | N
             select(
                 m.c.role,
                 m.c.spending_limit_micros,
-                o.c.organization_limit_micros,
-                o.c.member_limit_micros,
-                o.c.guest_limit_micros,
+                *_limit_columns(),
             )
             .join(o, o.c.id == m.c.organization_id)
             .where(m.c.organization_id == organization_id)
@@ -484,12 +714,20 @@ async def _settings_of(db: RequestDb) -> tuple[Role, OrganizationLimits, int | N
     ).one_or_none()
     if row is None:
         raise SpendingUnavailable("no membership in the organization")
-    limits = OrganizationLimits(
+    return Role(row.role), _organization_limits(row), row.spending_limit_micros
+
+
+def _limit_columns() -> tuple[Column[Any], ...]:
+    o = tables.organizations
+    return o.c.organization_limit_micros, o.c.member_limit_micros, o.c.guest_limit_micros
+
+
+def _organization_limits(row: Row[Any]) -> OrganizationLimits:
+    return OrganizationLimits(
         organization_micros=row.organization_limit_micros,
         member_micros=row.member_limit_micros,
         guest_micros=row.guest_limit_micros,
     )
-    return Role(row.role), limits, row.spending_limit_micros
 
 
 async def _reservation(db: RequestDb, reservation_id: UUID) -> _Reservation | None:

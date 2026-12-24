@@ -1,9 +1,10 @@
-"""AC-27 (FR-23), spec 003 AC-12 (FR-13), spec 004 AC-6 (FR-65), spec 006 AC-56 (FR-55) and spec 009
-(FR-1): every cell of the role matrix, through the API.
+"""AC-27 (FR-23), spec 003 AC-12 (FR-13), spec 004 AC-6 (FR-65), spec 006 AC-56 (FR-55), spec 009
+(FR-1) and spec 013 (AC-1): every cell of the role matrix, through the API.
 
 The matrix is the specs' tables (spec 001 FR-23, extended by spec 003 FR-13, spec 004 FR-65, spec
-006 FR-55 and the plan of spec 009), copied AS IS below (not computed from `app/core/authz.py`):
-each row is tried by one or more API actions, by a user holding each role. ✅ → 2xx, ❌ → 403
+006 FR-55 and the plans of specs 009 and 013), copied AS IS below (not computed from
+`app/core/authz.py`): each row is tried by one or more API actions, by a user holding each role.
+✅ → 2xx, ❌ → 403
 `permission_denied`; on a knowledge base the actor is not a member of (spec 004), ❌ is the refusal
 of that base (plan « Réponses de refus »): 404 `knowledge_base_not_found` for a Member of the
 organization (FR-4), 403 `not_a_knowledge_base_member` for an Owner or an Admin (FR-13), 403
@@ -12,7 +13,7 @@ organization (FR-4), 403 `not_a_knowledge_base_member` for an Owner or an Admin 
 The world is rebuilt for each case (empty database, then one organization with the acting user, one
 target of each role, one pending invitation of each role, and three knowledge bases owned by the
 target Owner: « Mine », where the actor is a reader, « Other » and « Secret », confidential, where
-the actor is not a member), so no case depends on another. To keep the suite fast (some 180 cases),
+the actor is not a member), so no case depends on another. To keep the suite fast (200 cases),
 the cases share ONE application, started once for the module, and each world is written in a single
 transaction by `build_case` (local to this file): only the acting user gets a session, and the
 browser switches to it.
@@ -88,6 +89,14 @@ AGENTS_009 = """
   | Vue de gestion, suppression, désignation d'un propriétaire | ✅ | ✅ | ❌ | ❌ |
 """
 
+# specs/013-quotas/plan.md, « Contrat API » (rows added to the matrix).
+SPENDING_013 = """
+  | Action | Propriétaire | Admin | Membre | Invité |
+  |---|:-:|:-:|:-:|:-:|
+  | Voir sa propre dépense et sa limite | ✅ | ✅ | ✅ | ✅ |
+  | Voir la dépense de chaque personne, changer les limites | ✅ | ✅ | ❌ | ❌ |
+"""
+
 ROLES = ("owner", "admin", "member", "guest")  # the table's columns, in order
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
 KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
@@ -117,6 +126,7 @@ MATRIX = (
     | parse_matrix(FR_65)
     | parse_matrix(FR_55_DRIVE)
     | parse_matrix(AGENTS_009)
+    | parse_matrix(SPENDING_013)
 )
 
 
@@ -321,6 +331,22 @@ ACTIONS: dict[str, dict[str, Action]] = {
     "Vue de gestion, suppression, désignation d'un propriétaire": {
         "list_all_agents": lambda c, _: c.get("/api/configured-agents/administration"),
     },
+    # spec 013
+    "Voir sa propre dépense et sa limite": {
+        "read_my_spending": lambda c, _: c.get("/api/organization/spending/me"),
+    },
+    "Voir la dépense de chaque personne, changer les limites": {
+        "read_spending": lambda c, _: c.get("/api/organization/spending"),
+        "change_spending_limits": lambda c, _: c.put(
+            "/api/organization/spending/limits",
+            json={"organization_limit_usd": 5, "member_limit_usd": 2, "guest_limit_usd": 0},
+        ),
+        # Even of an Owner: whoever sets the limits sets each person's (plan, « Écarts », 4).
+        "change_limit_of_an_owner": lambda c, case: c.put(
+            f"/api/organization/members/{case.targets['owner']}/spending-limit",
+            json={"limit_usd": 5},
+        ),
+    },
 }
 
 # Spec 004: the actions on a knowledge base the actor is not a member of, refused with the answer
@@ -358,10 +384,11 @@ CASES = [
 
 def test_every_row_of_the_matrix_is_tried() -> None:
     assert list(ACTIONS) == list(MATRIX)
-    # 9 rows of spec 001, 3 of spec 003, 6 of spec 004, 1 of spec 006, 3 of spec 009
-    assert len(MATRIX) == 22
+    # 9 rows of spec 001, 3 of spec 003, 6 of spec 004, 1 of spec 006, 3 of spec 009,
+    # 2 of spec 013
+    assert len(MATRIX) == 24
     assert all(ACTIONS[label] for label in MATRIX)
-    assert len(CASES) == len(set(CASES)) == 184  # 46 actions, 4 roles
+    assert len(CASES) == len(set(CASES)) == 200  # 50 actions, 4 roles
     assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE
 
 

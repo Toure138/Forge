@@ -119,6 +119,7 @@ OPEN_TO_GUESTS = {
     # the active organization: its name, and their role in it
     "get_active_organization",
     "leave_organization",
+    "get_my_spending",  # spec 013, FR-17: their own account only
     # the agents shared with them by name, and the passages those cited
     "list_configured_agents",
     "list_configured_agent_models",

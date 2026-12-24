@@ -24,6 +24,12 @@ OPERATIONS: dict[str, tuple[str, Operation]] = {
         "member",
         lambda c, target: c.delete(f"/api/organization/members/{target}"),
     ),
+    "member_spending_limit": (  # spec 013
+        "member",
+        lambda c, target: c.put(
+            f"/api/organization/members/{target}/spending-limit", json={"limit_usd": 5}
+        ),
+    ),
     "revoke_invitation": (
         "invitation",
         lambda c, target: c.delete(f"/api/organization/invitations/{target}"),

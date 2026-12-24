@@ -8,6 +8,7 @@ costs `COST`; before it leaves, at least `OUTPUT` is set aside.
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date, timedelta
 from typing import Any
 
 import httpx
@@ -114,6 +115,41 @@ class Desk:
 
     def last_run(self) -> dict[str, Any]:
         return [e for e in self.world.audit(self.world.acme) if e["action"] == "agent.run"][-1]
+
+
+def spend(
+    world: World, org: uuid.UUID, person: Person, micros: int, *, month: date | None = None
+) -> None:
+    """`person` used `micros` more in `org`, in `month` (now by default)."""
+    set_context(world.conn, org=org, user=person.id)
+    world.conn.execute(
+        "INSERT INTO person_spending AS p (organization_id, user_id, month, used_micros)"
+        " VALUES (%s, %s, %s, %s) ON CONFLICT (organization_id, user_id, month)"
+        " DO UPDATE SET used_micros = p.used_micros + EXCLUDED.used_micros",
+        (org, person.id, month or spending.spending_month(world.now), micros),
+    )
+    world.conn.commit()
+
+
+def set_aside(
+    world: World,
+    org: uuid.UUID,
+    person: Person,
+    micros: int,
+    *,
+    month: date | None = None,
+    lifetime: timedelta = spending.CALL_LIFETIME,
+) -> None:
+    """A call of `person` is running: `micros` counted, not settled yet."""
+    month = month or spending.spending_month(world.now)
+    spend(world, org, person, micros, month=month)
+    set_context(world.conn, org=org, user=person.id)
+    world.conn.execute(
+        "INSERT INTO spending_reservations (id, organization_id, user_id, month, amount_micros,"
+        " created_at, expires_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (uuid.uuid4(), org, person.id, month, micros, world.now, world.now + lifetime),
+    )
+    world.conn.commit()
 
 
 @contextmanager

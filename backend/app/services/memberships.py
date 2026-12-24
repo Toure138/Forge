@@ -21,6 +21,9 @@ an error after it undoes everything. The same call suspends the Drive mounts the
 Spec 009 (FR-19): the same operations, for a role without `configured_agents:create`, take away the
 agent shares the person received and leave their agents « ownerless »
 (`configured_agents.release_person`), in the same transaction too.
+
+Spec 013 (FR-4): the particular spending limit of a person is on their membership. It leaves with
+it, and any change of role takes it away; what they spent stays (`person_spending`).
 """
 
 from collections.abc import Set
@@ -36,7 +39,7 @@ from app.core.config import Settings
 from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
-from app.services import audit, configured_agents, knowledge_bases
+from app.services import audit, configured_agents, knowledge_bases, spending
 
 
 def last_owner() -> ApiError:
@@ -53,6 +56,7 @@ def member_not_found() -> ApiError:
 class _Target:
     user_id: UUID
     role: Role
+    spending_limit_micros: int | None
 
 
 def _organization(db: RequestDb) -> UUID:
@@ -77,13 +81,15 @@ async def _lock_owners(db: RequestDb) -> set[UUID]:
 async def _lock_member(db: RequestDb, user_id: UUID) -> _Target | None:
     m = tables.memberships
     statement = (
-        select(m.c.user_id, m.c.role)
+        select(m.c.user_id, m.c.role, m.c.spending_limit_micros)
         .where(m.c.organization_id == _organization(db))
         .where(m.c.user_id == user_id)
         .with_for_update()
     )
     row = (await db.connection.execute(statement)).one_or_none()
-    return None if row is None else _Target(row.user_id, Role(row.role))
+    if row is None:
+        return None
+    return _Target(row.user_id, Role(row.role), row.spending_limit_micros)
 
 
 def _would_remove_last_owner(target: _Target, owners: set[UUID]) -> bool:
@@ -188,7 +194,7 @@ async def change_role(
     404 if not a member of the active organization (also for another organization's member,
     FR-37); 403 unless `permissions` allow managing both the current and the new role
     (`can_change_role`; refusal audited); 409 `last_owner` if the last Owner would lose the role
-    (refusal audited)."""
+    (refusal audited). Another role takes the particular spending limit away (spec 013, P4)."""
     owners = await _lock_owners(db)
     target = await _lock_member(db, user_id)
     if target is None:
@@ -234,9 +240,58 @@ async def change_role(
             target_id=str(user_id),
             details=roles,
         )
+        if target.spending_limit_micros is not None:
+            await _write_spending_limit(db, target, None, now)
     member = await get_member(db, user_id)
     assert member is not None  # locked above
     return member
+
+
+async def set_spending_limit(
+    db: RequestDb,
+    *,
+    user_id: UUID,
+    limit_micros: int | None,
+    caps: spending.Caps,
+    now: datetime,
+) -> None:
+    """Give the member `user_id` a spending limit of their own, or take it away (None): spec 013,
+    FR-4. Whoever may set the limits sets anyone's, an Owner's and their own included.
+
+    404 if not a member of the active organization (FR-37), whatever the amount; 422 above the
+    operator's cap. The same limit again: nothing is written."""
+    target = await _lock_member(db, user_id)
+    if target is None:
+        raise member_not_found()
+    if limit_micros is not None:
+        spending.require_under_cap(caps, limit_micros)
+    if limit_micros != target.spending_limit_micros:
+        await _write_spending_limit(db, target, limit_micros, now)
+
+
+async def _write_spending_limit(
+    db: RequestDb, target: _Target, limit_micros: int | None, now: datetime
+) -> None:
+    m = tables.memberships
+    await db.connection.execute(
+        update(m)
+        .where(m.c.organization_id == _organization(db))
+        .where(m.c.user_id == target.user_id)
+        .values(spending_limit_micros=limit_micros, updated_at=now)
+    )
+    await audit.record(
+        db,
+        action="spending.member_limit_updated",
+        outcome="success",
+        now=now,
+        target_type="member",
+        target_id=str(target.user_id),
+        details={
+            "user_id": str(target.user_id),
+            "from_limit_micros": target.spending_limit_micros,
+            "to_limit_micros": limit_micros,
+        },
+    )
 
 
 async def remove(

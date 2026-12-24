@@ -14,7 +14,8 @@ from app.core.authz import Role, permissions_for
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.db.context import RequestDb
-from app.services import audit, knowledge_bases, memberships
+from app.services import audit, invitations, knowledge_bases, memberships, spending
+from tests.api.spending import spend
 from tests.conftest import RequestDbFactory, settings_for_tests
 from tests.db.conftest import NOW, TwoOrgs, insert, insert_user, org_row, set_context
 from tests.factories import Person, World
@@ -173,3 +174,47 @@ async def test_kb_revocation_in_same_transaction(
     assert len(memberships_before) == 2
     assert world.role_of(world.acme, world.eve) == "member"
     assert world.audit(world.acme) == audit_before
+
+
+# --- spec 013, T019: the spending of a person who left ---
+
+
+@pytest.mark.parametrize("operation", ["remove", "leave"])
+async def test_return_keeps_the_spending_of_the_month(
+    kb_world: World, request_db_factory: RequestDbFactory, operation: str
+) -> None:
+    """Plan « Départs »: Eve leaves Acme with 3 $ spent and a limit of her own, then comes back by
+    an invitation. The limit left with her membership; the account of the month is hers again."""
+    world = kb_world
+    spend(world, world.acme, world.eve, 3_000_000)
+    world.set_spending_limit(world.acme, world.eve, 20_000_000)
+    actor = world.eve if operation == "leave" else world.alice
+    async with request_db_factory() as db:
+        await db.set_user(actor.id, actor.email)
+        await db.set_organization(world.acme)
+        if operation == "leave":
+            await memberships.leave(db, settings=settings_for_tests(), now=world.now)
+        else:
+            await memberships.remove(
+                db,
+                permissions=OWNER_PERMISSIONS,
+                user_id=world.eve.id,
+                settings=settings_for_tests(),
+                now=world.now,
+            )
+    assert world.role_of(world.acme, world.eve) is None
+    assert world.spending(world.acme) == {world.eve.id: 3_000_000}
+
+    invitation = world.add_invitation(world.acme, world.eve.email, "member", world.alice)
+    async with request_db_factory() as db:
+        await db.set_user(world.eve.id, world.eve.email)
+        await invitations.accept(db, invitation, now=world.now)
+
+    assert world.spending(world.acme) == {world.eve.id: 3_000_000}
+    caps = spending.Caps(10**12, 10**12)
+    async with request_db_factory() as db:
+        await db.set_user(world.eve.id, world.eve.email)
+        await db.set_organization(world.acme)
+        mine = await spending.my_account(db, caps=caps, now=world.now)
+    # The limit of a Member of the tests' world: never reached, and no longer 20 $.
+    assert (mine.used_micros, mine.limit_micros) == (3_000_000, 10**12)

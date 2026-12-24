@@ -25,6 +25,7 @@ from app.api.routes import (
     members,
     organizations,
     search,
+    spending,
 )
 from app.api.routes import models as model_rules  # `models` is create_app's model factory
 from app.auth.google import GoogleOIDCProvider
@@ -168,6 +169,7 @@ def create_app(
     app.include_router(members.router, prefix="/api")
     app.include_router(invitations.router, prefix="/api")
     app.include_router(audit.router, prefix="/api")
+    app.include_router(spending.router, prefix="/api")
     app.include_router(model_rules.router, prefix="/api")
     app.include_router(agents.router, prefix="/api")
     app.include_router(analyses.router, prefix="/api")
