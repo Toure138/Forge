@@ -1,0 +1,211 @@
+# Tâches de la spec 020 — Partage des workflows
+
+**État** : 24 tâches en 7 phases, écrites le 25 décembre 2026. [Spec](spec.md) · [Plan](plan.md) · [ADR-0016](../../docs/adr/0016-pause-longue-et-budget-mis-de-cote.md)
+
+**Règles communes**
+
+- Écrire le test nommé, le voir échouer pour la raison attendue, implémenter, lancer les tests de la partie modifiée, ruff et mypy (ou lint et typecheck). Chaque tâche laisse le dépôt vert à elle seule.
+- **Attente changée** : un test existant change dans la tâche qui change la règle, et la raison est notée au Journal. Jamais assoupli en silence. Un test que cette liste ne prévoit pas et qui devient rouge : s'arrêter et comprendre avant d'y toucher.
+- **Contrat** : schémas Pydantic, `api.ts` et données de test de l'interface changent dans la même tâche.
+- **Garde** : mutation temporaire du code qui doit faire échouer le test. La restaurer, la vérifier par empreinte, la noter au Journal. Une fonction SQL se change dans `forge_test` seulement, puis se remet à l'identique (texte, propriétaire, droits).
+- **Jamais deux `pytest` en même temps** : les tâches backend se suivent toutes. `[P]` ne concerne que des tâches d'interface, dont les fichiers ne touchent à aucune tâche en cours.
+- **Inventaires** : mis à jour dans la tâche qui les casse. Un nouveau fichier de droits, de fuite, d'injection ou de journaux rejoint `SECURITY` (`backend/tests/run_parts.py`) dans la tâche qui le crée.
+- **Fin de phase** : la commande est écrite sous chaque phase. Si une tâche des phases 3 à 6 modifie `app/core/`, `app/db/`, une migration, `tests/conftest.py`, `tests/factories.py`, `tests/fakes/` ou une dépendance, sa phase finit par un `check.ps1` complet.
+- **Migrations** : arrêter l'API et le worker avant de les appliquer à `forge`. Une migration déjà appliquée à `forge` ne change plus : une correction en crée une autre.
+- Aucun réseau, aucun vrai modèle, aucune campagne d'évaluation. Horloge injectée partout.
+- **Branche** : la phase 1 peut être fusionnée seule. De T010 à T016, le partage marche sans que toutes ses fins soient couvertes : pas de fusion avant la clôture.
+
+Fichiers de tests, sous `backend/tests/` : **coupures** `api/test_workflow_crashes.py`, **partage** `api/test_workflow_sharing.py`, **retrait** `api/test_workflow_withdrawal.py`, **gestion** `api/test_workflow_administration.py` (nouveaux).
+
+## Précisions apportées au plan
+
+Trouvées en découpant. Aucune ne change le comportement décidé.
+
+| N° | Constat | Traitement |
+|---|---|---|
+| R1 | FR-22 a une partie serveur et une partie écran | Deux tâches, T004 et T005. Total : 24 au lieu de 23 |
+| R2 | La fiche doit afficher la portée, mais `WorkflowSummary` ne la contient pas | Champ `scope`, rempli pour le propriétaire seulement. Vide pour les autres : il révélerait que d'autres personnes sont désignées (T009) |
+| R3 | `auditFormat.ts` exige un libellé par action et par permission, sinon la vérification des types échoue | Les libellés arrivent avec le contrat (T006, T007). T022 traite les détails des entrées |
+| R4 | Sans `CASCADE` depuis `memberships`, une personne qui a reçu un workflow ne pourrait plus partir | Le retrait des partages reçus au départ est fait avec le partage (T010). T016 ajoute « sans propriétaire » et le retour |
+| R5 | Une ligne détachée survit à la suppression jusqu'au passage du worker | Les tests qui attendent « aucune exécution » après une suppression la cherchent après ce passage (T002) |
+| R6 | Attentes changées que le plan ne nommait pas | `test_person_runs.py::test_stopped_run_is_logged_once` (T001) ; `test_migrations.py::test_workflow_run_constraints`, `::test_0013_downgrade_and_upgrade`, `::test_0014_downgrade_and_upgrade` (T001, T008) ; `test_document_access.py::test_queries_of_a_workflow_filter_explicitly` (T008) ; `test_workflow_departures.py::test_leaving_ends_runs_and_keeps_workflows` (T014) ; `test_workflow_rights.py::test_unreadable_bases_and_others_workflows_answer_the_same` (T014) |
+
+## Phase 1 — Terminer ce que la 018 a laissé
+
+- [ ] **T001** `backend` — Migration `0016`, avec ce que le code doit changer pour rester vert.
+  - **Tests** — `db/test_db_roles.py::test_expire_run_ends_cut_runs` (au travail ou arrêtée, 10 minutes après l'heure limite de l'étape ; réserve comptée ; vivante intacte ; ligne détachée et finie effacée) ; `::test_end_workflow_runs_tells_no_text` (personnes gardées, organisation active seulement, budget rendu une fois, rien rendu à l'appelant pour une exécution au travail) ; `::test_expiry_role_reads_no_text` et `::test_end_member_runs_stays_in_the_active_organization` étendus ; `db/test_migrations.py::test_0016_downgrade_and_upgrade` ; `coupures::test_cut_run_ends_once[ne revient pas]` ; `services/test_person_runs.py::test_stopped_run_is_logged_once`.
+  - **Fichiers** — `migrations/versions/0016_*.py`, `db/tables.py`, `services/{workflow_runs,person_runs}.py` (un arrêt garde l'heure limite, une fin l'efface, la règle des 24 heures par validation disparaît), `ingestion/workflow_expiry.py` (statut et raison rendus par la fonction).
+  - **Attentes changées** — suppression d'exécutions permise à `forge_expiry` ; contraintes de l'heure limite et du workflow ; `test_0013` et `test_0014` partent de leur propre révision, car ils comparent des colonnes entières ; arrêt journalisé 6 minutes après, et non plus d'un jour.
+  - **Inventaires** — `SECURITY_DEFINER_WHITELIST` (dix), `EXPIRY_*`, données de `db/conftest.py`, `SECURITY` (`api/test_workflows.py`, `api/test_workflow_crashes.py`).
+  - **Garde** — marge de 10 minutes retirée ; budget rendu pour une exécution coupée ; organisation active oubliée ; colonne `answers` lisible par `forge_expiry`.
+  - **Dépend de** : rien. **FR-12, FR-21. AC-20.**
+- [ ] **T002** `backend` — Suppression et retour de la personne.
+  - **Tests** — `coupures::test_cut_run_ends_once[supprime le workflow]`, `[rouvre sa liste]`, au travail et déjà arrêtée ; `api/test_workflow_approval.py::test_deleted_workflow_gives_the_rest_back`.
+  - **Fichiers** — `services/workflows.py` (workflow verrouillé, puis `app_end_workflow_runs`, puis suppression), `services/workflow_runs.py` (`before_delete` disparaît ; `expire` termine aussi les flux morts ; une ligne détachée est introuvable par les routes, visible par son flux), `services/audit.py` (entrée sans auteur), `api/workflow_streams.py` (ligne disparue : aucune entrée).
+  - **Attentes changées** — `workflow.deleted` sans `run_id` ; fin d'une attente supprimée : raison `access_lost`, sans auteur ; R5. `services/test_workflow_concurrency.py` : l'ordre des mois est tenu par la fonction SQL.
+  - **Garde** — exécution au travail effacée avec le workflow ; ligne détachée montrée par `GET /workflow-runs/{id}` ; entrée écrite pour une ligne disparue.
+  - **Dépend de T001. FR-12, FR-21. AC-20.**
+- [ ] **T003** `backend` — Une seule fin, quoi qu'il arrive.
+  - **Tests** — `coupures::test_cut_run_ends_once[quitte l'organisation]` ; `::test_live_run_is_never_touched` (étape longue, délai renouvelé, passages du worker) ; `services/test_workflow_concurrency.py::test_worker_and_return_end_a_cut_run_once` (vraies connexions ; flux qui se réveille trop tard compris).
+  - **Fichiers** — `services/person_runs.py` (`_workflow_at_work` filtre sur le statut attendu et `finished_at`, puis contrôle le nombre de lignes).
+  - **Garde** — nombre de lignes non contrôlé ; réserve non réglée par le flux tardif.
+  - **Dépend de T002. FR-21. AC-20.**
+- [ ] **T004** `backend` — FR-22, côté serveur.
+  - **Test** — `coupures::test_unreadable_approval_is_still_an_approval` : l'attente est écrite, la lecture échoue ; l'événement `approval` arrive sans liste ni texte, une seule exécution existe, et une lecture suivante montre le contenu. Liste, puis texte.
+  - **Fichiers** — `api/workflow_streams.py`. Forme de l'événement inchangée, donc `api.ts` aussi.
+  - **Garde** — erreur laissée après l'écriture de l'attente ; texte de l'exception au journal technique.
+  - **Dépend de T003. FR-22. AC-21.**
+- [ ] **T005** `[P]` `frontend` — FR-22, côté écran.
+  - **Test** — `WorkflowRun.test.tsx` : « flux coupé : l'exécution est relue avant toute annonce » (en attente, arrêtée, relecture impossible avec « Réessayer », jamais « Lancer à nouveau ») ; validation sans contenu montrée comme une validation.
+  - **Fichiers** — `features/workflows/useWorkflowRun.ts`, `WorkflowRun.tsx` si besoin.
+  - **Garde** — échec annoncé sans relecture.
+  - **En parallèle de T001 à T004. FR-22. AC-21.**
+
+**Fin de phase 1** — `.\scripts\check.ps1` complet (migration `0016`).
+
+## Phase 2 — Contrat et droits
+
+- [ ] **T006** `backend` — Contrat : ce qui s'ajoute sans rien changer d'existant.
+  - **Tests** — `test_workflow_schemas.py::test_sharing_bodies_and_the_view_of_administrators` (champs inconnus refusés ; `WorkflowAdminItem` : exactement les cinq champs prévus) ; `lib/errors.test.ts`, `auditFormat.test.ts`.
+  - **Fichiers** — `schemas/workflows.py` (partage, gestion ; schémas de la 009 réutilisés), `schemas/audit.py` (cinq actions), `frontend/src/lib/{api,errors}.ts` (types, `workflow_already_shared`, message C1 pour un workflow), `auditFormat.ts` (cinq libellés).
+  - **Garde** — description ajoutée à `WorkflowAdminItem`.
+  - **Dépend de T004, T005. FR-2, FR-14, FR-20. AC-2, AC-14.**
+- [ ] **T007** `backend` — Droits et personnes désignables.
+  - **Test** — `test_authz.py::test_workflow_actions` : chaque rôle, portée et propriété ; un Invité n'a rien, même désigné ; un administrateur sans partage supprime et désigne seulement.
+  - **Fichiers** — `core/authz.py` (`workflows:administer`, `WorkflowAction`, `workflow_actions`), `services/people.py` (sorti de `services/configured_agents.py`, sans changement de comportement), `frontend/src/lib/api.ts`, `src/test/fixtures.ts`, `auditFormat.ts` (libellés des permissions).
+  - **Inventaires** — `test_permission_matrix.py`, `AuditLogPanel.test.tsx`, permissions fermées aux Invités.
+  - **Garde** — `workflows:use` oublié pour une personne désignée ; lancement donné à un administrateur sans partage.
+  - **Dépend de T006. FR-1, FR-4, FR-19. AC-1.**
+- [ ] **T008** `backend` — Migration `0017`, avec ce que le code doit changer pour rester vert.
+  - **Tests** — `db/test_isolation.py::test_new_tables_leak` (`workflows`, `workflow_knowledge_bases`, `workflow_shares`), `::test_workflow_rows_stay_in_their_organization`, `::test_runs_stay_with_their_person` (au nom d'Alice, aucune exécution d'Eve, même sur un workflow d'Alice) ; `db/test_migrations.py::test_0017_downgrade_and_upgrade` (workflows existants privés ; exécutions d'autres personnes perdues au retour).
+  - **Fichiers** — `migrations/versions/0017_*.py`, `db/tables.py`, `services/workflows.py` (`revision` écrite ; liens sans propriétaire), `services/document_access.py`, `tests/factories.py` (partager un workflow, le partager avec l'organisation).
+  - **Attentes changées** — `test_isolation.py::test_workflow_rows_stay_with_their_person`, remplacé par les deux tests ci-dessus ; `test_document_access.py::test_queries_of_a_workflow_filter_explicitly` : les bases branchées se filtrent par organisation, les passages toujours par personne ; tests de migration de la 018 (R6).
+  - **Inventaires** — `EXPECTED_TABLES`, `APP_PRIVILEGES`, `WORKFLOW_WRITES`, `ORG_TABLES`, `WRITES`, `NEW_TABLE_ACCESS`, `TABLES_ADDED_BY_020`, données de `db/conftest.py`.
+  - **Garde** — politique de `workflow_shares` retirée ; politique de `workflow_runs` élargie à l'organisation ; `CASCADE` ajouté depuis `memberships`.
+  - **Dépend de T007. FR-1, FR-19. AC-1, AC-18.**
+- [ ] **T009** `backend` — Porte unique, liste et fiche.
+  - **Tests** — `partage::test_each_person_does_only_what_the_scope_allows`, pour lister, lire et modifier (étendu en T010, T011, T014, T015) ; `partage::test_former_owner_has_no_name` (« sans propriétaire », sans l'ancien nom) ; `lib/api.test.ts` ; `AgentsPanel.test.tsx` (un workflow reçu n'est pas dans « Mes agents »).
+  - **Fichiers** — `core/authz.py` (`require_workflow`), `services/workflows.py` (`authorize`, relu sous verrou avant d'écrire ; liste par `workflow_actions`), `routes/workflows.py`, `schemas/workflows.py` (`WorkflowSummary` avec R2 ; `WorkflowDetail` séparé), `api.ts`, `src/test/fixtures.ts`, `AgentsPanel.tsx` (filtre `is_owner` seulement).
+  - **Attente changée** — `test_workflow_rights.py::test_every_query_names_the_person` : l'organisation est toujours nommée, la décision vient de `workflow_actions`.
+  - **Inventaires** — `test_route_protection.py`, matrice des permissions, `SECURITY` (`api/test_workflow_sharing.py`).
+  - **Garde** — étapes entières dans la liste ; `scope` rempli pour une personne qui a reçu ; 403 au lieu de 404 sans accès ; ancien nom rendu.
+  - **Dépend de T008. FR-4, FR-5, FR-6, FR-17. AC-1, AC-3.**
+
+**Fin de phase 2** — `.\scripts\check.ps1` complet (migration `0017`, `app/core/authz.py`).
+
+## Phase 3 — Partager et lancer
+
+- [ ] **T010** `backend` — Partager, retirer un partage, partager avec l'organisation.
+  - **Tests** — `partage::test_ineligible_people_get_one_answer` (Gina, inconnue, Dave : réponses identiques, rien n'est créé) ; `partage::test_shares_come_and_go` (déjà partagé, déjà retiré, partages nommés gardés sous un partage avec l'organisation, partages reçus retirés par un départ avec leur entrée) ; `lib/api.test.ts`.
+  - **Fichiers** — `services/workflows.py` (partages, `release_person` pour les partages reçus : R4), `services/memberships.py`, `routes/workflows.py` (trois routes), `api.ts` (trois appels).
+  - **Inventaires** — `ROUTES_ADDED_BY_020`, `UNSAFE_ROUTES_REVIEWED`, `test_cross_org_ids.py`, matrice.
+  - **Garde** — message différent pour un Invité ; adhésion non verrouillée ; adresse au journal.
+  - **Dépend de T009. FR-1, FR-2, FR-3, FR-17, FR-20. AC-1, AC-2.**
+- [ ] **T011** `backend` — Lancer un workflow reçu, avec ses droits et son budget.
+  - **Tests** — `partage::test_unreadable_base_reaches_nothing` ; `::test_no_readable_base_refuses_the_launch` (Frank) ; `::test_launcher_pays` (budget d'Eve insuffisant, celui d'Alice suffisant : refus) ; `::test_owner_change_waits_for_the_next_launch` (consigne, écran ouvert, base débranchée) ; `::test_fingerprint_says_nothing_of_the_steps`.
+  - **Fichiers** — `services/workflow_runs.py` (accès relu sous le verrou partagé du workflow, au lancement et à l'accord ; empreinte sur `revision`), `services/workflows.py` (`revision` renouvelée si les étapes changent), `routes/workflows.py` (`workflow:launch`).
+  - **Garde** — bases du propriétaire utilisées ; réserve sur le compte du propriétaire ; étapes remises dans l'empreinte ; `revision` non renouvelée.
+  - **Dépend de T010. FR-3, FR-7, FR-8, FR-11. AC-1, AC-5, AC-7, AC-10.**
+- [ ] **T012** `backend` — Fin des exécutions d'une personne qui perd l'accès.
+  - **Tests** — `retrait::test_lost_access_ends_the_runs` : partage nommé retiré, fin du partage avec l'organisation, suppression par Alice ; au travail et en attente ; même réponse, budget rendu une fois, entrée au nom d'Eve et sans auteur (deux causes ajoutées en T014 et T015) ; `::test_access_by_another_way_keeps_the_run` ; `::test_sources_after_a_withdrawal_and_a_deletion`.
+  - **Fichiers** — `services/workflow_runs.py` (appel d'`app_end_workflow_runs` avec les personnes gardées ; exécution finie par `access_lost` : introuvable), `services/workflows.py` (partages écrits **avant** de toucher aux exécutions).
+  - **Inventaire** — `SECURITY` (`api/test_workflow_withdrawal.py`).
+  - **Garde** — personnes gardées oubliées ; exécution encore lisible après un retrait ; exécution terminée avant le retrait rendue introuvable ; nombre d'exécutions rendu par la route.
+  - **Dépend de T011. FR-9, FR-12, FR-13, FR-20. AC-11, AC-13.**
+- [ ] **T013** `backend` — Concurrence.
+  - **Tests** — `services/test_workflow_concurrency.py::test_withdrawal_against_launch_and_approval`, `::test_withdrawal_against_expiry_and_departure`, `::test_everything_at_once_ends_each_run_once` étendu aux retraits et à une seconde personne. Vraies connexions, ordre observé dans PostgreSQL, délai maximal, comptes de la personne, de l'organisation et de la plateforme égaux.
+  - **Fichiers** — corrections éventuelles.
+  - **Garde** — accès relu hors du verrou ; verrou partagé retiré ; `CASCADE` laissé effacer les partages après les exécutions (interblocage).
+  - **Dépend de T012. FR-12. AC-12.**
+
+**Fin de phase 3** — `.\scripts\check.ps1 -Phase -Tests api/test_workflow_launch.py,api/test_workflow_runs.py,api/test_workflow_cost.py,api/test_configured_agents.py,api/test_members.py,api/test_organizations.py,api/test_audit.py,evaluations/test_surface.py,test_workflow_schemas.py,test_errors.py,agents,services`
+
+## Phase 4 — Gérer
+
+- [ ] **T014** `backend` — Vue de gestion et suppression par un administrateur.
+  - **Tests** — `gestion::test_administrators_see_five_facts_and_manage`, sauf la désignation (workflow privé, consignes absentes de toute réponse, ni lecture ni lancement) ; `::test_member_cannot_administer` (403 au journal de l'organisation ; sans accès, 404 au journal de la plateforme) ; `::test_former_orphans_have_no_owner` ; `retrait::test_lost_access_ends_the_runs[suppression par Bob]` ; `lib/api.test.ts`.
+  - **Fichiers** — `services/workflows.py` (requête propre à la gestion), `routes/workflows.py` (`/administration` déclarée avant `/{id}` ; suppression par `workflow:delete`, `by_administrator`), `api.ts`.
+  - **Attentes changées** — dans `test_workflow_rights.py::test_unreadable_bases_and_others_workflows_answer_the_same` et `test_workflow_departures.py::test_leaving_ends_runs_and_keeps_workflows`, les administrateurs peuvent maintenant supprimer. Lire, modifier et lancer répondent toujours 404.
+  - **Inventaires** — routes, matrice, `SECURITY` (`api/test_workflow_administration.py`).
+  - **Garde** — description sélectionnée par la requête de gestion ; nom d'un propriétaire parti ; suppression permise à un Membre qui a reçu le workflow.
+  - **Dépend de T013. FR-6, FR-14, FR-15, FR-17, FR-20. AC-1, AC-11, AC-14, AC-16.**
+- [ ] **T015** `backend` — Désigner un propriétaire.
+  - **Tests** — `gestion::test_new_owner_takes_over` (Eve, base « RH » non accessible et débranchable, partage pris fin, Alice sans accès) ; `::test_owner_of_fifty_can_be_designated` ; `::test_administrators_see_five_facts_and_manage` complété (Carole ; Dave, Gina et une inconnue : même refus ; Bob se désigne : entrée au journal) ; `retrait::test_lost_access_ends_the_runs[autre propriétaire]` ; un cas de désignation contre départ dans `services/test_workflow_concurrency.py` ; `lib/api.test.ts`.
+  - **Fichiers** — `services/workflows.py`, `routes/workflows.py`, `api.ts`.
+  - **Inventaires** — routes, `test_cross_org_ids.py`, matrice.
+  - **Garde** — partage du nouveau propriétaire gardé ; exécutions de l'ancien non terminées ; limite de 50 appliquée ; `workflow.admin_access` oublié.
+  - **Dépend de T014. FR-12, FR-15, FR-16, FR-20. AC-1, AC-11, AC-14, AC-15.**
+- [ ] **T016** `backend` — Départ du propriétaire et retour.
+  - **Tests** — `api/test_workflow_departures.py::test_received_workflow_survives_its_owner` (départ, retrait, passage à Invité ; Eve approuve et relance ; un `workflow.ownerless` par workflow, privés compris) ; `::test_return_gives_back_what_nobody_took`.
+  - **Fichiers** — `services/workflows.py` (`release_person` complété). Aucune modification de workflow au départ.
+  - **Garde** — propriétaire vidé au départ ; exécution d'une autre personne terminée ; partages reçus rendus au retour.
+  - **Dépend de T015. FR-17, FR-18, FR-20. AC-16, AC-17.**
+
+**Fin de phase 4** — `.\scripts\check.ps1 -Phase -Tests api/test_workflow_launch.py,api/test_workflow_runs.py,api/test_workflow_cost.py,api/test_configured_agents.py,api/test_members.py,api/test_organizations.py,api/test_audit.py,evaluations/test_surface.py,test_workflow_schemas.py,services`
+
+## Phase 5 — Preuves
+
+- [ ] **T017** `backend` — Confidentialité, tests complets.
+  - **Tests** — `partage::test_receiver_never_gets_the_owners_texts` (mots repères ; fiche, lancement, flux, refus, panne ; seul le message de validation arrive, au moment d'y répondre) ; `::test_drive_document_of_the_owner_changes_nothing` (refus et silence de Google) ; `::test_run_of_another_person_does_not_exist` (trois états, quatre personnes, cinq actions) ; `::test_owner_sees_the_same_with_and_without_runs`. Relire que `test_each_person_does_only_what_the_scope_allows` couvre chaque route et chaque portée.
+  - **Fichiers** — corrections éventuelles.
+  - **Garde** — consigne dans un refus ; nom d'une base illisible ; attentes d'Eve dans la fiche d'Alice ; nom des autres personnes désignées.
+  - **Dépend de T016. FR-4 à FR-9. AC-1, AC-3, AC-6, AC-8.**
+- [ ] **T018** `backend` — Injection et journaux, tests complets.
+  - **Tests** — `api/test_workflow_injection.py::test_owner_texts_change_nothing_for_the_launcher` (consigne, nom d'étape, message ; modèle factice qui obéit) ; `api/test_workflow_logs.py::test_sharing_is_logged_without_content` (chaque fait de FR-20 avec son auteur ; mots repères absents de tous les journaux au niveau DEBUG et de toutes les tables d'audit).
+  - **Fichiers** — corrections éventuelles.
+  - **Garde** — nom du workflow au journal ; message pris pour un accord ; auteur du retrait mis sur l'entrée d'Eve.
+  - **Dépend de T017. FR-10, FR-20. AC-9, AC-19.**
+
+**Fin de phase 5** — `.\scripts\check.ps1 -Phase -Tests api/test_workflow_launch.py,api/test_workflow_runs.py,api/test_workflow_cost.py,agents,services`
+
+## Phase 6 — Interface
+
+- [ ] **T019** `[P]` `frontend` — Partager depuis l'éditeur.
+  - **Tests** — `SharingSection.test.tsx` et `WorkflowEditor.test.tsx` : « partage et retire au clavier » ; rappel « aucun droit sur les bases » ; phrase sur ce que voient les administrateurs ; confirmation générale avant un retrait ; refus C1 sans perdre l'adresse. Les tests de l'agent gardent leurs attentes.
+  - **Fichiers** — `features/agents/SharingSection.tsx` (commun), `AgentForm.tsx`, `features/workflows/WorkflowEditor.tsx`, `lib/workflows.ts` (phrase commune).
+  - **Garde** — retrait sans confirmation.
+  - **Dépend de T010. FR-1, FR-2, FR-3, FR-9, FR-14. AC-2, AC-4.**
+- [ ] **T020** `frontend` — Workflows reçus et messages.
+  - **Tests** — `AgentsPanel.test.tsx` (« Partagés avec moi » : fiche sans « Modifier » ni « Supprimer », sans propriétaire, aucune base accessible) ; `WorkflowLaunch.test.tsx` (message de FR-8, selon qui le lit) ; `WorkflowRun.test.tsx` (un seul message, au travail et en attente) ; `ApprovalStep.test.tsx` (« Message de l'auteur du workflow »).
+  - **Fichiers** — `AgentsPanel.tsx`, `WorkflowRow.tsx`, `WorkflowLaunch.tsx`, `WorkflowRun.tsx`, `useWorkflowRun.ts`, `ApprovalStep.tsx`, `lib/errors.ts`.
+  - **Garde** — « Modifier » montré à une personne qui a reçu ; raison du retrait affichée.
+  - **Dépend de T018, T019. FR-5, FR-7, FR-8, FR-10, FR-12, FR-14, FR-17. AC-3, AC-5, AC-9, AC-11.**
+- [ ] **T021** `[P]` `frontend` — Gestion.
+  - **Tests** — `AdminAgentsPanel.test.tsx` : agents et workflows dans une liste, avec leur type ; désigner, se désigner (avertissement), supprimer ; panne d'une vue sans cacher l'autre ; clavier.
+  - **Fichiers** — `AdminAgentsPanel.tsx`, `useAdminAgents.ts`.
+  - **Attente changée** — liste des requêtes.
+  - **Garde** — suppression envoyée à la route des agents.
+  - **Dépend de T015. En parallèle de T019, T020 et T022. FR-9, FR-14, FR-15. AC-14.**
+- [ ] **T022** `[P]` `frontend` — Journal d'audit.
+  - **Tests** — `auditFormat.test.ts`, `AuditLogPanel.test.tsx` : portée, personne, raison, ancien et nouveau propriétaire, suppression par un administrateur, exécution terminée sans auteur ; tout autre détail caché ; `run_id` des anciennes suppressions toujours affiché.
+  - **Fichiers** — `features/audit/auditFormat.ts`.
+  - **Garde** — détail inconnu affiché.
+  - **Dépend de T015. En parallèle de T019, T020 et T021. FR-20. AC-19.**
+
+**Fin de phase 6** — `.\scripts\check.ps1 -Phase -Tests test_workflow_schemas.py` (tout le frontend, et la sécurité).
+
+## Phase 7 — Clôture
+
+- [ ] **T023** `docs` — Documentation. `architecture.md` (routes, permissions, tables, fonctions, fins, journal ; « Limites connues » corrigées), `conventions.md` (exception provisoire retirée), `docs/backend/{base-de-donnees,agents-configures,regles,tests}.md`, `docs/frontend/{structure,regles}.md`, `docs/commandes.md` (ce que termine le worker), spec 018 (fin de l'exception de FR-35), `plan.md` (R1 à R6 et précisions des tâches). **Test** — relecture : chaque route, permission, table, fonction, action et code nouveau y figure. **Dépend de T020, T021, T022. FR-19, FR-21.**
+- [ ] **T024** `docs` — Clôture : `.\scripts\check.ps1` complet et vert, `pnpm build`. Parcours dans un navigateur, base jetable, faux modèle et données fictives, à 1440 et 360 px, à la souris puis au clavier : partager, lancer, retirer pendant une attente, gérer, désigner, partir et revenir. Chaque test nommé ici existe, chaque garde est au Journal, chaque critère a son test. **Dépend de T023. AC-1 à AC-21.**
+
+**Fin de phase 7** — `.\scripts\check.ps1` complet (T024), avant `/spec-verify 020`.
+
+## Couverture des critères
+
+| Critère | Tâches | Critère | Tâches |
+|---|---|---|---|
+| AC-1 | T007, T008, T009, T010, T011, T014, T015, T017 | AC-12 | T013 |
+| AC-2 | T006, T010, T019 | AC-13 | T012 |
+| AC-3 | T009, T017, T020 | AC-14 | T006, T014, T015, T021 |
+| AC-4 | T019 | AC-15 | T015 |
+| AC-5 | T011, T020 | AC-16 | T014, T016 |
+| AC-6 | T017 | AC-17 | T016 |
+| AC-7 | T011 | AC-18 | T008 |
+| AC-8 | T017 | AC-19 | T018, T022 |
+| AC-9 | T018, T020 | AC-20 | T001, T002, T003 |
+| AC-10 | T011 | AC-21 | T004, T005 |
+| AC-11 | T012, T014, T015, T020 | | |
+
+## Journal
+
