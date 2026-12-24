@@ -35,13 +35,12 @@ async def find(
     most = min(step.max_documents, meter.max_documents)
     if step.mode == "recent":
         since = now - timedelta(days=step.recent_days)
-        listing = await access.list_documents(added_since=since, limit=most)
-        return Found(
-            tuple(
-                FoundDocument(d.document_id, d.knowledge_base_id, d.characters, ())
-                for d in listing.documents
-            )
-        )
+        listing = await access.list_documents(added_since=since, limit=step.max_documents)
+        recent = [
+            FoundDocument(d.document_id, d.knowledge_base_id, d.characters, ())
+            for d in listing.documents
+        ]
+        return Found(tuple(recent[:most]), limited=len(recent) > most)
     useful: dict[UUID, list[UUID]] = {}
     for passage in await access.search(topic(step, answers), PASSAGES_SEARCHED):
         useful.setdefault(passage.document_id, []).append(passage.chunk_id)
@@ -53,4 +52,5 @@ async def find(
         for i, passages in useful.items()
         if i in listed
     ]
-    return Found(tuple(documents[:most]))
+    limited = min(len(documents), step.max_documents) > most
+    return Found(tuple(documents[:most]), limited=limited)

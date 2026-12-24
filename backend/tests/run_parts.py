@@ -82,6 +82,10 @@ SECURITY: Final = (
     "api/test_spending_refusals.py",
     "api/test_spending_rights.py",
     "api/test_spending_view.py",
+    "api/test_workflow_approval.py",
+    "api/test_workflow_departures.py",
+    "api/test_workflow_expiry.py",
+    "api/test_workflow_rewriting.py",
     "api/test_workflow_rights.py",
 )
 

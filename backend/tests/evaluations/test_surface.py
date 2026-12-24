@@ -198,6 +198,13 @@ ROUTES_ADDED_BY_018: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/api/workflows/{workflow_id}"),
         ("PUT", "/api/workflows/{workflow_id}"),
         ("DELETE", "/api/workflows/{workflow_id}"),
+        ("GET", "/api/workflows/{workflow_id}/launch"),
+        ("POST", "/api/workflows/{workflow_id}/runs"),
+        ("POST", "/api/workflow-runs/{run_id}/stop"),
+        ("POST", "/api/workflow-runs/{run_id}/approve"),
+        ("POST", "/api/workflow-runs/{run_id}/refuse"),
+        ("GET", "/api/workflow-runs/{run_id}"),
+        ("GET", "/api/workflow-runs/{run_id}/sources/{n}"),
     }
 )
 

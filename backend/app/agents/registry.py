@@ -32,6 +32,7 @@ from app.agents.analyst import graph as analyst
 from app.agents.assistant import graph as assistant
 from app.agents.blocks.limits import OUTPUT_TOKENS
 from app.agents.rag import graph as rag
+from app.agents.workflow import graph as workflow
 from app.core.llm.catalog import Capability, ModelEntry
 from app.core.llm.costs import bounded
 from app.core.llm.factory import ModelFactory
@@ -62,6 +63,9 @@ class AgentSpec:
     # Spec 012: a run only prepares a plan, that the person then approves (`api/analysis_runs.py`):
     # there is no full answer to give at once (`invoke`).
     requires_approval: bool = False
+    # Spec 018: whether people talk to it. The graph of the workflows is run by its own routes: it
+    # is not shown, and a message to it answers like one to an unknown agent.
+    listed: bool = True
 
     def capped(self, entry: ModelEntry) -> ModelEntry:
         """`entry` as this agent calls it: what a call can cost depends on it."""
@@ -100,6 +104,18 @@ AGENTS: dict[str, AgentSpec] = {
         retries=0,
         requires_approval=True,
     ),
+    workflow.NAME: AgentSpec(
+        workflow.NAME,
+        workflow.DESCRIPTION,
+        workflow.build,
+        workflow.REQUIRED_CAPABILITIES,
+        uses_knowledge_bases=True,
+        persistence="messages",
+        max_output_tokens=OUTPUT_TOKENS,
+        requires_known_price=True,
+        retries=0,
+        listed=False,
+    ),
 }
 
 
@@ -116,7 +132,8 @@ class AgentRegistry:
         return [model_id for model_id, _ in self._clients]
 
     def list(self) -> list[AgentSpec]:
-        return list(AGENTS.values())
+        """The agents to show."""
+        return [spec for spec in AGENTS.values() if spec.listed]
 
     def spec(self, name: str) -> AgentSpec | None:
         """The spec of agent `name`, None for an unknown agent (nothing is built)."""

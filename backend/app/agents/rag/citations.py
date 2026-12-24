@@ -133,7 +133,7 @@ def cited_chunk_ids(draft: str, provided: Sequence["Passage"]) -> list[UUID]:
     return list(cited)
 
 
-def _citation(n: int, passage: "Passage") -> Citation:
+def citation_of(n: int, passage: "Passage") -> Citation:
     return Citation(
         n=n,
         chunk_id=passage.chunk_id,
@@ -181,7 +181,7 @@ def verify_citations(
                 continue
             if passage.chunk_id not in numbers:
                 numbers[passage.chunk_id] = len(numbers) + 1
-                citations.append(_citation(numbers[passage.chunk_id], passage))
+                citations.append(citation_of(numbers[passage.chunk_id], passage))
             if numbers[passage.chunk_id] not in shown:
                 shown.append(numbers[passage.chunk_id])
         if not shown:

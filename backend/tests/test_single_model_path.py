@@ -280,7 +280,9 @@ def test_no_agent_gets_a_bare_model() -> None:
     # An agent is built in one place, on what the registry wraps.
     for module, source in sources:
         if module not in BARE_MODEL_USERS:
-            assert not re.search(r"\b(spec|assistant|rag|analyst)\.build\(", source), module
+            assert not re.search(r"\b(spec|assistant|rag|analyst|workflow)\.build\(", source), (
+                module
+            )
 
 
 def test_init_chat_model_is_never_used() -> None:

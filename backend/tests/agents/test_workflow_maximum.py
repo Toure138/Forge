@@ -3,6 +3,7 @@ maximal »; FR-11, FR-22; AC-6). The amounts are worked out here, from prices wr
 
 import dataclasses
 import inspect
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -11,7 +12,7 @@ from langchain_core.messages import HumanMessage
 from app.agents.blocks.limits import ApprovedRun, LimitReached, Limits
 from app.agents.workflow import prompts
 from app.agents.workflow.context import request_of
-from app.agents.workflow.cost import check_answers, maximum_micros
+from app.agents.workflow.cost import check_answers, maximum_micros, writing_reserve
 from app.core.errors import ApiError
 from app.core.llm import ModelEntry
 from app.core.llm.catalog import ModelCost
@@ -19,7 +20,17 @@ from app.schemas.workflows import WorkflowInput, WorkflowStep
 from tests.agents.bench import GEMINI, Bench, model_of, permitted, sent
 from tests.conftest import settings_for_tests
 from tests.fakes.models import FakeModels
-from tests.test_workflow_schemas import CONTRACTS, LETTER, NEWS, ask, body, search, write
+from tests.test_workflow_schemas import (
+    CONTRACTS,
+    LETTER,
+    NEWS,
+    approve,
+    ask,
+    body,
+    read,
+    search,
+    write,
+)
 
 EXAMPLES = pytest.mark.parametrize("steps", [CONTRACTS, NEWS, LETTER], ids=["A", "B", "C"])
 
@@ -83,11 +94,13 @@ async def test_maximum_does_not_depend_on_documents(
     accepted = steps_of(steps)
     maximum = maximum_micros(CHEAP, accepted, limits())
     attempts = 2 * sum(step.block == "write" for step in accepted)
+    start = next((n for n, s in enumerate(accepted) if s.block == "read"), 0)
+    writings, _ = writing_reserve(CHEAP, accepted, start, limits(cost_micros=maximum))
     meter = bench.meter(
         ApprovedRun(bench.world.now, permitted),
         entry=CHEAP,
         cost_micros=maximum,
-        writings=attempts,
+        writings=writings,
     )
     model = model_of(FakeModels(default="Trois mois"), CHEAP)  # never tells its usage
     largest = [HumanMessage("a" * 95_000)]
@@ -100,6 +113,29 @@ async def test_maximum_does_not_depend_on_documents(
     for _ in range(attempts):
         await meter.call(model, largest, stage="write")
     assert meter.spent_micros <= maximum
+
+
+@pytest.mark.parametrize(
+    ("steps", "start", "entry", "expected"),
+    [
+        # Both attempts of each writing before the next approval, five minutes for each.
+        pytest.param([search(), read(), write()], 0, CHEAP, (2, 5), id="one"),
+        pytest.param([search(), read(), write(), write()], 0, CHEAP, (4, 10), id="two"),
+        # After an approval the budget is what is left of the same one: one attempt is kept.
+        pytest.param([search(), read(), write(), approve(), write()], 0, CHEAP, (3, 10), id="late"),
+        pytest.param([search(), read(), write(), approve(), write()], 4, CHEAP, (2, 5), id="last"),
+        # Three calls at 1.416 dollar fit under the cap: one is left to read.
+        pytest.param([search(), read(), write(), write()], 0, priced(8, 40), (2, 10), id="dear"),
+        pytest.param([search(), read(), write()], 0, priced(30, 150), (1, 5), id="dearest"),
+    ],
+)
+def test_reading_reserve_counts_the_writings_to_come(
+    steps: list[dict[str, Any]], start: int, entry: ModelEntry, expected: tuple[int, int]
+) -> None:
+    """T011: what a reading leaves to write, without ever keeping everything from it."""
+    writings, minutes = expected
+    reserve = writing_reserve(entry, steps_of(steps), start, limits())
+    assert reserve == (writings, timedelta(minutes=minutes))
 
 
 def test_too_long_answers_are_refused() -> None:

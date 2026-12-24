@@ -150,7 +150,7 @@ async def test_one_run_at_work_analysis_included(runs: Runs) -> None:
     async with runs.as_person(world.carole) as db:
         assert await analyses.end(db, analysis.id, "failed", now=world.now)
     run = await runs.launch()
-    assert (run.status, run.step_index, run.spent_micros) == ("running", 0, 0)
+    assert (run.status, run.usage.step_index, run.usage.spent_micros) == ("running", 0, 0)
     assert run.lease_expires_at == world.now + timedelta(minutes=6)
     assert run.answers == ("nettoyage",)
     assert await refusal(runs.launch()) == AT_WORK

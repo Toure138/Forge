@@ -2698,3 +2698,60 @@ def test_0013_downgrade_and_upgrade(
     assert pg_app.execute("SELECT id FROM workflows").fetchall() == []
     insert(pg_app, "audit_events", audit | {"target_id": "w2"})
     pg_app.rollback()
+
+
+# --- Spec 018, T018: migration 0014 (an expiry passes over what failed) --------------------------
+
+
+def test_0014_downgrade_and_upgrade(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+) -> None:
+    """0014 replaces one function: the old signature is gone, and no right is left behind. Its
+    downgrade gives back the very function of 0013, with its rights. No row moves, either way."""
+
+    def functions() -> list[Any]:
+        """The functions of forge_expiry: text, settings, owner and rights; then the rights left on
+        the schema."""
+        found = pg_owner.execute(
+            "SELECT oid::regprocedure::text, pg_get_functiondef(oid), proacl::text"
+            " FROM pg_proc WHERE proowner = 'forge_expiry'::regrole"
+            " UNION ALL SELECT 'public', '',"
+            " has_schema_privilege('forge_expiry', 'public', 'CREATE')::text ORDER BY 1"
+        ).fetchall()
+        pg_owner.rollback()
+        return found
+
+    def rows() -> list[Any]:
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        found = [
+            pg_app.execute(sql.SQL("SELECT * FROM {}").format(sql.Identifier(table))).fetchall()
+            for table in (*sorted(TABLES_ADDED_BY_0013), "spending_reservations", "person_spending")
+        ]
+        pg_app.rollback()
+        return found
+
+    def expiry() -> list[str]:
+        return [name for name, *_ in functions() if name.startswith("app_expire_workflow_run")]
+
+    latest, kept = functions(), rows()
+    assert all(kept)
+    assert expiry() == ["app_expire_workflow_run(timestamp with time zone,integer)"]
+    try:
+        alembic_command.downgrade(migrated_db, "0013")
+        restored = functions()
+        assert expiry() == ["app_expire_workflow_run(timestamp with time zone)"]
+        assert rows() == kept
+        alembic_command.upgrade(migrated_db, "0014")
+        assert (functions(), rows()) == (latest, kept)
+
+        alembic_command.downgrade(migrated_db, "0012")
+        alembic_command.upgrade(migrated_db, "0013")
+        assert functions() == restored
+    finally:
+        pg_app.rollback()  # no lock held by forge_app while the migration runs
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+    assert functions() == latest

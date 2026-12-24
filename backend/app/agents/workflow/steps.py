@@ -14,7 +14,8 @@ from app.agents.blocks import read as reading
 from app.agents.blocks import write as writing
 from app.agents.blocks.limits import Meter
 from app.agents.blocks.read import DocumentNotes
-from app.agents.blocks.write import PASSAGES_BYTES, Draft, WrittenText
+from app.agents.blocks.write import PASSAGES_BYTES, Draft, WrittenText, read_again
+from app.agents.rag.citations import VerifiedAnswer, verify_citations
 from app.agents.workflow import prompts
 from app.agents.workflow.context import Found, FoundDocument, StepRequest
 from app.services.document_access import DocumentAccess, PlannedReading
@@ -93,6 +94,13 @@ async def write_step(
         documents=material,
         messages_of=messages,
     )
+
+
+async def show_again(access: DocumentAccess, text: WrittenText) -> VerifiedAnswer:
+    """A finished text, to show it with the rights of the moment. `AccessLost`: a single document
+    that it relies on is out of reach, or in doubt, and nothing of it is shown (FR-28)."""
+    sources = await read_again(access, text)
+    return verify_citations(text.text, sources, {passage.chunk_id for passage in sources})
 
 
 async def passages_of(access: DocumentAccess, found: Found) -> list[DocumentNotes]:

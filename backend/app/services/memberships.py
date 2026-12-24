@@ -24,6 +24,12 @@ agent shares the person received and leave their agents « ownerless »
 
 Spec 013 (FR-4): the particular spending limit of a person is on their membership. It leaves with
 it, and any change of role takes it away; what they spent stays (`person_spending`).
+
+Spec 018 (FR-8): the same operations, for a role without `workflows:use`, end the runs of the
+person's workflows (`workflow_runs.end_for_departure`), in the same transaction; the workflows stay.
+Such an operation takes the lock of the person who LEAVES first, before the Owners' rows: a launch
+or an approval of theirs is either over before, and its run ends here, or comes after, and is
+refused. A refused operation ends nothing.
 """
 
 from collections.abc import Set
@@ -37,9 +43,17 @@ from sqlalchemy import Row, Select, delete, select, update
 from app.core.authz import Role, missing_role_permission, permission_denied, permissions_for
 from app.core.config import Settings
 from app.core.errors import ApiError
+from app.core.llm import Catalog
 from app.db import tables
 from app.db.context import RequestDb
-from app.services import audit, configured_agents, knowledge_bases, spending
+from app.services import (
+    audit,
+    configured_agents,
+    knowledge_bases,
+    person_runs,
+    spending,
+    workflow_runs,
+)
 
 
 def last_owner() -> ApiError:
@@ -103,11 +117,12 @@ async def _delete(db: RequestDb, user_id: UUID) -> None:
     )
 
 
-async def leave(db: RequestDb, *, settings: Settings, now: datetime) -> None:
+async def leave(db: RequestDb, *, settings: Settings, catalog: Catalog, now: datetime) -> None:
     """The current user leaves the active organization (FR-29), unless they are its last Owner
     (409 `last_owner`, refusal audited)."""
     if db.user_id is None:
         raise RuntimeError("leaving needs the current user (set_user)")
+    await person_runs.lock(db)
     owners = await _lock_owners(db)
     me = await _lock_member(db, db.user_id)
     if me is None:  # left concurrently: the membership proven by `require` is gone
@@ -133,6 +148,7 @@ async def leave(db: RequestDb, *, settings: Settings, now: datetime) -> None:
         target_id=str(me.user_id),
         details={"role": me.role.value},
     )
+    await workflow_runs.end_for_departure(db, me.user_id, catalog=catalog, now=now)
 
 
 @dataclass(frozen=True)
@@ -187,6 +203,7 @@ async def change_role(
     user_id: UUID,
     role: Role,
     settings: Settings,
+    catalog: Catalog,
     now: datetime,
 ) -> MemberInfo:
     """Give `role` to the member `user_id` (FR-27, FR-27 bis, FR-30).
@@ -195,6 +212,9 @@ async def change_role(
     FR-37); 403 unless `permissions` allow managing both the current and the new role
     (`can_change_role`; refusal audited); 409 `last_owner` if the last Owner would lose the role
     (refusal audited). Another role takes the particular spending limit away (spec 013, P4)."""
+    loses_workflows = "workflows:use" not in permissions_for(role)
+    if loses_workflows:
+        await person_runs.lock(db, user_id)
     owners = await _lock_owners(db)
     target = await _lock_member(db, user_id)
     if target is None:
@@ -242,6 +262,8 @@ async def change_role(
         )
         if target.spending_limit_micros is not None:
             await _write_spending_limit(db, target, None, now)
+        if loses_workflows:
+            await workflow_runs.end_for_departure(db, user_id, catalog=catalog, now=now)
     member = await get_member(db, user_id)
     assert member is not None  # locked above
     return member
@@ -295,13 +317,20 @@ async def _write_spending_limit(
 
 
 async def remove(
-    db: RequestDb, *, permissions: Set[str], user_id: UUID, settings: Settings, now: datetime
+    db: RequestDb,
+    *,
+    permissions: Set[str],
+    user_id: UUID,
+    settings: Settings,
+    catalog: Catalog,
+    now: datetime,
 ) -> None:
     """Remove the member `user_id` from the active organization (FR-26, FR-27).
 
     404 if not a member (FR-37); 403 unless `permissions` allow managing the member's role
     (`can_manage_role`; refusal audited); 409 `last_owner` for the last Owner (refusal audited).
     Their other memberships are untouched (other organizations are not even visible here)."""
+    await person_runs.lock(db, user_id)
     owners = await _lock_owners(db)
     target = await _lock_member(db, user_id)
     if target is None:
@@ -337,3 +366,4 @@ async def remove(
         target_id=str(user_id),
         details={"role": target.role.value},
     )
+    await workflow_runs.end_for_departure(db, user_id, catalog=catalog, now=now)

@@ -8,9 +8,11 @@ spent stays below.
 """
 
 from collections.abc import Sequence
+from datetime import timedelta
 from typing import Final
 
 from app.agents.blocks.limits import (
+    CALL_TIME,
     MAX_FAILURES,
     MAX_INPUT_BYTES,
     OUTPUT_TOKENS,
@@ -24,6 +26,7 @@ from app.core.errors import ApiError
 from app.core.llm import ModelEntry, bounded, reserved_micros
 from app.schemas.workflows import (
     MAX_WORKFLOW_COST_USD,
+    ApproveStep,
     ReadStep,
     SearchStep,
     WorkflowStep,
@@ -39,12 +42,34 @@ def maximum_micros(entry: ModelEntry, steps: Sequence[WorkflowStep], limits: Lim
     """The most a run of `steps` can cost, on a model of known price: the documents it may find,
     each supposed `SUPPOSED_PAGES` long, and two readings at their most, if it reads; every writing
     twice, at its most; within the cap, and the limit of the operator if it is lower."""
-    call = reserved_micros(bounded(entry, OUTPUT_TOKENS), MAX_INPUT_BYTES)
+    call = _largest_call(entry)
     wanted = WRITING_ATTEMPTS * sum(isinstance(step, WriteStep) for step in steps) * call
     if any(isinstance(step, ReadStep) for step in steps):
         shares = [SUPPOSED_PAGES * PAGE_CHARACTERS] * documents_at_most(steps, limits)
         wanted += estimated_readings(entry, shares) + MAX_FAILURES * call
     return min(wanted, CAP_MICROS, limits.cost_micros)
+
+
+def writing_reserve(
+    entry: ModelEntry, steps: Sequence[WorkflowStep], start: int, limits: Limits
+) -> tuple[int, timedelta]:
+    """`writings` and `writing_time` of the `Meter` of the segment that starts at the step `start`:
+    what « Lire » leaves. Both attempts of each writing of this segment, and one of each writing
+    after an approval, since the cost of `limits`, the maximum announced, and the time are those of
+    the whole run; at least one writing, and never so many that nothing is left to read. Five
+    minutes for each."""
+    stop = next(
+        (n for n in range(start, len(steps)) if isinstance(steps[n], ApproveStep)), len(steps)
+    )
+    here = sum(isinstance(step, WriteStep) for step in steps[start:stop])
+    later = sum(isinstance(step, WriteStep) for step in steps[stop:])
+    affordable = limits.cost_micros // _largest_call(entry) - 1  # one is for the reading
+    writings = max(1, min(WRITING_ATTEMPTS * here + later, affordable))
+    return writings, (here + later) * CALL_TIME
+
+
+def _largest_call(entry: ModelEntry) -> int:
+    return reserved_micros(bounded(entry, OUTPUT_TOKENS), MAX_INPUT_BYTES)
 
 
 def documents_at_most(steps: Sequence[WorkflowStep], limits: Limits) -> int:

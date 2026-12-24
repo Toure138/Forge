@@ -801,12 +801,18 @@ async def _count_platform(
     return bool(counted.scalar_one())
 
 
-async def _lock_platform(db: RequestDb, month: date) -> None:
-    """Take the turn of this transaction for `month`; what is read next is up to date."""
+async def limit_waits(db: RequestDb) -> None:
+    """From here to the end of the transaction, a lock is waited for a few seconds at most: before
+    a function of the database that takes the turn of the platform by itself."""
     await db.connection.execute(
         text("SELECT set_config('lock_timeout', :timeout, true)"),
         {"timeout": f"{LOCK_TIMEOUT_MS}ms"},
     )
+
+
+async def _lock_platform(db: RequestDb, month: date) -> None:
+    """Take the turn of this transaction for `month`; what is read next is up to date."""
+    await limit_waits(db)
     await _count_platform(db, month, 0, None)
 
 

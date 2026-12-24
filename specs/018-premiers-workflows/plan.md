@@ -218,10 +218,11 @@ Exemple d'AC-12 : 4 $ réservés deviennent 1 $ réglé et 3 $ mis de côté. Le
 | Résultat, arrêt, panne, page fermée | l'API, pour la personne | `PrepaidAccount.close`, existant |
 | Refus, arrêt pendant l'attente, suppression du workflow | l'API, pour la personne | `spending.settle`, existant |
 | Départ, retrait, passage à Invité | l'API, dans la transaction de l'administrateur ou de la personne | fonction `app_end_member_workflow_runs(personne, maintenant)` |
-| Délai passé | **le worker**, toutes les 5 minutes | fonction `app_expire_workflow_run(maintenant)` |
+| Délai passé | **le worker**, toutes les 5 minutes | fonction `app_expire_workflow_run(maintenant, à sauter)` |
 
 - La tâche du worker est **à côté** de sa boucle, pas dedans : un travail d'indexation peut durer une heure, et la promesse serait manquée. Le travail lourd du worker est déjà dans d'autres fils ou processus.
 - Elle termine une exécution par transaction, puis écrit l'entrée d'audit, sans acteur, dans cette même transaction.
+- **Ajout du 2026-12-24** (T018) : une exécution impossible à terminer est sautée pour le reste du passage, et les suivantes sont terminées. Un passage s'arrête après 20 échecs, ou dès qu'une panne concerne tout le monde (compte de la plateforme occupé, base injoignable). Le suivant repart de la première.
 - **Pourquoi une fonction pour un départ** : l'administrateur ne voit pas les lignes d'Eve, et c'est voulu. La fonction ne touche qu'à l'organisation active et ne rend que des identifiants et un coût.
 - Une exécution au travail lors d'un départ passe à `stopped` ; son flux s'arrête avant l'appel suivant et rend lui-même le reste.
 
@@ -298,6 +299,8 @@ Toutes les routes exigent `workflows:use`.
 
 Migration `0013_workflows.py` (`down_revision = "0012"`), en SQL explicite.
 
+**Ajout du 2026-12-24** (T018) : migration `0014_expiry_skips_failures.py` (`down_revision = "0013"`). Elle remplace `app_expire_workflow_run(timestamptz)` par `app_expire_workflow_run(timestamptz, integer)`, avec le même corps plus `OFFSET`. Sans elle, une seule exécution abîmée, toujours la plus ancienne, bloquerait toutes les autres. Aucune donnée ne change, à l'aller comme au retour ; le retour remet la fonction de `0013`. Une migration à part, car `0013` était déjà appliquée sur le poste de l'utilisateur.
+
 | Table | Contenu |
 |---|---|
 | `workflows` | `id`, `organization_id`, `owner_user_id`, `name`, `description`, `default_model_id`, `steps` (`jsonb`, tableau de 2 à 6), dates. Clé vers `users`, **pas** vers `memberships` : le workflow survit à un départ (FR-8) |
@@ -322,7 +325,7 @@ Nouveau rôle `forge_expiry` : `NOLOGIN`, `NOBYPASSRLS`, créé dans `20-knowled
 | `spending_reservations` | inchangé | `SELECT`, `UPDATE (spent_micros, settled_at)` | aucun | aucun |
 | `person_spending` | inchangé | `SELECT`, `UPDATE (used_micros)` | aucun | aucun |
 | `app_count_platform_spending` | inchangé | `EXECUTE` | aucun | propriétaire : `forge_spending` |
-| `app_expire_workflow_run(timestamptz)` | **aucun** | propriétaire | `EXECUTE` | aucun |
+| `app_expire_workflow_run(timestamptz, integer)`, depuis `0014` | **aucun** | propriétaire | `EXECUTE` | aucun |
 | `app_end_member_workflow_runs(uuid, timestamptz)` | `EXECUTE` | propriétaire | aucun | aucun |
 | `audit_events` | inchangé | aucun | `INSERT`, existant | aucun |
 
@@ -393,6 +396,7 @@ Nom de workflow ou d'étape, consigne, question, réponse, texte, document : jam
 |---|---|---|
 | `infra/postgres/initdb/20-knowledge-bases.sql` | modifier | rôle `forge_expiry` |
 | `backend/migrations/versions/0013_workflows.py`, `app/db/tables.py` | créer, modifier | données, RLS, droits, fonctions |
+| `backend/migrations/versions/0014_expiry_skips_failures.py` | créer | une exécution abîmée ne bloque pas les autres |
 | `backend/app/schemas/workflows.py` | créer | contrat, règles de FR-5 |
 | `backend/app/services/{workflows,workflow_runs,person_runs}.py` | créer | gestion ; exécutions ; verrou et exécution unique |
 | `backend/app/services/{spending,analyses,memberships,document_access,search}.py` | modifier | couper une réserve ; verrou commun ; départs ; bases relues, dates, passages par identifiant |

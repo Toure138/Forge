@@ -1038,7 +1038,7 @@ def test_platform_spending_is_hidden_from_the_api(
 
 # --- Spec 018, T001: the runs that nobody will answer any more (ADR-0016) -----------------------
 
-EXPIRE = "SELECT * FROM app_expire_workflow_run(%s)"
+EXPIRE = "SELECT * FROM app_expire_workflow_run(%s, %s)"  # migration 0014
 END_MEMBER = "SELECT * FROM app_end_member_workflow_runs(%s, %s)"
 DEADLINE = NOW + timedelta(hours=24)  # of the sample run
 NEXT_MONTH = date(2026, 12, 1)
@@ -1222,17 +1222,17 @@ def test_expiry_role_reads_no_text(
             == (True,)
         }
         for signature in (
-            "app_expire_workflow_run(timestamptz)",
+            "app_expire_workflow_run(timestamptz, integer)",
             "app_end_member_workflow_runs(uuid, timestamptz)",
         )
     }
     assert executed_by == {
-        "app_expire_workflow_run(timestamptz)": {"forge_worker"},
+        "app_expire_workflow_run(timestamptz, integer)": {"forge_worker"},
         "app_end_member_workflow_runs(uuid, timestamptz)": {"forge_app"},
     }
     set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
     with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
-        pg_app.execute(EXPIRE, (DEADLINE,))
+        pg_app.execute(EXPIRE, (DEADLINE, 0))
     pg_app.rollback()
     with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
         pg_worker.execute(END_MEMBER, (two_orgs.alice, NOW))
@@ -1244,7 +1244,7 @@ def test_expiry_role_reads_no_text(
     now = DEADLINE + timedelta(minutes=1)
     columns = {}
     for conn, statement, values in (
-        (pg_worker, EXPIRE, (now,)),
+        (pg_worker, EXPIRE, (now, 0)),
         (pg_app, END_MEMBER, (two_orgs.alice, now)),
     ):
         set_context(conn, org=two_orgs.acme, user=two_orgs.alice)
@@ -1354,7 +1354,7 @@ def test_expire_run_ends_one_and_gives_back_once(
     assert used_on_platform(pg_owner) == {SPENDING_MONTH: 4_700_000}
 
     def expire(now: datetime) -> list[uuid.UUID]:
-        rows = rows_as_dicts(pg_worker, EXPIRE, (now,))
+        rows = rows_as_dicts(pg_worker, EXPIRE, (now, 0))
         pg_worker.commit()
         return [row["run_id"] for row in rows]
 
@@ -1385,3 +1385,51 @@ def test_expire_run_ends_one_and_gives_back_once(
     assert expire(late) == []  # each one once, and never a run at work
     assert run_state(pg_app, acme, alice, at_work)[0] == "running"
     assert used_on_platform(pg_owner) == {SPENDING_MONTH: 1_200_000}
+
+
+def test_expire_run_passes_over_the_first_ones(
+    two_orgs: TwoOrgs,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+    pg_worker: psycopg.Connection,
+) -> None:
+    """T018 (migration 0014): `p_skip` passes over the oldest overdue runs, those that just failed:
+    they stay as they are, their rest set aside, and free again after the transaction. A run that
+    somebody holds is not counted among them. Null, or below 0: none is passed over."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    runs = [
+        add_run(pg_app, acme, alice, amount=100_000, deadline=DEADLINE - timedelta(hours=10 - n))
+        for n in range(6)
+    ]
+    now = DEADLINE - timedelta(hours=1)  # the sample run is not overdue
+
+    def expire(skip: int | None) -> list[uuid.UUID]:
+        rows = rows_as_dicts(pg_worker, EXPIRE, (now, skip))
+        return [row["run_id"] for row in rows]
+
+    before = run_state(pg_app, acme, alice, runs[0])
+    assert expire(2) == [runs[2]]
+    # Passed over, but held until this transaction ends: another worker would take none of them.
+    set_context(pg_app, org=acme, user=alice)
+    held = "SELECT id FROM workflow_runs WHERE id = ANY (%s) FOR UPDATE SKIP LOCKED"
+    assert pg_app.execute(held, (runs[:4],)).fetchall() == [(runs[3],)]
+    pg_app.rollback()
+    pg_worker.commit()
+    assert [run_state(pg_app, acme, alice, run) for run in runs[:2]] == [
+        (*before[:4], d, None)
+        for d in (DEADLINE - timedelta(hours=10), DEADLINE - timedelta(hours=9))
+    ]
+
+    # The oldest is being approved: the first free one is passed over, the next one ends.
+    set_context(pg_app, org=acme, user=alice)
+    pg_app.execute("SELECT id FROM workflow_runs WHERE id = %s FOR UPDATE", (runs[0],))
+    assert expire(1) == [runs[3]]
+    pg_worker.commit()
+    pg_app.rollback()
+
+    for skip, expected in ((None, [runs[0]]), (-1, [runs[1]]), (2, []), (1, [runs[5]])):
+        assert expire(skip) == expected, skip
+        pg_worker.commit()
+    assert expire(0) == [runs[4]]
+    pg_worker.commit()
+    assert used_on_platform(pg_owner) == {SPENDING_MONTH: 0}

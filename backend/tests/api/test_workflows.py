@@ -25,6 +25,7 @@ from tests.test_workflow_schemas import (
 )
 
 WORKFLOWS = "/api/workflows"
+LAUNCH = {"model_id": DEFAULT_MODEL_ID, "fingerprint": "0" * 64, "answers": []}
 
 
 def body(*bases: KnowledgeBase | uuid.UUID, **fields: Any) -> dict[str, Any]:
@@ -110,8 +111,8 @@ def test_the_three_examples_are_created_and_private(kb_world: World) -> None:
 
 
 def test_guest_is_refused_and_logged(kb_world: World) -> None:
-    """AC-1 (FR-1): Dave, a Guest, can neither list, see, create, change nor delete a workflow,
-    even on a base he reads; each refusal is logged."""
+    """AC-1 (FR-1): Dave, a Guest, can neither list, see, create, change, delete nor launch a
+    workflow, even on a base he reads; each refusal is logged."""
     world = kb_world
     world.add_kb_member(world.contrats, world.dave, "reader")
     dave = world.client_as(world.dave, world.acme)
@@ -123,11 +124,13 @@ def test_guest_is_refused_and_logged(kb_world: World) -> None:
         dave.get(path),
         dave.put(path, json=sent),
         dave.delete(path),
+        dave.get(f"{path}/launch"),
+        dave.post(f"{path}/runs", json=LAUNCH),
     ]
-    assert [(r.status_code, r.json()) for r in responses] == [(403, PERMISSION_DENIED)] * 5
+    assert [(r.status_code, r.json()) for r in responses] == [(403, PERMISSION_DENIED)] * 7
     assert names_of(world, world.dave) == []
     refused = (world.dave.id, "permission.denied", "denied", "organization", str(world.acme))
-    assert entries(world) == [(*refused, {"permission": "workflows:use"})] * 5
+    assert entries(world) == [(*refused, {"permission": "workflows:use"})] * 7
 
 
 TOOL = {"block": "tool", "name": "Envoyer un message", "instructions": "Envoyez."}

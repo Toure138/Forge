@@ -553,6 +553,11 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/workflows"),
         ("PUT", "/api/workflows/{workflow_id}"),
         ("DELETE", "/api/workflows/{workflow_id}"),
+        # their runs, on a model of the catalog
+        ("POST", "/api/workflows/{workflow_id}/runs"),
+        ("POST", "/api/workflow-runs/{run_id}/approve"),
+        ("POST", "/api/workflow-runs/{run_id}/refuse"),
+        ("POST", "/api/workflow-runs/{run_id}/stop"),
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")

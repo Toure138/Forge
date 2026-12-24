@@ -12,6 +12,7 @@ serializes their launches.
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final
 from uuid import UUID, uuid4
@@ -30,6 +31,7 @@ from app.schemas.workflows import (
     WorkflowDetail,
     WorkflowInput,
     WorkflowKnowledgeBase,
+    WorkflowStep,
     WorkflowSummary,
     broken_rule,
 )
@@ -125,6 +127,28 @@ async def get(db: RequestDb, ctx: OrgContext, workflow_id: UUID) -> WorkflowDeta
             WorkflowKnowledgeBase(id=base, name=readable.get(base)) for base in plugged
         ],
         steps=list(workflow_runs.STEPS.validate_python(row.steps)),
+    )
+
+
+@dataclass(frozen=True)
+class Launchable:
+    """What a launch takes from a workflow; `knowledge_base_ids`: all of those plugged into it."""
+
+    id: UUID
+    name: str
+    default_model_id: str | None
+    steps: tuple[WorkflowStep, ...]
+    knowledge_base_ids: list[UUID]
+
+
+async def to_launch(db: RequestDb, workflow_id: UUID) -> Launchable:
+    row = await _row(db, workflow_id)
+    return Launchable(
+        id=row.id,
+        name=row.name,
+        default_model_id=row.default_model_id,
+        steps=workflow_runs.STEPS.validate_python(row.steps),
+        knowledge_base_ids=await _plugged_ids(db, workflow_id),
     )
 
 
@@ -334,11 +358,15 @@ async def change(
     return await get(db, ctx, workflow_id)
 
 
-async def delete_workflow(db: RequestDb, workflow_id: UUID, *, now: datetime) -> None:
-    """Delete the workflow, its links to the bases and its runs (`ON DELETE CASCADE`)."""
+async def delete_workflow(
+    db: RequestDb, workflow_id: UUID, *, catalog: Catalog, now: datetime
+) -> None:
+    """Delete the workflow, its links to the bases and its runs (`ON DELETE CASCADE`). What was set
+    aside for its runs that wait is given back, and their end logged, before they go (FR-19)."""
     await person_runs.lock(db)
     row = await _row(db, workflow_id)
     plugged = await _plugged_ids(db, workflow_id)
+    await workflow_runs.before_delete(db, workflow_id, catalog=catalog, now=now)
     organization_id, user_id = person_runs.owner(db)
     await db.connection.execute(
         delete(_workflows)

@@ -5,22 +5,51 @@ POST   /workflows                -> create one, private
 GET    /workflows/{workflow_id}  -> the whole workflow
 PUT    /workflows/{workflow_id}  -> replace it
 DELETE /workflows/{workflow_id}  -> delete it, with its runs
+GET    /workflows/{workflow_id}/launch?model_id=…  -> what a launch would do, and cost at most
+POST   /workflows/{workflow_id}/runs   -> launch it: Server-Sent Events (`api/workflow_streams.py`)
 
 Every route requires `workflows:use` (never a Guest), and only ever reaches the workflows of the
 person who asks: that of anyone else, administrators included, answers 404 `not_found`, like one
 that does not exist (FR-6).
+
+The launch checks, in this order: the permission, the workflow, its bases, the model, what the
+person agreed to (`fingerprint`), their answers; then, under their lock, the permission again and
+what is at work. The run is written, and the most it can cost is set aside, last. Any refusal undoes
+all of it, and is logged as a `workflow.run` that was `not_launched`; it comes as a JSON error,
+before any stream is opened.
 """
 
-from typing import Annotated
+import hmac
+from typing import Annotated, NoReturn
 from uuid import UUID
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Request, Response
+from sse_starlette.sse import EventSourceResponse
 
+from app.agents.blocks.limits import Limits
+from app.api import workflow_streams
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
+from app.api.events import drive_scope, model_ref, spending_refusal
+from app.api.routes.agents import spending_limit_reached, workflow_model, workflow_segment
 from app.core.authz import OrgContext, require
-from app.db.context import RequestDbDep
-from app.schemas.workflows import WorkflowDetail, WorkflowInput, WorkflowSummary
-from app.services import workflows
+from app.core.clock import Clock
+from app.core.errors import ApiError
+from app.db.context import RequestDb, RequestDbDep
+from app.schemas.audit import AuditDetailValue
+from app.schemas.models import ModelId
+from app.schemas.workflows import (
+    AskStep,
+    LaunchPreview,
+    LaunchRequest,
+    ReadableKnowledgeBase,
+    WorkflowDetail,
+    WorkflowInput,
+    WorkflowSummary,
+)
+from app.services import knowledge_bases, spending, workflow_runs, workflows
+from app.services.spending import MICROS_PER_DOLLAR, PrepaidAccount, SpendingRefused
+from app.services.workflow_runs import NewRun, Offer, Run
+from app.services.workflows import Launchable
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
 
@@ -28,7 +57,10 @@ WorkflowsUser = Annotated[OrgContext, require("workflows:use")]
 
 
 @router.get("", name="list_workflows", response_model=list[WorkflowSummary])
-async def list_workflows(ctx: WorkflowsUser, db: RequestDbDep) -> list[WorkflowSummary]:
+async def list_workflows(
+    ctx: WorkflowsUser, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
+) -> list[WorkflowSummary]:
+    await workflow_runs.expire(db, catalog=catalog, now=clock.now())
     return await workflows.list_mine(db)
 
 
@@ -47,7 +79,10 @@ async def create_workflow(
 
 
 @router.get("/{workflow_id}", name="get_workflow", response_model=WorkflowDetail)
-async def get_workflow(workflow_id: UUID, ctx: WorkflowsUser, db: RequestDbDep) -> WorkflowDetail:
+async def get_workflow(
+    workflow_id: UUID, ctx: WorkflowsUser, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
+) -> WorkflowDetail:
+    await workflow_runs.expire(db, catalog=catalog, now=clock.now())
     return await workflows.get(db, ctx, workflow_id)
 
 
@@ -68,7 +103,171 @@ async def update_workflow(
 
 @router.delete("/{workflow_id}", name="delete_workflow", status_code=204, response_class=Response)
 async def delete_workflow(
-    workflow_id: UUID, ctx: WorkflowsUser, db: RequestDbDep, clock: ClockDep
+    workflow_id: UUID, ctx: WorkflowsUser, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
 ) -> Response:
-    await workflows.delete_workflow(db, workflow_id, now=clock.now())
+    await workflows.delete_workflow(db, workflow_id, catalog=catalog, now=clock.now())
     return Response(status_code=204)
+
+
+# --- launch (FR-9 to FR-13) ---
+
+
+def no_readable_knowledge_base() -> ApiError:
+    """FR-27: neither the bases, nor why."""
+    return ApiError(
+        409, "no_readable_knowledge_base", "You cannot read any knowledge base of this workflow."
+    )
+
+
+async def _offer(
+    db: RequestDb,
+    ctx: OrgContext,
+    request: Request,
+    workflow: Launchable,
+    model_id: str | None,
+) -> Offer:
+    """What the person may launch now: the bases they can read, whose levels alone restrict the
+    model (FR-30), then the model."""
+    readable = await knowledge_bases.readable_now(db, ctx, workflow.knowledge_base_ids)
+    if not readable:
+        raise no_readable_knowledge_base()
+    decided = await workflow_model(
+        db,
+        request,
+        requested_model_id=model_id,
+        default_model_id=workflow.default_model_id,
+        confidential=knowledge_bases.confidential_scope(readable),
+    )
+    limits = Limits.from_settings(request.app.state.settings)
+    return workflow_runs.offer(workflow.steps, readable, decided.entry, limits)
+
+
+@router.get("/{workflow_id}/launch", name="preview_launch", response_model=LaunchPreview)
+async def preview_launch(
+    workflow_id: UUID,
+    ctx: WorkflowsUser,
+    db: RequestDbDep,
+    request: Request,
+    model_id: ModelId | None = None,
+) -> LaunchPreview:
+    """FR-9: nothing is searched, called, nor set aside."""
+    workflow = await workflows.to_launch(db, workflow_id)
+    offer = await _offer(db, ctx, request, workflow, model_id)
+    await db.release()  # Google may be asked for an access token
+    bases = offer.knowledge_bases
+    drive = await drive_scope(request.app.state, ctx, [base.knowledge_base_id for base in bases])
+    return LaunchPreview(
+        workflow_id=workflow.id,
+        name=workflow.name,
+        steps=workflow_streams.shown_steps(offer.steps),
+        questions=[q for step in offer.steps if isinstance(step, AskStep) for q in step.questions],
+        knowledge_bases=sorted(
+            (ReadableKnowledgeBase(id=b.knowledge_base_id, name=b.name) for b in bases),
+            key=lambda base: base.name,
+        ),
+        total_knowledge_bases=len(workflow.knowledge_base_ids),
+        max_documents=offer.max_documents,
+        model=model_ref(offer.entry),
+        max_cost_usd=offer.max_cost_micros / MICROS_PER_DOLLAR,
+        reads_without_approval=offer.reads_without_approval,
+        drive_notice=drive.notice,
+        fingerprint=offer.fingerprint,
+    )
+
+
+@router.post("/{workflow_id}/runs", name="launch_workflow")
+async def launch_workflow(
+    workflow_id: UUID,
+    body: LaunchRequest,
+    ctx: WorkflowsUser,
+    db: RequestDbDep,
+    clock: ClockDep,
+    request: Request,
+) -> EventSourceResponse:
+    workflow = await workflows.to_launch(db, workflow_id)
+    now = clock.now()
+    try:
+        offer = await _offer(db, ctx, request, workflow, body.model_id)
+        if not hmac.compare_digest(offer.fingerprint, body.fingerprint):
+            raise workflow_runs.launch_changed()
+        workflow_runs.require_answers(offer.steps, body.answers)
+        new = NewRun(
+            workflow_id=workflow.id,
+            model_id=offer.entry.id,
+            steps=offer.steps,
+            answers=body.answers,
+            knowledge_base_ids=[base.knowledge_base_id for base in offer.knowledge_bases],
+            max_cost_micros=offer.max_cost_micros,
+        )
+        run = await workflow_runs.create(db, new, catalog=request.app.state.catalog, now=now)
+        account = await _pay(db, request, run, clock)
+    except ApiError as refusal:
+        await _refuse(db, ctx, request, workflow, body.model_id, refusal, clock)
+    except Exception as exc:
+        raise workflow_streams.not_started(ctx, body.model_id, exc) from None
+    # The transaction is committed when this function returns (`RequestDbDep`, scope « function »),
+    # before the stream is opened; what fails until then takes the launch back.
+    segment = workflow_segment(request, ctx, offer.entry, run, account, started_at=now)
+    return workflow_streams.stream(segment)
+
+
+async def _pay(db: RequestDb, request: Request, run: Run, clock: Clock) -> PrepaidAccount:
+    """The most the run can cost, set aside as the last step of its launch (FR-11)."""
+    try:
+        await spending.reserve(
+            db,
+            run.reservation_id,
+            run.max_cost_micros,
+            caps=spending.Caps.from_settings(request.app.state.settings),
+            now=clock.now(),
+            lifetime=spending.LAUNCH_LIFETIME,
+        )
+    except SpendingRefused as refused:
+        # A workflow needs a model of known price: none of the platform can take its place.
+        told = spending_refusal(
+            refused, free_model_available=False, needed_micros=run.max_cost_micros
+        )
+        raise spending_limit_reached(told) from None
+    return PrepaidAccount(run.reservation_id, run.max_cost_micros)
+
+
+async def _refuse(
+    db: RequestDb,
+    ctx: OrgContext,
+    request: Request,
+    workflow: Launchable,
+    model_id: str,
+    refusal: ApiError,
+    clock: Clock,
+) -> NoReturn:
+    """A refused launch is undone, logged, then told. A permission lost meanwhile is logged like
+    any other; a workflow deleted meanwhile is not, as when it never existed."""
+    if refusal.code == "not_found":
+        raise refusal
+    if refusal.code == "permission_denied":
+        await db.record_denial(
+            refusal,
+            action="permission.denied",
+            now=clock.now(),
+            target_type="organization",
+            target_id=str(ctx.organization_id),
+            details={"permission": "workflows:use"},
+        )
+    entry = request.app.state.catalog.get(model_id)
+    details: dict[str, AuditDetailValue] = {
+        "user_id": str(ctx.principal.user_id),
+        "model_id": model_id,
+        "provider": None if entry is None else entry.provider,
+        "result": "not_launched",
+        "reason": refusal.code,
+    }
+    if refusal.spending is not None:
+        details["spending_limit"] = refusal.spending.limit
+    await db.record_denial(
+        refusal,
+        action="workflow.run",
+        now=clock.now(),
+        target_type="workflow",
+        target_id=str(workflow.id),
+        details=details,
+    )

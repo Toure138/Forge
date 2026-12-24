@@ -41,6 +41,7 @@ from app.ingestion.reader_process import ReaderFactory
 from app.ingestion.worker import Worker
 from tests.conftest import create_test_worker_engine, drive_test_settings, settings_for_tests
 from tests.factories import World
+from tests.fakes.catalog import TEST_CATALOG
 
 FAST_POLL_SECONDS = 0.02
 FAST_TICK_SECONDS = 0.01
@@ -76,6 +77,7 @@ def build_worker(
         tick_seconds=FAST_TICK_SECONDS,
         # Never the network: without a fake Drive, any request to Google fails the test.
         drive_transport=httpx.MockTransport(drive_handler or _no_drive),
+        catalog=TEST_CATALOG,
     )
 
 

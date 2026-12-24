@@ -22,13 +22,11 @@ only class names and a line of our code.
 """
 
 import logging
-import traceback
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, aclosing
 from dataclasses import dataclass, replace
 from datetime import datetime
-from pathlib import Path
 from typing import Any, ClassVar, Final, Literal
 from uuid import UUID
 
@@ -52,6 +50,7 @@ from app.api.events import (
     MODEL_UNAVAILABLE_MESSAGE,
     SPENDING_LIMIT_MESSAGE,
     RunStream,
+    line_of,
     model_ref,
     spending_refusal,
     sse,
@@ -84,7 +83,6 @@ from app.services.spending import (
 
 logger = logging.getLogger("forge.agents")
 
-APP_DIR: Final = Path(__file__).resolve().parents[1]
 MESSAGES: Final[dict[AnalysisErrorCode, str]] = {
     "model_unavailable": MODEL_UNAVAILABLE_MESSAGE,
     "agent_error": AGENT_ERROR_MESSAGE,
@@ -344,21 +342,12 @@ class _Stream(ABC):
             "provider": self.run.entry.provider,
             "exception": type(exc).__name__,
             "cause": None if cause is None else type(cause).__name__,
-            "at": _where(exc),
+            "at": line_of(exc),
             **more,
         }
         shown = {key: value for key, value in fields.items() if value is not None}
         text = " ".join(f"{key}={value}" for key, value in shown.items())
         logger.error("%s %s", name, text, extra={name: shown})
-
-
-def _where(exc: BaseException) -> str | None:
-    """The last line of our code that the exception went through."""
-    for frame in reversed(traceback.extract_tb(exc.__traceback__)):
-        path = Path(frame.filename)
-        if path.is_relative_to(APP_DIR):
-            return f"{path.relative_to(APP_DIR).as_posix()}:{frame.lineno}"
-    return None
 
 
 class _Preparation(_Stream):

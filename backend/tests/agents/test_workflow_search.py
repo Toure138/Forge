@@ -58,7 +58,8 @@ async def test_search_uses_the_chosen_short_answers(bench: Bench) -> None:
 
     assert ids(await search(question_indexes=[0], max_documents=1)) == [best.id]
     meter.max_documents = 2  # of the operator, when it is lower
-    assert ids(await search(question_indexes=[0])) == ids(found)[:2]
+    fewer = await search(question_indexes=[0])
+    assert (ids(fewer), fewer.limited, found.limited) == (ids(found)[:2], True, False)
     assert "Secret" not in "".join(embedder.asked)
     assert set(embedder.held) == {0}
     assert (meter.calls, meter.spent_micros) == (0, 0)
