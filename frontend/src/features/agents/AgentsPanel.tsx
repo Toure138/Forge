@@ -3,6 +3,7 @@ import { NO_READABLE_BASE_TITLE, agentContactMessage } from '../../lib/agents'
 import type {
   ActiveOrganization,
   ConfiguredAgentSummary,
+  WaitingRun,
   WorkflowSummary,
 } from '../../lib/api'
 import { agentPartialAccessMessage, messageFor } from '../../lib/errors'
@@ -43,8 +44,8 @@ type List = 'mine' | 'shared' | 'admin'
 
 /**
  * The « Agents » tab (`configured_agents:create`): my agents, with my workflows (`workflows:use`,
- * spec 018), those shared with me, and for whoever administers them (`configured_agents:administer`)
- * every agent of the organization; then the form of one of mine, or one of my workflows. Another
+ * spec 018), those shared with me, and every agent of the organization for whoever administers them
+ * (`configured_agents:administer`); then the form of one of mine, or one of my workflows. Another
  * tab unmounts it: the chat reads its list again when it opens.
  */
 export function AgentsPanel({ organization, currentUser, onChat }: Props) {
@@ -303,6 +304,8 @@ function MyAgents({
   /** Throws the refusal of the server. */
   onDeleteWorkflow: (workflow: WorkflowSummary) => Promise<void>
 }) {
+  const onAnswer = ({ id, name }: WorkflowSummary, { run_id }: WaitingRun) =>
+    onWorkflow?.({ screen: 'run', workflowId: id, name, runId: run_id })
   if (state.status === 'loading' || workflows.status === 'loading') return <ListLoading />
   if (state.status === 'error') return <ListFailure code={state.code} onRetry={onRetry} />
   const items = itemsOf(
@@ -348,6 +351,7 @@ function MyAgents({
               workflow={item.workflow}
               current={item === shown}
               onOpen={() => view.onSelect(item.id)}
+              onAnswer={(run) => onAnswer(item.workflow, run)}
             />
           ) : (
             <AgentRow
@@ -369,6 +373,7 @@ function MyAgents({
             workflow={shown.workflow}
             onLaunch={() => onWorkflow?.({ screen: 'launch', workflowId: shown.id })}
             onEdit={() => onWorkflow?.({ screen: 'edit', workflowId: shown.id })}
+            onAnswer={(run) => onAnswer(shown.workflow, run)}
             onDelete={() => onDeleteWorkflow(shown.workflow)}
           />
         </SheetFrame>

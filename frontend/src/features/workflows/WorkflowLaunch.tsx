@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { LaunchPreview, LaunchRequest } from '../../lib/api'
 import { messageFor, workflowPartialAccessMessage } from '../../lib/errors'
 import { DOCUMENTS_SENTENCES, formatSpending, modelRefLabel } from '../../lib/models'
@@ -41,10 +41,13 @@ export function WorkflowLaunch({
   const [attempts, setAttempts] = useState(0)
   const root = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    if (refusal === null && attempts === 0) return
-    root.current?.querySelector<HTMLElement>('[data-failure]')?.focus()
-  }, [refusal, attempts])
+  useLayoutEffect(() => {
+    if (refusal !== null) root.current?.querySelector<HTMLElement>('[data-failure]')?.focus()
+  }, [refusal])
+  // The answer to correct, even under a refusal that is still shown.
+  useLayoutEffect(() => {
+    if (attempts > 0) root.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+  }, [attempts])
 
   const words = (code: string) =>
     messageFor(code, { purpose: 'workflow', spending: refusal?.spending, canManageSpending })

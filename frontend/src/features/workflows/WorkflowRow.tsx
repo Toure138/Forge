@@ -1,4 +1,5 @@
-import type { WorkflowSummary } from '../../lib/api'
+import { useId } from 'react'
+import type { WaitingRun, WorkflowSummary } from '../../lib/api'
 import { stillWaiting, waitingLabel } from '../../lib/workflows'
 import { AgentRow } from '../agents/Catalogue'
 import { Deletion } from '../agents/Deletion'
@@ -9,10 +10,13 @@ export function WorkflowRow({
   workflow,
   current,
   onOpen,
+  onAnswer,
 }: {
   workflow: WorkflowSummary
   current: boolean
   onOpen: () => void
+  /** Opens a run that waits for me. */
+  onAnswer: (run: WaitingRun) => void
 }) {
   const waiting = stillWaiting(workflow.waiting_runs).at(0)
   return (
@@ -24,6 +28,18 @@ export function WorkflowRow({
       warn={waiting === undefined ? undefined : 'detail'}
       current={current}
       onOpen={onOpen}
+      action={
+        waiting !== undefined && (
+          <button
+            type="button"
+            aria-label={`Répondre à « ${workflow.name} »`}
+            onClick={() => onAnswer(waiting)}
+            className={BUTTON}
+          >
+            Répondre
+          </button>
+        )
+      }
     />
   )
 }
@@ -32,12 +48,15 @@ interface SheetProps {
   workflow: WorkflowSummary
   onLaunch: () => void
   onEdit: () => void
+  /** Opens a run that waits for me. */
+  onAnswer: (run: WaitingRun) => void
   /** Throws the refusal of the server. */
   onDelete: () => Promise<void>
 }
 
 /** The sheet of a workflow: its runs that wait for me (FR-18), and what I may do with it. */
-export function WorkflowSheet({ workflow, onLaunch, onEdit, onDelete }: SheetProps) {
+export function WorkflowSheet({ workflow, onLaunch, onEdit, onAnswer, onDelete }: SheetProps) {
+  const baseId = useId()
   const waiting = stillWaiting(workflow.waiting_runs)
   return (
     <div className="space-y-6">
@@ -55,8 +74,18 @@ export function WorkflowSheet({ workflow, onLaunch, onEdit, onDelete }: SheetPro
           className="space-y-2 rounded-lg bg-page px-4 py-3.5 text-warn"
         >
           {waiting.map((run) => (
-            <li key={run.run_id}>
-              {waitingLabel(run)} (étape {run.step_index + 1})
+            <li key={run.run_id} className="flex items-center justify-between gap-4">
+              <span id={`${baseId}-${run.run_id}`} className="min-w-0">
+                {waitingLabel(run)} (étape {run.step_index + 1})
+              </span>{' '}
+              <button
+                type="button"
+                aria-describedby={`${baseId}-${run.run_id}`}
+                onClick={() => onAnswer(run)}
+                className={`${BUTTON} text-ink`}
+              >
+                Répondre
+              </button>
             </li>
           ))}
         </ul>

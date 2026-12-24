@@ -3,11 +3,13 @@ import type { ActiveOrganization } from '../../lib/api'
 import { WorkflowEditor } from './WorkflowEditor'
 import { WorkflowLaunch } from './WorkflowLaunch'
 import { WorkflowRun } from './WorkflowRun'
-import { useWorkflowRun } from './useWorkflowRun'
+import { type RunToOpen, useWorkflowRun } from './useWorkflowRun'
 
-export type WorkflowView =
+type Place =
   /** Null: a new workflow. */
   { screen: 'edit'; workflowId: string | null } | { screen: 'launch'; workflowId: string }
+/** `run`: one that waits for me (FR-18). */
+export type WorkflowView = Place | ({ screen: 'run' } & RunToOpen)
 
 interface Props {
   organization: ActiveOrganization
@@ -21,11 +23,24 @@ interface Props {
 
 /** One of my workflows (spec 018): its editor, its launch, from one to the other, then its run. */
 export function WorkflowScreen({ organization, initial, onChanged, onClose }: Props) {
-  const [view, setView] = useState(initial)
-  const { run, launch } = useWorkflowRun(organization.id)
+  // Behind a run that is opened again: its launch, for « Lancer à nouveau ».
+  const [view, setView] = useState<Place>(() =>
+    initial.screen === 'run' ? { screen: 'launch', workflowId: initial.workflowId } : initial,
+  )
+  const [toOpen] = useState(() => (initial.screen === 'run' ? initial : null))
+  const { run, launch, forget, ...answers } = useWorkflowRun(organization.id, toOpen)
 
-  if (run !== null) return <WorkflowRun run={run} onClose={onClose} />
-
+  if (run !== null) {
+    return (
+      <WorkflowRun
+        orgId={organization.id}
+        run={run}
+        {...answers}
+        onRelaunch={forget}
+        onClose={onClose}
+      />
+    )
+  }
   if (view.screen === 'edit') {
     return (
       <WorkflowEditor

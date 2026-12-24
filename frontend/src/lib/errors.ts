@@ -297,6 +297,12 @@ export const ANALYSIS_LIMIT_LABELS: Readonly<Record<AnalysisLimit, string>> = {
   cost: 'coût',
 }
 
+/** « Limite atteinte : volume lu. » */
+export function limitsSentence(limits: readonly AnalysisLimit[]): string {
+  const names = limits.map((limit) => ANALYSIS_LIMIT_LABELS[limit]).join(', ')
+  return `${limits.length > 1 ? 'Limites atteintes' : 'Limite atteinte'} : ${names}.`
+}
+
 /** Spec 012, FR-3: what a limit reached while preparing changes in the plan. */
 export const PLAN_LIMIT_MESSAGES: Readonly<Record<AnalysisLimit, string>> = {
   documents:

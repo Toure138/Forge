@@ -29,8 +29,8 @@ const WORDING: Readonly<Record<Purpose, { notPermitted: string; otherwise: strin
 
 /**
  * The default model of an agent, or of a workflow (optional, FR-13). It only prepares the choice of
- * each conversation or launch, checked again by the server. The one already chosen always stays in the list,
- * even if it can no longer be used: it changes only when its owner picks another one.
+ * each conversation or launch, checked again by the server. The one already chosen always stays in
+ * the list, even if it can no longer be used: it changes only when its owner picks another one.
  */
 export function DefaultModelField(props: Props) {
   return (

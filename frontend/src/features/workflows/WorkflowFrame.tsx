@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from 'react'
+import { type ReactNode, useLayoutEffect, useRef } from 'react'
 import { ROUND_BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
 import { PageHeader } from '../layout/PageHeader'
@@ -13,6 +13,11 @@ interface Props {
   /** The title takes the focus of the button that opened the screen, gone with its own. */
   takesFocus?: boolean
   onBack: () => void
+  /**
+   * The right part of a large screen is kept for the source that is opened (`Citations`), as in
+   * `ChatFrame`: nothing around them may then be positioned.
+   */
+  withSources?: boolean
   children: ReactNode
 }
 
@@ -23,17 +28,20 @@ export function WorkflowFrame({
   action,
   takesFocus = false,
   onBack,
+  withSources = false,
   children,
 }: Props) {
   const heading = useRef<HTMLHeadingElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (takesFocus) heading.current?.focus()
   }, [takesFocus])
 
   return (
-    <div className="flex h-full flex-col">
-      {/* On a phone, the status goes under the title and the button. */}
-      <PageHeader className="gap-y-1.5 max-split:flex-wrap">
+    <div
+      className={`relative isolate flex h-full flex-col [--source:0%] ${withSources ? 'split:[--source:46%]' : ''}`}
+    >
+      {/* On a phone, the title takes two lines, and the status goes under it and the button. */}
+      <PageHeader className="mr-(--source) gap-y-1.5 max-split:flex-wrap">
         <button
           type="button"
           aria-label="Retour aux agents"
@@ -46,7 +54,7 @@ export function WorkflowFrame({
           <h1
             ref={heading}
             tabIndex={-1}
-            className="min-w-0 truncate text-xl leading-tight font-bold outline-none max-split:flex-1"
+            className="min-w-0 text-xl leading-tight font-bold outline-none max-split:line-clamp-2 max-split:flex-1 max-split:wrap-anywhere split:truncate"
           >
             {title}
           </h1>
@@ -60,9 +68,16 @@ export function WorkflowFrame({
         {action}
       </PageHeader>
       {/* `relative`: a hidden text must scroll with this part, not with the page. */}
-      <div className="relative min-h-0 flex-1 overflow-y-auto">
+      <div
+        className={`mr-(--source) min-h-0 flex-1 overflow-y-auto ${withSources ? '' : 'relative'}`}
+      >
         <div className="mx-auto max-w-180 px-4 pt-6 pb-12 split:px-7">{children}</div>
       </div>
+      {withSources && (
+        <div className="absolute inset-y-0 right-0 hidden w-(--source) items-center justify-center border-l border-line bg-desk p-6 text-center text-muted split:flex">
+          <p>Ouvrez une source pour la lire ici.</p>
+        </div>
+      )}
     </div>
   )
 }

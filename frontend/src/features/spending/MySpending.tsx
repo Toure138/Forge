@@ -8,9 +8,12 @@ import type { Loadable } from './useSpending'
 /** My account of the month (FR-17): nothing about anyone else, nor about the organization. */
 export function MySpending({
   state,
+  usesWorkflows,
   onRetry,
 }: {
   state: Loadable<Account>
+  /** `workflows:use`: money may also be set aside for a run that waits (spec 018). */
+  usesWorkflows: boolean
   onRetry: () => void
 }) {
   const titleId = useId()
@@ -20,13 +23,13 @@ export function MySpending({
         Ma dépense
       </h2>
       <Loaded state={state} onRetry={onRetry}>
-        {(account) => <Amounts account={account} />}
+        {(account) => <Amounts account={account} usesWorkflows={usesWorkflows} />}
       </Loaded>
     </section>
   )
 }
 
-function Amounts({ account }: { account: Account }) {
+function Amounts({ account, usesWorkflows }: { account: Account; usesWorkflows: boolean }) {
   const amounts = [
     { term: 'Dépensé', value: formatSpending(account.spent_usd) },
     { term: 'Mis de côté', value: formatSpending(account.reserved_usd) },
@@ -56,6 +59,12 @@ function Amounts({ account }: { account: Account }) {
           Avant chaque réponse, son coût maximal est mis de côté, puis le reste vous est rendu. Un
           message peut donc être refusé un peu avant la limite.
         </p>
+        {usesWorkflows && (
+          <p className="text-sm text-muted">
+            Un workflow qui attend votre accord compte aussi dans ce qui est mis de côté : ce qu'il
+            n'a pas encore dépensé vous est rendu à la fin, ou après 24 heures sans réponse.
+          </p>
+        )}
         <p className="text-sm text-muted">
           Montants calculés par Forge. La facture du fournisseur fait foi.
         </p>

@@ -57,7 +57,8 @@
  * `agent.run`. For every `spending.*` action, any other detail is dropped (`SPENDING_KEYS`).
  *
  * Spec 018 (FR-35, AC-24), target: the workflow, by id. `workflow.created`, `.updated`, `.deleted`
- * `{fields?, step_count, knowledge_base_count}` · `workflow.run {run_id, model_id, provider, blocks,
+ * `{fields?, step_count, knowledge_base_count, run_id?}` (`run_id`: the run at work when the workflow
+ * was deleted) · `workflow.run {run_id, model_id, provider, blocks,
  * result, reason?, failed_step?, limits, approvals, model_calls, input_tokens, output_tokens,
  * cost_micros}`, one per launch; `result` is the status of the run, or `not_launched` for a refused
  * launch (which adds `spending_limit` if one is reached); `failed_step` counts from 0. An expired

@@ -24,17 +24,31 @@ interface RowProps {
   warn?: 'detail' | 'side'
   current: boolean
   onOpen: () => void
+  /** A second button, beside the one that opens the sheet. */
+  action?: ReactNode
 }
 
 /** One agent of a list: opens its sheet. Its texts are untrusted: React text only. */
-export function AgentRow({ name, tag, detail, side, warn, current, onOpen }: RowProps) {
+export function AgentRow({
+  name,
+  tag,
+  detail,
+  side,
+  warn,
+  current,
+  onOpen,
+  action,
+}: RowProps) {
   return (
-    <li>
+    // On a phone, the action goes under: beside, it would leave no room for the name.
+    <li
+      className={`flex items-center gap-x-2 gap-y-1.5 max-split:flex-wrap ${action ? 'max-split:pb-2.5' : ''}`}
+    >
       <button
         type="button"
         aria-current={current}
         onClick={onOpen}
-        className="flex min-h-17 w-full cursor-pointer items-center justify-between gap-5 rounded-lg px-3.5 py-2.5 text-left hover:bg-control/50 aria-[current=true]:bg-control"
+        className="flex min-h-17 min-w-0 flex-1 max-split:basis-full cursor-pointer items-center justify-between gap-5 rounded-lg px-3.5 py-2.5 text-left hover:bg-control/50 aria-[current=true]:bg-control"
       >
         <span className="min-w-0">
           <span className="flex items-center gap-2.5">
@@ -46,7 +60,7 @@ export function AgentRow({ name, tag, detail, side, warn, current, onOpen }: Row
             )}
           </span>{' '}
           <span
-            className={`block truncate text-[0.9375rem] ${warn === 'detail' ? 'text-warn' : 'text-muted'}`}
+            className={`block text-[0.9375rem] ${warn === 'detail' ? 'text-pretty text-warn' : 'truncate text-muted'}`}
           >
             {detail}
           </span>
@@ -55,6 +69,7 @@ export function AgentRow({ name, tag, detail, side, warn, current, onOpen }: Row
           {side}
         </span>
       </button>
+      {action}
     </li>
   )
 }

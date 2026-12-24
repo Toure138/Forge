@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ApiError,
   WORKFLOW_AGENT,
@@ -157,7 +157,7 @@ function WorkflowForm({
   const [focusOn, setFocusOn] = useState<
     { target: 'failure' } | { target: 'add' } | { target: CardFocus; key: number } | null
   >(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (focusOn === null) return
     const find = (selector: string) => root.current?.querySelector<HTMLElement>(selector)
     if (focusOn.target === 'failure') return find('[data-failure]')?.focus()

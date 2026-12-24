@@ -223,7 +223,7 @@ function AskSettings({ step, failure, onChange }: SettingsProps<AskDraft>) {
             error={wrong === question.key ? (failure?.message ?? null) : null}
             onChange={(text) => change(question.key, { text })}
           />
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+          <div className="flex flex-wrap items-end gap-x-5 gap-y-1">
             <Select
               label="Réponse"
               value={question.kind}
@@ -286,7 +286,7 @@ function SearchSettings({ step, steps, failure, onChange }: SettingsProps<Search
     question.kind === 'short' ? [{ ...question, number: i + 1 }] : [],
   )
   const mode = (value: SearchDraft['mode'], label: string, note: string): ReactNode => (
-    <label className={CHECK}>
+    <label className={`${CHECK} py-1.5`}>
       <input
         type="radio"
         name={name}
@@ -391,19 +391,21 @@ function Select({
       <label htmlFor={id} className="mb-1.5 block font-semibold">
         {label}
       </label>
-      <select
-        id={id}
-        value={value}
-        aria-describedby={hint === undefined ? undefined : `${id}-hint`}
-        onChange={(e) => onChange(e.target.value)}
-        className={`${FIELD} w-auto max-w-full`}
-      >
-        {options.map(([option, text]) => (
-          <option key={option} value={option}>
-            {text}
-          </option>
-        ))}
-      </select>
+      <div className="w-fit max-w-full">
+        <select
+          id={id}
+          value={value}
+          aria-describedby={hint === undefined ? undefined : `${id}-hint`}
+          onChange={(e) => onChange(e.target.value)}
+          className={FIELD}
+        >
+          {options.map(([option, text]) => (
+            <option key={option} value={option}>
+              {text}
+            </option>
+          ))}
+        </select>
+      </div>
       {hint !== undefined && (
         <p id={`${id}-hint`} className="mt-1.5 text-sm text-pretty text-muted">
           {hint}

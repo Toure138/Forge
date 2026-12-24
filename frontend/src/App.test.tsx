@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import type { KnowledgeBaseSummary, MyInvitation, OrganizationSummary } from './lib/api'
 import { setCsrfToken } from './lib/api'
+import { controlledStream } from './test/analysis'
 import {
   type FetchCall,
   type Handler,
@@ -26,7 +27,9 @@ import {
   PERMISSIONS_OF,
   SPENDING,
   USABLE_DEFAULT_ONLY,
+  WORKFLOW,
 } from './test/fixtures'
+import { APPROVE_RUN, READ_RUN, RUN, RUN_STARTED, waitingRun } from './test/workflowRun'
 
 const ORGANIZATION_MODELS = {
   models: [{ ...OPUS_MODEL, allowed: true, is_default: true, confidential: false }],
@@ -332,6 +335,41 @@ describe('App', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Rester' }))
     expect(screen.getByRole('tab', { name: 'Agents' })).toHaveFocus()
     expect(screen.getByRole('textbox', { name: /^Nom/ })).toHaveValue('Accueil')
+  })
+
+  it('changer d’onglet pendant une exécution : dit qu’elle sera arrêtée ; en attente, rien ne retient', async () => {
+    const stream = controlledStream()
+    const deadline = new Date(Date.now() + 3_600_000).toISOString()
+    const spy = backend([ACME], {
+      'GET /api/workflows': json([
+        { ...WORKFLOW, waiting_runs: [{ run_id: RUN, step_index: 2, deadline }] },
+      ]),
+      [READ_RUN]: json(waitingRun()),
+      [APPROVE_RUN]: stream.handler,
+    })
+    render(<App />)
+    const openRun = async () => {
+      await userEvent.click(await screen.findByRole('tab', { name: 'Agents' }))
+      await userEvent.click(await screen.findByRole('button', { name: /^Répondre à/ }))
+      await screen.findByRole('heading', { name: 'Documents à approuver' })
+    }
+    await openRun()
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+
+    await openRun()
+    await userEvent.click(screen.getByRole('button', { name: 'Approuver' }))
+    stream.push(RUN_STARTED)
+    await screen.findByRole('region', { name: 'Exécution en cours' })
+    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+
+    const dialog = screen.getByRole('alertdialog', { name: "Quitter et arrêter l'exécution ?" })
+    expect(dialog).toHaveAccessibleDescription(/L'exécution sera arrêtée/)
+    expect(callsTo(spy, APPROVE_RUN)[0].signal?.aborted).toBe(false)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Arrêter et quitter' }))
+    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+    expect(callsTo(spy, APPROVE_RUN)[0].signal?.aborted).toBe(true)
   })
 
   it('onglet Bases de connaissances avec knowledge_bases:use, absent pour un Invité', async () => {

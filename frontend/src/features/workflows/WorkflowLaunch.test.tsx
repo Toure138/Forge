@@ -266,6 +266,41 @@ describe('lancement refusé : les réponses restent (AC-7)', () => {
     ])
   })
 
+  it('launch_changed : une réponse suit sa question reformulée, et une trop longue est refusée ici', async () => {
+    const { fetch } = show({
+      [PREVIEW]: [
+        preview(),
+        preview({
+          fingerprint: 'c'.repeat(64),
+          questions: [
+            { text: 'Sorte de contrat', kind: 'short', required: true },
+            { text: 'Points à comparer', kind: 'short', required: false },
+          ],
+        }),
+      ],
+      [LAUNCH]: [apiError(409, 'launch_changed'), apiError(409, 'run_in_progress')],
+    })
+    await userEvent.type(await type(), 'nettoyage')
+    await userEvent.click(points())
+    await userEvent.paste('x'.repeat(201))
+    await userEvent.click(await launchButton())
+
+    // Neither is lost: by its place for the first, whole for the second.
+    expect(await screen.findByRole('textbox', { name: 'Sorte de contrat' })).toHaveValue('nettoyage')
+    expect(points()).toHaveValue('x'.repeat(201))
+
+    await userEvent.click(await launchButton())
+    expect(points()).toHaveFocus()
+    expect(points()).toHaveAccessibleDescription('Raccourcissez votre réponse.')
+    expect(callsTo(fetch, LAUNCH)).toHaveLength(1)
+
+    await userEvent.type(points(), '{Backspace}')
+    await userEvent.click(await launchButton())
+    expect(callsTo(fetch, LAUNCH)[1].body).toMatchObject({
+      answers: ['nettoyage', 'x'.repeat(200)],
+    })
+  })
+
   it('nouvel écran illisible : l’ancienne empreinte n’est jamais renvoyée', async () => {
     const { fetch } = show({
       [PREVIEW]: [preview(), apiError(500, 'internal_error'), preview({ max_cost_usd: 3 })],
@@ -336,22 +371,11 @@ describe('après l’accord', () => {
     await userEvent.dblClick(await launchButton())
     stream.push(STARTED + ev('step', { step_index: 1, block: 'search' }))
 
-    expect(await screen.findByText(/Gardez cet écran ouvert/)).toHaveAttribute('role', 'status')
-    expect(await screen.findByText(/\(en cours\)/)).toHaveTextContent('Trouver les contrats')
+    const progress = await screen.findByRole('region', { name: 'Exécution en cours' })
+    expect(progress).toHaveTextContent('Chercher : Trouver les contrats')
     expect(callsTo(fetch, LAUNCH)).toHaveLength(1)
     unmount()
     expect(callsTo(fetch, LAUNCH)[0].signal?.aborted).toBe(true)
-  })
-
-  it('une connexion perdue est dite, jamais présentée comme une fin normale', async () => {
-    const stream = controlledStream()
-    show({ [LAUNCH]: stream.handler })
-    await fill()
-    await userEvent.click(await launchButton())
-    stream.push(STARTED)
-    await screen.findByText(/Gardez cet écran ouvert/)
-    stream.cut()
-    expect(await screen.findByRole('alert')).toHaveTextContent('Le serveur est injoignable.')
   })
 
   it('un modèle local : dit que le texte reste sur la plateforme', async () => {

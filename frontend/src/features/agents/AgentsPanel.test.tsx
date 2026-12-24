@@ -1,7 +1,8 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ActiveOrganization, ConfiguredAgentSummary } from '../../lib/api'
+import type { ActiveOrganization, ConfiguredAgentSummary, WaitingRun } from '../../lib/api'
+import { controlledStream } from '../../test/analysis'
 import {
   type Handler,
   apiError,
@@ -11,6 +12,7 @@ import {
   jsonResponse,
   mockFetch,
   noContent,
+  sse,
 } from '../../test/fetch'
 import {
   AGENT_JURIDIQUE,
@@ -22,11 +24,25 @@ import {
   JURIDIQUE_DETAIL,
   KB_CONTRATS,
   KB_RH,
+  LAUNCH_PREVIEW,
   LOST_BASE_ID,
   OPUS_MODEL,
+  PRICED_GEMINI,
   USABLE_DEFAULT_ONLY,
   WORKFLOW,
 } from '../../test/fixtures'
+import {
+  APPROVE_RUN,
+  READ_RUN,
+  REFUSE_RUN,
+  RUN,
+  RUN_STARTED,
+  STOP_RUN,
+  approvalEvent,
+  finalEvent,
+  reading,
+  waitingRun,
+} from '../../test/workflowRun'
 import { AgentsPanel } from './AgentsPanel'
 
 const LIST = 'GET /api/configured-agents'
@@ -56,10 +72,9 @@ const PAIE: ConfiguredAgentSummary = {
   readable_knowledge_bases: 0,
 }
 
-function show(
-  routes: Record<string, Handler | Handler[]> = {},
-  organization: ActiveOrganization = AS_MEMBER,
-) {
+type Routes = Record<string, Handler | Handler[]>
+
+function show(routes: Routes = {}, organization: ActiveOrganization = AS_MEMBER) {
   const fetch = mockFetch({
     [LIST]: json([MINE, SUPPORT, PAIE]),
     [WORKFLOWS]: json([]),
@@ -483,6 +498,97 @@ describe('workflows (spec 018)', () => {
 
     await userEvent.click(button('Partagés avec moi'))
     expect(screen.queryByRole('button', { name: /^Comparer/ })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['la liste', () => button('Répondre à « Comparer des contrats »')],
+    ['la fiche', () => within(workflowSheet()).getByRole('button', { name: 'Répondre' })],
+  ])('une attente se rouvre depuis %s (FR-18, AC-11)', async (_, answer) => {
+    const run = { ...waitingRun(), steps: [] }
+    const soon = new Date(Date.now() + 3_600_000).toISOString()
+    const { fetch } = show({
+      [WORKFLOWS]: [json([{ ...WORKFLOW, waiting_runs: [waiting(soon, RUN)] }]), json([WORKFLOW])],
+      [READ_RUN]: json(run),
+    })
+    await screen.findByRole('button', { name: /^Comparer des contrats Workflow/ })
+    await userEvent.click(answer())
+    expect(await screen.findByRole('heading', { name: 'Documents à approuver' })).toHaveFocus()
+
+    // Back: the list is read again, and nothing was asked.
+    await userEvent.click(button('Retour aux agents'))
+    expect(await screen.findByRole('button', { name: /^Comparer/ })).toBeInTheDocument()
+    expect(callsTo(fetch, WORKFLOWS)).toHaveLength(2)
+  })
+
+  /** What each way out of a run leaves in the list, once back: an old wait, or none. */
+  const back = async (before: WaitingRun[], after: WaitingRun[], routes: Routes) => {
+    const { fetch } = show({
+      [WORKFLOWS]: [
+        json([{ ...WORKFLOW, waiting_runs: before }]),
+        json([{ ...WORKFLOW, waiting_runs: after }]),
+      ],
+      [READ_RUN]: json(waitingRun()),
+      [`GET /api/workflows/${WORKFLOW.id}/launch`]: json({ ...LAUNCH_PREVIEW, questions: [] }),
+      'GET /api/agents/workflow/models': json({ ...USABLE_DEFAULT_ONLY, models: [PRICED_GEMINI] }),
+      ...routes,
+    })
+    await screen.findByRole('button', { name: /^Comparer des contrats Workflow/ })
+    return async () => {
+      await userEvent.click(button('Retour aux agents'))
+      await screen.findByRole('button', { name: /^Comparer des contrats Workflow/ })
+      await waitFor(() => expect(callsTo(fetch, WORKFLOWS)).toHaveLength(2))
+    }
+  }
+  const answerIt = 'Répondre à « Comparer des contrats »'
+  const inOneHour = () => waiting(new Date(Date.now() + 3_600_000).toISOString(), RUN)
+
+  it('refusée : au retour, l’attente n’est plus dans la liste', async () => {
+    const goBack = await back([inOneHour()], [], { [REFUSE_RUN]: noContent() })
+    await userEvent.click(button(answerIt))
+    await userEvent.click(await screen.findByRole('button', { name: 'Refuser' }))
+    await screen.findByText(/Vous avez refusé/)
+
+    await goBack()
+    await waitFor(() => expect(screen.queryByText(/Attend votre accord/)).not.toBeInTheDocument())
+  })
+
+  it('approuvée, puis arrêtée : au retour, l’attente n’est plus dans la liste', async () => {
+    const stream = controlledStream()
+    const goBack = await back([inOneHour()], [], {
+      [APPROVE_RUN]: stream.handler,
+      [STOP_RUN]: noContent(),
+    })
+    await userEvent.click(button(answerIt))
+    await userEvent.click(await screen.findByRole('button', { name: 'Approuver' }))
+    stream.push(RUN_STARTED + reading(1, 2))
+    await userEvent.click(await screen.findByRole('button', { name: 'Arrêter' }))
+    await screen.findByText(/Aucun résultat n'a été rédigé/)
+
+    await goBack()
+    await waitFor(() => expect(screen.queryByText(/Attend votre accord/)).not.toBeInTheDocument())
+  })
+
+  it('approuvée, puis terminée : au retour, l’attente n’est plus dans la liste', async () => {
+    const goBack = await back([inOneHour()], [], { [APPROVE_RUN]: sse(RUN_STARTED + finalEvent()) })
+    await userEvent.click(button(answerIt))
+    await userEvent.click(await screen.findByRole('button', { name: 'Approuver' }))
+    await screen.findByRole('heading', { name: 'Résultat' })
+
+    await goBack()
+    await waitFor(() => expect(screen.queryByText(/Attend votre accord/)).not.toBeInTheDocument())
+  })
+
+  it('lancée, puis mise en attente : au retour, la nouvelle attente est dans la liste', async () => {
+    const goBack = await back([], [inOneHour()], {
+      [`POST /api/workflows/${WORKFLOW.id}/runs`]: sse(RUN_STARTED + approvalEvent()),
+    })
+    expect(screen.queryByText(/Attend votre accord/)).not.toBeInTheDocument()
+    await userEvent.click(within(workflowSheet()).getByRole('button', { name: 'Lancer' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Lancer \(/ }))
+    await screen.findByRole('heading', { name: 'Documents à approuver' })
+
+    await goBack()
+    expect(await screen.findByRole('button', { name: answerIt })).toBeInTheDocument()
   })
 
   it('aucun agent ni workflow : dit à quoi sert un workflow', async () => {

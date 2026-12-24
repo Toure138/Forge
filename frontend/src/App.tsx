@@ -24,10 +24,11 @@ import { OrganizationSettings } from './features/organizations/OrganizationSetti
 import { OrganizationSwitcher } from './features/organizations/OrganizationSwitcher'
 import { useOrganizations } from './features/organizations/useOrganizations'
 import { SpendingPanel } from './features/spending/SpendingPanel'
+import { StopRunBox } from './features/workflows/StopRunBox'
 import type { ActiveOrganization, DriveCallbackResult, Permission, User } from './lib/api'
 import { OpenMyDriveProvider } from './lib/driveNavigation'
 import { errorMessage, messageFor } from './lib/errors'
-import { LeaveGuardProvider, useLeaveGuardScope } from './lib/leaveGuard'
+import { LeaveGuardProvider, type LeaveReason, useLeaveGuardScope } from './lib/leaveGuard'
 import { ROLE_LABELS } from './lib/roles'
 
 export default function App() {
@@ -262,9 +263,9 @@ const TAB_GROUPS: readonly { label: string; tabs: readonly Tab[] }[] = [
 /**
  * Everything that belongs to the active organization. Keyed by its id in the parent: switching
  * organization remounts it, so no state (conversation, member list) passes from one to the other.
- * Another tab unmounts the current one: while an upload is on its way in it, or an agent is not
- * saved (spec 009), the change is confirmed first (T083). Back from Google (`driveResult`),
- * « Mon Drive » is open with its result.
+ * Another tab unmounts the current one: while an upload is on its way in it, an agent is not saved
+ * (spec 009), or a workflow is at work (spec 018), the change is confirmed first (T083). Back from
+ * Google (`driveResult`), « Mon Drive » is open with its result.
  */
 function OrganizationShell({
   organization,
@@ -293,11 +294,13 @@ function OrganizationShell({
   }))
   const tabs = groups.flatMap((group) => group.tabs)
   const current = tabs.some((t) => t.id === selected) ? selected : 'chat'
-  /** T083: the tab asked for while an upload is on its way in the current one. */
-  const [pending, setPending] = useState<TabId | null>(null)
+  /** T083: the tab asked for while leaving the current one would lose something, and what. */
+  const [pending, setPending] = useState<{ tab: TabId; reason: LeaveReason } | null>(null)
   /** « Discuter » (spec 009): the agent that the chat opens with. */
   const [chatAgent, setChatAgent] = useState<string | null>(null)
   const guard = useLeaveGuardScope()
+  // The run is over, or waits: leaving stops nothing any more.
+  if (pending?.reason === 'run' && guard.reason !== 'run') setPending(null)
   const menu = useAppMenu()
   const tabRefs = useRef(new Map<TabId, HTMLButtonElement>())
   const baseId = useId()
@@ -326,8 +329,8 @@ function OrganizationShell({
   }
 
   const select = (id: TabId) => {
-    if (id !== current && guard.blocked) {
-      setPending(id)
+    if (id !== current && guard.reason !== null) {
+      setPending({ tab: id, reason: guard.reason })
       menu?.close() // the question is asked on the screen, behind the open menu
     } else show(id)
   }
@@ -419,11 +422,15 @@ function OrganizationShell({
       {pending !== null &&
         (current === 'agents' ? (
           <div className="shrink-0 border-b border-line px-4 py-4 split:px-7">
-            <UnsavedAgentBox onStay={stay} onLeave={() => show(pending)} />
+            {pending.reason === 'run' ? (
+              <StopRunBox onStay={stay} onLeave={() => show(pending.tab)} />
+            ) : (
+              <UnsavedAgentBox onStay={stay} onLeave={() => show(pending.tab)} />
+            )}
           </div>
         ) : (
           <div className="theme-light shrink-0 bg-page px-4 pt-4 text-ink split:px-7">
-            <LeaveUploadsDialog onStay={stay} onLeave={() => show(pending)} />
+            <LeaveUploadsDialog onStay={stay} onLeave={() => show(pending.tab)} />
           </div>
         ))}
       <div

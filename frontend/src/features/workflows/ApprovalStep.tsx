@@ -1,0 +1,230 @@
+import { type ReactNode, useId, useState } from 'react'
+import type { ApprovalDocument, WorkflowApproval } from '../../lib/api'
+import { messageFor } from '../../lib/errors'
+import { formatSpending } from '../../lib/models'
+import { waitingLabel } from '../../lib/workflows'
+import { BUTTON, DARK_BUTTON } from '../agents/styles'
+import { VerifiedCitations } from '../chat/Citations'
+import { DocumentChoice } from '../chat/DocumentChoice'
+import { RichText } from '../chat/RichText'
+import { useArrival } from '../chat/useArrival'
+import { useRunSourceViewer } from '../chat/useCitationViewer'
+
+interface Props {
+  orgId: string
+  runId: string
+  approval: WorkflowApproval
+  /** An answer, or a new reading, on its way to the server. */
+  busy: 'approving' | 'refusing' | 'reading' | null
+  /** The code of the last refusal; the run still waits. */
+  refusal: string | null
+  /** With the documents kept only, at least one; null for a text. */
+  onApprove: (documentIds: string[] | null) => void
+  onRefuse: () => void
+  /** Asks again for what could not be shown. */
+  onRetry: () => void
+}
+
+/**
+ * What waits for my agreement (FR-16 to FR-19): the documents found, which can be taken away, or
+ * the text written, with its sources. Only what is shown can be approved. Names, message and text
+ * are untrusted: React text only. The focus comes here when it appears.
+ */
+export function ApprovalStep({
+  orgId,
+  runId,
+  approval,
+  busy,
+  refusal,
+  onApprove,
+  onRefuse,
+  onRetry,
+}: Props) {
+  const titleId = useId()
+  const moneyId = useId()
+  const title = useArrival<HTMLHeadingElement>()
+  const [removed, setRemoved] = useState<readonly string[]>([])
+  const { documents, text } = approval
+  const isList = approval.kind === 'documents'
+  const kept = documents.filter((d) => !removed.includes(d.document_id))
+  // Never why: a right taken away and a Drive that does not answer are not told apart (FR-28).
+  const hidden = isList ? documents.length === 0 : text === null
+
+  return (
+    <section
+      aria-labelledby={titleId}
+      className="space-y-5 rounded-lg border border-edge p-4 split:p-5"
+    >
+      <div>
+        <h2
+          id={titleId}
+          ref={title}
+          tabIndex={-1}
+          className="scroll-my-10 text-xl leading-snug font-bold outline-none"
+        >
+          {isList ? 'Documents à approuver' : 'Texte à approuver'}
+        </h2>
+        <p className="mt-1 text-sm text-pretty text-muted">
+          {waitingLabel(approval)}. Vous pouvez fermer cette page : l'exécution vous attend dans
+          « Mes agents ».
+        </p>
+      </div>
+      {approval.message !== '' && (
+        <p className="text-pretty wrap-anywhere whitespace-pre-line">{approval.message}</p>
+      )}
+
+      {hidden ? (
+        <p role="status" className="text-pretty text-warn">
+          {isList ? 'La liste' : 'Le texte'} ne peut pas être {isList ? 'montrée' : 'montré'} pour le
+          moment, donc pas approuvé{isList && 'e'}. Réessayez dans un instant.
+        </p>
+      ) : isList ? (
+        <fieldset disabled={busy !== null}>
+          <legend className="font-semibold">Documents trouvés</legend>
+          <ul className="mt-2 border-t border-line">
+            {documents.map((document) => {
+              const { document_id: id, name } = document
+              const isKept = kept.includes(document)
+              return (
+                <DocumentChoice
+                  key={id}
+                  name={name}
+                  note={isKept ? pagesOf(document) : 'ne sera pas utilisé'}
+                  kept={isKept}
+                  onToggle={(keep) =>
+                    setRemoved((ids) => (keep ? ids.filter((other) => other !== id) : [...ids, id]))
+                  }
+                />
+              )
+            })}
+          </ul>
+          <p
+            role="status"
+            className={`mt-2 text-sm ${kept.length === 0 ? 'text-warn' : 'text-muted'}`}
+          >
+            {selectionSentence(kept.length, documents.length)}
+          </p>
+        </fieldset>
+      ) : (
+        <WrittenText orgId={orgId} runId={runId} approval={approval} />
+      )}
+
+      <div id={moneyId} className="space-y-1.5 text-[0.9375rem] text-pretty">
+        <p>
+          Déjà dépensé : {formatSpending(approval.spent_usd)}. Mis de côté pour la suite :{' '}
+          {formatSpending(approval.reserved_usd)}, jusqu'à votre réponse ou jusqu'à l'heure limite.
+        </p>
+        {approval.may_stop_early && !hidden && (
+          <p className="text-warn">
+            Ce montant peut ne pas suffire pour tout lire. Le résultat dira alors ce qui manque.
+          </p>
+        )}
+      </div>
+
+      {refusal !== null && (
+        <p role="alert" className="text-pretty text-danger">
+          {messageFor(refusal, { purpose: 'workflow' })}
+        </p>
+      )}
+
+      {/* `aria-disabled` while the answer is sent: a disabled button would lose the focus. */}
+      <div className="flex flex-wrap gap-2">
+        {hidden ? (
+          <Answer busy={busy} onClick={onRetry} className={BUTTON}>
+            Réessayer
+          </Answer>
+        ) : (
+          <Answer
+            busy={busy}
+            disabled={isList && kept.length === 0}
+            describedBy={moneyId}
+            onClick={() => onApprove(isList ? kept.map((d) => d.document_id) : null)}
+            className={DARK_BUTTON}
+          >
+            Approuver
+          </Answer>
+        )}
+        <Answer busy={busy} onClick={onRefuse} className={BUTTON}>
+          Refuser
+        </Answer>
+      </div>
+      <p className="text-sm text-pretty text-muted">
+        Refuser arrête l'exécution. Ce qui n'a pas été dépensé vous est rendu.
+      </p>
+    </section>
+  )
+}
+
+function Answer({
+  busy,
+  disabled,
+  describedBy,
+  onClick,
+  className,
+  children,
+}: {
+  busy: Props['busy']
+  disabled?: boolean
+  describedBy?: string
+  onClick: () => void
+  className: string
+  children: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-disabled={busy !== null}
+      aria-describedby={describedBy}
+      onClick={() => busy === null && onClick()}
+      className={className}
+    >
+      {children}
+    </button>
+  )
+}
+
+/** The text that waits: the same rules as a result, its sources read again at each opening. */
+function WrittenText({
+  orgId,
+  runId,
+  approval,
+}: {
+  orgId: string
+  runId: string
+  approval: WorkflowApproval
+}) {
+  const viewer = useRunSourceViewer(orgId, runId)
+  return (
+    <div>
+      <div className="text-[1.0625rem] leading-[1.75]">
+        <RichText
+          text={approval.text ?? ''}
+          citationNumbers={approval.citations.map((c) => c.n)}
+          openNumber={viewer.opened?.n}
+          onCite={(n, marker) => viewer.open(n, { returnTo: marker, moveFocus: true })}
+        />
+      </div>
+      <VerifiedCitations
+        orgId={orgId}
+        citations={approval.citations}
+        viewer={viewer}
+        canDownload // `workflows:use` comes with `knowledge_bases:use`
+      />
+    </div>
+  )
+}
+
+/** The pages are counted from the length of the text: « environ ». */
+function pagesOf({ pages }: ApprovalDocument): string {
+  return `environ ${pages} ${pages > 1 ? 'pages' : 'page'}`
+}
+
+function selectionSentence(kept: number, total: number): string {
+  if (kept === 0) return 'Gardez au moins un document, ou refusez.'
+  const count = `${kept} ${kept > 1 ? 'documents' : 'document'}`
+  const used = kept > 1 ? 'seront utilisés' : 'sera utilisé'
+  return kept === total
+    ? `${count} ${used}. Décochez ceux que vous ne voulez pas.`
+    : `${count} sur ${total} ${used}.`
+}

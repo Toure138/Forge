@@ -1,7 +1,6 @@
 import type { AnalysisProgress as Progress } from '../../lib/api'
-import { BUTTON } from '../agents/styles'
-import { Icon } from '../layout/Icon'
-import { useArrival } from './useArrival'
+import { readCount } from '../../lib/format'
+import { RunProgress } from './RunProgress'
 
 interface Props {
   /** The preparation of a plan, or the analysis approved. */
@@ -36,59 +35,26 @@ const STAGES: Readonly<
   },
 }
 
-/**
- * Where a run is (spec 012, FR-14): its step, the documents read out of the total, and « Arrêter ».
- * The step and the count are announced as they change. Once the plan is approved, the focus comes
- * here: on the zone, not on « Arrêter », which a second press of Enter would then activate.
- */
+/** Where an analysis is (spec 012, FR-14); the focus comes here once the plan is approved. */
 export function AnalysisProgress({ stage, progress, stopping, onStop }: Props) {
-  const zone = useArrival<HTMLElement>(stage === 'analysis')
   const { title, steps, hint } = STAGES[stage]
   const step = progress?.step ?? steps[0]
+  const read =
+    progress?.step === 'read'
+      ? { done: progress.documents_read, total: progress.documents_total }
+      : null
+  const place = `Étape ${steps.indexOf(step) + 1} sur ${steps.length}`
 
   return (
-    <section
-      ref={zone}
-      tabIndex={-1}
-      aria-label={title}
-      className="scroll-my-6 space-y-3 outline-none rounded-lg border border-line p-4 split:p-5"
-    >
-      <div className="flex items-start justify-between gap-4">
-        <div role="status" className="min-w-0">
-          <p className="flex items-center gap-2.5 font-semibold">
-            <Icon name="running" className="size-4 motion-safe:animate-spin" />
-            {STEP_LABELS[step]}
-          </p>
-          <p className="mt-0.5 flex flex-wrap gap-x-4 text-[0.9375rem] text-muted">
-            <span>{`Étape ${steps.indexOf(step) + 1} sur ${steps.length}`}</span>{' '}
-            {progress?.step === 'read' && <span>{countOf(progress)}</span>}
-          </p>
-        </div>
-        <button
-          type="button"
-          // Not `disabled`, which would lose the focus.
-          aria-disabled={stopping}
-          onClick={() => !stopping && onStop()}
-          className={BUTTON}
-        >
-          {stopping ? 'Arrêt en cours…' : 'Arrêter'}
-        </button>
-      </div>
-      {progress?.step === 'read' && (
-        // The text above says the same.
-        <progress
-          aria-hidden="true"
-          value={progress.documents_read}
-          max={progress.documents_total}
-          className="block h-1.5 w-full appearance-none overflow-hidden rounded-full bg-control [&::-moz-progress-bar]:bg-ink [&::-webkit-progress-bar]:bg-control [&::-webkit-progress-value]:bg-ink"
-        />
-      )}
-      <p className="text-sm text-pretty text-muted">{hint}</p>
-    </section>
+    <RunProgress
+      title={title}
+      step={STEP_LABELS[step]}
+      details={read === null ? [place] : [place, readCount(read.done, read.total)]}
+      read={read}
+      hint={hint}
+      stopping={stopping}
+      onStop={onStop}
+      takesFocus={stage === 'analysis'}
+    />
   )
-}
-
-function countOf(progress: Extract<Progress, { step: 'read' }>): string {
-  const { documents_read: read, documents_total: total } = progress
-  return `${read} ${read > 1 ? 'documents lus' : 'document lu'} sur ${total}`
 }

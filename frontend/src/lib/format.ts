@@ -73,3 +73,8 @@ export function formatBytes(bytes: number): string {
   }
   return `${NUMBER.format(value)} ${BYTE_UNITS[unit]}`
 }
+
+/** « 4 documents lus sur 12 » */
+export function readCount(done: number, total: number): string {
+  return `${done} ${done > 1 ? 'documents lus' : 'document lu'} sur ${total}`
+}
