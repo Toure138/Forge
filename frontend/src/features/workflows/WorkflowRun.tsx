@@ -59,10 +59,21 @@ export function WorkflowRun({
     >
       <div className="space-y-6">
         {leaving && <StopRunBox onStay={() => setLeaving(false)} onLeave={onClose} />}
-        {state.status === 'opening' && <p className="text-muted">Ouverture de l'exécution…</p>}
+        {state.status === 'opening' &&
+          (state.again ? (
+            <End>Vérification de l'exécution…</End>
+          ) : (
+            <p className="text-muted">Ouverture de l'exécution…</p>
+          ))}
         {state.status === 'unreachable' && (
           <End alert action={<Again label="Réessayer" onClick={retry} />}>
             {messageFor(state.code, { purpose: 'workflow' })}
+          </End>
+        )}
+        {state.status === 'unfinished' && (
+          <End action={<Again label="Réessayer" onClick={retry} />}>
+            La connexion a été coupée et l'exécution n'est pas encore terminée. Réessayez dans un
+            instant.
           </End>
         )}
         {state.status === 'working' && (
@@ -106,7 +117,7 @@ export function WorkflowRun({
             {failureOf(steps, state)}
           </End>
         )}
-        {state.status !== 'finished' && <Steps steps={steps} at={at} state={state} />}
+        {STEPS_KNOWN[state.status] && <Steps steps={steps} at={at} state={state} />}
       </div>
     </WorkflowFrame>
   )
@@ -121,11 +132,24 @@ function citationsOf(state: WorkflowRunState): readonly Citation[] {
 const STATUS: Readonly<Record<WorkflowRunState['status'], string>> = {
   opening: '',
   unreachable: '',
+  unfinished: '', // said by its message
   working: 'Exécution en cours',
   waiting: 'Attend votre accord',
   finished: 'Exécution terminée',
   over: '', // said by its message
   failed: 'Exécution arrêtée',
+}
+
+/** Not while the run is read, or cannot be: where it is is not known. A result comes alone. */
+const STEPS_KNOWN: Readonly<Record<WorkflowRunState['status'], boolean>> = {
+  opening: false,
+  unreachable: false,
+  unfinished: true,
+  working: true,
+  waiting: true,
+  finished: false,
+  over: true,
+  failed: true,
 }
 
 const END_MESSAGES: Readonly<Record<RunEnd, string>> = {
@@ -164,7 +188,7 @@ function detailsOf(
     : place
 }
 
-/** How a run ends, or why it cannot be shown: it takes the focus of the button gone. */
+/** How a run ends, or why it is not shown: it takes the focus of what is gone. */
 function End({
   alert = false,
   action,
@@ -231,6 +255,7 @@ function Steps({ steps, at, state }: Pick<FollowedRun, 'steps' | 'at' | 'state'>
 function currentLabel(state: WorkflowRunState): string | null {
   switch (state.status) {
     case 'working':
+    case 'unfinished':
       return 'en cours'
     case 'waiting':
       return 'attend votre accord'
@@ -240,7 +265,7 @@ function currentLabel(state: WorkflowRunState): string | null {
       return state.how === 'done' ? null : state.how === 'elsewhere' ? 'en cours' : 'arrêtée'
     case 'opening':
     case 'unreachable':
-    case 'finished': // its steps are not shown
+    case 'finished': // the steps are not shown
       return 'à venir'
   }
 }

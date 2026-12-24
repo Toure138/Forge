@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkflowRun } from '../../lib/api'
 import { controlledStream } from '../../test/analysis'
-import { type Handler, apiError, callsTo, json, mockFetch, sse } from '../../test/fetch'
+import { type Handler, apiError, callsTo, json, jsonResponse, mockFetch, sse } from '../../test/fetch'
 import {
   AS_MEMBER,
   HOSTILE_NAME,
@@ -12,10 +12,13 @@ import {
   USABLE_DEFAULT_ONLY,
 } from '../../test/fixtures'
 import {
+  APPROVE_RUN,
+  LIST_APPROVAL,
   READ_RUN,
   RUN,
   RUN_STARTED,
   STOP_RUN,
+  TEXT_APPROVAL,
   approvalEvent,
   endedRun,
   reading,
@@ -135,10 +138,147 @@ describe('suivi (FR-15, AC-9, AC-25)', () => {
     expect(labels()[3]).toBe(label)
   })
 
-  it('un flux coupé ou incomplet n’est jamais une fin normale', async () => {
-    const { stream } = await launched()
+  it('un flux fermé avant de nommer l’exécution : rien à relire, l’échec est dit', async () => {
+    show({ screen: 'launch', workflowId: ID }, { [LAUNCH]: sse('') })
+    await userEvent.click(await screen.findByRole('button', { name: /^Lancer/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent("L'exécution a rencontré une erreur.")
+  })
+})
+
+describe('flux coupé (spec 020, FR-22, AC-21)', () => {
+  type Stream = ReturnType<typeof controlledStream>
+  const noRelaunch = () => {
+    expect(screen.queryByRole('button', { name: 'Lancer à nouveau' })).not.toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/relancez/i)
+  }
+
+  it.each([
+    ['coupé', (stream: Stream) => stream.cut()],
+    ['fermé sans fin', (stream: Stream) => stream.end()],
+  ])('flux %s : l’exécution est relue avant toute annonce', async (_, lose) => {
+    let answer: (response: Response) => void = () => {}
+    const { fetch, stream } = await launched({
+      [READ_RUN]: () => new Promise<Response>((resolve) => (answer = resolve)),
+    })
+    lose(stream)
+
+    const checking = await screen.findByText("Vérification de l'exécution…")
+    expect(checking).toHaveFocus()
+    expect(checking).toHaveAttribute('role', 'status')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    noRelaunch()
+
+    answer(jsonResponse(waitingRun()))
+    expect(await screen.findByRole('heading', { name: 'Documents à approuver' })).toHaveFocus()
+    expect(labels()[2]).toBe('attend votre accord')
+    noRelaunch()
+    expect(callsTo(fetch, LAUNCH)).toHaveLength(1)
+  })
+
+  it.each([
+    [endedRun('stopped'), /^L'exécution est arrêtée/],
+    [endedRun('completed'), /déjà terminée/],
+    [endedRun('failed', 'model_unavailable'), /a échoué/],
+  ])('elle est finie ($status) : le dit', async (run, message) => {
+    const { stream } = await launched({ [READ_RUN]: json(run) })
     stream.cut()
-    expect(await screen.findByRole('alert')).toHaveTextContent('Le serveur est injoignable.')
+    expect(await screen.findByText(message)).toHaveFocus()
+    expect(screen.queryByText(/Le serveur est injoignable/)).not.toBeInTheDocument()
+  })
+
+  it('relecture impossible : « Réessayer » relit, sans jamais inviter à relancer', async () => {
+    const unreachable: Handler = () => Promise.reject(new TypeError('network error'))
+    const { fetch, stream } = await launched({
+      [READ_RUN]: [unreachable, apiError(500, 'agent_error'), json(waitingRun())],
+    })
+    stream.cut()
+
+    const lost = await screen.findByText(/^Le serveur est injoignable/)
+    expect(lost).toHaveAttribute('role', 'alert')
+    expect(lost).toHaveFocus()
+    noRelaunch()
+
+    await userEvent.click(button('Réessayer'))
+    await waitFor(() => expect(callsTo(fetch, READ_RUN)).toHaveLength(2))
+    // This code usually says to launch again.
+    expect(await screen.findByRole('alert')).toHaveFocus()
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/injoignable/)
+    noRelaunch()
+
+    await userEvent.click(button('Réessayer'))
+    expect(await screen.findByRole('heading', { name: 'Documents à approuver' })).toHaveFocus()
+    expect(callsTo(fetch, LAUNCH)).toHaveLength(1)
+  })
+
+  it('encore au travail : le dit, et « Réessayer » relit jusqu’à sa fin', async () => {
+    const { fetch, stream } = await launched({
+      [READ_RUN]: [
+        json(endedRun('running')),
+        apiError(500, 'internal_error'),
+        json(endedRun('running')),
+        json(endedRun('stopped')),
+      ],
+    })
+    const said =
+      "La connexion a été coupée et l'exécution n'est pas encore terminée. Réessayez dans un instant."
+    stream.cut()
+
+    const unfinished = await screen.findByText(said)
+    expect(unfinished).toHaveFocus()
+    expect(unfinished).toHaveAttribute('role', 'status')
+    expect(labels()[2]).toBe('en cours')
+    expect(document.body).not.toHaveTextContent(/dans une autre page/)
+    noRelaunch()
+
+    // The cut is still known after a reading that failed.
+    await userEvent.click(button('Réessayer'))
+    expect(await screen.findByRole('alert')).toHaveFocus()
+    await userEvent.click(button('Réessayer'))
+    expect(await screen.findByText(said)).toHaveFocus()
+    noRelaunch()
+    expect(callsTo(fetch, READ_RUN)).toHaveLength(3)
+
+    await userEvent.click(button('Réessayer'))
+    expect(await screen.findByText(/^L'exécution est arrêtée/)).toHaveFocus()
+    expect(callsTo(fetch, LAUNCH)).toHaveLength(1)
+  })
+
+  it('après un accord : relue aussi, même coupée avant le premier événement', async () => {
+    const approved = controlledStream()
+    let answer: (response: Response) => void = () => {}
+    const { fetch } = reopened(waitingRun(), {
+      [READ_RUN]: [
+        json(waitingRun()),
+        () => new Promise<Response>((resolve) => (answer = resolve)),
+      ],
+      [APPROVE_RUN]: approved.handler,
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Approuver' }))
+    approved.cut()
+    expect(await screen.findByText("Vérification de l'exécution…")).toHaveFocus()
+    answer(jsonResponse(waitingRun(TEXT_APPROVAL)))
+    expect(await screen.findByRole('heading', { name: 'Texte à approuver' })).toHaveFocus()
+    noRelaunch()
+    expect(callsTo(fetch, APPROVE_RUN)).toHaveLength(1)
+  })
+
+  it.each([
+    [{ ...LIST_APPROVAL, documents: [] }, 'Documents à approuver', /La liste ne peut pas être/],
+    [{ ...TEXT_APPROVAL, text: null, citations: [] }, 'Texte à approuver', /Le texte ne peut pas être/],
+  ])('une validation reçue sans contenu ($kind) reste une validation', async (empty, title, said) => {
+    const { fetch, stream } = await launched({
+      [READ_RUN]: json(waitingRun(empty.kind === 'text' ? TEXT_APPROVAL : LIST_APPROVAL)),
+    })
+    act(() => stream.push(approvalEvent(empty)))
+    expect(await screen.findByRole('heading', { name: title })).toHaveFocus()
+    expect(screen.getByText(said)).toHaveAttribute('role', 'status')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approuver' })).not.toBeInTheDocument()
+    noRelaunch()
+
+    await userEvent.click(button('Réessayer'))
+    expect(await screen.findByRole('button', { name: 'Approuver' })).toBeInTheDocument()
+    expect(callsTo(fetch, LAUNCH)).toHaveLength(1)
   })
 })
 
@@ -202,6 +342,15 @@ describe('retour sur une attente (FR-18, AC-11)', () => {
     })
     await userEvent.click(await screen.findByRole('button', { name: 'Réessayer' }))
     expect(await screen.findByRole('heading', { name: 'Documents à approuver' })).toBeInTheDocument()
+  })
+
+  it('au travail après une relecture : c’est une autre page, pas une coupure', async () => {
+    reopened(waitingRun(), {
+      [READ_RUN]: [apiError(500, 'internal_error'), json(endedRun('running'))],
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Réessayer' }))
+    expect(await screen.findByText(/dans une autre page/)).toHaveFocus()
+    expect(screen.queryByText(/connexion a été coupée/)).not.toBeInTheDocument()
   })
 
   it('d’une autre personne ou inexistante : même réponse', async () => {

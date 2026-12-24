@@ -77,7 +77,7 @@ N/A : même graphe, mêmes blocs, mêmes prompts, aucun appel de plus.
 ### Validation enregistrée mais illisible (FR-22)
 
 - **Serveur** : une fois l'attente écrite, plus aucune erreur ne peut suivre. Si `shown_run` échoue, l'événement `approval` part sans liste ni texte, et la panne va au journal technique. L'écran sait déjà dire « ne peut pas être montré pour le moment » et « Réessayer ».
-- **Interface** : si le flux se coupe et que l'exécution est connue, l'écran la relit (`GET /workflow-runs/{id}`) avant d'annoncer quoi que ce soit. Relecture impossible : « Réessayer », jamais « Relancez ».
+- **Interface** : si le flux se coupe et que l'exécution est connue, l'écran la relit (`GET /workflow-runs/{id}`) avant d'annoncer quoi que ce soit. Relecture impossible : « Réessayer », jamais « Relancez ». Encore au travail : « La connexion a été coupée et l'exécution n'est pas encore terminée. Réessayez dans un instant. », sans proposer de relancer (précisé en T005).
 
 ## Droits
 

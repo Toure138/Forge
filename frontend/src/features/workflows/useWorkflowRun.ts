@@ -23,9 +23,15 @@ import { codeOf } from '../agents/useConfiguredAgents'
 export type RunEnd = 'refused' | 'stopped' | 'expired' | 'interrupted' | 'done' | 'elsewhere'
 
 export type WorkflowRunState =
-  /** A run that waits is being read again. */
-  | { status: 'opening' }
-  | { status: 'unreachable'; code: string }
+  /**
+   * The run is being read. `again`: it was on the screen, where it was cut or unreadable. `cut`: its
+   * stream was lost here, not only its reading.
+   */
+  | { status: 'opening'; again: boolean; cut: boolean }
+  /** It could not be read: nothing is known of it, so nothing tells to launch it again. */
+  | { status: 'unreachable'; code: string; cut: boolean }
+  /** Its stream was lost here, and the server has not ended it yet: it is read again on demand. */
+  | { status: 'unfinished' }
   | { status: 'working'; progress: WorkflowProgress | null; stopping: boolean }
   /**
    * The stream is over: the page may be closed. `refusal`: why the last answer was refused, the run
@@ -107,19 +113,24 @@ function next(run: FollowedRun, ev: WorkflowEvent): FollowedRun {
 
 /** The run as the server tells it: it may no longer wait since the list was read. */
 function opened(run: FollowedRun, read: WorkflowRun): FollowedRun {
-  return { ...run, steps: read.steps, at: read.step_index, state: stateOf(read) }
+  const { state } = run
+  const cut = (state.status === 'opening' || state.status === 'unreachable') && state.cut
+  return { ...run, steps: read.steps, at: read.step_index, state: stateOf(read, cut) }
 }
 
-function stateOf({ status, approval, ended_reason, step_index }: WorkflowRun): WorkflowRunState {
+function stateOf(
+  { status, approval, ended_reason, step_index }: WorkflowRun,
+  cut: boolean,
+): WorkflowRunState {
   switch (status) {
     case 'waiting':
       return approval === null
-        ? { status: 'unreachable', code: 'unknown' }
+        ? { status: 'unreachable', code: 'unknown', cut }
         : { status: 'waiting', approval, busy: null, refusal: null }
     case 'failed':
       return { status: 'failed', code: ended_reason ?? 'agent_error', stepIndex: step_index }
     case 'running':
-      return { status: 'over', how: 'elsewhere' }
+      return cut ? { status: 'unfinished' } : { status: 'over', how: 'elsewhere' }
     case 'completed':
     case 'empty':
       return { status: 'over', how: 'done' }
@@ -134,8 +145,9 @@ function stateOf({ status, approval, ended_reason, step_index }: WorkflowRun): W
 /**
  * One run of a workflow (spec 018, FR-15 to FR-18): from its launch, or from the moment when it is
  * opened again (`toOpen`), to its end. The server alone decides: what is kept here is only what is
- * shown. A stream that ends without a wait, a result nor an error has failed. Unmounting closes the
- * stream, which stops the run on the server; a run that waits is kept by it.
+ * shown. A stream that ends without a wait, a result nor an error says nothing of the run: it is
+ * read again before anything is told, since launching twice is paying twice (spec 020, FR-22).
+ * Unmounting closes the stream, which stops the run on the server; a run that waits is kept by it.
  */
 export function useWorkflowRun(orgId: string, toOpen: RunToOpen | null) {
   const [run, setRun] = useState<FollowedRun | null>(() =>
@@ -146,7 +158,7 @@ export function useWorkflowRun(orgId: string, toOpen: RunToOpen | null) {
           runId: toOpen.runId,
           steps: [],
           at: 0,
-          state: { status: 'opening' },
+          state: { status: 'opening', again: false, cut: false },
         },
   )
   /** What is shown, for what is decided between two renderings: an answer is given once. */
@@ -164,14 +176,15 @@ export function useWorkflowRun(orgId: string, toOpen: RunToOpen | null) {
     (asked: FollowedRun, error: unknown) => {
       if (latest.current !== asked) return
       const code = codeOf(error)
+      // `agent_error` would tell to launch again: this run was not touched.
+      const refusal = code === 'agent_error' ? 'unknown' : code
       if (NO_LONGER_WAITS.has(code)) {
         show({ ...asked, state: { status: 'failed', code, stepIndex: null } })
       } else if (asked.state.status === 'waiting') {
-        // `agent_error` would tell to launch again: this run was not touched.
-        const refusal = code === 'agent_error' ? 'unknown' : code
         show({ ...asked, state: { ...asked.state, busy: null, refusal } })
       } else {
-        show({ ...asked, state: { status: 'unreachable', code } })
+        const cut = asked.state.status === 'opening' && asked.state.cut
+        show({ ...asked, state: { status: 'unreachable', code: refusal, cut } })
       }
     },
     [show],
@@ -194,6 +207,15 @@ export function useWorkflowRun(orgId: string, toOpen: RunToOpen | null) {
     if (latest.current?.state.status === 'opening') void read(latest.current)
   }, [read])
 
+  const readAgain = useCallback(
+    (shown: FollowedRun, cut: boolean) => {
+      const asked: FollowedRun = { ...shown, state: { status: 'opening', again: true, cut } }
+      show(asked)
+      void read(asked)
+    },
+    [read, show],
+  )
+
   /**
    * Follows a stream to its end. Resolves once it is open; before, throws the refusal of the
    * server, which changed nothing.
@@ -211,9 +233,12 @@ export function useWorkflowRun(orgId: string, toOpen: RunToOpen | null) {
         over = changed.state.status !== 'working'
         if (isShown()) show(changed)
       }
-      const fail = (code: 'agent_error' | 'network_error') => {
-        const state: WorkflowRunState = { status: 'failed', code, stepIndex: null }
-        if (isShown()) show({ ...(latest.current ?? from), state })
+      /** The stream was lost. Only a run that it did not name has failed, for what is known here. */
+      const lose = (code: 'agent_error' | 'network_error') => {
+        if (!isShown()) return
+        const shown = latest.current ?? from
+        if (shown.runId !== null) return readAgain(shown, true)
+        show({ ...shown, state: { status: 'failed', code, stepIndex: null } })
       }
       const events = open(abort.signal)
       const rest = async () => {
@@ -222,23 +247,23 @@ export function useWorkflowRun(orgId: string, toOpen: RunToOpen | null) {
           receive(latest.current ?? from, ev)
           if (over) return
         }
-        fail('agent_error')
+        lose('agent_error')
       }
 
       try {
         const first = await events.next()
-        if (first.done === true) return fail('agent_error')
+        if (first.done === true) return lose('agent_error')
         receive(from, first.value)
       } catch (error) {
         if (error instanceof ApiError) {
           if (stream.current === abort) stream.current = null
           throw error
         }
-        return fail('network_error')
+        return lose('network_error')
       }
-      if (!over) rest().catch(() => fail('network_error'))
+      if (!over) rest().catch(() => lose('network_error'))
     },
-    [show],
+    [readAgain, show],
   )
 
   const launch = useCallback(
@@ -293,18 +318,14 @@ export function useWorkflowRun(orgId: string, toOpen: RunToOpen | null) {
     }
   }, [orgId, refused, show, take])
 
-  /** What waits could not be shown, or the run could not be read. */
+  /** What waits could not be shown, the run could not be read, or it was cut and is not over. */
   const retry = useCallback(() => {
     const shown = latest.current
-    if (shown?.state.status === 'unreachable') {
-      const asked: FollowedRun = { ...shown, state: { status: 'opening' } }
-      show(asked)
-      void read(asked)
-      return
-    }
+    if (shown?.state.status === 'unreachable') return readAgain(shown, shown.state.cut)
+    if (shown?.state.status === 'unfinished') return readAgain(shown, true)
     const asked = take('reading')
     if (asked !== null) void read(asked)
-  }, [read, show, take])
+  }, [read, readAgain, take])
 
   /**
    * The route first: it stops the run even if the closing of the stream is not passed on by a
