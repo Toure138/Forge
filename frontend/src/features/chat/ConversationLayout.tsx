@@ -4,7 +4,6 @@ import {
   ANSWER_CUT,
   OUTCOME_MESSAGES,
   STOPPED_BY_LIMIT,
-  messageFor,
   partialAccessMessage,
 } from '../../lib/errors'
 import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
@@ -12,6 +11,7 @@ import { Icon } from '../layout/Icon'
 import { AnswerText } from './AnswerText'
 import { VerifiedCitations } from './Citations'
 import { ConversationFrame, type FrameProps, RequestTitle } from './ConversationFrame'
+import { useRefusalMessage } from './refusal'
 import type { AnswerNotice, ChatMessage, RagAnswer, useChat } from './useChat'
 import { OpenedAnswerContext, useCitationViewer } from './useCitationViewer'
 import { useFollowEnd } from './useFollowEnd'
@@ -37,6 +37,7 @@ export function ConversationLayout({
   ...frame
 }: LayoutProps) {
   const { messages, isStreaming, error, model } = chat
+  const refusalMessage = useRefusalMessage()
   const thread = useFollowEnd(messages, error)
   const [answerId, setAnswerId] = useState<string | null>(null)
   const openedAnswer = useMemo(() => ({ answerId, setAnswerId }), [answerId])
@@ -65,8 +66,7 @@ export function ConversationLayout({
       </OpenedAnswerContext>
       {error !== null && (
         <p role="alert" className="text-danger">
-          {describeError?.(error.code) ??
-            messageFor(error.code, { model: model?.display_name, spending: error.spending })}
+          {describeError?.(error.code) ?? refusalMessage(error, model?.display_name)}
         </p>
       )}
     </ConversationFrame>
@@ -137,11 +137,12 @@ const MENTION = 'mt-3 text-[0.9375rem] leading-normal text-pretty text-warn'
 
 /** Spec 013, FR-12, FR-13: under the text already written, which stays. */
 function EndNotice({ notice }: { notice: AnswerNotice }) {
+  const refusalMessage = useRefusalMessage()
   if (notice.code === 'answer_truncated') return <AnswerCut />
   return (
     <div role="status" className={MENTION}>
       <p className="font-semibold">{STOPPED_BY_LIMIT}</p>
-      <p>{messageFor(notice.code, { spending: notice.spending })}</p>
+      <p>{refusalMessage(notice)}</p>
     </div>
   )
 }

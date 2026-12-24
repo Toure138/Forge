@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 import pytest
+from langchain_core.language_models.chat_models import generate_from_stream
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 
@@ -262,6 +263,84 @@ def test_assistant_stops_between_calls_and_goes_on(
     calls = {call["id"] for m in given if isinstance(m, AIMessage) for call in m.tool_calls}
     results = {m.tool_call_id for m in given if isinstance(m, ToolMessage)}
     assert len(calls) == 2 and calls == results  # what a provider requires
+
+
+class TwoSubAgents(FakeEntryModel):
+    """Writes, then delegates two tasks at once. The sub-agent that is paid answers only after the
+    other one was refused, and long after: whatever would cut it has the time to do so."""
+
+    refused: asyncio.Event
+
+    async def _astream(
+        self, messages: list[BaseMessage], *args: Any, **kwargs: Any
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        if "You research one question" in str(messages[0].content):
+            await asyncio.wait_for(self.refused.wait(), WAIT_SECONDS)
+            await asyncio.sleep(0.3)
+        async for chunk in super()._astream(messages, *args, **kwargs):
+            yield chunk
+
+    async def _agenerate(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> Any:
+        chunks = [chunk async for chunk in self._astream(messages, *args, **kwargs)]
+        return generate_from_stream(iter(chunks))
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("goes_on", [False, True], ids=["it is over", "it wants another call"])
+def test_refusal_lets_the_other_sub_agent_finish_its_call(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, mode: str, goes_on: bool
+) -> None:
+    """AC-9 (FR-12): two sub-agents call at the same time, with enough for one: the call that left
+    ends and counts for its real cost; then `assistant` stops, even though what that call gave back
+    would pay for another one. What is written stays, and the conversation goes on."""
+    world, refused = desk.world, asyncio.Event()
+    reserve = spending.reserve
+
+    async def told(*args: Any, **kwargs: Any) -> None:
+        try:
+            await reserve(*args, **kwargs)
+        except spending.SpendingRefused:
+            refused.set()
+            raise
+
+    monkeypatch.setattr(spending, "reserve", told)
+    both = delegation("Je délègue.")
+    both.tool_calls += delegation("").tool_calls
+    script = Script(both, "La suite.")
+    listing = AIMessage("", tool_calls=[{"name": "ls", "args": {"path": "/"}, "id": "l1"}])
+
+    def answer(messages: list[BaseMessage]) -> Reply:
+        reply = script(messages)
+        return listing if goes_on and script.steps[-1] == "sub-agent" else reply
+
+    model = TwoSubAgents(model_id=GEMINI, messages=iter(()), refused=refused)
+    model._compute, model._usage = answer, USAGE
+    eve = world.client_as(desk.person, world.acme, models=lambda _entry: model)  # type: ignore[arg-type]
+    world.set_spending_limits(world.acme, member=60_000)
+
+    response = desk.ask(eve, "assistant", mode)
+
+    assert refused.is_set() and script.steps == ["answer", "sub-agent"]
+    if mode == "invoke":
+        body = response.json()
+        assert (body["output"], body["incomplete"]) == ("Je délègue.", "spending_limit")
+    else:
+        events = sse_events(response.text)
+        assert streamed_text(events) == "Je délègue."
+        told_limit = {
+            "code": "spending_limit_reached",
+            "spending": desk.refusal("person")["spending"],
+        }
+        assert events[-2:] == [("notice", told_limit), ("done", {})]
+    assert [spent for _, spent in desk.reservations()] == [COST, COST]
+    assert desk.used == {desk.person.id: 2 * COST}
+    details = desk.last_run()["details"]
+    assert (details["result"], details["cost_micros"]) == ("stopped", 2 * COST)
+
+    thread = thread_of(response, mode)
+    resumed = desk.ask(eve, "assistant", "invoke", "Continue", **thread)
+    assert (resumed.status_code, resumed.json()["output"]) == (200, "La suite."), resumed.text
+    assert resumed.json()["incomplete"] is None
 
 
 def test_account_lost_on_the_way_is_an_error(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

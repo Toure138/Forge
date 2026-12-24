@@ -332,6 +332,57 @@ async def test_every_agent_logs_its_cost(kb_world: World, agent: str, case: str)
         assert all("spending_limit" not in entry for entry in entries)
 
 
+@pytest.mark.parametrize("agent", ["rag", "configured", "assistant", "analyst"])
+async def test_page_closed_before_the_first_call_is_logged(kb_world: World, agent: str) -> None:
+    """FR-22, AC-19 (spec 013): the conversation exists, but the person was gone before the first
+    event: one entry all the same, with the fields of a page closed during a call. What was set
+    aside for the first call is given back before it is written: it tells the real cost, 0."""
+    from tests.api.analyst import Page
+    from tests.api.spending import GEMINI, Desk
+    from tests.api.test_spending_runs import ClosedPage
+
+    world, desk = kb_world, Desk(kb_world)
+    world.indexed_document(world.contrats, ["Le préavis est de trois mois."])
+    model = ClosedPage(model_id=GEMINI, messages=iter(()), entered=threading.Event())
+    app = create_test_app(
+        world.clock, world.fake_google, models=lambda _entry: model, embedder=world.embedder
+    )
+
+    def gone(message: dict[str, Any]) -> None:
+        raise OSError("the client went away")
+
+    async def closed(**options: Any) -> dict[str, Any]:
+        """The only entry that the page leaves."""
+        before = len(usage(world, world.acme))
+        path = desk.path(agent, "stream")
+        page = Page(app, world, path, desk.body(agent), person=desk.person, **options)
+        if options:
+            with pytest.raises(BaseException):  # noqa: B017 - whatever the server makes of it
+                await page.read()
+        else:
+            reading = asyncio.create_task(page.read())
+            assert await asyncio.to_thread(model.entered.wait, WAIT_SECONDS)
+            page.closed.set()
+            await reading
+        (entry,) = usage(world, world.acme)[before:]
+        assert (entry["outcome"], entry["actor_user_id"]) == ("error", desk.person.id)
+        return dict(entry["details"])
+
+    async with app.router.lifespan_context(app):
+        never_started = await closed(on_message=gone)
+        assert not model.entered.is_set() and desk.used == {desk.person.id: 0}
+        during_a_call = await closed()
+
+    assert never_started["cost_micros"] == 0 < during_a_call["cost_micros"]
+    unknown = {"cost_micros"}
+    if agent == "analyst":  # it also counts the call that was cut, whose tokens nobody knows
+        unknown |= {"model_calls", "input_tokens", "output_tokens"}
+    assert never_started.keys() == during_a_call.keys()
+    for key in never_started.keys() - unknown:
+        assert never_started[key] == during_a_call[key], key
+    assert (never_started["result"], never_started["model_calls"]) == ("interrupted", 0)
+
+
 def test_rag_and_search_usage_count_drive_checks(drive_world: World) -> None:
     """AC-60, FR-57: a RAG run and a direct search of Eve, which gave Drive passages and left Drive
     documents out (one by the filter of the SQL, one by Google): each entry holds, for the operator

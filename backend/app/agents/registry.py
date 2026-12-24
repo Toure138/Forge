@@ -56,6 +56,9 @@ class AgentSpec:
     requires_known_price: bool = False
     # Spec 013: how many times its model asks a busy provider again (0: the agent does it itself).
     retries: int = len(RETRY_PAUSES)
+    # Spec 013: whether it calls its model several times at once (sub-agents). A spending limit
+    # then ends the run once the calls under way are over (`RunAccount`, `parallel`).
+    parallel_calls: bool = False
     # Spec 012: a run only prepares a plan, that the person then approves (`api/analysis_runs.py`):
     # there is no full answer to give at once (`invoke`).
     requires_approval: bool = False
@@ -74,6 +77,7 @@ AGENTS: dict[str, AgentSpec] = {
         uses_knowledge_bases=False,
         persistence="checkpointer",
         max_output_tokens=OUTPUT_TOKENS,
+        parallel_calls=True,
     ),
     rag.NAME: AgentSpec(
         rag.NAME,

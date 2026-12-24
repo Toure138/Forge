@@ -26,6 +26,7 @@ import {
   KB_RH,
   MY_LIMIT_REACHED,
   OPUS_MODEL,
+  OWNER_PERMISSIONS,
   QWEN_MODEL,
   USABLE_DEFAULT_ONLY,
   refusedByLimit,
@@ -1302,6 +1303,42 @@ describe('ChatPanel — limites de dépense (spec 013)', () => {
     // Only the limit has something more to say: when it starts again, and whom to ask.
     expect(screen.queryAllByText(MY_LIMIT)).toHaveLength(notice.code === 'answer_truncated' ? 0 : 1)
     expect(field()).toHaveValue('')
+  })
+
+  it.each<[string, Permission[], string]>([
+    [
+      'avec spending:manage',
+      [...MEMBER, 'spending:manage'],
+      "Vous pouvez changer cette limite dans l'onglet « Dépenses ».",
+    ],
+    [
+      'sans elle, même avec toutes les autres',
+      OWNER_PERMISSIONS.filter((p) => p !== 'spending:manage'),
+      'Contactez un administrateur.',
+    ],
+  ])('quoi faire, avant la réponse et en route : %s', async (_, permissions, advice) => {
+    chatBackend({
+      'GET /api/configured-agents': json([]),
+      [STREAM]: [
+        sse(
+          metadata() +
+            ev('token', { text: 'Voici le début' }) +
+            ev('notice', { code: 'spending_limit_reached', spending: MY_LIMIT_REACHED }) +
+            DONE,
+        ),
+        refusedByLimit(),
+      ],
+    })
+    render(<ChatPanel orgId={ORG} permissions={permissions} />)
+    await screen.findByRole('combobox', { name: 'Agent' })
+    await send('Salut')
+    const stopped = (await screen.findByText(STOPPED_BY_LIMIT)).closest('[role="status"]')
+    expect(stopped).toHaveTextContent(`se renouvelle le 1er février. ${advice}`)
+
+    await send('Et ensuite ?')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `se renouvelle le 1er février. ${advice}`,
+    )
   })
 
   it.each([

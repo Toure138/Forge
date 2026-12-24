@@ -1,7 +1,12 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { type CatalogModel, type UsableModels, setCsrfToken } from '../../lib/api'
+import {
+  type CatalogModel,
+  type Permission,
+  type UsableModels,
+  setCsrfToken,
+} from '../../lib/api'
 import {
   DRIVE_MAY_BE_MISSING,
   NO_MATCHING_DOCUMENT,
@@ -64,7 +69,10 @@ const USABLE: UsableModels = {
 const REQUEST = 'Compare les préavis'
 
 /** Carole's chat, open on the Analyst with « Contrats » chosen. */
-async function open(routes: Record<string, Handler | Handler[]>) {
+async function open(
+  routes: Record<string, Handler | Handler[]>,
+  permissions: Permission[] = MEMBER_PERMISSIONS,
+) {
   const spy = mockFetch({
     'GET /api/configured-agents': json([]),
     'GET /api/agents': json([
@@ -77,7 +85,7 @@ async function open(routes: Record<string, Handler | Handler[]>) {
     [MODELS]: json(USABLE),
     ...routes,
   })
-  const view = render(<ChatPanel orgId={ORG} permissions={MEMBER_PERMISSIONS} />)
+  const view = render(<ChatPanel orgId={ORG} permissions={permissions} />)
   await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'Analyste')
   await userEvent.click(await screen.findByRole('checkbox', { name: /^Contrats/ }))
   await screen.findByText(GEMINI.display_name)
@@ -385,6 +393,35 @@ describe('Analyste : limites de dépense (spec 013)', () => {
       { document_ids: [NORD.document_id] },
       { document_ids: [NORD.document_id] },
     ])
+  })
+
+  it("avec spending:manage : quoi faire, à la demande, à la préparation et à l'accord", async () => {
+    const failed = { code: 'spending_limit_reached', message: 'Raw.', spending: MY_LIMIT_REACHED }
+    const platform = { ...MY_LIMIT_REACHED, limit: 'platform', needed_usd: 1.7134 } as const
+    await open(
+      {
+        [PREPARE]: [
+          refusedByLimit(),
+          sse(METADATA + ev('error', failed) + ev('done')),
+          planned(SMALL_PLAN),
+        ],
+        [APPROVE]: refusedByLimit(platform),
+      },
+      [...MEMBER_PERMISSIONS, 'spending:manage'],
+    )
+    const mine = /1er février\. Vous pouvez changer cette limite dans l'onglet « Dépenses »\.$/
+    const sendAgain = () => userEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
+    await send()
+    expect(await screen.findByRole('alert')).toHaveTextContent(mine)
+    await sendAgain()
+    // The request stays in the thread this time: its preparation started.
+    expect(await screen.findByRole('heading', { name: REQUEST })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(mine))
+    await sendAgain()
+    await userEvent.click(await approveButton())
+    expect(await within(plan() as HTMLElement).findByRole('alert')).toHaveTextContent(
+      /1er février\. Contactez l'exploitant de la plateforme\.$/,
+    )
   })
 
   it('première demande refusée : la demande revient dans le champ, sans plan', async () => {

@@ -15,7 +15,7 @@ src/
 ├── lib/api.ts                    client typé du backend (miroir exact de backend/app/schemas) : request() (JSON, corps brut,
 │                                 en-têtes, paramètre répété), ApiError (existingDocument pour duplicate_content),
 │                                 setCsrfToken(), setOnUnauthenticated(), une fonction par endpoint, StreamEvent validé
-├── lib/errors.ts                 messageFor(code, { model, existingDocument }) / errorMessage(err, …) : messages français par
+├── lib/errors.ts                 messageFor(code, { model, existingDocument, spending, canManageSpending… }) / errorMessage(err, …) : messages français par
 │                                 code ; PROCESSING_ERROR_MESSAGES, OUTCOME_MESSAGES, CITATION_STATUS_MESSAGES,
 │                                 partialAccessMessage (spec 004)
 ├── lib/models.ts                 libellés des fournisseurs, capacités, états et destinations (Record exhaustifs), formatCost,

@@ -36,6 +36,6 @@ Le contrôle doit aussi être exact quand plusieurs demandes arrivent ensemble, 
 
 - La liste blanche des fonctions `SECURITY DEFINER` passe de six à sept. Pour la première fois, l'une d'elles **écrit** pour le compte de l'API ; elle n'écrit qu'un nombre.
 - Le rôle est créé par le script déjà rejoué par `dev.ps1` et `check.ps1`. En production, il devra être créé avant la migration `0012`.
-- Les réservations de toute la plateforme passent une par une, pendant quelques millisecondes. Si ce point devient lent, on pourra réserver par tranches ; ce n'est pas nécessaire pour un plafond de 200 $ par mois.
+- Les réservations de toute la plateforme passent une par une : environ 18 ms chacune, 190 ms quand dix arrivent ensemble (médianes mesurées le 2026-12-24 sur un poste chargé ; à mesurer de nouveau en production). Si ce point devient lent, on pourra réserver par tranches ; ce n'est pas nécessaire pour un plafond de 200 $ par mois.
 - Le plafond est donné par l'API à chaque appel, car il vient de la configuration. Un attaquant capable d'exécuter du SQL libre avec `forge_app` pourrait donc le contourner, ou deviner le total par essais. Ce cas est hors du modèle de menace de l'ADR-0003 : il pourrait déjà choisir l'organisation active.
 - Un refus dû à la plateforme apprend que son total est épuisé, sans montant. L'utilisateur l'a accepté (Q8).

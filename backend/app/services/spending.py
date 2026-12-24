@@ -14,6 +14,7 @@ counted, and an account that cannot be read allows nothing: `SpendingUnavailable
 limit reached (`SpendingRefused`).
 """
 
+import asyncio
 import logging
 from collections.abc import Iterator
 from contextlib import AbstractAsyncContextManager, contextmanager
@@ -30,6 +31,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.auth.dependencies import Principal
+from app.core.aio import whatever_happens
 from app.core.authz import Role, spending_limit_for
 from app.core.clock import Clock
 from app.core.config import Settings
@@ -331,7 +333,13 @@ class _RunCosts:
 
 class RunAccount(_RunCosts):
     """The ordinary account: each call sets its own cost aside, for `principal` in the
-    organization, in a short transaction of its own. No connection is held in between."""
+    organization, in a short transaction of its own. No connection is held in between.
+
+    `parallel`: several calls may be under way at once, and a limit reached ends the run (the
+    sub-agents of `assistant`). After the first refusal no call is accepted any more, and each one
+    is told so only when none is under way: raised at once, it would cut the others, paid in full
+    for nothing (FR-12). A refused call is not under way, so two of them never wait for each other,
+    and a cancellation ends the wait."""
 
     def __init__(
         self,
@@ -342,6 +350,7 @@ class RunAccount(_RunCosts):
         caps: Caps,
         clock: Clock,
         opening: Opening | None = None,
+        parallel: bool = False,
     ) -> None:
         super().__init__()
         self._engine, self._principal, self._organization_id = engine, principal, organization_id
@@ -349,26 +358,73 @@ class RunAccount(_RunCosts):
         self._opening = opening  # None as soon as it is used or given back
         if opening is not None:
             self._counted[opening.reservation_id] = opening.amount_micros
+        self._parallel = parallel
+        self._refused: SpendingRefused | None = None  # with `parallel`: the end of the run
+        # The calls that ask for their reservation (an id of their own), then have it (its id).
+        self._under_way: set[UUID] = set()
+        self._none_under_way = asyncio.Event()
 
     async def reserve(self, amount_micros: int, *, answer: bool) -> UUID:
+        if self._refused is None:
+            asking = uuid4()
+            self._under_way.add(asking)
+            self._none_under_way.clear()
+            try:
+                reservation_id = await self._set_aside(amount_micros, answer=answer)
+                self._under_way.add(reservation_id)
+                return reservation_id
+            except SpendingRefused as refused:
+                if not self._parallel:
+                    raise
+                self._refused = refused
+            finally:
+                self._over(asking)
+        await self._none_under_way.wait()
+        raise self._refused
+
+    def _over(self, call: UUID) -> None:
+        self._under_way.discard(call)
+        if not self._under_way:
+            self._none_under_way.set()
+
+    async def _set_aside(self, amount_micros: int, *, answer: bool) -> UUID:
+        """The reservation of one call. A run cancelled meanwhile leaves none behind: what is
+        written is written to its end, then given back, since the call does not leave."""
         opening = self._opening
         if opening is not None and (answer or not opening.answer):
             self._opening = None  # before any wait: two calls at the same time never share it
             if amount_micros <= opening.amount_micros:
                 return opening.reservation_id
-            await self.settle(opening.reservation_id, 0)
+            await whatever_happens(self.settle(opening.reservation_id, 0))
         reservation_id = uuid4()
-        with _unavailable_on_error():
-            async with self._transaction() as db:
-                await reserve(
-                    db,
-                    reservation_id,
-                    amount_micros,
-                    caps=self._caps,
-                    now=self._clock.now(),
-                    lifetime=CALL_LIFETIME,
-                )
-        self._counted[reservation_id] = amount_micros
+        failure: SpendingError | None = None
+
+        async def write() -> None:
+            nonlocal failure
+            try:
+                with _unavailable_on_error():
+                    async with self._transaction() as db:
+                        await reserve(
+                            db,
+                            reservation_id,
+                            amount_micros,
+                            caps=self._caps,
+                            now=self._clock.now(),
+                            lifetime=CALL_LIFETIME,
+                        )
+            except SpendingError as error:
+                failure = error  # raised below, if the run is still there to read it
+            else:
+                self._counted[reservation_id] = amount_micros
+
+        try:
+            await whatever_happens(write())
+        except asyncio.CancelledError:
+            if reservation_id in self._counted:
+                await whatever_happens(self.settle(reservation_id, 0))
+            raise
+        if failure is not None:
+            raise failure
         return reservation_id
 
     async def settle(self, reservation_id: UUID, spent_micros: int | None) -> None:
@@ -382,6 +438,8 @@ class RunAccount(_RunCosts):
             _not_settled(self._organization_id, self._principal.user_id, reservation_id)
         else:
             self._counted[reservation_id] = spent
+        finally:
+            self._over(reservation_id)
 
     async def close(self) -> None:
         """The end of the run, whatever it was: an opening that paid for nothing is given back."""

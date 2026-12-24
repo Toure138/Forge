@@ -411,6 +411,29 @@ describe('limites de dépense (spec 013)', () => {
     )
   })
 
+  it.each([
+    ['person', "Vous pouvez changer cette limite dans l'onglet « Dépenses »", 'commencer'],
+    ['organization', "Vous pouvez changer cette limite dans l'onglet « Dépenses »", 'commencer'],
+    ['platform', "Contactez l'exploitant de la plateforme", 'commencez'],
+  ] as const)('avec spending:manage, le conseil suit la limite [%s]', (limit, advice, start) => {
+    const said = (canManageSpending?: boolean, changes: Partial<SpendingRefusal> = {}) =>
+      messageFor('spending_limit_reached', {
+        spending: spending({ limit, ...changes }),
+        canManageSpending,
+      }).replace(/\s/g, ' ')
+    const tail = (text: string) => text.split('se renouvelle le 1er février. ')[1]
+
+    for (const changes of [{}, { needed_usd: 1.7 }]) {
+      expect(tail(said(true, changes))).toBe(`${advice}.`)
+      expect(tail(said(true, { ...changes, free_model_available: true }))).toBe(
+        `${advice}, ou ${start} une conversation avec un modèle gratuit.`,
+      )
+    }
+    // Without the permission, or when it is unknown: the advice for everyone.
+    expect(tail(said(false))).toBe('Contactez un administrateur.')
+    expect(said(undefined)).toBe(said(false))
+  })
+
   it('sans détails lisibles, ou au-dessus du plafond : un message propre', () => {
     for (const code of ['spending_limit_reached', 'limit_above_platform_cap']) {
       expectHumanMessage(messageFor(code))

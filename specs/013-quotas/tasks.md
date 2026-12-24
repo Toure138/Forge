@@ -351,3 +351,23 @@ Notes d'implémentation, écarts au plan, gardes vues rouges, avec la date.
 - Les 87 tests et fichiers de tests nommés ici existent.
 - Durée d'une réservation, 100 à chaque fois, trois personnes de deux organisations, poste chargé (0,5 Gio libre) : une à la fois, 18 ms en médiane et 31 ms au plus ; cinq à la fois, 51 ms et 144 ms ; dix à la fois, 190 ms et 379 ms. L'attente maximale permise est de 5 s. Mesure par un test temporaire, non gardé.
 - C'est plus que les « quelques millisecondes » supposées au plan, attente du verrou et connexion comprises. Sans effet visible à côté de la durée d'une réponse ; à mesurer de nouveau sur la machine de production.
+
+**Corrections de la revue, interface et documentation (2026-12-24)**
+
+- **Problème 1** : le conseil d'un refus dépend de `spending:manage`, jamais d'un rôle. Avec elle : « Vous pouvez changer cette limite dans l'onglet « Dépenses ». », ou « Contactez l'exploitant de la plateforme. » pour la limite de la plateforme. Sans elle, ou si elle est inconnue : textes inchangés. Garde vue rouge, puis restaurée : permission ignorée.
+- **Problème 7** : « Chargement… » en `role="status"` ; durées mesurées dans l'ADR-0015 et `plan.md`.
+- Limite restante : si la limite de l'organisation est déjà au plafond de l'exploitant, l'écran propose de la changer, mais une hausse est refusée ; l'onglet « Dépenses » l'explique.
+
+**Corrections de la revue, backend (2026-12-24)**
+
+- **Problèmes 2 et 4** : l'entrée `agent.run` d'un flux s'écrit à un seul endroit, la fin de `RunStream`, et plus dans le `finally` du générateur. Un flux jamais commencé laisse donc une entrée `interrupted` à 0, avec les mêmes champs, et jamais deux. L'Analyste le faisait déjà. Le même test prouve la fermeture du compte dans `_record_run`.
+- **Problème 3** : `AgentSpec.parallel_calls`, vrai pour `assistant` seulement. Après un premier refus, le compte n'accepte plus aucun appel et ne dit le refus que lorsque plus aucun appel n'est en route. Un appel refusé n'est pas « en route », donc deux refus ne s'attendent jamais. Une page fermée annule l'attente.
+- **Défaut trouvé par ce test** : LangGraph peut couper l'écriture d'un second sous-agent, ce qui ferme la connexion du checkpointer ; `invoke` répondait alors 500 au lieu du texte déjà écrit. Il le relit maintenant sur une autre connexion.
+- **Problème 5** : pendant l'analyse, `Meter` lit la dépense dans le compte prépayé au lieu de la recalculer. Il s'arrête donc toujours le premier, en gardant de quoi rédiger. `agent_error` vu de bout en bout avant la correction.
+- **Problème 6** : l'écriture d'une réserve va à son terme même si la page se ferme, puis la réserve est rendue. Même protection pour une enveloppe trop petite.
+- Gardes vues rouges, puis restaurées (empreinte vérifiée) : compte non fermé dans `_record_run` ; fin du flux qui ne ferme que le compte ; `assistant` sans `parallel_calls` ; appel accepté après un refus ; refus dit sans attendre ; `Meter` sans le compte ; réserve non protégée ; réserve non rendue ; enveloppe rendue sans protection.
+- Limites restantes : le travail du second sous-agent est payé à son coût réel, mais son résultat peut être perdu à l'arrêt. Pendant la préparation d'un plan, `Meter` peut encore compter moins que le compte après une coupure : le plan annonce alors un maximum un peu trop bas. Une annulation pendant l'enregistrement de l'enveloppe d'ouverture, dans la transaction de la requête, n'est pas couverte.
+
+**Clôture (2026-12-24)**
+
+- Revue APPROUVÉE, ses 7 problèmes mineurs corrigés. `check.ps1` complet vert sur le code fusionné : 4 702 tests backend (2 460 + 786 + 1 456 ; 54 sautés), 777 frontend, 22 minutes de tests backend. `pnpm build` vert.

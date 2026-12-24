@@ -55,7 +55,7 @@ app/
 │                          SentenceTransformerEmbedder, model_dir), embedding_service.py (service, EmbeddingClient,
 │                          python -m app.ingestion.embedding_service), local_models.py (download / check)
 ├── agents/registry.py     AGENTS {name: AgentSpec(…, uses_knowledge_bases, persistence,
-│                          max_output_tokens, requires_known_price, requires_approval)} + AgentRegistry (fabrique de modèles,
+│                          max_output_tokens, requires_known_price, requires_approval, parallel_calls, retries)} + AgentRegistry (fabrique de modèles,
 │                          cache des clients seuls ; get(name, entry, account) : graphe compilé par exécution, SANS checkpointer)
 ├── agents/checkpoints.py  conversation_checkpointer(settings, organization_id, user_id) : AsyncPostgresSaver d'une exécution
 ├── agents/studio.py       graphes exposés à LangGraph Studio (modèle par défaut de la plateforme) : assistant_graph, rag_graph,

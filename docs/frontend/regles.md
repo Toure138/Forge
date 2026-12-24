@@ -20,7 +20,7 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 - **« Non lu »** : jamais de raison, ni dans le texte ni en info-bulle : elle pourrait révéler un droit.
 - **Résultat incomplet** : il est annoncé avant le texte, avec les limites atteintes.
 - **Montants** : `formatSpending` arrondit au centime **supérieur** (dépense, maximum, plafond) et `formatRemaining` au centime **inférieur** (ce qu'il reste) : l'écran ne promet jamais plus que le serveur n'accepte.
-- **Refus par une limite de dépense** : rien n'a été créé, donc l'échange quitte le fil, la question revient dans le champ et le plan qui attendait sert encore.
+- **Refus par une limite de dépense** : rien n'a été créé, donc l'échange quitte le fil, la question revient dans le champ et le plan qui attendait sert encore. Le message passe par `useRefusalMessage` : avec `spending:manage`, il renvoie à l'onglet « Dépenses », ou à l'exploitant pour la limite de la plateforme ; sinon, à un administrateur.
 - **Focus** : `useArrival` le donne au titre du plan, puis à celui du résultat. Pendant un envoi, un bouton prend `aria-disabled`, pas `disabled`, pour ne pas perdre le focus.
 - **Tests** : données communes dans `src/test/analysis.ts`. Un test qui affiche l'Analyste simule aussi `GET /api/agents/analyst/models`.
 

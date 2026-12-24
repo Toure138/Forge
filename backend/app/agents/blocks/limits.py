@@ -47,6 +47,7 @@ from app.core.llm.errors import SpendingError
 from app.db.context import organization_transaction
 from app.schemas.analyses import AnalysisLimit
 from app.services import analyses
+from app.services.spending import PrepaidAccount
 
 logger = logging.getLogger("forge.agents")
 
@@ -138,7 +139,11 @@ class ApprovedAnalysis:
 class Meter:
     """The account of one preparation (`analysis` None) or of one analysis. `still_permitted` reads
     the levels of the bases and the rules again: given by the route, the only caller of
-    `decide()`. `spent_micros` and `searches_used` are what the preparation already used."""
+    `decide()`. `spent_micros` and `searches_used` are what the preparation already used.
+
+    `account`, which pays for the calls of an analysis, tells what they cost: it knows better than
+    their usage when a call broke off (spec 013). Its reservation is what `limits` leave, so the
+    meter always stops first, with enough left to write."""
 
     def __init__(
         self,
@@ -150,6 +155,7 @@ class Meter:
         clock: Clock,
         spent_micros: int = 0,
         searches_used: int = 0,
+        account: PrepaidAccount | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._entry = bounded(entry, OUTPUT_TOKENS)
@@ -160,6 +166,7 @@ class Meter:
         self._sleep = sleep
         self._writing_reserve = reserved_micros(self._entry, MAX_INPUT_BYTES)
         self._failures: Counter[UUID] = Counter()
+        self._account, self._spent_before = account, spent_micros
         self.spent_micros = spent_micros
         self.searches_used = searches_used
         self.characters_left = limits.characters
@@ -237,6 +244,8 @@ class Meter:
                 if tokens[0] is not None and tokens[1] is not None:
                     self.input_tokens = tokens[0] + usage["input_tokens"]
                     self.output_tokens = tokens[1] + usage["output_tokens"]
+            if self._account is not None:
+                self.spent_micros = self._spent_before + self._account.spent_micros
         return answer
 
     async def pause(self, failed: CallFailed, stage: Stage) -> None:

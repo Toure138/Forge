@@ -14,7 +14,13 @@ export function Loaded<T>({
   children: (value: T) => ReactNode
 }) {
   if (state.status === 'ready') return children(state.value)
-  if (state.status === 'loading') return <p className="mt-3 text-muted">Chargement…</p>
+  if (state.status === 'loading') {
+    return (
+      <p role="status" className="mt-3 text-muted">
+        Chargement…
+      </p>
+    )
+  }
   return (
     <div className="mt-3 space-y-3">
       <p role="alert" className="text-danger">

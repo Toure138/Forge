@@ -78,7 +78,7 @@ describe('SpendingPanel', () => {
 
   it('chargement, puis une erreur, puis un nouvel essai', async () => {
     open(as('member'), { [MINE]: [apiError(500, 'internal_error'), json(MY_SPENDING)] })
-    expect(within(mine()).getByText('Chargement…')).toBeInTheDocument()
+    expect(within(mine()).getByRole('status')).toHaveTextContent('Chargement…')
     expect(await screen.findByRole('alert')).toHaveTextContent(messageFor('internal_error'))
     await userEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
     expect(await amount('Dépensé')).toBe('3,11 $')

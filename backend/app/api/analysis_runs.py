@@ -458,6 +458,7 @@ class _Analysis(_Stream):
             clock=state.clock,
             spent_micros=plan.spent_micros,
             searches_used=plan.searches_used,
+            account=account,
         )
         super().__init__(run, meter)
         self.account: PrepaidAccount = account

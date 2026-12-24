@@ -728,7 +728,8 @@ async def _open_account(
     state, entry = request.app.state, decided.entry
     if entry.pricing == "platform":
         return run_account(state, ctx)
-    amount = reserved_micros(_agent_spec(request, agent.name).capped(entry), size)
+    spec = _agent_spec(request, agent.name)
+    amount = reserved_micros(spec.capped(entry), size)
     caps = spending.Caps.from_settings(state.settings)
     try:
         opening = await spending.open_run(db, amount, caps=caps, now=clock.now(), answer=answer)
@@ -737,7 +738,7 @@ async def _open_account(
         await _refuse_run(
             db, spending_limit_reached(told), entry.id, state.catalog, clock, agent, mode
         )
-    return run_account(state, ctx, opening)
+    return run_account(state, ctx, opening, parallel=spec.parallel_calls)
 
 
 # The question of a RAG run has the bound of the direct search (decision after T045).
@@ -1375,6 +1376,18 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, entry: ModelEnt
     )
 
 
+@dataclass
+class _StreamEnd:
+    """How a stream ended, told by its events and written once they are over (`RunStream`):
+    "interrupted" unless they told otherwise, because the client went away or because they never
+    began."""
+
+    result: RunResult = "interrupted"
+    category: ProviderErrorCategory | None = None
+    reached: SpendingLimit | None = None
+    rag: RagRunUsage | None = None  # of a completed RAG run
+
+
 class _FinishedCalls(AsyncCallbackHandler):
     """How many calls to the model a run of `assistant` finished, for the usage log, as for `rag`:
     those of its sub-agents and of its summaries receive the callbacks of the run too."""
@@ -1608,24 +1621,27 @@ async def invoke(
     calls = _FinishedCalls()
     reached: SpendingLimit | None = None
     try:
-        # Built inside the error handling: a graph that cannot be built for the decided model is
-        # an agent error, logged and journaled like any other (review m2).
-        async with (
-            paying(run.account),
-            _graph_for_run(request, ctx, name, run.entry, run.account) as graph,
-        ):
-            try:
+        try:
+            # Built inside the error handling: a graph that cannot be built for the decided model
+            # is an agent error, logged and journaled like any other (review m2).
+            async with (
+                paying(run.account),
+                _graph_for_run(request, ctx, name, run.entry, run.account) as graph,
+            ):
                 state = await graph.ainvoke(
                     {"messages": [asked]},
                     config={**run.config, "callbacks": [calls]},
                     durability="sync",
                 )
-                output = _text(state["messages"][-1])
-                incomplete = "max_output" if _is_cut(state["messages"][-1]) else None
-            except SpendingRefused as refused:
-                # Between two calls, a sub-agent's included: what is written for this message stays.
+            output = _text(state["messages"][-1])
+            incomplete = "max_output" if _is_cut(state["messages"][-1]) else None
+        except SpendingRefused as refused:
+            # Between two calls, a sub-agent's included: what is written for this message stays. On
+            # another connection: LangGraph may have cut a write of a second sub-agent, which
+            # closes the one of the run.
+            async with _graph_for_run(request, ctx, name, run.entry, run.account) as graph:
                 output = _written_after(asked, await kept_messages(graph, run.config))
-                result, incomplete, reached = "stopped", "spending_limit", refused.limit
+            result, incomplete, reached = "stopped", "spending_limit", refused.limit
     except Exception as exc:
         raise await _fail_invoke(exc, ctx, request, clock, agent, run, calls=calls) from None
     await _record_run(
@@ -1670,94 +1686,86 @@ async def stream(
     agent = RunAgent(name)
     if run.rag is not None:
         return _rag_response(agent, ctx, clock, request, run, run.rag)
-    metadata = _metadata(run)
+    metadata, end, calls = _metadata(run), _StreamEnd(), _FinishedCalls()
 
     async def events() -> AsyncGenerator[dict[str, str]]:
-        # Until the run ends, a cancellation (the client went away) or a closed generator leaves
-        # "interrupted": the `finally` journals it, shielded from that cancellation.
-        result: RunResult = "interrupted"
-        category: ProviderErrorCategory | None = None
-        calls = _FinishedCalls()
-        reached: SpendingLimit | None = None
         cut = False
+        yield sse("metadata", metadata)
         try:
-            yield sse("metadata", metadata)
-            try:
-                # Built inside the error handling (review m2): a graph that cannot be built, or a
-                # checkpointer that cannot connect, is an `error` event `agent_error`, journaled
-                # like any other failure of the run. The run's checkpointer connection is closed
-                # when this block ends, also by a cancellation (the client went away).
-                async with (
-                    paying(run.account),
-                    _graph_for_run(request, ctx, name, run.entry, run.account) as graph,
-                    aclosing(
-                        graph.astream(
-                            {"messages": [{"role": "user", "content": body.message}]},
-                            config={**run.config, "callbacks": [calls]},
-                            stream_mode=["messages", "values"],
-                            durability="sync",
-                        )
-                    ) as chunks,
-                ):
-                    async for stream_mode, chunk in chunks:
-                        if stream_mode == "values":
-                            cut = _is_cut(chunk["messages"][-1])  # the last one tells
-                            continue
-                        msg, meta = chunk
-                        # Only the top-level agent's tokens are shown; sub-agent tokens
-                        # (nested namespaces) stay internal.
-                        if meta.get("checkpoint_ns", "").count("|") > 0:
-                            continue
-                        if isinstance(msg, AIMessageChunk):
-                            for part in msg.tool_call_chunks or []:
-                                if part.get("name"):
-                                    yield sse("tool", {"name": part["name"], "status": "start"})
-                            if text := _text(msg):
-                                yield sse("token", {"text": text})
-                        elif isinstance(msg, AIMessage):
-                            # A whole message: the model did not stream (« Comportement de
-                            # l'agent »). LangGraph sends it only when no chunk of it was streamed:
-                            # never twice.
-                            for call in msg.tool_calls:
-                                yield sse("tool", {"name": call["name"], "status": "start"})
-                            if text := _text(msg):
-                                yield sse("token", {"text": text})
-                        elif isinstance(msg, ToolMessage):
-                            yield sse("tool", {"name": msg.name, "status": "end"})
-                result = "completed"
-                if cut:
-                    yield sse("notice", {"code": "answer_truncated"})
-            except SpendingRefused as refused:
-                # Between two calls, a sub-agent's included: what is shown stays (FR-12).
-                result, reached = "stopped", refused.limit
-                told = spending_refusal(
-                    refused, free_model_available=run.decided.free_model_available
-                ).model_dump(mode="json", exclude_none=True)
-                yield sse("notice", {"code": "spending_limit_reached", "spending": told})
-            except Exception as exc:
-                category = _report_failure(ctx, agent, "stream", run.entry, exc)
-                result = _failure_result(category)
-                code = "agent_error" if category is None else "model_unavailable"
-                message = AGENT_ERROR_MESSAGE if category is None else MODEL_UNAVAILABLE_MESSAGE
-                yield sse("error", {"code": code, "message": message})
-            yield sse("done", {})
-        finally:
-            await whatever_happens(
-                _record_run(
-                    ctx,
-                    request,
-                    clock,
-                    agent,
-                    run,
-                    "stream",
-                    result,
-                    category,
-                    calls=calls,
-                    reached=reached,
-                )
-            )
+            # Built inside the error handling (review m2): a graph that cannot be built, or a
+            # checkpointer that cannot connect, is an `error` event `agent_error`, journaled
+            # like any other failure of the run. The run's checkpointer connection is closed
+            # when this block ends, also by a cancellation (the client went away).
+            async with (
+                paying(run.account),
+                _graph_for_run(request, ctx, name, run.entry, run.account) as graph,
+                aclosing(
+                    graph.astream(
+                        {"messages": [{"role": "user", "content": body.message}]},
+                        config={**run.config, "callbacks": [calls]},
+                        stream_mode=["messages", "values"],
+                        durability="sync",
+                    )
+                ) as chunks,
+            ):
+                async for stream_mode, chunk in chunks:
+                    if stream_mode == "values":
+                        cut = _is_cut(chunk["messages"][-1])  # the last one tells
+                        continue
+                    msg, meta = chunk
+                    # Only the top-level agent's tokens are shown; sub-agent tokens
+                    # (nested namespaces) stay internal.
+                    if meta.get("checkpoint_ns", "").count("|") > 0:
+                        continue
+                    if isinstance(msg, AIMessageChunk):
+                        for part in msg.tool_call_chunks or []:
+                            if part.get("name"):
+                                yield sse("tool", {"name": part["name"], "status": "start"})
+                        if text := _text(msg):
+                            yield sse("token", {"text": text})
+                    elif isinstance(msg, AIMessage):
+                        # A whole message: the model did not stream (« Comportement de
+                        # l'agent »). LangGraph sends it only when no chunk of it was streamed:
+                        # never twice.
+                        for call in msg.tool_calls:
+                            yield sse("tool", {"name": call["name"], "status": "start"})
+                        if text := _text(msg):
+                            yield sse("token", {"text": text})
+                    elif isinstance(msg, ToolMessage):
+                        yield sse("tool", {"name": msg.name, "status": "end"})
+            end.result = "completed"
+            if cut:
+                yield sse("notice", {"code": "answer_truncated"})
+        except SpendingRefused as refused:
+            # Between two calls, a sub-agent's included: what is shown stays (FR-12).
+            end.result, end.reached = "stopped", refused.limit
+            told = spending_refusal(
+                refused, free_model_available=run.decided.free_model_available
+            ).model_dump(mode="json", exclude_none=True)
+            yield sse("notice", {"code": "spending_limit_reached", "spending": told})
+        except Exception as exc:
+            end.category = _report_failure(ctx, agent, "stream", run.entry, exc)
+            end.result = _failure_result(end.category)
+            code = "agent_error" if end.category is None else "model_unavailable"
+            message = AGENT_ERROR_MESSAGE if end.category is None else MODEL_UNAVAILABLE_MESSAGE
+            yield sse("error", {"code": code, "message": message})
+        yield sse("done", {})
 
-    return RunStream(events(), run.account.close)
+    async def write_end() -> None:
+        await _record_run(
+            ctx,
+            request,
+            clock,
+            agent,
+            run,
+            "stream",
+            end.result,
+            end.category,
+            calls=calls,
+            reached=end.reached,
+        )
+
+    return RunStream(events(), write_end)
 
 
 @configured_router.post("/{agent_id}/stream", name="stream_configured_agent")
@@ -1787,7 +1795,15 @@ def _rag_response(
     run: PreparedRun,
     rag: RagRun,
 ) -> EventSourceResponse:
-    return RunStream(_rag_events(agent, ctx, clock, request, run, rag), run.account.close)
+    end = _StreamEnd()
+
+    async def write_end() -> None:
+        usage = end.rag or _rag_scope(rag)
+        await _record_run(
+            ctx, request, clock, agent, run, "stream", end.result, end.category, usage
+        )
+
+    return RunStream(_rag_events(agent, ctx, clock, request, run, rag, end), write_end)
 
 
 def _generation_text(message: Any, meta: dict[str, Any]) -> str:
@@ -1808,63 +1824,52 @@ async def _rag_events(
     request: Request,
     run: PreparedRun,
     rag: RagRun,
+    end: _StreamEnd,
 ) -> AsyncGenerator[dict[str, str]]:
     """The events of a streamed RAG run (module docstring; plan « Événements SSE »). The graph,
     built inside the error handling, streams its steps (`custom`), the fragments of its model
     (`messages`, node `generate` only) and its state (`values`: the
     last one is the final state). Once it is over, the exchange is appended to the conversation's
-    memory, then `final` gives the verified answer. Until then, a cancellation (the client went
-    away) leaves "interrupted": the `finally` journals it, with the run's scope, shielded from that
-    cancellation."""
-    result: RunResult = "interrupted"
-    category: ProviderErrorCategory | None = None
-    usage: RagRunUsage | None = None
+    memory, then `final` gives the verified answer. `end` is told how the run ended."""
+    yield sse("metadata", _metadata(run))
+    if rag.partial_access is not None:
+        yield sse("notice", {"code": "partial_access", **rag.partial_access.model_dump()})
+    if rag.drive is not None and rag.drive.notice is not None:
+        yield sse("notice", {"code": "drive_excluded", "reason": rag.drive.notice})
     try:
-        yield sse("metadata", _metadata(run))
-        if rag.partial_access is not None:
-            yield sse("notice", {"code": "partial_access", **rag.partial_access.model_dump()})
-        if rag.drive is not None and rag.drive.notice is not None:
-            yield sse("notice", {"code": "drive_excluded", "reason": rag.drive.notice})
-        try:
-            state: dict[str, Any] = {}
-            async with paying(run.account):
-                graph = _registry(request).get(agent.name, run.entry, run.account)
-                chunks = graph.astream(
-                    _rag_input(rag),
-                    config=run.config,
-                    context=_rag_context(request, ctx, rag, run.entry),
-                    stream_mode=["messages", "custom", "values"],
-                )
-                async with aclosing(chunks):
-                    async for stream_mode, chunk in chunks:
-                        if stream_mode == "values":
-                            state = chunk
-                        elif stream_mode == "custom":
-                            if chunk.get("event") == "step":
-                                yield sse("step", chunk["data"])
-                        elif text := _generation_text(*chunk):
-                            yield sse("token", {"text": text})
-            message_id = await _append_exchange(ctx, request, clock, run, rag, state)
-            usage = _rag_usage(rag, state)
-            result = "completed"
-            final = RagFinal(
-                text=state["answer"],
-                outcome=state["outcome"],
-                citations=state["citations"],
-                message_id=message_id,
-                searched_question=state["query"],
-                truncated=state.get("truncated", False),
+        state: dict[str, Any] = {}
+        async with paying(run.account):
+            graph = _registry(request).get(agent.name, run.entry, run.account)
+            chunks = graph.astream(
+                _rag_input(rag),
+                config=run.config,
+                context=_rag_context(request, ctx, rag, run.entry),
+                stream_mode=["messages", "custom", "values"],
             )
-            yield sse("final", final.model_dump(mode="json"))
-        except Exception as exc:
-            category = _report_failure(ctx, agent, "stream", run.entry, exc)
-            result = _failure_result(category)
-            code = "agent_error" if category is None else "model_unavailable"
-            message_text = AGENT_ERROR_MESSAGE if category is None else MODEL_UNAVAILABLE_MESSAGE
-            yield sse("error", {"code": code, "message": message_text})
-        yield sse("done", {})
-    finally:
-        usage = _rag_scope(rag) if usage is None else usage
-        await whatever_happens(
-            _record_run(ctx, request, clock, agent, run, "stream", result, category, usage)
+            async with aclosing(chunks):
+                async for stream_mode, chunk in chunks:
+                    if stream_mode == "values":
+                        state = chunk
+                    elif stream_mode == "custom":
+                        if chunk.get("event") == "step":
+                            yield sse("step", chunk["data"])
+                    elif text := _generation_text(*chunk):
+                        yield sse("token", {"text": text})
+        message_id = await _append_exchange(ctx, request, clock, run, rag, state)
+        end.rag, end.result = _rag_usage(rag, state), "completed"
+        final = RagFinal(
+            text=state["answer"],
+            outcome=state["outcome"],
+            citations=state["citations"],
+            message_id=message_id,
+            searched_question=state["query"],
+            truncated=state.get("truncated", False),
         )
+        yield sse("final", final.model_dump(mode="json"))
+    except Exception as exc:
+        end.category = _report_failure(ctx, agent, "stream", run.entry, exc)
+        end.result = _failure_result(end.category)
+        code = "agent_error" if end.category is None else "model_unavailable"
+        message_text = AGENT_ERROR_MESSAGE if end.category is None else MODEL_UNAVAILABLE_MESSAGE
+        yield sse("error", {"code": code, "message": message_text})
+    yield sse("done", {})

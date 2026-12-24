@@ -42,9 +42,12 @@ def model_ref(entry: ModelEntry) -> ModelRef:
     return ModelRef(id=entry.id, display_name=entry.display_name, provider=entry.provider)
 
 
-def run_account(state: State, ctx: OrgContext, opening: Opening | None = None) -> RunAccount:
+def run_account(
+    state: State, ctx: OrgContext, opening: Opening | None = None, *, parallel: bool = False
+) -> RunAccount:
     """The account of one run: the person who asks, in their active organization (spec 013, FR-6).
-    `state`: of the application; `opening`: the call already set aside, if any."""
+    `state`: of the application; `opening`: the call already set aside, if any; `parallel`: of an
+    agent that makes several calls at once (`AgentSpec.parallel_calls`)."""
     return RunAccount(
         state.engine,
         ctx.principal,
@@ -52,6 +55,7 @@ def run_account(state: State, ctx: OrgContext, opening: Opening | None = None) -
         caps=Caps.from_settings(state.settings),
         clock=state.clock,
         opening=opening,
+        parallel=parallel,
     )
 
 
@@ -86,8 +90,8 @@ async def paying(account: RunAccount) -> AsyncIterator[None]:
 
 class RunStream(EventSourceResponse):
     """The stream of a run, whose `end` is written whatever happens to the stream: finished, cut by
-    the client, cancelled with the request, or never started. `end` may be called after the run
-    wrote its own end: it then changes nothing.
+    the client, cancelled with the request, or never started. It is called once, when `events` are
+    over: those of the Analyst wrote their own end already, and it then changes nothing.
 
     The run advances in a task of its own, cancelled once when the client goes away. In the task of
     the response, anyio would cancel it again at every turn of the loop: LangGraph would then give

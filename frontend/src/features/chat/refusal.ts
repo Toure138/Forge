@@ -1,8 +1,10 @@
+import { createContext, useContext } from 'react'
 import { ApiError, type SpendingRefusal } from '../../lib/api'
+import { messageFor } from '../../lib/errors'
 
 export const SPENDING_LIMIT = 'spending_limit_reached'
 
-/** Why the server refused, or why a run failed: `messageFor(code, { spending })`. */
+/** Why the server refused, or why a run failed: shown by `useRefusalMessage`. */
 export interface Refusal {
   code: string
   /** The limit reached (spec 013), when the server gave its details. */
@@ -11,6 +13,15 @@ export interface Refusal {
 
 export function refusal(code: string, spending: SpendingRefusal | null = null): Refusal {
   return spending === null ? { code } : { code, spending }
+}
+
+/** `spending:manage` in the active organization, given by `ChatPanel`; false when unknown. */
+export const CanManageSpendingContext = createContext(false)
+
+/** The words of a refusal: what to do about a limit depends on whether I can change it (FR-11). */
+export function useRefusalMessage(): (refusal: Refusal, model?: string) => string {
+  const canManageSpending = useContext(CanManageSpendingContext)
+  return ({ code, spending }, model) => messageFor(code, { model, spending, canManageSpending })
 }
 
 /** `otherwise`: the code of what is not an answer of the server. */

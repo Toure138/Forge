@@ -1,10 +1,10 @@
 import { useId, useState } from 'react'
 import type { AnalysisPlan, PlannedDocument } from '../../lib/api'
-import { PLAN_LIMIT_MESSAGES, messageFor } from '../../lib/errors'
+import { PLAN_LIMIT_MESSAGES } from '../../lib/errors'
 import { formatTime } from '../../lib/format'
 import { DOCUMENTS_SENTENCES, formatSpending, modelRefLabel } from '../../lib/models'
 import { BUTTON, DARK_BUTTON } from '../agents/styles'
-import type { Refusal } from './refusal'
+import { type Refusal, useRefusalMessage } from './refusal'
 import { useArrival } from './useArrival'
 
 interface Props {
@@ -26,6 +26,7 @@ interface Props {
 export function PlanCard({ plan, busy, refusal, onApprove, onRefuse }: Props) {
   const titleId = useId()
   const costId = useId()
+  const refusalMessage = useRefusalMessage()
   const title = useArrival<HTMLHeadingElement>()
   const [removed, setRemoved] = useState<readonly string[]>([])
   const kept = plan.documents.filter((d) => !removed.includes(d.document_id))
@@ -108,10 +109,7 @@ export function PlanCard({ plan, busy, refusal, onApprove, onRefuse }: Props) {
 
       {refusal !== null && (
         <p role="alert" className="text-pretty text-danger">
-          {messageFor(refusal.code, {
-            model: plan.model.display_name,
-            spending: refusal.spending,
-          })}
+          {refusalMessage(refusal, plan.model.display_name)}
         </p>
       )}
 

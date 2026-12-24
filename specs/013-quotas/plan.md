@@ -73,7 +73,7 @@ Une transaction `READ COMMITTED`, dans cet ordre fixe :
 Un seul refus annule tout. Les trois contrôles sont faits, et la limite nommée est la première atteinte dans l'ordre personne, organisation, plateforme.
 
 - **Pourquoi un seul verrou** : sans lui, deux personnes d'Acme liraient la même somme et passeraient toutes les deux. Un verrou par organisation en plus n'apporterait rien, puisque la ligne de la plateforme est de toute façon partagée.
-- **Contention** : quelques millisecondes par réservation (à mesurer), sans rapport avec la durée d'une réponse. Une attente de plus de 5 secondes (`lock_timeout`) compte comme un compte indisponible : l'appel n'a pas lieu.
+- **Contention** : environ 18 ms par réservation, 190 ms quand dix arrivent ensemble (médianes, T028), sans rapport avec la durée d'une réponse. Une attente de plus de 5 secondes (`lock_timeout`) compte comme un compte indisponible : l'appel n'a pas lieu.
 - **Interblocage** : la réservation est toujours la **dernière** étape d'une transaction. Celles qui tiennent déjà un verrou (analyse, conversation) prennent la plateforme après ; aucune transaction ne fait l'inverse. La clé étrangère d'une réservation vise `person_spending`, pas `organizations`, pour ne pas attendre un dépôt ou un changement de règles.
 - Aucune connexion n'est tenue pendant l'appel au modèle.
 
@@ -296,7 +296,7 @@ Un onglet **« Dépenses »**, dans « Travailler », visible de tous les rôles
 | Dépense par personne | Propriétaire, Admin | choix du mois, tableau, total, « Personnes parties », limite particulière par personne |
 
 - **Montants** : `formatSpending` arrondit au centime supérieur ; une dépense non nulle vaut au moins 0,01 $. Le total affiché peut donc différer de quelques centimes de la somme des lignes ; le tableau le dit.
-- **Refus dans le chat** : message par limite, date, et conduite à tenir. Exemple : « Vous avez atteint votre limite du mois. Elle se renouvelle le 1er février. Contactez un administrateur. » Si un modèle gratuit est permis : « ou commencez une conversation avec un modèle gratuit ».
+- **Refus dans le chat** : message par limite, date, et conduite à tenir. Exemple : « Vous avez atteint votre limite du mois. Elle se renouvelle le 1er février. Contactez un administrateur. » Si un modèle gratuit est permis : « ou commencez une conversation avec un modèle gratuit ». Précisé à la revue : une personne qui a `spending:manage` lit « Vous pouvez changer cette limite dans l'onglet « Dépenses » », ou « Contactez l'exploitant de la plateforme » pour la limite de la plateforme.
 - **Mentions** : « Incomplet : limite de dépense atteinte. » et « Réponse coupée : longueur maximale atteinte. », sous la réponse.
 - **Plan de l'Analyste** : le refus s'affiche dans `PlanCard`, avec les montants. Le plan et ses boutons restent.
 - **Accessibilité** : refus en `role="alert"`, mentions et enregistrement en `role="status"`, tableau avec en-têtes, champ et erreur liés, tout au clavier.
@@ -383,7 +383,7 @@ Aucune.
 
 | Risque | Mitigation |
 |---|---|
-| La ligne de la plateforme freine tout le monde | Transactions de quelques millisecondes ; attente bornée à 5 s ; durée mesurée par un test de concurrence, sans seuil strict |
+| La ligne de la plateforme freine tout le monde | Transactions courtes ; attente bornée à 5 s ; durée mesurée en T028, à mesurer de nouveau en production |
 | Refus alors qu'il reste de l'argent, surtout pour un Invité avec un modèle cher | Accepté (Q5). Le message explique, l'administrateur peut relever la limite |
 | Longue conversation avec `assistant` : la réserve suit les octets, donc 3 à 4 fois les tokens réels (≈ 0,42 $ pour 200 Ko avec Gemini Flash, 1,13 $ avec Opus) | Commencer une nouvelle conversation. Une borne plus fine demanderait le compteur de chaque fournisseur |
 | `assistant` n'a aucun modèle gratuit : le modèle local n'a pas d'outils | Le refus ne propose un modèle gratuit que s'il en existe un permis |

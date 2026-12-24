@@ -311,8 +311,23 @@ const TOO_LITTLE_LEFT: Readonly<Record<SpendingLimit, string>> = {
   platform: " : c'est plus que ce qu'il reste à la plateforme ce mois-ci. Sa limite",
 }
 
+/** What to do, by who can change the limit reached: that of the platform, only its operator. */
+function spendingAdvice(
+  { limit, free_model_available: free }: SpendingRefusal,
+  canManage: boolean,
+): string {
+  if (canManage && limit !== 'platform') {
+    const change = "Vous pouvez changer cette limite dans l'onglet « Dépenses »"
+    return free ? `${change}, ou commencer une conversation avec un modèle gratuit.` : `${change}.`
+  }
+  const contact = canManage
+    ? "Contactez l'exploitant de la plateforme"
+    : 'Contactez un administrateur'
+  return free ? `${contact}, ou commencez une conversation avec un modèle gratuit.` : `${contact}.`
+}
+
 /** Spec 013, FR-11: which limit is reached, when it starts again and what to do. */
-function spendingMessage(spending: SpendingRefusal): string {
+function spendingMessage(spending: SpendingRefusal, canManage: boolean): string {
   const { limit, needed_usd: needed, available_usd: available } = spending
   let reached = LIMIT_REACHED[limit]
   if (needed !== null) {
@@ -323,9 +338,7 @@ function spendingMessage(spending: SpendingRefusal): string {
         ? TOO_LITTLE_LEFT[limit]
         : `, et il vous reste ${formatRemaining(available)} ce mois-ci. Votre limite`
   }
-  const advice = spending.free_model_available
-    ? 'Contactez un administrateur, ou commencez une conversation avec un modèle gratuit.'
-    : 'Contactez un administrateur.'
+  const advice = spendingAdvice(spending, canManage)
   return `${reached} se renouvelle le ${formatRenewal(spending.renews_on)}. ${advice}`
 }
 
@@ -340,6 +353,8 @@ export interface MessageContext {
   retryAfterSeconds?: number
   /** The limit reached: `spending_limit_reached`. */
   spending?: SpendingRefusal
+  /** `spending:manage` in the active organization; unknown is no: `spending_limit_reached`. */
+  canManageSpending?: boolean
   /** The highest limit permitted: `limit_above_platform_cap`. */
   platformCapUsd?: number
 }
@@ -357,7 +372,7 @@ export function messageFor(code: string, context: MessageContext = {}): string {
     return `Ce contenu existe déjà dans cette base sous le nom « ${context.existingDocument} ».`
   }
   if (code === 'spending_limit_reached' && context.spending !== undefined) {
-    return spendingMessage(context.spending)
+    return spendingMessage(context.spending, context.canManageSpending ?? false)
   }
   if (code === 'limit_above_platform_cap' && context.platformCapUsd !== undefined) {
     const cap = formatSpending(context.platformCapUsd)

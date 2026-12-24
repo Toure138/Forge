@@ -421,7 +421,11 @@ async def test_cost_above_the_reservation_is_counted_and_reported(
 
 
 def run_account(
-    accounts: Accounts, person: Person, opening: spending.Opening | None = None
+    accounts: Accounts,
+    person: Person,
+    opening: spending.Opening | None = None,
+    *,
+    parallel: bool = False,
 ) -> spending.RunAccount:
     return spending.RunAccount(
         accounts.engine,
@@ -430,6 +434,7 @@ def run_account(
         caps=accounts.caps,
         clock=accounts.world.clock,
         opening=opening,
+        parallel=parallel,
     )
 
 
@@ -516,6 +521,74 @@ async def test_opening_is_used_once_or_given_back(accounts: Accounts) -> None:
     run, opening = await opened(answer=True)
     assert await run.reserve(CALL + 1, answer=True) != opening
     assert run.spent_micros == CALL + 1 == accounts.total() - before
+
+
+async def test_refusal_waits_for_the_calls_under_way(accounts: Accounts) -> None:
+    """FR-12, AC-9: with sub-agents, the first refusal ends the run, but it is told only once the
+    calls that left have told their cost, to every call refused, none waiting for another one. No
+    connection is held meanwhile, and nothing is accepted any more, whatever was given back. A
+    page that closes ends the wait. For the other agents, a refusal is told at once and only
+    concerns its call (`rag` skips a step and goes on)."""
+    world, pool = accounts.world, accounts.engine.pool
+    assert isinstance(pool, AsyncAdaptedQueuePool)
+    world.set_spending_limits(world.acme, member=ROOM)
+
+    run = run_account(accounts, world.eve, parallel=True)
+    left = await run.reserve(CALL, answer=False)
+    refused = [asyncio.create_task(run.reserve(CALL, answer=False)) for _ in range(3)]
+    done, _ = await asyncio.wait(refused, timeout=0.5)
+    assert not done and pool.checkedout() == 0
+    refused.pop().cancel()
+    await run.settle(left, 100)
+    told = await asyncio.wait_for(asyncio.gather(*refused, return_exceptions=True), 5)
+    assert [type(error) for error in told] == [spending.SpendingRefused] * 2
+    with pytest.raises(spending.SpendingRefused):  # there is enough again
+        await asyncio.wait_for(run.reserve(1, answer=False), 5)
+    assert run.spent_micros == accounts.used(world.eve) == accounts.total() == 100
+
+    run = run_account(accounts, world.eve)
+    left = await run.reserve(CALL, answer=False)
+    with pytest.raises(spending.SpendingRefused):
+        await asyncio.wait_for(run.reserve(CALL, answer=False), 5)
+    assert await run.reserve(100, answer=False) != left
+
+
+@pytest.mark.parametrize("cut", ["the reservation", "the opening given back"])
+async def test_run_cancelled_while_it_reserves_leaves_nothing(
+    accounts: Accounts, monkeypatch: pytest.MonkeyPatch, cut: str
+) -> None:
+    """FR-15: the page closes just after the reservation is written, or while an opening too small
+    is given back: the call does not leave, so nothing stays counted, and the log says the same."""
+    world, transaction = accounts.world, organization_transaction
+    opening = None
+    if cut != "the reservation":
+        opening = spending.Opening(await accounts.reserve(world.eve), CALL, answer=False)
+    run = run_account(accounts, world.eve, opening)
+    cancelled: list[bool] = []
+
+    @asynccontextmanager
+    async def closing(*args: Any) -> AsyncIterator[Any]:
+        """The first transaction of the run meets the cancellation, at its worst moment."""
+        async with transaction(*args) as db:
+            yield db
+            if opening is not None:
+                await cancel()
+        await cancel()
+
+    async def cancel() -> None:
+        if not cancelled:
+            cancelled.append(calling.cancel())
+            await asyncio.sleep(0)
+
+    monkeypatch.setattr(spending, "organization_transaction", closing)
+    calling = asyncio.create_task(run.reserve(CALL + 1, answer=False))
+    with pytest.raises(asyncio.CancelledError):
+        await calling
+    await run.close()
+
+    assert cancelled == [True]
+    assert run.spent_micros == accounts.used(world.eve) == accounts.total() == 0
+    assert [counted for _, _, counted in accounts.reservations()] == [0]
 
 
 async def test_prepaid_account_writes_once_at_the_end(accounts: Accounts) -> None:

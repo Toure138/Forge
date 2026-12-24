@@ -7,6 +7,7 @@ A model that declares no usage keeps its whole reservation: that is how a budget
 
 import asyncio
 import uuid
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -14,11 +15,13 @@ import pytest
 from fastapi import Response
 from fastapi.testclient import TestClient
 from langchain_core.messages import BaseMessage
+from langchain_core.outputs import ChatGenerationChunk
 
 from app.api import analysis_runs
 from app.services import spending
 from tests.agents.bench import noted
 from tests.api.analyst import (
+    STAGES,
     Page,
     Worker,
     approve,
@@ -32,6 +35,7 @@ from tests.api.analyst import (
 from tests.api.spending import (
     AGENT_ERROR,
     COST,
+    GEMINI,
     OUTPUT,
     USAGE,
     Desk,
@@ -40,7 +44,7 @@ from tests.api.spending import (
 from tests.api.test_analyst_runs import Blocked, approval_page
 from tests.conftest import create_test_app
 from tests.factories import World
-from tests.fakes.models import FakeModels
+from tests.fakes.models import FakeEntryModel, FakeModels
 
 PREPARED = 2 * COST  # what a preparation costs: two calls
 UNREACHED = 10**9
@@ -235,6 +239,48 @@ def test_lowered_limit_does_not_stop_a_running_analysis(desk: Desk) -> None:
     assert desk.used == {desk.person.id: PREPARED + 3 * COST}
     refused = desk.ask(eve, "analyst")
     assert (refused.status_code, refused.json()) == (409, desk.refusal("person", free=False))
+
+
+class BreaksOff(FakeEntryModel):
+    """Streams its answers, as the real clients do. A reading breaks off after a first usage,
+    without saying why it ended: nobody knows what it cost, so the whole call stays counted."""
+
+    streaming: bool = True
+
+    async def _astream(
+        self, messages: list[BaseMessage], *args: Any, **kwargs: Any
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        async for chunk in super()._astream(messages, *args, **kwargs):
+            if STAGES[str(messages[0].content)] == "read":
+                chunk.message.response_metadata = {}
+            yield chunk
+
+
+def test_analysis_whose_calls_break_off_ends_as_a_limit_reached(desk: Desk) -> None:
+    """FR-7, FR-14: calls that break off use up what the approval set aside. The analysis stops
+    reading while there is still enough to write, gives a result that says « cost » and
+    « incomplete », and never fails for want of money. Its log and its account agree."""
+    world, worker = desk.world, Worker()
+    for n in range(2, 10):
+        world.indexed_document(world.contrats, [f"Préavis {n}"], name=f"{n}.pdf")
+    model = BreaksOff(model_id=GEMINI, messages=iter(()))
+    model._compute, model._usage = worker, USAGE
+    eve = world.client_as(desk.person, world.acme, models=lambda _entry: model)  # type: ignore[arg-type]
+    plan, needed = prepared(desk, eve)
+    assert len(plan["documents"]) * OUTPUT > needed  # not enough to have them all break off
+
+    events = events_of(approve(eve, plan))
+
+    assert [data for name, data in events if name == "error"] == []
+    final = data_of(events, "final")
+    assert (final["outcome"], final["limits"], final["incomplete"]) == ("answered", ["cost"], True)
+    readings = [reading["reading"] for reading in final["readings"]]
+    assert readings.count("unread") > 0 and "full" in readings
+    assert worker.stages[-1] == "write"
+    details = desk.last_run()["details"]
+    assert (details["result"], details["limits"]) == ("completed", "cost")
+    assert details["cost_micros"] == desk.used[desk.person.id] - PREPARED <= needed
+    assert details["cost_micros"] > readings.count("full") * OUTPUT
 
 
 def test_crashed_analysis_stays_counted(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
