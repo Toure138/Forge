@@ -2,7 +2,8 @@
 
 An AST scan of `app/`: the provider packages are imported only under `app/core/llm/`;
 `get_chat_model` is referenced only by the application factory (`app/main.py`) and LangGraph
-Studio (`app/agents/studio.py`); `init_chat_model` is never used; the decision of the model of a
+Studio (`app/agents/studio.py`), and its result by the registry too (spec 013);
+`init_chat_model` is never used; the decision of the model of a
 run (`model_gateway.decide`) is referenced only by the agent routes (T024, plan RP4).
 
 Spec 006 (T021, P1): a Google host (`*.googleapis.com`, `*.google.com`, `*.googleusercontent.com`)
@@ -37,6 +38,11 @@ PROVIDER_PACKAGES = frozenset(
 )
 CONSTRUCTOR = "get_chat_model"
 CONSTRUCTOR_USERS = frozenset({"app.main", "app.agents.studio"})
+# Spec 013 (ADR-0015): what gives a bare model, that no account pays for. The registry alone
+# receives the factory, and gives the agents a `MeteredModel`. LangGraph Studio is a tool of the
+# developer, out of the limits.
+BARE_MODEL = (CONSTRUCTOR, "ModelFactory", "model_factory", "_model_factory", "_model_client")
+BARE_MODEL_USERS = CONSTRUCTOR_USERS | {"app.agents.registry"}
 FORBIDDEN = "init_chat_model"
 DECISION = "decide"
 DECISION_MODULES = frozenset({"app.services.model_gateway", "app.api.routes.agents"})
@@ -130,6 +136,16 @@ def constructor_violations(modules: list[tuple[str, str]]) -> dict[str, list[int
         if not _in_core_llm(module)
         and module not in CONSTRUCTOR_USERS
         and (lines := scan(source).constructor_refs)
+    }
+
+
+def bare_model_violations(modules: list[tuple[str, str]]) -> dict[str, list[int]]:
+    return {
+        module: lines
+        for module, source in modules
+        if not _in_core_llm(module)
+        and module not in BARE_MODEL_USERS
+        and (lines := [n for name in BARE_MODEL for n in scan(source, name).constructor_refs])
     }
 
 
@@ -235,6 +251,36 @@ def test_get_chat_model_called_only_by_app_factory_and_studio() -> None:
     sources = dict(_sources())
     for module in CONSTRUCTOR_USERS:
         assert scan(sources[module]).constructor_refs, f"{module} no longer uses {CONSTRUCTOR}"
+
+
+SYNTHETIC_BARE_MODEL = [
+    *SYNTHETIC_CONSTRUCTOR,
+    "from app.core.llm.factory import ModelFactory\ndef run(models: ModelFactory): ...",
+    "from app.core.llm import factory\nmodels: factory.ModelFactory",
+    "graph = analyst.build(request.app.state.registry._model_client(entry))",
+    "getattr(run.state.registry, '_model_client')(entry)",
+    "from app.main import model_factory",
+]
+
+
+def test_no_agent_gets_a_bare_model() -> None:
+    """Spec 013, FR-8, AC-6: only the application factory, the registry and LangGraph Studio
+    handle a model that no account pays for, or what builds one. Anywhere else (a route, the
+    runs of the Analyst, an agent, a service), each excerpt is flagged."""
+    for module in ("app.api.routes.agents", "app.api.analysis_runs", "app.agents.rag.graph"):
+        for source in SYNTHETIC_BARE_MODEL:
+            assert bare_model_violations([(module, source)]), (module, source)
+        assert not bare_model_violations(
+            [(module, "graph = request.app.state.registry.get(name, entry, account)")]
+        )
+    sources = _sources()
+    assert bare_model_violations(sources) == {}
+    for module in BARE_MODEL_USERS:  # the scan does see them where they are
+        assert any(scan(dict(sources)[module], n).constructor_refs for n in BARE_MODEL), module
+    # An agent is built in one place, on what the registry wraps.
+    for module, source in sources:
+        if module not in BARE_MODEL_USERS:
+            assert not re.search(r"\b(spec|assistant|rag|analyst)\.build\(", source), module
 
 
 def test_init_chat_model_is_never_used() -> None:

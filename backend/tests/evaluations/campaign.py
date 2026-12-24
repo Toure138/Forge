@@ -104,6 +104,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.agents.rag import prompts
 from app.agents.rag.citations import MAX_MARKER_LENGTH, candidates, short_id
+from app.agents.registry import AGENTS
 from app.api.routes.agents import REFUSALS
 from app.auth.dependencies import Principal
 from app.auth.sessions import SESSION_COOKIE
@@ -135,6 +136,7 @@ from app.services.rerank import (
 )
 from app.services.search import DriveReader, Passage
 from app.services.search import search as platform_search
+from app.services.spending import MICROS_PER_DOLLAR
 from app.services.storage import OriginalStore
 from tests.conftest import (
     client_for,
@@ -164,6 +166,7 @@ from tests.evaluations.chain import (
     DEFAULT_CACHE_DIR,
     EMBEDDING_SERVICE_TARGET,
     SERVICE_READY_SECONDS,
+    SPENDING_CAPS,
     CampaignDriveAccess,
     Chunking,
     IndexCache,
@@ -1559,6 +1562,20 @@ class Deposit:
     indexing: Mapping[str, float]
 
 
+def raise_spending_limits(world: World) -> None:
+    """Spec 013: a campaign asks its questions through the API, so its people have spending limits.
+    None may stop it: only its own cap does (`CostCap`, 5 $)."""
+    highest = int(SPENDING_CAPS["organization_monthly_cap_usd"] * MICROS_PER_DOLLAR)
+    for organization in world.organizations.values():
+        world.set_spending_limits(organization, organization=highest, member=highest, guest=highest)
+
+
+def applied_output_limit(settings: Settings) -> int:
+    """The longest answer `rag` could give (spec 013, FR-13): its own maximum, or a lower
+    `LLM_MAX_TOKENS`. The reports keep it under the label `LLM_MAX_TOKENS`."""
+    return min(AGENTS["rag"].max_output_tokens, settings.llm_max_tokens)
+
+
 @contextmanager
 def level1_personas(
     world: World,
@@ -1574,7 +1591,8 @@ def level1_personas(
     organization active), whose models are `models` and whose embedder of the questions is
     `embedder`. `build_app` builds each application (default: the tests' application on
     `forge_test`; levels 2 and 3: the campaign's settings and the platform's catalog). Closed at
-    the end."""
+    the end. The limits of the organizations are raised first, at every level."""
+    raise_spending_limits(world)
     personas: dict[str, Persona] = {}
     wanted = None if keys is None else set(keys)
     try:
@@ -1595,6 +1613,7 @@ def level1_personas(
                     embedder=embedder,
                     drive=world.fake_drive,
                     reranker=reranker,
+                    **SPENDING_CAPS,
                 )
             client = client_for(app)
             client.__enter__()
@@ -2888,7 +2907,7 @@ def level1_identity(
             "chunk_overlap_tokens": settings.chunk_overlap_tokens,
         },
         "llm_effort": settings.llm_effort,
-        "llm_max_tokens": settings.llm_max_tokens,
+        "llm_max_tokens": applied_output_limit(settings),
         "models": tuple(entry.id for entry in models),
         "cap_usd": cap.cap_usd if cap is not None else 0.0,
         "estimated_cost": Cost("estimated", cap.spent_usd if cap is not None else 0.0),
@@ -4049,7 +4068,7 @@ def real_identity(
         prompt_version=prompt_version,
         models=tuple(entry.id for entry in entries),
         llm_effort=settings.llm_effort,
-        llm_max_tokens=settings.llm_max_tokens,
+        llm_max_tokens=applied_output_limit(settings),
         level=plan.level,
         repetitions=1,
         cap_usd=plan.cap_usd,

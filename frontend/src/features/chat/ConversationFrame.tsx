@@ -1,4 +1,11 @@
-import { type FormEvent, type ReactNode, type RefObject, useState } from 'react'
+import {
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import type { ModelRef } from '../../lib/api'
 import { modelRefLabel } from '../../lib/models'
 import { Icon } from '../layout/Icon'
@@ -15,7 +22,8 @@ export interface FrameProps {
   /** Under the message field. */
   footnote?: string
   canSend: boolean
-  onSend: (text: string) => Promise<void>
+  /** False when a spending limit refused the message: it goes back to the field (spec 013). */
+  onSend: (text: string) => Promise<boolean>
   onNew: () => void
 }
 
@@ -48,13 +56,27 @@ export function ConversationFrame({
   children,
 }: Props) {
   const [input, setInput] = useState('')
+  const field = useRef<HTMLInputElement>(null)
+  const [refusals, setRefusals] = useState(0)
+
+  // What had the focus may have gone with the refused exchange.
+  useEffect(() => {
+    if (refusals > 0 && document.activeElement === document.body) field.current?.focus()
+  }, [refusals])
+
+  const submit = async (text: string) => {
+    setInput('')
+    if (await onSend(text)) return
+    // Something else may have been typed meanwhile.
+    setInput((typed) => (typed.trim() === '' ? text : `${text} ${typed}`))
+    setRefusals((count) => count + 1)
+  }
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
     const text = input.trim()
     if (!text || isBusy || !canSend) return
-    setInput('')
-    void onSend(text)
+    void submit(text)
   }
 
   return (
@@ -89,6 +111,7 @@ export function ConversationFrame({
       <form onSubmit={onSubmit} className="mx-auto w-full max-w-180 px-4 pb-5 split:px-7">
         <div className="rounded-lg border border-edge bg-field has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-1 has-[input:focus-visible]:outline-ink">
           <input
+            ref={field}
             className="w-full bg-transparent px-4 pt-3.5 pb-2 outline-none"
             value={input}
             onChange={(e) => setInput(e.target.value)}

@@ -25,6 +25,24 @@ export function formatCalendarDate(date: string): string {
   return CALENDAR_DATE.format(new Date(`${date}T00:00:00Z`))
 }
 
+const MONTH = new Intl.DateTimeFormat('fr-FR', { month: 'long', timeZone: 'UTC' })
+const MONTH_YEAR = new Intl.DateTimeFormat('fr-FR', {
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+
+/** « 1er février »: the day a monthly limit starts again (`YYYY-MM-DD`, always a first day). */
+export function formatRenewal(date: string): string {
+  return `1er ${MONTH.format(new Date(`${date}T00:00:00Z`))}`
+}
+
+/** « Décembre 2026 », from its first day (`YYYY-MM-DD`). */
+export function formatMonth(date: string): string {
+  const month = MONTH_YEAR.format(new Date(`${date}T00:00:00Z`))
+  return month.charAt(0).toUpperCase() + month.slice(1)
+}
+
 const NUMBER = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 })
 const BYTE_UNITS = ['o', 'Ko', 'Mo', 'Go', 'To'] as const
 

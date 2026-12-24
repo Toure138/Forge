@@ -1,5 +1,7 @@
 """Single error format `{code, message}` (plan, « Contrat API »), on a minimal FastAPI app."""
 
+from datetime import date
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -7,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.errors import ApiError, add_error_handlers
 from app.schemas.errors import ErrorBody, ExistingDocument
+from app.schemas.spending import SpendingRefusal
 
 EXISTING_ID = "1a2b3c4d-0000-4000-8000-000000000000"
 
@@ -50,6 +53,13 @@ def minimal_app() -> FastAPI:
         raise ApiError(
             429, "drive_sync_too_soon", "Sync requested too soon.", retry_after_seconds=0
         )
+
+    @app.post("/spent")
+    async def spent() -> None:
+        refusal = SpendingRefusal(
+            limit="organization", renews_on=date(2027, 1, 1), free_model_available=True
+        )
+        raise ApiError(409, "spending_limit_reached", "Spending limit reached.", spending=refusal)
 
     @app.post("/echo")
     async def echo(payload: Payload) -> Payload:
@@ -167,3 +177,26 @@ def test_retry_after_is_a_non_negative_integer(value: object) -> None:
         ErrorBody.model_validate({"code": "c", "message": "m", "retry_after_seconds": value})
     assert ApiError(429, "c", "m", retry_after_seconds=0).retry_after_seconds == 0
     assert ErrorBody(code="c", message="m", retry_after_seconds=840).retry_after_seconds == 840
+
+
+# --- spec 013 (T005, plan « Refus et non-révélation »): `spending` ---
+
+
+def test_spending_is_present_only_when_set() -> None:
+    """AC-7 (FR-11): which limit, when it renews, whether a free model would do; the amounts only
+    when given; no trace of the field in any other error."""
+    client = TestClient(minimal_app())
+    res = client.post("/spent")
+    assert res.status_code == 409
+    assert res.json() == {
+        "code": "spending_limit_reached",
+        "message": "Spending limit reached.",
+        "spending": {
+            "limit": "organization",
+            "renews_on": "2027-01-01",
+            "free_model_available": True,
+        },
+    }
+    assert ErrorBody.model_validate(res.json()).spending is not None
+    for path in ("/duplicate", "/suspended", "/too-soon"):
+        assert "spending" not in client.post(path).json()

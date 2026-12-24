@@ -14,9 +14,11 @@ compiles every graph WITHOUT a checkpointer: the route copies it with the run's
 
 Agents never build or choose a model (FR-30): the registry receives a model factory
 (`ModelEntry -> BaseChatModel`, `app.core.llm.factory.get_chat_model` in production) and the entry
-chosen by the server; it compiles one graph per (agent, model) pair (spec 003, plan P10). An agent
-whose cost is bounded (spec 012) runs on a model of its own: `max_output_tokens` caps its output,
-and `requires_known_price` leaves out the models that have no price (`model_gateway.decide`).
+chosen by the server. It is the only one to hold the model of a provider (spec 013, ADR-0015):
+an agent receives a `MeteredModel`, which pays each call from the account of the run. The graph is
+therefore compiled for each run (a few milliseconds); only the client of the provider, which knows
+no one, is kept from one run to the next. `max_output_tokens` caps the output of every call, and
+`requires_known_price` leaves out the models that have no price (`model_gateway.decide`).
 """
 
 from collections.abc import Callable
@@ -33,6 +35,7 @@ from app.agents.rag import graph as rag
 from app.core.llm.catalog import Capability, ModelEntry
 from app.core.llm.costs import bounded
 from app.core.llm.factory import ModelFactory
+from app.core.llm.metered import RETRY_PAUSES, Account, MeteredModel
 
 Builder = Callable[[BaseChatModel, BaseCheckpointSaver | None], Any]
 Persistence = Literal["checkpointer", "messages"]
@@ -47,13 +50,22 @@ class AgentSpec:
     required_capabilities: frozenset[Capability]
     uses_knowledge_bases: bool
     persistence: Persistence
-    # Spec 012: the output cap of each call, reasoning included, with a single attempt per call
-    # (None: those of the catalog entry), and whether only a model of known price can run it.
-    max_output_tokens: int | None = None
+    # The output cap of each call, reasoning included (specs 012 and 013).
+    max_output_tokens: int
+    # Spec 012: whether only a model of known price can run it, even one of the platform.
     requires_known_price: bool = False
+    # Spec 013: how many times its model asks a busy provider again (0: the agent does it itself).
+    retries: int = len(RETRY_PAUSES)
+    # Spec 013: whether it calls its model several times at once (sub-agents). A spending limit
+    # then ends the run once the calls under way are over (`RunAccount`, `parallel`).
+    parallel_calls: bool = False
     # Spec 012: a run only prepares a plan, that the person then approves (`api/analysis_runs.py`):
     # there is no full answer to give at once (`invoke`).
     requires_approval: bool = False
+
+    def capped(self, entry: ModelEntry) -> ModelEntry:
+        """`entry` as this agent calls it: what a call can cost depends on it."""
+        return bounded(entry, self.max_output_tokens)
 
 
 AGENTS: dict[str, AgentSpec] = {
@@ -64,6 +76,8 @@ AGENTS: dict[str, AgentSpec] = {
         assistant.REQUIRED_CAPABILITIES,
         uses_knowledge_bases=False,
         persistence="checkpointer",
+        max_output_tokens=OUTPUT_TOKENS,
+        parallel_calls=True,
     ),
     rag.NAME: AgentSpec(
         rag.NAME,
@@ -72,6 +86,7 @@ AGENTS: dict[str, AgentSpec] = {
         rag.REQUIRED_CAPABILITIES,
         uses_knowledge_bases=True,
         persistence="messages",
+        max_output_tokens=OUTPUT_TOKENS,
     ),
     analyst.NAME: AgentSpec(
         analyst.NAME,
@@ -82,28 +97,23 @@ AGENTS: dict[str, AgentSpec] = {
         persistence="messages",
         max_output_tokens=OUTPUT_TOKENS,
         requires_known_price=True,
+        retries=0,
         requires_approval=True,
     ),
 }
 
 
 class AgentRegistry:
-    """Builds each model once per (model id, output cap) and each agent once per (agent, model id),
-    lazily."""
+    """Builds the client of each model once per (model id, output cap), lazily, and each agent once
+    per run. The clients stay here: none is given out without an account around it."""
 
     def __init__(self, models: ModelFactory):
-        self._models = models
-        self._built_models: dict[tuple[str, int | None], BaseChatModel] = {}
-        self._compiled: dict[tuple[str, str], Any] = {}
-
-    @property
-    def models(self) -> ModelFactory:
-        """The model factory (production: `partial(get_chat_model, settings=settings)`)."""
-        return self._models
+        self._model_factory = models
+        self._clients: dict[tuple[str, int], BaseChatModel] = {}
 
     @property
     def built_model_ids(self) -> list[str]:
-        return [model_id for model_id, _ in self._built_models]
+        return [model_id for model_id, _ in self._clients]
 
     def list(self) -> list[AgentSpec]:
         return list(AGENTS.values())
@@ -112,19 +122,17 @@ class AgentRegistry:
         """The spec of agent `name`, None for an unknown agent (nothing is built)."""
         return AGENTS.get(name)
 
-    def get(self, name: str, entry: ModelEntry) -> Any:
-        """The compiled graph of agent `name` on the model of `entry`, without any checkpointer.
-        KeyError: unknown agent."""
+    def get(self, name: str, entry: ModelEntry, account: Account | None) -> Any:
+        """The graph of agent `name`, compiled for one run on the model of `entry`, whose calls are
+        paid by `account`; without any checkpointer. KeyError: unknown agent. ValueError: a paid
+        model without an account."""
         spec = AGENTS[name]
-        key = (name, entry.id)
-        if key not in self._compiled:
-            self._compiled[key] = spec.build(self._model(entry, spec.max_output_tokens), None)
-        return self._compiled[key]
+        capped = spec.capped(entry)
+        model = MeteredModel(self._model_client(capped), capped, account, retries=spec.retries)
+        return spec.build(model, None)
 
-    def _model(self, entry: ModelEntry, output_cap: int | None) -> BaseChatModel:
-        key = (entry.id, output_cap)
-        if key not in self._built_models:
-            self._built_models[key] = self._models(
-                entry if output_cap is None else bounded(entry, output_cap)
-            )
-        return self._built_models[key]
+    def _model_client(self, entry: ModelEntry) -> BaseChatModel:
+        key = (entry.id, entry.max_output_tokens)
+        if key not in self._clients:
+            self._clients[key] = self._model_factory(entry)
+        return self._clients[key]

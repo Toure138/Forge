@@ -2,10 +2,18 @@
 # Usage (from repo root):  .\scripts\check.ps1   or   powershell -File scripts/check.ps1
 #   -OneByOne  run the backend tests one after the other, on forge_test only: slower, but with less
 #              memory. Without it, they run in three parts at the same time (tests/run_parts.py).
-param([switch]$OneByOne)
+#   -Phase     the end of a phase: of the backend tests, only the security ones, always, and those of
+#              the changed part, named by -Tests. NOT enough before a merge into main.
+#   -Tests     with -Phase: files or directories under backend/tests, separated by commas, for example
+#              -Phase -Tests api/test_members.py,services
+param([switch]$OneByOne, [switch]$Phase, [string[]]$Tests = @())
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 $failed = @()
+# `powershell -File` gives « a,b » as one text.
+$named = @($Tests | ForEach-Object { $_ -split '[,\s]+' } | Where-Object { $_ })
+if ($named.Count -gt 0 -and -not $Phase) { throw '-Tests needs -Phase: without it, every test runs.' }
+if ($OneByOne -and $Phase) { throw '-OneByOne runs every test: use it without -Phase.' }
 
 function Invoke-Step($name, $dir, [scriptblock]$cmd) {
     Write-Host "`n=== $name ===" -ForegroundColor Cyan
@@ -37,7 +45,9 @@ Invoke-Step 'infra: evaluation database' '.' {
     }
 }
 Invoke-Step 'backend: pytest'      'backend' {
-    if ($OneByOne) { uv run pytest } else { uv run python -m tests.run_parts }
+    if ($OneByOne) { uv run pytest }
+    elseif ($Phase) { uv run python -m tests.run_parts --phase @named }
+    else { uv run python -m tests.run_parts }
 }
 Invoke-Step 'frontend: lint'       'frontend' { pnpm lint }
 Invoke-Step 'frontend: typecheck'  'frontend' { pnpm typecheck }
@@ -47,4 +57,8 @@ if ($failed.Count -gt 0) {
     Write-Host "`nFAILED: $($failed -join ', ')" -ForegroundColor Red
     exit 1
 }
-Write-Host "`nALL CHECKS PASSED" -ForegroundColor Green
+if ($Phase) {
+    Write-Host "`nPHASE CHECKS PASSED (run check.ps1 without -Phase before a merge into main)" -ForegroundColor Green
+} else {
+    Write-Host "`nALL CHECKS PASSED" -ForegroundColor Green
+}

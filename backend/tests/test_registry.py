@@ -1,65 +1,116 @@
 """Agent registry, agent x model (spec 003, T008; plan P10, FR-20, FR-30)."""
 
+import asyncio
 import dataclasses
 import inspect
+from typing import Any
 
 import pytest
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.outputs import ChatResult
 
 from app.agents import registry as registry_module
 from app.agents.assistant import graph as assistant
 from app.agents.blocks.limits import OUTPUT_TOKENS
 from app.agents.registry import AGENTS, AgentRegistry
-from app.core.llm import bounded
+from app.core.llm import MeteredModel, ModelEntry, bounded
 from app.db.tables import CONFIGURED_AGENT_NAME
+from app.services.spending import SpendingRefused
 from tests.fakes.catalog import TEST_CATALOG
-from tests.fakes.models import FakeModels
+from tests.fakes.models import FakeEntryModel, FakeModels
+from tests.fakes.spending import FakeAccount
 
 CLAUDE = TEST_CATALOG.require("anthropic:claude-opus-5-5")
 GEMINI = TEST_CATALOG.require("google_genai:gemini-test")
 
 
-def test_graph_compiled_once_per_agent_and_model() -> None:
-    registry = AgentRegistry(FakeModels())
-    claude_graph = registry.get("assistant", CLAUDE)
-    assert registry.get("assistant", CLAUDE) is claude_graph
-    gemini_graph = registry.get("assistant", GEMINI)
-    assert gemini_graph is not claude_graph
-    assert registry.get("assistant", GEMINI) is gemini_graph
+async def test_each_run_gets_its_own_account() -> None:
+    """Spec 013 (FR-6, FR-9, AC-4): the client of the provider is shared, never the account: two
+    people who write at the same time each pay for their own calls, and the limit of one does not
+    stop the other."""
+    both = asyncio.Barrier(2)
+
+    class Together(FakeEntryModel):
+        async def _agenerate(self, *args: Any, **kwargs: Any) -> ChatResult:
+            await both.wait()
+            return self._generate(*args, **kwargs)
+
+    built: list[Together] = []
+
+    def models(entry: ModelEntry) -> Together:
+        built.append(Together(model_id=entry.id, messages=iter([AIMessage("Bonjour")] * 9)))
+        return built[-1]
+
+    registry = AgentRegistry(models)
+    eve, carole, dan = FakeAccount(), FakeAccount(), FakeAccount(calls_left=0)
+    short, long = "Bonjour", "Bonjour " * 1_000
+    graphs = [registry.get("assistant", GEMINI, account) for account in (eve, carole, dan)]
+    await asyncio.gather(
+        *(
+            graph.ainvoke({"messages": [HumanMessage(text)]})
+            for graph, text in zip(graphs[:2], (short, long), strict=True)
+        )
+    )
+    assert len(built) == 1
+    assert len(eve.events) == len(carole.events) == 2 and not eve.open and not carole.open
+    assert carole.reserved[0] - eve.reserved[0] == len(long) - len(short)  # 1 $ per million
+
+    with pytest.raises(SpendingRefused):
+        await graphs[2].ainvoke({"messages": [HumanMessage(short)]})
+    assert len(built[0]._calls) == 2
+    assert len({id(graph) for graph in graphs}) == 3
+
+
+@pytest.mark.parametrize("name", list(AGENTS))
+def test_every_agent_receives_a_metered_model(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """FR-8, AC-6: whatever the agent, its model carries the account; a paid model without one
+    does not reach it. The Analyst tries again by itself, under the approved maximum (R3)."""
+    given: list[Any] = []
+    spec = dataclasses.replace(AGENTS[name], build=lambda model, _: given.append(model))
+    monkeypatch.setitem(AGENTS, name, spec)
+    registry, account = AgentRegistry(FakeModels()), FakeAccount()
+    registry.get(name, GEMINI, account)
+    with pytest.raises(ValueError, match="needs an account"):
+        registry.get(name, GEMINI, None)
+    (model,) = given
+    assert isinstance(model, MeteredModel)
+    assert model._account is account
+    assert model._retries == (0 if name == "analyst" else 2)
+    assert model.max_output_tokens == 16_000
 
 
 def test_model_built_once_per_model_id() -> None:
     models = FakeModels()
     registry = AgentRegistry(models)
     for _ in range(3):
-        registry.get("assistant", CLAUDE)
-        registry.get("assistant", GEMINI)
+        registry.get("assistant", CLAUDE, FakeAccount())
+        registry.get("rag", GEMINI, FakeAccount())
     assert models.built == [CLAUDE.id, GEMINI.id]
     assert models.calls == []  # building a graph calls no model
 
 
 def test_model_is_built_once_per_output_cap(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Spec 012 (plan « Appels au modèle »): an agent with an output cap runs on a model of its
-    own, capped and with a single attempt; the agents without one keep the model of the catalog
-    entry, unchanged, and agents with the same cap share theirs."""
+    """Spec 012 (plan « Appels au modèle »), spec 013: every agent runs on a capped model, with a
+    single attempt; the agents with the same cap share theirs."""
     rag = AGENTS["rag"]
-    for name, cap in (("capped", 16_000), ("same-cap", 16_000), ("lower-cap", 2_000)):
+    for name, cap in (("same-cap", 16_000), ("lower-cap", 2_000)):
         spec = dataclasses.replace(rag, name=name, max_output_tokens=cap)
         monkeypatch.setitem(AGENTS, name, spec)
     models = FakeModels()
     registry = AgentRegistry(models)
 
-    for name in ("capped", "rag", "same-cap", "assistant", "lower-cap", "capped"):
-        registry.get(name, GEMINI)
+    for name in ("rag", "same-cap", "assistant", "lower-cap", "rag"):
+        registry.get(name, GEMINI, FakeAccount())
 
-    assert models.entries == [bounded(GEMINI, 16_000), GEMINI, bounded(GEMINI, 2_000)]
-    assert registry.get("capped", GEMINI) is registry.get("capped", GEMINI)
+    assert models.entries == [bounded(GEMINI, 16_000), bounded(GEMINI, 2_000)]
 
 
-def test_built_in_agents_have_neither_output_cap_nor_price_requirement() -> None:
-    """Spec 012, FR-18: `assistant` and `rag` (and the configured agents, which run on them) keep
-    their answers and their models."""
+def test_built_in_agents_are_capped_and_may_run_on_a_platform_model() -> None:
+    """Spec 013, Q6: an answer of `assistant` and `rag` (and of the configured agents, which run on
+    it) is at most 16 000 tokens long. A model of the platform, without a price, still runs them:
+    a paid model needs one whatever the agent (`model_gateway`)."""
     for name in ("assistant", "rag"):
-        assert AGENTS[name].max_output_tokens is None
+        assert AGENTS[name].max_output_tokens == 16_000
         assert AGENTS[name].requires_known_price is False
 
 
@@ -76,7 +127,7 @@ def test_assistant_compiled_without_checkpointer() -> None:
     (`app.agents.checkpoints.conversation_checkpointer`)."""
     registry = AgentRegistry(FakeModels())
     for entry in (CLAUDE, GEMINI):
-        assert registry.get("assistant", entry).checkpointer is None
+        assert registry.get("assistant", entry, FakeAccount()).checkpointer is None
     assert list(inspect.signature(AgentRegistry).parameters) == ["models"]
     assert "InMemorySaver" not in inspect.getsource(registry_module)
 
@@ -91,7 +142,7 @@ def test_assistant_requires_tool_calls() -> None:
 def test_unknown_agent_raises_key_error() -> None:
     models = FakeModels()
     with pytest.raises(KeyError):
-        AgentRegistry(models).get("nope", CLAUDE)
+        AgentRegistry(models).get("nope", CLAUDE, FakeAccount())
     assert models.built == []
 
 
@@ -106,7 +157,7 @@ def test_rag_requires_no_capability() -> None:
     )
     local = TEST_CATALOG.require("ollama:local-notools")
     models = FakeModels()
-    AgentRegistry(models).get("rag", local)
+    AgentRegistry(models).get("rag", local, None)  # of the platform: no account
     assert models.built == [local.id]
 
 
@@ -123,9 +174,7 @@ def test_agent_specs_declare_knowledge_bases_and_persistence() -> None:
     assert names == ["assistant", "rag", "analyst"]
 
     registry = AgentRegistry(FakeModels())
-    assert registry.get("rag", CLAUDE).checkpointer is None
-    assert registry.get("rag", CLAUDE) is registry.get("rag", CLAUDE)
-    assert registry.get("rag", GEMINI) is not registry.get("rag", CLAUDE)
+    assert registry.get("rag", CLAUDE, FakeAccount()).checkpointer is None
 
 
 def test_analyst_is_bounded_and_needs_an_approval() -> None:

@@ -33,7 +33,7 @@ from app.schemas.agents import RagOutcome
 from app.schemas.analyses import AnalysisLimit, AnalysisReading, AnalysisStatus, DocumentReading
 from app.schemas.audit import AuditDetailValue
 from app.schemas.search import Citation
-from app.services import audit, model_gateway
+from app.services import audit, model_gateway, spending
 from app.services.conversations import append_exchange, conversation_not_found
 
 AGENT_NAME: Final = "analyst"
@@ -430,13 +430,13 @@ async def _require_none_running(db: RequestDb, *, catalog: Catalog, now: datetim
             finished_at=now,
         )
         entry = catalog.require(other.model_id)
+        details = model_gateway.run_details(entry, "stream", "interrupted") | {"stage": "analysis"}
+        # What it set aside stays counted (spec 013, FR-15).
+        cost = await spending.counted_micros(db, other.id)
+        if cost is not None:
+            details["cost_micros"] = cost
         await model_gateway.journal_run(
-            db,
-            agent=AGENT_NAME,
-            result="interrupted",
-            details=model_gateway.run_details(entry, "stream", "interrupted")
-            | {"stage": "analysis"},
-            now=now,
+            db, agent=AGENT_NAME, result="interrupted", details=details, now=now
         )
 
 

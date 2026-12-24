@@ -2,7 +2,9 @@
 
 from pathlib import Path
 
-from tests.run_parts import TESTS, parts
+import pytest
+
+from tests.run_parts import SECURITY, TESTS, PartsError, of_phase, parts
 
 
 def files_of(paths: list[str], tests: Path) -> list[Path]:
@@ -23,3 +25,19 @@ def test_a_new_file_or_directory_goes_to_the_rest(tmp_path: Path) -> None:
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).touch()
     assert parts(tmp_path)["rest"] == ["new", "test_d.py"]
+
+
+def test_a_phase_runs_the_security_tests_and_those_named() -> None:
+    """Each file once; the tests that need `forge_test` run there and nowhere else."""
+    alone, more = of_phase([]), of_phase(["services", "api/test_analyst_rights.py", "test_api.py"])
+    security = files_of(list(SECURITY), TESTS)
+    assert sorted(TESTS / file for paths in alone.values() for file in paths) == sorted(security)
+    ran = [TESTS / file for paths in more.values() for file in paths]
+    assert sorted(ran) == sorted({*security, *files_of(["services", "test_api.py"], TESTS)})
+    assert {file.split("/")[0] for file in more["forge_test"]} == {"db", "api"}
+    assert not [file for part in ("api", "rest") for file in more[part] if file.startswith("db/")]
+
+
+def test_a_phase_refuses_a_name_without_test() -> None:
+    with pytest.raises(PartsError, match="test_forgotten"):
+        of_phase(["api/test_forgotten.py"])

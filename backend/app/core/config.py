@@ -132,6 +132,14 @@ class Settings(BaseSettings):
     """From the approval; the last five are kept to write."""
     analyst_max_cost_usd: float = Field(default=5, gt=0, le=5, allow_inf_nan=False)
     """The preparation of the plan and the writing included."""
+    # Caps of the operator on the paid calls (spec 013, FR-5, Q8), in dollars per calendar month
+    # (Paris time). No organization can change them; there is no « unlimited ».
+    organization_monthly_cap_usd: float = Field(
+        default=100, gt=0, le=1_000_000, allow_inf_nan=False
+    )
+    """Each organization: its own limit applies below it."""
+    platform_monthly_cap_usd: float = Field(default=200, gt=0, le=1_000_000, allow_inf_nan=False)
+    """All the organizations together."""
     # Embedding model, pinned to a revision (FR-32).
     embedding_model: str = "BAAI/bge-m3"
     embedding_model_revision: str = "5617a9f61b028005a4858fdac845db406aefb181"

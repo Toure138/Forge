@@ -43,7 +43,8 @@ Règles de passage :
 
 ```powershell
 .\scripts\dev.ps1                 # base Docker, migrations, API :8000, interface :5173, service d'embeddings, worker
-.\scripts\check.ps1               # TOUTES les vérifications (exige Docker ; à lancer avant de dire « fini »)
+.\scripts\check.ps1 -Phase -Tests api/test_x.py,services   # fin de phase : sécurité (toujours) + partie modifiée
+.\scripts\check.ps1               # TOUTES les vérifications (exige Docker ; avant la revue et avant chaque fusion dans main)
 .\scripts\db-reset.ps1            # détruit la base locale : seulement à la demande de l'utilisateur
 ```
 
@@ -53,12 +54,25 @@ Backend : `uv` seulement (`uv add`, `uv run`). Frontend : `pnpm` seulement. Tout
 
 Une tâche est terminée seulement si :
 
-- `.\scripts\check.ps1` passe (ruff, mypy, pytest, oxlint, tsc, vitest) ;
+- `.\scripts\check.ps1 -Phase -Tests <partie modifiée>` passe à la fin de sa phase (voir « Quand tester quoi ») ;
 - chaque critère d'acceptation couvert a au moins un test qui le prouve ;
 - la case est cochée dans `tasks.md` ;
 - la doc impactée est à jour (`architecture.md`, ADR, CLAUDE.md de la couche).
 
 Ne déclare jamais une tâche terminée sans avoir lancé les vérifications. Si l'une échoue, dis-le avec la sortie.
+
+**Quand tester quoi** (décision de l'utilisateur du 2026-12-23) :
+
+| Moment | Ce qu'on lance |
+|---|---|
+| Pendant une tâche | les tests de la partie modifiée, ruff et mypy (ou lint et typecheck) |
+| Fin de phase | `check.ps1 -Phase -Tests …` : la partie modifiée, **toujours** la sécurité (`SECURITY` dans `backend/tests/run_parts.py`), et tout le frontend |
+| Avant `/spec-verify`, et avant une fusion dans `main` si du code a changé depuis | `check.ps1` complet |
+
+- Nomme largement la partie modifiée : ses tests, et ceux du code qui l'appelle. Dans le doute, lance tout.
+- Lance tout aussi à la fin d'une phase qui touche au socle : `app/db/`, `app/core/`, une migration, `tests/conftest.py`, `tests/factories.py`, `tests/fakes/` ou une dépendance.
+- Jamais de fusion dans `main` sans un `check.ps1` complet et vert sur le code fusionné.
+- Tout nouveau fichier de tests de droits, de fuite, d'injection ou de journaux rejoint `SECURITY`.
 
 ## Conventions transverses
 

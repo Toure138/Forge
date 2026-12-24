@@ -36,6 +36,7 @@ from tests.conftest import (
 )
 from tests.db.conftest import DEFAULT_MODEL_ID, insert, set_context
 from tests.factories import CSRF_HEADER, ORG_HEADER, Person, World
+from tests.fakes.spending import FakeAccount
 
 CONVERSATION_NOT_FOUND = {"code": "conversation_not_found", "message": "Conversation not found."}
 # The model of every conversation here (spec 003): the platform default, sole model of the world.
@@ -102,7 +103,9 @@ def checkpoint_messages(client: TestClient, thread_key: str) -> list[Any]:
     the context of the key's organization and user (none for a key that has not that form), so
     that RLS applies as for the run that wrote them."""
     default = PLATFORM_CATALOG.require("anthropic:claude-opus-5-5")
-    agent = client.app.state.registry.get("assistant", default)  # type: ignore[attr-defined]
+    agent = client.app.state.registry.get(  # type: ignore[attr-defined]
+        "assistant", default, FakeAccount()
+    )
     parts = thread_key.split("/")
     with psycopg.connect(
         libpq_url(database_url_from_env("TEST_DATABASE_URL")),
@@ -165,6 +168,7 @@ def test_owner_continues_own_conversation(world: World) -> None:
         "output": "Deuxième réponse",
         "model": DEFAULT_MODEL_REF,  # spec 003: the conversation's model (FR-21)
         "rag": None,  # spec 004: the RAG agent's result, null for `assistant`
+        "incomplete": None,  # spec 013: the whole answer
     }
 
     with alice.stream(
@@ -383,6 +387,7 @@ def test_no_db_connection_held_during_invoke(world: World) -> None:
         "output": "Hello world",
         "model": DEFAULT_MODEL_REF,
         "rag": None,
+        "incomplete": None,
     }
     assert observed and observed[0] == (0, 1)
 

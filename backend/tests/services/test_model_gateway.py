@@ -40,6 +40,7 @@ OPENAI = "openai:gpt-test"
 RETIRED = "anthropic:claude-retired-test"
 NO_TOOLS = "ollama:local-notools"
 LOCAL = "ollama:local-test"
+UNPRICED = "openai:gpt-unpriced-test"  # paid, at a price that is not known
 
 
 def set_rules(
@@ -981,33 +982,21 @@ def test_agent_default_model(case: str) -> None:
 
 # --- a known price required by the agent (spec 012, T004: FR-18, AC-14) ---
 
-PRICE_RULES = make_rules(CLAUDE, GEMINI, OPENAI, LOCAL, confidential=[GEMINI, LOCAL])
+PRICE_RULES = make_rules(CLAUDE, GEMINI, LOCAL, confidential=[GEMINI, LOCAL])
 PRICED: dict[str, bool] = {"requires_known_price": True}
 
 
 def test_model_without_known_price_is_refused_when_required() -> None:
-    """FR-18, AC-14: when the agent requires a known price, a model whose price is not given or
-    that the platform hosts is unusable, whatever designates it, and no other takes its place. An
-    agent that does not require it can still use them."""
+    """FR-18, AC-14: when the agent requires a known price, a model that the platform hosts is
+    unusable, whatever designates it, and no other takes its place. An agent that does not require
+    it can still use it."""
     settings = settings_for_tests()
     for model_id in (CLAUDE, GEMINI):
         entry = TEST_CATALOG.require(model_id)
         assert run_decide(PRICE_RULES, requested=model_id, **PRICED) == entry
         assert run_decide(PRICE_RULES, conversation=model_id, **PRICED) == entry
-    for model_id in (OPENAI, LOCAL):
-        by_default = make_rules(model_id, CLAUDE)
-        assert run_decide(PRICE_RULES, conversation=model_id) == TEST_CATALOG.require(model_id)
-        assert run_decide(PRICE_RULES, requested=model_id, **PRICED) == refusal(
-            "model_not_allowed", model_id
-        )
-        assert run_decide(PRICE_RULES, conversation=model_id, **PRICED) == refusal(
-            "conversation_model_unavailable", model_id
-        )
-        assert run_decide(PRICE_RULES, agent_default=model_id, **PRICED) == refusal(
-            "agent_default_model_unavailable", model_id
-        )
-        assert run_decide(by_default, **PRICED) == refusal("default_model_unavailable", model_id)
-        assert run_decide(make_rules(model_id), **PRICED) == refusal("no_usable_model", None)
+    assert run_decide(PRICE_RULES, conversation=LOCAL) == TEST_CATALOG.require(LOCAL)
+    refused_everywhere(PRICE_RULES, LOCAL, **PRICED)
 
     def usable(*, confidential: bool) -> list[str]:
         entries = usable_models(
@@ -1018,4 +1007,46 @@ def test_model_without_known_price_is_refused_when_required() -> None:
     assert usable(confidential=False) == [CLAUDE, GEMINI]
     assert usable(confidential=True) == [GEMINI]
     left_out = not_permitted_for_confidential(PRICE_RULES, TEST_CATALOG, settings, TOOLS, **PRICED)
-    assert [entry.id for entry in left_out] == [CLAUDE]  # not OPENAI: its price excludes it first
+    assert [entry.id for entry in left_out] == [CLAUDE]
+
+
+def refused_everywhere(rules: ModelRules, model_id: str, **kwargs: bool) -> None:
+    """`model_id` is refused whatever designates it, and no other model takes its place."""
+    by_default = make_rules(model_id, CLAUDE)
+    asked = run_decide(rules, requested=model_id, **kwargs)
+    assert asked == refusal("model_not_allowed", model_id)
+    going_on = run_decide(rules, conversation=model_id, **kwargs)
+    assert going_on == refusal("conversation_model_unavailable", model_id)
+    by_agent = run_decide(rules, agent_default=model_id, **kwargs)
+    assert by_agent == refusal("agent_default_model_unavailable", model_id)
+    assert run_decide(by_default, **kwargs) == refusal("default_model_unavailable", model_id)
+    assert run_decide(make_rules(model_id), **kwargs) == refusal("no_usable_model", None)
+
+
+@pytest.mark.parametrize("requires_known_price", [False, True], ids=["any-agent", "analyst"])
+def test_unpriced_model_is_refused(requires_known_price: bool) -> None:
+    """Spec 013, FR-8, AC-6: what a paid model without a price would cost cannot be bounded. It is
+    refused for every agent: asked for, in a conversation that already uses it, as the default of
+    the organization or of an agent; and it is never offered. A model that the platform hosts
+    stays permitted without a price, except for the Analyst (spec 012)."""
+    rules = make_rules(CLAUDE, UNPRICED, LOCAL, confidential=[UNPRICED])
+    settings = settings_for_tests()
+    assert model_status(TEST_CATALOG.require(UNPRICED), settings) == "available"
+
+    refused_everywhere(rules, UNPRICED, requires_known_price=requires_known_price)
+
+    offered = usable_models(
+        rules,
+        TEST_CATALOG,
+        settings,
+        TOOLS,
+        confidential=False,
+        requires_known_price=requires_known_price,
+    )
+    assert [entry.id for entry in offered] == (
+        [CLAUDE] if requires_known_price else [CLAUDE, LOCAL]
+    )
+    left_out = not_permitted_for_confidential(
+        rules, TEST_CATALOG, settings, TOOLS, requires_known_price=requires_known_price
+    )
+    assert UNPRICED not in [entry.id for entry in left_out]

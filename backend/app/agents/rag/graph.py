@@ -12,8 +12,9 @@ l'agent »; FR-41, FR-42, FR-48, FR-50; spec 008, « Conception de l'agent »).
 
 - `contextualize` (spec 008): one call that makes a follow-up question stand on its own, for the
   search only; skipped without history; on any failure, the question as written is searched;
-- `retrieve`: the search bound by the route (`RagContext.search`), at most `top_k` passages; no
-  call to the chat model (AC-71);
+- `retrieve`: the search bound by the route (`RagContext.search`), at most `top_k` passages, that
+  fit in the room paid for them (`prompts.within_room`, spec 013); no call to the chat model
+  (AC-71);
 - `no_documents`: outcome `no_documents`, without the model (FR-48, AC-54);
 - `generate`: the messages of `prompts.build_messages`, then ONE call to the model, WITHOUT
   `bind_tools`; only its text is kept, a tool call it returns anyway is ignored (AC-51); its
@@ -24,6 +25,11 @@ l'agent »; FR-41, FR-42, FR-48, FR-50; spec 008, « Conception de l'agent »).
 - `rephrase` and `retrieve_again` (spec 008): one other wording and one other search, once. They
   never see a passage nor an answer. The first answer stands, whole (its passages included), unless
   the second attempt is `answered`: no new passage, a failure or a second « not found » keep it.
+
+Spec 013: only `generate` asks for the model marked as the answer (`MeteredModel.for_answer`),
+whose first call was paid before the run. The other calls pay for themselves: one that a spending
+limit refuses is a step that fails, hence skipped. `truncated` says that the maximum length stopped
+the answer.
 
 At most four calls to the model (spec 008, FR-7). Each node writes its step to the `custom`
 stream: `{"event": "step", "data": {...}}`, the data of the SSE `step` event (plan « Événements
@@ -37,7 +43,7 @@ from functools import partial
 from typing import Any, Literal, TypedDict
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -45,8 +51,14 @@ from langgraph.runtime import Runtime
 
 from app.agents.rag.citations import cited_chunk_ids, verify_citations
 from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext, RetrievalError
-from app.agents.rag.prompts import build_messages, contextualize_messages, rephrase_messages
+from app.agents.rag.prompts import (
+    build_messages,
+    contextualize_messages,
+    rephrase_messages,
+    within_room,
+)
 from app.agents.rag.queries import same_query, search_query
+from app.core.llm import MeteredModel, stopped_by_maximum
 from app.core.llm.catalog import Capability
 from app.schemas.search import Citation
 from app.services.search import Passage
@@ -71,6 +83,7 @@ class Attempt(TypedDict):
 
     query: str | None
     passages: list[Passage]
+    truncated: bool
     answer: str
     outcome: Outcome
     citations: list[Citation]
@@ -83,6 +96,7 @@ class RagState(RagInput, total=False):
     over: bool  # the second attempt is given up: the first answer stands
     passages: list[Passage]  # found for THIS question, at most `top_k`
     draft: str  # the model's raw text
+    truncated: bool  # stopped by its maximum length, even without any text
     answer: str  # the verified answer ("" for `no_source` and `no_documents`)
     outcome: Outcome
     citations: list[Citation]
@@ -109,7 +123,7 @@ def _skipped(step: str, error: Exception) -> None:
 
 
 async def _found(context: RagContext, query: str | None) -> list[Passage]:
-    return list(await context.search(query))[: context.top_k]
+    return within_room(list(await context.search(query))[: context.top_k])
 
 
 def _retrieval_start(query: str | None) -> dict[str, Any]:
@@ -205,23 +219,28 @@ def build(
     if checkpointer is not None:
         raise ValueError("the RAG agent takes no checkpointer: its state holds passage texts")
 
-    async def ask(messages: list[BaseMessage], context: RagContext) -> str:
+    # LangGraph Studio gives a plain model: it has no account.
+    answering = model.for_answer() if isinstance(model, MeteredModel) else model
+
+    async def ask(
+        messages: list[BaseMessage], context: RagContext, asked: BaseChatModel = model
+    ) -> AIMessage:
         # No `bind_tools`, no tool in the request: the model can only answer (FR-42, AC-51).
-        response = await model.ainvoke(messages)
+        response = await asked.ainvoke(messages)
         usage = response.usage_metadata
         context.record_call(
             ModelCall(None, None)
             if usage is None
             else ModelCall(usage["input_tokens"], usage["output_tokens"])
         )
-        return str(response.text)
+        return response
 
     async def contextualize(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
         runtime.stream_writer(_step("contextualization"))
         question = state["question"]
         try:
             messages = contextualize_messages(question, state["history"])
-            query = search_query(await ask(messages, _context(runtime)))
+            query = search_query((await ask(messages, _context(runtime))).text)
         except Exception as error:
             _skipped("contextualize", error)
             query = None
@@ -235,18 +254,20 @@ def build(
         )
         first = state.get("first")
         try:
-            return {"draft": await ask(messages, context)}
+            response = await ask(messages, context, answering)
         except Exception as error:
             if first is None:
                 raise
             _skipped("generate", error)
             return {**first, "over": True}
+        return {"draft": str(response.text), "truncated": stopped_by_maximum(response)}
 
     async def rephrase(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
         runtime.stream_writer(_step("rephrasing"))
         searched = state.get("query") or state["question"]
         try:
-            query = search_query(await ask(rephrase_messages(searched), _context(runtime)))
+            response = await ask(rephrase_messages(searched), _context(runtime))
+            query = search_query(response.text)
         except Exception as error:
             _skipped("rephrase", error)
             query = None
@@ -255,6 +276,7 @@ def build(
         first = Attempt(
             query=state.get("query"),
             passages=state["passages"],
+            truncated=state["truncated"],
             answer=state["answer"],
             outcome=state["outcome"],
             citations=state["citations"],

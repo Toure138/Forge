@@ -4,7 +4,6 @@ import {
   type AnalysisFinal,
   type AnalysisPlan,
   type AnalysisProgress,
-  ApiError,
   type ModelRef,
   type PartialAccess,
   type PlannedDocument,
@@ -13,17 +12,21 @@ import {
   refuseAnalysis,
   stopAnalysis,
 } from '../../lib/api'
+import { type Refusal, SPENDING_LIMIT, isSpendingRefusal, refusal, refusalOf } from './refusal'
 import { isForbidden } from './useAgents'
 import type { ConversationStart } from './useChat'
 
 export type AnalysisState =
   | { status: 'preparing'; progress: AnalysisProgress | null }
-  /** Waits for the person. `refusal`: why the last answer was refused, the plan still waiting. */
+  /**
+   * Waits for the person. `refusal`: why the last answer was refused, the plan still waiting.
+   * `replacing`: another request was sent, which the server has not accepted yet.
+   */
   | {
       status: 'planned'
       plan: AnalysisPlan
-      busy: 'approving' | 'refusing' | null
-      refusal: string | null
+      busy: 'approving' | 'refusing' | 'replacing' | null
+      refusal: Refusal | null
     }
   /** `documents`: those kept, in the order of the plan. */
   | {
@@ -40,10 +43,10 @@ export type AnalysisState =
       conversationId: string
     }
   | { status: 'refused' }
-  /** Another request was sent: this plan can no longer be approved (FR-5). */
+  /** Another request took its place: this plan can no longer be approved (FR-5). */
   | { status: 'replaced' }
   | { status: 'stopped'; during: 'preparation' | 'analysis' }
-  | { status: 'failed'; code: string }
+  | ({ status: 'failed' } & Refusal)
 
 /** A request, and what came of it. */
 export interface AnalysisTurn {
@@ -66,8 +69,11 @@ function isAbort(error: unknown): boolean {
 }
 
 /** Not an answer of the server: the connection was lost while the stream was open. */
-function codeOf(error: unknown): string {
-  return error instanceof ApiError ? error.code : 'network_error'
+const LOST = 'network_error'
+
+/** The end told by an `error` event; only a spending limit comes with details (spec 013). */
+function failedBy(ev: Extract<AnalysisEvent, { type: 'error' }>): AnalysisState {
+  return { status: 'failed', ...refusal(ev.code, 'spending' in ev ? ev.spending : null) }
 }
 
 /** What an event changes, whatever the stream: the notices and the step in progress. */
@@ -90,7 +96,11 @@ function applyEvent(turn: AnalysisTurn, ev: AnalysisEvent): AnalysisTurn {
  * for the last plan only. The server alone decides: what is kept here is only what is shown.
  *
  * A stream that ends without a valid `plan` or `final`, and without an `error`, has failed: no
- * result is shown. The first end received is the one kept. Unmounting closes the stream, which ends the analysis on the server.
+ * result is shown. The first end received is the one kept. Unmounting closes the stream, which ends
+ * the analysis on the server.
+ *
+ * Spec 013: a request refused by a spending limit creates nothing and leaves the previous plan as it
+ * was. `send` answers false when a limit stopped the request, so the caller keeps its text.
  */
 export function useAnalysis(orgId: string) {
   const [turns, setTurns] = useState<AnalysisTurn[]>([])
@@ -98,6 +108,8 @@ export function useAnalysis(orgId: string) {
   const [model, setModel] = useState<ModelRef | null>(null)
   /** Refused with 403 `permission_denied` (a role changed since the page was loaded). */
   const [forbidden, setForbidden] = useState(false)
+  /** Why the last request was refused, when it left nothing in the thread. */
+  const [refusedRequest, setRefusedRequest] = useState<Refusal | null>(null)
   const threadId = useRef<string | undefined>(undefined)
   const lastId = useRef(0)
   /** The plan that may be answered: a ref, so a second click finds it already taken. */
@@ -120,17 +132,31 @@ export function useAnalysis(orgId: string) {
     [update],
   )
 
+  /** The plan the next request takes the place of: over, or back as it was. */
+  const settleReplaced = useCallback((over: boolean) => {
+    const settle = (turn: AnalysisTurn): AnalysisTurn => {
+      const { state } = turn
+      if (state.status !== 'planned' || state.busy !== 'replacing') return turn
+      return { ...turn, state: over ? { status: 'replaced' } : { ...state, busy: null } }
+    }
+    setTurns((prev) => prev.map(settle))
+  }, [])
+
   const send = useCallback(
-    async (text: string, start?: ConversationStart) => {
-      if (running.current !== null) return
+    async (text: string, start?: ConversationStart): Promise<boolean> => {
+      if (running.current !== null) return true
       const turnId = ++lastId.current
       const abort = new AbortController()
       const run = { turnId, analysisId: null, abort, stopping: false }
       running.current = run
+      const previous = waiting.current
       waiting.current = null
+      setRefusedRequest(null)
       setTurns((prev) => [
         ...prev.map((turn): AnalysisTurn =>
-          turn.state.status === 'planned' ? { ...turn, state: { status: 'replaced' } } : turn,
+          turn.state.status === 'planned'
+            ? { ...turn, state: { ...turn.state, busy: 'replacing', refusal: null } }
+            : turn,
         ),
         {
           id: turnId,
@@ -146,14 +172,17 @@ export function useAnalysis(orgId: string) {
           ? { modelId: start?.modelId, knowledgeBaseIds: start?.knowledgeBaseIds }
           : { threadId: threadId.current }
       let end: AnalysisState | null = null
+      let accepted = false
       try {
         for await (const ev of prepareAnalysis(orgId, text, options, abort.signal)) {
-          if (abort.signal.aborted) return
+          if (abort.signal.aborted) return true
+          if (!accepted) settleReplaced(true)
+          accepted = true
           if (ev.type === 'metadata') {
             threadId.current = ev.thread_id
             setModel(ev.model)
           } else if (ev.type === 'error') {
-            end = { status: 'failed', code: ev.code }
+            end = failedBy(ev)
           } else if (ev.type === 'plan' && threadId.current !== undefined) {
             const { type: _, ...plan } = ev
             end = { status: 'planned', plan, busy: null, refusal: null }
@@ -177,30 +206,39 @@ export function useAnalysis(orgId: string) {
         }
         end ??= { status: 'failed', code: 'agent_error' }
       } catch (error) {
-        if (isAbort(error)) return
+        if (isAbort(error)) return true
+        if (isSpendingRefusal(error)) {
+          setTurns((prev) => prev.filter((turn) => turn.id !== turnId))
+          settleReplaced(false)
+          waiting.current = previous
+          setRefusedRequest(refusalOf(error, LOST))
+          return false
+        }
         if (isForbidden(error)) setForbidden(true)
-        end = { status: 'failed', code: codeOf(error) }
+        end = { status: 'failed', ...refusalOf(error, LOST) }
       } finally {
         if (running.current === run) running.current = null
+        settleReplaced(true)
       }
-      if (abort.signal.aborted) return
+      if (abort.signal.aborted) return true
       if (end.status === 'planned') waiting.current = { turnId, plan: end.plan }
       show(turnId, end)
+      return !(end.status === 'failed' && end.code === SPENDING_LIMIT)
     },
-    [orgId, show, update],
+    [orgId, settleReplaced, show, update],
   )
 
   /** After a refusal of the server: the plan waits again, or can no longer be used. */
   const refused = useCallback(
     (turnId: number, plan: AnalysisPlan, error: unknown) => {
       if (isForbidden(error)) setForbidden(true)
-      const code = codeOf(error)
-      if (PLAN_IS_OVER.includes(code)) {
-        show(turnId, { status: 'failed', code })
+      const why = refusalOf(error, LOST)
+      if (PLAN_IS_OVER.includes(why.code)) {
+        show(turnId, { status: 'failed', ...why })
         return
       }
       waiting.current = { turnId, plan }
-      show(turnId, { status: 'planned', plan, busy: null, refusal: code })
+      show(turnId, { status: 'planned', plan, busy: null, refusal: why })
     },
     [show],
   )
@@ -210,6 +248,7 @@ export function useAnalysis(orgId: string) {
       const answered = waiting.current
       if (answered === null) return
       waiting.current = null
+      setRefusedRequest(null)
       const { turnId, plan } = answered
       const abort = new AbortController()
       const run = { turnId, analysisId: plan.analysis_id, abort, stopping: false }
@@ -230,7 +269,7 @@ export function useAnalysis(orgId: string) {
             end =
               ev.code === 'analysis_stopped'
                 ? { status: 'stopped', during: 'analysis' }
-                : { status: 'failed', code: ev.code }
+                : failedBy(ev)
           } else if (ev.type === 'final' && threadId.current !== undefined) {
             const { type: _, ...final } = ev
             end = { status: 'finished', documents, final, conversationId: threadId.current }
@@ -246,7 +285,7 @@ export function useAnalysis(orgId: string) {
           refused(turnId, plan, error)
           return
         }
-        end = { status: 'failed', code: codeOf(error) }
+        end = { status: 'failed', ...refusalOf(error, LOST) }
       } finally {
         if (running.current === run) running.current = null
       }
@@ -259,6 +298,7 @@ export function useAnalysis(orgId: string) {
     const answered = waiting.current
     if (answered === null) return
     waiting.current = null
+    setRefusedRequest(null)
     const { turnId, plan } = answered
     show(turnId, { status: 'planned', plan, busy: 'refusing', refusal: null })
     try {
@@ -306,6 +346,7 @@ export function useAnalysis(orgId: string) {
     threadId.current = undefined
     setTurns([])
     setModel(null)
+    setRefusedRequest(null)
   }, [])
 
   const last = turns.at(-1)?.state
@@ -314,5 +355,16 @@ export function useAnalysis(orgId: string) {
     last?.status === 'reading' ||
     (last?.status === 'planned' && last.busy !== null)
 
-  return { turns, isBusy, model, forbidden, send, approve, refuse, stop, reset }
+  return {
+    turns,
+    isBusy,
+    model,
+    forbidden,
+    refusal: refusedRequest,
+    send,
+    approve,
+    refuse,
+    stop,
+    reset,
+  }
 }

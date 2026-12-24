@@ -26,14 +26,16 @@ from app.agents.rag import graph as rag
 from app.agents.rag.citations import short_id
 from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext, RetrievalError
 from app.agents.rag.graph import RagState
-from app.agents.registry import AgentRegistry
-from app.core.llm import ModelEntry, classify_provider_error
+from app.agents.rag.prompts import PASSAGES_BYTES, answer_bytes
+from app.agents.registry import AGENTS, AgentRegistry
+from app.core.llm import ModelEntry, classify_provider_error, reserved_micros
 from app.services.search import Passage
 from tests.agents import make_passage
 from tests.fakes.catalog import TEST_CATALOG
 from tests.fakes.models import FakeEntryModel
+from tests.fakes.spending import FakeAccount
 
-USABLE = [entry for entry in TEST_CATALOG.entries if not entry.retired]
+USABLE = [e for e in TEST_CATALOG.entries if not e.retired and (e.cost or e.pricing == "platform")]
 CLAUDE = TEST_CATALOG.require("anthropic:claude-opus-5-5")
 
 
@@ -128,7 +130,7 @@ def _ref(passage: Passage) -> str:
 
 
 def _graph(models: RecordingModels, entry: ModelEntry = CLAUDE) -> Any:
-    return AgentRegistry(models).get("rag", entry)
+    return AgentRegistry(models).get("rag", entry, FakeAccount())
 
 
 def _input(question: str = "Quel est le préavis ?") -> dict[str, Any]:
@@ -391,6 +393,7 @@ async def test_dependencies_live_in_context_not_state() -> None:
         "over",
         "passages",
         "draft",
+        "truncated",
         "answer",
         "outcome",
         "citations",
@@ -646,3 +649,63 @@ async def test_only_generate_gets_the_instructions() -> None:
     assert all(instructions not in str(messages[0].content) for messages in requests)
     assert instructions not in str(state)
     assert probe.queries == [STANDALONE, OTHER_WORDING]
+
+
+# --- Spec 013: what the answer costs, and a cut answer --------------------------------------------
+
+
+async def test_passages_fit_in_the_opening() -> None:
+    """FR-9, FR-21: the answer is paid before the search, for a size that does not depend on it. The
+    passages are measured as they are sent, once escaped (five times longer here); the least good
+    ones are left out, for the citations too; one is always kept."""
+    question, instructions = "Quel est le préavis & le prix ?", "Sois <bref>"
+    passages = [make_passage(f"{number}" + "&" * 1_900) for number in range(8)]
+    opening = reserved_micros(
+        AGENTS["rag"].capped(CLAUDE), answer_bytes(question, HISTORY, instructions)
+    )
+
+    async def answered(found: list[Passage]) -> tuple[FakeAccount, dict[str, Any], str]:
+        account, models = FakeAccount(), RecordingModels(f"A {_ref(found[-1])}.")
+        state = (
+            await AgentRegistry(models)
+            .get("rag", CLAUDE, account)
+            .ainvoke(
+                {"question": question, "history": HISTORY},
+                context=Probe(found).context(robust=False, instructions=instructions),
+            )
+        )
+        ((messages, _),) = models.models[CLAUDE.id]._requests
+        return account, state, str(messages[-1].content)
+
+    account, state, sent = await answered(passages)
+    assert state["passages"] == passages[:3]
+    assert sent.count("<passage ") == 3
+    assert (state["outcome"], state["citations_removed"]) == ("no_source", 1)
+    assert account.answers == [True]
+    assert account.reserved[0] <= opening
+
+    _, state, _ = await answered([make_passage("x" * (PASSAGES_BYTES + 1)), passages[0]])
+    assert len(state["passages"]) == 1
+
+
+async def test_cut_answer_is_told() -> None:
+    """FR-13, R7: an answer stopped by its maximum length says so, even when the reasoning took all
+    of it and no text is left; a first answer that stands keeps its own mention."""
+    old, new = make_passage("un"), make_passage("deux")
+    cut = {"response_metadata": {"finish_reason": "MAX_TOKENS"}}
+    whole = {"response_metadata": {"finish_reason": "STOP"}}
+
+    async def told(*replies: AIMessage | str) -> tuple[str, bool]:
+        state, _ = await _run(Probe([old], again=[new]), *replies)
+        return state["outcome"], state["truncated"]
+
+    answer = f"Trois mois {_ref(old)}"
+    assert await told(AIMessage(answer, **cut)) == ("answered", True)
+    assert await told(AIMessage("", **cut)) == ("no_source", True)
+    assert await told(AIMessage(answer, **whole)) == ("answered", False)
+
+    first = AIMessage("[NOT_FOUND] Rien.", **whole)
+    second = AIMessage("[NOT_FOUND] Rien non plus", **cut)
+    assert await told(first, OTHER_WORDING, second) == ("not_found", False)
+    second = AIMessage(f"Deux mois {_ref(new)}", **cut)
+    assert await told(first, OTHER_WORDING, second) == ("answered", True)

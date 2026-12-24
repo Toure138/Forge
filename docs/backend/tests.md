@@ -9,6 +9,7 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
 - Client HTTP de test : `client_for(app)` de `tests/conftest.py` (https, boucle selector) ; jamais `TestClient(app)` nu pour une app qui touche la base. Réglages de test : `settings_for_tests(**overrides)`.
 - Une fixture autouse bloque toute connexion réseau hors de la boucle locale (`NetworkBlockedError`), sauf pour les tests `live`. Pour tester un vrai client LangChain, pointer `*_BASE_URL` / `OLLAMA_BASE_URL` sur un `FakeProviderServer` (le faire répondre 400, 401, 403 ou 404 : sur 429 et 5xx, les SDK réessaient et le test ralentit).
 - Ne lance jamais deux `pytest` en même temps : ils partagent `forge_test` et se vident mutuellement les tables. Seule exception, `uv run python -m tests.run_parts` (`tests/run_parts.py`, lancé par `check.ps1`) : la suite entière en trois parties simultanées, chacune sur sa base (`forge_test`, puis deux bases `forge_tmp_check_*` créées au début et supprimées à la fin). Un nouveau fichier de test rejoint une partie tout seul. Un test qui vérifie le nom de sa base doit être dans `ON_FORGE_TEST`. Si la mémoire manque : `.\scripts\check.ps1 -OneByOne`.
+- **Fin de phase** : `.\scripts\check.ps1 -Phase -Tests <fichiers ou dossiers sous tests/>` lance les fichiers de `SECURITY` (`tests/run_parts.py`), toujours, et ceux nommés. Un nom sans test est refusé. Un nouveau fichier de tests de droits, de fuite, d'injection ou de journaux rejoint `SECURITY`. Quand lancer tout : `CLAUDE.md`, « Quand tester quoi ».
 - Tests d'API multi-utilisateurs : fixture `world` (`tests/factories.py`, Acme : Alice Propriétaire, Bob Admin, Carole Membre, Dave Invité ; Globex : Gina Propriétaire). `world.client_as(world.bob, world.acme)` = navigateur de Bob dans Acme (une application par appel). `world.audit(org)`, `world.role_of(org, person)`, `world.execute(org, sql, ...)` lisent et écrivent en `forge_app` sous contexte. Après un `clock.advance` au-delà des durées de session : `world.renew_sessions()` puis de nouveaux `client_as`. Après une écriture du test sur `pg_app` : `pg_app.commit()`.
 
 ## Tester un agent sans LLM
@@ -45,6 +46,16 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Parties** : `test_blocks_alone.py` prouve que chaque partie refuse par elle-même. Une nouvelle partie y ajoute sa ligne.
 - **Contenu** : `test_analyst_logs.py` cherche un mot inventé par sorte de texte dans toutes les tables et tous les journaux. Complète-le pour tout nouveau texte ou toute nouvelle trace.
 - **Routes** : une nouvelle route rejoint aussi la liste de `tests/db/test_db_roles.py` (`ROUTES_ADDED_BY_012`).
+
+## Tests des dépenses (spec 013)
+
+- **Compte factice** : `FakeAccount` (`tests/fakes/spending.py`) pour tester un graphe ou `MeteredModel` sans base. Un modèle payant sans compte n'est pas construit.
+- **Sans `usage`**, un `FakeModels` ne dit pas ce qu'il a consommé : toute la réserve reste comptée.
+- **Pauses** : un refus 429 (ou 5xx de Google) est rejoué deux fois. Donne `sleep=` à `MeteredModel`, ou remplace `metered.RETRY_PAUSES`, sinon le test attend 4 s.
+- **`bind_tools`** d'un faux modèle doit rendre une liaison (`self.bind(tools=…)`), jamais lui-même : `MeteredModel` refuse le reste.
+- **Par l'API** : `Desk` (`tests/api/spending.py`) pose une personne, ses limites et lit ses réservations. L'horloge est figée : les réservations n'ont pas d'ordre, elles se trient par montant.
+- **Limites de test** : très hautes par défaut (`settings_for_tests`, `organization_rules`). Un test de limite pose les siennes avec `world.set_spending_limits` et `world.set_spending_limit`.
+- **Non-révélation et journaux** : `test_spending_rights.py` (même réponse, limite atteinte ou non) et `test_spending_logs.py` (un mot inventé par sorte de texte, cherché dans tous les journaux et dans les trois tables). Un nouvel agent ou bloc payant les rejoint.
 
 ### Tests d'infrastructure
 `$env:RUN_INFRA=1; uv run pytest -m infra` : lance un projet compose séparé (`forge-smoke`, port 5434, volume neuf), vérifie le démarrage, les migrations, la persistance et la réinitialisation, puis le supprime. La base `forge` du développeur n'est pas touchée. `check.ps1` ne les lance pas (lents).

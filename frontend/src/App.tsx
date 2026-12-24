@@ -23,6 +23,7 @@ import { NoOrganizationScreen } from './features/organizations/NoOrganizationScr
 import { OrganizationSettings } from './features/organizations/OrganizationSettings'
 import { OrganizationSwitcher } from './features/organizations/OrganizationSwitcher'
 import { useOrganizations } from './features/organizations/useOrganizations'
+import { SpendingPanel } from './features/spending/SpendingPanel'
 import type { ActiveOrganization, DriveCallbackResult, Permission, User } from './lib/api'
 import { OpenMyDriveProvider } from './lib/driveNavigation'
 import { errorMessage, messageFor } from './lib/errors'
@@ -206,13 +207,14 @@ type TabId =
   | 'agents'
   | 'knowledge-bases'
   | 'drive'
+  | 'spending'
   | 'members'
   | 'audit'
   | 'models'
   | 'organization'
 
 /** The screens in the style of spec 009 (P7): their own header, and the theme of the computer. */
-const RESTYLED: ReadonlySet<TabId> = new Set(['chat', 'agents'])
+const RESTYLED: ReadonlySet<TabId> = new Set(['chat', 'agents', 'spending'])
 
 interface Tab {
   id: TabId
@@ -241,6 +243,8 @@ const TAB_GROUPS: readonly { label: string; tabs: readonly Tab[] }[] = [
       },
       // Spec 006 (FR-59): my own Drive; also shown without the permission when a connection is left.
       { id: 'drive', label: 'Mon Drive', icon: 'drive', permission: 'drive:connect' },
+      // Spec 013 (FR-17): my own spending, for everyone; those who manage the limits see them there.
+      { id: 'spending', label: 'Dépenses', icon: 'spending', permission: 'spending:read_own' },
     ],
   },
   {
@@ -461,6 +465,7 @@ function OrganizationShell({
           {current === 'drive' && (
             <MyDrivePanel drive={drive} result={driveResult} onAction={onDriveResultSeen} />
           )}
+          {current === 'spending' && <SpendingPanel organization={organization} />}
           {current === 'members' && (
             <MembersPanel
               organization={organization}

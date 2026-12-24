@@ -48,7 +48,13 @@ def catalog_model(entry: ModelEntry, settings: Settings) -> CatalogModel:
         capabilities=sorted(entry.capabilities),
         context_window=entry.context_window,
         pricing=entry.pricing,
-        cost=None if cost is None else ModelCost(**vars(cost)),
+        # The published price; the higher one of a long prompt only serves to count (spec 013).
+        cost=None
+        if cost is None
+        else ModelCost(
+            input_usd_per_mtok=cost.input_usd_per_mtok,
+            output_usd_per_mtok=cost.output_usd_per_mtok,
+        ),
         data_destination=entry.data_destination,
         status=model_status(entry, settings),
     )

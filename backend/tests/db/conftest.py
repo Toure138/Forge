@@ -9,7 +9,7 @@ import hashlib
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -20,6 +20,7 @@ from psycopg.types.json import Jsonb
 from tests.conftest import connect_test_database
 
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
+SPENDING_MONTH = date(2026, 11, 1)  # the month of `NOW` in Paris (spec 013)
 
 # The platform default model of the tests (`LLM_MODEL` of `settings_for_tests()`): the initial
 # rules of an organization and the model of a conversation (spec 003, FR-9). From migration 0003
@@ -30,13 +31,19 @@ DEFAULT_MODEL_ID = "anthropic:claude-opus-5-5"
 # their ids carry this prefix (`tests/llm/test_catalog.py::test_migration_confidential_rule_…`).
 LOCAL_MODEL_PREFIX = "ollama:"
 
+# Spec 013 (migration 0012): without a declared usage, a fake reply keeps its whole reservation.
+# The organizations of the tests therefore have limits no scenario reaches (a million dollars);
+# the tests of the limits set their own.
+UNREACHED_LIMIT_MICROS = 1_000_000_000_000
+
 
 def organization_rules(
     allowed: tuple[str, ...] = (DEFAULT_MODEL_ID,),
     default: str | None = None,
     confidential: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
-    """The model-rule columns of an `organizations` row (default: the first allowed model).
+    """The model-rule columns of an `organizations` row (default: the first allowed model), and
+    its spending limits (spec 013), never reached.
 
     `confidential_model_ids` (spec 004, FR-53): by default, the rule of migration 0004 and of the
     creation of an organization, i.e. the allowed models whose data stay on the platform."""
@@ -46,6 +53,9 @@ def organization_rules(
         "allowed_model_ids": list(allowed),
         "default_model_id": default or allowed[0],
         "confidential_model_ids": list(confidential),
+        "organization_limit_micros": UNREACHED_LIMIT_MICROS,
+        "member_limit_micros": UNREACHED_LIMIT_MICROS,
+        "guest_limit_micros": UNREACHED_LIMIT_MICROS,
     }
 
 
@@ -95,6 +105,10 @@ ORG_TABLES: dict[str, str] = {
     # `conversations`).
     "analyses": "organization_id",
     "analysis_documents": "organization_id",
+    # Spec 013 (migration 0012): the spending of a person per month (read by the whole
+    # organization, written by the person only), and her reservations (hers only).
+    "person_spending": "organization_id",
+    "spending_reservations": "organization_id",
 }
 CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
 # Spec 006 (ADR-0007, decision 4): the « personal » tables, a third closed category besides the
@@ -450,6 +464,24 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "total_characters": 36_000,
             "reading": "planned",
         },
+        # Spec 013 (migration 0012). The month of the reservations is one of `person_spending`.
+        "person_spending": {
+            "organization_id": org,
+            "user_id": user,
+            "month": SPENDING_MONTH,
+            "used_micros": 320_000,
+        },
+        "spending_reservations": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "user_id": user,
+            "month": SPENDING_MONTH,
+            "amount_micros": 320_000,
+            "spent_micros": None,
+            "created_at": NOW,
+            "expires_at": NOW + timedelta(minutes=10),
+            "settled_at": None,
+        },
         "checkpoint_writes": {
             "thread_id": thread,
             "checkpoint_ns": "",
@@ -561,7 +593,8 @@ class TwoOrgs:
     item of its mirror (written by the worker); spec 007: one backfill state (as the migration
     writes it); spec 009: one configured agent of the owner, plugged into the base and shared by
     name with the owner (the only member: the isolation tests need a row, not a useful share);
-    spec 012: one plan waiting for the owner's approval in the conversation, with one document."""
+    spec 012: one plan waiting for the owner's approval in the conversation, with one document;
+    spec 013: the owner's spending of the month, with one reservation in progress."""
 
     acme: uuid.UUID
     globex: uuid.UUID

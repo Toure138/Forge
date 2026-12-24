@@ -177,6 +177,17 @@ ROUTES_ADDED_BY_012: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
+# Spec 013 (quotas, migration 0012): the limits also apply to a campaign, which raises them.
+TABLES_ADDED_BY_013 = frozenset({"person_spending", "platform_spending", "spending_reservations"})
+ROUTES_ADDED_BY_013: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/organization/spending/me"),
+        ("GET", "/api/organization/spending"),
+        ("PUT", "/api/organization/spending/limits"),
+        ("PUT", "/api/organization/members/{user_id}/spending-limit"),
+    }
+)
+
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
 # not a direct one and is allowed.
@@ -258,10 +269,15 @@ def test_evaluation_stays_out_of_the_platform() -> None:
 
     routes = route_inventory(inventory_app())
     expected_routes = (
-        ROUTES_AT_END_OF_004 | ROUTES_ADDED_BY_006 | ROUTES_ADDED_BY_009 | ROUTES_ADDED_BY_012
+        ROUTES_AT_END_OF_004
+        | ROUTES_ADDED_BY_006
+        | ROUTES_ADDED_BY_009
+        | ROUTES_ADDED_BY_012
+        | ROUTES_ADDED_BY_013
     )
     assert routes == expected_routes, (
-        "the routes differ from those of the end of spec 004, 006, 009 and 012 (FR-47, AC-45): "
+        "the routes differ from those of the end of spec 004, 006, 009, 012 and 013 "
+        "(FR-47, AC-45): "
         f"added {sorted(routes - expected_routes)}, "
         f"removed {sorted(expected_routes - routes)}"
     )
@@ -273,10 +289,11 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_007
         | TABLES_ADDED_BY_009
         | TABLES_ADDED_BY_012
+        | TABLES_ADDED_BY_013
     )
     assert names == expected_tables, (
-        "the tables differ from those of the end of spec 004 and of specs 006, 007, 009 and 012 "
-        "(FR-47, AC-45): "
+        "the tables differ from those of the end of spec 004 and of specs 006, 007, 009, 012 "
+        "and 013 (FR-47, AC-45): "
         f"added {sorted(names - expected_tables)}, "
         f"removed {sorted(expected_tables - names)}"
     )

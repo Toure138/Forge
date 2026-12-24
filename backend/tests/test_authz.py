@@ -38,6 +38,9 @@ ORG_PERMISSIONS = {
     "configured_agents:use",
     "configured_agents:create",
     "configured_agents:administer",
+    # spec 013 (plan, « Contrat API »)
+    "spending:read_own",
+    "spending:manage",
 }
 USER_PERMISSIONS = {
     "session:read",
@@ -60,9 +63,15 @@ AGENT_ACTIONS = {"agent:run", "agent:manage", "agent:delete", "agent:assign_owne
 # (FR-65): `knowledge_bases:use` for Owner, Admin and Member; `knowledge_bases:administer` for
 # Owner and Admin. Spec 006 (P15, FR-55): `drive:connect` for Owner, Admin and Member. Spec 009:
 # `configured_agents:use` for everyone, the only thing a Guest may use; `:create` for Owner, Admin
-# and Member; `:administer` for Owner and Admin.
+# and Member; `:administer` for Owner and Admin. Spec 013 (FR-2, FR-17): everyone sees their own
+# spending; Owner and Admin see the organization's and change its limits.
 EXPECTED_ROLE_PERMISSIONS = {
-    "guest": {"organization:read", "organization:leave", "configured_agents:use"},
+    "guest": {
+        "organization:read",
+        "organization:leave",
+        "configured_agents:use",
+        "spending:read_own",
+    },
     "member": {
         "organization:read",
         "organization:leave",
@@ -71,6 +80,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "drive:connect",
         "configured_agents:use",
         "configured_agents:create",
+        "spending:read_own",
     },
     "admin": {
         "organization:read",
@@ -87,6 +97,8 @@ EXPECTED_ROLE_PERMISSIONS = {
         "configured_agents:use",
         "configured_agents:create",
         "configured_agents:administer",
+        "spending:read_own",
+        "spending:manage",
     },
     "owner": ORG_PERMISSIONS,
 }

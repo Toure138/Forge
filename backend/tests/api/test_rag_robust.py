@@ -23,6 +23,7 @@ from tests.api.test_rag_agent import (
     MODES,
     cited,
     follow_up,
+    last_run_cost,
     last_run_entry,
     rag_run,
     received_text,
@@ -197,6 +198,7 @@ def test_usage_log_adds_up_every_call(kb_world: World, caplog: pytest.LogCapture
         "second_search": True,
         "passages": 1,
     }
+    assert details["cost_micros"] == last_run_cost(world) > 0  # its three calls
     # A follow-up question: every step has run, the rewriting included.
     assert follow_up(eve, response.json()["thread_id"], FOLLOW_UP).status_code == 200
     assert embedder.queries[-2:] == ["Quel montant ZIBELINE rendre ?", "Restitution du WOMBAT"]
@@ -220,6 +222,7 @@ def test_failed_run_keeps_the_calls_it_made(kb_world: World) -> None:
     details = last_run_entry(world)["details"]
     assert details["result"] == "agent_error"
     assert (details["model_calls"], details["input_tokens"], details["output_tokens"]) == (1, 20, 5)
+    assert details["cost_micros"] == last_run_cost(world) > 0
 
 
 # --- T009, T010: a wording changes the words, never the rights ---

@@ -65,7 +65,6 @@ from langchain_core.callbacks import (
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
-    AIMessageChunk,
     BaseMessage,
     HumanMessage,
     SystemMessage,
@@ -548,25 +547,11 @@ class ComputedModel(FakeEntryModel):
         reply = AIMessage(content=self._reply(messages))
         return ChatResult(generations=[ChatGeneration(message=reply)])
 
-    def _stream(
-        self,
-        messages: list[BaseMessage],
-        stop: list[str] | None = None,
-        run_manager: CallbackManagerForLLMRun | None = None,
-        **kwargs: Any,
-    ) -> Iterator[ChatGenerationChunk]:
-        """The reply streamed one line per fragment, the last one marked as such (the parent
-        streams one fragment per word: hundreds of `token` events per answer through the test
-        client, which would break the time budget of level 1, RP14)."""
-        message = self._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
-        lines = message.generations[0].message.text.splitlines(keepends=True)
-        for index, line in enumerate(lines):
-            chunk = ChatGenerationChunk(message=AIMessageChunk(content=line))
-            if index == len(lines) - 1:
-                cast(AIMessageChunk, chunk.message).chunk_position = "last"
-            if run_manager is not None:
-                run_manager.on_llm_new_token(line, chunk=chunk)
-            yield chunk
+    def _pieces(self, text: str) -> list[str]:
+        """The reply streamed one line per fragment (the parent streams one per word: hundreds of
+        `token` events per answer through the test client, which would break the time budget of
+        level 1, RP14)."""
+        return text.splitlines(keepends=True)
 
 
 class ComputedModels(FakeModels):

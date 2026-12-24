@@ -1,17 +1,18 @@
 import { useId, useState } from 'react'
 import type { AnalysisPlan, PlannedDocument } from '../../lib/api'
-import { PLAN_LIMIT_MESSAGES, messageFor } from '../../lib/errors'
+import { PLAN_LIMIT_MESSAGES } from '../../lib/errors'
 import { formatTime } from '../../lib/format'
-import { DOCUMENTS_SENTENCES, formatMaxCost, modelRefLabel } from '../../lib/models'
+import { DOCUMENTS_SENTENCES, formatSpending, modelRefLabel } from '../../lib/models'
 import { BUTTON, DARK_BUTTON } from '../agents/styles'
+import { type Refusal, useRefusalMessage } from './refusal'
 import { useArrival } from './useArrival'
 
 interface Props {
   plan: AnalysisPlan
-  /** The answer on its way to the server. */
-  busy: 'approving' | 'refusing' | null
+  /** An answer, or the next request, on its way to the server. */
+  busy: 'approving' | 'refusing' | 'replacing' | null
   /** Why the last answer was refused; the plan still waits. */
-  refusal: string | null
+  refusal: Refusal | null
   /** With the documents kept only, at least one. */
   onApprove: (documentIds: string[]) => void
   onRefuse: () => void
@@ -25,6 +26,7 @@ interface Props {
 export function PlanCard({ plan, busy, refusal, onApprove, onRefuse }: Props) {
   const titleId = useId()
   const costId = useId()
+  const refusalMessage = useRefusalMessage()
   const title = useArrival<HTMLHeadingElement>()
   const [removed, setRemoved] = useState<readonly string[]>([])
   const kept = plan.documents.filter((d) => !removed.includes(d.document_id))
@@ -89,7 +91,7 @@ export function PlanCard({ plan, busy, refusal, onApprove, onRefuse }: Props) {
         <div>
           <dt className="font-semibold">Coût</dt>
           <dd id={costId} className="mt-1 font-semibold">
-            {formatMaxCost(plan.max_cost_usd)} au plus
+            {formatSpending(plan.max_cost_usd)} au plus
           </dd>
           <dd className="text-sm text-pretty text-muted">
             C'est un maximum pour toute l'analyse : la dépense réelle est en général plus basse.
@@ -107,7 +109,7 @@ export function PlanCard({ plan, busy, refusal, onApprove, onRefuse }: Props) {
 
       {refusal !== null && (
         <p role="alert" className="text-pretty text-danger">
-          {messageFor(refusal, { model: plan.model.display_name })}
+          {refusalMessage(refusal, plan.model.display_name)}
         </p>
       )}
 

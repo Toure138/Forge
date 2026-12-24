@@ -14,6 +14,7 @@ import { BasesAndModel } from './BasesAndModel'
 import { NoSharedAgent } from './ChatFrame'
 import { ConversationFrame, RequestTitle } from './ConversationFrame'
 import { PlanCard } from './PlanCard'
+import { useRefusalMessage } from './refusal'
 import { type AnalysisTurn, useAnalysis } from './useAnalysis'
 import { useArrival } from './useArrival'
 import { useBasesAndModel } from './useBasesAndModel'
@@ -30,8 +31,9 @@ const LEAD =
 export function AnalystConversation({ orgId }: { orgId: string }) {
   const analysis = useAnalysis(orgId)
   const choice = useBasesAndModel(orgId, ANALYST_AGENT)
-  const { turns, isBusy, model } = analysis
-  const thread = useFollowEnd(turns, null)
+  const { turns, isBusy, model, refusal } = analysis
+  const refusalMessage = useRefusalMessage()
+  const thread = useFollowEnd(turns, refusal)
   const [answerId, setAnswerId] = useState<string | null>(null)
   const openedAnswer = useMemo(() => ({ answerId, setAnswerId }), [answerId])
 
@@ -67,6 +69,11 @@ export function AnalystConversation({ orgId }: { orgId: string }) {
           </div>
         ))}
       </OpenedAnswerContext>
+      {refusal !== null && (
+        <p role="alert" className="text-pretty text-danger">
+          {refusalMessage(refusal)}
+        </p>
+      )}
     </ConversationFrame>
   )
 }
@@ -93,6 +100,7 @@ function Turn({
   model: string | undefined
   analysis: ReturnType<typeof useAnalysis>
 }) {
+  const refusalMessage = useRefusalMessage()
   switch (state.status) {
     case 'preparing':
     case 'reading':
@@ -141,7 +149,7 @@ function Turn({
     case 'failed':
       return (
         <Ending key="failed" failed>
-          {messageFor(state.code, { model })}
+          {refusalMessage(state, model)}
         </Ending>
       )
   }

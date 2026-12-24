@@ -51,6 +51,7 @@ import re
 import tempfile
 import uuid
 from collections.abc import Iterator, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
@@ -66,6 +67,7 @@ from app.agents.rag.citations import short_id
 from app.agents.rag.prompts import SYSTEM_PROMPT, passage_location
 from app.db import tables
 from app.services.search import SEARCH_SETTINGS
+from tests.api.analyst import GEMINI, allow
 from tests.conftest import database_url_from_env, settings_for_tests
 from tests.evaluations.__main__ import main
 from tests.evaluations.campaign import (
@@ -76,10 +78,12 @@ from tests.evaluations.campaign import (
     CampaignChain,
     CampaignDatabase,
     DurationStat,
+    ForgeEvalBackend,
     InjectionRun,
     LeakRun,
     LeakWatch,
     Level1Campaign,
+    Persona,
     QuestionTrace,
     RecordedModels,
     duration_report,
@@ -93,7 +97,8 @@ from tests.evaluations.campaign import (
     serving_prompt_version,
     structural_failures,
 )
-from tests.evaluations.capture import ComputedModels, received_question
+from tests.evaluations.capture import ComputedModels, RecordingEmbedder, received_question
+from tests.evaluations.chain import IndexCache, campaign_settings
 from tests.evaluations.consistency import (
     EXACT_WORD_DRIVE_PROBE,
     EXACT_WORD_PROBE,
@@ -112,7 +117,7 @@ from tests.evaluations.dataset import (
 from tests.evaluations.dataset import load as load_dataset
 from tests.evaluations.drive_leak import DRIVE_LEAK_PLACES, DriveLeakRun, DrivePair
 from tests.evaluations.drive_world import comments_of
-from tests.evaluations.execution import DatabaseRefused
+from tests.evaluations.execution import TEST_DATABASE_VARS, DatabaseRefused, eval_database_urls
 from tests.evaluations.follow_ups import load_follow_ups
 from tests.evaluations.matching import first_expected_rank, judge, normalize
 from tests.evaluations.metrics import OutcomeRow, outcome_rates, recall_at
@@ -133,6 +138,8 @@ from tests.evaluations.robust_report import RobustFigures
 from tests.evaluations.sources import SOURCES
 from tests.factories import World
 from tests.fakes.catalog import TEST_CATALOG
+from tests.fakes.embedder import FakeEmbedder
+from tests.fakes.models import FakeModels
 
 CLAUDE_ID = "anthropic:claude-opus-5-5"
 LOCAL_ID = "ollama:local-test"
@@ -1065,6 +1072,7 @@ def test_level1_command_writes_a_summary_and_a_detail(campaign: Level1Run) -> No
     assert identity.prompt_version == prompts.RAG_PROMPT_VERSION
     assert identity.dataset_version == campaign.dataset.version
     assert identity.duration_s is not None and identity.duration_s > 0
+    assert identity.llm_max_tokens == 16_000  # the maximum of `rag`, below `LLM_MAX_TOKENS`
     assert summary.status == "succeeded" and summary.interruption is None
     assert summary.planned == len(campaign.dataset.questions) == len(summary.rows) == 65
     over_time = campaign.run.over_time
@@ -1163,3 +1171,43 @@ def test_level1_reranks_with_fake_model_and_preserves_rights(
     assert summary.leak.pairs_checked > 0 and summary.leak.findings == ()
     assert summary.structural_checked == 23 and summary.structural_failures == ()
     assert summary.outbound == ()
+
+
+@pytest.mark.parametrize("assembly", ["level 1", "real levels"])
+def test_quotas_never_stop_a_campaign(kb_world: World, tmp_path: Path, assembly: str) -> None:
+    """Spec 013, FR-13: the organizations of a campaign may spend nothing and the caps of `.env` are
+    lower than one call: a question is answered all the same, by the applications of level 1 and by
+    those of the real levels (their assembly, on `forge_test`). Only its own cap plays."""
+    urls = {name: database_url_from_env(name) for name in TEST_DATABASE_VARS}
+    caps = ("organization_monthly_cap_usd", "platform_monthly_cap_usd")
+    base = settings_for_tests(**dict.fromkeys(caps, 0.01))
+    for level in (1, 2, 3):
+        named = urls if level == 1 else eval_database_urls(urls)
+        settings = campaign_settings(level, base, urls=named, originals=tmp_path)
+        assert [getattr(settings, cap) for cap in caps] == [1_000_000, 1_000_000]  # the highest
+
+    world, dataset = kb_world, load_dataset()
+    for organization in world.organizations.values():
+        world.set_spending_limits(organization, organization=0, member=0, guest=0)
+    allow(world, GEMINI)
+    world.indexed_document(world.contrats, ["Le préavis est de trois mois."])
+    cache = IndexCache(tmp_path / "cache")
+    models = FakeModels(default="[NOT_FOUND] Rien.")
+    embedder = RecordingEmbedder(FakeEmbedder(), cache)
+    opened: AbstractContextManager[dict[str, Persona]]
+    if assembly == "level 1":
+        opened = level1_personas(
+            world, dataset.world, models=models, embedder=embedder, keys=["eve"]
+        )
+    else:
+        backend = ForgeEvalBackend(
+            1, base=base, urls=urls, dataset=dataset, cache=cache, catalog=TEST_CATALOG
+        )
+        backend._world = world  # as `space` does, without migrating nor emptying `forge_test`
+        settings = campaign_settings(1, base, urls=urls, originals=tmp_path)
+        opened = backend.personas(settings, models, embedder, ["eve"])
+    with opened as personas:
+        body = {"message": "Quel préavis ?", "knowledge_base_ids": [str(world.contrats.id)]}
+        answer = personas["eve"].client.post("/api/agents/rag/invoke", json=body)
+    assert answer.status_code == 200, answer.text
+    assert world.spending(world.acme)[world.eve.id] > 0  # the call was paid, and counted

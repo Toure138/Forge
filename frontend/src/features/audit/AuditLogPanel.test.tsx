@@ -305,6 +305,9 @@ const NEW_ACTION_LABELS = [
   ['agent.deleted', 'Agent supprimé'],
   // Spec 012.
   ['agent.plan_decided', "Plan d'analyse approuvé, refusé ou abandonné"],
+  // Spec 013.
+  ['spending.limits_updated', 'Limites de dépense modifiées'],
+  ['spending.member_limit_updated', "Limite de dépense d'une personne modifiée"],
 ] as const satisfies readonly (readonly [AuditEvent['action'], string])[]
 
 const PREVIOUS_ACTIONS = [
@@ -396,7 +399,7 @@ const DOCUMENT_ENTRIES: AuditEvent[] = [
 describe('AuditLogPanel (spec 004)', () => {
   it('libellé de chaque action nouvelle', async () => {
     // Exhaustive over the actions the backend writes: the 13 previous ones, the 17 of spec 004,
-    // then those of specs 006, 009 and 012.
+    // then those of specs 006, 009, 012 and 013.
     expect(Object.keys(ACTION_LABELS).sort()).toEqual(
       [...PREVIOUS_ACTIONS, ...NEW_ACTION_LABELS.map(([action]) => action)].sort(),
     )
@@ -1035,6 +1038,8 @@ describe('detailLines', () => {
     ['configured_agents:use', 'utiliser les agents partagés'],
     ['configured_agents:create', 'créer des agents'],
     ['configured_agents:administer', 'administrer les agents'],
+    ['spending:read_own', 'voir sa dépense'],
+    ['spending:manage', "voir la dépense de l'organisation et gérer ses limites"],
   ] as const)('labels the refused permission %s', (permission, label) => {
     expect(detailLines(event(1, { action: 'permission.denied', details: { permission } }))).toEqual(
       [`Permission : ${label}`],

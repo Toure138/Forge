@@ -33,7 +33,12 @@ from typing import Final
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
 from app.agents.rag.citations import short_id, strip_citation_markers
+from app.core.llm import input_bytes
 from app.services.search import Passage
+
+# The room of the passages in a request, escaped and delimited (spec 013): 4 kB each on average,
+# for passages of 400 tokens at most.
+PASSAGES_BYTES: Final = 32_000
 
 # A changed text below is a new version (`tests/agents/test_rag_prompt.py` pins them).
 RAG_PROMPT_VERSION: Final = "rag-v3"
@@ -160,6 +165,19 @@ def _passage(passage: Passage) -> str:
     )
 
 
+def within_room(passages: Sequence[Passage]) -> list[Passage]:
+    """The best of `passages` (the first ones) that fit in `PASSAGES_BYTES` as they are sent, once
+    escaped; at least one."""
+    kept: list[Passage] = []
+    size = 0
+    for passage in passages:
+        size += len(_passage(passage).encode("utf-8", "surrogatepass")) + 1  # its line feed
+        if kept and size > PASSAGES_BYTES:
+            break
+        kept.append(passage)
+    return kept
+
+
 def build_messages(
     question: str,
     history: Sequence[tuple[str, str]],
@@ -187,6 +205,12 @@ def build_messages(
         )
     messages.append(HumanMessage(request))
     return messages
+
+
+def answer_bytes(question: str, history: Sequence[tuple[str, str]], instructions: str = "") -> int:
+    """The most that the request for an answer can weigh, whatever the search finds: its cost is
+    set aside before, and must tell nothing of the documents (spec 013, FR-21)."""
+    return input_bytes(build_messages(question, history, [], instructions)) + PASSAGES_BYTES
 
 
 def _question(question: str) -> str:

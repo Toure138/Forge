@@ -6,7 +6,8 @@ import {
   STATUS_LABELS,
   formatContextWindow,
   formatCost,
-  formatMaxCost,
+  formatRemaining,
+  formatSpending,
   modelRefLabel,
 } from './models'
 
@@ -74,13 +75,24 @@ describe('lib/models', () => {
     })
   })
 
-  it('a maximum cost is never shown lower than it is', () => {
-    const shown = (usd: number) => formatMaxCost(usd).replace(/\s/g, ' ')
+  it('an amount spent, or a maximum, is never shown lower than it is', () => {
+    const shown = (usd: number) => formatSpending(usd).replace(/\s/g, ' ')
+    expect(shown(0)).toBe('0,00 $')
+    expect(shown(0.000001)).toBe('0,01 $')
     expect(shown(1.871234)).toBe('1,88 $')
     expect(shown(1.880001)).toBe('1,89 $')
-    expect(shown(0.000001)).toBe('0,01 $')
     // Exact amounts, although their binary value is a little higher.
     expect([0.07, 1.1, 2.01, 5].map(shown)).toEqual(['0,07 $', '1,10 $', '2,01 $', '5,00 $'])
+  })
+
+  it('what is left is never shown higher than it is', () => {
+    const shown = (usd: number) => formatRemaining(usd).replace(/\s/g, ' ')
+    expect([0, 0.009999, 0.29, 1.879999].map(shown)).toEqual([
+      '0,00 $',
+      '0,00 $',
+      '0,29 $',
+      '1,87 $',
+    ])
   })
 
   it('formats the context window and names a model with its provider', () => {

@@ -14,6 +14,7 @@ Ce fichier contient les règles à respecter dans toute modification. Les détai
 | Catalogue de modèles, `decide()`, confidentialité, tests `live` | `docs/backend/modeles.md` |
 | Bases de connaissances, permissions `kb:*`, agent `rag`, citations | `docs/backend/bases-de-connaissances.md` |
 | Worker, lecteur, service d'embeddings, modèles locaux | `docs/backend/ingestion.md` |
+| Limites de dépense, coût d'un appel (ADR-0015) | `docs/backend/modeles.md`, `docs/backend/base-de-donnees.md` |
 | Google Drive | `docs/backend/drive.md` |
 | Recherche hybride, contexte des passages, reclassement | `docs/backend/recherche.md` |
 | Évaluations du RAG | `docs/backend/evaluations.md` |
@@ -40,6 +41,7 @@ Lis le fichier du sujet **avant** la première modification, pas après un éche
 ## Architecture (vérifiée par des tests)
 
 - **Modèles de conversation** : construits seulement par `get_chat_model(entry, settings)` ; les paquets des fournisseurs ne s'importent que sous `app/core/llm/` ; `init_chat_model` est interdit. `decide()` passe avant toute exécution, sans repli sur un autre modèle. Une entrée du catalogue n'est jamais supprimée (`retired=True`).
+- **Dépenses** : un agent ne reçoit jamais un modèle nu, seulement un `MeteredModel` avec le compte de la personne qui demande. `spending.reserve` est la dernière étape de sa transaction, après tous les droits.
 - **Réglages refusés par Opus 5.5** : `temperature`, `budget_tokens`, `thinking: disabled`, `tool_choice` forcé.
 - **Modèles locaux** : l'API et le worker n'importent jamais `torch`, `sentence_transformers`, `transformers` ni `docling`. Seul le service d'embeddings charge bge-m3. Aucun téléchargement sans l'accord de l'utilisateur.
 - **Prompt du RAG** : changer son texte impose de changer `RAG_PROMPT_VERSION`.

@@ -31,8 +31,11 @@ from alembic.config import Config as AlembicConfig
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from langchain_core.language_models import LanguageModelInput
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
+from langchain_core.runnables import Runnable
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from psycopg import sql
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
@@ -251,6 +254,8 @@ def create_test_worker_engine(**options: Any) -> AsyncEngine:
 # Alembic's own table (one row, the schema's revision): neither forge_app nor forge_worker may read
 # it. It has no RLS: its owner, `forge_owner`, reads it whole (`read_migration_tool_tables`).
 MIGRATION_TOOL_TABLES = frozenset({"alembic_version"})
+# The total of the platform (spec 013, ADR-0015): no login role reads it, it has no RLS either.
+OWNER_ONLY_TABLES = frozenset({"platform_spending"})
 
 Context = tuple[uuid.UUID | None, str | None, uuid.UUID | None]  # user id, email, organization
 RowsByTable = dict[str, dict[str, str]]  # table -> {position of the row (ctid): its text}
@@ -259,9 +264,10 @@ RowsByTable = dict[str, dict[str, str]]  # table -> {position of the row (ctid):
 def read_every_context(contexts: Iterable[Context]) -> RowsByTable:
     """The rows that `forge_app`, then `forge_worker`, see without any filter under each of
     `contexts`, put together by position. A `bytea` value is in hexadecimal in the text of a row.
-    A table that neither role may read is absent from the result."""
+    `OWNER_ONLY_TABLES` are read by their owner. Any other table that neither role may read is
+    absent from the result."""
     contexts = list(contexts)
-    found: RowsByTable = {}
+    found = _read_as_owner(OWNER_ONLY_TABLES)
     for variable in ("TEST_DATABASE_URL", "TEST_DATABASE_WORKER_URL"):
         with connect_test_database(variable) as conn:
             names = conn.execute(
@@ -288,6 +294,10 @@ def read_every_context(contexts: Iterable[Context]) -> RowsByTable:
 
 def read_migration_tool_tables() -> RowsByTable:
     """The rows of `MIGRATION_TOOL_TABLES`, as their owner `forge_owner`."""
+    return _read_as_owner(MIGRATION_TOOL_TABLES)
+
+
+def _read_as_owner(tables: Iterable[str]) -> RowsByTable:
     with connect_test_database("TEST_DATABASE_OWNER_URL") as conn:
         return {
             name: dict(
@@ -295,7 +305,7 @@ def read_migration_tool_tables() -> RowsByTable:
                     sql.SQL("SELECT t.ctid::text, t::text FROM {} t").format(sql.Identifier(name))
                 ).fetchall()
             )
-            for name in MIGRATION_TOOL_TABLES
+            for name in tables
         }
 
 
@@ -362,8 +372,10 @@ class FakeToolModel(GenericFakeChatModel):
     that fails, or that probes the pool), given to `create_app` as `lambda _entry: model`. For
     scripted replies, use `fake_models(*replies)` / `FakeModels`."""
 
-    def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> "FakeToolModel":
-        return self
+    def bind_tools(
+        self, tools: Sequence[Any], **kwargs: Any
+    ) -> Runnable[LanguageModelInput, AIMessage]:
+        return self.bind(tools=[convert_to_openai_tool(tool) for tool in tools])
 
 
 # The local model's URL in tests: on the loopback (nothing listens there; no test reaches it).
@@ -403,6 +415,9 @@ def settings_for_tests(**overrides: Any) -> Settings:
         "app_base_url": TEST_BASE_URL,
         "originals_dir": UNUSED_STORE_DIR / "originals",
         "staging_dir": UNUSED_STORE_DIR / "staging",
+        # Spec 013: never reached; a test of the limits sets its own.
+        "organization_monthly_cap_usd": 1_000_000,
+        "platform_monthly_cap_usd": 1_000_000,
     }
     return Settings(_env_file=None, **(values | overrides))
 

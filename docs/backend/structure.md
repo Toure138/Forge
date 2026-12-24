@@ -12,17 +12,20 @@ app/
 │                          refuse COOKIE_SECURE=false en prod ; EMBEDDING_SERVICE_HOST : IPv4 de boucle locale seulement
 ├── core/llm/              catalog.py (ModelEntry, PLATFORM_CATALOG, model_status), factory.py (get_chat_model(entry, settings) :
 │                          SEUL constructeur de modèle, SEUL import des paquets de fournisseurs), errors.py (classify_provider_error,
-│                          refusal_status), costs.py (réserve, coût réel, réponse vide ou coupée ; spec 012)
+│                          refusal_status), costs.py (réserve, coût réel, réponse vide ou coupée ; spec 012),
+│                          metered.py (MeteredModel, SEUL modèle donné à un agent, et Account ; spec 013)
 ├── core/authz.py          rôles → permissions (SEUL endroit où les rôles sont nommés), require(perm), require_authenticated(perm),
 │                          PUBLIC_ROUTES ; spec 004 : KnowledgeBaseRole, KB_ROLE_PERMISSIONS, KB_CREATOR_ROLE, kb_access,
 │                          require_kb(perm, administer=…) (porte des bases), can_manage_kb_member ;
-│                          spec 009 : agent_actions, require_agent(action), AgentContext, assignable_kb_roles
+│                          spec 009 : agent_actions, require_agent(action), AgentContext, assignable_kb_roles ;
+│                          spec 013 : spending_limit_for (quelle limite suit un rôle)
 ├── core/clock.py          Clock (Protocol) + SystemClock : toute décision temporelle passe par l'horloge injectée
-├── core/errors.py         ApiError(status, code, message, *, existing_document=None) → {code, message[, existing_document]}
+├── core/errors.py         ApiError(status, code, message, *, existing_document=None, spending=None) →
+│                          {code, message[, existing_document][, spending]}
 ├── core/security_log.py   security_event() (journal plateforme `forge.security`, champs fermés), RedactQueryFilter,
 │                          SecretRedactionFilter (toute valeur SecretStr → [redacted] sur forge.agents et forge.security),
 │                          without_texts (trace sans le texte des exceptions), hide_contents
-├── core/aio.py            selector_loop_factory (psycopg async sous Windows)
+├── core/aio.py            selector_loop_factory (psycopg async sous Windows), whatever_happens (à finir même si la requête est annulée)
 ├── auth/                  provider.py (IdentityProvider), google.py (OIDC : code + PKCE + state + nonce),
 │                          sessions.py (login_requests, sessions hachées), users.py (upsert par google_sub),
 │                          dependencies.py (CurrentSessionDep : cookie → session → CSRF → set_user)
@@ -35,6 +38,8 @@ app/
 │                          conversations (find / create avec model_id et bases, history, append_exchange, open_citation,
 │                          checkpoint_key), model_gateway (read_rules, update_rules, usable_models, decide (…, confidential),
 │                          not_permitted_for_confidential, record_run, RagRunUsage),
+│                          spending (spec 013 : reserve, settle, open_run, RunAccount, PrepaidAccount, limites, vues ;
+│                          la limite d'une personne s'écrit dans memberships.set_spending_limit),
 │                          knowledge_bases (bases, membres, invariant « au moins un Propriétaire de base », require_readable,
 │                          readable_now, confidential_scope, vue de gestion), documents (dépôt en flux, liste, original, suppression),
 │                          file_checks (signatures, texte, noms), zip_directory, storage (OriginalStore, journal forge.storage),
@@ -50,8 +55,8 @@ app/
 │                          SentenceTransformerEmbedder, model_dir), embedding_service.py (service, EmbeddingClient,
 │                          python -m app.ingestion.embedding_service), local_models.py (download / check)
 ├── agents/registry.py     AGENTS {name: AgentSpec(…, uses_knowledge_bases, persistence,
-│                          max_output_tokens, requires_known_price, requires_approval)} + AgentRegistry (fabrique de modèles,
-│                          cache par modèle et par (agent, modèle) ; graphes compilés SANS checkpointer)
+│                          max_output_tokens, requires_known_price, requires_approval, parallel_calls, retries)} + AgentRegistry (fabrique de modèles,
+│                          cache des clients seuls ; get(name, entry, account) : graphe compilé par exécution, SANS checkpointer)
 ├── agents/checkpoints.py  conversation_checkpointer(settings, organization_id, user_id) : AsyncPostgresSaver d'une exécution
 ├── agents/studio.py       graphes exposés à LangGraph Studio (modèle par défaut de la plateforme) : assistant_graph, rag_graph,
 │                          analyst_graph
@@ -62,16 +67,17 @@ app/
 │                          prompts.py · context.py (Preparing, Analyzing, Proposal, Analyzed)
 ├── agents/blocks/         spec 012, parties réutilisables : limits.py (Limits, Meter, exceptions), search.py, read.py,
 │                          write.py (write, verify), prompts.py (READ_ et WRITE_PROMPT_VERSION)
-├── api/analysis_runs.py   spec 012 : flux `preparation` et `analysis`, fin écrite une seule fois ; api/events.py : sse, model_ref
+├── api/analysis_runs.py   spec 012 : flux `preparation` et `analysis`, fin écrite une seule fois ; api/events.py : sse, model_ref, run_account, paying, RunStream (spec 013)
 ├── api/dependencies.py    ClockDep, CatalogDep, SettingsDep, StoreDep, EmbedderDep
 ├── api/routes/            health, auth, organizations, members, invitations, audit, models (règles de l'organisation),
 │                          agents (modèles utilisables, invoke + stream SSE, et configured_router : modèles et stream d'un
 │                          agent configuré), configured_agents (gestion et partage), conversations (ouvrir une citation),
 │                          knowledge_bases, documents, search (inclus AVANT knowledge_bases dans main.py),
-│                          analyses (approve, refuse, stop ; spec 012)
+│                          analyses (approve, refuse, stop ; spec 012), spending (ma dépense, vue d'ensemble, limites ; spec 013)
 └── schemas/               modèles Pydantic = contrat API (miroir : frontend/src/lib/api.ts) ; models.py : catalogue, règles, ModelRef ;
                            knowledge_bases.py, documents.py, search.py (Citation, CitationView), agents.py (RagResult, RagFinal),
-                           analyses.py (AnalysisPlan, AnalysisProgress, AnalysisFinal, ApproveRequest)
+                           analyses.py (AnalysisPlan, AnalysisProgress, AnalysisFinal, ApproveRequest),
+                           spending.py (MySpending, SpendingOverview, SpendingLimits, SpendingRefusal)
 migrations/                Alembic (env.py synchrone, rôle forge_owner) : 0001 tables, 0002 RLS + droits + SECURITY DEFINER,
                            0003 règles de modèles (organizations) et conversations.model_id, 0004 bases, membres, documents,
                            ingestion_jobs, chunks, confidential_model_ids, app_claim_ingestion_job, 0005 conversation_knowledge_bases,

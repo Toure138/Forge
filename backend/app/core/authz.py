@@ -90,6 +90,10 @@ OrganizationPermission = Literal[
     # See every agent (metadata only), delete one, designate its owner: never read its
     # instructions nor question it (FR-16).
     "configured_agents:administer",
+    # Spec 013: see one's own spending of the month (FR-17); see the organization's, by person, and
+    # change its limits (FR-2, FR-18).
+    "spending:read_own",
+    "spending:manage",
 ]
 
 # Granted by a base role, inside one knowledge base only (obtained through a base membership).
@@ -144,6 +148,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "configured_agents:use",
             "configured_agents:create",
             "configured_agents:administer",
+            "spending:read_own",
+            "spending:manage",
         }
     ),
     Role.ADMIN: frozenset(
@@ -162,6 +168,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "configured_agents:use",
             "configured_agents:create",
             "configured_agents:administer",
+            "spending:read_own",
+            "spending:manage",
         }
     ),
     Role.MEMBER: frozenset(
@@ -173,9 +181,12 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "drive:connect",
             "configured_agents:use",
             "configured_agents:create",
+            "spending:read_own",
         }
     ),
-    Role.GUEST: frozenset({"organization:read", "organization:leave", "configured_agents:use"}),
+    Role.GUEST: frozenset(
+        {"organization:read", "organization:leave", "configured_agents:use", "spending:read_own"}
+    ),
 }
 
 # "To invite, remove, revoke or change the role of a holder of role X, you need..."
@@ -184,6 +195,17 @@ ROLE_MANAGEMENT_PERMISSION: dict[Role, OrganizationPermission] = {
     Role.MEMBER: "members:manage",
     Role.ADMIN: "admins:manage",
     Role.OWNER: "owners:manage",
+}
+
+
+# Which monthly spending limit of the organization follows a role (spec 013, FR-1), without a
+# particular limit of the person.
+RoleSpendingLimit = Literal["member", "guest"]
+ROLE_SPENDING_LIMIT: Final[dict[Role, RoleSpendingLimit]] = {
+    Role.OWNER: "member",
+    Role.ADMIN: "member",
+    Role.MEMBER: "member",
+    Role.GUEST: "guest",
 }
 
 
@@ -220,6 +242,11 @@ PERMISSION_ATTRIBUTE: Final = "__forge_permission__"
 def permissions_for(role: Role) -> frozenset[OrganizationPermission]:
     """Permissions of `role`, looked up in `ROLE_PERMISSIONS` at each call."""
     return ROLE_PERMISSIONS[Role(role)]
+
+
+def spending_limit_for(role: Role) -> RoleSpendingLimit:
+    """The spending limit of the organization that a holder of `role` follows."""
+    return ROLE_SPENDING_LIMIT[Role(role)]
 
 
 def kb_permissions_for(role: KnowledgeBaseRole) -> frozenset[KnowledgeBasePermission]:

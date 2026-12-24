@@ -4,7 +4,9 @@ import asyncio
 
 import pytest
 from langchain_core.exceptions import ModelConnectionError
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.language_models import LanguageModelInput
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
+from langchain_core.runnables import Runnable, RunnableBinding
 from langchain_core.tools import tool
 
 from app.core.config import Settings
@@ -33,7 +35,8 @@ def test_test_catalog_covers_providers_states_and_capabilities() -> None:
     assert no_tools[0].provider == "ollama" and no_tools[0].pricing == "platform"
     # The three pricing cases (FR-1 amended, review M1).
     assert {e.pricing for e in entries} == {"per_token", "unconfirmed", "platform"}
-    assert TEST_CATALOG.require("openai:gpt-test").pricing == "unconfirmed"
+    unpriced = [e.id for e in entries if e.pricing == "unconfirmed"]
+    assert unpriced == ["openai:gpt-unpriced-test"]
     assert TEST_CATALOG.require("ollama:local-test").capabilities >= {"tools"}
     statuses = {model_status(e, _settings()) for e in entries}
     assert statuses == {"available", "retired"}
@@ -170,3 +173,41 @@ def test_computed_replies_see_the_messages_and_declare_their_usage() -> None:
     # The whole entry each model was built from: its cap and its attempts.
     assert [e.id for e in models.entries] == models.built
     assert models.entries[0] is entry
+
+
+async def test_streamed_reply_keeps_tools_and_usage() -> None:
+    """Spec 013: a streamed reply is the reply, its tool calls and its usage included, whether the
+    script or `usage` declares it; without any, nothing is declared. The model asked for tools is
+    a binding that keeps them, as with the real clients: their size can be measured."""
+
+    @tool
+    def ping(host: str) -> str:
+        """Answer pong."""
+        return "pong"
+
+    call = {"name": "ping", "args": {"host": "é, è"}, "id": "c1", "type": "tool_call"}
+    script = AIMessage(content="Je teste la ligne", tool_calls=[call])
+    cut = AIMessage(content="", response_metadata={"finish_reason": "MAX_TOKENS"})
+    entry = TEST_CATALOG.require("google_genai:gemini-test")
+    bound = FakeModels(default=[script, cut], usage=(7, 5))(entry).bind_tools(
+        [ping], tool_choice=None
+    )
+    assert isinstance(bound, RunnableBinding)
+    assert [t["function"]["name"] for t in bound.kwargs["tools"]] == ["ping"]
+
+    async def streamed(model: Runnable[LanguageModelInput, AIMessage]) -> AIMessageChunk:
+        chunks = [chunk async for chunk in model.astream(QUESTION)]
+        whole = chunks[0]
+        for chunk in chunks[1:]:
+            whole = whole + chunk
+        assert isinstance(whole, AIMessageChunk)
+        return whole
+
+    answer = await streamed(bound)
+    assert (answer.text, answer.tool_calls) == (script.text, [call])
+    assert answer.usage_metadata == {"input_tokens": 7, "output_tokens": 5, "total_tokens": 12}
+    empty = await streamed(bound)
+    assert (empty.text, empty.response_metadata["finish_reason"]) == ("", "MAX_TOKENS")
+
+    silent = await streamed(FakeModels(default=[script])(entry))
+    assert (silent.tool_calls, silent.usage_metadata) == ([call], None)

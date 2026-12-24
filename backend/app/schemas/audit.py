@@ -67,6 +67,9 @@ AuditAction = Literal[
     # spec 012 (FR-24): the plan of an analysis approved, refused or abandoned; numbers and
     # identifiers only, never the request nor a document name
     "agent.plan_decided",
+    # spec 013 (FR-22): old and new values, in millionths of a dollar
+    "spending.limits_updated",
+    "spending.member_limit_updated",
 ]
 # Mirror the CHECK constraints of `audit_events` (migrations 0003 and 0004, `app/db/tables.py`).
 AuditTargetType = Literal[

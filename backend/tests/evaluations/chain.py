@@ -561,8 +561,16 @@ ISOLATION_OVERRIDES: Final = frozenset(
         "rerank_enabled",  # the existing diagnostic measures the hybrid ranking
         "drive_token_encryption_key",  # the fake Drive (`CampaignDriveAccess`), never Google
         "drive_oauth_redirect_uri",
+        "organization_monthly_cap_usd",  # `SPENDING_CAPS`: only its own cap stops a campaign
+        "platform_monthly_cap_usd",
     }
 )
+# Spec 013: the highest caps the settings take. The limits of the organizations are raised with the
+# world (`campaign.level1_personas`).
+SPENDING_CAPS: Final[dict[str, Any]] = {
+    "organization_monthly_cap_usd": 1_000_000,
+    "platform_monthly_cap_usd": 1_000_000,
+}
 # Below level 3 no real chat model is built: the providers are those of the tests, recognizable
 # fake keys and a loopback Ollama URL (`settings_for_tests`), whatever `.env` holds.
 TEST_PROVIDER_OVERRIDES: Final = frozenset({*TEST_KEYS, "ollama_base_url"})
@@ -618,9 +626,9 @@ def campaign_settings(
     tests' settings at level 1) plus the isolation overrides only: the database URLs of `urls`
     (`TEST_DATABASE_URL`, `TEST_DATABASE_WORKER_URL`; refused by the database guard unless they
     name the database of the level), the folders under `originals`, the fake Google, https,
-    the address and key of `service` and, below level 3, the test providers. Drive is available
-    with `drive` only: the user's own key and redirect URI never serve a campaign. Validated again
-    as `Settings` (a key too short is refused)."""
+    the caps of the spending (`SPENDING_CAPS`), the address and key of `service` and, below level
+    3, the test providers. Drive is available with `drive` only: the user's own key and redirect
+    URI never serve a campaign. Validated again as `Settings` (a key too short is refused)."""
     expected_database(level)
     used = {var: urls.get(var, "") for var in ("TEST_DATABASE_URL", "TEST_DATABASE_WORKER_URL")}
     campaign_database_guard(level, used)
@@ -637,6 +645,7 @@ def campaign_settings(
         "rerank_enabled": False,
         "drive_token_encryption_key": None,
         "drive_oauth_redirect_uri": None,
+        **SPENDING_CAPS,
     }
     if drive is not None:
         overrides |= drive.overrides()

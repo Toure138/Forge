@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { apiError, callsTo, json, mockFetch, noContent, sse } from '../test/fetch'
+import { apiError, calls, callsTo, json, mockFetch, noContent, sse } from '../test/fetch'
 import {
   DRIVE_CONNECTED,
   DRIVE_FILE,
@@ -28,9 +28,12 @@ import {
   type KnowledgeBaseMember,
   type KnowledgeBaseSummary,
   type ModelRef,
+  type MySpending,
   type OrganizationModels,
   type RunResponse,
   type SearchResults,
+  type SpendingLimits,
+  type SpendingOverview,
   addKnowledgeBaseMember,
   approveAnalysis,
   assignConfiguredAgentOwner,
@@ -51,8 +54,10 @@ import {
   getDriveConnection,
   getDriveLink,
   getKnowledgeBase,
+  getMySpending,
   getOrganizationModels,
   getSession,
+  getSpending,
   invokeAgent,
   leaveOrganization,
   listAuditEvents,
@@ -77,6 +82,7 @@ import {
   renameKnowledgeBase,
   searchKnowledgeBases,
   setCsrfToken,
+  setMemberSpendingLimit,
   setOnUnauthenticated,
   shareConfiguredAgent,
   startDriveAuthorization,
@@ -88,6 +94,7 @@ import {
   unshareConfiguredAgent,
   updateConfiguredAgent,
   updateOrganizationModels,
+  updateSpendingLimits,
   uploadDocument,
 } from './api'
 
@@ -797,7 +804,9 @@ describe('api client: knowledge bases (spec 004)', () => {
         message_id: MSG,
         drive_notice: null,
         searched_question: null,
+        truncated: false,
       },
+      incomplete: null,
     }
     const spy = mockFetch({ 'POST /api/agents/rag/invoke': json(response) })
     setCsrfToken('csrf-1')
@@ -952,6 +961,84 @@ describe('api client: Google Drive (spec 006)', () => {
     expect(await refused()).toMatchObject({ reason: null, retryAfterSeconds: 540 })
     expect(await refused()).toMatchObject({ reason: null, retryAfterSeconds: null })
     expect(await refused()).toMatchObject({ retryAfterSeconds: null })
+  })
+})
+
+describe('api client: spending limits (spec 013)', () => {
+  it('one function per route: method, path, body, X-Organization-Id and CSRF', async () => {
+    const mine: MySpending = {
+      spent_usd: 3.1,
+      reserved_usd: 0.4,
+      limit_usd: 10,
+      remaining_usd: 6.5,
+      renews_on: '2027-01-01',
+    }
+    const limits: SpendingLimits = {
+      organization_limit_usd: 50,
+      member_limit_usd: 10,
+      guest_limit_usd: 0,
+    }
+    const overview: SpendingOverview = {
+      limits,
+      organization_cap_usd: 100,
+      current: { month: '2026-12-01', total_usd: 0, people: [], departed_usd: 0 },
+      previous: { month: '2026-11-01', total_usd: 0, people: [], departed_usd: 0 },
+    }
+    const memberLimit = `PUT /api/organization/members/${USER}/spending-limit`
+    const spy = mockFetch({
+      'GET /api/organization/spending/me': json(mine),
+      'GET /api/organization/spending': json(overview),
+      'PUT /api/organization/spending/limits': json(overview),
+      [memberLimit]: noContent(),
+    })
+    setCsrfToken('csrf-1')
+
+    expect(await getMySpending(ORG)).toEqual(mine)
+    expect(await getSpending(ORG)).toEqual(overview)
+    expect(await updateSpendingLimits(ORG, limits)).toEqual(overview)
+    // Three different things: an amount, none at all (free models only), and no particular limit.
+    for (const limit of [25.5, 0, null]) await setMemberSpendingLimit(ORG, USER, limit)
+
+    expect(callsTo(spy, 'PUT /api/organization/spending/limits')[0].body).toEqual(limits)
+    expect(callsTo(spy, memberLimit).map((c) => c.body)).toEqual([
+      { limit_usd: 25.5 },
+      { limit_usd: 0 },
+      { limit_usd: null },
+    ])
+    for (const call of calls(spy)) {
+      expect(call.headers.get('X-Organization-Id')).toBe(ORG)
+      expect(call.headers.get('X-CSRF-Token')).toBe(call.method === 'GET' ? null : 'csrf-1')
+    }
+  })
+
+  it('ApiError reads spending on its own code only, when well formed', async () => {
+    const spending = {
+      limit: 'person',
+      renews_on: '2027-01-01',
+      free_model_available: false,
+      needed_usd: 0.71,
+      available_usd: 0.2,
+    }
+    const refusals = [
+      { code: 'spending_limit_reached', spending: { ...spending, extra: 1 } },
+      { code: 'spending_limit_reached', spending: { ...spending, needed_usd: '1' } },
+      { code: 'spending_limit_reached', spending: { ...spending, available_usd: -1 } },
+      // An amount left is only the person's own (FR-20).
+      { code: 'spending_limit_reached', spending: { ...spending, limit: 'organization' } },
+      { code: 'spending_limit_reached' },
+      { code: 'agent_error', spending },
+    ]
+    mockFetch({
+      'POST /api/agents/rag/invoke': refusals.map((body) => json({ message: 'x', ...body }, 409)),
+    })
+
+    const read: unknown[] = []
+    for (const { code } of refusals) {
+      const error: unknown = await invokeAgent(ORG, 'rag', 'Préavis ?').catch((e: unknown) => e)
+      expect(error).toMatchObject({ code })
+      read.push(error instanceof ApiError ? error.spending : 'not an ApiError')
+    }
+    expect(read).toEqual([spending, null, null, null, null, null])
   })
 })
 

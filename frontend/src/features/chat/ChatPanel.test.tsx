@@ -10,8 +10,10 @@ import {
 } from '../../lib/api'
 import { OpenMyDriveProvider } from '../../lib/driveNavigation'
 import {
+  ANSWER_CUT,
   DRIVE_NOTICE_MESSAGES,
   OUTCOME_MESSAGES,
+  STOPPED_BY_LIMIT,
   messageFor,
   partialAccessMessage,
 } from '../../lib/errors'
@@ -22,9 +24,12 @@ import {
   GUEST_PERMISSIONS,
   KB_CONTRATS,
   KB_RH,
+  MY_LIMIT_REACHED,
   OPUS_MODEL,
+  OWNER_PERMISSIONS,
   QWEN_MODEL,
   USABLE_DEFAULT_ONLY,
+  refusedByLimit,
 } from '../../test/fixtures'
 import { ChatPanel } from './ChatPanel'
 
@@ -1218,5 +1223,137 @@ describe('ChatPanel — Invité (spec 009)', () => {
     expect(await screen.findByText(NO_AGENT)).toBeInTheDocument()
     expect(screen.queryByLabelText('Message')).not.toBeInTheDocument()
     expect(calls(spy).map((c) => c.path)).toEqual(['/api/configured-agents'])
+  })
+})
+
+describe('ChatPanel — limites de dépense (spec 013)', () => {
+  const MY_LIMIT = messageFor('spending_limit_reached', { spending: MY_LIMIT_REACHED })
+  const field = () => screen.getByLabelText('Message')
+  const free = { ...MY_LIMIT_REACHED, free_model_available: true }
+
+  it('premier message refusé : pourquoi, quoi faire, et la question revient dans le champ', async () => {
+    const spy = chatBackend({
+      [MODELS]: json(BOTH),
+      [STREAM]: [refusedByLimit(free), answer('Bonjour', GEMINI_MODEL)],
+    })
+    render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
+    await screen.findByRole('combobox', { name: 'Agent' })
+    await send('Salut')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(
+      'Vous avez atteint votre limite du mois. Elle se renouvelle le 1er février. Contactez un administrateur, ou commencez une conversation avec un modèle gratuit.',
+    )
+    expect(field()).toHaveValue('Salut')
+    // Nothing was created: no exchange, and another model may still be chosen.
+    expect(screen.queryByRole('heading', { name: 'Salut' })).not.toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Modèle' }), GEMINI_MODEL.id)
+    await userEvent.click(sendButton())
+
+    expect(await screen.findByText('Bonjour')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(field()).toHaveValue('')
+    expect(callsTo(spy, STREAM)[1].body).toEqual({ message: 'Salut', model_id: GEMINI_MODEL.id })
+  })
+
+  it('message suivant refusé : la conversation reste, et ce qui est tapé entre-temps aussi', async () => {
+    let refuse: () => void = () => {}
+    const waiting = new Promise<void>((resolve) => void (refuse = resolve))
+    chatBackend({
+      [STREAM]: [
+        answer('Bonjour'),
+        async (call) => {
+          await waiting
+          return refusedByLimit()(call)
+        },
+      ],
+    })
+    render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
+    await screen.findByRole('combobox', { name: 'Agent' })
+    await send('Salut')
+    await screen.findByText('Bonjour')
+    await send('Et ensuite ?')
+    await userEvent.type(field(), 'Merci')
+    refuse()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(MY_LIMIT)
+    expect(field()).toHaveValue('Et ensuite ? Merci')
+    expect(screen.getByText('Bonjour')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Salut' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Et ensuite ?' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['limite atteinte en route', { code: 'spending_limit_reached', spending: MY_LIMIT_REACHED }, STOPPED_BY_LIMIT],
+    ['longueur maximale', { code: 'answer_truncated' }, ANSWER_CUT],
+  ])("réponse de l'assistant, %s : le texte déjà écrit reste, avec la mention", async (_, notice, mention) => {
+    chatBackend({
+      [STREAM]: sse(
+        metadata() + ev('token', { text: 'Voici le début' }) + ev('notice', notice) + DONE,
+      ),
+    })
+    render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
+    await screen.findByRole('combobox', { name: 'Agent' })
+    await send('Salut')
+
+    const said = await screen.findByText(mention)
+    expect(said.closest('[role="status"]')).not.toBeNull()
+    expect(screen.getByText('Voici le début')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    // Only the limit has something more to say: when it starts again, and whom to ask.
+    expect(screen.queryAllByText(MY_LIMIT)).toHaveLength(notice.code === 'answer_truncated' ? 0 : 1)
+    expect(field()).toHaveValue('')
+  })
+
+  it.each<[string, Permission[], string]>([
+    [
+      'avec spending:manage',
+      [...MEMBER, 'spending:manage'],
+      "Vous pouvez changer cette limite dans l'onglet « Dépenses ».",
+    ],
+    [
+      'sans elle, même avec toutes les autres',
+      OWNER_PERMISSIONS.filter((p) => p !== 'spending:manage'),
+      'Contactez un administrateur.',
+    ],
+  ])('quoi faire, avant la réponse et en route : %s', async (_, permissions, advice) => {
+    chatBackend({
+      'GET /api/configured-agents': json([]),
+      [STREAM]: [
+        sse(
+          metadata() +
+            ev('token', { text: 'Voici le début' }) +
+            ev('notice', { code: 'spending_limit_reached', spending: MY_LIMIT_REACHED }) +
+            DONE,
+        ),
+        refusedByLimit(),
+      ],
+    })
+    render(<ChatPanel orgId={ORG} permissions={permissions} />)
+    await screen.findByRole('combobox', { name: 'Agent' })
+    await send('Salut')
+    const stopped = (await screen.findByText(STOPPED_BY_LIMIT)).closest('[role="status"]')
+    expect(stopped).toHaveTextContent(`se renouvelle le 1er février. ${advice}`)
+
+    await send('Et ensuite ?')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `se renouvelle le 1er février. ${advice}`,
+    )
+  })
+
+  it.each([
+    ['avec du texte', final({ truncated: true }), 1],
+    ['sans rien de vérifiable', final({ truncated: true, text: '', citations: [] }), 0],
+  ])('réponse des documents coupée, %s : la mention', async (_, end, texts) => {
+    ragBackend({ [RAG_STREAM]: sse(ragMetadata + STEPS + DRAFT + VERIFICATION + end + DONE) })
+    await openRag()
+    await chooseBase('RH')
+    await screen.findByText('Qwen3 1.7B (local)')
+    await send('Quel préavis ?')
+
+    expect(await screen.findByText(ANSWER_CUT)).toHaveAttribute('role', 'status')
+    expect(screen.queryAllByText(/Le préavis est de 3 mois/)).toHaveLength(texts)
+    // « not found » would be false: the answer was cut.
+    expect(screen.queryByText(OUTCOME_MESSAGES.not_found)).not.toBeInTheDocument()
   })
 })

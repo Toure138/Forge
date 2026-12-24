@@ -13,10 +13,14 @@ import type {
   Invitation,
   KnowledgeBaseSummary,
   Member,
+  MySpending,
   Permission,
   Role,
+  SpendingOverview,
+  SpendingRefusal,
   UsableModels,
 } from '../lib/api'
+import { type Handler, json } from './fetch'
 
 const member = (name: string, role: Member['role']): Member => ({
   user_id: `u-${name.toLowerCase()}`,
@@ -33,6 +37,8 @@ export const CAROLE = member('Carole', 'member')
 export const DAVE = member('Dave', 'guest')
 export const MEMBERS = [ALICE, BOB, CAROLE, DAVE]
 
+const person = ({ user_id, name, role }: Member) => ({ user_id, name, role })
+
 export const INVITATION: Invitation = {
   id: 'inv-erin',
   email: 'erin@example.test',
@@ -47,10 +53,12 @@ export const GUEST_PERMISSIONS: Permission[] = [
   'configured_agents:use',
   'organization:leave',
   'organization:read',
+  'spending:read_own',
 ]
 // Spec 004 (FR-65): `knowledge_bases:use` from Member up, `knowledge_bases:administer` from Admin.
 // Spec 006 (FR-55): `drive:connect` from Member up.
 // Spec 009: `configured_agents:create` from Member up, `:administer` from Admin.
+// Spec 013: `spending:read_own` for everyone, `spending:manage` from Admin.
 export const MEMBER_PERMISSIONS: Permission[] = [
   'agents:use',
   'configured_agents:create',
@@ -67,6 +75,7 @@ export const ADMIN_PERMISSIONS: Permission[] = [
   'members:read',
   'models:manage',
   'models:read',
+  'spending:manage',
 ]
 export const OWNER_PERMISSIONS: Permission[] = [
   ...ADMIN_PERMISSIONS,
@@ -189,6 +198,56 @@ export const JURIDIQUE_DETAIL: ConfiguredAgentDetail = {
   shared_with_organization: false,
   shares: [{ user_id: DAVE.user_id, name: DAVE.name, email: DAVE.email }],
 }
+
+// --- Spending (spec 013) -----------------------------------------------------------------------
+
+/** Carole's account in December: a message is being answered. */
+export const MY_SPENDING: MySpending = {
+  spent_usd: 3.101234,
+  reserved_usd: 0.42,
+  limit_usd: 10,
+  remaining_usd: 6.478766,
+  renews_on: '2027-01-01',
+}
+/** What Alice and Bob see. Dave has a particular limit; someone who spent has left. */
+export const SPENDING: SpendingOverview = {
+  limits: { organization_limit_usd: 50, member_limit_usd: 10, guest_limit_usd: 2 },
+  organization_cap_usd: 100,
+  current: {
+    month: '2026-12-01',
+    total_usd: 9.221235,
+    people: [
+      { ...person(ALICE), spent_usd: 0, limit: { limit_usd: 10, particular: false } },
+      { ...person(BOB), spent_usd: 0.000001, limit: { limit_usd: 10, particular: false } },
+      { ...person(CAROLE), spent_usd: 3.521234, limit: { limit_usd: 10, particular: false } },
+      { ...person(DAVE), spent_usd: 4.5, limit: { limit_usd: 5, particular: true } },
+    ],
+    departed_usd: 1.2,
+  },
+  previous: {
+    month: '2026-11-01',
+    total_usd: 7.25,
+    people: [
+      { ...person(ALICE), spent_usd: 6, limit: null },
+      { ...person(BOB), spent_usd: 0, limit: null },
+      { ...person(CAROLE), spent_usd: 1.25, limit: null },
+      { ...person(DAVE), spent_usd: 0, limit: null },
+    ],
+    departed_usd: 0,
+  },
+}
+/** A message refused by Eve's own limit, without any free model for her. */
+export const MY_LIMIT_REACHED: SpendingRefusal = {
+  limit: 'person',
+  renews_on: '2027-02-01',
+  free_model_available: false,
+  needed_usd: null,
+  available_usd: null,
+}
+
+/** The answer to a message or an approval that a limit refuses: nothing was created. */
+export const refusedByLimit = (spending: SpendingRefusal = MY_LIMIT_REACHED): Handler =>
+  json({ code: 'spending_limit_reached', message: 'Raw server message.', spending }, 409)
 
 // --- Google Drive (spec 006) -------------------------------------------------------------------
 

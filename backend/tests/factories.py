@@ -77,7 +77,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path, PurePath
 from typing import Any
 
@@ -1093,6 +1093,39 @@ class World:
             person.id,
         )
         return rows[0]["role"] if rows else None
+
+    # --- spending limits (spec 013), in millionths of a dollar ---
+
+    def set_spending_limits(self, org: uuid.UUID, **limits: int) -> None:
+        """The limits of `org` to change among `organization`, `member` and `guest`: by default,
+        none is ever reached."""
+        for name, micros in limits.items():
+            if name not in ("organization", "member", "guest"):
+                raise ValueError(f"unknown limit {name!r}")
+            statement = f"UPDATE organizations SET {name}_limit_micros = %s WHERE id = %s"
+            self.execute(org, statement, micros, org)
+
+    def set_spending_limit(self, org: uuid.UUID, person: Person, micros: int | None) -> None:
+        """The particular limit of `person` in `org` (None: the one of her role)."""
+        self.execute(
+            org,
+            "UPDATE memberships SET spending_limit_micros = %s"
+            " WHERE organization_id = %s AND user_id = %s",
+            micros,
+            org,
+            person.id,
+        )
+
+    def spending(self, org: uuid.UUID, month: date | None = None) -> dict[uuid.UUID, int]:
+        """{person: what she used in `org`}, reservations included, in `month` or in all."""
+        rows = self.query(
+            org,
+            "SELECT user_id, sum(used_micros)::bigint AS used FROM person_spending"
+            " WHERE organization_id = %s AND month = coalesce(%s::date, month) GROUP BY user_id",
+            org,
+            month,
+        )
+        return {row["user_id"]: row["used"] for row in rows}
 
     def roles(self, org: uuid.UUID) -> dict[uuid.UUID, str]:
         rows = self.query(

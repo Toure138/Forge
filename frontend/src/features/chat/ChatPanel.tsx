@@ -15,6 +15,7 @@ import { ChatFrame, NoSharedAgent, Notice } from './ChatFrame'
 import { ConfiguredConversation } from './ConfiguredConversation'
 import { ConversationLayout } from './ConversationLayout'
 import { ModelPicker } from './ModelPicker'
+import { CanManageSpendingContext } from './refusal'
 import { useAgents } from './useAgents'
 import { useBasesAndModel } from './useBasesAndModel'
 import { RAG_AGENT, useChat } from './useChat'
@@ -44,7 +45,11 @@ export function ChatPanel(props: Props) {
       </ChatFrame>
     )
   }
-  return <AgentChat {...props} />
+  return (
+    <CanManageSpendingContext value={permissions.includes('spending:manage')}>
+      <AgentChat {...props} />
+    </CanManageSpendingContext>
+  )
 }
 
 /** An agent of the list; `key` is its value in the select: an id, never the name of a shared one. */

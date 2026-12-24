@@ -50,6 +50,12 @@
  * stage `analysis`, `limits` (names joined by commas; an unknown one is dropped) ·
  * `agent.plan_decided {decision, model_id, provider, documents_kept, documents_removed}`.
  *
+ * Spec 013 (FR-22, AC-19), amounts in millionths of a dollar: `spending.limits_updated
+ * {from_organization_limit_micros, to_organization_limit_micros}` and the same for `member` and
+ * `guest`, the changed ones only · `spending.member_limit_updated {user_id, from_limit_micros,
+ * to_limit_micros}` (null: none), target: the member · a refusal adds `spending_limit` to
+ * `agent.run`. For every `spending.*` action, any other detail is dropped (`SPENDING_KEYS`).
+ *
  * T087: `subject` names the person an entry is about (`details.user_id`, else the target of a
  * `member` entry), like `actor`. Its name replaces their id where the id was shown; without a
  * name (or without `subject`) the id stays. Never read for an entry about a document.
@@ -131,6 +137,9 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'agent.deleted': 'Agent supprimé',
   // Spec 012 (FR-24).
   'agent.plan_decided': "Plan d'analyse approuvé, refusé ou abandonné",
+  // Spec 013 (FR-22).
+  'spending.limits_updated': 'Limites de dépense modifiées',
+  'spending.member_limit_updated': "Limite de dépense d'une personne modifiée",
 }
 
 /** FR-12, AC-17: an administrator who gave themselves access to a base's content. */
@@ -183,6 +192,9 @@ const PERMISSION_LABELS: Readonly<
   'configured_agents:use': 'utiliser les agents partagés',
   'configured_agents:create': 'créer des agents',
   'configured_agents:administer': 'administrer les agents',
+  // Spec 013.
+  'spending:read_own': 'voir sa dépense',
+  'spending:manage': "voir la dépense de l'organisation et gérer ses limites",
   'kb:read': 'lire le contenu de la base',
   // Spec 006 (FR-10): mounting a Drive folder needs the same permission as an upload.
   'kb:write': 'modifier les documents et les dossiers Drive de la base',
@@ -240,6 +252,8 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   // Spec 012: why an analysis was stopped, without any result.
   analysis_access_lost: 'plus aucun document du plan accessible à la personne',
   analysis_model_not_allowed: "modèle devenu interdit pour l'analyse",
+  // Spec 013: a run refused, or stopped between two calls.
+  spending_limit_reached: 'limite de dépense atteinte',
 }
 
 const MODE_LABELS: Readonly<Record<string, string>> = {
@@ -267,6 +281,27 @@ const DECISION_LABELS: Readonly<Record<string, string>> = {
   refused: 'refusé',
   abandoned: 'abandonné',
 }
+
+/** Spec 013: the limit that a refused run reached. */
+const SPENDING_LIMIT_LABELS: Readonly<Record<string, string>> = {
+  person: 'celle de la personne',
+  organization: "celle de l'organisation",
+  platform: 'celle de la plateforme',
+}
+
+/** Spec 013: the limits of an organization, in this order. */
+const LIMIT_CHANGES: Readonly<Record<string, string>> = {
+  organization_limit_micros: "Limite de l'organisation",
+  member_limit_micros: "Limite d'un Membre",
+  guest_limit_micros: "Limite d'un Invité",
+  limit_micros: 'Limite particulière',
+}
+
+/** The only details shown for a spending action; anything else is dropped (FR-22). */
+const SPENDING_KEYS: ReadonlySet<string> = new Set([
+  'user_id',
+  ...Object.keys(LIMIT_CHANGES).flatMap((key) => [`from_${key}`, `to_${key}`]),
+])
 
 /** Categories of a provider error (`app/core/llm/errors.py`). */
 const CATEGORY_LABELS: Readonly<Record<string, string>> = {
@@ -434,6 +469,7 @@ const AGENT_KEYS: ReadonlySet<string> = new Set([
   'documents_removed',
   'limits',
   'cost_micros',
+  'spending_limit',
 ])
 
 const AGENT_KIND_LABELS: Readonly<Record<string, string>> = { rag: 'agent sur documents' }
@@ -466,10 +502,11 @@ function cost(value: AuditDetailValue): string {
   return typeof value === 'number' ? `${DOLLARS.format(value / 1_000_000)} $` : text(value)
 }
 
-/** The closed list of details of an entry (document, Drive, agent), or null: all are shown. */
+/** The closed list of details of an entry (document, Drive, agent, spending); null: all of them. */
 function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (isDocumentAction(action)) return DOCUMENT_KEYS
   if (isAgentAction(action)) return AGENT_KEYS
+  if (action.startsWith('spending.')) return SPENDING_KEYS
   return isDriveAction(action) ? DRIVE_KEYS : null
 }
 
@@ -545,7 +582,7 @@ export type AuditEntry = Pick<
  * The details of `event` as short French phrases, known keys first, in a stable order. The roles
  * of a base action are a base's roles; an id equal to the target is not repeated. A document
  * action shows only its document's id, type and size, its base and its reason (FR-66); a Drive
- * action, only `DRIVE_KEYS`; an agent action, only `AGENT_KEYS`.
+ * action, only `DRIVE_KEYS`; an agent action, only `AGENT_KEYS`; a spending one, `SPENDING_KEYS`.
  */
 export function detailLines(event: AuditEntry): string[] {
   const lines: string[] = []
@@ -684,6 +721,18 @@ export function detailLines(event: AuditEntry): string[] {
   }
   const spent = take('cost_micros')
   if (spent !== undefined) lines.push(`Coût : ${cost(spent)}`)
+  // Spec 013: the limits, before and after; the one that a run reached.
+  for (const [key, label] of Object.entries(LIMIT_CHANGES)) {
+    const before = take(`from_${key}`)
+    const after = take(`to_${key}`)
+    if (before === undefined && after === undefined) continue
+    const amount = (value = null as AuditDetailValue) => (value === null ? 'aucune' : cost(value))
+    lines.push(`${label} : ${amount(before)} → ${amount(after)}`)
+  }
+  const reached = take('spending_limit')
+  if (reached !== undefined) {
+    lines.push(`Limite de dépense atteinte : ${lookup(SPENDING_LIMIT_LABELS, reached)}`)
+  }
   // What Drive did for a question (spec 006, FR-57): for the operator of the platform only.
   for (const key of OPERATOR_ONLY_DETAILS) take(key)
   // A document (FR-66): its id (the target, else a line), type and size; then its base.

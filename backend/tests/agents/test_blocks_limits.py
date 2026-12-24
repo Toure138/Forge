@@ -26,6 +26,7 @@ from app.agents.blocks.limits import (
 from app.agents.blocks.read import read_document
 from app.core.llm import (
     PLATFORM_CATALOG,
+    MeteredModel,
     ModelEntry,
     bounded,
     get_chat_model,
@@ -33,10 +34,12 @@ from app.core.llm import (
     reserved_micros,
 )
 from app.services import analyses
+from app.services.spending import SpendingRefused, SpendingUnavailable
 from tests.agents.bench import CLAUDE, GEMINI, MAX_TOKENS, Bench, forbidden, model_of, planned
 from tests.conftest import settings_for_tests
 from tests.fakes.models import FakeModels
 from tests.fakes.provider_server import FakeProviderServer
+from tests.fakes.spending import FakeAccount
 
 PRICED = [
     PLATFORM_CATALOG.require("google_genai:gemini-3.8-flash"),
@@ -139,7 +142,7 @@ async def test_reservation_holds_until_the_usage_is_known(bench: Bench) -> None:
     await meter.call(model, messages, stage="prepare", tools=[propose])
     assert seen[-1] - (340 + whole) > whole + 50  # the name, the description, the arguments
 
-    # What `input_bytes` does not count is refused rather than sent for less than it costs.
+    # A call too large for its reservation, or that holds anything but plain texts, is refused.
     too_long = request("é" * (MAX_INPUT_BYTES // 2))
     hidden = [*messages, AIMessage("", tool_calls=[{"name": "x", "args": {}, "id": "1"}])]
     for refused in (too_long, hidden, [HumanMessage([{"type": "text", "text": "a"}])]):
@@ -209,6 +212,39 @@ async def test_only_a_call_refused_without_a_bill_is_released(
     assert meter.calls == 2
     known = (300, 20) if released else (None, None)
     assert (meter.input_tokens, meter.output_tokens) == known
+
+
+@pytest.mark.parametrize("error", [SpendingRefused, SpendingUnavailable])
+async def test_spending_refusal_goes_through_the_meter(
+    bench: Bench, error: type[Exception], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Spec 013 (FR-9, FR-10): a call that the account refuses never took place: no failure of the
+    model, which would be tried again, and nothing counted, its usage included."""
+    account = FakeAccount(calls_left=1)
+    models = FakeModels(default=lambda messages: "Trois mois", usage=(300, 20))
+    model = MeteredModel(model_of(models), bounded(GEMINI, OUTPUT_TOKENS), account, retries=0)
+    meter = bench.meter(None)
+    await meter.call(model, request(), stage="prepare")
+    account.unavailable = error is SpendingUnavailable
+
+    with pytest.raises(error):
+        await meter.call(model, request(), stage="prepare")
+
+    assert len(models.calls) == 1
+    assert (meter.spent_micros, meter.calls) == (340, 1)
+    assert (meter.input_tokens, meter.output_tokens) == (300, 20)
+    assert "analysis_call_failed" not in caplog.text
+
+
+def test_announced_estimate_is_not_the_price_of_a_long_prompt(bench: Bench) -> None:
+    """Spec 013 (T002): fifteen parts of a document are fifteen calls, each under the threshold
+    where Claude Haiku costs five times more; the announced maximum counts them as such."""
+    haiku = PLATFORM_CATALOG.require("anthropic:claude-haiku-5-5")
+    maximum, may_stop = bench.meter(None, entry=haiku).announce([1_100_000])
+    parts = 1_320_000 / 90_000  # 1.2 byte for a character
+    most = 3 * (97_000 * 0.10 + 16_000 * 0.50)  # two readings and the writing, at their most
+    assert most < maximum <= most + 660_000 * 0.10 + (parts + 1) * (4_000 * 0.50 + 1)
+    assert may_stop is False
 
 
 async def test_no_connection_is_held_during_a_call(bench: Bench) -> None:

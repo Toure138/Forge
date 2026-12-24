@@ -9,7 +9,7 @@ const NEAR_END = 80
  */
 export function useFollowEnd(
   messages: readonly unknown[],
-  error: string | null,
+  error: unknown,
 ): RefObject<HTMLDivElement | null> {
   const thread = useRef<HTMLDivElement>(null)
   const seen = useRef({ count: 0, end: 0 })

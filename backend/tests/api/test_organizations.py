@@ -38,6 +38,8 @@ ADMIN_PERMISSIONS = sorted(
         "configured_agents:use",  # spec 009
         "configured_agents:create",
         "configured_agents:administer",
+        "spending:read_own",  # spec 013
+        "spending:manage",
     ]
 )
 MEMBER_PERMISSIONS = sorted(
@@ -49,6 +51,7 @@ MEMBER_PERMISSIONS = sorted(
         "drive:connect",
         "configured_agents:use",
         "configured_agents:create",
+        "spending:read_own",
     ]
 )
 OWNER_PERMISSIONS = [

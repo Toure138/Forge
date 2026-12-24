@@ -33,7 +33,7 @@ from tests.factories import KnowledgeBase, SeededFile, World
 from tests.fakes.drive import FakeDrive
 from tests.fakes.models import FakeModels
 
-UNPRICED = "openai:gpt-test"
+UNPRICED = "openai:gpt-unpriced-test"
 LOCAL = "ollama:local-test"
 WITHOUT_TOOLS = "ollama:local-notools"
 

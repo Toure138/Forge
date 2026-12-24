@@ -146,7 +146,6 @@ def test_injected_catalog_and_models_are_used(world: Any) -> None:
     models = FakeModels(default=["Bonjour"])
     client = world.client_as(world.carole, world.acme, models=models, catalog=TEST_CATALOG_V2)
     assert client.app.state.catalog is TEST_CATALOG_V2
-    assert client.app.state.registry.models is models
     res = client.post("/api/agents/assistant/invoke", json={"message": "Salut"})
     assert res.status_code == 200, res.text
     assert res.json()["output"] == "Bonjour"
@@ -159,7 +158,7 @@ def test_production_factory_is_get_chat_model() -> None:
     app = create_app(settings=settings)
     assert app.state.catalog is PLATFORM_CATALOG
     with client_for(app):
-        factory = app.state.registry.models
+        factory = app.state.registry._model_factory
         assert isinstance(factory, partial)
         assert factory.func is get_chat_model
         assert factory.args == () and factory.keywords == {"settings": settings}

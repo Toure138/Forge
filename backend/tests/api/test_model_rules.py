@@ -47,6 +47,7 @@ CLAUDE = DEFAULT_MODEL_ID  # "anthropic:claude-opus-5-5", the real entry of the 
 RETIRED = "anthropic:claude-retired-test"
 GEMINI = "google_genai:gemini-test"
 OPENAI = "openai:gpt-test"
+UNPRICED = "openai:gpt-unpriced-test"
 LOCAL = "ollama:local-test"
 NO_TOOLS = "ollama:local-notools"
 PROVIDERS = ("anthropic", "google_genai", "openai", "ollama")
@@ -171,25 +172,29 @@ def test_admin_sees_catalog_with_all_fields(world: World) -> None:
 
 PRICING_CASES = {
     CLAUDE: ("per_token", {"input_usd_per_mtok": 4.0, "output_usd_per_mtok": 20.0}),
-    OPENAI: ("unconfirmed", None),  # « prix non communiqué »: no figure at all
+    UNPRICED: ("unconfirmed", None),  # « prix non communiqué »: no figure at all
     LOCAL: ("platform", None),
 }
 
 
 def test_pricing_cases_on_both_routes(world: World) -> None:
-    """FR-1 amended (decision of 2026-11-29, review M1): the Models screen (Bob) and the models
-    usable by Carole give the same three cases: a published price with its cost, a price not
-    communicated (no figure), a model hosted by the platform."""
+    """FR-1 amended (decision of 2026-11-29, review M1): the Models screen (Bob) gives the three
+    cases: a published price with its cost, a price not communicated (no figure), a model hosted
+    by the platform. The models usable by Carole give the same, without the paid model whose price
+    is not known (spec 013, FR-8)."""
     set_rules(world, world.acme, list(PRICING_CASES), CLAUDE)
 
     screen = world.client_as(world.bob, world.acme).get("/api/organization/models")
     usable = world.client_as(world.carole, world.acme).get("/api/agents/assistant/models")
 
     assert screen.status_code == 200 and usable.status_code == 200
-    for body in (screen.json(), usable.json()):
+    offered = [model_id for model_id in PRICING_CASES if model_id != UNPRICED]
+    for body, expected in ((screen.json(), list(PRICING_CASES)), (usable.json(), offered)):
         by_id = models_by_id(body)
-        assert {i: (by_id[i]["pricing"], by_id[i]["cost"]) for i in PRICING_CASES} == PRICING_CASES
-    assert [m["id"] for m in usable.json()["models"]] == list(PRICING_CASES)
+        assert {i: (by_id[i]["pricing"], by_id[i]["cost"]) for i in expected} == {
+            i: PRICING_CASES[i] for i in expected
+        }
+    assert [m["id"] for m in usable.json()["models"]] == offered
 
 
 def test_catalog_states_with_only_claude_configured(world: World) -> None:
@@ -207,6 +212,7 @@ def test_catalog_states_with_only_claude_configured(world: World) -> None:
         RETIRED: "retired",
         GEMINI: "provider_not_configured",
         OPENAI: "provider_not_configured",
+        UNPRICED: "provider_not_configured",
         LOCAL: "provider_not_configured",
         NO_TOOLS: "provider_not_configured",
     }

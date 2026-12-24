@@ -29,4 +29,7 @@ Permission = Literal[
     "configured_agents:use",
     "configured_agents:create",
     "configured_agents:administer",
+    # spec 013 (plan, « Contrat API »)
+    "spending:read_own",
+    "spending:manage",
 ]

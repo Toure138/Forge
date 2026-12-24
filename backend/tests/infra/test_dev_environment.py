@@ -333,6 +333,7 @@ def test_db_up_creates_and_migrates_database(smoke: SmokeProject) -> None:
         "forge_dispatcher",
         "forge_owner",
         "forge_self_reader",
+        "forge_spending",
         "forge_worker",
     ]
     assert [d[0] for d in databases] == ["forge", EVAL_DATABASE, "forge_test"]
@@ -447,21 +448,22 @@ def assert_knowledge_base_roles(smoke: SmokeProject, password: str) -> None:
         SELECT string_agg(format('%s:%s%s%s%s%s', rolname, rolcanlogin::int, rolsuper::int,
                                  rolbypassrls::int, rolcreatedb::int, rolcreaterole::int),
                           ' ' ORDER BY rolname)
-        FROM pg_roles WHERE rolname IN ('forge_worker', 'forge_dispatcher')
+        FROM pg_roles WHERE rolname IN ('forge_worker', 'forge_dispatcher', 'forge_spending')
         """,
     )
     # (login, superuser, bypassrls, createdb, createrole)
-    assert roles == "forge_dispatcher:00000 forge_worker:10000"
-    grant = superuser_sql(
-        smoke,
-        "postgres",
-        """
-        SELECT string_agg(format('%s:%s%s%s', member::regrole, inherit_option::int,
-                                 set_option::int, admin_option::int), ' ')
-        FROM pg_auth_members WHERE roleid = 'forge_dispatcher'::regrole
-        """,
-    )
-    assert grant == "forge_owner:010"
+    assert roles == "forge_dispatcher:00000 forge_spending:00000 forge_worker:10000"
+    for role in ("forge_dispatcher", "forge_spending"):
+        grant = superuser_sql(
+            smoke,
+            "postgres",
+            f"""
+            SELECT string_agg(format('%s:%s%s%s', member::regrole, inherit_option::int,
+                                     set_option::int, admin_option::int), ' ')
+            FROM pg_auth_members WHERE roleid = '{role}'::regrole
+            """,
+        )
+        assert grant == "forge_owner:010", role
     for database in ("forge", "forge_test"):
         assert (
             superuser_sql(
@@ -492,7 +494,7 @@ def test_knowledge_base_roles_script_is_idempotent(smoke: SmokeProject) -> None:
         smoke,
         "postgres",
         "REVOKE CONNECT ON DATABASE forge, forge_test FROM forge_worker; "
-        "DROP ROLE forge_worker, forge_dispatcher",
+        "DROP ROLE forge_worker, forge_dispatcher, forge_spending",
     )
 
     # dev.ps1 replays the script, then migrates.

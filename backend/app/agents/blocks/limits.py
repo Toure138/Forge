@@ -5,15 +5,16 @@ parties », « Coût maximal », « Limites »; FR-11, FR-12, FR-18, FR-25).
 lease extended), is there time, does the most this call can cost fit; then the call, with no
 connection held; then the real cost replaces the reservation. A call that the provider refused
 without billing it costs nothing (`refused_unbilled`); any other that fails, is cut or does not say
-what it used keeps its whole reservation. Neither the request, nor the model, nor a
-document reaches these limits: they come from the settings and from the approved plan.
+what it used keeps its whole reservation. A `SpendingError` (spec 013: the account of the person
+refuses the call, or cannot be used) goes through as it is: that call never took place. Neither the
+request, nor the model, nor a document reaches these limits: they come from the settings and from
+the approved plan.
 
 The bound relies on a model built from `bounded(entry, OUTPUT_TOKENS)`: one request per call, its
 output capped, the reasoning included.
 """
 
 import asyncio
-import json
 import logging
 import math
 from collections import Counter
@@ -26,8 +27,6 @@ from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_core.tools import BaseTool
-from langchain_core.utils.function_calling import convert_to_openai_tool
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.auth.dependencies import Principal
@@ -36,6 +35,7 @@ from app.core.config import Settings
 from app.core.llm import (
     ModelEntry,
     ProviderErrorCategory,
+    Tool,
     bounded,
     classify_provider_error,
     input_bytes,
@@ -43,9 +43,11 @@ from app.core.llm import (
     reserved_micros,
     spent_micros,
 )
+from app.core.llm.errors import SpendingError
 from app.db.context import organization_transaction
 from app.schemas.analyses import AnalysisLimit
 from app.services import analyses
+from app.services.spending import PrepaidAccount
 
 logger = logging.getLogger("forge.agents")
 
@@ -67,7 +69,6 @@ MOST_BYTES_PER_CHARACTER: Final = 4
 
 # `prepare` comes before the approval; `read` and `write` need it.
 Stage = Literal["prepare", "read", "write"]
-Tool = dict[str, Any] | type | Callable[..., Any] | BaseTool
 _FATAL: Final = ("authentication", "permission", "not_found")
 _NOTHING: Final = {"input_tokens": 0, "output_tokens": 0}  # the usage of a call not billed
 _BUSY: Final = ("rate_limit", "provider_error", "connection")
@@ -138,7 +139,11 @@ class ApprovedAnalysis:
 class Meter:
     """The account of one preparation (`analysis` None) or of one analysis. `still_permitted` reads
     the levels of the bases and the rules again: given by the route, the only caller of
-    `decide()`. `spent_micros` and `searches_used` are what the preparation already used."""
+    `decide()`. `spent_micros` and `searches_used` are what the preparation already used.
+
+    `account`, which pays for the calls of an analysis, tells what they cost: it knows better than
+    their usage when a call broke off (spec 013). Its reservation is what `limits` leave, so the
+    meter always stops first, with enough left to write."""
 
     def __init__(
         self,
@@ -150,6 +155,7 @@ class Meter:
         clock: Clock,
         spent_micros: int = 0,
         searches_used: int = 0,
+        account: PrepaidAccount | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._entry = bounded(entry, OUTPUT_TOKENS)
@@ -160,6 +166,7 @@ class Meter:
         self._sleep = sleep
         self._writing_reserve = reserved_micros(self._entry, MAX_INPUT_BYTES)
         self._failures: Counter[UUID] = Counter()
+        self._account, self._spent_before = account, spent_micros
         self.spent_micros = spent_micros
         self.searches_used = searches_used
         self.characters_left = limits.characters
@@ -212,6 +219,10 @@ class Meter:
             async with timer:
                 answer = await asked.ainvoke(list(messages))
             usage = answer.usage_metadata
+        except SpendingError:
+            self.calls -= 1
+            usage = _NOTHING
+            raise
         except Exception as error:
             if last and timer.expired():
                 raise LimitReached("duration") from None
@@ -233,6 +244,8 @@ class Meter:
                 if tokens[0] is not None and tokens[1] is not None:
                     self.input_tokens = tokens[0] + usage["input_tokens"]
                     self.output_tokens = tokens[1] + usage["output_tokens"]
+            if self._account is not None:
+                self.spent_micros = self._spent_before + self._account.spent_micros
         return answer
 
     async def pause(self, failed: CallFailed, stage: Stage) -> None:
@@ -273,12 +286,15 @@ class Meter:
             raise LimitReached("cost")
         sizes = [math.ceil(share * ESTIMATED_BYTES_PER_CHARACTER) for share in shares]
         parts = sum(math.ceil(size / PART_BYTES) for size in sizes)
+        # Priced as calls of the average part: all of them as one call would be a long prompt, at
+        # a price that none of them has.
         tokens = {
-            "input_tokens": math.ceil(sum(sizes) / 2),
-            "output_tokens": parts * ESTIMATED_OUTPUT_TOKENS,
+            "input_tokens": math.ceil(sum(sizes) / 2 / parts),
+            "output_tokens": ESTIMATED_OUTPUT_TOKENS,
         }
-        estimate = spent_micros(self._entry, tokens)
-        assert estimate is not None  # the usage is given
+        reading_estimate = spent_micros(self._entry, tokens)
+        assert reading_estimate is not None  # the usage is given
+        estimate = parts * reading_estimate
         around = MAX_INPUT_BYTES - PART_BYTES  # the prompt
         largest = min(max(shares) * MOST_BYTES_PER_CHARACTER, PART_BYTES)
         reading = reserved_micros(self._entry, largest + around)
@@ -304,15 +320,14 @@ class Meter:
 
 
 def _size(messages: Sequence[BaseMessage], tools: Sequence[Tool]) -> int:
-    """The bytes of a call, its tools included. Only plain texts of the system and of the user:
-    `input_bytes` would not see anything else, and the margin only covers the structure."""
+    """The bytes of a call, its tools included (`input_bytes`, the measure of every paid call).
+    Only plain texts of the system and of the user: the Analyst sends nothing else."""
     if not all(
         isinstance(message, SystemMessage | HumanMessage) and isinstance(message.content, str)
         for message in messages
     ):
         raise ValueError("a call holds only texts of the system and of the user")
-    definitions = [json.dumps(convert_to_openai_tool(tool), ensure_ascii=False) for tool in tools]
-    size = input_bytes(messages) + sum(len(text.encode()) for text in definitions)
+    size = input_bytes(messages, tools)
     if size > MAX_INPUT_BYTES:
         raise ValueError("a call is larger than the maximum its cost is reserved for")
     return size

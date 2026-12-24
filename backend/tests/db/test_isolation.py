@@ -86,6 +86,16 @@ WRITES = {
     "analysis_documents": Writes(
         "reading = 'unread'", can_update=True, can_delete=False, columns_only=True
     ),
+    # Spec 013 (migration 0012): a counter moves, a reservation is settled; nothing is deleted.
+    "person_spending": Writes(
+        "used_micros = 0", can_update=True, can_delete=False, columns_only=True
+    ),
+    "spending_reservations": Writes(
+        "spent_micros = 0, settled_at = created_at",
+        can_update=True,
+        can_delete=False,
+        columns_only=True,
+    ),
 }
 # `ingestion_jobs` (forge_app may only INSERT there), `chunks` and `drive_items` (forge_app may
 # only SELECT) and the checkpoint tables (generated organization column): these tests skip them;
@@ -390,6 +400,9 @@ class Access:
     can_select: bool = True
     # Rows visible to their owner only (organization AND user), like `conversations`.
     owner_only: bool = False
+    # With `owner_only`: written by their owner only, but read by the whole organization, whose
+    # total is their sum (spec 013).
+    org_read: bool = False
 
 
 NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
@@ -460,6 +473,18 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ),
     ("analysis_documents", "app"): Access(
         "reading = 'unread'", can_insert=True, can_delete=False, owner_only=True
+    ),
+    # Spec 013 (migration 0012, AC-17): forge_app only. The spending of a person is read by her
+    # organization (its total is a sum; what each person may see is the code's filter), written
+    # by her only; her reservations are hers only.
+    ("person_spending", "app"): Access(
+        "used_micros = 0", can_insert=True, can_delete=False, owner_only=True, org_read=True
+    ),
+    ("spending_reservations", "app"): Access(
+        "spent_micros = 0, settled_at = created_at",
+        can_insert=True,
+        can_delete=False,
+        owner_only=True,
     ),
 }
 # Variants of a table: the same table, a row of another kind (spec 006: a Drive document).
@@ -579,11 +604,11 @@ def test_new_tables_leak(two_orgs: TwoOrgs, table: str, role: str) -> None:
         conn.rollback()
 
         if access.owner_only:
-            # Same organization, another user: Alice's rows are invisible and out of reach, and
-            # nothing can be written in her name.
+            # Same organization, another user: Alice's rows are invisible (or only read) and out
+            # of reach, and nothing can be written in her name.
             other = uuid.uuid4()
             set_context(conn, org=acme, user=other)
-            assert org_values(conn, table) == []
+            assert org_values(conn, table) == ([acme] if access.org_read else [])
             if access.update_set is not None:
                 update = sql.SQL("UPDATE {} SET " + access.update_set)
                 assert conn.execute(update.format(sql.Identifier(table))).rowcount == 0

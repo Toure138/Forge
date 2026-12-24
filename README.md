@@ -30,7 +30,7 @@ Dans `.env`, à poser toi-même (aucun outil ne l'écrit à ta place) :
 - `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET` (voir les prérequis) ;
 - `ANTHROPIC_API_KEY`, pour discuter avec les agents (Claude Opus 5.5 est le modèle par défaut ; les autres fournisseurs sont facultatifs, voir « Modèles »).
 
-`dev.ps1` démarre la base, rejoue le script des rôles (`infra/postgres/initdb/20-knowledge-bases.sql` : rôles `forge_worker`, `forge_dispatcher` et extension `vector`), applique les migrations, vérifie les modèles locaux, puis ouvre **quatre fenêtres** : l'API (:8000), l'interface (:5173), le **service d'embeddings** et le **worker d'ingestion**. Sans les modèles locaux ou sans `EMBEDDING_SERVICE_KEY`, l'API et l'interface démarrent quand même : ce sont les fenêtres du service et du worker qui disent ce qu'il manque, et aucun document n'est indexé.
+`dev.ps1` démarre la base, rejoue le script des rôles (`infra/postgres/initdb/20-knowledge-bases.sql` : rôles `forge_worker`, `forge_dispatcher`, `forge_spending` et extension `vector`), applique les migrations, vérifie les modèles locaux, puis ouvre **quatre fenêtres** : l'API (:8000), l'interface (:5173), le **service d'embeddings** et le **worker d'ingestion**. Sans les modèles locaux ou sans `EMBEDDING_SERVICE_KEY`, l'API et l'interface démarrent quand même : ce sont les fenêtres du service et du worker qui disent ce qu'il manque, et aucun document n'est indexé.
 
 Ouvre ensuite **http://localhost:5173**, pas `127.0.0.1` : l'URI de redirection Google et le cookie de session dépendent de cette origine. Connecte-toi, crée une organisation, puis invite d'autres comptes Google. Forge n'envoie aucun email : préviens les personnes toi-même. L'invitation leur apparaît quand elles se connectent avec l'adresse invitée.
 
@@ -265,6 +265,7 @@ Les tests contre les vrais fournisseurs sont **payants** : `$env:RUN_LIVE=1; uv 
 ```powershell
 .\scripts\check.ps1                # TOUTES les vérifications (démarre la base, rejoue le script des rôles, puis ruff, mypy, pytest, oxlint, tsc, vitest)
 .\scripts\check.ps1 -OneByOne      # les mêmes, tests backend l'un après l'autre : plus lent, moins de mémoire
+.\scripts\check.ps1 -Phase -Tests api/test_x.py,services   # fin de phase : sécurité + partie modifiée ; ne suffit pas avant une fusion
 .\scripts\dev.ps1 -DbOnly          # base + rôles + migrations seulement, sans ouvrir l'API, l'interface, le service ni le worker
 .\scripts\db-reset.ps1             # DÉTRUIT et recrée la base locale : affiche projet, volume et port,
                                    # puis demande de taper le nom du projet (forge) ; -Force pour sauter la question

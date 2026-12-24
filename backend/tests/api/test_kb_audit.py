@@ -351,6 +351,7 @@ def test_usage_log_for_rag_and_search_without_content(kb_world: World) -> None:
         "input_tokens": None,
         "output_tokens": None,
         "second_search": False,
+        "cost_micros": world.spending(world.acme)[world.eve.id],  # spec 013
     }
     [search] = usage_items(response, "knowledge_base.search")
     assert (search["actor"], search["outcome"]) == (eve_actor, "success")

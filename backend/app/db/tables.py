@@ -4,7 +4,8 @@ The schema itself is created by the Alembic migrations (`migrations/versions/`),
 RLS, policies and grants. These objects are what the code queries with; a test checks that they
 match the migrated schema.
 
-Scopes (constitution X): `users`, `sessions` and `login_requests` are global;
+Scopes (constitution X): `users`, `sessions`, `login_requests` and `platform_spending` (spec 013,
+ADR-0015: a month and an amount, that no login role reads) are global;
 `drive_connections` and `drive_authorization_requests` are personal (spec 006, ADR-0007: RLS on
 the current user, no organization); every other table belongs to an organization
 (`organization_id`, or `id` for `organizations`) and is protected by RLS (migration 0002 for
@@ -21,6 +22,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     Computed,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -210,6 +212,11 @@ organizations = Table(
     # allowed ones. No server default: written by `services.organizations` at creation (the
     # platform default if its data stay on the platform); existing rows filled by 0004.
     Column("confidential_model_ids", ARRAY(Text), nullable=False),
+    # Monthly spending limits, in millionths of a dollar (spec 013, FR-1, migration 0012). No
+    # server default: written by `services.organizations` at creation.
+    Column("organization_limit_micros", BigInteger, nullable=False),
+    Column("member_limit_micros", BigInteger, nullable=False),
+    Column("guest_limit_micros", BigInteger, nullable=False),
     # Names are NOT unique: a unique constraint would reveal that an organization exists (FR-16).
     CheckConstraint(
         "char_length(name) BETWEEN 1 AND 100 AND btrim(name) <> ''", name="name_length"
@@ -220,6 +227,10 @@ organizations = Table(
         name="model_rules",
     ),
     CheckConstraint("confidential_model_ids <@ allowed_model_ids", name="confidential_models"),
+    CheckConstraint(
+        "organization_limit_micros >= 0 AND member_limit_micros >= 0 AND guest_limit_micros >= 0",
+        name="spending_limits",
+    ),
 )
 
 memberships = Table(
@@ -230,8 +241,11 @@ memberships = Table(
     Column("role", Text, nullable=False),
     _ts("created_at"),
     _ts("updated_at"),
+    # The person's particular monthly limit (spec 013, FR-4); null: the limit of her role.
+    Column("spending_limit_micros", BigInteger),
     PrimaryKeyConstraint("organization_id", "user_id"),
     CheckConstraint(_in("role", ROLE_VALUES), name="role"),
+    CheckConstraint("spending_limit_micros >= 0", name="spending_limit"),
 )
 
 invitations = Table(
@@ -937,6 +951,67 @@ analysis_documents = Table(
         "position >= 0 AND planned_characters >= 0 AND total_characters >= 0", name="counters"
     ),
     CheckConstraint(_in("reading", ANALYSIS_READING_VALUES), name="reading"),
+)
+
+# --- Spending (spec 013, migration 0012) ------------------------------------------------------
+# Amounts in millionths of a dollar. `month` is the first day of the month, in Paris time.
+
+
+def _month() -> CheckConstraint:
+    return CheckConstraint("EXTRACT(DAY FROM month) = 1", name="month")
+
+
+# What a person used in an organization in a month, reservations included. The total of the
+# organization is the sum of its rows. No foreign key to `memberships`: the spending of a person
+# who left still counts. forge_app may change only `used_micros`, of the current user.
+person_spending = Table(
+    "person_spending",
+    metadata,
+    Column("organization_id", Uuid, ForeignKey("organizations.id"), nullable=False),
+    Column("user_id", Uuid, ForeignKey("users.id"), nullable=False),
+    Column("month", Date, nullable=False),
+    Column("used_micros", BigInteger, nullable=False),
+    PrimaryKeyConstraint("organization_id", "user_id", "month"),
+    _month(),
+    CheckConstraint("used_micros >= 0", name="used"),
+)
+
+# An amount set aside before a paid call or a whole launch, then settled at its real cost, once.
+# `expires_at` only tells how to show it: past it, an unsettled reservation is shown as spent.
+# forge_app may change only `spent_micros` and `settled_at`.
+spending_reservations = Table(
+    "spending_reservations",
+    metadata,
+    Column("id", Uuid, nullable=False),
+    Column("organization_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    Column("month", Date, nullable=False),
+    Column("amount_micros", BigInteger, nullable=False),
+    Column("spent_micros", BigInteger),
+    _ts("created_at"),
+    _ts("expires_at"),
+    _ts("settled_at", nullable=True),
+    PrimaryKeyConstraint("organization_id", "user_id", "id"),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id", "month"],
+        ["person_spending.organization_id", "person_spending.user_id", "person_spending.month"],
+    ),
+    _month(),
+    CheckConstraint(
+        "amount_micros >= 0 AND (spent_micros IS NULL OR spent_micros >= 0)", name="amounts"
+    ),
+    CheckConstraint("(spent_micros IS NULL) = (settled_at IS NULL)", name="settled"),
+)
+
+# The total of the platform. forge_app has no right on it: only `app_count_platform_spending`
+# moves it (ADR-0015). Declared here for the schema; no query of the code names it.
+platform_spending = Table(
+    "platform_spending",
+    metadata,
+    Column("month", Date, primary_key=True),
+    Column("used_micros", BigInteger, nullable=False),
+    _month(),
+    CheckConstraint("used_micros >= 0", name="used"),
 )
 
 # Checkpoints of `assistant` (AsyncPostgresSaver, langgraph-checkpoint-postgres 3.2.1): the
