@@ -236,6 +236,8 @@ Un seul ordre, pour toutes les transactions :
 
 C'est l'ordre de `reserve` et `settle`. Plusieurs mois ne sont pris ensemble que lors d'un départ ou d'une suppression, d'où l'ordre fixé. `app_expire_workflow_run` ne prend qu'une exécution, avec `SKIP LOCKED` : un accord et une expiration simultanés ne peuvent pas réussir tous les deux.
 
+**Ajout du 2026-12-24** (T026) : le worker ne prend pas le verrou de la personne. Il peut donc terminer une exécution entre la lecture et l'écriture d'un accord, d'un refus ou d'un arrêt. Chaque écriture vérifie que l'exécution attend encore. Sinon rien n'est changé et la réponse est 409 : `approval_expired` pour un accord, `approval_closed` pour un refus ou un arrêt.
+
 ### Vérifié par une expérience
 
 Scripts temporaires, sur `forge_test`, objets supprimés ensuite :
@@ -270,7 +272,7 @@ Toutes les routes exigent `workflows:use`.
 | GET | `/workflows/{id}/launch?model_id=` | | `LaunchPreview` | 404, 409 `no_readable_knowledge_base`, erreurs de modèle existantes |
 | POST | `/workflows/{id}/runs` | `LaunchRequest` | flux SSE | 409 `launch_changed`, `run_in_progress`, `too_many_waiting_runs`, `spending_limit_reached` ; 422 `invalid_answers`, `answers_too_long` |
 | GET | `/workflow-runs/{id}` | | `WorkflowRun` | 404 |
-| POST | `/workflow-runs/{id}/approve` | `{step_index, document_ids?}` | flux SSE | 404, 409 `approval_closed`, `approval_expired`, `run_in_progress` ; 422 `documents_not_in_list` |
+| POST | `/workflow-runs/{id}/approve` | `{step_index, document_ids?}` | flux SSE | 404, 409 `approval_closed`, `approval_expired`, `run_in_progress`, `access_lost`, `model_not_allowed` ; 422 `documents_not_in_list` |
 | POST | `/workflow-runs/{id}/refuse`, `/stop` | | 204 | 404, 409 `approval_closed` |
 | GET | `/workflow-runs/{id}/sources/{n}` | | `CitationView`, existant | 404 |
 
@@ -489,6 +491,31 @@ Aucune.
 5. **FR-14** : l'accord d'une analyse est refusé si un workflow travaille. C'est le seul changement visible de l'Analyste.
 6. **FR-11** : le montant est calculé avec une taille supposée de document. Il reste un maximum, car le code s'arrête avant de le dépasser.
 7. **FR-15** : au plus un appel déjà envoyé au fournisseur peut être facturé après un arrêt, comme dans la 012.
+
+## Précisions reportées à la clôture (T027)
+
+Trouvées au découpage (R1 à R10 de [tasks.md](tasks.md)) ou pendant le code. Aucune ne change ce que la spec promet.
+
+| Origine | Ce qui a été fait |
+|---|---|
+| R1 | Six colonnes sans contenu dans `workflow_runs`, pour journaliser une expiration ou un départ et garder les limites après une validation |
+| R2 | 12 routes, dont 7 en écriture |
+| R3 | `workflows:use` relue sous le verrou de la personne, au lancement et à l'accord |
+| R4 | Le flux garde en mémoire de quoi rendre le budget et journaliser, même si la ligne a disparu avec le workflow |
+| R5 | Un accord hors délai ou sans droit termine l'exécution **et** répond 409 (`db.commit_and_raise`) |
+| R6 | `run_in_progress` si un workflow travaille ; `analysis_already_running` reste pour une analyse |
+| R7 | Tests des blocs : seuls le banc, les imports et un nom de paramètre changent, aucune valeur attendue |
+| R8 | `workflow` ajouté à `AuditTargetType` avec la migration |
+| R9 | Tests du graphe, des consignes, de Chercher et du coût dans `tests/agents/` ; `SECURITY` complétée |
+| R10 | Une réserve du mois précédent qui attend encore ne figure pas dans « Dépenses » ; l'écran de validation dit toujours le montant |
+| T011 | `writing_reserve` garde aussi de quoi rédiger **après** une validation. Un second essai n'est limité que par le maximum et les 30 minutes |
+| T013 | Arrêter une exécution finie répond 409 `approval_closed` ; un lancement refusé est journalisé `workflow.run`, résultat `not_launched` |
+| T015 | Droit perdu à l'accord : 409 `access_lost` ou `model_not_allowed`, et l'exécution finit en `failed` |
+| T017 | Verrou de la personne **visée** ; attente bornée à 5 secondes, sinon le départ est annulé en entier |
+| T018 | Migration `0014` : une exécution impossible à terminer est sautée |
+| T025 | `run_id` de l'exécution au travail dans `workflow.deleted` |
+
+**Limite connue** : si le serveur s'arrête pendant une étape, la réserve reste comptée. Si le workflow est ensuite supprimé dans les 6 minutes, l'exécution est nommée au journal, mais sans sa consommation. Si la personne part ou ne revient jamais, sa fin n'est pas journalisée. Piste : une migration `0015`, pour que la tâche du worker termine aussi les exécutions mortes.
 
 ## Points validés par l'utilisateur (2026-12-24)
 

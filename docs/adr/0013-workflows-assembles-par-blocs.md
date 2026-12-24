@@ -2,7 +2,7 @@
 
 **Statut** : accepté par l'utilisateur le 23 décembre 2026  
 **Date** : 23 décembre 2026  
-**Specs** : [012](../../specs/012-agent-analyste/spec.md), 013, 018 et 019 (à écrire)
+**Specs** : [012](../../specs/012-agent-analyste/spec.md), [013](../../specs/013-quotas/spec.md), [018](../../specs/018-premiers-workflows/spec.md), 020 et 019 (à écrire)
 
 ## Contexte
 

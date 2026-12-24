@@ -19,6 +19,7 @@ Ce fichier contient les règles à respecter dans toute modification. Les détai
 | Recherche hybride, contexte des passages, reclassement | `docs/backend/recherche.md` |
 | Évaluations du RAG | `docs/backend/evaluations.md` |
 | Agents configurés et partagés, accès des Invités | `docs/backend/agents-configures.md` |
+| Workflows : exécution, validation, expiration (ADR-0016) | `docs/backend/regles.md`, `docs/backend/base-de-donnees.md` |
 | Agents, checkpointer, LangGraph Studio, erreurs d'agent, dépendances | `docs/backend/regles.md` |
 
 Lis le fichier du sujet **avant** la première modification, pas après un échec.
