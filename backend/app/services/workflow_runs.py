@@ -473,11 +473,12 @@ async def end_waits(
     catalog: Catalog,
     now: datetime,
     reason: WorkflowEndedReason | None = None,
-) -> None:
+) -> bool:
     """End `runs`, which wait for the current person: their texts and answers are erased, one entry
     each, and what was set aside for them is given back, the last steps of the transaction. The
     caller holds the lock. The rows by identifier, then the months from the oldest: the same order
-    for everyone (plan « Verrous »). `SpendingUnavailable`: the transaction is to be undone."""
+    for everyone (plan « Verrous »). `SpendingUnavailable`: the transaction is to be undone.
+    False: none of them waited any more, the worker ended them meanwhile."""
     ended = [
         run
         for run in sorted(runs, key=lambda run: run.id)
@@ -488,6 +489,7 @@ async def end_waits(
         await person_runs.journal_run(db, entry, catalog=catalog, now=now)
     for run in sorted(ended, key=lambda run: run.created_at):
         await spending.settle(db, run.reservation_id, 0, now=now)
+    return bool(ended)
 
 
 async def expire(db: RequestDb, *, catalog: Catalog, now: datetime) -> None:
@@ -554,9 +556,7 @@ async def approve(
     assert run.held is not None and run.deadline is not None
     if run.deadline <= now:
         await _end_overdue(db, [run], catalog=catalog, now=now)
-        await db.commit_and_raise(
-            ApiError(409, "approval_expired", "The time to approve this step is over.")
-        )
+        await db.commit_and_raise(approval_expired())
     if body.step_index != run.usage.step_index:
         raise approval_closed()
     if await person_runs.at_work(db, catalog=catalog, now=now) is not None:
@@ -575,8 +575,8 @@ async def approve(
         .where(_runs.c.user_id == user_id)
         .where(_runs.c.id == run_id)
     )
-    await db.connection.execute(
-        mine.values(
+    approved = await db.connection.execute(
+        mine.where(_runs.c.status == "waiting").values(
             status="running",
             step_index=run.usage.step_index + 1,
             approvals=run.approvals + 1,
@@ -589,6 +589,9 @@ async def approve(
             output_tokens=None,
         )
     )
+    if approved.rowcount != 1:  # the worker, which does not take the lock, ended it meanwhile
+        ended = await find(db, run_id)
+        raise approval_expired() if ended.status == "expired" else approval_closed()
     rest = await spending.split(
         db, run.reservation_id, 0, now=now, lifetime=spending.LAUNCH_LIFETIME
     )
@@ -630,7 +633,8 @@ async def refuse(db: RequestDb, run_id: UUID, *, catalog: Catalog, now: datetime
     run = await find(db, run_id)
     if run.status != "waiting":
         raise approval_closed()
-    await end_waits(db, [run], "refused", catalog=catalog, now=now)
+    if not await end_waits(db, [run], "refused", catalog=catalog, now=now):
+        raise approval_closed()
 
 
 async def before_delete(
@@ -724,7 +728,8 @@ async def stop(db: RequestDb, run_id: UUID, *, catalog: Catalog, now: datetime) 
     await person_runs.lock(db)
     run = await find(db, run_id)
     if run.status == "waiting":
-        await end_waits(db, [run], "stopped", catalog=catalog, now=now)
+        if not await end_waits(db, [run], "stopped", catalog=catalog, now=now):
+            raise approval_closed()
         return
     if run.status != "running":
         raise approval_closed()
@@ -744,3 +749,7 @@ def documents_not_in_list() -> ApiError:
 
 def approval_closed() -> ApiError:
     return ApiError(409, "approval_closed", "This run is over, or no longer waits for you.")
+
+
+def approval_expired() -> ApiError:
+    return ApiError(409, "approval_expired", "The time to approve this step is over.")
