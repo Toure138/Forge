@@ -33,7 +33,7 @@ Il faut donc séparer deux choses que le rôle Lecteur réunissait : pouvoir êt
 - Les règles FR-6 et FR-65 de la spec 004 sont modifiées : un Invité peut être Lecteur d'une base, et rien de plus.
 - Donner plus tard un accès complet à un Invité demandera de changer son rôle dans l'organisation, pas dans la base.
 
-## Amendement du 2026-12-24 — proposé, à accepter par l'utilisateur
+## Amendement du 2026-12-24 — accepté par l'utilisateur
 
 Demandé par la [spec 018](../../specs/018-premiers-workflows/spec.md) (FR-3, FR-4, FR-31).
 

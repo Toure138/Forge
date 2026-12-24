@@ -1,6 +1,6 @@
 # ADR-0016 — Pause longue d'un workflow et budget mis de côté
 
-**Statut** : proposé, à accepter par l'utilisateur  
+**Statut** : accepté par l'utilisateur le 24 décembre 2026  
 **Date** : 24 décembre 2026  
 **Spec** : [018](../../specs/018-premiers-workflows/spec.md)  
 **Complète** : [ADR-0003](0003-persistance-et-contexte-de-securite.md), point 3 (liste fermée de fonctions `SECURITY DEFINER`) ; [ADR-0014](0014-analyste-graphe-fixe-et-accord-en-base.md) ; [ADR-0015](0015-compteur-de-depense-de-la-plateforme.md)

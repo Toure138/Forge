@@ -1,7 +1,7 @@
 ---
 id: "018"
 title: Premiers workflows
-status: planned    # draft → planned → ready → in-progress → review → done
+status: ready    # draft → planned → ready → in-progress → review → done
 created: 2026-12-24
 owner: utilisateur
 ---

@@ -1,6 +1,6 @@
 # Plan technique de la spec 018 — Premiers workflows
 
-**État** : à valider par l'utilisateur. [Spec 018](spec.md) · [ADR-0016](../../docs/adr/0016-pause-longue-et-budget-mis-de-cote.md) (proposé) · amendements proposés aux [ADR-0012](../../docs/adr/0012-acces-agents-configures-et-lecteur-invite.md) et [ADR-0013](../../docs/adr/0013-workflows-assembles-par-blocs.md)
+**État** : validé par l'utilisateur le 2026-12-24, avec les quatre points de la dernière section. [Spec 018](spec.md) · [ADR-0016](../../docs/adr/0016-pause-longue-et-budget-mis-de-cote.md) (accepté) · amendements acceptés des [ADR-0012](../../docs/adr/0012-acces-agents-configures-et-lecteur-invite.md) et [ADR-0013](../../docs/adr/0013-workflows-assembles-par-blocs.md)
 
 ## Résumé de l'approche
 
@@ -14,7 +14,7 @@ Pendant l'attente, ce qui est dépensé et ce qui est mis de côté sont deux r�
 
 | Principe | Respecté ? | Note |
 |---|---|---|
-| I. Spec d'abord | ✅ | Q1 à Q11 tranchées. Écarts et points à valider en fin de plan. |
+| I. Spec d'abord | ✅ | Q1 à Q11 tranchées. Écarts et points validés en fin de plan. |
 | II. TDD | ✅ | Chaque tâche commence par son test. Gardes de sécurité vues rouges. |
 | III. Pas de vrai LLM en test | ✅ | `FakeModels`, `FakeEmbedder`, faux Drive, horloge injectée. |
 | IV. Agents déterministes | ✅ | Étapes imposées par le code. Prompts versionnés, avec leurs tests. |
@@ -167,7 +167,7 @@ Aucun calcul. Les réponses arrivent avec le lancement. Ensemble, consignes et r
 
 - **Prix maximal d'un appel** : 95 Ko envoyés et 16 000 tokens de sortie, formule de la 013. Il couvre toute consigne et toute réponse permises.
 - **2 × Rédiger** : le second essai est toujours payé d'avance.
-- **Lecture estimée** : même calcul que l'Analyste, pour un document supposé de **20 pages** (point 1 à valider).
+- **Lecture estimée** : même calcul que l'Analyste, pour un document supposé de **20 pages** (point 1, validé).
 - **Garantie** : ce montant est la réserve, et `Meter` refuse tout appel qui la dépasserait. Le coût réel reste donc toujours inférieur ou égal, essais compris. Si les documents sont plus longs que prévu, Lire s'arrête plus tôt, garde de quoi rédiger, et le résultat est « incomplet » (FR-23).
 
 ### Montants
@@ -302,7 +302,7 @@ Migration `0013_workflows.py` (`down_revision = "0012"`), en SQL explicite.
 |---|---|
 | `workflows` | `id`, `organization_id`, `owner_user_id`, `name`, `description`, `default_model_id`, `steps` (`jsonb`, tableau de 2 à 6), dates. Clé vers `users`, **pas** vers `memberships` : le workflow survit à un départ (FR-8) |
 | `workflow_knowledge_bases` | `organization_id`, `owner_user_id`, `workflow_id`, `knowledge_base_id`, `created_at`. `CASCADE` depuis le workflow et depuis la base |
-| `workflow_runs` | `id`, `organization_id`, `user_id`, `workflow_id` (`CASCADE`), `model_id`, `steps`, `answers`, `knowledge_base_ids`, `status`, `ended_reason`, `step_index`, `pending` (`jsonb`), `citations` (références), `max_cost_micros`, `spent_micros`, `reservation_id`, `worked_seconds`, `lease_expires_at`, `deadline`, dates |
+| `workflow_runs` | `id`, `organization_id`, `user_id`, `workflow_id` (`CASCADE`), `model_id`, `steps`, `answers`, `knowledge_base_ids`, `status`, `ended_reason`, `step_index`, `pending` (`jsonb`), `citations` (références), `max_cost_micros`, `spent_micros`, `reservation_id`, `worked_seconds`, `lease_expires_at`, `deadline`, dates ; et six colonnes sans contenu pour le journal et les limites : `blocks`, `approvals`, `model_calls`, `input_tokens`, `output_tokens`, `limits` |
 
 - Contraintes : statuts et raisons fermés ; `waiting` si et seulement si `deadline` et `pending` sont remplis ; `running` si et seulement si un bail existe ; réponses et `pending` vides à la fin.
 - Index partiel unique : une seule exécution `running` par personne et organisation. Seconde barrière, derrière le verrou.
@@ -318,7 +318,7 @@ Nouveau rôle `forge_expiry` : `NOLOGIN`, `NOBYPASSRLS`, créé dans `20-knowled
 |---|---|---|---|---|
 | `workflows` | `SELECT`, `INSERT`, `DELETE`, `UPDATE` (nom, description, modèle, étapes, date) | aucun | aucun | aucun |
 | `workflow_knowledge_bases` | `SELECT`, `INSERT`, `DELETE` | aucun | aucun | aucun |
-| `workflow_runs` | `SELECT`, `INSERT`, `UPDATE` (statut, raison, étape, `pending`, réponses, références, coûts, réserve, temps, bail, délai, fin) | `SELECT` (identifiants, statut, modèle, délai, réserve, coût), `UPDATE` (statut, raison, `pending`, réponses, délai, bail, fin) | aucun | aucun |
+| `workflow_runs` | `SELECT`, `INSERT`, `UPDATE` (statut, raison, étape, `pending`, réponses, références, coûts, réserve, temps, compteurs, limites, bail, délai, fin) | `SELECT` (identifiants, statut, modèle, délai, réserve, coût, blocs, compteurs, limites), `UPDATE` (statut, raison, `pending`, réponses, délai, bail, fin) | aucun | aucun |
 | `spending_reservations` | inchangé | `SELECT`, `UPDATE (spent_micros, settled_at)` | aucun | aucun |
 | `person_spending` | inchangé | `SELECT`, `UPDATE (used_micros)` | aucun | aucun |
 | `app_count_platform_spending` | inchangé | `EXECUTE` | aucun | propriétaire : `forge_spending` |
@@ -326,7 +326,8 @@ Nouveau rôle `forge_expiry` : `NOLOGIN`, `NOBYPASSRLS`, créé dans `20-knowled
 | `app_end_member_workflow_runs(uuid, timestamptz)` | `EXECUTE` | propriétaire | aucun | aucun |
 | `audit_events` | inchangé | aucun | `INSERT`, existant | aucun |
 
-- `forge_expiry` ne peut **pas lire** `pending`, `answers` ni `steps` : il les efface sans les voir.
+- `forge_expiry` ne peut **pas lire** `pending`, `answers` ni `steps` : il efface les réponses et le texte en attente sans les voir.
+- **Ajout du 2026-12-24, au découpage** (R1 de [tasks.md](tasks.md)) : les six colonnes sans contenu. Sans elles, une exécution expirée ou finie par un départ ne pourrait pas être journalisée comme FR-35 le demande, et une limite atteinte serait oubliée après une validation (FR-23).
 - Étapes, modèle, bases et maximum d'une exécution ne sont pas modifiables, même par `forge_app`.
 - `EXECUTE` sur `app_count_platform_spending` se donne sous `SET ROLE forge_spending`, son propriétaire (vérifié). Le retour arrière le retire de même.
 - Les deux fonctions partagent le même texte SQL pour rendre le budget, écrit une fois dans la migration. `search_path` figé, `EXECUTE` retiré à `PUBLIC`.
@@ -349,7 +350,7 @@ La 020 devra élargir la lecture de `workflows` ; rien n'est préparé ici.
 | `AuditTargetType`, `ck_audit_events_target_type` | + `workflow`, dans la migration |
 | `FORGE_ROLES`, `APP_PRIVILEGES`, `COLUMN_PRIVILEGES`, `SECURITY_DEFINER_WHITELIST` | rôle, tables et 2 fonctions ; + `EXPIRY_PRIVILEGES` |
 | `ORG_TABLES` et échantillons, `WRITES`, `NEW_TABLE_ACCESS`, `EXPECTED_TABLES` | + 3 tables ; + `TABLES_ADDED_BY_0013` |
-| `UNSAFE_ROUTES_REVIEWED`, `route_requests.py`, `test_no_route_writes_the_catalog` | + 7 routes en écriture ; 11 à exercer |
+| `UNSAFE_ROUTES_REVIEWED`, `route_requests.py`, `test_no_route_writes_the_catalog` | + 7 routes en écriture ; 12 à exercer |
 | `TABLES_ADDED_BY_018`, `ROUTES_ADDED_BY_018` (`evaluations/test_surface.py`) | à créer |
 | `test_registry.py`, `test_blocks_alone.py`, `test_single_model_path.py` | entrée `workflow`, `listed` ; blocs sans dépendance au service des analyses |
 | `SECURITY` (`run_parts.py`) | + `test_workflow_rights.py`, `test_workflow_injection.py`, `test_workflow_logs.py`, `test_workflow_expiry.py`, `test_workflow_prompts.py` |
@@ -478,14 +479,14 @@ Aucune.
 ## Écarts avec la spec et interprétations
 
 1. **Estimation** : 28 tâches, contre 24 à 26 dans la spec, à cause de la séparation des blocs et de l'expiration par le worker.
-2. **FR-34** : à la fin, réponses et textes sont effacés. Le résultat n'existe que dans la page (H9). La 014 ne pourra donc montrer que les exécutions faites après elle (point 2 à valider).
+2. **FR-34** : à la fin, réponses et textes sont effacés. Le résultat n'existe que dans la page (H9). La 014 ne pourra donc montrer que les exécutions faites après elle (point 2, validé).
 3. **FR-24** : une erreur qui ne peut pas réussir n'est pas retentée. Pour Lire, le second essai se fait par document.
 4. **FR-28** : ouvrir une validation au moment où un droit manque n'arrête pas l'exécution ; l'approuver l'arrête. Le texte n'est montré dans aucun des deux cas.
 5. **FR-14** : l'accord d'une analyse est refusé si un workflow travaille. C'est le seul changement visible de l'Analyste.
 6. **FR-11** : le montant est calculé avec une taille supposée de document. Il reste un maximum, car le code s'arrête avant de le dépasser.
 7. **FR-15** : au plus un appel déjà envoyé au fournisseur peut être facturé après un arrêt, comme dans la 012.
 
-## Points à valider
+## Points validés par l'utilisateur (2026-12-24)
 
 | N° | Question | Recommandation | Raison | Conséquence |
 |---|---|---|---|---|

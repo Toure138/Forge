@@ -53,7 +53,7 @@ L'[ADR-0002](0002-architecture-rag-multi-organisations.md) (troisième amendemen
 - Le lancement programmé demandera une décision à part : personne n'est alors présent pour donner ses droits ni sa validation.
 - L'envoi de courriels ferait sortir des données : validation humaine obligatoire (constitution IV et XII).
 
-## Amendement du 2026-12-24 — proposé, à accepter par l'utilisateur
+## Amendement du 2026-12-24 — accepté par l'utilisateur
 
 Demandé par les décisions Q2 et Q10 de la [spec 018](../../specs/018-premiers-workflows/spec.md#décisions-de-lutilisateur-2026-12-24).
 
