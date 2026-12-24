@@ -7,9 +7,9 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 src/
 ├── App.tsx                       coquille : AuthProvider → LoginPage | NoOrganizationScreen | zone d'organisation
 │                                 (menu latéral AppFrame ; onglets de TAB_GROUPS, « Travailler » : Chat · Agents ·
-│                                 Bases de connaissances · Mon Drive, « Administrer » : Membres · Journal · Modèles ·
-│                                 Organisation, selon les permissions ; Agents exige configured_agents:create, Bases
-│                                 knowledge_bases:use, Modèles models:manage),
+│                                 Bases de connaissances · Mon Drive · Dépenses, « Administrer » : Membres ·
+│                                 Journal · Modèles · Organisation, selon les permissions ; Agents exige configured_agents:create, Bases
+│                                 knowledge_bases:use, Modèles models:manage, Dépenses spending:read_own),
 │                                 zone remontée avec key={organisation active}
 ├── index.css                     thème : polices locales, couleurs claires et sombres, tailles d'écran (voir regles.md, « Style »)
 ├── lib/api.ts                    client typé du backend (miroir exact de backend/app/schemas) : request() (JSON, corps brut,
@@ -19,7 +19,8 @@ src/
 │                                 code ; PROCESSING_ERROR_MESSAGES, OUTCOME_MESSAGES, CITATION_STATUS_MESSAGES,
 │                                 partialAccessMessage (spec 004)
 ├── lib/models.ts                 libellés des fournisseurs, capacités, états et destinations (Record exhaustifs), formatCost,
-│                                 formatContextWindow, modelRefLabel (« Gemini 3.5 Flash · Google »), formatMaxCost
+│                                 formatContextWindow, modelRefLabel (« Gemini 3.5 Flash · Google »), formatSpending,
+│                                 formatRemaining (spec 013)
 ├── lib/knowledgeBases.ts         libellés des niveaux, rôles de base, statuts, raisons d'erreur, issues, formats (Record
 │                                 exhaustifs) ; ACCEPTED_EXTENSIONS, ACCEPT_ATTRIBUTE, isAcceptedFileName, formatAddress
 ├── lib/drive.ts                  libellés Drive (spec 006), formatDrivePath, isDriveId, driveOpenUrl (seul lien construit
@@ -49,6 +50,8 @@ src/
 │                                 useSearch + SearchPanel (recherche directe), LeaveUploadsDialog (« Dépôts en cours »)
 ├── features/drive/               useDriveConnection + MyDrivePanel (« Mon Drive »), useDriveResult (retour `?drive=`),
 │                                 OpenInDrive, DriveNoticeBanner, ConfirmDialog, DriveErrorAlert
+├── features/spending/            useSpending, SpendingPanel : MySpending (la mienne) et, avec spending:manage, SpendingLimits
+│                                 (limites de l'organisation) + PeopleSpending (par personne et par mois, limite particulière)
 ├── features/agents/              AgentsPanel (listes, recherche et fiche), Catalogue (lignes et fiche, communes),
 │                                 AgentEditor (lecture de la configuration) + AgentForm (étapes, un seul envoi), agentDraft
 │                                 (brouillon, champs changés), DefaultModelField, AgentPreview, SharingSection,

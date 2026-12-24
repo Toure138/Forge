@@ -10,7 +10,8 @@
  * mount or of an ignored file, each result of `?drive=` and each notice of FR-43.
  *
  * Spec 009: the same for the configured agents. Spec 012: the same for the Analyst, its fixed
- * notice about Drive and the names of its limits.
+ * notice about Drive and the names of its limits. Spec 013: the same for the spending limits; which
+ * one is reached, when it starts again and what to do come from `spending`.
  *
  * Independent of `api.ts` at run time (types only): `errorMessage` reads any value with a string
  * `code`, the name of `existingDocument` for `duplicate_content`, `reason` and
@@ -26,7 +27,11 @@ import type {
   DriveSuspensionReason,
   PartialAccess,
   RagOutcome,
+  SpendingLimit,
+  SpendingRefusal,
 } from './api'
+import { formatRenewal } from './format'
+import { formatRemaining, formatSpending } from './models'
 
 export const GENERIC_ERROR = 'Une erreur est survenue. Réessayez dans un instant.'
 
@@ -137,6 +142,10 @@ const MESSAGES: Readonly<Record<string, string>> = {
   analysis_model_not_allowed:
     "L'analyse s'est arrêtée : le modèle choisi n'est plus permis pour ces documents. Aucun autre modèle n'a été utilisé.",
   analysis_stopped: "L'analyse a été arrêtée. Aucun résultat n'a été rédigé.",
+  // Spending limits (spec 013), without their details: see `spendingMessage`.
+  spending_limit_reached:
+    'Une limite de dépense du mois est atteinte. Contactez un administrateur.',
+  limit_above_platform_cap: 'Aucune limite ne peut dépasser le plafond fixé par la plateforme.',
   // Google Drive (spec 006).
   drive_unavailable: "Drive n'est pas disponible sur cette installation.",
   drive_unreachable: 'Google Drive est injoignable pour le moment. Réessayez dans quelques minutes.',
@@ -285,6 +294,41 @@ export function agentPartialAccessMessage({ readable, total }: PartialAccess): s
   return `Vous n'avez pas accès à ${total - readable} des ${total} bases de cet agent. Les réponses ne portent que sur celles que vous pouvez lire.`
 }
 
+/** Spec 013, FR-12: an answer of the assistant stopped between two calls. What is shown stays. */
+export const STOPPED_BY_LIMIT = 'Incomplet : limite de dépense atteinte.'
+/** Spec 013, FR-13. */
+export const ANSWER_CUT = 'Réponse coupée : longueur maximale atteinte.'
+
+const LIMIT_REACHED: Readonly<Record<SpendingLimit, string>> = {
+  person: 'Vous avez atteint votre limite du mois. Elle',
+  organization: 'Votre organisation a atteint sa limite du mois. Elle',
+  platform: 'La plateforme a atteint sa limite du mois. Elle',
+}
+/** The refusal of an analysis: only my own limit comes with what is left (FR-17, FR-20). */
+const TOO_LITTLE_LEFT: Readonly<Record<SpendingLimit, string>> = {
+  person: " : c'est plus que ce qu'il vous reste ce mois-ci. Votre limite",
+  organization: " : c'est plus que ce qu'il reste à votre organisation ce mois-ci. Sa limite",
+  platform: " : c'est plus que ce qu'il reste à la plateforme ce mois-ci. Sa limite",
+}
+
+/** Spec 013, FR-11: which limit is reached, when it starts again and what to do. */
+function spendingMessage(spending: SpendingRefusal): string {
+  const { limit, needed_usd: needed, available_usd: available } = spending
+  let reached = LIMIT_REACHED[limit]
+  if (needed !== null) {
+    // Its preparation is already paid: a little less than the maximum shown in the plan.
+    reached = `Cette analyse peut encore coûter ${formatSpending(needed)} au plus`
+    reached +=
+      available === null
+        ? TOO_LITTLE_LEFT[limit]
+        : `, et il vous reste ${formatRemaining(available)} ce mois-ci. Votre limite`
+  }
+  const advice = spending.free_model_available
+    ? 'Contactez un administrateur, ou commencez une conversation avec un modèle gratuit.'
+    : 'Contactez un administrateur.'
+  return `${reached} se renouvelle le ${formatRenewal(spending.renews_on)}. ${advice}`
+}
+
 export interface MessageContext {
   /** Display name of the conversation's model (from the catalog): named by `model_unavailable`. */
   model?: string
@@ -294,6 +338,10 @@ export interface MessageContext {
   reason?: string
   /** Seconds before another request is accepted: `drive_sync_too_soon`. */
   retryAfterSeconds?: number
+  /** The limit reached: `spending_limit_reached`. */
+  spending?: SpendingRefusal
+  /** The highest limit permitted: `limit_above_platform_cap`. */
+  platformCapUsd?: number
 }
 
 function isSuspensionReason(reason: string): reason is DriveSuspensionReason {
@@ -307,6 +355,13 @@ export function messageFor(code: string, context: MessageContext = {}): string {
   }
   if (code === 'duplicate_content' && context.existingDocument !== undefined) {
     return `Ce contenu existe déjà dans cette base sous le nom « ${context.existingDocument} ».`
+  }
+  if (code === 'spending_limit_reached' && context.spending !== undefined) {
+    return spendingMessage(context.spending)
+  }
+  if (code === 'limit_above_platform_cap' && context.platformCapUsd !== undefined) {
+    const cap = formatSpending(context.platformCapUsd)
+    return `Aucune limite ne peut dépasser ${cap}, le plafond fixé par la plateforme.`
   }
   const { reason, retryAfterSeconds } = context
   if (code === 'drive_mount_suspended' && reason !== undefined && isSuspensionReason(reason)) {

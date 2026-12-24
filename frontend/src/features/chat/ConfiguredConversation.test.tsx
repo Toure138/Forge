@@ -7,6 +7,7 @@ import {
   type UsableModels,
   setCsrfToken,
 } from '../../lib/api'
+import { ANSWER_CUT, messageFor } from '../../lib/errors'
 import { type Handler, apiError, calls, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import {
   AGENT_JURIDIQUE,
@@ -17,6 +18,7 @@ import {
   OPUS_MODEL,
   QWEN_MODEL,
   USABLE_DEFAULT_ONLY,
+  refusedByLimit,
 } from '../../test/fixtures'
 import { ChatPanel } from './ChatPanel'
 
@@ -45,7 +47,7 @@ const CITATION: Citation = {
   drive_path: null,
 }
 const ev = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
-const answered = (notice = '') =>
+const answered = (notice = '', truncated = false) =>
   sse(
     ev('metadata', {
       thread_id: THREAD,
@@ -58,6 +60,7 @@ const answered = (notice = '') =>
         outcome: 'answered',
         citations: [CITATION],
         message_id: MSG_ID,
+        truncated,
       }) +
       ev('done', {}),
   )
@@ -306,5 +309,26 @@ describe('discussion avec un agent configuré', () => {
     expect(await picker()).toHaveValue('assistant')
     expect(screen.queryByRole('group', { name: 'Agents partagés' })).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it("limite de l'organisation : le refus, la question gardée, puis une réponse coupée", async () => {
+    const spending = {
+      limit: 'organization',
+      renews_on: '2027-02-01',
+      free_model_available: false,
+      needed_usd: null,
+      available_usd: null,
+    } as const
+    backend([agent()], { [STREAM]: [refusedByLimit(spending), answered('', true)] })
+    await openAgent()
+    await send('Quel préavis ?')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      messageFor('spending_limit_reached', { spending }),
+    )
+    expect(screen.getByLabelText('Message')).toHaveValue('Quel préavis ?')
+    await userEvent.click(sendButton())
+    expect(await screen.findByText(ANSWER_CUT)).toHaveAttribute('role', 'status')
+    expect(screen.getByText(/Trois mois/)).toBeInTheDocument()
   })
 })

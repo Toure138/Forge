@@ -21,8 +21,10 @@ import {
   DRIVE_NOT_CONNECTED,
   JURIDIQUE_DETAIL,
   MEMBERS,
+  MY_SPENDING,
   OPUS_MODEL,
   PERMISSIONS_OF,
+  SPENDING,
   USABLE_DEFAULT_ONLY,
 } from './test/fixtures'
 
@@ -78,6 +80,8 @@ function backend(
     'GET /api/agents': json([{ name: 'assistant', description: 'General assistant' }]),
     'GET /api/agents/assistant/models': json(USABLE_DEFAULT_ONLY),
     'GET /api/organization/models': json(ORGANIZATION_MODELS),
+    'GET /api/organization/spending/me': json(MY_SPENDING),
+    'GET /api/organization/spending': json(SPENDING),
     'GET /api/knowledge-bases': json([CONTRATS]),
     'GET /api/knowledge-bases/administration': json([]),
     // `drive:connect` from Member up, in at least one organization (spec 006, FR-1).
@@ -152,6 +156,7 @@ describe('App', () => {
       'Agents',
       'Bases de connaissances',
       'Mon Drive',
+      'Dépenses',
       'Membres',
       'Journal',
       'Modèles',
@@ -166,7 +171,14 @@ describe('App', () => {
     )
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
-    expect(tabNames()).toEqual(['Chat', 'Agents', 'Bases de connaissances', 'Mon Drive', 'Organisation'])
+    expect(tabNames()).toEqual([
+      'Chat',
+      'Agents',
+      'Bases de connaissances',
+      'Mon Drive',
+      'Dépenses',
+      'Organisation',
+    ])
     expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByRole('table', { name: 'Membres' })).not.toBeInTheDocument()
     expect(localStorage.getItem('forge.activeOrganizationId')).toBe('org-globex')
@@ -177,14 +189,18 @@ describe('App', () => {
     'Agents',
     'Bases de connaissances',
     'Mon Drive',
+    'Dépenses',
     'Membres',
     'Journal',
     'Modèles',
     'Organisation',
   ]
   it.each([
-    ['member', ['Chat', 'Agents', 'Bases de connaissances', 'Mon Drive', 'Organisation']],
-    ['guest', ['Chat', 'Organisation']],
+    [
+      'member',
+      ['Chat', 'Agents', 'Bases de connaissances', 'Mon Drive', 'Dépenses', 'Organisation'],
+    ],
+    ['guest', ['Chat', 'Dépenses', 'Organisation']],
     ['admin', ALL_TABS],
     ['owner', ALL_TABS],
   ] as const)('management tabs follow permissions [%s]', async (role, tabs) => {
@@ -193,6 +209,30 @@ describe('App', () => {
 
     await screen.findByRole('heading', { level: 1, name: 'Acme' })
     expect(tabNames()).toEqual(tabs)
+  })
+
+  // Spec 013 (FR-17): everyone sees their own spending, Guests included.
+  it('« Dépenses » ouvre ma dépense, et suit spending:read_own', async () => {
+    const without = PERMISSIONS_OF.member.filter((p) => p !== 'spending:read_own')
+    backend([{ ...ACME, role: 'guest' }, GLOBEX], {
+      'GET /api/organization': [
+        json({ ...ACME, role: 'guest', permissions: PERMISSIONS_OF.guest }),
+        json({ ...GLOBEX, permissions: without }),
+      ],
+    })
+    render(<App />)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Dépenses' }))
+    expect(screen.getByRole('tabpanel', { name: 'Dépenses' })).toBeInTheDocument()
+    // The screen has its own header: one title only.
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Dépenses')
+    expect(await screen.findByText('Votre limite se renouvelle le 1er janvier.')).toBeVisible()
+
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Organisation' }),
+      'Globex (Membre)',
+    )
+    expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Dépenses' })).not.toBeInTheDocument()
   })
 
   it('onglet Modèles avec models:manage, absent sans', async () => {
@@ -477,6 +517,10 @@ describe('App', () => {
     await userEvent.keyboard('{ArrowDown}')
     expect(screen.getByRole('tab', { name: 'Mon Drive' })).toHaveFocus()
     expect(await screen.findByRole('heading', { name: 'Mon Drive' })).toBeInTheDocument()
+
+    await userEvent.keyboard('{ArrowDown}')
+    expect(screen.getByRole('tab', { name: 'Dépenses' })).toHaveFocus()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Dépenses' })).toBeInTheDocument()
 
     await userEvent.keyboard('{ArrowDown}')
     const members = screen.getByRole('tab', { name: 'Membres' })

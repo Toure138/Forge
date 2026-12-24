@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  ApiError,
   type DriveNotice,
   type ModelRef,
   type PartialAccess,
@@ -11,6 +10,7 @@ import {
   streamAgent,
   streamConfiguredAgent,
 } from '../../lib/api'
+import { type Refusal, isSpendingRefusal, refusalOf } from './refusal'
 import { isForbidden } from './useAgents'
 
 /** Who a conversation is with: an agent of Forge, or an agent configured by someone (spec 009). */
@@ -30,9 +30,16 @@ export type RagAnswer =
   | { status: 'verified'; final: RagFinal; conversationId: string }
   | { status: 'failed' }
 
+/** Why an answer of the assistant ends before its end (spec 013, FR-12, FR-13). */
+export type AnswerNotice = Extract<
+  StreamEvent,
+  { type: 'notice'; code: 'spending_limit_reached' | 'answer_truncated' }
+>
+
 export type ChatMessage =
   | { kind: 'user'; content: string }
-  | { kind: 'assistant'; content: string; tools: string[] }
+  /** `notice` is told under the text, which stays. */
+  | { kind: 'assistant'; content: string; tools: string[]; notice: AnswerNotice | null }
   | {
       kind: 'rag'
       /** The steps of the run, in the order received (FR-50). */
@@ -133,12 +140,15 @@ function endRag(m: RagMessage): RagMessage {
  * answer holds its steps, the partial access and the verified answer of `final` (FR-47, FR-50).
  * When the stream ends without a valid `final` and without an `error` event, the error is
  * `agent_error` (decided after T056): the unverified draft is never left on screen.
+ *
+ * Spec 013: `send` answers false when a spending limit refused the message. Nothing was created:
+ * the exchange leaves the thread, and the caller keeps the question.
  */
 export function useChat(orgId: string, target: AgentTarget) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
-  /** Error code, translated by the component (lib/errors.ts). */
-  const [error, setError] = useState<string | null>(null)
+  /** Its code is translated by the component (lib/errors.ts). */
+  const [error, setError] = useState<Refusal | null>(null)
   /** Refused with 403 `permission_denied` (e.g. demoted to Guest since the page was loaded). */
   const [forbidden, setForbidden] = useState(false)
   /** The conversation's model (FR-21); null until the server started the conversation. */
@@ -155,7 +165,7 @@ export function useChat(orgId: string, target: AgentTarget) {
     updateLast((m) => (m.kind === 'rag' ? fn(m) : m))
 
   const send = useCallback(
-    async (text: string, start?: ConversationStart) => {
+    async (text: string, start?: ConversationStart): Promise<boolean> => {
       const rag = answersFromBases(target)
       setError(null)
       setIsStreaming(true)
@@ -170,7 +180,7 @@ export function useChat(orgId: string, target: AgentTarget) {
               driveNotice: null,
               answer: { status: 'streaming', draft: '' },
             }
-          : { kind: 'assistant', content: '', tools: [] },
+          : { kind: 'assistant', content: '', tools: [], notice: null },
       ])
       const abort = new AbortController()
       controller.current = abort
@@ -181,6 +191,7 @@ export function useChat(orgId: string, target: AgentTarget) {
           : { threadId: threadId.current }
       let verified = false
       let failed = false
+      let refused = false
       try {
         for await (const ev of stream(orgId, target, text, options, abort.signal)) {
           if (ev.type === 'metadata') {
@@ -189,7 +200,7 @@ export function useChat(orgId: string, target: AgentTarget) {
           } else if (ev.type === 'error') {
             // The agent's raw error text is never shown (FR-47): only its code.
             failed = true
-            setError(ev.code)
+            setError({ code: ev.code })
             if (rag) updateRag((m) => applyRagEvent(m, ev, threadId.current))
           } else if (rag) {
             if (ev.type === 'final' && !failed && threadId.current !== undefined) verified = true
@@ -199,18 +210,26 @@ export function useChat(orgId: string, target: AgentTarget) {
             updateLast((m) => (m.kind === 'assistant' ? { ...m, content: m.content + ev.text } : m))
           } else if (ev.type === 'tool' && ev.status === 'start') {
             updateLast((m) => (m.kind === 'assistant' ? { ...m, tools: [...m.tools, ev.name] } : m))
+          } else if (
+            ev.type === 'notice' &&
+            (ev.code === 'spending_limit_reached' || ev.code === 'answer_truncated')
+          ) {
+            updateLast((m) => (m.kind === 'assistant' ? { ...m, notice: ev } : m))
           }
         }
-        if (rag && !verified && !failed) setError('agent_error')
+        if (rag && !verified && !failed) setError({ code: 'agent_error' })
       } catch (e) {
-        if (isAbort(e)) return
+        if (isAbort(e)) return true
+        refused = isSpendingRefusal(e)
+        if (refused) setMessages((prev) => prev.slice(0, -2))
         if (isForbidden(e)) setForbidden(true)
-        else setError(e instanceof ApiError ? e.code : 'unknown')
+        else setError(refusalOf(e, 'unknown'))
       } finally {
         if (controller.current === abort) controller.current = null
-        if (rag && !abort.signal.aborted) updateRag(endRag)
+        if (rag && !refused && !abort.signal.aborted) updateRag(endRag)
         setIsStreaming(false)
       }
+      return !refused
     },
     [orgId, target],
   )

@@ -73,11 +73,23 @@ export function formatCost({ pricing, cost }: Pick<CatalogModel, 'pricing' | 'co
   }
 }
 
-/** « 1,88 $ » for a maximum of 1.871234 $: rounded up, so never less than the real maximum. */
-export function formatMaxCost(usd: number): string {
+function dollars(usd: number, round: (cents: number) => number): string {
   // The server counts in millionths of a dollar: a whole number of them, or 0.07 would round up.
-  const cents = Math.ceil(Math.round(usd * 1_000_000) / 10_000)
+  const cents = round(Math.round(usd * 1_000_000) / 10_000)
   return `${AMOUNT.format(cents / 100)}\u00a0$`
+}
+
+/**
+ * « 1,88 $ » for 1.871234 $, an amount spent or a maximum: rounded up, so never less than it is,
+ * and never « 0,00 $ » for something spent (spec 013).
+ */
+export function formatSpending(usd: number): string {
+  return dollars(usd, Math.ceil)
+}
+
+/** What is left before a limit: rounded down, so never more than it is. */
+export function formatRemaining(usd: number): string {
+  return dollars(usd, Math.floor)
 }
 
 export function formatContextWindow(tokens: number): string {

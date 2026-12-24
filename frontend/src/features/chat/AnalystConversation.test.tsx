@@ -34,8 +34,15 @@ import {
   read,
   withoutDocuments,
 } from '../../test/analysis'
-import { type Handler, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
-import { GEMINI_MODEL, HOSTILE_NAME, KB_CONTRATS, MEMBER_PERMISSIONS } from '../../test/fixtures'
+import { type Handler, apiError, callsTo, json, mockFetch, noContent, sse } from '../../test/fetch'
+import {
+  GEMINI_MODEL,
+  HOSTILE_NAME,
+  KB_CONTRATS,
+  MEMBER_PERMISSIONS,
+  MY_LIMIT_REACHED,
+  refusedByLimit,
+} from '../../test/fixtures'
 import { ChatPanel } from './ChatPanel'
 
 const ORG = 'org-acme'
@@ -353,5 +360,80 @@ describe('Analyste : progression et résultat', () => {
     await screen.findByRole('button', { name: 'Arrêter' })
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Agent' }), 'Assistant')
     expect(callsTo(spy, APPROVE)[0].signal?.aborted).toBe(true)
+  })
+})
+
+describe('Analyste : limites de dépense (spec 013)', () => {
+  const MY_LIMIT = messageFor('spending_limit_reached', { spending: MY_LIMIT_REACHED })
+  const field = () => screen.getByLabelText('Message')
+
+  it('accord refusé : les montants dans le plan, les documents choisis, puis un accord possible', async () => {
+    const spending = { ...MY_LIMIT_REACHED, needed_usd: 1.7134, available_usd: 1.709 }
+    const { spy } = await open({
+      [PREPARE]: planned(SMALL_PLAN),
+      [APPROVE]: [refusedByLimit(spending), analyzed()],
+    })
+    await send()
+    await userEvent.click(await screen.findByRole('checkbox', { name: new RegExp(SUD.name) }))
+    await userEvent.click(await approveButton())
+
+    const alert = await within(plan() as HTMLElement).findByRole('alert')
+    expect(alert.textContent).toBe(messageFor('spending_limit_reached', { spending }))
+    await userEvent.click(await approveButton())
+    await result()
+    expect(callsTo(spy, APPROVE).map((c) => c.body)).toEqual([
+      { document_ids: [NORD.document_id] },
+      { document_ids: [NORD.document_id] },
+    ])
+  })
+
+  it('première demande refusée : la demande revient dans le champ, sans plan', async () => {
+    let refuse: () => void = () => {}
+    const waiting = new Promise<void>((resolve) => void (refuse = resolve))
+    await open({
+      [PREPARE]: async (call) => {
+        await waiting
+        return refusedByLimit()(call)
+      },
+    })
+    await send()
+    act(() => screen.getByRole('button', { name: 'Arrêter' }).focus())
+    refuse()
+    expect(await screen.findByRole('alert')).toHaveTextContent(MY_LIMIT)
+    expect(field()).toHaveValue(REQUEST)
+    // « Arrêter », which had the focus, is gone with the request.
+    expect(field()).toHaveFocus()
+    expect(plan()).toBeNull()
+    expect(screen.queryByRole('heading', { name: REQUEST })).toBeNull()
+    expect(screen.queryByText(/Raw server message/)).toBeNull()
+  })
+
+  it('demande suivante refusée : le plan garde ses boutons et les documents retirés', async () => {
+    const { spy } = await open({
+      [PREPARE]: [planned(SMALL_PLAN), refusedByLimit()],
+      [APPROVE]: analyzed(),
+    })
+    await send()
+    await userEvent.click(await screen.findByRole('checkbox', { name: new RegExp(SUD.name) }))
+    await send('Et les pénalités ?')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(MY_LIMIT)
+    expect(field()).toHaveValue('Et les pénalités ?')
+    expect(screen.queryByText(/^Ce plan a été remplacé/)).toBeNull()
+    expect(screen.getByRole('checkbox', { name: new RegExp(SUD.name) })).not.toBeChecked()
+    await userEvent.click(await approveButton())
+    await result()
+    expect(callsTo(spy, APPROVE)[0].body).toEqual({ document_ids: [NORD.document_id] })
+  })
+
+  it('limite atteinte pendant la préparation : pourquoi, aucun plan, la demande gardée', async () => {
+    const error = { code: 'spending_limit_reached', message: 'Raw.', spending: MY_LIMIT_REACHED }
+    await open({
+      [PREPARE]: sse(METADATA + ev('step', { step: 'search' }) + ev('error', error) + ev('done')),
+    })
+    await send()
+    expect(await screen.findByRole('alert')).toHaveTextContent(MY_LIMIT)
+    expect(plan()).toBeNull()
+    expect(field()).toHaveValue(REQUEST)
   })
 })

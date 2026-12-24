@@ -1,9 +1,9 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import type { AnalysisPlan } from '../../lib/api'
+import type { AnalysisPlan, SpendingRefusal } from '../../lib/api'
 import { EST, NORD, OUEST, PLAN, SMALL_PLAN, SUD } from '../../test/analysis'
-import { HOSTILE_NAME } from '../../test/fixtures'
+import { HOSTILE_NAME, MY_LIMIT_REACHED } from '../../test/fixtures'
 import { PlanCard } from './PlanCard'
 
 function show(plan: AnalysisPlan = PLAN, more: Partial<Parameters<typeof PlanCard>[0]> = {}) {
@@ -120,6 +120,32 @@ describe('PlanCard', () => {
     expect(approve()).toBeEnabled() // not `disabled`, which would lose the focus
     expect(onApprove).not.toHaveBeenCalled()
     expect(onRefuse).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, Partial<SpendingRefusal>, RegExp]>([
+    [
+      'ma limite, avec ce qui me reste',
+      { available_usd: 1.709 },
+      /^Cette analyse peut encore coûter 1,72\s\$ au plus, et il vous reste 1,70\s\$ ce mois-ci\./,
+    ],
+    [
+      "celle de l'organisation, sans montant disponible",
+      { limit: 'organization' },
+      /^Cette analyse peut encore coûter 1,72\s\$ au plus : c'est plus que ce qu'il reste à votre organisation ce mois-ci\. Sa limite se renouvelle/,
+    ],
+  ])("accord refusé par une limite, %s : l'accord reste possible", async (_, changes, expected) => {
+    const spending = { ...MY_LIMIT_REACHED, needed_usd: 1.7134, ...changes }
+    const { onApprove, onRefuse } = show(SMALL_PLAN, {
+      refusal: { code: 'spending_limit_reached', spending },
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent(expected)
+    // One amount, or two when the limit is the person's own.
+    const amounts = screen.getByRole('alert').textContent?.match(/\d+,\d\d/g)
+    expect(amounts).toHaveLength(spending.available_usd === null ? 1 : 2)
+    await userEvent.click(approve())
+    expect(onApprove).toHaveBeenCalledOnce()
+    await userEvent.click(screen.getByRole('button', { name: 'Refuser' }))
+    expect(onRefuse).toHaveBeenCalledOnce()
   })
 
   it('un nom ou un texte piégé reste du texte', () => {

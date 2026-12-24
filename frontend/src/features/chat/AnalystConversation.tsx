@@ -30,8 +30,8 @@ const LEAD =
 export function AnalystConversation({ orgId }: { orgId: string }) {
   const analysis = useAnalysis(orgId)
   const choice = useBasesAndModel(orgId, ANALYST_AGENT)
-  const { turns, isBusy, model } = analysis
-  const thread = useFollowEnd(turns, null)
+  const { turns, isBusy, model, refusal } = analysis
+  const thread = useFollowEnd(turns, refusal)
   const [answerId, setAnswerId] = useState<string | null>(null)
   const openedAnswer = useMemo(() => ({ answerId, setAnswerId }), [answerId])
 
@@ -67,6 +67,11 @@ export function AnalystConversation({ orgId }: { orgId: string }) {
           </div>
         ))}
       </OpenedAnswerContext>
+      {refusal !== null && (
+        <p role="alert" className="text-pretty text-danger">
+          {messageFor(refusal.code, { spending: refusal.spending })}
+        </p>
+      )}
     </ConversationFrame>
   )
 }
@@ -141,7 +146,7 @@ function Turn({
     case 'failed':
       return (
         <Ending key="failed" failed>
-          {messageFor(state.code, { model })}
+          {messageFor(state.code, { model, spending: state.spending })}
         </Ending>
       )
   }

@@ -1,20 +1,26 @@
 import { useMemo, useState } from 'react'
 import type { PartialAccess, RagFinal, RagStep } from '../../lib/api'
-import { OUTCOME_MESSAGES, messageFor, partialAccessMessage } from '../../lib/errors'
+import {
+  ANSWER_CUT,
+  OUTCOME_MESSAGES,
+  STOPPED_BY_LIMIT,
+  messageFor,
+  partialAccessMessage,
+} from '../../lib/errors'
 import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
 import { Icon } from '../layout/Icon'
 import { AnswerText } from './AnswerText'
 import { VerifiedCitations } from './Citations'
 import { ConversationFrame, type FrameProps, RequestTitle } from './ConversationFrame'
-import type { ChatMessage, RagAnswer, useChat } from './useChat'
+import type { AnswerNotice, ChatMessage, RagAnswer, useChat } from './useChat'
 import { OpenedAnswerContext, useCitationViewer } from './useCitationViewer'
 import { useFollowEnd } from './useFollowEnd'
 
 interface LayoutProps extends FrameProps {
   orgId: string
   chat: ReturnType<typeof useChat>
-  /** The message of a refusal or of a failure; by default, the one of its code. */
-  describeError?: (code: string) => string
+  /** The words of this screen for a refusal or a failure; null: those of its code. */
+  describeError?: (code: string) => string | null
   /** By default, the words of a conversation whose bases were chosen by the user. */
   describePartialAccess?: (access: PartialAccess) => string
   /** The original of a cited document may be downloaded (`knowledge_bases:use`). */
@@ -59,7 +65,8 @@ export function ConversationLayout({
       </OpenedAnswerContext>
       {error !== null && (
         <p role="alert" className="text-danger">
-          {describeError?.(error) ?? messageFor(error, { model: model?.display_name })}
+          {describeError?.(error.code) ??
+            messageFor(error.code, { model: model?.display_name, spending: error.spending })}
         </p>
       )}
     </ConversationFrame>
@@ -93,9 +100,10 @@ function Message({
               <span className="min-w-0 break-words">{message.tools.join(', ')}</span>
             </p>
           )}
-          <p className="break-words whitespace-pre-wrap">
-            {message.content || (pending ? '…' : '')}
-          </p>
+          {(message.content !== '' || pending) && (
+            <p className="break-words whitespace-pre-wrap">{message.content || '…'}</p>
+          )}
+          {message.notice !== null && <EndNotice notice={message.notice} />}
         </div>
       )
     case 'rag':
@@ -123,6 +131,27 @@ function Message({
         </div>
       )
   }
+}
+
+const MENTION = 'mt-3 text-[0.9375rem] leading-normal text-pretty text-warn'
+
+/** Spec 013, FR-12, FR-13: under the text already written, which stays. */
+function EndNotice({ notice }: { notice: AnswerNotice }) {
+  if (notice.code === 'answer_truncated') return <AnswerCut />
+  return (
+    <div role="status" className={MENTION}>
+      <p className="font-semibold">{STOPPED_BY_LIMIT}</p>
+      <p>{messageFor(notice.code, { spending: notice.spending })}</p>
+    </div>
+  )
+}
+
+function AnswerCut() {
+  return (
+    <p role="status" className={`${MENTION} font-semibold`}>
+      {ANSWER_CUT}
+    </p>
+  )
 }
 
 /** The steps of a run (FR-50): one per line while it lasts, then on a discreet line. */
@@ -229,7 +258,10 @@ function VerifiedAnswer({
   if (final.outcome === 'no_source' || final.outcome === 'no_documents') {
     return <p>{OUTCOME_MESSAGES[final.outcome]}</p>
   }
-  if (final.text.trim() === '') return <p>{OUTCOME_MESSAGES.not_found}</p>
+  if (final.text.trim() === '') {
+    // Cut before anything that can be verified: « not found » would be false.
+    return final.truncated ? <AnswerCut /> : <p>{OUTCOME_MESSAGES.not_found}</p>
+  }
   return (
     <div>
       <AnswerText
@@ -239,6 +271,7 @@ function VerifiedAnswer({
         // T085: the citation takes the focus; closing it gives the focus back to this marker.
         onCite={(n, marker) => viewer.open(n, { returnTo: marker, moveFocus: true })}
       />
+      {final.truncated && <AnswerCut />}
       <VerifiedCitations
         orgId={orgId}
         citations={final.citations}

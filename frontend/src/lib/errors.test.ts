@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { SpendingRefusal } from './api'
 import {
   CITATION_STATUS_MESSAGES,
   DRIVE_MAY_BE_MISSING,
@@ -356,6 +357,67 @@ describe('spec 009 : un Invité ne peut être que Lecteur', () => {
   it('le refus le dit, sans dire pourquoi cette personne est refusée', () => {
     expect(messageFor('member_not_eligible')).toBe(
       'Cette personne ne peut pas recevoir ce rôle : elle doit faire partie de votre organisation, et un Invité ne peut être que Lecteur.',
+    )
+  })
+})
+
+describe('limites de dépense (spec 013)', () => {
+  const spending = (changes: Partial<SpendingRefusal> = {}): SpendingRefusal => ({
+    limit: 'person',
+    renews_on: '2027-02-01',
+    free_model_available: false,
+    needed_usd: null,
+    available_usd: null,
+    ...changes,
+  })
+  const shown = (changes: Partial<SpendingRefusal> = {}) =>
+    messageFor('spending_limit_reached', { spending: spending(changes) }).replace(/\s/g, ' ')
+
+  it('chaque limite atteinte a son message, sa date et sa conduite à tenir', () => {
+    // Word for word (spec, « Comportement attendu »).
+    expect(shown()).toBe(
+      'Vous avez atteint votre limite du mois. Elle se renouvelle le 1er février. Contactez un administrateur.',
+    )
+    expect(shown({ limit: 'organization' })).toBe(
+      'Votre organisation a atteint sa limite du mois. Elle se renouvelle le 1er février. Contactez un administrateur.',
+    )
+    expect(shown({ limit: 'platform' })).toBe(
+      'La plateforme a atteint sa limite du mois. Elle se renouvelle le 1er février. Contactez un administrateur.',
+    )
+  })
+
+  it("un modèle gratuit n'est proposé que s'il en existe un permis", () => {
+    for (const limit of ['person', 'organization', 'platform'] as const) {
+      expect(shown({ limit })).not.toMatch(/gratuit/)
+      expect(shown({ limit, free_model_available: true })).toMatch(
+        / Contactez un administrateur, ou commencez une conversation avec un modèle gratuit\.$/,
+      )
+    }
+  })
+
+  it("accord d'une analyse : ce qu'elle peut encore coûter, et ce qu'il me reste", () => {
+    // Rounded apart, so the two amounts always show why it is refused.
+    expect(shown({ needed_usd: 1.710001, available_usd: 1.709999 })).toBe(
+      "Cette analyse peut encore coûter 1,72 $ au plus, et il vous reste 1,70 $ ce mois-ci. Votre limite se renouvelle le 1er février. Contactez un administrateur.",
+    )
+  })
+
+  it("accord refusé par une autre limite : jamais ce qu'il lui reste", () => {
+    expect(shown({ limit: 'organization', needed_usd: 1.7 })).toBe(
+      "Cette analyse peut encore coûter 1,70 $ au plus : c'est plus que ce qu'il reste à votre organisation ce mois-ci. Sa limite se renouvelle le 1er février. Contactez un administrateur.",
+    )
+    expect(shown({ limit: 'platform', needed_usd: 1.7 })).toBe(
+      "Cette analyse peut encore coûter 1,70 $ au plus : c'est plus que ce qu'il reste à la plateforme ce mois-ci. Sa limite se renouvelle le 1er février. Contactez un administrateur.",
+    )
+  })
+
+  it('sans détails lisibles, ou au-dessus du plafond : un message propre', () => {
+    for (const code of ['spending_limit_reached', 'limit_above_platform_cap']) {
+      expectHumanMessage(messageFor(code))
+      expect(errorMessage({ code, status: 409 })).toBe(messageFor(code))
+    }
+    expect(messageFor('limit_above_platform_cap', { platformCapUsd: 40 }).replace(/\s/g, ' ')).toBe(
+      'Aucune limite ne peut dépasser 40,00 $, le plafond fixé par la plateforme.',
     )
   })
 })

@@ -21,6 +21,7 @@ import {
   read,
 } from '../../test/analysis'
 import { type Handler, apiError, callsTo, mockFetch, noContent, sse } from '../../test/fetch'
+import { MY_LIMIT_REACHED, refusedByLimit } from '../../test/fixtures'
 import { useAnalysis } from './useAnalysis'
 
 const ORG = 'org-acme'
@@ -91,7 +92,16 @@ describe('useAnalysis', () => {
       [APPROVE]: analyzed(),
     })
     act(() => void result.current.send('Et pour les pénalités ?', START))
-    expect(result.current.turns.map((t) => t.state.status)).toEqual(['replaced', 'preparing'])
+    // Until the server accepts the message, the plan is still there, but can no longer be used.
+    expect(result.current.turns.map((t) => t.state)).toMatchObject([
+      { status: 'planned', busy: 'replacing' },
+      { status: 'preparing' },
+    ])
+    await act(() => result.current.approve(KEPT))
+    act(() => stream.push(METADATA))
+    await waitFor(() =>
+      expect(result.current.turns.map((t) => t.state.status)).toEqual(['replaced', 'preparing']),
+    )
     await act(() => result.current.approve(KEPT))
 
     expect(callsTo(spy, APPROVE)).toHaveLength(0)
@@ -131,11 +141,54 @@ describe('useAnalysis', () => {
       status: 'planned',
       plan: SMALL_PLAN,
       busy: null,
-      refusal: code,
+      refusal: { code },
     })
     await act(() => result.current.approve(KEPT))
     expect(state({ result })).toMatchObject({ status: 'finished' })
     expect(callsTo(spy, APPROVE)).toHaveLength(2)
+  })
+
+  it("limite atteinte à l'accord : le plan attend encore, avec les montants", async () => {
+    const spending = { ...MY_LIMIT_REACHED, needed_usd: 1.71, available_usd: 0.4 }
+    const { result } = await withPlan({ [APPROVE]: [refusedByLimit(spending), analyzed()] })
+    await act(() => result.current.approve(KEPT))
+    expect(state({ result })).toEqual({
+      status: 'planned',
+      plan: SMALL_PLAN,
+      busy: null,
+      refusal: { code: 'spending_limit_reached', spending },
+    })
+    await act(() => result.current.approve(KEPT))
+    expect(state({ result })).toMatchObject({ status: 'finished' })
+  })
+
+  it('message suivant refusé par une limite : le plan précédent sert encore', async () => {
+    const { spy, result } = await withPlan({
+      [PREPARE]: [planned(SMALL_PLAN), refusedByLimit()],
+      [APPROVE]: analyzed(),
+    })
+    let sent: boolean | undefined
+    await act(async () => void (sent = await result.current.send('Et les pénalités ?', START)))
+    expect(sent).toBe(false)
+    expect(result.current.refusal).toEqual({
+      code: 'spending_limit_reached',
+      spending: MY_LIMIT_REACHED,
+    })
+    expect(result.current.turns).toHaveLength(1)
+    expect(state({ result })).toMatchObject({ status: 'planned', busy: null })
+
+    await act(() => result.current.approve(KEPT))
+    expect(callsTo(spy, APPROVE)).toHaveLength(1)
+    expect(state({ result })).toMatchObject({ status: 'finished' })
+    expect(result.current.refusal).toBeNull()
+  })
+
+  it('autre refus du message suivant : le plan est remplacé, comme avant', async () => {
+    const { result } = await withPlan({
+      [PREPARE]: [planned(SMALL_PLAN), apiError(503, 'embedding_model_unavailable')],
+    })
+    await act(() => result.current.send('Et les pénalités ?', START))
+    expect(result.current.turns.map((t) => t.state.status)).toEqual(['replaced', 'failed'])
   })
 
   it('plan_not_pending : le plan ne sert plus', async () => {

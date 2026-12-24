@@ -716,7 +716,7 @@ export interface SpendingRefusal {
   renews_on: string
   /** A free model is permitted for this agent and these bases. */
   free_model_available: boolean
-  /** Approval of an analysis: its maximum. */
+  /** Approval of an analysis: the most it can still cost, its preparation already paid. */
   needed_usd: number | null
   /** Approval of an analysis, for the person's own limit only: what is left. */
   available_usd: number | null
@@ -1230,6 +1230,46 @@ export function revokeInvitation(orgId: string, invitationId: string): Promise<v
 
 export function listAuditEvents(orgId: string, beforeId?: number): Promise<AuditPage> {
   return requestJson('/organization/audit', { orgId, query: { before_id: beforeId } })
+}
+
+// --- Spending of the active organization (spec 013) ------------------------------------------
+
+/** My own account of the month (`spending:read_own`): nothing about anyone else. */
+export function getMySpending(orgId: string): Promise<MySpending> {
+  return requestJson('/organization/spending/me', { orgId })
+}
+
+/** The limits, the total and each person, for two months (`spending:manage`). */
+export function getSpending(orgId: string): Promise<SpendingOverview> {
+  return requestJson('/organization/spending', { orgId })
+}
+
+/**
+ * Replaces the three limits together (`spending:manage`). 422 `limit_above_platform_cap` when one
+ * of them is above `organization_cap_usd`, even one that does not change: nothing changes then.
+ */
+export function updateSpendingLimits(
+  orgId: string,
+  limits: SpendingLimits,
+): Promise<SpendingOverview> {
+  return requestJson('/organization/spending/limits', { method: 'PUT', orgId, body: limits })
+}
+
+/**
+ * The particular limit of a person (`spending:manage`): null takes it away, 0 leaves the free
+ * models only. 404 `not_found` for anyone who is not a member, 422 `limit_above_platform_cap`.
+ */
+export function setMemberSpendingLimit(
+  orgId: string,
+  userId: string,
+  limitUsd: number | null,
+): Promise<void> {
+  const body: MemberLimitUpdate = { limit_usd: limitUsd }
+  return requestVoid(`/organization/members/${id(userId)}/spending-limit`, {
+    method: 'PUT',
+    orgId,
+    body,
+  })
 }
 
 // --- Model rules of the active organization (spec 003) ---------------------------------------

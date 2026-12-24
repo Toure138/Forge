@@ -4,7 +4,7 @@ import {
   agentContactMessage,
   agentConversationTitle,
 } from '../../lib/agents'
-import { agentPartialAccessMessage, messageFor } from '../../lib/errors'
+import { agentPartialAccessMessage } from '../../lib/errors'
 import { NoSharedAgent, Notice } from './ChatFrame'
 import { ConversationLayout } from './ConversationLayout'
 import { ModelPicker } from './ModelPicker'
@@ -53,7 +53,7 @@ function OpenConversation({ orgId, agent, canDownload, onReload }: Props) {
   }
 
   // Deleted or no longer shared: the server would refuse every other message (FR-18).
-  const gone = chat.error === 'agent_not_found'
+  const gone = chat.error?.code === 'agent_not_found'
   const access: PartialAccess = {
     readable: agent.readable_knowledge_bases,
     total: agent.total_knowledge_bases,
@@ -80,7 +80,7 @@ function OpenConversation({ orgId, agent, canDownload, onReload }: Props) {
       describeError={(code) =>
         code === NO_READABLE_BASE
           ? `${NO_READABLE_BASE_TITLE}. ${agentContactMessage(agent)}`
-          : messageFor(code, { model: chat.model?.display_name })
+          : null
       }
       describePartialAccess={agentPartialAccessMessage}
       canSend={!gone && (started || canStartConversation(usable.state, usable.selected))}

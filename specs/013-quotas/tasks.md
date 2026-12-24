@@ -89,10 +89,10 @@ Trouvées en lisant le code le 23 décembre 2026. Aucune ne change ce que la spe
 
 T020 vient d'abord. T021 et T023 n'ont ensuite aucun fichier commun et peuvent avancer ensemble. T022 suit T021.
 
-- [ ] **T020** `frontend` — Client et messages : quatre fonctions d'appel, `formatSpending` (centime supérieur, jamais « 0 $ » pour une dépense non nulle), date de renouvellement, message par limite et conduite à tenir, messages de `limit_above_platform_cap`. **Fichiers** — `src/lib/{api,errors,models}.ts`, `src/test/fixtures.ts`. **Tests** — `api.test.ts` (chemins, `null` envoyé pour retirer) ; `errors.test.ts` (trois limites, modèle gratuit permis ou non, montants de l'accord) ; `models.test.ts` (0, un millionième, centime exact). **Garde** — arrondi au plus proche ; modèle gratuit proposé quand il n'y en a pas. **Dépend de T019. FR-11, FR-17. AC-7, AC-16**.
-- [ ] **T021** `frontend` [P] — Onglet « Dépenses », dans « Travailler », visible de tous les rôles, au style de la 009. « Ma dépense » : dépensé, réservé, limite, reste, renouvellement, mention de FR-19 ; chargement, erreur, aucune dépense. **Fichiers** — `src/features/spending/{SpendingPanel,MySpending}.tsx`, `src/features/spending/useSpending.ts`, `src/App.tsx`, `src/features/layout/Icon.tsx`. **Tests** — `SpendingPanel.test.tsx` (Membre et Invité : aucun appel à la vue d'ensemble ; mention affichée) ; `App.test.tsx` (onglet pour chaque rôle). **Garde** — vue d'ensemble demandée sans `spending:manage`. **Dépend de T020. FR-17, FR-19. AC-16**.
-- [ ] **T022** `frontend` — Administration : limites de l'organisation avec le plafond rappelé, tableau par personne et par mois, total, « Personnes parties », limite particulière par personne. Le tableau dit que les arrondis peuvent différer du total. Champ et erreur liés, enregistrement en `role="status"`, tout au clavier. **Fichiers** — `src/features/spending/{SpendingLimits,PeopleSpending,SpendingPanel}.tsx`. **Tests** — `SpendingLimits.test.tsx` (montant refusé par le serveur, rien n'est perdu à l'écran) ; `PeopleSpending.test.tsx` (mois précédent sans limite, limite retirée, ligne des personnes parties) ; `SpendingPanel.test.tsx` (Propriétaire et Admin). **Garde** — limite « 0 » envoyée comme `null`. **Dépend de T021. FR-1, FR-2, FR-4, FR-18, FR-19. AC-3, AC-16**.
-- [ ] **T023** `frontend` [P] — Refus et mentions dans le chat. Refus en `role="alert"`, la question reste dans le champ. Mentions « Incomplet : limite de dépense atteinte. » et « Réponse coupée : longueur maximale atteinte. », en `role="status"`, sous la réponse. Accord refusé : montants dans `PlanCard`, le plan et ses boutons restent. **Fichiers** — `src/features/chat/{useChat,useAnalysis}.ts`, `src/features/chat/{ChatPanel,ConfiguredConversation,AnalystConversation,PlanCard}.tsx`. **Tests** — `ChatPanel.test.tsx`, `ConfiguredConversation.test.tsx`, `AnalystConversation.test.tsx`, `PlanCard.test.tsx` (accord possible après un refus ; montant disponible absent si la limite n'est pas la sienne), `useAnalysis.test.tsx`. **Garde** — plan retiré par le refus ; texte déjà affiché effacé par la mention. **Dépend de T020. FR-11, FR-12, FR-13, FR-14. AC-7, AC-9, AC-10**.
+- [x] **T020** `frontend` — Client et messages : quatre fonctions d'appel, `formatSpending` (centime supérieur, jamais « 0 $ » pour une dépense non nulle), date de renouvellement, message par limite et conduite à tenir, messages de `limit_above_platform_cap`. **Fichiers** — `src/lib/{api,errors,models}.ts`, `src/test/fixtures.ts`. **Tests** — `api.test.ts` (chemins, `null` envoyé pour retirer) ; `errors.test.ts` (trois limites, modèle gratuit permis ou non, montants de l'accord) ; `models.test.ts` (0, un millionième, centime exact). **Garde** — arrondi au plus proche ; modèle gratuit proposé quand il n'y en a pas. **Dépend de T019. FR-11, FR-17. AC-7, AC-16**.
+- [x] **T021** `frontend` [P] — Onglet « Dépenses », dans « Travailler », visible de tous les rôles, au style de la 009. « Ma dépense » : dépensé, réservé, limite, reste, renouvellement, mention de FR-19 ; chargement, erreur, aucune dépense. **Fichiers** — `src/features/spending/{SpendingPanel,MySpending}.tsx`, `src/features/spending/useSpending.ts`, `src/App.tsx`, `src/features/layout/Icon.tsx`. **Tests** — `SpendingPanel.test.tsx` (Membre et Invité : aucun appel à la vue d'ensemble ; mention affichée) ; `App.test.tsx` (onglet pour chaque rôle). **Garde** — vue d'ensemble demandée sans `spending:manage`. **Dépend de T020. FR-17, FR-19. AC-16**.
+- [x] **T022** `frontend` — Administration : limites de l'organisation avec le plafond rappelé, tableau par personne et par mois, total, « Personnes parties », limite particulière par personne. Le tableau dit que les arrondis peuvent différer du total. Champ et erreur liés, enregistrement en `role="status"`, tout au clavier. **Fichiers** — `src/features/spending/{SpendingLimits,PeopleSpending,SpendingPanel}.tsx`. **Tests** — `SpendingLimits.test.tsx` (montant refusé par le serveur, rien n'est perdu à l'écran) ; `PeopleSpending.test.tsx` (mois précédent sans limite, limite retirée, ligne des personnes parties) ; `SpendingPanel.test.tsx` (Propriétaire et Admin). **Garde** — limite « 0 » envoyée comme `null`. **Dépend de T021. FR-1, FR-2, FR-4, FR-18, FR-19. AC-3, AC-16**.
+- [x] **T023** `frontend` [P] — Refus et mentions dans le chat. Refus en `role="alert"`, la question reste dans le champ. Mentions « Incomplet : limite de dépense atteinte. » et « Réponse coupée : longueur maximale atteinte. », en `role="status"`, sous la réponse. Accord refusé : montants dans `PlanCard`, le plan et ses boutons restent. **Fichiers** — `src/features/chat/{useChat,useAnalysis}.ts`, `src/features/chat/{ChatPanel,ConfiguredConversation,AnalystConversation,PlanCard}.tsx`. **Tests** — `ChatPanel.test.tsx`, `ConfiguredConversation.test.tsx`, `AnalystConversation.test.tsx`, `PlanCard.test.tsx` (accord possible après un refus ; montant disponible absent si la limite n'est pas la sienne), `useAnalysis.test.tsx`. **Garde** — plan retiré par le refus ; texte déjà affiché effacé par la mention. **Dépend de T020. FR-11, FR-12, FR-13, FR-14. AC-7, AC-9, AC-10**.
 
 **Fin de phase 5** — tout le frontend, la sécurité et les tests du contrat :
 
@@ -288,3 +288,35 @@ Notes d'implémentation, écarts au plan, gardes vues rouges, avec la date.
 **Fin de phase 4 (2026-12-24)**
 
 - `check.ps1 -Phase` vert, avec `api/test_configured_agents.py` et `api/test_kb_members.py` en plus de la liste : 2 096 tests backend, 722 frontend, 6 minutes de tests backend. Socle non touché.
+
+**T020 (2026-12-24)**
+
+- Gardes vues rouges, puis restaurées (empreinte vérifiée) : arrondi au plus proche ; modèle gratuit proposé quand il n'y en a pas.
+- `formatMaxCost` devient `formatSpending`. `formatRemaining` s'ajoute : ce qui reste s'arrondit au centime inférieur, sinon l'écran promettrait plus que le serveur n'accepte.
+- Accord refusé : le message dit « peut encore coûter », car `needed_usd` ne compte plus la préparation. Il peut donc être un peu plus bas que le maximum du plan.
+
+**T021 (2026-12-24)**
+
+- Garde vue rouge, puis restaurée (empreinte vérifiée) : vue d'ensemble demandée sans `spending:manage`.
+- « Mis de côté » plutôt que « réservé », avec une phrase qui l'explique.
+
+**T022 (2026-12-24)**
+
+- Gardes vues rouges, puis restaurées (empreinte vérifiée) : limite « 0 » envoyée comme `null`. Deux gardes ajoutées : montants saisis perdus après un refus ; plafond non relu après un refus.
+- Plafond baissé sous une limite enregistrée : le champ le dit dès l'ouverture. Après un refus, le plafond est relu et chaque champ trop haut est désigné.
+- La ligne « Personnes parties » n'apparaît que si son montant dépasse 0. La limite du total est la plus basse des deux : limite de l'organisation ou plafond.
+- Fichiers ajoutés : `AmountField.tsx`, `amount.ts`, `Loaded.tsx`.
+
+**T023 (2026-12-24)**
+
+- Gardes vues rouges, puis restaurées (empreinte vérifiée) : plan retiré par le refus ; texte déjà affiché effacé par la mention. Deux gardes ajoutées : plan précédent abandonné par une demande refusée ; question perdue après un refus.
+- Refus avant le flux : rien n'est créé sur le serveur, donc l'échange quitte le fil et la question revient dans le champ. Ce qui a été tapé entre-temps est gardé à la suite. Les autres refus se comportent comme avant.
+- Analyste : le plan qui attend n'est « remplacé » qu'au premier événement de la demande suivante. Si une limite la refuse, il sert encore, avec les documents déjà décochés.
+- Réponse des documents coupée et sans texte : la mention seule, jamais « Je ne trouve pas cette information ».
+- Fichiers touchés en plus : `ConversationLayout.tsx`, `ConversationFrame.tsx`, `useFollowEnd.ts`, `refusal.ts` (nouveau).
+
+**Fin de phase 5 (2026-12-24)**
+
+- `pnpm lint`, `pnpm typecheck` et `pnpm build` verts ; `pnpm test` : 771 tests, 46 fichiers.
+- Écrans regardés avec des données fictives, au bureau et au téléphone, en clair et en sombre. Défaut corrigé : la colonne « Limite » n'était pas alignée avec le total.
+- `check.ps1 -Phase` vert : 1 563 tests backend (sécurité et contrat), 771 frontend, 6 minutes de tests backend. Socle non touché.
