@@ -140,6 +140,12 @@ def understand_messages(
     return messages(kept)
 
 
+def first_call_bytes(request: str, history: Sequence[tuple[str, str | None]]) -> int:
+    """The size of the first call of a preparation, known before it runs: what its opening pays
+    for (spec 013)."""
+    return input_bytes(understand_messages(request, history), [ProposeSearches])
+
+
 def select_messages(
     request: str, understanding: str, candidates: Sequence[Candidate]
 ) -> tuple[list[BaseMessage], int]:

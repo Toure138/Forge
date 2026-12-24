@@ -146,6 +146,15 @@ def last_run_entry(world: World) -> dict[str, Any]:
     return entries[-1]
 
 
+def last_run_cost(world: World) -> int:
+    """What the account of the person went up by in their last run (spec 013): all they used, less
+    what their earlier runs logged."""
+    entries = [e for e in world.audit(world.acme) if e["action"] == "agent.run"]
+    person = entries[-1]["actor_user_id"]
+    earlier = [e["details"].get("cost_micros", 0) for e in entries if e["actor_user_id"] == person]
+    return world.spending(world.acme).get(person, 0) - sum(earlier[:-1])
+
+
 def cited(document_chunk: uuid.UUID, text: str = PASSAGE) -> str:
     """A model answer citing a passage by its short id (`citations.short_id`)."""
     return f"{text.removesuffix('.')} [{document_chunk.hex[:8]}]."
@@ -510,6 +519,7 @@ def rag_details(
         "input_tokens": None if passages else 0,
         "output_tokens": None if passages else 0,
         "second_search": False,
+        "cost_micros": last_run_cost(world),
         **NO_DRIVE,  # spec 006: nobody connected, nothing mounted
     }
 
@@ -716,6 +726,7 @@ def test_usage_log_counts_kept_and_removed_citations(kb_world: World) -> None:
         "input_tokens": 0,
         "output_tokens": 0,
         "second_search": False,
+        "cost_micros": last_run_cost(world),
     }
 
 
@@ -1297,6 +1308,7 @@ def test_rag_stream_failure_is_an_error_event_without_final(
             "input_tokens": 0,
             "output_tokens": 0,
             "second_search": False,
+            "cost_micros": last_run_cost(world),
         }
     assert "HiddenText: ValueError" in caplog.text
     for text in ("4242", QUESTION, PASSAGE):
@@ -1377,6 +1389,7 @@ async def test_interrupted_rag_stream_is_logged(kb_world: World) -> None:
         "input_tokens": 0,
         "output_tokens": 0,
         "second_search": False,
+        "cost_micros": last_run_cost(world),
     }
     [conversation] = conversations_of(world, world.acme, world.eve)
     assert messages_of(world, world.eve, str(conversation["id"])) == []

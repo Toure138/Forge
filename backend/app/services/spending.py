@@ -277,6 +277,18 @@ class Opening:
     answer: bool
 
 
+async def open_run(
+    db: RequestDb, amount_micros: int, *, caps: Caps, now: datetime, answer: bool
+) -> Opening:
+    """Set the first necessary call of a run aside, as the last step of the transaction that opens
+    the run (its new conversation, if any): a refusal undoes both."""
+    opening = Opening(uuid4(), amount_micros, answer)
+    await reserve(
+        db, opening.reservation_id, amount_micros, caps=caps, now=now, lifetime=CALL_LIFETIME
+    )
+    return opening
+
+
 class _RunCosts:
     """What the calls of a run count for: their real cost once settled, their whole reservation
     until then."""
@@ -340,12 +352,7 @@ class RunAccount(_RunCosts):
                 async with self._transaction() as db:
                     await settle(db, reservation_id, spent, now=self._clock.now())
         except Exception:
-            logger.error(
-                "spending_not_settled organization_id=%s user_id=%s reservation_id=%s",
-                self._organization_id,
-                self._principal.user_id,
-                reservation_id,
-            )
+            _not_settled(self._organization_id, self._principal.user_id, reservation_id)
         else:
             self._counted[reservation_id] = spent
 
@@ -381,16 +388,46 @@ class PrepaidAccount(_RunCosts):
 
     async def close(self, db: RequestDb, *, now: datetime) -> None:
         """Give the rest back, as the last step of the transaction that ends the run. No call
-        passes after it; a second `close` changes nothing."""
+        passes after it; a second `close` changes nothing. `SpendingUnavailable`: nothing is given
+        back, so all of it counts, here too; what `db` did since its last savepoint is to be
+        undone."""
         self._closed = True
-        await settle(db, self._reservation_id, self.spent_micros, now=now)
+        try:
+            await settle(db, self._reservation_id, self.spent_micros, now=now)
+        except SpendingUnavailable:
+            self._counted = {self._reservation_id: self._amount_micros}
+            _not_settled(db.organization_id, db.user_id, self._reservation_id)
+            raise
+
+
+def _not_settled(organization_id: UUID | None, user_id: UUID | None, reservation_id: UUID) -> None:
+    logger.error(
+        "spending_not_settled organization_id=%s user_id=%s reservation_id=%s",
+        organization_id,
+        user_id,
+        reservation_id,
+    )
+
+
+async def counted_micros(db: RequestDb, reservation_id: UUID) -> int | None:
+    """What a reservation of the current person counts for: its real cost once settled, the whole
+    of it until then. None: there is none."""
+    with _unavailable_on_error():
+        known = await _reservation(db, reservation_id)
+    if known is None:
+        return None
+    return known.amount_micros if known.spent_micros is None else known.spent_micros
 
 
 @dataclass(frozen=True)
 class _Reservation:
     month: date
     amount_micros: int
-    settled: bool
+    spent_micros: int | None  # None: not settled
+
+    @property
+    def settled(self) -> bool:
+        return self.spent_micros is not None
 
 
 def _owner(db: RequestDb) -> tuple[UUID, UUID]:
@@ -460,10 +497,10 @@ async def _reservation(db: RequestDb, reservation_id: UUID) -> _Reservation | No
     r = _reservations
     row = (
         await db.connection.execute(
-            select(r.c.month, r.c.amount_micros, r.c.settled_at)
+            select(r.c.month, r.c.amount_micros, r.c.spent_micros)
             .where(r.c.organization_id == organization_id)
             .where(r.c.user_id == user_id)
             .where(r.c.id == reservation_id)
         )
     ).one_or_none()
-    return None if row is None else _Reservation(row[0], row[1], row[2] is not None)
+    return None if row is None else _Reservation(row[0], row[1], row[2])

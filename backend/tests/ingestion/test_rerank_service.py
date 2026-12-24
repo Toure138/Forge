@@ -18,6 +18,8 @@ from app.services.rerank import RerankUnavailable
 from tests.conftest import settings_for_tests
 
 KEY = b"test-rerank-key-abcdefghijklmnopqrstuvwxyz"
+# Where the delay is not the subject: a loaded computer once took more than one second.
+PATIENT = 10.0
 
 
 def client(service: RerankService, *, key: bytes = KEY, timeout: float = 1) -> RerankClient:
@@ -37,11 +39,13 @@ async def test_loopback_service_authenticates_and_preserves_score_order() -> Non
         calls.append((question, list(texts)))
         return [float(text) for text in texts]
 
-    with RerankService(scorer, KEY, listen("127.0.0.1", 0), timeout=1) as service:
-        assert await client(service).available()
-        assert not await client(service, key=KEY[::-1]).available()
+    with RerankService(scorer, KEY, listen("127.0.0.1", 0), timeout=PATIENT) as service:
+        assert await client(service, timeout=PATIENT).available()
+        assert not await client(service, key=KEY[::-1], timeout=PATIENT).available()
         texts = [str(n) for n in range(7)]
-        assert await client(service).score("question", texts) == [float(t) for t in texts]
+        assert await client(service, timeout=PATIENT).score("question", texts) == [
+            float(t) for t in texts
+        ]
         assert calls == [("question", texts[:4]), ("question", texts[4:])]
 
 
@@ -51,10 +55,10 @@ async def test_service_rejects_another_model_revision() -> None:
             return {"ok": True, "model_id": "other-revision", "scores": [1.0]}
 
     with (
-        OtherRevision(lambda q, ts: [], KEY, listen("127.0.0.1", 0), timeout=1) as service,
+        OtherRevision(lambda q, ts: [], KEY, listen("127.0.0.1", 0), timeout=PATIENT) as service,
         pytest.raises(RerankUnavailable, match="invalid_response"),
     ):
-        await client(service).score("question", ["passage"])
+        await client(service, timeout=PATIENT).score("question", ["passage"])
 
 
 async def test_timeout_stops_at_the_running_micro_batch_and_the_service_recovers() -> None:

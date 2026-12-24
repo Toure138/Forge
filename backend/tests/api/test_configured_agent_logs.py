@@ -54,6 +54,7 @@ SCOPE = {
     "input_tokens",
     "output_tokens",
     "second_search",
+    "cost_micros",
 }
 COMPLETED = {
     "passages",

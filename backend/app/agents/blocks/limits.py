@@ -5,8 +5,10 @@ parties », « Coût maximal », « Limites »; FR-11, FR-12, FR-18, FR-25).
 lease extended), is there time, does the most this call can cost fit; then the call, with no
 connection held; then the real cost replaces the reservation. A call that the provider refused
 without billing it costs nothing (`refused_unbilled`); any other that fails, is cut or does not say
-what it used keeps its whole reservation. Neither the request, nor the model, nor a
-document reaches these limits: they come from the settings and from the approved plan.
+what it used keeps its whole reservation. A `SpendingError` (spec 013: the account of the person
+refuses the call, or cannot be used) goes through as it is: that call never took place. Neither the
+request, nor the model, nor a document reaches these limits: they come from the settings and from
+the approved plan.
 
 The bound relies on a model built from `bounded(entry, OUTPUT_TOKENS)`: one request per call, its
 output capped, the reasoning included.
@@ -41,6 +43,7 @@ from app.core.llm import (
     reserved_micros,
     spent_micros,
 )
+from app.core.llm.errors import SpendingError
 from app.db.context import organization_transaction
 from app.schemas.analyses import AnalysisLimit
 from app.services import analyses
@@ -209,6 +212,10 @@ class Meter:
             async with timer:
                 answer = await asked.ainvoke(list(messages))
             usage = answer.usage_metadata
+        except SpendingError:
+            self.calls -= 1
+            usage = _NOTHING
+            raise
         except Exception as error:
             if last and timer.expired():
                 raise LimitReached("duration") from None

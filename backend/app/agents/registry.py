@@ -60,6 +60,10 @@ class AgentSpec:
     # there is no full answer to give at once (`invoke`).
     requires_approval: bool = False
 
+    def capped(self, entry: ModelEntry) -> ModelEntry:
+        """`entry` as this agent calls it: what a call can cost depends on it."""
+        return bounded(entry, self.max_output_tokens)
+
 
 AGENTS: dict[str, AgentSpec] = {
     assistant.NAME: AgentSpec(
@@ -119,7 +123,7 @@ class AgentRegistry:
         paid by `account`; without any checkpointer. KeyError: unknown agent. ValueError: a paid
         model without an account."""
         spec = AGENTS[name]
-        capped = bounded(entry, spec.max_output_tokens)
+        capped = spec.capped(entry)
         model = MeteredModel(self._model_client(capped), capped, account, retries=spec.retries)
         return spec.build(model, None)
 

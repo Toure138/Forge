@@ -175,6 +175,9 @@ def agent_error_run(mode: str) -> tuple[str, dict[str, Any]]:
         "provider": "anthropic",
         "mode": mode,
         "result": "agent_error",
+        # Spec 013: no model was called, and the opening is given back.
+        "model_calls": 0,
+        "cost_micros": 0,
     }
     return ("error", details)
 

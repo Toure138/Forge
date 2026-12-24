@@ -10,23 +10,28 @@
   policy on columns generated from the thread key `org/user/conversation`: the saver can read and
   write the checkpoints of that user in that organization, and nothing else;
 - closed when the run ends, whatever the end (answer, error, cancellation: the close is shielded
-  from the cancellation).
+  from the cancellation, and waits for a write that is still going on).
 
 This is the documented exception to « never a session-level setting » (R13): the connection is
 never given back to a pool, so its context dies with it. The saver's tables are created by our
 migration, never by `setup()` (forge_app may not create anything).
+
+`kept_messages(graph, config)`: what a conversation holds (spec 013). It goes through the state of
+the graph: deepagents writes the messages by differences, so one checkpoint alone is incomplete.
 """
 
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
+from typing import Any
 from uuid import UUID
 
-import anyio
+from langchain_core.messages import BaseMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow, dict_row
 from sqlalchemy.engine import make_url
 
+from app.core.aio import whatever_happens
 from app.core.config import Settings
 
 _SET_CONTEXT = (
@@ -53,11 +58,26 @@ async def conversation_checkpointer(
 ) -> AsyncIterator[AsyncPostgresSaver]:
     """The checkpointer of one run of `user_id` in `organization_id` (module docstring)."""
     connection = await _connect(settings)
+    saver: AsyncPostgresSaver | None = None
     try:
         await connection.execute(
             _SET_CONTEXT, {"organization_id": str(organization_id), "user_id": str(user_id)}
         )
-        yield AsyncPostgresSaver(connection)
+        saver = AsyncPostgresSaver(connection)
+        yield saver
     finally:
-        with anyio.CancelScope(shield=True):
-            await connection.close()
+        await whatever_happens(_close(connection, saver))
+
+
+async def _close(connection: AsyncConnection[DictRow], saver: AsyncPostgresSaver | None) -> None:
+    """Close between two writes. LangGraph does not wait for the last one of a run that was cut:
+    closing under it would leave a dead socket in the event loop, which on Windows stops it."""
+    async with saver.lock if saver is not None else nullcontext():
+        await connection.close()
+
+
+async def kept_messages(graph: Any, config: dict[str, Any]) -> list[BaseMessage]:
+    """The messages of the conversation of `config`, `graph` having its checkpointer; none for a
+    conversation without any run."""
+    state = await graph.aget_state(config)
+    return list(state.values.get("messages", []))

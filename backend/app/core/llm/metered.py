@@ -23,7 +23,6 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
-    Coroutine,
     Mapping,
     Sequence,
 )
@@ -32,7 +31,6 @@ from dataclasses import dataclass
 from typing import Any, Final, Protocol, Self, cast
 from uuid import UUID
 
-import anyio
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
@@ -43,6 +41,7 @@ from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable, RunnableBinding
 from pydantic import PrivateAttr
 
+from app.core.aio import whatever_happens
 from app.core.llm.catalog import ModelEntry
 from app.core.llm.costs import (
     Tool,
@@ -86,24 +85,6 @@ class Account(Protocol):
     async def settle(self, reservation_id: UUID, spent_micros: int | None) -> None:
         """Replace the reservation by the real cost; None: not known, the whole of it is spent. It
         never raises: the answer is there."""
-
-
-async def _whatever_happens(work: Coroutine[Any, Any, None]) -> None:
-    """Run `work` to its end even if the run is cancelled, then let the cancellation go on.
-
-    `ainvoke` runs each call in a task of its own, which receives the cancellation of the request
-    again and again, and which a shield of anyio alone does not cover: hence the separate task."""
-    task = asyncio.ensure_future(work)
-    cancelled: asyncio.CancelledError | None = None
-    with anyio.CancelScope(shield=True):
-        while not task.done():
-            try:
-                await asyncio.wait({task})
-            except asyncio.CancelledError as error:
-                cancelled = error
-    if cancelled is not None:
-        raise cancelled
-    task.result()
 
 
 @dataclass
@@ -276,7 +257,7 @@ class MeteredModel(BaseChatModel):
         try:
             yield call
         finally:
-            await _whatever_happens(self._account.settle(reservation, call.spent))
+            await whatever_happens(self._account.settle(reservation, call.spent))
 
     def _count(self, call: _Call, usage: Mapping[str, Any] | None) -> None:
         if self._account is not None:

@@ -9,7 +9,9 @@ Needs `agents:use` in the active organization. The analysis is the current perso
 else, administrators included, is 404 `conversation_not_found`, like one that does not exist
 (FR-21). The approval names documents of the plan and nothing else: neither a limit, nor a model,
 nor an answer given by a model or a document can take its place (FR-5). Every refusal is a JSON
-error, before any stream is opened.
+error, before any stream is opened. Last of all, the approval sets the most the analysis can cost
+aside, in one go (spec 013): 409 `spending_limit_reached` if a spending limit does not leave it, and
+the plan still waits.
 
 A stop only changes the status: the stream, still open or not, finds it before its next call to the
 model and before it records a result, then writes the end of the analysis in the usage log. The
@@ -24,7 +26,7 @@ from sse_starlette.sse import EventSourceResponse
 from app.api import analysis_runs
 from app.api.analysis_runs import AnalystRun
 from app.api.dependencies import CatalogDep, ClockDep
-from app.api.routes.agents import AgentsUse, approved_run
+from app.api.routes.agents import AgentsUse, approved_run, pay_analysis
 from app.db.context import RequestDbDep
 from app.schemas.analyses import ApproveRequest
 from app.services import analyses
@@ -57,9 +59,10 @@ async def approve_analysis(
         catalog=catalog,
         now=now,
     )
+    account = await pay_analysis(db, ctx, clock, request, runs[0], plan)
     # The transaction is committed when this function returns (`RequestDbDep`, scope « function »),
     # before the stream is opened; what fails until then takes the approval back.
-    return analysis_runs.analysis(runs[0], plan, approved_at=now)
+    return analysis_runs.analysis(runs[0], plan, now, account)
 
 
 @router.post(

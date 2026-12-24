@@ -272,5 +272,13 @@ def test_tool_network_error_is_an_agent_error(
     [entry] = [e for e in world.audit(world.acme) if e["action"] == "agent.run"]
     assert (entry["outcome"], entry["details"]) == (
         "error",
-        {"model_id": CLAUDE, "provider": "anthropic", "mode": mode, "result": "agent_error"},
+        {
+            "model_id": CLAUDE,
+            "provider": "anthropic",
+            "mode": mode,
+            "result": "agent_error",
+            # Spec 013: the call that asked for the tool is finished, and paid.
+            "model_calls": 1,
+            "cost_micros": world.spending(world.acme)[world.carole.id],
+        },
     )

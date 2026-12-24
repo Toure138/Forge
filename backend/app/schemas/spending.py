@@ -41,7 +41,8 @@ class SpendingRefusal(BaseModel):
     renews_on: date  # the first day of the next month, in Paris time
     # A model of the platform is permitted for this agent and these bases.
     free_model_available: bool
-    # The approval of an analysis only: its maximum, and what is left to the person.
+    # The approval of an analysis only: what it can still cost at most, all set aside at once, and
+    # what is left to the person.
     needed_usd: float | None = Field(default=None, ge=0)
     available_usd: float | None = Field(default=None, ge=0)
 

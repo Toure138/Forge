@@ -26,6 +26,7 @@ from app.agents.blocks.limits import (
 from app.agents.blocks.read import read_document
 from app.core.llm import (
     PLATFORM_CATALOG,
+    MeteredModel,
     ModelEntry,
     bounded,
     get_chat_model,
@@ -33,10 +34,12 @@ from app.core.llm import (
     reserved_micros,
 )
 from app.services import analyses
+from app.services.spending import SpendingRefused, SpendingUnavailable
 from tests.agents.bench import CLAUDE, GEMINI, MAX_TOKENS, Bench, forbidden, model_of, planned
 from tests.conftest import settings_for_tests
 from tests.fakes.models import FakeModels
 from tests.fakes.provider_server import FakeProviderServer
+from tests.fakes.spending import FakeAccount
 
 PRICED = [
     PLATFORM_CATALOG.require("google_genai:gemini-3.8-flash"),
@@ -209,6 +212,28 @@ async def test_only_a_call_refused_without_a_bill_is_released(
     assert meter.calls == 2
     known = (300, 20) if released else (None, None)
     assert (meter.input_tokens, meter.output_tokens) == known
+
+
+@pytest.mark.parametrize("error", [SpendingRefused, SpendingUnavailable])
+async def test_spending_refusal_goes_through_the_meter(
+    bench: Bench, error: type[Exception], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Spec 013 (FR-9, FR-10): a call that the account refuses never took place: no failure of the
+    model, which would be tried again, and nothing counted, its usage included."""
+    account = FakeAccount(calls_left=1)
+    models = FakeModels(default=lambda messages: "Trois mois", usage=(300, 20))
+    model = MeteredModel(model_of(models), bounded(GEMINI, OUTPUT_TOKENS), account, retries=0)
+    meter = bench.meter(None)
+    await meter.call(model, request(), stage="prepare")
+    account.unavailable = error is SpendingUnavailable
+
+    with pytest.raises(error):
+        await meter.call(model, request(), stage="prepare")
+
+    assert len(models.calls) == 1
+    assert (meter.spent_micros, meter.calls) == (340, 1)
+    assert (meter.input_tokens, meter.output_tokens) == (300, 20)
+    assert "analysis_call_failed" not in caplog.text
 
 
 def test_announced_estimate_is_not_the_price_of_a_long_prompt(bench: Bench) -> None:

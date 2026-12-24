@@ -1,5 +1,7 @@
 """Assistant agent: a deep agent (planning + virtual FS + sub-agents)."""
 
+from typing import Final
+
 from deepagents import create_deep_agent
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -7,6 +9,10 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from app.agents.assistant.prompts import SYSTEM_PROMPT
 from app.agents.assistant.tools import TOOLS
 from app.core.llm.catalog import Capability
+
+# The room, in a request, of the instructions and the tools that deepagents adds to the
+# conversation (spec 013; 11 kB when measured, `tests/agents/test_assistant_size.py`).
+INSTRUCTIONS_BYTES: Final = 16_000
 
 NAME = "assistant"
 DESCRIPTION = "General-purpose deep agent with planning, files and sub-agents."

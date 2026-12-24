@@ -10,6 +10,7 @@ import threading
 from datetime import timedelta
 from typing import Any
 
+import pytest
 from langchain_core.exceptions import ModelConnectionError
 from langchain_core.messages import AIMessage
 
@@ -50,10 +51,21 @@ def test_usage_entries_for_success_error_and_refusal(world: World) -> None:
     assert run(carole, SECRET_MESSAGE, model_id=OPENAI).status_code == 403
 
     entries = usage(world, world.acme)
+    # Spec 013: a call that says nothing of its tokens, or fails at the network, keeps the whole
+    # of what it set aside (`test_every_agent_logs_its_cost`); a refusal costs nothing.
+    completed, broken = (entry["details"].pop("cost_micros") for entry in entries[:2])
+    assert min(completed, broken) > 0
+    assert completed + broken == world.spending(world.acme)[world.carole.id]
     assert [(e["outcome"], e["details"]) for e in entries] == [
         (
             "success",
-            {"model_id": CLAUDE, "provider": "anthropic", "mode": "invoke", "result": "completed"},
+            {
+                "model_id": CLAUDE,
+                "provider": "anthropic",
+                "mode": "invoke",
+                "result": "completed",
+                "model_calls": 1,
+            },
         ),
         (
             "error",
@@ -63,6 +75,7 @@ def test_usage_entries_for_success_error_and_refusal(world: World) -> None:
                 "mode": "stream",
                 "result": "provider_error",
                 "category": "connection",
+                "model_calls": 0,
             },
         ),
         (
@@ -223,7 +236,100 @@ async def test_interrupted_stream_is_logged(world: World) -> None:
         "provider": "anthropic",
         "mode": "stream",
         "result": "interrupted",
+        "model_calls": 0,  # none finished; the one under way stays counted (spec 013)
+        "cost_micros": world.spending(world.acme)[world.carole.id],
     }
+
+
+# How the runs of each agent end; the one of `rag` is never stopped by a limit (it skips steps),
+# and no model of the platform suits the Analyst.
+COSTS = [
+    *((agent, case) for agent in ("rag", "configured") for case in ("completed", "free")),
+    *(("assistant", case) for case in ("completed", "free", "stopped", "stopped by invoke")),
+    *(("analyst", case) for case in ("completed", "stopped")),
+    *(
+        (agent, case)
+        for agent in ("rag", "configured", "assistant", "analyst")
+        for case in ("refused", "closed")
+    ),
+]
+
+
+@pytest.mark.parametrize(("agent", "case"), COSTS)
+async def test_every_agent_logs_its_cost(kb_world: World, agent: str, case: str) -> None:
+    """AC-4, AC-19 (spec 013, FR-22): each entry holds what the account of its run went up by, also
+    when the page was closed during a call, whose tokens nobody knows; 0 for a model of the
+    platform; a refusal and a stop name the limit reached, without any amount."""
+    from tests.api.analyst import Worker, approve, data_of
+    from tests.api.spending import COST, GEMINI, LOCAL, OUTPUT, USAGE, Desk
+    from tests.api.test_rag_agent import stream_until_disconnect
+    from tests.api.test_spending_runs import ClosedPage, Script, delegation
+
+    world = kb_world
+    world.indexed_document(world.contrats, ["Le préavis est de trois mois."])
+    desk = Desk(world)
+    worker = Worker()
+    script = Script(delegation("Je délègue."), "Trois mois.")
+    default = {"analyst": worker, "assistant": script}.get(agent, lambda messages: "Trois mois.")
+    # Without a usage, a call keeps its whole reservation: that is how a budget runs out.
+    models = FakeModels(default=default, usage=None if "stopped" in case else USAGE)
+    eve = world.client_as(desk.person, world.acme, models=models)
+    match case:
+        case "refused":
+            desk.reach("organization")
+            assert desk.ask(eve, agent).status_code == 409
+        case "closed":
+            page = ClosedPage(model_id=GEMINI, messages=iter(()), entered=threading.Event())
+            app = create_test_app(
+                world.clock, world.fake_google, models=lambda _entry: page, embedder=world.embedder
+            )
+            body, path = json.dumps(desk.body(agent)).encode(), desk.path(agent, "stream")
+            await stream_until_disconnect(app, world, desk.person, path, body, page.entered)
+        case "free":
+            assert desk.ask(eve, agent, model_id=LOCAL).status_code == 200
+        case _:
+            if "stopped" in case:
+                world.set_spending_limits(world.acme, member=60_000)
+            mode = "invoke" if "invoke" in case else "stream"
+            response = desk.ask(eve, agent, mode)
+            assert response.status_code == 200, response.text
+            if (agent, case) == ("analyst", "completed"):
+                assert approve(eve, data_of(sse_events(response.text), "plan")).status_code == 200
+
+    entries = [entry["details"] for entry in usage(world, world.acme)]
+    used = desk.used.get(desk.person.id, 0)
+    if case == "refused":
+        (entry,) = entries
+        assert (entry["reason"], entry["spending_limit"]) == (
+            "spending_limit_reached",
+            "organization",
+        )
+        assert "cost_micros" not in entry and used == 0
+        return
+    assert sum(entry["cost_micros"] for entry in entries) == used
+    results = {entry["result"] for entry in entries}
+    calls = [entry["model_calls"] for entry in entries]
+    match case:
+        case "completed":
+            assert results == {"completed"}
+            # `assistant`: its sub-agent included; the Analyst: the preparation, then the analysis.
+            assert calls == {"assistant": [3], "analyst": [2, 2]}.get(agent, [1])
+            assert used == sum(calls) * COST
+        case "free":
+            assert (results, used) == ({"completed"}, 0)
+            assert calls == [3 if agent == "assistant" else 1]
+        case "closed":
+            assert results == {"interrupted"} and used > OUTPUT
+        case _:
+            (entry,) = entries
+            assert (entry["result"], entry["reason"], entry["spending_limit"]) == (
+                "stopped",
+                "spending_limit_reached",
+                "person",
+            )
+            assert calls == [1] and used > OUTPUT
+    if "stopped" not in case:
+        assert all("spending_limit" not in entry for entry in entries)
 
 
 def test_rag_and_search_usage_count_drive_checks(drive_world: World) -> None:

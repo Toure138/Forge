@@ -20,6 +20,7 @@ Fixture `kb_world`: « Contrats » (Acme, standard: Carole owner, Eve reader), �
 confidential: Alice owner), « Ventes » (Globex: Gina owner).
 """
 
+import asyncio
 import json
 import threading
 import uuid
@@ -29,6 +30,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from app.agents import checkpoints
 from app.agents.rag.prompts import UNANSWERED_ANSWER
@@ -48,7 +50,7 @@ from tests.api.test_rag_agent import (
     stored_passage,
     stream_until_disconnect,
 )
-from tests.conftest import client_for, create_test_app
+from tests.conftest import client_for, create_test_app, settings_for_tests
 from tests.factories import Block, World
 from tests.fakes.models import FakeModels
 
@@ -571,3 +573,23 @@ async def test_checkpoint_connection_closed_even_on_cancel(
     assert len(connections.opened) == 1 and connections.opened[0].closed
     runs = [e for e in world.audit(world.acme) if e["action"] == "agent.run"]
     assert runs[-1]["details"]["result"] == "interrupted"
+
+
+async def test_connection_closes_after_the_write_going_on(world: World) -> None:
+    """LangGraph does not wait for the last write of a run that was cut: closing the connection
+    under it would stop the event loop on Windows, and the server with it (spec 013, T013)."""
+    writing = asyncio.Event()
+
+    async def write(saver: AsyncPostgresSaver) -> str:
+        async with saver._cursor() as cursor:
+            writing.set()
+            await cursor.execute("SELECT pg_sleep(0.3), 'written' AS result")
+            return str((await cursor.fetchone() or {})["result"])
+
+    async with checkpoints.conversation_checkpointer(
+        settings_for_tests(), world.acme, world.carole.id
+    ) as saver:
+        last = asyncio.create_task(write(saver))
+        await writing.wait()
+
+    assert await last == "written"

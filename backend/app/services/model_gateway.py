@@ -37,6 +37,7 @@ from app.core.llm.catalog import Capability
 from app.db import tables
 from app.db.context import RequestDb, organization_transaction
 from app.schemas.audit import AuditDetailValue, AuditOutcome
+from app.schemas.spending import SpendingLimit
 from app.services import audit
 
 if TYPE_CHECKING:
@@ -383,7 +384,8 @@ RUN_OUTCOMES: Final[dict[RunResult, AuditOutcome]] = {
     "provider_error": "error",
     "agent_error": "error",
     "interrupted": "error",  # the client went away: the run did not complete
-    "stopped": "denied",  # spec 012: rights lost, or a model no longer permitted, meanwhile
+    # Spec 012: rights lost, or a model no longer permitted, meanwhile; spec 013: a spending limit.
+    "stopped": "denied",
 }
 
 
@@ -404,6 +406,11 @@ def run_details(
     if category is not None:
         details["category"] = category
     return details
+
+
+def spending_stop_details(limit: SpendingLimit) -> dict[str, AuditDetailValue]:
+    """Why a run stopped between two calls: the limit reached (spec 013, FR-22), no amount."""
+    return {"reason": "spending_limit_reached", "spending_limit": limit}
 
 
 @dataclass(frozen=True)
@@ -460,9 +467,9 @@ def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
 @dataclass(frozen=True)
 class AnalysisRunUsage:
     """What the usage log keeps of a run of the Analyst (spec 012, FR-24), whatever its end:
-    identifiers, counts and names of limits. The tokens are None when a call did not tell them;
-    `cost_micros` is then what stays reserved for it. Of an analysis (None for a preparation): the
-    limits reached, the documents read; and, once completed, its citations."""
+    identifiers, counts and names of limits. The tokens are None when a call did not tell them.
+    `cost_micros` is what the account of the run counts (spec 013). Of an analysis (None for a
+    preparation): the limits reached, the documents read; and, once completed, its citations."""
 
     stage: Literal["preparation", "analysis"]
     knowledge_base_ids: Sequence[UUID]
@@ -523,14 +530,23 @@ async def record_run(
     result: RunResult,
     category: ProviderErrorCategory | None,
     now: datetime,
+    cost_micros: int,
+    model_calls: int | None = None,
+    reached: SpendingLimit | None = None,
     rag: RagRunUsage | None = None,
     agent_kind: str | None = None,
 ) -> None:
     """Journal a run in the active organization's audit log (`agent.run`), AFTER it, in a short
-    transaction of its own: no connection is held while the model answers. A RAG run adds its
+    transaction of its own: no connection is held while the model answers. `cost_micros`: what the
+    account of the run counts, never computed again (spec 013, FR-22); `model_calls`: those that
+    `assistant` finished; `reached`: the spending limit that stopped it. A RAG run adds its
     usage (`rag_run_details`). A configured agent (spec 009) is journaled by its id (`agent`), with
     its `agent_kind`; never by its name."""
-    details = run_details(entry, mode, result, category)
+    details = run_details(entry, mode, result, category) | {"cost_micros": cost_micros}
+    if model_calls is not None:
+        details["model_calls"] = model_calls
+    if reached is not None:
+        details |= spending_stop_details(reached)
     if rag is not None:
         details |= rag_run_details(rag)
     if agent_kind is not None:

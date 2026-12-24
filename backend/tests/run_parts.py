@@ -73,6 +73,8 @@ SECURITY: Final = (
     "api/test_require_kb.py",
     "api/test_require_somewhere.py",
     "api/test_route_protection.py",
+    "api/test_spending_analyses.py",
+    "api/test_spending_refusals.py",
 )
 
 

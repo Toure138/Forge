@@ -53,6 +53,7 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Sans `usage`**, un `FakeModels` ne dit pas ce qu'il a consommé : toute la réserve reste comptée.
 - **Pauses** : un refus 429 (ou 5xx de Google) est rejoué deux fois. Donne `sleep=` à `MeteredModel`, ou remplace `metered.RETRY_PAUSES`, sinon le test attend 4 s.
 - **`bind_tools`** d'un faux modèle doit rendre une liaison (`self.bind(tools=…)`), jamais lui-même : `MeteredModel` refuse le reste.
+- **Par l'API** : `Desk` (`tests/api/spending.py`) pose une personne, ses limites et lit ses réservations. L'horloge est figée : les réservations n'ont pas d'ordre, elles se trient par montant.
 
 ### Tests d'infrastructure
 `$env:RUN_INFRA=1; uv run pytest -m infra` : lance un projet compose séparé (`forge-smoke`, port 5434, volume neuf), vérifie le démarrage, les migrations, la persistance et la réinitialisation, puis le supprime. La base `forge` du développeur n'est pas touchée. `check.ps1` ne les lance pas (lents).

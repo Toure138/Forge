@@ -23,7 +23,7 @@ app/
 ├── core/security_log.py   security_event() (journal plateforme `forge.security`, champs fermés), RedactQueryFilter,
 │                          SecretRedactionFilter (toute valeur SecretStr → [redacted] sur forge.agents et forge.security),
 │                          without_texts (trace sans le texte des exceptions), hide_contents
-├── core/aio.py            selector_loop_factory (psycopg async sous Windows)
+├── core/aio.py            selector_loop_factory (psycopg async sous Windows), whatever_happens (à finir même si la requête est annulée)
 ├── auth/                  provider.py (IdentityProvider), google.py (OIDC : code + PKCE + state + nonce),
 │                          sessions.py (login_requests, sessions hachées), users.py (upsert par google_sub),
 │                          dependencies.py (CurrentSessionDep : cookie → session → CSRF → set_user)
@@ -63,7 +63,7 @@ app/
 │                          prompts.py · context.py (Preparing, Analyzing, Proposal, Analyzed)
 ├── agents/blocks/         spec 012, parties réutilisables : limits.py (Limits, Meter, exceptions), search.py, read.py,
 │                          write.py (write, verify), prompts.py (READ_ et WRITE_PROMPT_VERSION)
-├── api/analysis_runs.py   spec 012 : flux `preparation` et `analysis`, fin écrite une seule fois ; api/events.py : sse, model_ref
+├── api/analysis_runs.py   spec 012 : flux `preparation` et `analysis`, fin écrite une seule fois ; api/events.py : sse, model_ref, run_account, paying, RunStream (spec 013)
 ├── api/dependencies.py    ClockDep, CatalogDep, SettingsDep, StoreDep, EmbedderDep
 ├── api/routes/            health, auth, organizations, members, invitations, audit, models (règles de l'organisation),
 │                          agents (modèles utilisables, invoke + stream SSE, et configured_router : modèles et stream d'un
