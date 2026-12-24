@@ -1,8 +1,8 @@
 # Revue : spec 018 — Premiers workflows
 
-Date : 2026-12-24 · Commit relu : `ad66647` (`git diff main...HEAD`) · **Verdict : APPROUVÉ**, sous réserve d'un `check.ps1` complet et vert sur ce commit. Aucun problème bloquant, 1 important, 5 mineurs
+Date : 2026-12-24 · Commit relu : `ad66647` (`git diff main...HEAD`) · **Verdict : APPROUVÉ**. Aucun problème bloquant, 1 important, 5 mineurs
 
-**check.ps1** : **rouge sur `ad66647`** : un échec sur 5 016 tests du backend, `test_purge_happens_without_drive_configuration` (006). Ce n'était pas un test instable, mais un défaut réel et plus ancien que la 018, corrigé par la migration `0015` (Journal, « Après la revue »). Résultat sur le code corrigé : à reporter. Il tournait sur ce même code pendant la revue, qui ne l'a donc pas lancé. Le dernier résultat complet inscrit au Journal (T028) porte sur `2b0e084`, avant les dernières corrections de l'interface : il ne suffit pas pour fusionner.
+**check.ps1** : **rouge sur `ad66647`** : un échec sur 5 016 tests du backend, `test_purge_happens_without_drive_configuration` (006). Ce n'était pas un test instable, mais un défaut réel et plus ancien que la 018, corrigé par la migration `0015` (Journal, « Après la revue »). **Vert sur le code corrigé, `b6b6070`** : backend 2 609 (et 54 sautés), 814 et 1 595 passés, frontend 922 passés. La revue ne l'a pas lancé elle-même.
 
 **Ce que la revue a fait elle-même** :
 
