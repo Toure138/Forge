@@ -474,6 +474,26 @@ def test_claim_drive_mount_oldest_due_first(
     ]
 
 
+def test_claim_drive_mount_takes_one_whatever_the_plan(
+    queue: Queue, pg_worker_autocommit: psycopg.Connection, pg_owner: psycopg.Connection
+) -> None:
+    """Migration 0015: the mount is chosen once. Statistics taken when there was a single mount
+    make PostgreSQL scan the choice again for each mount, and SKIP LOCKED then took another one:
+    several leases for one claim, and an error in the worker."""
+    mounts = {queue.add_mount(queue.acme, sync_requested_at=T0)}
+    pg_owner.execute("ANALYZE drive_mounts")
+    pg_owner.commit()
+    mounts |= {queue.add_mount(queue.globex, sync_requested_at=T0) for _ in range(3)}
+
+    claimed = [
+        pg_worker_autocommit.execute(CLAIM_MOUNT, (T0, DRIVE_LEASE_SECONDS)).fetchall()
+        for _ in mounts
+    ]
+
+    assert [len(rows) for rows in claimed] == [1] * len(mounts)
+    assert {rows[0][0] for rows in claimed} == mounts
+
+
 def test_claim_drive_mount_skips_locked(queue: Queue) -> None:
     """FOR UPDATE SKIP LOCKED: a mount being reserved by an open transaction is skipped at once
     (no waiting); two workers never get the same mount."""

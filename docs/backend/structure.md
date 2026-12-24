@@ -93,7 +93,7 @@ migrations/                Alembic (env.py synchrone, rôle forge_owner) : 0001 
                            app_claim_drive_mount, 0007 rôles des titulaires lus par le worker, 0008 mots exacts, 0009 contexte des
                            vecteurs, 0010 agents configurés, leurs bases, leurs partages et conversations.configured_agent_id,
                            0011 analyses et analysis_documents, 0012 dépenses, 0013 workflows, leurs bases, leurs exécutions et leurs
-                           deux fonctions, 0014 expiration qui saute une exécution impossible à terminer
+                           deux fonctions, 0014 expiration qui saute une exécution impossible à terminer, 0015 un seul dossier Drive par réservation
 tests/
 ├── conftest.py            fixtures pg_owner / pg_app / pg_worker, migrated_db, clean_db, clock, fake_google, world, kb_world,
 │                          member_client(*replies), make_client(*replies) (anonyme), settings_for_tests (TEST_KEYS, les quatre

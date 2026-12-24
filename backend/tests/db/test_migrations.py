@@ -2755,3 +2755,35 @@ def test_0014_downgrade_and_upgrade(
         pg_owner.rollback()
         alembic_command.upgrade(migrated_db, "head")
     assert functions() == latest
+
+
+# --- Fix of spec 006: migration 0015 (one mounted folder per claim) ------------------------------
+
+
+def test_0015_downgrade_and_upgrade(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """0015 replaces the text of one function, both ways: its signature, its settings, its owner
+    and its rights stay, and forge_dispatcher keeps no right on the schema."""
+
+    def claim() -> tuple[str, list[Any]]:
+        source, *rest = pg_owner.execute(
+            "SELECT prosrc, oid::regprocedure::text, prosecdef, proconfig, provolatile::text,"
+            " pg_get_function_result(oid), proowner::regrole::text, proacl::text,"
+            " has_schema_privilege('forge_dispatcher', 'public', 'CREATE')"
+            " FROM pg_proc WHERE proname = 'app_claim_drive_mount'"
+        ).fetchall()[0]
+        pg_owner.rollback()
+        return source, rest
+
+    latest, kept = claim()
+    assert "AS MATERIALIZED" in latest
+    assert (kept[1], kept[5], kept[7]) == (True, "forge_dispatcher", False)
+    try:
+        alembic_command.downgrade(migrated_db, "0014")
+        previous, rest = claim()
+        assert "MATERIALIZED" not in previous and rest == kept
+    finally:
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+    assert claim() == (latest, kept)

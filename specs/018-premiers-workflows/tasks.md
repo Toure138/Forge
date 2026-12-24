@@ -429,7 +429,7 @@ Notes d'implémentation, écarts au plan, gardes vues rouges, avec la date.
   - le workflow est supprimé dans les 6 minutes : l'entrée de la suppression nomme l'exécution, sans sa consommation ;
   - la personne quitte l'organisation ;
   - la personne ne revient jamais.
-  La réserve reste comptée, ce que FR-11 demande. **Piste** : une migration `0015` pour que la tâche d'expiration du worker termine aussi les exécutions mortes. `forge_expiry` devrait lire `lease_expires_at`, `created_at` et `finished_at`.
+  La réserve reste comptée, ce que FR-11 demande. **Piste** : une migration `0016` pour que la tâche d'expiration du worker termine aussi les exécutions mortes. `forge_expiry` devrait lire `lease_expires_at`, `created_at` et `finished_at`.
 - **Admis** : le titre de section d'un passage cité reste dans `workflow_runs.citations`, car il fait partie de l'adresse de la source (004, FR-62). Aucun autre texte de document n'est gardé par une exécution finie.
 - **Simulé** : la coupure du serveur est une fin de flux qui n'écrit rien, pas un processus tué.
 - **Gardes vues rouges** (restaurés : `workflow_runs.py` `fdb912d088ee`, avant le correctif, `workflow_streams.py` `8ae8b33e5327`, `graph.py` `569a907bc2d8`) : nom de l'étape dans l'entrée ; texte d'une exception dans un journal ; réponses gardées après la fin ; ordre d'un document pris pour un accord.
@@ -462,3 +462,10 @@ Notes d'implémentation, écarts au plan, gardes vues rouges, avec la date.
 - **Contrôle des documents** : chaque test nommé dans `plan.md` et `tasks.md` existe, chaque tâche a ses gardes au Journal, chaque critère a son test.
 - **Laissé tel quel** : un tableau de quatre colonnes défile dans son cadre, comme pour l'Analyste.
 - **Non couvert par le parcours** : l'expiration après 24 heures, un document Drive, l'approbation d'un texte (couverts par des tests automatiques) ; le thème sombre ; un vrai modèle.
+
+### Après la revue (2026-12-24)
+
+- **Défaut trouvé par `check.ps1`, plus ancien que la 018** (006, migration `0006`) : `app_claim_drive_mount` pouvait réserver plusieurs dossiers Drive à la fois. Le choix du dossier était une sous-requête dans la jointure de l'`UPDATE`. PostgreSQL peut la relire pour chaque ligne, et `SKIP LOCKED` saute alors le dossier déjà pris pour en prendre un autre. Le worker recevait deux lignes et échouait (`MultipleResultsFound`) ; la transaction était annulée, donc rien n'était perdu, mais la synchronisation pouvait rester bloquée.
+- **Quand** : les statistiques de la table datent d'un moment où il n'y avait qu'un dossier. Une petite installation y serait exposée.
+- **Correctif** : migration `0015`, le choix dans une requête `MATERIALIZED`, faite une seule fois. Même signature, même propriétaire, mêmes droits. Les autres réservations n'ont pas cette forme : `app_claim_ingestion_job` compare à une valeur unique, l'expiration des workflows choisit avant de modifier, et `search_backfill` était déjà protégé.
+- **Tests** : `test_claim_drive_mount_takes_one_whatever_the_plan`, vu rouge trois fois sur trois avant le correctif ; `test_0015_downgrade_and_upgrade`.
