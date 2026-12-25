@@ -14,6 +14,9 @@ interface Props {
   onCancel: () => void
 }
 
+/** No quotation mark alone at the end or at the start of a line; screen readers get plain spaces. */
+const unbroken = (title: string) => title.replace(/(?<=«) | (?=[»?])/g, '\u00a0')
+
 /**
  * The question asked before an action on an agent that cannot be undone. When it closes, the focus
  * goes back to what asked it, unless the caller has already placed it.
@@ -51,7 +54,7 @@ export function ConfirmBox({
       }}
       className="rounded-lg border border-warn bg-page p-4"
     >
-      <p className="font-semibold wrap-anywhere">{title}</p>
+      <p className="font-semibold wrap-anywhere">{unbroken(title)}</p>
       <p id={textId} className="mt-1 mb-3.5 text-sm text-pretty text-muted">
         {children}
       </p>

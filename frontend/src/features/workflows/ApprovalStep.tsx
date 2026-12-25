@@ -72,7 +72,7 @@ export function ApprovalStep({
       </div>
       {approval.message !== '' && (
         // Told apart from the words of Forge: it gives no agreement (spec 020, FR-10).
-        <div role="group" aria-labelledby={messageId} className="rounded-lg bg-page px-4 py-3.5">
+        <div role="group" aria-labelledby={messageId} className="rounded-lg bg-control px-4 py-3.5">
           <p id={messageId} className="mb-1 text-sm text-muted">
             Message de l'auteur du workflow
           </p>

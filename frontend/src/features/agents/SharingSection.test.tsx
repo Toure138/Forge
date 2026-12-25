@@ -129,6 +129,27 @@ describe('SharingSection', () => {
     expect(within(people()).getAllByRole('listitem')).toHaveLength(1)
   })
 
+  it('la réponse d’un changement de portée est près de la portée, jamais sous l’adresse refusée', async () => {
+    show({
+      [SHARE]: apiError(422, 'person_not_eligible'),
+      [`PATCH ${AGENT}`]: json({ ...JURIDIQUE_DETAIL, shared_with_organization: true }),
+    })
+    const everyone = screen.getByRole('checkbox', { name: /Toute l'organisation/ })
+    await add('gina@globex.test')
+    expect(address()).toHaveAccessibleDescription((await screen.findByRole('alert')).textContent)
+
+    await userEvent.click(everyone)
+
+    const said = "Toute l'organisation peut utiliser cet agent, sauf les Invités."
+    const status = await screen.findByRole('status') // the only one
+    expect(status).toHaveTextContent(said)
+    expect(status.compareDocumentPosition(address())).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(everyone).toHaveAccessibleDescription(said)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(address()).toHaveValue('gina@globex.test')
+    expect(address()).not.toHaveAccessibleDescription()
+  })
+
   it('une personne déjà ajoutée est signalée', async () => {
     show({ [SHARE]: apiError(409, 'agent_already_shared') })
     await add('dave@acme.test')

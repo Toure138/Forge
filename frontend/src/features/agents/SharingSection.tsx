@@ -43,7 +43,9 @@ interface Props {
 /** What is asked before it is taken away: the organization, or a person (their id). */
 type Question = { from: 'everyone' } | { from: 'person'; userId: string }
 
+/** What is said of the last change, beside what made it: one answer at a time. */
 interface Feedback {
+  about: 'everyone' | 'people'
   ok: boolean
   text: string
 }
@@ -64,21 +66,21 @@ export function SharingSection({ sharing, calls, words, onChange }: Props) {
   const id = useId()
 
   /** One change at a time; a second click meanwhile is ignored, and keeps the focus where it is. */
-  const run = async (action: () => Promise<string>) => {
+  const run = async (about: Feedback['about'], action: () => Promise<string>) => {
     if (busy) return
     setBusy(true)
     setFeedback(null)
     try {
-      setFeedback({ ok: true, text: await action() })
+      setFeedback({ about, ok: true, text: await action() })
     } catch (error) {
-      setFeedback({ ok: false, text: words.refusal(codeOf(error)) })
+      setFeedback({ about, ok: false, text: words.refusal(codeOf(error)) })
     } finally {
       setBusy(false)
     }
   }
 
   const shareWithEveryone = (shared: boolean) =>
-    run(async () => {
+    run('everyone', async () => {
       onChange(await calls.setEveryone(shared))
       return words.everyone(shared, shares.length > 0)
     })
@@ -87,7 +89,7 @@ export function SharingSection({ sharing, calls, words, onChange }: Props) {
     e.preventDefault()
     const address = email.trim()
     if (address === '') return
-    void run(async () => {
+    void run('people', async () => {
       const share = await calls.add(address)
       onChange({ shares: [...shares, share] })
       setEmail('')
@@ -96,7 +98,7 @@ export function SharingSection({ sharing, calls, words, onChange }: Props) {
   }
 
   const remove = (share: ConfiguredAgentShare) =>
-    run(async () => {
+    run('people', async () => {
       try {
         await calls.remove(share.user_id)
       } catch (error) {
@@ -113,6 +115,19 @@ export function SharingSection({ sharing, calls, words, onChange }: Props) {
     void action
   }
 
+  const answerTo = (about: Feedback['about']) =>
+    feedback?.about === about && (
+      <p
+        id={`${id}-feedback`}
+        role={feedback.ok ? 'status' : 'alert'}
+        className={`mt-2 text-sm text-pretty wrap-anywhere ${feedback.ok ? 'text-muted' : 'text-danger'}`}
+      >
+        {feedback.text}
+      </p>
+    )
+  const describedBy = (about: Feedback['about']) =>
+    feedback?.about === about ? `${id}-feedback` : undefined
+
   return (
     <div className="space-y-6.5">
       <p className="rounded-lg bg-control px-4 py-3.5">
@@ -123,6 +138,7 @@ export function SharingSection({ sharing, calls, words, onChange }: Props) {
           <input
             type="checkbox"
             checked={withEveryone}
+            aria-describedby={describedBy('everyone')}
             onChange={(e) => {
               if (withEveryone && words.warning) setQuestion({ from: 'everyone' })
               else void shareWithEveryone(e.target.checked)
@@ -134,6 +150,7 @@ export function SharingSection({ sharing, calls, words, onChange }: Props) {
             <span className="block text-sm text-muted">{words.guests}</span>
           </span>
         </label>
+        {answerTo('everyone')}
         {question?.from === 'everyone' && (
           <ConfirmBox
             title="Ne plus partager avec toute l'organisation ?"
@@ -163,7 +180,7 @@ export function SharingSection({ sharing, calls, words, onChange }: Props) {
             maxLength={320}
             placeholder="Son adresse email"
             value={email}
-            aria-describedby={feedback === null ? undefined : `${id}-feedback`}
+            aria-describedby={describedBy('people')}
             onChange={(e) => {
               setEmail(e.target.value)
               setFeedback(null)
@@ -174,15 +191,7 @@ export function SharingSection({ sharing, calls, words, onChange }: Props) {
             Ajouter
           </button>
         </div>
-        {feedback !== null && (
-          <p
-            id={`${id}-feedback`}
-            role={feedback.ok ? 'status' : 'alert'}
-            className={`mt-2 text-sm text-pretty wrap-anywhere ${feedback.ok ? 'text-muted' : 'text-danger'}`}
-          >
-            {feedback.text}
-          </p>
-        )}
+        {answerTo('people')}
       </form>
       {shares.length === 0 ? (
         <p className="text-muted">Aucune personne ajoutée.</p>

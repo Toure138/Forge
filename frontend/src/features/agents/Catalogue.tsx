@@ -40,19 +40,22 @@ export function AgentRow({
   action,
 }: RowProps) {
   return (
-    // On a phone, the action goes under: beside, it would leave no room for the name.
+    // On a phone, the action goes under: beside, it would leave no room for the name. In a narrow
+    // list, phone or not, the name has the whole width; the tag and the side go where there is room.
     <li
-      className={`flex items-center gap-x-2 gap-y-1.5 max-split:flex-wrap ${action ? 'max-split:pb-2.5' : ''}`}
+      className={`@container flex items-center gap-x-2 gap-y-1.5 max-split:flex-wrap ${action ? 'max-split:pb-2.5' : ''}`}
     >
       <button
         type="button"
         aria-current={current}
         onClick={onOpen}
-        className="flex min-h-17 min-w-0 flex-1 max-split:basis-full cursor-pointer items-center justify-between gap-5 rounded-lg px-3.5 py-2.5 text-left hover:bg-control/50 aria-[current=true]:bg-control"
+        className="flex min-h-17 min-w-0 flex-1 max-split:basis-full cursor-pointer items-center justify-between gap-5 rounded-lg px-3.5 py-2.5 text-left hover:bg-control/50 aria-[current=true]:bg-control @max-md:flex-wrap @max-md:content-center @max-md:items-baseline @max-md:justify-start @max-md:gap-x-3 @max-md:gap-y-0.5"
       >
-        <span className="min-w-0">
-          <span className="flex items-center gap-2.5">
-            <span className="truncate text-[1.0625rem] font-semibold">{name}</span>{' '}
+        <span className="min-w-0 @max-md:contents">
+          <span className="flex items-center gap-x-2.5 @max-md:basis-full @max-md:flex-wrap">
+            <span className="text-[1.0625rem] font-semibold @max-md:line-clamp-2 @max-md:wrap-anywhere @md:truncate">
+              {name}
+            </span>{' '}
             {tag !== undefined && (
               <span className="shrink-0 rounded border border-line px-1.5 text-[0.8125rem] text-muted">
                 {tag}
@@ -60,14 +63,16 @@ export function AgentRow({
             )}
           </span>{' '}
           <span
-            className={`block text-[0.9375rem] ${warn === 'detail' ? 'text-pretty text-warn' : 'truncate text-muted'}`}
+            className={`block min-w-0 text-[0.9375rem] ${warn === 'detail' ? 'text-pretty text-warn' : 'truncate text-muted'}`}
           >
             {detail}
           </span>
         </span>{' '}
-        <span className={`shrink-0 text-sm ${warn === 'side' ? 'text-warn' : 'text-muted'}`}>
-          {side}
-        </span>
+        {side !== '' && (
+          <span className={`shrink-0 text-sm ${warn === 'side' ? 'text-warn' : 'text-muted'}`}>
+            {side}
+          </span>
+        )}
       </button>
       {action}
     </li>
