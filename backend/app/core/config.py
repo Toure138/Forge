@@ -178,7 +178,7 @@ class Settings(BaseSettings):
     drive_sync_spread_minutes: int = Field(default=60, gt=0)
     drive_manual_sync_min_interval_seconds: int = Field(default=900, gt=0)  # FR-26
     # Live access checks (FR-40, FR-41, Q5): cache, files checked and time budget per question.
-    drive_access_cache_seconds: int = Field(default=300, gt=0)
+    drive_access_cache_seconds: int = Field(default=300, gt=0, le=300)
     drive_max_checks_per_question: int = Field(default=20, gt=0)
     drive_check_budget_seconds: float = Field(default=3, gt=0)
     # Volume limits (FR-30, Q8); the size and pages of a file are those of an upload.

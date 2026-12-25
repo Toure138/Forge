@@ -714,7 +714,7 @@ Objectif : écrire, **sans les lancer**, le test `models` d'AC-33 et le test `li
   - Fichiers : `ev/test_committed_reports.py`, `ev/reports/<campagne>/summary.{json,md}` (produits), Journal (mémoire, durées, résultats).
   - Fin : tests verts ; `check.ps1` vert ; commit demandé à l'utilisateur.
 
-- [ ] **T076** `backend` — Test réel avec le vrai Google (AC-74) — **exige l'accord de l'utilisateur et des actions de l'utilisateur dans la console Google** — dernière tâche
+- [x] **T076** `backend` — *Close sans être lancée, par décision de l'utilisateur du 2026-12-25 (Journal) ; AC-74 non prouvé.* Test réel avec le vrai Google (AC-74) — **exige l'accord de l'utilisateur et des actions de l'utilisateur dans la console Google** — dernière tâche
   - Sous-agent : orchestrateur, **avec l'utilisateur** · Dépend de : T075 · Couvre : AC-74 ; FR-2, FR-69 ; U1 à U10, R3, R6 du plan ; Q2, Q3, Q4 du plan
   - Prérequis faits par l'utilisateur (aucun par Claude) : API Drive activée ; scope `drive.readonly` ajouté à l'écran de consentement, statut « Testing », aucune demande de vérification ; utilisateurs de test déclarés ; adresses de redirection `http://localhost:5173/api/drive/callback` et `http://localhost:8765/callback` ajoutées ; absence de facturation vérifiée (U8) ; **deux comptes Gmail de test créés par l'utilisateur**, dossier fictif (document natif, PDF du corpus de test, feuille de calcul de deux feuilles, présentation), un fichier partagé avec B et un autre non ; `.env` posé par l'utilisateur (`DRIVE_TOKEN_ENCRYPTION_KEY`, `DRIVE_OAUTH_REDIRECT_URI`, `LIVE_DRIVE_*`).
   - Exécution : **après l'accord explicite de l'utilisateur pour ce lancement**, `$env:RUN_LIVE=1; $env:RUN_MODELS=1; uv run pytest -m live -s tests/live/test_drive_live.py` ; l'utilisateur fait les consentements et les gestes dans Drive demandés par le test. Sans ces comptes ou sans cet accord, le test ne se lance pas.
@@ -723,6 +723,20 @@ Objectif : écrire, **sans les lancer**, le test `models` d'AC-33 et le test `li
   - Fin : test live vert ; `check.ps1` vert ; commit demandé à l'utilisateur. Exigé pour passer en `done` (Q10 de la spec).
 
 ---
+
+## Phase 15 : Corrections de la revue du 2026-12-25
+
+- [x] **T077** `backend` — Accès retiré chez Google : vu dès la question suivante (I1 de `review.md`, exigé pour clore).
+  - Un 401 pendant une vérification en direct : oublier le jeton en mémoire, le renouveler **une** fois, reposer la question. Si Google refuse le renouvellement : connexion « à renouveler », avis dès cette question, documents exclus. Même règle pour tous les lecteurs (`SearchAccess`, `DocumentAccess`, `FileAccess`), dans le budget de temps existant.
+  - Test : **un même client**, une question réussie, l'accès retiré, le cache expiré, puis une seconde question ; vu rouge d'abord. Un simple retard du jeton (renouvellement accepté) ne coûte rien à la personne.
+  - Couvre : AC-7 ; FR-8, FR-43.
+- [x] **T078** `backend` — Un quota ou un réglage de Google n'est pas une perte d'accès (I2).
+  - Un 403 n'est un refus d'accès que pour une liste fermée de raisons ; toute autre raison est une panne : journalisée sans texte, retardée, jamais une suspension ni un refus gardé en cache. **Le passage reste exclu dans tous les cas.** Le faux Drive connaît ces réponses.
+  - Couvre : AC-26 ; FR-28.
+- [x] **T079** `backend` — Petits défauts liés aux droits : M1 (cinq minutes au plus, plafond du réglage compris) et M6 (six fichiers dans `SECURITY`).
+- M2, M3, M4 et M5 : **non corrigés**, à reprendre **avant tout usage avec de vrais documents**. M2 (la pagination de la liste laisse compter les fichiers cachés, jamais lire leur nom) change le contrat de l'API. L'utilisateur a accepté le 2026-12-25 de clore la 006 ainsi ; Drive reste réservé aux comptes de test et aux fichiers fictifs.
+- R1 et R2, trouvés par la relecture des corrections : **non corrigés**, même échéance. R1 : l'Analyste, les workflows, la citation et le lien ne testent pas le jeton quand aucun fichier n'est à vérifier ; l'état de « Mon Drive » peut alors dire qu'au moins un l'était. R2 : un 403 d'une raison imprévue peut retarder longtemps tout un branchement, sans fuite. Détail dans `review.md`.
+- AC-74, à la même échéance : y relever les vraies raisons des 403, et essayer un fichier dont on voit la fiche sans pouvoir l'ouvrir.
 
 ## Chemin critique
 
@@ -1190,3 +1204,34 @@ Les campagnes de niveaux 2 et 3 jouent maintenant le monde Drive, servi par le f
 - Version 2 du jeu publiée par l'utilisateur le 2026-12-17 (commit `3aba514`).
 - **Campagne de niveau 2 (AC-70)**, code de l'utilisateur `eb076246`, le 2026-12-18 : réussie en 399 s (420 s avec le démarrage). Résumé `backend/tests/evaluations/reports/20261218-0039-n2-eb076246/`. Fuite : 223 couples vérifiés, dont les 96 de la matrice Drive entière (dix situations), **aucun témoin trouvé** ; injections : 23 contrôles structurels, aucun échec ; aucune connexion sortante ; recherche reproductible ; mesures de recherche identiques à la référence (recall@k passage 47/49, extraction 54/54). Mémoire : 4,9 Gio au départ de la phase A. Trois départs refusés avant par la garde de mémoire, sans rien lire : l'environnement de développement de l'utilisateur (`dev.ps1`, dont le service d'embeddings) tournait ; arrêté avec son accord, ainsi que Pylance. Test ajouté : `ev/test_committed_reports.py::test_level2_drive_leak_campaign_found_no_witness`.
 - **T075 terminée** : `.\scripts\check.ps1` vert après la campagne (2026-12-18 : 3 489 passed, 41 skipped ; vitest 504).
+
+### 2026-12-25 — T076 close sans essai réel
+
+- **Décision de l'utilisateur** : clore la 006 sans l'essai avec le vrai Google. Q10, FR-69 et AC-74 le disent maintenant.
+- **Non prouvé** : tout ce qui dépend du vrai Google, dont AC-74 et les faits U1 à U10 du plan. Le même scénario passe avec le faux Google (`tests/test_drive_live_scenario.py`).
+- **Avant tout usage avec de vrais fichiers** : passer ce test, sur deux comptes de test. L'avertissement du `README.md` reste. L'ADR-0007 reste « proposé » tant que l'utilisateur ne l'a pas accepté.
+
+### 2026-12-25 — Phase 15 (T077, T078, et M1 et M6 de T079)
+
+- **T077** : `ReaderToken` (`services/drive_access.py`) porte le jeton d'une question. Un 401 le fait renouveler une seule fois, même si plusieurs vérifications le reçoivent ensemble ; la question est reposée, dans les 3 s existantes, et le fichier ne compte qu'une fois parmi les 20. Renouvellement refusé : connexion « à renouveler », aucun fichier Drive (réponses gardées en cache comprises), avis dès cette question. Google muet ou en panne : tout est exclu, avis « injoignable », la connexion reste.
+- **Avis sans oracle** : sans précaution, l'avis n'aurait paru que si un fichier était à vérifier. Une question ou une liste qui n'a rien demandé à Google demande donc si le jeton est accepté (`files.get("root")`, une fois, sans identifiant de fichier). Coût : un appel de plus à Google quand tout est en cache.
+- **Flux** : l'avis `drive_excluded` peut maintenant suivre la recherche au lieu de la précéder. L'interface l'accepte déjà à tout moment.
+- **T078** : perte d'accès seulement pour `insufficientFilePermissions`, `appNotAuthorizedToFile` et `insufficientPermissions`. Tout autre 403, sans raison lisible compris, est une panne : fichier exclu, rien en cache, synchronisation retardée, jamais suspendue. Téléchargement et export : un 403 reste l'affaire de ce fichier (« export impossible »), sauf quota et réglage (`accessNotConfigured`, `domainPolicy`).
+- **T079** : M1, chaque réponse est datée du départ de sa question, et `DRIVE_ACCESS_CACHE_SECONDS` va de 1 à 300 ; M6, six fichiers ajoutés à `SECURITY`. **M2 non faite** : cacher le nombre de fichiers écartés demande un curseur opaque et des pages complétées jusqu'à la limite, donc un nouveau contrat et un changement de l'interface.
+- **Attentes changées** : `test_classify_access` (401 : `token_refused` ; 403 sans raison : `error`) ; `test_notice[aucune]` et l'aide `checks_of` (question sur le jeton seul) ; le cas « refus » de `DOUBTS` a une raison franche.
+- **Gardes vues rouges**, puis fichiers rétablis (sha256 vérifiés) : renouvellement retiré, 10 échecs (`drive_access.py`, `ef6504600e820799`, puis `d4b35ad96cbfd677` : une ligne de commentaire coupée) ; « tout 403 = refus », 17 échecs (`client.py`, `cb26c0fa029e248f`).
+- **Non prouvé** : les raisons réelles de Google (aucun appel réel).
+
+### 2026-12-25 — Vérification complète rouge, tests corrigés
+
+- **`check.ps1` complet sur `9855c19` : rouge**, 10 tests sur le serveur ; interface verte (1 523). Cause unique : ces tests ignoraient T077, c'est-à-dire la question `files.get("root")` sur le jeton seul et la propriété `LiveChecks.allowed`. Aucun défaut du produit trouvé ; relu par le relecteur.
+- **Sept campagnes de fuite** (`evaluations/drive_leak.py`) : le contrôle de ce que Google reçoit accepte cette question, avec ces deux paramètres exacts, et rien d'autre. Compte, corps, opération, témoins et texte de la question restent contrôlés.
+- **Test ajouté** : `services/test_drive_client.py::test_leak_check_accepts_the_question_on_the_token_and_nothing_near`. Ce contrôle n'avait aucun test propre.
+- **Assertion durcie** : dans `test_drive_leak_campaign_finds_nothing`, « Google a été interrogé » demande maintenant une question sur un fichier.
+- **Autres attentes** : les deux pannes simulées de `test_drive_live_scenario.py` faussent aussi `allowed`, que le code lit ; `test_rag_and_search_usage_count_drive_checks` attend les 100 ms de la question sur le jeton, avec toujours zéro fichier demandé.
+
+### 2026-12-25 — Vérification complète verte, spec close
+
+- **`check.ps1` complet sur `6236262` : vert.** Serveur : 5 405 tests réussis (948, 3 016 et 1 441), 55 ignorés, aucun échec. Interface : 1 523 réussis. Ruff, mypy, lint et types verts.
+- **Spec close** (`done`) avec l'accord de l'utilisateur, sans l'essai réel et avec les défauts M2 à M5, R1 et R2 reportés.
+- **À reprendre avant tout usage avec de vrais documents** : ces six défauts, puis AC-74.

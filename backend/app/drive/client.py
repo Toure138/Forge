@@ -11,14 +11,18 @@ accepts.
 
 Answers are untrusted: a body that is not the expected JSON, or that lacks a field, is the
 category `unexpected`. Failures of Google are closed categories (`DriveErrorCategory`): `quota`
-(429, 403 `rateLimitExceeded` / `userRateLimitExceeded`), `unavailable` (5xx), `timeout`,
-`network` (a refused host included), `denied` (401, 403), `not_found` (404), `unexpected`
-(anything else). They are logged on `forge.drive` (`google_error`: operation, category, HTTP
-status) without any identifier of a file, token or text of the answer.
+(429, 403 of `_QUOTA_REASONS`), `unavailable` (5xx, any other 403 that is not a refusal: a setting
+of Google or of an administrator, an unknown reason, none), `timeout`, `network` (a refused host
+included), `denied` (401, 403 of `_NO_ACCESS_REASONS`), `not_found` (404), `unexpected` (anything
+else). A 403 is thus a loss of access only for a closed list of reasons (T078): anything else
+leaves the file out of an answer, but deletes, suspends and remembers nothing. They are logged on
+`forge.drive` (`google_error`: operation, category, HTTP status) without any identifier of a file,
+token or text of the answer.
 
 `classify_access` is the live check's rule (P12): only a frank yes (200, the same `id`,
-`trashed` false) allows; 403, 404 and the trash deny; everything else is an error, which
-excludes too. Nothing but `allowed` ever keeps a passage.
+`trashed` false) allows; 403, 404 and the trash deny; 401 says nothing of the file but that the
+token no longer works (`token_refused`: the caller renews it once); everything else is an error.
+Nothing but `allowed` ever keeps a passage.
 """
 
 import logging
@@ -60,11 +64,27 @@ SHARED_DRIVE_PAGE_SIZE: Final = 100  # the maximum of `drives.list`
 # The folder picker: pages read for one list, whatever Google answers (a page may be short).
 MAX_PICKER_PAGES: Final = 10
 _REQUIRED_FILE_KEYS: Final = ("id", "name", "mimeType")
-_RATE_LIMIT_REASONS: Final = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
+# The reasons of a 403 (T078). A quota of the application, of the person or of a day.
+_QUOTA_REASONS: Final = frozenset(
+    {
+        "rateLimitExceeded",
+        "userRateLimitExceeded",
+        "dailyLimitExceeded",
+        "dailyLimitExceededUnreg",
+        "quotaExceeded",
+        "sharingRateLimitExceeded",
+    }
+)
+# This person may not open this file: the only reasons of a loss of access.
+_NO_ACCESS_REASONS: Final = frozenset(
+    {"insufficientFilePermissions", "appNotAuthorizedToFile", "insufficientPermissions"}
+)
+# The Drive API is switched off for everybody: never the matter of one content.
+_SETTING_REASONS: Final = frozenset({"accessNotConfigured", "domainPolicy"})
 _DRIVE_ID: Final = re.compile(DRIVE_ID_PATTERN)
 _LOGGED_CATEGORIES: Final = frozenset({"quota", "unavailable", "timeout", "network", "unexpected"})
 
-AccessDecision = Literal["allowed", "denied", "error", "reconnect_required"]
+AccessDecision = Literal["allowed", "denied", "error", "token_refused"]
 
 
 class InvalidDriveId(ValueError):
@@ -142,23 +162,33 @@ def _error_reason(payload: Any) -> str | None:
     return None
 
 
-def categorize(status: int, payload: Any = None) -> DriveErrorCategory:
-    """The closed category of a non-200 answer of Google."""
-    if status == 429 or (status == 403 and _error_reason(payload) in _RATE_LIMIT_REASONS):
+def categorize(status: int, payload: Any = None, *, content: bool = False) -> DriveErrorCategory:
+    """The closed category of a non-200 answer of Google. `content`: the answer to a download or an
+    export, which Google also refuses for the file itself (too large, not exportable, download
+    forbidden by its owner) with many reasons: a refusal, but for a quota or a setting."""
+    if status == 429:
         return "quota"
+    if status == 403:
+        reason = _error_reason(payload)
+        if reason in _QUOTA_REASONS:
+            return "quota"
+        if reason in _NO_ACCESS_REASONS or (content and reason not in _SETTING_REASONS):
+            return "denied"
+        return "unavailable"
     if 500 <= status <= 599:
         return "unavailable"
     if status == 404:
         return "not_found"
-    if status in (401, 403):
+    if status == 401:
         return "denied"
     return "unexpected"
 
 
 def classify_access(file_id: str, status: int, payload: Any) -> AccessDecision:
     """The live check of one file (P12, pure): `allowed` only for 200 with the same `id` and
-    `trashed` false; `denied` for 403 (other than a rate limit), 404 and the trash; `error`
-    for anything else (other status, unexpected JSON, missing or ill-typed field)."""
+    `trashed` false; `denied` for a frank refusal (403 of the closed list), 404 and the trash;
+    `token_refused` for 401; `error` for anything else (other status, unexpected JSON, missing or
+    ill-typed field)."""
     if status == 200:
         if not isinstance(payload, Mapping):
             return "error"
@@ -166,14 +196,16 @@ def classify_access(file_id: str, status: int, payload: Any) -> AccessDecision:
         if payload.get("id") != file_id or not isinstance(trashed, bool):
             return "error"
         return "denied" if trashed else "allowed"
+    if status == 401:
+        return "token_refused"
     if status == 404 or (status == 403 and categorize(status, payload) == "denied"):
         return "denied"
     return "error"
 
 
 def is_refusal(error: DriveError) -> bool:
-    """Whether Google answered that this person cannot see the file (404, or 403 other than a rate
-    limit), as opposed to a failure."""
+    """Whether Google answered that this person cannot see the file (404, or 403 of the closed
+    list; for a content, that Google does not give it), as opposed to a failure."""
     return error.category == "not_found" or (
         error.category == "denied" and error.http_status == 403
     )
@@ -202,6 +234,7 @@ class DriveClient:
         mount_id: UUID | None = None,
     ) -> None:
         self._http = http
+        self.access_token = access_token  # to drop this very token if Drive refuses it
         self._headers = {"Authorization": f"Bearer {access_token}"}
         self._timeout = httpx.Timeout(timeout)
         self._organization_id = organization_id
@@ -300,6 +333,15 @@ class DriveClient:
             category = categorize(status, payload) if status != 200 else "unexpected"
             self._fail("files.get", category, status)
         return decision
+
+    async def check_token(self) -> AccessDecision:
+        """Whether Drive still accepts this token, asked on the caller's own « My Drive »: nothing
+        of any file. Never raises for Google's answer."""
+        try:
+            await self.get_file(MY_DRIVE_ROOT, fields="id")
+        except DriveError as error:
+            return "token_refused" if error.http_status == 401 else "error"
+        return "allowed"
 
     async def list_children(
         self,
@@ -431,7 +473,7 @@ class DriveClient:
                     await response.aread()
                     payload = _json(response)
                     status = response.status_code
-                    category = categorize(status, payload)
+                    category = categorize(status, payload, content=True)
                     refused = operation == "files.export" and category in (
                         "denied",
                         "not_found",

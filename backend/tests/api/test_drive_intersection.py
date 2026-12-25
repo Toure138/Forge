@@ -23,6 +23,7 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from app.agents.rag.citations import short_id
+from app.drive.client import MY_DRIVE_ROOT
 from app.ingestion.drive_mirror import copied_shares
 from app.services import search as search_service
 from tests.api.test_conversations import sse_events
@@ -38,6 +39,7 @@ from tests.db.conftest import set_context
 from tests.factories import KnowledgeBase, Mount, Person, SeededFile, World
 from tests.fakes.drive import DriveItem, FakeDrive
 from tests.fakes.embedder import FakeEmbedder
+from tests.fakes.google import FakeGoogle
 from tests.fakes.models import FakeModels
 from tests.services.test_search import unit
 
@@ -153,7 +155,12 @@ def found(response: httpx.Response) -> list[str]:
 
 
 def checks_of(fake_drive: FakeDrive) -> list[tuple[str | None, str | None]]:
-    return [(r.account, r.file_id) for r in fake_drive.requests if r.operation == "files.get"]
+    """The live checks of files: without the question asked about the token alone (T077)."""
+    return [
+        (r.account, r.file_id)
+        for r in fake_drive.requests
+        if r.operation == "files.get" and r.file_id != MY_DRIVE_ROOT
+    ]
 
 
 def cite(indexed: Indexed, *items: DriveItem) -> str:
@@ -422,7 +429,13 @@ def test_drive_access_without_base_membership_gives_nothing(
 
 
 DOUBTS: dict[str, Any] = {
-    "refus": lambda d, f: d.fail("server_error", operation="files.get", file_id=f, status=403),
+    "refus": lambda d, f: d.fail(
+        "refused", operation="files.get", file_id=f, reason="insufficientFilePermissions"
+    ),
+    "reglage": lambda d, f: d.fail(
+        "refused", operation="files.get", file_id=f, reason="accessNotConfigured"
+    ),
+    "sans_raison": lambda d, f: d.fail("refused", operation="files.get", file_id=f),
     "introuvable": lambda d, f: d.delete(f),
     "corbeille": lambda d, f: d.trash(f),
     "erreur": lambda d, f: d.fail("server_error", operation="files.get", file_id=f),
@@ -498,6 +511,103 @@ def test_access_cache_is_per_person_and_five_minutes(
     _, models = ask(world, reader)
     assert (reader.email, badges.id) in checks_of(fake_drive)
     assert given(models, indexed, badges)
+
+
+def drive_answer(client: TestClient, world: World, path: str) -> tuple[str, list[Any]]:
+    """The answer to `QUESTION` on « Contrats », as text, and the Drive notices it shows."""
+    if path == "recherche":
+        body = {"query": QUESTION, "knowledge_base_ids": [str(world.contrats.id)]}
+        response = client.post("/api/knowledge-bases/search", json=body)
+        assert response.status_code == 200, response.text
+        return response.text, [response.json()["drive_notice"]]
+    response = rag(client, mode=path, kb_id=world.contrats.id)
+    assert response.status_code == 200, response.text
+    if path == "invoke":
+        return response.text, [response.json()["rag"]["drive_notice"]]
+    events = sse_events(response.text)
+    names = [name for name, _ in events]
+    notices = [data["reason"] for name, data in events if name == "notice"]
+    assert names[-2:] == ["final", "done"]
+    return response.text, notices or [None]
+
+
+@pytest.mark.parametrize("readable", [True, False], ids=["fichier_lisible", "rien_pour_elle"])
+@pytest.mark.parametrize("path", ["invoke", "stream", "recherche"])
+def test_access_withdrawn_at_google_is_seen_at_the_next_question(
+    drive_world: World,
+    fake_drive: FakeDrive,
+    fake_google: FakeGoogle,
+    path: str,
+    readable: bool,
+) -> None:
+    """AC-7, FR-8, FR-43 (T077): the same application, which holds Eve's access token: one question,
+    then she withdraws the access in her Google account. Her next question has no Drive passage,
+    says once to renew the connection, and leaves it « to be renewed »; Google is then asked
+    nothing more. FR-42: all the same when no file of the base is for her."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    contract = world.drive.framework_contract
+    item = contract if readable else world.drive.amendment
+    indexed = index_drive(world, [(item, f"Montant ZORGLUB selon {item.name}")])
+    models = FakeModels(default=lambda messages: cite(indexed, item))
+    eve = world.client_as(world.eve, world.acme, models=models)
+    before, notices = drive_answer(eve, world, path)
+    assert (indexed.texts[item.id] in before) is readable
+    assert notices == [None]
+
+    fake_google.revoke_grants_of(world.google_account(world.eve))
+    world.clock.advance(minutes=5, seconds=1)
+    fake_drive.clear_requests()
+    after, notices = drive_answer(eve, world, path)
+
+    assert indexed.texts[item.id] not in after
+    assert notices == ["drive_reconnect_required"]
+    assert len(fake_drive.requests) == 1
+    assert eve.get("/api/drive/connection").json()["state"] == "reconnect_required"
+    _, again = drive_answer(eve, world, path)
+    assert again == ["drive_reconnect_required"] and len(fake_drive.requests) == 1
+
+
+@pytest.mark.parametrize("readable", [True, False], ids=["fichier_lisible", "rien_pour_elle"])
+def test_withdrawal_is_seen_the_same_within_the_cache(
+    drive_world: World, fake_google: FakeGoogle, readable: bool
+) -> None:
+    """FR-42 (T077): one minute after a question, whether an answer of Google is still in the cache
+    changes nothing to what she is told: the notice never says that a file was to be checked."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    item = world.drive.framework_contract if readable else world.drive.amendment
+    index_drive(world, [(item, "Montant ZORGLUB")])
+    eve = world.client_as(world.eve, world.acme)
+    drive_answer(eve, world, "recherche")
+
+    fake_google.revoke_grants_of(world.google_account(world.eve))
+    world.clock.advance(minutes=1)
+
+    text, notices = drive_answer(eve, world, "recherche")
+    assert "ZORGLUB" not in text and notices == ["drive_reconnect_required"]
+
+
+def test_late_access_token_costs_nothing(
+    drive_world: World, fake_drive: FakeDrive, fake_google: FakeGoogle
+) -> None:
+    """T077: Google refuses the access token before its time but accepts to renew it: Eve has her
+    passages and no notice, and her connection stays as it is."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    indexed = spec_files(world, amendment_first=False)
+    contract = world.drive.framework_contract
+    models = FakeModels(default=lambda messages: cite(indexed, contract))
+    eve = world.client_as(world.eve, world.acme, models=models)
+    drive_answer(eve, world, "invoke")
+
+    fake_google.forget_access_tokens()
+    world.clock.advance(minutes=5, seconds=1)
+    text, notices = drive_answer(eve, world, "invoke")
+
+    assert notices == [None]
+    assert str(indexed.documents[contract.id]) in text
+    assert eve.get("/api/drive/connection").json()["state"] == "connected"
 
 
 @pytest.mark.parametrize("event", ["retrait_base", "deconnexion"])
