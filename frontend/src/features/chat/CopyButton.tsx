@@ -1,8 +1,15 @@
 import { useState } from 'react'
 import { BUTTON } from '../agents/styles'
 
-/** Copies `text`, as it is. */
-export function CopyButton({ text, label = 'Copier' }: { text: string; label?: string }) {
+interface Props {
+  /** Copied as it is. */
+  text: string
+  label?: string
+  /** Heard after the label, when several texts can be copied: « le code SQL ». */
+  subject?: string
+}
+
+export function CopyButton({ text, label = 'Copier', subject }: Props) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
 
   const copy = async () => {
@@ -18,8 +25,10 @@ export function CopyButton({ text, label = 'Copier' }: { text: string; label?: s
 
   return (
     <div className="flex flex-wrap items-center gap-y-1">
-      <button type="button" onClick={() => void copy()} className={BUTTON}>
-        {label}
+      <button type="button" onClick={() => void copy()} className={`${BUTTON} relative`}>
+        <span>
+          {label} {subject !== undefined && <span className="sr-only">{subject}</span>}
+        </span>
       </button>
       {state === 'failed' ? (
         <p role="alert" className="pl-3 text-sm text-danger">
