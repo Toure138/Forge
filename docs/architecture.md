@@ -502,6 +502,10 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Workflows créés par chacun : suite de 2 à 6 étapes choisies parmi des blocs, avec coût maximal affiché avant le lancement ([ADR-0013](adr/0013-workflows-assembles-par-blocs.md)) | D12 | 018 | **fait (018)** |
 | Partage et gestion des workflows (portées, administrateurs, départ du propriétaire) | D12 | 020 | **codé (020)** : revue à faire |
 | Modèles de workflows prêts à copier | D12 | 019 | à faire, juste après la 020 |
+| Décrire son besoin et recevoir un workflow prérempli | D12 | 021 | à faire, juste après la 019 |
+| Envoyer un résultat vers Google Docs ou Sheets, avec accord à chaque envoi | D12, D13 | 022 | à faire, juste après la 021 |
+| Lire Gmail et l'Agenda de la personne qui lance, en lecture seule | D4, D13 | 023 | à faire, juste après la 022 |
+| Serveurs MCP d'une liste approuvée par un administrateur | D12, D13 | 024 | à faire, juste après la 023 |
 | Historique des conversations, lisible par leur seul auteur | D12 | 014 | à faire |
 | Versions d'agents : brouillon et publication, duplication, questions suggérées | D12 | 015 | à faire |
 | Refonte de l'interface : style commun, page du document autour du passage cité | — | 016 | à faire |
