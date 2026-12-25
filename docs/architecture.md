@@ -505,7 +505,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Workflows créés par chacun : suite de 2 à 6 étapes choisies parmi des blocs, avec coût maximal affiché avant le lancement ([ADR-0013](adr/0013-workflows-assembles-par-blocs.md)) | D12 | 018 | **fait (018)** |
 | Partage et gestion des workflows (portées, administrateurs, départ du propriétaire) | D12 | 020 | **fait (020)** |
 | Modèles de workflows prêts à copier | D12 | 019 | **fait (019)** ; qualité des textes avec un vrai modèle non mesurée |
-| Réponses bien affichées : mise en forme, liens, code, tableaux, formules, bouton « Arrêter » | D13 | 025 | **codé (025)** : vérification complète et revue à faire |
+| Réponses bien affichées : mise en forme, liens, code, tableaux, formules, bouton « Arrêter » | D13 | 025 | **fait (025)** |
 | Réponses en blocs typés, sources plus riches, état des étapes | D9, D13 | 026 | à faire, juste après la 025 |
 | Graphiques et schémas à partir de données validées | D13 | 027 | à faire, juste après la 026 |
 | Décrire son besoin et recevoir un workflow prérempli | D12 | 021 | à faire, juste après la 027 |

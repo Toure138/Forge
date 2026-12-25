@@ -1,23 +1,45 @@
 # Revue : spec 025 — Réponses bien affichées
 
-Date : 2026-12-25 · Code relu : `origin/main` → `e292e1f` · **Verdict : CHANGEMENTS REQUIS**
+Date : 2026-12-25 · Code relu : `origin/main` → `996dbd8` · **Verdict : APPROUVÉ, sous réserve d'un `check.ps1` complet et vert sur le code final**
 
-Aucun problème bloquant. 3 problèmes majeurs, 3 mineurs. Aucune fuite, aucune exécution de code et aucune requête cachée n'a été trouvée. Les trois problèmes majeurs viennent des formules.
+Deux passages. Le premier (`e292e1f`) demandait des changements : 3 problèmes majeurs, 3 mineurs. Les corrections (`996dbd8`) tiennent. Il reste 0 bloquant, 0 majeur et 3 mineurs, dont aucun n'empêche la fusion.
 
-**`check.ps1`** : le premier passage complet était rouge (Journal, T025). Un second tournait sur `e292e1f` pendant cette revue ; son résultat n'est pas connu ici. Après les corrections, il en faut de toute façon un nouveau, complet et vert.
+**`check.ps1`** : un passage complet tournait sur `996dbd8` pendant cette relecture. Son résultat n'est pas connu ici.
 
 ## Ce qui a été vérifié, et comment
 
-- **Par exécution** : trois sondes écrites hors du dépôt, avec les vrais composants, dans jsdom. PC chargé : les durées sont des ordres de grandeur.
-- **Par lecture seule** : le code du serveur et de l'interface, le contrat, les documents changés, et les tests cités plus bas. Aucun fichier de tests du dépôt n'a été relancé pendant la revue.
+- **Premier passage** : lecture de tout le code, du contrat, des documents et des tests cités ; trois sondes hors du dépôt.
+- **Second passage** : lecture des corrections ; un tirage au hasard sur les fonctions du serveur et deux sondes de l'interface, hors du dépôt, sans base de données ni réseau.
+- Les durées viennent d'un PC chargé, dans jsdom : ce sont des ordres de grandeur.
 
 **Non vérifié** :
 
-- le résultat du `check.ps1` en cours ;
-- les gardes « vues rouges » : seul le Journal le dit ;
-- le parcours dans Chrome, les contrastes, Excel et les mesures de vitesse : Journal seulement ;
-- un lecteur d'écran réel, un vrai modèle ;
-- le blocage de la page par les formules dans un vrai navigateur : mesuré dans jsdom.
+- le résultat du `check.ps1` ; aucun fichier de tests du dépôt n'a été relancé pendant la revue ;
+- les tests et gardes « vus rouges » : seul le Journal le dit ;
+- le parcours dans Chrome, les contrastes, Excel et les mesures de vitesse : Journal seulement, et avant les corrections ;
+- un lecteur d'écran réel, un vrai modèle.
+
+## Premier passage : problèmes et suites
+
+| N° | Gravité | Problème | Suite |
+|---|---|---|---|
+| 1 | Majeur | Formule sur plusieurs lignes dans une citation : `x = 1` s'affichait `> x = 1 >` | ✅ corrigé (T027) |
+| 2 | Majeur | Beaucoup de formules bloquaient la page : 3 400 signes, 87 000 éléments, 3,3 s, sans limite au total | ✅ corrigé (T028) |
+| 3 | Majeur | Deux `$$` éloignés devenaient une formule ; une ligne d'un tableau de prix disparaissait | ✅ corrigé pour les cas signalés (T029) ; reste le problème A |
+| 4 | Mineur | Échap ne fermait pas un passage ouvert depuis la liste des sources | ✅ corrigé (T030) |
+| 5 | Mineur | La même phrase relue à chaque numéro | ✅ corrigé (T030) |
+| 6 | Mineur | `AnswerText` ne sert plus qu'à la page de démonstration | Laissé, choix assumé |
+
+## Second passage : ce qu'on a essayé de casser
+
+- **Les deux lecteurs** (`zones.py`, `zones.ts`) : 40 000 textes au hasard, riches en `$$`. Aucun écart.
+- **« Tout `[n]` hors zone a été écrit par le serveur »** : 240 000 vérifications, 22 000 formules `$$` dans les réponses. Aucun contre-exemple, y compris quand un numéro retiré change ce qui est une formule.
+- **Temps de lecture** : proportionnel jusqu'à 200 000 signes, sur huit textes hostiles à la nouvelle règle. Vérifier 100 000 signes prend 1,2 s au plus.
+- **Citation** (`mask.ts`) : les `>` ne partent que dans une citation, et pas plus que sa profondeur. La longueur du masque et le texte source ne changent jamais (40 000 textes). 90 000 `>` de suite : aucune erreur, 12 ms.
+- **Total de formules** : même lecture signe par signe et d'un coup, sur 6 000 textes au hasard et sans erreur. Le total est décidé dans l'ordre du texte : une formule déjà dessinée le reste.
+- **Contournement du total** : 29 commandes répétées, sans définition (`\binom`, `\\`, `\KaTeX`, `\frac`, `array`, `gather`, primes…). Le travail reste borné, quelle que soit la longueur de la réponse. Voir le problème B.
+- **Réponse piégée du premier passage**, à 59 000 signes : 0,35 s et 4 300 éléments. 15 000 fois `$x$` : 1,4 s et 6 500 éléments.
+- **Échap** (`Citations.tsx`) : n'agit que si un passage est ouvert, et l'événement ne va pas plus loin. Le focus revient à ce qui avait ouvert le passage.
 
 ## Critères d'acceptation
 
@@ -26,14 +48,14 @@ Aucun problème bloquant. 3 problèmes majeurs, 3 mineurs. Aucune fuite, aucune 
 | 1 | `Answer.test.tsx` « chaque forme de FR-3 » ; « même affichage ; question, passage et nom en texte brut » dans `ChatPanel`, `ConfiguredConversation`, `AnalystConversation`, `WorkflowResult`, `ApprovalStep` | ✅ couvert | Les écrans vérifient cinq formes ; toutes passent par le même composant |
 | 2 | `streaming.test.tsx` « petit à petit ou d'un coup… » ; `growingAnswer.test.ts` | ✅ couvert | Chaque exemple de la page |
 | 3 | `Answer.test.tsx` « contenu piégé, dans chaque place » | ✅ couvert | 16 contenus, 7 places |
-| 4 | `Answer.test.tsx` « un bloc mal formé ou en panne… », « tableau mal formé » | ⚠️ partiel | Un `$$` dans deux lignes d'un tableau en efface une (problème 3) |
+| 4 | `Answer.test.tsx` « un bloc mal formé ou en panne… », « tableau mal formé » ; `zones.cases.json` « prices in the rows of a table » | ✅ couvert | Reste le problème A |
 | 5 | `safeAddress.test.ts` « adresse interdite » | ✅ couvert | 36 adresses |
 | 6 | `LinkDialog.test.tsx` | ✅ couvert | |
 | 7 | `CodeBlock.test.tsx` « nom, texte et copie exacts », « long » ; `highlight.test.ts` | ✅ couvert | |
 | 8 | `CodeBlock.test.tsx` « caractères invisibles visibles » et noms de fichier | ✅ couvert | |
 | 9 | `TableBlock.test.tsx` « alignement et lignes restantes » | ✅ couvert | |
-| 10 | `tableText.test.ts` ; `TableBlock.test.tsx` « copie et export » | ✅ couvert | 17 autres cas essayés pendant la revue : aucune formule avec `;` |
-| 11 | `Formula.test.tsx` ; `test_zones.py::test_amounts_are_not_formulas` | ⚠️ partiel | Formule fausse dans une citation (problème 1) ; `$$` pris pour une formule (problème 3) |
+| 10 | `tableText.test.ts` ; `TableBlock.test.tsx` « copie et export » | ✅ couvert | 17 autres cas essayés : aucune formule avec `;` |
+| 11 | `Formula.test.tsx` ; `test_zones.py::test_amounts_are_not_formulas` ; `mask.test.ts` « sans les signes de sa citation » | ✅ couvert | Les trois montants de l'AC, et les deux gammes de prix ajoutées |
 | 12 | `sources.test.tsx` ; `mask.test.ts` | ✅ couvert | |
 | 13 | `test_citations.py` (codes intacts, référence déplacée, invariant) ; `test_blocks_write.py::test_code_survives_a_rewriting` ; `test_workflow_rewriting.py::test_code_is_intact_in_the_result` ; `withoutSources.test.ts` | ✅ couvert | `rag` et Analyste : par la fonction commune |
 | 14 | `streaming.test.tsx` ; `ChatPanel.test.tsx` « brouillon sans action, remplacé en entier » | ✅ couvert | |
@@ -43,9 +65,9 @@ Aucun problème bloquant. 3 problèmes majeurs, 3 mineurs. Aucune fuite, aucune 
 | 18 | `Answer.test.tsx` « arabe : chaque bloc dans son sens » | ✅ couvert | |
 | 19 | `keyboard.test.tsx` ; `ConversationLayout.test.tsx` « annonces » | ✅ couvert | |
 | 20 | Parcours dans Chrome, Journal T025 | ✅ manuel | Prévu ainsi au plan ; non rejoué |
-| 21 | `readAnswer.test.ts` « textes hostiles » ; « les autres messages ne sont pas refaits » ; `build.test.ts` | ⚠️ partiel | La **lecture** est bornée, pas le **dessin** des formules (problème 2) |
+| 21 | `readAnswer.test.ts` « textes hostiles » ; `mask.test.ts` « au-delà d'un total par réponse » ; « les autres messages ne sont pas refaits » ; `build.test.ts` | ✅ couvert | Lecture et dessin bornés ; voir le problème B |
 | 22 | `build.test.ts` ; `Demo.test.tsx` | ✅ couvert | |
-| 23 | `ChatPanel.test.tsx` « la place du passage… » et « fermer la citation rend le focus » | ✅ couvert | Écart avec FR-33 : problème 4 |
+| 23 | `ChatPanel.test.tsx` « la place du passage… », « fermer la citation rend le focus » ; `Citations.test.tsx` (Échap depuis la liste) | ✅ couvert | |
 
 ## Constitution
 
@@ -55,62 +77,32 @@ Aucun écart. Pas de vrai modèle dans les tests, aucun prompt changé, aucune m
 
 - **HTML et liens** : aucun `dangerouslySetInnerHTML`. Une balise ou une image reste du texte. Le seul `<a>` tiré d'une réponse est dans la fenêtre de confirmation.
 - **Arrêt** : `history()` ajoute une condition d'exclusion à une requête déjà limitée à la conversation, à l'organisation et à la personne. L'identifiant d'une autre personne donne la même réponse qu'un identifiant inventé (test). Plus de 50 : 422. Rien dans les journaux (test, requêtes SQL comprises).
-- **Ce qui est enregistré et compté** : assistant, la question et les étapes finies ; `rag`, rien, ou un échange écarté ensuite. L'appel coupé compte sa réserve entière. Tout est prouvé.
+- **Ce qui est enregistré et compté** : assistant, la question et les étapes finies ; `rag`, rien, ou un échange écarté ensuite. L'appel coupé compte sa réserve entière.
 - **Sources** : le serveur relit son propre résultat, et l'interface cherche les numéros dans le texte source. Aucune imitation trouvée.
 - **Contrat** : `schemas/agents.py`, `schemas/configured_agents.py` et `lib/api.ts` concordent.
-- **Correction `e292e1f`** : elle n'affaiblit pas les tests de non-révélation Drive. `answer_id` est un `uuid4` créé avant le graphe, sans lien avec les documents. Tout le reste est encore comparé, et `test_stopped_answers.py` prouve par ailleurs que `answer_id` est égal à `message_id`.
+- **Non-révélation Drive** (`e292e1f`) : tests non affaiblis. `answer_id` est tiré au hasard avant la recherche, sans lien avec les documents, et tout le reste est encore comparé.
 
-## Problèmes
+## Problèmes restants (mineurs)
 
-### Majeurs
+**A. Des prix `$$` en début de ligne forment encore une formule.** `rag/zones.py:189`, `answer/zones.ts:166`
 
-**1. Une formule sur plusieurs lignes dans une citation s'affiche fausse.** `answer/mask.ts:64`
+- *Liste* : `- $$ : Le Zinc` puis `- $$ : La Table` donnent un seul élément, qui affiche « :LeZinc− : La Table ».
+- *Tableau sans barre au début des lignes* : `$$ | Zinc` puis `$$ | Table` donnent une seule ligne.
+- *Même ligne* : `| Zinc | $$ | n = 4 | $$ |` perd deux cases, à cause du `=`.
+- C'est la règle acceptée (P3), mais FR-19 dit « dans une phrase ou un tableau ». Aucune fausse source n'en sort.
+- *Correction possible* : sur plusieurs lignes, exiger qu'aucun mot ne suive le `$$` de fin ; sur une ligne, refuser un contenu avec `|` entouré d'espaces. Environ 15 lignes dans les deux lecteurs, plus les cas communs. Sinon, écrire cette limite dans le plan.
 
-- *Scénario* : `> $$`, `> x = 1`, `> $$`.
-- *Constaté* : l'écran et le lecteur d'écran donnent `> x = 1 >`. Les signes de citation entrent dans la formule. Même défaut avec `\[ … \]`.
-- *Gravité* : le sens de la formule change, sans aucun signe d'erreur (FR-18, AC-11).
-- *Correction* : si la formule est dans une citation, retirer les `>` du début de ses lignes avant de la dessiner. À défaut, la laisser telle qu'écrite. Environ 10 lignes et un test.
+**B. Un total de formules plein reste sensible.** `answer/hostile.ts:71`
 
-**2. Beaucoup de formules bloquent la page.** `answer/hostile.ts:18`, `answer/katex.ts:80`
+- 10 formules de 1 990 signes faites de primes (`x'x'…`) créent 139 000 éléments : environ 4,5 s dans jsdom, dont 0,5 s pour KaTeX seul. `gather` avec des lignes vides : 128 000 éléments.
+- C'est borné, et réservé à un texte piégé. Le Journal annonce « environ 2 s » pour le pire cas : ce chiffre est trop bas.
+- *Correction possible* : mesurer ce cas dans Chrome. S'il dépasse une seconde, compter aussi `\\` et `'` dans le coût. 2 lignes.
 
-- *Scénario* : un document piégé fait écrire `$$\def\a{x…}\def\b{\a\a…}\b\b…$$`, répété.
-- *Constaté* : 84 signes donnent 2 171 éléments dans la page. Une réponse de 3 400 signes prend 3,3 s et en crée 87 000. Un texte de 59 000 signes du même genre (environ 700 formules, soit 1,5 million d'éléments) n'est refusé par aucune limite.
-- *Sans définition aussi* : 2 500 fois `$x$` (10 000 signes) prennent 2,9 s.
-- *Gravité* : chaque formule est bornée, pas leur total. AC-21 demande de ne pas bloquer la page. Le Journal (T015) l'avait noté ; T022 n'a mesuré que 500 formules simples.
-- *Correction* : un budget par réponse, par exemple 500 formules et 20 000 signes, une formule avec définition comptant pour 10 000. Au-delà, elles restent telles qu'écrites. Environ 20 lignes et un test.
-
-**3. Deux `$$` éloignés deviennent une formule, et une ligne de tableau disparaît.** `rag/zones.py:174`, `answer/zones.ts:146`
-
-- *Scénario* : `$$` comme niveau de prix.
-- *Constaté dans une phrase* : « Le Zinc ($$), la Table ($$) » s'affiche « Le Zinc (`),laTable(`) ».
-- *Constaté dans un tableau* : avec `| Zinc | $$ |` puis `| Table | $$ |`, la ligne « Table » disparaît et la case de « Zinc » contient `||Table|`.
-- *Gravité* : le contenu n'est plus lisible (FR-5) et le tableau trompe. Le serveur suit la même règle : il déplacerait aussi les sources placées entre les deux `$$`.
-- *Correction* : une formule `$$` ne s'étend sur plusieurs lignes que si `$$` commence sa ligne ; sur une seule ligne, hors de ce cas, elle doit contenir `\`, `^`, `_` ou `=`. À changer dans les deux lecteurs et dans `zones.cases.json`. Environ 40 lignes, tests compris. Le plan (P3) est à mettre à jour.
-
-### Mineurs
-
-**4. Échap ne ferme pas un passage ouvert depuis la liste des sources.** `chat/Citations.tsx:132`
-
-- Le focus reste sur la ligne de la liste, hors du passage, et seul le passage écoute Échap. FR-33 cite pourtant les deux façons d'ouvrir. Ce défaut existait avant la 025.
-- *Correction* : écouter Échap sur l'élément de liste. Environ 5 lignes et un test.
-
-**5. Ouvrir une source peut prendre un temps non proportionnel.** `answer/sentence.ts:32`
-
-- 60 000 signes suivis de 3 000 fois `[1]` : 0,8 s à l'ouverture de la source 1. La même phrase est relue à chaque numéro.
-- *Correction* : ne pas relire une phrase déjà traitée. 2 lignes.
-
-**6. `AnswerText` ne sert plus à la version livrée.** `chat/AnswerText.tsx`
-
-- Il ne reste que pour la page de démonstration, avec 122 lignes de tests. Le commentaire de `Citations.tsx:12` le cite encore, et le plan dit à tort qu'il affiche les passages.
-- *Correction* : garder le type `CitationMarkers`, afficher le texte brut de la démonstration avec un simple `<p>`, et supprimer le reste. Environ 200 lignes retirées.
+**C. `AnswerText`** : laissé pour la page de démonstration. Le tableau des fichiers du plan dit encore qu'il « garde le texte brut des passages », ce qui n'est pas le cas. Une ligne à corriger.
 
 ## Recommandations
 
-Tâches correctives à ajouter à `tasks.md` :
+- Avant la fusion : un `check.ps1` complet et vert sur le code final, puis cocher T025 et passer la spec en `done`.
+- A et B peuvent attendre une correction rapide. Toute correction de A change `zones.cases.json` et les deux lecteurs ensemble, et demande un nouveau `check.ps1` complet.
 
-- [ ] **T027** `frontend` — Formule dans une citation (problème 1). Test : `Formula.test.tsx` ou `Answer.test.tsx`, « une formule dans une citation garde son sens ».
-- [ ] **T028** `frontend` — Budget de formules par réponse (problème 2). Test : `readAnswer.test.ts`, « trop de formules : telles qu'écrites », avec et sans définition.
-- [ ] **T029** `agent` + `frontend` — Règle de `$$` dans les deux lecteurs (problème 3). Tests : cas ajoutés à `zones.cases.json`, `test_amounts_are_not_formulas`, un tableau de prix dans `Answer.test.tsx`. Plan P3 à corriger.
-- [ ] **T030** `frontend` — Problèmes 4 à 6.
-
-La spec reste en `in-progress`. Ensuite : un `check.ps1` complet et vert, puis une relecture limitée à ces corrections.
+**Résultat du `check.ps1` complet** (`996dbd8`, 2026-12-25) : vert. La réserve est levée.

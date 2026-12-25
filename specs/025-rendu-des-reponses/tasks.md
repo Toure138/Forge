@@ -149,7 +149,7 @@
   - **Tests** — `ChatPanel.test.tsx` « la place du passage n’existe que pendant qu’une citation est ouverte » ; largeur vérifiée dans Chrome.
   - **Fichiers** — `ChatFrame.tsx`, `ChatPanel.tsx`, `Citations.tsx`, `WorkflowFrame.tsx`.
   - **FR-33. AC-23.**
-- [ ] **T025** `docs` — Clôture.
+- [x] **T025** `docs` — Clôture.
   - **Parcours navigateur** — page de démonstration à 360 et 1 440 px, thèmes clair et sombre, sans défilement horizontal de la page ; contrastes, couleurs du code comprises ; `\boxed{1}` ne ressemble pas à une source ; arabe ; lien ouvert, annulé, copié ; CSV ouvert dans un tableur en français ; arrêt et question suivante, avec un modèle local ou factice. **Aucun modèle payant sans accord de l'utilisateur.**
   - **Vérification** — mise à jour avec `main`, puis `.\scripts\check.ps1` complet et vert, une seule fois. Résultat, mesures et écarts au Journal.
   - **Dépend de T024. AC-20.**
@@ -495,3 +495,8 @@ Chaque cas de `RichText.test.tsx`, et où il est repris :
 - **Définition et cases** : une définition ne peut plus contenir `&`, car elle répéterait les cases d'une matrice.
 - **`$$…$$`** : les cas « short » du fichier commun ont été relus par le lecteur du serveur, et l'interface donne les mêmes. `$$x[1]$$` dans une phrase est maintenant du texte : un test de `test_citations.py` utilise donc `$$x = y[1]$$`.
 - **`AnswerText`** : laissé, il sert à la page de démonstration.
+
+### Fin de spec — `check.ps1` complet vert (2026-12-25, `996dbd8`)
+
+- **Serveur** : 5 343 tests verts, 55 non lancés (`live`, `models`, `infra`). **Interface** : 1 523 verts. Ruff, mypy, lint et types verts. Après ce passage, seuls des documents ont changé.
+- **Revue** : approuvée au second passage. Reportés dans la 026 : les prix `$$` en début de ligne, et la mesure dans Chrome du pire texte de formules (environ 4,5 s dans jsdom, et non 2 s comme écrit plus haut).

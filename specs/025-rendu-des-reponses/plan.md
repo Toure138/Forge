@@ -95,7 +95,7 @@ Une seule passe, de gauche à droite ; la première zone ouverte gagne. Un signe
 
 **`$…$` est une formule seulement si** : 200 caractères au plus ; pas d'espace juste à l'intérieur ; ni lettre ni chiffre collé à l'extérieur ; et le contenu a `\`, `^` ou `_`, ou est une seule lettre. « 5 $ et 10 $ », « $5 and $10 », « 5$ ou 10$ », « 5$/mois à 10$ » restent du texte. `$a+b$` aussi : c'est le prix de la prudence.
 
-**`$$…$$` est une formule seulement si** (décision de l'utilisateur du 2026-12-25, après la revue) : le premier `$$` commence sa ligne, après les signes de liste et de citation ; ou bien tout tient sur une ligne, avec `\`, `^`, `_`, `=` ou une seule lettre. Jamais si un troisième `$` suit. Sinon, « Le Zinc ($$), la Table ($$) » devient une formule, et deux lignes d'un tableau de prix fusionnent. Le prix : `$$a+b$$` dans une phrase reste du texte.
+**`$$…$$` est une formule seulement si** (décision de l'utilisateur du 2026-12-25, après la revue) : le premier `$$` commence sa ligne, après les signes de liste et de citation ; ou bien tout tient sur une ligne, avec `\`, `^`, `_`, `=` ou une seule lettre. Jamais si un troisième `$` suit. Sinon, « Le Zinc ($$), la Table ($$) » devient une formule, et deux lignes d'un tableau de prix fusionnent. Le prix : `$$a+b$$` dans une phrase reste du texte. **Limites connues** : des prix en début de ligne (`- $$ : Le Zinc`, puis `- $$ : La Table`) forment encore une formule, à corriger dans la 026 ; `| $$ | n = 4 | $$ |` aussi, laissé.
 
 **Trois protections** :
 
@@ -278,7 +278,7 @@ Aucune nouvelle donnée. Les identifiants arrêtés vivent en mémoire de l'ongl
 | `frontend/src/features/answer/*` | créer | lecture, blocs, liens, copie |
 | `frontend/src/features/workflows/copyResult.ts` et son test | déplacer vers `answer/`, modifier | partagé avec la Discussion |
 | `frontend/src/features/chat/RichText.tsx` et son test | supprimer | remplacés par `Answer` et `Answer.test.tsx` |
-| `chat/AnswerText.tsx` | modifier | garde le texte brut des passages ; le bouton de source est partagé |
+| `chat/AnswerText.tsx` | modifier | ne sert plus qu'à la page de démonstration (texte brut de la mesure) ; le bouton de source est partagé |
 | `chat/ConversationLayout.tsx`, `ConversationFrame.tsx`, `useChat.ts`, `useFollowEnd.ts` | modifier | Discussion, arrêt |
 | `chat/AnalysisResult.tsx`, `workflows/WorkflowResult.tsx`, `ApprovalStep.tsx` | modifier | même affichage |
 | `frontend/src/lib/api.ts` | modifier | contrat |
@@ -300,7 +300,7 @@ Tous ses cas passent dans `Answer.test.tsx`. **Seules ces attentes changent** ; 
 
 Restent **identiques** : image, `javascript:`, script et balises en texte ; tableaux mal formés ; `[**2**]` et `[9]` ; `2**3 et 2**4`, `f(**kwargs)…`, `#sans espace`, `1.5 million` ; texte juste après un tableau ; numéros de liste écrits ; textes hostiles, avec d'autres en plus.
 
-Autres attentes changées : « réponse piégée affichée en texte brut » (`ChatPanel.test.tsx`), où le lien devient un bouton. `AnswerText.test.tsx` garde les siennes, car ce composant ne sert plus qu'aux passages.
+Autres attentes changées : « réponse piégée affichée en texte brut » (`ChatPanel.test.tsx`), où le lien devient un bouton. `AnswerText.test.tsx` garde les siennes, car ce composant ne sert plus qu'à la page de démonstration.
 
 ## Stratégie de test
 
