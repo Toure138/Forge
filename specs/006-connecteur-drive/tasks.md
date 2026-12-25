@@ -733,8 +733,8 @@ Objectif : écrire, **sans les lancer**, le test `models` d'AC-33 et le test `li
 - [x] **T078** `backend` — Un quota ou un réglage de Google n'est pas une perte d'accès (I2).
   - Un 403 n'est un refus d'accès que pour une liste fermée de raisons ; toute autre raison est une panne : journalisée sans texte, retardée, jamais une suspension ni un refus gardé en cache. **Le passage reste exclu dans tous les cas.** Le faux Drive connaît ces réponses.
   - Couvre : AC-26 ; FR-28.
-- [ ] **T079** `backend` — Petits défauts liés aux droits : M1 (cinq minutes au plus, plafond du réglage compris), M2 (la pagination ne laisse plus compter les fichiers cachés), M6 (six fichiers dans `SECURITY`). *M1 et M6 faits le 2026-12-25 ; M2 non faite : elle change le contrat de l'API (Journal), à décider.*
-- M3, M4 et M5 : **non corrigés**, à reprendre avant tout usage avec de vrais documents.
+- [x] **T079** `backend` — Petits défauts liés aux droits : M1 (cinq minutes au plus, plafond du réglage compris) et M6 (six fichiers dans `SECURITY`).
+- M2, M3, M4 et M5 : **non corrigés**, à reprendre **avant tout usage avec de vrais documents**. M2 (la pagination de la liste laisse compter les fichiers cachés, jamais lire leur nom) change le contrat de l'API. L'utilisateur a accepté le 2026-12-25 de clore la 006 ainsi ; Drive reste réservé aux comptes de test et aux fichiers fictifs.
 
 ## Chemin critique
 
