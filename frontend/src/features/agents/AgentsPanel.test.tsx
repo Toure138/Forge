@@ -24,6 +24,7 @@ import {
   ALICE,
   AS_ADMIN,
   AS_MEMBER,
+  AS_OWNER,
   GEMINI_MODEL,
   HOSTILE_NAME,
   JURIDIQUE_DETAIL,
@@ -49,6 +50,7 @@ import {
   reading,
   waitingRun,
 } from '../../test/workflowRun'
+import { EXAMPLES } from '../workflows/examples'
 import { AgentsPanel } from './AgentsPanel'
 
 const LIST = 'GET /api/configured-agents'
@@ -483,7 +485,117 @@ describe('workflows (spec 018)', () => {
     await userEvent.tab()
     expect(button(/^Workflow/)).toHaveFocus()
     await userEvent.keyboard('{Enter}')
-    expect(screen.getByRole('heading', { level: 1, name: 'Nouveau workflow' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Créer un workflow' })).toBeInTheDocument()
+  })
+
+  describe('exemples (spec 019)', () => {
+    const NAMES = [
+      'Comparer des contrats',
+      'Résumer les nouveautés',
+      'Préparer une réponse à un client',
+      'Rédiger une fiche pratique',
+      'Préparer une réunion',
+    ]
+    const createWorkflow = async () => {
+      await userEvent.click(await screen.findByRole('button', { name: 'Créer' }))
+      await userEvent.click(button(/^Workflow/))
+    }
+    const use = (name: string) => button(`Utiliser cet exemple : ${name}`)
+    const heading = (name: string) => screen.getByRole('heading', { level: 1, name })
+    const titles = () =>
+      screen.getAllByRole('heading', { level: 3 }).map((title) => title.textContent)
+    const nameField = () => screen.getByRole('textbox', { name: 'Nom' })
+
+    it.each([
+      ['Propriétaire', AS_OWNER],
+      ['Admin', AS_ADMIN],
+      ['Membre', AS_MEMBER],
+    ])('un Propriétaire, un Admin et un Membre voient les mêmes exemples (AC-1) : %s', async (_, organization) => {
+      show({}, organization)
+      await createWorkflow()
+      expect(button('Partir de zéro')).toBeInTheDocument()
+      expect(titles()).toEqual(NAMES)
+      for (const name of NAMES) expect(use(name)).toBeInTheDocument()
+    })
+
+    it('partir de zéro ouvre l’éditeur vide (AC-2)', async () => {
+      show()
+      await createWorkflow()
+      await userEvent.click(button('Partir de zéro'))
+
+      expect(heading('Nouveau workflow')).toHaveFocus()
+      expect(heading('Nouveau workflow').nextElementSibling).toHaveTextContent(/^Privé$/)
+      expect(nameField()).toHaveValue('')
+      expect(titles()).toEqual(['Étape 1 : Chercher', 'Étape 2 : Rédiger'])
+      expect(screen.queryByText(/adaptez les étapes/)).not.toBeInTheDocument()
+      expect(await screen.findByRole('checkbox', { name: /Contrats/ })).not.toBeChecked()
+
+      await userEvent.click(button('Retour aux exemples'))
+      expect(heading('Créer un workflow')).toHaveFocus()
+    })
+
+    it('regarder, choisir et quitter n’envoie rien et ne demande rien ; modifié, il demande (AC-4)', async () => {
+      const { fetch } = show()
+      await screen.findByRole('button', { name: /^Juridique/ })
+      const before = calls(fetch).length
+      await createWorkflow()
+      expect(calls(fetch)).toHaveLength(before)
+
+      await userEvent.click(use('Comparer des contrats'))
+      expect(await screen.findByRole('checkbox', { name: /Contrats/ })).toBeInTheDocument()
+      await userEvent.click(button('Retour aux exemples'))
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      await userEvent.click(button('Retour aux agents'))
+      expect(heading('Agents')).toHaveFocus()
+
+      await createWorkflow()
+      await userEvent.click(use('Comparer des contrats'))
+      await userEvent.type(nameField(), ' bis')
+      await userEvent.click(button('Retour aux exemples'))
+      expect(screen.getByRole('alertdialog', { name: 'Quitter sans enregistrer ?' })).toBeVisible()
+      await userEvent.click(button('Quitter'))
+      expect(heading('Créer un workflow')).toHaveFocus()
+
+      // What was changed in the copy is gone, and never reached the example.
+      await userEvent.click(use('Comparer des contrats'))
+      expect(nameField()).toHaveValue('Comparer des contrats')
+      expect(screen.getByRole('textbox', { name: /^Description/ })).toHaveValue(
+        EXAMPLES[0].description,
+      )
+
+      // Nothing is asked but my lists and my bases: no model, no launch, nothing created.
+      const asked = new Set(calls(fetch).map(({ method, path }) => `${method} ${path}`))
+      expect([...asked].sort()).toEqual([LIST, 'GET /api/knowledge-bases', WORKFLOWS].sort())
+    })
+
+    it('choisir, revenir et rechoisir au clavier ; le titre prend le focus (AC-13)', async () => {
+      show()
+      const create = await screen.findByRole('button', { name: 'Créer' })
+      create.focus()
+      await userEvent.keyboard('{Enter}')
+      await userEvent.tab()
+      await userEvent.keyboard('{Enter}')
+      expect(heading('Créer un workflow')).toHaveFocus()
+
+      await userEvent.tab()
+      expect(button('Partir de zéro')).toHaveFocus()
+      await userEvent.tab()
+      expect(use(NAMES[0])).toHaveFocus()
+      await userEvent.keyboard('{Enter}')
+      expect(heading(NAMES[0])).toHaveFocus()
+
+      await userEvent.tab({ shift: true }) // « Créer » comes after the title, the way back before it
+      expect(button('Retour aux exemples')).toHaveFocus()
+      await userEvent.keyboard('{Enter}')
+      expect(heading('Créer un workflow')).toHaveFocus()
+
+      await userEvent.tab()
+      await userEvent.tab()
+      await userEvent.tab()
+      expect(use(NAMES[1])).toHaveFocus()
+      await userEvent.keyboard('{Enter}')
+      expect(heading(NAMES[1])).toHaveFocus()
+    })
   })
 
   it('sans workflows:use, « Créer » ouvre un agent et rien n’est demandé au serveur', async () => {

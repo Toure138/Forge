@@ -33,7 +33,7 @@ src/
 ├── lib/leaveGuard.ts             useLeaveGuard(active, reason) (beforeunload + signal aux portées englobantes),
 │                                 useLeaveGuardScope() / LeaveGuardProvider (portée : `blocked` si un travail est en cours, et
 │                                 `reason` : `unsaved` ou `run`, une exécution de workflow que quitter arrêterait)
-├── lib/workflows.ts              noms des blocs, titre d'une étape, heure limite d'une attente (spec 018)
+├── lib/workflows.ts              noms des blocs, blocs payants, titre d'une étape, heure limite d'une attente (spec 018)
 ├── lib/sse.ts                    parseur SSE pour fetch POST (parseSSE pur + readSSE)
 ├── features/layout/              AppFrame (menu latéral, tiroir sur téléphone), useAppMenu, PageHeader (en-tête d'écran, avec
 │                                 le bouton du menu), FacedSelect (select natif sous une apparence libre), Icon, Brand
@@ -64,7 +64,8 @@ src/
 ├── features/workflows/           spec 018 : WorkflowScreen (éditeur, lancement, exécution) ; WorkflowEditor, StepCard, TextField,
 │                                 workflowDraft (règles et brouillon) ; WorkflowLaunch, LaunchQuestions, useLaunch,
 │                                 launchAnswers ; WorkflowRun, useWorkflowRun, ApprovalStep, StopRunBox ; WorkflowResult,
-│                                 copyResult ; useWorkflows, WorkflowRow, WorkflowFrame, StepList ; WorkflowSharing (spec 020)
+│                                 copyResult ; useWorkflows, WorkflowRow, WorkflowFrame, StepList ; WorkflowSharing (spec 020) ;
+│                                 WorkflowExamples (écran de choix), examples.json et examples.ts (exemples fournis, spec 019)
 ├── features/chat/                useAgents (agents partagés et intégrés), useChat (messages user / assistant / rag, cible
 │                                 AgentTarget), ChatPanel (liste en deux groupes ; parcours assistant, ou RagConversation pour
 │                                 rag), ConfiguredConversation (agent configuré, spec 009), ConversationLayout (fil et champ de

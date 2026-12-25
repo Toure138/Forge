@@ -23,6 +23,7 @@ import { type CardFocus, StepCard } from './StepCard'
 import { TextField } from './TextField'
 import { WorkflowFrame } from './WorkflowFrame'
 import { WorkflowSharing } from './WorkflowSharing'
+import type { WorkflowExample } from './examples'
 import {
   DESCRIPTION_MAX,
   MAX_STEPS,
@@ -32,6 +33,7 @@ import {
   type WorkflowDraft,
   brokenRule,
   canAdd,
+  draftFrom,
   draftOf,
   emptyDraft,
   inputOf,
@@ -44,6 +46,10 @@ interface Props {
   orgId: string
   /** Null: a new workflow. */
   workflowId: string | null
+  /** What a new workflow is a copy of (spec 019); none: it starts from scratch. */
+  example?: WorkflowExample
+  /** Back to the examples, as long as a new workflow is not saved; then, and without it, `onClose`. */
+  onExamples?: () => void
   onChanged: () => void
   /** « Essayer »: the launch of the workflow, once saved. */
   onLaunch: (workflowId: string) => void
@@ -118,15 +124,21 @@ const BLOCKS: readonly { block: WorkflowBlock; note: string }[] = [
 function WorkflowForm({
   orgId,
   workflow,
+  example,
+  onExamples,
   onChanged,
   onLaunch,
   onClose,
 }: Omit<Props, 'workflowId'> & { workflow: WorkflowDetail | null }) {
   const [saved, setSaved] = useState(workflow)
   const [draft, setDraft] = useState<WorkflowDraft>(() =>
-    workflow === null ? emptyDraft() : draftOf(workflow),
+    workflow !== null
+      ? draftOf(workflow)
+      : example !== undefined
+        ? draftFrom(example)
+        : emptyDraft(),
   )
-  /** What the server holds, to tell a change; the bare form of a new workflow. */
+  /** What the server holds, to tell a change; the form as it opened for a new workflow. */
   const [reference, setReference] = useState(() => JSON.stringify(inputOf(draft)))
   const [failure, setFailure] = useState<Failure | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -276,18 +288,23 @@ function WorkflowForm({
   }
 
   const messageAt = (at: Failure['at']) => (failure?.at === at ? failure.message : null)
-  const status = dirty
-    ? saved === null
-      ? 'Pas encore enregistré'
-      : 'Modifications non enregistrées'
-    : (notice ?? (saved === null ? 'Privé' : sharingLabel(saved)))
+  const copying = saved === null && example !== undefined
+  const status =
+    dirty || copying
+      ? saved === null
+        ? 'Pas encore enregistré'
+        : 'Modifications non enregistrées'
+      : (notice ?? (saved === null ? 'Privé' : sharingLabel(saved)))
+  const toExamples = saved === null ? onExamples : undefined
+  const leave = toExamples ?? onClose
 
   return (
     <WorkflowFrame
       title={draft.name.trim() || (saved === null ? 'Nouveau workflow' : 'Workflow sans nom')}
       status={status}
       takesFocus
-      onBack={() => (dirty ? setLeaving(true) : onClose())}
+      onBack={() => (dirty ? setLeaving(true) : leave())}
+      backLabel={toExamples && 'Retour aux exemples'}
       action={
         // Never `disabled`: once everything is saved, it would lose the focus.
         <button
@@ -301,9 +318,14 @@ function WorkflowForm({
       }
     >
       <div ref={root}>
+        {copying && (
+          <p className="mb-6 text-pretty">
+            Choisissez vos bases, puis adaptez les étapes si vous le souhaitez.
+          </p>
+        )}
         {leaving && (
           <div className="mb-6">
-            <UnsavedAgentBox onStay={() => setLeaving(false)} onLeave={onClose} />
+            <UnsavedAgentBox onStay={() => setLeaving(false)} onLeave={leave} />
           </div>
         )}
         <FailureText message={messageAt('whole')} />

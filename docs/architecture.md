@@ -362,7 +362,7 @@ Les tokens produits par les sous-agents (namespaces imbriqués) ne sont pas diff
 - **Fin** : une seule écriture, dans une transaction protégée de l'annulation, avec l'entrée du journal d'usage. Une seule analyse à la fois par personne et par organisation ; un bail de 6 minutes, renouvelé, libère celle dont le serveur s'est arrêté. Une analyse arrêtée est journalisée par son flux, qui seul connaît sa dépense ; un accord suivant ne le fait à sa place que lorsqu'aucun flux ne peut plus être ouvert (36 minutes après l'expiration du plan). La réserve de l'accord se règle dans la même transaction (*013*). Si ce règlement échoue, le résultat est gardé et toute la réserve reste comptée.
 - **Délai du flux** : l'analyse vit dans la requête d'accord, jusqu'à 30 minutes, plus la fin de l'appel en cours. Sur Cloud Run (D14), le délai d'une requête doit donc dépasser 30 minutes (5 par défaut, 60 au plus), et tout proxy doit laisser passer le flux sans le garder en mémoire.
 
-## Workflows (specs 018 et 020, ADR-0013 et ADR-0016)
+## Workflows (specs 018, 019 et 020, ADR-0013 et ADR-0016)
 
 Chacun crée ses workflows, lance les siens et ceux partagés avec lui. Un Invité n'y a pas accès.
 
@@ -375,6 +375,7 @@ Chacun crée ses workflows, lance les siens et ceux partagés avec lui. Un Invit
 - **Droits** : ceux de la personne qui lance, relus avant chaque étape et chaque lecture, puis avant de montrer un texte. Une base perdue se dit par un nombre. Un texte qui s'appuie sur un passage perdu n'est plus montré ni réutilisé, sans dire pourquoi.
 - **Fin** : le statut, l'effacement des réponses et du texte, l'entrée du journal et le règlement de la réserve. Le résultat n'existe que dans la page : il ne peut pas être rouvert avant la spec 014. Fermer la page pendant qu'une étape travaille arrête l'exécution.
 - **Départ ou passage à Invité** : `app_end_member_workflow_runs` termine les exécutions de la personne dans la même transaction. Ses workflows sont gardés.
+- **Exemples** (*019*) : cinq workflows prêts à copier, écrits par Forge et livrés avec l'interface (`examples.json`). Le serveur ne les connaît pas : une copie est un workflow ordinaire, avec les mêmes contrôles, droits et coûts, et rien n'enregistre d'où elle vient. Un test du backend contrôle le fichier avec les vrais schémas.
 - **Partage** (*020*) : avec toute l'organisation sauf les Invités, ou avec des personnes désignées par leur adresse. Partager ne donne aucun droit. Qui a reçu un workflow voit le bloc et le nom des étapes, jamais les consignes, le nom d'une base illisible ni les autres personnes désignées. Le message d'une validation s'affiche au moment d'y répondre, présenté comme celui de l'auteur. Un propriétaire n'apprend jamais qui a lancé son workflow.
 - **Accès relu sous verrou** (*020*, `services/workflow_access.py`) : au lancement et à l'accord, après le verrou partagé du workflow. L'empreinte contient `revision`, tirée au hasard à chaque changement des étapes, et non les étapes : elle permettrait sinon de vérifier une consigne devinée.
 - **Perte de l'accès** (*020*) : partage retiré, workflow supprimé ou donné à quelqu'un d'autre. `app_end_workflow_runs` termine les exécutions des personnes sans autre accès : effacées et remboursées si elles attendaient, arrêtées si elles travaillaient. Elles répondent alors comme si elles n'existaient pas, sans dire la cause. Celles terminées avant restent lisibles par leur personne jusqu'à la suppression du workflow.
@@ -501,7 +502,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Quotas par personne et par organisation | D3, D12, D15 | 013 | **fait (013)** : revue approuvée le 2026-12-24 ; facture réelle des fournisseurs non comparée |
 | Workflows créés par chacun : suite de 2 à 6 étapes choisies parmi des blocs, avec coût maximal affiché avant le lancement ([ADR-0013](adr/0013-workflows-assembles-par-blocs.md)) | D12 | 018 | **fait (018)** |
 | Partage et gestion des workflows (portées, administrateurs, départ du propriétaire) | D12 | 020 | **fait (020)** |
-| Modèles de workflows prêts à copier | D12 | 019 | à faire, juste après la 020 |
+| Modèles de workflows prêts à copier | D12 | 019 | **fait (019)** ; qualité des textes avec un vrai modèle non mesurée |
 | Réponses bien affichées : mise en forme, liens, code, tableaux, formules, bouton « Arrêter » | D13 | 025 | à faire, juste après la 019 |
 | Réponses en blocs typés, sources plus riches, état des étapes | D9, D13 | 026 | à faire, juste après la 025 |
 | Graphiques et schémas à partir de données validées | D13 | 027 | à faire, juste après la 026 |

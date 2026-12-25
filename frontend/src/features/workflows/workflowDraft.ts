@@ -16,6 +16,7 @@ import type {
   WorkflowStep,
   WriteStep,
 } from '../../lib/api'
+import type { WorkflowExample } from './examples'
 
 export const MIN_STEPS = 2
 export const MAX_STEPS = 6
@@ -97,11 +98,12 @@ export function emptyDraft(): WorkflowDraft {
   }
 }
 
-export function draftOf(workflow: WorkflowDetail): WorkflowDraft {
-  const questions = workflow.steps
+/** The steps of the server, or of an example, ready to be changed. */
+function stepDrafts(steps: readonly WorkflowStep[]): StepDraft[] {
+  const questions = steps
     .flatMap((step) => (step.block === 'ask' ? step.questions : []))
     .map((question): QuestionDraft => ({ ...question, key: newKey() }))
-  const steps = workflow.steps.map((step): StepDraft => {
+  return steps.map((step): StepDraft => {
     const key = newKey()
     if (step.block === 'ask') return { ...step, key, questions }
     if (step.block !== 'search') return { ...step, key }
@@ -109,12 +111,26 @@ export function draftOf(workflow: WorkflowDetail): WorkflowDraft {
     const questionKeys = questions.filter((_, i) => indexes.includes(i)).map((q) => q.key)
     return { ...search, key, questionKeys }
   })
+}
+
+export function draftOf(workflow: WorkflowDetail): WorkflowDraft {
   return {
     name: workflow.name,
     description: workflow.description,
     knowledgeBaseIds: workflow.knowledge_bases.map((base) => base.id),
     defaultModelId: workflow.default_model_id,
-    steps,
+    steps: stepDrafts(workflow.steps),
+  }
+}
+
+/** A copy of an example (spec 019, FR-5): only its bases are left to choose. */
+export function draftFrom({ name, description, steps }: WorkflowExample): WorkflowDraft {
+  return {
+    name,
+    description,
+    knowledgeBaseIds: [],
+    defaultModelId: null,
+    steps: stepDrafts(steps),
   }
 }
 
