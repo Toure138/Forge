@@ -464,3 +464,13 @@ Chaque cas de `RichText.test.tsx`, et où il est repris :
 
 - **Fichiers** : ceux de la tâche, plus `docs/frontend/regles.md`. Une ligne « Remplacé par la 025 » sous FR-59 (004), FR-10 (012) et FR-20 (018).
 - **`AnswerText`** ne sert plus qu'à la page de démonstration, pour le texte brut de la mesure ; il reste aussi le propriétaire du type `CitationMarkers`. Gardé.
+
+### T025 — Parcours dans Chrome (2026-12-25), sans modèle
+
+- **Page de démonstration** à 360 et 1 440 px, clair et sombre : la page ne défile jamais à l'horizontale, rien ne sort de l'écran hors d'une zone qui défile.
+- **Contrastes** : 1 301 textes mesurés par thème, aucun sous 4,5:1 ; couleurs du code entre 7,1:1 et 10,3:1.
+- **Arabe** : textes, listes et tableau de droite à gauche ; code et phrase française de gauche à droite.
+- **Lien** : adresse entière montrée, focus sur « Annuler », puis rendu au lien ; copie exacte ; ouverture en `noopener noreferrer`, `no-referrer`.
+- **CSV** : ouvert dans Excel en français ; aucune formule, `-5,2` et une case sur deux lignes intacts. L'apostrophe de protection se voit (`'=1+1`), comme prévu en T009.
+- **Arrêt** : assistant et Documents, à 1 280, 840 et 390 px, avec de fausses réponses ; la question suivante est prouvée par les tests (T019).
+- **`\boxed{1}`** : cadre en pointillés, sans fond ni bouton.
