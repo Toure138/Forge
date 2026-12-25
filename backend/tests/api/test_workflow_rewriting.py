@@ -78,6 +78,26 @@ def test_second_writing_keeps_only_known_sources(kb_world: World, waits: bool, c
         assert (final["text"], final["outcome"], final["citations"]) == ("", "no_source", [])
 
 
+def test_code_is_intact_in_the_result(kb_world: World) -> None:
+    """Spec 025 (FR-22, AC-13): from one writing to the next, then in the result, the codes and the
+    formulas stay as they are, and count in nothing. The reference of a real passage leaves the
+    code: its source opens just after. An invented one opens nothing."""
+    desk = Desk(kb_world)
+    known = desk.kept.chunks[0].hex[:8]
+    code = "\\(\\sqrt[3]{x}\\)\n```py\nprix[0] = prix[1]  # [ffffffff]"
+
+    def reply(messages: list[BaseMessage]) -> str:
+        if len(desk.models.received) == 2:
+            assert f"{code}\n```\n\n[{known}]" in str(messages[1].content)
+        return f"{code} [{known}]\n```\nInventé [{INVENTED}]."
+
+    desk.models.default = reply
+    name, final = desk.last_event()
+    assert (name, len(desk.models.received), final["outcome"]) == ("final", 2, "answered")
+    assert final["text"] == f"{code}\n```\n\n[1]\n\nInventé."
+    assert [c["document_name"] for c in final["citations"]] == ["Acme.pdf"]
+
+
 @pytest.mark.parametrize("lost", ["document", "model", "run"])
 def test_last_text_is_shown_only_with_the_rights_of_the_moment(kb_world: World, lost: str) -> None:
     """FR-24, FR-28, FR-30: the second writing fails, and meanwhile Eve lost a document that the

@@ -49,6 +49,12 @@
   --color-warn: light-dark(#8f4200, #ffb27a);
   --color-danger: light-dark(#b3201b, #ff9c95);
   --color-paper: light-dark(#ffffff, #f7f6f3);
+
+  /* The colours of a code (spec 025). Its comments are `muted`. */
+  --color-code-keyword: light-dark(#7a2ea8, #d3aaff);
+  --color-code-string: light-dark(#17652f, #95d8a4);
+  --color-code-number: light-dark(#0b57a4, #93c7ff);
+  --color-code-name: light-dark(#0a5f6b, #83d6e0);
 }
 
 @layer base {

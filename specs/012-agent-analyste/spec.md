@@ -49,7 +49,8 @@ Acteurs : Propriétaire, Admin, Membre et Invité de l'organisation (spec 001).
 - **FR-7** : L'Analyste DOIT lire chaque document du plan séparément, puis regrouper ce qu'il a relevé et rédiger. Il lit le texte extrait à l'indexation, pas le fichier d'origine.
 - **FR-8** : Chaque affirmation tirée d'un document DOIT porter une citation, vérifiée comme aujourd'hui : elle n'est gardée que si le passage a été lu pendant cette analyse et reste lisible par la personne. Un résultat sans aucune citation valide est remplacé par le message habituel. L'Analyste NE DOIT rien compléter de mémoire.
 - **FR-9** : Le résultat DOIT dire combien de documents du plan ont été lus en entier, en partie ou pas du tout, et lesquels. Un document non lu est signalé sans en donner la raison. Une lecture partielle NE DOIT jamais être présentée comme complète.
-- **FR-10** : Le résultat DOIT s'afficher dans la discussion, dans la langue de la demande, avec des titres, des listes et, pour une comparaison, un vrai tableau. Le texte du modèle n'est jamais interprété comme du HTML : aucune image distante chargée, aucun lien cliquable. Un bouton permet de le copier.
+- **FR-10** : Le résultat DOIT s'afficher dans la discussion, dans la langue de la demande, avec des titres, des listes et, pour une comparaison, un vrai tableau. Le texte du modèle n'est jamais interprété comme du HTML : aucune image distante chargée, aucun lien cliquable. Un bouton permet de le copier.  
+  *Remplacé par la [025](../025-rendu-des-reponses/spec.md) pour les réponses des modèles : un lien s'ouvre après confirmation ; code et formules sont mis en forme. Toujours ni HTML ni image distante.*
 
 ### Limites et arrêt
 

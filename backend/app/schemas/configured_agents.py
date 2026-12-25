@@ -27,6 +27,7 @@ from pydantic import (
     field_validator,
 )
 
+from app.schemas.agents import StoppedAnswerIds
 from app.schemas.invitations import UserRef
 from app.schemas.models import ModelId
 from app.schemas.search import SearchQuery
@@ -201,3 +202,4 @@ class ConfiguredRunRequest(BaseModel):
     message: Annotated[SearchQuery, AfterValidator(_no_nul)]
     thread_id: UUID | None = None  # one of my conversations with this agent; omit to start one
     model_id: ModelId | None = None  # a new conversation only (FR-13)
+    stopped_answer_ids: StoppedAnswerIds | None = None

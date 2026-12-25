@@ -33,7 +33,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, func, insert, null, select, text
+from sqlalchemy import and_, exists, func, insert, null, select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.agents.rag.citations import strip_citation_markers
@@ -150,18 +150,35 @@ async def knowledge_bases_of(db: RequestDb, conversation_id: UUID) -> list[UUID]
     return list((await db.connection.execute(statement)).scalars().all())
 
 
-async def history(db: RequestDb, conversation_id: UUID, turns: int) -> list[tuple[str, str]]:
+async def history(
+    db: RequestDb, conversation_id: UUID, turns: int, stopped: Sequence[UUID] = ()
+) -> list[tuple[str, str]]:
     """The last `turns` exchanges of a RAG conversation of the current user, oldest first, as
     (question, displayed answer without its citation markers): what the model gets back (FR-62,
     plan « Conversations et mémoire »). An empty answer stays empty here (the prompt sends a fixed
-    text instead). No passage, and no passage text exists in the memory anyway."""
+    text instead). No passage, and no passage text exists in the memory anyway.
+
+    `stopped` (spec 025, FR-29) comes from the client: the exchanges whose answer has one of these
+    ids are left out, before the turns are counted. It is only one more condition on the rows of
+    this conversation: any other id matches nothing."""
     organization_id, user_id = _owner(db)
     m = tables.conversation_messages
+    answer = m.alias("stopped_answer")
+    in_stopped_exchange = exists().where(
+        answer.c.conversation_id == m.c.conversation_id,
+        answer.c.organization_id == m.c.organization_id,
+        answer.c.user_id == m.c.user_id,
+        answer.c.role == "assistant",
+        answer.c.id.in_(stopped),
+        # The answer itself, or its question, always just before it (`append_exchange`).
+        m.c.seq.in_([answer.c.seq, answer.c.seq - 1]),
+    )
     statement = (
         select(m.c.seq, m.c.role, m.c.content)
         .where(m.c.conversation_id == conversation_id)
         .where(m.c.organization_id == organization_id)
         .where(m.c.user_id == user_id)
+        .where(~in_stopped_exchange)
         .order_by(m.c.seq.desc())
         .limit(2 * turns)
     )
@@ -206,11 +223,13 @@ async def append_exchange(
     citations: Sequence[Citation],
     partial_access: PartialAccess | None,
     now: datetime,
+    answer_id: UUID | None = None,
 ) -> UUID:
     """Append one exchange of a RAG conversation of the current user (FR-61, FR-62): the question
     (`user`), then the displayed answer (`assistant`: verified, "" for `no_source` and
     `no_documents`) with its outcome, the references of its citations and its partial access.
-    Returns the id of the answer's message (`RagResult.message_id`). The conversation was found or
+    Returns the id of the answer's message (`RagResult.message_id`): `answer_id`, made by the server
+    and told before the answer (spec 025), or a new one. The conversation was found or
     created for this user: RLS and the composite foreign key refuse any other."""
     organization_id, user_id = _owner(db)
     m = tables.conversation_messages
@@ -224,7 +243,7 @@ async def append_exchange(
         )
     ).scalar_one()
     seq = 0 if last is None else last + 1
-    answer_id = uuid4()
+    answer_id = answer_id or uuid4()
     common = {
         "organization_id": organization_id,
         "conversation_id": conversation_id,

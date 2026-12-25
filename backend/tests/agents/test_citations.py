@@ -8,20 +8,28 @@ counted. The kept ones are renumbered `[1]`, `[2]`… in order of first appearan
 first -> `not_found`; no valid citation -> `no_source` with an empty answer.
 """
 
+import random
+import re
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 
+import pytest
+
 from app.agents.rag.citations import (
+    VerifiedAnswer,
     cited_chunk_ids,
     short_id,
     strip_citation_markers,
     verify_citations,
 )
+from app.agents.rag.zones import read_zones
 from app.schemas.search import Citation, PassageAddress
 from app.services.search import Passage
 from tests.agents import make_passage
+from tests.agents.test_zones import read_cases, text_of
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -326,4 +334,148 @@ def test_id_list_in_cited_chunk_ids_and_strip() -> None:
     assert cited_chunk_ids(draft, [p1, p2]) == [p2.chunk_id, p1.chunk_id]
     assert strip_citation_markers(f"Trois mois {_list(p1, p2)}, [1, 2]. [sic, 1]") == (
         "Trois mois,. [sic, 1]"
+    )
+
+
+# --- codes and formulas (spec 025, T002; plan P4; FR-21, FR-22, AC-13) ---
+
+KEPT, LOST = "aaaaaaaa", "bbbbbbbb"  # given to the model; LOST can no longer be cited
+
+
+def _check(draft: str) -> VerifiedAnswer:
+    """What is shown of `draft`."""
+    kept, lost = (make_passage(i, chunk_id=uuid.UUID(i + "0" * 24)) for i in (KEPT, LOST))
+    return verify_citations(draft, [kept, lost], {kept.chunk_id})
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "`prix[0]` et `prix[1]`",
+        "```py\nprix[0] = prix[1]  # [dddddddd], [1, 2]\n\n[3]\n```",
+        "~~~\r\nprix[1]\r\n~~~",
+        "- ```py\n  prix[1]\n  ```\n- suite",
+        "\\(\\sqrt[3]{x}\\) et $$x = y[1]$$, \\[ a \\\\[2pt] b[2] \\] et $x_[1]$",
+    ],
+)
+def test_code_and_formulas_are_left_intact(code: str) -> None:
+    """AC-13, FR-22: a number, an invented id, any text in brackets there is not a citation: it
+    stays, and it is not counted. Outside, everything is as before."""
+    result = _check(f"{code}\nTrois mois [{KEPT}] [7] [dddddddd].")
+    assert (result.answer, result.outcome) == (f"{code}\nTrois mois [1].", "answered")
+    assert (len(result.citations), result.citations_removed) == (1, 2)
+
+    assert _check(f"[NOT_FOUND] Rien [7].\n{code}").answer == f"Rien.\n{code}"
+    assert _check(code).outcome == "no_source"  # nothing there cites anything
+
+
+@pytest.mark.parametrize(
+    ("draft", "answer", "removed"),
+    [
+        ("Lire `x [aaaaaaaa]` ici.", "Lire `x`[1] ici.", 0),
+        ("$$x [aaaaaaaa]$$ et \\(y[AAAAAAAA]\\)", "$$x$$[1] et \\(y\\)[1]", 0),
+        ("| `x [aaaaaaaa]` | b |", "| `x`[1] | b |", 0),
+        # A block: on a line of its own, inside the list or the quotation of the block.
+        ("```py\na[0]  # [aaaaaaaa]\n```", "```py\na[0]  #\n```\n\n[1]", 0),
+        ("```\na [aaaaaaaa]\n```\nSuite", "```\na\n```\n\n[1]\n\nSuite", 0),
+        ("```\na [aaaaaaaa]\n```\n\nSuite", "```\na\n```\n\n[1]\n\nSuite", 0),
+        ("- ```\n  a [aaaaaaaa]\n  ```\n- b", "- ```\n  a\n  ```\n\n  [1]\n\n- b", 0),
+        ("> ```\n> a [aaaaaaaa]\n> ```\n> b", "> ```\n> a\n> ```\n>\n> [1]\n>\n> b", 0),
+        # Never closed: closed first, or the number would be in it.
+        ("a\n~~~~py\nb [aaaaaaaa]\nc", "a\n~~~~py\nb\nc\n~~~~\n\n[1]", 0),
+        ("- ```\n  b [aaaaaaaa]\n", "- ```\n  b\n  ```\n\n  [1]", 0),
+        # The passage was lost: its reference goes, no number.
+        ("`x [bbbbbbbb]` et a [aaaaaaaa]", "`x` et a [1]", 1),
+        ("```\nx [aaaaaaaa, bbbbbbbb]\n```", "```\nx\n```\n\n[1]", 1),
+        # Twice there, and again outside: one source.
+        ("`x [aaaaaaaa][aaaaaaaa]` b [aaaaaaaa]", "`x`[1] b [1]", 0),
+        # Nothing else in it: no empty code.
+        ("Trois mois `[aaaaaaaa]`.", "Trois mois [1].", 0),
+        ("Trois mois `[bbbbbbbb]`, un an [aaaaaaaa].", "Trois mois, un an [1].", 1),
+        ("a\n```\n[aaaaaaaa]\n```", "a\n[1]", 0),
+    ],
+)
+def test_real_reference_in_code_moves_after_it(draft: str, answer: str, removed: int) -> None:
+    """AC-13, FR-22: the reference of a passage given to the model leaves the code; its source
+    opens just after."""
+    result = _check(draft)
+    assert (result.answer, result.outcome) == (answer, "answered")
+    assert [c.text for c in result.citations] == [KEPT]
+    assert result.citations_removed == removed
+
+
+def test_reference_in_code_of_a_text_that_found_nothing() -> None:
+    """R6: no number is added, whatever the text cites."""
+    result = _check("[NOT_FOUND] Rien : `x[1] [aaaaaaaa]` [7]\n```\na [bbbbbbbb]")
+    assert (result.answer, result.outcome) == ("Rien : `x[1]`\n```\na", "not_found")
+    assert (result.citations, result.citations_removed) == ([], 3)
+
+
+@pytest.mark.parametrize(
+    ("draft", "answer"),
+    [
+        # Without its reference, a line of the code would close it, and show `[1]` outside.
+        ("```\n[bbbbbbbb]```\n[1]\n```\n[aaaaaaaa]", "```\n```\n\n```\n[1]"),
+        # Without its reference, the formula is an amount like any other.
+        ("$[bbbbbbbb] x^2[1]$ a [aaaaaaaa]", "$ x^2$ a [1]"),
+        # A removed number would make another one.
+        ("a [aaaaaaaa] [[7]1] [2[7]] [[[7]1]3] [aaaa[7]aaaa]", "a [1]"),
+        ("a [aaaaaaaa] [1`[bbbbbbbb]`]", "a [1] [1``]"),
+        # The interface reads `[0001]` as 1.
+        ("a [aaaaaaaa] [0001]", "a [1]"),
+    ],
+)
+def test_doubt_gives_the_rule_of_before(draft: str, answer: str) -> None:
+    """Plan P4, « Contrôle final »: what was left as it is would be read outside of the codes."""
+    assert _check(draft).answer == answer
+
+
+def _drafts() -> list[str]:
+    """The texts of T001, with numbers and references put anywhere in them."""
+    drawn = random.Random(25)
+    markers = ["[1]", "[2]", " [1]", "[001]", "[1, 2]", f"[{KEPT}]", f" [{LOST}]", "[", "]", "1"]
+    drafts = []
+    for case in read_cases():
+        text = text_of(case)
+        for _ in range(20):
+            draft = text
+            for _ in range(drawn.randint(1, 6)):
+                at = drawn.randint(0, len(draft))
+                draft = draft[:at] + drawn.choice(markers) + draft[at:]
+            drafts.append(draft)
+    return drafts
+
+
+def test_every_number_outside_code_was_written_by_the_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Plan P4: the server writes its numbers in letters nobody else uses, so that a number read
+    outside of the codes and of the formulas of its answer is known to be another's."""
+    monkeypatch.setattr("app.agents.rag.citations.number_marker", lambda n: f"[\ue000{n}]")
+    found_inside, shown = 0, 0
+    for draft in _drafts():
+        for text in (_check(draft).answer, _check(f"[NOT_FOUND]{draft}").answer):
+            zones, outside, at = read_zones(text), "", 0
+            for zone in zones:
+                outside, at = outside + text[at : zone.start] + "\n", zone.end
+                found_inside += bool(re.search(r"\[[0-9]+\]", text[zone.start : zone.end]))
+            outside += text[at:]
+            assert not re.search(r"\[0*[0-9]{1,3}(, *0*[0-9]{1,3})*\]", outside), (draft, text)
+            shown += "\ue000" in text
+    assert found_inside > 500 and shown > 1_000  # otherwise it proves nothing
+
+
+@pytest.mark.parametrize("repeated", [" ", "[7]", "[[7]", "[7", "7]", "`[aaaaaaaa]`", "$x^2[1]$"])
+def test_hostile_answer_is_linear(repeated: str) -> None:
+    """100 000 characters. A text whose time explodes takes minutes; the limit is wide."""
+    started = time.perf_counter()
+    _check((repeated * 100_000)[:100_000])
+    assert time.perf_counter() - started < 5
+
+
+def test_strip_keeps_code() -> None:
+    """FR-22: a past answer goes back to the model with its codes and its formulas."""
+    answer = "Lire `prix[1]` [1].\n```\nprix[2]\n```\n\n[2]\n\n\\(\\sqrt[3]{x}\\)[1]"
+    assert strip_citation_markers(answer) == (
+        "Lire `prix[1]`.\n```\nprix[2]\n```\n\n\n\n\\(\\sqrt[3]{x}\\)"
     )

@@ -272,7 +272,7 @@ Tous les refus (401, 403, 404 agent, organisation, base ou conversation, 409, 42
 
 | event | data | Quand |
 |---|---|---|
-| `metadata` | `{"thread_id": uuid, "model": {"id", "display_name", "provider"}}` | premier événement : la conversation et son modèle |
+| `metadata` | `{"thread_id": uuid, "model": {"id", "display_name", "provider"}, "answer_id": uuid}` | premier événement : la conversation et son modèle ; *025* : `answer_id`, pour `rag` et les agents configurés, est l'identifiant que recevra la réponse si elle est enregistrée (`final.message_id`) |
 | `notice` | `{"code": "partial_access", "readable": N, "total": M}` | `rag` seulement : des bases de la conversation ne sont plus lisibles |
 | `notice` | `{"code": "drive_excluded", "reason": "drive_not_connected" \| "drive_reconnect_required" \| "drive_unreachable" \| "drive_unavailable" \| "drive_not_permitted"}` | `rag` et agents configurés (*006*, *009*) : un dossier Drive est branché sur une base de la conversation, et la connexion Drive de la personne n'est pas utilisable ou son rôle dans l'organisation n'a pas `drive:connect` (`drive_not_permitted`) ; une fois, avant les `step`, ou juste après la recherche si Google vient de refuser l'accès pendant les vérifications ; ne dépend jamais de la question |
 | `notice` | `{"code": "spending_limit_reached", "spending": SpendingRefusal}` ou `{"code": "answer_truncated"}` (*013*) | `assistant` seulement : arrêté entre deux appels par une limite de dépense, ou réponse coupée à sa longueur maximale ; le texte déjà envoyé reste, puis `done` |
@@ -304,6 +304,8 @@ L'Analyste n'envoie jamais de `token`.
 | `error` | `{"code": "model_unavailable" \| "agent_error" \| "access_lost" \| "model_not_allowed" \| "run_stopped", "message", "step_index"}` | fin sans résultat |
 
 Un workflow n'envoie jamais de `token`.
+
+**Arrêter** (*025*) : l'interface ferme le flux et le serveur annule l'exécution (`interrupted`). Aucune route n'est ajoutée. Comme l'échange de `rag` est écrit juste avant `final`, il peut exister alors que la personne l'a arrêté : l'interface envoie donc `stopped_answer_ids` (50 au plus) avec chaque question suivante, et la lecture de l'historique écarte ces échanges dans la requête SQL. Ce champ ne donne aucun droit : il ne peut que raccourcir la mémoire de sa propre conversation, et un identifiant inconnu ou d'une autre personne n'a aucun effet.
 
 Les tokens produits par les sous-agents (namespaces imbriqués) ne sont pas diffusés. Aucune connexion du pool n'est tenue pendant le flux. L'interface ne garde jamais le brouillon d'un flux qui se termine sans `final` valide.
 
@@ -431,7 +433,7 @@ Un document venu de Drive n'est lisible que par qui est membre de la base **et**
 Une conversation appartient à un utilisateur dans une organisation (table `conversations`, RLS organisation + propriétaire). Son modèle (`model_id`) est fixé à la création : `forge_app` n'a pas le droit `UPDATE` sur cette table. Son `thread_id` est un UUID créé par le serveur et renvoyé dans `metadata`. Un `thread_id` inconnu ou appartenant à quelqu'un d'autre répond 404. Les conversations survivent au redémarrage :
 
 - **`assistant`** : checkpointer `AsyncPostgresSaver` (`langgraph-checkpoint-postgres`), sous la clé `organisation/utilisateur/conversation`. `app/agents/checkpoints.py` ouvre pour chaque exécution une connexion **dédiée** `forge_app`, hors du pool (`autocommit`), y pose le contexte RLS pour toute sa durée et la ferme à la fin, annulation comprise, après l'écriture en cours ; la route exécute `graph.copy(update={"checkpointer": saver})` avec `durability="sync"`. Les tables `checkpoints`, `checkpoint_blobs` et `checkpoint_writes` sont créées par la migration 0005 (DDL recopié de la bibliothèque, `setup()` n'est jamais appelé), avec `organization_id` et `user_id` générés depuis la clé.
-- **`rag`** : aucun checkpointer (son état contient le texte des passages). Sa mémoire est `conversation_messages` : questions, réponses affichées et **références** des citations (`{n, chunk_id, document_id, knowledge_base_id, address}`, une contrainte `CHECK` refuse toute autre clé). Jamais le texte d'un passage ni le nom d'un document. Les bases de la conversation sont dans `conversation_knowledge_bases`.
+- **`rag`** : aucun checkpointer (son état contient le texte des passages). Sa mémoire est `conversation_messages` : questions, réponses affichées et **références** des citations (`{n, chunk_id, document_id, knowledge_base_id, address}`, une contrainte `CHECK` refuse toute autre clé). Jamais le texte d'un passage ni le nom d'un document. Les bases de la conversation sont dans `conversation_knowledge_bases`. Un échange arrêté par la personne peut y rester, sans plus jamais servir (*025*) : la 014, qui montrera l'historique, devra décider comment le présenter.
 - **Agent configuré** (*009*) : la même mémoire que `rag`, avec `agent_name = 'configured'` et `configured_agent_id`. Supprimer l'agent vide cette seule colonne : plus aucun agent ne peut continuer la conversation, mais ses citations restent ouvrables par son auteur, avec ses droits du moment.
 - **Analyste** (*012*) : `conversation_messages`, comme `rag`, pour la demande et le résultat affiché. `analyses` garde la demande, sa reformulation, le statut, la dépense de la préparation, le maximum, les limites et le lien vers le résultat ; `analysis_documents`, les identifiants des documents du plan et la façon dont chacun a été lu. Jamais une note, un brouillon, un passage ni un nom de document. Sans checkpointer.
 - **Workflow** (*018*) : aucune conversation. `workflows` garde la configuration ; `workflow_runs`, l'exécution : étapes du lancement, statut, compteurs, coûts et références des sources. Les réponses, et ce qui attend un accord, sont effacés à la fin. Jamais une note, un passage ni un nom de document. Sans checkpointer.
@@ -503,7 +505,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Workflows créés par chacun : suite de 2 à 6 étapes choisies parmi des blocs, avec coût maximal affiché avant le lancement ([ADR-0013](adr/0013-workflows-assembles-par-blocs.md)) | D12 | 018 | **fait (018)** |
 | Partage et gestion des workflows (portées, administrateurs, départ du propriétaire) | D12 | 020 | **fait (020)** |
 | Modèles de workflows prêts à copier | D12 | 019 | **fait (019)** ; qualité des textes avec un vrai modèle non mesurée |
-| Réponses bien affichées : mise en forme, liens, code, tableaux, formules, bouton « Arrêter » | D13 | 025 | à faire, juste après la 019 |
+| Réponses bien affichées : mise en forme, liens, code, tableaux, formules, bouton « Arrêter » | D13 | 025 | **fait (025)** |
 | Réponses en blocs typés, sources plus riches, état des étapes | D9, D13 | 026 | à faire, juste après la 025 |
 | Graphiques et schémas à partir de données validées | D13 | 027 | à faire, juste après la 026 |
 | Décrire son besoin et recevoir un workflow prérempli | D12 | 021 | à faire, juste après la 027 |

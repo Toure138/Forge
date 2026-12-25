@@ -107,7 +107,7 @@ USAGE = (1_000, 100)
 
 def neutral(text: str) -> str:
     """An answer without what is drawn at random or read on the clock, and nothing else."""
-    keys = "thread_id|analysis_id|message_id|expires_at"
+    keys = "thread_id|analysis_id|message_id|answer_id|expires_at"
     return re.sub(rf'"({keys})": "[^"]+"', r'"\1": "-"', text)
 
 

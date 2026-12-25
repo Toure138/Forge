@@ -17,6 +17,7 @@ import {
   messageFor,
   partialAccessMessage,
 } from '../../lib/errors'
+import { FORMED, RAW, RAW_TYPED, expectFormed } from '../../test/answer'
 import { type Handler, apiError, calls, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import {
   AGENT_JURIDIQUE,
@@ -88,6 +89,27 @@ afterEach(() => {
 })
 
 describe('ChatPanel', () => {
+  it('assistant : mis en forme dès qu’il arrive, utilisable une fois terminé (spec 025, AC-14)', async () => {
+    const stream = controlledStream()
+    chatBackend({ [STREAM]: stream.handler })
+    render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
+    await screen.findByLabelText('Message')
+    await send(RAW_TYPED)
+    // Its question stays as it was typed.
+    expect(await screen.findByRole('heading', { name: RAW })).toBeInTheDocument()
+
+    const text = '## Délais\n\nVoir [le guide](https://guide.example/) [1].'
+    stream.push(metadata() + ev('token', { text }))
+    expect(await screen.findByRole('heading', { name: 'Délais' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'le guide' })).not.toBeInTheDocument()
+
+    stream.push(DONE)
+    stream.end()
+    expect(await screen.findByRole('button', { name: 'le guide' })).toBeInTheDocument()
+    // The assistant has no source.
+    expect(screen.queryByRole('button', { name: /citation/ })).not.toBeInTheDocument()
+  })
+
   it('streams the assistant answer into the conversation', async () => {
     const spy = chatBackend({ [STREAM]: answer('Bonjour') })
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
@@ -660,6 +682,58 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('même affichage ; question, passage et nom en texte brut (spec 025, AC-1)', async () => {
+    const citation = { ...CITATION_1, document_name: RAW, text: RAW }
+    ragBackend({
+      [RAG_STREAM]: sse(
+        ragMetadata + STEPS + VERIFICATION + final({ text: FORMED, citations: [citation] }) + DONE,
+      ),
+      [citationRoute(1)]: json({ status: 'available', citation }),
+    })
+    await openRag()
+    await chooseBase('RH')
+    await screen.findByText('Qwen3 1.7B (local)')
+    await send(RAW_TYPED)
+
+    const marker = await screen.findByRole('button', { name: 'Ouvrir la citation 1' })
+    expectFormed(document.body)
+    expect(screen.getByRole('heading', { name: RAW })).toBeInTheDocument()
+    await userEvent.click(marker)
+    const passage = await screen.findByRole('region', { name: 'Citation 1' })
+    // The name of the document, then the passage.
+    expect(await within(passage).findAllByText(RAW)).toHaveLength(2)
+  })
+
+  it('brouillon sans action, remplacé en entier (spec 025, AC-14)', async () => {
+    const stream = controlledStream()
+    ragBackend({ [RAG_STREAM]: stream.handler })
+    await openRag()
+    await chooseBase('RH')
+    await screen.findByText('Qwen3 1.7B (local)')
+    await send('Quel préavis ?')
+
+    stream.push(
+      ragMetadata +
+        STEPS +
+        ev('token', { text: '## Brouillon\n\n**Trois** [guide](https://guide.example/) [1].' }) +
+        ev('token', { text: '\n\n| a | b |\n|---|---|\n| 1 | 2 |' }),
+    )
+    const draft = await screen.findByRole('heading', { name: 'Brouillon' })
+    await screen.findByRole('table')
+    // Told apart by its colour, until it is verified.
+    expect(draft.closest('.text-muted')).not.toBeNull()
+    expect(screen.getByText('Trois').tagName).toBe('STRONG')
+    for (const name of [/guide/, /citation/, /Copier/, /Exporter/]) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    }
+
+    stream.push(VERIFICATION + final() + DONE)
+    stream.end()
+    expect(await screen.findByRole('button', { name: 'Ouvrir la citation 1' })).toBeInTheDocument()
+    expect(draft).not.toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+
   it('la réponse vérifiée remplace un brouillon différent', async () => {
     // The verified answer keeps one marker per kept citation ([1]), never the draft's raw markers.
     ragBackend({ [RAG_STREAM]: ANSWERED })
@@ -676,7 +750,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(screen.queryByText(/a1b2c3d4/)).not.toBeInTheDocument()
   })
 
-  it('réponse piégée affichée en texte brut, aucune requête', async () => {
+  it('réponse piégée : aucune image ni balise, un lien qui demande, aucune requête', async () => {
     // AC-74 in the chat: the draft and the verified answer hold a remote image and a link.
     const image = '![x](https://attaquant.example/?d=SECRET)'
     const link = '[site](https://attaquant.example)'
@@ -697,9 +771,12 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     stream.end()
 
     const answer = await screen.findByText(/^Vérifiée/)
-    expect(answer).toHaveTextContent(`Vérifiée ${image} ${link} ${html} [1].`)
+    expect(answer).toHaveTextContent(`Vérifiée ${image} site ${html} [1].`)
     expect(document.querySelector('img, a, script, iframe')).toBeNull()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    // The link is a button, which asks first (spec 025, FR-8).
+    await userEvent.click(within(answer).getByRole('button', { name: 'site' }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('https://attaquant.example')
     // Only the stream itself: no request to the remote host.
     expect(spy.mock.calls.length - before).toBe(1)
   })
@@ -1040,6 +1117,21 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     await userEvent.click(screen.getByRole('button', { name: /^\[1\] Politique-conges\.pdf/ }))
     expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
     expect(marker).toHaveFocus()
+  })
+
+  it('la place du passage n’existe que pendant qu’une citation est ouverte (spec 025, FR-33)', async () => {
+    const marker = await answered()
+    // `ChatFrame` makes room for `data-source`: without any, the answer has the whole width.
+    const place = () => document.querySelector('[data-source]')
+    expect(place()).toBeNull()
+    expect(screen.queryByText(/passage cité/)).not.toBeInTheDocument()
+
+    await userEvent.click(marker)
+    expect(place()).toBe(await screen.findByRole('region', { name: 'Citation 1' }))
+    expect(place()?.closest('.isolate')).toHaveClass('split:has-data-source:[--source:51%]')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Fermer la citation 1' }))
+    expect(place()).toBeNull()
   })
 })
 

@@ -64,18 +64,27 @@ src/
 ├── features/workflows/           spec 018 : WorkflowScreen (éditeur, lancement, exécution) ; WorkflowEditor, StepCard, TextField,
 │                                 workflowDraft (règles et brouillon) ; WorkflowLaunch, LaunchQuestions, useLaunch,
 │                                 launchAnswers ; WorkflowRun, useWorkflowRun, ApprovalStep, StopRunBox ; WorkflowResult,
-│                                 copyResult ; useWorkflows, WorkflowRow, WorkflowFrame, StepList ; WorkflowSharing (spec 020) ;
+│                                 useWorkflows, WorkflowRow, WorkflowFrame, StepList ; WorkflowSharing (spec 020) ;
 │                                 WorkflowExamples (écran de choix), examples.json et examples.ts (exemples fournis, spec 019)
 ├── features/chat/                useAgents (agents partagés et intégrés), useChat (messages user / assistant / rag, cible
 │                                 AgentTarget), ChatPanel (liste en deux groupes ; parcours assistant, ou RagConversation pour
 │                                 rag), ConfiguredConversation (agent configuré, spec 009), ConversationLayout (fil et champ de
-│                                 message, communs), ChatFrame (en-tête et place du passage cité), useUsableModels,
-│                                 ModelPicker, KnowledgeBasePicker, AnswerText, Citations, useCitationViewer, useFollowEnd
+│                                 message, communs), ChatFrame (en-tête, et place du passage tant qu'il est ouvert), useUsableModels,
+│                                 ModelPicker, KnowledgeBasePicker, Citations, useCitationViewer, useFollowEnd
 │                                 (fil gardé à la fin, sauf si la personne est remontée lire) ;
 │                                 spec 012 : AnalystConversation, useAnalysis (un état par demande), PlanCard (plan à approuver),
-│                                 AnalysisProgress, AnalysisResult, RichText (titres, listes, tableaux), useArrival (focus à
-│                                 ce qui arrive) ; communs avec rag : ConversationFrame, BasesAndModel, useBasesAndModel ;
+│                                 AnalysisProgress, AnalysisResult, useArrival (focus à ce qui arrive) ; communs avec rag : ConversationFrame, BasesAndModel, useBasesAndModel ;
 │                                 communs avec les workflows : RunProgress, DocumentChoice, Readings, CopyButton
+├── features/answer/              spec 025, affichage d'une réponse, commun au chat, à l'Analyste et aux workflows :
+│                                 Answer (entrée) ; lecture : readAnswer (Markdown → arbre), growingAnswer (pendant
+│                                 l'arrivée, relire seulement la fin), zones (codes et formules), mask (ce que Markdown ne
+│                                 doit pas lire), hostile (limites) ; registre : blocks, inlines, BlockBoundary, views ;
+│                                 blocs : TableBlock, CodeBlock, Formula, BlockActions, ShowAllButton ; à la demande
+│                                 (onDemand) : highlight, katex ; liens : AnswerLink, LinkDialog, safeAddress, invisible ;
+│                                 sources : CitationButton, openedSource, sentence ; copie : AnswerCopy, withoutSources,
+│                                 tableText ; direction (droite à gauche), inProgress
+├── demo/                         page de démonstration (`/demo.html`, en développement seulement) et mesure de vitesse
+│                                 (`node src/demo/runMeasure.mjs`)
 └── test/                         setup.ts (jest-dom, cleanup, requête non simulée = échec), fetch.ts (mockFetch,
                                   callsTo), fixtures.ts (session, organisations, membres, AS_MEMBER, QWEN_MODEL, KB_RH,
                                   KB_CONTRATS…), analysis.ts (plans, étapes et résultats de l'Analyste),

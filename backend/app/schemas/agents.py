@@ -4,7 +4,7 @@
 (`app/agents/rag/graph.py`): `tests/api/test_rag_agent.py` keeps them identical.
 """
 
-from typing import Literal
+from typing import Annotated, Final, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,6 +14,20 @@ from app.schemas.models import ModelId, ModelRef
 from app.schemas.search import Citation
 
 RagOutcome = Literal["answered", "not_found", "no_source", "no_documents"]
+
+MAX_STOPPED_ANSWERS: Final = 50
+StoppedAnswerIds = Annotated[
+    list[UUID],
+    Field(
+        max_length=MAX_STOPPED_ANSWERS,
+        description=(
+            "Spec 025 (FR-29): the `answer_id` of the answers that the user stopped in this "
+            "conversation (`rag` and configured agents; no effect elsewhere). If they were saved "
+            "all the same, their exchanges are left out of what the model gets back. An id that "
+            "is not one of this conversation changes nothing, and is not told."
+        ),
+    ),
+]
 
 
 class AgentInfo(BaseModel):
@@ -56,6 +70,7 @@ class RunRequest(BaseModel):
             "`knowledge_bases_not_supported`)."
         ),
     )
+    stopped_answer_ids: StoppedAnswerIds | None = None
 
 
 class PartialAccess(BaseModel):

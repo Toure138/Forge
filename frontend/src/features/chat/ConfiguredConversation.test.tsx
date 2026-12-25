@@ -4,10 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type Citation,
   type ConfiguredAgentSummary,
+  type RagFinal,
   type UsableModels,
   setCsrfToken,
 } from '../../lib/api'
 import { ANSWER_CUT, messageFor } from '../../lib/errors'
+import { FORMED, RAW, RAW_TYPED, expectFormed } from '../../test/answer'
 import { type Handler, apiError, calls, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import {
   AGENT_JURIDIQUE,
@@ -47,7 +49,7 @@ const CITATION: Citation = {
   drive_path: null,
 }
 const ev = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
-const answered = (notice = '', truncated = false) =>
+const answered = (notice = '', truncated = false, changes: Partial<RagFinal> = {}) =>
   sse(
     ev('metadata', {
       thread_id: THREAD,
@@ -61,6 +63,7 @@ const answered = (notice = '', truncated = false) =>
         citations: [CITATION],
         message_id: MSG_ID,
         truncated,
+        ...changes,
       }) +
       ev('done', {}),
   )
@@ -280,6 +283,25 @@ describe('discussion avec un agent configuré', () => {
     await vi.waitFor(async () => expect(await picker()).toHaveValue('assistant'))
     expect(await picker()).toHaveFocus()
     expect(screen.queryByRole('option', { name: /Juridique/ })).not.toBeInTheDocument()
+  })
+
+  it('même affichage ; question, passage et nom en texte brut (spec 025, AC-1)', async () => {
+    const citation = { ...CITATION, document_name: RAW, text: RAW }
+    backend([agent({ name: RAW })], {
+      [STREAM]: answered('', false, { text: FORMED, citations: [citation] }),
+      [CITATION_ROUTE]: json({ status: 'available', citation }),
+    })
+    await openAgent()
+    expect(screen.getByRole('heading', { name: `Posez une question à «\u00a0${RAW}\u00a0»` })).toBeVisible()
+    await send(RAW_TYPED)
+
+    const marker = await screen.findByRole('button', { name: 'Ouvrir la citation 1' })
+    expectFormed(document.body)
+    expect(screen.getByRole('heading', { name: RAW })).toBeInTheDocument()
+    await userEvent.click(marker)
+    const passage = await screen.findByRole('region', { name: 'Citation 1' })
+    // The name of the document, then the passage.
+    expect(await within(passage).findAllByText(RAW)).toHaveLength(2)
   })
 
   it('textes piégés en texte brut ; deux agents du même nom restent distincts', async () => {

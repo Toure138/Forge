@@ -22,13 +22,15 @@ export const RAG_AGENT = 'rag'
 /**
  * The answer of the RAG agent (FR-50, AC-60). The streamed text is an unverified DRAFT, kept only
  * while the run streams; the verified answer of `final` always replaces it. A run that ends without
- * a valid `final` (error, malformed or missing event) keeps nothing of the draft.
+ * a valid `final` (error, malformed or missing event) keeps nothing of the draft, nor does a run
+ * stopped by the person (spec 025, FR-29).
  */
 export type RagAnswer =
   | { status: 'streaming'; draft: string }
   /** `conversationId`: the conversation of the stored answer, to open its citations (FR-49). */
   | { status: 'verified'; final: RagFinal; conversationId: string }
   | { status: 'failed' }
+  | { status: 'stopped' }
 
 /** Why an answer of the assistant ends before its end (spec 013, FR-12, FR-13). */
 export type AnswerNotice = Extract<
@@ -36,12 +38,27 @@ export type AnswerNotice = Extract<
   { type: 'notice'; code: 'spending_limit_reached' | 'answer_truncated' }
 >
 
+/**
+ * Spec 025: an answer of the assistant without its end, whose text stays: stopped by the person
+ * (FR-28), or cut by a failure (FR-27).
+ */
+export type AnswerEnding = 'stopped' | 'cut'
+
+/** `id`: the same for the whole life of the message on the screen. */
 export type ChatMessage =
-  | { kind: 'user'; content: string }
-  /** `notice` is told under the text, which stays. */
-  | { kind: 'assistant'; content: string; tools: string[]; notice: AnswerNotice | null }
+  | { kind: 'user'; id: number; content: string }
+  /** `notice` and `ending` are told under the text, which stays. */
+  | {
+      kind: 'assistant'
+      id: number
+      content: string
+      tools: string[]
+      notice: AnswerNotice | null
+      ending: AnswerEnding | null
+    }
   | {
       kind: 'rag'
+      id: number
       /** The steps of the run, in the order received (FR-50). */
       steps: RagStep[]
       /** FR-47: some bases of the conversation are no longer readable. */
@@ -52,6 +69,7 @@ export type ChatMessage =
     }
 
 type RagMessage = Extract<ChatMessage, { kind: 'rag' }>
+type AssistantMessage = Extract<ChatMessage, { kind: 'assistant' }>
 
 /** Whether `target` answers from knowledge bases, with the events of the RAG agent. */
 function answersFromBases(target: AgentTarget): boolean {
@@ -78,9 +96,8 @@ export interface ConversationStart {
   knowledgeBaseIds?: readonly string[]
 }
 
-function isAbort(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError'
-}
+/** Not an answer of the server: the connection was lost. */
+const LOST = 'network_error'
 
 /** The RAG message after one event of its stream; the same message when the event changes nothing. */
 function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | undefined): RagMessage {
@@ -124,9 +141,42 @@ function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | 
   }
 }
 
-/** The draft is never kept: a run over without a verified answer has failed. */
-function endRag(m: RagMessage): RagMessage {
-  return m.answer.status === 'streaming' ? { ...m, answer: { status: 'failed' } } : m
+/** The assistant's message after one event of its stream. */
+function applyAssistantEvent(m: AssistantMessage, ev: StreamEvent): AssistantMessage {
+  switch (ev.type) {
+    case 'token':
+      return { ...m, content: m.content + ev.text }
+    case 'tool':
+      return ev.status === 'start' ? { ...m, tools: [...m.tools, ev.name] } : m
+    case 'notice':
+      return ev.code === 'spending_limit_reached' || ev.code === 'answer_truncated'
+        ? { ...m, notice: ev }
+        : m
+    default:
+      return m
+  }
+}
+
+function applyEvent(m: ChatMessage, ev: StreamEvent, conversationId: string | undefined): ChatMessage {
+  if (m.kind === 'rag') return applyRagEvent(m, ev, conversationId)
+  return m.kind === 'assistant' ? applyAssistantEvent(m, ev) : m
+}
+
+/**
+ * What stays of an answer that ends before its end. A draft is never kept: a run over without a
+ * verified answer has failed. A verified answer is whole.
+ */
+function endedBy(ending: AnswerEnding, m: ChatMessage): ChatMessage {
+  switch (m.kind) {
+    case 'user':
+      return m
+    case 'assistant':
+      // Cut before its first word: the error says it all.
+      return ending === 'cut' && m.content === '' ? m : { ...m, ending }
+    case 'rag':
+      if (m.answer.status !== 'streaming') return m
+      return { ...m, answer: { status: ending === 'stopped' ? 'stopped' : 'failed' } }
+  }
 }
 
 /**
@@ -143,6 +193,10 @@ function endRag(m: RagMessage): RagMessage {
  *
  * Spec 013: `send` answers false when a spending limit refused the message. Nothing was created:
  * the exchange leaves the thread, and the caller keeps the question.
+ *
+ * Spec 025: `stop` ends the answer at once, and closes its request, which stops the model. The
+ * server may have stored an answer at that very instant: its id is given again with each next
+ * question, and this exchange is never used (FR-29).
  */
 export function useChat(orgId: string, target: AgentTarget) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -154,93 +208,154 @@ export function useChat(orgId: string, target: AgentTarget) {
   /** The conversation's model (FR-21); null until the server started the conversation. */
   const [model, setModel] = useState<ModelRef | null>(null)
   const threadId = useRef<string | undefined>(undefined)
-  const controller = useRef<AbortController | null>(null)
+  const lastId = useRef(0)
+  /** The answer on its way. `answerId`: the one it will be stored with, once the server told it. */
+  const running = useRef<{
+    messageId: number
+    abort: AbortController
+    answerId?: string
+    verified: boolean
+    /** Puts on the screen the text received since the last image. */
+    showText: () => void
+  } | null>(null)
+  /** The answers stopped in this conversation, oldest first. */
+  const stoppedIds = useRef<readonly string[]>([])
 
-  useEffect(() => () => controller.current?.abort(), [])
+  useEffect(() => () => running.current?.abort.abort(), [])
 
-  const updateLast = (fn: (m: ChatMessage) => ChatMessage) =>
-    setMessages((prev) => [...prev.slice(0, -1), fn(prev[prev.length - 1])])
-
-  const updateRag = (fn: (m: RagMessage) => RagMessage) =>
-    updateLast((m) => (m.kind === 'rag' ? fn(m) : m))
+  const update = useCallback(
+    (id: number, fn: (m: ChatMessage) => ChatMessage) =>
+      setMessages((prev) => prev.map((m) => (m.id === id ? fn(m) : m))),
+    [],
+  )
 
   const send = useCallback(
     async (text: string, start?: ConversationStart): Promise<boolean> => {
       const rag = answersFromBases(target)
+      const questionId = ++lastId.current
+      const id = ++lastId.current
       setError(null)
       setIsStreaming(true)
       setMessages((prev) => [
         ...prev,
-        { kind: 'user', content: text },
+        { kind: 'user', id: questionId, content: text },
         rag
           ? {
               kind: 'rag',
+              id,
               steps: [],
               partialAccess: null,
               driveNotice: null,
               answer: { status: 'streaming', draft: '' },
             }
-          : { kind: 'assistant', content: '', tools: [], notice: null },
+          : { kind: 'assistant', id, content: '', tools: [], notice: null, ending: null },
       ])
       const abort = new AbortController()
-      controller.current = abort
+      // At most one new text per image: more would only be work that nobody sees (plan, P9).
+      let waiting: StreamEvent[] = []
+      const showText = () => {
+        if (waiting.length === 0) return
+        const received = waiting
+        waiting = []
+        update(id, (m) => received.reduce((now, ev) => applyEvent(now, ev, threadId.current), m))
+      }
+      const run: NonNullable<typeof running.current> = {
+        messageId: id,
+        abort,
+        verified: false,
+        showText,
+      }
+      running.current = run
       // An existing conversation keeps its model and its bases: never ask for others (FR-18, FR-46).
       const options: StreamOptions =
         threadId.current === undefined
           ? { modelId: start?.modelId, knowledgeBaseIds: start?.knowledgeBaseIds }
-          : { threadId: threadId.current }
-      let verified = false
-      let failed = false
-      let refused = false
+          : { threadId: threadId.current, stoppedAnswerIds: stoppedIds.current }
+      let failure: Refusal | null = null
+      let done = false
       try {
         for await (const ev of stream(orgId, target, text, options, abort.signal)) {
+          // Received with what came before the stop, but not shown yet: too late.
+          if (abort.signal.aborted) return true
+          if (ev.type === 'token') {
+            // A hidden tab has no image: the text waits for the next event of another kind.
+            if (waiting.push(ev) === 1) {
+              requestAnimationFrame(() => {
+                if (!abort.signal.aborted) showText()
+              })
+            }
+            continue
+          }
+          showText()
           if (ev.type === 'metadata') {
             threadId.current = ev.thread_id
+            run.answerId = ev.answer_id
             setModel(ev.model)
           } else if (ev.type === 'error') {
             // The agent's raw error text is never shown (FR-47): only its code.
-            failed = true
-            setError({ code: ev.code })
-            if (rag) updateRag((m) => applyRagEvent(m, ev, threadId.current))
-          } else if (rag) {
-            if (ev.type === 'final' && !failed && threadId.current !== undefined) verified = true
-            const conversationId = threadId.current
-            updateRag((m) => applyRagEvent(m, ev, conversationId))
-          } else if (ev.type === 'token') {
-            updateLast((m) => (m.kind === 'assistant' ? { ...m, content: m.content + ev.text } : m))
-          } else if (ev.type === 'tool' && ev.status === 'start') {
-            updateLast((m) => (m.kind === 'assistant' ? { ...m, tools: [...m.tools, ev.name] } : m))
-          } else if (
-            ev.type === 'notice' &&
-            (ev.code === 'spending_limit_reached' || ev.code === 'answer_truncated')
-          ) {
-            updateLast((m) => (m.kind === 'assistant' ? { ...m, notice: ev } : m))
+            failure = { code: ev.code }
+          } else if (ev.type === 'done') {
+            done = true
           }
+          const conversationId = threadId.current
+          if (ev.type === 'final' && failure === null && conversationId !== undefined) {
+            run.verified = true
+          }
+          update(id, (m) => applyEvent(m, ev, conversationId))
         }
-        if (rag && !verified && !failed) setError({ code: 'agent_error' })
+        if (abort.signal.aborted) return true
+        if (rag && !run.verified) failure ??= { code: 'agent_error' }
+        // The connection may be cut without an error of the browser.
+        if (!rag && !done) failure ??= { code: LOST }
       } catch (e) {
-        if (isAbort(e)) return true
-        refused = isSpendingRefusal(e)
-        if (refused) setMessages((prev) => prev.slice(0, -2))
+        if (abort.signal.aborted) return true
+        if (isSpendingRefusal(e)) {
+          setMessages((prev) => prev.filter((m) => m.id !== id && m.id !== questionId))
+          setError(refusalOf(e, LOST))
+          return false
+        }
         if (isForbidden(e)) setForbidden(true)
-        else setError(refusalOf(e, 'unknown'))
+        failure = refusalOf(e, LOST)
       } finally {
-        if (controller.current === abort) controller.current = null
-        if (rag && !refused && !abort.signal.aborted) updateRag(endRag)
-        setIsStreaming(false)
+        if (!abort.signal.aborted) showText()
+        // Stopped, or replaced by another one: no longer its place to say.
+        if (running.current === run) {
+          running.current = null
+          setIsStreaming(false)
+        }
       }
-      return !refused
+      if (failure !== null) {
+        setError(failure)
+        update(id, (m) => endedBy('cut', m))
+      }
+      return true
     },
-    [orgId, target],
+    [orgId, target, update],
   )
 
+  /** Ends the answer in progress, without waiting for the server (FR-28). */
+  const stop = useCallback(() => {
+    const run = running.current
+    if (run === null) return
+    running.current = null
+    run.showText()
+    run.abort.abort()
+    setIsStreaming(false)
+    if (run.verified) return // already whole: read, so it stays in the memory of the conversation
+    if (run.answerId !== undefined) stoppedIds.current = [...stoppedIds.current, run.answerId]
+    update(run.messageId, (m) => endedBy('stopped', m))
+  }, [update])
+
   const reset = () => {
-    controller.current?.abort()
+    running.current?.abort.abort()
+    running.current = null
     threadId.current = undefined
+    stoppedIds.current = []
+    setIsStreaming(false)
     setMessages([])
     setError(null)
     setModel(null)
   }
 
-  return { messages, isStreaming, error, forbidden, model, send, reset }
+  return { messages, isStreaming, error, forbidden, model, send, stop, reset }
 }

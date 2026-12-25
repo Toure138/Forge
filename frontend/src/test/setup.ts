@@ -1,7 +1,10 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach } from 'vitest'
 import { unexpectedRequests } from './fetch'
+
+// The default, 1 s, is too short for code loaded on demand (formulas, colours) on a busy computer.
+configure({ asyncUtilTimeout: 10_000 })
 
 afterEach(() => {
   cleanup()

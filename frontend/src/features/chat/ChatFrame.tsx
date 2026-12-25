@@ -4,32 +4,17 @@ import { PageHeader } from '../layout/PageHeader'
 const NO_SHARED_AGENT = "Aucun agent ne vous est partagé pour l'instant."
 
 /**
- * The header and the conversation. With `sources`, the right part of a large screen (`--source`
- * of its width) is kept for the opened citation: `Citations` lays it there, over this frame;
- * meanwhile, it shows this text.
+ * The header and the conversation. While a citation is open (`data-source`), the right part of a
+ * large screen (`--source` of its width) is left to it: `Citations` lays it there, over this frame.
+ * Without any, the conversation has the whole width.
  */
-export function ChatFrame({
-  title,
-  sources,
-  children,
-}: {
-  title: ReactNode
-  sources?: string
-  children: ReactNode
-}) {
+export function ChatFrame({ title, children }: { title: ReactNode; children: ReactNode }) {
   return (
-    <div
-      className={`relative isolate flex h-full flex-col [--source:0%] ${sources !== undefined ? 'split:[--source:51%]' : ''}`}
-    >
+    <div className="relative isolate flex h-full flex-col [--source:0%] split:has-data-source:[--source:51%]">
       <PageHeader className="mr-(--source) pr-34 split:pr-36">
         <div className="min-w-0 text-xl leading-tight font-bold">{title}</div>
       </PageHeader>
       {children}
-      {sources !== undefined && (
-        <div className="absolute inset-y-0 right-0 hidden w-(--source) items-center justify-center border-l border-line bg-desk p-6 text-center text-muted split:flex">
-          <p>{sources}</p>
-        </div>
-      )}
     </div>
   )
 }

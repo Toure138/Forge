@@ -134,7 +134,6 @@ function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
 
   return (
     <ChatFrame
-      sources={sourcesHint(current)}
       title={
         <FacedSelect
           ref={selectRef}
@@ -167,16 +166,6 @@ function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
       )}
     </ChatFrame>
   )
-}
-
-/** What the place of the cited passage says before a citation is opened; none without citations. */
-function sourcesHint(choice: Choice): string | undefined {
-  if (choice.kind === 'configured' && choice.agent.readable_knowledge_bases === 0) {
-    return 'Aucun document à afficher.'
-  }
-  return choice.kind === 'configured' || READS_BASES.includes(choice.key)
-    ? "Le passage cité s'affichera ici."
-    : undefined
 }
 
 function Group({ label, choices }: { label: string; choices: readonly Choice[] }): ReactNode {
