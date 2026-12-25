@@ -66,14 +66,14 @@ def index_drive(
 ) -> Indexed:
     """Each file indexed in « Contrats » with one passage, its text placed for `QUESTION` in the
     order of `files` (the first one nearest), with the rights the worker copies from the fake
-    Drive. `others`: the ranks of texts uploaded afterwards (the files have ranks 1, 2…)."""
+    Drive. `others`: the ranks of texts uploaded afterwards, or another rank for a text of a file
+    (they have ranks 1, 2…)."""
     assert world.fake_drive is not None
     overrides = {QUESTION: unit((0, 1.0))}
-    for text, rank in (others or {}).items():
-        overrides[text] = unit((0, 1.0), (1, rank / 100))
     blocks = [(item, (t,) if isinstance(t, str) else tuple(t)) for item, t in files]
     ordered = [text for _, texts in blocks for text in texts]
-    for rank, text in enumerate(ordered, 1):
+    ranks = {text: rank for rank, text in enumerate(ordered, 1)} | dict(others or {})
+    for text, rank in ranks.items():
         overrides[text] = unit((0, 1.0), (1, rank / 100))
     world.embedder = FakeEmbedder(overrides=overrides)
     mount = world.mount(kb or world.contrats, world.drive.shared_folder, world.carole)
@@ -552,7 +552,8 @@ def test_access_withdrawn_at_google_is_seen_at_the_next_question(
     models = FakeModels(default=lambda messages: cite(indexed, item))
     eve = world.client_as(world.eve, world.acme, models=models)
     before, notices = drive_answer(eve, world, path)
-    assert (indexed.texts[item.id] in before) is readable
+    # An answer gives the name of its source, never its passage (spec 026).
+    assert (item.name in before) is readable
     assert notices == [None]
 
     fake_google.revoke_grants_of(world.google_account(world.eve))
@@ -560,7 +561,7 @@ def test_access_withdrawn_at_google_is_seen_at_the_next_question(
     fake_drive.clear_requests()
     after, notices = drive_answer(eve, world, path)
 
-    assert indexed.texts[item.id] not in after
+    assert item.name not in after and indexed.texts[item.id] not in after
     assert notices == ["drive_reconnect_required"]
     assert len(fake_drive.requests) == 1
     assert eve.get("/api/drive/connection").json()["state"] == "reconnect_required"
@@ -739,24 +740,33 @@ def _shape(response: httpx.Response, ids: Mapping[str, str]) -> list[tuple[str, 
     ]
 
 
-@pytest.mark.parametrize("path", ["rag", "recherche"])
+@pytest.mark.parametrize("path", ["rag", "seconde_recherche", "panne_google", "recherche"])
 def test_excluded_document_leaves_no_trace(
     drive_world: World, fake_drive: FakeDrive, path: str
 ) -> None:
-    """AC-44, FR-42: two bases alike, but « Contrats » also holds the nearest document, a Drive file
-    Eve may not open: the steps and their numbers, the notices, the answer, the citations and the
-    outcome she sees are the same on both."""
+    """AC-44, FR-42, and FR-8, FR-9, AC-7 of the spec 026: two bases alike, but « Contrats » also
+    holds the nearest document, a Drive file Eve may not open: the steps, their states and their
+    numbers, the notices, the answer, the sources and the outcome she sees are the same on both.
+    So they are when a second search finds the answer, for which this file is again the nearest,
+    and when Google is down."""
     world = drive_world
     world.connect_drive(world.eve)
     copy = world.kb("Copie", world.acme, members={world.carole: "owner", world.eve: "reader"})
     secret = nobody_file(world, fake_drive, "Direction.pdf")
-    uploaded = "Montant ZORGLUB déposé"
-    index_drive(world, [(secret, "Montant ZORGLUB secret")], others={uploaded: 5})
+    uploaded, deposit = "Montant ZORGLUB déposé", "Caution versée au dépôt"
+    wording, hidden = "Quelle caution a été versée ?", "Caution versée secret"
+    index_drive(
+        world,
+        [(secret, ["Montant ZORGLUB secret", hidden])],
+        others={uploaded: 5, deposit: 85, wording: 89, hidden: 90},
+    )
     world.mount(copy, world.drive.private_folder, world.carole)
     documents = {
-        kb.id: world.indexed_document(kb, [uploaded], name="déposé.pdf")
+        kb.id: world.indexed_document(kb, [uploaded, deposit], name="déposé.pdf")
         for kb in (world.contrats, copy)
     }
+    if path == "panne_google":
+        fake_drive.fail("server_error", operation="files.get")
     if path == "recherche":
         answers = []
         for kb in (world.contrats, copy):
@@ -766,6 +776,7 @@ def test_excluded_document_leaves_no_trace(
                 str(kb.id): "BASE",
                 str(document.id): "DOCUMENT",
                 str(document.chunks[0]): "CHUNK",
+                str(document.chunks[1]): "OTHER",
             }.items():
                 text = text.replace(value, role)
             answers.append(text)
@@ -775,9 +786,13 @@ def test_excluded_document_leaves_no_trace(
     seen = []
     for kb in (world.contrats, copy):
         document = documents[kb.id]
-        reply = f"Le montant [{short_id(document.chunks[0])}]."
-        models = FakeModels(by_model={CLAUDE: [reply]})
-        client = world.client_as(world.eve, world.acme, models=models)
+        replies = [f"Le montant [{short_id(document.chunks[0])}]."]
+        if path == "seconde_recherche":
+            replies = [NOT_FOUND, wording, f"La caution [{short_id(document.chunks[1])}]."]
+        models = FakeModels(by_model={CLAUDE: replies})
+        # One passage per search: the excluded one would take its place.
+        client = world.client_as(world.eve, world.acme, models=models, settings={"rag_top_k": 1})
+        fake_drive.clear_requests()
         response = rag(client, mode="stream", kb_id=kb.id)
         assert response.status_code == 200, response.text
         ids = {
@@ -786,13 +801,22 @@ def test_excluded_document_leaves_no_trace(
             str(document.id): "DOCUMENT",
             str(document.chunks[0]): "CHUNK",
             short_id(document.chunks[0]): "SHORT",
+            str(document.chunks[1]): "OTHER",
+            short_id(document.chunks[1]): "SHORT",
         }
         seen.append(_shape(response, ids))
         assert "secret" not in received(models)
+        assert len(models.calls) == len(replies)
+        asked = {file for _, file in checks_of(fake_drive)}
+        assert asked == ({secret.id} if kb is world.contrats else set())
     assert seen[0] == seen[1]
     final = dict(seen[0])["final"]
     assert final["outcome"] == "answered"
     assert [source["knowledge_base_name"] for source in final["citations"]] == ["NAME"]
+    steps = [data["name"] for name, data in seen[0] if name == "step"]
+    assert ("rephrasing" in steps) == (path == "seconde_recherche")
+    # A check that fails excludes in silence (spec 006, plan, precision 3).
+    assert "notice" not in [name for name, _ in seen[0]]
 
 
 def test_disconnected_reader_gets_no_drive_passage_despite_cache(
