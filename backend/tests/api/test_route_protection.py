@@ -483,8 +483,16 @@ WORKFLOW_ROUTES: dict[str, tuple[str, str, set[str]]] = {
         "/api/workflows/{workflow_id}/shares/{user_id}",
         {"workflows:use", "workflow:manage"},
     ),
-    "preview_launch": ("GET", "/api/workflows/{workflow_id}/launch", {"workflows:use"}),
-    "launch_workflow": ("POST", "/api/workflows/{workflow_id}/runs", {"workflows:use"}),
+    "preview_launch": (
+        "GET",
+        "/api/workflows/{workflow_id}/launch",
+        {"workflows:use", "workflow:launch"},
+    ),
+    "launch_workflow": (
+        "POST",
+        "/api/workflows/{workflow_id}/runs",
+        {"workflows:use", "workflow:launch"},
+    ),
 }
 
 

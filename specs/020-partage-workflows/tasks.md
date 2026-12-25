@@ -101,18 +101,18 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
   - **Inventaires** — `ROUTES_ADDED_BY_020`, `UNSAFE_ROUTES_REVIEWED`, `test_cross_org_ids.py`, matrice.
   - **Garde** — message différent pour un Invité ; adhésion non verrouillée ; adresse au journal.
   - **Dépend de T009. FR-1, FR-2, FR-3, FR-17, FR-20. AC-1, AC-2.**
-- [ ] **T011** `backend` — Lancer un workflow reçu, avec ses droits et son budget.
+- [x] **T011** `backend` — Lancer un workflow reçu, avec ses droits et son budget.
   - **Tests** — `partage::test_unreadable_base_reaches_nothing` ; `::test_no_readable_base_refuses_the_launch` (Frank) ; `::test_launcher_pays` (budget d'Eve insuffisant, celui d'Alice suffisant : refus) ; `::test_owner_change_waits_for_the_next_launch` (consigne, écran ouvert, base débranchée) ; `::test_fingerprint_says_nothing_of_the_steps`.
   - **Fichiers** — `services/workflow_runs.py` (accès relu sous le verrou partagé du workflow, au lancement et à l'accord ; empreinte sur `revision`), `services/workflows.py` (`revision` renouvelée si les étapes changent), `routes/workflows.py` (`workflow:launch`).
   - **Garde** — bases du propriétaire utilisées ; réserve sur le compte du propriétaire ; étapes remises dans l'empreinte ; `revision` non renouvelée.
   - **Dépend de T010. FR-3, FR-7, FR-8, FR-11. AC-1, AC-5, AC-7, AC-10.**
-- [ ] **T012** `backend` — Fin des exécutions d'une personne qui perd l'accès.
+- [x] **T012** `backend` — Fin des exécutions d'une personne qui perd l'accès.
   - **Tests** — `retrait::test_lost_access_ends_the_runs` : partage nommé retiré, fin du partage avec l'organisation, suppression par Alice ; au travail et en attente ; même réponse, budget rendu une fois, entrée au nom d'Eve et sans auteur (deux causes ajoutées en T014 et T015) ; `::test_access_by_another_way_keeps_the_run` ; `::test_sources_after_a_withdrawal_and_a_deletion`.
   - **Fichiers** — `services/workflow_runs.py` (appel d'`app_end_workflow_runs` avec les personnes gardées ; exécution finie par `access_lost` : introuvable), `services/workflows.py` (partages écrits **avant** de toucher aux exécutions).
   - **Inventaire** — `SECURITY` (`api/test_workflow_withdrawal.py`).
   - **Garde** — personnes gardées oubliées ; exécution encore lisible après un retrait ; exécution terminée avant le retrait rendue introuvable ; nombre d'exécutions rendu par la route.
   - **Dépend de T011. FR-9, FR-12, FR-13, FR-20. AC-11, AC-13.**
-- [ ] **T013** `backend` — Concurrence.
+- [x] **T013** `backend` — Concurrence.
   - **Tests** — `services/test_workflow_concurrency.py::test_withdrawal_against_launch_and_approval`, `::test_withdrawal_against_expiry_and_departure`, `::test_everything_at_once_ends_each_run_once` étendu aux retraits et à une seconde personne. Vraies connexions, ordre observé dans PostgreSQL, délai maximal, comptes de la personne, de l'organisation et de la plateforme égaux.
   - **Fichiers** — corrections éventuelles.
   - **Garde** — accès relu hors du verrou ; verrou partagé retiré ; `CASCADE` laissé effacer les partages après les exécutions (interblocage).
@@ -160,7 +160,7 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
 
 ## Phase 6 — Interface
 
-- [ ] **T019** `[P]` `frontend` — Partager depuis l'éditeur.
+- [x] **T019** `[P]` `frontend` — Partager depuis l'éditeur.
   - **Tests** — `SharingSection.test.tsx` et `WorkflowEditor.test.tsx` : « partage et retire au clavier » ; rappel « aucun droit sur les bases » ; phrase sur ce que voient les administrateurs ; confirmation générale avant un retrait ; refus C1 sans perdre l'adresse. Les tests de l'agent gardent leurs attentes.
   - **Fichiers** — `features/agents/SharingSection.tsx` (commun), `AgentForm.tsx`, `features/workflows/WorkflowEditor.tsx`, `lib/workflows.ts` (phrase commune).
   - **Garde** — retrait sans confirmation.
@@ -317,3 +317,47 @@ Notes d'implémentation, attentes changées, gardes vues rouges, avec la date.
 - **Attentes changées** : `test_guest_is_refused_and_logged` compte dix refus au lieu de sept ; la matrice compte 26 lignes et 220 cas.
 - **Gardes vues rouges, puis restaurées** : message différent pour un Invité ; Invité accepté ; adhésion non verrouillée ; adresse au journal d'audit ; partages nommés effacés par la portée ; entrée écrite sans changement ; partages reçus gardés au départ ; droit non relu avant de retirer.
 - **Limite** : une personne à qui l'on retire le workflow perd l'accès au workflow, mais **ses exécutions en cours ou en attente ne sont pas encore terminées**. Cela vient en T012, qui doit aussi couvrir le retrait du partage avec l'organisation. D'ici là, personne ne peut lancer un workflow reçu (T011).
+
+### T011 (2026-12-25)
+
+- **Fait** : une personne qui a reçu un workflow voit l'écran de lancement et le lance (`workflow:launch`), avec ses bases, ses droits Drive, les modèles permis pour ses bases et son budget. Son accès est relu sous le verrou partagé du workflow, au lancement et à l'accord. L'empreinte porte `revision`, au hasard et renouvelée quand les étapes changent, à la place des étapes.
+- **Précisions** :
+  - nouveau module `services/workflow_access.py`, non prévu au plan : le verrou, puis la lecture des droits, en deux requêtes. Une seule requête qui attend le verrou verrait encore les anciens partages. Il évite aussi un import croisé entre `workflows` et `workflow_runs` ;
+  - à l'accord, une personne qui a encore `workflows:use` mais plus le workflow reçoit 404 avant toute écriture ;
+  - les refus d'accès au lancement vont au journal de la plateforme, comme les autres refus de FR-6.
+- **Attentes changées** (deux tests que la liste ne prévoyait pas, conséquence directe de P6) :
+  - dans `test_workflow_rights.py`, la comparaison de deux workflows ignore l'empreinte, qui contient maintenant une valeur au hasard propre à chacun. En échange, `test_unreadable_base_reaches_nothing` vérifie qu'une base qu'Eve ne lit pas ne change pas l'empreinte d'un même workflow ;
+  - `test_model_choice_recomputes_the_maximum` compare les empreintes d'un même workflow.
+- **Inventaire** : `test_route_protection.py` déclare `workflow:launch` pour l'aperçu et le lancement.
+- **Gardes vues rouges, puis restaurées** : bases du propriétaire utilisées ; réserve sur le compte du propriétaire ; étapes remises dans l'empreinte ; étapes à la place de `revision` ; `revision` non renouvelée ; écran ouvert encore accepté ; accès oublié à la lecture du lancement ; accès oublié sous le verrou.
+
+### T012 (2026-12-25)
+
+- **Fait** : retirer un partage nommé, arrêter le partage avec l'organisation ou supprimer le workflow termine les exécutions de ceux qui n'y ont plus accès. En attente : terminée aussitôt, texte effacé, reste rendu, une entrée sans auteur au nom de la personne. Au travail : arrêtée, son flux écrit la fin. L'exécution répond alors comme une exécution inexistante. Les exécutions déjà terminées restent lisibles jusqu'à la suppression.
+- **Précisions** :
+  - les personnes gardées sont calculées par `workflow_access.who_may_launch`, avec `workflow_actions`. Le propriétaire en fait toujours partie. Tant que le workflow est partagé avec l'organisation, rien n'est terminé ;
+  - la suppression efface maintenant les partages elle-même, avant les exécutions, au lieu de le laisser à `CASCADE` ;
+  - **cas trouvé en écrivant** : une personne ouvre sa liste au moment où son attente, dont l'heure est passée, lui est reprise. Sa liste aurait répondu 404. Corrigé, avec un test (`test_list_opened_while_a_run_is_taken_back`).
+- **Attente changée** : `test_workflow_rights.py` donne le catalogue aux deux services de retrait, et teste la fin du partage au lieu de son début. La réponse attendue ne change pas.
+- **Inventaire** : `api/test_workflow_withdrawal.py` rejoint `SECURITY`.
+- **Gardes vues rouges, puis restaurées** : personnes gardées oubliées ; partage avec l'organisation encore actif oublié ; fin de ce partage sans fin des exécutions ; exécution encore lisible après un retrait ; exécution terminée avant le retrait rendue introuvable ; nombre d'exécutions rendu par la route.
+- **Reste** : les deux autres causes d'AC-11 (suppression par un administrateur, autre propriétaire) viennent en T014 et T015.
+
+### T013 (2026-12-25)
+
+- **Fait** : sur de vraies connexions, un retrait contre un lancement, un accord, le passage en attente, le worker, le retour de la personne et son départ, dans les deux ordres. Le test d'ensemble porte sur trois personnes, avec deux retraits, un départ et deux suppressions, six fois de suite. Aucun interblocage. Les comptes de la personne, de l'organisation et de la plateforme sont égaux.
+- **Correction** : aucune à part celle de la liste, notée en T012. Les tests sont donc passés dès leur écriture : ce sont les gardes qui les prouvent.
+- **Test en plus de la liste** : `test_shares_are_written_before_the_runs`, pour un retrait et une suppression.
+- **Gardes vues rouges, puis restaurées** : accès relu hors du verrou ; verrou partagé retiré ; partages effacés par `CASCADE` après les exécutions ; liste refusée si l'attente est reprise entre-temps.
+- **Limites** :
+  - laisser `CASCADE` effacer les partages casse l'ordre des verrous, ce que le test montre, mais aucun interblocage réel n'a été provoqué : tous ceux qui touchent aux partages prennent d'abord le verrou du workflow ;
+  - les deux gardes du verrou ont été vues rouges sur le lancement. Pour l'accord, elles n'ont pas été vues séparément.
+
+### T019 (2026-12-25)
+
+- Partage depuis l'éditeur d'un workflow enregistré. `SharingSection` devient commun ; `AgentSharing` et `WorkflowSharing` lui donnent leurs appels et leurs textes. Les tests des agents gardent leurs attentes (seul le composant rendu change de nom).
+- Un retrait se confirme toujours par la même phrase générale. L'écran dit que les partages nommés restent quand le partage avec l'organisation s'arrête, et l'inverse. Une saisie non enregistrée reste intacte, et un enregistrement n'écrase pas un partage fait entre-temps.
+- Avancé de T020 : la fiche dit la portée et ce que voient les administrateurs. Reste pour T020 : la phrase générale avant une suppression.
+- Corrigé au passage (spec 009) : retirer une personne d'un agent encore partagé avec toute l'organisation n'annonce plus la fin de son accès (test vu rouge).
+- Gardes vues rouges puis restaurées (empreintes identiques) : retrait d'une personne sans confirmation (3 tests), arrêt du partage général sans confirmation (1), enregistrement qui écrase le partage (1), retrait qui annonce à tort la fin de l'accès (1).
+- Frontend : 951 tests verts, lint et types sans erreur. Vu dans un navigateur à 360 et 1440 px, au clavier et à la souris, avec une fausse API.

@@ -117,7 +117,9 @@ def test_model_choice_recomputes_the_maximum(kb_world: World) -> None:
         maximum(model, LETTER) for model in (GEMINI, CLAUDE, GEMINI, CLAUDE)
     ]
     assert shown[0]["max_cost_usd"] != shown[1]["max_cost_usd"]
-    assert shown[0]["fingerprint"] == shown[2]["fingerprint"] != shown[1]["fingerprint"]
+    prints = [s["fingerprint"] for s in shown]
+    assert preview(eve, own, GEMINI)["fingerprint"] == prints[0] != prints[3]
+    assert preview(eve, plain, CLAUDE)["fingerprint"] == prints[1] != prints[2]
 
     for model_id in ("openai:gpt-test", "ollama:local-test", "openai:gpt-unpriced-test"):
         answer = eve.get(launch_path(own), params={"model_id": model_id})

@@ -20,11 +20,9 @@ from typing import Any, Final
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    ColumnElement,
     Row,
     and_,
     delete,
-    exists,
     func,
     insert,
     or_,
@@ -72,6 +70,7 @@ from app.services import (
     model_gateway,
     people,
     person_runs,
+    workflow_access,
     workflow_runs,
 )
 
@@ -93,15 +92,6 @@ def _require_possible(body: WorkflowInput) -> None:
         raise ApiError(422, "invalid_workflow", "These steps cannot follow.", workflow=refusal)
 
 
-def _has_shares(*who: ColumnElement[bool]) -> ColumnElement[bool]:
-    """Whether the workflow (`workflows` row) is shared by name, with `who` if given."""
-    return exists().where(
-        _shares.c.organization_id == _workflows.c.organization_id,
-        _shares.c.workflow_id == _workflows.c.id,
-        *who,
-    )
-
-
 # --- the gate of the routes of a workflow (spec 020, FR-4, FR-6) ---
 
 
@@ -120,31 +110,13 @@ async def authorize(
     owner replaced since the gate read the workflow is refused as the gate would. Taken after the
     person, before the runs."""
     user_id = ctx.principal.user_id
-    statement = (
-        select(
-            _workflows.c.owner_user_id,
-            _workflows.c.shared_with_organization,
-            _has_shares(_shares.c.user_id == user_id).label("shared_by_name"),
-        )
-        .where(_workflows.c.organization_id == ctx.organization_id)
-        .where(_workflows.c.id == workflow_id)
-    )
     if lock:
-        statement = statement.with_for_update(of=_workflows)
-    row = (await db.connection.execute(statement)).one_or_none()
-    is_owner = row is not None and row.owner_user_id == user_id
-    actions: frozenset[WorkflowAction] = (
-        frozenset()
-        if row is None
-        else workflow_actions(
-            ctx.permissions,
-            is_owner=is_owner,
-            shared_by_name=row.shared_by_name,
-            shared_with_organization=row.shared_with_organization,
-        )
+        await workflow_access.lock(db, ctx.organization_id, workflow_id, "change")
+    access = await workflow_access.read(
+        db, ctx.organization_id, user_id, ctx.permissions, workflow_id
     )
-    if action not in actions:
-        if "workflow:launch" in actions:
+    if access is None or action not in access.actions:
+        if access is not None and "workflow:launch" in access.actions:
             await db.record_denial(
                 permission_denied(),
                 action="permission.denied",
@@ -159,7 +131,7 @@ async def authorize(
             "workflow_access_denied", user_id=user_id, organization_id=ctx.organization_id
         )
         raise workflow_runs.not_found()
-    return WorkflowContext(ctx, workflow_id, is_owner, actions)
+    return WorkflowContext(ctx, workflow_id, access.is_owner, access.actions)
 
 
 # --- reading ---
@@ -202,7 +174,7 @@ async def list_mine(db: RequestDb, ctx: OrgContext) -> list[WorkflowSummary]:
         m.c.organization_id == _workflows.c.organization_id,
         m.c.user_id == _workflows.c.owner_user_id,
     )
-    shared_by_name = _has_shares(_shares.c.user_id == me)
+    shared_by_name = workflow_access.has_shares(_shares.c.user_id == me)
     statement = (
         select(
             _workflows.c.id,
@@ -212,7 +184,7 @@ async def list_mine(db: RequestDb, ctx: OrgContext) -> list[WorkflowSummary]:
             _workflows.c.owner_user_id,
             _workflows.c.shared_with_organization,
             shared_by_name.label("shared_by_name"),
-            _has_shares().label("shared_with_people"),
+            workflow_access.has_shares().label("shared_with_people"),
             m.c.role.label("owner_role"),
             u.c.name.label("owner_name"),
         )
@@ -350,19 +322,40 @@ async def get(db: RequestDb, ctx: OrgContext, workflow_id: UUID) -> WorkflowDeta
 
 @dataclass(frozen=True)
 class Launchable:
-    """What a launch takes from a workflow; `knowledge_base_ids`: all of those plugged into it."""
+    """What a launch takes from a workflow; `knowledge_base_ids`: all of those plugged into it.
+    None of it is shown as it is to whoever launches: these are the texts of its owner (FR-5)."""
 
     id: UUID
+    revision: UUID
     name: str
     default_model_id: str | None
     steps: tuple[WorkflowStep, ...]
     knowledge_base_ids: list[UUID]
 
 
-async def to_launch(db: RequestDb, workflow_id: UUID) -> Launchable:
-    row = await _row(db, workflow_id)
+async def to_launch(
+    db: RequestDb, ctx: OrgContext, workflow_id: UUID, *, now: datetime
+) -> Launchable:
+    """For its owner and for whoever received it; 404 `not_found` for anyone else. The launch reads
+    this right again under its locks (`workflow_runs.create`)."""
+    await authorize(db, ctx, workflow_id, "workflow:launch", now=now)
+    statement = (
+        select(
+            _workflows.c.id,
+            _workflows.c.revision,
+            _workflows.c.name,
+            _workflows.c.default_model_id,
+            _workflows.c.steps,
+        )
+        .where(_workflows.c.organization_id == ctx.organization_id)
+        .where(_workflows.c.id == workflow_id)
+    )
+    row = (await db.connection.execute(statement)).one_or_none()
+    if row is None:  # deleted since
+        raise workflow_runs.not_found()
     return Launchable(
         id=row.id,
+        revision=row.revision,
         name=row.name,
         default_model_id=row.default_model_id,
         steps=workflow_runs.STEPS.validate_python(row.steps),
@@ -560,12 +553,14 @@ async def change(
             now=now,
         )
     organization_id, user_id = person_runs.owner(db)
+    # A launch agreed to before is refused, and nobody learns more (`workflow_runs.Offer`).
+    renewed = {"revision": uuid4()} if "steps" in values else {}
     await db.connection.execute(
         update(_workflows)
         .where(_workflows.c.organization_id == organization_id)
         .where(_workflows.c.owner_user_id == user_id)
         .where(_workflows.c.id == workflow_id)
-        .values(**values, updated_at=now)
+        .values(**values, **renewed, updated_at=now)
     )
     if removed:
         await db.connection.execute(
@@ -593,12 +588,17 @@ async def delete_workflow(
 ) -> None:
     """Delete the workflow, its links to the bases and its runs that are over (`ON DELETE CASCADE`).
     Those that wait or work are ended first (`workflow_runs.end_for_deletion`): each has its own
-    entry, now or once its stream is over."""
+    entry, now or once its stream is over. The shares go first: always written before the runs."""
     await person_runs.lock(db)
     row = await _row(db, workflow_id, lock=True)
     plugged = await _plugged_ids(db, workflow_id)
-    await workflow_runs.end_for_deletion(db, workflow_id, catalog=catalog, now=now)
     organization_id, user_id = person_runs.owner(db)
+    await db.connection.execute(
+        delete(_shares)
+        .where(_shares.c.organization_id == organization_id)
+        .where(_shares.c.workflow_id == workflow_id)
+    )
+    await workflow_runs.end_for_deletion(db, workflow_id, catalog=catalog, now=now)
     await db.connection.execute(
         delete(_workflows)
         .where(_workflows.c.organization_id == organization_id)
@@ -629,11 +629,28 @@ def share_not_found() -> ApiError:
     return ApiError(404, "share_not_found", "Share not found.")
 
 
-async def set_sharing(
-    db: RequestDb, ctx: WorkflowContext, *, with_organization: bool, now: datetime
+async def _end_runs_without_access(
+    db: RequestDb, ctx: WorkflowContext, *, catalog: Catalog, now: datetime
 ) -> None:
-    """FR-1: share the workflow with the whole organization, but for its Guests, or no longer. The
-    shares by name stay. Nothing is written when it is so already."""
+    """FR-12: a share was just taken back: end the runs of whoever may not launch any more."""
+    kept = await workflow_access.who_may_launch(db, ctx.org.organization_id, ctx.workflow_id)
+    if kept is not None:
+        await workflow_runs.end_for_withdrawal(
+            db, ctx.workflow_id, kept=kept, catalog=catalog, now=now
+        )
+
+
+async def set_sharing(
+    db: RequestDb,
+    ctx: WorkflowContext,
+    *,
+    with_organization: bool,
+    catalog: Catalog,
+    now: datetime,
+) -> None:
+    """FR-1: share the workflow with the whole organization, but for its Guests, or no longer: the
+    runs of those it is not shared with by name then end (FR-12). The shares by name stay. Nothing
+    is written when it is so already."""
     await authorize(db, ctx.org, ctx.workflow_id, "workflow:manage", now=now, lock=True)
     changed = (
         update(_workflows)
@@ -648,6 +665,8 @@ async def set_sharing(
         return
     action: AuditAction = "workflow.shared" if with_organization else "workflow.unshared"
     await _record_details(db, action, ctx.workflow_id, {"scope": "organization"}, now=now)
+    if not with_organization:
+        await _end_runs_without_access(db, ctx, catalog=catalog, now=now)
 
 
 async def share(
@@ -688,9 +707,11 @@ async def share(
     return ConfiguredAgentShare(user_id=person.user_id, name=person.name, email=person.email)
 
 
-async def unshare(db: RequestDb, ctx: WorkflowContext, *, user_id: UUID, now: datetime) -> None:
+async def unshare(
+    db: RequestDb, ctx: WorkflowContext, *, user_id: UUID, catalog: Catalog, now: datetime
+) -> None:
     """Take the share by name back: 404 `share_not_found` if there is none. The person may still
-    have the workflow with the whole organization."""
+    have the workflow with the whole organization; otherwise their runs end (FR-12)."""
     await authorize(db, ctx.org, ctx.workflow_id, "workflow:manage", now=now, lock=True)
     deleted = (
         delete(_shares)
@@ -703,6 +724,7 @@ async def unshare(db: RequestDb, ctx: WorkflowContext, *, user_id: UUID, now: da
         raise share_not_found()
     details = {"scope": "person", "user_id": str(user_id)}
     await _record_details(db, "workflow.unshared", ctx.workflow_id, details, now=now)
+    await _end_runs_without_access(db, ctx, catalog=catalog, now=now)
 
 
 async def release_person(

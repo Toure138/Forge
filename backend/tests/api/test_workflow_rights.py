@@ -129,11 +129,8 @@ async def test_every_query_names_the_person(desk: Desk) -> None:
         return OrgContext(principal_of(person), organization_id, "?", role, permissions_for(role))
 
     new = WorkflowInput.model_validate(body(world.contrats))
-    checks: dict[str, Any] = {
-        "catalog": TEST_CATALOG,
-        "settings": settings_for_tests(),
-        "now": world.now,
-    }
+    logged: dict[str, Any] = {"catalog": TEST_CATALOG, "now": world.now}
+    checks = logged | {"settings": settings_for_tests()}
     here = context(world.eve, world.acme)
     async with desk.as_person(world.eve) as db:
         assert [item.id for item in await workflows.list_mine(db, here)] == [workflow.id]
@@ -147,12 +144,12 @@ async def test_every_query_names_the_person(desk: Desk) -> None:
             held = WorkflowContext(ctx, workflow.id, True, frozenset({"workflow:manage"}))
             for attempt in (
                 workflows.authorize(db, ctx, workflow.id, "workflow:manage", now=world.now),
-                workflows.set_sharing(db, held, with_organization=True, now=world.now),
-                workflows.unshare(db, held, user_id=world.eve.id, now=world.now),
+                workflows.set_sharing(db, held, with_organization=False, **logged),
+                workflows.unshare(db, held, user_id=world.eve.id, **logged),
                 workflows.get(db, ctx, workflow.id),
                 workflows.change(db, ctx, workflow.id, new, **checks),
-                workflows.to_launch(db, workflow.id),
-                workflows.delete_workflow(db, workflow.id, catalog=TEST_CATALOG, now=world.now),
+                workflows.to_launch(db, ctx, workflow.id, now=world.now),
+                workflows.delete_workflow(db, workflow.id, **logged),
             ):
                 assert await refusal(attempt) == (404, "not_found")
     assert world.workflow_row(workflow) == saved
@@ -264,7 +261,7 @@ def test_lost_base_is_not_named_and_can_be_unplugged(kb_world: World) -> None:
 WHOLE = (approve(), read(), write(), approve(name="Relire"), write(name="Reprise"))
 SMALL = {"analyst_max_documents": 2, "analyst_max_characters": 1_500}
 # Drawn at random, or read on the clock: nothing else may differ between two runs.
-DRAWN = re.compile(r'"(run_id|workflow_id|deadline)": ?"[^"]+"')
+DRAWN = re.compile(r'"(run_id|workflow_id|deadline|fingerprint)": ?"[^"]+"')
 
 
 def by_size() -> FakeModels:

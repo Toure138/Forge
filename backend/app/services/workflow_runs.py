@@ -8,7 +8,8 @@ Every change starts with the lock of the person (`person_runs.lock`), taken befo
 ends once: whoever ends it, `end` tells how it ended, and the caller logs it in the same
 transaction. Its answers and the text that waited are erased with it. A run whose workflow is
 deleted while it works is stopped and detached from it: it exists for its stream and for the worker
-only, until its end is written (spec 020, plan P4).
+only, until its end is written (spec 020, plan P4). One ended because its person lost the workflow
+looks missing to them too, whatever took it away (`Run.taken_back`).
 
 A run that waits (`wait`) keeps identifiers, sizes and at most a verified text (`Held`): neither the
 name nor a passage of a document. The rest of its budget is set aside for as long. `approve` puts it
@@ -36,7 +37,12 @@ from app.agents.blocks.limits import Limits
 from app.agents.blocks.write import AccessLost, WrittenText
 from app.agents.workflow.context import Found, Held
 from app.agents.workflow.cost import check_answers, documents_at_most, maximum_micros
-from app.core.authz import KbContext, permission_denied, permissions_now
+from app.core.authz import (
+    KbContext,
+    OrganizationPermission,
+    permission_denied,
+    permissions_now,
+)
 from app.core.errors import ApiError
 from app.core.llm import Catalog, ModelEntry
 from app.db import tables
@@ -52,10 +58,11 @@ from app.schemas.workflows import (
     WorkflowRunStatus,
     WorkflowStep,
 )
-from app.services import person_runs, spending
+from app.services import person_runs, spending, workflow_access
 from app.services.conversations import citation_reference
 from app.services.person_runs import EndedRun
 from app.services.spending import Rest, SpendingUnavailable
+from app.services.workflow_access import Access
 
 logger = logging.getLogger("forge.agents")
 
@@ -77,8 +84,9 @@ _runs = tables.workflow_runs
 @dataclass(frozen=True)
 class Offer:
     """What a person agrees to: the steps, the bases they can read now, the model and the most the
-    run can cost."""
+    run can cost. `revision`: a number drawn at random, new each time the steps change."""
 
+    revision: UUID
     steps: tuple[WorkflowStep, ...]
     knowledge_bases: Sequence[KbContext]
     entry: ModelEntry
@@ -93,9 +101,11 @@ class Offer:
 
     @property
     def fingerprint(self) -> str:
-        """Of all that is agreed to; nothing about the bases out of reach."""
+        """Of all that is agreed to; nothing about the bases out of reach. The `revision` stands
+        for the steps: whoever received the workflow could otherwise check a guess about an
+        instruction that they are not shown (spec 020, plan P6)."""
         agreed = {
-            "steps": [step.model_dump(mode="json") for step in self.steps],
+            "revision": str(self.revision),
             "knowledge_bases": sorted(
                 [str(base.knowledge_base_id), base.level] for base in self.knowledge_bases
             ),
@@ -106,6 +116,7 @@ class Offer:
 
 
 def offer(
+    revision: UUID,
     steps: tuple[WorkflowStep, ...],
     readable: Sequence[KbContext],
     entry: ModelEntry,
@@ -113,6 +124,7 @@ def offer(
 ) -> Offer:
     """`readable`: at least one base. `limits`: those of the operator."""
     return Offer(
+        revision,
         steps,
         readable,
         entry,
@@ -188,6 +200,11 @@ class Run:
     deadline: datetime | None
     created_at: datetime
 
+    @property
+    def taken_back(self) -> bool:
+        """Ended by `end_for_withdrawal`. A run that had ended before stays its person's (FR-13)."""
+        return self.status == "stopped" and self.ended_reason == "access_lost"
+
 
 def not_found() -> ApiError:
     """A workflow or a run of anyone else, or that does not exist: nothing tells them apart."""
@@ -195,16 +212,17 @@ def not_found() -> ApiError:
 
 
 async def find(db: RequestDb, run_id: UUID) -> Run:
-    """The current person's run; 404 `not_found` for any other, or once its workflow is deleted."""
+    """The current person's run; 404 `not_found` for any other, once its workflow is deleted, or if
+    it was ended because they lost it: the cause cannot be told from the answer."""
     run = await look(db, run_id)
-    if run is None or run.detached:
+    if run is None or run.detached or run.taken_back:
         raise not_found()
     return run
 
 
 async def look(db: RequestDb, run_id: UUID) -> Run | None:
-    """The same for its stream, which also finds the run of a deleted workflow; None for any other,
-    or once the worker erased it."""
+    """The same for its stream, which also finds the run of a workflow deleted or taken back; None
+    for any other, or once the worker erased it."""
     organization_id, user_id = person_runs.owner(db)
     statement = (
         select(_runs)
@@ -265,13 +283,14 @@ async def waiting(db: RequestDb) -> dict[UUID, list[WaitingRun]]:
 
 async def create(db: RequestDb, new: NewRun, *, catalog: Catalog, now: datetime) -> Run:
     """A run at work, in the transaction of its launch: 409 `run_in_progress` if anything else is
-    at work, 409 `too_many_waiting_runs` if three runs wait, 404 if the workflow is not (or no
-    longer) the person's, 403 `permission_denied` if they lost `workflows:use` while they waited
-    for the lock (R3). The caller sets `max_cost_micros` aside under its `reservation_id`, as the
-    LAST step of the same transaction (`spending.reserve`): a refusal undoes the run."""
+    at work, 409 `too_many_waiting_runs` if three runs wait, 404 if the person may not (or no
+    longer) launch the workflow, 403 `permission_denied` if they lost `workflows:use` while they
+    waited for the lock (R3): both are read under the lock of the workflow, which whoever takes it
+    back waits for (spec 020, FR-12). The caller sets `max_cost_micros` aside under its
+    `reservation_id`, as the LAST step of the same transaction (`spending.reserve`): a refusal
+    undoes the run."""
     await person_runs.lock(db)
-    await _require_workflow(db, new.workflow_id)
-    await require_permission(db)
+    await _require_access(db, new.workflow_id)
     if await person_runs.at_work(db, catalog=catalog, now=now) is not None:
         raise person_runs.run_in_progress()
     await person_runs.require_room_to_wait(db, now=now)
@@ -304,25 +323,29 @@ async def create(db: RequestDb, new: NewRun, *, catalog: Catalog, now: datetime)
     return await find(db, run_id)
 
 
-async def require_permission(db: RequestDb) -> None:
-    """403 unless the person holds `workflows:use` now. The caller holds their lock, which a
-    departure takes first: the answer stays true until the transaction ends."""
-    organization_id, user_id = person_runs.owner(db)
-    if "workflows:use" not in await permissions_now(db, organization_id, user_id):
-        raise permission_denied()
-
-
-async def _require_workflow(db: RequestDb, workflow_id: UUID) -> None:
-    organization_id, user_id = person_runs.owner(db)
-    w = tables.workflows
-    statement = (
-        select(w.c.id)
-        .where(w.c.organization_id == organization_id)
-        .where(w.c.owner_user_id == user_id)
-        .where(w.c.id == workflow_id)
-    )
-    if (await db.connection.execute(statement)).one_or_none() is None:
+async def _require_access(db: RequestDb, workflow_id: UUID) -> None:
+    """404 unless the person may launch the workflow now, 403 if they lost `workflows:use`."""
+    permissions, access = await _access_now(db, workflow_id)
+    if access is None:
         raise not_found()
+    if "workflows:use" not in permissions:
+        raise permission_denied()
+    if "workflow:launch" not in access.actions:
+        raise not_found()
+
+
+async def _access_now(
+    db: RequestDb, workflow_id: UUID
+) -> tuple[frozenset[OrganizationPermission], Access | None]:
+    """The permissions of the person, and what they may do with the workflow. The caller holds
+    their lock, which a departure takes first; the workflow is locked here, for a use: a share
+    taken back, a new owner or a deletion comes before, and is seen, or waits. The answer stays
+    true until the transaction ends."""
+    organization_id, user_id = person_runs.owner(db)
+    await workflow_access.lock(db, organization_id, workflow_id, "use")
+    permissions = await permissions_now(db, organization_id, user_id)
+    access = await workflow_access.read(db, organization_id, user_id, permissions, workflow_id)
+    return permissions, access
 
 
 async def keep_running(
@@ -514,7 +537,9 @@ async def expire(db: RequestDb, *, catalog: Catalog, now: datetime) -> None:
     await person_runs.lock(db)
     await person_runs.workflow_at_work(db, catalog=catalog, now=now)
     found = (await db.connection.execute(mine.where(overdue))).scalars().all()
-    await _end_overdue(db, [await find(db, i) for i in found], catalog=catalog, now=now)
+    # One may have been taken back since the line above: whoever does it does not wait for them.
+    runs = [run for i in found if (run := await look(db, i)) is not None]
+    await _end_overdue(db, runs, catalog=catalog, now=now)
 
 
 async def _end_overdue(
@@ -547,8 +572,9 @@ async def approve(
     now: datetime,
 ) -> Approved:
     """The person approves what their run showed them (404 for any other), and it is at work again.
-    Under their lock, in this order: it still waits, for this step (409 `approval_closed`); its time
-    is not over (409 `approval_expired`); nothing else is at work (409 `run_in_progress`: it still
+    Under their lock, in this order: it still waits, for this step (409 `approval_closed`); they
+    may still launch its workflow, read under the lock of that one (404, spec 020); its time is
+    not over (409 `approval_expired`); nothing else is at work (409 `run_in_progress`: it still
     waits); the documents kept are in its list (422 `documents_not_in_list`); then the permission,
     the bases and the model, read again by `may_go_on`, which raises `AccessLost` as in a segment.
 
@@ -560,6 +586,12 @@ async def approve(
     if run.status != "waiting":
         raise approval_closed()
     assert run.held is not None and run.deadline is not None
+    permissions, access = await _access_now(db, run.workflow_id)
+    # Without `workflows:use`, `may_go_on` tells it, and the run ends.
+    if access is None or (
+        "workflows:use" in permissions and "workflow:launch" not in access.actions
+    ):
+        raise not_found()
     if run.deadline <= now:
         await _end_overdue(db, [run], catalog=catalog, now=now)
         await db.commit_and_raise(approval_expired())
@@ -655,8 +687,30 @@ async def end_for_deletion(
     FR-12): a function of the database ends its runs, whoever launched them, and tells only those
     that waited: they are over, their budget given back, one entry each. One at work is stopped and
     detached from the workflow: its stream writes its end, or the worker if the stream is dead."""
+    await _end_for_others(db, workflow_id, kept=[], deleted=True, catalog=catalog, now=now)
+
+
+async def end_for_withdrawal(
+    db: RequestDb, workflow_id: UUID, *, kept: Sequence[UUID], catalog: Catalog, now: datetime
+) -> None:
+    """The same for a workflow taken back, but for the people it is `kept` by, whatever the way
+    (`workflow_access.who_may_launch`): theirs go on. The caller locked the workflow and wrote its
+    shares BEFORE: a launch that comes after finds no access, one that came first is ended here.
+    Nobody is told how many runs there were (FR-9). Call this last."""
+    await _end_for_others(db, workflow_id, kept=kept, deleted=False, catalog=catalog, now=now)
+
+
+async def _end_for_others(
+    db: RequestDb,
+    workflow_id: UUID,
+    *,
+    kept: Sequence[UUID],
+    deleted: bool,
+    catalog: Catalog,
+    now: datetime,
+) -> None:
     await spending.limit_waits(db)
-    values = {"workflow_id": workflow_id, "kept": [], "deleted": True, "now": now}
+    values = {"workflow_id": workflow_id, "kept": list(kept), "deleted": deleted, "now": now}
     for row in (await db.connection.execute(_END_WORKFLOW_RUNS, values)).all():
         ended = _ended_wait(row, row.user_id, "access_lost")
         await person_runs.journal_run(db, ended, catalog=catalog, now=now)

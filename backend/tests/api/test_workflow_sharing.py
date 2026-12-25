@@ -1,8 +1,9 @@
 """Sharing a workflow inside its organization (spec 020; plan « Droits », « Contrat API »): who sees
 it in their list, reads it and changes it, and what the list tells to whoever received it.
 
-Then how its owner shares it and takes it back (T010). What its owner alone sees of a workflow that
-is not shared is in `test_workflow_rights.py`.
+Then how its owner shares it and takes it back (T010), and what a person who received it launches,
+with their own rights and budget (T011). What its owner alone sees of a workflow that is not
+shared is in `test_workflow_rights.py`.
 """
 
 import logging
@@ -12,12 +13,23 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from app.agents.blocks.limits import Limits
+from app.services import workflow_runs
+from tests.agents.bench import sent
+from tests.api.analyst import GEMINI, data_of, events_of
 from tests.api.test_configured_agents import depart, race
 from tests.api.test_require_kb import PERMISSION_DENIED, security_events, snapshot
-from tests.api.test_workflow_rights import NOT_FOUND
-from tests.api.test_workflows import WORKFLOWS, body
+from tests.api.test_workflow_approval import approve as approve_run
+from tests.api.test_workflow_launch import NO_BASE, nothing_started, preview, refused
+from tests.api.test_workflow_rights import NOT_FOUND, WHOLE, by_size, told
+from tests.api.test_workflows import LAUNCH, WORKFLOWS, body
+from tests.api.workflow import Office, careful
+from tests.conftest import settings_for_tests
 from tests.db.conftest import insert, org_row, set_context
-from tests.factories import Workflow, World
+from tests.factories import SeededFile, Workflow, World
+from tests.fakes.catalog import TEST_CATALOG
+from tests.fakes.drive import FakeDrive
+from tests.test_workflow_schemas import approve, read, search, write
 
 # The texts of the owner, that nobody else ever gets (FR-5), and what the list shows of the steps.
 SECRETS = ("Quokka", "Tarsier", "Okapi", "Narval")
@@ -76,7 +88,8 @@ def office(kb_world: World) -> World:
 def test_each_person_does_only_what_the_scope_allows(
     office: World, caplog: pytest.LogCaptureFixture, scope: str, key: str
 ) -> None:
-    """AC-1, AC-3 (FR-1, FR-2, FR-4 to FR-6): the list, reading, changing and sharing. Who received
+    """AC-1, AC-3 (FR-1, FR-2, FR-4 to FR-6): the list, the launch, then reading, changing and
+    sharing. Who received
     the workflow gets its name, its description, whose it is, the names of its steps, its questions
     and two numbers of bases: none of the owner's other texts, nor who else has it. Reading it,
     changing it or sharing it is refused: 403, logged in the organization, for whoever may launch
@@ -84,7 +97,7 @@ def test_each_person_does_only_what_the_scope_allows(
     the log of the platform only."""
     world = office
     workflow = shared(world, scope)
-    saved, before = world.workflow_row(workflow), len(world.audit(world.acme))
+    saved = world.workflow_row(workflow)
     person = world.people[key]
     client = world.client_as(person, world.acme)
     path = f"{WORKFLOWS}/{workflow.id}"
@@ -108,6 +121,25 @@ def test_each_person_does_only_what_the_scope_allows(
             "scope": SCOPE.get(scope, "organization") if owns else None,
         }
         assert (answer.status_code, answer.json()) == (200, [item] if listed else [])
+
+    launches = [
+        [client.get(f"{target}/launch"), client.post(f"{target}/runs", json=LAUNCH)]
+        for target in (path, f"{WORKFLOWS}/{uuid.uuid4()}")
+    ]
+    if guest:
+        assert [refused(a) for a in launches[0]] == [(403, "permission_denied")] * 2
+    elif not listed:
+        assert [(a.status_code, a.json()) for a in launches[0]] == [(404, NOT_FOUND)] * 2
+        assert [snapshot(a) for a in launches[0]] == [snapshot(a) for a in launches[1]]
+    elif key in ("carole", "eve"):
+        assert launches[0][0].status_code == 200
+        assert refused(launches[0][1]) == (409, "launch_changed")
+    elif key == "alice":  # she reads « RH » alone, confidential, and no model may receive it
+        codes = [(409, "no_confidential_model"), (403, "model_not_confidential")]
+        assert [refused(a) for a in launches[0]] == codes
+    else:
+        assert [refused(a) for a in launches[0]] == [(409, NO_BASE)] * 2
+    before = len(world.audit(world.acme))
 
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="forge.security"):
@@ -149,14 +181,14 @@ def test_each_person_does_only_what_the_scope_allows(
         return
 
     assert world.workflow_row(workflow) == saved
-    assert not [s for s in SECRETS for a in [answer, *answers] if s in a.text]
+    assert not [s for s in SECRETS for a in [answer, *launches[0], *answers] if s in a.text]
     if guest or listed:
         assert [(a.status_code, a.json()) for a in answers] == [(403, PERMISSION_DENIED)] * 5
     else:
         assert [(a.status_code, a.json()) for a in answers] == [(404, NOT_FOUND)] * 5
         assert [snapshot(a) for a in answers] == [snapshot(a) for a in missing]
-    refused = ("permission.denied", "workflow", str(workflow.id), {"permission": "workflow:manage"})
-    assert denials == ([refused] * 5 if listed else [])
+    denial = ("permission.denied", "workflow", str(workflow.id), {"permission": "workflow:manage"})
+    assert denials == ([denial] * 5 if listed else [])
     # The missing ones, and this one if it must look missing too.
     assert looked_for == ["workflow_access_denied"] * (0 if guest else 5 if listed else 10)
 
@@ -344,3 +376,191 @@ def test_share_during_departure(
         assert made.status_code == 201
     row = world.workflow_row(workflow)
     assert row is not None and row["shares"] == set()
+
+
+# --- launching what one received (T011) ---
+
+
+def spent(world: World) -> dict[str, int]:
+    """What each person used, set aside included, by key."""
+    used = world.spending(world.acme)
+    return {key: used[p.id] for key, p in world.people.items() if used.get(p.id)}
+
+
+def test_unreadable_base_reaches_nothing(drive_world: World, fake_drive: FakeDrive) -> None:
+    """AC-5 (FR-3, FR-7): « Paie », which Eve does not read, and a Drive document of « Contrats »
+    that Google opens for Carole only, answer best. In the run of Carole, the owner, both are
+    there. In the run of Eve, nothing tells them: the model, the approvals, the result, the cost,
+    what is set aside and the journal are, byte for byte, those of a workflow without « Paie ». The
+    screen says « 1 of 2 bases »."""
+    world, office, models = drive_world, Office(drive_world), by_size()
+    mount = world.mount(world.contrats, world.drive.shared_folder, world.carole)
+    file = fake_drive.add_file("Avenant-Wombat.pdf", parent=mount.folder_id)
+    fake_drive.share(file.id, user=world.carole.email)
+    seeded = SeededFile("Avenant-Wombat.pdf", blocks=("contrat WOMBAT",), file=file)
+    world.seed_drive_documents(mount, seeded)
+    for person in (world.carole, world.eve):
+        world.connect_drive(person)
+    world.indexed_document(world.contrats, ["contrat Acme : préavis"], name="Acme.pdf")
+    payroll = world.kb("Paie", world.acme, members={world.carole: "owner"})
+    world.indexed_document(payroll, ["contrat NARVAL"], name="Fiche-Narval.pdf")
+    steps = [search(), *WHOLE]
+    both, alone = (
+        world.workflow(world.carole, bases, steps=steps, shared_with=[world.eve])
+        for bases in ([world.contrats, payroll], [world.contrats])
+    )
+    owner = Office(world, world.carole)
+    whole = told(owner, owner.client(models), models, both)
+    for part in ("sent", "shown"):
+        assert all(name in repr(whole[part]) for name in ("Fiche-Narval.pdf", "Avenant-Wombat.pdf"))
+    assert spent(world) == {"carole": whole["row"]["spent_micros"]}
+
+    eve = office.client(models)
+    received, never = told(office, eve, models, both), told(office, eve, models, alone)
+    totals = [run["preview"].pop("total_knowledge_bases") for run in (received, never)]
+    assert (totals, len(received["preview"]["knowledge_bases"])) == ([2, 1], 1)
+    assert received == never
+    for secret in ("narval", "wombat", "fiche", "paie", str(payroll.id)):
+        assert secret not in repr(received).casefold(), secret
+    assert spent(world) == {
+        "carole": whole["row"]["spent_micros"],
+        "eve": 2 * received["row"]["spent_micros"],
+    }
+
+
+def test_no_readable_base_refuses_the_launch(office: World) -> None:
+    """AC-5 (FR-8): Hugo reads none of the bases: the workflow stays in his list, and neither the
+    screen nor the launch says more. No call, no budget set aside; the refusal is logged."""
+    world, models = office, careful()
+    workflow = shared(world, "organization")
+    hugo = Office(world, world.people["hugo"])
+    client = hugo.client(models)
+    (listed,) = client.get(WORKFLOWS).json()
+    assert (listed["readable_knowledge_bases"], listed["total_knowledge_bases"]) == (0, 2)
+
+    path = f"{WORKFLOWS}/{workflow.id}"
+    agreed = LAUNCH | {"model_id": GEMINI}
+    for answer in (client.get(f"{path}/launch"), client.post(f"{path}/runs", json=agreed)):
+        assert refused(answer) == (409, NO_BASE)
+        assert not [name for name in ("Contrats", "RH", *SECRETS) if name in answer.text]
+    assert nothing_started(hugo, models)
+    assert spent(world) == {}
+    (logged,) = hugo.journal()
+    assert (logged["user_id"], logged["result"]) == (str(hugo.person.id), "not_launched")
+
+
+def test_launcher_pays(office: World) -> None:
+    """AC-7 (FR-7): Eve has not enough left, Alice, the owner, has: refused, and nothing is set
+    aside for either. Then Eve has enough and Alice nothing: Eve launches, pays alone, and the
+    journal names her."""
+    world, eves, models = office, Office(office), careful()
+    world.indexed_document(world.contrats, ["contrat Acme : préavis"], name="Acme.pdf")
+    steps = [search(), write()]
+    workflow = world.workflow(world.alice, [world.contrats], steps=steps, shared_with=[world.eve])
+    eve = eves.client(models)
+
+    world.set_spending_limit(world.acme, world.eve, 10_000)
+    answer = eves.launch(eve, workflow)
+    assert refused(answer) == (409, "spending_limit_reached")
+    told = answer.json()["spending"]
+    assert (told["limit"], told["available_usd"]) == ("person", 0.01)
+    assert nothing_started(eves, models)
+    assert spent(world) == {}
+
+    world.set_spending_limit(world.acme, world.eve, None)
+    world.set_spending_limit(world.acme, world.alice, 0)
+    assert events_of(eves.launch(eve, workflow))[-2][0] == "final"
+    run = eves.run()
+    assert spent(world) == {"eve": run["spent_micros"]} and run["spent_micros"] > 0
+    assert Office(world, world.alice).reservations() == []
+    assert eves.journal()[-1]["user_id"] == str(world.eve.id)
+
+
+def test_owner_change_waits_for_the_next_launch(office: World) -> None:
+    """AC-10 (FR-11): Carole changes an instruction while the screen of Eve is open: her agreement
+    is refused. She changes it again, and unplugs a base, while the run of Eve waits: it goes on
+    with the old instruction, without anything more of that base. The next launch has the new
+    one."""
+    world, eves, models = office, Office(office), careful()
+    projects = world.kb("Projets", world.acme, members={world.carole: "owner", world.eve: "reader"})
+    world.indexed_document(world.contrats, ["contrat KIWI"], name="Garde.pdf")
+    world.indexed_document(projects, ["contrat WOMBAT"], name="Perdu.pdf")
+
+    def steps(order: str) -> list[dict[str, Any]]:
+        return [search(), approve(), read(), write(instructions=order)]
+
+    workflow = world.workflow(
+        world.carole, [world.contrats, projects], steps=steps("PREMIER"), shared_with=[world.eve]
+    )
+    carole, eve = world.client_as(world.carole, world.acme), eves.client(models)
+    path = f"{WORKFLOWS}/{workflow.id}"
+
+    def change(order: str, *bases: Any) -> None:
+        saved = carole.put(path, json=body(*bases, steps=steps(order)))
+        assert saved.status_code == 200, saved.text
+
+    agreed = eves.agreed(eve, workflow)
+    change("ANCIEN", world.contrats, projects)
+    assert refused(eve.post(f"{path}/runs", json=agreed)) == (409, "launch_changed")
+    assert nothing_started(eves, models)
+
+    shown = data_of(events_of(eves.launch(eve, workflow)), "approval")
+    assert len(shown["approval"]["documents"]) == 2
+    change("NOUVEAU", world.contrats)
+    final = data_of(events_of(approve_run(eve, shown)), "final")
+    assert [reading["name"] for reading in final["readings"]] == ["Garde.pdf"]
+    told_model = [sent(messages) for messages in models.received]
+    assert "ANCIEN" in told_model[-1]
+    assert not [word for word in ("NOUVEAU", "WOMBAT") for text in told_model if word in text]
+
+    again = data_of(events_of(eves.launch(eve, workflow)), "approval")
+    assert approve_run(eve, again).status_code == 200
+    assert "NOUVEAU" in sent(models.received[-1])
+
+
+def test_fingerprint_says_nothing_of_the_steps(office: World) -> None:
+    """FR-5 (plan, P6): what the screen sends back cannot confirm a guess about an instruction. Two
+    offers that differ by their texts only have the same fingerprint, and a workflow of Eve with
+    the very texts of Carole another one. It changes with the steps, never with the name nor with a
+    base that Eve does not read, and nobody is told what it comes from."""
+    world, eves = office, Office(office)
+    workflow = shared(world, "people")
+    carole, eve = world.client_as(world.carole, world.acme), eves.client()
+    path = f"{WORKFLOWS}/{workflow.id}"
+
+    def offer(steps: list[dict[str, Any]], revision: uuid.UUID) -> str:
+        accepted = workflow_runs.STEPS.validate_python(steps)
+        limits = Limits.from_settings(settings_for_tests())
+        entry = TEST_CATALOG.require(GEMINI)
+        return workflow_runs.offer(revision, accepted, [], entry, limits).fingerprint
+
+    revision = uuid.uuid4()
+    other_texts = [step | {"name": "Autre"} for step in STEPS]
+    other_texts[-1] = other_texts[-1] | {"instructions": "Autre"}
+    assert offer(STEPS, revision) == offer(other_texts, revision) != offer(STEPS, uuid.uuid4())
+
+    bases = (world.contrats, world.rh)
+    assert carole.put(path, json=body(*bases, steps=STEPS)).status_code == 200
+
+    first = preview(eve, workflow)["fingerprint"]
+    copied = eve.post(WORKFLOWS, json=body(world.contrats, steps=STEPS))
+    assert copied.status_code == 201
+    guess = eve.get(f"{WORKFLOWS}/{copied.json()['id']}/launch").json()
+    assert guess["fingerprint"] != first
+
+    seen = {first}
+    for fields, renewed in (
+        ({"name": "Repris", "steps": STEPS}, False),
+        ({"name": "Repris", "steps": other_texts}, True),
+        ({"name": "Repris", "steps": STEPS}, True),  # not the first one again
+    ):
+        assert carole.put(path, json=body(*bases, **fields)).status_code == 200
+        shown = preview(eve, workflow)["fingerprint"]
+        assert (shown not in seen) == renewed
+        seen.add(shown)
+    assert carole.put(path, json=body(world.contrats, steps=STEPS)).status_code == 200
+    assert preview(eve, workflow)["fingerprint"] in seen
+    row = world.workflow_row(workflow)
+    assert row is not None
+    for answer in (eve.get(WORKFLOWS), eve.get(f"{path}/launch"), carole.get(path)):
+        assert str(row["revision"]) not in answer.text

@@ -49,8 +49,10 @@ class Runs(Desk):
         kb: KnowledgeBase | None = None,
         *,
         reserve: int | None = None,
+        then: Callable[[], Awaitable[None]] | None = None,
     ) -> workflow_runs.Run:
-        """As the route will: the run, then its reservation, last."""
+        """As the route does: the run, then its reservation, last; `then`, just before the
+        commit."""
         person, kb = person or self.world.carole, kb or self.world.contrats
         workflow = self.workflow(person, kb)
         steps = WorkflowInput.model_validate(
@@ -79,6 +81,8 @@ class Runs(Desk):
                     now=self.world.now,
                     lifetime=spending.LAUNCH_LIFETIME,
                 )
+            if then is not None:
+                await then()
         return run
 
     async def analysis(self) -> analyses.Analysis:

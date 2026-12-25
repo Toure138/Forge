@@ -12,9 +12,12 @@ GET    /workflows/{workflow_id}/launch?model_id=…  -> what a launch would do, 
 POST   /workflows/{workflow_id}/runs   -> launch it: Server-Sent Events (`api/workflow_streams.py`)
 
 Every route requires `workflows:use` (never a Guest). Reading, changing and sharing a workflow go
-through `require_workflow` (spec 020): refused with 403 to whoever may launch it. The deletion and
-the launch only ever reach the workflows of the person who asks. For anyone a workflow is not shared
+through `require_workflow` (spec 020): refused with 403 to whoever may launch it. The deletion
+only ever reaches the workflows of the person who asks. For anyone a workflow is not shared
 with, administrators included, it answers 404 `not_found`, like one that does not exist (FR-6).
+
+Whoever received a workflow launches it with THEIR bases, their Drive rights, the models permitted
+and their budget; nothing of its owner's changes that, nor is told (FR-5, FR-7).
 
 The launch checks, in this order: the permission, the workflow, its bases, the model, what the
 person agreed to (`fingerprint`), their answers; then, under their lock, the permission again and
@@ -61,6 +64,7 @@ router = APIRouter(prefix="/workflows", tags=["workflows"])
 
 WorkflowsUser = Annotated[OrgContext, require("workflows:use")]
 ManagedWorkflow = Annotated[WorkflowContext, require_workflow("workflow:manage")]
+LaunchedWorkflow = Annotated[WorkflowContext, require_workflow("workflow:launch")]
 
 
 @router.get("", name="list_workflows", response_model=list[WorkflowSummary])
@@ -125,11 +129,14 @@ async def delete_workflow(
     response_class=Response,
 )
 async def set_workflow_sharing(
-    body: WorkflowSharingUpdate, ctx: ManagedWorkflow, db: RequestDbDep, clock: ClockDep
+    body: WorkflowSharingUpdate,
+    ctx: ManagedWorkflow,
+    db: RequestDbDep,
+    clock: ClockDep,
+    catalog: CatalogDep,
 ) -> Response:
-    await workflows.set_sharing(
-        db, ctx, with_organization=body.shared_with_organization, now=clock.now()
-    )
+    shared = body.shared_with_organization
+    await workflows.set_sharing(db, ctx, with_organization=shared, catalog=catalog, now=clock.now())
     return Response(status_code=204)
 
 
@@ -152,9 +159,10 @@ async def share_workflow(
     response_class=Response,
 )
 async def unshare_workflow(
-    user_id: UUID, ctx: ManagedWorkflow, db: RequestDbDep, clock: ClockDep
+    user_id: UUID, ctx: ManagedWorkflow, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
 ) -> Response:
-    await workflows.unshare(db, ctx, user_id=user_id, now=clock.now())
+    """Neither this nor the end of the sharing tells whether runs were ended (FR-9)."""
+    await workflows.unshare(db, ctx, user_id=user_id, catalog=catalog, now=clock.now())
     return Response(status_code=204)
 
 
@@ -188,19 +196,20 @@ async def _offer(
         confidential=knowledge_bases.confidential_scope(readable),
     )
     limits = Limits.from_settings(request.app.state.settings)
-    return workflow_runs.offer(workflow.steps, readable, decided.entry, limits)
+    return workflow_runs.offer(workflow.revision, workflow.steps, readable, decided.entry, limits)
 
 
 @router.get("/{workflow_id}/launch", name="preview_launch", response_model=LaunchPreview)
 async def preview_launch(
-    workflow_id: UUID,
-    ctx: WorkflowsUser,
+    launched: LaunchedWorkflow,
     db: RequestDbDep,
+    clock: ClockDep,
     request: Request,
     model_id: ModelId | None = None,
 ) -> LaunchPreview:
     """FR-9: nothing is searched, called, nor set aside."""
-    workflow = await workflows.to_launch(db, workflow_id)
+    ctx = launched.org
+    workflow = await workflows.to_launch(db, ctx, launched.workflow_id, now=clock.now())
     offer = await _offer(db, ctx, request, workflow, model_id)
     await db.release()  # Google may be asked for an access token
     bases = offer.knowledge_bases
@@ -226,15 +235,14 @@ async def preview_launch(
 
 @router.post("/{workflow_id}/runs", name="launch_workflow")
 async def launch_workflow(
-    workflow_id: UUID,
     body: LaunchRequest,
-    ctx: WorkflowsUser,
+    launched: LaunchedWorkflow,
     db: RequestDbDep,
     clock: ClockDep,
     request: Request,
 ) -> EventSourceResponse:
-    workflow = await workflows.to_launch(db, workflow_id)
-    now = clock.now()
+    ctx, now = launched.org, clock.now()
+    workflow = await workflows.to_launch(db, ctx, launched.workflow_id, now=now)
     try:
         offer = await _offer(db, ctx, request, workflow, body.model_id)
         if not hmac.compare_digest(offer.fingerprint, body.fingerprint):
@@ -290,7 +298,7 @@ async def _refuse(
     clock: Clock,
 ) -> NoReturn:
     """A refused launch is undone, logged, then told. A permission lost meanwhile is logged like
-    any other; a workflow deleted meanwhile is not, as when it never existed."""
+    any other; a workflow deleted or taken back meanwhile is not, as when it never existed."""
     if refusal.code == "not_found":
         raise refusal
     if refusal.code == "permission_denied":
