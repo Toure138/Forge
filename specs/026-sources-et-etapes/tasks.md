@@ -306,3 +306,4 @@ T005 passe après T004 si un seul agent travaille sur le serveur : `lib/api.ts` 
 - **Corrigé** : `drawingCost` (`hostile.ts`) est le seul calcul du coût ; la limite par réponse et celle des usages s'en servent toutes les deux.
 - **Test** : trois définitions (`é`, `ḉ`, `x'`) dans `Formula.test.tsx`, vues rouges puis vertes.
 - **Mesuré dans Chrome**, PC chargé par la vérification complète : les définitions refusées prennent 20 ms. Les plus coûteuses encore acceptées font 26 900 à 76 800 éléments, contre 79 700 pour `x+` écrit directement, et 1,0 à 3,6 s contre 2,5 s. Au repos, `x+` prenait environ 1 s.
+- **Limite connue** : une définition utilisée une vingtaine de fois ou plus dans une même formule reste écrite en texte, même honnête (`\def\d{\partial}`, 20 usages, 417 signes).

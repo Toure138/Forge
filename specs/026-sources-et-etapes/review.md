@@ -1,21 +1,42 @@
 # Revue : spec 026 — Sources plus riches et état des étapes
 
-Date : 2026-12-25 · Code relu : `origin/main` (`b46f02f`) → `9803a3d` · **Verdict : CORRECTIONS DEMANDÉES** (un point : problème 5)
+Date : 2026-12-25 · Code relu : `origin/main` (`b46f02f`) → `ac320ae` · **Verdict : APPROUVÉ SOUS RÉSERVE DU CHECK**
 
-Les 18 critères sont couverts et aucune fuite n'a été trouvée. Premier passage sur `78c5320` : quatre problèmes. Trois sont réglés dans `9803a3d` ; pour les formules, il reste un contournement. Voir « Relecture des corrections ».
+Les 18 critères sont couverts et aucune fuite n'a été trouvée. Trois passages : quatre problèmes sur `78c5320`, un cinquième sur `9803a3d`, tous réglés dans `ac320ae`. Il reste un point mineur, qui n'empêche pas la fusion (problème 6).
 
-**`check.ps1`** : un passage complet tourne sur `9803a3d` ; son résultat n'est pas connu ici. Le passage sur `78c5320` était **rouge**. Serveur : 5 441 réussis, 55 ignorés, 2 échecs. Interface : 1 586 réussis, lint et types verts. Avis sur les deux échecs : problème 1.
+**`check.ps1`** : **en attente**. Un passage complet et vert sur le code final est la seule condition restante. Le passage sur `78c5320` était **rouge**. Serveur : 5 441 réussis, 55 ignorés, 2 échecs. Interface : 1 586 réussis, lint et types verts. Avis sur les deux échecs : problème 1.
+
+## Relecture de T028 (`9803a3d` → `ac320ae`)
+
+**Problème 5 : ✅ corrigé.** `drawingCost` (`hostile.ts`) est le seul calcul du coût. La limite par réponse et celle des usages d'une définition s'en servent toutes les deux. Un usage ajoute au plus le coût de la formule : le total ajouté reste donc sous la limite, définitions imbriquées comprises.
+
+**Cherché sans rien trouver** : 13 façons de définir, chacune au plus grand nombre d'usages accepté, avec des corps courts et longs. Éléments dessinés pour une réponse entière :
+
+| Définition | Éléments au plus |
+|---|---|
+| `\def`, `\global\def`, `\long\def`, `\let` d'une définition, `\futurelet` | 67 200 |
+| `\def x{…}`, une lettre redéfinie | 65 300 |
+| `\newcommand`, `\renewcommand`, `\providecommand` | 57 600 |
+| définitions imbriquées sur trois niveaux | 38 400 |
+| `\let` d'une lettre accentuée ou d'une commande, utilisé beaucoup de fois | 6 100 |
+| *`x+` écrit directement, pour comparer* | *79 300* |
+
+**Définitions honnêtes** : cinq essais courts sur cinq sont dessinés, dont trois définitions dans une même formule et une définition en français.
+
+**6. Mineur — Une définition honnête utilisée une vingtaine de fois n'est plus dessinée.** `frontend/src/features/answer/katex.ts:79`. Avec `\def\d{\partial}` et 20 usages dans une formule de 417 signes, la formule reste écrite en texte. Chaque usage est compté au prix de la formule entière, pas du corps de la définition. Rien n'est faux ni perdu, et un modèle écrit rarement ainsi : à garder comme limite connue, sans autre correction demandée.
+
+**Non lancé** : les tests du dépôt, Chrome, et les définitions employées en exposant (sonde arrêtée à 40 secondes) ; les mesures de durée viennent du Journal.
 
 ## Relecture des corrections (`78c5320` → `9803a3d`)
 
 | N° | Problème | Suite |
 |---|---|---|
 | 1 | Deux attentes périmées, `check.ps1` rouge | ✅ corrigé (T025). L'attente est plus stricte : jamais de texte dans la liste, toujours à l'ouverture. Reste le `check.ps1` complet et vert |
-| 2 | Limite des formules contournée par `é`, `²`, `₂` | ⚠️ corrigé pour ce qui est écrit directement (T026) ; reste le problème 5 |
+| 2 | Limite des formules contournée par `é`, `²`, `₂` | ✅ corrigé pour ce qui est écrit directement (T026), puis pour les définitions (T028) |
 | 3 | Phrase fausse du plan, numéro d'exigence | ✅ corrigé (T027) |
 | 4 | Nombre de tâches | ✅ corrigé (T027) |
 
-### 5. Important — Une définition contourne encore la limite
+### 5. Important — Une définition contourne encore la limite (corrigé depuis, T028)
 
 `frontend/src/features/answer/katex.ts:78` et `frontend/src/features/answer/hostile.ts:84`
 
@@ -150,12 +171,12 @@ Aucun écart. Pas de migration, de route, de droit, de dépendance ni de consign
 - **T026** `frontend` — Compter les signes hors ASCII des formules, tests et mesure (problème 2).
 - **T027** `docs` — Plan, spec et `docs/frontend/securite.md` (problèmes 2 à 4).
 
-T025 à T027 sont faites. À ajouter :
+T025 à T027 sont faites. Ajoutée ensuite :
 
-- **T028** `frontend` — Le coût d'une définition de formule (problème 5).
+- **T028** `frontend` — Le coût d'une définition de formule (problème 5) : faite.
 
-Puis T023 : `check.ps1` complet et vert sur le code final. Relire seulement T028 suffira.
+Reste T023 : `check.ps1` complet et vert sur le code final.
 
 ## Recommandations
 
-- Garder la spec en `in-progress` jusque-là. Cette revue n'a modifié ni `spec.md`, ni `tasks.md`, ni le code.
+- Garder la spec en `in-progress` jusqu'au `check.ps1` vert, puis la passer en `done`. Cette revue n'a modifié ni `spec.md`, ni `tasks.md`, ni le code.
