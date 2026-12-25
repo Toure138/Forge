@@ -64,9 +64,20 @@ const CELL_COST = 10
 const APART_COST = 2
 /** A letter with its accents, `²`, `₂`: up to 34 elements, when `x` or `+` makes 4 at most. */
 const NOT_ASCII_COST = 9
-/** What the definitions of a formula may add to it (`katex.ts`). */
-export const MAX_ADDED_SIGNS = 10_000
+/** What the definitions of a formula may add to its cost (`katex.ts`). */
+export const MAX_ADDED_COST = 10_000
 export const DEFINES = /\\(?:[gex]?def|let|futurelet|(?:new|renew|provide)command)(?![A-Za-z@])/
+
+/** What a formula costs to draw, in signs: about the elements that KaTeX makes for it. */
+export function drawingCost(formula: string): number {
+  const count = (sign: RegExp) => formula.match(sign)?.length ?? 0
+  return (
+    formula.length +
+    CELL_COST * count(/[&@]/g) +
+    APART_COST * count(/['^_\\]/g) +
+    NOT_ASCII_COST * count(/[\u0080-\uffff]/g)
+  )
+}
 
 /**
  * Tells, for each formula of an answer in order, whether it may still be drawn. The start of an
@@ -75,13 +86,8 @@ export const DEFINES = /\\(?:[gex]?def|let|futurelet|(?:new|renew|provide)comman
 export function formulaBudget(): (formula: string) => boolean {
   let left = MAX_FORMULAS_COST
   return (formula) => {
-    const count = (sign: RegExp) => formula.match(sign)?.length ?? 0
-    const signs =
-      formula.length +
-      CELL_COST * count(/[&@]/g) +
-      APART_COST * count(/['^_\\]/g) +
-      NOT_ASCII_COST * count(/[\u0080-\uffff]/g)
-    const cost = Math.max(MIN_FORMULA_COST, signs, DEFINES.test(formula) ? MAX_ADDED_SIGNS : 0)
+    const added = DEFINES.test(formula) ? MAX_ADDED_COST : 0
+    const cost = Math.max(MIN_FORMULA_COST, drawingCost(formula), added)
     if (cost > left) return false
     left -= cost
     return true

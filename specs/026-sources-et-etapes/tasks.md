@@ -147,6 +147,7 @@
 - [x] **T025** `backend` — Les deux contre-épreuves de `evaluations/test_campaign.py` : le texte d'un passage, jamais dans la liste des sources, toujours à l'ouverture.
 - [x] **T026** `frontend` — Le coût de dessin d'une formule, sur tout ce que KaTeX accepte (`answer/hostile.ts`, `answer/mask.test.ts`).
 - [x] **T027** `docs` — Spec, plan et `docs/frontend/securite.md` corrigés.
+- [x] **T028** `frontend` — Le coût d'une définition de formule : un seul calcul, partagé par `answer/hostile.ts` et `answer/katex.ts`.
 
 ## Couverture
 
@@ -298,3 +299,10 @@ T005 passe après T004 si un seul agent travaille sur le serveur : `lib/api.ts` 
 - **Mesuré dans Chrome**, pendant qu'un autre travail occupait le PC : environ 1 s au pire (`\c1` répété : 1 039 ms, essais de 884 à 1 329), contre 5,2 s. Les 0,9 s de T023 ne valaient que pour les textes essayés alors.
 - **Test** : `mask.test.ts` complété (`²`, `₂`, `é`, `ḉ`, `@>>>`), vu rouge puis vert ; 504 tests verts dans `answer/`. Une phrase française de 850 signes dans une formule se dessine toujours, dix fois de suite.
 - **Limite** : les mélanges de commandes ne sont pas tous essayés.
+
+### T028 — Une définition contournait encore la limite (2026-12-25)
+
+- **Trouvé par la relecture** : le nombre d'usages d'une définition dépendait de la longueur de la formule, pas de son coût. Deux définitions de 800 `ḉ`, 1 670 signes en tout, dessinaient 598 400 éléments et bloquaient la page 20,4 s (PC chargé). Aucune donnée exposée.
+- **Corrigé** : `drawingCost` (`hostile.ts`) est le seul calcul du coût ; la limite par réponse et celle des usages s'en servent toutes les deux.
+- **Test** : trois définitions (`é`, `ḉ`, `x'`) dans `Formula.test.tsx`, vues rouges puis vertes.
+- **Mesuré dans Chrome**, PC chargé par la vérification complète : les définitions refusées prennent 20 ms. Les plus coûteuses encore acceptées font 26 900 à 76 800 éléments, contre 79 700 pour `x+` écrit directement, et 1,0 à 3,6 s contre 2,5 s. Au repos, `x+` prenait environ 1 s.

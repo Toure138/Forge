@@ -1,12 +1,46 @@
 # Revue : spec 026 — Sources plus riches et état des étapes
 
-Date : 2026-12-25 · Code relu : `origin/main` (`b46f02f`) → `78c5320` · **Verdict : CORRECTIONS DEMANDÉES**
+Date : 2026-12-25 · Code relu : `origin/main` (`b46f02f`) → `9803a3d` · **Verdict : CORRECTIONS DEMANDÉES** (un point : problème 5)
 
-Les 18 critères sont couverts et aucune fuite n'a été trouvée. Deux points restent à régler : le `check.ps1` est rouge (deux attentes de tests périmées), et la limite de temps des formules se contourne.
+Les 18 critères sont couverts et aucune fuite n'a été trouvée. Premier passage sur `78c5320` : quatre problèmes. Trois sont réglés dans `9803a3d` ; pour les formules, il reste un contournement. Voir « Relecture des corrections ».
 
-**`check.ps1`**, complet, sur `78c5320` : **ROUGE**. Serveur : 5 441 réussis, 55 ignorés, 2 échecs. Interface : 1 586 réussis, lint et types verts. Avis sur les deux échecs : problème 1.
+**`check.ps1`** : un passage complet tourne sur `9803a3d` ; son résultat n'est pas connu ici. Le passage sur `78c5320` était **rouge**. Serveur : 5 441 réussis, 55 ignorés, 2 échecs. Interface : 1 586 réussis, lint et types verts. Avis sur les deux échecs : problème 1.
 
-## Ce qui a été vérifié, et comment
+## Relecture des corrections (`78c5320` → `9803a3d`)
+
+| N° | Problème | Suite |
+|---|---|---|
+| 1 | Deux attentes périmées, `check.ps1` rouge | ✅ corrigé (T025). L'attente est plus stricte : jamais de texte dans la liste, toujours à l'ouverture. Reste le `check.ps1` complet et vert |
+| 2 | Limite des formules contournée par `é`, `²`, `₂` | ⚠️ corrigé pour ce qui est écrit directement (T026) ; reste le problème 5 |
+| 3 | Phrase fausse du plan, numéro d'exigence | ✅ corrigé (T027) |
+| 4 | Nombre de tâches | ✅ corrigé (T027) |
+
+### 5. Important — Une définition contourne encore la limite
+
+`frontend/src/features/answer/katex.ts:78` et `frontend/src/features/answer/hostile.ts:84`
+
+- **Cause** : le nombre d'usages d'une définition est limité par la **longueur** de la formule, pas par son nouveau coût. 8 800 `é` ajoutés par une définition comptent donc comme 8 800 `x`.
+- **Scénario** : un document piégé fait écrire deux fois `$$\def\a{…}\a\a…$$`, avec 800 lettres accentuées dans la définition et 11 usages. **1 670 signes suffisent** à figer la page. Aucune donnée n'est exposée.
+
+| Réponse | Signes | Éléments | Chrome, médiane de trois essais |
+|---|---|---|---|
+| deux définitions de `ḉ` | 1 670 | 598 400 | 20,4 s |
+| deux définitions de `é` | 1 670 | 246 400 | 8,4 s |
+| `x+` répété, pour comparer | 19 958 | 79 700 | 2,6 s |
+
+- Le PC était très chargé : `x+` prenait 0,9 à 1,4 s lors des mesures précédentes. À charge égale, le pire cas reste **3 à 8 fois** plus long que `x+`. Les nombres d'éléments sont sûrs.
+- **Correction proposée** : calculer `maxExpand` avec le même coût que `formulaBudget` (signes hors ASCII, commandes, primes, exposants, indices), et non avec `formula.length`. Une seule fonction de coût, partagée par les deux fichiers, évite un nouvel écart.
+- **Test** : dans les cas de définitions, `é`, `ḉ` et `x'` répétés, avec un nombre maximal d'éléments dessinés.
+- **Document** : « Pire cas trouvé dans Chrome : environ 1 s » (`docs/frontend/securite.md:19`) sera vrai après cette correction.
+
+### Ce qui a été cherché sans rien trouver
+
+- **Mélanges** : environ 9 500 formules acceptées, tirées au hasard (commandes, arguments, exposants, délimiteurs, matrices, trois niveaux). Aucune ne dépasse 4 éléments par signe compté, comme `x+`.
+- **Formules honnêtes refusées à tort** : aucune en usage courant. Une réponse dessine encore au moins 300 formules du second degré, 500 petites formules dans des phrases, 119 formules avec du texte français, 15 blocs alignés de 12 lignes ou 9 matrices de 10 × 10. Au-delà, la formule reste écrite en texte.
+
+**Non relancé** : les tests avec base, le balayage complet et les tests de `answer/` ; leur résultat vient du Journal.
+
+## Ce qui a été vérifié, et comment (premier passage)
 
 - **Lecture** : tout le code du serveur et de l'interface, le contrat, les tests cités, la fusion de la 006 (`8077370`), les documents, le Journal.
 - **Exécution** : 14 fichiers de tests de l'interface, 264 tests verts. Sondes hors du dépôt :
@@ -70,7 +104,7 @@ Les 18 critères sont couverts et aucune fuite n'a été trouvée. Deux points r
 
 Aucun écart. Pas de migration, de route, de droit, de dépendance ni de consigne de modèle modifiée.
 
-## Problèmes
+## Problèmes du premier passage
 
 ### Bloquant
 
@@ -116,7 +150,11 @@ Aucun écart. Pas de migration, de route, de droit, de dépendance ni de consign
 - **T026** `frontend` — Compter les signes hors ASCII des formules, tests et mesure (problème 2).
 - **T027** `docs` — Plan, spec et `docs/frontend/securite.md` (problèmes 2 à 4).
 
-Puis T023 : `check.ps1` complet et vert sur le code final. Relire seulement ces corrections suffira.
+T025 à T027 sont faites. À ajouter :
+
+- **T028** `frontend` — Le coût d'une définition de formule (problème 5).
+
+Puis T023 : `check.ps1` complet et vert sur le code final. Relire seulement T028 suffira.
 
 ## Recommandations
 
