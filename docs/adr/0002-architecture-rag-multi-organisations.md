@@ -504,6 +504,12 @@ Les règles D3, D11, D12 et D13 s'appliquent sans exception. Les nouvelles autor
 
 L'ordre devient **019**, **025**, **026**, **027**, 021 à 024, 014, 017, **028**, 015. Le style de Forge est gardé. Les images distantes restent interdites (constitution XII). Les liens pourront s'ouvrir après une confirmation qui montre l'adresse entière : un ADR le décidera avec le plan de la 025. La création d'images par un modèle et la recherche web feront l'objet d'autres specs.
 
+*Huitième amendement du 2026-12-25*, décision de l'utilisateur : les réponses en blocs typés passent de la 026 à la **027**. La 025 affiche déjà les textes, le code, les tableaux et les formules : les blocs n'apporteraient rien de visible avant les graphiques, et leur format sera mieux choisi sur ce premier vrai besoin.
+- **026**, sources plus riches et état des étapes : liste des sources à la demande, état de chaque étape publique, tri des tableaux. La réponse reste un texte.
+- **027**, blocs typés entre le serveur et l'interface, puis graphiques et schémas, à partir de données validées, jamais de code produit par un modèle. Une réponse en simple texte reste toujours acceptée.
+
+L'ordre du septième amendement ne change pas.
+
 *Décision du 2026-12-21* — après la calibration sur le poste cible, l'utilisateur conserve la recherche hybride de la spec 007 par défaut et autorise ensuite l'ajout d'un reclassement facultatif. La campagne de qualité de la 010 est reportée. [Décision de mise à disposition](../../specs/010-reranking/plan.md#mise-à-disposition-facultative)
 
 **Pourquoi cet ordre.** La sécurité d'abord (001), parce qu'elle est très difficile à ajouter après coup. Les bases de connaissances avec dépôt (004), avant Drive (006), pour apprendre une chose à la fois. Les évaluations (005) **avant** les optimisations (007), sinon on optimise à l'aveugle.

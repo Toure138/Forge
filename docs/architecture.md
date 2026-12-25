@@ -506,8 +506,8 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Partage et gestion des workflows (portées, administrateurs, départ du propriétaire) | D12 | 020 | **fait (020)** |
 | Modèles de workflows prêts à copier | D12 | 019 | **fait (019)** ; qualité des textes avec un vrai modèle non mesurée |
 | Réponses bien affichées : mise en forme, liens, code, tableaux, formules, bouton « Arrêter » | D13 | 025 | **fait (025)** |
-| Réponses en blocs typés, sources plus riches, état des étapes | D9, D13 | 026 | à faire, juste après la 025 |
-| Graphiques et schémas à partir de données validées | D13 | 027 | à faire, juste après la 026 |
+| Sources plus riches, état des étapes, tri des tableaux | D9, D13 | 026 | **en cours (026)** |
+| Réponses en blocs typés, puis graphiques et schémas à partir de données validées | D13 | 027 | à faire, juste après la 026 |
 | Décrire son besoin et recevoir un workflow prérempli | D12 | 021 | à faire, juste après la 027 |
 | Envoyer un résultat vers Google Docs ou Sheets, avec accord à chaque envoi | D12, D13 | 022 | à faire, juste après la 021 |
 | Lire Gmail et l'Agenda de la personne qui lance, en lecture seule | D4, D13 | 023 | à faire, juste après la 022 |

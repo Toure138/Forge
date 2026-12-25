@@ -52,6 +52,10 @@
   {"name": "a formula on several lines in a quotation", "parts": [["text", "> "], ["formula", "$$\n> x = 1\n> $$"]]},
   {"name": "no formula on several lines in a sentence", "parts": [["text", "a $$\nx = 1\n$$"]]},
   {"name": "a formula on several lines after a code is not at the start", "parts": [["code", "`a`"], ["text", " $$\nx = 1\n$$"]]},
+  {"name": "prices that start the items of a list", "parts": [["text", "- $$ : Le Zinc\n- $$ : La Table"]]},
+  {"name": "prices that start the rows of a table", "parts": [["text", "$$ | Zinc\n$$ | Table"]]},
+  {"name": "a formula on several lines, its text beside its dollars", "parts": [["formula", "$$a = b\n+ c$$"], ["text", " d"]]},
+  {"name": "a formula alone on its lines, without a sign", "parts": [["text", "> - "], ["formula", "$$ \n> a + b\n> $$"]]},
   {"name": "no formula across an empty line", "parts": [["text", "$$a\n\nb$$ \\[a\n\nb\\] \\(a\r\n\r\nb\\)"]]},
   {"name": "formula never closed", "parts": [["text", "$$a [1] \\[b [2] \\(c [3]"]]},
   {"name": "a protected end does not close", "parts": [["formula", "\\[a \\\\] b \\]"], ["text", " c"]]},
@@ -73,7 +77,7 @@
   {"name": "the first one opened wins, code", "parts": [["code", "`$$a`"], ["text", " b$$ c"]]},
   {"name": "the first one opened wins, formula", "parts": [["formula", "$$a`$$"], ["text", " b` c"]]},
   {"name": "the first one opened wins, over a block", "parts": [["code", "`a\n```\nb`"], ["text", " c"]]},
-  {"name": "a block in a formula never closed", "parts": [["formula", "$$a\n```\nb$$"], ["text", "\n"], ["block", "```\nc"]]},
+  {"name": "a block in a formula never closed", "parts": [["formula", "$$\na\n```\nb$$"], ["text", "\n"], ["block", "```\nc"]]},
   {"name": "emoji before, in and after", "parts": [["text", "😀é "], ["code", "`😀[1]`"], ["text", " 😀 [1]\n"], ["block", "```\n😀\n```"], ["text", "\n👩‍👩‍👧 [2]"]]},
   {"name": "other line separators are not lines", "parts": [["text", "a "], ["code", "```b\u000b\f ```"], ["text", " c"]]},
   {"name": "arabic", "parts": [["text", "الشرط "], ["code", "`x[1]`"], ["text", " هنا [1] "], ["formula", "$x^2$"], ["text", "، نعم"]]},

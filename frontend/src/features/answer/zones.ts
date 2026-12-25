@@ -32,6 +32,7 @@ const HOLDS_OUTSIDE =
 const ONE_LETTER = /^[A-Za-z\u0370-\u03ff]$/
 const FORMULA_SIGN = /[\\^_]/
 const DOUBLE_FORMULA_SIGN = /[\\^_=]/
+const REST_OF_LINE_EMPTY = /^[ \t]*[\r\n]/
 
 /** The codes and the formulas of `text`, in order. The time is proportional to its length. */
 export function readZones(text: string): Zone[] {
@@ -159,9 +160,10 @@ class Reader {
   }
 
   /**
-   * `$$…$$`, unless it looks like two prices (« Le Zinc ($$), la Table ($$) », the rows of a table):
-   * on several lines, it starts its line; in a sentence, it has `\`, `^`, `_`, `=` or a single
-   * letter; and no third dollar follows it.
+   * `$$…$$`, unless it looks like two prices (« Le Zinc ($$), la Table ($$) », the items of a list,
+   * the rows of a table). On one line, it starts its line, or has `\`, `^`, `_`, `=` or a single
+   * letter. On several, it starts its line, and has one of these signs or nothing after its first
+   * dollars. No third dollar follows it.
    */
   private doubleFormula(start: number): Read {
     const { text } = this
@@ -169,9 +171,10 @@ class Reader {
     const [zone] = read
     if (zone === undefined) return read
     const content = text.slice(start + 2, zone.end - 2)
-    const accepted =
-      this.startsItsLine(start) ||
-      (!/[\r\n]/.test(content) && (DOUBLE_FORMULA_SIGN.test(content) || ONE_LETTER.test(content)))
+    const signed = DOUBLE_FORMULA_SIGN.test(content)
+    const accepted = /[\r\n]/.test(content)
+      ? (signed || REST_OF_LINE_EMPTY.test(content)) && this.startsItsLine(start)
+      : signed || ONE_LETTER.test(content) || this.startsItsLine(start)
     return accepted && text[zone.end] !== '$' ? read : [undefined, start + 2]
   }
 
