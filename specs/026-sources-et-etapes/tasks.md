@@ -250,4 +250,11 @@ T005 passe après T004 si un seul agent travaille sur le serveur : `lib/api.ts` 
 
 - **Vu dans Chrome**, page de démonstration, à 360, 820 et 1 440 px, clair et sombre : liste, passage, retour, refus, tri, étapes. Aucun débordement, aucune requête hors de la page, aucune erreur dans la console. Le focus va au titre ouvert, à la ligne quittée, puis au bouton « Sources » après Échap. Écran passé de 820 à 360 px et retour, passage ouvert : rien n'est perdu.
 - **Corrigé** : sur téléphone, le passage s'ouvrait sous le bas de l'écran (`Passage.tsx`, marge de défilement du titre).
-- **Reste** : les étapes qui se replient sans saut de page, les cinq écrans avec un modèle factice, la mesure de la pire réponse de formules, et le `check.ps1` complet.
+
+### T023 — Les cinq écrans, deuxième partie (2026-12-25)
+
+- **Vu dans Chrome**, vrais écrans et serveur joué par un script, à 1 280 et 360 px : agent Documents, agent configuré, Analyste, texte à approuver, résultat d'un workflow. Sur les dix parcours : volet fermé au départ, liste, passage, Échap, puis ouverture par un numéro. Aucun débordement, aucune requête hors de Forge, console vide, focus au bon endroit. Le nom de la base manque seulement pour l'agent configuré, comme prévu.
+- **Défaut trouvé et corrigé** : une personne remontée dans la réponse voyait le texte sauter de 35 px (ordinateur) ou 80 px (téléphone) à la fin, quand les étapes se replient (FR-26 de la spec 025). Le brouillon et la réponse vérifiée étaient deux composants : les paragraphes étaient recréés et le navigateur perdait son repère. Un seul composant les affiche maintenant (`DocumentAnswer`, `ConversationLayout.tsx`). Mesuré après : 0 px. Tout en haut de la page, le texte remonte encore, sous les étapes visibles qui se replient.
+- **Test** : `ConversationLayout.test.tsx` « la réponse vérifiée garde les paragraphes du brouillon… », vu rouge sur l'ancien code. 277 tests verts (`chat/`, `Answer.test.tsx`), types et lint verts.
+- **Limite** : ce repère est tenu par le navigateur. Vérifié dans Chrome seulement ; Safari n'a pas été essayé.
+- **Reste** : la mesure de la pire réponse de formules, PC au repos, et le `check.ps1` complet.

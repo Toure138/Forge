@@ -299,6 +299,20 @@ describe('étapes (spec 026)', () => {
 })
 
 describe('suivre la fin (FR-26, AC-15)', () => {
+  it('la réponse vérifiée garde les paragraphes du brouillon : le navigateur s’y tient', async () => {
+    const stream = controlledStream()
+    open('rag', stream.handler)
+    await userEvent.type(field(), 'Un{Enter}')
+    act(() => stream.push(metadata + token('Trois mois [1].')))
+    const read = (await screen.findByText(/Trois mois/)).closest('p')
+    act(() => {
+      stream.push(FINAL + DONE)
+      stream.end()
+    })
+    await screen.findByRole('button', { name: 'Ouvrir la source 1' })
+    expect(screen.getByText(/Trois mois/).closest('p')).toBe(read)
+  })
+
   it('remonter, puis revenir à la fin', async () => {
     const stream = controlledStream()
     open('assistant', stream.handler)

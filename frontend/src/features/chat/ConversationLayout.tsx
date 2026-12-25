@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react'
-import type { PartialAccess, RagFinal } from '../../lib/api'
+import type { PartialAccess } from '../../lib/api'
 import {
   ANSWER_CUT,
   ANSWER_INCOMPLETE,
@@ -209,41 +209,39 @@ function RagAnswerView({
   answer: RagAnswer
   canDownload: boolean
 }) {
-  switch (answer.status) {
-    case 'streaming':
-      return (
-        <div className="text-muted">
-          {answer.draft === '' ? <p>…</p> : <Answer text={answer.draft} inProgress />}
-        </div>
-      )
-    case 'failed':
-      return null
-    case 'stopped':
-      return <Stopped hasText={false} />
-    case 'verified':
-      return (
-        <VerifiedAnswer
-          orgId={orgId}
-          final={answer.final}
-          conversationId={answer.conversationId}
-          canDownload={canDownload}
-        />
-      )
-  }
+  if (answer.status === 'failed') return null
+  if (answer.status === 'stopped') return <Stopped hasText={false} />
+  return <DocumentAnswer orgId={orgId} answer={answer} canDownload={canDownload} />
 }
 
-function VerifiedAnswer({
+/**
+ * The draft, then the verified answer, in the same elements: a reader who has scrolled up keeps
+ * their place when the steps fold above (FR-26), because the browser holds on to what it shows.
+ */
+function DocumentAnswer({
   orgId,
-  final,
-  conversationId,
+  answer,
   canDownload,
 }: {
   orgId: string
-  final: RagFinal
-  conversationId: string
+  answer: Extract<RagAnswer, { status: 'streaming' | 'verified' }>
   canDownload: boolean
 }) {
-  const viewer = useCitationViewer(orgId, conversationId, final.message_id, final.citations)
+  const verified = answer.status === 'verified' ? answer : null
+  const viewer = useCitationViewer(
+    orgId,
+    verified?.conversationId ?? '',
+    verified?.final.message_id ?? '',
+    verified?.final.citations,
+  )
+  if (answer.status === 'streaming') {
+    return (
+      <div className="text-muted">
+        {answer.draft === '' ? <p>…</p> : <Answer text={answer.draft} inProgress />}
+      </div>
+    )
+  }
+  const { final } = answer
   // FR-45, FR-48: no answer at all, its message instead ("" from the server).
   if (final.outcome === 'no_source' || final.outcome === 'no_documents') {
     return <p>{OUTCOME_MESSAGES[final.outcome]}</p>
