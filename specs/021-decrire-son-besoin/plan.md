@@ -226,9 +226,9 @@ Schémas dans `schemas/workflow_proposals.py`. Rien n'est envoyé avant la fin d
 | Fichier | Changement |
 |---|---|
 | `tests/test_registry.py:80` | `workflow-proposal` n'a pas de nouvel essai caché |
-| `tests/test_registry.py:203` — **à accepter** | la liste entière des agents cachés devient `["workflow", "workflow-proposal"]` |
-| `tests/test_model_schemas.py:294` et `:343` — **à accepter** | la liste entière des actions du journal reçoit `workflow.proposed` |
-| `frontend/src/features/audit/AuditLogPanel.test.tsx:269` et `:414` — **à accepter** | la liste entière des libellés du journal reçoit `workflow.proposed` |
+| `tests/test_registry.py:203` | la liste entière des agents cachés devient `["workflow", "workflow-proposal"]` |
+| `tests/test_model_schemas.py:294` et `:343` | la liste entière des actions du journal reçoit `workflow.proposed` |
+| `frontend/src/features/audit/AuditLogPanel.test.tsx:269` et `:414` | la liste entière des libellés du journal reçoit `workflow.proposed` |
 | `tests/agents/test_blocks_alone.py:428` | le paquet `proposal` rejoint la liste : seul `Meter` appelle un modèle |
 | `tests/agents/test_analyst_graph.py:30` | import de `PreparationFailed` |
 | `tests/api/test_route_protection.py:583` | `UNSAFE_ROUTES_REVIEWED` reçoit le `POST`. `WORKFLOW_ROUTES` ne change pas : il ne liste que `/api/workflows…`. `tests/route_requests.py` non plus : ses exemples de corps conviennent déjà |

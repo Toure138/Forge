@@ -32,7 +32,7 @@
   - **Dépend de T002. FR-2, FR-10. AC-1, AC-5.**
 - [ ] **T004** `backend` — L'action `workflow.proposed` et ses libellés.
   - **Tests** — `audit/auditFormat.test.ts` « une demande de proposition, chaque issue ».
-  - **Attentes changées, à accepter** — `test_model_schemas.py` (toutes les actions), `audit/AuditLogPanel.test.tsx` (tous les libellés).
+  - **Attentes changées, acceptées** — `test_model_schemas.py` (toutes les actions), `audit/AuditLogPanel.test.tsx` (tous les libellés).
   - **Fichiers** — `schemas/audit.py`, `lib/api.ts` (`AuditAction`), `audit/auditFormat.ts`.
   - **Dépend de T003** (`lib/api.ts`). **FR-28. AC-16.**
 
@@ -56,7 +56,7 @@
   - **Dépend de T003, T006. FR-10, FR-11, FR-13, FR-14, FR-16. AC-6, AC-7.**
 - [ ] **T008** `agent` — L'agent caché et son inscription.
   - **Tests** — `agents/test_proposal.py::test_second_answer_wins` et `::test_two_calls_at_most` ; `test_registry.py` (aucun nouvel essai caché) ; `agents/test_blocks_alone.py` (seul `Meter` appelle un modèle).
-  - **Attente changée, à accepter** — `test_registry.py:203` (tous les agents cachés).
+  - **Attente changée, acceptée** — `test_registry.py:203` (tous les agents cachés).
   - **Fichiers** — `agents/proposal/agent.py`, `agents/registry.py`.
   - **Dépend de T005, T007. FR-4, FR-15. AC-6, AC-14.**
 
@@ -187,7 +187,7 @@ Code lu : `0dff7c4`. Aucun test lancé, aucun modèle appelé. **Aucun choix acc
 | Lignes citées | Relues | `registry.py:142`, `routes/agents.py:287` et `:1308`, `test_registry.py:80`, `test_permission_matrix.py:458` |
 | T012 et T013 de la 027, lues dans leur copie de travail | `as_table` ne touche que la Discussion | Une phrase |
 
-**Attentes manquantes, à accepter par l'utilisateur.** Ces tests comparent une liste entière :
+**Attentes manquantes, acceptées par l'utilisateur le 2026-12-25.** Ces tests comparent une liste entière :
 
 1. `backend/tests/test_registry.py:203` — agents cachés : ajouter `workflow-proposal` (T008).
 2. `backend/tests/test_model_schemas.py:294` et `:343` — actions du journal : ajouter `workflow.proposed` (T004).
