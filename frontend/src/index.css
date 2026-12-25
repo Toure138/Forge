@@ -55,6 +55,12 @@
   --color-code-string: light-dark(#17652f, #95d8a4);
   --color-code-number: light-dark(#0b57a4, #93c7ff);
   --color-code-name: light-dark(#0a5f6b, #83d6e0);
+
+  /* The series of a chart (spec 027), each with its pattern and its shape: never a text. */
+  --color-series-1: light-dark(#1a4f9c, #4f8fe6);
+  --color-series-2: light-dark(#c96400, #da8526);
+  --color-series-3: light-dark(#009e86, #1fb598);
+  --color-series-4: light-dark(#b0307a, #c8407f);
 }
 
 @layer base {

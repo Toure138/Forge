@@ -15,32 +15,32 @@
 
 ## Phase 1 — Le calcul pur
 
-- [ ] **T001** `[P]` `backend` — Le contrat des blocs, des deux côtés. Aucun bloc n'est encore fait.
+- [x] **T001** `[P]` `backend` — Le contrat des blocs, des deux côtés. Aucun bloc n'est encore fait.
   - **Tests** — `services/test_answer_blocks.py::test_schema_refuses_what_is_not_coherent` (tailles, ordre, champ en trop) ; `lib/api.test.ts` « sans blocs » et « un bloc mal formé ne fait jamais perdre la réponse » (gardé comme invalide s'il a une ligne, retiré sinon) ; `chat/useChat.test.tsx`, blocs recopiés.
   - **Fichiers** — `schemas/answer_blocks.py`, `schemas/agents.py`, `schemas/analyses.py`, `schemas/workflows.py` ; `lib/api.ts` (`toAnswerBlocks`, `getWorkflowRun` compris), `chat/useChat.ts`.
   - **Attentes changées** — `"blocks": []` dans `api/test_rag_agent.py`, `api/test_analyst_plan.py` et les exemples du frontend listés dans le plan.
   - **Dépend de** : la 026 terminée dans la branche. **FR-1, FR-2, FR-21. AC-2, AC-14.**
-- [ ] **T002** `[P]` `backend` — Lire les tableaux d'un texte.
+- [x] **T002** `[P]` `backend` — Lire les tableaux d'un texte.
   - **Tests** — `agents/test_tables.py::test_common_cases` (jeu commun) ; `::test_hostile_tables_are_linear`.
   - **Fichiers** — `agents/rag/tables.py` ; `frontend/src/features/answer/tables.cases.json`, **à écrire en premier** : T014 l'attend.
   - **Dépend de** : rien. **FR-3, FR-5. AC-3, AC-16.**
-- [ ] **T003** `[P]` `backend` — Lire le nombre d'une case, et comparer deux nombres.
+- [x] **T003** `[P]` `backend` — Lire le nombre d'une case, et comparer deux nombres.
   - **Tests** — `agents/test_numbers.py::test_number_of_a_cell` (ambigu, zéro devant, `1er`, intervalle, trop long) ; `::test_units_that_contradict` (unité absente, échelle, HT et TTC, périodes).
   - **Fichiers** — `agents/rag/numbers.py`.
   - **Dépend de** : rien. **FR-5, FR-6. AC-3.**
-- [ ] **T004** `backend` — Lire les nombres d'un passage.
+- [x] **T004** `backend` — Lire les nombres d'un passage.
   - **Test** — `agents/test_numbers.py::test_every_line_of_the_table` : chaque ligne du tableau de P3, dont les dates, les heures, les codes, et l'unité prise dans l'en-tête d'un tableau du passage.
   - **Fichiers** — `agents/rag/numbers.py`.
   - **Dépend de T002, T003. FR-6. AC-3.**
-- [ ] **T005** `backend` — La source de chaque nombre, et les colonnes refusées.
+- [x] **T005** `backend` — La source de chaque nombre, et les colonnes refusées.
   - **Tests** — `services/test_answer_blocks.py::test_source_in_the_cell_the_row_or_the_header` ; `::test_one_number_not_found_refuses_its_column`.
   - **Fichiers** — `services/answer_blocks.py`.
   - **Dépend de T001, T004. FR-5 à FR-8. AC-3, AC-4.**
-- [ ] **T006** `backend` — Les vues, les unités, les dates et les totaux.
+- [x] **T006** `backend` — Les vues, les unités, les dates et les totaux.
   - **Tests** — `services/test_answer_blocks.py::test_views_of_each_table` ; `::test_two_units_never_share_a_chart` (sans unité : chacune seule) ; `::test_absent_values_dates_and_totals` (total absent des sources : la colonne reste ; colonne d'années).
   - **Fichiers** — `services/answer_blocks.py`.
   - **Dépend de T005. FR-10 à FR-12. AC-6, AC-7.**
-- [ ] **T007** `backend` — Les limites, la réponse coupée, le texte hostile et la panne.
+- [x] **T007** `backend` — Les limites, la réponse coupée, le texte hostile et la panne.
   - **Tests** — `services/test_answer_blocks.py::test_limits_and_the_eleventh_table` ; `::test_last_table_of_a_cut_answer_has_none` ; `::test_hostile_answer_is_linear` ; `::test_failed_blocks_keep_the_answer` (liste vide ; le journal ne reçoit que la classe de l'erreur).
   - **Fichiers** — `services/answer_blocks.py`. Noter au Journal le temps mesuré pour une réponse longue : 50 ms au plus sont visés.
   - **Garde** — texte de l'erreur journalisé au lieu de sa classe.
@@ -86,28 +86,28 @@
 
 ## Phase 4 — L'interface
 
-- [ ] **T014** `frontend` — La ligne de chaque tableau.
+- [x] **T014** `frontend` — La ligne de chaque tableau.
   - **Test** — `answer/readAnswer.test.ts` « tableaux : cas communs avec le serveur », formule sur plusieurs lignes avant le tableau comprise.
   - **Fichiers** — `answer/readAnswer.ts`. Un cas commun corrigé : relancer aussi `agents/test_tables.py`.
   - **Dépend de T002. FR-1, FR-21. AC-14.**
-- [ ] **T015** `frontend` — Comparer le bloc au tableau affiché.
+- [x] **T015** `frontend` — Comparer le bloc au tableau affiché.
   - **Test** — `answer/chartOf.test.ts` « chaque bloc invalide, chaque limite, chaque désaccord ».
   - **Fichiers** — `answer/chartOf.ts`.
   - **Garde** — comparaison des cases retirée : un nombre non contrôlé serait dessiné.
   - **Dépend de T001, T014. FR-5, FR-21, FR-22. AC-14.**
-- [ ] **T016** `frontend` — Le cadre d'un graphique et les barres.
+- [x] **T016** `frontend` — Le cadre d'un graphique et les barres.
   - **Tests** — `answer/charts/scale.test.ts` « zéro, négatifs » ; `answer/charts/Chart.test.tsx` « barres : titre, noms, valeurs écrites » ; « non renseigné, total signalé » ; « nom, résumé, un signe par série » ; « ouvrir la source 2 depuis les barres » ; « aucune graduation ».
   - **Fichiers** — `answer/charts/Chart.tsx`, `Bars.tsx`, `scale.ts`, `index.css` (quatre couleurs).
   - **Dépend de T015. FR-8, FR-9, FR-11 à FR-13, FR-23 à FR-25. AC-5, AC-6, AC-7, AC-15.**
-- [ ] **T017** `frontend` — La courbe.
+- [x] **T017** `frontend` — La courbe.
   - **Tests** — `answer/charts/scale.test.ts` « vraie distance » ; `answer/charts/Chart.test.tsx` « courbe : valeurs écrites, sources, coupure sur une valeur absente » ; « échelle dite » ; « une courbe garde l'ordre des dates ».
   - **Fichiers** — `answer/charts/Curve.tsx`, `Chart.tsx`, `scale.ts`.
   - **Dépend de T016. FR-8, FR-10, FR-12, FR-19. AC-5, AC-6, AC-7, AC-12.**
-- [ ] **T018** `frontend` — Les indicateurs.
+- [x] **T018** `frontend` — Les indicateurs.
   - **Test** — `answer/charts/Chart.test.tsx` « indicateurs : noms, valeurs écrites, sources ».
   - **Fichiers** — `answer/charts/Indicators.tsx`, `Chart.tsx`.
   - **Dépend de T017. FR-8, FR-10, FR-13. AC-5, AC-6.**
-- [ ] **T019** `frontend` — Changer de vue dans le tableau, et les phrases.
+- [x] **T019** `frontend` — Changer de vue dans le tableau, et les phrases.
   - **Tests** — `answer/TableBlock.test.tsx` « tri, vue, copie, export, retour » ; « copie identique, avec et sans bloc » ; « colonne refusée : la phrase, sans détail » ; `answer/Answer.test.tsx` « un bloc refusé entre deux blocs valides » (dessin en échec compris).
   - **Fichiers** — `answer/Answer.tsx`, `answer/TableBlock.tsx`.
   - **Dépend de T018. FR-2, FR-7, FR-18, FR-19, FR-21. AC-2, AC-4, AC-12, AC-14.**
@@ -181,3 +181,27 @@
 - Si T013 est finie avant T020, T021 attend quand même : `ConversationLayout.tsx` est commun.
 
 ## Journal
+
+### T001 à T007 — Le calcul pur (2026-12-25)
+
+- **Tests** : rouges d'abord. Verts ensuite : 35 (`test_tables.py`), 186 (`test_numbers.py`), 138 (`services/test_answer_blocks.py`), 112 côté interface (`api`, `sse`, `useChat`, `ConversationLayout`), et 81 avec une base jetable pour les attentes changées. Ruff, mypy, types et lint verts.
+- **Garde de T007, vue rouge** : texte de l'erreur journalisé au lieu de sa classe, 1 échec. Fichier rétabli, même empreinte (`58525428f83dc271`).
+- **Deux lecteurs de tableaux** : en plus des 29 cas communs, comparés sur 12 000 textes tirés au hasard : 57 000 cases, dont 24 000 que le serveur dit lisibles, toutes identiques des deux côtés. Seuls le nombre de tableaux ou de lignes diffèrent parfois, sur des textes très abîmés : pas de graphique alors.
+- **Temps**, PC peu chargé, médiane de neuf essais : 44 ms pour dix tableaux de 9 lignes et trente passages ; **98 ms pour dix tableaux de 30 lignes** (600 nombres), au-delà des 50 ms visés. Pire texte de 100 000 signes : 0,4 s, sous la seconde. PC chargé : deux à trois fois plus. Pour 1 000 000 signes de passages piégés, la limite du plan : 6 s ; hors de portée en pratique, car trente passages de 400 tokens font environ 50 000 signes.
+- **Plus strict que le plan, jamais moins** : une date en lettres (« 15 janvier ») n'est pas un nombre ; « entre 10 et 12 M€ » donne aussi 10 M€ ; l'unité écrite dans le nom de la ligne compte aussi dans la réponse ; deux unités dans une même ligne et colonne qui se contredisent excluent ; centimes, points, trimestres, kg, km… sont des unités connues, donc contredisent ; un mot inconnu de la réponse (« 12 baux ») contredit une unité connue de la source (« 12 € »). Une même valeur est lue 200 fois au plus dans un passage.
+- **Colonne qui mélange deux unités** (« 12 € » puis « 12 % ») : elle ne se dessine pas, et rien n'est dit, comme un tableau sans rien à dessiner. Seuls les indicateurs l'acceptent.
+- **Champ `days`** : chaque date a `row`, `text` et `day` (`2024-01-01`). Des mois sans année sont placés en 2001 : seules les distances comptent.
+- **Attentes changées** : `"blocks": []` dans `test_rag_agent.py`, `test_analyst_plan.py` et les exemples de l'interface. Dans `sse.test.ts`, le test « a malformed event is ignored whole » disait chaque champ de `final` obligatoire : il met `blocks` à part. L'exemple de `answer/keyboard.test.tsx` n'est pas changé : un champ absent est accepté.
+- **Limites** : un mot inconnu du passage compte comme une unité absente, comme prévu : « 12 litres » justifie « 12 kg ». « Lot 12 200 € » se lit 12 200.
+
+### T014 à T019 — Lire, comparer, dessiner, changer de vue (2026-12-25)
+
+- **Tests** : rouges d'abord, puis 128 verts (`readAnswer`, `chartOf`, `charts/`, `TableBlock`, `Answer`) ; types et lint verts. Tous les cas communs passent, sans correction.
+- **Garde de T015, vue rouge** : comparaison des cases retirée, 4 échecs sur 36. Fichier rétabli, même empreinte (`0fa8f58ef1d3d8a5`).
+- **Fichiers en plus du plan** : `answer/answerBlocks.ts` (le contexte), `answer/QuotedNames.tsx`, `charts/parts.tsx`, `charts/signs.ts`, et `charts/blockFor.ts`, qui sert aux tests seulement.
+- **Contrôle en plus** : un numéro de source d'un bloc doit être écrit, vérifié, dans le tableau affiché. Sinon, contenu invalide.
+- **Barres** : seul le zéro est écrit sur l'échelle ; la plus petite et la plus grande valeur sont dans le résumé et à côté de leur barre.
+- **Indicateurs sans barres** : leurs unités peuvent différer. Le résumé dit donc leur nombre, sans plus petite ni plus grande.
+- **Couleurs** : contrastes d'au moins 3:1 calculés sur les deux fonds. Rien vu dans un navigateur : T027.
+- **T024** : `TableBlock.tsx` importe encore `charts/Chart` directement. Un dessin en échec ramène au tableau, avec la phrase.
+- **Test de durée fragile** : « textes hostiles » de `readAnswer.test.ts` (8 s au plus) a échoué deux fois sur ce PC chargé (8,1 et 9,1 s). Mesuré côte à côte, l'ancien lecteur prend le même temps.

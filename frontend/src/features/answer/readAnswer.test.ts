@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { type Block, type Inline, readAnswer } from './readAnswer'
+import { cellText } from './tableText'
+import cases from './tables.cases.json'
 
 const blocks = (text: string): Block[] => readAnswer(text).map(({ block }) => block)
 
@@ -55,7 +57,31 @@ function inlineShape(children: Inline[]): string {
     .join('')
 }
 
+/** Every table, those of the lists and quotations included, as the shared file writes them. */
+const tablesOf = (read: readonly Block[]): { line: number; rows: string[][] }[] =>
+  read.flatMap((block) => {
+    if (block.type === 'quote') return tablesOf(block.blocks)
+    if (block.type === 'list') return tablesOf(block.items.flatMap((item) => item.blocks))
+    if (block.type !== 'table') return []
+    const rows = [block.header, ...block.rows]
+    return [{ line: block.line, rows: rows.map((row) => block.header.map((_, i) => cellText(row[i] ?? []))) }]
+  })
+
 describe('readAnswer', () => {
+  it('tableaux : cas communs avec le serveur', () => {
+    // Spec 027: the format of this file is told in `test_tables.py`, which reads it too.
+    const wrong = cases.flatMap(({ name, text, tables }) => {
+      const read = tablesOf(readAnswer(text, [1, 2, 3]).map(({ block }) => block))
+      const expected = tables.map(({ line, rows }) => ({
+        line,
+        rows: rows.map((row) => row.map((cell) => (typeof cell === 'string' ? cell : cell.shown))),
+      }))
+      return JSON.stringify(read) === JSON.stringify(expected) ? [] : [{ name, read, expected }]
+    })
+    expect(wrong).toEqual([])
+    expect(cases.length).toBeGreaterThan(20)
+  })
+
   it.each([
     ['titres', '# Un\n## Deux\n###### Six #', '<h1>Un</h1>\n<h2>Deux</h2>\n<h6>Six</h6>'],
     ['paragraphes', 'Un,\ndeux.\r\nTrois.\n\nQuatre.', '<p>Un,\ndeux.\nTrois.</p>\n<p>Quatre.</p>'],
