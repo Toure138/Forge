@@ -1,6 +1,8 @@
 # Revue : spec 006
 
-Date : 2026-12-25 (revue, puis relecture des corrections) · Code relu : `2fb4860`, puis le correctif `de49e1c` (seul `tasks.md` a changé depuis, en `3536ffa`) · Résultat `check.ps1` : vert sur `13e8bb7`, **à relancer sur le code corrigé** · Verdict : **APPROUVÉ, sous réserve d'un `check.ps1` complet et vert**
+Date : 2026-12-25 (revue, puis relecture des corrections) · Code relu : `2fb4860`, puis le correctif `de49e1c` (seul `tasks.md` a changé depuis, en `3536ffa`) · Résultat `check.ps1` : **vert sur `6236262`**, code corrigé compris · Verdict : **APPROUVÉ**
+
+La réserve de la relecture est levée. Un premier `check.ps1` complet, sur `9855c19`, avait été rouge : 10 tests ignoraient la question posée à Google sur le jeton seul (T077). Entre les deux, seuls des tests, un commentaire et des documents ont changé ; ces corrections ont été relues, sans défaut du produit trouvé. Les sections qui suivent sont celles des relectures, telles qu'écrites alors.
 
 Première revue de cette spec, codée du 16 au 18 décembre 2026. Elle juge le code d'aujourd'hui, chemins ajoutés par les specs 007 à 020 compris. Elle demandait des corrections ; elles sont relues dans la section suivante.
 

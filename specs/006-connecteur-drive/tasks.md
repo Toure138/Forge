@@ -1229,3 +1229,9 @@ Les campagnes de niveaux 2 et 3 jouent maintenant le monde Drive, servi par le f
 - **Test ajouté** : `services/test_drive_client.py::test_leak_check_accepts_the_question_on_the_token_and_nothing_near`. Ce contrôle n'avait aucun test propre.
 - **Assertion durcie** : dans `test_drive_leak_campaign_finds_nothing`, « Google a été interrogé » demande maintenant une question sur un fichier.
 - **Autres attentes** : les deux pannes simulées de `test_drive_live_scenario.py` faussent aussi `allowed`, que le code lit ; `test_rag_and_search_usage_count_drive_checks` attend les 100 ms de la question sur le jeton, avec toujours zéro fichier demandé.
+
+### 2026-12-25 — Vérification complète verte, spec close
+
+- **`check.ps1` complet sur `6236262` : vert.** Serveur : 5 405 tests réussis (948, 3 016 et 1 441), 55 ignorés, aucun échec. Interface : 1 523 réussis. Ruff, mypy, lint et types verts.
+- **Spec close** (`done`) avec l'accord de l'utilisateur, sans l'essai réel et avec les défauts M2 à M5, R1 et R2 reportés.
+- **À reprendre avant tout usage avec de vrais documents** : ces six défauts, puis AC-74.

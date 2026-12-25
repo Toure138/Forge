@@ -2,7 +2,7 @@
 
 Ce document a deux parties :
 
-- **Partie A, ce qui existe aujourd'hui** : le socle des specs 000, 001, 003, 004 et 005, la recherche et le RAG des specs 007, 008, 010 et 011, les agents configurés de la spec 009, l'agent Analyste de la spec 012, les limites de dépense de la spec 013, les workflows de la spec 018, leur partage (spec 020), et le connecteur Drive de la spec 006, en cours. C'est la référence pour le code actuel.
+- **Partie A, ce qui existe aujourd'hui** : le socle des specs 000, 001, 003, 004 et 005, la recherche et le RAG des specs 007, 008, 010 et 011, les agents configurés de la spec 009, l'agent Analyste de la spec 012, les limites de dépense de la spec 013, les workflows de la spec 018, leur partage (spec 020), et le connecteur Drive de la spec 006. C'est la référence pour le code actuel.
 - **Partie B, l'architecture cible** : la plateforme RAG multi-organisations décidée dans l'[ADR-0002](adr/0002-architecture-rag-multi-organisations.md). Elle se construit spec par spec.
 
 À chaque spec terminée, ce qu'elle a construit passe de la partie B à la partie A. Si une ligne n'est pas dans la partie A, elle n'existe pas encore dans le code.
@@ -13,7 +13,7 @@ Ce document a deux parties :
 
 État après la spec 004 (bases de connaissances, dépôt sécurisé, indexation locale, RAG v1 avec citations), sur le socle des specs 001 (organisations, connexion Google, rôles, isolation) et 003 (passerelle modèles). Décisions : [ADR-0002](adr/0002-architecture-rag-multi-organisations.md) D1 à D3, D5 à D11 et D15, [ADR-0003](adr/0003-persistance-et-contexte-de-securite.md), [ADR-0004](adr/0004-passerelle-modeles.md), [ADR-0005](adr/0005-ingestion-stockage-et-conversations.md) (**accepté** le 2026-12-10, à la revue de la spec 004). Les diagrammes détaillés sont dans les plans des specs [001](../specs/001-organisations-auth-rbac/plan.md) (connexion, requête dans une organisation, modèle de données), [003](../specs/003-passerelle-modeles/plan.md) (catalogue, décision, journal d'usage) et [004](../specs/004-bases-de-connaissances/plan.md) (graphe RAG, worker, permissions de base, tables et droits).
 
-La spec 004 est terminée (`done`, revue approuvée le 2026-12-11) : vérifications avec les vrais modèles (`RUN_MODELS`, `RUN_LIVE`), passage `RUN_INFRA` et contrôle manuel au navigateur faits (T079 à T081). La spec 005 (évaluations du RAG, [ADR-0006](adr/0006-evaluations-rag.md)) est terminée elle aussi (`done`, revue approuvée le 2026-12-16). La spec 006 (connecteur Google Drive, [ADR-0007](adr/0007-connecteur-drive-scope-exports-lien.md), **proposé**) est en cours : code et tests avec un faux Google écrits ; l'essai avec le vrai Google (AC-74) reste à faire, et des faits sur Google restent à confirmer.
+La spec 004 est terminée (`done`, revue approuvée le 2026-12-11) : vérifications avec les vrais modèles (`RUN_MODELS`, `RUN_LIVE`), passage `RUN_INFRA` et contrôle manuel au navigateur faits (T079 à T081). La spec 005 (évaluations du RAG, [ADR-0006](adr/0006-evaluations-rag.md)) est terminée elle aussi (`done`, revue approuvée le 2026-12-16). La spec 006 (connecteur Google Drive, [ADR-0007](adr/0007-connecteur-drive-scope-exports-lien.md), accepté le 2026-12-25) est terminée (`done`, revue approuvée le 2026-12-25), prouvée avec un faux Google seulement. **Avant tout usage avec de vrais documents** : l'essai avec le vrai Google (AC-74) et les défauts M2 à M5, R1 et R2 de sa [revue](../specs/006-connecteur-drive/review.md).
 
 ```
 ┌──────────────────────────── frontend (Vite :5173) ─────────────────────────────┐
@@ -494,7 +494,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Embeddings bge-m3 locaux, pgvector | D5, D8 | 004 | **fait (004)** : service d'embeddings, seul détenteur de bge-m3 (ADR-0005, décision 6) |
 | RAG v1 avec citations | D9, D10 | 004 | **fait (004)** : recherche dense seule, découpage structuré |
 | Évaluations, tests de fuite et d'injection | D13 | 005 | **fait (005)** : outil de test hors plateforme (ADR-0006), référence enregistrée le 2026-12-16 |
-| Connecteur Drive, synchro quotidienne, intersection des droits | D4, D6 | 006 | **codé (006)** : revue en cours ; jamais essayé avec le vrai Google, à faire avant tout usage avec de vrais fichiers |
+| Connecteur Drive, synchro quotidienne, intersection des droits | D4, D6 | 006 | **fait (006)** : jamais essayé avec le vrai Google, à faire avant tout usage avec de vrais fichiers |
 | Recherche hybride (vecteurs et mots exacts) | D8, D9 | 007 | close (22 décembre 2026) : active ; effet sur les réponses d'un vrai modèle non mesuré |
 | Reranking | D9 | 010 (juste après la 007) | close (22 décembre 2026) : option locale, désactivée par défaut, trop lente sur le poste de mesure. [Résultats](../specs/010-reranking/review.md) |
 | Contextualisation des passages | D9 | 011 (juste après la 010) | close (22 décembre 2026) : code et niveau 1 faits, désactivée par défaut ; gain non mesuré, sans campagne réelle |
@@ -534,7 +534,7 @@ Ce tableau dit ce qui sera remplacé dans l'existant, et quand, pour que personn
 | ~~Un seul modèle, fixé par `LLM_MODEL`~~ | Modèle choisi par conversation dans un catalogue, selon les règles de l'organisation et les capacités exigées par l'agent | 003 : **fait** |
 | ~~`decide()` ignore la confidentialité des données~~ | Modèles permis selon le niveau de confidentialité de la base interrogée | 004 : **fait** |
 | Deux niveaux de confidentialité (`standard`, `confidential`) et une seule liste de modèles permis pour le confidentiel | Niveaux et règles plus fins si une spec le demande | à définir |
-| ~~Le dépôt est le seul moyen d'alimenter une base~~ | Connecteur Drive, synchro quotidienne, intersection des droits | 006 : en cours |
+| ~~Le dépôt est le seul moyen d'alimenter une base~~ | Connecteur Drive, synchro quotidienne, intersection des droits | 006 : **fait** |
 | Recherche dense seule (pgvector, HNSW), découpage structuré sans contextualisation | Recherche hybride, reranking, contextualisation | 007, 010, 011 |
 | ~~Agent `rag` v1 : une recherche par question~~ | Graphe fixe, avec une seconde recherche au plus après un « non trouvé » ; gain sur les réponses réelles non mesuré | 008 : close (22 décembre 2026) |
 | ~~Aucun agent ne lit de documents entiers~~ | Agent Analyste : graphe fixe, accord humain avant chaque analyse (ADR-0014) | 012 : **fait** |

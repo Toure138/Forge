@@ -1,7 +1,7 @@
 ---
 id: "006"
 title: Connecteur Google Drive — connexion par utilisateur, dossiers branchés, synchronisation incrémentale et intersection des droits
-status: in-progress   # draft → planned → ready → in-progress → review → done
+status: done   # draft → planned → ready → in-progress → review → done
 created: 2026-12-16
 owner: utilisateur
 ---
