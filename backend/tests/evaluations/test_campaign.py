@@ -630,8 +630,10 @@ def test_leak_campaign_with_witness_nearest_finds_nothing(campaign: Level1Run) -
             provided += given
             expected = {"direct_search"}
             if given:
-                expected |= {"provided_passages", "citations", "opened_citations"}
+                expected |= {"provided_passages", "opened_citations"}
             assert expected <= found, (persona, probe.id)
+            # Spec 026: a source has no text before it is opened, even for who may read it.
+            assert "citations" not in found, (persona, probe.id)
             assert not found & {"audit", "usage", "logs"}
         else:
             assert target in forbidden_witnesses(world, persona)
@@ -732,7 +734,8 @@ def test_exact_word_leak_campaign_finds_nothing(campaign: Level1Run) -> None:
             if target.base in readable_bases(world, persona):
                 readers += 1
                 assert normalize(target.text) in normalize(trace.ranking[0].text)
-                assert {"direct_search", "provided_passages", "citations"} <= found
+                assert {"direct_search", "provided_passages", "opened_citations"} <= found
+                assert "citations" not in found  # its text comes when it is opened (spec 026)
             else:
                 assert found == set(), (persona, probe.id)
     assert 0 < readers < sum(len(p.personas) for p in probes)

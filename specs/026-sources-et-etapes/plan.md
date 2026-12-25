@@ -67,7 +67,7 @@ Ce n'est pas une information nouvelle : un Membre voit déjà ce nom dans « Bas
 **C'est simple, donc retenu pour tous les écrans.** La fonction de P1 passe déjà à chaque endroit. `CitedSource` n'a pas de `text` ; `Citation` est un `CitedSource` avec `text`, et ne sert plus qu'à l'ouverture.
 
 - L'interface n'affiche jamais ce texte (`Citations.tsx:187` montre celui de l'ouverture).
-- Les évaluations lisent `chunk_id`, pas le texte (`tests/evaluations/campaign.py:818`).
+- Les mesures des évaluations lisent `chunk_id`, pas le texte (`tests/evaluations/campaign.py:818`). *Corrigé en T025* : deux contre-épreuves de `test_campaign.py`, elles, cherchaient ce texte dans les sources.
 - Coût : une dizaine d'attentes de tests, listées plus bas, dont deux outils `live`.
 
 Après un accès retiré, la page ne garde donc aucun passage non ouvert.
@@ -358,7 +358,7 @@ Tous appliqués dans `spec.md` le 2026-12-25.
 | AC-6, « document supprimé » | Un workflow répond toujours « accès retiré », même après une suppression (`routes/workflow_runs.py:67`, règle de la 018) | Limiter cette phrase à la Discussion et à l'Analyste |
 | FR-19, « tel qu'il est écrit » | Le texte d'une note garde sa mise en forme (gras, lien à confirmer) ; seul `[^1]` reste tel quel | Le préciser |
 | FR-17, « 3 mois » et « 12 mois » | Même unité : c'est aussi un nombre, d'après la ligne du dessus | Aucune : l'ordre est le même |
-| « Environ 15 tâches » | Le découpage en donne 23 | Mis à jour |
+| « Environ 15 tâches » | Le découpage en donne 24 | Mis à jour |
 | « Hors périmètre » : les écrans de l'Analyste et des workflows gardent leurs mots | L'étape « Vérification des citations » de l'Analyste contredirait D9 | Exception écrite : seul « citation » y change |
 
 ## Questions à l'utilisateur

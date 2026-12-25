@@ -142,6 +142,12 @@
 
 **Fin de spec** — commit et push, puis `/spec-verify 026`.
 
+### Corrections après la revue (2026-12-25)
+
+- [x] **T025** `backend` — Les deux contre-épreuves de `evaluations/test_campaign.py` : le texte d'un passage, jamais dans la liste des sources, toujours à l'ouverture.
+- [x] **T026** `frontend` — Le coût de dessin d'une formule, sur tout ce que KaTeX accepte (`answer/hostile.ts`, `answer/mask.test.ts`).
+- [x] **T027** `docs` — Spec, plan et `docs/frontend/securite.md` corrigés.
+
 ## Couverture
 
 | Critère | Tâches | Critère | Tâches |
@@ -267,6 +273,13 @@ T005 passe après T004 si un seul agent travaille sur le serveur : `lib/api.ts` 
 - **Après** : 0,9 s au pire (une simple suite `x+x+…`), 0,9 s pour `x'`. Test de `mask.test.ts` « au-delà d'un total par réponse… » complété, vu rouge puis vert ; 504 tests verts dans `answer/`.
 - **Limite** : mesure faite avec le serveur de développement de Vite, sur ce PC. Un téléphone lent prendra plus de temps.
 
+### T023 — Vérification complète rouge, deux attentes corrigées (2026-12-25)
+
+- **`check.ps1` complet sur `78c5320` : rouge.** Serveur : 5 441 tests réussis, 2 échecs. Interface verte : 1 586.
+- **Les deux échecs** : `evaluations/test_campaign.py::test_leak_campaign_with_witness_nearest_finds_nothing` et `::test_exact_word_leak_campaign_finds_nothing`. Aucune fuite : leur contrôle principal, « aucun témoin interdit trouvé », passe. Leur contre-épreuve cherchait le texte du passage dans la liste des sources, d'où la 026 l'a retiré (FR-6).
+- **Attente changée, plus stricte** : ce texte ne doit jamais être dans la liste, même pour qui a le droit de le lire, et doit apparaître à l'ouverture de la source.
+- **Oubli** : ces deux tests n'étaient pas dans la liste des attentes à changer du plan. Le reste de l'outil d'évaluation relit les passages en base, pas dans la réponse.
+
 ### T006 — Rien ne trahit un document Drive exclu (2026-12-25)
 
 - **Fait après la fusion de la 006** dans `main`, puis de `main` dans cette branche. Aucune fuite trouvée.
@@ -276,3 +289,12 @@ T005 passe après T004 si un seul agent travaille sur le serveur : `lib/api.ts` 
 - **Ces deux tests passent sans code changé.** Le second a été vert dès son premier lancement ; le premier n'a échoué que sur sa préparation, puis sur une attente fausse (un avis attendu pendant la panne).
 - **Attente changée** : `test_access_withdrawn_at_google_is_seen_at_the_next_question`, venu de la 006, cherchait le passage dans la réponse. Il cherche maintenant le nom du document, puisque la réponse ne porte plus le passage.
 - **Aide `index_drive`** : `others` peut aussi donner un autre rang à un texte d'un fichier Drive.
+
+### T026 — La limite des formules se contournait (2026-12-25)
+
+- **Trouvé par la revue** : la limite de T023 comptait `'`, `^` et `_`, mais ni `é`, ni `²`, ni `₂`. 20 000 `é` bloquaient la page 5,2 s (PC occupé). Aucune donnée exposée.
+- **Balayage** au lieu d'un signe après l'autre : 13 899 caractères et 1 086 noms de commandes de KaTeX, avec 24 formes d'arguments et 17 environnements ; nombre d'éléments dessinés, rapporté au coût compté. Avant : jusqu'à 34 pour une lettre à trois accents, 15 pour une flèche de diagramme (`CD`). `x` ou `+` en font 4.
+- **Corrigé** : un signe hors ASCII compte pour 10, une flèche `@` pour 11 comme une case, une commande pour 2 de plus. Après : 4,6 au plus sur tout le balayage.
+- **Mesuré dans Chrome**, pendant qu'un autre travail occupait le PC : environ 1 s au pire (`\c1` répété : 1 039 ms, essais de 884 à 1 329), contre 5,2 s. Les 0,9 s de T023 ne valaient que pour les textes essayés alors.
+- **Test** : `mask.test.ts` complété (`²`, `₂`, `é`, `ḉ`, `@>>>`), vu rouge puis vert ; 504 tests verts dans `answer/`. Une phrase française de 850 signes dans une formule se dessine toujours, dix fois de suite.
+- **Limite** : les mélanges de commandes ne sont pas tous essayés.
