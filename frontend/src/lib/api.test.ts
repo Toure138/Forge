@@ -40,6 +40,7 @@ import {
   type WorkflowFinal,
   type WorkflowInput,
   type WorkflowRun,
+  type WorkflowSummary,
   addKnowledgeBaseMember,
   approveAnalysis,
   approveWorkflowRun,
@@ -1372,8 +1373,15 @@ describe('api client: workflows (spec 018)', () => {
   const STARTED = ev('metadata', { run_id: RUN, steps, model })
 
   it('one function per route: path, body, X-Organization-Id and CSRF', async () => {
+    // Spec 020: shared with me by someone who left; the scope is told to the owner only.
+    const received: WorkflowSummary = {
+      ...WORKFLOW,
+      is_owner: false,
+      owner_name: null,
+      scope: null,
+    }
     const spy = mockFetch({
-      'GET /api/workflows': json([WORKFLOW]),
+      'GET /api/workflows': json([WORKFLOW, received]),
       'POST /api/workflows': json(WORKFLOW_DETAIL, 201),
       [`GET ${workflow}`]: json(WORKFLOW_DETAIL),
       [`PUT ${workflow}`]: json(WORKFLOW_DETAIL),
@@ -1395,7 +1403,7 @@ describe('api client: workflows (spec 018)', () => {
     })
     setCsrfToken('csrf-1')
 
-    expect(await listWorkflows(ORG)).toEqual([WORKFLOW])
+    expect(await listWorkflows(ORG)).toEqual([WORKFLOW, received])
     expect(await createWorkflow(ORG, INPUT)).toEqual(WORKFLOW_DETAIL)
     expect(await getWorkflow(ORG, WORKFLOW.id)).toEqual(WORKFLOW_DETAIL)
     expect(await updateWorkflow(ORG, WORKFLOW.id, INPUT)).toEqual(WORKFLOW_DETAIL)

@@ -49,12 +49,13 @@ class Writes:
 WRITES = {
     "organizations": Writes("name = 'hacked'", can_update=True, can_delete=False),
     # A membership still used by a base membership (spec 004), or by an agent or a share (spec
-    # 009; deleting the agent deletes its shares), cannot be deleted: no CASCADE.
+    # 009; deleting the agent deletes its shares; spec 020: the same for a workflow), cannot be
+    # deleted: no CASCADE.
     "memberships": Writes(
         "role = 'guest'",
         can_update=True,
         can_delete=True,
-        dependents=("knowledge_base_members", "configured_agents"),
+        dependents=("knowledge_base_members", "configured_agents", "workflows"),
     ),
     "invitations": Writes("status = 'revoked'", can_update=True, can_delete=False),
     "conversations": Writes("agent_name = 'hacked'", can_update=False, can_delete=False),
@@ -96,12 +97,13 @@ WRITES = {
         can_delete=False,
         columns_only=True,
     ),
-    # Spec 018 (migration 0013): a workflow is changed and deleted by its person; a run moves on
-    # and is never deleted, but with its workflow.
+    # Spec 018 (migration 0013): a workflow is changed and deleted; a run moves on and is never
+    # deleted, but with its workflow. Spec 020 (migration 0017): a share comes and goes.
     "workflows": Writes("name = 'hacked'", can_update=True, can_delete=True, columns_only=True),
     "workflow_knowledge_bases": Writes(
         "created_at = created_at", can_update=False, can_delete=True
     ),
+    "workflow_shares": Writes("created_at = created_at", can_update=False, can_delete=True),
     "workflow_runs": Writes(
         "approvals = approvals + 1", can_update=True, can_delete=False, columns_only=True
     ),
@@ -495,14 +497,13 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
         can_delete=False,
         owner_only=True,
     ),
-    # Spec 018 (migration 0013, AC-23): forge_app only, and a person's own rows only. What
-    # forge_expiry reaches is in `test_db_roles.py`.
-    ("workflows", "app"): Access(
-        "name = 'hacked'", can_insert=True, can_delete=True, owner_only=True
-    ),
-    ("workflow_knowledge_bases", "app"): Access(
-        None, can_insert=True, can_delete=True, owner_only=True
-    ),
+    # Spec 018 (migration 0013, AC-23): forge_app only. What forge_expiry reaches is in
+    # `test_db_roles.py`. Spec 020 (migration 0017, AC-18): a workflow, its bases and its shares
+    # are read by the organization (who may see what is `authz.workflow_actions`); a run stays its
+    # person's only.
+    ("workflows", "app"): Access("name = 'hacked'", can_insert=True, can_delete=True),
+    ("workflow_knowledge_bases", "app"): Access(None, can_insert=True, can_delete=True),
+    ("workflow_shares", "app"): Access(None, can_insert=True, can_delete=True),
     ("workflow_runs", "app"): Access(
         "approvals = approvals + 1", can_insert=True, can_delete=False, owner_only=True
     ),
@@ -527,7 +528,7 @@ def globex_row(two_orgs: TwoOrgs, table: str) -> dict[str, object]:
     row = conversation_row(table, two_orgs.globex, two_orgs.gina, two_orgs.globex_conversation)
     if "knowledge_base_id" in row and table != "conversation_knowledge_bases":
         row["knowledge_base_id"] = two_orgs.globex_kb
-    if table in ("knowledge_base_members", "configured_agent_shares"):
+    if table in ("knowledge_base_members", "configured_agent_shares", "workflow_shares"):
         row["user_id"] = insert_globex_member(two_orgs)
     if table == "configured_agent_knowledge_bases":
         row["agent_id"] = insert_globex_agent(two_orgs)  # not plugged into Globex's base yet
@@ -539,7 +540,7 @@ def globex_row(two_orgs: TwoOrgs, table: str) -> dict[str, object]:
         row["mount_id"] = two_orgs.globex_mount
     if "analysis_id" in row:
         row["analysis_id"] = two_orgs.globex_analysis
-    if table == "workflow_runs":
+    if table in ("workflow_runs", "workflow_shares"):
         row["workflow_id"] = two_orgs.globex_workflow
     if table == "workflow_knowledge_bases":
         row["workflow_id"] = insert_globex_workflow(two_orgs)  # not plugged into the base yet
@@ -805,42 +806,86 @@ def test_shown_plan_cannot_be_rewritten(two_orgs: TwoOrgs, pg_app: psycopg.Conne
         pg_app.rollback()
 
 
-def test_workflow_rows_stay_with_their_person(
+def add_colleague(conn: psycopg.Connection, two_orgs: TwoOrgs) -> uuid.UUID:
+    """Bob, a second member of Acme."""
+    bob = insert_user(conn, "Bob")
+    set_context(conn, org=two_orgs.acme, user=two_orgs.alice)
+    insert(conn, "memberships", org_row("memberships", two_orgs.acme, bob, role="member"))
+    conn.commit()
+    return bob
+
+
+def test_workflow_rows_stay_in_their_organization(
     two_orgs: TwoOrgs, pg_app: psycopg.Connection
 ) -> None:
-    """AC-23 (spec 018): a plugged base or a run cannot reach the workflow of another
-    organization, nor of another person of the same one, nor a workflow a base of Globex
-    (composite foreign keys: a foreign id is refused like an unknown one)."""
+    """AC-18 (spec 020): a plugged base, a share or a run cannot reach the workflow of another
+    organization, nor a workflow a base or a person of Globex (composite foreign keys: a foreign id
+    is refused like an unknown one). Within Acme, a colleague's request finds the workflow, its
+    bases and its shares: what they may see of it is decided by the code."""
     acme, alice = two_orgs.acme, two_orgs.alice
-    bob = insert_user(pg_app, "Bob")
-    bobs = org_row("workflows", acme, bob)
-    set_context(pg_app, org=acme, user=bob)
-    insert(pg_app, "workflows", bobs)
-    pg_app.commit()
-
-    refused = [
-        (table, org_row(table, acme, alice, workflow_id=workflow, **values), "workflows")
-        for workflow in (two_orgs.globex_workflow, bobs["id"], uuid.uuid4())
+    bob = add_colleague(pg_app, two_orgs)
+    foreign = [
+        (table, {"workflow_id": workflow} | values, "workflows")
+        for workflow in (two_orgs.globex_workflow, uuid.uuid4())
         for table, values in (
             ("workflow_knowledge_bases", {"knowledge_base_id": two_orgs.acme_kb}),
+            ("workflow_shares", {"user_id": bob}),
             ("workflow_runs", {}),
         )
     ]
-    plugged = org_row(
-        "workflow_knowledge_bases",
-        acme,
-        alice,
-        workflow_id=two_orgs.acme_workflow,
-        knowledge_base_id=two_orgs.globex_kb,
-    )
-    for table, row, referenced in [
-        *refused,
-        ("workflow_knowledge_bases", plugged, "knowledge_bases"),
+    base = {"workflow_id": two_orgs.acme_workflow, "knowledge_base_id": two_orgs.globex_kb}
+    person = {"workflow_id": two_orgs.acme_workflow, "user_id": two_orgs.gina}
+    for table, values, referenced in [
+        *foreign,
+        ("workflow_knowledge_bases", base, "knowledge_bases"),
+        ("workflow_shares", person, "memberships"),
     ]:
         set_context(pg_app, org=acme, user=alice)
         with pytest.raises(errors.ForeignKeyViolation, match=f'table "{referenced}"'):
-            insert(pg_app, table, row)
+            insert(pg_app, table, org_row(table, acme, alice, **values))
         pg_app.rollback()
+
+    for table in ("workflows", "workflow_knowledge_bases", "workflow_shares"):
+        for org, user, seen in (
+            (acme, bob, [acme]),
+            (two_orgs.globex, two_orgs.gina, [two_orgs.globex]),
+        ):
+            set_context(pg_app, org=org, user=user)
+            assert org_values(pg_app, table) == seen, table
+            pg_app.rollback()
+
+
+def test_runs_stay_with_their_person(two_orgs: TwoOrgs, pg_app: psycopg.Connection) -> None:
+    """AC-18 (spec 020, FR-9): the run of a colleague on Alice's own workflow does not exist for
+    her, and she writes none in his name. Her workflow still takes it away when it is deleted."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    bob = add_colleague(pg_app, two_orgs)
+    bobs = org_row("workflow_runs", acme, bob, workflow_id=two_orgs.acme_workflow)
+    everyone = sql.SQL("SELECT id FROM workflow_runs")
+
+    set_context(pg_app, org=acme, user=alice)
+    with pytest.raises(errors.InsufficientPrivilege, match="row-level security"):
+        insert(pg_app, "workflow_runs", bobs)
+    pg_app.rollback()
+    set_context(pg_app, org=acme, user=bob)
+    insert(pg_app, "workflow_runs", bobs)
+    pg_app.commit()
+
+    set_context(pg_app, org=acme, user=alice)
+    assert pg_app.execute(everyone).fetchall() == [(two_orgs.acme_run,)]
+    changed = pg_app.execute("UPDATE workflow_runs SET approvals = 1 WHERE id = %s", (bobs["id"],))
+    assert changed.rowcount == 0
+    pg_app.rollback()
+    set_context(pg_app, org=acme, user=bob)
+    assert pg_app.execute(everyone).fetchall() == [(bobs["id"],)]
+    pg_app.rollback()
+
+    set_context(pg_app, org=acme, user=alice)
+    delete = "DELETE FROM workflows WHERE id = %s"
+    assert pg_app.execute(delete, (two_orgs.acme_workflow,)).rowcount == 1
+    pg_app.commit()
+    set_context(pg_app, org=acme, user=bob)
+    assert pg_app.execute(everyone).fetchall() == []
 
 
 def test_base_delete_cascades_to_its_members(two_orgs: TwoOrgs, pg_app: psycopg.Connection) -> None:
@@ -859,7 +904,7 @@ def test_membership_still_used_by_a_base_cannot_be_deleted(
     two_orgs: TwoOrgs, pg_app: psycopg.Connection
 ) -> None:
     """No CASCADE from `memberships`: leaving the organization must revoke the base memberships,
-    release the agents owned and remove the shares received (spec 009) first, explicitly, with
+    release the agents owned and remove the shares received (specs 009, 020) first, explicitly, with
     their audit entries; a single one forgotten makes the deletion fail."""
     releases = {
         "knowledge_base_members": "DELETE FROM knowledge_base_members WHERE user_id = %s",
@@ -867,6 +912,7 @@ def test_membership_still_used_by_a_base_cannot_be_deleted(
             "UPDATE configured_agents SET owner_user_id = NULL WHERE owner_user_id = %s"
         ),
         "configured_agent_shares": "DELETE FROM configured_agent_shares WHERE user_id = %s",
+        "workflow_shares": "DELETE FROM workflow_shares WHERE user_id = %s",
     }
     for forgotten in (*releases, None):
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)

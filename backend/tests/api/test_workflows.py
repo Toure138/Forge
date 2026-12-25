@@ -43,7 +43,8 @@ def entries(world: World) -> list[tuple[Any, ...]]:
 def names_of(world: World, person: Person) -> list[str]:
     """The names of the workflows `person` owns, in the database."""
     set_context(world.conn, org=world.acme, user=person.id)
-    rows = world.conn.execute("SELECT name FROM workflows ORDER BY name").fetchall()
+    mine = "SELECT name FROM workflows WHERE owner_user_id = %s ORDER BY name"
+    rows = world.conn.execute(mine, (person.id,)).fetchall()
     world.conn.commit()
     return [name for (name,) in rows]
 

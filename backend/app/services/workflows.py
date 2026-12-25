@@ -1,10 +1,11 @@
-"""The workflows of a person (spec 018, T005; plan « Contrat API », « Droits et confidentialité »;
-FR-1 to FR-6, FR-27, FR-35).
+"""The workflows of an organization (spec 018, plan « Droits et confidentialité »; spec 020, plan
+« Droits », « Trois lecteurs, trois schémas »).
 
-A workflow is private: every query names the organization and its owner explicitly, with RLS
-underneath. For anyone else, administrators included, it is `not_found`, like one that does not
-exist. It gives no right on its bases: only a base being added must be readable, and one that is
-out of reach since then is shown without its name.
+What a person may do with a workflow comes from `authz.workflow_actions` alone (`authorize`). Every
+query names the organization explicitly, with RLS underneath; those that read the owner's texts or
+write name the owner too. A person the workflow is not shared with, administrators included, gets
+`not_found`, as for one that does not exist. It gives no right on its bases: only a base being
+added must be readable, and one that is out of reach since then is shown without its name.
 
 No name, instruction nor question goes to a log: the audit entries hold the names of the fields
 and two numbers. Every change starts with the lock of the person (`person_runs.lock`), which also
@@ -17,17 +18,44 @@ from datetime import datetime
 from typing import Any, Final
 from uuid import UUID, uuid4
 
-from sqlalchemy import Row, delete, func, insert, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Row,
+    and_,
+    delete,
+    exists,
+    func,
+    insert,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.exc import IntegrityError
 
-from app.core.authz import OrgContext, knowledge_base_not_found
+from app.core.authz import (
+    KnowledgeBaseRole,
+    OrgContext,
+    Role,
+    WorkflowAction,
+    WorkflowContext,
+    kb_access,
+    knowledge_base_not_found,
+    permission_denied,
+    permissions_for,
+    workflow_actions,
+)
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.core.llm import Catalog
+from app.core.security_log import security_event
 from app.db import tables
 from app.db.context import RequestDb
 from app.schemas.audit import AuditAction, AuditDetailValue
+from app.schemas.configured_agents import ConfiguredAgentScope, ConfiguredAgentShare
 from app.schemas.workflows import (
+    AskStep,
+    RunStep,
+    WaitingRun,
     WorkflowDetail,
     WorkflowInput,
     WorkflowKnowledgeBase,
@@ -41,6 +69,7 @@ MAX_WORKFLOWS: Final = 50  # per person and organization
 
 _workflows = tables.workflows
 _plugged = tables.workflow_knowledge_bases
+_shares = tables.workflow_shares
 
 
 def too_many_workflows() -> ApiError:
@@ -54,34 +83,190 @@ def _require_possible(body: WorkflowInput) -> None:
         raise ApiError(422, "invalid_workflow", "These steps cannot follow.", workflow=refusal)
 
 
+def _has_shares(*who: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Whether the workflow (`workflows` row) is shared by name, with `who` if given."""
+    return exists().where(
+        _shares.c.organization_id == _workflows.c.organization_id,
+        _shares.c.workflow_id == _workflows.c.id,
+        *who,
+    )
+
+
+# --- the gate of the routes of a workflow (spec 020, FR-4, FR-6) ---
+
+
+async def authorize(
+    db: RequestDb,
+    ctx: OrgContext,
+    workflow_id: UUID,
+    action: WorkflowAction,
+    *,
+    now: datetime,
+    lock: bool = False,
+) -> WorkflowContext:
+    """Steps 2 to 5 of `authz.require_workflow` (step 1, `workflows:use`, is the route's).
+
+    `lock`: the same decision on the row locked `FOR UPDATE`, for a service about to write: an
+    owner replaced since the gate read the workflow is refused as the gate would. Taken after the
+    person, before the runs."""
+    user_id = ctx.principal.user_id
+    statement = (
+        select(
+            _workflows.c.owner_user_id,
+            _workflows.c.shared_with_organization,
+            _has_shares(_shares.c.user_id == user_id).label("shared_by_name"),
+        )
+        .where(_workflows.c.organization_id == ctx.organization_id)
+        .where(_workflows.c.id == workflow_id)
+    )
+    if lock:
+        statement = statement.with_for_update(of=_workflows)
+    row = (await db.connection.execute(statement)).one_or_none()
+    is_owner = row is not None and row.owner_user_id == user_id
+    actions: frozenset[WorkflowAction] = (
+        frozenset()
+        if row is None
+        else workflow_actions(
+            ctx.permissions,
+            is_owner=is_owner,
+            shared_by_name=row.shared_by_name,
+            shared_with_organization=row.shared_with_organization,
+        )
+    )
+    if action not in actions:
+        if "workflow:launch" in actions:
+            await db.record_denial(
+                permission_denied(),
+                action="permission.denied",
+                now=now,
+                target_type="workflow",
+                target_id=str(workflow_id),
+                details={"permission": action},
+            )
+        # Same answer, same log, whether the workflow is missing, of another organization
+        # (invisible under RLS) or not shared with this person (FR-6).
+        security_event(
+            "workflow_access_denied", user_id=user_id, organization_id=ctx.organization_id
+        )
+        raise workflow_runs.not_found()
+    return WorkflowContext(ctx, workflow_id, is_owner, actions)
+
+
 # --- reading ---
 
 
-async def list_mine(db: RequestDb) -> list[WorkflowSummary]:
-    """The workflows of the current person, by name, each with its runs that wait for them."""
-    organization_id, user_id = person_runs.owner(db)
+async def _count_bases(
+    db: RequestDb, ctx: OrgContext, workflow_ids: Sequence[UUID]
+) -> dict[UUID, tuple[int, int]]:
+    """Of the bases plugged into each workflow: how many the current person can read now, and how
+    many there are. Neither which ones, nor why (FR-27 of spec 018)."""
+    m = tables.knowledge_base_members
+    mine = and_(
+        m.c.organization_id == _plugged.c.organization_id,
+        m.c.knowledge_base_id == _plugged.c.knowledge_base_id,
+        m.c.user_id == ctx.principal.user_id,
+    )
     statement = (
-        select(_workflows.c.id, _workflows.c.name, _workflows.c.description)
-        .where(_workflows.c.organization_id == organization_id)
-        .where(_workflows.c.owner_user_id == user_id)
+        select(_plugged.c.workflow_id, m.c.role)
+        .select_from(_plugged.outerjoin(m, mine))
+        .where(_plugged.c.organization_id == ctx.organization_id)
+        .where(_plugged.c.workflow_id.in_(workflow_ids))
+    )
+    counts = {workflow_id: (0, 0) for workflow_id in workflow_ids}
+    for row in (await db.connection.execute(statement)).all():
+        role = None if row.role is None else KnowledgeBaseRole(row.role)
+        readable = kb_access(ctx.permissions, role, "kb:read", administer=False) == "member"
+        known, total = counts[row.workflow_id]
+        counts[row.workflow_id] = (known + readable, total + 1)
+    return counts
+
+
+async def list_mine(db: RequestDb, ctx: OrgContext) -> list[WorkflowSummary]:
+    """The workflows the current person may launch, by name: theirs, and those shared with them, by
+    name or with the organization. `workflow_actions` decides, not the query, which only narrows
+    the candidates. Of the steps, their block and their name; of an owner who left, or whose role
+    has no workflow any more, nothing (FR-5, FR-17)."""
+    me = ctx.principal.user_id
+    m, u = tables.memberships, tables.users
+    membership = and_(
+        m.c.organization_id == _workflows.c.organization_id,
+        m.c.user_id == _workflows.c.owner_user_id,
+    )
+    shared_by_name = _has_shares(_shares.c.user_id == me)
+    statement = (
+        select(
+            _workflows.c.id,
+            _workflows.c.name,
+            _workflows.c.description,
+            _workflows.c.steps,
+            _workflows.c.owner_user_id,
+            _workflows.c.shared_with_organization,
+            shared_by_name.label("shared_by_name"),
+            _has_shares().label("shared_with_people"),
+            m.c.role.label("owner_role"),
+            u.c.name.label("owner_name"),
+        )
+        .select_from(_workflows.outerjoin(m, membership).outerjoin(u, u.c.id == m.c.user_id))
+        .where(_workflows.c.organization_id == ctx.organization_id)
+        .where(
+            or_(
+                _workflows.c.owner_user_id == me,
+                _workflows.c.shared_with_organization,
+                shared_by_name,
+            )
+        )
         .order_by(_workflows.c.name, _workflows.c.id)
     )
-    rows = (await db.connection.execute(statement)).all()
-    waiting = await workflow_runs.waiting(db)
-    return [
-        WorkflowSummary(
-            id=row.id,
-            name=row.name,
-            description=row.description,
-            waiting_runs=waiting.get(row.id, []),
+    rows = [
+        row
+        for row in (await db.connection.execute(statement)).all()
+        if "workflow:launch"
+        in workflow_actions(
+            ctx.permissions,
+            is_owner=row.owner_user_id == me,
+            shared_by_name=row.shared_by_name,
+            shared_with_organization=row.shared_with_organization,
         )
-        for row in rows
     ]
+    counts = await _count_bases(db, ctx, [row.id for row in rows])
+    waiting = await workflow_runs.waiting(db)
+    return [_summary(row, me, counts[row.id], waiting.get(row.id, [])) for row in rows]
+
+
+def _summary(
+    row: Row[Any], me: UUID, bases: tuple[int, int], waiting: list[WaitingRun]
+) -> WorkflowSummary:
+    is_owner = row.owner_user_id == me
+    has_owner = row.owner_role is not None and "workflows:use" in permissions_for(
+        Role(row.owner_role)
+    )
+    scope: ConfiguredAgentScope = (
+        "organization"
+        if row.shared_with_organization
+        else "people"
+        if row.shared_with_people
+        else "private"
+    )
+    steps = workflow_runs.STEPS.validate_python(row.steps)
+    readable, total = bases
+    return WorkflowSummary(
+        id=row.id,
+        name=row.name,
+        description=row.description,
+        is_owner=is_owner,
+        owner_name=row.owner_name if has_owner else None,
+        steps=[RunStep(block=step.block, name=step.name) for step in steps],
+        questions=[q for step in steps if isinstance(step, AskStep) for q in step.questions],
+        readable_knowledge_bases=readable,
+        total_knowledge_bases=total,
+        waiting_runs=waiting,
+        scope=scope if is_owner else None,
+    )
 
 
 async def _row(db: RequestDb, workflow_id: UUID, *, lock: bool = False) -> Row[Any]:
-    """The current person's workflow; 404 `not_found` for any other. `lock`: nobody else changes it
-    until the transaction ends. Taken after the person, before the runs."""
+    """The current person's own workflow; 404 `not_found` for any other. `lock`: nobody else
+    changes it until the transaction ends. Taken after the person, before the runs."""
     organization_id, user_id = person_runs.owner(db)
     statement = (
         select(_workflows)
@@ -98,16 +283,34 @@ async def _row(db: RequestDb, workflow_id: UUID, *, lock: bool = False) -> Row[A
 
 
 async def _plugged_ids(db: RequestDb, workflow_id: UUID) -> list[UUID]:
-    """The bases plugged into a workflow of the current person, readable or not."""
-    organization_id, user_id = person_runs.owner(db)
+    """The bases plugged into a workflow that the caller has just read for the current person,
+    readable or not."""
+    organization_id, _ = person_runs.owner(db)
     statement = (
         select(_plugged.c.knowledge_base_id)
         .where(_plugged.c.organization_id == organization_id)
-        .where(_plugged.c.owner_user_id == user_id)
         .where(_plugged.c.workflow_id == workflow_id)
         .order_by(_plugged.c.knowledge_base_id)
     )
     return list((await db.connection.execute(statement)).scalars())
+
+
+async def _named(db: RequestDb, workflow_id: UUID) -> list[ConfiguredAgentShare]:
+    """The people a workflow, that the caller has just read for its owner, is shared with by
+    name."""
+    organization_id, _ = person_runs.owner(db)
+    u = tables.users
+    statement = (
+        select(_shares.c.user_id, u.c.name, u.c.email)
+        .join(u, u.c.id == _shares.c.user_id)
+        .where(_shares.c.organization_id == organization_id)
+        .where(_shares.c.workflow_id == workflow_id)
+        .order_by(u.c.name, _shares.c.user_id)
+    )
+    return [
+        ConfiguredAgentShare(user_id=row.user_id, name=row.name, email=row.email)
+        for row in (await db.connection.execute(statement)).all()
+    ]
 
 
 async def get(db: RequestDb, ctx: OrgContext, workflow_id: UUID) -> WorkflowDetail:
@@ -130,6 +333,8 @@ async def get(db: RequestDb, ctx: OrgContext, workflow_id: UUID) -> WorkflowDeta
             WorkflowKnowledgeBase(id=base, name=readable.get(base)) for base in plugged
         ],
         steps=list(workflow_runs.STEPS.validate_python(row.steps)),
+        shared_with_organization=row.shared_with_organization,
+        shares=await _named(db, workflow_id),
     )
 
 
@@ -185,11 +390,10 @@ async def _record(
 async def _plug(db: RequestDb, workflow_id: UUID, bases: Sequence[UUID], now: datetime) -> None:
     """Plug `bases`, just checked as readable. One deleted meanwhile (foreign key) answers as a
     base that does not exist: the workflow itself cannot go, its owner's lock is held."""
-    organization_id, user_id = person_runs.owner(db)
+    organization_id, _ = person_runs.owner(db)
     rows = [
         {
             "organization_id": organization_id,
-            "owner_user_id": user_id,
             "workflow_id": workflow_id,
             "knowledge_base_id": knowledge_base_id,
             "created_at": now,
@@ -249,6 +453,8 @@ async def create(
             description=body.description,
             default_model_id=body.default_model_id,
             steps=_steps(body),
+            shared_with_organization=False,
+            revision=uuid4(),
             created_at=now,
             updated_at=now,
         )
@@ -303,8 +509,9 @@ async def change(
     """Replace the workflow by `body`. Only a base ADDED must be readable now: one already plugged
     may stay or go, even out of reach (FR-27). Only a new default model is checked. Without a
     difference, nothing is written. A run at work or waiting keeps the steps it was launched
-    with."""
+    with. The right to change it is read again on the locked workflow."""
     await person_runs.lock(db)
+    await authorize(db, ctx, workflow_id, "workflow:manage", now=now, lock=True)
     current = await _row(db, workflow_id)
     _require_possible(body)
     plugged = await _plugged_ids(db, workflow_id)
@@ -343,7 +550,6 @@ async def change(
         await db.connection.execute(
             delete(_plugged)
             .where(_plugged.c.organization_id == organization_id)
-            .where(_plugged.c.owner_user_id == user_id)
             .where(_plugged.c.workflow_id == workflow_id)
             .where(_plugged.c.knowledge_base_id.in_(removed))
         )

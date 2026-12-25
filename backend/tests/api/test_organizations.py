@@ -41,6 +41,7 @@ ADMIN_PERMISSIONS = sorted(
         "spending:read_own",  # spec 013
         "spending:manage",
         "workflows:use",  # spec 018
+        "workflows:administer",  # spec 020
     ]
 )
 MEMBER_PERMISSIONS = sorted(

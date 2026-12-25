@@ -62,7 +62,7 @@ export const GUEST_PERMISSIONS: Permission[] = [
 // Spec 006 (FR-55): `drive:connect` from Member up.
 // Spec 009: `configured_agents:create` from Member up, `:administer` from Admin.
 // Spec 013: `spending:read_own` for everyone, `spending:manage` from Admin.
-// Spec 018 (FR-1): `workflows:use` from Member up.
+// Spec 018 (FR-1): `workflows:use` from Member up. Spec 020: `workflows:administer` from Admin.
 export const MEMBER_PERMISSIONS: Permission[] = [
   'agents:use',
   'configured_agents:create',
@@ -81,6 +81,7 @@ export const ADMIN_PERMISSIONS: Permission[] = [
   'models:manage',
   'models:read',
   'spending:manage',
+  'workflows:administer',
 ]
 export const OWNER_PERMISSIONS: Permission[] = [
   ...ADMIN_PERMISSIONS,
@@ -239,12 +240,24 @@ export const WORKFLOW_DETAIL: WorkflowDetail = {
     { block: 'read', name: 'Lire chaque contrat', instructions: 'Relève le préavis et la durée.' },
     { block: 'write', name: 'Tableau des différences', instructions: 'Une ligne par contrat.' },
   ],
+  shared_with_organization: false,
+  shares: [],
 }
 export const WORKFLOW: WorkflowSummary = {
   id: WORKFLOW_DETAIL.id,
   name: WORKFLOW_DETAIL.name,
   description: WORKFLOW_DETAIL.description,
+  is_owner: true,
+  owner_name: 'Carole',
+  steps: WORKFLOW_DETAIL.steps.map(({ block, name }) => ({ block, name })),
+  questions: [
+    { text: 'Type de contrat', kind: 'short', required: true },
+    { text: 'Points à comparer', kind: 'long', required: false },
+  ],
+  readable_knowledge_bases: 1,
+  total_knowledge_bases: 2,
   waiting_runs: [],
+  scope: 'private',
 }
 
 /** A model of known price: the others are never offered for a workflow. */

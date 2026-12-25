@@ -1056,8 +1056,8 @@ def _steps() -> CheckConstraint:
 _ACTIVE = _in("status", WORKFLOW_RUN_ACTIVE_VALUES)
 
 # Written by one person. The owner points at `users`, not at `memberships`: a workflow survives a
-# departure (FR-8). forge_app may change only the name, the description, the model, the steps and
-# `updated_at`.
+# departure (FR-8). Read by the whole organization since spec 020: who may see what of it is
+# `authz.workflow_actions`. forge_app changes neither its id, nor its organization, nor its date.
 workflows = Table(
     "workflows",
     metadata,
@@ -1068,9 +1068,13 @@ workflows = Table(
     Column("description", Text, nullable=False),  # "" if none
     Column("default_model_id", Text),  # a catalog id, checked by the service
     Column("steps", JSONB, nullable=False),  # untrusted texts; checked by the schemas
+    Column("shared_with_organization", Boolean, nullable=False),
+    # Random, renewed when the steps change: stands for them in what a launch announces.
+    Column("revision", Uuid, nullable=False),
     _ts("created_at"),
     _ts("updated_at"),
-    UniqueConstraint("organization_id", "owner_user_id", "id"),
+    UniqueConstraint("organization_id", "owner_user_id", "id"),  # and the index of « mine »
+    UniqueConstraint("organization_id", "id"),
     CheckConstraint("char_length(name) BETWEEN 1 AND 80 AND btrim(name) <> ''", name="name_length"),
     CheckConstraint("char_length(description) <= 300", name="description_length"),
     _steps(),
@@ -1081,14 +1085,13 @@ workflow_knowledge_bases = Table(
     "workflow_knowledge_bases",
     metadata,
     Column("organization_id", Uuid, nullable=False),
-    Column("owner_user_id", Uuid, nullable=False),
     Column("workflow_id", Uuid, nullable=False),
     Column("knowledge_base_id", Uuid, nullable=False),
     _ts("created_at"),
     PrimaryKeyConstraint("workflow_id", "knowledge_base_id"),
     ForeignKeyConstraint(
-        ["organization_id", "owner_user_id", "workflow_id"],
-        ["workflows.organization_id", "workflows.owner_user_id", "workflows.id"],
+        ["organization_id", "workflow_id"],
+        ["workflows.organization_id", "workflows.id"],
         ondelete="CASCADE",
         name="fk_workflow_knowledge_bases_workflow",
     ),
@@ -1100,7 +1103,30 @@ workflow_knowledge_bases = Table(
     ),
 )
 
-# One launch. At work while it has a lease, waiting while it has a time limit and something
+# The people a workflow is shared with by name (spec 020). No CASCADE from `memberships`: a
+# departure takes them back explicitly, or fails.
+workflow_shares = Table(
+    "workflow_shares",
+    metadata,
+    Column("organization_id", Uuid, nullable=False),
+    Column("workflow_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    _ts("created_at"),
+    PrimaryKeyConstraint("workflow_id", "user_id"),
+    ForeignKeyConstraint(
+        ["organization_id", "workflow_id"],
+        ["workflows.organization_id", "workflows.id"],
+        ondelete="CASCADE",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id"],
+        ["memberships.organization_id", "memberships.user_id"],
+    ),
+    Index("ix_workflow_shares_organization_id_user_id", "organization_id", "user_id"),
+)
+
+# One launch, by its person only, of their own workflow or of one shared with them. At work while
+# it has a lease, waiting while it has a time limit and something
 # pending; `answers` and `pending` are null (SQL, never a JSON null) once it is over. An ended run
 # without `finished_at` was stopped while at work: its stream still has to tell what it used, and
 # it keeps its lease until then (0016). If its workflow was deleted meanwhile, it is detached from
@@ -1112,7 +1138,7 @@ workflow_runs = Table(
     metadata,
     Column("id", Uuid, primary_key=True),
     Column("organization_id", Uuid, nullable=False),
-    Column("user_id", Uuid, nullable=False),
+    Column("user_id", Uuid, ForeignKey("users.id"), nullable=False),
     Column("workflow_id", Uuid),
     Column("model_id", Text, nullable=False),
     Column("steps", JSONB, nullable=False),
@@ -1140,8 +1166,8 @@ workflow_runs = Table(
     _ts("finished_at", nullable=True),
     Column("deleted_workflow_id", Uuid),
     ForeignKeyConstraint(
-        ["organization_id", "user_id", "workflow_id"],
-        ["workflows.organization_id", "workflows.owner_user_id", "workflows.id"],
+        ["organization_id", "workflow_id"],
+        ["workflows.organization_id", "workflows.id"],
         ondelete="CASCADE",
     ),
     _steps(),
@@ -1212,6 +1238,7 @@ workflow_runs = Table(
         "user_id",
         "workflow_id",
     ),
+    Index("ix_workflow_runs_organization_id_workflow_id", "organization_id", "workflow_id"),
 )
 
 # Checkpoints of `assistant` (AsyncPostgresSaver, langgraph-checkpoint-postgres 3.2.1): the

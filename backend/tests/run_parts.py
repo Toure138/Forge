@@ -91,6 +91,7 @@ SECURITY: Final = (
     "api/test_workflow_logs.py",
     "api/test_workflow_rewriting.py",
     "api/test_workflow_rights.py",
+    "api/test_workflow_sharing.py",
     "api/test_workflows.py",
 )
 

@@ -313,6 +313,12 @@ const NEW_ACTION_LABELS = [
   ['workflow.updated', 'Workflow modifié'],
   ['workflow.deleted', 'Workflow supprimé'],
   ['workflow.run', 'Exécution de workflow'],
+  // Spec 020 (FR-20).
+  ['workflow.shared', 'Workflow partagé'],
+  ['workflow.unshared', "Partage d'un workflow retiré"],
+  ['workflow.owner_changed', "Propriétaire d'un workflow modifié"],
+  ['workflow.admin_access', "Administrateur devenu propriétaire d'un workflow"],
+  ['workflow.ownerless', 'Workflow devenu sans propriétaire'],
 ] as const satisfies readonly (readonly [AuditEvent['action'], string])[]
 
 const PREVIOUS_ACTIONS = [
@@ -1046,6 +1052,7 @@ describe('detailLines', () => {
     ['spending:read_own', 'voir sa dépense'],
     ['spending:manage', "voir la dépense de l'organisation et gérer ses limites"],
     ['workflows:use', 'créer et lancer ses workflows'],
+    ['workflows:administer', 'administrer les workflows'],
   ] as const)('labels the refused permission %s', (permission, label) => {
     expect(detailLines(event(1, { action: 'permission.denied', details: { permission } }))).toEqual(
       [`Permission : ${label}`],

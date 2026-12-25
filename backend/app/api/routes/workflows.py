@@ -1,6 +1,6 @@
-"""My workflows in the active organization (spec 018, plan « Contrat API »).
+"""The workflows of the active organization (specs 018 and 020, plans « Contrat API »).
 
-GET    /workflows                -> mine, by name, with their runs that wait for me
+GET    /workflows                -> mine and those shared with me, by name, with my runs that wait
 POST   /workflows                -> create one, private
 GET    /workflows/{workflow_id}  -> the whole workflow
 PUT    /workflows/{workflow_id}  -> replace it
@@ -8,9 +8,10 @@ DELETE /workflows/{workflow_id}  -> delete it, with its runs
 GET    /workflows/{workflow_id}/launch?model_id=…  -> what a launch would do, and cost at most
 POST   /workflows/{workflow_id}/runs   -> launch it: Server-Sent Events (`api/workflow_streams.py`)
 
-Every route requires `workflows:use` (never a Guest), and only ever reaches the workflows of the
-person who asks: that of anyone else, administrators included, answers 404 `not_found`, like one
-that does not exist (FR-6).
+Every route requires `workflows:use` (never a Guest). Reading and changing a workflow go through
+`require_workflow` (spec 020): refused with 403 to whoever may launch it. The deletion and the
+launch only ever reach the workflows of the person who asks. For anyone a workflow is not shared
+with, administrators included, it answers 404 `not_found`, like one that does not exist (FR-6).
 
 The launch checks, in this order: the permission, the workflow, its bases, the model, what the
 person agreed to (`fingerprint`), their answers; then, under their lock, the permission again and
@@ -31,7 +32,7 @@ from app.api import workflow_streams
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.api.events import drive_scope, model_ref, spending_refusal
 from app.api.routes.agents import spending_limit_reached, workflow_model, workflow_segment
-from app.core.authz import OrgContext, require
+from app.core.authz import OrgContext, WorkflowContext, require, require_workflow
 from app.core.clock import Clock
 from app.core.errors import ApiError
 from app.db.context import RequestDb, RequestDbDep
@@ -54,6 +55,7 @@ from app.services.workflows import Launchable
 router = APIRouter(prefix="/workflows", tags=["workflows"])
 
 WorkflowsUser = Annotated[OrgContext, require("workflows:use")]
+ManagedWorkflow = Annotated[WorkflowContext, require_workflow("workflow:manage")]
 
 
 @router.get("", name="list_workflows", response_model=list[WorkflowSummary])
@@ -61,7 +63,7 @@ async def list_workflows(
     ctx: WorkflowsUser, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
 ) -> list[WorkflowSummary]:
     await workflow_runs.expire(db, catalog=catalog, now=clock.now())
-    return await workflows.list_mine(db)
+    return await workflows.list_mine(db, ctx)
 
 
 @router.post("", name="create_workflow", response_model=WorkflowDetail, status_code=201)
@@ -80,24 +82,23 @@ async def create_workflow(
 
 @router.get("/{workflow_id}", name="get_workflow", response_model=WorkflowDetail)
 async def get_workflow(
-    workflow_id: UUID, ctx: WorkflowsUser, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
+    ctx: ManagedWorkflow, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
 ) -> WorkflowDetail:
     await workflow_runs.expire(db, catalog=catalog, now=clock.now())
-    return await workflows.get(db, ctx, workflow_id)
+    return await workflows.get(db, ctx.org, ctx.workflow_id)
 
 
 @router.put("/{workflow_id}", name="update_workflow", response_model=WorkflowDetail)
 async def update_workflow(
-    workflow_id: UUID,
     body: WorkflowInput,
-    ctx: WorkflowsUser,
+    ctx: ManagedWorkflow,
     db: RequestDbDep,
     catalog: CatalogDep,
     settings: SettingsDep,
     clock: ClockDep,
 ) -> WorkflowDetail:
     return await workflows.change(
-        db, ctx, workflow_id, body, catalog=catalog, settings=settings, now=clock.now()
+        db, ctx.org, ctx.workflow_id, body, catalog=catalog, settings=settings, now=clock.now()
     )
 
 

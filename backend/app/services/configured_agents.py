@@ -28,15 +28,12 @@ from app.core.authz import (
     AgentAction,
     AgentContext,
     KnowledgeBaseRole,
-    OrganizationPermission,
     OrgContext,
-    Role,
     agent_actions,
     agent_not_found,
     kb_access,
     knowledge_base_not_found,
     permission_denied,
-    permissions_for,
 )
 from app.core.config import Settings
 from app.core.errors import ApiError
@@ -55,7 +52,7 @@ from app.schemas.configured_agents import (
     ConfiguredAgentUpdate,
 )
 from app.schemas.invitations import UserRef
-from app.services import audit, knowledge_bases, model_gateway
+from app.services import audit, knowledge_bases, model_gateway, people
 
 # Why a person lost the shares they had received, in the audit log.
 ReleaseReason = Literal["left_organization", "role_changed"]
@@ -152,48 +149,6 @@ async def authorize(
         )
         raise agent_not_found()
     return AgentContext(ctx, agent_id, is_owner, actions)
-
-
-# --- people ---
-
-
-def person_not_eligible() -> ApiError:
-    """Same answer for an unknown person, one of another organization, and a member whose role does
-    not allow it (FR-7, AC-5): nothing tells them apart."""
-    return ApiError(422, "person_not_eligible", "This person is not eligible for this agent.")
-
-
-@dataclass(frozen=True)
-class _Person:
-    user_id: UUID
-    name: str
-    email: str
-
-
-async def _lock_eligible(
-    db: RequestDb,
-    organization_id: UUID,
-    who: ColumnElement[bool],
-    permission: OrganizationPermission,
-) -> _Person | None:
-    """The member of the organization named by `who` (a condition on `users`) whose role gives
-    `permission`, their membership locked `FOR SHARE`: until the transaction ends, they can
-    neither leave nor change role. None for anyone else, whatever the reason (FR-7), and when `who`
-    names several of them (never guessed)."""
-    m, u = tables.memberships, tables.users
-    statement = (
-        select(u.c.id, u.c.name, u.c.email, m.c.role)
-        .join(m, m.c.user_id == u.c.id)
-        .where(m.c.organization_id == organization_id)
-        .where(who)
-        .order_by(u.c.id)
-        .with_for_update(read=True, of=m)
-    )
-    rows = (await db.connection.execute(statement)).all()
-    eligible = [row for row in rows if permission in permissions_for(Role(row.role))]
-    if len(eligible) != 1:
-        return None
-    return _Person(eligible[0].id, eligible[0].name, eligible[0].email)
 
 
 # --- reading (T005) ---
@@ -419,7 +374,7 @@ async def create(
     membership is read again, locked: a creator demoted since the gate is refused, and a
     demotion that comes later releases the new agent."""
     me = ctx.principal.user_id
-    creator = await _lock_eligible(
+    creator = await people.lock_eligible(
         db, ctx.organization_id, tables.users.c.id == me, "configured_agents:create"
     )
     if creator is None:
@@ -572,14 +527,14 @@ async def share(
     person who already has it. Writes nothing about its bases (FR-8). The person is locked before
     the agent: their departure waits, then takes the share away."""
     organization_id = ctx.org.organization_id
-    person = await _lock_eligible(
+    person = await people.lock_eligible(
         db,
         organization_id,
         tables.users.c.email_normalized == normalize_email(email),
         "configured_agents:use",
     )
     if person is None:
-        raise person_not_eligible()
+        raise people.person_not_eligible("agent")
     await authorize(db, ctx.org, ctx.agent_id, "agent:manage", now=now, lock=True)
     if person.user_id == ctx.org.principal.user_id:  # the owner: only they manage it
         raise agent_already_shared()
@@ -677,11 +632,11 @@ async def assign_owner(
     name of the new owner ends: they would keep it unseen once the agent changes hands again.
     `agent.owner_changed`, and `agent.admin_access` too when administrators designate themselves,
     which opens the instructions to them. Nothing is written if they already own it."""
-    person = await _lock_eligible(
+    person = await people.lock_eligible(
         db, ctx.org.organization_id, tables.users.c.id == user_id, "configured_agents:create"
     )
     if person is None:
-        raise person_not_eligible()
+        raise people.person_not_eligible("agent")
     await authorize(db, ctx.org, ctx.agent_id, "agent:assign_owner", now=now, lock=True)
     (current,) = await admin_list(db, ctx.org.organization_id, agent_id=ctx.agent_id)
     former = None if current.owner is None else current.owner.user_id

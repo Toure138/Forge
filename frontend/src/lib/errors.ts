@@ -166,6 +166,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   documents_not_in_list: 'Gardez au moins un document de la liste, sans en ajouter.',
   access_lost: "L'exécution s'est arrêtée : une partie des informations n'est plus disponible.",
   run_stopped: "L'exécution a été arrêtée. Aucun résultat n'a été rédigé.",
+  // Spec 020.
+  workflow_already_shared: 'Cette personne a déjà accès à ce workflow.',
   // Google Drive (spec 006).
   drive_unavailable: "Drive n'est pas disponible sur cette installation.",
   drive_unreachable: 'Google Drive est injoignable pour le moment. Réessayez dans quelques minutes.',
@@ -401,6 +403,10 @@ const WORKFLOW_MESSAGES: Readonly<Record<string, string>> = {
   model_unavailable:
     'Le modèle est momentanément indisponible. Relancez plus tard, ou avec un autre modèle.',
   agent_error: "L'exécution a rencontré une erreur. Relancez le workflow.",
+  // Spec 020 (C1): the rule, the same whoever the person is.
+  person_not_eligible:
+    "Cette personne ne peut pas être choisie pour ce workflow. Vérifiez qu'elle fait partie de votre organisation et qu'elle n'est pas Invitée.",
+  share_not_found: "Ce workflow n'est déjà plus partagé avec cette personne.",
 }
 
 export interface MessageContext {

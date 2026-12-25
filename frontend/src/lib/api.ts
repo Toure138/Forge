@@ -41,11 +41,19 @@ export type Permission =
   | 'spending:manage'
   // Spec 018: one's own workflows; a Guest has none.
   | 'workflows:use'
+  // Spec 020: see every workflow (never its content), delete one, designate its owner.
+  | 'workflows:administer'
 /**
  * Spec 009: what a person may do with one configured agent (`AgentAction`, `app/core/authz.py`).
  * Derived by the server, never granted by a role: only met in a refusal of the audit log.
  */
 export type AgentAction = 'agent:run' | 'agent:manage' | 'agent:delete' | 'agent:assign_owner'
+/** Spec 020: the same for one workflow (`WorkflowAction`, `app/core/authz.py`). */
+export type WorkflowAction =
+  | 'workflow:launch'
+  | 'workflow:manage'
+  | 'workflow:delete'
+  | 'workflow:assign_owner'
 
 /** `app/schemas/auth.py` : `UserOut`, `SessionOut` */
 export interface User {
@@ -166,6 +174,12 @@ export type AuditAction =
   | 'workflow.updated'
   | 'workflow.deleted'
   | 'workflow.run'
+  // Spec 020 (FR-20): who shares, receives or owns it, by identifiers.
+  | 'workflow.shared'
+  | 'workflow.unshared'
+  | 'workflow.owner_changed'
+  | 'workflow.admin_access'
+  | 'workflow.ownerless'
 export type AuditTargetType =
   | 'organization'
   | 'member'
@@ -1032,23 +1046,58 @@ export interface WaitingRun {
   step_index: number
   deadline: string
 }
+/** A workflow I may launch, mine or shared with me (spec 020): never its instructions. */
 export interface WorkflowSummary {
   id: string
-  /** `name` and `description` are written by a user: plain text only. */
+  /** Everything here is written by users: plain text only. */
   name: string
   description: string
-  /** The first to expire first; 3 at most in the whole organization. */
+  is_owner: boolean
+  /** Null: no owner left. */
+  owner_name: string | null
+  steps: WorkflowRunStep[]
+  questions: WorkflowQuestion[]
+  readable_knowledge_bases: number
+  total_knowledge_bases: number
+  /** Mine. The first to expire first; 3 at most in the whole organization. */
   waiting_runs: WaitingRun[]
+  /** Null for anyone but its owner. */
+  scope: ConfiguredAgentScope | null
 }
 export interface WorkflowKnowledgeBase {
   id: string
   /** Null: I can no longer read this base, but I may unplug it. */
   name: string | null
 }
-export interface WorkflowDetail extends WorkflowSummary {
+/** The whole workflow, for its owner only. */
+export interface WorkflowDetail {
+  id: string
+  name: string
+  description: string
+  waiting_runs: WaitingRun[]
   default_model_id: string | null
   knowledge_bases: WorkflowKnowledgeBase[]
   steps: WorkflowStep[]
+  shared_with_organization: boolean
+  /** By name, in alphabetical order. */
+  shares: ConfiguredAgentShare[]
+}
+/**
+ * Body of `PUT /api/workflows/{id}/sharing` (spec 020): with the whole organization, but for its
+ * Guests, or not. A person is named as for an agent (`ConfiguredAgentShareAdd`,
+ * `ConfiguredAgentOwnerUpdate`).
+ */
+export interface WorkflowSharingUpdate {
+  shared_with_organization: boolean
+}
+/** Administration view (spec 020, FR-14): these five facts, nothing else. */
+export interface WorkflowAdminItem {
+  id: string
+  name: string
+  /** Null: no owner left. */
+  owner: UserRef | null
+  scope: ConfiguredAgentScope
+  created_at: string
 }
 /** What the screens of a run show of a step. */
 export interface WorkflowRunStep {

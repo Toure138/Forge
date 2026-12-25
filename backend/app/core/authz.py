@@ -22,6 +22,10 @@ Spec 009 adds the rights on a configured agent (ADR-0012): `agent_actions` is th
 derives them, from the permissions, the ownership and the shares. They never give a right on a base.
 `require_agent(action)` is the single gate of the routes of an agent (declares `agent:*`; the
 reading of the agent is in `app/services/configured_agents.py`).
+
+Spec 020 does the same for a workflow (`workflow_actions`, `require_workflow(action)`,
+`workflow:*`; the reading of the workflow is in `app/services/workflows.py`): only its owner reads
+or changes it, whoever it is shared with may only launch it, with their own rights on its bases.
 """
 
 from collections.abc import Callable, Set
@@ -96,6 +100,9 @@ OrganizationPermission = Literal[
     "spending:manage",
     # Spec 018 (FR-1): create, change, launch and delete one's own workflows. A Guest has none.
     "workflows:use",
+    # Spec 020 (FR-14 to FR-16): see every workflow (metadata only), delete one, designate its
+    # owner: never read its steps nor launch it.
+    "workflows:administer",
 ]
 
 # Granted by a base role, inside one knowledge base only (obtained through a base membership).
@@ -114,7 +121,18 @@ AgentAction = Literal[
     "agent:assign_owner",
 ]
 
-Permission = Literal[UserPermission, OrganizationPermission, KnowledgeBasePermission, AgentAction]
+# What a person may do with one workflow (spec 020, plan « Droits »): derived by
+# `workflow_actions`, never granted by a role.
+WorkflowAction = Literal[
+    "workflow:launch",  # with one's own rights on its bases, and one's own budget
+    "workflow:manage",  # read its steps and texts, change it, share it
+    "workflow:delete",
+    "workflow:assign_owner",
+]
+
+Permission = Literal[
+    UserPermission, OrganizationPermission, KnowledgeBasePermission, AgentAction, WorkflowAction
+]
 
 USER_PERMISSIONS: Final[frozenset[UserPermission]] = frozenset(get_args(UserPermission))
 ORGANIZATION_PERMISSIONS: Final[frozenset[OrganizationPermission]] = frozenset(
@@ -124,8 +142,13 @@ KNOWLEDGE_BASE_PERMISSIONS: Final[frozenset[KnowledgeBasePermission]] = frozense
     get_args(KnowledgeBasePermission)
 )
 AGENT_ACTIONS: Final[frozenset[AgentAction]] = frozenset(get_args(AgentAction))
+WORKFLOW_ACTIONS: Final[frozenset[WorkflowAction]] = frozenset(get_args(WorkflowAction))
 ALL_PERMISSIONS: Final[frozenset[Permission]] = (
-    USER_PERMISSIONS | ORGANIZATION_PERMISSIONS | KNOWLEDGE_BASE_PERMISSIONS | AGENT_ACTIONS
+    USER_PERMISSIONS
+    | ORGANIZATION_PERMISSIONS
+    | KNOWLEDGE_BASE_PERMISSIONS
+    | AGENT_ACTIONS
+    | WORKFLOW_ACTIONS
 )
 
 # Role -> permissions (plan, « Rôles → permissions »). Read at each call by `permissions_for`:
@@ -153,6 +176,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "spending:read_own",
             "spending:manage",
             "workflows:use",
+            "workflows:administer",
         }
     ),
     Role.ADMIN: frozenset(
@@ -174,6 +198,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "spending:read_own",
             "spending:manage",
             "workflows:use",
+            "workflows:administer",
         }
     ),
     Role.MEMBER: frozenset(
@@ -330,6 +355,31 @@ def agent_actions(
         actions.add("agent:delete")
     if administers:
         actions.add("agent:assign_owner")
+    return frozenset(actions)
+
+
+def workflow_actions(
+    org_perms: Set[str],
+    *,
+    is_owner: bool,
+    shared_by_name: bool,
+    shared_with_organization: bool,
+) -> frozenset[WorkflowAction]:
+    """What a person may do with a workflow of the active organization (spec 020, FR-1, FR-4,
+    FR-14): empty when it must look missing.
+
+    Same parameters as `agent_actions`. Without `workflows:use`, being its owner, named, or in an
+    organization it is shared with gives nothing: a Guest never has a workflow (FR-2).
+    `workflows:administer` manages without reading: neither `workflow:launch` nor
+    `workflow:manage`. Permissions only."""
+    actions: set[WorkflowAction] = set()
+    if "workflows:use" in org_perms:
+        if is_owner or shared_by_name or shared_with_organization:
+            actions.add("workflow:launch")
+        if is_owner:
+            actions |= {"workflow:manage", "workflow:delete"}
+    if "workflows:administer" in org_perms:
+        actions |= {"workflow:delete", "workflow:assign_owner"}
     return frozenset(actions)
 
 
@@ -682,6 +732,53 @@ def require_agent(action: AgentAction) -> Any:
     ) -> AgentContext:
         clock: Clock = request.app.state.clock
         return await configured_agents.authorize(db, ctx, agent_id, action, now=clock.now())
+
+    check.__name__ = f"require_{action.replace(':', '_')}"
+    return Depends(declare_permission(check, action))
+
+
+# --- workflows (spec 020) ---
+
+
+@dataclass(frozen=True)
+class WorkflowContext:
+    """The workflow of a request (path `{workflow_id}`), as `require_workflow` let the user in."""
+
+    org: OrgContext
+    workflow_id: UUID
+    is_owner: bool
+    actions: frozenset[WorkflowAction]
+
+
+def require_workflow(action: WorkflowAction) -> Any:
+    """Route dependency for an action on the workflow of the path (`{workflow_id}`), the single gate
+    of the routes of a workflow (plan of spec 020, « Droits »), as `require_agent`:
+
+    1. session, CSRF, active organization and `workflows:use` (`require`: 403 `permission_denied`,
+       audited). A Guest stops here, before anything is read;
+    2. the workflow, filtered on the organization AND by RLS, with the user's share;
+    3. `action` among the user's actions on it (`workflow_actions`) -> access;
+    4. otherwise, a user who may launch it -> 403 `permission_denied`, audited with the workflow;
+    5. otherwise, or without such a workflow -> 404 `not_found`, on the platform log only
+       (`workflow_access_denied`): an administrator it is not shared with included.
+
+    Returns the `WorkflowContext`. Usage:
+    `ctx: Annotated[WorkflowContext, require_workflow("workflow:manage")]`."""
+    if action not in WORKFLOW_ACTIONS:
+        raise ValueError(f"{action!r} is not an action on a workflow")
+    # `app.services.workflows` imports this module: imported here, once this one is loaded.
+    from app.services import workflows
+
+    organization_gate = require("workflows:use")
+
+    async def check(
+        request: Request,
+        workflow_id: UUID,
+        ctx: Annotated[OrgContext, organization_gate],
+        db: RequestDbDep,
+    ) -> WorkflowContext:
+        clock: Clock = request.app.state.clock
+        return await workflows.authorize(db, ctx, workflow_id, action, now=clock.now())
 
     check.__name__ = f"require_{action.replace(':', '_')}"
     return Depends(declare_permission(check, action))

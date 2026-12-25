@@ -13,14 +13,17 @@ from pydantic import ValidationError
 
 from app.db import tables
 from app.schemas import workflows
+from app.schemas.configured_agents import ConfiguredAgentOwnerUpdate, ConfiguredAgentShareAdd
 from app.schemas.workflows import (
     ApprovalRequest,
     LaunchPreview,
     LaunchRequest,
+    WorkflowAdminItem,
     WorkflowFinal,
     WorkflowInput,
     WorkflowProgress,
     WorkflowRun,
+    WorkflowSharingUpdate,
     broken_rule,
 )
 
@@ -234,6 +237,38 @@ def test_launch_and_approval_bodies() -> None:
 
 
 MODEL = {"id": "google_genai:gemini-test", "display_name": "Gemini", "provider": "google_genai"}
+
+
+def test_sharing_bodies_and_the_view_of_administrators() -> None:
+    """AC-2, AC-14 (spec 020, FR-2, FR-14): a share names one person by address, an owner by id, the
+    organization by yes or no. Administrators get five facts, and nothing of what a workflow says or
+    does."""
+    WorkflowSharingUpdate.model_validate({"shared_with_organization": True})
+    ConfiguredAgentShareAdd.model_validate({"email": "eve@acme.test"})
+    ConfiguredAgentOwnerUpdate.model_validate({"user_id": str(uuid4())})
+    refused: list[tuple[Any, dict[str, Any], str]] = [
+        (WorkflowSharingUpdate, {}, "missing"),
+        (WorkflowSharingUpdate, {"shared_with_organization": None}, "bool_type"),
+        (WorkflowSharingUpdate, {"shared_with_organization": "yes"}, "bool_type"),
+        (WorkflowSharingUpdate, {"shared_with_organization": True, "role": "x"}, "extra_forbidden"),
+        (ConfiguredAgentShareAdd, {"email": "eve@acme.test", "role": "x"}, "extra_forbidden"),
+        (ConfiguredAgentOwnerUpdate, {"user_id": str(uuid4()), "x": 1}, "extra_forbidden"),
+    ]
+    for schema, sent, error in refused:
+        with pytest.raises(ValidationError, match=error):
+            schema.model_validate(sent)
+
+    facts = {"id", "name", "owner", "scope", "created_at"}
+    assert set(WorkflowAdminItem.model_fields) == facts
+    item: dict[str, Any] = {
+        "id": str(uuid4()),
+        "name": "Comparer des contrats",
+        "owner": None,  # ownerless
+        "scope": "private",
+        "created_at": datetime(2026, 12, 25, 9, tzinfo=UTC).isoformat(),
+    }
+    told = WorkflowAdminItem.model_validate(item | {"description": "x", "steps": []})
+    assert set(told.model_dump()) == facts
 
 
 def waiting_run(**approval: Any) -> dict[str, Any]:

@@ -36,7 +36,7 @@ from tests.api.test_workflows import LAUNCH, WORKFLOWS, body, entries, names_of
 from tests.api.workflow import RUNS, Office, careful
 from tests.conftest import create_test_engine, settings_for_tests
 from tests.db.conftest import insert, org_row, set_context
-from tests.factories import WORKFLOW_STEPS, SeededFile, Workflow, World
+from tests.factories import WORKFLOW_STEPS, Person, SeededFile, Workflow, World
 from tests.fakes.catalog import TEST_CATALOG
 from tests.fakes.drive import FakeDrive
 from tests.fakes.models import FakeModels
@@ -115,30 +115,43 @@ async def desk(kb_world: World) -> AsyncIterator[Desk]:
 
 
 async def test_every_query_names_the_person(desk: Desk) -> None:
-    """FR-6, constitution X: Postgres would show Eve's rows (her context is set), but the queries
-    ask for Alice, Owner of the organization: nothing is found, nothing changes. RLS is a second
-    barrier, never the only one."""
+    """FR-6, constitution X. Since spec 020 Postgres shows the workflows of the organization to all
+    of its members: `workflow_actions` decides who may do what, and every query names the
+    organization. Alice, Owner of the organization, finds nothing of Eve's private workflow; nor
+    does Eve herself, asking for Globex while Postgres shows her the rows of Acme. Nothing
+    changes. RLS is a second barrier, never the only one."""
     world = desk.world
     workflow = world.workflow(world.eve, [world.contrats])
     saved = world.workflow_row(workflow)
-    ctx = OrgContext(
-        principal_of(world.alice), world.acme, "Acme", Role.OWNER, permissions_for(Role.OWNER)
-    )
+
+    def context(person: Person, organization_id: uuid.UUID) -> OrgContext:
+        role = Role.OWNER
+        return OrgContext(principal_of(person), organization_id, "?", role, permissions_for(role))
+
     new = WorkflowInput.model_validate(body(world.contrats))
     checks: dict[str, Any] = {
         "catalog": TEST_CATALOG,
         "settings": settings_for_tests(),
         "now": world.now,
     }
+    here = context(world.eve, world.acme)
     async with desk.as_person(world.eve) as db:
-        db.user_id = world.alice.id
-        assert await workflows.list_mine(db) == []
-        for attempt in (
-            workflows.get(db, ctx, workflow.id),
-            workflows.change(db, ctx, workflow.id, new, **checks),
-            workflows.delete_workflow(db, workflow.id, catalog=TEST_CATALOG, now=world.now),
+        assert [item.id for item in await workflows.list_mine(db, here)] == [workflow.id]
+        for person, organization_id in (
+            (world.alice, world.acme),
+            (world.eve, world.globex),
         ):
-            assert await refusal(attempt) == (404, "not_found")
+            ctx = context(person, organization_id)
+            db.user_id, db.organization_id = person.id, organization_id
+            assert await workflows.list_mine(db, ctx) == []
+            for attempt in (
+                workflows.authorize(db, ctx, workflow.id, "workflow:manage", now=world.now),
+                workflows.get(db, ctx, workflow.id),
+                workflows.change(db, ctx, workflow.id, new, **checks),
+                workflows.to_launch(db, workflow.id),
+                workflows.delete_workflow(db, workflow.id, catalog=TEST_CATALOG, now=world.now),
+            ):
+                assert await refusal(attempt) == (404, "not_found")
     assert world.workflow_row(workflow) == saved
 
 

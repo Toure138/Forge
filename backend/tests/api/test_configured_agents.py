@@ -16,7 +16,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app.services import audit, configured_agents, knowledge_bases
+from app.services import audit, configured_agents, knowledge_bases, people
 from tests.api.test_require_kb import KB_NOT_FOUND, NOT_A_MEMBER, PERMISSION_DENIED, snapshot
 from tests.conftest import connect_test_database
 from tests.db.conftest import DEFAULT_MODEL_ID
@@ -65,7 +65,7 @@ def race(
     moment: str,
     departure: Callable[[], httpx.Response],
     *,
-    reads: tuple[Any, str] = (configured_agents, "_lock_eligible"),
+    reads: tuple[Any, str] = (people, "lock_eligible"),
 ) -> Callable[[], httpx.Response]:
     """Run `departure` (another request) while the next operation reads the person it is about
     (`reads`: a module and its function): « before », it has committed when they are read;

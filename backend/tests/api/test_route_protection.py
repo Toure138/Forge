@@ -451,6 +451,43 @@ def test_configured_agent_routes_declare_expected_permissions() -> None:
         assert declared_permissions(route.dependant) == permissions, name
 
 
+# Spec 018 and spec 020 (plan « Contrat API »): completed by each task that adds or moves one. Those
+# of one workflow go through `require_workflow`: `workflows:use`, then the action on that workflow.
+# Without an action, the route only ever reaches the workflows of the person who asks.
+WORKFLOW_ROUTES: dict[str, tuple[str, str, set[str]]] = {
+    "list_workflows": ("GET", "/api/workflows", {"workflows:use"}),
+    "create_workflow": ("POST", "/api/workflows", {"workflows:use"}),
+    "get_workflow": (
+        "GET",
+        "/api/workflows/{workflow_id}",
+        {"workflows:use", "workflow:manage"},
+    ),
+    "update_workflow": (
+        "PUT",
+        "/api/workflows/{workflow_id}",
+        {"workflows:use", "workflow:manage"},
+    ),
+    "delete_workflow": ("DELETE", "/api/workflows/{workflow_id}", {"workflows:use"}),
+    "preview_launch": ("GET", "/api/workflows/{workflow_id}/launch", {"workflows:use"}),
+    "launch_workflow": ("POST", "/api/workflows/{workflow_id}/runs", {"workflows:use"}),
+}
+
+
+def test_workflow_routes_declare_expected_permissions() -> None:
+    """Spec 020 (FR-4): every route under `/workflows` exists and declares exactly its
+    permissions."""
+    routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
+    assert {
+        name
+        for name, route in routes.items()
+        if name is not None and route.path.startswith("/api/workflows")
+    } == set(WORKFLOW_ROUTES)
+    for name, (method, path, permissions) in WORKFLOW_ROUTES.items():
+        route = routes[name]
+        assert (set(route.methods), route.path) == ({method}, path), name
+        assert declared_permissions(route.dependant) == permissions, name
+
+
 def test_drive_routes_declare_expected_permissions() -> None:
     """AC-57 (FR-55): every route of the Drive connector exists and declares exactly its
     permission; those of a base are checked with the routes of the bases (below)."""

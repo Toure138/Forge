@@ -264,7 +264,7 @@ function accessLabel(agent: ConfiguredAgentSummary): string {
   return readable === total ? bases : `${bases} sur ${total}`
 }
 
-/** Workflows are mine only: none is shared with me (spec 018, FR-6). */
+/** « Partagés avec moi » does not show the workflows yet (spec 020). */
 const NO_WORKFLOW: WorkflowsState = { status: 'ready', workflows: [] }
 
 /** A line of the list: `id` is that of the agent or of the workflow, never the same for two. */
@@ -323,7 +323,7 @@ function MyAgents({
   if (state.status === 'error') return <ListFailure code={state.code} onRetry={onRetry} />
   const items = itemsOf(
     state.agents.filter((a) => a.is_owner === mine),
-    workflows.status === 'ready' ? workflows.workflows : [],
+    workflows.status === 'ready' ? workflows.workflows.filter((w) => w.is_owner === mine) : [],
   )
   const found = items.filter((item) => matches(view.query, item.name, descriptionOf(item)))
   const shown = found.find((item) => item.id === view.selected) ?? found.at(0)

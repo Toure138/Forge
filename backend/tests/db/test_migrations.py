@@ -89,6 +89,8 @@ EXPECTED_TABLES = {
     "workflows",
     "workflow_knowledge_bases",
     "workflow_runs",
+    # Spec 020 (migration 0017).
+    "workflow_shares",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -99,6 +101,7 @@ TABLES_ADDED_BY_0010 = {
 TABLES_ADDED_BY_0011 = {"analyses", "analysis_documents"}
 TABLES_ADDED_BY_0012 = {"person_spending", "spending_reservations", "platform_spending"}
 TABLES_ADDED_BY_0013 = {"workflows", "workflow_knowledge_bases", "workflow_runs"}
+TABLES_ADDED_BY_0017 = {"workflow_shares"}
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
@@ -226,6 +229,7 @@ def base_row(table: str) -> dict[str, Any]:
                 "workflows",
                 "workflow_knowledge_bases",
                 "workflow_runs",
+                "workflow_shares",
             )
         },
         **{table: personal_row(table, user) for table in PERSONAL_TABLES},
@@ -1574,6 +1578,7 @@ def test_0006_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0011
             - TABLES_ADDED_BY_0012
             - TABLES_ADDED_BY_0013
+            - TABLES_ADDED_BY_0017
         ) | {"alembic_version"}
         assert function_source(pg_owner, "app_claim_drive_mount") is None
         old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
@@ -1650,6 +1655,7 @@ def test_0007_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0011
             - TABLES_ADDED_BY_0012
             - TABLES_ADDED_BY_0013
+            - TABLES_ADDED_BY_0017
         ) | {"alembic_version"}
         pg_owner.rollback()
     finally:
@@ -2061,6 +2067,7 @@ def test_0010_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0011
             - TABLES_ADDED_BY_0012
             - TABLES_ADDED_BY_0013
+            - TABLES_ADDED_BY_0017
         ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "conversations")
         assert set(before) - set(columns) == {"configured_agent_id"}
@@ -2215,7 +2222,11 @@ def test_0011_downgrade_and_upgrade(
     alembic_command.downgrade(migrated_db, "0010")
     try:
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0011 - TABLES_ADDED_BY_0012 - TABLES_ADDED_BY_0013
+            EXPECTED_TABLES
+            - TABLES_ADDED_BY_0011
+            - TABLES_ADDED_BY_0012
+            - TABLES_ADDED_BY_0013
+            - TABLES_ADDED_BY_0017
         ) | {"alembic_version"}
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
         assert pg_app.execute(
@@ -2297,7 +2308,7 @@ def test_0012_downgrade_and_upgrade(
     alembic_command.downgrade(migrated_db, "0011")
     try:
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0012 - TABLES_ADDED_BY_0013
+            EXPECTED_TABLES - TABLES_ADDED_BY_0012 - TABLES_ADDED_BY_0013 - TABLES_ADDED_BY_0017
         ) | {"alembic_version"}
         removed = {
             table: columns - set(table_columns(pg_owner, "public", table))
@@ -2691,9 +2702,9 @@ def test_0013_downgrade_and_upgrade(
 
     alembic_command.downgrade(migrated_db, "0012")
     try:
-        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0013) | {
-            "alembic_version"
-        }
+        assert public_tables(pg_owner) == (
+            EXPECTED_TABLES - TABLES_ADDED_BY_0013 - TABLES_ADDED_BY_0017
+        ) | {"alembic_version"}
         for name in functions:
             assert function_source(pg_owner, name) is None
         assert function_source(pg_owner, "app_count_platform_spending") is not None
@@ -2869,8 +2880,10 @@ def test_0016_downgrade_and_upgrade(
         return added
 
     with_deleted = False
-    latest, waiting = expiry(), two_orgs.acme_run
+    newest, waiting = expiry(), two_orgs.acme_run
     try:
+        alembic_command.downgrade(migrated_db, "0016")  # 0017 changes a key of `workflow_runs`
+        latest = expiry()
         alembic_command.downgrade(migrated_db, "0015")
         previous = expiry()
         stopped = add(**STOPPED | {"lease_expires_at": None, "approvals": 1})
@@ -2912,4 +2925,94 @@ def test_0016_downgrade_and_upgrade(
         pg_app.rollback()  # no lock held by forge_app while the migration runs
         pg_owner.rollback()
         alembic_command.upgrade(migrated_db, "head")
-    assert expiry() == latest
+    assert expiry() == newest
+
+
+# --- Spec 020, T008: migration 0017 (sharing) ----------------------------------------------------
+
+WORKFLOW_TABLES = ("workflow_knowledge_bases", "workflow_runs", "workflows")
+
+
+def test_0017_downgrade_and_upgrade(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+) -> None:
+    """AC-1 (spec 020): the workflows that exist stay private, each with a number of its own, and
+    keep their bases and their runs. The downgrade gives back the very tables of 0016: a base is
+    plugged under the name of the owner again; the shares, and the runs of anyone but the owner,
+    are lost."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+
+    def schema() -> list[Any]:
+        """The columns, rights, constraints, indexes and policies of the three tables of 0013."""
+        found = pg_owner.execute(
+            """
+            WITH t AS (SELECT oid, relname FROM pg_class WHERE oid = ANY (%s::regclass[]))
+            SELECT relname, 'table', c.relacl::text || c.relrowsecurity || c.relforcerowsecurity
+              FROM t JOIN pg_class c USING (oid, relname)
+            UNION ALL SELECT relname, a.attname, format_type(a.atttypid, a.atttypmod)
+                || a.attnotnull || a.atthasdef || coalesce(nullif(a.attacl::text, '{}'), '')
+              FROM t JOIN pg_attribute a ON a.attrelid = t.oid
+             WHERE a.attnum > 0 AND NOT a.attisdropped
+            UNION ALL SELECT relname, conname, pg_get_constraintdef(c.oid)
+              FROM t JOIN pg_constraint c ON c.conrelid = t.oid
+            UNION ALL SELECT relname, i.indexname, i.indexdef
+              FROM t JOIN pg_indexes i ON i.tablename = t.relname
+            UNION ALL SELECT relname, polname, polroles::regrole[]::text
+                || pg_get_expr(polqual, polrelid) || pg_get_expr(polwithcheck, polrelid)
+              FROM t JOIN pg_policy p ON p.polrelid = t.oid
+            ORDER BY 1, 2, 3
+            """,
+            (list(WORKFLOW_TABLES),),
+        ).fetchall()
+        pg_owner.rollback()
+        return found
+
+    def rows(statement: str, org: uuid.UUID = acme, user: uuid.UUID = alice) -> list[Any]:
+        set_context(pg_app, org=org, user=user)
+        found = pg_app.execute(statement).fetchall()  # type: ignore[call-overload]
+        pg_app.rollback()
+        return list(found)
+
+    bob = insert_user(pg_app, "Bob")
+    set_context(pg_app, org=acme, user=bob)
+    insert(pg_app, "memberships", org_row("memberships", acme, bob, role="member"))
+    bobs = org_row("workflow_runs", acme, bob, workflow_id=two_orgs.acme_workflow)
+    insert(pg_app, "workflow_runs", bobs)
+    second = org_row("workflows", acme, bob, shared_with_organization=True)
+    insert(pg_app, "workflows", second)
+    pg_app.commit()
+
+    latest = schema()
+    kept = "SELECT id, name, steps, owner_user_id FROM workflows ORDER BY id"
+    links = "SELECT workflow_id, knowledge_base_id FROM workflow_knowledge_bases"
+    try:
+        workflows, plugged = rows(kept), rows(links)
+        assert (len(workflows), len(plugged)) == (2, 1)
+        alembic_command.downgrade(migrated_db, "0016")
+        previous = schema()
+        assert rows("SELECT id FROM workflow_runs", user=bob) == []
+        assert rows("SELECT id FROM workflow_runs") == [(two_orgs.acme_run,)]
+        owners = "SELECT owner_user_id FROM workflow_knowledge_bases"
+        assert rows(owners) == [(alice,)]
+        assert rows(owners, two_orgs.globex, two_orgs.gina) == [(two_orgs.gina,)]
+
+        alembic_command.upgrade(migrated_db, "0017")
+        assert schema() == latest
+        assert (rows(kept), rows(links)) == (workflows, plugged)
+        assert rows("SELECT id FROM workflow_runs") == [(two_orgs.acme_run,)]
+        assert rows("SELECT user_id FROM workflow_shares") == []
+        assert rows("SELECT DISTINCT shared_with_organization FROM workflows") == [(False,)]
+        assert rows("SELECT count(DISTINCT revision) FROM workflows") == [(2,)]
+
+        # Those of 0016, and not only the same after a round trip.
+        alembic_command.downgrade(migrated_db, "0012")
+        alembic_command.upgrade(migrated_db, "0016")
+        assert schema() == previous
+    finally:
+        pg_app.rollback()  # no lock held by forge_app while the migration runs
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+    assert schema() == latest

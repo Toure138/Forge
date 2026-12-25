@@ -501,6 +501,21 @@ describe('workflows (spec 018)', () => {
     expect(screen.queryByRole('button', { name: /^Comparer/ })).not.toBeInTheDocument()
   })
 
+  it('un workflow reçu n’est pas dans « Mes agents » (spec 020, FR-4)', async () => {
+    const received = {
+      ...WORKFLOW,
+      id: '9f5db0c2-3b7e-4c2f-8fa1-5e6f708192a3',
+      name: 'Zones de livraison',
+      is_owner: false,
+      owner_name: 'Alice Martin',
+      scope: null,
+    }
+    show({ [WORKFLOWS]: json([WORKFLOW, received]) })
+
+    expect(await screen.findByRole('button', { name: /^Comparer des contrats Workflow/ })).toBeVisible()
+    expect(screen.queryByText('Zones de livraison')).not.toBeInTheDocument()
+  })
+
   it.each([
     ['la liste', () => button('Répondre à « Comparer des contrats »')],
     ['la fiche', () => within(workflowSheet()).getByRole('button', { name: 'Répondre' })],

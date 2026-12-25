@@ -236,6 +236,17 @@ describe('actions agent.*', () => {
     ])
   })
 
+  it.each([
+    ['workflow:launch', 'lancer ce workflow'],
+    ['workflow:manage', 'modifier et partager ce workflow'],
+    ['workflow:delete', 'supprimer ce workflow'],
+    ['workflow:assign_owner', 'désigner le propriétaire de ce workflow'],
+  ])('permission refusée sur un workflow : %s', (permission, label) => {
+    expect(detailLines(about('permission.denied', { permission }))).toEqual([
+      `Permission : ${label}`,
+    ])
+  })
+
   it("abrège l'identifiant d'un agent configuré et garde le nom d'un agent intégré", () => {
     const event = (target_id: string): AuditEvent => ({
       ...about('agent.run', {}, { target_id }),

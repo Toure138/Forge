@@ -288,6 +288,8 @@ APP_PRIVILEGES = {
     # which leave with it only.
     "workflows": {"SELECT", "INSERT", "DELETE"},
     "workflow_knowledge_bases": {"SELECT", "INSERT", "DELETE"},
+    # Spec 020 (migration 0017): shared, then taken back; never changed.
+    "workflow_shares": {"SELECT", "INSERT", "DELETE"},
     "workflow_runs": {"SELECT", "INSERT"},
 }
 # Spec 009 (FR-3): the only columns of an agent the API may change. Its `kind`, its id, its
@@ -314,7 +316,17 @@ SPENDING_WRITES = {
 # Spec 018: what a person changes of a workflow; the progress of a run, never what was launched
 # (steps, blocks, model, bases, maximum), nor whose it is.
 WORKFLOW_WRITES = {
-    "workflows": ("name", "description", "default_model_id", "steps", "updated_at"),
+    "workflows": (
+        "name",
+        "description",
+        "default_model_id",
+        "steps",
+        "updated_at",
+        # Spec 020 (migration 0017): given to someone else, shared, its steps numbered again.
+        "owner_user_id",
+        "shared_with_organization",
+        "revision",
+    ),
     "workflow_runs": (
         "status",
         "ended_reason",
@@ -1226,6 +1238,7 @@ def test_expiry_role_reads_no_text(
         "DELETE FROM workflow_runs RETURNING answers",
         "SELECT id FROM workflows",
         "SELECT workflow_id FROM workflow_knowledge_bases",
+        "SELECT user_id FROM workflow_shares",
         "SELECT user_id FROM memberships",
         "SELECT id FROM documents",
         "SELECT used_micros FROM platform_spending",
@@ -1240,7 +1253,7 @@ def test_expiry_role_reads_no_text(
     pg_owner.rollback()
 
     # The worker, even in the context of the organization and of the person.
-    for table in ("workflow_runs", "workflows", "workflow_knowledge_bases"):
+    for table in ("workflow_runs", "workflows", "workflow_knowledge_bases", "workflow_shares"):
         set_context(pg_worker, org=two_orgs.acme, user=two_orgs.alice)
         with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
             pg_worker.execute(f"SELECT organization_id FROM {table}")

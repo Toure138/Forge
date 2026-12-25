@@ -65,25 +65,25 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
 
 ## Phase 2 — Contrat et droits
 
-- [ ] **T006** `backend` — Contrat : ce qui s'ajoute sans rien changer d'existant.
+- [x] **T006** `backend` — Contrat : ce qui s'ajoute sans rien changer d'existant.
   - **Tests** — `test_workflow_schemas.py::test_sharing_bodies_and_the_view_of_administrators` (champs inconnus refusés ; `WorkflowAdminItem` : exactement les cinq champs prévus) ; `lib/errors.test.ts`, `auditFormat.test.ts`.
   - **Fichiers** — `schemas/workflows.py` (partage, gestion ; schémas de la 009 réutilisés), `schemas/audit.py` (cinq actions), `frontend/src/lib/{api,errors}.ts` (types, `workflow_already_shared`, message C1 pour un workflow), `auditFormat.ts` (cinq libellés).
   - **Garde** — description ajoutée à `WorkflowAdminItem`.
   - **Dépend de T004, T005. FR-2, FR-14, FR-20. AC-2, AC-14.**
-- [ ] **T007** `backend` — Droits et personnes désignables.
+- [x] **T007** `backend` — Droits et personnes désignables.
   - **Test** — `test_authz.py::test_workflow_actions` : chaque rôle, portée et propriété ; un Invité n'a rien, même désigné ; un administrateur sans partage supprime et désigne seulement.
   - **Fichiers** — `core/authz.py` (`workflows:administer`, `WorkflowAction`, `workflow_actions`), `services/people.py` (sorti de `services/configured_agents.py`, sans changement de comportement), `frontend/src/lib/api.ts`, `src/test/fixtures.ts`, `auditFormat.ts` (libellés des permissions).
   - **Inventaires** — `test_permission_matrix.py`, `AuditLogPanel.test.tsx`, permissions fermées aux Invités.
   - **Garde** — `workflows:use` oublié pour une personne désignée ; lancement donné à un administrateur sans partage.
   - **Dépend de T006. FR-1, FR-4, FR-19. AC-1.**
-- [ ] **T008** `backend` — Migration `0017`, avec ce que le code doit changer pour rester vert.
+- [x] **T008** `backend` — Migration `0017`, avec ce que le code doit changer pour rester vert.
   - **Tests** — `db/test_isolation.py::test_new_tables_leak` (`workflows`, `workflow_knowledge_bases`, `workflow_shares`), `::test_workflow_rows_stay_in_their_organization`, `::test_runs_stay_with_their_person` (au nom d'Alice, aucune exécution d'Eve, même sur un workflow d'Alice) ; `db/test_migrations.py::test_0017_downgrade_and_upgrade` (workflows existants privés ; exécutions d'autres personnes perdues au retour).
   - **Fichiers** — `migrations/versions/0017_*.py`, `db/tables.py`, `services/workflows.py` (`revision` écrite ; liens sans propriétaire), `services/document_access.py`, `tests/factories.py` (partager un workflow, le partager avec l'organisation).
   - **Attentes changées** — `test_isolation.py::test_workflow_rows_stay_with_their_person`, remplacé par les deux tests ci-dessus ; `test_document_access.py::test_queries_of_a_workflow_filter_explicitly` : les bases branchées se filtrent par organisation, les passages toujours par personne ; tests de migration de la 018 (R6).
   - **Inventaires** — `EXPECTED_TABLES`, `APP_PRIVILEGES`, `WORKFLOW_WRITES`, `ORG_TABLES`, `WRITES`, `NEW_TABLE_ACCESS`, `TABLES_ADDED_BY_020`, données de `db/conftest.py`.
   - **Garde** — politique de `workflow_shares` retirée ; politique de `workflow_runs` élargie à l'organisation ; `CASCADE` ajouté depuis `memberships`.
   - **Dépend de T007. FR-1, FR-19. AC-1, AC-18.**
-- [ ] **T009** `backend` — Porte unique, liste et fiche.
+- [x] **T009** `backend` — Porte unique, liste et fiche.
   - **Tests** — `partage::test_each_person_does_only_what_the_scope_allows`, pour lister, lire et modifier (étendu en T010, T011, T014, T015) ; `partage::test_former_owner_has_no_name` (« sans propriétaire », sans l'ancien nom) ; `lib/api.test.ts` ; `AgentsPanel.test.tsx` (un workflow reçu n'est pas dans « Mes agents »).
   - **Fichiers** — `core/authz.py` (`require_workflow`), `services/workflows.py` (`authorize`, relu sous verrou avant d'écrire ; liste par `workflow_actions`), `routes/workflows.py`, `schemas/workflows.py` (`WorkflowSummary` avec R2 ; `WorkflowDetail` séparé), `api.ts`, `src/test/fixtures.ts`, `AgentsPanel.tsx` (filtre `is_owner` seulement).
   - **Attente changée** — `test_workflow_rights.py::test_every_query_names_the_person` : l'organisation est toujours nommée, la décision vient de `workflow_actions`.
@@ -259,3 +259,48 @@ Notes d'implémentation, attentes changées, gardes vues rouges, avec la date.
 ### Fin de la phase 1 (2026-12-25)
 
 - **`check.ps1` complet** : vert, sur tout le code de la phase. Chiffres : rest 2621 passed, 54 skipped ; forge_test 817 passed ; api 1608 passed ; frontend 933.
+
+### T006 (2026-12-25)
+
+- **Fait** : corps de partage, vue de gestion (exactement cinq champs), cinq actions d'audit, et leur miroir dans l'interface (types, messages, libellés). Rien d'existant ne change.
+- **Précision** : les libellés des actions sont contrôlés dans `AuditLogPanel.test.tsx`, qui porte déjà cette liste, et non dans `auditFormat.test.ts`.
+- **Garde vue rouge, puis restaurée** : description ajoutée à `WorkflowAdminItem`.
+
+### T007 (2026-12-25)
+
+- **Fait** : `workflows:administer` (Propriétaire, Admin), les quatre actions sur un workflow, et `workflow_actions`, seul endroit qui les décide. `services/people.py` reçoit la recherche verrouillée d'une personne et son refus unique ; les agents l'utilisent sans changement de comportement.
+- **Précisions** : supprimer en tant que propriétaire exige aussi `workflows:use`, pour qu'un Invité encore inscrit comme propriétaire n'ait vraiment rien. La ligne « gestion » de la matrice des permissions attend sa route (T014) : chaque ligne de cette matrice est essayée par une vraie requête.
+- **Attentes changées** : les listes de permissions de `test_authz.py`, `test_members.py` et `test_organizations.py` gagnent la nouvelle ; deux tests des agents nomment `people.lock_eligible` à son nouvel endroit.
+- **Gardes vues rouges, puis restaurées** : `workflows:use` oublié pour une personne désignée ; lancement donné à un administrateur sans partage.
+
+### T008 (2026-12-25)
+
+- **Fait** : migration `0017`, dans les deux sens. `workflows`, ses bases et ses partages se lisent par organisation ; une exécution reste à sa seule personne. Aucun partage n'est encore possible par l'API.
+- **Précisions** :
+  - les colonnes ajoutées sont remplies par une valeur par défaut, retirée aussitôt : le RLS forcé n'est levé qu'au retour arrière ;
+  - sous RLS forcé, PostgreSQL accepte une clé étrangère sans regarder les lignes. Le retour arrière remet donc ses deux clés avant de rétablir le RLS forcé ;
+  - la personne d'une exécution pointe vers `users`, comme pour une conversation : l'ancienne clé le garantissait par le propriétaire du workflow ;
+  - `revision` est écrite à la création. Elle sera renouvelée et lue en T011.
+- **Attentes changées** :
+  - `test_workflow_rows_stay_with_their_person` est remplacé par les deux tests prévus ;
+  - `test_queries_of_a_workflow_filter_explicitly` : les bases branchées ne dépendent plus de la personne ;
+  - `test_bases_are_read_again_each_time`, **non prévu par la liste** : même règle. Dans l'exécution d'un workflow d'une autre personne, Eve lit les documents qu'elle peut lire elle-même, et rien d'une base que seul le propriétaire lit. L'attente était « rien » ;
+  - `test_0016_downgrade_and_upgrade`, **non prévu par la liste** : il comparait 0016 à la dernière migration, et compare maintenant à 0016 ;
+  - `test_membership_still_used_by_a_base_cannot_be_deleted` couvre aussi les partages de workflow.
+- **Gardes vues rouges, puis restaurées** : RLS de `workflow_shares` retiré ; politique de `workflow_runs` élargie à l'organisation ; `CASCADE` ajouté depuis `memberships` ; exécutions d'autres personnes gardées au retour arrière.
+
+### T009 (2026-12-25)
+
+- **Fait** : `require_workflow` est la porte de la lecture et de la modification, avec le droit relu sous verrou avant d'écrire. La liste montre les miens et ceux que j'ai reçus, sans aucun autre texte du propriétaire ; `scope` n'est rempli que pour lui. `WorkflowDetail` est séparé et porte les partages. « Mes agents » ne montre que les miens.
+- **Précisions** :
+  - la suppression et le lancement ne changent pas de porte ici : ils n'atteignent que les workflows de la personne, jusqu'à T014 et T011. Sinon, un administrateur aurait pu supprimer dès maintenant ;
+  - les requêtes qui lisent les textes du propriétaire ou qui écrivent nomment toujours l'organisation **et** le propriétaire, en plus de la porte ;
+  - un refus 404 à la lecture ou à la modification va maintenant au journal de la plateforme (`workflow_access_denied`), comme pour un agent ;
+  - `test_route_protection.py` liste les sept routes de `/workflows` avec leur permission. La matrice ne change pas : aucune ligne nouvelle avant T010 et T014.
+- **Attente changée** : `test_every_query_names_the_person` garde ses refus au nom d'Alice et ajoute Eve qui demande au nom de Globex, plus le lancement et la porte.
+- **Gardes vues rouges, puis restaurées** : étapes entières dans la liste ; `scope` rempli pour une personne qui a reçu ; 403 au lieu de 404 sans accès ; ancien nom rendu ; organisation oubliée par la porte, puis par la liste ; propriétaire oublié par la lecture entière.
+- **Limite** : aucun test ne prouve encore la relecture sous verrou pendant une course (T013).
+
+### Fin de la phase 2 (2026-12-25)
+
+- **`check.ps1` complet** : un seul échec, `test_model_schemas.py::test_audit_literals_include_knowledge_base_actions`, une liste de contrôle qui ne connaissait pas les cinq actions ajoutées en T006. Tout le reste était vert : 2 625 (et 54 sautés), 825 et 1 635 passés, frontend 940. Liste complétée, fichier relancé et vert ; aucun code du produit n'a changé depuis, donc la suite entière n'a pas été relancée.

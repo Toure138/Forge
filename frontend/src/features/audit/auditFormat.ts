@@ -78,6 +78,7 @@ import type {
   KnowledgeBasePermission,
   ModelProvider,
   Permission,
+  WorkflowAction,
 } from '../../lib/api'
 import { ANALYSIS_LIMIT_LABELS } from '../../lib/errors'
 import { formatBytes } from '../../lib/format'
@@ -154,6 +155,12 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'workflow.updated': 'Workflow modifié',
   'workflow.deleted': 'Workflow supprimé',
   'workflow.run': 'Exécution de workflow',
+  // Spec 020 (FR-20).
+  'workflow.shared': 'Workflow partagé',
+  'workflow.unshared': "Partage d'un workflow retiré",
+  'workflow.owner_changed': "Propriétaire d'un workflow modifié",
+  'workflow.admin_access': "Administrateur devenu propriétaire d'un workflow",
+  'workflow.ownerless': 'Workflow devenu sans propriétaire',
 }
 
 /** FR-12, AC-17: an administrator who gave themselves access to a base's content. */
@@ -186,7 +193,7 @@ const TARGET_LABELS: Readonly<Record<AuditTargetType, string>> = {
 }
 
 const PERMISSION_LABELS: Readonly<
-  Record<Permission | KnowledgeBasePermission | AgentAction, string>
+  Record<Permission | KnowledgeBasePermission | AgentAction | WorkflowAction, string>
 > = {
   'organization:read': "voir l'organisation",
   'organization:leave': "quitter l'organisation",
@@ -213,6 +220,8 @@ const PERMISSION_LABELS: Readonly<
   'spending:manage': "voir la dépense de l'organisation et gérer ses limites",
   // Spec 018.
   'workflows:use': 'créer et lancer ses workflows',
+  // Spec 020.
+  'workflows:administer': 'administrer les workflows',
   'kb:read': 'lire le contenu de la base',
   // Spec 006 (FR-10): mounting a Drive folder needs the same permission as an upload.
   'kb:write': 'modifier les documents et les dossiers Drive de la base',
@@ -222,6 +231,11 @@ const PERMISSION_LABELS: Readonly<
   'agent:manage': 'modifier et partager cet agent',
   'agent:delete': 'supprimer cet agent',
   'agent:assign_owner': 'désigner le propriétaire de cet agent',
+  // Spec 020: the same for one workflow, refused to a person who may only launch it.
+  'workflow:launch': 'lancer ce workflow',
+  'workflow:manage': 'modifier et partager ce workflow',
+  'workflow:delete': 'supprimer ce workflow',
+  'workflow:assign_owner': 'désigner le propriétaire de ce workflow',
 }
 
 const REASON_LABELS: Readonly<Record<string, string>> = {
