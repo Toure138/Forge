@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { BUTTON } from '../agents/styles'
 
 interface Props {
-  /** Copied as it is. */
-  text: string
+  /** Copied as it is. A function if it takes some work: asked only when it is copied. */
+  text: string | (() => string)
   label?: string
   /** Heard after the label, when several texts can be copied: « le code SQL ». */
   subject?: string
@@ -15,7 +15,7 @@ export function CopyButton({ text, label = 'Copier', subject }: Props) {
   const copy = async () => {
     setState('idle')
     try {
-      await navigator.clipboard.writeText(text)
+      await navigator.clipboard.writeText(typeof text === 'string' ? text : text())
       setState('copied')
     } catch {
       // Refused by the browser, or absent (a page without HTTPS).

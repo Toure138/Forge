@@ -1,9 +1,37 @@
+import { HOLDS_TO_THE_WORD } from '../workflows/copyResult'
 import { UNSEEN } from './invisible'
+import { type Inline, plainText } from './readAnswer'
+
+/*
+ * A table as a text for a spreadsheet (FR-16, FR-17): its cells by `cellText`, then the whole.
+ */
 
 /**
- * A table as a text for a spreadsheet (FR-16, FR-17). Each cell holds the text shown on the screen:
- * whoever calls has already taken away the source numbers.
+ * The text of a cell as the screen shows it, without its form nor its source numbers, nor the space
+ * that came before them. A number in brackets in a code is not a source: it stays.
  */
+export function cellText(cell: readonly Inline[]): string {
+  let text = ''
+  /** The space taken away before a number: given back if two words would touch. */
+  let space = ''
+  const add = (nodes: readonly Inline[]) => {
+    for (const node of nodes) {
+      if (node.type === 'source') {
+        const kept = text.trimEnd()
+        space ||= text.slice(kept.length)
+        text = kept
+      } else if ('children' in node) {
+        add(node.children)
+      } else {
+        const part = plainText([node])
+        text += HOLDS_TO_THE_WORD.test(part) ? part : space + part
+        space = ''
+      }
+    }
+  }
+  add(cell)
+  return text.trim()
+}
 
 /** To paste: columns separated by tabs. */
 export function tableAsText(rows: readonly (readonly string[])[]): string {

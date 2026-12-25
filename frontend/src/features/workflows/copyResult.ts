@@ -2,7 +2,7 @@
 const MARKER = /\[(\d+)\]/g
 
 /** What may follow a word without the space that came before a marker. */
-const HOLDS_TO_THE_WORD = /^[\s.,;:!?…)\]}»|*]/
+export const HOLDS_TO_THE_WORD = /^[\s.,;:!?…)\]}»|*]/
 
 /**
  * The text of a result without its source numbers (FR-21), with the space that came before them.

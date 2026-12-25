@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { CitationButton } from '../answer/CitationButton'
 
 /** What makes the markers `[n]` of a text open the citations of the answer. */
 export interface CitationMarkers {
@@ -63,24 +64,7 @@ export function CitedText({
       return piece.opened ? underlined(text, piece, slice) : slice(piece.start, piece.end)
     }
     const { n, start } = piece
-    return (
-      <button
-        key={start}
-        type="button"
-        aria-label={`Ouvrir la citation ${n}`}
-        onClick={(e) => onCite(n, e.currentTarget)}
-        className={`relative mx-0.5 inline-flex h-6.5 min-w-6.5 cursor-pointer items-center justify-center rounded border px-1.5 align-[1px] text-sm leading-none font-semibold ${
-          n === openNumber
-            ? 'border-brand bg-brand text-on-brand'
-            : 'border-edge hover:ring-1 hover:ring-ink'
-        }`}
-      >
-        {/* The brackets stay in the text, for whoever copies the answer. */}
-        <span className="sr-only">[</span>
-        {n}
-        <span className="sr-only">]</span>
-      </button>
-    )
+    return <CitationButton key={start} n={n} opened={n === openNumber} onCite={onCite} />
   })
 }
 

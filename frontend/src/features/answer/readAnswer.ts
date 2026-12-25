@@ -16,7 +16,9 @@ import { type SafeAddress, safeAddress } from './safeAddress'
 /** What a line of an answer is made of: only what the screen knows how to show. */
 export type Inline =
   | { type: 'text'; text: string }
-  | { type: 'strong' | 'emphasis' | 'delete'; children: Inline[] }
+  | { type: 'strong'; children: Inline[] }
+  | { type: 'emphasis'; children: Inline[] }
+  | { type: 'delete'; children: Inline[] }
   | { type: 'code'; text: string }
   /** Its address has passed `safeAddress`. */
   | { type: 'link'; address: SafeAddress; children: Inline[] }
@@ -25,6 +27,8 @@ export type Inline =
   | { type: 'source'; n: number }
   /** As written, with its `$` or its brackets. */
   | { type: 'formula'; text: string }
+  /** What the opened source supports: put by `withOpenedSentence`, never read. */
+  | { type: 'cited'; children: Inline[] }
 
 export interface ListItem {
   /** As written, never counted again. Absent from a bullet list. */
@@ -40,9 +44,19 @@ export type Block =
   | { type: 'list'; ordered: boolean; items: ListItem[] }
   | { type: 'quote'; blocks: Block[] }
   | { type: 'code'; text: string; language: string | undefined }
-  /** A row has at most as many cells as the header. */
-  | { type: 'table'; align: AlignType[]; header: Inline[][]; rows: Inline[][][] }
+  | TableBlock
   | { type: 'separator' }
+
+export interface TableBlock {
+  type: 'table'
+  /** Its place among the tables of the answer, from 1: it names its zone and its file. */
+  number: number
+  /** One per column. */
+  align: AlignType[]
+  header: Inline[][]
+  /** A row has at most as many cells as the header. */
+  rows: Inline[][][]
+}
 
 export interface AnswerBlock {
   block: Block
@@ -148,6 +162,7 @@ const NOT_A_LINK_TEXT = new RegExp(`^[${UNSEEN}\\p{N}[\\]]*$`, 'u')
 
 class Reader {
   private readonly masked: Masked
+  private tables = 0
 
   constructor(masked: Masked) {
     this.masked = masked
@@ -221,7 +236,13 @@ class Reader {
     const align = node.align ?? []
     if (rows.some((row) => row.children.length > align.length)) return undefined
     const cells = (row: TableRow) => row.children.map((cell) => this.inlines(cell.children, 0))
-    const table: Block = { type: 'table', align, header: cells(header), rows: rows.map(cells) }
+    const table: Block = {
+      type: 'table',
+      number: ++this.tables,
+      align,
+      header: cells(header),
+      rows: rows.map(cells),
+    }
     if (last === -1) return [table]
     const below = lines
       .slice(last)
