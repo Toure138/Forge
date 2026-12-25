@@ -1,6 +1,6 @@
 # Tâches de la spec 020 — Partage des workflows
 
-**État** : 24 tâches en 7 phases, écrites le 25 décembre 2026. [Spec](spec.md) · [Plan](plan.md) · [ADR-0016](../../docs/adr/0016-pause-longue-et-budget-mis-de-cote.md)
+**État** : 25 tâches en 7 phases, écrites le 25 décembre 2026. [Spec](spec.md) · [Plan](plan.md) · [ADR-0016](../../docs/adr/0016-pause-longue-et-budget-mis-de-cote.md)
 
 **Règles communes**
 
@@ -29,6 +29,7 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
 | R4 | Sans `CASCADE` depuis `memberships`, une personne qui a reçu un workflow ne pourrait plus partir | Le retrait des partages reçus au départ est fait avec le partage (T010). T016 ajoute « sans propriétaire » et le retour |
 | R5 | Une ligne détachée survit à la suppression jusqu'au passage du worker | Les tests qui attendent « aucune exécution » après une suppression la cherchent après ce passage (T002) |
 | R6 | Attentes changées que le plan ne nommait pas | `test_person_runs.py::test_stopped_run_is_logged_once` (T001) ; `test_migrations.py::test_workflow_run_constraints`, `::test_0013_downgrade_and_upgrade`, `::test_0014_downgrade_and_upgrade` (T001, T008) ; `test_document_access.py::test_queries_of_a_workflow_filter_explicitly` (T008) ; `test_workflow_departures.py::test_leaving_ends_runs_and_keeps_workflows` (T014) ; `test_workflow_rights.py::test_unreadable_bases_and_others_workflows_answer_the_same` (T014) |
+| R7 | Une personne qui a reçu un workflow dont le modèle ne lui est pas permis ne pouvait pas en choisir un autre | Route `GET /workflows/{id}/models`, ajoutée au plan avec l'accord de l'utilisateur du 2026-12-25 (T025) |
 
 ## Phase 1 — Terminer ce que la 018 a laissé
 
@@ -165,7 +166,7 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
   - **Fichiers** — `features/agents/SharingSection.tsx` (commun), `AgentForm.tsx`, `features/workflows/WorkflowEditor.tsx`, `lib/workflows.ts` (phrase commune).
   - **Garde** — retrait sans confirmation.
   - **Dépend de T010. FR-1, FR-2, FR-3, FR-9, FR-14. AC-2, AC-4.**
-- [ ] **T020** `frontend` — Workflows reçus et messages.
+- [x] **T020** `frontend` — Workflows reçus et messages.
   - **Tests** — `AgentsPanel.test.tsx` (« Partagés avec moi » : fiche sans « Modifier » ni « Supprimer », sans propriétaire, aucune base accessible) ; `WorkflowLaunch.test.tsx` (message de FR-8, selon qui le lit) ; `WorkflowRun.test.tsx` (un seul message, au travail et en attente) ; `ApprovalStep.test.tsx` (« Message de l'auteur du workflow »).
   - **Fichiers** — `AgentsPanel.tsx`, `WorkflowRow.tsx`, `WorkflowLaunch.tsx`, `WorkflowRun.tsx`, `useWorkflowRun.ts`, `ApprovalStep.tsx`, `lib/errors.ts`.
   - **Garde** — « Modifier » montré à une personne qui a reçu ; raison du retrait affichée.
@@ -182,11 +183,18 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
   - **Garde** — détail inconnu affiché.
   - **Dépend de T015. En parallèle de T019, T020 et T021. FR-20. AC-19.**
 
+- [ ] **T025** `backend` `frontend` — Choisir un autre modèle pour un workflow reçu (R7).
+  - **Tests** — `partage::test_receiver_chooses_among_their_models` : modèle du workflow non permis à Eve, liste selon **ses** bases, défaut vide et non nommé, puis lancement accepté avec un autre modèle ; aucune base lisible : 409 ; workflow non partagé : 404 ; aucun nom de base ni consigne dans la réponse. `WorkflowLaunch.test.tsx` : la personne choisit un autre modèle et lance, sans lire `GET /workflows/{id}`. `lib/api.test.ts`.
+  - **Fichiers** — `routes/workflows.py`, `api.ts` (`listWorkflowModels`), `useLaunch.ts`, `useUsableModels.ts`.
+  - **Inventaires** — routes, `ROUTES_ADDED_BY_020`, `test_cross_org_ids.py`, matrice.
+  - **Garde** — modèles calculés avec les bases du propriétaire ; modèle non permis nommé.
+  - **Dépend de T018, T020. FR-5, FR-7. AC-5.**
+
 **Fin de phase 6** — commit et push, sans série supplémentaire.
 
 ## Phase 7 — Clôture
 
-- [ ] **T023** `docs` — Documentation. `architecture.md` (routes, permissions, tables, fonctions, fins, journal ; « Limites connues » corrigées), `conventions.md` (exception provisoire retirée), `docs/backend/{base-de-donnees,agents-configures,regles,tests}.md`, `docs/frontend/{structure,regles}.md`, `docs/commandes.md` (ce que termine le worker), spec 018 (fin de l'exception de FR-35), `plan.md` (R1 à R6 et précisions des tâches). **Test** — relecture : chaque route, permission, table, fonction, action et code nouveau y figure. **Dépend de T020, T021, T022. FR-19, FR-21.**
+- [ ] **T023** `docs` — Documentation. `architecture.md` (routes, permissions, tables, fonctions, fins, journal ; « Limites connues » corrigées), `conventions.md` (exception provisoire retirée), `docs/backend/{base-de-donnees,agents-configures,regles,tests}.md`, `docs/frontend/{structure,regles}.md`, `docs/commandes.md` (ce que termine le worker), spec 018 (fin de l'exception de FR-35), `plan.md` (R1 à R6 et précisions des tâches). **Test** — relecture : chaque route, permission, table, fonction, action et code nouveau y figure. **Dépend de T020, T021, T022, T025. FR-19, FR-21.**
 - [ ] **T024** `docs` — Clôture : `.\scripts\check.ps1` complet et vert, `pnpm build`. Parcours dans un navigateur, base jetable, faux modèle et données fictives, à 1440 et 360 px, à la souris puis au clavier : partager, lancer, retirer pendant une attente, gérer, désigner, partir et revenir. Chaque test nommé ici existe, chaque garde est au Journal, chaque critère a son test. **Dépend de T023. AC-1 à AC-21.**
 
 **Fin de phase 7** — `.\scripts\check.ps1` complet (T024), avant `/spec-verify 020`.
@@ -199,7 +207,7 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
 | AC-2 | T006, T010, T019 | AC-13 | T012 |
 | AC-3 | T009, T017, T020 | AC-14 | T006, T014, T015, T021 |
 | AC-4 | T019 | AC-15 | T015 |
-| AC-5 | T011, T020 | AC-16 | T014, T016 |
+| AC-5 | T011, T020, T025 | AC-16 | T014, T016 |
 | AC-6 | T017 | AC-17 | T016 |
 | AC-7 | T011 | AC-18 | T008 |
 | AC-8 | T017 | AC-19 | T018, T022 |
@@ -400,3 +408,11 @@ Notes d'implémentation, attentes changées, gardes vues rouges, avec la date.
 - **Fait** : le journal d'audit affiche la portée, la personne, la raison, l'ancien et le nouveau propriétaire, et la suppression par un administrateur. `run_id` des anciennes suppressions reste affiché. `workflow.ownerless` est prêt pour T016.
 - **Précision** : libellés propres au workflow pour `became_owner` et `access_lost`, ce dernier couvrant aussi un retrait ou une suppression.
 - **Garde vue rouge, puis restaurée** : détail inconnu affiché.
+
+### T020 (2026-12-25)
+
+- **Fait** : les workflows reçus sont dans « Partagés avec moi », sans « Modifier » ni « Supprimer ». La fiche et le lancement reçoivent `owner` (`is_owner`, `owner_name`), lu dans la liste. Nouvelle fin `ended_early` dans `useWorkflowRun` : `run_stopped` non demandé par la personne, ou 404 sur une exécution, avec un seul message. `StepList.tsx` est commun à la fiche et au lancement ; `accessLabel` passe dans `lib/agents.ts`.
+- **Précisions** : « Lancer » disparaît aussi pour le propriétaire qui ne lit aucune base, comme pour un agent. Une validation attend dans « Agents », et non plus « Mes agents ».
+- **Attentes changées** dans `WorkflowRun.test.tsx` : un 404 d'exécution et `run_stopped` donnent le message unique.
+- **Gardes vues rouges, puis restaurées** : « Modifier » montré à une personne qui a reçu (1 test, renforcé après un premier essai resté vert) ; raison du retrait affichée (5).
+- **Manque du plan** : une personne qui a reçu un workflow dont le modèle ne lui est pas permis ne peut pas en choisir un autre. `useLaunch.ts` lit les bases dans `GET /workflows/{id}`, réservé au propriétaire. Traité en T025 (R7).

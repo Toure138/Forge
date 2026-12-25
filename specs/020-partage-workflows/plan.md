@@ -1,6 +1,6 @@
 # Plan technique de la spec 020 — Partage des workflows
 
-**État** : validé par l'utilisateur le 2026-12-25. [Spec 020](spec.md) · [Revue de la 018](../018-premiers-workflows/review.md) · amendement accepté de l'[ADR-0016](../../docs/adr/0016-pause-longue-et-budget-mis-de-cote.md)
+**État** : validé par l'utilisateur le 2026-12-25, complété le même jour avec son accord (lecture des modèles, R7). [Spec 020](spec.md) · [Revue de la 018](../018-premiers-workflows/review.md) · amendement accepté de l'[ADR-0016](../../docs/adr/0016-pause-longue-et-budget-mis-de-cote.md)
 
 ## Résumé de l'approche
 
@@ -104,13 +104,18 @@ Permission nouvelle, **`workflows:administer`** (Propriétaire, Admin). `workflo
 | GET, PUT | `/workflows/{id}` | `workflow:manage` | inchangé → `WorkflowDetail` | |
 | DELETE | `/workflows/{id}` | `workflow:delete` | → 204 | |
 | GET | `/workflows/{id}/launch` | `workflow:launch` | inchangé | 409 `no_readable_knowledge_base` |
+| GET | `/workflows/{id}/models` | `workflow:launch` | → `UsableModels`, comme `/configured-agents/{id}/models` | 409 `no_readable_knowledge_base` |
 | POST | `/workflows/{id}/runs` | `workflow:launch` | inchangé | inchangées |
 | PUT | `/workflows/{id}/sharing` | `workflow:manage` | `{shared_with_organization}` → 204 | |
 | POST | `/workflows/{id}/shares` | `workflow:manage` | `{email}` → 201, personne | 422 `person_not_eligible`, 409 `workflow_already_shared` |
 | DELETE | `/workflows/{id}/shares/{user_id}` | `workflow:manage` | → 204 | 404 `share_not_found` |
 | PUT | `/workflows/{id}/owner` | `workflow:assign_owner` | `{user_id}` → `WorkflowAdminItem` | 422 `person_not_eligible` |
 
-`/administration` se déclare avant `/{id}`. Les routes de `/workflow-runs` ne changent pas. Aucune réponse de partage, de retrait, de suppression ou de désignation ne parle d'exécutions.
+`/administration` se déclare avant `/{id}`. Les routes de `/workflow-runs` ne changent pas.
+
+`/models` donne les modèles que **la personne qui demande** peut choisir pour lancer, selon les bases qu'elle lit maintenant et avec un prix connu. `default_model_id` est vide si le modèle du workflow ne lui est pas permis : il ne lui est pas nommé. Le lancement décide de nouveau. Sans cette lecture, une personne qui a reçu un workflow dont le modèle ne lui est pas permis ne pourrait pas en choisir un autre (FR-7) : l'écran lisait les bases dans `GET /workflows/{id}`, réservé au propriétaire.
+
+ Aucune réponse de partage, de retrait, de suppression ou de désignation ne parle d'exécutions.
 
 ### Trois lecteurs, trois schémas
 
