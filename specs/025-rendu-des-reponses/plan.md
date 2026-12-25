@@ -65,7 +65,7 @@ N/A : mêmes graphes, mêmes outils, mêmes prompts, aucun appel de plus. Les em
 
 ### P2. Le masque : ce que le Markdown ne doit pas lire
 
-Avant micromark, certaines parties du texte sont remplacées par **autant** de caractères d'un signe privé absent du texte. Les positions restent justes.
+Avant micromark, certaines parties du texte sont remplacées par **autant** de caractères d'un signe absent du texte, écrit ou codé (`&#x28ff;`) : une case braille. (Précisé pendant T006 : Markdown prend un signe privé pour une lettre, et `_mot_[1]` perdrait son italique.) Les positions restent justes.
 
 | Partie masquée | Affichée ensuite |
 |---|---|

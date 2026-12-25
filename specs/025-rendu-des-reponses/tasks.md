@@ -41,7 +41,7 @@
   - **Tests** — `readAnswer.test.ts` : « lit chaque forme de FR-3 » ; « balises, définitions et retraits restent du texte » ; « textes hostiles : lecture bornée, sinon texte brut » (cas de `RichText.test.tsx`, plus `>`, `*`, `_`, `|` et `[` répétés).
   - **Fichiers** — `package.json`, `pnpm-lock.yaml` (les 13 paquets du plan) ; `readAnswer.ts`. Limites de taille et de profondeur notées au Journal.
   - **Dépend de l'accord sur le plan. FR-3, FR-5. AC-3, AC-21.**
-- [ ] **T006** `frontend` — Les zones et le masque, côté interface.
+- [x] **T006** `frontend` — Les zones et le masque, côté interface.
   - **Tests** — `zones.test.ts` « mêmes cas que le serveur » ; `mask.test.ts` : « longueur et positions gardées » ; « `[**1**]` et `&#91;1]` ne deviennent jamais un numéro » ; « désaccord avec micromark : aucun numéro » ; « `2**3 et 2**4` reste tel quel ».
   - **Fichiers** — `zones.ts`, `mask.ts`.
   - **Garde** — numéros cherchés dans le texte décodé au lieu du texte source.
@@ -180,7 +180,7 @@
 - **Garde** : espaces de tête non ignorés avant `=` → 6 tests rouges ; restauré, empreinte `df17fcaa28eb`.
 - **Choix** : une apostrophe placée tout au début neutralise la case. Dans un CSV ouvert par un tableur, elle peut se voir. Un tiret seul (« aucun ») et un nombre signé, avec `%` ou une monnaie au plus, restent tels quels.
 - **Pour T014** : les cases arrivent **sans** numéros de source. Le cas `12 % [1]` de l'AC-10 se prouve donc dans `TableBlock.test.tsx`, car un `prix[1]` dans un code doit rester.
-- **Limite** : la protection vaut pour un tableur qui lit le point-virgule (H5). Un tableur réglé en anglais coupe aussi aux virgules à l'ouverture directe : une case `a,=1+1` pourrait y donner une formule.
+- **Limite** : la protection vaut pour un tableur qui lit le point-virgule (H5). Un tableur réglé en anglais coupe aussi aux virgules à l'ouverture directe : une case `a,=1+1` pourrait y donner une formule. **À écrire dans la documentation en T024**, avec le conseil de choisir le point-virgule à l'import.
 
 ### T010 — Le bloc de code, sans couleur (2026-12-25)
 
@@ -263,3 +263,14 @@
 - **Tests** : rouge (fichier absent), puis 6 verts. Lint et typecheck verts.
 - **Gardes** : `noreferrer` retiré → 1 rouge, empreinte `e226f2e6933a` ; `<a>` à la place du bouton dans la réponse → 6 rouges, empreinte `900e24012a51`. Les deux restaurés.
 - **Choix** : la fenêtre est attachée à la page, hors de la réponse, car un paragraphe ne peut pas la contenir. Une adresse très longue défile dans sa zone : elle ne cache ni les avertissements ni les boutons. « Copier l'adresse » laisse la fenêtre ouverte. Un clic à côté ne fait rien.
+
+### T006 — Les zones et le masque, côté interface (2026-12-25)
+
+- **Fichiers** : `zones.ts`, `mask.ts` et leurs tests ; `readAnswer.ts` prend les numéros vérifiés et rend les sources et les formules à leur place dans l'arbre. `zones.cases.json` n'a pas changé.
+- **Tests** : rouges (fichiers absents), puis `zones.test.ts` 2 verts (tous les cas communs du premier coup), `mask.test.ts` 22, `readAnswer.test.ts` 36. Lint et typecheck verts.
+- **Garde** : numéros cherchés dans le texte décodé → 9 rouges ; restauré, empreinte `b0181068dacb`.
+- **Écart avec P2, le signe du masque** : une case de l'alphabet braille, pas un signe privé. Markdown traite un signe privé comme une lettre : `_mot_[1]` ne serait plus en italique. Le braille compte comme un signe, comme `[` et `$`.
+- **Piège trouvé** : ce signe écrit avec son code (`&#x28ff;`) redevient le signe après décodage, et aurait pu prendre la place d'une source. Un signe ainsi écrit dans le texte n'est donc jamais choisi (test).
+- **Liens** : une source ou une formule dans un lien, ou collée à une adresse (`https://a.example/[1]`), laisse le lien entier en texte ; la source reste un bouton. `[9](https://…)`, même non vérifié, n'est jamais un lien.
+- **`[01]`** reste du texte : le serveur n'écrit jamais ce numéro.
+- **Essai de plus, non gardé** : 30 000 textes tirés au hasard ; aucune erreur, aucun mot perdu, jamais plus de sources que de numéros vérifiés hors zone.
