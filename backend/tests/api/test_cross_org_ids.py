@@ -135,3 +135,59 @@ def test_drive_ids_of_another_org_look_nonexistent(
     ]
     assert (world.audit(world.acme), world.audit(world.globex)) == audits
     assert fake_drive.requests == []
+
+
+# --- spec 020 ---
+
+# operation → (method, path after the workflow, body)
+SHARING_OPERATIONS: dict[str, tuple[str, str, Any]] = {
+    "partager_avec_tous": ("PUT", "/sharing", {"shared_with_organization": True}),
+    "partager": ("POST", "/shares", {"email": "bob@acme.example"}),
+    "retirer": ("DELETE", "/shares/{user_id}", None),
+    "supprimer": ("DELETE", "", None),
+    "designer": ("PUT", "/owner", None),  # the body names the person
+    "modeles": ("GET", "/models", None),
+}
+
+
+@pytest.mark.parametrize("operation", list(SHARING_OPERATIONS))
+def test_workflows_of_another_org_look_nonexistent(kb_world: World, operation: str) -> None:
+    """Spec 020 (FR-6): Alice, Owner of Acme, aims at a workflow of Globex shared with all of it:
+    the answer of a random identifier. On a workflow of her own, someone of Globex answers as
+    someone who does not exist. Nothing changes nor is audited, on either side."""
+    world = kb_world
+    world.add_member(world.globex, world.eve, "member")
+    theirs = world.workflow(
+        world.gina, [world.ventes], shared_with=[world.eve], shared_with_organization=True
+    )
+    hers = world.workflow(world.alice, [world.contrats])
+    method, suffix, sent = SHARING_OPERATIONS[operation]
+    alice = world.client_as(world.alice, world.acme)
+
+    def state() -> list[Any]:
+        rows = [world.workflow_row(workflow) for workflow in (theirs, hers)]
+        return [*rows, world.audit(world.acme), world.audit(world.globex)]
+
+    def call(
+        workflow: uuid.UUID, user_id: uuid.UUID = world.eve.id, sent: Any = sent
+    ) -> httpx.Response:
+        path = f"/api/workflows/{workflow}{suffix.format(user_id=user_id)}"
+        if operation == "designer":
+            sent = {"user_id": str(user_id)}
+        return alice.request(method, path, json=sent)
+
+    before = state()
+    foreign = call(theirs.id)
+    assert (foreign.status_code, foreign.json()) == (404, NOT_FOUND)
+    assert snapshot(foreign) == snapshot(call(uuid.uuid4()))
+    if operation in ("retirer", "designer"):
+        answers = [call(hers.id, user_id) for user_id in (world.gina.id, uuid.uuid4())]
+    elif operation == "partager":
+        people = (world.gina.email, "personne@inconnu.example")
+        answers = [call(hers.id, sent={"email": email}) for email in people]
+    else:
+        answers = []
+    refusals = {"retirer": [404] * 2, "partager": [422] * 2, "designer": [422] * 2}
+    assert [a.status_code for a in answers] == refusals.get(operation, [])
+    assert len({repr(snapshot(answer)) for answer in answers}) <= 1
+    assert state() == before

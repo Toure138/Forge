@@ -76,6 +76,12 @@ AuditAction = Literal[
     "workflow.updated",
     "workflow.deleted",
     "workflow.run",
+    # spec 020 (FR-20, plan « Journal »): scopes, identifiers and closed values
+    "workflow.shared",
+    "workflow.unshared",
+    "workflow.owner_changed",
+    "workflow.admin_access",
+    "workflow.ownerless",
 ]
 # Mirror the CHECK constraints of `audit_events` (last changed by migration 0013,
 # `app/db/tables.py`).

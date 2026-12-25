@@ -18,14 +18,13 @@ from typing import Annotated, get_args
 from fastapi import APIRouter
 
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
+from app.api.usable_models import catalog_model
 from app.core.authz import OrgContext, require
 from app.core.config import Settings
-from app.core.llm import Catalog, ModelEntry, model_status
+from app.core.llm import Catalog
 from app.core.llm.catalog import Provider, provider_configured
 from app.db.context import RequestDbDep
 from app.schemas.models import (
-    CatalogModel,
-    ModelCost,
     OrganizationModel,
     OrganizationModels,
     OrganizationModelsUpdate,
@@ -35,29 +34,6 @@ from app.services import model_gateway
 from app.services.model_gateway import ModelRules
 
 router = APIRouter(tags=["models"])
-
-
-def catalog_model(entry: ModelEntry, settings: Settings) -> CatalogModel:
-    """The contract view of a catalog entry, with its status (computed, no network: FR-4)."""
-    cost = entry.cost
-    return CatalogModel(
-        id=entry.id,
-        provider=entry.provider,
-        display_name=entry.display_name,
-        description=entry.description,
-        capabilities=sorted(entry.capabilities),
-        context_window=entry.context_window,
-        pricing=entry.pricing,
-        # The published price; the higher one of a long prompt only serves to count (spec 013).
-        cost=None
-        if cost is None
-        else ModelCost(
-            input_usd_per_mtok=cost.input_usd_per_mtok,
-            output_usd_per_mtok=cost.output_usd_per_mtok,
-        ),
-        data_destination=entry.data_destination,
-        status=model_status(entry, settings),
-    )
 
 
 def organization_models(

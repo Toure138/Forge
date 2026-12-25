@@ -12,7 +12,9 @@ export function NoOrganizationScreen({
 }) {
   return (
     <div className="mx-auto max-w-2xl space-y-8 p-6">
-      <h1 className="text-2xl font-bold">Vous n'êtes membre d'aucune organisation</h1>
+      <h1 tabIndex={-1} className="text-2xl font-bold outline-none">
+        Vous n'êtes membre d'aucune organisation
+      </h1>
       <p className="text-slate-600">
         Acceptez une invitation qu'on vous a adressée, ou créez votre propre organisation.
       </p>

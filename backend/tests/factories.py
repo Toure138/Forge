@@ -70,8 +70,8 @@ Spec 009: `world.agent(owner, kbs, shared_with=…, shared_with_organization=…
 agent, whatever the rights of its owner; `world.agent_row(agent)` reads it back.
 
 Spec 018: `world.workflow(owner, kbs, steps=…)` writes a workflow of `owner`, the comparison of
-the spec by default, whatever their rights; `world.workflow_row(workflow)` reads it back, as its
-owner: Postgres shows it to nobody else.
+the spec by default, whatever their rights; `world.workflow_row(workflow)` reads it back. Spec
+020: `shared_with=…` and `shared_with_organization=…`, as for an agent.
 """
 
 import asyncio
@@ -866,39 +866,58 @@ class World:
         description: str = "",
         default_model_id: str | None = None,
         steps: Sequence[Mapping[str, Any]] = WORKFLOW_STEPS,
+        shared_with: Sequence[Person] = (),
+        shared_with_organization: bool = False,
         org: uuid.UUID | None = None,
     ) -> Workflow:
-        """A workflow of `owner` plugged into `kbs`, as `forge_app` under their context (`org`, by
-        default that of its bases), in one transaction. Nothing is checked nor audited."""
+        """A workflow of `owner` plugged into `kbs`, shared by name with `shared_with`, as
+        `forge_app` under the organization's context (`org`, by default that of its bases), in one
+        transaction. Nothing is checked nor audited."""
         org = org or kbs[0].organization_id
         workflow = Workflow(uuid.uuid4(), org, owner, name)
-        whose = {"organization_id": org, "owner_user_id": owner.id, "created_at": self.now}
         row = {
             "id": workflow.id,
+            "organization_id": org,
+            "owner_user_id": owner.id,
             "name": name,
             "description": description,
             "default_model_id": default_model_id,
             "steps": Jsonb(list(steps)),
+            "shared_with_organization": shared_with_organization,
+            "revision": uuid.uuid4(),
+            "created_at": self.now,
             "updated_at": self.now,
         }
+        link = {"organization_id": org, "workflow_id": workflow.id, "created_at": self.now}
         with _transaction(self.conn):
-            set_context(self.conn, org=org, user=owner.id)
-            insert(self.conn, "workflows", whose | row)
+            set_context(self.conn, org=org)
+            insert(self.conn, "workflows", row)
             for kb in kbs:
-                plug = {"workflow_id": workflow.id, "knowledge_base_id": kb.id}
-                insert(self.conn, "workflow_knowledge_bases", whose | plug)
+                insert(self.conn, "workflow_knowledge_bases", link | {"knowledge_base_id": kb.id})
+            for person in shared_with:
+                insert(self.conn, "workflow_shares", link | {"user_id": person.id})
         return workflow
 
     def workflow_row(self, workflow: Workflow) -> dict[str, Any] | None:
-        """The row of `workflow`, with its bases (`bases`: a set of ids); None once deleted."""
-        with _transaction(self.conn), self.conn.cursor(row_factory=dict_row) as cursor:
-            set_context(self.conn, org=workflow.organization_id, user=workflow.owner.id)
-            row = cursor.execute("SELECT * FROM workflows WHERE id = %s", (workflow.id,)).fetchone()
-            plugged = cursor.execute(
-                "SELECT knowledge_base_id FROM workflow_knowledge_bases WHERE workflow_id = %s",
-                (workflow.id,),
-            ).fetchall()
-        return None if row is None else row | {"bases": {p["knowledge_base_id"] for p in plugged}}
+        """The row of `workflow`, with its bases and the people it is shared with by name (`bases`,
+        `shares`: sets of ids); None once deleted."""
+        org = workflow.organization_id
+        rows = self.query(org, "SELECT * FROM workflows WHERE id = %s", workflow.id)
+        if not rows:
+            return None
+        links = {
+            "bases": ("workflow_knowledge_bases", "knowledge_base_id"),
+            "shares": ("workflow_shares", "user_id"),
+        }
+        return rows[0] | {
+            key: {
+                row[column]
+                for row in self.query(
+                    org, f"SELECT {column} FROM {table} WHERE workflow_id = %s", workflow.id
+                )
+            }
+            for key, (table, column) in links.items()
+        }
 
     def document(
         self,

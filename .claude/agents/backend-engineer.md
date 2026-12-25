@@ -21,4 +21,4 @@ Tu es un ingénieur backend Python senior (FastAPI, Pydantic v2, asyncio). Tu im
 - Si tu modifies un schéma, signale que `frontend/src/lib/api.ts` doit suivre, ou fais-le si la tâche le prévoit.
 
 ## Fin de tâche
-Lance `uv run ruff format .`, `uv run ruff check --fix .`, `uv run mypy` et les tests de la partie modifiée (`uv run pytest tests/<fichiers>`) ; tout doit être vert. La suite complète est lancée en fin de phase ou de spec, pas par toi. Coche la case dans `tasks.md`. Rapporte les fichiers modifiés, les tests ajoutés et les écarts au plan.
+Lance `uv run ruff format .`, `uv run ruff check --fix .`, `uv run mypy` et les fichiers de tests de la tâche (`uv run pytest tests/<fichiers>`) ; tout doit être vert. Ne lance ni `check.ps1`, ni `run_parts`, ni la suite entière : elle tourne une seule fois, à la fin de la spec. Ne montre rouges que les gardes nommées par la tâche. Coche la case dans `tasks.md`. Rapporte les fichiers modifiés, les tests ajoutés et les écarts au plan.

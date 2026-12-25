@@ -40,3 +40,21 @@ Or chaque ligne privée n'est visible que par sa personne (RLS), et une réserva
 - La promesse d'une heure dépend du worker. S'il est arrêté, l'accord est quand même refusé après 24 heures ; le reste attend son redémarrage ou le retour de la personne.
 - Un arrêt du serveur **pendant** une étape laisse toute la réserve en cours comptée, comme dans la 013.
 - Aucune reprise d'une étape interrompue n'est possible, puisque rien n'en est gardé.
+
+## Amendement du 2026-12-25 — accepté
+
+**Statut** : accepté par l'utilisateur le 2026-12-25, avec le [plan de la spec 020](../../specs/020-partage-workflows/plan.md) (FR-12, FR-21). Il complète les points 3 à 5 de la décision.
+
+1. **Le worker termine aussi les exécutions coupées** par un arrêt du serveur, 10 minutes après la fin du délai de leur étape. Leur réserve reste comptée. Une exécution arrêtée garde ce délai jusqu'à ce que sa fin soit écrite.
+2. **Une troisième fonction de `forge_expiry`**, `app_end_workflow_runs`, exécutable par `forge_app` seul et limitée à l'organisation active. Elle termine les exécutions des personnes qui perdent l'accès à un workflow, ou de toutes s'il est supprimé. Elle ne rend que ce qu'exige le journal.
+3. **Une suppression détache les exécutions au travail** au lieu de les effacer avec le workflow. Le worker les efface une fois leur fin écrite.
+4. **Droits de `forge_expiry`** : il lit en plus le délai, la fin, la raison et le workflow supprimé, modifie le lien vers le workflow, et peut supprimer des exécutions. Il ne lit toujours ni étapes, ni réponses, ni texte en attente.
+5. **Ordre des verrous** : les partages s'ajoutent entre le workflow et les exécutions.
+
+La liste blanche passe de neuf à dix fonctions. Aucun rôle Postgres de plus.
+
+| Option écartée | Raison |
+|---|---|
+| Ouvrir les exécutions au propriétaire du workflow par une politique RLS | Il pourrait les lire |
+| Laisser le worker terminer aussi les attentes après un retrait | Le texte et le budget resteraient jusqu'au passage suivant, ou plus si le worker est arrêté |
+| Écrire la fin au moment de la suppression | Le coût serait faux chaque fois que le flux est vivant |

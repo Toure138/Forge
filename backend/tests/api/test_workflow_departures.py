@@ -1,5 +1,6 @@
 """Leaving an organization, or losing `workflows:use`, ends the runs of the person and keeps their
-workflows (spec 018, T017; FR-8, AC-4; plan « Qui termine quoi », « Verrous »).
+workflows (spec 018, T017; FR-8, AC-4; plan « Qui termine quoi », « Verrous »), which go on without
+them for whoever received them, until they come back (spec 020, FR-17, FR-18; AC-16, AC-17).
 
 Eve, a Member of Acme, reads « Contrats »; Alice is the only Owner of Acme, Bob an Admin.
 """
@@ -16,16 +17,16 @@ from sqlalchemy.exc import OperationalError
 from app.db.context import organization_transaction
 from app.services import person_runs, spending, workflow_runs
 from tests.agents.test_workflow_graph import writer
-from tests.api.analyst import GEMINI, data_of
+from tests.api.analyst import GEMINI, data_of, events_of
 from tests.api.spending import COST, USAGE, unavailable_account
 from tests.api.test_analyst_runs import Blocked
 from tests.api.test_rag_confidentiality import add_kb_member
-from tests.api.test_workflow_approval import CLOSED, approve, paused, refused
-from tests.api.test_workflows import WORKFLOWS
+from tests.api.test_workflow_approval import ANSWERS, CLOSED, approve, paused, refused
+from tests.api.test_workflows import WORKFLOWS, body
 from tests.api.workflow import RUNS, Office, careful, entry, usage
 from tests.conftest import create_test_engine
 from tests.db.test_db_roles import add_run, run_state, used_by
-from tests.factories import World
+from tests.factories import Person, World
 from tests.fakes.catalog import TEST_CATALOG
 from tests.fakes.models import FakeModels
 from tests.services.test_drive_access import principal_of
@@ -36,11 +37,12 @@ MEMBERS = "/api/organization/members"
 WAYS = ["leave", "remove", "guest"]
 
 
-def depart(world: World, way: str) -> httpx.Response:
-    """Eve leaves Acme, or Alice removes her, or makes her a Guest."""
+def depart(world: World, way: str, person: Person | None = None) -> httpx.Response:
+    """The person (Eve) leaves Acme, or Alice removes them, or makes them a Guest."""
+    person = person or world.eve
     if way == "leave":
-        return world.client_as(world.eve, world.acme).post("/api/organization/leave")
-    alice, path = world.client_as(world.alice, world.acme), f"{MEMBERS}/{world.eve.id}"
+        return world.client_as(person, world.acme).post("/api/organization/leave")
+    alice, path = world.client_as(world.alice, world.acme), f"{MEMBERS}/{person.id}"
     return alice.delete(path) if way == "remove" else alice.patch(path, json={"role": "guest"})
 
 
@@ -49,8 +51,9 @@ async def test_leaving_ends_runs_and_keeps_workflows(kb_world: World, way: str) 
     """AC-4 (FR-8, FR-19, FR-35): one run waits, another is at work. The first ends with the
     departure: its text is erased, its budget given back, one entry, whose author is the one who
     acted. The second is stopped at once, makes no other call, and gives the rest back itself.
-    The workflows stay, out of reach of Eve and of the administrators; back, Eve finds them again:
-    nothing goes on, and nothing can be launched without a base."""
+    The workflows stay, out of reach of Eve; the administrators may delete them (spec 020, FR-15),
+    never read, change nor launch them. Back, Eve finds them again: nothing goes on, and nothing
+    can be launched without a base."""
     world, office = kb_world, Office(kb_world)
     world.indexed_document(world.contrats, ["contrat Acme : préavis"], name="Acme.pdf")
     letter, news = office.workflow(LETTER), office.workflow(NEWS)
@@ -89,7 +92,10 @@ async def test_leaving_ends_runs_and_keeps_workflows(kb_world: World, way: str) 
         path = f"{WORKFLOWS}/{workflow.id}"
         assert office.client().get(path).status_code in (403, 404)
         for administrator in (world.alice, world.bob):
-            assert world.client_as(administrator, world.acme).get(path).status_code == 404
+            client = world.client_as(administrator, world.acme)
+            assert client.get(path).status_code == 404
+            assert client.put(path, json=body(world.contrats)).status_code == 404
+            assert client.get(f"{path}/launch").status_code == 404
 
     if way == "guest":
         alice = world.client_as(world.alice, world.acme)
@@ -103,6 +109,114 @@ async def test_leaving_ends_runs_and_keeps_workflows(kb_world: World, way: str) 
     assert refused(approve(eve, shown)) == CLOSED
     launch = eve.get(f"{WORKFLOWS}/{letter.id}/launch")
     assert refused(launch) == (409, "no_readable_knowledge_base")
+
+
+def workflow_entries(world: World) -> list[tuple[Any, ...]]:
+    """(author, action, workflow, details), but for the runs."""
+    return [
+        (e["actor_user_id"], e["action"], e["target_id"], e["details"])
+        for e in world.audit(world.acme)
+        if e["target_type"] == "workflow" and e["action"] != "workflow.run"
+    ]
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_received_workflow_survives_its_owner(kb_world: World, way: str) -> None:
+    """AC-16 (FR-17, FR-20): Carole leaves Acme, is removed or becomes a Guest while a run of Eve on
+    her workflow waits. Eve approves it, then launches again; the workflow has no owner any more,
+    nobody reads nor changes it. So for the private one, that only the administrators see. No
+    workflow is modified. Carole reaches neither hers nor the one she had received. One
+    `workflow.ownerless` each, and no other when a Guest leaves for good."""
+    world, eves = kb_world, Office(kb_world)
+    world.indexed_document(world.contrats, ["contrat Acme : préavis"], name="Acme.pdf")
+    letter = world.workflow(
+        world.carole, [world.contrats], name="Lettre", steps=LETTER, shared_with=[world.eve]
+    )
+    private = world.workflow(world.carole, [world.contrats], name="Notes")
+    received = world.workflow(
+        world.eve, [world.contrats], name="Suivi", shared_with=[world.carole, world.bob]
+    )
+    hers = [world.workflow_row(workflow) for workflow in (letter, private)]
+    given = world.workflow_row(received)
+    assert given is not None
+    eve = eves.client(careful())
+    shown = paused(eves, eve, letter)
+
+    assert depart(world, way, world.carole).is_success
+
+    assert [world.workflow_row(workflow) for workflow in (letter, private)] == hers
+    assert world.workflow_row(received) == given | {"shares": {world.bob.id}}
+    assert (eves.run()["status"], eves.journal()) == ("waiting", [])
+    author = world.carole.id if way == "leave" else world.alice.id
+    who = {"user_id": str(world.carole.id)}
+    reason = "role_changed" if way == "guest" else "left_organization"
+    lost = {"scope": "person", "reason": reason} | who
+    left = [(author, "workflow.unshared", str(received.id), lost)] + [
+        (author, "workflow.ownerless", workflow_id, who)
+        for workflow_id in sorted(str(workflow.id) for workflow in (letter, private))
+    ]
+    assert workflow_entries(world) == left
+
+    assert events_of(approve(eve, shown))[-2][0] == "final"
+    (listed,) = [w for w in eve.get(WORKFLOWS).json() if w["id"] == str(letter.id)]
+    assert (listed["is_owner"], listed["owner_name"]) == (False, None)
+    assert events_of(eves.launch(eve, letter, ANSWERS))[-2][0] == "approval"
+    carole = world.client_as(world.carole, world.acme)
+    for workflow in (letter, private, received):
+        path = f"{WORKFLOWS}/{workflow.id}"
+        assert {carole.get(path + end).status_code for end in ("", "/launch")} <= {403, 404}
+    bob, sent = world.client_as(world.bob, world.acme), body(world.contrats)
+    for workflow in (letter, private):
+        path = f"{WORKFLOWS}/{workflow.id}"
+        for person in (world.alice, world.bob, world.eve):
+            client = world.client_as(person, world.acme)
+            answers = [client.get(path), client.put(path, json=sent)]
+            code = 403 if (person, workflow) == (world.eve, letter) else 404
+            assert [answer.status_code for answer in answers] == [code] * 2
+    owners = {w["name"]: w["owner"] for w in bob.get(f"{WORKFLOWS}/administration").json()}
+    present = {"user_id": str(world.eve.id), "name": world.eve.name}
+    assert owners == {"Lettre": None, "Notes": None, "Suivi": present}
+    if way == "guest":
+        before = workflow_entries(world)
+        assert depart(world, "remove", world.carole).is_success
+        assert [e for e in workflow_entries(world) if e not in before] == []
+        assert len(workflow_entries(world)) == len(before)
+
+
+@pytest.mark.parametrize("way", ["remove", "guest"])
+def test_return_gives_back_what_nobody_took(kb_world: World, way: str) -> None:
+    """AC-17 (FR-18): Carole left two workflows; Bob gives the first one to Eve. Back as a Member,
+    she finds the second one again, with its shares, not the first. Neither the workflow she had
+    received nor any right on the bases comes back."""
+    world = kb_world
+    first, second = (
+        world.workflow(world.carole, [world.contrats], name=name, shared_with=[world.eve])
+        for name in ("Premier", "Second")
+    )
+    received = world.workflow(world.eve, [world.contrats], name="Suivi", shared_with=[world.carole])
+    saved = world.workflow_row(second)
+    bob = world.client_as(world.bob, world.acme)
+    assert depart(world, way, world.carole).is_success
+    given = bob.put(f"{WORKFLOWS}/{first.id}/owner", json={"user_id": str(world.eve.id)})
+    assert given.status_code == 200
+
+    if way == "guest":
+        alice = world.client_as(world.alice, world.acme)
+        back = alice.patch(f"{MEMBERS}/{world.carole.id}", json={"role": "member"})
+        assert back.status_code == 200
+    else:
+        world.add_member(world.acme, world.carole, "member")
+    carole = world.client_as(world.carole, world.acme)
+    (listed,) = carole.get(WORKFLOWS).json()
+    assert (listed["id"], listed["is_owner"], listed["scope"]) == (str(second.id), True, "people")
+    assert (listed["readable_knowledge_bases"], listed["total_knowledge_bases"]) == (0, 1)
+    detail = carole.get(f"{WORKFLOWS}/{second.id}").json()
+    assert [share["user_id"] for share in detail["shares"]] == [str(world.eve.id)]
+    assert detail["knowledge_bases"] == [{"id": str(world.contrats.id), "name": None}]
+    assert world.workflow_row(second) == saved
+    for workflow in (first, received):
+        for end in ("", "/launch"):
+            assert carole.get(f"{WORKFLOWS}/{workflow.id}{end}").status_code == 404
 
 
 def test_refused_departure_ends_nothing(kb_world: World) -> None:

@@ -21,7 +21,13 @@ from app.agents.workflow import graph as workflow_graph
 from app.agents.workflow import prompts
 from app.agents.workflow.context import Found
 from app.agents.workflow.search import find
-from app.core.authz import OrgContext, Role, permissions_for
+from app.core.authz import (
+    OrgContext,
+    Role,
+    WorkflowAction,
+    WorkflowContext,
+    permissions_for,
+)
 from app.schemas.workflows import ApprovalRequest, WorkflowInput
 from app.services import workflow_runs, workflows
 from tests.agents.bench import sent as told_to_model
@@ -36,7 +42,7 @@ from tests.api.test_workflows import LAUNCH, WORKFLOWS, body, entries, names_of
 from tests.api.workflow import RUNS, Office, careful
 from tests.conftest import create_test_engine, settings_for_tests
 from tests.db.conftest import insert, org_row, set_context
-from tests.factories import WORKFLOW_STEPS, SeededFile, Workflow, World
+from tests.factories import WORKFLOW_STEPS, Person, SeededFile, Workflow, World
 from tests.fakes.catalog import TEST_CATALOG
 from tests.fakes.drive import FakeDrive
 from tests.fakes.models import FakeModels
@@ -58,8 +64,9 @@ NOT_FOUND = {"code": "not_found", "message": "Not found."}
 def test_unreadable_bases_and_others_workflows_answer_the_same(kb_world: World) -> None:
     """AC-3 (FR-2, FR-6). Eve plugs « RH », a base of Globex or one that does not exist: one same
     answer, and nothing is plugged. Alice (Owner), Bob (Admin), Carole (Member, Owner of the very
-    base) and Gina (Globex) see, change, delete or launch the workflow of Eve, and so does Eve from
-    another organization: the answer of a workflow that does not exist, and nothing changes."""
+    base) and Gina (Globex) see, change or launch the workflow of Eve, and so does Eve from another
+    organization: the answer of a workflow that does not exist, and nothing changes. The same for a
+    deletion, except by Alice and Bob, who may (spec 020, FR-15)."""
     world = kb_world
     world.add_member(world.globex, world.eve, "member")
     workflow = world.workflow(world.eve, [world.contrats])
@@ -93,8 +100,11 @@ def test_unreadable_bases_and_others_workflows_answer_the_same(kb_world: World) 
             ("PUT", "", body(world.contrats, steps=[])),
             ("DELETE", "", None),
             ("GET", "/launch", None),
+            ("GET", "/models", None),
             ("POST", "/runs", LAUNCH),
         ):
+            if method == "DELETE" and person in (world.alice, world.bob):
+                continue  # `test_workflow_administration.py`
             theirs = client.request(method, path + end, json=sent)
             missing = client.request(method, f"{WORKFLOWS}/{uuid.uuid4()}{end}", json=sent)
             assert (theirs.status_code, theirs.json()) == (404, NOT_FOUND), (person.key, end)
@@ -115,30 +125,46 @@ async def desk(kb_world: World) -> AsyncIterator[Desk]:
 
 
 async def test_every_query_names_the_person(desk: Desk) -> None:
-    """FR-6, constitution X: Postgres would show Eve's rows (her context is set), but the queries
-    ask for Alice, Owner of the organization: nothing is found, nothing changes. RLS is a second
-    barrier, never the only one."""
+    """FR-6, constitution X. Since spec 020 Postgres shows the workflows of the organization to all
+    of its members: `workflow_actions` decides who may do what, and every query names the
+    organization. Alice, Owner of the organization, finds nothing of Eve's private workflow; nor
+    does Eve herself, asking for Globex while Postgres shows her the rows of Acme. Nothing
+    changes. RLS is a second barrier, never the only one."""
     world = desk.world
     workflow = world.workflow(world.eve, [world.contrats])
     saved = world.workflow_row(workflow)
-    ctx = OrgContext(
-        principal_of(world.alice), world.acme, "Acme", Role.OWNER, permissions_for(Role.OWNER)
-    )
+
+    def context(person: Person, organization_id: uuid.UUID) -> OrgContext:
+        role = Role.OWNER
+        return OrgContext(principal_of(person), organization_id, "?", role, permissions_for(role))
+
     new = WorkflowInput.model_validate(body(world.contrats))
-    checks: dict[str, Any] = {
-        "catalog": TEST_CATALOG,
-        "settings": settings_for_tests(),
-        "now": world.now,
-    }
+    logged: dict[str, Any] = {"catalog": TEST_CATALOG, "now": world.now}
+    checks = logged | {"settings": settings_for_tests()}
+    here = context(world.eve, world.acme)
+    forged: frozenset[WorkflowAction] = frozenset({"workflow:manage", "workflow:delete"})
     async with desk.as_person(world.eve) as db:
-        db.user_id = world.alice.id
-        assert await workflows.list_mine(db) == []
-        for attempt in (
-            workflows.get(db, ctx, workflow.id),
-            workflows.change(db, ctx, workflow.id, new, **checks),
-            workflows.delete_workflow(db, workflow.id, catalog=TEST_CATALOG, now=world.now),
+        assert [item.id for item in await workflows.list_mine(db, here)] == [workflow.id]
+        for person, organization_id in (
+            (world.alice, world.acme),
+            (world.eve, world.globex),
         ):
-            assert await refusal(attempt) == (404, "not_found")
+            ctx = context(person, organization_id)
+            db.user_id, db.organization_id = person.id, organization_id
+            assert await workflows.list_mine(db, ctx) == []
+            held = WorkflowContext(ctx, workflow.id, True, forged)
+            attempts = [
+                workflows.authorize(db, ctx, workflow.id, "workflow:manage", now=world.now),
+                workflows.set_sharing(db, held, with_organization=False, **logged),
+                workflows.unshare(db, held, user_id=world.eve.id, **logged),
+                workflows.get(db, ctx, workflow.id),
+                workflows.change(db, ctx, workflow.id, new, **checks),
+                workflows.to_launch(db, ctx, workflow.id, now=world.now),
+            ]
+            if person is world.eve:  # Alice administers Acme: she may delete it (FR-15)
+                attempts.append(workflows.delete_workflow(db, held, **logged))
+            for attempt in attempts:
+                assert await refusal(attempt) == (404, "not_found")
     assert world.workflow_row(workflow) == saved
 
 
@@ -248,7 +274,7 @@ def test_lost_base_is_not_named_and_can_be_unplugged(kb_world: World) -> None:
 WHOLE = (approve(), read(), write(), approve(name="Relire"), write(name="Reprise"))
 SMALL = {"analyst_max_documents": 2, "analyst_max_characters": 1_500}
 # Drawn at random, or read on the clock: nothing else may differ between two runs.
-DRAWN = re.compile(r'"(run_id|workflow_id|deadline)": ?"[^"]+"')
+DRAWN = re.compile(r'"(run_id|workflow_id|deadline|fingerprint)": ?"[^"]+"')
 
 
 def by_size() -> FakeModels:
@@ -461,8 +487,9 @@ def test_lost_right_acts_at_each_moment(
     assert None not in [spent for _, spent in office.reservations()]
 
     if what == "workflow deleted":
+        office.nothing_left_to_end()
         assert (name, last["code"], after, office.runs()) == ("error", "run_stopped", [], [])
-        assert logged["result"] == "stopped"
+        assert (logged["result"], logged["reason"]) == ("stopped", "access_lost")
         return
     if what == "instructions changed":
         assert len(after) == {"at the approval": 5, "before the last writing": 1}[when]

@@ -7,6 +7,7 @@ import {
   DRIVE_FOLDER,
   DRIVE_MOUNT,
   LAUNCH_PREVIEW,
+  USABLE_DEFAULT_ONLY,
   WORKFLOW,
   WORKFLOW_DETAIL,
   driveFiles,
@@ -37,13 +38,16 @@ import {
   type SearchResults,
   type SpendingLimits,
   type SpendingOverview,
+  type WorkflowAdminItem,
   type WorkflowFinal,
   type WorkflowInput,
   type WorkflowRun,
+  type WorkflowSummary,
   addKnowledgeBaseMember,
   approveAnalysis,
   approveWorkflowRun,
   assignConfiguredAgentOwner,
+  assignWorkflowOwner,
   changeKnowledgeBaseLevel,
   changeKnowledgeBaseMemberRole,
   createConfiguredAgent,
@@ -85,7 +89,9 @@ import {
   listKnowledgeBasesForAdministration,
   listMyOrganizations,
   listUsableModels,
+  listWorkflowModels,
   listWorkflows,
+  listWorkflowsForAdministration,
   logout,
   openCitation,
   openWorkflowSource,
@@ -100,7 +106,9 @@ import {
   setCsrfToken,
   setMemberSpendingLimit,
   setOnUnauthenticated,
+  setWorkflowSharing,
   shareConfiguredAgent,
+  shareWorkflow,
   startDriveAuthorization,
   stopAnalysis,
   stopWorkflowRun,
@@ -109,6 +117,7 @@ import {
   syncDriveMount,
   takeOverDriveMount,
   unshareConfiguredAgent,
+  unshareWorkflow,
   updateConfiguredAgent,
   updateOrganizationModels,
   updateSpendingLimits,
@@ -1372,13 +1381,36 @@ describe('api client: workflows (spec 018)', () => {
   const STARTED = ev('metadata', { run_id: RUN, steps, model })
 
   it('one function per route: path, body, X-Organization-Id and CSRF', async () => {
+    // Spec 020: shared with me by someone who left; the scope is told to the owner only.
+    const received: WorkflowSummary = {
+      ...WORKFLOW,
+      is_owner: false,
+      owner_name: null,
+      scope: null,
+    }
+    const share: ConfiguredAgentShare = { user_id: USER, name: 'Eve', email: 'eve@acme.test' }
+    const managed: WorkflowAdminItem = {
+      id: WORKFLOW.id,
+      name: WORKFLOW.name,
+      owner: null, // they left
+      scope: 'people',
+      created_at: '2026-12-25T08:12:00Z',
+    }
+    // The default of the workflow is not permitted to me: it is not named.
+    const usable = { ...USABLE_DEFAULT_ONLY, default_model_id: null }
     const spy = mockFetch({
-      'GET /api/workflows': json([WORKFLOW]),
+      'GET /api/workflows': json([WORKFLOW, received]),
+      'GET /api/workflows/administration': json([managed]),
       'POST /api/workflows': json(WORKFLOW_DETAIL, 201),
       [`GET ${workflow}`]: json(WORKFLOW_DETAIL),
       [`PUT ${workflow}`]: json(WORKFLOW_DETAIL),
       [`DELETE ${workflow}`]: noContent(),
+      [`PUT ${workflow}/owner`]: json(managed),
+      [`PUT ${workflow}/sharing`]: noContent(),
+      [`POST ${workflow}/shares`]: json(share, 201),
+      [`DELETE ${workflow}/shares/${USER}`]: noContent(),
       [`GET ${workflow}/launch`]: json(LAUNCH_PREVIEW),
+      [`GET ${workflow}/models`]: json(usable),
       [`POST ${workflow}/runs`]: sse(
         STARTED + ev('step', { step_index: 1, block: 'search' }) + ev('approval', WAITING) + DONE,
       ),
@@ -1395,13 +1427,19 @@ describe('api client: workflows (spec 018)', () => {
     })
     setCsrfToken('csrf-1')
 
-    expect(await listWorkflows(ORG)).toEqual([WORKFLOW])
+    expect(await listWorkflows(ORG)).toEqual([WORKFLOW, received])
     expect(await createWorkflow(ORG, INPUT)).toEqual(WORKFLOW_DETAIL)
+    expect(await listWorkflowsForAdministration(ORG)).toEqual([managed])
     expect(await getWorkflow(ORG, WORKFLOW.id)).toEqual(WORKFLOW_DETAIL)
     expect(await updateWorkflow(ORG, WORKFLOW.id, INPUT)).toEqual(WORKFLOW_DETAIL)
     await deleteWorkflow(ORG, WORKFLOW.id)
+    expect(await assignWorkflowOwner(ORG, WORKFLOW.id, USER)).toEqual(managed)
+    await setWorkflowSharing(ORG, WORKFLOW.id, true)
+    expect(await shareWorkflow(ORG, WORKFLOW.id, share.email)).toEqual(share)
+    await unshareWorkflow(ORG, WORKFLOW.id, USER)
     expect(await previewLaunch(ORG, WORKFLOW.id)).toEqual(LAUNCH_PREVIEW)
     await previewLaunch(ORG, WORKFLOW.id, model.id)
+    expect(await listWorkflowModels(ORG, WORKFLOW.id)).toEqual(usable)
     expect(await collect(launchWorkflow(ORG, WORKFLOW.id, LAUNCH))).toEqual([
       { type: 'metadata', run_id: RUN, steps, model },
       { type: 'step', step_index: 1, block: 'search' },
@@ -1423,6 +1461,10 @@ describe('api client: workflows (spec 018)', () => {
       ['POST /api/workflows', INPUT],
       [`PUT ${workflow}`, INPUT],
       [`DELETE ${workflow}`, undefined],
+      [`PUT ${workflow}/owner`, { user_id: USER }],
+      [`PUT ${workflow}/sharing`, { shared_with_organization: true }],
+      [`POST ${workflow}/shares`, { email: share.email }],
+      [`DELETE ${workflow}/shares/${USER}`, undefined],
       [`POST ${workflow}/runs`, LAUNCH],
       [`POST ${run}/approve`, approval],
       [`POST ${run}/refuse`, undefined],

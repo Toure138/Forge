@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.run_parts import SECURITY, TESTS, PartsError, of_phase, parts
+from tests.run_parts import SECURITY, TESTS, PartsError, of_phase, parts, whole
 
 
 def files_of(paths: list[str], tests: Path) -> list[Path]:
@@ -16,8 +16,17 @@ def files_of(paths: list[str], tests: Path) -> list[Path]:
 
 
 def test_each_test_file_is_in_one_part() -> None:
-    files = [file for paths in parts().values() for file in files_of(paths, TESTS)]
-    assert sorted(files) == sorted(TESTS.rglob("test_*.py"))
+    for chosen in (parts(), whole()):
+        files = [file for paths in chosen.values() for file in files_of(paths, TESTS)]
+        assert sorted(files) == sorted(TESTS.rglob("test_*.py"))
+
+
+def test_the_whole_suite_shares_the_api_tests_between_its_parts() -> None:
+    """The tests that need `forge_test` still run there and nowhere else."""
+    chosen = whole()
+    assert all([path for path in paths if path.startswith("api/")] for paths in chosen.values())
+    assert set(parts()["forge_test"]) <= set(chosen["forge_test"])
+    assert not {*parts()["forge_test"]} & {*chosen["api"], *chosen["rest"]}
 
 
 def test_a_new_file_or_directory_goes_to_the_rest(tmp_path: Path) -> None:

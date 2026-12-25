@@ -1,7 +1,7 @@
 # Tâches : spec NNN — <Titre>
 
 Légende : `[P]` = parallélisable avec les autres `[P]` de la même phase · couche : `backend` | `agent` | `frontend` | `docs`.
-Chaque tâche suit le TDD : écrire le test → le voir échouer → implémenter → tests de la partie modifiée verts → cocher. Fin de phase : `check.ps1 -Phase`.
+Chaque tâche suit le TDD : écrire le test → le voir échouer → implémenter → fichiers de tests de la tâche verts → cocher. `check.ps1` complet : une seule fois, à la fin de la spec.
 
 ## Phase 1 : Fondations
 - [ ] **T001** `backend` : <description> — test : `tests/test_x.py::test_y` — couvre AC-1

@@ -1,7 +1,9 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Owned } from '../../lib/agents'
 import type { LaunchPreview, Permission } from '../../lib/api'
+import { messageFor } from '../../lib/errors'
 import { controlledStream, ev } from '../../test/analysis'
 import { type Handler, apiError, callsTo, json, mockFetch } from '../../test/fetch'
 import {
@@ -12,7 +14,9 @@ import {
   LOST_BASE_ID,
   PRICED_GEMINI,
   QWEN_MODEL,
+  RECEIVED_WORKFLOW,
   USABLE_DEFAULT_ONLY,
+  WORKFLOW,
   WORKFLOW_DETAIL,
 } from '../../test/fixtures'
 import { WorkflowScreen } from './WorkflowScreen'
@@ -20,7 +24,7 @@ import { WorkflowScreen } from './WorkflowScreen'
 const { id: ID } = WORKFLOW_DETAIL
 const PREVIEW = `GET /api/workflows/${ID}/launch`
 const LAUNCH = `POST /api/workflows/${ID}/runs`
-const MODELS = 'GET /api/agents/workflow/models'
+const MODELS = `GET /api/workflows/${ID}/models`
 const OTHER = { ...PRICED_GEMINI, id: 'google_genai:gemini-3.8-pro', display_name: 'Gemini 3.8 Pro' }
 
 const preview = (changes: Partial<LaunchPreview> = {}): Handler =>
@@ -40,6 +44,7 @@ const STARTED = ev('metadata', {
 function show(
   routes: Record<string, Handler | Handler[]> = {},
   permissions: readonly Permission[] = AS_MEMBER.permissions,
+  owner: Owned = WORKFLOW,
 ) {
   const fetch = mockFetch({
     [PREVIEW]: preview(),
@@ -49,7 +54,7 @@ function show(
   const { unmount } = render(
     <WorkflowScreen
       organization={{ ...AS_MEMBER, permissions: [...permissions] }}
-      initial={{ screen: 'launch', workflowId: ID }}
+      initial={{ screen: 'launch', workflowId: ID, owner }}
       onChanged={vi.fn()}
       onClose={vi.fn()}
     />,
@@ -96,12 +101,8 @@ describe('avant le lancement (FR-9, FR-10, AC-5)', () => {
     expect(document.body).not.toHaveTextContent(/sans vous montrer leur liste/)
     expect(document.body).not.toHaveTextContent(LOST_BASE_ID)
 
-    // Only the bases that I can read are given to choose the models (FR-27).
-    await waitFor(() =>
-      expect(callsTo(fetch, MODELS).map((c) => c.query.getAll('knowledge_base_ids'))).toEqual([
-        [KB_CONTRATS.id],
-      ]),
-    )
+    // The server alone knows which bases I can read (spec 020, R7).
+    expect(callsTo(fetch, MODELS).map((c) => [...c.query.keys()])).toEqual([[]])
     expect(callsTo(fetch, LAUNCH)).toHaveLength(0)
   })
 
@@ -141,23 +142,95 @@ describe('refus avant l’affichage', () => {
     expect(screen.getByRole('button', { name: 'Modifier le workflow' })).toBeInTheDocument()
   })
 
-  it('modèle par défaut inutilisable : la personne en choisit un, jamais Forge (FR-13)', async () => {
-    const { fetch } = show({
-      [PREVIEW]: [apiError(409, 'agent_default_model_unavailable'), preview(WITH_OTHER)],
-      [`GET /api/workflows/${ID}`]: json(WORKFLOW_DETAIL),
+  it('modèles illisibles : le dit, au lieu de « Aucun modèle à proposer »', async () => {
+    show({
+      [PREVIEW]: apiError(409, 'agent_default_model_unavailable'),
+      [MODELS]: apiError(500, 'internal_error'),
     })
+    expect(await screen.findByText(messageFor('internal_error'))).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('Aucun modèle à proposer')
+  })
+
+  it.each<[string, Owned]>([
+    ['son propriétaire', WORKFLOW],
+    ['une personne qui l’a reçu (spec 020, R7)', RECEIVED_WORKFLOW],
+  ])('modèle par défaut inutilisable : %s en choisit un, jamais Forge (FR-13)', async (_, owner) => {
+    const stream = controlledStream()
+    const { fetch } = show(
+      {
+        [PREVIEW]: [
+          apiError(409, 'agent_default_model_unavailable'),
+          preview({ ...WITH_OTHER, questions: [] }),
+        ],
+        // The only one left is not chosen for the person either.
+        [MODELS]: json({ ...USABLE_DEFAULT_ONLY, models: [OTHER], default_model_id: null }),
+        [LAUNCH]: stream.handler,
+      },
+      undefined,
+      owner,
+    )
     expect(await screen.findByRole('alert')).toHaveTextContent(
       "Le modèle par défaut de ce workflow n'est pas utilisable. Choisissez un autre modèle.",
     )
     expect(await screen.findByRole('combobox', { name: 'Modèle' })).toHaveDisplayValue(
       'Choisissez un modèle',
     )
-    expect(callsTo(fetch, MODELS)[0].query.getAll('knowledge_base_ids')).toEqual([KB_CONTRATS.id])
+    expect(callsTo(fetch, PREVIEW)).toHaveLength(1)
 
     await userEvent.selectOptions(model(), OTHER.id)
     expect(text(await launchButton())).toBe('Lancer (4,50 $ au plus)')
     expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
     expect(callsTo(fetch, PREVIEW)[1].query.get('model_id')).toBe(OTHER.id)
+
+    await userEvent.click(await launchButton())
+    stream.push(STARTED)
+    expect(await screen.findByRole('region', { name: 'Exécution en cours' })).toBeInTheDocument()
+    expect(callsTo(fetch, LAUNCH).map((c) => c.body)).toEqual([
+      { model_id: OTHER.id, fingerprint: WITH_OTHER.fingerprint, answers: [] },
+    ])
+    // Read by its owner only.
+    expect(callsTo(fetch, `GET /api/workflows/${ID}`)).toHaveLength(0)
+  })
+})
+
+describe('un workflow reçu (spec 020, FR-8)', () => {
+  const NONE = "Vous n'avez accès à aucune des bases de ce workflow."
+  const refused = { [PREVIEW]: apiError(409, 'no_readable_knowledge_base') }
+
+  it.each<[string, Owned, string]>([
+    ['son propriétaire', WORKFLOW, "Demandez un accès, ou choisissez d'autres bases dans le workflow."],
+    [
+      'une personne qui l’a reçu',
+      RECEIVED_WORKFLOW,
+      'Contactez Carole, propriétaire du workflow, pour demander un accès.',
+    ],
+    [
+      'une personne qui l’a reçu, sans propriétaire',
+      { is_owner: false, owner_name: null },
+      "Ce workflow n'a plus de propriétaire. Contactez un administrateur de votre organisation pour demander un accès.",
+    ],
+  ])('aucune base accessible, lu par %s', async (_, owner, advice) => {
+    show(refused, undefined, owner)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(`${NONE} ${advice}`)
+    expect(screen.queryAllByRole('button', { name: 'Modifier le workflow' })).toHaveLength(
+      owner.is_owner ? 1 : 0,
+    )
+  })
+
+  it('accès perdu au moment de lancer : le même message', async () => {
+    show({ [LAUNCH]: apiError(409, 'no_readable_knowledge_base') }, undefined, RECEIVED_WORKFLOW)
+    await fill()
+    await userEvent.click(await launchButton())
+    expect(await screen.findByRole('alert')).toHaveTextContent(`${NONE} Contactez Carole,`)
+  })
+
+  it('ne propose rien que son propriétaire seul peut faire', async () => {
+    show({ [PREVIEW]: preview({ reads_without_approval: true }) }, undefined, RECEIVED_WORKFLOW)
+    expect(await screen.findByText(/seront lus sans vous montrer leur liste/)).not.toHaveTextContent(
+      'ajoutez Faire valider',
+    )
+    expect(screen.queryByRole('button', { name: 'Modifier le workflow' })).not.toBeInTheDocument()
   })
 })
 

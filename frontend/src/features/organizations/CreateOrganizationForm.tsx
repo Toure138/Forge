@@ -41,7 +41,7 @@ export function CreateOrganizationForm({
       <label htmlFor={inputId} className="block text-sm font-medium">
         Nom de l'organisation
       </label>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <input
           id={inputId}
           value={name}
@@ -49,7 +49,7 @@ export function CreateOrganizationForm({
           onChange={(e) => setName(e.target.value)}
           aria-invalid={error !== null}
           aria-describedby={error !== null ? errorId : undefined}
-          className="flex-1 rounded-lg border border-slate-300 px-3 py-2"
+          className="min-w-0 grow basis-48 rounded-lg border border-slate-300 px-3 py-2"
         />
         <button
           type="submit"

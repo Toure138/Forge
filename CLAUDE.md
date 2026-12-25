@@ -43,8 +43,7 @@ Règles de passage :
 
 ```powershell
 .\scripts\dev.ps1                 # base Docker, migrations, API :8000, interface :5173, service d'embeddings, worker
-.\scripts\check.ps1 -Phase -Tests api/test_x.py,services   # fin de phase : sécurité (toujours) + partie modifiée
-.\scripts\check.ps1               # TOUTES les vérifications (exige Docker ; avant la revue et avant chaque fusion dans main)
+.\scripts\check.ps1               # TOUTES les vérifications (exige Docker ; une fois, à la fin de la spec)
 .\scripts\db-reset.ps1            # détruit la base locale : seulement à la demande de l'utilisateur
 ```
 
@@ -54,25 +53,26 @@ Backend : `uv` seulement (`uv add`, `uv run`). Frontend : `pnpm` seulement. Tout
 
 Une tâche est terminée seulement si :
 
-- `.\scripts\check.ps1 -Phase -Tests <partie modifiée>` passe à la fin de sa phase (voir « Quand tester quoi ») ;
+- ses fichiers de tests passent, avec ruff et mypy, ou lint et typecheck (voir « Quand tester quoi ») ;
 - chaque critère d'acceptation couvert a au moins un test qui le prouve ;
 - la case est cochée dans `tasks.md` ;
 - la doc impactée est à jour (`architecture.md`, ADR, CLAUDE.md de la couche).
 
 Ne déclare jamais une tâche terminée sans avoir lancé les vérifications. Si l'une échoue, dis-le avec la sortie.
 
-**Quand tester quoi** (décision de l'utilisateur du 2026-12-23) :
+**Quand tester quoi** (décision de l'utilisateur du 2026-12-25, qui remplace celle du 2026-12-23) :
 
 | Moment | Ce qu'on lance |
 |---|---|
-| Pendant une tâche | les tests de la partie modifiée, ruff et mypy (ou lint et typecheck) |
-| Fin de phase | `check.ps1 -Phase -Tests …` : la partie modifiée, **toujours** la sécurité (`SECURITY` dans `backend/tests/run_parts.py`), et tout le frontend |
-| Avant `/spec-verify`, et avant une fusion dans `main` si du code a changé depuis | `check.ps1` complet |
+| Pendant une tâche | seulement les fichiers de tests de cette tâche, ruff et mypy (ou lint et typecheck) |
+| Fin de phase | rien de plus : commit et push sur la branche de la spec |
+| Fin de spec, avant `/spec-verify` | **une seule fois**, `check.ps1` complet |
 
-- Nomme largement la partie modifiée : ses tests, et ceux du code qui l'appelle. Dans le doute, lance tout.
-- Lance tout aussi à la fin d'une phase qui touche au socle : `app/db/`, `app/core/`, une migration, `tests/conftest.py`, `tests/factories.py`, `tests/fakes/` ou une dépendance.
-- Jamais de fusion dans `main` sans un `check.ps1` complet et vert sur le code fusionné.
-- Tout nouveau fichier de tests de droits, de fuite, d'injection ou de journaux rejoint `SECURITY`.
+- Le `check.ps1` complet ne se relance que s'il est rouge, ou si du code a changé depuis (corrections de la revue). Jamais de fusion dans `main` sans un `check.ps1` complet et vert sur le code fusionné.
+- Une tâche qui touche aux droits, à une table ou à une migration compte ses tests de droits et de fuite (`tests/db/test_isolation.py`, inventaires de routes) parmi ses fichiers de tests.
+- Un sous-agent ne lance ni `check.ps1`, ni `run_parts`, ni la suite entière. Les gardes à voir rouges sont celles que la tâche nomme, pas davantage.
+- Les tests n'utilisent que des données fictives, dans `forge_test` ou une base jetable. Jamais la base `forge`, qui contient les vraies données : les tests vident les tables.
+- Tout nouveau fichier de tests de droits, de fuite, d'injection ou de journaux rejoint `SECURITY` (`backend/tests/run_parts.py`).
 
 ## Conventions transverses
 

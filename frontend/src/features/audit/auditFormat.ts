@@ -64,6 +64,12 @@
  * launch (which adds `spending_limit` if one is reached); `failed_step` counts from 0. An expired
  * run has no actor: `user_id` tells whose it was. Any other detail is dropped (`WORKFLOW_KEYS`).
  *
+ * Spec 020 (FR-20, AC-19), same target. `workflow.shared {scope, user_id?}` · `.unshared` (the same,
+ * plus `reason` when the person left, changed role or became the owner) · `.owner_changed
+ * {from_user_id (nullable), user_id}` · `.admin_access`, `.ownerless {user_id}` · `.deleted` adds
+ * `by_administrator` and no longer gives `run_id` (still shown in the old entries) · `workflow.run`
+ * of a run ended because its workflow was taken back or deleted: `reason: "access_lost"`, no actor.
+ *
  * T087: `subject` names the person an entry is about (`details.user_id`, else the target of a
  * `member` entry), like `actor`. Its name replaces their id where the id was shown; without a
  * name (or without `subject`) the id stays. Never read for an entry about a document.
@@ -78,6 +84,7 @@ import type {
   KnowledgeBasePermission,
   ModelProvider,
   Permission,
+  WorkflowAction,
 } from '../../lib/api'
 import { ANALYSIS_LIMIT_LABELS } from '../../lib/errors'
 import { formatBytes } from '../../lib/format'
@@ -154,6 +161,12 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'workflow.updated': 'Workflow modifié',
   'workflow.deleted': 'Workflow supprimé',
   'workflow.run': 'Exécution de workflow',
+  // Spec 020 (FR-20).
+  'workflow.shared': 'Workflow partagé',
+  'workflow.unshared': "Partage d'un workflow retiré",
+  'workflow.owner_changed': "Propriétaire d'un workflow modifié",
+  'workflow.admin_access': "Administrateur devenu propriétaire d'un workflow",
+  'workflow.ownerless': 'Workflow devenu sans propriétaire',
 }
 
 /** FR-12, AC-17: an administrator who gave themselves access to a base's content. */
@@ -186,7 +199,7 @@ const TARGET_LABELS: Readonly<Record<AuditTargetType, string>> = {
 }
 
 const PERMISSION_LABELS: Readonly<
-  Record<Permission | KnowledgeBasePermission | AgentAction, string>
+  Record<Permission | KnowledgeBasePermission | AgentAction | WorkflowAction, string>
 > = {
   'organization:read': "voir l'organisation",
   'organization:leave': "quitter l'organisation",
@@ -213,6 +226,8 @@ const PERMISSION_LABELS: Readonly<
   'spending:manage': "voir la dépense de l'organisation et gérer ses limites",
   // Spec 018.
   'workflows:use': 'créer et lancer ses workflows',
+  // Spec 020.
+  'workflows:administer': 'administrer les workflows',
   'kb:read': 'lire le contenu de la base',
   // Spec 006 (FR-10): mounting a Drive folder needs the same permission as an upload.
   'kb:write': 'modifier les documents et les dossiers Drive de la base',
@@ -222,6 +237,11 @@ const PERMISSION_LABELS: Readonly<
   'agent:manage': 'modifier et partager cet agent',
   'agent:delete': 'supprimer cet agent',
   'agent:assign_owner': 'désigner le propriétaire de cet agent',
+  // Spec 020: the same for one workflow, refused to a person who may only launch it.
+  'workflow:launch': 'lancer ce workflow',
+  'workflow:manage': 'modifier et partager ce workflow',
+  'workflow:delete': 'supprimer ce workflow',
+  'workflow:assign_owner': 'désigner le propriétaire de ce workflow',
 }
 
 const REASON_LABELS: Readonly<Record<string, string>> = {
@@ -274,13 +294,15 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   spending_limit_reached: 'limite de dépense atteinte',
 }
 
-/** Spec 018: why a launch was refused, or a run ended; else one of `REASON_LABELS`. */
+/** Why a launch was refused, or a run or a share ended; else one of `REASON_LABELS`. */
 const WORKFLOW_REASON_LABELS: Readonly<Record<string, string>> = {
   ...REASON_LABELS,
   no_readable_knowledge_base: 'aucune base du workflow accessible à la personne',
   model_unavailable: 'modèle indisponible',
   agent_error: "erreur de l'agent",
-  access_lost: 'accès perdu à une partie des informations',
+  // Also the end of a run whose workflow was taken back or deleted (spec 020, FR-12).
+  access_lost: 'accès perdu au workflow ou à une partie des informations',
+  became_owner: 'devenue propriétaire du workflow',
   member_left: "départ de l'organisation ou passage à Invité",
   launch_changed: "workflow, bases ou coût changés depuis l'affichage",
   invalid_answers: 'réponse manquante ou trop longue',
@@ -522,11 +544,15 @@ function isWorkflowAction(action: AuditAction): boolean {
   return action.startsWith('workflow.')
 }
 
-/** The only details shown for a workflow; anything else is dropped (spec 018, AC-24). */
+/** The only details shown for a workflow; anything else is dropped (spec 018, AC-24; 020, AC-19). */
 const WORKFLOW_KEYS: ReadonlySet<string> = new Set([
   'fields',
   'step_count',
   'knowledge_base_count',
+  // Spec 020 (FR-20): the shares and the owner.
+  'scope',
+  'from_user_id',
+  'by_administrator',
   'user_id',
   'run_id',
   'model_id',
@@ -546,7 +572,7 @@ const WORKFLOW_KEYS: ReadonlySet<string> = new Set([
 
 const AGENT_KIND_LABELS: Readonly<Record<string, string>> = { rag: 'agent sur documents' }
 
-const AGENT_SCOPE_LABELS: Readonly<Record<string, string>> = {
+const SCOPE_LABELS: Readonly<Record<string, string>> = {
   person: 'une personne',
   organization: "toute l'organisation",
 }
@@ -717,11 +743,12 @@ export function detailLines(event: AuditEntry): string[] {
   // The person concerned: named by `subject` (T087), else by id.
   const userId = take('user_id')
   if (userId !== undefined) {
-    const who = event.action === 'agent.owner_changed' ? 'Nouveau propriétaire' : 'Personne concernée'
+    const designated = ['agent.owner_changed', 'workflow.owner_changed'].includes(event.action)
+    const who = designated ? 'Nouveau propriétaire' : 'Personne concernée'
     lines.push(`${who} : ${subjectName(event, userId) ?? text(userId)}`)
   }
   const scope = take('scope')
-  if (scope !== undefined) lines.push(`Portée : ${lookup(AGENT_SCOPE_LABELS, scope)}`)
+  if (scope !== undefined) lines.push(`Portée : ${lookup(SCOPE_LABELS, scope)}`)
   const byAdministrator = take('by_administrator')
   if (byAdministrator !== undefined) {
     lines.push(`Supprimé par un administrateur : ${text(byAdministrator)}`)

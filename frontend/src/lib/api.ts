@@ -41,11 +41,19 @@ export type Permission =
   | 'spending:manage'
   // Spec 018: one's own workflows; a Guest has none.
   | 'workflows:use'
+  // Spec 020: see every workflow (never its content), delete one, designate its owner.
+  | 'workflows:administer'
 /**
  * Spec 009: what a person may do with one configured agent (`AgentAction`, `app/core/authz.py`).
  * Derived by the server, never granted by a role: only met in a refusal of the audit log.
  */
 export type AgentAction = 'agent:run' | 'agent:manage' | 'agent:delete' | 'agent:assign_owner'
+/** Spec 020: the same for one workflow (`WorkflowAction`, `app/core/authz.py`). */
+export type WorkflowAction =
+  | 'workflow:launch'
+  | 'workflow:manage'
+  | 'workflow:delete'
+  | 'workflow:assign_owner'
 
 /** `app/schemas/auth.py` : `UserOut`, `SessionOut` */
 export interface User {
@@ -166,6 +174,12 @@ export type AuditAction =
   | 'workflow.updated'
   | 'workflow.deleted'
   | 'workflow.run'
+  // Spec 020 (FR-20): who shares, receives or owns it, by identifiers.
+  | 'workflow.shared'
+  | 'workflow.unshared'
+  | 'workflow.owner_changed'
+  | 'workflow.admin_access'
+  | 'workflow.ownerless'
 export type AuditTargetType =
   | 'organization'
   | 'member'
@@ -1032,23 +1046,58 @@ export interface WaitingRun {
   step_index: number
   deadline: string
 }
+/** A workflow I may launch, mine or shared with me (spec 020): never its instructions. */
 export interface WorkflowSummary {
   id: string
-  /** `name` and `description` are written by a user: plain text only. */
+  /** Everything here is written by users: plain text only. */
   name: string
   description: string
-  /** The first to expire first; 3 at most in the whole organization. */
+  is_owner: boolean
+  /** Null: no owner left. */
+  owner_name: string | null
+  steps: WorkflowRunStep[]
+  questions: WorkflowQuestion[]
+  readable_knowledge_bases: number
+  total_knowledge_bases: number
+  /** Mine. The first to expire first; 3 at most in the whole organization. */
   waiting_runs: WaitingRun[]
+  /** Null for anyone but its owner. */
+  scope: ConfiguredAgentScope | null
 }
 export interface WorkflowKnowledgeBase {
   id: string
   /** Null: I can no longer read this base, but I may unplug it. */
   name: string | null
 }
-export interface WorkflowDetail extends WorkflowSummary {
+/** The whole workflow, for its owner only. */
+export interface WorkflowDetail {
+  id: string
+  name: string
+  description: string
+  waiting_runs: WaitingRun[]
   default_model_id: string | null
   knowledge_bases: WorkflowKnowledgeBase[]
   steps: WorkflowStep[]
+  shared_with_organization: boolean
+  /** By name, in alphabetical order. */
+  shares: ConfiguredAgentShare[]
+}
+/**
+ * Body of `PUT /api/workflows/{id}/sharing` (spec 020): with the whole organization, but for its
+ * Guests, or not. A person is named as for an agent (`ConfiguredAgentShareAdd`,
+ * `ConfiguredAgentOwnerUpdate`).
+ */
+export interface WorkflowSharingUpdate {
+  shared_with_organization: boolean
+}
+/** Administration view (spec 020, FR-14): these five facts, nothing else. */
+export interface WorkflowAdminItem {
+  id: string
+  name: string
+  /** Null: no owner left. */
+  owner: UserRef | null
+  scope: ConfiguredAgentScope
+  created_at: string
 }
 /** What the screens of a run show of a step. */
 export interface WorkflowRunStep {
@@ -2284,11 +2333,15 @@ export function streamConfiguredAgent(
 
 // --- Workflows (spec 018, in the active organization: `workflows:use`) -----------------------
 //
-// Mine only: the workflow or the run of anyone else, or one that does not exist, is 404
-// `not_found`. A launch and an approval are refused by a JSON error thrown as `ApiError` before
-// the stream opens; after it, by an `error` event.
+// A workflow nobody shared with me, the run of anyone else, or one that does not exist, is 404
+// `not_found`. Reading, changing or sharing a workflow I only received is 403 `permission_denied`.
+// A launch and an approval are refused by a JSON error thrown as `ApiError` before the stream
+// opens; after it, by an `error` event.
 
-/** The name under which `listUsableModels` gives the models of a workflow (known price only). */
+/**
+ * The name under which `listUsableModels` gives the models of a workflow (known price only) for the
+ * bases chosen in its editor, perhaps not saved yet; a launch uses `listWorkflowModels`.
+ */
 export const WORKFLOW_AGENT = 'workflow'
 
 const workflowPath = (workflowId: string) => `/workflows/${id(workflowId)}`
@@ -2308,6 +2361,12 @@ export function createWorkflow(orgId: string, workflow: WorkflowInput): Promise<
   return requestJson('/workflows', { method: 'POST', orgId, body: workflow })
 }
 
+/** Every workflow of the organization, private ones included (`workflows:administer`). */
+export function listWorkflowsForAdministration(orgId: string): Promise<WorkflowAdminItem[]> {
+  return requestJson('/workflows/administration', { orgId })
+}
+
+/** The whole workflow, for its owner. */
 export function getWorkflow(orgId: string, workflowId: string): Promise<WorkflowDetail> {
   return requestJson(workflowPath(workflowId), { orgId })
 }
@@ -2321,9 +2380,60 @@ export function updateWorkflow(
   return requestJson(workflowPath(workflowId), { method: 'PUT', orgId, body: workflow })
 }
 
-/** Its runs that wait end with it, and the rest of their budget is given back. */
+/**
+ * By its owner or an administrator. The runs that work or wait, whoever launched them, end with it;
+ * the rest of the budget goes back to each person. Nothing tells whether there were any.
+ */
 export function deleteWorkflow(orgId: string, workflowId: string): Promise<void> {
   return requestVoid(workflowPath(workflowId), { method: 'DELETE', orgId })
+}
+
+/**
+ * Gives the workflow to a person who may own one (`workflow:assign_owner`); 422
+ * `person_not_eligible`, the same for a Guest, a person of another organization and one nobody
+ * knows. They get no right on its bases. The former owner loses it unless it is shared with them.
+ */
+export function assignWorkflowOwner(
+  orgId: string,
+  workflowId: string,
+  userId: string,
+): Promise<WorkflowAdminItem> {
+  const body: ConfiguredAgentOwnerUpdate = { user_id: userId }
+  return requestJson(`${workflowPath(workflowId)}/owner`, { method: 'PUT', orgId, body })
+}
+
+/**
+ * Shares a workflow of mine with the whole organization (its Guests aside), or no longer. The
+ * shares by name stay. Shared or not, it gives no right on its bases.
+ */
+export function setWorkflowSharing(
+  orgId: string,
+  workflowId: string,
+  sharedWithOrganization: boolean,
+): Promise<void> {
+  const body: WorkflowSharingUpdate = { shared_with_organization: sharedWithOrganization }
+  return requestVoid(`${workflowPath(workflowId)}/sharing`, { method: 'PUT', orgId, body })
+}
+
+/**
+ * Shares a workflow of mine by address. 422 `person_not_eligible`, the same for a Guest, a person
+ * of another organization and one nobody knows; 409 `workflow_already_shared`, me included.
+ */
+export function shareWorkflow(
+  orgId: string,
+  workflowId: string,
+  email: string,
+): Promise<ConfiguredAgentShare> {
+  const body: ConfiguredAgentShareAdd = { email }
+  return requestJson(`${workflowPath(workflowId)}/shares`, { method: 'POST', orgId, body })
+}
+
+/** Takes a share by name back; 404 `share_not_found`. */
+export function unshareWorkflow(orgId: string, workflowId: string, userId: string): Promise<void> {
+  return requestVoid(`${workflowPath(workflowId)}/shares/${id(userId)}`, {
+    method: 'DELETE',
+    orgId,
+  })
 }
 
 /**
@@ -2337,6 +2447,15 @@ export function previewLaunch(
   modelId?: string,
 ): Promise<LaunchPreview> {
   return requestJson(`${workflowPath(workflowId)}/launch`, { orgId, query: { model_id: modelId } })
+}
+
+/**
+ * The models that I may choose to launch this workflow, for the bases I can read now. A null
+ * `default_model_id`: the default cannot be used, and no other model takes its place (FR-13). 409
+ * `no_readable_knowledge_base`.
+ */
+export function listWorkflowModels(orgId: string, workflowId: string): Promise<UsableModels> {
+  return requestJson(`${workflowPath(workflowId)}/models`, { orgId })
 }
 
 /**

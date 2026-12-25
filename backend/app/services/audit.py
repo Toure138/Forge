@@ -5,7 +5,7 @@ which may INSERT but not SELECT) is the ONLY way the application writes to `audi
 table is append-only for `forge_app`: SELECT and INSERT only; `test_no_route_mutates_audit` checks
 the code). `list_events` reads it, a page at a time. The entry belongs to the active organization
 of the request and its actor is the current user; both come from the `RequestDb` context, never
-from the caller.
+from the caller, who may only say that an entry has no author.
 
 `details` is a flat mapping of scalars (roles, permission names, organization names): a structured
 value (a token payload, a cookie jar...) cannot be written by construction (FR-41).
@@ -74,6 +74,7 @@ def _entry(
     target_type: AuditTargetType | None,
     target_id: str | None,
     details: Mapping[str, AuditDetailValue] | None,
+    without_author: bool = False,
 ) -> dict[str, object]:
     """The row of one entry of the active organization, every value checked."""
     if action not in AUDIT_ACTIONS:
@@ -87,7 +88,7 @@ def _entry(
     return {
         "organization_id": db.organization_id,
         "occurred_at": now,
-        "actor_user_id": db.user_id,
+        "actor_user_id": None if without_author else db.user_id,
         "action": action,
         "target_type": target_type,
         "target_id": target_id,
@@ -105,8 +106,10 @@ async def record(
     target_type: AuditTargetType | None = None,
     target_id: str | None = None,
     details: Mapping[str, AuditDetailValue] | None = None,
+    without_author: bool = False,
 ) -> int:
-    """Append an entry to the audit log of the request's active organization; returns its id."""
+    """Append an entry to the audit log of the request's active organization; returns its id.
+    `without_author`: about someone who did not act, whoever is asking (spec 020, FR-12)."""
     row = _entry(
         db,
         action=action,
@@ -115,6 +118,7 @@ async def record(
         target_type=target_type,
         target_id=target_id,
         details=details,
+        without_author=without_author,
     )
     statement = insert(tables.audit_events).values(row).returning(tables.audit_events.c.id)
     event_id: int = (await db.connection.execute(statement)).scalar_one()

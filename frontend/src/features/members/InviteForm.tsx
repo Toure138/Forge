@@ -28,6 +28,7 @@ export function InviteForm({ orgId, permissions, onInvited }: Props) {
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault()
+    if (submitting) return
     setInvited(null)
     const address = email.trim()
     if (!EMAIL_PATTERN.test(address)) {
@@ -85,8 +86,8 @@ export function InviteForm({ orgId, permissions, onInvited }: Props) {
         </div>
         <button
           type="submit"
-          disabled={submitting}
-          className="rounded-lg bg-action px-4 py-2 text-white disabled:opacity-50"
+          aria-disabled={submitting} // `disabled` would lose the focus
+          className="rounded-lg bg-action px-4 py-2 text-white aria-disabled:opacity-50"
         >
           Inviter
         </button>

@@ -1,12 +1,13 @@
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { Owned } from '../../lib/agents'
 import type { LaunchPreview, LaunchRequest } from '../../lib/api'
 import { messageFor, workflowPartialAccessMessage } from '../../lib/errors'
 import { DOCUMENTS_SENTENCES, formatSpending, modelRefLabel } from '../../lib/models'
-import { BLOCK_LABELS } from '../../lib/workflows'
 import { BUTTON, DARK_BUTTON, FIELD } from '../agents/styles'
 import type { UsableModelsState } from '../chat/useUsableModels'
 import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
 import { LaunchQuestions } from './LaunchQuestions'
+import { StepList } from './StepList'
 import { WorkflowFrame } from './WorkflowFrame'
 import { answerMistake } from './launchAnswers'
 import { useLaunch } from './useLaunch'
@@ -14,10 +15,13 @@ import { useLaunch } from './useLaunch'
 interface Props {
   orgId: string
   workflowId: string
+  /** Whose it is: the others cannot change it, and are told whom to ask (spec 020, FR-8). */
+  owner: Owned
   /** `spending:manage`: what to do about a limit depends on it. */
   canManageSpending: boolean
   /** Launches what was agreed to; throws the refusal of the server. */
   onLaunch: (name: string, launch: LaunchRequest) => Promise<void>
+  /** For its owner only. */
   onEdit: () => void
   onClose: () => void
 }
@@ -29,6 +33,7 @@ interface Props {
 export function WorkflowLaunch({
   orgId,
   workflowId,
+  owner,
   canManageSpending,
   onLaunch,
   onEdit,
@@ -50,13 +55,18 @@ export function WorkflowLaunch({
   }, [attempts])
 
   const words = (code: string) =>
-    messageFor(code, { purpose: 'workflow', spending: refusal?.spending, canManageSpending })
+    messageFor(code, {
+      purpose: 'workflow',
+      owner,
+      spending: refusal?.spending,
+      canManageSpending,
+    })
   const alert = refusal !== null && (
     <p role="alert" tabIndex={-1} data-failure="" className="text-danger outline-none">
       {words(refusal.code)}
     </p>
   )
-  const edit = (
+  const edit = owner.is_owner && (
     <button type="button" onClick={onEdit} className={BUTTON}>
       Modifier le workflow
     </button>
@@ -76,7 +86,7 @@ export function WorkflowLaunch({
         ) : (
           <div ref={root} className="space-y-5">
             <p role="alert" className="text-danger">
-              {messageFor(screen.code, { purpose: 'workflow' })}
+              {messageFor(screen.code, { purpose: 'workflow', owner })}
             </p>
             {screen.status === 'needs_model' && (
               <ModelChoice
@@ -134,8 +144,8 @@ export function WorkflowLaunch({
         <div className="space-y-4 border-t border-line pt-6">
           {preview.reads_without_approval && (
             <p className="text-pretty text-warn">
-              Les documents trouvés seront lus sans vous montrer leur liste avant. Pour la vérifier,
-              ajoutez Faire valider avant Lire.
+              Les documents trouvés seront lus sans vous montrer leur liste avant.
+              {owner.is_owner && ' Pour la vérifier, ajoutez Faire valider avant Lire.'}
             </p>
           )}
           {preview.drive_notice !== null && <DriveNoticeBanner notice={preview.drive_notice} />}
@@ -170,16 +180,7 @@ function Recap({ preview, children }: { preview: LaunchPreview; children: ReactN
       <h2 id="launch-recap" className="text-xl leading-snug font-bold">
         Ce qui sera fait
       </h2>
-      <ol aria-label="Étapes" className="border-t border-line">
-        {steps.map((step, i) => (
-          <li key={i} className="flex gap-3 border-b border-line py-2.5">
-            <span className="shrink-0 text-muted">{i + 1}.</span>
-            <span className="min-w-0 wrap-anywhere">
-              <span className="font-semibold">{BLOCK_LABELS[step.block]}</span> : {step.name}
-            </span>
-          </li>
-        ))}
-      </ol>
+      <StepList steps={steps} />
       <div>
         <h3 className="font-semibold">Bases</h3>
         <p className="wrap-anywhere">{bases.map((base) => base.name).join(', ')}</p>
@@ -221,6 +222,13 @@ function ModelChoice({ state, current, value, disabled, onChange }: ModelChoiceP
   const models = missing ? [current, ...listed] : listed
   const provider = models.find((model) => model.id === value)?.provider
 
+  if (models.length === 0 && state.status === 'error') {
+    return (
+      <p role="alert" className="text-danger">
+        {messageFor(state.code, { purpose: 'workflow' })}
+      </p>
+    )
+  }
   if (models.length === 0) {
     return (
       <p className="text-muted">

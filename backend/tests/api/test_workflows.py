@@ -43,7 +43,8 @@ def entries(world: World) -> list[tuple[Any, ...]]:
 def names_of(world: World, person: Person) -> list[str]:
     """The names of the workflows `person` owns, in the database."""
     set_context(world.conn, org=world.acme, user=person.id)
-    rows = world.conn.execute("SELECT name FROM workflows ORDER BY name").fetchall()
+    mine = "SELECT name FROM workflows WHERE owner_user_id = %s ORDER BY name"
+    rows = world.conn.execute(mine, (person.id,)).fetchall()
     world.conn.commit()
     return [name for (name,) in rows]
 
@@ -111,7 +112,7 @@ def test_the_three_examples_are_created_and_private(kb_world: World) -> None:
 
 
 def test_guest_is_refused_and_logged(kb_world: World) -> None:
-    """AC-1 (FR-1): Dave, a Guest, can neither list, see, create, change, delete nor launch a
+    """AC-1 (FR-1): Dave, a Guest, can neither list, see, create, change, delete, share nor launch a
     workflow, even on a base he reads; each refusal is logged."""
     world = kb_world
     world.add_kb_member(world.contrats, world.dave, "reader")
@@ -124,13 +125,16 @@ def test_guest_is_refused_and_logged(kb_world: World) -> None:
         dave.get(path),
         dave.put(path, json=sent),
         dave.delete(path),
+        dave.put(f"{path}/sharing", json={"shared_with_organization": True}),
+        dave.post(f"{path}/shares", json={"email": world.eve.email}),
+        dave.delete(f"{path}/shares/{world.eve.id}"),
         dave.get(f"{path}/launch"),
         dave.post(f"{path}/runs", json=LAUNCH),
     ]
-    assert [(r.status_code, r.json()) for r in responses] == [(403, PERMISSION_DENIED)] * 7
+    assert [(r.status_code, r.json()) for r in responses] == [(403, PERMISSION_DENIED)] * 10
     assert names_of(world, world.dave) == []
     refused = (world.dave.id, "permission.denied", "denied", "organization", str(world.acme))
-    assert entries(world) == [(*refused, {"permission": "workflows:use"})] * 7
+    assert entries(world) == [(*refused, {"permission": "workflows:use"})] * 10
 
 
 TOOL = {"block": "tool", "name": "Envoyer un message", "instructions": "Envoyez."}
@@ -279,7 +283,7 @@ def test_change_and_deletion_are_logged_without_any_text(kb_world: World) -> Non
     assert last() == ("workflow.updated", "success", {"fields": ",".join(sorted(changed))} | size)
 
     assert carole.delete(path).status_code == 204
-    assert last() == ("workflow.deleted", "success", size)
+    assert last() == ("workflow.deleted", "success", size | {"by_administrator": False})
     assert carole.get(path).status_code == carole.delete(path).status_code == 404
     assert carole.get(WORKFLOWS).json() == []
     journal = json.dumps([e["details"] for e in world.audit(world.acme)])

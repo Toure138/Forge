@@ -191,6 +191,8 @@ ROUTES_ADDED_BY_013: frozenset[tuple[str, str]] = frozenset(
 # Spec 018 (premiers workflows, migration 0013): the evaluation uses none of them. Each task that
 # adds a route extends the second set.
 TABLES_ADDED_BY_018 = frozenset({"workflow_knowledge_bases", "workflow_runs", "workflows"})
+# Spec 020 (partage, migration 0017).
+TABLES_ADDED_BY_020 = frozenset({"workflow_shares"})
 ROUTES_ADDED_BY_018: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/api/workflows"),
@@ -205,6 +207,17 @@ ROUTES_ADDED_BY_018: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/workflow-runs/{run_id}/refuse"),
         ("GET", "/api/workflow-runs/{run_id}"),
         ("GET", "/api/workflow-runs/{run_id}/sources/{n}"),
+    }
+)
+
+ROUTES_ADDED_BY_020: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/workflows/administration"),
+        ("GET", "/api/workflows/{workflow_id}/models"),
+        ("PUT", "/api/workflows/{workflow_id}/sharing"),
+        ("PUT", "/api/workflows/{workflow_id}/owner"),
+        ("POST", "/api/workflows/{workflow_id}/shares"),
+        ("DELETE", "/api/workflows/{workflow_id}/shares/{user_id}"),
     }
 )
 
@@ -295,9 +308,10 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_012
         | ROUTES_ADDED_BY_013
         | ROUTES_ADDED_BY_018
+        | ROUTES_ADDED_BY_020
     )
     assert routes == expected_routes, (
-        "the routes differ from those of the end of spec 004, 006, 009, 012, 013 and 018 "
+        "the routes differ from those of the end of spec 004, 006, 009, 012, 013, 018 and 020 "
         "(FR-47, AC-45): "
         f"added {sorted(routes - expected_routes)}, "
         f"removed {sorted(expected_routes - routes)}"
@@ -312,10 +326,11 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_012
         | TABLES_ADDED_BY_013
         | TABLES_ADDED_BY_018
+        | TABLES_ADDED_BY_020
     )
     assert names == expected_tables, (
         "the tables differ from those of the end of spec 004 and of specs 006, 007, 009, 012, "
-        "013 and 018 (FR-47, AC-45): "
+        "013, 018 and 020 (FR-47, AC-45): "
         f"added {sorted(names - expected_tables)}, "
         f"removed {sorted(expected_tables - names)}"
     )

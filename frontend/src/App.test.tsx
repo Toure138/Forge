@@ -509,7 +509,33 @@ describe('App', () => {
     await userEvent.click(within(item).getByRole('button', { name: "Accepter l'invitation à Initech" }))
 
     expect(await screen.findByRole('option', { name: 'Initech (Membre)' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: 'Acme' })).toBeInTheDocument()
+    // The button is gone with the invitation: the focus is not lost.
+    expect(screen.getByRole('heading', { level: 1, name: 'Acme' })).toHaveFocus()
+  })
+
+  it('the focus goes to the title after leaving, then after joining', async () => {
+    const joined: OrganizationSummary = { id: 'org-initech', name: 'Initech', role: 'member' }
+    const open = (org: OrganizationSummary) => json({ ...org, permissions: PERMISSIONS_OF[org.role] })
+    backend([], {
+      'GET /api/organizations': [json([ACME]), json([]), json([joined])],
+      'GET /api/organization': [open(ACME), open(joined)],
+      'GET /api/invitations/mine': [json([]), json([INVITATION]), json([])],
+      'POST /api/organization/leave': noContent(),
+      'POST /api/invitations/inv-initech/accept': json(joined),
+    })
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+    expect(document.body).toHaveFocus() // nothing is taken when the page opens
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Organisation' }))
+    await userEvent.click(screen.getByRole('button', { name: "Quitter l'organisation" }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmer le départ' }))
+    expect(
+      await screen.findByRole('heading', { name: "Vous n'êtes membre d'aucune organisation" }),
+    ).toHaveFocus()
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Accepter l'invitation/ }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Initech' })).toHaveFocus()
   })
 
   it('chat runs in the active organization; a Guest sees the no-agent message', async () => {

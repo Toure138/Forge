@@ -16,7 +16,7 @@ from app.services.spending import MICROS_PER_DOLLAR
 from tests.agents.test_workflow_graph import writer
 from tests.api.analyst import GEMINI, Page, allow, rows
 from tests.api.spending import USAGE
-from tests.conftest import create_test_app
+from tests.conftest import connect_test_database, create_test_app
 from tests.factories import KnowledgeBase, Person, Workflow, World
 from tests.fakes.models import FakeModels
 
@@ -97,6 +97,13 @@ class Office:
         return Page(app, self.world, path, body, person=self.person)
 
     # --- what is written ---
+
+    def nothing_left_to_end(self) -> None:
+        """The last step of a pass of the worker: no run is left to end, and those of deleted
+        workflows, whose end is written, are erased."""
+        with connect_test_database("TEST_DATABASE_WORKER_URL") as worker:
+            query = "SELECT * FROM app_expire_workflow_run(%s, 0)"
+            assert worker.execute(query, (self.world.now,)).fetchall() == []
 
     def runs(self) -> list[dict[str, Any]]:
         return rows(self.world, "workflow_runs", self.person)

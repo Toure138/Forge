@@ -8,6 +8,7 @@ import {
   getWorkflow,
   updateWorkflow,
 } from '../../lib/api'
+import { sharingLabel } from '../../lib/agents'
 import { WORKFLOW_RULE_MESSAGES, errorMessage, messageFor } from '../../lib/errors'
 import { useLeaveGuard } from '../../lib/leaveGuard'
 import { BLOCK_LABELS } from '../../lib/workflows'
@@ -21,6 +22,7 @@ import { useKnowledgeBases } from '../knowledge-bases/useKnowledgeBases'
 import { type CardFocus, StepCard } from './StepCard'
 import { TextField } from './TextField'
 import { WorkflowFrame } from './WorkflowFrame'
+import { WorkflowSharing } from './WorkflowSharing'
 import {
   DESCRIPTION_MAX,
   MAX_STEPS,
@@ -233,11 +235,20 @@ function WorkflowForm({
         saved === null
           ? await createWorkflow(orgId, input)
           : await updateWorkflow(orgId, saved.id, input)
-      setSaved(kept)
+      // The sharing acts apart: this answer may be older than a change made meanwhile.
+      setSaved((current) =>
+        current === null
+          ? kept
+          : {
+              ...kept,
+              shared_with_organization: current.shared_with_organization,
+              shares: current.shares,
+            },
+      )
       setReference(JSON.stringify(input))
       setNotice(
         saved === null
-          ? 'Workflow créé. Vous seul pouvez le voir et le lancer.'
+          ? 'Workflow créé. Vous seul pouvez le lancer.'
           : 'Enregistré. Valable au prochain lancement.',
       )
       onChanged()
@@ -269,7 +280,7 @@ function WorkflowForm({
     ? saved === null
       ? 'Pas encore enregistré'
       : 'Modifications non enregistrées'
-    : (notice ?? 'Privé : vous seul pouvez le voir')
+    : (notice ?? (saved === null ? 'Privé' : sharingLabel(saved)))
 
   return (
     <WorkflowFrame
@@ -376,6 +387,17 @@ function WorkflowForm({
             s'affiche d'abord, et rien ne démarre sans votre accord.
           </p>
         </div>
+        {saved !== null && (
+          <WorkflowSharing
+            orgId={orgId}
+            workflow={saved}
+            onChange={(shared) => {
+              setSaved((current) => (current === null ? null : { ...current, ...shared }))
+              setNotice(null)
+              onChanged()
+            }}
+          />
+        )}
       </div>
     </WorkflowFrame>
   )

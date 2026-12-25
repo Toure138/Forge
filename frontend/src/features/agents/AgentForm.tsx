@@ -13,6 +13,7 @@ import {
   deleteConfiguredAgent,
   updateConfiguredAgent,
 } from '../../lib/api'
+import { sharingLabel } from '../../lib/agents'
 import { messageFor } from '../../lib/errors'
 import { formatCounter } from '../../lib/format'
 import { useLeaveGuard } from '../../lib/leaveGuard'
@@ -23,9 +24,9 @@ import { useKnowledgeBases } from '../knowledge-bases/useKnowledgeBases'
 import { Icon } from '../layout/Icon'
 import { PageHeader } from '../layout/PageHeader'
 import { AgentPreview } from './AgentPreview'
+import { AgentSharing } from './AgentSharing'
 import { DefaultModelField } from './DefaultModelField'
 import { Deletion } from './Deletion'
-import { SharingSection } from './SharingSection'
 import { UnsavedAgentBox } from './UnsavedAgentBox'
 import {
   type AgentDraft,
@@ -221,7 +222,10 @@ export function AgentForm({ orgId, agent, ownerName, onChanged, onClose }: Props
           <Icon name="back" />
         </button>
         <div className="min-w-0 flex-1 max-split:contents">
-          <h1 className="min-w-0 truncate text-xl leading-tight font-bold max-split:flex-1">
+          <h1
+            tabIndex={-1}
+            className="min-w-0 truncate text-xl leading-tight font-bold outline-none max-split:flex-1"
+          >
             {title}
           </h1>
           <p
@@ -324,7 +328,7 @@ export function AgentForm({ orgId, agent, ownerName, onChanged, onClose }: Props
           </form>
           {step === 'sharing' && saved !== null && (
             <>
-              <SharingSection
+              <AgentSharing
                 orgId={orgId}
                 agent={saved}
                 onChange={(shared) => {
@@ -365,17 +369,6 @@ export function AgentForm({ orgId, agent, ownerName, onChanged, onClose }: Props
       />
     </div>
   )
-}
-
-/** « Partagé avec 2 personnes »: who may use the agent now. */
-function sharingLabel({ shared_with_organization, shares }: ConfiguredAgentDetail): string {
-  const people = `${shares.length} personne${shares.length > 1 ? 's' : ''}`
-  if (shared_with_organization) {
-    return shares.length === 0
-      ? "Partagé avec toute l'organisation"
-      : `Partagé avec toute l'organisation et ${people}`
-  }
-  return shares.length === 0 ? 'Privé' : `Partagé avec ${people}`
 }
 
 interface StepProps {

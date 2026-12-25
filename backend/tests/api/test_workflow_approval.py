@@ -29,6 +29,7 @@ from tests.fakes.drive import FakeDrive
 from tests.fakes.models import FakeModels
 from tests.test_workflow_schemas import CONTRACTS, LETTER, NEWS
 
+RUN = "workflow.run"
 ANSWERS = ["contrat Acme", "Une longue lettre"]
 WORDS = {
     "name": "Pangolin",
@@ -426,10 +427,10 @@ def test_right_lost_at_the_approval_ends_the_run(kb_world: World, lost: str) -> 
 
 @pytest.mark.parametrize("state", ["waiting", "at work", "stopping"])
 async def test_deleted_workflow_gives_the_rest_back(kb_world: World, state: str) -> None:
-    """R4 (FR-6, FR-19, FR-35): Eve deletes a workflow while one of its runs waits, works, or was
-    just stopped at work. The run goes with it; all the same, its budget is given back and its end
-    is logged, once. The entry of the deletion names the run whose end is still to come: if the
-    server dies meanwhile, the journal says which one is missing."""
+    """FR-6, FR-19, FR-35 (spec 020, FR-12, FR-21): Eve deletes a workflow while one of its runs
+    waits, works, or was just stopped at work. Its budget is given back and its end is logged, once,
+    in its own entry: the one of the deletion names no run. A run that waited goes with the
+    workflow; the end of the others is written by their stream, then the worker erases them."""
     world, office = kb_world, Office(kb_world)
     world.indexed_document(world.contrats, ["contrat Acme : préavis"], name="Acme.pdf")
     workflow = office.workflow(LETTER)
@@ -448,6 +449,8 @@ async def test_deleted_workflow_gives_the_rest_back(kb_world: World, state: str)
             assert office.run()["status"] == ("waiting" if state == "waiting" else "running")
             run_id = office.run()["id"]
             logged = entry(office, workflow, run_id, "stopped", **usage(1))
+            if state != "stopping":  # by nobody, like an expiration
+                logged |= {"outcome": "denied", "reason": "access_lost"}
             if state == "stopping":
                 assert office.client().post(f"{RUNS}/{run_id}/stop").status_code == 204
             assert office.client().delete(path).status_code == 204
@@ -456,14 +459,16 @@ async def test_deleted_workflow_gives_the_rest_back(kb_world: World, state: str)
         await reading
     if state != "waiting":
         assert data_of(page.events, "error")["code"] == "run_stopped"
+    office.nothing_left_to_end()
     assert office.runs() == []
     assert office.used == COST
     assert [spent for _, spent in office.reservations()][-1] in (0, COST)
     assert office.journal() == [logged]
+    (author,) = [e["actor_user_id"] for e in world.audit(world.acme) if e["action"] == RUN]
+    assert author == (world.eve.id if state == "stopping" else None)
     (deleted,) = office.journal("workflow.deleted")
-    named = {} if state == "waiting" else {"run_id": str(run_id)}
-    size = {"step_count": 5, "knowledge_base_count": 1}
-    assert deleted == {"outcome": "success", "target_id": str(workflow.id)} | size | named
+    size = {"step_count": 5, "knowledge_base_count": 1, "by_administrator": False}
+    assert deleted == {"outcome": "success", "target_id": str(workflow.id)} | size
 
 
 def test_stop_while_waiting_and_account_out_of_use(

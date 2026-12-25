@@ -70,16 +70,16 @@ class _ReadPassages[Found: Collection[UUID]](Protocol):
 
 
 def plugged_bases(workflow_id: UUID, launched: Collection[UUID]) -> BasesNow:
-    """The bases of a run of a workflow of the person who reads: of those of its launch, the ones
-    still plugged into the workflow now (FR-32); none once it is deleted. That the person may still
-    read them is a filter of each reading."""
+    """The bases of a run, for the person who launched it: of those of its launch, the ones still
+    plugged into the workflow now (FR-32); none once it is deleted. The workflow may be of someone
+    else (spec 020): its bases are filtered on the organization, and that this person may still read
+    them is a filter of each reading."""
 
     async def now(db: RequestDb) -> list[UUID]:
         p = tables.workflow_knowledge_bases
         statement = (
             select(p.c.knowledge_base_id)
             .where(p.c.organization_id == db.organization_id)
-            .where(p.c.owner_user_id == db.user_id)
             .where(p.c.workflow_id == workflow_id)
             .where(p.c.knowledge_base_id.in_(list(launched)))
             .order_by(p.c.knowledge_base_id)

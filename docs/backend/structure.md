@@ -48,7 +48,8 @@ app/
 │                          spec 012 : analyses (plan, accord, refus, arrêt, bail, fin), document_access (DocumentAccess :
 │                          liste, recherche et lecture avec les droits de la personne),
 │                          spec 018 : workflows (configuration), workflow_runs (exécution, validation, fin),
-│                          person_runs (verrou de la personne, une exécution au travail, trois attentes)
+│                          person_runs (verrou de la personne, une exécution au travail, trois attentes),
+│                          spec 020 : workflow_access (verrou et droits relus), people (personnes que l'on peut désigner)
 ├── drive/                 spec 006, SEUL accès à Google Drive : oauth.py, tokens.py (TokenCipher, AccessTokens), client.py
 │                          (DriveClient), transport.py (GoogleOnlyTransport), log.py (forge.drive, champs fermés)
 ├── ingestion/             worker.py (python -m app.ingestion.worker, rôle forge_worker), jobs.py (réservation, bail, écriture
@@ -56,7 +57,7 @@ app/
 │                          docling_reader.py, archive_limits.py, sentences.py, chunker.py, embedder.py (Embedder, TokenCounter,
 │                          SentenceTransformerEmbedder, model_dir), embedding_service.py (service, EmbeddingClient,
 │                          python -m app.ingestion.embedding_service), local_models.py (download / check),
-│                          workflow_expiry.py (spec 018 : fin des validations sans réponse, à côté de la boucle)
+│                          workflow_expiry.py (spec 018 : fin des validations sans réponse et des exécutions coupées)
 ├── agents/registry.py     AGENTS {name: AgentSpec(…, uses_knowledge_bases, persistence,
 │                          max_output_tokens, requires_known_price, requires_approval, parallel_calls, retries, listed)} + AgentRegistry (fabrique de modèles,
 │                          cache des clients seuls ; get(name, entry, account) : graphe compilé par exécution, SANS checkpointer)
@@ -73,6 +74,7 @@ app/
 ├── agents/workflow/       spec 018 : graph.py (StateGraph à un nœud `step`) · context.py · search.py · steps.py · prompts.py ·
 │                          cost.py (coût maximal)
 ├── api/analysis_runs.py   spec 012 : flux `preparation` et `analysis`, fin écrite une seule fois ; api/events.py : sse, model_ref, run_account, paying, RunStream (spec 013)
+├── api/usable_models.py   spec 020 : vue d'un modèle, modèles utilisables (agents et workflows)
 ├── api/workflow_streams.py spec 018 : flux d'un segment (lancement ou accord), fin écrite une seule fois
 ├── api/dependencies.py    ClockDep, CatalogDep, SettingsDep, StoreDep, EmbedderDep
 ├── api/routes/            health, auth, organizations, members, invitations, audit, models (règles de l'organisation),
@@ -80,7 +82,7 @@ app/
 │                          agent configuré), configured_agents (gestion et partage), conversations (ouvrir une citation),
 │                          knowledge_bases, documents, search (inclus AVANT knowledge_bases dans main.py),
 │                          analyses (approve, refuse, stop ; spec 012), spending (ma dépense, vue d'ensemble, limites ; spec 013),
-│                          workflows (gestion, écran de lancement, lancement), workflow_runs (validation, arrêt, sources ; spec 018)
+│                          workflows (gestion, partage, administration, modèles, lancement), workflow_runs (validation, arrêt, sources ; spec 018)
 └── schemas/               modèles Pydantic = contrat API (miroir : frontend/src/lib/api.ts) ; models.py : catalogue, règles, ModelRef ;
                            knowledge_bases.py, documents.py, search.py (Citation, CitationView), agents.py (RagResult, RagFinal),
                            analyses.py (AnalysisPlan, AnalysisProgress, AnalysisFinal, ApproveRequest),
@@ -93,7 +95,8 @@ migrations/                Alembic (env.py synchrone, rôle forge_owner) : 0001 
                            app_claim_drive_mount, 0007 rôles des titulaires lus par le worker, 0008 mots exacts, 0009 contexte des
                            vecteurs, 0010 agents configurés, leurs bases, leurs partages et conversations.configured_agent_id,
                            0011 analyses et analysis_documents, 0012 dépenses, 0013 workflows, leurs bases, leurs exécutions et leurs
-                           deux fonctions, 0014 expiration qui saute une exécution impossible à terminer, 0015 un seul dossier Drive par réservation
+                           deux fonctions, 0014 expiration qui saute une exécution impossible à terminer, 0015 un seul dossier Drive par réservation,
+                           0016 fin des exécutions coupées et app_end_workflow_runs, 0017 partage des workflows
 tests/
 ├── conftest.py            fixtures pg_owner / pg_app / pg_worker, migrated_db, clean_db, clock, fake_google, world, kb_world,
 │                          member_client(*replies), make_client(*replies) (anonyme), settings_for_tests (TEST_KEYS, les quatre

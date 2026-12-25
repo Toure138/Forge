@@ -178,7 +178,8 @@ def test_every_end_is_logged_without_content(
         (world.eve.id, "workflow.created", str(main.id), size),
         (world.eve.id, "workflow.created", str(other.id), size),
         (world.eve.id, "workflow.updated", str(other.id), {"fields": "description"} | size),
-        (world.eve.id, "workflow.deleted", str(other.id), size),
+        (world.eve.id, "workflow.deleted", str(other.id), size | {"by_administrator": False}),
+        (world.alice.id, "workflow.ownerless", str(main.id), {"user_id": str(world.eve.id)}),
     ]
     runs = office.journal()
     reason, failed = {"reason"}, {"failed_step"}
@@ -228,3 +229,127 @@ def test_every_end_is_logged_without_content(
         "heading": {"chunks", "workflow_runs"},
         **{kind: set() for kind in ("answer", "note", "result", "draft", "secret")},
     }
+
+
+def test_sharing_is_logged_without_content(
+    kb_world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """AC-19 (spec 020, FR-20): Carole shares her workflow and takes it back, by name then with the
+    organization; Bob gives it to Eve, then to himself, and is removed; Alice deletes it. A run of
+    Eve waits each time. Each fact is audited with its author, each run ended so in the name of Eve
+    and by nobody, and so are the refusals. No log of any kind, at DEBUG, nor the audit log, holds a
+    text of the workflow, of its base, of its document, an answer nor a result."""
+    words = WORDS | {"base": "Potamochère"}
+    world, office = kb_world, Office(kb_world)
+    caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger="sqlalchemy")
+    base = world.kb(words["base"], world.acme, members={world.carole: "owner", world.eve: "reader"})
+    block = Block(f"contrat du {WORDS['passage']}", (WORDS["heading"],))
+    world.indexed_document(base, [block], name=f"{WORDS['document']}.pdf")
+
+    def reply(messages: list[BaseMessage]) -> str:
+        kind = "note" if messages[0].content == prompts.READ_PROMPT else "result"
+        return "\n".join(f"{WORDS[kind]} {line}" for line in writer(messages).splitlines())
+
+    models = FakeModels(default=reply, usage=USAGE)
+    alice, bob, carole = (
+        world.client_as(person, world.acme) for person in (world.alice, world.bob, world.carole)
+    )
+    eve = office.client(models)
+    texts = {"name": f"Suivi {WORDS['name']}", "description": f"Le {WORDS['description']}"}
+    made = carole.post(WORKFLOWS, json=body(base, steps=STEPS, **texts))
+    workflow = Workflow(made.json()["id"], world.acme, world.carole, made.json()["name"])
+    path = f"{WORKFLOWS}/{workflow.id}"
+    run_ids: list[str] = []
+
+    def waits() -> None:
+        events = events_of(office.launch(eve, workflow, [f"Pour l'{WORDS['answer']}"]))
+        shown = data_of(events, "approval")
+        assert WORDS["result"] in shown["approval"]["text"]
+        run_ids.append(shown["run_id"])
+
+    def done(answer: httpx.Response) -> None:
+        assert answer.is_success, answer.text
+
+    def share(owner: Any) -> None:
+        done(owner.post(f"{path}/shares", json={"email": world.eve.email}))
+
+    def give(person: Any) -> None:
+        done(bob.put(f"{path}/owner", json={"user_id": str(person.id)}))
+
+    assert eve.get(path).status_code == 404  # on the log of the platform only
+    share(carole)
+    assert eve.get(path).status_code == 403
+    assert eve.get(f"{WORKFLOWS}/administration").status_code == 403
+    waits()
+    done(carole.delete(f"{path}/shares/{world.eve.id}"))
+    done(carole.put(f"{path}/sharing", json={"shared_with_organization": True}))
+    waits()
+    done(carole.put(f"{path}/sharing", json={"shared_with_organization": False}))
+    share(carole)
+    waits()
+    give(world.eve)
+    give(world.bob)  # her run, that went on, ends here
+    share(bob)
+    waits()
+    done(alice.delete(f"/api/organization/members/{world.bob.id}"))
+    assert [str(run["id"]) for run in office.runs() if run["status"] == "waiting"] == run_ids[-1:]
+    done(alice.delete(path))
+
+    ids = {key: str(person.id) for key, person in world.people.items()}
+    by_name, everyone = {"scope": "person", "user_id": ids["eve"]}, {"scope": "organization"}
+    ended = {"user_id": ids["eve"], "result": "stopped", "reason": "access_lost"}
+    size = {"step_count": 6, "knowledge_base_count": 1}
+    expected: list[tuple[str | None, str, dict[str, Any]]] = [
+        ("carole", "workflow.created", size),
+        ("carole", "workflow.shared", by_name),
+        ("eve", "permission.denied", {"permission": "workflow:manage"}),
+        ("eve", "permission.denied", {"permission": "workflows:administer"}),
+        ("carole", "workflow.unshared", by_name),
+        (None, "workflow.run", ended),
+        ("carole", "workflow.shared", everyone),
+        ("carole", "workflow.unshared", everyone),
+        (None, "workflow.run", ended),
+        ("carole", "workflow.shared", by_name),
+        ("bob", "workflow.owner_changed", {"from_user_id": ids["carole"], "user_id": ids["eve"]}),
+        ("bob", "workflow.unshared", by_name | {"reason": "became_owner"}),
+        ("bob", "workflow.owner_changed", {"from_user_id": ids["eve"], "user_id": ids["bob"]}),
+        ("bob", "workflow.admin_access", {"user_id": ids["bob"]}),
+        (None, "workflow.run", ended),
+        ("bob", "workflow.shared", by_name),
+        ("alice", "workflow.ownerless", {"user_id": ids["bob"]}),
+        ("alice", "workflow.deleted", size | {"by_administrator": True}),
+        (None, "workflow.run", ended),
+    ]
+    keys = {person.id: key for key, person in world.people.items()}
+    entries = [
+        e
+        for e in world.audit(world.acme)
+        if e["action"].startswith("workflow.") or e["action"] == "permission.denied"
+    ]
+    told = [
+        (
+            keys.get(e["actor_user_id"]),
+            e["action"],
+            {k: v for k, v in e["details"].items() if k in ended}
+            if e["action"] == "workflow.run"
+            else e["details"],
+        )
+        for e in entries
+    ]
+
+    def order(entry: tuple[str | None, str, dict[str, Any]]) -> str:
+        return repr((*entry[:2], sorted(entry[2].items())))
+
+    assert sorted(told, key=order) == sorted(expected, key=order)
+    in_order = [entry for entry in told if entry[1] != "workflow.run"]
+    assert in_order == [entry for entry in expected if entry[1] != "workflow.run"]
+    runs = [e for e in entries if e["action"] == "workflow.run"]
+    assert [e["details"]["run_id"] for e in runs] == run_ids  # one entry each
+    assert all({*e["details"]} == RUN - {"outcome", "target_id"} | {"reason"} for e in runs)
+    assert {e["target_id"] for e in entries} == {str(workflow.id), str(world.acme)}
+
+    given = words_in("".join(map(sent, models.received)), words)
+    assert {"instructions", "answer", "passage", "document"} <= given
+    assert {"forge.security", "sqlalchemy.engine.Engine"} <= {r.name for r in caplog.records}
+    assert_no_content(world, caplog, words)

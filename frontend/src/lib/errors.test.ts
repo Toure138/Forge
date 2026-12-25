@@ -672,4 +672,18 @@ describe('workflows (spec 018)', () => {
     expect(messageFor('agent_default_model_unavailable')).toMatch(/cet agent/)
     expect(inWorkflow('launch_changed')).toBe(messageFor('launch_changed'))
   })
+
+  // Spec 020 (C1): the rule, never which case it is.
+  it("partage d'un workflow : un seul refus pour toute personne non éligible", () => {
+    const inWorkflow = (code: string) => messageFor(code, { purpose: 'workflow' })
+    expect(inWorkflow('person_not_eligible')).toBe(
+      "Cette personne ne peut pas être choisie pour ce workflow. Vérifiez qu'elle fait partie de votre organisation et qu'elle n'est pas Invitée.",
+    )
+    expect(messageFor('workflow_already_shared')).toBe('Cette personne a déjà accès à ce workflow.')
+    expect(inWorkflow('share_not_found')).toBe(
+      "Ce workflow n'est déjà plus partagé avec cette personne.",
+    )
+    expect(messageFor('person_not_eligible')).toMatch(/cet agent/)
+    expect(messageFor('share_not_found')).toMatch(/Cet agent/)
+  })
 })

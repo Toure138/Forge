@@ -488,6 +488,22 @@
 
 *Cinquième amendement du 2026-12-23*, décision de l'utilisateur : chacun doit pouvoir créer ses propres **workflows d'agents**, en assemblant des blocs fournis par Forge. Cette décision remplace, dans le troisième amendement, le refus de multiplier les types d'enchaînement d'agents. L'ordre devient **012**, **013**, **018** (premiers workflows), **019** (modèles prêts à copier), puis 014, 017 et 015. [ADR-0013](0013-workflows-assembles-par-blocs.md)
 
+*Sixième amendement du 2026-12-25*, décision de l'utilisateur : Forge doit se relier aux outils de travail courants. Quatre specs s'ajoutent, faites dans cet ordre juste après la 019 ; puis viennent 014, 017 et 015.
+- **021**, décrire son besoin et recevoir un workflow prérempli. La proposition n'utilise que les blocs de la liste fermée et respecte les mêmes contrôles qu'un workflow écrit à la main. Rien n'est enregistré ni lancé sans la personne.
+- **022**, envoyer un résultat vers Google Docs ou Sheets. C'est la première écriture hors de Forge : elle exige l'accord de la personne à chaque envoi (D13).
+- **023**, lire Gmail et l'Agenda de la personne qui lance, en lecture seule. Leur contenu n'est visible que par elle, et reste une donnée, jamais une instruction (D13).
+- **024**, serveurs MCP choisis dans une liste approuvée par un administrateur. Toute action qui écrit ou qui envoie des données hors de Forge exige un accord humain (D13).
+
+Les règles D3, D11, D12 et D13 s'appliquent sans exception. Les nouvelles autorisations Google (022, 023) et les serveurs externes (024) demanderont chacun un ADR avant le code.
+
+*Septième amendement du 2026-12-25*, décisions de l'utilisateur : les réponses des modèles doivent s'afficher avec la richesse des assistants actuels. Quatre specs s'ajoutent.
+- **025**, réponses bien affichées dans la Discussion comme ailleurs : texte mis en forme, liens, code, tableaux, formules, affichage progressif stable, bouton « Arrêter ».
+- **026**, sources et activités : réponse en blocs typés entre le serveur et l'interface, sources plus riches, état de chaque étape publique.
+- **027**, graphiques et schémas, à partir de données validées, jamais de code produit par un modèle.
+- **028**, images et fichiers, après la 017. Seuls les médias servis par Forge s'affichent.
+
+L'ordre devient **019**, **025**, **026**, **027**, 021 à 024, 014, 017, **028**, 015. Le style de Forge est gardé. Les images distantes restent interdites (constitution XII). Les liens pourront s'ouvrir après une confirmation qui montre l'adresse entière : un ADR le décidera avec le plan de la 025. La création d'images par un modèle et la recherche web feront l'objet d'autres specs.
+
 *Décision du 2026-12-21* — après la calibration sur le poste cible, l'utilisateur conserve la recherche hybride de la spec 007 par défaut et autorise ensuite l'ajout d'un reclassement facultatif. La campagne de qualité de la 010 est reportée. [Décision de mise à disposition](../../specs/010-reranking/plan.md#mise-à-disposition-facultative)
 
 **Pourquoi cet ordre.** La sécurité d'abord (001), parce qu'elle est très difficile à ajouter après coup. Les bases de connaissances avec dépôt (004), avant Drive (006), pour apprendre une chose à la fois. Les évaluations (005) **avant** les optimisations (007), sinon on optimise à l'aveugle.

@@ -319,6 +319,12 @@ WORKFLOW_AUDIT_ACTIONS = {
     "workflow.updated",
     "workflow.deleted",
     "workflow.run",
+    # Spec 020.
+    "workflow.shared",
+    "workflow.unshared",
+    "workflow.owner_changed",
+    "workflow.admin_access",
+    "workflow.ownerless",
 }
 
 

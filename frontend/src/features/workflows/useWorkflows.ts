@@ -10,9 +10,9 @@ export type WorkflowsState =
 const NONE: WorkflowsState = { status: 'ready', workflows: [] }
 
 /**
- * My workflows, with their runs that wait for me; never asked for without `workflows:use`
- * (`permitted`). `reload()` asks again without hiding the list; `retry()` starts over after a
- * failure; `remove()` deletes one, and throws the refusal.
+ * The workflows I may launch, mine or shared with me (`is_owner`), with my runs that wait; never
+ * asked for without `workflows:use` (`permitted`). `reload()` asks again without hiding the list;
+ * `retry()` starts over after a failure; `remove()` deletes one, and throws the refusal.
  */
 export function useWorkflows(orgId: string, permitted: boolean) {
   const [state, setState] = useState<WorkflowsState>({ status: 'loading' })

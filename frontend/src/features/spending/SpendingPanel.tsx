@@ -18,7 +18,9 @@ export function SpendingPanel({ organization }: { organization: ActiveOrganizati
     <div className="flex h-full flex-col">
       <PageHeader>
         <div className="min-w-0">
-          <h1 className="truncate text-xl leading-tight font-bold">Dépenses</h1>
+          <h1 tabIndex={-1} className="truncate text-xl leading-tight font-bold outline-none">
+            Dépenses
+          </h1>
           <p className="truncate text-sm text-muted">{organization.name}</p>
         </div>
       </PageHeader>

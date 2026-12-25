@@ -2,10 +2,15 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   ApiError,
   type CatalogModel,
+  type UsableModels,
   listConfiguredAgentModels,
   listUsableModels,
+  listWorkflowModels,
 } from '../../lib/api'
 import type { AgentTarget } from './useChat'
+
+/** What the models are for: a conversation, or the launch of a workflow (spec 020, R7). */
+type ModelTarget = AgentTarget | { kind: 'workflow'; id: string }
 
 export type UsableModelsState =
   /** An agent with knowledge bases (`rag`) before any base is chosen: nothing is asked yet. */
@@ -28,13 +33,13 @@ export type UsableModelsState =
 /**
  * The model of a new conversation: the user's choice if still in the list, else the default, else
  * the only usable model (shown without a choice, FR-32), else none (the user must choose: FR-25).
- * With a configured agent, the only model left never replaces its default by itself (spec 009,
- * FR-13: no fallback).
+ * With a configured agent or a workflow, the only model left never replaces its default by itself
+ * (spec 009, FR-13: no fallback).
  */
 function resolve(
   state: UsableModelsState,
   choice: string | null,
-  kind: AgentTarget['kind'],
+  kind: ModelTarget['kind'],
 ): string | null {
   if (state.status !== 'ready') return null
   const ids = state.models.map((m) => m.id)
@@ -55,6 +60,23 @@ export function canStartConversation(state: UsableModelsState, selected: string 
 /** Base ids are UUIDs: a line break never occurs in one. */
 const SEPARATOR = '\n'
 
+/** The bases of a configured agent, or of a workflow, are known by the server. */
+function listModels(
+  orgId: string,
+  kind: ModelTarget['kind'],
+  target: string,
+  bases: string[] | undefined,
+): Promise<UsableModels> {
+  switch (kind) {
+    case 'builtin':
+      return listUsableModels(orgId, target, bases)
+    case 'configured':
+      return listConfiguredAgentModels(orgId, target)
+    case 'workflow':
+      return listWorkflowModels(orgId, target)
+  }
+}
+
 /** The answer of the server to one request, identified by everything that defines it. */
 interface Answer {
   key: string
@@ -72,7 +94,7 @@ interface Answer {
  */
 export function useUsableModels(
   orgId: string,
-  target: AgentTarget,
+  target: ModelTarget,
   knowledgeBaseIds?: readonly string[],
 ) {
   const [answer, setAnswer] = useState<Answer | null>(null)
@@ -82,8 +104,8 @@ export function useUsableModels(
   const basesKey = knowledgeBaseIds === undefined ? null : knowledgeBaseIds.join(SEPARATOR)
   // The same for the target, by its two parts.
   const { kind } = target
-  const agent = target.kind === 'configured' ? target.id : target.name
-  const key = JSON.stringify([orgId, kind, agent, basesKey, version])
+  const id = target.kind === 'builtin' ? target.name : target.id
+  const key = JSON.stringify([orgId, kind, id, basesKey, version])
 
   // Derived during render: no base chosen yet, or the answer to the current request, else loading.
   let state: UsableModelsState
@@ -94,11 +116,7 @@ export function useUsableModels(
   useEffect(() => {
     if (basesKey === '') return
     let mounted = true
-    const request =
-      kind === 'configured'
-        ? listConfiguredAgentModels(orgId, agent)
-        : listUsableModels(orgId, agent, basesKey === null ? undefined : basesKey.split(SEPARATOR))
-    request
+    listModels(orgId, kind, id, basesKey?.split(SEPARATOR))
       .then((usable) => {
         if (!mounted) return
         setAnswer({
@@ -120,7 +138,7 @@ export function useUsableModels(
     return () => {
       mounted = false
     }
-  }, [orgId, kind, agent, basesKey, key])
+  }, [orgId, kind, id, basesKey, key])
 
   const reload = useCallback(() => {
     setChoice(null)

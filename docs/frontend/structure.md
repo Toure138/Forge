@@ -56,14 +56,15 @@ src/
 │                                 (limites de l'organisation) + PeopleSpending (par personne et par mois, limite particulière)
 ├── features/agents/              AgentsPanel (listes, recherche et fiche), Catalogue (lignes et fiche, communes),
 │                                 AgentEditor (lecture de la configuration) + AgentForm (étapes, un seul envoi), agentDraft
-│                                 (brouillon, champs changés), DefaultModelField, AgentPreview, SharingSection,
-│                                 useAdminAgents + AdminAgentsPanel (« Gestion », configured_agents:administer),
+│                                 (brouillon, champs changés), DefaultModelField, AgentPreview, SharingSection (commun),
+│                                 AgentSharing (ses appels et ses textes pour un agent),
+│                                 useAdminAgents + AdminAgentsPanel (« Gestion » : agents et workflows),
 │                                 SidePane (volet de droite, plein écran sur téléphone), ConfirmBox,
 │                                 UnsavedAgentBox ; CreateMenu (agent simple ou workflow) et Deletion (spec 018)
 ├── features/workflows/           spec 018 : WorkflowScreen (éditeur, lancement, exécution) ; WorkflowEditor, StepCard, TextField,
 │                                 workflowDraft (règles et brouillon) ; WorkflowLaunch, LaunchQuestions, useLaunch,
 │                                 launchAnswers ; WorkflowRun, useWorkflowRun, ApprovalStep, StopRunBox ; WorkflowResult,
-│                                 copyResult ; useWorkflows, WorkflowRow, WorkflowFrame
+│                                 copyResult ; useWorkflows, WorkflowRow, WorkflowFrame, StepList ; WorkflowSharing (spec 020)
 ├── features/chat/                useAgents (agents partagés et intégrés), useChat (messages user / assistant / rag, cible
 │                                 AgentTarget), ChatPanel (liste en deux groupes ; parcours assistant, ou RagConversation pour
 │                                 rag), ConfiguredConversation (agent configuré, spec 009), ConversationLayout (fil et champ de

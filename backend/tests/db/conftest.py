@@ -109,10 +109,11 @@ ORG_TABLES: dict[str, str] = {
     # organization, written by the person only), and her reservations (hers only).
     "person_spending": "organization_id",
     "spending_reservations": "organization_id",
-    # Spec 018 (migration 0013): a workflow, the bases plugged into it and its runs, visible to
-    # their person only, like `conversations`.
+    # Spec 018 (migration 0013): a workflow, the bases plugged into it, and its runs, visible to
+    # their person only, like `conversations`. Spec 020 (migration 0017): its named shares.
     "workflows": "organization_id",
     "workflow_knowledge_bases": "organization_id",
+    "workflow_shares": "organization_id",
     "workflow_runs": "organization_id",
 }
 CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
@@ -503,21 +504,29 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "description": "",
             "default_model_id": None,
             "steps": Jsonb(WORKFLOW_STEPS),
+            "shared_with_organization": False,  # these two: migration 0017
+            "revision": uuid.uuid4(),
             "created_at": NOW,
             "updated_at": NOW,
         },
         "workflow_knowledge_bases": {
             "organization_id": org,
-            "owner_user_id": user,
-            "workflow_id": uuid.uuid4(),  # a real workflow of `user`: pass `workflow_id=`
+            "workflow_id": uuid.uuid4(),  # a real workflow: pass `workflow_id=`
             "knowledge_base_id": uuid.uuid4(),  # a real base: pass `knowledge_base_id=`
+            "created_at": NOW,
+        },
+        "workflow_shares": {
+            "organization_id": org,
+            "workflow_id": uuid.uuid4(),  # a real workflow: pass `workflow_id=`
+            "user_id": user,
             "created_at": NOW,
         },
         "workflow_runs": {
             "id": uuid.uuid4(),
             "organization_id": org,
             "user_id": user,
-            "workflow_id": uuid.uuid4(),  # a real workflow of `user`: pass `workflow_id=`
+            "workflow_id": uuid.uuid4(),  # a real workflow: pass `workflow_id=`
+            "deleted_workflow_id": None,
             "model_id": DEFAULT_MODEL_ID,
             "steps": Jsonb(WORKFLOW_STEPS),
             "answers": Jsonb(["nettoyage"]),
@@ -656,7 +665,7 @@ class TwoOrgs:
     spec 012: one plan waiting for the owner's approval in the conversation, with one document;
     spec 013: the owner's spending of the month, with one reservation in progress; spec 018: one
     workflow of the owner, plugged into the base, and one of its runs, waiting for an answer with
-    that reservation."""
+    that reservation; spec 020: that workflow shared by name with its owner (as for the agent)."""
 
     acme: uuid.UUID
     globex: uuid.UUID

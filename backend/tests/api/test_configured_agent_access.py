@@ -14,7 +14,7 @@ from app.auth.dependencies import Principal
 from app.core.authz import OrgContext, Role, permissions_for
 from app.core.errors import ApiError
 from app.db import tables
-from app.services import configured_agents
+from app.services import configured_agents, people
 from tests.api.test_configured_agents import AGENT_NOT_FOUND, AGENTS, body
 from tests.api.test_require_kb import PERMISSION_DENIED, security_events, snapshot
 from tests.conftest import RequestDbFactory
@@ -223,7 +223,7 @@ async def test_queries_filter_the_organization_explicitly(
             organization_id = ctx.organization_id
             bases = await configured_agents._knowledge_bases(db, ctx, [agent.id])
             who = tables.users.c.id == world.eve.id
-            person = await configured_agents._lock_eligible(db, organization_id, who, "agents:use")
+            person = await people.lock_eligible(db, organization_id, who, "agents:use")
             assert len(await configured_agents.list_mine(db, ctx)) == count
             assert len(await configured_agents.admin_list(db, organization_id)) == count
             assert len(await configured_agents._shares(db, organization_id, agent.id)) == count

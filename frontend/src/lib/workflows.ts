@@ -1,5 +1,10 @@
 /** Display labels of the workflows (spec 018). The rules of FR-5 have theirs in `errors.ts`. */
-import type { WaitingRun, WorkflowBlock, WorkflowRunStep } from './api'
+import type {
+  ConfiguredAgentScope,
+  WaitingRun,
+  WorkflowBlock,
+  WorkflowRunStep,
+} from './api'
 import { formatDeadline } from './format'
 
 export const BLOCK_LABELS: Readonly<Record<WorkflowBlock, string>> = {
@@ -9,6 +14,20 @@ export const BLOCK_LABELS: Readonly<Record<WorkflowBlock, string>> = {
   write: 'Rédiger',
   approve: 'Faire valider',
 }
+
+/** For the owner of a workflow (spec 020, FR-1). */
+export const SCOPE_SENTENCES: Readonly<Record<ConfiguredAgentScope, string>> = {
+  private: 'Ce workflow est privé.',
+  people: 'Ce workflow est partagé avec des personnes désignées.',
+  organization: "Ce workflow est partagé avec toute l'organisation, sauf les Invités.",
+}
+
+/** Even of a private workflow (spec 020, FR-14). */
+export const ADMINISTRATORS_SEE =
+  'Les administrateurs voient son nom, son type, son propriétaire, sa portée et sa date de création, jamais son contenu.'
+
+/** Before an access is taken away: always the same words, for nothing tells who launched (FR-9). */
+export const RUNS_MAY_STOP = "Des exécutions de ce workflow peuvent s'arrêter."
 
 /** « Lire : Lire chaque contrat »: the name of a step is written by a user, plain text. */
 export function stepTitle(steps: readonly WorkflowRunStep[], index: number): string {

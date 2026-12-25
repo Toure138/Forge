@@ -1,4 +1,4 @@
-"""Workflows and their runs: API contract (spec 018, plan « Contrat API »).
+"""Workflows and their runs: API contract (specs 018 and 020, plans « Contrat API »).
 
 A workflow is data: a list of steps, each one of five blocks with a closed list of settings. Every
 request refuses an unknown field, so it holds neither code nor tool (FR-3). The literals mirror the
@@ -8,6 +8,10 @@ them identical.
 The names, instructions, questions and answers are written by people, the document names and texts
 come from documents: all untrusted, shown as text. Nothing here says that a document was left out,
 nor why one is not read (FR-29). A step is designated by its position, from 0.
+
+A shared workflow (spec 020) has one schema for each reader: whoever may launch it, its owner, the
+administrators. The bodies that name a person are those of a configured agent
+(`ConfiguredAgentShareAdd`, `ConfiguredAgentOwnerUpdate`).
 """
 
 from datetime import datetime
@@ -25,7 +29,9 @@ from pydantic import (
 
 from app.schemas.agents import RagOutcome
 from app.schemas.analyses import DocumentReading
+from app.schemas.configured_agents import ConfiguredAgentScope, ConfiguredAgentShare
 from app.schemas.drive import DriveNotice
+from app.schemas.invitations import UserRef
 from app.schemas.models import ModelId, ModelRef
 from app.schemas.search import Citation
 
@@ -268,11 +274,29 @@ class WaitingRun(BaseModel):
     deadline: datetime
 
 
+class RunStep(BaseModel):
+    """What the list and the screens of a run show of a step: never its instructions."""
+
+    block: WorkflowBlock
+    name: str
+
+
 class WorkflowSummary(BaseModel):
+    """A workflow I may launch, mine or shared with me (spec 020, FR-5): none of its other texts,
+    nor who else has it. The bases I cannot read are counted, never named."""
+
     id: UUID
     name: str
     description: str
-    waiting_runs: list[WaitingRun]  # the first to expire first
+    is_owner: bool
+    owner_name: str | None  # null: no owner left (FR-17), whose name is not told
+    steps: list[RunStep]
+    questions: list[Question]
+    readable_knowledge_bases: int = Field(ge=0)
+    total_knowledge_bases: int = Field(ge=0)
+    waiting_runs: list[WaitingRun]  # mine; the first to expire first
+    # For its owner only; null for anyone else, whom it would tell that others were named.
+    scope: ConfiguredAgentScope | None
 
 
 class WorkflowKnowledgeBase(BaseModel):
@@ -283,22 +307,43 @@ class WorkflowKnowledgeBase(BaseModel):
     name: str | None
 
 
-class WorkflowDetail(WorkflowSummary):
-    """The whole workflow, for its owner only (FR-6)."""
+class WorkflowDetail(BaseModel):
+    """The whole workflow, for its owner only (FR-6). Apart from `WorkflowSummary`, so that a field
+    added to one never reaches the readers of the other."""
 
+    id: UUID
+    name: str
+    description: str
+    waiting_runs: list[WaitingRun]  # mine; the first to expire first
     default_model_id: str | None
     knowledge_bases: list[WorkflowKnowledgeBase]
     steps: list[WorkflowStep]
+    shared_with_organization: bool
+    shares: list[ConfiguredAgentShare]  # by name, in alphabetical order
+
+
+# --- sharing and administration (spec 020) ---
+
+
+class WorkflowSharingUpdate(_Strict):
+    """Body of `PUT /workflows/{workflow_id}/sharing`: with the whole organization, but for its
+    Guests, or not. The shares by name stay as they are (FR-1)."""
+
+    shared_with_organization: bool = Field(strict=True)
+
+
+class WorkflowAdminItem(BaseModel):
+    """The administration view of a workflow (FR-14): these five facts, nothing else. No
+    description, step, instruction, base nor run."""
+
+    id: UUID
+    name: str
+    owner: UserRef | None  # null: no owner left (FR-17)
+    scope: ConfiguredAgentScope
+    created_at: datetime
 
 
 # --- launch (FR-9 to FR-13) ---
-
-
-class RunStep(BaseModel):
-    """What the screens of a run show of a step: never its instructions."""
-
-    block: WorkflowBlock
-    name: str
 
 
 class ReadableKnowledgeBase(BaseModel):

@@ -33,4 +33,5 @@ Permission = Literal[
     "spending:read_own",
     "spending:manage",
     "workflows:use",  # spec 018 (plan P7)
+    "workflows:administer",  # spec 020 (plan, « Droits »)
 ]

@@ -540,7 +540,7 @@ def workflow_access(
 
 
 def as_owner(world: World, workflow: Workflow, statement: str, *params: Any) -> None:
-    """Change the workflow in the context of its owner: Postgres shows it to nobody else."""
+    """Change the workflow as its owner's requests do, in the context of its organization."""
     set_context(world.conn, org=workflow.organization_id, user=workflow.owner.id)
     assert world.conn.execute(statement, params).rowcount == 1  # type: ignore[arg-type]
     world.conn.commit()
@@ -560,9 +560,8 @@ def plug(world: World, workflow: Workflow, kb: KnowledgeBase) -> None:
     as_owner(
         world,
         workflow,
-        "INSERT INTO workflow_knowledge_bases VALUES (%s, %s, %s, %s, %s)",
+        "INSERT INTO workflow_knowledge_bases VALUES (%s, %s, %s, %s)",
         workflow.organization_id,
-        workflow.owner.id,
         workflow.id,
         kb.id,
         world.now,
@@ -624,9 +623,10 @@ async def test_bases_are_read_again_each_time(kb_world: World) -> None:
         assert await given(access, *documents) == [every, nothing, nothing]
         assert await given(fixed, *documents) == [every, nothing, nothing]
 
-        # The workflow of someone else says nothing of what Eve may read.
+        # In a run of someone else's workflow (spec 020), Eve reads what she may read herself, and
+        # nothing of a base that only its owner reads. Whether she may launch it is decided before.
         other = workflow_access(world, engine, world.eve, hers, launched)
-        assert await given(other, *documents) == [nothing] * 3
+        assert await given(other, *documents) == [every, nothing, nothing]
 
         as_owner(world, workflow, "DELETE FROM workflows WHERE id = %s", workflow.id)
         assert await given(access, *documents) == [nothing] * 3
@@ -802,9 +802,10 @@ async def test_passages_by_id_need_the_rights_of_now(drive_base: DriveBase) -> N
 async def test_queries_of_a_workflow_filter_explicitly(
     kb_world: World, request_db_factory: RequestDbFactory
 ) -> None:
-    """Constitution X: the plugged bases and the passages by identifier name the organization and
-    the person, in addition to RLS: under Eve's context, asked as if someone else, or Globex, were
-    active, nothing is found."""
+    """Constitution X: the plugged bases name the organization, and the passages by identifier the
+    organization and the person, in addition to RLS: under Eve's context, asked as if Globex were
+    active, nothing is found. Since spec 020 a run may be of someone else's workflow: its bases are
+    the same for everyone, and only the passages depend on who asks."""
     world, bases = kb_world, [kb_world.contrats.id]
     document = world.indexed_document(world.contrats, ["Préavis"])
     workflow = world.workflow(world.eve, [world.contrats])
@@ -825,7 +826,7 @@ async def test_queries_of_a_workflow_filter_explicitly(
             )
         ] == [True, True]
         db.user_id = world.carole.id
-        assert list(await now(db)) == []
+        assert list(await now(db)) == bases
         assert await search.passages_by_id(db, world.bob.id, bases, document.chunks) == {}
         db.user_id, db.organization_id = world.eve.id, world.globex
         assert list(await now(db)) == []

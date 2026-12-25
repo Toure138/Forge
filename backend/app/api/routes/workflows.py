@@ -1,16 +1,27 @@
-"""My workflows in the active organization (spec 018, plan « Contrat API »).
+"""The workflows of the active organization (specs 018 and 020, plans « Contrat API »).
 
-GET    /workflows                -> mine, by name, with their runs that wait for me
+GET    /workflows                -> mine and those shared with me, by name, with my runs that wait
 POST   /workflows                -> create one, private
+GET    /workflows/administration -> every workflow, five facts each (`workflows:administer`)
 GET    /workflows/{workflow_id}  -> the whole workflow
 PUT    /workflows/{workflow_id}  -> replace it
-DELETE /workflows/{workflow_id}  -> delete it, with its runs
+DELETE /workflows/{workflow_id}  -> delete it, with its runs (its owner, or an administrator)
+PUT    /workflows/{workflow_id}/owner    -> designate its owner (an administrator)
+PUT    /workflows/{workflow_id}/sharing  -> share it with the whole organization, or no longer
+POST   /workflows/{workflow_id}/shares   -> share it by address
+DELETE /workflows/{workflow_id}/shares/{user_id}  -> take that share back
+GET    /workflows/{workflow_id}/models -> the models the person asking may launch it with
 GET    /workflows/{workflow_id}/launch?model_id=…  -> what a launch would do, and cost at most
 POST   /workflows/{workflow_id}/runs   -> launch it: Server-Sent Events (`api/workflow_streams.py`)
 
-Every route requires `workflows:use` (never a Guest), and only ever reaches the workflows of the
-person who asks: that of anyone else, administrators included, answers 404 `not_found`, like one
-that does not exist (FR-6).
+Every route requires `workflows:use` (never a Guest), and those of one workflow go through
+`require_workflow` (spec 020): what is refused to someone who may launch it is a 403. For anyone
+else it answers 404 `not_found`, like one that does not exist (FR-6): administrators too, except
+for what they manage. `/administration` is declared BEFORE `/{workflow_id}`, which would otherwise
+capture it (422).
+
+Whoever received a workflow launches it with THEIR bases, their Drive rights, the models permitted
+and their budget; nothing of its owner's changes that, nor is told (FR-5, FR-7).
 
 The launch checks, in this order: the permission, the workflow, its bases, the model, what the
 person agreed to (`fingerprint`), their answers; then, under their lock, the permission again and
@@ -27,26 +38,36 @@ from fastapi import APIRouter, Request, Response
 from sse_starlette.sse import EventSourceResponse
 
 from app.agents.blocks.limits import Limits
+from app.agents.registry import AgentRegistry
+from app.agents.workflow.graph import NAME as WORKFLOW_GRAPH
 from app.api import workflow_streams
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.api.events import drive_scope, model_ref, spending_refusal
 from app.api.routes.agents import spending_limit_reached, workflow_model, workflow_segment
-from app.core.authz import OrgContext, require
+from app.api.usable_models import usable_models
+from app.core.authz import KbContext, OrgContext, WorkflowContext, require, require_workflow
 from app.core.clock import Clock
 from app.core.errors import ApiError
 from app.db.context import RequestDb, RequestDbDep
 from app.schemas.audit import AuditDetailValue
-from app.schemas.models import ModelId
+from app.schemas.configured_agents import (
+    ConfiguredAgentOwnerUpdate,
+    ConfiguredAgentShare,
+    ConfiguredAgentShareAdd,
+)
+from app.schemas.models import ModelId, UsableModels
 from app.schemas.workflows import (
     AskStep,
     LaunchPreview,
     LaunchRequest,
     ReadableKnowledgeBase,
+    WorkflowAdminItem,
     WorkflowDetail,
     WorkflowInput,
+    WorkflowSharingUpdate,
     WorkflowSummary,
 )
-from app.services import knowledge_bases, spending, workflow_runs, workflows
+from app.services import knowledge_bases, model_gateway, spending, workflow_runs, workflows
 from app.services.spending import MICROS_PER_DOLLAR, PrepaidAccount, SpendingRefused
 from app.services.workflow_runs import NewRun, Offer, Run
 from app.services.workflows import Launchable
@@ -54,6 +75,9 @@ from app.services.workflows import Launchable
 router = APIRouter(prefix="/workflows", tags=["workflows"])
 
 WorkflowsUser = Annotated[OrgContext, require("workflows:use")]
+ManagedWorkflow = Annotated[WorkflowContext, require_workflow("workflow:manage")]
+DeletedWorkflow = Annotated[WorkflowContext, require_workflow("workflow:delete")]
+LaunchedWorkflow = Annotated[WorkflowContext, require_workflow("workflow:launch")]
 
 
 @router.get("", name="list_workflows", response_model=list[WorkflowSummary])
@@ -61,7 +85,7 @@ async def list_workflows(
     ctx: WorkflowsUser, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
 ) -> list[WorkflowSummary]:
     await workflow_runs.expire(db, catalog=catalog, now=clock.now())
-    return await workflows.list_mine(db)
+    return await workflows.list_mine(db, ctx)
 
 
 @router.post("", name="create_workflow", response_model=WorkflowDetail, status_code=201)
@@ -78,34 +102,105 @@ async def create_workflow(
     )
 
 
+# Declared BEFORE `/{workflow_id}` (plan « Contrat API »).
+@router.get(
+    "/administration",
+    name="list_workflows_for_administration",
+    response_model=list[WorkflowAdminItem],
+)
+async def list_workflows_for_administration(
+    ctx: Annotated[OrgContext, require("workflows:administer")], db: RequestDbDep
+) -> list[WorkflowAdminItem]:
+    return await workflows.list_all(db, ctx.organization_id)
+
+
 @router.get("/{workflow_id}", name="get_workflow", response_model=WorkflowDetail)
 async def get_workflow(
-    workflow_id: UUID, ctx: WorkflowsUser, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
+    ctx: ManagedWorkflow, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
 ) -> WorkflowDetail:
     await workflow_runs.expire(db, catalog=catalog, now=clock.now())
-    return await workflows.get(db, ctx, workflow_id)
+    return await workflows.get(db, ctx.org, ctx.workflow_id)
 
 
 @router.put("/{workflow_id}", name="update_workflow", response_model=WorkflowDetail)
 async def update_workflow(
-    workflow_id: UUID,
     body: WorkflowInput,
-    ctx: WorkflowsUser,
+    ctx: ManagedWorkflow,
     db: RequestDbDep,
     catalog: CatalogDep,
     settings: SettingsDep,
     clock: ClockDep,
 ) -> WorkflowDetail:
     return await workflows.change(
-        db, ctx, workflow_id, body, catalog=catalog, settings=settings, now=clock.now()
+        db, ctx.org, ctx.workflow_id, body, catalog=catalog, settings=settings, now=clock.now()
     )
 
 
 @router.delete("/{workflow_id}", name="delete_workflow", status_code=204, response_class=Response)
 async def delete_workflow(
-    workflow_id: UUID, ctx: WorkflowsUser, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
+    ctx: DeletedWorkflow, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
 ) -> Response:
-    await workflows.delete_workflow(db, workflow_id, catalog=catalog, now=clock.now())
+    await workflows.delete_workflow(db, ctx, catalog=catalog, now=clock.now())
+    return Response(status_code=204)
+
+
+@router.put("/{workflow_id}/owner", name="assign_workflow_owner", response_model=WorkflowAdminItem)
+async def assign_workflow_owner(
+    body: ConfiguredAgentOwnerUpdate,
+    ctx: Annotated[WorkflowContext, require_workflow("workflow:assign_owner")],
+    db: RequestDbDep,
+    clock: ClockDep,
+    catalog: CatalogDep,
+) -> WorkflowAdminItem:
+    return await workflows.assign_owner(
+        db, ctx, user_id=body.user_id, catalog=catalog, now=clock.now()
+    )
+
+
+# --- sharing (spec 020, FR-1 to FR-3) ---
+
+
+@router.put(
+    "/{workflow_id}/sharing",
+    name="set_workflow_sharing",
+    status_code=204,
+    response_class=Response,
+)
+async def set_workflow_sharing(
+    body: WorkflowSharingUpdate,
+    ctx: ManagedWorkflow,
+    db: RequestDbDep,
+    clock: ClockDep,
+    catalog: CatalogDep,
+) -> Response:
+    shared = body.shared_with_organization
+    await workflows.set_sharing(db, ctx, with_organization=shared, catalog=catalog, now=clock.now())
+    return Response(status_code=204)
+
+
+@router.post(
+    "/{workflow_id}/shares",
+    name="share_workflow",
+    response_model=ConfiguredAgentShare,
+    status_code=201,
+)
+async def share_workflow(
+    body: ConfiguredAgentShareAdd, ctx: ManagedWorkflow, db: RequestDbDep, clock: ClockDep
+) -> ConfiguredAgentShare:
+    return await workflows.share(db, ctx, email=body.email, now=clock.now())
+
+
+@router.delete(
+    "/{workflow_id}/shares/{user_id}",
+    name="unshare_workflow",
+    status_code=204,
+    response_class=Response,
+)
+async def unshare_workflow(
+    user_id: UUID, ctx: ManagedWorkflow, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
+) -> Response:
+    """Neither this nor the end of the sharing tells whether runs were ended (FR-9)."""
+    await workflows.unshare(db, ctx, user_id=user_id, catalog=catalog, now=clock.now())
     return Response(status_code=204)
 
 
@@ -119,6 +214,13 @@ def no_readable_knowledge_base() -> ApiError:
     )
 
 
+async def _readable(db: RequestDb, ctx: OrgContext, workflow: Launchable) -> list[KbContext]:
+    readable = await knowledge_bases.readable_now(db, ctx, workflow.knowledge_base_ids)
+    if not readable:
+        raise no_readable_knowledge_base()
+    return readable
+
+
 async def _offer(
     db: RequestDb,
     ctx: OrgContext,
@@ -128,9 +230,7 @@ async def _offer(
 ) -> Offer:
     """What the person may launch now: the bases they can read, whose levels alone restrict the
     model (FR-30), then the model."""
-    readable = await knowledge_bases.readable_now(db, ctx, workflow.knowledge_base_ids)
-    if not readable:
-        raise no_readable_knowledge_base()
+    readable = await _readable(db, ctx, workflow)
     decided = await workflow_model(
         db,
         request,
@@ -139,19 +239,48 @@ async def _offer(
         confidential=knowledge_bases.confidential_scope(readable),
     )
     limits = Limits.from_settings(request.app.state.settings)
-    return workflow_runs.offer(workflow.steps, readable, decided.entry, limits)
+    return workflow_runs.offer(workflow.revision, workflow.steps, readable, decided.entry, limits)
+
+
+@router.get("/{workflow_id}/models", name="list_workflow_models", response_model=UsableModels)
+async def list_workflow_models(
+    launched: LaunchedWorkflow,
+    db: RequestDbDep,
+    catalog: CatalogDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    request: Request,
+) -> UsableModels:
+    """Spec 020, R7: what the person asking may launch it with, in the scope of the bases THEY can
+    read now, with a known price. Preselected: the workflow's model, else the organization's; none
+    if that one is not permitted to them, and it is not named. The launch decides again."""
+    workflow = await workflows.to_launch(db, launched.org, launched.workflow_id, now=clock.now())
+    readable = await _readable(db, launched.org, workflow)
+    registry: AgentRegistry = request.app.state.registry
+    spec = registry.spec(WORKFLOW_GRAPH)
+    assert spec is not None  # always registered (`agents/registry.py`)
+    rules = await model_gateway.read_rules(db)
+    return usable_models(
+        rules,
+        catalog,
+        settings,
+        spec,
+        confidential=knowledge_bases.confidential_scope(readable),
+        default_model_id=workflow.default_model_id or rules.default_model_id,
+    )
 
 
 @router.get("/{workflow_id}/launch", name="preview_launch", response_model=LaunchPreview)
 async def preview_launch(
-    workflow_id: UUID,
-    ctx: WorkflowsUser,
+    launched: LaunchedWorkflow,
     db: RequestDbDep,
+    clock: ClockDep,
     request: Request,
     model_id: ModelId | None = None,
 ) -> LaunchPreview:
     """FR-9: nothing is searched, called, nor set aside."""
-    workflow = await workflows.to_launch(db, workflow_id)
+    ctx = launched.org
+    workflow = await workflows.to_launch(db, ctx, launched.workflow_id, now=clock.now())
     offer = await _offer(db, ctx, request, workflow, model_id)
     await db.release()  # Google may be asked for an access token
     bases = offer.knowledge_bases
@@ -177,15 +306,14 @@ async def preview_launch(
 
 @router.post("/{workflow_id}/runs", name="launch_workflow")
 async def launch_workflow(
-    workflow_id: UUID,
     body: LaunchRequest,
-    ctx: WorkflowsUser,
+    launched: LaunchedWorkflow,
     db: RequestDbDep,
     clock: ClockDep,
     request: Request,
 ) -> EventSourceResponse:
-    workflow = await workflows.to_launch(db, workflow_id)
-    now = clock.now()
+    ctx, now = launched.org, clock.now()
+    workflow = await workflows.to_launch(db, ctx, launched.workflow_id, now=now)
     try:
         offer = await _offer(db, ctx, request, workflow, body.model_id)
         if not hmac.compare_digest(offer.fingerprint, body.fingerprint):
@@ -241,7 +369,7 @@ async def _refuse(
     clock: Clock,
 ) -> NoReturn:
     """A refused launch is undone, logged, then told. A permission lost meanwhile is logged like
-    any other; a workflow deleted meanwhile is not, as when it never existed."""
+    any other; a workflow deleted or taken back meanwhile is not, as when it never existed."""
     if refusal.code == "not_found":
         raise refusal
     if refusal.code == "permission_denied":

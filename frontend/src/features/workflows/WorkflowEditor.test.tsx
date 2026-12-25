@@ -2,8 +2,10 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkflowBlock, WorkflowDetail, WorkflowStep } from '../../lib/api'
-import { type Handler, apiError, callsTo, json, mockFetch } from '../../test/fetch'
+import { type Handler, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
 import {
+  ALICE,
+  BOB,
   HOSTILE_NAME,
   KB_CONTRATS,
   KB_RH,
@@ -314,6 +316,172 @@ describe('étapes (FR-3, FR-4, AC-25)', () => {
       // The text of the other mode is kept.
       steps: [{ mode: 'recent', recent_days: 7, text: 'contrat' }, {}],
     })
+  })
+})
+
+describe('partage (spec 020, AC-2, AC-4)', () => {
+  const SHARING = `PUT /api/workflows/${ID}/sharing`
+  const SHARE = `POST /api/workflows/${ID}/shares`
+  const UNSHARE = `DELETE /api/workflows/${ID}/shares/${BOB.user_id}`
+  const shareOf = ({ user_id, name, email }: typeof BOB) => ({ user_id, name, email })
+  const WITH_BOB: WorkflowDetail = { ...WORKFLOW_DETAIL, shares: [shareOf(BOB)] }
+
+  const section = () => screen.findByRole('region', { name: 'Partage' })
+  const address = () => screen.getByRole('textbox', { name: 'Ajouter une personne' })
+  const everyone = () => screen.getByRole('checkbox', { name: /^Toute l'organisation/ })
+  const people = () =>
+    within(screen.getByRole('list', { name: 'Personnes ajoutées' }))
+      .getAllByRole('listitem')
+      .map((person) => person.textContent)
+  const status = () => screen.getByRole('heading', { level: 1 }).nextElementSibling
+  /** The question asked before anything is taken away. */
+  const question = (name: string) => screen.getByRole('alertdialog', { name })
+
+  it('partage et retire au clavier, après une confirmation générale', async () => {
+    const { fetch } = show(WORKFLOW_DETAIL, {
+      [SHARE]: json(shareOf(BOB), 201),
+      [UNSHARE]: noContent(),
+    })
+    const zone = await section()
+    expect(status()).toHaveTextContent(/^Privé$/)
+    expect(zone).toHaveTextContent(
+      'Partager ce workflow ne donne aucun droit sur ses bases. Chacun utilise les siens, et son propre budget.',
+    )
+    expect(zone).toHaveTextContent(
+      'Les administrateurs voient son nom, son type, son propriétaire, sa portée et sa date de création, jamais son contenu.',
+    )
+    expect(zone).toHaveTextContent('Aucune personne ajoutée.')
+
+    address().focus()
+    await userEvent.keyboard('bob@acme.test{Enter}')
+    expect(await screen.findByText('Bob peut lancer ce workflow.')).toHaveAttribute('role', 'status')
+    expect(address()).toHaveFocus()
+    expect(address()).toHaveValue('')
+    expect(callsTo(fetch, SHARE)[0].body).toEqual({ email: 'bob@acme.test' })
+    expect(status()).toHaveTextContent('Partagé avec 1 personne')
+
+    // Asked first, always in the same words: nothing tells whether Bob ever launched it.
+    await press('Retirer Bob (bob@acme.test)')
+    expect(question('Retirer Bob ?')).toHaveAccessibleDescription(
+      "Des exécutions de ce workflow peuvent s'arrêter.",
+    )
+    expect(button('Garder')).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(button('Retirer Bob (bob@acme.test)')).toHaveFocus()
+    expect(callsTo(fetch, UNSHARE)).toHaveLength(0)
+
+    await userEvent.keyboard('{Enter}')
+    await press('Retirer')
+    expect(await screen.findByText('Bob ne peut plus lancer ce workflow.')).toBeInTheDocument()
+    expect(callsTo(fetch, UNSHARE)).toHaveLength(1)
+    expect(address()).toHaveFocus()
+    expect(status()).toHaveTextContent(/^Privé$/)
+  })
+
+  it('toute l’organisation : l’arrêt se confirme, et les personnes ajoutées restent', async () => {
+    const { fetch } = show(WITH_BOB, { [SHARING]: noContent(), [UNSHARE]: noContent() })
+    await section()
+    expect(everyone()).toHaveAccessibleName(/Sauf les Invités/)
+
+    everyone().focus()
+    await userEvent.keyboard(' ')
+    expect(
+      await screen.findByText("Toute l'organisation peut lancer ce workflow, sauf les Invités."),
+    ).toBeInTheDocument()
+    expect(everyone()).toBeChecked()
+    expect(status()).toHaveTextContent("Partagé avec toute l'organisation et 1 personne")
+    expect(people()).toHaveLength(1)
+
+    await userEvent.keyboard(' ')
+    expect(
+      question("Ne plus partager avec toute l'organisation ?"),
+    ).toHaveAccessibleDescription(
+      "Des exécutions de ce workflow peuvent s'arrêter. Les personnes ajoutées gardent leur accès.",
+    )
+    expect(everyone()).toBeChecked()
+    expect(callsTo(fetch, SHARING)).toHaveLength(1)
+
+    await press('Ne plus partager')
+    expect(
+      await screen.findByText(
+        "Ce workflow n'est plus partagé avec toute l'organisation. Les personnes ajoutées gardent leur accès.",
+      ),
+    ).toBeInTheDocument()
+    expect(everyone()).not.toBeChecked()
+    expect(everyone()).toHaveFocus()
+    expect(people()).toEqual([expect.stringContaining('Bob')])
+    expect(status()).toHaveTextContent('Partagé avec 1 personne')
+    expect(callsTo(fetch, SHARING).map((c) => c.body)).toEqual([
+      { shared_with_organization: true },
+      { shared_with_organization: false },
+    ])
+  })
+
+  it('retirer une personne ne lui ôte pas l’accès donné à toute l’organisation : le dit', async () => {
+    show({ ...WITH_BOB, shared_with_organization: true }, { [UNSHARE]: noContent() })
+    await section()
+    await userEvent.click(button(/^Retirer Bob/))
+    expect(question('Retirer Bob ?')).toHaveAccessibleDescription(
+      "Des exécutions de ce workflow peuvent s'arrêter. Le partage avec toute l'organisation ne change pas.",
+    )
+    await userEvent.click(button('Retirer'))
+    expect(
+      await screen.findByText(
+        "Bob n'est plus dans la liste. Le partage avec toute l'organisation ne change pas.",
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/ne peut plus/)).not.toBeInTheDocument()
+  })
+
+  it('personne refusée : une seule phrase, et l’adresse reste (C1)', async () => {
+    show(WORKFLOW_DETAIL, { [SHARE]: apiError(422, 'person_not_eligible', 'Dave is a guest.') })
+    await section()
+    await userEvent.type(address(), 'dave@acme.test{Enter}')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/^Cette personne ne peut pas être choisie pour ce workflow\./)
+    expect(alert).not.toHaveTextContent(/dave|guest/i)
+    expect(address()).toHaveValue('dave@acme.test')
+    expect(address()).toHaveFocus()
+    expect(address()).toHaveAccessibleDescription(/ne peut pas être choisie/)
+  })
+
+  it('un retrait refusé laisse la personne et le dit', async () => {
+    show(WITH_BOB, { [UNSHARE]: apiError(500, 'internal_error') })
+    await section()
+    await press(/^Retirer Bob/)
+    await press('Retirer')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(people()).toHaveLength(1)
+    expect(button(/^Retirer Bob/)).toHaveFocus()
+  })
+
+  it('ne touche pas à une saisie non enregistrée, et l’enregistrer garde le partage', async () => {
+    const { fetch } = show(WORKFLOW_DETAIL, { [SHARE]: json(shareOf(ALICE), 201) })
+    await userEvent.type(await nameField(), ' bis')
+    await userEvent.type(address(), 'alice@acme.test{Enter}')
+    await screen.findByText('Alice peut lancer ce workflow.')
+    expect(await nameField()).toHaveValue('Comparer des contrats bis')
+    expect(status()).toHaveTextContent('Modifications non enregistrées')
+    expect(callsTo(fetch, UPDATE)).toHaveLength(0)
+
+    // The answer of the server was written before the share.
+    await userEvent.click(button('Enregistrer'))
+    await screen.findByText(/^Enregistré/)
+    expect(callsTo(fetch, UPDATE)[0].body).toMatchObject({ name: 'Comparer des contrats bis' })
+    expect(people()).toEqual([expect.stringContaining('Alice')])
+  })
+
+  it('seulement une fois créé', async () => {
+    show(null, { [CREATE]: json(withBlocks('search', 'write'), 201) })
+    await userEvent.type(await nameField(), 'Résumé')
+    expect(screen.queryByRole('region', { name: 'Partage' })).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Contrats/ }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Texte à chercher' }), 'contrat')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Consigne' }), 'Un tableau.')
+    await userEvent.click(button('Créer'))
+    expect(await screen.findByText('Workflow créé. Vous seul pouvez le lancer.')).toBeInTheDocument()
+    expect(await section()).toBeInTheDocument()
   })
 })
 

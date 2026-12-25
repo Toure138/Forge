@@ -9,7 +9,7 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
 - Client HTTP de test : `client_for(app)` de `tests/conftest.py` (https, boucle selector) ; jamais `TestClient(app)` nu pour une app qui touche la base. Réglages de test : `settings_for_tests(**overrides)`.
 - Une fixture autouse bloque toute connexion réseau hors de la boucle locale (`NetworkBlockedError`), sauf pour les tests `live`. Pour tester un vrai client LangChain, pointer `*_BASE_URL` / `OLLAMA_BASE_URL` sur un `FakeProviderServer` (le faire répondre 400, 401, 403 ou 404 : sur 429 et 5xx, les SDK réessaient et le test ralentit).
 - Ne lance jamais deux `pytest` en même temps : ils partagent `forge_test` et se vident mutuellement les tables. Seule exception, `uv run python -m tests.run_parts` (`tests/run_parts.py`, lancé par `check.ps1`) : la suite entière en trois parties simultanées, chacune sur sa base (`forge_test`, puis deux bases `forge_tmp_check_*` créées au début et supprimées à la fin). Un nouveau fichier de test rejoint une partie tout seul. Un test qui vérifie le nom de sa base doit être dans `ON_FORGE_TEST`. Si la mémoire manque : `.\scripts\check.ps1 -OneByOne`.
-- **Fin de phase** : `.\scripts\check.ps1 -Phase -Tests <fichiers ou dossiers sous tests/>` lance les fichiers de `SECURITY` (`tests/run_parts.py`), toujours, et ceux nommés. Un nom sans test est refusé. Un nouveau fichier de tests de droits, de fuite, d'injection ou de journaux rejoint `SECURITY`. Quand lancer tout : `CLAUDE.md`, « Quand tester quoi ».
+- **Série réduite**, à la demande seulement : `.\scripts\check.ps1 -Phase -Tests <fichiers ou dossiers sous tests/>` lance les fichiers de `SECURITY` (`tests/run_parts.py`), toujours, et ceux nommés. Un nom sans test est refusé. Un nouveau fichier de tests de droits, de fuite, d'injection ou de journaux rejoint `SECURITY`. Quand lancer quoi : `CLAUDE.md`, « Quand tester quoi ».
 - Tests d'API multi-utilisateurs : fixture `world` (`tests/factories.py`, Acme : Alice Propriétaire, Bob Admin, Carole Membre, Dave Invité ; Globex : Gina Propriétaire). `world.client_as(world.bob, world.acme)` = navigateur de Bob dans Acme (une application par appel). `world.audit(org)`, `world.role_of(org, person)`, `world.execute(org, sql, ...)` lisent et écrivent en `forge_app` sous contexte. Après un `clock.advance` au-delà des durées de session : `world.renew_sessions()` puis de nouveaux `client_as`. Après une écriture du test sur `pg_app` : `pg_app.commit()`.
 
 ## Tester un agent sans LLM
@@ -47,12 +47,13 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Contenu** : `test_analyst_logs.py` cherche un mot inventé par sorte de texte dans toutes les tables et tous les journaux. Complète-le pour tout nouveau texte ou toute nouvelle trace.
 - **Routes** : une nouvelle route rejoint aussi la liste de `tests/db/test_db_roles.py` (`ROUTES_ADDED_BY_012`).
 
-## Tests des workflows (spec 018)
+## Tests des workflows (specs 018 et 020)
 - **Aides** : `tests/api/workflow.py` pour les tests d'API ; `tests/agents/bench.py` pour les étapes, sans API.
+- **Partage** (sous `tests/api/`) : `test_workflow_sharing.py` (partager, lancer, ce que voit chacun), `test_workflow_withdrawal.py` (perte de l'accès), `test_workflow_administration.py` (gestion), `test_workflow_departures.py` (départ et retour), `test_workflow_crashes.py` (arrêt du serveur).
 - **Actions simultanées** : `tests/services/test_workflow_concurrency.py` utilise de vraies connexions. L'ordre se prouve en observant qui bloque qui, jamais par une attente fixe, et chaque test a un délai maximal.
 - **Contenu et droits** : une nouvelle sorte de texte rejoint `test_workflow_logs.py` (un mot inventé par sorte), `test_workflow_injection.py` (une origine de plus) et `test_workflow_rights.py`.
 - **Repères secrets** : un mot impossible dans un identifiant, par exemple « zanzibar ». Jamais seulement des chiffres ou des lettres de a à f : un UUID tiré au hasard peut les contenir et rendre le test instable.
-- **Routes** : une nouvelle route rejoint aussi `ROUTES_ADDED_BY_018` (`tests/evaluations/test_surface.py`).
+- **Routes** : une nouvelle route rejoint aussi l'inventaire `ROUTES_ADDED_BY_…` de sa spec (`tests/evaluations/test_surface.py`).
 
 ## Tests des dépenses (spec 013)
 

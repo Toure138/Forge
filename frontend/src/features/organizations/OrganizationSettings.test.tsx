@@ -106,6 +106,22 @@ describe('OrganizationSettings', () => {
     )
   })
 
+  it('leaving is asked first: the focus goes to the question, then back to the button', async () => {
+    mockFetch({ 'POST /api/organization/leave': apiError(409, 'last_owner') })
+    render(<OrganizationSettings organization={OWNER} onChanged={vi.fn()} />)
+    const button = screen.getByRole('button', { name: "Quitter l'organisation" })
+
+    await userEvent.click(button)
+    expect(screen.getByRole('button', { name: 'Annuler' })).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(button).toHaveFocus()
+
+    await leave() // refused
+    await screen.findByRole('alert')
+    expect(button).toHaveFocus()
+  })
+
   it('leave can be cancelled', async () => {
     const spy = vi.spyOn(globalThis, 'fetch')
     render(<OrganizationSettings organization={ADMIN} onChanged={vi.fn()} />)

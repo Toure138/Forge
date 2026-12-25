@@ -43,6 +43,8 @@ ORG_PERMISSIONS = {
     "spending:manage",
     # spec 018 (plan P7)
     "workflows:use",
+    # spec 020 (plan, « Droits »)
+    "workflows:administer",
 }
 USER_PERMISSIONS = {
     "session:read",
@@ -60,6 +62,14 @@ KB_PERMISSIONS = {"kb:read", "kb:write", "kb:manage"}
 # Actions on a configured agent (spec 009, plan « Actions sur un agent »).
 AGENT_ACTIONS = {"agent:run", "agent:manage", "agent:delete", "agent:assign_owner"}
 
+# Actions on a workflow (spec 020, plan « Droits »).
+WORKFLOW_ACTIONS = {
+    "workflow:launch",
+    "workflow:manage",
+    "workflow:delete",
+    "workflow:assign_owner",
+}
+
 # Plan, « Rôles → permissions » (spec 001), extended by the plan of spec 003 (« Autorisation »):
 # `models:read` and `models:manage` for Owner and Admin only; `agents:use` unchanged. Spec 004
 # (FR-65): `knowledge_bases:use` for Owner, Admin and Member; `knowledge_bases:administer` for
@@ -67,7 +77,8 @@ AGENT_ACTIONS = {"agent:run", "agent:manage", "agent:delete", "agent:assign_owne
 # `configured_agents:use` for everyone, the only thing a Guest may use; `:create` for Owner, Admin
 # and Member; `:administer` for Owner and Admin. Spec 013 (FR-2, FR-17): everyone sees their own
 # spending; Owner and Admin see the organization's and change its limits. Spec 018 (FR-1):
-# `workflows:use` for Owner, Admin and Member, never for a Guest.
+# `workflows:use` for Owner, Admin and Member, never for a Guest. Spec 020 (FR-14):
+# `workflows:administer` for Owner and Admin.
 EXPECTED_ROLE_PERMISSIONS = {
     "guest": {
         "organization:read",
@@ -104,6 +115,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "spending:read_own",
         "spending:manage",
         "workflows:use",
+        "workflows:administer",
     },
     "owner": ORG_PERMISSIONS,
 }
@@ -173,8 +185,9 @@ def test_no_permission_spans_organizations() -> None:
     assert set(authz.USER_PERMISSIONS) == USER_PERMISSIONS
     assert set(authz.KNOWLEDGE_BASE_PERMISSIONS) == KB_PERMISSIONS
     assert set(authz.AGENT_ACTIONS) == AGENT_ACTIONS
+    assert set(authz.WORKFLOW_ACTIONS) == WORKFLOW_ACTIONS
     assert set(authz.ALL_PERMISSIONS) == (
-        ORG_PERMISSIONS | USER_PERMISSIONS | KB_PERMISSIONS | AGENT_ACTIONS
+        ORG_PERMISSIONS | USER_PERMISSIONS | KB_PERMISSIONS | AGENT_ACTIONS | WORKFLOW_ACTIONS
     )
     # Organization permissions are only ever obtained through a membership (a role)...
     granted_by_roles = set().union(*authz.ROLE_PERMISSIONS.values())
@@ -185,8 +198,11 @@ def test_no_permission_spans_organizations() -> None:
     # ...and what any signed-in user gets reads or writes no organization's data.
     assert not set(authz.USER_PERMISSIONS) & ORG_PERMISSIONS
     assert not KB_PERMISSIONS & (ORG_PERMISSIONS | USER_PERMISSIONS)
-    # ...and the actions on an agent only through `agent_actions`, never through a role.
-    assert not AGENT_ACTIONS & (ORG_PERMISSIONS | USER_PERMISSIONS | KB_PERMISSIONS)
+    # ...and the actions on an agent or a workflow only through `agent_actions` and
+    # `workflow_actions`, never through a role.
+    given_otherwise = ORG_PERMISSIONS | USER_PERMISSIONS | KB_PERMISSIONS
+    assert not (AGENT_ACTIONS | WORKFLOW_ACTIONS) & given_otherwise
+    assert not AGENT_ACTIONS & WORKFLOW_ACTIONS
     for perm in authz.ALL_PERMISSIONS:
         assert not {"*", "all", "any", "platform", "superadmin"} & set(perm.split(":"))
 
@@ -376,6 +392,47 @@ def test_agent_actions(person: str) -> None:
             if p == "agents:use" or p.startswith("configured_agents:")
         }
         assert held == AGENT_PERMISSIONS[person]
+
+
+# Plan of spec 020, « Droits » (FR-1, FR-4, FR-14, AC-1), copied, not computed from `authz.py`.
+LAUNCH = {"workflow:launch"}
+OWNS_WORKFLOW = {"workflow:launch", "workflow:manage", "workflow:delete"}
+MANAGES_WORKFLOW = {"workflow:delete", "workflow:assign_owner"}
+# Someone who does not own the workflow: (private, by name, organization, both); then its owner,
+# the same whatever the shares.
+WORKFLOW_RIGHTS = {
+    "member": ((NOTHING, LAUNCH, LAUNCH, LAUNCH), OWNS_WORKFLOW),
+    "admin": (
+        (
+            MANAGES_WORKFLOW,
+            MANAGES_WORKFLOW | LAUNCH,
+            MANAGES_WORKFLOW | LAUNCH,
+            MANAGES_WORKFLOW | LAUNCH,
+        ),
+        OWNS_WORKFLOW | MANAGES_WORKFLOW,
+    ),
+    "guest": ((NOTHING, NOTHING, NOTHING, NOTHING), NOTHING),
+}
+WORKFLOW_RIGHTS["owner"] = WORKFLOW_RIGHTS["admin"]
+
+
+@pytest.mark.parametrize("role", sorted(WORKFLOW_RIGHTS))
+def test_workflow_actions(role: str) -> None:
+    """AC-1 (spec 020): every combination of role, ownership and sharing. A Guest has nothing, even
+    named, even still written as the owner. Administering a workflow that is not shared with them
+    gives an administrator neither its launch nor its content: only its deletion and its owner."""
+    others, owner = WORKFLOW_RIGHTS[role]
+    for (by_name, organization), expected in zip(SHARES, others, strict=True):
+        for is_owner, actions in ((False, expected), (True, owner)):
+            assert (
+                authz.workflow_actions(
+                    authz.permissions_for(Role(role)),
+                    is_owner=is_owner,
+                    shared_by_name=by_name,
+                    shared_with_organization=organization,
+                )
+                == actions
+            ), (is_owner, by_name, organization)
 
 
 @pytest.mark.parametrize(

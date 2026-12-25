@@ -42,6 +42,7 @@ export function ApprovalStep({
 }: Props) {
   const titleId = useId()
   const moneyId = useId()
+  const messageId = useId()
   const title = useArrival<HTMLHeadingElement>()
   const [removed, setRemoved] = useState<readonly string[]>([])
   const { documents, text } = approval
@@ -66,11 +67,17 @@ export function ApprovalStep({
         </h2>
         <p className="mt-1 text-sm text-pretty text-muted">
           {waitingLabel(approval)}. Vous pouvez fermer cette page : l'exécution vous attend dans
-          « Mes agents ».
+          « Agents ».
         </p>
       </div>
       {approval.message !== '' && (
-        <p className="text-pretty wrap-anywhere whitespace-pre-line">{approval.message}</p>
+        // Told apart from the words of Forge: it gives no agreement (spec 020, FR-10).
+        <div role="group" aria-labelledby={messageId} className="rounded-lg bg-control px-4 py-3.5">
+          <p id={messageId} className="mb-1 text-sm text-muted">
+            Message de l'auteur du workflow
+          </p>
+          <p className="text-pretty wrap-anywhere whitespace-pre-line">{approval.message}</p>
+        </div>
       )}
 
       {hidden ? (

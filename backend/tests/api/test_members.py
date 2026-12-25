@@ -122,6 +122,7 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "spending:read_own",
             "spending:manage",
             "workflows:use",
+            "workflows:administer",
         ]
     ),
 }

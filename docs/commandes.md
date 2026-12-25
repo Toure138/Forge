@@ -6,8 +6,8 @@ Les règles essentielles sont dans `CLAUDE.md`, à la racine.
 
 ```powershell
 .\scripts\dev.ps1                 # base Docker + rôles + migrations + 4 fenêtres : backend :8000, frontend :5173, service d'embeddings, worker
-.\scripts\check.ps1               # TOUTES les vérifications (exige Docker ; avant la revue et avant chaque fusion dans main)
-.\scripts\check.ps1 -Phase -Tests api/test_x.py,services   # fin de phase : tests de sécurité + ceux nommés (sous backend/tests), et tout le frontend
+.\scripts\check.ps1               # TOUTES les vérifications (exige Docker ; une fois, à la fin de la spec)
+.\scripts\check.ps1 -Phase -Tests api/test_x.py,services   # à la demande : tests de sécurité + ceux nommés (sous backend/tests), et tout le frontend
 .\scripts\check.ps1 -OneByOne    # les mêmes, tests backend l'un après l'autre : plus lent, moins de mémoire
 .\scripts\db-reset.ps1            # détruit et recrée la base locale (confirmation)
 docker compose up -d db           # base Postgres seule
@@ -16,7 +16,7 @@ docker compose --profile local-llm up -d ollama   # modèle local optionnel (voi
 # Backend (dans backend/)
 uv run uvicorn app.main:app --reload --port 8000 --loop app.core.aio:selector_loop_factory   # --loop obligatoire sous Windows
 uv run python -m app.ingestion.embedding_service   # service d'embeddings : seul processus qui charge bge-m3
-uv run python -m app.ingestion.worker              # worker d'ingestion (rôle forge_worker) ; à garder allumé : il termine aussi les workflows sans réponse après 24 h
+uv run python -m app.ingestion.worker              # worker d'ingestion (rôle forge_worker) ; à garder allumé : il termine aussi les workflows sans réponse après 24 h, et ceux qu'un arrêt du serveur a coupés
 uv run python -m app.ingestion.search_backfill status  # avancement du rattrapage des mots exacts (rôle forge_worker)
 uv run python -m app.ingestion.context_refresh status|enqueue --organization <id> [--limit N]  # reprise des vecteurs vers EMBEDDING_INPUT_POLICY (rôle forge_worker)
 uv run python -m app.ingestion.local_models check  # modèles locaux (data/models/) ; `download` : ≈ 2,9 Go, accord de l'utilisateur

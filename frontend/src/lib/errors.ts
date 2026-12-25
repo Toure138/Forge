@@ -33,6 +33,7 @@ import type {
   WorkflowRefusal,
   WorkflowRule,
 } from './api'
+import type { Owned } from './agents'
 import { formatRenewal } from './format'
 import { formatRemaining, formatSpending } from './models'
 
@@ -166,6 +167,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   documents_not_in_list: 'Gardez au moins un document de la liste, sans en ajouter.',
   access_lost: "L'exécution s'est arrêtée : une partie des informations n'est plus disponible.",
   run_stopped: "L'exécution a été arrêtée. Aucun résultat n'a été rédigé.",
+  // Spec 020.
+  workflow_already_shared: 'Cette personne a déjà accès à ce workflow.',
   // Google Drive (spec 006).
   drive_unavailable: "Drive n'est pas disponible sur cette installation.",
   drive_unreachable: 'Google Drive est injoignable pour le moment. Réessayez dans quelques minutes.',
@@ -336,6 +339,16 @@ export function workflowPartialAccessMessage({ readable, total }: PartialAccess)
   return `Vous n'avez pas accès à ${total - readable} des ${total} bases de ce workflow. Seules celles que vous pouvez lire seront utilisées.`
 }
 
+/** Spec 020 (FR-8): I can read none of its bases; only its owner is told to choose others. */
+function noReadableWorkflowBase({ is_owner, owner_name }: Owned): string {
+  const none = "Vous n'avez accès à aucune des bases de ce workflow."
+  if (is_owner) return `${none} Demandez un accès, ou choisissez d'autres bases dans le workflow.`
+  if (owner_name === null) {
+    return `${none} Ce workflow n'a plus de propriétaire. Contactez un administrateur de votre organisation pour demander un accès.`
+  }
+  return `${none} Contactez ${owner_name}, propriétaire du workflow, pour demander un accès.`
+}
+
 /** Spec 013, FR-12: an answer of the assistant stopped between two calls. What is shown stays. */
 export const STOPPED_BY_LIMIT = 'Incomplet : limite de dépense atteinte.'
 /** Spec 013, FR-13. */
@@ -392,8 +405,7 @@ function spendingMessage(
 /** Spec 018: where the usual message speaks of a conversation or of an agent. */
 const WORKFLOW_MESSAGES: Readonly<Record<string, string>> = {
   not_found: "Ce workflow n'est plus disponible.",
-  no_readable_knowledge_base:
-    "Vous n'avez accès à aucune des bases de ce workflow. Demandez un accès, ou choisissez d'autres bases dans le workflow.",
+  no_readable_knowledge_base: noReadableWorkflowBase({ is_owner: true, owner_name: null }),
   agent_default_model_unavailable:
     "Le modèle par défaut de ce workflow n'est pas utilisable. Choisissez un autre modèle.",
   no_usable_model:
@@ -401,11 +413,17 @@ const WORKFLOW_MESSAGES: Readonly<Record<string, string>> = {
   model_unavailable:
     'Le modèle est momentanément indisponible. Relancez plus tard, ou avec un autre modèle.',
   agent_error: "L'exécution a rencontré une erreur. Relancez le workflow.",
+  // Spec 020 (C1): the rule, the same whoever the person is.
+  person_not_eligible:
+    "Cette personne ne peut pas être choisie pour ce workflow. Vérifiez qu'elle fait partie de votre organisation et qu'elle n'est pas Invitée.",
+  share_not_found: "Ce workflow n'est déjà plus partagé avec cette personne.",
 }
 
 export interface MessageContext {
   /** The screens of a workflow (spec 018) have their own words for some codes. */
   purpose?: 'workflow'
+  /** Whose the workflow is (its name: untrusted, plain text): `no_readable_knowledge_base`. */
+  owner?: Owned
   /** Display name of the conversation's model (from the catalog): named by `model_unavailable`. */
   model?: string
   /** Name of the document already in the base (untrusted, plain text): `duplicate_content`. */
@@ -430,6 +448,9 @@ function isSuspensionReason(reason: string): reason is DriveSuspensionReason {
 
 /** French message for an error code; a generic message for any unknown code. */
 export function messageFor(code: string, context: MessageContext = {}): string {
+  if (code === 'no_readable_knowledge_base' && context.purpose === 'workflow' && context.owner) {
+    return noReadableWorkflowBase(context.owner)
+  }
   if (context.purpose === 'workflow' && Object.hasOwn(WORKFLOW_MESSAGES, code)) {
     return WORKFLOW_MESSAGES[code]
   }

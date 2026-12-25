@@ -104,6 +104,14 @@ WORKFLOWS_018 = """
   | Créer un workflow, voir et lancer les siens | ✅ | ✅ | ✅ | ❌ |
 """
 
+# specs/020-partage-workflows/spec.md, FR-1, FR-4, FR-14 and FR-15 (rows added to the matrix).
+WORKFLOWS_020 = """
+  | Action | Propriétaire | Admin | Membre | Invité |
+  |---|:-:|:-:|:-:|:-:|
+  | Partager un de ses workflows | ✅ | ✅ | ✅ | ❌ |
+  | Voir tous les workflows (métadonnées), en supprimer un, lui désigner un propriétaire | ✅ | ✅ | ❌ | ❌ |
+"""  # noqa: E501
+
 ROLES = ("owner", "admin", "member", "guest")  # the table's columns, in order
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
 KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
@@ -135,6 +143,7 @@ MATRIX = (
     | parse_matrix(AGENTS_009)
     | parse_matrix(SPENDING_013)
     | parse_matrix(WORKFLOWS_018)
+    | parse_matrix(WORKFLOWS_020)
 )
 
 
@@ -205,6 +214,35 @@ def add_to_other(email: str, role: str) -> Action:
     return lambda c, case: c.post(
         f"/api/knowledge-bases/{case.bases['other']}/members", json={"email": email, "role": role}
     )
+
+
+def create_workflow(c: TestClient, case: Case) -> httpx.Response:
+    return c.post(
+        "/api/workflows",
+        json={
+            "name": "Nouveautés",
+            "knowledge_base_ids": [str(case.bases["mine"])],
+            "steps": [
+                {"block": "search", "name": "Chercher", "mode": "recent", "max_documents": 5},
+                {"block": "write", "name": "Résumer", "instructions": "Résumez."},
+            ],
+        },
+    )
+
+
+def my_workflow(c: TestClient, case: Case) -> str:
+    """The path of a workflow of the actor; of none, for whoever cannot create one."""
+    made = create_workflow(c, case)
+    return f"/api/workflows/{made.json()['id'] if made.is_success else uuid.uuid4()}"
+
+
+def share_workflow(c: TestClient, path: str) -> httpx.Response:
+    return c.post(f"{path}/shares", json={"email": TARGET_MEMBER_EMAIL})
+
+
+def unshare_workflow(c: TestClient, case: Case, path: str) -> httpx.Response:
+    share_workflow(c, path)
+    return c.delete(f"{path}/shares/{case.targets['member']}")
 
 
 def set_level(base: str, level: str) -> Action:
@@ -358,16 +396,22 @@ ACTIONS: dict[str, dict[str, Action]] = {
     # spec 018 (the workflow of someone else: `test_workflow_rights.py`)
     "Créer un workflow, voir et lancer les siens": {
         "list_workflows": lambda c, _: c.get("/api/workflows"),
-        "create_workflow": lambda c, case: c.post(
-            "/api/workflows",
-            json={
-                "name": "Nouveautés",
-                "knowledge_base_ids": [str(case.bases["mine"])],
-                "steps": [
-                    {"block": "search", "name": "Chercher", "mode": "recent", "max_documents": 5},
-                    {"block": "write", "name": "Résumer", "instructions": "Résumez."},
-                ],
-            },
+        "create_workflow": create_workflow,
+        "list_workflow_models": lambda c, case: c.get(f"{my_workflow(c, case)}/models"),
+    },
+    # spec 020 (what each scope allows: `test_workflow_sharing.py`)
+    "Partager un de ses workflows": {
+        "set_workflow_sharing": lambda c, case: c.put(
+            f"{my_workflow(c, case)}/sharing", json={"shared_with_organization": True}
+        ),
+        "share_workflow": lambda c, case: share_workflow(c, my_workflow(c, case)),
+        "unshare_workflow": lambda c, case: unshare_workflow(c, case, my_workflow(c, case)),
+    },
+    # (what is seen, and on which workflow: `test_workflow_administration.py`)
+    "Voir tous les workflows (métadonnées), en supprimer un, lui désigner un propriétaire": {
+        "list_all_workflows": lambda c, _: c.get("/api/workflows/administration"),
+        "designate_workflow_owner": lambda c, case: c.put(
+            f"{my_workflow(c, case)}/owner", json={"user_id": str(case.targets["member"])}
         ),
     },
 }
@@ -408,10 +452,10 @@ CASES = [
 def test_every_row_of_the_matrix_is_tried() -> None:
     assert list(ACTIONS) == list(MATRIX)
     # 9 rows of spec 001, 3 of spec 003, 6 of spec 004, 1 of spec 006, 3 of spec 009,
-    # 2 of spec 013, 1 of spec 018
-    assert len(MATRIX) == 25
+    # 2 of spec 013, 1 of spec 018, 1 of spec 020
+    assert len(MATRIX) == 27
     assert all(ACTIONS[label] for label in MATRIX)
-    assert len(CASES) == len(set(CASES)) == 208  # 52 actions, 4 roles
+    assert len(CASES) == len(set(CASES)) == 232  # 58 actions, 4 roles
     assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE
 
 
