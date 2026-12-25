@@ -191,7 +191,7 @@ Dans l'ordre, pour chaque tableau de deux colonnes ou plus :
 
 « Trop de valeurs » ne se dit que si le tableau a une colonne de nombres.
 
-**Temps ajouté** : 50 ms au plus pour une réponse longue (16 000 tokens, dix tableaux, trente passages cités) ; 1 seconde au plus pour le pire texte de 100 000 signes. Les bornes des tests sont plus larges (3 s), comme `test_hostile_text_is_linear`. Mesure de T007 : environ une minute.
+**Temps ajouté** : 50 ms au plus pour une réponse longue (dix tableaux de 9 lignes, trente passages cités), environ 100 ms avec dix tableaux de 30 lignes (mesuré : 44 et 98 ms, précision 11) ; 1 seconde au plus pour le pire texte de 100 000 signes. Les bornes des tests sont plus larges (3 s), comme `test_hostile_text_is_linear`. Mesure de T007 : environ une minute.
 
 ### P5. Le bloc
 
@@ -224,7 +224,7 @@ Un bloc par tableau. Il ne contient **aucun nom, aucun en-tête, aucun texte de 
 
 **Sans dépendance.** Trois formes simples, sans zoom ni animation. Une bibliothèque ajouterait des dizaines de kilo-octets, son propre style, des axes gradués et des infobulles à retirer (constitution VII ; l'ADR-0017 suit déjà douze paquets).
 
-**Aucune graduation** : « 500 », « 1 000 » seraient des nombres absents du tableau (FR-5). L'échelle montre la plus petite et la plus grande valeur, telles qu'écrites, et le zéro.
+**Aucune graduation** : « 500 », « 1 000 » seraient des nombres absents du tableau (FR-5). L'échelle d'une courbe montre la plus petite et la plus grande valeur, telles qu'écrites, et le zéro. Celle des barres montre seulement le zéro (précision 9).
 
 | Vue | Dessin |
 |---|---|
@@ -435,6 +435,9 @@ Acceptées par l'utilisateur avec ce plan, et reportées le 2026-12-25. Aucune n
 | FR-20 | Dans un workflow, la coupure peut venir d'un texte précédent | Le dernier tableau est exclu aussi |
 | FR-21 | Désaccord entre les deux lecteurs | Cas de « contenu invalide » |
 | FR-16 | Issue « non trouvé » avec un tableau | Ni bloc, ni phrase |
+| FR-5 | Écrire la plus petite et la plus grande valeur sur l'échelle des barres les répéterait | Seul le zéro y est ; elles sont dans le résumé et à côté de leur barre |
+| FR-23 | « 12 mois » ne se compare pas à « 900 € » | Le résumé de ces indicateurs donne leur nombre |
+| Performance | 98 ms pour dix tableaux de 30 lignes | Accepté : invisible à côté du temps de la réponse |
 
 ## Questions à l'utilisateur
 

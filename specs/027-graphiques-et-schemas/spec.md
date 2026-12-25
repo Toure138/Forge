@@ -10,7 +10,7 @@ owner: utilisateur
 
 > **Lecture.** « Dn » renvoie aux décisions de l'utilisateur, et « Hn » aux hypothèses, en fin de document. Le dossier garde son premier nom ; les schémas ont été retirés (D7).
 >
-> **Précisions acceptées avec le plan (2026-12-25)** : huit, reportées dans FR-1, FR-5 à FR-7, FR-10 à FR-12, FR-16 et FR-20 à FR-22, et dans leurs critères. La liste est après les décisions. Aucune ne change D1 à D8.
+> **Précisions acceptées avec le plan (2026-12-25)** : huit, reportées dans FR-1, FR-5 à FR-7, FR-10 à FR-12, FR-16 et FR-20 à FR-22, et dans leurs critères. La liste est après les décisions. Aucune ne change D1 à D8. Trois autres (n° 9 à 11), acceptées pendant l'implémentation, sont dans FR-5, FR-23 et l'exigence « Performance ».
 >
 > **Déjà décidé, à ne pas rouvrir** : la [constitution](../../docs/constitution.md) (XI et XII), le huitième amendement de l'[ADR-0002](../../docs/adr/0002-architecture-rag-multi-organisations.md) (données validées, jamais de code produit par un modèle, le simple texte toujours accepté), la vérification des sources (004), l'affichage des réponses (025), les règles des blocs typés (026).
 
@@ -51,7 +51,7 @@ Acteurs : Propriétaire, Admin, Membre et Invité (001), chacun avec les agents 
 
 ### Des nombres retrouvés
 
-- **FR-5** : Un graphique ou un indicateur NE DOIT montrer que des nombres écrits dans un tableau de la réponse vérifiée. Forge n'arrondit pas, ne convertit pas, ne complète pas et ne calcule rien. Un graphique n'a donc pas d'axe gradué : son échelle montre la plus petite et la plus grande valeur, telles qu'écrites, et le zéro.
+- **FR-5** : Un graphique ou un indicateur NE DOIT montrer que des nombres écrits dans un tableau de la réponse vérifiée. Forge n'arrondit pas, ne convertit pas, ne complète pas et ne calcule rien. Un graphique n'a donc pas d'axe gradué : l'échelle d'une courbe montre la plus petite et la plus grande valeur, telles qu'écrites, et le zéro s'il y est. Celle des barres montre le zéro : chaque valeur est écrite à côté de sa barre, et le résumé donne la plus petite et la plus grande.
 - **FR-6** : Chaque nombre montré DOIT être *retrouvé* : la même valeur figure dans un passage cité dans sa case ; à défaut de source dans la case, sur sa ligne ; à défaut, dans l'en-tête de sa colonne.
 
   | Cas | Retrouvé ? |
@@ -126,7 +126,7 @@ Acteurs : Propriétaire, Admin, Membre et Invité (001), chacun avec les agents 
 
 ### Pour tous, dans un style sobre
 
-- **FR-23** : Chaque vue DOIT être utilisable en 360 px, au clavier, avec un lecteur d'écran, en thème clair et sombre. La page ne défile jamais à l'horizontale. Un graphique a un nom et un résumé fait par Forge : genre, nombre de valeurs, plus petite et plus grande. Le tableau en est l'équivalent complet.
+- **FR-23** : Chaque vue DOIT être utilisable en 360 px, au clavier, avec un lecteur d'écran, en thème clair et sombre. La page ne défile jamais à l'horizontale. Un graphique a un nom et un résumé fait par Forge : genre, nombre de valeurs, plus petite et plus grande. Pour des indicateurs qui ne peuvent pas être des barres, leurs unités pouvant différer, le résumé donne seulement leur nombre. Le tableau en est l'équivalent complet.
 - **FR-24** : Aucun sens NE DOIT être porté par la seule couleur : une série se reconnaît aussi à son nom et à un motif ou une forme. Les noms écrits en arabe s'affichent dans leur sens.
 - **FR-25** : Le style DOIT être celui de Forge : ses couleurs, sa police, ses composants. Ni étincelle, ni emoji, ni relief, ni effet décoratif, ni mention « généré ».
 
@@ -211,7 +211,7 @@ Tous sont automatisables sans réseau, avec un modèle factice, un faux Drive et
 ## Exigences non fonctionnelles
 
 - **Sécurité** : les principes XI et XII s'appliquent. Aucun nouveau droit, aucune action hors de Forge.
-- **Performance** : une réponse sans bloc ne charge rien de plus. Le temps ajouté à la vérification est de 50 ms au plus, visé pour une réponse longue, et de 1 seconde pour le pire texte.
+- **Performance** : une réponse sans bloc ne charge rien de plus. Le temps ajouté à la vérification est de 50 ms au plus, visé pour dix tableaux de 9 lignes, de 100 ms environ pour dix tableaux de 30 lignes, et de 1 seconde pour le pire texte.
 - **Qualité mesurée** :
   - **sans le bouton**, les consignes ne changent pas : les mesures de fidélité existantes gardent leur valeur, et aucune nouvelle campagne n'est nécessaire ;
   - **avec le bouton**, la qualité des réponses n'a pas été évaluée. Un tableau peut faire oublier une nuance ou une source. Les tests prouvent que la consigne part au bon moment, pas que le modèle la suit bien. Une mesure demanderait une campagne payante, avec l'accord de l'utilisateur ; elle ne conditionne pas la clôture ;
@@ -272,6 +272,11 @@ Tous sont automatisables sans réseau, avec un modèle factice, un faux Drive et
 | 6 | Dans un workflow, le dernier tableau est exclu aussi si un texte précédent a été coupé | FR-20, AC-13 |
 | 7 | Un désaccord entre les deux lectures d'un tableau est un « contenu invalide » | FR-21, AC-14 |
 | 8 | Une réponse « non trouvé » n'a ni bloc, ni phrase | FR-16, AC-11 |
+| 9 | Sur les barres, seul le zéro est écrit sur l'échelle | FR-5, AC-7 |
+| 10 | Le résumé d'indicateurs aux unités différentes donne seulement leur nombre | FR-23, AC-15 |
+| 11 | Temps visé : 50 ms pour dix tableaux de 9 lignes, environ 100 ms pour dix tableaux de 30 lignes | Performance |
+
+Les précisions 9 à 11 ont été acceptées pendant l'implémentation, le même jour.
 
 ## Hypothèses
 
