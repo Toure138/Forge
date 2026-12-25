@@ -467,7 +467,22 @@ WORKFLOW_ROUTES: dict[str, tuple[str, str, set[str]]] = {
         "/api/workflows/{workflow_id}",
         {"workflows:use", "workflow:manage"},
     ),
-    "delete_workflow": ("DELETE", "/api/workflows/{workflow_id}", {"workflows:use"}),
+    "delete_workflow": (
+        "DELETE",
+        "/api/workflows/{workflow_id}",
+        {"workflows:use", "workflow:delete"},
+    ),
+    # The administration view, declared before `/{workflow_id}`.
+    "list_workflows_for_administration": (
+        "GET",
+        "/api/workflows/administration",
+        {"workflows:administer"},
+    ),
+    "assign_workflow_owner": (
+        "PUT",
+        "/api/workflows/{workflow_id}/owner",
+        {"workflows:use", "workflow:assign_owner"},
+    ),
     "set_workflow_sharing": (
         "PUT",
         "/api/workflows/{workflow_id}/sharing",
@@ -615,6 +630,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/workflows/{workflow_id}"),
         # spec 020: who a workflow is shared with, never the catalog
         ("PUT", "/api/workflows/{workflow_id}/sharing"),
+        ("PUT", "/api/workflows/{workflow_id}/owner"),
         ("POST", "/api/workflows/{workflow_id}/shares"),
         ("DELETE", "/api/workflows/{workflow_id}/shares/{user_id}"),
         # their runs, on a model of the catalog

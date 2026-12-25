@@ -178,7 +178,7 @@ def test_every_end_is_logged_without_content(
         (world.eve.id, "workflow.created", str(main.id), size),
         (world.eve.id, "workflow.created", str(other.id), size),
         (world.eve.id, "workflow.updated", str(other.id), {"fields": "description"} | size),
-        (world.eve.id, "workflow.deleted", str(other.id), size),
+        (world.eve.id, "workflow.deleted", str(other.id), size | {"by_administrator": False}),
     ]
     runs = office.journal()
     reason, failed = {"reason"}, {"failed_step"}

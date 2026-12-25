@@ -37,6 +37,7 @@ import {
   type SearchResults,
   type SpendingLimits,
   type SpendingOverview,
+  type WorkflowAdminItem,
   type WorkflowFinal,
   type WorkflowInput,
   type WorkflowRun,
@@ -45,6 +46,7 @@ import {
   approveAnalysis,
   approveWorkflowRun,
   assignConfiguredAgentOwner,
+  assignWorkflowOwner,
   changeKnowledgeBaseLevel,
   changeKnowledgeBaseMemberRole,
   createConfiguredAgent,
@@ -87,6 +89,7 @@ import {
   listMyOrganizations,
   listUsableModels,
   listWorkflows,
+  listWorkflowsForAdministration,
   logout,
   openCitation,
   openWorkflowSource,
@@ -1384,12 +1387,21 @@ describe('api client: workflows (spec 018)', () => {
       scope: null,
     }
     const share: ConfiguredAgentShare = { user_id: USER, name: 'Eve', email: 'eve@acme.test' }
+    const managed: WorkflowAdminItem = {
+      id: WORKFLOW.id,
+      name: WORKFLOW.name,
+      owner: null, // they left
+      scope: 'people',
+      created_at: '2026-12-25T08:12:00Z',
+    }
     const spy = mockFetch({
       'GET /api/workflows': json([WORKFLOW, received]),
+      'GET /api/workflows/administration': json([managed]),
       'POST /api/workflows': json(WORKFLOW_DETAIL, 201),
       [`GET ${workflow}`]: json(WORKFLOW_DETAIL),
       [`PUT ${workflow}`]: json(WORKFLOW_DETAIL),
       [`DELETE ${workflow}`]: noContent(),
+      [`PUT ${workflow}/owner`]: json(managed),
       [`PUT ${workflow}/sharing`]: noContent(),
       [`POST ${workflow}/shares`]: json(share, 201),
       [`DELETE ${workflow}/shares/${USER}`]: noContent(),
@@ -1412,9 +1424,11 @@ describe('api client: workflows (spec 018)', () => {
 
     expect(await listWorkflows(ORG)).toEqual([WORKFLOW, received])
     expect(await createWorkflow(ORG, INPUT)).toEqual(WORKFLOW_DETAIL)
+    expect(await listWorkflowsForAdministration(ORG)).toEqual([managed])
     expect(await getWorkflow(ORG, WORKFLOW.id)).toEqual(WORKFLOW_DETAIL)
     expect(await updateWorkflow(ORG, WORKFLOW.id, INPUT)).toEqual(WORKFLOW_DETAIL)
     await deleteWorkflow(ORG, WORKFLOW.id)
+    expect(await assignWorkflowOwner(ORG, WORKFLOW.id, USER)).toEqual(managed)
     await setWorkflowSharing(ORG, WORKFLOW.id, true)
     expect(await shareWorkflow(ORG, WORKFLOW.id, share.email)).toEqual(share)
     await unshareWorkflow(ORG, WORKFLOW.id, USER)
@@ -1441,6 +1455,7 @@ describe('api client: workflows (spec 018)', () => {
       ['POST /api/workflows', INPUT],
       [`PUT ${workflow}`, INPUT],
       [`DELETE ${workflow}`, undefined],
+      [`PUT ${workflow}/owner`, { user_id: USER }],
       [`PUT ${workflow}/sharing`, { shared_with_organization: true }],
       [`POST ${workflow}/shares`, { email: share.email }],
       [`DELETE ${workflow}/shares/${USER}`, undefined],

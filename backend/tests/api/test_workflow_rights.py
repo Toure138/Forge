@@ -21,7 +21,13 @@ from app.agents.workflow import graph as workflow_graph
 from app.agents.workflow import prompts
 from app.agents.workflow.context import Found
 from app.agents.workflow.search import find
-from app.core.authz import OrgContext, Role, WorkflowContext, permissions_for
+from app.core.authz import (
+    OrgContext,
+    Role,
+    WorkflowAction,
+    WorkflowContext,
+    permissions_for,
+)
 from app.schemas.workflows import ApprovalRequest, WorkflowInput
 from app.services import workflow_runs, workflows
 from tests.agents.bench import sent as told_to_model
@@ -58,8 +64,9 @@ NOT_FOUND = {"code": "not_found", "message": "Not found."}
 def test_unreadable_bases_and_others_workflows_answer_the_same(kb_world: World) -> None:
     """AC-3 (FR-2, FR-6). Eve plugs « RH », a base of Globex or one that does not exist: one same
     answer, and nothing is plugged. Alice (Owner), Bob (Admin), Carole (Member, Owner of the very
-    base) and Gina (Globex) see, change, delete or launch the workflow of Eve, and so does Eve from
-    another organization: the answer of a workflow that does not exist, and nothing changes."""
+    base) and Gina (Globex) see, change or launch the workflow of Eve, and so does Eve from another
+    organization: the answer of a workflow that does not exist, and nothing changes. The same for a
+    deletion, except by Alice and Bob, who may (spec 020, FR-15)."""
     world = kb_world
     world.add_member(world.globex, world.eve, "member")
     workflow = world.workflow(world.eve, [world.contrats])
@@ -95,6 +102,8 @@ def test_unreadable_bases_and_others_workflows_answer_the_same(kb_world: World) 
             ("GET", "/launch", None),
             ("POST", "/runs", LAUNCH),
         ):
+            if method == "DELETE" and person in (world.alice, world.bob):
+                continue  # `test_workflow_administration.py`
             theirs = client.request(method, path + end, json=sent)
             missing = client.request(method, f"{WORKFLOWS}/{uuid.uuid4()}{end}", json=sent)
             assert (theirs.status_code, theirs.json()) == (404, NOT_FOUND), (person.key, end)
@@ -132,6 +141,7 @@ async def test_every_query_names_the_person(desk: Desk) -> None:
     logged: dict[str, Any] = {"catalog": TEST_CATALOG, "now": world.now}
     checks = logged | {"settings": settings_for_tests()}
     here = context(world.eve, world.acme)
+    forged: frozenset[WorkflowAction] = frozenset({"workflow:manage", "workflow:delete"})
     async with desk.as_person(world.eve) as db:
         assert [item.id for item in await workflows.list_mine(db, here)] == [workflow.id]
         for person, organization_id in (
@@ -141,16 +151,18 @@ async def test_every_query_names_the_person(desk: Desk) -> None:
             ctx = context(person, organization_id)
             db.user_id, db.organization_id = person.id, organization_id
             assert await workflows.list_mine(db, ctx) == []
-            held = WorkflowContext(ctx, workflow.id, True, frozenset({"workflow:manage"}))
-            for attempt in (
+            held = WorkflowContext(ctx, workflow.id, True, forged)
+            attempts = [
                 workflows.authorize(db, ctx, workflow.id, "workflow:manage", now=world.now),
                 workflows.set_sharing(db, held, with_organization=False, **logged),
                 workflows.unshare(db, held, user_id=world.eve.id, **logged),
                 workflows.get(db, ctx, workflow.id),
                 workflows.change(db, ctx, workflow.id, new, **checks),
                 workflows.to_launch(db, ctx, workflow.id, now=world.now),
-                workflows.delete_workflow(db, workflow.id, **logged),
-            ):
+            ]
+            if person is world.eve:  # Alice administers Acme: she may delete it (FR-15)
+                attempts.append(workflows.delete_workflow(db, held, **logged))
+            for attempt in attempts:
                 assert await refusal(attempt) == (404, "not_found")
     assert world.workflow_row(workflow) == saved
 

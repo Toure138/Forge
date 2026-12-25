@@ -467,7 +467,7 @@ async def test_deleted_workflow_gives_the_rest_back(kb_world: World, state: str)
     (author,) = [e["actor_user_id"] for e in world.audit(world.acme) if e["action"] == RUN]
     assert author == (world.eve.id if state == "stopping" else None)
     (deleted,) = office.journal("workflow.deleted")
-    size = {"step_count": 5, "knowledge_base_count": 1}
+    size = {"step_count": 5, "knowledge_base_count": 1, "by_administrator": False}
     assert deleted == {"outcome": "success", "target_id": str(workflow.id)} | size
 
 

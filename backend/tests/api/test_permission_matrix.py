@@ -104,12 +104,13 @@ WORKFLOWS_018 = """
   | Créer un workflow, voir et lancer les siens | ✅ | ✅ | ✅ | ❌ |
 """
 
-# specs/020-partage-workflows/spec.md, FR-1 and FR-4 (row added to the matrix).
+# specs/020-partage-workflows/spec.md, FR-1, FR-4, FR-14 and FR-15 (rows added to the matrix).
 WORKFLOWS_020 = """
   | Action | Propriétaire | Admin | Membre | Invité |
   |---|:-:|:-:|:-:|:-:|
   | Partager un de ses workflows | ✅ | ✅ | ✅ | ❌ |
-"""
+  | Voir tous les workflows (métadonnées), en supprimer un, lui désigner un propriétaire | ✅ | ✅ | ❌ | ❌ |
+"""  # noqa: E501
 
 ROLES = ("owner", "admin", "member", "guest")  # the table's columns, in order
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
@@ -405,6 +406,13 @@ ACTIONS: dict[str, dict[str, Action]] = {
         "share_workflow": lambda c, case: share_workflow(c, my_workflow(c, case)),
         "unshare_workflow": lambda c, case: unshare_workflow(c, case, my_workflow(c, case)),
     },
+    # (what is seen, and on which workflow: `test_workflow_administration.py`)
+    "Voir tous les workflows (métadonnées), en supprimer un, lui désigner un propriétaire": {
+        "list_all_workflows": lambda c, _: c.get("/api/workflows/administration"),
+        "designate_workflow_owner": lambda c, case: c.put(
+            f"{my_workflow(c, case)}/owner", json={"user_id": str(case.targets["member"])}
+        ),
+    },
 }
 
 # Spec 004: the actions on a knowledge base the actor is not a member of, refused with the answer
@@ -444,9 +452,9 @@ def test_every_row_of_the_matrix_is_tried() -> None:
     assert list(ACTIONS) == list(MATRIX)
     # 9 rows of spec 001, 3 of spec 003, 6 of spec 004, 1 of spec 006, 3 of spec 009,
     # 2 of spec 013, 1 of spec 018, 1 of spec 020
-    assert len(MATRIX) == 26
+    assert len(MATRIX) == 27
     assert all(ACTIONS[label] for label in MATRIX)
-    assert len(CASES) == len(set(CASES)) == 220  # 55 actions, 4 roles
+    assert len(CASES) == len(set(CASES)) == 228  # 57 actions, 4 roles
     assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE
 
 

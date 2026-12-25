@@ -28,16 +28,20 @@ from tests.factories import Person, Workflow, World
 from tests.fakes.models import FakeModels
 from tests.test_workflow_schemas import LETTER, search, write
 
-CAUSES = ("named", "organization", "deleted")
+CAUSES = ("named", "organization", "deleted", "deleted by Bob", "other owner")
 
 
 def given(
-    world: World, *people: Person, organization: bool = False, steps: Any = LETTER
+    world: World,
+    *people: Person,
+    owner: Person | None = None,
+    organization: bool = False,
+    steps: Any = LETTER,
 ) -> Workflow:
-    """A workflow of Carole, on « Contrats », shared by name with `people`."""
+    """A workflow of Carole, or of `owner`, on « Contrats », shared by name with `people`."""
     world.indexed_document(world.contrats, ["contrat Acme : préavis"], name="Acme.pdf")
     return world.workflow(
-        world.carole,
+        owner or world.carole,
         [world.contrats],
         steps=steps,
         shared_with=list(people),
@@ -46,12 +50,19 @@ def given(
 
 
 def withdraw(owner: TestClient, workflow: Workflow, cause: str, person: Person) -> None:
-    """The owner is told that it is done, and nothing else (FR-9)."""
+    """Whoever does it, the owner or an administrator, is told that it is done, and nothing else
+    (FR-9)."""
     path = f"{WORKFLOWS}/{workflow.id}"
     if cause == "named":
         answer = owner.delete(f"{path}/shares/{person.id}")
     elif cause == "organization":
         answer = owner.put(f"{path}/sharing", json={"shared_with_organization": False})
+    elif cause == "other owner":
+        # The same facts as without any run (`test_workflow_administration.py`).
+        answer = owner.put(f"{path}/owner", json={"user_id": str(person.id)})
+        facts = {"id", "name", "owner", "scope", "created_at"}
+        assert (answer.status_code, {*answer.json()}) == (200, facts)
+        return
     else:
         answer = owner.delete(path)
     assert (answer.status_code, answer.content) == (204, b"")
@@ -77,12 +88,17 @@ async def test_lost_access_ends_the_runs(kb_world: World, cause: str, state: str
     the journal says it in her name, by nobody. She gets one message, then the answer of a run that
     does not exist."""
     world, office = kb_world, Office(kb_world)
-    named = [] if cause == "organization" else [world.eve]
-    workflow = given(world, *named, organization=cause == "organization")
+    if cause == "other owner":  # it was hers, and becomes that of Carole
+        workflow, concerned = given(world, owner=world.eve), world.carole
+    else:
+        named = [] if cause == "organization" else [world.eve]
+        workflow = given(world, *named, organization=cause == "organization")
+        concerned = world.eve
     blocked = Blocked(writer)
     models = careful() if state == "waiting" else FakeModels(default=blocked, usage=USAGE)
     app = office.app(models)
-    owner, eve = world.client_as(world.carole, world.acme), office.client()
+    author = world.bob if cause in ("deleted by Bob", "other owner") else world.carole
+    acting, eve, gone = world.client_as(author, world.acme), office.client(), "deleted" in cause
     async with app.router.lifespan_context(app):
         page = office.page(app, workflow, ANSWERS)
         reading = asyncio.create_task(page.read())
@@ -91,11 +107,11 @@ async def test_lost_access_ends_the_runs(kb_world: World, cause: str, state: str
             run = office.run()
             assert run["status"] == ("waiting" if state == "waiting" else "running")
             logged = entry(office, workflow, run["id"], "stopped", **usage(1))
-            withdraw(owner, workflow, cause, world.eve)
+            withdraw(acting, workflow, cause, concerned)
             if state == "waiting":
                 assert office.used == COST  # before anyone comes back, the worker included
                 assert len(office.journal()) == 1
-            if cause != "deleted":
+            if not gone:
                 left = office.run()
                 assert (left["status"], left["ended_reason"]) == ("stopped", "access_lost")
                 assert (left["pending"], left["answers"], left["citations"]) == (None, None, [])
@@ -116,7 +132,7 @@ async def test_lost_access_ends_the_runs(kb_world: World, cause: str, state: str
     assert eve.get(f"{WORKFLOWS}/{workflow.id}/launch").status_code == 404
     assert [snapshot(answer) for answer in asked(eve, str(run["id"]))] == missing
     office.nothing_left_to_end()
-    assert [r["status"] for r in office.runs()] == ([] if cause == "deleted" else ["stopped"])
+    assert [r["status"] for r in office.runs()] == ([] if gone else ["stopped"])
     assert office.used == COST
     assert None not in [spent for _, spent in office.reservations()]
     assert office.journal() == [logged | {"outcome": "denied", "reason": "access_lost"}]
@@ -147,6 +163,22 @@ def test_access_by_another_way_keeps_the_run(kb_world: World, first: str) -> Non
     for other, client, shown in waits:
         assert other.run()["status"] == "waiting"
         assert events_of(approve(client, shown))[-2][0] == "final"
+
+
+def test_new_owner_keeps_their_runs(kb_world: World) -> None:
+    """FR-12, FR-15: Bob gives the workflow to Eve, whose share by name ends: her run goes on, since
+    she owns it. So does that of Carole, the former owner, as long as she has the workflow with the
+    organization; it ends once Eve stops sharing it so."""
+    world, eves, caroles = kb_world, Office(kb_world), Office(kb_world, kb_world.carole)
+    workflow = given(world, world.eve, organization=True)
+    eve, carole = eves.client(careful()), caroles.client(careful())
+    hers, former = paused(eves, eve, workflow), paused(caroles, carole, workflow)
+    withdraw(world.client_as(world.bob, world.acme), workflow, "other owner", world.eve)
+    assert (eves.run()["status"], caroles.run()["status"]) == ("waiting", "waiting")
+    withdraw(eve, workflow, "organization", world.carole)
+    assert (eves.run()["status"], caroles.run()["status"]) == ("waiting", "stopped")
+    assert carole.get(f"{RUNS}/{former['run_id']}").status_code == 404
+    assert events_of(approve(eve, hers))[-2][0] == "final"
 
 
 def test_sources_after_a_withdrawal_and_a_deletion(kb_world: World) -> None:

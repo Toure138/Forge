@@ -283,7 +283,7 @@ def test_change_and_deletion_are_logged_without_any_text(kb_world: World) -> Non
     assert last() == ("workflow.updated", "success", {"fields": ",".join(sorted(changed))} | size)
 
     assert carole.delete(path).status_code == 204
-    assert last() == ("workflow.deleted", "success", size)
+    assert last() == ("workflow.deleted", "success", size | {"by_administrator": False})
     assert carole.get(path).status_code == carole.delete(path).status_code == 404
     assert carole.get(WORKFLOWS).json() == []
     journal = json.dumps([e["details"] for e in world.audit(world.acme)])

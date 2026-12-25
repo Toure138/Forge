@@ -144,6 +144,8 @@ SHARING_OPERATIONS: dict[str, tuple[str, str, Any]] = {
     "partager_avec_tous": ("PUT", "/sharing", {"shared_with_organization": True}),
     "partager": ("POST", "/shares", {"email": "bob@acme.example"}),
     "retirer": ("DELETE", "/shares/{user_id}", None),
+    "supprimer": ("DELETE", "", None),
+    "designer": ("PUT", "/owner", None),  # the body names the person
 }
 
 
@@ -169,21 +171,22 @@ def test_workflows_of_another_org_look_nonexistent(kb_world: World, operation: s
         workflow: uuid.UUID, user_id: uuid.UUID = world.eve.id, sent: Any = sent
     ) -> httpx.Response:
         path = f"/api/workflows/{workflow}{suffix.format(user_id=user_id)}"
+        if operation == "designer":
+            sent = {"user_id": str(user_id)}
         return alice.request(method, path, json=sent)
 
     before = state()
     foreign = call(theirs.id)
     assert (foreign.status_code, foreign.json()) == (404, NOT_FOUND)
     assert snapshot(foreign) == snapshot(call(uuid.uuid4()))
-    if operation == "retirer":
+    if operation in ("retirer", "designer"):
         answers = [call(hers.id, user_id) for user_id in (world.gina.id, uuid.uuid4())]
     elif operation == "partager":
         people = (world.gina.email, "personne@inconnu.example")
         answers = [call(hers.id, sent={"email": email}) for email in people]
     else:
         answers = []
-    assert [a.status_code for a in answers] == {"retirer": [404] * 2, "partager": [422] * 2}.get(
-        operation, []
-    )
+    refusals = {"retirer": [404] * 2, "partager": [422] * 2, "designer": [422] * 2}
+    assert [a.status_code for a in answers] == refusals.get(operation, [])
     assert len({repr(snapshot(answer)) for answer in answers}) <= 1
     assert state() == before

@@ -2,19 +2,22 @@
 
 GET    /workflows                -> mine and those shared with me, by name, with my runs that wait
 POST   /workflows                -> create one, private
+GET    /workflows/administration -> every workflow, five facts each (`workflows:administer`)
 GET    /workflows/{workflow_id}  -> the whole workflow
 PUT    /workflows/{workflow_id}  -> replace it
-DELETE /workflows/{workflow_id}  -> delete it, with its runs
+DELETE /workflows/{workflow_id}  -> delete it, with its runs (its owner, or an administrator)
+PUT    /workflows/{workflow_id}/owner    -> designate its owner (an administrator)
 PUT    /workflows/{workflow_id}/sharing  -> share it with the whole organization, or no longer
 POST   /workflows/{workflow_id}/shares   -> share it by address
 DELETE /workflows/{workflow_id}/shares/{user_id}  -> take that share back
 GET    /workflows/{workflow_id}/launch?model_id=…  -> what a launch would do, and cost at most
 POST   /workflows/{workflow_id}/runs   -> launch it: Server-Sent Events (`api/workflow_streams.py`)
 
-Every route requires `workflows:use` (never a Guest). Reading, changing and sharing a workflow go
-through `require_workflow` (spec 020): refused with 403 to whoever may launch it. The deletion
-only ever reaches the workflows of the person who asks. For anyone a workflow is not shared
-with, administrators included, it answers 404 `not_found`, like one that does not exist (FR-6).
+Every route requires `workflows:use` (never a Guest), and those of one workflow go through
+`require_workflow` (spec 020): what is refused to someone who may launch it is a 403. For anyone
+else it answers 404 `not_found`, like one that does not exist (FR-6): administrators too, except
+for what they manage. `/administration` is declared BEFORE `/{workflow_id}`, which would otherwise
+capture it (422).
 
 Whoever received a workflow launches it with THEIR bases, their Drive rights, the models permitted
 and their budget; nothing of its owner's changes that, nor is told (FR-5, FR-7).
@@ -43,13 +46,18 @@ from app.core.clock import Clock
 from app.core.errors import ApiError
 from app.db.context import RequestDb, RequestDbDep
 from app.schemas.audit import AuditDetailValue
-from app.schemas.configured_agents import ConfiguredAgentShare, ConfiguredAgentShareAdd
+from app.schemas.configured_agents import (
+    ConfiguredAgentOwnerUpdate,
+    ConfiguredAgentShare,
+    ConfiguredAgentShareAdd,
+)
 from app.schemas.models import ModelId
 from app.schemas.workflows import (
     AskStep,
     LaunchPreview,
     LaunchRequest,
     ReadableKnowledgeBase,
+    WorkflowAdminItem,
     WorkflowDetail,
     WorkflowInput,
     WorkflowSharingUpdate,
@@ -64,6 +72,7 @@ router = APIRouter(prefix="/workflows", tags=["workflows"])
 
 WorkflowsUser = Annotated[OrgContext, require("workflows:use")]
 ManagedWorkflow = Annotated[WorkflowContext, require_workflow("workflow:manage")]
+DeletedWorkflow = Annotated[WorkflowContext, require_workflow("workflow:delete")]
 LaunchedWorkflow = Annotated[WorkflowContext, require_workflow("workflow:launch")]
 
 
@@ -87,6 +96,18 @@ async def create_workflow(
     return await workflows.create(
         db, ctx, body, catalog=catalog, settings=settings, now=clock.now()
     )
+
+
+# Declared BEFORE `/{workflow_id}` (plan « Contrat API »).
+@router.get(
+    "/administration",
+    name="list_workflows_for_administration",
+    response_model=list[WorkflowAdminItem],
+)
+async def list_workflows_for_administration(
+    ctx: Annotated[OrgContext, require("workflows:administer")], db: RequestDbDep
+) -> list[WorkflowAdminItem]:
+    return await workflows.list_all(db, ctx.organization_id)
 
 
 @router.get("/{workflow_id}", name="get_workflow", response_model=WorkflowDetail)
@@ -113,10 +134,23 @@ async def update_workflow(
 
 @router.delete("/{workflow_id}", name="delete_workflow", status_code=204, response_class=Response)
 async def delete_workflow(
-    workflow_id: UUID, ctx: WorkflowsUser, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
+    ctx: DeletedWorkflow, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
 ) -> Response:
-    await workflows.delete_workflow(db, workflow_id, catalog=catalog, now=clock.now())
+    await workflows.delete_workflow(db, ctx, catalog=catalog, now=clock.now())
     return Response(status_code=204)
+
+
+@router.put("/{workflow_id}/owner", name="assign_workflow_owner", response_model=WorkflowAdminItem)
+async def assign_workflow_owner(
+    body: ConfiguredAgentOwnerUpdate,
+    ctx: Annotated[WorkflowContext, require_workflow("workflow:assign_owner")],
+    db: RequestDbDep,
+    clock: ClockDep,
+    catalog: CatalogDep,
+) -> WorkflowAdminItem:
+    return await workflows.assign_owner(
+        db, ctx, user_id=body.user_id, catalog=catalog, now=clock.now()
+    )
 
 
 # --- sharing (spec 020, FR-1 to FR-3) ---

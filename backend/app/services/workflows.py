@@ -20,6 +20,7 @@ from typing import Any, Final
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    FromClause,
     Row,
     and_,
     delete,
@@ -53,10 +54,12 @@ from app.db import tables
 from app.db.context import RequestDb
 from app.schemas.audit import AuditAction, AuditDetailValue
 from app.schemas.configured_agents import ConfiguredAgentScope, ConfiguredAgentShare
+from app.schemas.invitations import UserRef
 from app.schemas.workflows import (
     AskStep,
     RunStep,
     WaitingRun,
+    WorkflowAdminItem,
     WorkflowDetail,
     WorkflowInput,
     WorkflowKnowledgeBase,
@@ -74,11 +77,14 @@ from app.services import (
     workflow_runs,
 )
 
-MAX_WORKFLOWS: Final = 50  # per person and organization
+MAX_WORKFLOWS: Final = 50  # per person and organization; for a creation only
+# Why a share by name ended without being taken back by the owner (`workflow.unshared`).
+BECAME_OWNER: Final = "became_owner"
 
 _workflows = tables.workflows
 _plugged = tables.workflow_knowledge_bases
 _shares = tables.workflow_shares
+_owners = tables.users.alias("owners")
 
 
 def too_many_workflows() -> ApiError:
@@ -163,17 +169,31 @@ async def _count_bases(
     return counts
 
 
+def _with_owners() -> FromClause:
+    """The workflows, each with its owner (`_owners`), if they are still a member whose role has
+    workflows. Someone who left, or became a Guest, stays in `owner_user_id` in case they come
+    back, but nobody is told who they were (FR-17, FR-18)."""
+    m = tables.memberships
+    in_place = and_(
+        m.c.organization_id == _workflows.c.organization_id,
+        m.c.user_id == _workflows.c.owner_user_id,
+        m.c.role.in_([role for role in Role if "workflows:use" in permissions_for(role)]),
+    )
+    return _workflows.outerjoin(m, in_place).outerjoin(_owners, _owners.c.id == m.c.user_id)
+
+
+def _scope(row: Row[Any]) -> ConfiguredAgentScope:
+    if row.shared_with_organization:
+        return "organization"
+    return "people" if row.shared_with_people else "private"
+
+
 async def list_mine(db: RequestDb, ctx: OrgContext) -> list[WorkflowSummary]:
     """The workflows the current person may launch, by name: theirs, and those shared with them, by
     name or with the organization. `workflow_actions` decides, not the query, which only narrows
     the candidates. Of the steps, their block and their name; of an owner who left, or whose role
     has no workflow any more, nothing (FR-5, FR-17)."""
     me = ctx.principal.user_id
-    m, u = tables.memberships, tables.users
-    membership = and_(
-        m.c.organization_id == _workflows.c.organization_id,
-        m.c.user_id == _workflows.c.owner_user_id,
-    )
     shared_by_name = workflow_access.has_shares(_shares.c.user_id == me)
     statement = (
         select(
@@ -185,10 +205,9 @@ async def list_mine(db: RequestDb, ctx: OrgContext) -> list[WorkflowSummary]:
             _workflows.c.shared_with_organization,
             shared_by_name.label("shared_by_name"),
             workflow_access.has_shares().label("shared_with_people"),
-            m.c.role.label("owner_role"),
-            u.c.name.label("owner_name"),
+            _owners.c.name.label("owner_name"),
         )
-        .select_from(_workflows.outerjoin(m, membership).outerjoin(u, u.c.id == m.c.user_id))
+        .select_from(_with_owners())
         .where(_workflows.c.organization_id == ctx.organization_id)
         .where(
             or_(
@@ -219,16 +238,6 @@ def _summary(
     row: Row[Any], me: UUID, bases: tuple[int, int], waiting: list[WaitingRun]
 ) -> WorkflowSummary:
     is_owner = row.owner_user_id == me
-    has_owner = row.owner_role is not None and "workflows:use" in permissions_for(
-        Role(row.owner_role)
-    )
-    scope: ConfiguredAgentScope = (
-        "organization"
-        if row.shared_with_organization
-        else "people"
-        if row.shared_with_people
-        else "private"
-    )
     steps = workflow_runs.STEPS.validate_python(row.steps)
     readable, total = bases
     return WorkflowSummary(
@@ -236,19 +245,18 @@ def _summary(
         name=row.name,
         description=row.description,
         is_owner=is_owner,
-        owner_name=row.owner_name if has_owner else None,
+        owner_name=row.owner_name,
         steps=[RunStep(block=step.block, name=step.name) for step in steps],
         questions=[q for step in steps if isinstance(step, AskStep) for q in step.questions],
         readable_knowledge_bases=readable,
         total_knowledge_bases=total,
         waiting_runs=waiting,
-        scope=scope if is_owner else None,
+        scope=_scope(row) if is_owner else None,
     )
 
 
-async def _row(db: RequestDb, workflow_id: UUID, *, lock: bool = False) -> Row[Any]:
-    """The current person's own workflow; 404 `not_found` for any other. `lock`: nobody else
-    changes it until the transaction ends. Taken after the person, before the runs."""
+async def _row(db: RequestDb, workflow_id: UUID) -> Row[Any]:
+    """The current person's own workflow; 404 `not_found` for any other."""
     organization_id, user_id = person_runs.owner(db)
     statement = (
         select(_workflows)
@@ -256,8 +264,6 @@ async def _row(db: RequestDb, workflow_id: UUID, *, lock: bool = False) -> Row[A
         .where(_workflows.c.owner_user_id == user_id)
         .where(_workflows.c.id == workflow_id)
     )
-    if lock:
-        statement = statement.with_for_update()
     row = (await db.connection.execute(statement)).one_or_none()
     if row is None:
         raise workflow_runs.not_found()
@@ -584,35 +590,116 @@ async def change(
 
 
 async def delete_workflow(
-    db: RequestDb, workflow_id: UUID, *, catalog: Catalog, now: datetime
+    db: RequestDb, ctx: WorkflowContext, *, catalog: Catalog, now: datetime
 ) -> None:
-    """Delete the workflow, its links to the bases and its runs that are over (`ON DELETE CASCADE`).
+    """FR-12, FR-15: its owner or an administrator deletes the workflow, its links to the bases and
+    its runs that are over (`ON DELETE CASCADE`).
     Those that wait or work are ended first (`workflow_runs.end_for_deletion`): each has its own
     entry, now or once its stream is over. The shares go first: always written before the runs."""
+    organization_id, workflow_id = ctx.org.organization_id, ctx.workflow_id
     await person_runs.lock(db)
-    row = await _row(db, workflow_id, lock=True)
-    plugged = await _plugged_ids(db, workflow_id)
-    organization_id, user_id = person_runs.owner(db)
+    held = await authorize(db, ctx.org, workflow_id, "workflow:delete", now=now, lock=True)
+    mine = and_(_workflows.c.organization_id == organization_id, _workflows.c.id == workflow_id)
+    size = select(func.jsonb_array_length(_workflows.c.steps)).where(mine)
+    details: dict[str, AuditDetailValue] = {
+        "step_count": (await db.connection.execute(size)).scalar_one(),
+        "knowledge_base_count": len(await _plugged_ids(db, workflow_id)),
+        "by_administrator": not held.is_owner,
+    }
     await db.connection.execute(
         delete(_shares)
         .where(_shares.c.organization_id == organization_id)
         .where(_shares.c.workflow_id == workflow_id)
     )
     await workflow_runs.end_for_deletion(db, workflow_id, catalog=catalog, now=now)
-    await db.connection.execute(
-        delete(_workflows)
+    await db.connection.execute(delete(_workflows).where(mine))
+    await _record_details(db, "workflow.deleted", workflow_id, details, now=now)
+
+
+# --- administration (spec 020, FR-14 to FR-17) ---
+
+
+async def list_all(
+    db: RequestDb, organization_id: UUID, *, workflow_id: UUID | None = None
+) -> list[WorkflowAdminItem]:
+    """FR-14: every workflow of the organization (or `workflow_id` alone), private ones included,
+    by name, for its administrators. Neither its description, a step, a base nor a run is even
+    selected, and an owner who left has no name (FR-17)."""
+    statement = (
+        select(
+            _workflows.c.id,
+            _workflows.c.name,
+            _owners.c.id.label("owner_id"),
+            _owners.c.name.label("owner_name"),
+            _workflows.c.shared_with_organization,
+            workflow_access.has_shares().label("shared_with_people"),
+            _workflows.c.created_at,
+        )
+        .select_from(_with_owners())
         .where(_workflows.c.organization_id == organization_id)
-        .where(_workflows.c.owner_user_id == user_id)
-        .where(_workflows.c.id == workflow_id)
+        .order_by(_workflows.c.name, _workflows.c.id)
     )
-    await _record(
-        db,
-        "workflow.deleted",
-        workflow_id,
-        step_count=len(row.steps),
-        knowledge_base_count=len(plugged),
-        now=now,
+    if workflow_id is not None:
+        statement = statement.where(_workflows.c.id == workflow_id)
+    return [
+        WorkflowAdminItem(
+            id=row.id,
+            name=row.name,
+            owner=None
+            if row.owner_id is None
+            else UserRef(user_id=row.owner_id, name=row.owner_name),
+            scope=_scope(row),
+            created_at=row.created_at,
+        )
+        for row in (await db.connection.execute(statement)).all()
+    ]
+
+
+async def assign_owner(
+    db: RequestDb, ctx: WorkflowContext, *, user_id: UUID, catalog: Catalog, now: datetime
+) -> WorkflowAdminItem:
+    """FR-15: give the workflow to a member who may own one: 422 `person_not_eligible` for a Guest
+    and for anyone else. It gives them no right on its bases, and is not limited to MAX_WORKFLOWS.
+    Their share by name ends: they would keep it unseen once the workflow changes hands again. The
+    former owner keeps it only if it is shared with them; otherwise their runs end (FR-12).
+    `workflow.owner_changed`, and `workflow.admin_access` too when administrators designate
+    themselves, which opens the instructions to them. Nothing is written if the person already owns
+    it. The person is locked before the workflow: their departure waits, or comes first."""
+    organization_id = ctx.org.organization_id
+    person = await people.lock_eligible(
+        db, organization_id, tables.users.c.id == user_id, "workflows:use"
     )
+    if person is None:
+        raise people.person_not_eligible("workflow")
+    await authorize(db, ctx.org, ctx.workflow_id, "workflow:assign_owner", now=now, lock=True)
+    (current,) = await list_all(db, organization_id, workflow_id=ctx.workflow_id)
+    former = None if current.owner is None else current.owner.user_id
+    if former == user_id:
+        return current
+    await db.connection.execute(
+        update(_workflows)
+        .where(_workflows.c.organization_id == organization_id)
+        .where(_workflows.c.id == ctx.workflow_id)
+        .values(owner_user_id=user_id, updated_at=now)
+    )
+    came: dict[str, AuditDetailValue] = {"user_id": str(user_id)}
+    changed = came | {"from_user_id": None if former is None else str(former)}
+    await _record_details(db, "workflow.owner_changed", ctx.workflow_id, changed, now=now)
+    if user_id == ctx.org.principal.user_id:
+        await _record_details(db, "workflow.admin_access", ctx.workflow_id, came, now=now)
+    ended = await db.connection.execute(
+        delete(_shares)
+        .where(_shares.c.organization_id == organization_id)
+        .where(_shares.c.workflow_id == ctx.workflow_id)
+        .where(_shares.c.user_id == user_id)
+        .returning(_shares.c.user_id)
+    )
+    if ended.one_or_none() is not None:
+        useless = came | {"scope": "person", "reason": BECAME_OWNER}
+        await _record_details(db, "workflow.unshared", ctx.workflow_id, useless, now=now)
+    (assigned,) = await list_all(db, organization_id, workflow_id=ctx.workflow_id)
+    await _end_runs_without_access(db, ctx, catalog=catalog, now=now)
+    return assigned
 
 
 # --- sharing (spec 020, FR-1 to FR-3) ---
@@ -632,7 +719,8 @@ def share_not_found() -> ApiError:
 async def _end_runs_without_access(
     db: RequestDb, ctx: WorkflowContext, *, catalog: Catalog, now: datetime
 ) -> None:
-    """FR-12: a share was just taken back: end the runs of whoever may not launch any more."""
+    """FR-12: a share was just taken back, or the owner replaced: end the runs of whoever may not
+    launch any more."""
     kept = await workflow_access.who_may_launch(db, ctx.org.organization_id, ctx.workflow_id)
     if kept is not None:
         await workflow_runs.end_for_withdrawal(

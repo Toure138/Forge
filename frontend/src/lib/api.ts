@@ -2358,6 +2358,12 @@ export function createWorkflow(orgId: string, workflow: WorkflowInput): Promise<
   return requestJson('/workflows', { method: 'POST', orgId, body: workflow })
 }
 
+/** Every workflow of the organization, private ones included (`workflows:administer`). */
+export function listWorkflowsForAdministration(orgId: string): Promise<WorkflowAdminItem[]> {
+  return requestJson('/workflows/administration', { orgId })
+}
+
+/** The whole workflow, for its owner. */
 export function getWorkflow(orgId: string, workflowId: string): Promise<WorkflowDetail> {
   return requestJson(workflowPath(workflowId), { orgId })
 }
@@ -2371,9 +2377,26 @@ export function updateWorkflow(
   return requestJson(workflowPath(workflowId), { method: 'PUT', orgId, body: workflow })
 }
 
-/** Its runs that wait end with it, and the rest of their budget is given back. */
+/**
+ * By its owner or an administrator. The runs that work or wait, whoever launched them, end with it;
+ * the rest of the budget goes back to each person. Nothing tells whether there were any.
+ */
 export function deleteWorkflow(orgId: string, workflowId: string): Promise<void> {
   return requestVoid(workflowPath(workflowId), { method: 'DELETE', orgId })
+}
+
+/**
+ * Gives the workflow to a person who may own one (`workflow:assign_owner`); 422
+ * `person_not_eligible`, the same for a Guest, a person of another organization and one nobody
+ * knows. They get no right on its bases. The former owner loses it unless it is shared with them.
+ */
+export function assignWorkflowOwner(
+  orgId: string,
+  workflowId: string,
+  userId: string,
+): Promise<WorkflowAdminItem> {
+  const body: ConfiguredAgentOwnerUpdate = { user_id: userId }
+  return requestJson(`${workflowPath(workflowId)}/owner`, { method: 'PUT', orgId, body })
 }
 
 /**

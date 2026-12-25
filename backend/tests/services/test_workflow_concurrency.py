@@ -26,7 +26,7 @@ from sqlalchemy.pool import NullPool
 
 from app.agents.workflow.context import Found, FoundDocument, Held
 from app.api.workflow_streams import Segment, _Stream
-from app.core.authz import OrgContext, Role, WorkflowContext, permissions_for
+from app.core.authz import OrgContext, Role, WorkflowAction, WorkflowContext, permissions_for
 from app.core.errors import ApiError
 from app.db.context import RequestDb
 from app.ingestion.workflow_expiry import expire_one
@@ -56,6 +56,7 @@ CLOSED = (409, "approval_closed")
 EXPIRED = (409, "approval_expired")
 DENIED = (403, "permission_denied")
 NO_SHARE = (404, "share_not_found")
+NOT_ELIGIBLE = (422, "person_not_eligible")
 DONE, NOTHING = "done", "nothing"
 Answer = str | tuple[int, str]
 Then = Callable[[], Awaitable[None]]
@@ -95,6 +96,14 @@ class Race(Runs):
             self.workflows[person.id, self.world.acme] = workflow
             self.received[person.id] = owner
         return workflow
+
+    def managed(self, person: Person) -> WorkflowContext:
+        """The workflow that the person launches, as the route gives it to its owner."""
+        workflow, role = self.workflow(person, self.world.contrats), Role.MEMBER
+        owner = principal_of(self.received.get(person.id, person))
+        org = OrgContext(owner, self.world.acme, "Acme", role, permissions_for(role))
+        actions: frozenset[WorkflowAction] = frozenset({"workflow:manage", "workflow:delete"})
+        return WorkflowContext(org, workflow.id, True, actions)
 
     async def waiting(self, person: Person) -> uuid.UUID:
         """A run of `person` that spent 1 $, and waits for the approval of its list."""
@@ -171,21 +180,29 @@ class Race(Runs):
 
     async def _delete(self, person: Person, then: Then) -> None:
         """Its owner deletes the workflow that the person launches."""
-        workflow = self.workflow(person, self.world.contrats)
+        ctx = self.managed(person)
         async with self.as_person(self.received.get(person.id, person)) as db:
-            await workflows.delete_workflow(
-                db, workflow.id, catalog=TEST_CATALOG, now=self.world.now
-            )
+            await workflows.delete_workflow(db, ctx, catalog=TEST_CATALOG, now=self.world.now)
             await then()
 
     async def _withdraw(self, person: Person, then: Then) -> None:
         """The owner takes back the share of the person."""
-        workflow = self.workflow(person, self.world.contrats)
-        owner, role = self.received[person.id], Role.MEMBER
-        org = OrgContext(principal_of(owner), self.world.acme, "Acme", role, permissions_for(role))
-        ctx = WorkflowContext(org, workflow.id, True, frozenset({"workflow:manage"}))
-        async with self.as_person(owner) as db:
+        ctx = self.managed(person)
+        async with self.as_person(self.received[person.id]) as db:
             await workflows.unshare(
+                db, ctx, user_id=person.id, catalog=TEST_CATALOG, now=self.world.now
+            )
+            await then()
+
+    async def _designate(self, person: Person, then: Then) -> None:
+        """Bob, an Admin, gives the person the workflow that they launch."""
+        workflow, role = self.workflow(person, self.world.contrats), Role.ADMIN
+        bob = principal_of(self.world.bob)
+        org = OrgContext(bob, self.world.acme, "Acme", role, permissions_for(role))
+        actions: frozenset[WorkflowAction] = frozenset({"workflow:assign_owner"})
+        ctx = WorkflowContext(org, workflow.id, False, actions)
+        async with self.as_person(self.world.bob) as db:
+            await workflows.assign_owner(
                 db, ctx, user_id=person.id, catalog=TEST_CATALOG, now=self.world.now
             )
             await then()
@@ -534,6 +551,36 @@ async def test_withdrawal_against_expiry_and_departure(
     assert race.counted() == SPENT
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "answer", "owner"),
+    [
+        ("depart", "designate", NOT_ELIGIBLE, "carole"),
+        ("designate", "depart", DONE, "eve"),
+        ("designate", "withdraw", NOT_FOUND, "eve"),
+        ("withdraw", "designate", DONE, "eve"),
+    ],
+)
+async def test_designation_against_departure_and_withdrawal(
+    race: Race, first: str, second: str, answer: Answer, owner: str
+) -> None:
+    """FR-12, FR-15 (plan « Verrous et courses »): Bob gives to Eve the workflow of Carole, a run of
+    whom waits, while Eve leaves or while Carole takes the workflow back from Eve. Gone, Eve is not
+    eligible; given the workflow first, she leaves it without an owner. Not the owner any more,
+    Carole has nothing to take back. The runs of whoever has no access left end, once."""
+    world, eve = race.world, race.world.eve
+    workflow = race.give(world.carole, eve)
+    race.workflows[world.carole.id, world.acme] = workflow
+    async with asyncio.timeout(15):
+        runs = {p.key: await race.waiting(p) for p in (eve, world.carole)}
+        assert await in_order(race, first, second) == (DONE, answer)
+    row = world.workflow_row(workflow)
+    assert row is not None and row["owner_user_id"] == world.people[owner].id
+    assert row["shares"] == set()
+    ended = {"eve": first == "withdraw" or "depart" in (first, second), "carole": owner == "eve"}
+    assert sorted(race.ends()) == sorted((str(runs[k]), "stopped") for k in runs if ended[k])
+    assert race.counted() == sum(SPENT if ended[key] else MAXIMUM for key in runs)
+
+
 async def test_list_opened_while_a_run_is_taken_back(
     race: Race, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -585,9 +632,10 @@ async def test_shares_are_written_before_the_runs(race: Race, ending: str) -> No
 async def test_everything_at_once_ends_each_run_once(race: Race) -> None:
     """FR-14, FR-19, plan « Verrous » (spec 020, AC-12): for three people at a time, two approvals,
     the worker and a launch; Carole deletes her own workflow, takes back from Eve and from Bob the
-    one she gave them, and one time out of two deletes it; Eve leaves. All sent together, several
-    times. No deadlock nor any other error; each run is approved, or ended and logged, once; the
-    accounts of the people, of the organization and of the platform agree at each moment."""
+    one she gave them, then deletes it, or loses it to Bob, one time out of two; Eve leaves. All
+    sent together, several times. No deadlock nor any other error; each run is approved, or ended
+    and logged, once; the accounts of the people, of the organization and of the platform agree at
+    each moment."""
     world = race.world
     people, rounds = (world.eve, world.carole, world.bob), 6
     async with asyncio.timeout(90):
@@ -604,8 +652,7 @@ async def test_everything_at_once_ends_each_run_once(race: Race) -> None:
             sent[n:n] = [("withdraw", world.eve)]  # not always at the same place
             sent[2 * n : 2 * n] = [("withdraw", world.bob)]
             sent[7 - n : 7 - n] = [("depart", world.eve)]
-            if n % 2 == 0:
-                sent[n + 3 : n + 3] = [("delete", world.eve)]
+            sent[n + 3 : n + 3] = [("designate", world.bob) if n % 2 else ("delete", world.eve)]
             async with asyncio.TaskGroup() as tasks:
                 running = [(a, p, tasks.create_task(race.do(a, p))) for a, p in sent]
             race.counted()

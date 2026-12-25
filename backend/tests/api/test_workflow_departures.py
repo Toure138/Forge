@@ -21,7 +21,7 @@ from tests.api.spending import COST, USAGE, unavailable_account
 from tests.api.test_analyst_runs import Blocked
 from tests.api.test_rag_confidentiality import add_kb_member
 from tests.api.test_workflow_approval import CLOSED, approve, paused, refused
-from tests.api.test_workflows import WORKFLOWS
+from tests.api.test_workflows import WORKFLOWS, body
 from tests.api.workflow import RUNS, Office, careful, entry, usage
 from tests.conftest import create_test_engine
 from tests.db.test_db_roles import add_run, run_state, used_by
@@ -49,8 +49,9 @@ async def test_leaving_ends_runs_and_keeps_workflows(kb_world: World, way: str) 
     """AC-4 (FR-8, FR-19, FR-35): one run waits, another is at work. The first ends with the
     departure: its text is erased, its budget given back, one entry, whose author is the one who
     acted. The second is stopped at once, makes no other call, and gives the rest back itself.
-    The workflows stay, out of reach of Eve and of the administrators; back, Eve finds them again:
-    nothing goes on, and nothing can be launched without a base."""
+    The workflows stay, out of reach of Eve; the administrators may delete them (spec 020, FR-15),
+    never read, change nor launch them. Back, Eve finds them again: nothing goes on, and nothing
+    can be launched without a base."""
     world, office = kb_world, Office(kb_world)
     world.indexed_document(world.contrats, ["contrat Acme : préavis"], name="Acme.pdf")
     letter, news = office.workflow(LETTER), office.workflow(NEWS)
@@ -89,7 +90,10 @@ async def test_leaving_ends_runs_and_keeps_workflows(kb_world: World, way: str) 
         path = f"{WORKFLOWS}/{workflow.id}"
         assert office.client().get(path).status_code in (403, 404)
         for administrator in (world.alice, world.bob):
-            assert world.client_as(administrator, world.acme).get(path).status_code == 404
+            client = world.client_as(administrator, world.acme)
+            assert client.get(path).status_code == 404
+            assert client.put(path, json=body(world.contrats)).status_code == 404
+            assert client.get(f"{path}/launch").status_code == 404
 
     if way == "guest":
         alice = world.client_as(world.alice, world.acme)

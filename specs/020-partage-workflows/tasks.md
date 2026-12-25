@@ -10,7 +10,7 @@
 - **Garde** : mutation temporaire du code qui doit faire échouer le test. La restaurer, la vérifier par empreinte, la noter au Journal. Une fonction SQL se change dans `forge_test` seulement, puis se remet à l'identique (texte, propriétaire, droits).
 - **Jamais deux `pytest` en même temps** : les tâches backend se suivent toutes. `[P]` ne concerne que des tâches d'interface, dont les fichiers ne touchent à aucune tâche en cours.
 - **Inventaires** : mis à jour dans la tâche qui les casse. Un nouveau fichier de droits, de fuite, d'injection ou de journaux rejoint `SECURITY` (`backend/tests/run_parts.py`) dans la tâche qui le crée.
-- **Fin de phase** : la commande est écrite sous chaque phase. Si une tâche des phases 3 à 6 modifie `app/core/`, `app/db/`, une migration, `tests/conftest.py`, `tests/factories.py`, `tests/fakes/` ou une dépendance, sa phase finit par un `check.ps1` complet.
+- **Tests** (décision de l'utilisateur du 2026-12-25) : à partir de la phase 4, seuls les fichiers de tests de chaque tâche tournent. `check.ps1` complet : une seule fois, en T024.
 - **Migrations** : arrêter l'API et le worker avant de les appliquer à `forge`. Une migration déjà appliquée à `forge` ne change plus : une correction en crée une autre.
 - Aucun réseau, aucun vrai modèle, aucune campagne d'évaluation. Horloge injectée partout.
 - **Branche** : la phase 1 peut être fusionnée seule. De T010 à T016, le partage marche sans que toutes ses fins soient couvertes : pas de fusion avant la clôture.
@@ -122,14 +122,14 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
 
 ## Phase 4 — Gérer
 
-- [ ] **T014** `backend` — Vue de gestion et suppression par un administrateur.
+- [x] **T014** `backend` — Vue de gestion et suppression par un administrateur.
   - **Tests** — `gestion::test_administrators_see_five_facts_and_manage`, sauf la désignation (workflow privé, consignes absentes de toute réponse, ni lecture ni lancement) ; `::test_member_cannot_administer` (403 au journal de l'organisation ; sans accès, 404 au journal de la plateforme) ; `::test_former_orphans_have_no_owner` ; `retrait::test_lost_access_ends_the_runs[suppression par Bob]` ; `lib/api.test.ts`.
   - **Fichiers** — `services/workflows.py` (requête propre à la gestion), `routes/workflows.py` (`/administration` déclarée avant `/{id}` ; suppression par `workflow:delete`, `by_administrator`), `api.ts`.
   - **Attentes changées** — dans `test_workflow_rights.py::test_unreadable_bases_and_others_workflows_answer_the_same` et `test_workflow_departures.py::test_leaving_ends_runs_and_keeps_workflows`, les administrateurs peuvent maintenant supprimer. Lire, modifier et lancer répondent toujours 404.
   - **Inventaires** — routes, matrice, `SECURITY` (`api/test_workflow_administration.py`).
   - **Garde** — description sélectionnée par la requête de gestion ; nom d'un propriétaire parti ; suppression permise à un Membre qui a reçu le workflow.
   - **Dépend de T013. FR-6, FR-14, FR-15, FR-17, FR-20. AC-1, AC-11, AC-14, AC-16.**
-- [ ] **T015** `backend` — Désigner un propriétaire.
+- [x] **T015** `backend` — Désigner un propriétaire.
   - **Tests** — `gestion::test_new_owner_takes_over` (Eve, base « RH » non accessible et débranchable, partage pris fin, Alice sans accès) ; `::test_owner_of_fifty_can_be_designated` ; `::test_administrators_see_five_facts_and_manage` complété (Carole ; Dave, Gina et une inconnue : même refus ; Bob se désigne : entrée au journal) ; `retrait::test_lost_access_ends_the_runs[autre propriétaire]` ; un cas de désignation contre départ dans `services/test_workflow_concurrency.py` ; `lib/api.test.ts`.
   - **Fichiers** — `services/workflows.py`, `routes/workflows.py`, `api.ts`.
   - **Inventaires** — routes, `test_cross_org_ids.py`, matrice.
@@ -141,7 +141,7 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
   - **Garde** — propriétaire vidé au départ ; exécution d'une autre personne terminée ; partages reçus rendus au retour.
   - **Dépend de T015. FR-17, FR-18, FR-20. AC-16, AC-17.**
 
-**Fin de phase 4** — `.\scripts\check.ps1 -Phase -Tests api/test_workflow_launch.py,api/test_workflow_runs.py,api/test_workflow_cost.py,api/test_configured_agents.py,api/test_members.py,api/test_organizations.py,api/test_audit.py,evaluations/test_surface.py,test_workflow_schemas.py,services`
+**Fin de phase 4** — commit et push, sans série supplémentaire.
 
 ## Phase 5 — Preuves
 
@@ -156,7 +156,7 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
   - **Garde** — nom du workflow au journal ; message pris pour un accord ; auteur du retrait mis sur l'entrée d'Eve.
   - **Dépend de T017. FR-10, FR-20. AC-9, AC-19.**
 
-**Fin de phase 5** — `.\scripts\check.ps1 -Phase -Tests api/test_workflow_launch.py,api/test_workflow_runs.py,api/test_workflow_cost.py,agents,services`
+**Fin de phase 5** — commit et push, sans série supplémentaire.
 
 ## Phase 6 — Interface
 
@@ -182,7 +182,7 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
   - **Garde** — détail inconnu affiché.
   - **Dépend de T015. En parallèle de T019, T020 et T021. FR-20. AC-19.**
 
-**Fin de phase 6** — `.\scripts\check.ps1 -Phase -Tests test_workflow_schemas.py` (tout le frontend, et la sécurité).
+**Fin de phase 6** — commit et push, sans série supplémentaire.
 
 ## Phase 7 — Clôture
 
@@ -351,7 +351,7 @@ Notes d'implémentation, attentes changées, gardes vues rouges, avec la date.
 - **Gardes vues rouges, puis restaurées** : accès relu hors du verrou ; verrou partagé retiré ; partages effacés par `CASCADE` après les exécutions ; liste refusée si l'attente est reprise entre-temps.
 - **Limites** :
   - laisser `CASCADE` effacer les partages casse l'ordre des verrous, ce que le test montre, mais aucun interblocage réel n'a été provoqué : tous ceux qui touchent aux partages prennent d'abord le verrou du workflow ;
-  - les deux gardes du verrou ont été vues rouges sur le lancement. Pour l'accord, elles n'ont pas été vues séparément.
+  - les deux gardes du verrou sont rouges sur le lancement. **Sur l'accord, elles sont masquées** : l'accord a deux protections, le verrou du workflow et la relecture de la ligne de l'exécution (`status = 'waiting'` dans l'`UPDATE`, puis 404 si elle a été reprise). Preuve, retrait d'abord puis accord : verrou retiré, vert ; accès relu hors du verrou, vert ; ligne non relue, vert ; verrou retiré **et** ligne non relue, rouge ; accès hors du verrou **et** ligne non relue, rouge. Chacune suffit donc seule. Accord d'abord puis retrait : vert dans les cinq cas, car c'est le retrait qui attend la ligne de l'exécution, puis l'arrête. Aucun test artificiel n'a été ajouté.
 
 ### T019 (2026-12-25)
 
@@ -361,3 +361,30 @@ Notes d'implémentation, attentes changées, gardes vues rouges, avec la date.
 - Corrigé au passage (spec 009) : retirer une personne d'un agent encore partagé avec toute l'organisation n'annonce plus la fin de son accès (test vu rouge).
 - Gardes vues rouges puis restaurées (empreintes identiques) : retrait d'une personne sans confirmation (3 tests), arrêt du partage général sans confirmation (1), enregistrement qui écrase le partage (1), retrait qui annonce à tort la fin de l'accès (1).
 - Frontend : 951 tests verts, lint et types sans erreur. Vu dans un navigateur à 360 et 1440 px, au clavier et à la souris, avec une fausse API.
+
+### T014 (2026-12-25)
+
+- **Fait** : `GET /workflows/administration` (`workflows:administer`) montre chaque workflow de l'organisation, privés compris, avec le nom, le propriétaire, la portée et la date de création. Le type est celui de la vue. Un administrateur peut supprimer un workflow, sans pouvoir le lire, le modifier, le partager ni le lancer (404). `api.ts` a `listWorkflowsForAdministration`.
+- **Précisions** :
+  - un propriétaire n'a de nom, dans cette vue comme dans la liste, que s'il est encore membre avec un rôle qui a des workflows. Les deux requêtes partagent cette règle (`_with_owners`). `owner_user_id` n'est pas vidé ;
+  - le test lit la requête SQL envoyée : description, étapes, modèle, bases et exécutions n'y sont pas, même pour être écartés ensuite ;
+  - `workflow.deleted` porte `by_administrator`, faux pour le propriétaire, même s'il est aussi administrateur.
+- **Attentes changées** :
+  - prévues (R6) : dans `test_unreadable_bases_and_others_workflows_answer_the_same` et `test_leaving_ends_runs_and_keeps_workflows`, les administrateurs peuvent supprimer. Lire, modifier et lancer répondent toujours 404, ce que le second vérifie maintenant ;
+  - même raison, non citée dans la liste : `test_every_query_names_the_person` ne vérifie plus qu'Alice ne peut pas supprimer. Il le vérifie toujours pour l'autre organisation ;
+  - `by_administrator` s'ajoute à l'entrée attendue dans `test_workflows.py`, `test_workflow_logs.py` et `test_workflow_approval.py` (plan, « Journal »).
+- **Inventaires** : routes, `ROUTES_ADDED_BY_020`, `test_cross_org_ids.py`, matrice, `SECURITY`.
+- **Gardes vues rouges, puis restaurées** : description sélectionnée par la requête de gestion ; nom d'un propriétaire parti ; suppression permise à un Membre qui a reçu le workflow ; suppression sans fin des exécutions des autres.
+
+### T015 (2026-12-25)
+
+- **Fait** : `PUT /workflows/{id}/owner` (`workflow:assign_owner`). Même refus 422 `person_not_eligible` pour un Invité, une personne d'une autre organisation et une inconnue. Le partage nommé du nouveau propriétaire prend fin, les autres restent. L'ancien propriétaire perd ses exécutions s'il n'a plus d'accès. `api.ts` a `assignWorkflowOwner`.
+- **Précisions** :
+  - désigner le propriétaire actuel réussit et n'écrit rien, comme pour un agent ;
+  - `from_user_id` est vide au journal quand le workflow était sans propriétaire ;
+  - la limite de 50 ne s'applique qu'à la création ;
+  - ordre des verrous : adhésion de la personne désignée, workflow, partages, exécutions.
+- **Tests en plus de la liste** : `test_new_owner_keeps_their_runs` (les exécutions du nouveau propriétaire continuent, comme celles de l'ancien tant que l'organisation a le workflow). La désignation est aussi testée contre un retrait, et jointe au test d'ensemble.
+- **Inventaires** : routes, `ROUTES_ADDED_BY_020`, `UNSAFE_ROUTES_REVIEWED`, `test_cross_org_ids.py`, matrice (27 lignes, 228 cas).
+- **Gardes vues rouges, puis restaurées** : partage du nouveau propriétaire gardé ; exécutions de l'ancien non terminées ; limite de 50 appliquée ; `workflow.admin_access` oublié ; personne désignée non verrouillée ; Invité désignable.
+- **Reste pour T016** : le départ d'un propriétaire n'écrit pas encore `workflow.ownerless`.

@@ -212,7 +212,9 @@ ROUTES_ADDED_BY_018: frozenset[tuple[str, str]] = frozenset(
 
 ROUTES_ADDED_BY_020: frozenset[tuple[str, str]] = frozenset(
     {
+        ("GET", "/api/workflows/administration"),
         ("PUT", "/api/workflows/{workflow_id}/sharing"),
+        ("PUT", "/api/workflows/{workflow_id}/owner"),
         ("POST", "/api/workflows/{workflow_id}/shares"),
         ("DELETE", "/api/workflows/{workflow_id}/shares/{user_id}"),
     }
