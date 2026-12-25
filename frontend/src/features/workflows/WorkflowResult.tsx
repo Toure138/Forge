@@ -3,10 +3,10 @@ import type { WorkflowFinal, WorkflowRunStep } from '../../lib/api'
 import { OUTCOME_MESSAGES, limitsSentence } from '../../lib/errors'
 import { formatSpending } from '../../lib/models'
 import { stepTitle } from '../../lib/workflows'
+import { Answer } from '../answer/Answer'
 import { VerifiedCitations } from '../chat/Citations'
 import { CopyButton } from '../chat/CopyButton'
 import { Readings } from '../chat/Readings'
-import { RichText } from '../chat/RichText'
 import { useArrival } from '../chat/useArrival'
 import { useRunSourceViewer } from '../chat/useCitationViewer'
 import { withoutSources } from './copyResult'
@@ -70,7 +70,7 @@ export function WorkflowResult({ orgId, runId, steps, final }: Props) {
       ) : (
         <>
           <div className="text-[1.0625rem] leading-[1.75]">
-            <RichText
+            <Answer
               text={text}
               citationNumbers={numbers}
               openNumber={viewer.opened?.n}

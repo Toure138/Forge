@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { BUTTON } from '../agents/styles'
 import { CopyButton } from '../chat/CopyButton'
 import { saveBlob } from '../chat/useCitationViewer'
+import { BlockActions } from './BlockActions'
 import { ShowAllButton } from './ShowAllButton'
 import { directionOf } from './direction'
 import { Line } from './inlines'
@@ -47,7 +48,7 @@ export function TableBlock({ table }: { table: Table }) {
     <div className="overflow-hidden rounded-lg border border-line">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-line px-3 py-1.5">
         <p className="text-sm font-semibold">Tableau {number}</p>
-        <div className="flex flex-wrap items-center gap-2">
+        <BlockActions>
           <CopyButton text={() => tableAsText(texts())} subject={`le ${name}`} />
           <button
             type="button"
@@ -63,7 +64,7 @@ export function TableBlock({ table }: { table: Table }) {
               Exporter <span className="sr-only">le {name}</span> en CSV
             </span>
           </button>
-        </div>
+        </BlockActions>
       </div>
       {/* Focusable: a wide table scrolls with the keyboard too. */}
       <div

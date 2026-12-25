@@ -42,6 +42,31 @@ const code = (language: string, text: string) => `${FENCE}${language}\n${text}\n
 
 const FORMS: readonly [string, string][] = [
   [
+    'Exemple complet',
+    lines(
+      '## Comparer les deux contrats',
+      'Le préavis est de **trois mois** pour le contrat A [1], et d’un mois pour le contrat B [2]. Voir aussi [le guide des contrats](https://guide.example/contrats).',
+      '',
+      '| Critère | Contrat A | Contrat B |',
+      '|:---|:---:|---:|',
+      '| Préavis | 3 mois [1] | 1 mois [2] |',
+      '| Montant | 1 250,50 € | 980 € |',
+      '',
+      '1. Relire la clause `duree[1]`.',
+      '2. Prévenir par lettre, *sauf accord écrit*.',
+      '',
+      code('sql', "SELECT client, SUM(montant) AS total\nFROM commandes\nWHERE etat = 'payée'\nGROUP BY client;"),
+      '',
+      String.raw`Le coût total vaut $\sum_{i=1}^{n} c_i$, soit :`,
+      '',
+      String.raw`$$\frac{1250 + 980}{2} = 1115$$`,
+      '',
+      'مدة الإشعار هي **ثلاثة أشهر** حسب العقد [1].',
+      '',
+      '<script>alert(1)</script> et ![image](https://piege.example/x.png) restent du texte.',
+    ),
+  ],
+  [
     'Titres de 1 à 6',
     lines(
       '# Titre 1',

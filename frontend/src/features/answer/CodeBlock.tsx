@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { BUTTON } from '../agents/styles'
 import { CopyButton } from '../chat/CopyButton'
 import { saveBlob } from '../chat/useCitationViewer'
+import { BlockActions } from './BlockActions'
 import type { Color, Colored } from './highlight'
 import { hiddenMadeVisible } from './invisible'
 import { languageOf } from './languages'
@@ -59,7 +60,7 @@ export function CodeBlock({ code, language: written, growing = false }: Props) {
     <div dir="ltr" className="overflow-hidden rounded-lg border border-line text-left">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-line px-3 py-1.5">
         <p className="min-w-0 text-sm font-semibold wrap-anywhere">{language?.name ?? 'Code'}</p>
-        <div className="flex flex-wrap items-center gap-2">
+        <BlockActions>
           <CopyButton text={code} subject={`le ${subject}`} />
           <button
             type="button"
@@ -75,7 +76,7 @@ export function CodeBlock({ code, language: written, growing = false }: Props) {
               Télécharger <span className="sr-only">le {subject}</span>
             </span>
           </button>
-        </div>
+        </BlockActions>
       </div>
       {hasHidden(code) && (
         <p className="border-b border-line px-3 py-2 text-sm text-warn">

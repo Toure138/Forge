@@ -6,9 +6,9 @@ import {
   STOPPED_BY_LIMIT,
   partialAccessMessage,
 } from '../../lib/errors'
+import { Answer } from '../answer/Answer'
 import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
 import { Icon } from '../layout/Icon'
-import { AnswerText } from './AnswerText'
 import { VerifiedCitations } from './Citations'
 import { ConversationFrame, type FrameProps, RequestTitle } from './ConversationFrame'
 import { useRefusalMessage } from './refusal'
@@ -100,8 +100,10 @@ function Message({
               <span className="min-w-0 break-words">{message.tools.join(', ')}</span>
             </p>
           )}
-          {(message.content !== '' || pending) && (
-            <p className="break-words whitespace-pre-wrap">{message.content || '…'}</p>
+          {message.content !== '' ? (
+            <Answer text={message.content} inProgress={pending} />
+          ) : (
+            pending && <p>…</p>
           )}
           {message.notice !== null && <EndNotice notice={message.notice} />}
         </div>
@@ -210,8 +212,8 @@ function stepLabel(step: RagStep): string {
 }
 
 /**
- * The answer as the user may see it: the draft while it streams (plain text, its raw markers
- * included), then ONLY the verified answer (AC-60); nothing of the draft after a failure.
+ * The answer as the user may see it: the draft while it streams (its raw markers included, nothing
+ * to click on), then ONLY the verified answer (AC-60); nothing of the draft after a failure.
  */
 function RagAnswerView({
   orgId,
@@ -226,7 +228,7 @@ function RagAnswerView({
     case 'streaming':
       return (
         <div className="text-muted">
-          {answer.draft === '' ? <p>…</p> : <AnswerText text={answer.draft} />}
+          {answer.draft === '' ? <p>…</p> : <Answer text={answer.draft} inProgress />}
         </div>
       )
     case 'failed':
@@ -265,7 +267,7 @@ function VerifiedAnswer({
   }
   return (
     <div>
-      <AnswerText
+      <Answer
         text={final.text}
         citationNumbers={final.citations.map((c) => c.n)}
         openNumber={viewer.opened?.n}

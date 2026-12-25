@@ -1,13 +1,13 @@
 import { memo, useEffect, useId, useRef, useState } from 'react'
 import { BUTTON, TOGGLE } from '../features/agents/styles'
+import { Answer } from '../features/answer/Answer'
 import { AnswerText, type CitationMarkers } from '../features/chat/AnswerText'
-import { RichText } from '../features/chat/RichText'
 import { FULL_PLAN, type MeasurePlan, measure } from './measure'
 import { SAMPLES, type Sample, type SampleKind, VERIFIED_SOURCES } from './samples'
 
 type RenderingId = 'formatted' | 'plain'
 
-/** What the page compares. `RichText` leaves with T017: `Answer` takes its place here. */
+/** What the page compares: the answers as they are shown, and as they were written. */
 const RENDERINGS: readonly { id: RenderingId; label: string }[] = [
   { id: 'formatted', label: 'Mise en forme' },
   { id: 'plain', label: 'Texte brut' },
@@ -128,6 +128,7 @@ export function Demo({ plan = FULL_PLAN }: { plan?: MeasurePlan }) {
             key={sample.title}
             sample={sample}
             shown={beginning(sample.text, arrived)}
+            inProgress={arrived < sample.text.length}
             rendering={rendering}
           />
         ))
@@ -140,11 +141,17 @@ interface SampleProps {
   sample: Sample
   /** The part of its text that has arrived. */
   shown: string
+  inProgress: boolean
   rendering: RenderingId
 }
 
 /** Kept as it is once its text is whole, while the others still arrive. */
-const SampleView = memo(function SampleView({ sample, shown, rendering }: SampleProps) {
+const SampleView = memo(function SampleView({
+  sample,
+  shown,
+  inProgress,
+  rendering,
+}: SampleProps) {
   const titleId = useId()
   const [opened, setOpened] = useState<number>()
   return (
@@ -154,7 +161,13 @@ const SampleView = memo(function SampleView({ sample, shown, rendering }: Sample
         {sample.title}
       </h2>
       <div data-testid="answer" className="text-[1.0625rem] leading-[1.75]">
-        <Rendered rendering={rendering} text={shown} openNumber={opened} onCite={setOpened} />
+        <Rendered
+          rendering={rendering}
+          text={shown}
+          inProgress={inProgress}
+          openNumber={opened}
+          onCite={setOpened}
+        />
       </div>
       {opened !== undefined && <p className="text-sm text-muted">Source {opened} ouverte</p>}
     </section>
@@ -165,12 +178,17 @@ const openNothing = () => {}
 
 function Rendered({
   rendering,
+  inProgress = false,
   onCite = openNothing,
   ...answer
-}: Omit<CitationMarkers, 'citationNumbers'> & { rendering: RenderingId; text: string }) {
+}: Omit<CitationMarkers, 'citationNumbers'> & {
+  rendering: RenderingId
+  text: string
+  inProgress?: boolean
+}) {
   const markers = { citationNumbers: VERIFIED_SOURCES, onCite }
   return rendering === 'formatted' ? (
-    <RichText {...answer} {...markers} />
+    <Answer {...answer} {...markers} inProgress={inProgress} />
   ) : (
     <AnswerText {...answer} {...markers} />
   )

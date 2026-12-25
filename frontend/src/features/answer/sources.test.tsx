@@ -60,6 +60,30 @@ describe('numéros de source', () => {
     expect(container).toHaveTextContent(shown)
   })
 
+  it('le bouton reste le même quand sa source s’ouvre : il reprend le focus à sa fermeture', () => {
+    const answer = (openNumber?: number) => (
+      <Answer
+        text="Un début. Trois mois [1]. Fin."
+        citationNumbers={[1]}
+        openNumber={openNumber}
+        onCite={vi.fn()}
+      />
+    )
+    const { container, rerender } = render(answer())
+    const marker = screen.getByRole('button', { name: NAME })
+    rerender(answer(1))
+    expect(underlined(container)).toBe('Trois mois')
+    expect(screen.getByRole('button', { name: NAME })).toBe(marker)
+  })
+
+  it('une formule est dessinée partout, aussi dans la phrase d’une source ouverte', async () => {
+    const { container } = show('La valeur $x_1$ est nulle [1].\n\n- $x_2$\n\n| a |\n|---|\n| $x_3$ |', 1)
+    const drawn = await screen.findAllByRole('math')
+    expect(drawn.map((math) => math.closest('p, li p, td')?.tagName)).toEqual(['P', 'P', 'TD'])
+    expect(drawn[0].closest('[class*="decoration-brand"]')).not.toBeNull()
+    expect(container).not.toHaveTextContent('$')
+  })
+
   it('un bouton existe seulement si la réponse a cette source', () => {
     const { unmount } = show('a [1][2][3]')
     expect(markers()).toEqual(['[1]', '[2]'])

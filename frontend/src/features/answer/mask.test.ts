@@ -87,7 +87,7 @@ describe('mask', () => {
     const inCode = '> ```\n```\nprix[1]\n'
     expect(mask(inCode, SOURCES).text).not.toBe(inCode)
     expect(sources(inCode)).toEqual([])
-    expect(parts(inCode)).toContainEqual({ type: 'code', text: 'prix[1]', language: undefined })
+    expect(parts(inCode)).toContainEqual({ type: 'code', text: 'prix[1]', language: undefined, closed: false })
     // Code for the zones, text for micromark: the item ends before its code does.
     const inText = '- ```\nprix[1]\n```\n'
     expect(mask(inText, SOURCES).text).toBe(inText)

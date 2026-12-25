@@ -52,21 +52,25 @@ function addLastSentence(leaves: readonly Leaf[], ranges: Ranges): void {
   }
 }
 
+/** Each node keeps its place: a number that moved would be a new button, and lose the focus. */
 function cited(nodes: readonly Inline[], ranges: Ranges): Inline[] {
-  return nodes.flatMap((node): Inline[] => {
-    if ('children' in node) return [{ ...node, children: cited(node.children, ranges) }]
+  return nodes.map((node): Inline => {
+    if ('children' in node) return { ...node, children: cited(node.children, ranges) }
     const range = ranges.get(node)
-    if (range === undefined) return [node]
+    if (range === undefined) return node
     // A code or a formula is not cut.
-    if (node.type !== 'text') return [{ type: 'cited', children: [node] }]
+    if (node.type !== 'text') return { type: 'cited', children: [node] }
     const part = (from: number, to?: number): Inline[] => {
       const text = node.text.slice(from, to)
       return text === '' ? [] : [{ type: 'text', text }]
     }
-    return [
-      ...part(0, range.from),
-      { type: 'cited', children: part(range.from, range.to) },
-      ...part(range.to),
-    ]
+    return {
+      type: 'pieces',
+      children: [
+        ...part(0, range.from),
+        { type: 'cited', children: part(range.from, range.to) },
+        ...part(range.to),
+      ],
+    }
   })
 }

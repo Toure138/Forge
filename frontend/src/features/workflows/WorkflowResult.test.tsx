@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkflowFinal } from '../../lib/api'
 import { CITATION } from '../../test/analysis'
+import { FORMED, RAW, expectFormed } from '../../test/answer'
 import { type Handler, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import { AS_MEMBER, HOSTILE_NAME, LAUNCH_PREVIEW, WORKFLOW } from '../../test/fixtures'
 import {
@@ -86,7 +87,19 @@ describe('résultat (FR-20, AC-14)', () => {
     await waitFor(() => expect(within(region).getAllByText('Texte copié.')).toHaveLength(2))
   })
 
-  it('HTML, image et lien restent du texte', async () => {
+  it('même affichage ; passage et nom en texte brut (spec 025, AC-1)', async () => {
+    const [document_] = RUN_RESULT.readings
+    const { region } = await finished(
+      { text: FORMED, readings: [{ ...document_, name: RAW }] },
+      { [SOURCE]: json({ status: 'available', citation: { ...CITATION, text: RAW } }) },
+    )
+    expectFormed(region)
+    await userEvent.click(within(region).getByRole('button', { name: 'Ouvrir la citation 1' }))
+    // The name of the document read, then the passage.
+    await waitFor(() => expect(within(region).getAllByText(RAW)).toHaveLength(2))
+  })
+
+  it('HTML et image restent du texte', async () => {
     const [document_] = RUN_RESULT.readings
     const { region } = await finished({
       text: `# Titre\n\n${HOSTILE_NAME}`,

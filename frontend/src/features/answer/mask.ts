@@ -21,7 +21,14 @@ export interface Masked {
 }
 
 /** `[1]`, or `[**1**]`: without its stars, it would look like a number the server has verified. */
-const NUMBER = /\[([*_~]*)(\d+)([*_~]*)\]|(?<=\d)\*+(?=\d)/g
+const NUMBER = /\[([*_~]*)(\d+)([*_~]*)\]/
+/** `2**3`: neither bold nor italic. */
+const STARS = /(?<=\d)\*+(?=\d)/
+/** In a formula, a sign with its backslash; in Markdown, this sign alone. */
+const ESCAPE = /\\(?!\[\d+\])[$\\{}()[\],;:!|%&]/
+/** The end of a paragraph, or what may open a formula. */
+const LIMIT = /(?:\r\n|\r(?!\n)|\n)[ \t]*(?=[\r\n])|\$(?=\S)/
+const MARK = new RegExp([NUMBER, STARS, ESCAPE, LIMIT].map(({ source }) => source).join('|'), 'g')
 /** The address of a link whose text is a number: it stays text beside it (FR-21). */
 const ADDRESS_BESIDE = /\([ \t]*<?https?:\/\/[^\s)]*\)?/iy
 
@@ -36,7 +43,7 @@ export function mask(text: string, numbers: readonly number[]): Masked {
   let at = 0
   // The end of the text closes the last part without a zone.
   for (const zone of [...zones, undefined]) {
-    addNumbers(text, at, zone?.start ?? text.length, known, parts)
+    addMarks(text, at, zone?.start ?? text.length, known, parts)
     if (zone === undefined) break
     if (zone.kind === 'formula') parts.push(formula(text, zone))
     at = zone.end
@@ -58,29 +65,36 @@ function formula(text: string, { start, end }: Zone): Part {
   return { start, end, shown: [{ type: 'formula', text: text.slice(start, end) }] }
 }
 
-function addNumbers(
+/**
+ * The parts of a text without code nor formula. A formula without its end is a text like any other,
+ * but it is shown as written: Markdown would take its backslashes away (FR-24, AC-11).
+ */
+function addMarks(
   text: string,
   from: number,
   to: number,
   known: ReadonlyMap<string, number>,
   parts: Part[],
 ): void {
-  NUMBER.lastIndex = from
-  for (let found = NUMBER.exec(text); found !== null; found = NUMBER.exec(text)) {
+  let inFormula = false
+  MARK.lastIndex = from
+  for (let found = MARK.exec(text); found !== null; found = MARK.exec(text)) {
     const start = found.index
     if (start >= to) return
     let end = start + found[0].length
     const [whole, before, digits, after] = found
     if (digits === undefined) {
-      // `2**3`: neither bold nor italic.
-      parts.push({ start, end, shown: [{ type: 'text', text: whole }] })
+      if (whole === '$' || whole === '\\(' || whole === '\\[') inFormula = true
+      else if (/^[\r\n]/.test(whole)) inFormula = false
+      const asWritten = whole.startsWith('*') || (inFormula && /^\\[^$]/.test(whole))
+      if (asWritten) parts.push({ start, end, shown: [{ type: 'text', text: whole }] })
       continue
     }
     const formed = before !== '' || after !== ''
     ADDRESS_BESIDE.lastIndex = end
     const address = ADDRESS_BESIDE.exec(text)
     if (address !== null) end = Math.min(end + address[0].length, to)
-    NUMBER.lastIndex = end
+    MARK.lastIndex = end
     const n = formed ? undefined : known.get(digits)
     // `[9]` alone is an ordinary text.
     if (n === undefined && !formed && address === null) continue

@@ -1,4 +1,12 @@
-import type { AlignType, Nodes, PhrasingContent, RootContent, Table, TableRow } from 'mdast'
+import type {
+  AlignType,
+  List,
+  Nodes,
+  PhrasingContent,
+  RootContent,
+  Table,
+  TableRow,
+} from 'mdast'
 import { type Extension, fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmAutolinkLiteralFromMarkdown } from 'mdast-util-gfm-autolink-literal'
 import { gfmStrikethroughFromMarkdown } from 'mdast-util-gfm-strikethrough'
@@ -29,6 +37,8 @@ export type Inline =
   | { type: 'formula'; text: string }
   /** What the opened source supports: put by `withOpenedSentence`, never read. */
   | { type: 'cited'; children: Inline[] }
+  /** The pieces of one text, still in one place. */
+  | { type: 'pieces'; children: Inline[] }
 
 export interface ListItem {
   /** As written, never counted again. Absent from a bullet list. */
@@ -43,7 +53,8 @@ export type Block =
   | { type: 'heading'; level: number; children: Inline[] }
   | { type: 'list'; ordered: boolean; items: ListItem[] }
   | { type: 'quote'; blocks: Block[] }
-  | { type: 'code'; text: string; language: string | undefined }
+  /** `closed`: its last fence is written. Without it, a code goes on to the end of the text. */
+  | { type: 'code'; text: string; language: string | undefined; closed: boolean }
   | TableBlock
   | { type: 'separator' }
 
@@ -160,6 +171,20 @@ const LINE_BREAK = /<br[ \t]*\/?>/i
 /** Nothing to click on, or what looks like a source number. */
 const NOT_A_LINK_TEXT = new RegExp(`^[${UNSEEN}\\p{N}[\\]]*$`, 'u')
 
+const TAG = /^<[a-z][a-z0-9-]*\s[^<>]*>/i
+/** Enough for any real tag; without it, a text full of addresses would be read again and again. */
+const TAG_LENGTH = 1_000
+
+/** An address inside a tag (`<img src="https://…">`) stays text with it (FR-4). */
+function isInTag(text: string, at: number): boolean {
+  const before = text.slice(Math.max(0, at - TAG_LENGTH), at)
+  const opening = before.lastIndexOf('<')
+  if (opening === -1) return false
+  const start = at - before.length + opening
+  const tag = TAG.exec(text.slice(start, at + TAG_LENGTH))
+  return tag !== null && start + tag[0].length > at
+}
+
 class Reader {
   private readonly masked: Masked
   private tables = 0
@@ -198,6 +223,7 @@ class Reader {
             type: 'code',
             text: restoredText(this.masked, node.value, rangeOf(node)[0]),
             language: node.lang ?? undefined,
+            closed: isClosedCode(this.read(node)),
           },
         ]
       case 'table':
@@ -206,7 +232,7 @@ class Reader {
         if (depth === MAX_DEPTH) return asWritten()
         return [{ type: 'quote', blocks: this.blocks(node.children, depth + 1) }]
       case 'list': {
-        if (depth === MAX_DEPTH) return asWritten()
+        if (depth === MAX_DEPTH || isOnlyAMark(node)) return asWritten()
         const ordered = node.ordered === true
         const items = node.children.map((item): ListItem => {
           const written = /^\d+/.exec(this.read(item))
@@ -266,6 +292,12 @@ class Reader {
     return nodes.flatMap((node) => this.inline(node, depth))
   }
 
+  /** `**bold*`, while its last star arrives: not an italic after a star (FR-24). */
+  private isHalfClosed(start: number, end: number): boolean {
+    const { text } = this.masked
+    return end === text.length && start > 0 && text[start - 1] === text[start]
+  }
+
   /** `depth`: the emphases around. */
   private inline(node: PhrasingContent, depth: number): Inline[] {
     const [start, end] = rangeOf(node)
@@ -275,7 +307,7 @@ class Reader {
       case 'strong':
       case 'emphasis':
       case 'delete':
-        if (depth === MAX_DEPTH) return this.written(start, end)
+        if (depth === MAX_DEPTH || this.isHalfClosed(start, end)) return this.written(start, end)
         return [{ type: node.type, children: this.inlines(node.children, depth + 1) }]
       case 'inlineCode':
         return [{ type: 'code', text: restoredText(this.masked, node.value, start) }]
@@ -284,6 +316,7 @@ class Reader {
       case 'link': {
         // A source inside stays one, and is never a link (FR-21).
         if (hasPart(this.masked, start, end)) return this.written(start, end)
+        if (isInTag(this.masked.text, start)) return this.written(start, end)
         const address = safeAddress(node.url)
         const children = this.inlines(node.children, depth)
         if (address === undefined || NOT_A_LINK_TEXT.test(plainText(children))) {
@@ -296,6 +329,19 @@ class Reader {
         return this.written(start, end)
     }
   }
+}
+
+/** From its first fence to one at least as long, alone on the last line. */
+function isClosedCode(source: string): boolean {
+  const fence = /^(?:`+|~+)/.exec(source)?.[0]
+  const last = Math.max(source.lastIndexOf('\n'), source.lastIndexOf('\r')) + 1
+  const line = source.slice(last).replace(/^[ \t>]+/, '').trimEnd()
+  return fence !== undefined && last > 0 && line.startsWith(fence) && /^(?:`+|~+)$/.test(line)
+}
+
+/** `-` or `1.` alone: maybe the start of `-5` or `1.5` (FR-24). */
+function isOnlyAMark({ children }: List): boolean {
+  return children.length === 1 && children[0].children.length === 0
 }
 
 const LINE_END: Inline = { type: 'text', text: '\n' }

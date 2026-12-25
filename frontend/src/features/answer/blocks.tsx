@@ -1,7 +1,8 @@
-import type { ComponentType, ReactNode } from 'react'
+import { type ComponentType, type ReactNode, use } from 'react'
 import { CodeBlock } from './CodeBlock'
 import { TableBlock } from './TableBlock'
 import { type Direction, directionOf, directionOfBlocks } from './direction'
+import { InProgress } from './inProgress'
 import { Line } from './inlines'
 import type { Block, Inline } from './readAnswer'
 import type { Views } from './views'
@@ -59,7 +60,9 @@ const BLOCKS: Views<Block> = {
       <Blocks blocks={node.blocks} />
     </blockquote>
   ),
-  code: ({ node }) => <CodeBlock code={node.text} language={node.language} />,
+  code: function Code({ node: { text, language, closed } }) {
+    return <CodeBlock code={text} language={language} growing={use(InProgress) && !closed} />
+  },
   table: ({ node }) => <TableBlock table={node} />,
   separator: () => <hr className="border-edge" />,
 }

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockFetch } from '../test/fetch'
@@ -43,6 +43,29 @@ const shownIn = (title: string) =>
   within(screen.getByRole('region', { name: title })).getByTestId('answer').textContent
 
 describe('Demo', () => {
+  it('montre le nouvel affichage, sans requête', async () => {
+    const spy = mockFetch({})
+    const { container } = render(<Demo />)
+    const zone = within(screen.getByRole('region', { name: 'Exemple complet' }))
+
+    expect(zone.getByRole('columnheader', { name: 'Critère' })).toBeVisible()
+    expect(zone.getByRole('button', { name: 'Exporter le tableau 1 en CSV' })).toBeVisible()
+    expect(zone.getByRole('button', { name: 'Copier le code SQL' })).toBeVisible()
+    expect(zone.getByText(/^مدة الإشعار/)).toHaveAttribute('dir', 'rtl')
+    // Both come after the text: their code is loaded on demand.
+    expect(await zone.findAllByRole('math')).toHaveLength(2)
+    await waitFor(() =>
+      expect(zone.getByRole('region', { name: 'Code SQL' }).querySelector('.text-code-keyword')).not.toBeNull(),
+    )
+    // An attack stays text.
+    expect(zone.getByText(/<script>alert\(1\)<\/script>/)).toBeVisible()
+
+    await userEvent.click(zone.getByRole('button', { name: 'le guide des contrats' }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('guide.example')
+    expect(container.querySelector('[src], [href], script, iframe, img')).toBeNull()
+    expect(spy).not.toHaveBeenCalled()
+  })
+
   it('toutes les formes, d’un coup ou petit à petit, sans requête', () => {
     const spy = mockFetch({})
     const written = SAMPLES.map((sample) => sample.text).join('\n\n')

@@ -1,7 +1,9 @@
 import { type ComponentType, use } from 'react'
 import { AnswerLink } from './AnswerLink'
 import { CitationButton } from './CitationButton'
+import { Formula } from './Formula'
 import { hiddenMadeVisible } from './invisible'
+import { InProgress } from './inProgress'
 import { OpenedSource } from './openedSource'
 import { type Inline, plainText } from './readAnswer'
 import { withOpenedSentence } from './sentence'
@@ -38,19 +40,28 @@ const INLINES: Views<Inline> = {
       )}
     </code>
   ),
-  link: ({ node }) => (
-    <AnswerLink address={node.address} text={plainText(node.children)}>
-      <Inlines nodes={node.children} />
-    </AnswerLink>
-  ),
+  link: function Link({ node }) {
+    const text = plainText(node.children)
+    const children = <Inlines nodes={node.children} />
+    if (use(InProgress)) {
+      // An address alone may still be the start of `[text](https://…)`: it has no form yet.
+      if (text === node.address.address) return children
+      return <span className="underline decoration-edge underline-offset-4">{children}</span>
+    }
+    return (
+      <AnswerLink address={node.address} text={text}>
+        {children}
+      </AnswerLink>
+    )
+  },
   break: () => <br />,
   source: function Source({ node: { n } }) {
     const { openNumber, onCite } = use(OpenedSource)
     if (onCite === undefined) return `[${n}]`
     return <CitationButton n={n} opened={n === openNumber} onCite={onCite} />
   },
-  // As written, until its own component (T015).
-  formula: ({ node }) => <span dir="ltr">{node.text}</span>,
+  formula: ({ node }) => <Formula text={node.text} />,
+  pieces: ({ node }) => <Inlines nodes={node.children} />,
   cited: ({ node }) => (
     <span className="underline decoration-brand decoration-2 underline-offset-5">
       <Inlines nodes={node.children} />

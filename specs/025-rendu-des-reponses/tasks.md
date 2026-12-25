@@ -76,35 +76,35 @@
 
 ## Phase 3 — L'assemblage
 
-- [ ] **T012** `frontend` — Le registre et les textes.
+- [x] **T012** `frontend` — Le registre et les textes.
   - **Tests** — `Answer.test.tsx` « chaque forme de FR-3 » ; « contenu piégé, dans chaque place » ; « un bloc mal formé ou en panne laisse les autres intacts » ; « arabe : chaque bloc dans son sens ». Reprend tous les cas de `RichText.test.tsx` ; seules les attentes listées dans le plan changent.
   - **Fichiers** — `Answer.tsx`, `blocks.tsx`, `BlockBoundary.tsx`.
   - **Garde** — `htmlText` réactivé et image rendue en `<img>`.
   - **Dépend de T006, T008, T010. FR-3, FR-4, FR-5, FR-6. AC-1, AC-3, AC-4, AC-18.**
-- [ ] **T013** `frontend` — Les numéros de source dans chaque endroit.
+- [x] **T013** `frontend` — Les numéros de source dans chaque endroit.
   - **Tests** — `sources.test.tsx` « un numéro vérifié dans chaque endroit » (tableau de FR-21, `[**2**]`, `[9]`, `&#91;1]`) ; « `[1](https://…)` ouvre la source, jamais le site » ; « la phrase avant une source ouverte est soulignée ».
   - **Fichiers** — `CitationButton.tsx`, `blocks.tsx`, `chat/AnswerText.tsx`.
   - **Garde** — bouton permis dans un nœud de code.
   - **Dépend de T012. FR-21, FR-23. AC-12.**
-- [ ] **T014** `[P]` `frontend` — Le bloc tableau.
+- [x] **T014** `[P]` `frontend` — Le bloc tableau.
   - **Tests** — `TableBlock.test.tsx` « alignement et lignes restantes » ; « copie et export : toutes les lignes, sans numéros de source » ; « trop de cases : texte ; texte collé dessous : paragraphe ».
   - **Fichiers** — `TableBlock.tsx`.
   - **Dépend de T009, T013. FR-15, FR-16. AC-9, AC-10.**
-- [ ] **T015** `[P]` `frontend` — Les formules.
+- [x] **T015** `[P]` `frontend` — Les formules.
   - **Tests** — `Formula.test.tsx` « chaque genre de formule, lisible par un lecteur d'écran » ; « montants : du texte » ; « invalide, trop longue, sans fin, `\href`, `\includegraphics`, `\htmlClass` : telle qu'écrite, sans requête » ; « une formule n'agit pas sur la suivante ».
   - **Fichiers** — `Formula.tsx`, `katex.ts` (chargé à la demande), `formula.css`.
   - **Garde** — `trust: true` ; `macros` partagé.
   - **Dépend de T012. FR-18, FR-19, FR-20. AC-11.**
-- [ ] **T016** `[P]` `frontend` — La couleur du code.
+- [x] **T016** `[P]` `frontend` — La couleur du code.
   - **Tests** — `highlight.test.ts` « chaque langage a sa couleur, texte identique » ; « grammaire en échec ou code trop long : sans couleur » ; « codes hostiles en bash, rust, yaml, javascript, c++ et xml : pas de blocage ».
   - **Fichiers** — `highlight.ts` (à la demande), `CodeBlock.tsx`, `index.css`.
   - **Repli** — une grammaire 11.13 incompatible avec `lowlight` : voir P6 du plan, et le noter au Journal.
   - **Dépend de T005, T012. FR-11. AC-7.**
-- [ ] **T017** `frontend` — Analyste et workflows.
+- [x] **T017** `frontend` — Analyste et workflows.
   - **Tests** — `chat/AnalystConversation.test.tsx`, `workflows/WorkflowResult.test.tsx` « même affichage ; question, passage et nom en texte brut » ; texte à valider d'un workflow compris.
   - **Fichiers** — `AnalysisResult.tsx`, `WorkflowResult.tsx`, `ApprovalStep.tsx` ; supprimer `RichText.tsx` et son test, après avoir vérifié que chaque cas est repris ; `src/demo/Demo.tsx` montre alors `Answer`.
   - **Dépend de T011 (mesure faite), T014. FR-1. AC-1.**
-- [ ] **T018** `frontend` — La Discussion et le brouillon.
+- [x] **T018** `frontend` — La Discussion et le brouillon.
   - **Tests** — `chat/ChatPanel.test.tsx`, `chat/ConfiguredConversation.test.tsx` « même affichage ; question, passage et nom en texte brut » ; `streaming.test.tsx` « contenu incomplet » (chaque ligne de FR-24) ; « brouillon sans action, remplacé en entier ». Attente changée : « réponse piégée affichée en texte brut ».
   - **Fichiers** — `ConversationLayout.tsx`, `Answer.tsx` (mode en cours).
   - **Garde** — numéro ou lien actif dans un brouillon.
@@ -287,3 +287,84 @@
 | Texte brut | 2 | 3,3 | 6,0 | 10,2 | 1,4 | 0 | 0 | 14,5 | 45,1 |
 | Mise en forme | 3 | 8,9 | 16,0 | 44,8 | 5,6 | 0 | 0,0007 | 44,3 | 128,0 |
 | Texte brut | 3 | 3,2 | 5,8 | 8,8 | 1,4 | 0 | 0 | 14,8 | 43,2 |
+
+### T012 — Le registre et les textes (2026-12-25)
+
+- **Fichiers** : `Answer.tsx`, `blocks.tsx` (le registre), `BlockBoundary.tsx`, `direction.ts` (sens de lecture, pas prévu au plan), `Answer.test.tsx`. `readAnswer.ts` numérote les tableaux.
+- **Tests** : rouge (fichier absent), puis 19 verts ; `readAnswer.test.ts` (36) et `mask.test.ts` (22) restent verts. Lint et typecheck verts.
+- **Gardes** : `htmlText` réactivé → 2 rouges ; image rendue en `<img>` → 1 rouge. Restaurés, empreintes `05ab053bcc98` (`readAnswer.ts`) et `a01f67b5afab` (`blocks.tsx`).
+- **Reprise de `RichText.test.tsx`** : tous ses cas y sont, sauf les deux sur les numéros, dans `sources.test.tsx` (T013). Seules les attentes listées au plan changent.
+- **Sens de lecture** : calculé d'après la première lettre hors code. `dir="auto"` ne suffit pas : il ignore les éléments qui ont déjà un sens, donc les puces d'une liste resteraient à gauche. Une liste est un seul bloc : ses textes suivent son sens.
+- **Bloc en panne** : son texte source le remplace, et il est réessayé quand son texte change. React écrit le nom du composant dans la console, aucun mot de la réponse (test).
+- **Pour T015** : la formule s'affiche telle qu'écrite ; une seule ligne à changer, `formula` dans `INLINES` (`inlines.tsx` depuis T014).
+
+### T013 — Les numéros de source dans chaque endroit (2026-12-25)
+
+- **Fichiers** : `CitationButton.tsx` (repris de `AnswerText`, qui l'utilise aussi), `sentence.ts` (la phrase soulignée), `openedSource.ts` (ce qui ouvre une source, pour les blocs à toute profondeur), `blocks.tsx`, `Answer.tsx`, `chat/AnswerText.tsx`, `sources.test.tsx`.
+- **Tests** : 17 rouges avant le code, puis 25 verts. `Answer` (19), `readAnswer` (36), `AnswerText` (4) et `RichText` (18) restent verts. Lint et typecheck verts.
+- **Garde** : bouton permis dans un code → 1 rouge ; restauré, empreinte `b5a8598038cf`.
+- **Un bouton existe seulement si** la réponse a cette source et si l'écran sait l'ouvrir. Sinon, le numéro est du texte.
+- **Phrase soulignée** : même règle qu'avant, mais elle traverse maintenant le gras, l'italique et un code de la phrase. Dans un tableau, elle ne sort pas de sa case.
+
+### T014 — Le bloc tableau (2026-12-25)
+
+- **Fichiers** : `TableBlock.tsx`, `TableBlock.test.tsx`, `ShowAllButton.tsx` ; `cellText` dans `tableText.ts` ; `CopyButton` accepte aussi une fonction, pour ne préparer le texte qu'à la copie. Les textes d'une ligne passent de `blocks.tsx` à `inlines.tsx`, pour servir aux deux sans import circulaire.
+- **Tests** : 4 rouges avant le code, puis 5 verts. Restent verts : `sources` (25), `Answer` (19), `tableText` (31), `copyResult` (10), `WorkflowResult` (8). Lint et typecheck verts. Aucune garde demandée.
+- **`12 % [1]`** (AC-10) : « 12 % » dans la copie et dans le CSV. `prix[1]` dans un code et `[9]`, sans source, y restent.
+- **Choix** : 50 lignes, puis « Il reste 10 lignes. » ; la copie et l'export portent sur toutes. Une ligne courte est complétée par des cases vides. L'espace avant un numéro retiré part avec lui.
+- **À reprendre** : `CodeBlock` a encore son propre bouton « Tout afficher » (fichier de T016) ; `ShowAllButton` peut le remplacer. T021 déplace `copyResult.ts`, dont `tableText.ts` importe `HOLDS_TO_THE_WORD`.
+
+### T015 — Les formules (2026-12-25)
+
+- **Fichiers** : `Formula.tsx`, `katex.ts`, `formula.css`, `Formula.test.tsx` ; `onDemand.ts`, le chargement à la demande, partagé avec T016.
+- **Tests** : rouge (fichier absent), puis 36 verts. Lint et typecheck verts.
+- **Gardes** : `trust: true` → 8 rouges ; `macros` partagé → 1 rouge. Restauré, empreinte `d77b5f13d861` avant et après.
+- **Écart avec P5, à relire : `maxExpand` à 500 ne suffit pas.** Il compte les emplois d'une définition, pas ce qu'elle ajoute : 330 emplois d'une définition de 900 lettres, dans 1 900 signes, ont pris 56 s. Une définition reste permise, mais avec moins d'emplois si la formule est longue (10 000 signes ajoutés au plus). Une définition à argument, `\edef` ou `\xdef` laisse la formule telle qu'écrite. Sans définition, une soixantaine de commandes imbriquées au maximum de la longueur : 50 ms au plus chacune.
+- **Autres trous fermés** : `\message`, `\errmessage` et `\show` écrivent dans la console, même avec `strict: ignore` ; une adresse au protocole déguisé (`javascript&colon;`) est refusée par KaTeX sans appeler `trust` ; `50 % de y` perdait tout après `%`. Dans les trois cas, la formule reste telle qu'écrite.
+- **Choix** : une formule garde les couleurs du texte (`\color` et `\colorbox` sont sans effet), pour rester lisible dans les deux thèmes et ne pas imiter une source ouverte. Un cadre est en pointillés.
+- **Vu dans Chrome**, version construite, 760 px clair et 360 px sombre : la formule reste sur la ligne du texte, une formule large défile dans sa zone, la page ne défile pas, rien n'est demandé hors de Forge. KaTeX : 78 ko compressés et 8 ko de style, chargés à part.
+- **À brancher** : `formula: ({ node }) => <Formula text={node.text} />` dans `inlines.tsx`.
+- **Non traité** : des milliers de petites formules dans une seule réponse sont dessinées d'un coup. À regarder en T022.
+
+### T016 — La couleur du code (2026-12-25)
+
+- **Fichiers** : `highlight.ts`, `highlight.test.ts`, `CodeBlock.tsx` et son test, `index.css` (quatre couleurs), `languages.ts` (la grammaire de chaque langage). `CodeBlock` utilise maintenant `ShowAllButton`.
+- **Tests** : rouges (fichier absent ; 6 cas de `CodeBlock`), puis verts : `highlight` 29, `CodeBlock` 43. Lint et typecheck verts. Aucune garde demandée.
+- **Repli de P6 inutile** : les 13 grammaires 11.13 marchent avec le moteur 11.11 de `lowlight`.
+- **Limite ajoutée** : un code qui contient un mot de plus de 200 signes n'a pas de couleur. Même en 11.13, un seul mot de 20 000 signes prenait 11 s en Java et 1,7 s en JavaScript. Avec cette limite, le pire cas trouvé est du C++ : entre 0,5 et 1 s pour 20 000 signes, PC occupé. Essai sur des centaines de motifs répétés par grammaire.
+- **Choix** : les noms donnés par les grammaires deviennent cinq couleurs, posées par des classes de Forge ; aucun nom de `highlight.js` n'arrive dans la page, donc pas de `classPrefix`. Contraste calculé : 5,7:1 au moins, dans les deux thèmes. La couleur est calculée sur le code entier, même réduit.
+- **Poids** : 27 ko compressés, chargés à part.
+- **Pour T018** : `<CodeBlock growing>` tant que le bloc n'est pas fermé (la couleur attend) ; les boutons restent à entourer de `BlockActions`.
+
+### T017 — Analyste et workflows (2026-12-25)
+
+- **Fichiers** : `Demo.tsx`, `AnalysisResult.tsx`, `WorkflowResult.tsx`, `ApprovalStep.tsx` (son bouton, qui s'appelait `Answer`, devient `ReplyButton`). `RichText.tsx` et son test sont supprimés. `AnswerText.tsx` est réduit : le gras n'y servait qu'à `RichText`. `src/test/answer.ts` porte le même contrôle pour chaque écran (`expectFormed`).
+- **Page de démonstration** : elle montre `Answer`. Un « Exemple complet » est ajouté en tête (sources, lien, tableau, code, formules, arabe, contenu piégé) ; les autres exemples y étaient déjà, dont le tableau de 60 lignes. Le texte mesuré ne change pas.
+- **Tests** : 4 rouges avant le code (un par écran, et la page), puis verts : `Demo` (4), `WorkflowResult` (9), `ApprovalStep` (17), `AnalystConversation` (26), `AnswerText` (4, inchangé). Lint et typecheck verts. Aucune garde demandée.
+- **Défaut de T005 trouvé ici, corrigé** : dans `<img src="https://…">`, l'adresse devenait un lien, avec `">` au bout. FR-4 veut toute la balise en texte. `readAnswer.ts` laisse maintenant en texte une adresse écrite dans une balise : 2 cas rouges puis verts, `readAnswer` (39), `Answer` (19).
+
+Chaque cas de `RichText.test.tsx`, et où il est repris :
+
+| Cas supprimé | Repris dans |
+|---|---|
+| Titres, listes, gras | `Answer.test.tsx` « titres sous ceux de la page, listes, gras » |
+| Tableau, en-têtes, zone nommée, clavier | `Answer.test.tsx` « tableau avec en-têtes » ; `TableBlock.test.tsx` « au clavier » |
+| Image, lien, HTML, `javascript:`, dans chaque place | `Answer.test.tsx` « contenu piégé, dans chaque place » ; `LinkDialog.test.tsx` |
+| Trois tableaux mal formés | `Answer.test.tsx` « tableau mal formé » (trois cas) |
+| Numéros vérifiés, dans une case aussi ; `[9]`, `[**2**]` | `sources.test.tsx` |
+| Sans citations, les numéros restent du texte | `sources.test.tsx` « un bouton existe seulement si la réponse a cette source » |
+| Neuf textes qui restent tels quels | `Answer.test.tsx` : sept identiques ; `---` et `****` deviennent un séparateur, comme prévu au plan |
+| Texte long ou hostile, en temps linéaire | `Answer.test.tsx` (dernier test) ; `readAnswer.test.ts` « textes hostiles » |
+
+### T018 — La Discussion et le brouillon (2026-12-25)
+
+- **Fichiers** : `ConversationLayout.tsx`, `Answer.tsx` (`inProgress`), `inProgress.ts` (le contexte), `BlockActions.tsx` (les actions d'un tableau et d'un code, absentes en cours), `inlines.tsx`, `blocks.tsx`, `TableBlock.tsx`, `CodeBlock.tsx`, `Demo.tsx`.
+- **Tests** : rouges avant le code, puis verts : `streaming` (23), `ChatPanel` (72), `ConfiguredConversation` (13). Attente changée, comme prévu au plan : dans « réponse piégée » (`ChatPanel`), le lien est un bouton qui demande. Lint et typecheck verts.
+- **Garde** : numéro actif dans un brouillon → 1 rouge, empreinte `ce89b27c9d8f` ; lien actif → 2 rouges dans `streaming`, 2 dans `ChatPanel`, empreinte `11452c4f5bbc`. Restauré les deux fois.
+- **Branché, avec un test chacun** : `Formula` (phrase d'une source ouverte, liste, tableau) ; `growing` : un code prend sa couleur à sa fermeture, sans attendre la fin de la réponse ; boutons de `CodeBlock` dans `BlockActions`.
+- **Défauts des tâches précédentes trouvés ici, corrigés**, chacun avec un test rouge d'abord :
+  - T013 : ouvrir une source recréait son bouton, qui perdait le focus à la fermeture. Chaque texte garde maintenant sa place (`sentence.ts`).
+  - T006 : une formule pas encore fermée perdait ses `\` (`\(` devenait `(`, `\\` devenait `\`). Elle reste telle qu'écrite (`mask.ts`), aussi dans une réponse finie (AC-11).
+  - T005 : `**gras*` passait un instant en italique, et `-` ou `1.` seuls en liste vide. Ils restent du texte (`readAnswer.ts`).
+- **Choix** : dans un brouillon, un lien écrit `[texte](adresse)` est souligné mais inactif. Une adresse seule reste du texte simple, car elle peut être le début d'un tel lien.
+- **Limites** : après un `$` collé à un texte, dans le même paragraphe, `\\` ou `\{` garde sa barre. Un code de plus de 30 lignes est réduit aussi pendant qu'il arrive ; « Tout afficher » y reste utilisable. « Les blocs finis ne sont pas refaits » (AC-14) est pour T022.
