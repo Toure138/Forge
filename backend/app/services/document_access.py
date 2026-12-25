@@ -200,6 +200,7 @@ class DocumentAccess:
             settings=self._settings,
             clock=self._clock,
             bounds=PREPARATION,
+            told=False,
         )
         if not callable(self._kb_ids):
             return retrieval.passages
@@ -377,4 +378,6 @@ class DocumentAccess:
             bounds=bounds,
         )
         await checks.check(wanted)
+        if scope.reader is None:  # the access turned out to be withdrawn at Google
+            return None, frozenset()
         return reader.drive, frozenset(checks.allowed)

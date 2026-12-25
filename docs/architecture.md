@@ -2,7 +2,7 @@
 
 Ce document a deux parties :
 
-- **Partie A, ce qui existe aujourd'hui** : le socle des specs 000, 001, 003, 004 et 005, la recherche et le RAG des specs 007, 008, 010 et 011, les agents configurés de la spec 009, l'agent Analyste de la spec 012, les limites de dépense de la spec 013, les workflows de la spec 018, leur partage (spec 020), et le connecteur Drive de la spec 006, en cours. C'est la référence pour le code actuel.
+- **Partie A, ce qui existe aujourd'hui** : le socle des specs 000, 001, 003, 004 et 005, la recherche et le RAG des specs 007, 008, 010 et 011, les agents configurés de la spec 009, l'agent Analyste de la spec 012, les limites de dépense de la spec 013, les workflows de la spec 018, leur partage (spec 020), et le connecteur Drive de la spec 006. C'est la référence pour le code actuel.
 - **Partie B, l'architecture cible** : la plateforme RAG multi-organisations décidée dans l'[ADR-0002](adr/0002-architecture-rag-multi-organisations.md). Elle se construit spec par spec.
 
 À chaque spec terminée, ce qu'elle a construit passe de la partie B à la partie A. Si une ligne n'est pas dans la partie A, elle n'existe pas encore dans le code.
@@ -13,7 +13,7 @@ Ce document a deux parties :
 
 État après la spec 004 (bases de connaissances, dépôt sécurisé, indexation locale, RAG v1 avec citations), sur le socle des specs 001 (organisations, connexion Google, rôles, isolation) et 003 (passerelle modèles). Décisions : [ADR-0002](adr/0002-architecture-rag-multi-organisations.md) D1 à D3, D5 à D11 et D15, [ADR-0003](adr/0003-persistance-et-contexte-de-securite.md), [ADR-0004](adr/0004-passerelle-modeles.md), [ADR-0005](adr/0005-ingestion-stockage-et-conversations.md) (**accepté** le 2026-12-10, à la revue de la spec 004). Les diagrammes détaillés sont dans les plans des specs [001](../specs/001-organisations-auth-rbac/plan.md) (connexion, requête dans une organisation, modèle de données), [003](../specs/003-passerelle-modeles/plan.md) (catalogue, décision, journal d'usage) et [004](../specs/004-bases-de-connaissances/plan.md) (graphe RAG, worker, permissions de base, tables et droits).
 
-La spec 004 est terminée (`done`, revue approuvée le 2026-12-11) : vérifications avec les vrais modèles (`RUN_MODELS`, `RUN_LIVE`), passage `RUN_INFRA` et contrôle manuel au navigateur faits (T079 à T081). La spec 005 (évaluations du RAG, [ADR-0006](adr/0006-evaluations-rag.md)) est terminée elle aussi (`done`, revue approuvée le 2026-12-16). La spec 006 (connecteur Google Drive, [ADR-0007](adr/0007-connecteur-drive-scope-exports-lien.md), **proposé**) est en cours : code et tests avec un faux Google écrits ; l'essai avec le vrai Google (AC-74) reste à faire, et des faits sur Google restent à confirmer.
+La spec 004 est terminée (`done`, revue approuvée le 2026-12-11) : vérifications avec les vrais modèles (`RUN_MODELS`, `RUN_LIVE`), passage `RUN_INFRA` et contrôle manuel au navigateur faits (T079 à T081). La spec 005 (évaluations du RAG, [ADR-0006](adr/0006-evaluations-rag.md)) est terminée elle aussi (`done`, revue approuvée le 2026-12-16). La spec 006 (connecteur Google Drive, [ADR-0007](adr/0007-connecteur-drive-scope-exports-lien.md), accepté le 2026-12-25) est terminée (`done`, revue approuvée le 2026-12-25), prouvée avec un faux Google seulement. **Avant tout usage avec de vrais documents** : l'essai avec le vrai Google (AC-74) et les défauts M2 à M5, R1 et R2 de sa [revue](../specs/006-connecteur-drive/review.md).
 
 ```
 ┌──────────────────────────── frontend (Vite :5173) ─────────────────────────────┐
@@ -274,7 +274,7 @@ Tous les refus (401, 403, 404 agent, organisation, base ou conversation, 409, 42
 |---|---|---|
 | `metadata` | `{"thread_id": uuid, "model": {"id", "display_name", "provider"}, "answer_id": uuid}` | premier événement : la conversation et son modèle ; *025* : `answer_id`, pour `rag` et les agents configurés, est l'identifiant que recevra la réponse si elle est enregistrée (`final.message_id`) |
 | `notice` | `{"code": "partial_access", "readable": N, "total": M}` | `rag` seulement : des bases de la conversation ne sont plus lisibles |
-| `notice` | `{"code": "drive_excluded", "reason": "drive_not_connected" \| "drive_reconnect_required" \| "drive_unreachable" \| "drive_unavailable" \| "drive_not_permitted"}` | `rag` et agents configurés (*006*, *009*) : un dossier Drive est branché sur une base de la conversation, et la connexion Drive de la personne n'est pas utilisable ou son rôle dans l'organisation n'a pas `drive:connect` (`drive_not_permitted`) ; une fois, avant les `step` ; ne dépend jamais de la question |
+| `notice` | `{"code": "drive_excluded", "reason": "drive_not_connected" \| "drive_reconnect_required" \| "drive_unreachable" \| "drive_unavailable" \| "drive_not_permitted"}` | `rag` et agents configurés (*006*, *009*) : un dossier Drive est branché sur une base de la conversation, et la connexion Drive de la personne n'est pas utilisable ou son rôle dans l'organisation n'a pas `drive:connect` (`drive_not_permitted`) ; une fois, avant les `step`, ou juste après la recherche si Google vient de refuser l'accès pendant les vérifications ; ne dépend jamais de la question |
 | `notice` | `{"code": "spending_limit_reached", "spending": SpendingRefusal}` ou `{"code": "answer_truncated"}` (*013*) | `assistant` seulement : arrêté entre deux appels par une limite de dépense, ou réponse coupée à sa longueur maximale ; le texte déjà envoyé reste, puis `done` |
 | `step` | `{"name": "retrieval", "status": "start"}`, puis `{"name": "retrieval", "status": "end", "passages": k, "documents": d}`, `{"name": "generation"}` (seulement s'il y a des passages), `{"name": "verification"}` ; *008* : `{"name": "contextualization"}`, `{"name": "rephrasing"}`, et `query` au début d'une recherche dont le texte vient du modèle | `rag` seulement : étapes du graphe |
 | `token` | `{"text": str}` | fragment de réponse : agent principal d'`assistant` ; nœud `generate` seul pour `rag` (brouillon, marqueurs compris) |
@@ -388,7 +388,7 @@ Chacun crée ses workflows, lance les siens et ceux partagés avec lui. Un Invit
 - **Limites connues** : une réserve de décembre qui attend encore en janvier ne figure plus dans « Dépenses », qui montre le mois en cours ; l'écran de validation dit toujours le montant. Si le serveur s'arrête pendant une étape, la réserve reste comptée. Un modèle peut répéter ses consignes dans un résultat, donc devant une personne qui a reçu le workflow : l'éditeur prévient de n'y rien écrire de secret. Une personne qui perd l'accès à un document pendant le tout dernier appel au modèle reçoit le texte, sans les sources de ce document, comme avec l'Analyste.
 - **Délai du flux** : le même que pour l'Analyste, plus de 30 minutes sur Cloud Run.
 
-## Connecteur Google Drive (spec 006, ADR-0007 proposé)
+## Connecteur Google Drive (spec 006, ADR-0007)
 
 Un document venu de Drive n'est lisible que par qui est membre de la base **et** peut ouvrir le fichier dans Drive (constitution XI). Tout vaut aussi pour un Propriétaire ou un Admin.
 
@@ -397,7 +397,7 @@ Un document venu de Drive n'est lisible que par qui est membre de la base **et**
 - **Synchronisation** (worker) : chaque nuit à partir de 2 h (Europe/Paris), étalée sur une heure, ou à la demande. Premier parcours complet, puis seuls les changements sont lus ; seuls les contenus changés sont retraités. `app_claim_drive_mount` (`SECURITY DEFINER`, `forge_dispatcher`) réserve un branchement ; son bail est vérifié à chaque écriture ; aucun appel à Google pendant une transaction. Une panne de Google ne supprime rien et retarde tout le branchement (5 min, doublées jusqu'à 6 h).
 - **Contenu** : fichiers natifs exportés en DOCX, PPTX ou XLSX, commentaires et suggestions retirés dans l'enfant de lecture ; mêmes contrôles qu'un dépôt ; **aucune copie gardée** après la lecture.
 - **Intersection** (`services/search.py`, `services/drive_access.py`) : le SQL écarte les fichiers dont les partages copiés excluent la personne. Les fichiers Drive qui apparaissent dans les 50 premiers rangs de l'un des deux classements sont candidats à la vérification avec le jeton de la personne qui lit. Les réponses franches sont gardées 5 min. Les vérifications sont bornées à 20 fichiers et 3 s par question, à raison de 4 à la fois ; les deux recherches possibles d'une question (008) se partagent ces bornes, sans compter le temps où le modèle écrit. La fusion finale classe les dépôts et les fichiers Drive dont l'accès est confirmé.
-- **Où elle s'applique** : agents `rag` et Analyste, recherche directe, ouverture d'une citation, liste des fichiers, lien « ouvrir dans Drive », refus de suppression.
+- **Où elle s'applique** : agents `rag`, configurés et Analyste, workflows, recherche directe, ouverture d'une citation, liste des fichiers, lien « ouvrir dans Drive », refus de suppression.
 - **Non-révélation** : rien ne dit à une personne qu'un document a été exclu. Le seul avertissement dépend de sa connexion et de la présence d'un dossier branché, jamais de la question.
 
 ## Évaluations (spec 005, ADR-0006)
@@ -494,7 +494,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Embeddings bge-m3 locaux, pgvector | D5, D8 | 004 | **fait (004)** : service d'embeddings, seul détenteur de bge-m3 (ADR-0005, décision 6) |
 | RAG v1 avec citations | D9, D10 | 004 | **fait (004)** : recherche dense seule, découpage structuré |
 | Évaluations, tests de fuite et d'injection | D13 | 005 | **fait (005)** : outil de test hors plateforme (ADR-0006), référence enregistrée le 2026-12-16 |
-| Connecteur Drive, synchro quotidienne, intersection des droits | D4, D6 | 006 | **en cours (006)** : code et tests avec un faux Google faits ; essai avec le vrai Google et revue à faire |
+| Connecteur Drive, synchro quotidienne, intersection des droits | D4, D6 | 006 | **fait (006)** : jamais essayé avec le vrai Google, à faire avant tout usage avec de vrais fichiers |
 | Recherche hybride (vecteurs et mots exacts) | D8, D9 | 007 | close (22 décembre 2026) : active ; effet sur les réponses d'un vrai modèle non mesuré |
 | Reranking | D9 | 010 (juste après la 007) | close (22 décembre 2026) : option locale, désactivée par défaut, trop lente sur le poste de mesure. [Résultats](../specs/010-reranking/review.md) |
 | Contextualisation des passages | D9 | 011 (juste après la 010) | close (22 décembre 2026) : code et niveau 1 faits, désactivée par défaut ; gain non mesuré, sans campagne réelle |
@@ -534,7 +534,7 @@ Ce tableau dit ce qui sera remplacé dans l'existant, et quand, pour que personn
 | ~~Un seul modèle, fixé par `LLM_MODEL`~~ | Modèle choisi par conversation dans un catalogue, selon les règles de l'organisation et les capacités exigées par l'agent | 003 : **fait** |
 | ~~`decide()` ignore la confidentialité des données~~ | Modèles permis selon le niveau de confidentialité de la base interrogée | 004 : **fait** |
 | Deux niveaux de confidentialité (`standard`, `confidential`) et une seule liste de modèles permis pour le confidentiel | Niveaux et règles plus fins si une spec le demande | à définir |
-| ~~Le dépôt est le seul moyen d'alimenter une base~~ | Connecteur Drive, synchro quotidienne, intersection des droits | 006 : en cours |
+| ~~Le dépôt est le seul moyen d'alimenter une base~~ | Connecteur Drive, synchro quotidienne, intersection des droits | 006 : **fait** |
 | Recherche dense seule (pgvector, HNSW), découpage structuré sans contextualisation | Recherche hybride, reranking, contextualisation | 007, 010, 011 |
 | ~~Agent `rag` v1 : une recherche par question~~ | Graphe fixe, avec une seconde recherche au plus après un « non trouvé » ; gain sur les réponses réelles non mesuré | 008 : close (22 décembre 2026) |
 | ~~Aucun agent ne lit de documents entiers~~ | Agent Analyste : graphe fixe, accord humain avant chaque analyse (ADR-0014) | 012 : **fait** |

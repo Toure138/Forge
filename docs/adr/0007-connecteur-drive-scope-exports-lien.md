@@ -1,6 +1,6 @@
 # ADR-0007 : Connecteur Drive : scope `drive.readonly` en mode test, exports OOXML, lien « ouvrir dans Drive », connexion personnelle
 
-- **Statut** : proposé (2026-12-16, avec le plan de la spec 006 ; à accepter par l'utilisateur, au plus tard à la revue de la 006 après le test live AC-74)
+- **Statut** : accepté par l'utilisateur le 2026-12-25 (proposé le 2026-12-16 ; test live AC-74 non fait : comptes de test et fichiers fictifs seulement jusque-là)
 - **Date** : 2026-12-16
 - **Spec liée** : specs/006-connecteur-drive
 - **Précise** : ADR-0002, section 4 (ligne « Scope Drive » : « le choix sera tranché dans la spec Drive »), D4 et D7. Ne modifie pas l'ADR-0002, accepté. Interprète la constitution X pour une donnée personnelle, sans l'amender.
@@ -47,7 +47,7 @@ La spec 006 branche des dossiers Google Drive sur des bases de connaissances. Ch
 - **Plus facile** : aucune nouvelle bibliothèque (seuls `cryptography` et `tzdata`, déjà installés, deviennent directs) ; tous les tests tournent sans réseau avec le faux Google étendu et un faux Drive ; la lecture des exports réutilise la chaîne de la 004 ; une copie de la base seule ne donne aucun jeton.
 - **Plus difficile** : chaque utilisateur renouvelle sa connexion Drive chaque semaine pendant le pilote, et voit l'avertissement « application non vérifiée » ; 100 testeurs au plus, déclarés à la main par l'utilisateur dans la console Google ; une troisième catégorie de tables à expliquer et à tester ; le client REST est maintenu par le projet.
 - **À surveiller** :
-  - les faits Google non vérifiés en ligne (scope restreint, champ `scope` et jeton de rafraîchissement de la réponse, révocation, paramètres de Drive v3, types d'export, XLSX avec toutes les feuilles, adresse `open?id=`) : chacun mène à un refus par défaut s'il est faux, et le test live AC-74 les confirme ; un fait infirmé qui touche une décision de la spec rouvre cet ADR ;
+  - les faits Google non vérifiés en ligne (scope restreint, champ `scope` et jeton de rafraîchissement de la réponse, révocation, paramètres de Drive v3, types d'export, XLSX avec toutes les feuilles, adresse `open?id=`) : chacun mène à un refus par défaut s'il est faux, **sauf un** (revue du 25 décembre 2026) : Forge suppose que voir la fiche d'un fichier veut dire pouvoir en lire le contenu. Si c'est faux, un passage pourrait être montré à une personne qui ne peut pas ouvrir le fichier : ce cas est à essayer avant tout usage avec de vrais documents. Le test live AC-74 les confirme ; un fait infirmé qui touche une décision de la spec rouvre cet ADR ;
   - la règle des 7 jours (G1) et le plafond de 100 (G2) peuvent changer chez Google : à revérifier avant la revue de la 006 et avant toute ouverture ;
   - la rotation de la clé de chiffrement (`MultiFernet`) et le passage à un service de clés : 010 ;
   - la vérification de l'application par Google avant toute ouverture externe : 010.

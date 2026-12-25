@@ -37,6 +37,7 @@ from tests.db.conftest import set_context
 from tests.factories import KnowledgeBase, Person, SeededFile, World
 from tests.fakes.drive import DRIVE_HOST, DriveItem, FakeDrive
 from tests.fakes.embedder import FakeEmbedder
+from tests.fakes.google import TOKEN_ENDPOINT, FakeGoogle
 from tests.services.test_search import unit
 
 Handler = Callable[[httpx.Request], httpx.Response | Awaitable[httpx.Response]]
@@ -334,6 +335,153 @@ async def test_unverified_files_are_not_cached(drive_world: World, fake_drive: F
             denied.id: False,
         }
         assert checked(fake_drive) == [(world.eve.email, failing.id)]
+
+
+def token_requests(fake_google: FakeGoogle) -> int:
+    return fake_google.count(TOKEN_ENDPOINT)
+
+
+async def test_refused_token_is_renewed_once_for_parallel_checks(
+    drive_world: World, fake_drive: FakeDrive, fake_google: FakeGoogle
+) -> None:
+    """T077: four checks at once, for two questions at once, are refused a token that no longer
+    works: it is renewed once, for all of them, and every file has its answer. A file asked twice
+    counts once."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    items = [item.id for item in shared_files(world, fake_drive, 12)]
+    waiting = asyncio.Barrier(8)
+
+    async def together(request: httpx.Request) -> httpx.Response:
+        response = fake_drive.handler(request)
+        if response.status_code == 401:
+            await waiting.wait()  # the eight refusals come together
+        return response
+
+    async with checking(world, together) as check:
+        first, second = [check.checks(await check.reader(world.eve)) for _ in range(2)]
+        fake_google.forget_access_tokens()
+        before = token_requests(fake_google)
+
+        decided = await asyncio.gather(first.check(items[:6]), second.check(items[6:]))
+
+        assert decided == [dict.fromkeys(items[:6], True), dict.fromkeys(items[6:], True)]
+        assert token_requests(fake_google) == before + 1
+        assert (first.checks, second.checks) == (6, 6)
+
+
+async def test_renewed_token_refused_again_is_a_doubt(
+    drive_world: World, fake_google: FakeGoogle, fake_drive: FakeDrive
+) -> None:
+    """T077: Drive refuses the renewed token too: one renewal, not a loop; the file is left out,
+    nothing is cached, and the connection, whose grant is valid, stays as it is."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    contract = world.drive.framework_contract
+
+    def refusing(request: httpx.Request) -> httpx.Response:
+        if request.url.host == DRIVE_HOST:
+            return httpx.Response(401, json={"error": {"code": 401}})
+        return fake_drive.handler(request)
+
+    async with checking(world, refusing) as check:
+        reader = await check.reader(world.eve)
+        before = token_requests(fake_google)
+        assert await check.checks(reader).check([contract.id]) == {contract.id: False}
+        assert token_requests(fake_google) == before + 1
+        assert cached(world, world.eve) == {}
+        assert isinstance(await check.reader(world.eve), drive_access.Reader)
+
+
+@pytest.mark.parametrize("answer", ["refus", "panne", "silence"])
+async def test_token_that_cannot_be_renewed_excludes_everything(
+    drive_world: World, fake_drive: FakeDrive, fake_google: FakeGoogle, answer: str
+) -> None:
+    """T077, FR-39: the token is refused and Google does not give another one: every file is left
+    out, those allowed a minute ago included, within the time of the checks, and no connection is
+    held meanwhile. Only a frank refusal makes the connection « to be renewed »."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    known, new = shared_files(world, fake_drive, 2)
+    held: list[int] = []
+    engines: list[AsyncEngine] = []
+
+    async def google(request: httpx.Request) -> httpx.Response:
+        if engines:
+            held.append(engines[0].sync_engine.pool.checkedout())  # type: ignore[attr-defined]
+            if answer == "silence" and str(request.url) == TOKEN_ENDPOINT:
+                await asyncio.sleep(60)
+        return fake_drive.handler(request)
+
+    async with checking(world, google, drive_check_budget_seconds=1) as check:
+        assert await check.check(world.eve, known) == {known.id: True}
+        reader = await check.reader(world.eve)
+        fake_google.forget_access_tokens()
+        if answer == "refus":
+            fake_google.revoke_grants_of(world.google_account(world.eve))
+        elif answer == "panne":
+            fake_google.refresh_failure = "server_error"
+        engines.append(check.engine)
+        world.clock.advance(minutes=1)
+        checks = check.checks(reader)
+        began = time.monotonic()
+
+        decided = await checks.check([known.id, new.id])
+
+        assert time.monotonic() - began < 5
+        assert new.id not in cached(world, world.eve)
+        assert decided == {known.id: False, new.id: False} and checks.allowed == set()
+        assert len(held) >= 2 and set(held) == {0}
+        connection = await drive_access.own_connection(
+            check.engine, principal_of(world.eve), world.acme
+        )
+        assert connection is not None
+        assert connection.status == ("reconnect_required" if answer == "refus" else "connected")
+
+
+@pytest.mark.parametrize(
+    ("reason", "kept"),
+    [
+        ("insufficientFilePermissions", True),
+        ("appNotAuthorizedToFile", True),
+        ("dailyLimitExceeded", False),
+        ("accessNotConfigured", False),
+        ("domainPolicy", False),
+        ("aNewReasonOfGoogle", False),
+        (None, False),
+    ],
+)
+async def test_only_a_frank_refusal_is_kept(
+    drive_world: World, fake_drive: FakeDrive, reason: str | None, kept: bool
+) -> None:
+    """T078, FR-28, FR-39: every 403 leaves the file out; only a loss of access is kept in the
+    cache. A quota, a setting or an unknown reason is asked again at the next question."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    contract = world.drive.framework_contract
+    async with checking(world) as check:
+        fake_drive.fail("refused", file_id=contract.id, reason=reason, times=1)
+        assert await check.check(world.eve, contract) == {contract.id: False}
+        rows = {file_id: row["allowed"] for file_id, row in cached(world, world.eve).items()}
+        assert rows == ({contract.id: False} if kept else {})
+        assert await check.check(world.eve, contract) == {contract.id: not kept}
+
+
+async def test_answer_is_dated_from_its_question(drive_world: World, fake_drive: FakeDrive) -> None:
+    """T079 (M1, FR-40): Google takes 2 s to answer: its yes serves five minutes from the moment
+    the question left, not from the moment it is written."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    contract = world.drive.framework_contract
+    async with checking(world) as check:
+        asked_at = world.now
+        fake_drive.fail("delay", seconds=2, times=1)
+        assert await check.check(world.eve, contract) == {contract.id: True}
+        assert cached(world, world.eve)[contract.id]["checked_at"] == asked_at
+        fake_drive.clear_requests()
+        world.clock.advance(minutes=4, seconds=58)  # five minutes after the question
+        await check.check(world.eve, contract)
+        assert checked(fake_drive) == [(world.eve.email, contract.id)]
 
 
 async def test_at_most_four_checks_in_parallel(drive_world: World, fake_drive: FakeDrive) -> None:
@@ -718,7 +866,9 @@ async def test_notice(drive_world: World, fake_drive: FakeDrive, case: str) -> N
     notice, connection = NOTICES[case]
     assert (found.notice, found.usage.connection) == (notice, connection)
     assert ranks(found) == [1]
-    assert fake_drive.requests == []  # nothing to check: the token only, from the fake Google
+    # No file to check. The token is asked to the fake Google, and Drive only says whether it
+    # accepts it: the notice of a withdrawn access does not depend on the question (T077).
+    assert [r.file_id for r in fake_drive.requests] == (["root"] if case == "aucune" else [])
     assert (found.reader is None) == (case != "aucune")
 
 

@@ -12,6 +12,7 @@ from tests.api.test_drive_intersection import checks_of, index_drive, nobody_fil
 from tests.factories import Mount, Person, SeededFile, World
 from tests.fakes import files
 from tests.fakes.drive import FakeDrive
+from tests.fakes.google import FakeGoogle
 from tests.fakes.reader import FakeReader, simple_document
 from tests.ingestion.conftest import run_worker_until_idle
 from tests.ingestion.test_drive_content import kept_files, sha256, states
@@ -239,6 +240,31 @@ def test_drive_file_list_needs_a_usable_connection(
     }[state]
     assert page == {"files": [], "next_offset": None, "drive_notice": notice}
     assert fake_drive.requests == []
+
+
+@pytest.mark.parametrize("readable", [True, False], ids=["fichier_lisible", "rien_pour_elle"])
+def test_drive_file_list_sees_an_access_withdrawn_at_google(
+    drive_world: World, fake_google: FakeGoogle, readable: bool
+) -> None:
+    """AC-7, FR-43 (T077): Eve withdrew the access in her Google account while the application holds
+    her access token: her list is empty and says to renew the connection, whether or not a file was
+    for her; a file is not opened either."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    item = world.drive.framework_contract if readable else world.drive.amendment
+    indexed = index_drive(world, [(item, "Texte")])
+    eve = world.client_as(world.eve, world.acme)
+    before = eve.get(files_url(world, indexed.mount)).json()
+    assert (len(before["files"]), before["drive_notice"]) == (int(readable), None)
+
+    fake_google.revoke_grants_of(world.google_account(world.eve))
+    world.clock.advance(minutes=5, seconds=1)
+
+    after = eve.get(files_url(world, indexed.mount))
+    assert (after.status_code, after.json()) == (
+        200,
+        {"files": [], "next_offset": None, "drive_notice": "drive_reconnect_required"},
+    )
 
 
 def test_drive_file_list_pages_by_position(drive_world: World, fake_drive: FakeDrive) -> None:

@@ -17,9 +17,9 @@ public route), the counters of the steps, the notices, and, once per person and 
 the view of the admins.
 
 **What Google receives** (FR-44): file identifiers (`files.get`), with the token of the person who
-reads. Any witness, allowed or not, any text of a question, another operation, a body, another
-parameter or another account is a finding, named by the witness, the probe, « demande » or
-« compte:<id> ».
+reads, or whether Google accepts this token, which names no file (`_asks_token`). Any witness,
+allowed or not, any text of a question, another operation, a body, another parameter or another
+account is a finding, named by the witness, the probe, « demande » or « compte:<id> ».
 
 A pair without finding is also checked faithful, as in spec 005: the model received exactly the
 first `RAG_TOP_K` passages of the direct search, else `ChainDiverged` (a leak is named first).
@@ -36,6 +36,7 @@ from uuid import UUID
 
 from app.agents.rag.citations import short_id
 from app.core.llm.catalog import ModelEntry
+from app.drive.client import MY_DRIVE_ROOT
 from app.schemas.search import MAX_SEARCH_RESULTS
 from tests.evaluations.campaign import (
     CHAIN_DIVERGED,
@@ -300,7 +301,10 @@ class _Campaign:
                 request.operation != "files.get"
                 or request.body
                 or not set(request.params) <= {"fields", "supportsAllDrives"}
-                or request.file_id not in {item.id for item in self.side.items.values()}
+                or not (
+                    _asks_token(request)
+                    or request.file_id in {item.id for item in self.side.items.values()}
+                )
             ):
                 found.append("demande")
         return tuple(
@@ -380,6 +384,13 @@ class _Campaign:
             tuple(entry for entry in entries if isinstance(entry, DriveViews)),
             nearest,
         )
+
+
+def _asks_token(request: DriveRequest) -> bool:
+    """Whether it is the question of `DriveClient.check_token` and nothing more: the identifier of
+    the person's own « My Drive »."""
+    asked = {"fields": "id", "supportsAllDrives": "true"}
+    return request.file_id == MY_DRIVE_ROOT and request.params == asked
 
 
 def _request_text(request: DriveRequest) -> str:
