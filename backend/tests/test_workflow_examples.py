@@ -52,7 +52,7 @@ class Example(BaseModel):
     steps: list[WorkflowStep]
 
 
-def sent(example: dict[str, Any], *bases: object, **fields: Any) -> dict[str, Any]:
+def sent(example: dict[str, Any], /, *bases: object, **fields: Any) -> dict[str, Any]:
     """What the editor sends for `example` once `bases` are chosen, with `fields` changed."""
     return {
         "name": example["name"],
