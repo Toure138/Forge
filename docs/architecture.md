@@ -502,7 +502,10 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Workflows créés par chacun : suite de 2 à 6 étapes choisies parmi des blocs, avec coût maximal affiché avant le lancement ([ADR-0013](adr/0013-workflows-assembles-par-blocs.md)) | D12 | 018 | **fait (018)** |
 | Partage et gestion des workflows (portées, administrateurs, départ du propriétaire) | D12 | 020 | **codé (020)** : revue à faire |
 | Modèles de workflows prêts à copier | D12 | 019 | à faire, juste après la 020 |
-| Décrire son besoin et recevoir un workflow prérempli | D12 | 021 | à faire, juste après la 019 |
+| Réponses bien affichées : mise en forme, liens, code, tableaux, formules, bouton « Arrêter » | D13 | 025 | à faire, juste après la 019 |
+| Réponses en blocs typés, sources plus riches, état des étapes | D9, D13 | 026 | à faire, juste après la 025 |
+| Graphiques et schémas à partir de données validées | D13 | 027 | à faire, juste après la 026 |
+| Décrire son besoin et recevoir un workflow prérempli | D12 | 021 | à faire, juste après la 027 |
 | Envoyer un résultat vers Google Docs ou Sheets, avec accord à chaque envoi | D12, D13 | 022 | à faire, juste après la 021 |
 | Lire Gmail et l'Agenda de la personne qui lance, en lecture seule | D4, D13 | 023 | à faire, juste après la 022 |
 | Serveurs MCP d'une liste approuvée par un administrateur | D12, D13 | 024 | à faire, juste après la 023 |
@@ -510,6 +513,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Versions d'agents : brouillon et publication, duplication, questions suggérées | D12 | 015 | à faire |
 | Refonte de l'interface : style commun, page du document autour du passage cité | — | 016 | à faire |
 | Fichiers joints à une discussion : privés, supprimés avec elle, cités comme les autres documents | D11, D15 | 017 | à faire, juste après la 014 |
+| Images, galeries, audio, vidéo et PDF servis par Forge | D13, D15 | 028 | à faire, juste après la 017 |
 | Accès de support de l'opérateur, suppression d'organisation | D3 | à définir | à faire |
 | Déploiement GCP | D14 | 010 | à faire |
 
