@@ -118,6 +118,21 @@ def parts(tests: Path = TESTS) -> dict[str, list[str]]:
     return {"forge_test": list(ON_FORGE_TEST), "api": list(API), "rest": rest}
 
 
+def whole(tests: Path = TESTS) -> dict[str, list[str]]:
+    """The parts of the whole suite, about as long as each other. The API tests alone take 30
+    minutes and the other parts 18 (2026-12-25): each of those takes one API file in eight."""
+    chosen = parts(tests)
+    api = sorted(
+        file.relative_to(tests).as_posix()
+        for path in chosen["api"]
+        for file in (tests / path).rglob("test_*.py")
+    )
+    chosen["forge_test"] += api[::8]
+    chosen["rest"] += api[4::8]
+    chosen["api"] = [file for i, file in enumerate(api) if i % 4 != 0]
+    return chosen
+
+
 def of_phase(named: list[str], tests: Path = TESTS) -> dict[str, list[str]]:
     """The parts of the end of a phase: the files of `SECURITY` and of `named`, each once, in the
     part where the whole suite runs it, except half of the API tests. A name that gives no test is
@@ -213,7 +228,7 @@ def main(arguments: list[str]) -> int:
     databases: dict[str, str | None] = {}
     with tempfile.TemporaryDirectory(prefix="forge-check-", ignore_cleanup_errors=True) as folder:
         try:
-            chosen = of_phase(arguments[1:]) if arguments[:1] == ["--phase"] else parts()
+            chosen = of_phase(arguments[1:]) if arguments[:1] == ["--phase"] else whole()
             for name in chosen:
                 databases[name] = None if name == "forge_test" else TEMPORARY + name
                 if (database := databases[name]) is not None:
