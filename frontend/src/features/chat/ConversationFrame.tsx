@@ -1,14 +1,9 @@
-import {
-  type FormEvent,
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import type { ModelRef } from '../../lib/api'
 import { modelRefLabel } from '../../lib/models'
+import { BUTTON, DARK_BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
+import type { FollowEnd } from './useFollowEnd'
 
 /** What the screen of an agent says around its conversation. */
 export interface FrameProps {
@@ -31,10 +26,13 @@ interface Props extends FrameProps {
   isEmpty: boolean
   /** An answer is on its way: nothing can be sent. */
   isBusy: boolean
+  /** Meanwhile, « Arrêter » takes the place of « Envoyer » (spec 025); none: its own button. */
+  onStop?: () => void
+  /** Where the answer is, for a screen reader: never its text. */
+  announcement?: string
   /** The model of the conversation; null until the server has started it. */
   model: ModelRef | null
-  /** The part that scrolls (`useFollowEnd`). */
-  thread: RefObject<HTMLDivElement | null>
+  follow: FollowEnd
   /** The exchanges. */
   children: ReactNode
 }
@@ -51,21 +49,34 @@ export function ConversationFrame({
   onNew,
   isEmpty,
   isBusy,
+  onStop,
+  announcement,
   model,
-  thread,
+  follow: { thread, away, toEnd },
   children,
 }: Props) {
   const [input, setInput] = useState('')
   const field = useRef<HTMLInputElement>(null)
   const [refusals, setRefusals] = useState(0)
+  const end = useRef<HTMLDivElement>(null)
+  const stopHasFocus = useRef(false)
 
   // What had the focus may have gone with the refused exchange.
   useEffect(() => {
     if (refusals > 0 && document.activeElement === document.body) field.current?.focus()
   }, [refusals])
 
+  // The answer has ended: « Arrêter » is gone, with its focus.
+  useEffect(() => {
+    if (isBusy || !stopHasFocus.current) return
+    stopHasFocus.current = false
+    field.current?.focus()
+  }, [isBusy])
+
   const submit = async (text: string) => {
     setInput('')
+    // « Envoyer » leaves its place: on « Arrêter », a second press would stop at once.
+    if (onStop !== undefined) field.current?.focus()
     if (await onSend(text)) return
     // Something else may have been typed meanwhile.
     setInput((typed) => (typed.trim() === '' ? text : `${text} ${typed}`))
@@ -106,9 +117,29 @@ export function ConversationFrame({
           )}
           {model === null && <div className="mb-8 space-y-6">{setup}</div>}
           {children}
+          <div ref={end} tabIndex={-1} className="outline-none" />
         </div>
       </div>
-      <form onSubmit={onSubmit} className="mx-auto w-full max-w-180 px-4 pb-5 split:px-7">
+      {announcement !== undefined && (
+        <p role="status" className="sr-only">
+          {announcement}
+        </p>
+      )}
+      <form onSubmit={onSubmit} className="relative mx-auto w-full max-w-180 px-4 pb-5 split:px-7">
+        {away && (
+          <button
+            type="button"
+            onClick={() => {
+              toEnd()
+              // This button leaves: the reading goes on from the end.
+              end.current?.focus({ preventScroll: true })
+            }}
+            className={`${BUTTON} absolute bottom-full left-1/2 mb-2 -translate-x-1/2 border border-edge`}
+          >
+            <Icon name="down" />
+            Revenir à la fin
+          </button>
+        )}
         <div className="rounded-lg border border-edge bg-field has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-1 has-[input:focus-visible]:outline-ink">
           <input
             ref={field}
@@ -122,13 +153,27 @@ export function ConversationFrame({
             <div className="min-w-0 text-sm text-muted">
               {model !== null && <p className="truncate">Modèle : {modelRefLabel(model)}</p>}
             </div>
-            <button
-              type="submit"
-              disabled={isBusy || !input.trim() || !canSend}
-              className="min-h-11 shrink-0 cursor-pointer rounded-full bg-brand px-4 text-[0.9375rem] font-semibold text-on-brand hover:bg-brand-hover disabled:cursor-default disabled:bg-control disabled:text-muted"
-            >
-              Envoyer
-            </button>
+            {isBusy && onStop !== undefined ? (
+              <button
+                key="stop"
+                type="button"
+                onFocus={() => (stopHasFocus.current = true)}
+                onBlur={() => (stopHasFocus.current = false)}
+                onClick={onStop}
+                className={DARK_BUTTON}
+              >
+                Arrêter
+              </button>
+            ) : (
+              <button
+                key="send"
+                type="submit"
+                disabled={isBusy || !input.trim() || !canSend}
+                className="min-h-11 shrink-0 cursor-pointer rounded-full bg-brand px-4 text-[0.9375rem] font-semibold text-on-brand hover:bg-brand-hover disabled:cursor-default disabled:bg-control disabled:text-muted"
+              >
+                Envoyer
+              </button>
+            )}
           </div>
         </div>
         {footnote !== undefined && <p className="mt-2 text-[0.8125rem] text-muted">{footnote}</p>}

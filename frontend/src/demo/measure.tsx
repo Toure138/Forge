@@ -1,7 +1,7 @@
 import { Profiler, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { longAnswer } from './samples'
+import { longAnswer, manyFormulas } from './samples'
 
 /** The measure of the spec 025 (plan, P9), the same before and after: never a test that blocks. */
 export interface MeasurePlan {
@@ -12,6 +12,8 @@ export interface MeasurePlan {
   streamed: number
   /** Characters of the answers shown at once. */
   whole: readonly number[]
+  /** Small formulas of an answer shown at once: they are all drawn together. */
+  formulas: number
   /** Milliseconds left to the browser after each text, to tell what blocked it. */
   settle: number
 }
@@ -22,6 +24,7 @@ export const FULL_PLAN: MeasurePlan = {
   chunk: 50,
   streamed: 20_000,
   whole: [20_000, 60_000],
+  formulas: 500,
   settle: 500,
 }
 
@@ -55,7 +58,12 @@ export async function measure(
     for (const rendering of renderings) {
       const streamed = await stream(host, rendering, plan)
       const whole: number[] = []
-      for (const size of plan.whole) whole.push(await showWhole(host, rendering, size, plan))
+      for (const size of plan.whole) {
+        whole.push(await showWhole(host, rendering, longAnswer(size), plan))
+      }
+      // The first one loads what draws them, which is not measured here.
+      await showWhole(host, rendering, manyFormulas(1), plan)
+      whole.push(await showWhole(host, rendering, manyFormulas(plan.formulas), plan))
       timings.push({ rendering: rendering.label, pass, ...streamed, whole })
     }
   }
@@ -101,10 +109,9 @@ async function stream(host: HTMLElement, { render }: Rendering, plan: MeasurePla
 async function showWhole(
   host: HTMLElement,
   { render }: Rendering,
-  size: number,
+  text: string,
   plan: MeasurePlan,
 ): Promise<number> {
-  const text = longAnswer(size)
   const root = createRoot(host)
   await nextImage()
   const start = performance.now()
@@ -153,6 +160,7 @@ function asTable(timings: readonly Timing[], plan: MeasurePlan): string {
     'La plus longue',
     'Déplacement',
     ...plan.whole.map((size) => `${size} signes d’un coup`),
+    `${plan.formulas} formules d’un coup`,
   ]
   const rows = timings.map(({ rendering, pass, chunks, react, longTasks, shift, whole }) => [
     rendering,

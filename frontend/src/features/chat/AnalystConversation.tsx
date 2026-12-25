@@ -33,7 +33,7 @@ export function AnalystConversation({ orgId }: { orgId: string }) {
   const choice = useBasesAndModel(orgId, ANALYST_AGENT)
   const { turns, isBusy, model, refusal } = analysis
   const refusalMessage = useRefusalMessage()
-  const thread = useFollowEnd(turns, refusal)
+  const follow = useFollowEnd(turns, refusal)
   const [answerId, setAnswerId] = useState<string | null>(null)
   const openedAnswer = useMemo(() => ({ answerId, setAnswerId }), [answerId])
 
@@ -56,7 +56,7 @@ export function AnalystConversation({ orgId }: { orgId: string }) {
       isEmpty={turns.length === 0}
       isBusy={isBusy}
       model={model}
-      thread={thread}
+      follow={follow}
     >
       <OpenedAnswerContext value={openedAnswer}>
         {turns.map((turn) => (

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockFetch } from '../test/fetch'
 import { Demo } from './Demo'
-import { SAMPLES, longAnswer } from './samples'
+import { SAMPLES, longAnswer, manyFormulas } from './samples'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -116,10 +116,11 @@ describe('Demo', () => {
 
   it('la mesure donne une ligne par affichage et par passage', async () => {
     expect(longAnswer(20_000)).toHaveLength(20_000)
-    render(<Demo plan={{ passes: 2, chunk: 100, streamed: 300, whole: [200, 400], settle: 0 }} />)
+    expect(manyFormulas(500).match(/\$[^$]+\$/g)).toHaveLength(500)
+    render(<Demo plan={{ passes: 2, chunk: 100, streamed: 300, whole: [200, 400], formulas: 20, settle: 0 }} />)
 
     await userEvent.click(screen.getByRole('button', { name: /^Mesurer/ }))
-    const report = await screen.findByRole('region', { name: 'Mesures' })
+    const report = await screen.findByRole('region', { name: 'Mesures' }, { timeout: 10_000 })
     const rows = (report.textContent ?? '').split('\n').filter((line) => /^\| (Mise|Texte)/.test(line))
     expect(rows.map((row) => row.split(' | ').slice(0, 2).join(' '))).toEqual([
       '| Mise en forme 1',
@@ -128,6 +129,7 @@ describe('Demo', () => {
       '| Texte brut 2',
     ])
     expect(report.textContent).toContain('200 signes d’un coup')
+    expect(report.textContent).toContain('20 formules d’un coup')
     expect(report.textContent).not.toContain('NaN')
   })
 })

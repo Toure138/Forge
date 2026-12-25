@@ -1,7 +1,7 @@
 /**
  * The answers of the demonstration page (spec 025, FR-32): each form, its limits, its invalid
  * contents and its attacks. Made up, with addresses in `.example`. Development only: nothing
- * outside `src/demo/` may import this file (AC-22).
+ * outside `src/demo/` may import this file (AC-22), but a test.
  */
 export interface Sample {
   title: string
@@ -380,4 +380,9 @@ export function longAnswer(size: number): string {
   let text = ''
   for (let i = 1; text.length < size; i++) text += `## Partie ${i}\n\n${CHAPTER}\n\n`
   return text.slice(0, size)
+}
+
+/** An answer full of small formulas: they are all drawn at once. */
+export function manyFormulas(count: number): string {
+  return repeat(count, (i) => String.raw`- La valeur $\frac{x_{${i}}}{2}$ est connue.`)
 }

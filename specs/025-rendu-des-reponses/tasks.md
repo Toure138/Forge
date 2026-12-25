@@ -114,16 +114,16 @@
 
 ## Phase 4 — La vie de la réponse
 
-- [ ] **T019** `frontend` — Arrêtée ou coupée : l'état.
+- [x] **T019** `frontend` — Arrêtée ou coupée : l'état.
   - **Tests** — `chat/useChat.test.tsx` « arrêter, pour chaque agent » (texte gardé ou brouillon effacé, question suivante dans la même conversation, identifiants arrêtés envoyés à chaque fois, 50 au plus) ; « `final` reçu avant l'arrêt : affiché » ; « connexion coupée » ; « arrêt avant `metadata` ».
   - **Fichiers** — `useChat.ts`.
   - **Garde** — brouillon gardé après un arrêt ; identifiants envoyés une seule fois.
   - **Dépend de T003, T018. FR-27 à FR-30. AC-16, AC-17.**
-- [ ] **T020** `frontend` — « Arrêter », les annonces et le retour à la fin.
+- [x] **T020** `frontend` — « Arrêter », les annonces et le retour à la fin.
   - **Tests** — `chat/ConversationLayout.test.tsx` « Arrêter remplace Envoyer, le champ reste utilisable » ; « annonces : en cours, terminée, arrêtée, jamais le texte » ; « remonter, puis revenir à la fin » ; « après l'arrêt : ce qui n'est peut-être pas gardé, et la dépense, sans montant ».
   - **Fichiers** — `ConversationFrame.tsx`, `ConversationLayout.tsx`, `useFollowEnd.ts`.
   - **Dépend de T019. FR-26, FR-28, FR-30. AC-15, AC-16, AC-19.**
-- [ ] **T021** `frontend` — Copier une réponse.
+- [x] **T021** `frontend` — Copier une réponse.
   - **Tests** — `withoutSources.test.ts` (déplacé de `copyResult.test.ts`, plus « ni le code ni les formules ne changent ») ; `AnswerCopy.test.tsx` « avec ou sans les numéros, seulement une fois terminée ».
   - **Fichiers** — `withoutSources.ts`, `AnswerCopy.tsx`, `WorkflowResult.tsx` ; `ConversationLayout.tsx`.
   - **Dépend de T006, T020. FR-31. AC-13.**
@@ -368,3 +368,48 @@ Chaque cas de `RichText.test.tsx`, et où il est repris :
   - T005 : `**gras*` passait un instant en italique, et `-` ou `1.` seuls en liste vide. Ils restent du texte (`readAnswer.ts`).
 - **Choix** : dans un brouillon, un lien écrit `[texte](adresse)` est souligné mais inactif. Une adresse seule reste du texte simple, car elle peut être le début d'un tel lien.
 - **Limites** : après un `$` collé à un texte, dans le même paragraphe, `\\` ou `\{` garde sa barre. Un code de plus de 30 lignes est réduit aussi pendant qu'il arrive ; « Tout afficher » y reste utilisable. « Les blocs finis ne sont pas refaits » (AC-14) est pour T022.
+
+### T019 — Arrêtée ou coupée : l'état (2026-12-25)
+
+- **Fichiers** : `useChat.ts` (`stop`, `ending`, `id` de chaque message), `useChat.test.tsx`. Le serveur ne change pas.
+- **Tests** : 13 rouges, puis 13 verts. Restent verts : `ChatPanel` (72), `ConfiguredConversation` (13).
+- **Gardes** : brouillon gardé après un arrêt → 3 rouges ; identifiants envoyés une seule fois → 3 rouges. Restauré les deux fois, empreinte `19edffcf937e`.
+- **Arrêt** : l'écran change aussitôt, sans attendre le serveur, et la requête est fermée. Un événement déjà reçu mais pas encore montré est ignoré. Une réponse vérifiée déjà affichée reste, et son identifiant n'est pas envoyé : elle a été lue.
+- **Coupure** : une fin sans l'événement `done` compte aussi comme une coupure pour l'assistant. Le message dit « Le serveur est injoignable. » ; avant, c'était l'erreur inconnue. Une erreur de l'agent au milieu d'un texte le marque aussi « incomplet ».
+- **Non couvert** : si la connexion se coupe (sans arrêt) juste après l'enregistrement d'une réponse du `rag`, l'échange sert encore à la question suivante, comme aujourd'hui. FR-29 ne parle que de l'arrêt.
+
+### T020 — « Arrêter », les annonces et le retour à la fin (2026-12-25)
+
+- **Fichiers** : `ConversationFrame.tsx`, `ConversationLayout.tsx`, `useFollowEnd.ts`, `AnalystConversation.tsx` (même cadre), `errors.ts` (les phrases), `ConversationLayout.test.tsx`.
+- **Tests** : 7 rouges sur 8, puis 8 verts. Aucune garde demandée. Restent verts : `ChatPanel`, `ConfiguredConversation`, `AnalystConversation` (26), `useAnalysis` (29).
+- **Focus** : après « Envoyer », il va au champ, jamais sur « Arrêter », qu'un second appui activerait. Si « Arrêter » a le focus quand la réponse finit, il revient au champ. Sinon, la fin d'une réponse ne le déplace pas.
+- **Annonces** : une zone `role="status"` cachée remplace l'`aria-live` de toute la conversation. Elle dit « Réponse en cours », « Réponse terminée » ou « Réponse arrêtée ». Une coupure est dite par l'erreur (`alert`). Les étapes du `rag` ne sont donc plus annoncées une par une.
+- **Phrase après l'arrêt** : pour le `rag`, ou sans aucun texte reçu, « Cet échange peut ne pas être gardé », car aucun texte ne reste à l'écran. Avec un texte de l'assistant : « Ce texte… », comme au plan.
+- **Suivi de la fin** : remonter, même un peu, l'arrête (avant, moins de 80 px ne suffisait pas). « Revenir à la fin » apparaît alors au-dessus du champ, aussi pour l'Analyste, qui a le même cadre.
+
+### T021 — Copier une réponse (2026-12-25)
+
+- **Fichiers** : `withoutSources.ts` et son test (déplacés de `workflows/copyResult`), `AnswerCopy.tsx` et son test, `WorkflowResult.tsx`, `ConversationLayout.tsx`, `tableText.ts` (son import).
+- **Tests** : rouges (fichiers absents ; 2 cas de `ConversationLayout`), puis verts : `withoutSources` (14), `AnswerCopy` (2), `tableText` (31), `ConversationLayout` (10), `WorkflowResult` (9). Aucune garde demandée.
+- **Codes et formules** : `withoutSources` utilise le même lecteur de zones que l'écran (`readZones`). `prix[1]` et `\sqrt[1]{x}` restent ; `[1]` juste après un code part.
+- **Choix** : le texte d'une réponse arrêtée ou incomplète de l'assistant se copie aussi, puisqu'il peut ne pas être gardé. Une réponse sans source a un seul bouton, « Copier la réponse » pour un lecteur d'écran.
+- **Limite** : un numéro seul sur sa ligne, après un bloc de code, laisse une ligne vide de plus dans la copie sans numéros.
+
+### T022 — Ne refaire que ce qui change : le code et les tests (2026-12-25) ; mesure « après » encore à faire
+
+- **Fichiers** : `Answer.tsx` (un bloc est comparé à ce qu'il était), `ConversationLayout.tsx` (`Message` mémorisé, clé stable), `streaming.test.tsx`, `ConversationLayout.test.tsx`, `measure.tsx`, `samples.ts`.
+- **Tests** : « les blocs finis ne sont pas refaits » (4 rendus au lieu de 1) et « les autres messages ne sont pas refaits » (6 au lieu de 2) vus rouges, puis verts : `streaming` (76), `ConversationLayout` (11), `Demo` (4), `Answer` (19). Lint et typecheck verts.
+- **AC-2** : chaque exemple de la page est lu petit à petit, puis comparé au même texte affiché d'un coup. Ces cas étaient verts dès l'écriture. Un texte de plus de 600 signes avance de 13 signes à la fois, pour la durée du test.
+- **Écart avec P9** : un bloc n'est pas comparé sur son seul texte source. La suite peut changer son sens (`**a*` en fin de texte), donc ce qui a été lu est comparé aussi.
+- **Mesure** : une colonne de plus, « 500 formules d'un coup » (`manyFormulas`), après un premier passage qui charge KaTeX. Les textes de T011 ne changent pas. Commande : `node src/demo/runMeasure.mjs`, PC au repos.
+
+### T022 — Mesure « après », premier passage (2026-12-25) : un seuil dépassé
+
+| Affichage | Passage | Morceau, médiane | Morceau, 95 % | Morceau, maximum | React seul, médiane | Tâches > 50 ms | La plus longue | Déplacement | 20 000 signes d'un coup | 60 000 signes d'un coup | 500 formules d'un coup |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Mise en forme | 1 | 22,7 | 37,2 | 65,3 | 20,5 | 5 | 69,0 | 0,0748 | 191,3 | 442,0 | 501,0 |
+| Mise en forme | 2 | 25,4 | 40,7 | 83,0 | 23,2 | 10 | 88,0 | 0,0748 | 256,5 | 593,7 | 457,0 |
+| Mise en forme | 3 | 22,9 | 53,7 | 70,6 | 20,9 | 50 | 75,0 | 0,0748 | 335,4 | 629,8 | 588,9 |
+
+- Mode développement ; une relecture (019) tournait en même temps. Texte brut inchangé : 5 ms par morceau.
+- **Tenu** : 60 000 signes en moins d'une seconde. **Dépassé** : 50 ms par morceau, en fin de réponse. P9 s'applique : un rendu par image, puis la relecture du seul dernier bloc si cela ne suffit pas.

@@ -1,10 +1,10 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import type { CitationMarkers } from '../chat/AnswerText'
 import { BlockBoundary } from './BlockBoundary'
 import { BlockView, Paragraph } from './blocks'
 import { InProgress } from './inProgress'
 import { OpenedSource } from './openedSource'
-import { readAnswer } from './readAnswer'
+import { type AnswerBlock, readAnswer } from './readAnswer'
 
 interface Props extends CitationMarkers {
   /** The answer, untrusted (a model's text). */
@@ -34,13 +34,27 @@ export function Answer({
     <InProgress value={inProgress}>
       <OpenedSource value={opened}>
         <div className="space-y-4 break-words">
-          {blocks.map(({ block, source, written }, i) => (
-            <BlockBoundary key={i} source={source} fallback={<Paragraph nodes={written} />}>
-              <BlockView block={block} />
-            </BlockBoundary>
+          {blocks.map((block, i) => (
+            <SameBlock key={i} {...block} />
           ))}
         </div>
       </OpenedSource>
     </InProgress>
   )
 }
+
+/**
+ * A block, left as it is while the rest of the answer arrives (FR-24). Its text alone does not say
+ * that it is the same: what follows may close a form, so what was read is compared too.
+ */
+const SameBlock = memo(
+  function SameBlock({ block, source, written }: AnswerBlock) {
+    return (
+      <BlockBoundary source={source} fallback={<Paragraph nodes={written} />}>
+        <BlockView block={block} />
+      </BlockBoundary>
+    )
+  },
+  (before, after) =>
+    before.source === after.source && JSON.stringify(before.block) === JSON.stringify(after.block),
+)

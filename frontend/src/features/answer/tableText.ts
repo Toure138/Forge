@@ -1,6 +1,6 @@
-import { HOLDS_TO_THE_WORD } from '../workflows/copyResult'
 import { UNSEEN } from './invisible'
 import { type Inline, plainText } from './readAnswer'
+import { HOLDS_TO_THE_WORD } from './withoutSources'
 
 /*
  * A table as a text for a spreadsheet (FR-16, FR-17): its cells by `cellText`, then the whole.

@@ -1,0 +1,232 @@
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setCsrfToken } from '../../lib/api'
+import { CITATION, MESSAGE, PLAN, THREAD, controlledStream, ev } from '../../test/analysis'
+import { type Handler, apiError, callsTo, mockFetch, sse } from '../../test/fetch'
+import { type AgentTarget, useChat } from './useChat'
+
+const ORG = 'org-acme'
+const ASSISTANT: AgentTarget = { kind: 'builtin', name: 'assistant' }
+const RAG: AgentTarget = { kind: 'builtin', name: 'rag' }
+const CONFIGURED: AgentTarget = { kind: 'configured', id: 'ag-1' }
+const ROUTES = new Map<AgentTarget, string>([
+  [ASSISTANT, 'POST /api/agents/assistant/stream'],
+  [RAG, 'POST /api/agents/rag/stream'],
+  [CONFIGURED, 'POST /api/configured-agents/ag-1/stream'],
+])
+/** The agents whose answers are verified, then stored with the id told at the start. */
+const VERIFIED: [string, AgentTarget][] = [
+  ['rag', RAG],
+  ['agent configuré', CONFIGURED],
+]
+
+const metadata = (answerId?: string) =>
+  ev('metadata', { thread_id: THREAD, model: PLAN.model, answer_id: answerId })
+const token = (text: string) => ev('token', { text })
+const SEARCH = ev('step', { name: 'retrieval', status: 'start' })
+const FINAL = ev('final', {
+  text: 'Trois mois [1].',
+  outcome: 'answered',
+  citations: [CITATION],
+  message_id: MESSAGE,
+  searched_question: null,
+  truncated: false,
+})
+const DONE = ev('done')
+
+function chat(target: AgentTarget, handlers: Handler | Handler[]) {
+  const route = ROUTES.get(target) ?? ''
+  const spy = mockFetch({ [route]: handlers })
+  const { result } = renderHook(() => useChat(ORG, target))
+  return {
+    result,
+    bodies: () => callsTo(spy, route).map((call) => call.body),
+    signal: (n: number) => callsTo(spy, route)[n].signal,
+    last: () => result.current.messages.at(-1),
+    /** Asks, without waiting for the answer. */
+    ask: async (text: string) => {
+      await act(async () => {
+        void result.current.send(text)
+        await Promise.resolve()
+      })
+    },
+  }
+}
+
+beforeEach(() => setCsrfToken('csrf-carole'))
+afterEach(() => {
+  setCsrfToken(null)
+  vi.restoreAllMocks()
+})
+
+describe('arrêter, pour chaque agent (FR-28, FR-29, AC-16)', () => {
+  it('assistant : le texte reçu reste, la suite part dans la même conversation', async () => {
+    const stream = controlledStream()
+    const { result, ask, last, bodies, signal } = chat(ASSISTANT, [
+      stream.handler,
+      sse(metadata() + token('Bien sûr.') + DONE),
+    ])
+    await ask('Un')
+    act(() => stream.push(metadata() + token('Voici **le')))
+    await waitFor(() => expect(last()).toMatchObject({ content: 'Voici **le', ending: null }))
+
+    act(() => result.current.stop())
+    // At once, and the request is closed: the server then stops the model.
+    expect(last()).toMatchObject({ kind: 'assistant', content: 'Voici **le', ending: 'stopped' })
+    expect(result.current.isStreaming).toBe(false)
+    expect(signal(0)?.aborted).toBe(true)
+
+    await act(() => result.current.send('Deux'))
+    expect(last()).toMatchObject({ content: 'Bien sûr.', ending: null })
+    expect(result.current.messages).toHaveLength(4)
+    expect(result.current.error).toBeNull()
+    expect(bodies()).toEqual([{ message: 'Un' }, { message: 'Deux', thread_id: THREAD }])
+  })
+
+  it.each(VERIFIED)(
+    '%s : le brouillon s’efface, les étapes restent, l’identifiant part avec chaque question',
+    async (_, target) => {
+      const [first, second] = [controlledStream(), controlledStream()]
+      const { result, ask, last, bodies } = chat(target, [
+        first.handler,
+        sse(metadata('id-2') + FINAL + DONE),
+        second.handler,
+        sse(metadata('id-4') + FINAL + DONE),
+      ])
+      await ask('Un')
+      act(() => first.push(metadata('id-1') + SEARCH + token('Brouillon')))
+      await waitFor(() => expect(last()).toMatchObject({ answer: { draft: 'Brouillon' } }))
+      act(() => result.current.stop())
+      expect(last()).toMatchObject({
+        steps: [{ name: 'retrieval', status: 'start' }],
+        answer: { status: 'stopped' },
+      })
+      expect(JSON.stringify(result.current.messages)).not.toContain('Brouillon')
+      expect(result.current.isStreaming).toBe(false)
+
+      await act(() => result.current.send('Deux'))
+      await ask('Trois')
+      act(() => second.push(metadata('id-3')))
+      await waitFor(() => expect(result.current.isStreaming).toBe(true))
+      await act(async () => {
+        await Promise.resolve()
+        result.current.stop()
+      })
+      await act(() => result.current.send('Quatre'))
+
+      expect(result.current.error).toBeNull()
+      const next = { thread_id: THREAD }
+      expect(bodies()).toEqual([
+        { message: 'Un' },
+        { ...next, message: 'Deux', stopped_answer_ids: ['id-1'] },
+        { ...next, message: 'Trois', stopped_answer_ids: ['id-1'] },
+        { ...next, message: 'Quatre', stopped_answer_ids: ['id-1', 'id-3'] },
+      ])
+
+      // Another conversation has nothing to do with them.
+      act(() => result.current.reset())
+      await act(() => result.current.send('Cinq'))
+      expect(bodies().at(-1)).toEqual({ message: 'Cinq' })
+    },
+  )
+
+  it('les 50 derniers identifiants, pas plus', async () => {
+    const ids = Array.from({ length: 51 }, (_, i) => `id-${i}`)
+    const streams = ids.map(() => controlledStream())
+    const { result, ask, bodies } = chat(RAG, [
+      ...streams.map((stream) => stream.handler),
+      sse(metadata('last') + FINAL + DONE),
+    ])
+    for (const [i, id] of ids.entries()) {
+      await ask('Encore')
+      act(() => streams[i].push(metadata(id) + token(id)))
+      await waitFor(() => expect(result.current.messages.at(-1)).toMatchObject({ answer: { draft: id } }))
+      act(() => result.current.stop())
+    }
+    await act(() => result.current.send('Fin'))
+    expect(bodies().at(-1)).toMatchObject({ stopped_answer_ids: ids.slice(1) })
+  })
+
+  it.each(VERIFIED)('%s : `final` reçu avant l’arrêt, affiché normalement', async (_, target) => {
+    const stream = controlledStream()
+    const { result, ask, last, bodies } = chat(target, [
+      stream.handler,
+      sse(metadata('id-2') + FINAL + DONE),
+    ])
+    await ask('Un')
+    act(() => stream.push(metadata('id-1') + token('Brouillon') + FINAL))
+    await waitFor(() => expect(last()).toMatchObject({ answer: { status: 'verified' } }))
+    act(() => result.current.stop())
+    expect(last()).toMatchObject({ answer: { status: 'verified', final: { text: 'Trois mois [1].' } } })
+    expect(result.current.isStreaming).toBe(false)
+
+    // It was read: it stays in the memory of the conversation.
+    await act(() => result.current.send('Deux'))
+    expect(bodies().at(-1)).toEqual({ message: 'Deux', thread_id: THREAD })
+  })
+
+  it('arrêt avant `metadata` : aucun identifiant, la question suivante ouvre une conversation', async () => {
+    const { result, ask, last, bodies } = chat(RAG, [
+      controlledStream().handler,
+      sse(metadata('id-2') + FINAL + DONE),
+    ])
+    await ask('Un')
+    act(() => result.current.stop())
+    expect(last()).toMatchObject({ steps: [], answer: { status: 'stopped' } })
+    expect(result.current.model).toBeNull()
+
+    await act(() => result.current.send('Deux', { knowledgeBaseIds: ['kb-1'] }))
+    expect(last()).toMatchObject({ answer: { status: 'verified' } })
+    expect(bodies()).toEqual([{ message: 'Un' }, { message: 'Deux', knowledge_base_ids: ['kb-1'] }])
+  })
+
+  it('la fin d’un envoi arrêté ne touche pas à l’envoi suivant', async () => {
+    const next = controlledStream()
+    const { result, ask, last } = chat(ASSISTANT, [controlledStream().handler, next.handler])
+    await ask('Un')
+    await act(async () => {
+      result.current.stop()
+      void result.current.send('Deux')
+      await Promise.resolve()
+    })
+    act(() => next.push(metadata() + token('Oui')))
+    await waitFor(() => expect(last()).toMatchObject({ content: 'Oui', ending: null }))
+    expect(result.current.isStreaming).toBe(true)
+  })
+})
+
+describe('connexion coupée (FR-27, AC-17)', () => {
+  it.each<[string, (stream: ReturnType<typeof controlledStream>) => void]>([
+    ['une erreur du réseau', (stream) => stream.cut()],
+    ['une fin sans le dernier événement', (stream) => stream.end()],
+  ])('assistant, %s : le texte reste, incomplet, et l’erreur est dite', async (_, cut) => {
+    const stream = controlledStream()
+    const { result, ask, last } = chat(ASSISTANT, stream.handler)
+    await ask('Un')
+    act(() => stream.push(metadata() + token('| a | b |\n|---|---|\n| 1')))
+    await waitFor(() => expect(last()).toMatchObject({ ending: null, content: expect.stringMatching(/1$/) as string }))
+    act(() => cut(stream))
+    await waitFor(() => expect(last()).toMatchObject({ ending: 'cut' }))
+    expect(last()).toMatchObject({ content: '| a | b |\n|---|---|\n| 1' })
+    expect(result.current.error).toEqual({ code: 'network_error' })
+    expect(result.current.isStreaming).toBe(false)
+  })
+
+  it.each(VERIFIED)('%s : le brouillon s’efface et l’erreur est dite', async (_, target) => {
+    const stream = controlledStream()
+    const { result, ask, last } = chat(target, stream.handler)
+    await ask('Un')
+    act(() => stream.push(metadata('id-1') + token('Brouillon')))
+    await waitFor(() => expect(last()).toMatchObject({ answer: { draft: 'Brouillon' } }))
+    act(() => stream.cut())
+    await waitFor(() => expect(last()).toMatchObject({ answer: { status: 'failed' } }))
+    expect(result.current.error).toEqual({ code: 'network_error' })
+  })
+
+  it('assistant, refusé avant tout texte : rien d’incomplet', async () => {
+    const { result, last } = chat(ASSISTANT, apiError(409, 'model_unavailable'))
+    await act(() => result.current.send('Un'))
+    expect(last()).toMatchObject({ content: '', ending: null })
+    expect(result.current.error).toMatchObject({ code: 'model_unavailable' })
+  })
+})

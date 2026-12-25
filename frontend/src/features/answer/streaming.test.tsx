@@ -1,7 +1,15 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FORMED, expectFormed } from '../../test/answer'
+import { SAMPLES } from '../../demo/samples'
 import { Answer } from './Answer'
+import { CodeBlock } from './CodeBlock'
+
+// The real one, which tells how many times it is worked out.
+vi.mock('./CodeBlock', async (original) => {
+  const { CodeBlock: real } = await original<typeof import('./CodeBlock')>()
+  return { CodeBlock: vi.fn(real) }
+})
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -115,6 +123,77 @@ describe('contenu incomplet (FR-24)', () => {
   it('un bloc de code jamais fermé va jusqu’à la fin', () => {
     render(<Answer text={'```\ncode\n\n**suite**'} />)
     expect(screen.getByRole('region', { name: 'Code' })).toHaveTextContent('**suite**')
+  })
+})
+
+/** What a text says, without the signs of its form, nor what a form hides: an address, a language. */
+const said = (written: string) =>
+  written
+    .replace(/^([ \t>]*)(`{3,}|~{3,}).*$/gm, '$1')
+    .replace(/(?<!!)\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/^(?:[ \t>]|[-*+] )*\d+[.)](?=\s|$)/gm, '')
+    .replace(/\[[xX]\](?= )/g, '')
+    .replace(/<br ?\/?>|&#?\w*;?/gi, '')
+    .match(/[\p{L}\p{N}]/gu) ?? []
+
+/** A long code or table is reduced: the rest is one press away. */
+function showAll(container: HTMLElement) {
+  const more = container.querySelector<HTMLElement>('button[aria-expanded="false"]')
+  if (more !== null) fireEvent.click(more)
+}
+
+/** The first sign of `signs` that `text` does not hold in this order. */
+function missing(signs: readonly string[], text: string): string | undefined {
+  let at = 0
+  for (const [i, sign] of signs.entries()) {
+    at = text.indexOf(sign, at) + sign.length
+    if (at < sign.length) return `${signs.slice(Math.max(0, i - 20), i + 1).join('')}…`
+  }
+  return undefined
+}
+
+describe('arrivée du texte (FR-2, FR-24)', () => {
+  it.each(SAMPLES.map(({ title, text }) => [title, text]))(
+    'petit à petit ou d’un coup, même affichage, rien ne disparaît : %s',
+    (_title, text) => {
+      const sources = { citationNumbers: [1, 2], onCite: () => undefined }
+      const { container, rerender } = render(<Answer text="" {...sources} inProgress />)
+      // One sign at a time; a long text repeats the same line, so a few at a time.
+      const step = text.length > 600 ? 13 : 1
+      for (let end = 1; end < text.length; end += step) {
+        const received = text.slice(0, end)
+        rerender(<Answer text={received} {...sources} inProgress />)
+        showAll(container)
+        expect(missing(said(received), container.textContent ?? ''), received).toBeUndefined()
+      }
+      rerender(<Answer text={text} {...sources} />)
+      const whole = render(<Answer text={text} {...sources} />)
+      showAll(whole.container)
+      expect(whole.container.isEqualNode(container), container.innerHTML).toBe(true)
+    },
+  )
+
+  it('les blocs finis ne sont pas refaits', () => {
+    const start = '# Titre\n\n```sql\nSELECT 1;\n```\n\n'
+    const redone = () =>
+      vi.mocked(CodeBlock).mock.calls.filter(([{ code }]) => code === 'SELECT 1;').length
+    const { rerender } = render(<Answer text={`${start}a`} inProgress />)
+    const before = redone()
+    const block = screen.getByRole('region', { name: 'Code SQL' })
+    for (const more of ['ab', 'ab **c', 'ab **c**\n\n| a |\n|---|\n| 1 |']) {
+      rerender(<Answer text={start + more} inProgress />)
+    }
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(redone()).toBe(before)
+    expect(screen.getByRole('region', { name: 'Code SQL' })).toBe(block)
+  })
+
+  it('un bloc dont le sens change avec la suite est refait', () => {
+    // The same text, but it is no longer the end of the answer.
+    const { container, rerender } = render(<Answer text="**a*" inProgress />)
+    expect(container.querySelector('em')).toBeNull()
+    rerender(<Answer text={'**a*\n\nb'} inProgress />)
+    expect(container.querySelector('em')).toHaveTextContent('a')
   })
 })
 
