@@ -500,7 +500,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Agents en configuration, partage, accès partiel, audit | D12 | 009 | **fait (009)** |
 | Quotas par personne et par organisation | D3, D12, D15 | 013 | **fait (013)** : revue approuvée le 2026-12-24 ; facture réelle des fournisseurs non comparée |
 | Workflows créés par chacun : suite de 2 à 6 étapes choisies parmi des blocs, avec coût maximal affiché avant le lancement ([ADR-0013](adr/0013-workflows-assembles-par-blocs.md)) | D12 | 018 | **fait (018)** |
-| Partage et gestion des workflows (portées, administrateurs, départ du propriétaire) | D12 | 020 | **codé (020)** : revue à faire |
+| Partage et gestion des workflows (portées, administrateurs, départ du propriétaire) | D12 | 020 | **fait (020)** |
 | Modèles de workflows prêts à copier | D12 | 019 | à faire, juste après la 020 |
 | Réponses bien affichées : mise en forme, liens, code, tableaux, formules, bouton « Arrêter » | D13 | 025 | à faire, juste après la 019 |
 | Réponses en blocs typés, sources plus riches, état des étapes | D9, D13 | 026 | à faire, juste après la 025 |
