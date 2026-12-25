@@ -333,6 +333,11 @@ Aucune. Un texte à valider rouvert refait ses blocs.
 | `api/test_rag_agent.py:1119`, `api/test_analyst_plan.py:200` | `final` comparé en entier : `"blocks": []` en plus |
 | `lib/api.test.ts`, `lib/sse.test.ts`, `chat/useChat.test.tsx`, `ConversationLayout.test.tsx`, `answer/keyboard.test.tsx`, `test/analysis.ts`, `test/workflowRun.ts` | `blocks: []` dans les exemples |
 | `answer/readAnswer.test.ts` | `line` sur les tableaux comparés en entier |
+| `api/test_workflow_approval.py::test_waiting_run_is_shown_with_what_is_set_aside` | approbation comparée en entier : `"blocks": []` en plus |
+| `agents/test_rag_graph.py::test_dependencies_live_in_context_not_state` | liste des champs de `RagContext` : `as_table` en plus |
+| `test_configured_agent_schemas.py::test_run_request_accepts_a_model_and_a_conversation` | demande comparée en entier : `"as_table": False` en plus |
+
+Les trois dernières lignes manquaient ; ajoutées pendant l'implémentation, avec l'accord de l'utilisateur (2026-12-25).
 
 Toute autre différence est un défaut.
 
