@@ -259,6 +259,14 @@ T005 passe après T004 si un seul agent travaille sur le serveur : `lib/api.ts` 
 - **Limite** : ce repère est tenu par le navigateur. Vérifié dans Chrome seulement ; Safari n'a pas été essayé.
 - **Reste** : la mesure de la pire réponse de formules, PC au repos, et le `check.ps1` complet.
 
+### T023 — La pire réponse de formules, dans Chrome (2026-12-25)
+
+- **Mesure** : 21 textes piégés, de 20 000 signes au plus, trois essais chacun, médiane, PC peu chargé (14 %), de l'affichage à l'image suivante.
+- **Avant** : 1,6 s pour `x'` répété, 1,1 s pour `x''`, 1,0 s pour des lignes `a'\\`. Au-delà de la seconde fixée par le plan.
+- **Corrigé** (`hostile.ts`) : une prime, un exposant ou un indice compte pour 3 signes au lieu de 1. Les lignes `\\` seules prennent 0,6 s : elles ne sont pas comptées, contrairement à ce que le plan prévoyait.
+- **Après** : 0,9 s au pire (une simple suite `x+x+…`), 0,9 s pour `x'`. Test de `mask.test.ts` « au-delà d'un total par réponse… » complété, vu rouge puis vert ; 504 tests verts dans `answer/`.
+- **Limite** : mesure faite avec le serveur de développement de Vite, sur ce PC. Un téléphone lent prendra plus de temps.
+
 ### T006 — Rien ne trahit un document Drive exclu (2026-12-25)
 
 - **Fait après la fusion de la 006** dans `main`, puis de `main` dans cette branche. Aucune fuite trouvée.
