@@ -126,3 +126,17 @@ T009 vérifie en plus tous les critères.
 - Vrai serveur, base jetable, faux modèle. Quatre passes, sans faute : 138 vérifications à 1440 px et 122 à 360 px à la souris ; 121 et 122 au clavier. Les cinq exemples ont été créés, et chacun lancé jusqu'au résultat dans l'une des passes.
 - Captures relues en clair et en sombre. Contraste non mesuré ; lecteur d'écran non essayé.
 - **Reste** : `check.ps1` complet, après T007.
+
+### T007, premier essai (2026-12-25), interrompu
+
+Accord de l'utilisateur reçu ce jour pour cinq lancements, 8,14 $ au plus. Base jetable, Gemini 3.8 Flash. Dépense comptée : **0,077 $**.
+
+| Exemple | Issue | Durée | Appels | Coût |
+|---|---|---|---|---|
+| Comparer des contrats | incomplet : un contrat lu sur trois | 314 s | 7 | 0,027 $ |
+| Résumer les nouveautés | `model_unavailable`, aucun texte | 252 s | 5 | 0,011 $ |
+| Préparer une réponse à un client | complet, avec deux sources | 182 s | 4 | 0,039 $ |
+| Rédiger une fiche pratique, Préparer une réunion | retenus, **jamais lancés** | | | 0 $ |
+
+- **Cause** : les appels en échec portent la catégorie `provider_error` (`GoogleAPIError`), donc une erreur du service de Google. Le journal ne garde pas le code HTTP : la cause exacte n'est pas connue.
+- **Constat sur le texte** : « Lettre au client » a rendu un titre et des listes, sans salutation ni formule de politesse, et répète au client ce que les documents ne disent pas. La consigne de l'exemple est à corriger, avec l'accord de l'utilisateur.
