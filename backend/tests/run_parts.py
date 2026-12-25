@@ -64,6 +64,7 @@ SECURITY: Final = (
     "api/test_agents_access.py",
     "api/test_analyst_logs.py",
     "api/test_analyst_rights.py",
+    "api/test_answer_blocks.py",
     "api/test_configured_agent_access.py",
     "api/test_configured_agent_guests.py",
     "api/test_configured_agent_logs.py",

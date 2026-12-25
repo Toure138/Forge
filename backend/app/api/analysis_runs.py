@@ -72,6 +72,7 @@ from app.schemas.analyses import (
 from app.schemas.spending import SpendingLimit
 from app.services import analyses, model_gateway, shown_sources
 from app.services.analyses import Analysis
+from app.services.answer_blocks import blocks_of
 from app.services.document_access import DocumentAccess
 from app.services.model_gateway import AnalysisRunUsage, RunResult
 from app.services.spending import (
@@ -503,6 +504,7 @@ class _Analysis(_Stream):
             limits=result.limits,
             incomplete=result.incomplete,
             truncated=result.truncated,
+            blocks=blocks_of(answer.answer, answer.citations, answer.outcome, result.truncated),
         )
         return sse("final", final.model_dump(mode="json"))
 

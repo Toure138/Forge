@@ -50,20 +50,20 @@
 
 ## Phase 2 — Les sorties du serveur
 
-- [ ] **T008** `backend` — L'agent Documents et les agents configurés, réponse directe et flux.
+- [x] **T008** `backend` — L'agent Documents et les agents configurés, réponse directe et flux.
   - **Tests** — `api/test_answer_blocks.py::test_every_answer_on_documents_has_its_blocks` pour ces sorties ; `::test_assistant_has_none`.
   - **Fichiers** — `api/routes/agents.py`, le test ; `tests/run_parts.py` (`SECURITY`).
   - **Dépend de T007. FR-4. AC-1.**
-- [ ] **T009** `backend` — L'Analyste et les workflows, texte à valider rouvert compris.
+- [x] **T009** `backend` — L'Analyste et les workflows, texte à valider rouvert compris.
   - **Tests** — `api/test_answer_blocks.py` : le même test pour ces sorties ; `::test_reopened_text_makes_its_blocks_again` ; `::test_reopened_text_out_of_reach_shows_nothing`.
   - **Fichiers** — `api/analysis_runs.py`, `api/workflow_streams.py`.
   - **Dépend de T008. FR-4, FR-20, FR-30. AC-1, AC-13, AC-19.**
-- [ ] **T010** `backend` — Rien ne fuit : Drive, Invité, journaux, base.
+- [x] **T010** `backend` — Rien ne fuit : Drive, Invité, journaux, base.
   - **Tests** — `api/test_drive_intersection.py::test_excluded_document_leaves_no_trace`, étendu comme le dit le plan (« Base du test AC-17 ») ; avec le bouton : ajouté en T013. `api/test_answer_blocks.py::test_lost_source_reads_as_a_forgotten_one` ; `::test_guest_gets_the_same_blocks_without_any_name` ; `::test_blocks_are_neither_stored_nor_logged`.
   - **Fichiers** — ces deux tests seulement. Si l'un échoue, c'est une fuite : s'arrêter et prévenir.
   - **Garde** — dans `services/answer_blocks.py` et son appel, nombres cherchés dans tous les passages donnés au modèle, au lieu des passages cités.
   - **Dépend de T009. FR-27 à FR-30. AC-17, AC-18, AC-19.**
-- [ ] **T011** `backend` — Un faux bloc ne crée rien.
+- [x] **T011** `backend` — Un faux bloc ne crée rien.
   - **Test** — `api/test_answer_blocks.py::test_false_block_creates_nothing` (réponse, document, question, instruction ; dans un texte et dans un code).
   - **Fichiers** — ce test. Aucun code attendu.
   - **Dépend de T010. FR-3. AC-16.**
@@ -193,6 +193,19 @@
 - **Champ `days`** : chaque date a `row`, `text` et `day` (`2024-01-01`). Des mois sans année sont placés en 2001 : seules les distances comptent.
 - **Attentes changées** : `"blocks": []` dans `test_rag_agent.py`, `test_analyst_plan.py` et les exemples de l'interface. Dans `sse.test.ts`, le test « a malformed event is ignored whole » disait chaque champ de `final` obligatoire : il met `blocks` à part. L'exemple de `answer/keyboard.test.tsx` n'est pas changé : un champ absent est accepté.
 - **Limites** : un mot inconnu du passage compte comme une unité absente, comme prévu : « 12 litres » justifie « 12 kg ». « Lot 12 200 € » se lit 12 200.
+
+### T008 à T011 — Les sorties du serveur (2026-12-25)
+
+- **Tests** : rouges d'abord (16 échecs, blocs vides), puis 24 verts dans `api/test_answer_blocks.py`. Ses sept sorties : `rag` direct et en flux, agent configuré, Analyste, workflow, texte à valider dans le flux et rouvert. Un agent configuré n'a qu'un flux, aucune réponse directe.
+- **Test en plus** : `test_cut_answer_has_no_chart_for_its_last_table`, pour chaque sortie (AC-13).
+- **Drive** : `test_excluded_document_leaves_no_trace` étendu, aucune attente retirée. En plus : une seule demande à Google par question.
+- **Garde de T010, vue rouge** : nombres cherchés dans tous les passages donnés, 8 échecs, dont la source perdue et les numéros de source. Fichiers rétablis, mêmes empreintes (`58525428f83dc271`, `3508d783d6631397`). Le test Drive reste vert sous cette garde : le document exclu n'arrive jamais jusqu'aux passages donnés.
+- **T011** : aucun code, comme prévu.
+
+### T012 — En cours, arrêtée sur un point du plan (2026-12-25)
+
+- **Fait** : `TABLE_RULE` et `build_messages(…, as_table)`, avec les deux tests de `test_rag_prompt.py`. Empreintes existantes inchangées.
+- **À décider** : trois attentes à changer ne sont pas dans le tableau du plan. `api/test_workflow_approval.py::test_waiting_run_is_shown_with_what_is_set_aside` compare l'approbation en entier : rouge depuis T001 (`"blocks": []` en plus), non vu en phase 1. `agents/test_rag_graph.py::test_dependencies_live_in_context_not_state` liste les champs de `RagContext` ; `test_configured_agent_schemas.py::test_run_request_accepts_a_model_and_a_conversation` compare `ConfiguredRunRequest` en entier. Le champ `as_table`, voulu par P7, les casse forcément.
 
 ### T014 à T019 — Lire, comparer, dessiner, changer de vue (2026-12-25)
 
