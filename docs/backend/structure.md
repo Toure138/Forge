@@ -35,6 +35,7 @@ app/
 │                          organization_transaction : transaction courte hors requête, pour le journal d'usage)
 ├── services/              organizations, memberships (invariant « au moins un Propriétaire », FOR UPDATE ; départ et passage
 │                          Invité → knowledge_bases.revoke_all_memberships), invitations, audit,
+│                          shown_sources (seul lieu qui donne le nom de la base d'une source ; spec 026),
 │                          conversations (find / create avec model_id et bases, history, append_exchange, open_citation,
 │                          checkpoint_key), model_gateway (read_rules, update_rules, usable_models, decide (…, confidential),
 │                          not_permitted_for_confidential, record_run, RagRunUsage),
@@ -84,7 +85,8 @@ app/
 │                          analyses (approve, refuse, stop ; spec 012), spending (ma dépense, vue d'ensemble, limites ; spec 013),
 │                          workflows (gestion, partage, administration, modèles, lancement), workflow_runs (validation, arrêt, sources ; spec 018)
 └── schemas/               modèles Pydantic = contrat API (miroir : frontend/src/lib/api.ts) ; models.py : catalogue, règles, ModelRef ;
-                           knowledge_bases.py, documents.py, search.py (Citation, CitationView), agents.py (RagResult, RagFinal),
+                           knowledge_bases.py, documents.py, search.py (CitedSource envoyée,
+                           Citation avec son passage, CitationView), agents.py (RagResult, RagFinal),
                            analyses.py (AnalysisPlan, AnalysisProgress, AnalysisFinal, ApproveRequest),
                            spending.py (MySpending, SpendingOverview, SpendingLimits, SpendingRefusal),
                            workflows.py (WorkflowInput et ses blocs, LaunchPreview, WorkflowRun, WorkflowFinal, règles d'enchaînement)
