@@ -6,8 +6,8 @@ Les règles essentielles sont dans `CLAUDE.md`, à la racine.
 
 ```powershell
 .\scripts\dev.ps1                 # base Docker + rôles + migrations + 4 fenêtres : backend :8000, frontend :5173, service d'embeddings, worker
-.\scripts\check.ps1               # TOUTES les vérifications (exige Docker ; avant la revue et avant chaque fusion dans main)
-.\scripts\check.ps1 -Phase -Tests api/test_x.py,services   # fin de phase : tests de sécurité + ceux nommés (sous backend/tests), et tout le frontend
+.\scripts\check.ps1               # TOUTES les vérifications (exige Docker ; une fois, à la fin de la spec)
+.\scripts\check.ps1 -Phase -Tests api/test_x.py,services   # à la demande : tests de sécurité + ceux nommés (sous backend/tests), et tout le frontend
 .\scripts\check.ps1 -OneByOne    # les mêmes, tests backend l'un après l'autre : plus lent, moins de mémoire
 .\scripts\db-reset.ps1            # détruit et recrée la base locale (confirmation)
 docker compose up -d db           # base Postgres seule

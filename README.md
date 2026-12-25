@@ -265,7 +265,7 @@ Les tests contre les vrais fournisseurs sont **payants** : `$env:RUN_LIVE=1; uv 
 ```powershell
 .\scripts\check.ps1                # TOUTES les vérifications (démarre la base, rejoue le script des rôles, puis ruff, mypy, pytest, oxlint, tsc, vitest)
 .\scripts\check.ps1 -OneByOne      # les mêmes, tests backend l'un après l'autre : plus lent, moins de mémoire
-.\scripts\check.ps1 -Phase -Tests api/test_x.py,services   # fin de phase : sécurité + partie modifiée ; ne suffit pas avant une fusion
+.\scripts\check.ps1 -Phase -Tests api/test_x.py,services   # à la demande : sécurité + partie modifiée ; ne suffit pas avant une fusion
 .\scripts\dev.ps1 -DbOnly          # base + rôles + migrations seulement, sans ouvrir l'API, l'interface, le service ni le worker
 .\scripts\db-reset.ps1             # DÉTRUIT et recrée la base locale : affiche projet, volume et port,
                                    # puis demande de taper le nom du projet (forge) ; -Force pour sauter la question

@@ -21,4 +21,4 @@ Tu es un ingénieur frontend senior (React 19, TypeScript strict, Tailwind v4, V
 - Les dépendances s'ajoutent avec `pnpm add`, et chacune doit être justifiée dans le plan.
 
 ## Fin de tâche
-Dans `frontend/`, lance `pnpm lint`, `pnpm typecheck` et `pnpm test` ; tout doit être vert. Coche la case dans `tasks.md` et rapporte.
+Dans `frontend/`, lance `pnpm lint`, `pnpm typecheck` et les fichiers de tests de la tâche (`pnpm vitest run <fichiers>`) ; tout doit être vert. La suite entière tourne une seule fois, à la fin de la spec. Coche la case dans `tasks.md` et rapporte.

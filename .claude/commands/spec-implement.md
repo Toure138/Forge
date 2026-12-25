@@ -19,6 +19,6 @@ Procédure :
    - les tâches `[P]` d'une même phase peuvent être déléguées en parallèle ;
    - à son retour, vérifie que la case est cochée et que le test existe.
 3. Si un sous-agent signale un écart avec la spec ou le plan, **arrête-toi** et présente la mise à jour proposée du document.
-4. À la fin de chaque phase, lance `powershell -File scripts/check.ps1 -Phase -Tests <partie modifiée>` depuis la racine. Lance `check.ps1` complet si la phase touche au socle (CLAUDE.md, « Quand tester quoi »), et quand toutes les tâches sont cochées.
+4. Pendant la spec, seuls les fichiers de tests de chaque tâche tournent (CLAUDE.md, « Quand tester quoi »). Quand toutes les tâches sont cochées, lance une fois `powershell -File scripts/check.ps1` complet, depuis la racine.
 5. Rapporte les tâches faites, les tests ajoutés, le résultat de check.ps1, ce qui reste, et un message de commit proposé (Conventional Commit avec `[spec-NNN]`). Ne commite pas sans demande.
 6. Si toutes les tâches sont cochées et que tout est vert, passe la spec en `review` et propose `/spec-verify <NNN>`.
