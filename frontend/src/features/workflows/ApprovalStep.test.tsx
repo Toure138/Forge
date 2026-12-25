@@ -2,8 +2,8 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkflowApproval } from '../../lib/api'
-import { CITATION, NORD, SUD, controlledStream } from '../../test/analysis'
-import { FORMED, RAW, expectFormed } from '../../test/answer'
+import { CITATION, FIVE_SOURCES, NORD, SUD, controlledStream } from '../../test/analysis'
+import { FORMED, RAW, expectClosedSources, expectFormed } from '../../test/answer'
 import { type Handler, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
 import { AS_MEMBER, HOSTILE_NAME, LAUNCH_PREVIEW, WORKFLOW } from '../../test/fixtures'
 import {
@@ -191,14 +191,19 @@ describe('texte à valider (FR-16, FR-28)', () => {
     expect(within(zone()).getByRole('heading', { name: 'Faits' })).toBeInTheDocument()
     // [7] is no known source: it stays text.
     expect(zone()).toHaveTextContent('selon le bon [7].')
-    expect(screen.queryByRole('button', { name: 'Ouvrir la citation 7' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ouvrir la source 7' })).not.toBeInTheDocument()
 
-    await userEvent.click(button('Ouvrir la citation 1'))
+    await userEvent.click(button('Ouvrir la source 1'))
     expect(await screen.findByText('Le préavis est de trois mois.')).toBeInTheDocument()
     expect(callsTo(fetch, SOURCE)).toHaveLength(1)
 
     await userEvent.click(button('Approuver'))
     expect(callsTo(fetch, APPROVE_RUN).map((c) => c.body)).toEqual([{ step_index: 2 }])
+  })
+
+  it('Sources (5), liste fermée', async () => {
+    await open({ ...TEXT_APPROVAL, citations: FIVE_SOURCES })
+    expectClosedSources(zone())
   })
 
   it('même affichage ; message et passage en texte brut (spec 025, AC-1)', async () => {
@@ -207,7 +212,7 @@ describe('texte à valider (FR-16, FR-28)', () => {
       { [SOURCE]: json({ status: 'available', citation: { ...CITATION, text: RAW } }) },
     )
     expectFormed(zone())
-    await userEvent.click(button('Ouvrir la citation 1'))
+    await userEvent.click(button('Ouvrir la source 1'))
     await waitFor(() => expect(within(zone()).getAllByText(RAW)).toHaveLength(2))
   })
 

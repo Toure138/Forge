@@ -15,6 +15,7 @@ import {
   messageFor,
   partialAccessMessage,
 } from './errors'
+import * as messages from './errors'
 
 // Every code of the plan (« Contrat API »), plus the client codes of lib/api.ts.
 const BACKEND_CODES = [
@@ -686,4 +687,16 @@ describe('workflows (spec 018)', () => {
     expect(messageFor('person_not_eligible')).toMatch(/cet agent/)
     expect(messageFor('share_not_found')).toMatch(/Cet agent/)
   })
+})
+
+// Spec 026 (FR-20): a cited passage is a « source ».
+it('aucun message ne dit citation', () => {
+  const codes = [...BACKEND_CODES, ...CLIENT_CODES, ...MODEL_CODES, ...KB_CODES, ...DRIVE_CODES, ...AGENT_CODES]
+  const texts = Object.values(messages).flatMap((value) =>
+    typeof value === 'string' ? value : typeof value === 'object' ? Object.values(value) : [],
+  )
+  for (const text of [...codes.map((code) => messageFor(code)), ...texts]) {
+    expect(text).not.toMatch(/citation/i)
+  }
+  expect(messageFor('citation_not_found')).toBe('Cette source est introuvable.')
 })

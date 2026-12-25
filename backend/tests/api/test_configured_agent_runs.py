@@ -497,7 +497,8 @@ def test_owner_without_the_base_does_not_stop_others(acme: World) -> None:
     answers.append(ask(alice, agent, thread_id=thread_id))
 
     for answer in answers:
-        assert events_of(answer)["final"]["citations"][0]["text"] == PASSAGE
+        (citation,) = events_of(answer)["final"]["citations"]
+        assert citation["document_id"] == str(contrat.id)
 
 
 # --- T015: adverse cases, and the built-in agent unchanged ---

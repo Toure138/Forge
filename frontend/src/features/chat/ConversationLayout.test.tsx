@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setCsrfToken } from '../../lib/api'
 import { CITATION, MESSAGE, PLAN, THREAD, controlledStream, ev } from '../../test/analysis'
-import { type Handler, callsTo, mockFetch } from '../../test/fetch'
+import { type Handler, callsTo, mockFetch, sse } from '../../test/fetch'
 import { Answer } from '../answer/Answer'
 import { ConversationLayout } from './ConversationLayout'
 import { useChat } from './useChat'
@@ -226,7 +226,93 @@ describe('annonces (AC-19)', () => {
   })
 })
 
+describe('étapes (spec 026)', () => {
+  const step = (name: string, status?: string, more = {}) => ev('step', { name, status, ...more })
+  const list = () => screen.queryByRole('list', { name: 'Étapes' })
+
+  it.each<[Agent, string]>([
+    ['assistant', token('Trois mois.') + DONE],
+    ['rag', FINAL + DONE],
+  ])('%s, sans étapes : rien de vide', async (agent, events) => {
+    open(agent, sse(metadata + events))
+    await userEvent.type(field(), 'Un{Enter}')
+    await screen.findByText(/Trois mois/)
+    expect(list()).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /étape/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('coupée avant le premier mot : l’outil en échec reste déplié, l’erreur est dite', async () => {
+    open('assistant', sse(metadata + ev('tool', { name: 'get_current_time', status: 'start' })))
+    await userEvent.type(field(), 'Un{Enter}')
+    await screen.findByRole('alert')
+    expect(list()).toHaveTextContent("Consultation de l'heure En échec")
+    expect(document.body).not.toHaveTextContent('get_current_time')
+    // Nothing was written: nothing is incomplete.
+    expect(screen.queryByText('Réponse incomplète.')).not.toBeInTheDocument()
+  })
+
+  it('annonce de chaque étape, sans toucher au focus', async () => {
+    const [first, second] = [controlledStream(), controlledStream()]
+    open('rag', [first.handler, second.handler])
+    await userEvent.type(field(), 'Un{Enter}')
+    const says = async (stream: typeof first, events: string, words: string) => {
+      act(() => stream.push(events))
+      await waitFor(() => expect(announced()).toBe(words))
+      expect(field()).toHaveFocus()
+    }
+    await says(first, metadata + step('contextualization'), 'Compréhension de la question, en cours')
+    await says(
+      first,
+      step('contextualization', 'skipped'),
+      'Compréhension de la question, passée',
+    )
+    await says(first, step('retrieval', 'start'), 'Recherche dans les documents, en cours')
+    await says(
+      first,
+      step('retrieval', 'end', { passages: 6, documents: 2 }),
+      'Recherche dans les documents · 6 passages trouvés dans 2 documents, terminée',
+    )
+    await says(first, step('generation'), 'Génération de la réponse, en cours')
+    // The draft that comes says nothing.
+    await says(first, token('Le début'), 'Génération de la réponse, en cours')
+    await screen.findByText('Le début')
+    expect(announced()).toBe('Génération de la réponse, en cours')
+    await says(
+      first,
+      step('verification'),
+      'Génération de la réponse, terminée. Vérification des sources, en cours',
+    )
+    act(() => {
+      first.push(FINAL + DONE)
+      first.end()
+    })
+    await waitFor(() => expect(announced()).toMatch(/Réponse terminée$/))
+    expect(screen.getByRole('button', { name: '4 étapes' })).toBeInTheDocument()
+
+    await userEvent.type(field(), 'Deux{Enter}')
+    expect(announced()).toBe('Réponse en cours')
+    await says(second, metadata + step('generation'), 'Génération de la réponse, en cours')
+    await userEvent.click(screen.getByRole('button', { name: 'Arrêter' }))
+    expect(announced()).toBe('Génération de la réponse, arrêtée. Réponse arrêtée')
+  })
+})
+
 describe('suivre la fin (FR-26, AC-15)', () => {
+  it('la réponse vérifiée garde les paragraphes du brouillon : le navigateur s’y tient', async () => {
+    const stream = controlledStream()
+    open('rag', stream.handler)
+    await userEvent.type(field(), 'Un{Enter}')
+    act(() => stream.push(metadata + token('Trois mois [1].')))
+    const read = (await screen.findByText(/Trois mois/)).closest('p')
+    act(() => {
+      stream.push(FINAL + DONE)
+      stream.end()
+    })
+    await screen.findByRole('button', { name: 'Ouvrir la source 1' })
+    expect(screen.getByText(/Trois mois/).closest('p')).toBe(read)
+  })
+
   it('remonter, puis revenir à la fin', async () => {
     const stream = controlledStream()
     open('assistant', stream.handler)

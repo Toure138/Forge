@@ -95,7 +95,7 @@ Une seule passe, de gauche à droite ; la première zone ouverte gagne. Un signe
 
 **`$…$` est une formule seulement si** : 200 caractères au plus ; pas d'espace juste à l'intérieur ; ni lettre ni chiffre collé à l'extérieur ; et le contenu a `\`, `^` ou `_`, ou est une seule lettre. « 5 $ et 10 $ », « $5 and $10 », « 5$ ou 10$ », « 5$/mois à 10$ » restent du texte. `$a+b$` aussi : c'est le prix de la prudence.
 
-**`$$…$$` est une formule seulement si** (décision de l'utilisateur du 2026-12-25, après la revue) : le premier `$$` commence sa ligne, après les signes de liste et de citation ; ou bien tout tient sur une ligne, avec `\`, `^`, `_`, `=` ou une seule lettre. Jamais si un troisième `$` suit. Sinon, « Le Zinc ($$), la Table ($$) » devient une formule, et deux lignes d'un tableau de prix fusionnent. Le prix : `$$a+b$$` dans une phrase reste du texte. **Limites connues** : des prix en début de ligne (`- $$ : Le Zinc`, puis `- $$ : La Table`) forment encore une formule, à corriger dans la 026 ; `| $$ | n = 4 | $$ |` aussi, laissé.
+**`$$…$$` est une formule seulement si** (décision de l'utilisateur du 2026-12-25, après la revue) : tout tient sur une ligne, et le premier `$$` commence sa ligne ou la formule a `\`, `^`, `_`, `=` ou une seule lettre ; ou bien elle va sur plusieurs lignes, son premier `$$` commence sa ligne, et il y est seul ou la formule a un de ces signes (précisé dans la 026, T024). Les signes de liste et de citation ne comptent pas. Jamais si un troisième `$` suit. Sinon, « Le Zinc ($$), la Table ($$) » devient une formule, et deux lignes d'un tableau de prix fusionnent. Le prix : `$$a+b$$` dans une phrase reste du texte. **Limite connue** : `| $$ | n = 4 | $$ |` forme encore une formule.
 
 **Trois protections** :
 

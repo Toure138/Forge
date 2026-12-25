@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from 'react'
-import type { Citation, WorkflowProgress, WorkflowRunStep } from '../../lib/api'
+import type { CitedSource, WorkflowProgress, WorkflowRunStep } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { readCount } from '../../lib/format'
 import { useLeaveGuard } from '../../lib/leaveGuard'
@@ -124,7 +124,7 @@ export function WorkflowRun({
 }
 
 /** The sources shown with the text that waits, or with the result. */
-function citationsOf(state: WorkflowRunState): readonly Citation[] {
+function citationsOf(state: WorkflowRunState): readonly CitedSource[] {
   if (state.status === 'waiting') return state.approval.citations
   return state.status === 'finished' ? state.final.citations : []
 }

@@ -389,3 +389,23 @@ def test_drive_link_of_what_is_not_mine(drive_world: World, fake_drive: FakeDriv
         response = eve.get(link_url(world, document))
         assert (response.status_code, response.json()) == (404, unknown.json())
     assert checks_of(fake_drive) == []
+
+
+def test_drive_link_after_a_withdrawn_share(drive_world: World, fake_drive: FakeDrive) -> None:
+    """Spec 026, FR-9, AC-8: Eve opened the file, then its owner takes the share back. Once the
+    answer of Google is no longer kept, after 5 minutes: « access removed », nothing else."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    item = world.drive.framework_contract
+    indexed = spec_files(world)
+    eve = world.client_as(world.eve, world.acme)
+    url = link_url(world, indexed.documents[item.id])
+    assert eve.get(url).json() == {"status": "available", "file_id": item.id}
+
+    fake_drive.unshare(item.id, world.eve.email)
+    world.clock.advance(minutes=5, seconds=1)
+    response = eve.get(url)
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "access_removed", "file_id": None}
+    assert item.id not in response.text and item.name not in response.text

@@ -17,7 +17,8 @@ import {
   messageFor,
   partialAccessMessage,
 } from '../../lib/errors'
-import { FORMED, RAW, RAW_TYPED, expectFormed } from '../../test/answer'
+import { FIVE_SOURCES } from '../../test/analysis'
+import { FORMED, RAW, RAW_TYPED, expectClosedSources, expectFormed } from '../../test/answer'
 import { type Handler, apiError, calls, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import {
   AGENT_JURIDIQUE,
@@ -107,7 +108,7 @@ describe('ChatPanel', () => {
     stream.end()
     expect(await screen.findByRole('button', { name: 'le guide' })).toBeInTheDocument()
     // The assistant has no source.
-    expect(screen.queryByRole('button', { name: /citation/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /source/ })).not.toBeInTheDocument()
   })
 
   it('streams the assistant answer into the conversation', async () => {
@@ -468,6 +469,7 @@ const CITATION_1: Citation = {
   document_id: 'doc-conges',
   document_name: 'Politique-conges.pdf',
   knowledge_base_id: KB_RH.id,
+  knowledge_base_name: KB_RH.name,
   address: { location_kind: 'page', page_start: 4, page_end: 4, heading_path: ['Préavis'] },
   text: 'Le préavis de départ est de trois mois.',
   drive_path: null,
@@ -550,12 +552,12 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     )
     expect(await screen.findByText(/Rien trouvé/)).toBeInTheDocument()
     const steps = screen.getByRole('list', { name: 'Étapes' })
-    expect(within(steps).getByText('Compréhension de la question…')).toBeInTheDocument()
+    expect(within(steps).getByText('Compréhension de la question')).toBeInTheDocument()
     expect(within(steps).getByText(`Recherche : ${searched}`)).toBeInTheDocument()
     expect(document.querySelector('img')).toBeNull()
 
     stream.push(ev('step', { name: 'rephrasing' }))
-    expect(await within(steps).findByText('Nouvelle formulation…')).toBeInTheDocument()
+    expect(await within(steps).findByText('Nouvelle formulation')).toBeInTheDocument()
     expect(screen.queryByText(/Rien trouvé/)).not.toBeInTheDocument()
 
     stream.push(final({ searched_question: searched }) + DONE)
@@ -563,7 +565,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(await screen.findByText(/Le préavis est de 3 mois/)).toBeInTheDocument()
   })
 
-  it('agent RAG : bases lisibles, modèle local seul et explication, citations numérotées ouvrables', async () => {
+  it('agent RAG : bases lisibles, modèle local seul et explication, sources numérotées ouvrables', async () => {
     // AC-84.
     const spy = ragBackend({
       [RAG_STREAM]: ANSWERED,
@@ -614,15 +616,16 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(screen.queryByRole('group', { name: 'Bases de la conversation' })).not.toBeInTheDocument()
 
     // Numbered citations, opened on the passage (asked to the server at each opening).
-    const citations = screen.getByRole('list', { name: 'Citations' })
-    expect(within(citations).getAllByRole('listitem')).toHaveLength(1)
-    await userEvent.click(within(citations).getByRole('button', { name: /^\[1\] Politique-conges\.pdf/ }))
-    const region = await screen.findByRole('region', { name: 'Citation 1' })
+    await userEvent.click(screen.getByRole('button', { name: 'Sources (1)' }))
+    const list = screen.getByRole('region', { name: 'Sources (1)' })
+    expect(within(list).getByText('Politique-conges.pdf')).toBeInTheDocument()
+    await userEvent.click(within(list).getByRole('button', { name: 'Source 1 Préavis › page 4' }))
+    const region = await screen.findByRole('region', { name: 'Source 1' })
     expect(
       await within(region).findByText('Passage relu : le préavis de départ est de trois mois.'),
     ).toBeInTheDocument()
     expect(within(region).getByText('Préavis › page 4')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Ouvrir la citation 1' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Ouvrir la source 1' }))
     await vi.waitFor(() => expect(callsTo(spy, citationRoute(1))).toHaveLength(2))
     expect(callsTo(spy, citationRoute(1))[0].headers.get('X-Organization-Id')).toBe(ORG)
   })
@@ -678,8 +681,28 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
       "Je n'ai pas trouvé de source vérifiable pour répondre à cette question.",
     ).toBe(OUTCOME_MESSAGES.no_source)
     expect(screen.queryByText(/12 millions/)).not.toBeInTheDocument()
-    expect(screen.queryByRole('list', { name: 'Citations' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Sources/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('Sources (5), liste fermée ; aucun bouton avec l’assistant', async () => {
+    ragBackend({
+      [RAG_STREAM]: sse(ragMetadata + STEPS + final({ citations: FIVE_SOURCES }) + DONE),
+      [STREAM]: answer('Trois mois [1].'),
+    })
+    render(<ChatPanel orgId={ORG} permissions={ALICE} />)
+    await screen.findByLabelText('Message')
+    await send('Quel préavis ?')
+    await screen.findByRole('button', { name: 'Copier la réponse' })
+    expect(screen.queryByRole('button', { name: /source/i })).not.toBeInTheDocument()
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Agent' }), 'rag')
+    await screen.findByRole('group', { name: 'Bases de la conversation' })
+    await chooseBase('RH')
+    await screen.findByText('Qwen3 1.7B (local)')
+    await send('Quel préavis ?')
+    await screen.findByText(/Le préavis est de 3 mois/)
+    expectClosedSources(document.body)
   })
 
   it('même affichage ; question, passage et nom en texte brut (spec 025, AC-1)', async () => {
@@ -695,11 +718,11 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     await screen.findByText('Qwen3 1.7B (local)')
     await send(RAW_TYPED)
 
-    const marker = await screen.findByRole('button', { name: 'Ouvrir la citation 1' })
+    const marker = await screen.findByRole('button', { name: 'Ouvrir la source 1' })
     expectFormed(document.body)
     expect(screen.getByRole('heading', { name: RAW })).toBeInTheDocument()
     await userEvent.click(marker)
-    const passage = await screen.findByRole('region', { name: 'Citation 1' })
+    const passage = await screen.findByRole('region', { name: 'Source 1' })
     // The name of the document, then the passage.
     expect(await within(passage).findAllByText(RAW)).toHaveLength(2)
   })
@@ -723,13 +746,13 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     // Told apart by its colour, until it is verified.
     expect(draft.closest('.text-muted')).not.toBeNull()
     expect(screen.getByText('Trois').tagName).toBe('STRONG')
-    for (const name of [/guide/, /citation/, /Copier/, /Exporter/]) {
+    for (const name of [/guide/, /source/, /Copier/, /Exporter/]) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
 
     stream.push(VERIFICATION + final() + DONE)
     stream.end()
-    expect(await screen.findByRole('button', { name: 'Ouvrir la citation 1' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Ouvrir la source 1' })).toBeInTheDocument()
     expect(draft).not.toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
@@ -789,13 +812,13 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
 
     await send('Quel préavis ?')
 
-    const steps = await screen.findByRole('list', { name: 'Étapes' })
     await screen.findByText(/Le préavis est de 3 mois/)
+    await userEvent.click(screen.getByRole('button', { name: '3 étapes' }))
+    const steps = screen.getByRole('list', { name: 'Étapes' })
     expect(within(steps).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      'Recherche dans les documents…',
-      '6 passages trouvés dans 2 documents',
-      'Génération de la réponse…',
-      'Vérification des citations…',
+      'Recherche dans les documents · 6 passages trouvés dans 2 documents Terminée',
+      'Génération de la réponse Terminée',
+      'Vérification des sources Terminée',
     ])
   })
 
@@ -847,7 +870,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
 
     expect(await screen.findByText(OUTCOME_MESSAGES[outcome])).toBeInTheDocument()
     expect(screen.queryByText('Sans source.')).not.toBeInTheDocument()
-    expect(screen.queryByRole('list', { name: 'Citations' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Sources/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
@@ -868,11 +891,12 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     await send('Une question')
 
     await screen.findByText(OUTCOME_MESSAGES.no_documents)
+    await userEvent.click(screen.getByRole('button', { name: '1 étape' }))
     expect(
       within(screen.getByRole('list', { name: 'Étapes' }))
         .getAllByRole('listitem')
         .map((li) => li.textContent),
-    ).toEqual(['Recherche dans les documents…', 'Aucun passage trouvé'])
+    ).toEqual(['Recherche dans les documents · aucun passage trouvé Terminée'])
   })
 
   it("avertissement d'accès partiel", async () => {
@@ -948,7 +972,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(screen.queryByText(/trois mois/)).not.toBeInTheDocument()
     expect(screen.queryByText(/a1b2c3d4/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Vérifié/)).not.toBeInTheDocument()
-    expect(screen.queryByRole('list', { name: 'Citations' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Sources/ })).not.toBeInTheDocument()
   })
 
   it('erreur pendant le flux : son message, jamais le brouillon', async () => {
@@ -1070,17 +1094,17 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     await chooseBase('RH')
     await screen.findByText('Qwen3 1.7B (local)')
     await send('Quel préavis ?')
-    return screen.findByRole('button', { name: 'Ouvrir la citation 1' })
+    return screen.findByRole('button', { name: 'Ouvrir la source 1' })
   }
 
-  it('activer [n] place le focus sur la citation ouverte', async () => {
+  it('activer [n] place le focus sur la source ouverte', async () => {
     // T085: the citation opens under the answer, the focus goes to its title.
     const marker = await answered()
 
     await userEvent.click(marker)
 
-    const region = await screen.findByRole('region', { name: 'Citation 1' })
-    const title = within(region).getByText('Citation 1')
+    const region = await screen.findByRole('region', { name: 'Source 1' })
+    const title = within(region).getByText('Source 1')
     expect(title).toHaveFocus()
     expect(title).toHaveAttribute('tabindex', '-1')
     // Still there once the passage is read.
@@ -1090,36 +1114,37 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     // With the keyboard too, and again on the same citation.
     marker.focus()
     await userEvent.keyboard('{Enter}')
-    expect(within(await screen.findByRole('region', { name: 'Citation 1' })).getByText('Citation 1')).toHaveFocus()
+    expect(within(await screen.findByRole('region', { name: 'Source 1' })).getByText('Source 1')).toHaveFocus()
   })
 
-  it('fermer la citation rend le focus au marqueur', async () => {
+  it('fermer la source rend le focus au marqueur', async () => {
     const marker = await answered()
-    const region = () => screen.findByRole('region', { name: 'Citation 1' })
+    const region = () => screen.findByRole('region', { name: 'Source 1' })
 
     // Escape, from inside the citation.
     marker.focus()
     await userEvent.keyboard('{Enter}')
     await within(await region()).findByText(CITATION_1.text)
     await userEvent.keyboard('{Escape}')
-    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Source 1' })).not.toBeInTheDocument()
     expect(marker).toHaveFocus()
 
     // Its « Fermer » button.
     await userEvent.keyboard('{Enter}')
-    await userEvent.click(within(await region()).getByRole('button', { name: 'Fermer la citation 1' }))
-    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    await userEvent.click(within(await region()).getByRole('button', { name: 'Fermer la source 1' }))
+    expect(screen.queryByRole('region', { name: 'Source 1' })).not.toBeInTheDocument()
     expect(marker).toHaveFocus()
 
-    // Its button in the list of citations.
+    // From the list too.
     await userEvent.click(marker)
     await region()
-    await userEvent.click(screen.getByRole('button', { name: /^\[1\] Politique-conges\.pdf/ }))
-    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Toutes les sources' }))
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('region', { name: /^Source/ })).not.toBeInTheDocument()
     expect(marker).toHaveFocus()
   })
 
-  it('la place du passage n’existe que pendant qu’une citation est ouverte (spec 025, FR-33)', async () => {
+  it('la place du passage n’existe que pendant qu’une source est ouverte (spec 025, FR-33)', async () => {
     const marker = await answered()
     // `ChatFrame` makes room for `data-source`: without any, the answer has the whole width.
     const place = () => document.querySelector('[data-source]')
@@ -1127,16 +1152,16 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(screen.queryByText(/passage cité/)).not.toBeInTheDocument()
 
     await userEvent.click(marker)
-    expect(place()).toBe(await screen.findByRole('region', { name: 'Citation 1' }))
+    expect(place()).toContainElement(await screen.findByRole('region', { name: 'Source 1' }))
     expect(place()?.closest('.isolate')).toHaveClass('split:has-data-source:[--source:51%]')
 
-    await userEvent.click(screen.getByRole('button', { name: 'Fermer la citation 1' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fermer la source 1' }))
     expect(place()).toBeNull()
   })
 })
 
-describe('ChatPanel — une seule citation ouverte (spec 009)', () => {
-  it("ouvrir une citation ferme celle d'une autre réponse, le focus revient au bon marqueur", async () => {
+describe('ChatPanel — une seule source ouverte (spec 009)', () => {
+  it("ouvrir une source ferme celle d'une autre réponse, le focus revient au bon marqueur", async () => {
     // On a large screen, both would lie at the same place, the hidden one still in the tab order.
     const second = '1c9d2f5e-3c1a-4d7e-9f00-1a2b3c4d5e70'
     const of = (id: string) => sse(ragMetadata + STEPS + final({ message_id: id }) + DONE)
@@ -1152,13 +1177,13 @@ describe('ChatPanel — une seule citation ouverte (spec 009)', () => {
     await chooseBase('RH')
     await screen.findByText('Qwen3 1.7B (local)')
     await send('Quel préavis ?')
-    await screen.findByRole('button', { name: 'Ouvrir la citation 1' })
+    await screen.findByRole('button', { name: 'Ouvrir la source 1' })
     await send('Et pour un cadre ?')
     await vi.waitFor(() =>
-      expect(screen.getAllByRole('button', { name: 'Ouvrir la citation 1' })).toHaveLength(2),
+      expect(screen.getAllByRole('button', { name: 'Ouvrir la source 1' })).toHaveLength(2),
     )
-    const [first, last] = screen.getAllByRole('button', { name: 'Ouvrir la citation 1' })
-    const opened = () => screen.getAllByRole('region', { name: 'Citation 1' })
+    const [first, last] = screen.getAllByRole('button', { name: 'Ouvrir la source 1' })
+    const opened = () => screen.getAllByRole('region', { name: 'Source 1' })
 
     await userEvent.click(first)
     await screen.findByText(CITATION_1.text)
@@ -1167,12 +1192,11 @@ describe('ChatPanel — une seule citation ouverte (spec 009)', () => {
     expect(await screen.findByText('Passage de la seconde réponse.')).toBeInTheDocument()
     expect(opened()).toHaveLength(1)
     expect(screen.queryByText(CITATION_1.text)).not.toBeInTheDocument()
-    expect(within(opened()[0]).getByText('Citation 1')).toHaveFocus()
-    const buttons = screen.getAllByRole('button', { name: /^\[1\] Politique-conges\.pdf/ })
-    expect(buttons.map((b) => b.getAttribute('aria-expanded'))).toEqual(['false', 'true'])
+    expect(within(opened()[0]).getByText('Source 1')).toHaveFocus()
+    expect(document.querySelectorAll('[data-source]')).toHaveLength(1)
 
     await userEvent.keyboard('{Escape}')
-    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Source 1' })).not.toBeInTheDocument()
     expect(last).toHaveFocus()
 
     // From the first answer again: asked again, alone, and closed back to its own marker.
@@ -1252,7 +1276,8 @@ describe('ChatPanel — documents Drive (spec 006)', () => {
     for (const before of ['', leaky]) {
       await ask(stream(before, { excluded: 3 }))
       await screen.findByText(/Le préavis est de 3 mois/)
-      await vi.waitFor(() => expect(screen.getByText('Vérification des citations…')).toBeVisible())
+      await userEvent.click(screen.getByRole('button', { name: '3 étapes' }))
+      expect(screen.getByText('Vérification des sources')).toBeVisible()
       screens.push(document.body.textContent)
       cleanup()
       vi.restoreAllMocks()
@@ -1298,7 +1323,7 @@ describe('ChatPanel — Invité (spec 009)', () => {
     expect(await screen.findByText(DRIVE_NOTICE_MESSAGES.drive_not_permitted)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Ouvrir Mon Drive' })).not.toBeInTheDocument()
     // The passage cited, without its original.
-    await userEvent.click(await screen.findByRole('button', { name: 'Ouvrir la citation 1' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ouvrir la source 1' }))
     expect(await screen.findByText(CITATION_1.text)).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: "Télécharger l'original" }),

@@ -1,7 +1,10 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MESSAGE, SOURCE, THREAD } from '../../test/analysis'
 import { mockFetch } from '../../test/fetch'
+import { Sources } from '../chat/Sources'
+import { useCitationViewer } from '../chat/useCitationViewer'
 import { Answer } from './Answer'
 
 afterEach(() => vi.restoreAllMocks())
@@ -15,7 +18,7 @@ function show(text: string, openNumber?: number) {
   return { container, onCite, unmount }
 }
 
-const NAME = /^Ouvrir la citation/
+const NAME = /^Ouvrir la source/
 const markers = () =>
   screen.queryAllByRole('button', { name: NAME }).map((button) => button.textContent)
 
@@ -36,8 +39,8 @@ describe('numéros de source', () => {
   ])('un numéro vérifié dans chaque endroit : %s', async (_place, text, parent) => {
     const { onCite } = show(text)
 
-    const marker = screen.getByRole('button', { name: 'Ouvrir la citation 1' })
-    expect(marker.parentElement?.tagName).toBe(parent)
+    const marker = screen.getByRole('button', { name: 'Ouvrir la source 1' })
+    expect(marker.closest('p, strong, h4, td, th')?.tagName).toBe(parent)
     // The brackets stay, for whoever copies the text.
     expect(marker).toHaveTextContent('[1]')
     await userEvent.click(marker)
@@ -116,6 +119,22 @@ describe('numéros de source', () => {
     expect(spy).not.toHaveBeenCalled()
   })
 
+  it('une note de bas de page reste du texte', async () => {
+    // Spec 026, AC-16.
+    const { container } = render(
+      <WithSources text={'Trois mois [1], sauf accord[^1].\n\n[^1]: Un accord **écrit**.'} />,
+    )
+    expect(markers()).toEqual(['[1]'])
+    expect([...container.querySelectorAll('p')].map((p) => p.textContent)).toEqual([
+      'Trois mois [1], sauf accord[^1].',
+      '[^1]: Un accord écrit.',
+    ])
+    expect(screen.getByText('écrit').tagName).toBe('STRONG')
+    await userEvent.click(screen.getByRole('button', { name: 'Sources (1)' }))
+    const list = screen.getByRole('region', { name: 'Sources (1)' })
+    expect(within(list).getAllByRole('button', { name: /^Source \d/ })).toHaveLength(1)
+  })
+
   it.each([
     ['la dernière phrase seulement', 'Un début. Le préavis est de trois mois [1]. La suite.', 'Le préavis est de trois mois'],
     ['une mise en forme traversée', 'Un **début. Le préavis** est `de` *trois* mois [1]', 'Le préavis est de trois mois'],
@@ -133,3 +152,16 @@ describe('numéros de source', () => {
     expect(underlined(show(text).container)).toBe('')
   })
 })
+
+/** An answer whose only verified source is 1, with its list. */
+function WithSources({ text }: { text: string }) {
+  const viewer = useCitationViewer('org-acme', THREAD, MESSAGE, ONLY_SOURCE)
+  return (
+    <>
+      <Answer text={text} citationNumbers={[1]} onCite={(n) => viewer.open(n)} />
+      <Sources orgId="org-acme" sources={ONLY_SOURCE} viewer={viewer} canDownload />
+    </>
+  )
+}
+
+const ONLY_SOURCE = [SOURCE]

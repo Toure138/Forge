@@ -18,7 +18,8 @@ const ICONS = {
   download: [16, 'M8 2v8M4.5 7L8 10.5 11.5 7M3 14h10'],
   check: [16, 'M3 8.5l3.2 3.2L13 4.5'],
   running: [16, 'M8 2a6 6 0 106 6'],
-  tool: [16, 'M10.5 2.5a3.5 3.5 0 00-3.3 4.7L2.5 11.9l1.6 1.6 4.7-4.7a3.5 3.5 0 004.5-4.5l-2 2-1.8-.4-.4-1.8 2-2a3.5 3.5 0 00-.6 0z'],
+  skipped: [16, 'M3 4l4.5 4L3 12M8.5 4L13 8l-4.5 4'],
+  stopped: [16, 'M4 4h8v8H4z'],
 } as const
 
 export type IconName = keyof typeof ICONS

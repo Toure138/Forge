@@ -130,7 +130,7 @@ Acteurs : Propriétaire, Admin, Membre et Invité (001), chacun avec les agents 
 
 ### Voir ou fermer un passage cité
 
-- **FR-33** (ajoutée le 25 décembre 2026, demande de l'utilisateur) : Sur un grand écran, la place du passage cité NE DOIT exister que pendant qu'une source est ouverte. Sinon, la réponse a toute la largeur. Un clic sur un numéro, ou sur une ligne de la liste des sources, ouvre le passage ; « Fermer » ou Échap le ferme. Même règle dans la Discussion et les workflows. Sur téléphone, rien ne change.
+- **FR-33** (ajoutée le 25 décembre 2026, demande de l'utilisateur) : Sur un grand écran, la place du passage cité NE DOIT exister que pendant qu'une source est ouverte. Sinon, la réponse a toute la largeur. Un clic sur un numéro, ou sur une ligne de la liste des sources, ouvre le passage ; « Fermer » ou Échap le ferme. Même règle dans la Discussion et les workflows. Sur téléphone, rien ne change. *Remplacé par la [spec 026](../026-sources-et-etapes/spec.md), FR-1 à FR-3 : la liste s'ouvre par le bouton « Sources », dans la même place que le passage.*
 
 ### Page de démonstration
 

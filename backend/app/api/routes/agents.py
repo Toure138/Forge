@@ -52,7 +52,8 @@ POST /agents/{name}/stream  -> Server-Sent Events:
     event: metadata  data: {"thread_id": ..., "model": {"id", "display_name", "provider"}}
     event: token     data: {"text": ...}   (the whole answer at once for a model that does
                                            not stream)
-    event: tool      data: {"name": ..., "status": "start"|"end"}
+    event: tool      data: {"name": ..., "status": "start"|"end"|"skipped"}   (skipped: the tool
+                           answered with an error, which is not told, and the answer goes on)
     event: notice    data: {"code": "spending_limit_reached", "spending": …}: stopped between two
                            calls, what is shown stays; {"code": "answer_truncated"}: its maximum
                            length stopped the answer (spec 013; `RunResponse.incomplete`)
@@ -66,6 +67,8 @@ POST /agents/{name}/stream  -> Server-Sent Events:
     event: step      data: {"name": "generation"}     (only when passages were found)
     event: token     data: {"text": ...}              (the model's raw text, node `generate` only)
     event: step      data: {"name": "verification"}
+    event: step      data: {"name": ..., "status": "skipped"}: the step at work, one that the
+                           answer does without, came to nothing; never why (spec 026, FR-10)
     event: final     data: {"text", "outcome", "citations", "message_id"}: the VERIFIED answer,
                            which replaces the streamed text (FR-45, AC-60)
     event: error     (as above; no `final` then)
@@ -188,7 +191,7 @@ from app.schemas.agents import (
 from app.schemas.audit import AuditDetailValue
 from app.schemas.configured_agents import ConfiguredRunRequest
 from app.schemas.models import UsableModels
-from app.schemas.search import SearchQuery
+from app.schemas.search import CitedSource, SearchQuery
 from app.schemas.spending import SpendingLimit, SpendingRefusal
 from app.services import (
     analyses,
@@ -199,6 +202,7 @@ from app.services import (
     knowledge_bases,
     model_gateway,
     search,
+    shown_sources,
     spending,
 )
 from app.services.analyses import Analysis
@@ -1635,12 +1639,13 @@ def _rag_input(rag: RagRun) -> dict[str, Any]:
 
 async def _append_exchange(
     ctx: OrgContext, request: Request, clock: Clock, run: PreparedRun, rag: RagRun, state: Any
-) -> UUID:
+) -> tuple[UUID, list[CitedSource]]:
     """The exchange of a finished RAG run, appended to the conversation's memory in a short
-    transaction (references of the citations only, never a passage text); the answer's id."""
+    transaction (references of the citations only, never a passage text); the answer's id, and its
+    sources as they are sent to this person."""
     engine: AsyncEngine = request.app.state.engine
     async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
-        return await conversations.append_exchange(
+        message_id = await conversations.append_exchange(
             tx,
             run.thread_id,
             question=rag.question,
@@ -1651,6 +1656,7 @@ async def _append_exchange(
             now=clock.now(),
             answer_id=rag.answer_id,
         )
+        return message_id, await shown_sources.shown(tx, state["citations"])
 
 
 async def _invoke_rag(
@@ -1670,7 +1676,7 @@ async def _invoke_rag(
             graph = _registry(request).get(agent.name, run.entry, run.account)
             context = _rag_context(request, ctx, rag, run.entry)
             state = await graph.ainvoke(_rag_input(rag), config=run.config, context=context)
-        message_id = await _append_exchange(ctx, request, clock, run, rag, state)
+        message_id, sources = await _append_exchange(ctx, request, clock, run, rag, state)
     except Exception as exc:
         raise await _fail_invoke(exc, ctx, request, clock, agent, run, _rag_scope(rag)) from None
     usage = _rag_usage(rag, state)
@@ -1681,7 +1687,7 @@ async def _invoke_rag(
         model=model_ref(run.entry),
         rag=RagResult(
             outcome=state["outcome"],
-            citations=state["citations"],
+            citations=sources,
             partial_access=rag.partial_access,
             message_id=message_id,
             drive_notice=None if rag.drive is None else rag.drive.notice,
@@ -1824,7 +1830,9 @@ async def stream(
                         if text := _text(msg):
                             yield sse("token", {"text": text})
                     elif isinstance(msg, ToolMessage):
-                        yield sse("tool", {"name": msg.name, "status": "end"})
+                        # Nothing of its text, an error included (spec 026, FR-13).
+                        status = "skipped" if msg.status == "error" else "end"
+                        yield sse("tool", {"name": msg.name, "status": status})
             end.result = "completed"
             if cut:
                 yield sse("notice", {"code": "answer_truncated"})
@@ -1963,12 +1971,12 @@ async def _rag_events(
                             yield sse("step", chunk["data"])
                     elif text := _generation_text(*chunk):
                         yield sse("token", {"text": text})
-        message_id = await _append_exchange(ctx, request, clock, run, rag, state)
+        message_id, sources = await _append_exchange(ctx, request, clock, run, rag, state)
         end.rag, end.result = _rag_usage(rag, state), "completed"
         final = RagFinal(
             text=state["answer"],
             outcome=state["outcome"],
-            citations=state["citations"],
+            citations=sources,
             message_id=message_id,
             searched_question=state["query"],
             truncated=state.get("truncated", False),

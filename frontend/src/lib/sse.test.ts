@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockFetch, sse } from '../test/fetch'
 import {
-  type Citation,
+  type CitedSource,
   type StreamEvent,
   streamAgent,
   toAnalysisEvent,
@@ -30,14 +30,14 @@ describe('parseSSE', () => {
 
 const ORG = '11111111-1111-4111-8111-111111111111'
 const MSG = '77777777-7777-4777-8777-777777777777'
-const CITATION: Citation = {
+const CITATION: CitedSource = {
   n: 1,
   chunk_id: '88888888-8888-4888-8888-888888888888',
   document_id: '44444444-4444-4444-8444-444444444444',
   document_name: 'Contrat.pdf',
   knowledge_base_id: '22222222-2222-4222-8222-222222222222',
+  knowledge_base_name: 'Contrats',
   address: { location_kind: 'page', page_start: 4, page_end: 5, heading_path: ['Article 9'] },
-  text: 'Préavis de trois mois.',
   drive_path: null,
 }
 const METADATA = {
@@ -89,7 +89,7 @@ describe('RAG stream events', () => {
         ev('step', { name: 'generation' }) +
         ev('token', { text: 'Trois mois [a1b2c3d4]' }) +
         ev('step', { name: 'verification' }) +
-        ev('final', { ...FINAL, extra: true, citations: [{ ...CITATION, extra: 'x' }] }) +
+        ev('final', { ...FINAL, extra: true, citations: [{ ...CITATION, text: 'x' }] }) +
         ev('done', {}),
     )
 
@@ -118,12 +118,12 @@ describe('RAG stream events', () => {
   })
 
   it('final of every outcome, without citation, and citations of every address kind', async () => {
-    const slide: Citation = {
+    const slide: CitedSource = {
       ...CITATION,
       n: 2,
       address: { location_kind: 'slide', page_start: 3, page_end: 3, heading_path: [] },
     }
-    const none: Citation = {
+    const none: CitedSource = {
       ...CITATION,
       n: 3,
       address: {
@@ -133,7 +133,7 @@ describe('RAG stream events', () => {
         heading_path: ['A', 'B'],
       },
     }
-    const sheet: Citation = {
+    const sheet: CitedSource = {
       ...CITATION,
       n: 4,
       address: { location_kind: 'sheet', page_start: 2, page_end: 2, heading_path: [] },
@@ -201,7 +201,7 @@ describe('RAG stream events', () => {
       ev('final', { ...FINAL, citations: [null] }),
       ev('final', { ...FINAL, citations: [{ ...CITATION, n: 0 }] }),
       ev('final', { ...FINAL, citations: [{ ...CITATION, n: '1' }] }),
-      ev('final', { ...FINAL, citations: [{ ...CITATION, text: undefined }] }),
+      ev('final', { ...FINAL, citations: [{ ...CITATION, knowledge_base_name: 7 }] }),
       ev('final', { ...FINAL, citations: [{ ...CITATION, document_name: null }] }),
       ev('final', { ...FINAL, citations: [{ ...CITATION, chunk_id: 1 }] }),
       ev('final', { ...FINAL, citations: [{ ...CITATION, document_id: undefined }] }),

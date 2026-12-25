@@ -401,9 +401,7 @@ def test_closest_passage_in_forbidden_base_never_leaks(kb_world: World, mode: st
 
     assert response.status_code == 200, response.text
     rag = response.json()["rag"]
-    assert [(c["chunk_id"], c["text"]) for c in rag["citations"]] == [
-        (str(kept.chunks[0]), allowed)
-    ]
+    assert [c["chunk_id"] for c in rag["citations"]] == [str(kept.chunks[0])]
     assert response.json()["output"] == "Grille [1], salaires."
     [given] = models.received
     context = " ".join(str(message.content) for message in given)

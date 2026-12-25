@@ -49,7 +49,7 @@ export const ERROR_REASON_LABELS: Readonly<Record<DocumentErrorReason, string>> 
 
 /** The outcome of a RAG answer (FR-43, FR-45, FR-48). */
 export const OUTCOME_LABELS: Readonly<Record<RagOutcome, string>> = {
-  answered: 'Réponse avec citations',
+  answered: 'Réponse avec sources',
   not_found: 'Information introuvable dans les documents',
   no_source: 'Aucune source vérifiable',
   no_documents: 'Aucun document indexé',

@@ -336,7 +336,7 @@ export interface PartialAccess {
 /** The result of a RAG run: outcome, verified citations, partial access, the answer's message. */
 export interface RagResult {
   outcome: RagOutcome
-  citations: Citation[]
+  citations: CitedSource[]
   partial_access: PartialAccess | null
   message_id: string
   /** Spec 006 (FR-43): why the Drive documents were left out, whatever the question; never how
@@ -503,7 +503,8 @@ export interface SearchResults {
   /** Spec 006 (FR-43): why the Drive documents were left out, whatever the query. */
   drive_notice: DriveNotice | null
 }
-export interface Citation {
+/** A passage cited by an answer, as it comes with it: without its text (spec 026, FR-6). */
+export interface CitedSource {
   /** From 1, in the order of the answer. */
   n: number
   chunk_id: string
@@ -511,11 +512,16 @@ export interface Citation {
   /** Untrusted (FR-19): plain text only. */
   document_name: string
   knowledge_base_id: string
+  /** Untrusted: plain text only. Null for a Guest, and when it is unknown (spec 026, FR-5). */
+  knowledge_base_name: string | null
   address: PassageAddress
-  text: string
   /** Spec 006 (FR-52): path in the mounted Drive folder, the folder's name included; untrusted,
    * plain text only. Null for an uploaded document. */
   drive_path: string[] | null
+}
+/** The same once opened, with its passage. */
+export interface Citation extends CitedSource {
+  text: string
 }
 export type CitationStatus = 'available' | 'document_deleted' | 'access_removed'
 /** FR-49: `citation` (and its text) only when `available`. An Owner or Admin of the organization
@@ -825,19 +831,21 @@ export type StreamErrorCode = 'model_unavailable' | 'agent_error'
  * `query`: the text searched, only when it is not the question as written.
  */
 export type RagStep =
-  | { name: 'contextualization' }
-  | { name: 'rephrasing' }
   | { name: 'retrieval'; status: 'start'; query?: string }
   | { name: 'retrieval'; status: 'end'; passages: number; documents: number }
-  | { name: 'generation' }
-  | { name: 'verification' }
+  | { name: 'contextualization' | 'rephrasing' | 'generation' | 'verification' }
+/** Spec 026 (FR-10): the step at work came to nothing, and the answer goes on; never why. */
+export interface SkippedStep {
+  name: RagStep['name']
+  status: 'skipped'
+}
 
 /** Mirror of `RagFinal` (`app/schemas/agents.py`): `data` of the SSE `final` event. */
 export interface RagFinal {
   /** The VERIFIED answer: it always replaces the streamed text (FR-45, AC-60). */
   text: string
   outcome: RagOutcome
-  citations: Citation[]
+  citations: CitedSource[]
   /** The stored answer, to open its citations (FR-49). */
   message_id: string
   /** Spec 008 (FR-4): the text searched for this answer; null when it is the question itself. */
@@ -854,9 +862,10 @@ export type StreamEvent =
    */
   | { type: 'metadata'; thread_id: string; model: ModelRef; answer_id?: string }
   | { type: 'token'; text: string }
-  | { type: 'tool'; name: string; status: 'start' | 'end' }
+  /** `skipped` (spec 026): it answered with an error, and the assistant goes on. */
+  | { type: 'tool'; name: string; status: 'start' | 'end' | 'skipped' }
   /** RAG agent only (spec 004): a step of its fixed run (FR-50). */
-  | { type: 'step'; step: RagStep }
+  | { type: 'step'; step: RagStep | SkippedStep }
   /** RAG agent only (FR-47): `readable` of the `total` bases of the conversation are searched. */
   | { type: 'notice'; code: 'partial_access'; readable: number; total: number }
   /** RAG agent only (spec 006, FR-43): the Drive documents are left out, and why; at most once. */
@@ -927,7 +936,7 @@ export interface DocumentReadingResult {
 export interface AnalysisFinal {
   text: string
   outcome: RagOutcome
-  citations: Citation[]
+  citations: CitedSource[]
   message_id: string
   readings: DocumentReadingResult[]
   limits: AnalysisLimit[]
@@ -1152,7 +1161,7 @@ export interface WorkflowApproval {
   documents: ApprovalDocument[]
   /** Null for a list, and for a text that can no longer be shown (never why). */
   text: string | null
-  citations: Citation[]
+  citations: CitedSource[]
   spent_usd: number
   /** Set aside until the answer, or the deadline (FR-19). */
   reserved_usd: number
@@ -1195,7 +1204,7 @@ export interface WorkflowFinal {
   text: string
   /** `no_documents`: nothing was found, no model was called (FR-25). */
   outcome: RagOutcome
-  citations: Citation[]
+  citations: CitedSource[]
   readings: WorkflowReading[]
   limits: WorkflowLimit[]
   incomplete: boolean
@@ -1656,18 +1665,21 @@ function isCount(value: unknown, min = 0): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= min
 }
 
+const RAG_STEPS: readonly RagStep['name'][] = [
+  'contextualization',
+  'retrieval',
+  'generation',
+  'verification',
+  'rephrasing',
+]
+
 /** The step of a `step` event, rebuilt without any other field; null when malformed. */
-function toRagStep(payload: Record<string, unknown>): RagStep | null {
-  const { name, status, passages, documents, query } = payload
-  if (
-    name === 'generation' ||
-    name === 'verification' ||
-    name === 'contextualization' ||
-    name === 'rephrasing'
-  ) {
-    return { name }
-  }
-  if (name !== 'retrieval') return null
+function toRagStep(payload: Record<string, unknown>): RagStep | SkippedStep | null {
+  const { status, passages, documents, query } = payload
+  const name = RAG_STEPS.find((known) => known === payload.name)
+  if (name === undefined) return null
+  if (status === 'skipped') return { name, status }
+  if (name !== 'retrieval') return { name }
   if (status === 'start') {
     if (query === undefined) return { name, status }
     return typeof query === 'string' ? { name, status, query } : null
@@ -1692,10 +1704,11 @@ function toPassageAddress(value: unknown): PassageAddress | null {
     : null
 }
 
-/** Mirror of `Citation`, rebuilt without any other field; null when malformed. */
-function toCitation(value: unknown): Citation | null {
+/** Mirror of `CitedSource`, rebuilt without any other field; null when malformed. */
+function toCitedSource(value: unknown): CitedSource | null {
   if (!isObject(value)) return null
-  const { n, chunk_id, document_id, document_name, knowledge_base_id, text } = value
+  const { n, chunk_id, document_id, document_name, knowledge_base_id } = value
+  const knowledge_base_name = value.knowledge_base_name ?? null
   const address = toPassageAddress(value.address)
   if (
     !isCount(n, 1) ||
@@ -1703,7 +1716,7 @@ function toCitation(value: unknown): Citation | null {
     typeof document_id !== 'string' ||
     typeof document_name !== 'string' ||
     typeof knowledge_base_id !== 'string' ||
-    typeof text !== 'string' ||
+    (knowledge_base_name !== null && typeof knowledge_base_name !== 'string') ||
     address === null
   ) {
     return null
@@ -1716,8 +1729,8 @@ function toCitation(value: unknown): Citation | null {
     document_id,
     document_name,
     knowledge_base_id,
+    knowledge_base_name,
     address,
-    text,
     drive_path: drivePath,
   }
 }
@@ -1739,8 +1752,8 @@ function toRagFinal(payload: Record<string, unknown>): RagFinal | null {
   if (searched !== null && typeof searched !== 'string') return null
   const truncated = payload.truncated ?? false
   if (typeof truncated !== 'boolean') return null
-  const read = citations.map(toCitation)
-  const valid = read.filter((c): c is Citation => c !== null)
+  const read = citations.map(toCitedSource)
+  const valid = read.filter((c): c is CitedSource => c !== null)
   return valid.length === read.length
     ? {
         text,
@@ -1797,7 +1810,8 @@ function toStreamEvent(event: string, data: string): StreamEvent | null {
       return typeof payload.text === 'string' ? { type: 'token', text: payload.text } : null
     case 'tool': {
       const { name, status } = payload
-      return typeof name === 'string' && (status === 'start' || status === 'end')
+      return typeof name === 'string' &&
+        (status === 'start' || status === 'end' || status === 'skipped')
         ? { type: 'tool', name, status }
         : null
     }
@@ -1897,7 +1911,7 @@ function toDocumentReading(value: unknown): DocumentReadingResult | null {
 function toAnalysisFinal(payload: Record<string, unknown>): AnalysisFinal | null {
   const { text, message_id, incomplete, truncated } = payload
   const outcome = RAG_OUTCOMES.find((known) => known === payload.outcome)
-  const citations = toList(payload.citations, toCitation)
+  const citations = toList(payload.citations, toCitedSource)
   const readings = toList(payload.readings, toDocumentReading)
   const limits = toAnalysisLimits(payload.limits)
   if (typeof text !== 'string' || typeof message_id !== 'string') return null
@@ -1975,7 +1989,7 @@ function toWorkflowApproval(value: unknown): WorkflowApproval | null {
   const { kind, message, deadline, may_stop_early } = value
   const text = value.text ?? null
   const documents = toList(value.documents, toApprovalDocument)
-  const citations = toList(value.citations, toCitation)
+  const citations = toList(value.citations, toCitedSource)
   const spent = toAmount(value.spent_usd) ?? null
   const reserved = toAmount(value.reserved_usd) ?? null
   if (documents === null || citations === null || spent === null || reserved === null) return null
@@ -2025,7 +2039,7 @@ function toWorkflowReading(value: unknown): WorkflowReading | null {
 function toWorkflowFinal(payload: Record<string, unknown>): WorkflowFinal | null {
   const { text, incomplete, truncated, failed_step } = payload
   const outcome = RAG_OUTCOMES.find((known) => known === payload.outcome)
-  const citations = toList(payload.citations, toCitation)
+  const citations = toList(payload.citations, toCitedSource)
   const readings = toList(payload.readings, toWorkflowReading)
   const limits = toList(payload.limits, (item) => WORKFLOW_LIMITS.find((l) => l === item) ?? null)
   const cost = toAmount(payload.cost_usd) ?? null

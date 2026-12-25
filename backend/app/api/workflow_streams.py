@@ -76,6 +76,7 @@ from app.core.authz import OrgContext
 from app.core.errors import ApiError
 from app.core.llm import ModelEntry, ProviderErrorCategory
 from app.db.context import RequestDb, organization_transaction
+from app.schemas.search import CitedSource
 from app.schemas.workflows import (
     ApprovalDocument,
     ApproveStep,
@@ -92,7 +93,7 @@ from app.schemas.workflows import (
     WorkflowRunStarted,
     WorkflowStep,
 )
-from app.services import person_runs, workflow_runs
+from app.services import person_runs, shown_sources, workflow_runs
 from app.services.document_access import DocumentAccess, plugged_bases
 from app.services.search import ListedDocument
 from app.services.spending import MICROS_PER_DOLLAR, PrepaidAccount, SpendingUnavailable
@@ -160,11 +161,12 @@ class _Content:
 
     documents: Sequence[ListedDocument] = ()
     text: VerifiedAnswer | None = None
+    sources: Sequence[CitedSource] = ()  # of the text
 
 
 async def shown_run(state: State, ctx: OrgContext, run: Run) -> WorkflowRun:
     """`run`, for its person. No connection is held: Google may be asked."""
-    content = _Content() if run.held is None else await _read(access_of(state, ctx, run), run.held)
+    content = _Content() if run.held is None else await _read(state, ctx, run, run.held)
     return _shown(state, run, content)
 
 
@@ -182,13 +184,16 @@ def _shown(state: State, run: Run, content: _Content) -> WorkflowRun:
     )
 
 
-async def _read(access: DocumentAccess, held: Held) -> _Content:
+async def _read(state: State, ctx: OrgContext, run: Run, held: Held) -> _Content:
+    access = access_of(state, ctx, run)
     if isinstance(held.material, Found):
         wanted = [document.document_id for document in held.material.documents]
         found = {d.document_id: d for d in (await access.list_documents(wanted)).documents}
         return _Content(documents=[found[i] for i in wanted if i in found])
     with suppress(AccessLost):
-        return _Content(text=await show_again(access, held.material))
+        text = await show_again(access, held.material)
+        sources = await shown_sources.shown_apart(state.engine, ctx, text.citations)
+        return _Content(text=text, sources=sources)
     return _Content()
 
 
@@ -209,7 +214,7 @@ def _approval(state: State, run: Run, entry: ModelEntry, content: _Content) -> W
             for d in documents
         ],
         text=None if text is None else text.answer,
-        citations=[] if text is None else text.citations,
+        citations=list(content.sources),
         spent_usd=run.usage.spent_micros / MICROS_PER_DOLLAR,
         reserved_usd=max(0, run.max_cost_micros - run.usage.spent_micros) / MICROS_PER_DOLLAR,
         may_stop_early=_may_stop_early(state, run, entry, [d.characters for d in documents]),
@@ -419,6 +424,9 @@ class _Stream:
         if answer is None:
             await self.meter.check()  # a right lost since then is not « nothing found »
         readings = await self._named(outcome.readings)
+        sources = await shown_sources.shown_apart(
+            self.segment.state.engine, self.segment.ctx, [] if answer is None else answer.citations
+        )
         self._limits = outcome.limits
         status: EndedStatus = "empty" if answer is None else "completed"
         with anyio.CancelScope(shield=True):
@@ -438,7 +446,7 @@ class _Stream:
         final = WorkflowFinal(
             text="" if answer is None else answer.answer,
             outcome="no_documents" if answer is None else answer.outcome,
-            citations=[] if answer is None else answer.citations,
+            citations=sources,
             readings=readings,
             limits=list(outcome.limits),
             incomplete=outcome.incomplete,

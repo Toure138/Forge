@@ -143,6 +143,10 @@ describe('mask', () => {
     expect(drawn(definition.repeat(9))).toBe(2)
     const matrix = `$$\\begin{matrix}${'&'.repeat(900)}\\end{matrix}$$\n\n`
     expect(drawn(matrix.repeat(9))).toBe(2)
+    // Measured in Chrome (spec 026, T023, T026): 20 000 signs of these blocked the page for 1 to 5 s.
+    for (const sign of ["'", '^2', '_1', '²', '₂', 'é', 'ḉ', '@>>>']) {
+      expect(drawn(`$$${`x${sign}`.repeat(1_980 / (1 + sign.length))}$$\n\n`.repeat(9))).toBeLessThan(8)
+    }
     // A small one still comes after a large one refused, whose backslashes are kept.
     const text = `${matrix.repeat(3)}$\\{x\\}$`
     expect(drawn(text)).toBe(3)

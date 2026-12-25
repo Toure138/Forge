@@ -9,11 +9,13 @@ import {
   setCsrfToken,
 } from '../../lib/api'
 import { ANSWER_CUT, messageFor } from '../../lib/errors'
-import { FORMED, RAW, RAW_TYPED, expectFormed } from '../../test/answer'
+import { FIVE_SOURCES } from '../../test/analysis'
+import { FORMED, RAW, RAW_TYPED, expectClosedSources, expectFormed } from '../../test/answer'
 import { type Handler, apiError, calls, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import {
   AGENT_JURIDIQUE,
   GEMINI_MODEL,
+  GUEST_PERMISSIONS,
   HOSTILE_NAME,
   KB_CONTRATS,
   MEMBER_PERMISSIONS,
@@ -44,6 +46,7 @@ const CITATION: Citation = {
   document_id: 'doc-nord',
   document_name: 'Contrat Nord.pdf',
   knowledge_base_id: KB_CONTRATS.id,
+  knowledge_base_name: KB_CONTRATS.name,
   address: { location_kind: 'page', page_start: 4, page_end: 4, heading_path: ['Article 9'] },
   text: 'Le préavis est de trois mois.',
   drive_path: null,
@@ -258,7 +261,7 @@ describe('discussion avec un agent configuré', () => {
     })
   })
 
-  it("agent retiré : le message suivant le dit, l'envoi s'arrête, la citation s'ouvre encore", async () => {
+  it("agent retiré : le message suivant le dit, l'envoi s'arrête, la source s'ouvre encore", async () => {
     // AC-19: unshared or deleted, the same answer.
     const spy = backend([], {
       [LIST]: [json([agent()]), json([])],
@@ -275,7 +278,7 @@ describe('discussion avec un agent configuré', () => {
     await userEvent.type(screen.getByLabelText('Message'), 'Encore ?{Enter}')
     expect(sendButton()).toBeDisabled()
     expect(callsTo(spy, STREAM)).toHaveLength(2)
-    await userEvent.click(screen.getByRole('button', { name: 'Ouvrir la citation 1' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Ouvrir la source 1' }))
     expect(await screen.findByText(CITATION.text)).toBeInTheDocument()
 
     // « Nouveau » asks for the agents again: this one is gone, the focus is not lost with it.
@@ -283,6 +286,38 @@ describe('discussion avec un agent configuré', () => {
     await vi.waitFor(async () => expect(await picker()).toHaveValue('assistant'))
     expect(await picker()).toHaveFocus()
     expect(screen.queryByRole('option', { name: /Juridique/ })).not.toBeInTheDocument()
+  })
+
+  it('Sources (5), liste fermée ; Invité : aucun nom, aucune place vide', async () => {
+    // Spec 026, AC-4: Dave gets no name of a base from the server, nor the original of a document.
+    const unnamed = FIVE_SOURCES.map((source) => ({ ...source, knowledge_base_name: null }))
+    mockFetch({
+      [LIST]: json([agent()]),
+      [MODELS]: json(USABLE_DEFAULT_ONLY),
+      [STREAM]: answered('', false, { citations: unnamed }),
+      [CITATION_ROUTE]: json({
+        status: 'available',
+        citation: { ...CITATION, knowledge_base_name: null },
+      }),
+    })
+    render(<ChatPanel orgId={ORG} permissions={GUEST_PERMISSIONS} />)
+    await screen.findByLabelText('Message')
+    await send('Quel préavis ?')
+    await screen.findByText(/Trois mois/)
+    expectClosedSources(document.body)
+
+    const nothingEmpty = (region: HTMLElement) => {
+      expect(region).not.toHaveTextContent(/Base|null/)
+      for (const text of region.querySelectorAll('p')) expect(text).not.toBeEmptyDOMElement()
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Sources (5)' }))
+    const list = screen.getByRole('region', { name: 'Sources (5)' })
+    expect(list).toHaveTextContent('Contrat Nord.pdf')
+    nothingEmpty(list)
+    await userEvent.click(within(list).getByRole('button', { name: /^Source 1/ }))
+    await screen.findByText(CITATION.text)
+    nothingEmpty(screen.getByRole('region', { name: 'Source 1' }))
+    expect(screen.queryByRole('button', { name: "Télécharger l'original" })).not.toBeInTheDocument()
   })
 
   it('même affichage ; question, passage et nom en texte brut (spec 025, AC-1)', async () => {
@@ -295,11 +330,11 @@ describe('discussion avec un agent configuré', () => {
     expect(screen.getByRole('heading', { name: `Posez une question à «\u00a0${RAW}\u00a0»` })).toBeVisible()
     await send(RAW_TYPED)
 
-    const marker = await screen.findByRole('button', { name: 'Ouvrir la citation 1' })
+    const marker = await screen.findByRole('button', { name: 'Ouvrir la source 1' })
     expectFormed(document.body)
     expect(screen.getByRole('heading', { name: RAW })).toBeInTheDocument()
     await userEvent.click(marker)
-    const passage = await screen.findByRole('region', { name: 'Citation 1' })
+    const passage = await screen.findByRole('region', { name: 'Source 1' })
     // The name of the document, then the passage.
     expect(await within(passage).findAllByText(RAW)).toHaveLength(2)
   })

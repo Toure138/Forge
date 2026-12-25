@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.drive import DriveNotice
 from app.schemas.models import ModelId, ModelRef
-from app.schemas.search import Citation
+from app.schemas.search import CitedSource
 
 RagOutcome = Literal["answered", "not_found", "no_source", "no_documents"]
 
@@ -86,7 +86,7 @@ class RagResult(BaseModel):
     (to open its citations, FR-49)."""
 
     outcome: RagOutcome
-    citations: list[Citation]
+    citations: list[CitedSource]
     partial_access: PartialAccess | None
     message_id: UUID
     # Spec 006 (FR-43): why the Drive documents were left out for me, whatever the question;
@@ -121,7 +121,7 @@ class RagFinal(BaseModel):
 
     text: str
     outcome: RagOutcome
-    citations: list[Citation]
+    citations: list[CitedSource]
     message_id: UUID
     searched_question: str | None = None  # spec 008 (FR-4): as in `RagResult`
     truncated: bool = False  # spec 013 (FR-13): as in `RagResult`

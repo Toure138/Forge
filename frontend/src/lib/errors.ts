@@ -111,7 +111,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
     "Les bases d'une conversation ne peuvent pas être changées. Démarrez une nouvelle conversation pour utiliser d'autres bases.",
   no_readable_knowledge_base:
     "Vous n'avez plus accès à aucune des bases de cette conversation. Démarrez une nouvelle conversation.",
-  citation_not_found: 'Cette citation est introuvable.',
+  citation_not_found: 'Cette source est introuvable.',
   embedding_model_unavailable:
     'La recherche dans les documents est momentanément indisponible. Réessayez dans quelques minutes.',
   // Confidential bases (spec 004, FR-53, FR-54).

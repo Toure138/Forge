@@ -69,12 +69,12 @@ export function OpenInDrive({ orgId, kbId, documentId, name }: Props) {
         disabled={state.status === 'checking'}
         onClick={() => void check()}
         aria-label={`Ouvrir ${name} dans Drive`}
-        className="rounded border border-slate-300 px-2 py-1 text-sm whitespace-nowrap disabled:opacity-50"
+        className="cursor-pointer rounded border border-edge px-2 py-1 text-sm whitespace-nowrap hover:bg-control disabled:cursor-default disabled:opacity-50"
       >
         Ouvrir dans Drive
       </button>
       {state.status === 'refused' && (
-        <p role="alert" className="text-red-600">
+        <p role="alert" className="text-danger">
           {state.message}
         </p>
       )}

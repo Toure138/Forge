@@ -227,7 +227,7 @@ def test_guest_reader_asks_and_opens_citation(kb_world: World) -> None:
     assert (usable.status_code, len(usable.json()["models"])) == (200, 1)
     events = events_of(ask(dave, agent))
     assert "notice" not in events
-    assert [c["text"] for c in events["final"]["citations"]] == [PASSAGE]
+    assert [c["n"] for c in events["final"]["citations"]] == [1]
     opened = open_first_citation(dave, events).json()
     assert (opened["status"], opened["citation"]["text"]) == ("available", PASSAGE)
 

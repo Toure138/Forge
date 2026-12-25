@@ -178,6 +178,9 @@ def test_every_action_logged_without_content(
     talking = running(eve, [answer, texts["rewriting"], answer])
     first = events_of(done(ask(talking, agent_id, texts["question"]), 200))
     thread_id = first["metadata"]["thread_id"]
+    # An answer no longer brings the passage of its sources: it is read when one is opened.
+    opened = f"/api/conversations/{thread_id}/messages/{first['final']['message_id']}/citations/1"
+    assert done(talking.get(opened), 200).json()["citation"]["text"] == texts["passage"]
     following = done(ask(talking, agent_id, texts["next question"], thread_id=thread_id), 200)
     assert events_of(following)["final"]["searched_question"] == texts["rewriting"]
     events_of(done(ask(running(dave, [answer]), agent_id, texts["question"]), 200))

@@ -58,6 +58,7 @@ _HOLDS_OUTSIDE: Final = re.compile(
 _ONE_LETTER: Final = re.compile(r"[A-Za-z\u0370-\u03ff]")
 _FORMULA_SIGN: Final = re.compile(r"[\\^_]")
 _DOUBLE_FORMULA_SIGN: Final = re.compile(r"[\\^_=]")
+_REST_OF_LINE_EMPTY: Final = re.compile(r"[ \t]*[\r\n]")
 
 
 @dataclass(frozen=True)
@@ -187,18 +188,22 @@ class _Reader:
         return Zone("formula", start, end + 2, 2, 2), end + 2
 
     def _double_formula(self, start: int) -> tuple[Zone | None, int]:
-        """`$$…$$`, unless it looks like two prices (« Le Zinc ($$), la Table ($$) », the rows of a
-        table): on several lines, it starts its line; in a sentence, it has `\\`, `^`, `_`, `=` or a
-        single letter; and no third dollar follows it."""
+        """`$$…$$`, unless it looks like two prices (« Le Zinc ($$), la Table ($$) », the items of a
+        list, the rows of a table). On one line, it starts its line, or has `\\`, `^`, `_`, `=` or a
+        single letter. On several, it starts its line, and has one of these signs or nothing after
+        its first dollars. No third dollar follows it."""
         text = self._text
         zone, at = self._formula(start, "$$")
         if zone is None:
             return None, at
         content = text[start + 2 : zone.end - 2]
-        accepted = self._starts_its_line(start) or (
-            not _END_OF_LINE.search(content)
-            and bool(_DOUBLE_FORMULA_SIGN.search(content) or _ONE_LETTER.fullmatch(content))
-        )
+        signed = _DOUBLE_FORMULA_SIGN.search(content) is not None
+        if _END_OF_LINE.search(content):
+            accepted = signed or _REST_OF_LINE_EMPTY.match(content) is not None
+            accepted = accepted and self._starts_its_line(start)
+        else:
+            accepted = signed or _ONE_LETTER.fullmatch(content) is not None
+            accepted = accepted or self._starts_its_line(start)
         if not accepted or text.startswith("$", zone.end):
             return None, start + 2
         return zone, at

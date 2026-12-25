@@ -79,7 +79,7 @@ describe('AnswerText', () => {
     expect(spy).not.toHaveBeenCalled()
   })
 
-  it('les marqueurs [n] renvoient à la citation n', async () => {
+  it('les marqueurs [n] renvoient à la source n', async () => {
     const onCite = vi.fn()
     render(
       <AnswerText
@@ -89,11 +89,11 @@ describe('AnswerText', () => {
       />,
     )
 
-    const first = screen.getByRole('button', { name: 'Ouvrir la citation 1' })
+    const first = screen.getByRole('button', { name: 'Ouvrir la source 1' })
     expect(first).toHaveTextContent('[1]')
-    expect(screen.getByRole('button', { name: 'Ouvrir la citation 2' })).toHaveTextContent('[2]')
+    expect(screen.getByRole('button', { name: 'Ouvrir la source 2' })).toHaveTextContent('[2]')
     // A number that is not a verified citation, and anything else in brackets, stay text.
-    expect(screen.queryByRole('button', { name: 'Ouvrir la citation 3' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ouvrir la source 3' })).not.toBeInTheDocument()
     expect(screen.getAllByRole('button')).toHaveLength(2)
     expect(screen.getByText(/Le préavis est de trois mois/)).toHaveTextContent(
       'Le préavis est de trois mois [1]. Voir aussi [2][3] et [x].',
@@ -106,13 +106,13 @@ describe('AnswerText', () => {
     // The marker activated is given too: closing the citation gives it the focus back (T085).
     expect(onCite).toHaveBeenLastCalledWith(1, first)
 
-    const second = screen.getByRole('button', { name: 'Ouvrir la citation 2' })
+    const second = screen.getByRole('button', { name: 'Ouvrir la source 2' })
     await userEvent.click(second)
     expect(onCite).toHaveBeenLastCalledWith(2, second)
     expect(onCite).toHaveBeenCalledTimes(2)
   })
 
-  it('sans citations : les marqueurs restent du texte', () => {
+  it('sans sources : les marqueurs restent du texte', () => {
     // The streamed draft (not verified yet) shows its raw markers as text.
     render(<AnswerText text="Brouillon [1] [a1b2c3d4]" />)
 

@@ -10,6 +10,7 @@ import {
 import {
   ApiError,
   type CitationView,
+  type CitedSource,
   downloadOriginal,
   openCitation,
   openWorkflowSource,
@@ -34,10 +35,24 @@ export interface CitationViewer {
   opened: OpenedCitation | null
   /** Asks the server again at EVERY call (FR-49): rights are checked at each opening. */
   open: (n: number, origin?: CitationOrigin) => void
-  /** Closes the citation; the focus goes back to the control that opened it. */
+  /** Closes everything; the focus goes back to the control that opened it. */
   close: () => void
   /** The title of the opened citation (`tabIndex={-1}`), focused when `moveFocus` asks for it. */
   titleRef: RefObject<HTMLParagraphElement | null>
+  /** Spec 026: the list, or a passage, is open. */
+  isOpen: boolean
+  /** Opens the list; its title takes the focus. Asks the server nothing. */
+  openList: (returnTo: HTMLElement) => void
+  /** From the list: like `open`, but the focus will still go back to what opened the list. */
+  choose: (n: number) => void
+  /** From a passage to its line in the list, which takes the focus. */
+  backToList: () => void
+  /** The source shown last; `lineRef` goes to its line. */
+  lastShown: number | null
+  listTitleRef: RefObject<HTMLParagraphElement | null>
+  lineRef: RefObject<HTMLButtonElement | null>
+  /** The documents refused at the last opening of one of their sources (FR-7). */
+  refused: ReadonlySet<string>
 }
 
 /**
@@ -55,46 +70,70 @@ function codeOf(error: unknown): string {
   return error instanceof ApiError ? error.code : 'unknown'
 }
 
-/** The citations of one stored answer (`messageId`) of the conversation `conversationId`. */
+/** A document out of reach, or gone; not a failure of the network or of the server. */
+function isRefusal(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 403 || error.status === 404)
+}
+
+const NO_SOURCES: readonly CitedSource[] = []
+
+/**
+ * The citations of one stored answer (`messageId`) of the conversation `conversationId`. `sources`:
+ * those of its list, to know which ones a refusal concerns.
+ */
 export function useCitationViewer(
   orgId: string,
   conversationId: string,
   messageId: string,
+  sources: readonly CitedSource[] = NO_SOURCES,
 ): CitationViewer {
   const read = useCallback(
     (n: number) => openCitation(orgId, conversationId, messageId, n),
     [orgId, conversationId, messageId],
   )
-  return useSourceViewer(messageId, read)
+  return useSourceViewer(messageId, read, sources)
 }
 
 /** The sources of the text of a run (spec 018): the one that waits, or its result. */
-export function useRunSourceViewer(orgId: string, runId: string): CitationViewer {
+export function useRunSourceViewer(
+  orgId: string,
+  runId: string,
+  sources: readonly CitedSource[] = NO_SOURCES,
+): CitationViewer {
   const read = useCallback((n: number) => openWorkflowSource(orgId, runId, n), [orgId, runId])
-  return useSourceViewer(runId, read)
+  return useSourceViewer(runId, read, sources)
 }
 
 /**
  * Opening source n always asks the server (`read`), never a cache (FR-49), so a document deleted or
  * an access removed since the answer shows as such, without any text. A late answer of an older
- * opening is dropped. T085: opened from a marker, the citation takes the focus (its title);
- * closed, it gives the focus back to what opened it.
+ * opening is dropped, except a refusal: the document is out of reach, whatever is shown now
+ * (spec 026, P5). T085: opened from a marker, the citation takes the focus (its title); closed, it
+ * gives the focus back to what opened it. `read` keeps the same identity between two renders.
  */
-function useSourceViewer(
+export function useSourceViewer(
   messageId: string,
   read: (n: number) => Promise<CitationView>,
+  sources: readonly CitedSource[],
 ): CitationViewer {
-  const [opened, setOpened] = useState<OpenedCitation | null>(null)
+  /** Null: closed. `opened` null: the list alone. */
+  const [panel, setPanel] = useState<{ opened: OpenedCitation | null } | null>(null)
+  const [lastShown, setLastShown] = useState<number | null>(null)
+  const [refused, setRefused] = useState<ReadonlySet<string>>(new Set())
   const latest = useRef(0)
   const titleRef = useRef<HTMLParagraphElement>(null)
   const returnTo = useRef<HTMLElement | null>(null)
-  /** Incremented at each opening that moves the focus: the title is rendered by then. */
-  const [focusRequest, setFocusRequest] = useState(0)
+  const listTitleRef = useRef<HTMLParagraphElement>(null)
+  const lineRef = useRef<HTMLButtonElement>(null)
+  /** A new one at each move of the focus: its target is rendered by then. */
+  const [focusRequest, setFocusRequest] = useState<{ to: 'title' | 'list' | 'line' } | null>(null)
   const conversation = useContext(OpenedAnswerContext)
   const setAnswerId = conversation?.setAnswerId
 
   useEffect(() => {
-    if (focusRequest > 0) titleRef.current?.focus()
+    if (focusRequest === null) return
+    const target = { title: titleRef, list: listTitleRef, line: lineRef }[focusRequest.to]
+    target.current?.focus()
   }, [focusRequest])
 
   useEffect(
@@ -104,37 +143,89 @@ function useSourceViewer(
     [],
   )
 
-  const open = useCallback(
-    (n: number, origin?: CitationOrigin) => {
+  const show = useCallback(
+    (n: number) => {
       latest.current += 1
       const request = latest.current
-      returnTo.current = origin?.returnTo ?? null
-      if (origin?.moveFocus === true) setFocusRequest((count) => count + 1)
+      const documentId = sources.find((source) => source.n === n)?.document_id
+      const settle = (opened: OpenedCitation, isRefused: boolean) => {
+        const isLatest = latest.current === request
+        if (isLatest) setPanel({ opened })
+        if (documentId === undefined || (!isRefused && !isLatest)) return
+        if (isRefused) setRefused((ids) => new Set(ids).add(documentId))
+        else if (opened.status === 'ready') {
+          setRefused((ids) => new Set([...ids].filter((id) => id !== documentId)))
+        }
+      }
       setAnswerId?.(messageId)
-      setOpened({ n, status: 'loading' })
+      setLastShown(n)
+      setPanel({ opened: { n, status: 'loading' } })
       read(n).then(
-        (view) => {
-          if (latest.current === request) setOpened({ n, status: 'ready', view })
-        },
-        (error: unknown) => {
-          if (latest.current === request) setOpened({ n, status: 'error', code: codeOf(error) })
-        },
+        (view) => settle({ n, status: 'ready', view }, view.status !== 'available'),
+        (error: unknown) => settle({ n, status: 'error', code: codeOf(error) }, isRefusal(error)),
       )
     },
-    [read, messageId, setAnswerId],
+    [read, sources, messageId, setAnswerId],
   )
+
+  const open = useCallback(
+    (n: number, origin?: CitationOrigin) => {
+      returnTo.current = origin?.returnTo ?? null
+      if (origin?.moveFocus === true) setFocusRequest({ to: 'title' })
+      show(n)
+    },
+    [show],
+  )
+
+  const choose = useCallback(
+    (n: number) => {
+      setFocusRequest({ to: 'title' })
+      show(n)
+    },
+    [show],
+  )
+
+  const openList = useCallback(
+    (from: HTMLElement) => {
+      latest.current += 1
+      returnTo.current = from
+      setAnswerId?.(messageId)
+      setPanel({ opened: null })
+      setFocusRequest({ to: 'list' })
+    },
+    [messageId, setAnswerId],
+  )
+
+  const backToList = useCallback(() => {
+    latest.current += 1
+    setPanel({ opened: null })
+    setFocusRequest({ to: 'line' })
+  }, [])
 
   const close = useCallback(() => {
     latest.current += 1
-    setOpened(null)
+    setPanel(null)
     const target = returnTo.current
     returnTo.current = null
     if (target?.isConnected === true) target.focus()
   }, [])
 
   // Closed by the opening of another answer's citation, which has the focus by then.
-  const shown = conversation === null || conversation.answerId === messageId ? opened : null
-  return { opened: shown, open, close, titleRef }
+  const shown = conversation === null || conversation.answerId === messageId ? panel : null
+  return {
+    opened: shown?.opened ?? null,
+    open,
+    close,
+    titleRef,
+    isOpen: shown !== null,
+    openList,
+    choose,
+    backToList,
+    lastShown,
+    listTitleRef,
+    lineRef,
+    refused,
+  }
 }
 
 /**

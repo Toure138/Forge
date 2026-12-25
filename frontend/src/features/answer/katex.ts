@@ -8,7 +8,7 @@
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import './formula.css'
-import { DEFINES, MAX_ADDED_SIGNS } from './hostile'
+import { DEFINES, drawingCost, MAX_ADDED_COST } from './hostile'
 
 /** The opening sign, the closing one, and if the formula stands on its own line. */
 const SIGNS = [
@@ -25,7 +25,7 @@ const MAX_EXPANSIONS = 500
 
 /**
  * `maxExpand` counts the uses of a definition, not what they add: 300 uses of a definition of 900
- * letters block the page for a minute. So a definition may be used less when the formula is long,
+ * letters block the page for a minute. So a definition may be used less when the formula is costly,
  * and those whose result can grow from one use to the next (an argument repeated, `\edef`), or that
  * may repeat the cells of a matrix, are refused.
  */
@@ -76,7 +76,7 @@ export function drawFormula(text: string): HTMLElement | undefined {
       },
       maxSize: MAX_SIZE,
       maxExpand: defines
-        ? Math.min(MAX_EXPANSIONS, Math.floor(MAX_ADDED_SIGNS / formula.length))
+        ? Math.min(MAX_EXPANSIONS, Math.floor(MAX_ADDED_COST / drawingCost(formula)))
         : MAX_EXPANSIONS,
       // New at each formula: a definition ends with the formula that holds it.
       macros: {},

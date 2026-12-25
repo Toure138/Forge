@@ -132,7 +132,10 @@ def test_waiting_run_is_shown_with_what_is_set_aside(kb_world: World) -> None:
         dollars(400_000 - COST),
     )
     source = eve.get(f"{RUNS}/{text['run_id']}/sources/1")
-    assert source.json() == {"status": "available", "citation": text["approval"]["citations"][0]}
+    assert source.json() == {
+        "status": "available",
+        "citation": text["approval"]["citations"][0] | {"text": "contrat Acme : préavis"},
+    }
     assert eve.get(f"{RUNS}/{text['run_id']}/sources/2").status_code == 404
 
     world.indexed_document(world.contrats, ["contrat " + "x" * 1_990] * 100, name="Gros.pdf")

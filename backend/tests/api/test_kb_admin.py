@@ -491,8 +491,10 @@ def test_admin_self_add_is_audited_and_visible(kb_world: World) -> None:
     opened = bob.get(
         f"/api/conversations/{asked.json()['thread_id']}/messages/{rag['message_id']}/citations/1"
     )
-    assert opened.json() == {"status": "available", "citation": rag["citations"][0]}
-    assert rag["citations"][0]["text"] == RH_PASSAGE
+    assert opened.json() == {
+        "status": "available",
+        "citation": rag["citations"][0] | {"text": RH_PASSAGE},
+    }
 
     alice = world.client_as(world.alice, world.acme)
     assert alice.get(f"{rh}/members").json() == [

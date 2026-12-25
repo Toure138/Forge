@@ -88,6 +88,7 @@ def test_shared_cases() -> None:
         "un prix de $12$",
         "Le Zinc ($$), la Table ($$)",
         "| Zinc | $$ |\n| Table | $$ |",
+        "- $$ : Le Zinc\n- $$ : La Table",
     ],
 )
 def test_amounts_are_not_formulas(text: str) -> None:

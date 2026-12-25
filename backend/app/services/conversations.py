@@ -23,7 +23,8 @@ it again at each opening: the base no longer readable by the user -> `access_rem
 for an Owner or Admin of the organization who is not a member of it: 403
 `not_a_knowledge_base_member`, audited (FR-13; decision (a) of 2026-12-09); the passage
 gone (document deleted, or no longer indexed) -> `document_deleted`; else `available`, with the
-text, the document's name and the address read NOW. Both refusals carry nothing of the passage.
+text, the document's name, its address and the name of its base (`shown_sources`) read NOW. Both
+refusals carry nothing of the passage.
 The access is checked first: a base the user can no longer read tells nothing of its documents.
 Only a passage the user was given, and that the answer cited, can ever be opened.
 """
@@ -43,7 +44,7 @@ from app.db import tables
 from app.db.context import RequestDb
 from app.schemas.agents import PartialAccess, RagOutcome
 from app.schemas.search import Citation, CitationView, PassageAddress
-from app.services import knowledge_bases
+from app.services import knowledge_bases, shown_sources
 
 
 def conversation_not_found() -> ApiError:
@@ -391,6 +392,7 @@ async def open_citation(
     passage = await _passage_now(db, reference)
     if passage is None:
         return CitationView(status="document_deleted", citation=None)
+    base_name = await shown_sources.base_name(db, knowledge_base_id)
     if passage.file_id is not None:
         await db.release()
         allowed = drive_check is not None and await drive_check(
@@ -406,6 +408,7 @@ async def open_citation(
             document_id=UUID(reference["document_id"]),
             document_name=passage.name,
             knowledge_base_id=knowledge_base_id,
+            knowledge_base_name=base_name,
             address=PassageAddress.model_validate(
                 {
                     "location_kind": passage.location_kind,

@@ -28,7 +28,7 @@ interface Props extends FrameProps {
   isBusy: boolean
   /** Meanwhile, « Arrêter » takes the place of « Envoyer » (spec 025); none: its own button. */
   onStop?: () => void
-  /** Where the answer is, for a screen reader: never its text. */
+  /** Where the answer and its steps are, for a screen reader: never its text. */
   announcement?: string
   /** The model of the conversation; null until the server has started it. */
   model: ModelRef | null

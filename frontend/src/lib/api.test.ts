@@ -452,6 +452,7 @@ const CITATION: Citation = {
   document_id: DOC,
   document_name: 'Contrat été.pdf',
   knowledge_base_id: KB,
+  knowledge_base_name: 'Contrats',
   address: { location_kind: 'page', page_start: 4, page_end: 4, heading_path: ['Article 9'] },
   text: 'Le contrat peut être résilié avec un préavis de trois mois.',
   drive_path: null,
@@ -879,6 +880,48 @@ describe('api client: knowledge bases (spec 004)', () => {
       model_id: GEMINI.id,
       knowledge_base_ids: [KB],
     })
+  })
+
+  it('sans nom de base ni statut', async () => {
+    const { ev, SOURCE } = analyst
+    const { knowledge_base_name: _, ...nameless } = SOURCE
+    const read = (body: string) => {
+      mockFetch({ 'POST /api/agents/rag/stream': sse(body) })
+      return collect(streamAgent(ORG, 'rag', 'Préavis ?', { knowledgeBaseIds: [KB] }))
+    }
+    const final = { text: 'Trois mois [1].', outcome: 'answered', message_id: MSG }
+    const whole = { type: 'final', ...final, searched_question: null, truncated: false }
+    const unnamed = { ...SOURCE, knowledge_base_name: null }
+
+    // Spec 026 (FR-14): as sent before it, then to a Guest, then to a Member.
+    for (const [sent, shown] of [
+      [nameless, unnamed],
+      [unnamed, unnamed],
+      [SOURCE, SOURCE],
+    ]) {
+      expect(
+        await read(ev('step', { name: 'generation' }) + ev('final', { ...final, citations: [sent] })),
+      ).toEqual([
+        { type: 'step', step: { name: 'generation' } },
+        { ...whole, citations: [shown] },
+      ])
+      vi.restoreAllMocks()
+    }
+
+    // FR-10: a step or a tool that came to nothing; a cause would not be read.
+    const skipped = { status: 'skipped', error_class: 'x' }
+    expect(
+      await read(
+        ev('step', { name: 'retrieval', ...skipped }) +
+          ev('step', { name: 'rephrasing', ...skipped }) +
+          ev('step', { name: 'reranking', ...skipped }) +
+          ev('tool', { name: 'read_file', ...skipped }),
+      ),
+    ).toEqual([
+      { type: 'step', step: { name: 'retrieval', status: 'skipped' } },
+      { type: 'step', step: { name: 'rephrasing', status: 'skipped' } },
+      { type: 'tool', name: 'read_file', status: 'skipped' },
+    ])
   })
 
   it('throws the refusals of the RAG agent before the stream opens', async () => {
@@ -1398,7 +1441,7 @@ describe('api client: workflows (spec 018)', () => {
   const FINAL: WorkflowFinal = {
     text: 'Trois mois [1].',
     outcome: 'answered',
-    citations: [analyst.CITATION],
+    citations: [analyst.SOURCE],
     readings: [{ document_id: 'doc-nord', name: 'Contrat Nord.pdf', reading: 'full' }],
     limits: [],
     incomplete: false,

@@ -835,9 +835,9 @@ describe('AuditLogPanel (spec 004)', () => {
       'Accès partiel : oui',
       'Passages : 6',
       `Documents : ${DOC_ID}, ${DOC2_ID}`,
-      'Citations gardées : 2',
-      'Citations retirées : 1',
-      'Issue : Réponse avec citations',
+      'Sources gardées : 2',
+      'Sources retirées : 1',
+      'Issue : Réponse avec sources',
     ]) {
       expect(run).toHaveTextContent(line)
     }

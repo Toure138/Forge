@@ -5,8 +5,8 @@ import { formatSpending } from '../../lib/models'
 import { waitingLabel } from '../../lib/workflows'
 import { BUTTON, DARK_BUTTON } from '../agents/styles'
 import { Answer } from '../answer/Answer'
-import { VerifiedCitations } from '../chat/Citations'
 import { DocumentChoice } from '../chat/DocumentChoice'
+import { Sources } from '../chat/Sources'
 import { useArrival } from '../chat/useArrival'
 import { useRunSourceViewer } from '../chat/useCitationViewer'
 
@@ -201,7 +201,7 @@ function WrittenText({
   runId: string
   approval: WorkflowApproval
 }) {
-  const viewer = useRunSourceViewer(orgId, runId)
+  const viewer = useRunSourceViewer(orgId, runId, approval.citations)
   return (
     <div>
       <div className="text-[1.0625rem] leading-[1.75]">
@@ -212,9 +212,9 @@ function WrittenText({
           onCite={(n, marker) => viewer.open(n, { returnTo: marker, moveFocus: true })}
         />
       </div>
-      <VerifiedCitations
+      <Sources
         orgId={orgId}
-        citations={approval.citations}
+        sources={approval.citations}
         viewer={viewer}
         canDownload // `workflows:use` comes with `knowledge_bases:use`
       />
