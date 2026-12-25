@@ -309,6 +309,24 @@ describe('discussion avec un agent configuré', () => {
     await expectChart(document.body)
   })
 
+  it('« Répondre avec un tableau », pour Dave aussi (spec 027, AC-8)', async () => {
+    const spy = mockFetch({
+      [LIST]: json([agent()]),
+      [MODELS]: json(USABLE_DEFAULT_ONLY),
+      [STREAM]: [answered(), answered()],
+    })
+    render(<ChatPanel orgId={ORG} permissions={GUEST_PERMISSIONS} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Répondre avec un tableau' }))
+    await send('Quels loyers ?')
+    await screen.findByText(/Trois mois/)
+    await send('Et ensuite ?')
+    await vi.waitFor(() => expect(callsTo(spy, STREAM)).toHaveLength(2))
+    expect(callsTo(spy, STREAM).map((c) => c.body)).toEqual([
+      { message: 'Quels loyers ?', model_id: OPUS_MODEL.id, as_table: true },
+      { message: 'Et ensuite ?', thread_id: THREAD },
+    ])
+  })
+
   it('Sources (5), liste fermée ; Invité : aucun nom, aucune place vide', async () => {
     // Spec 026, AC-4: Dave gets no name of a base from the server, nor the original of a document.
     const unnamed = FIVE_SOURCES.map((source) => ({ ...source, knowledge_base_name: null }))

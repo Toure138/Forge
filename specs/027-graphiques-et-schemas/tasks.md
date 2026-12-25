@@ -115,11 +115,11 @@
   - **Tests** — « Voir en graphique » dans `chat/ChatPanel.test.tsx` (assistant : aucun), `chat/ConfiguredConversation.test.tsx`, `chat/AnalystConversation.test.tsx`, `workflows/WorkflowResult.test.tsx`, `workflows/ApprovalStep.test.tsx` ; `chat/ConversationLayout.test.tsx` « aucune vue pendant l'arrivée, après un arrêt ou une coupure » ; `chat/Sources.test.tsx` « accès retiré, depuis un graphique ».
   - **Fichiers** — `chat/ConversationLayout.tsx`, `chat/AnalysisResult.tsx`, `workflows/WorkflowResult.tsx`, `workflows/ApprovalStep.tsx`. Dans la Discussion, `DocumentAnswer` reste **un seul composant** pour le brouillon (sans blocs) et la réponse vérifiée (avec ses blocs) : sinon le texte saute à la fin (026, T023).
   - **Dépend de T019. FR-4, FR-8, FR-20. AC-1, AC-5, AC-13.**
-- [ ] **T021** `frontend` — Le bouton « Répondre avec un tableau ».
+- [x] **T021** `frontend` — Le bouton « Répondre avec un tableau ».
   - **Tests** — `chat/ChatPanel.test.tsx` « le bouton selon l'agent » ; `chat/ConfiguredConversation.test.tsx`, le bouton pour Dave ; `chat/ConversationLayout.test.tsx` « activé pour une question, puis désactivé ; gardé après un refus de dépense » ; `workflows/WorkflowLaunch.test.tsx` « aucun bouton ».
   - **Fichiers** — `chat/ConversationFrame.tsx`, `ConversationLayout.tsx`, `ChatPanel.tsx`, `ConfiguredConversation.tsx`, `useChat.ts`.
   - **Dépend de T013, T020. FR-14, FR-16. AC-8.**
-- [ ] **T022** `frontend` — Clavier et lecteur d'écran.
+- [x] **T022** `frontend` — Clavier et lecteur d'écran.
   - **Test** — `answer/keyboard.test.tsx` « demander un tableau, changer de vue, choisir, ouvrir une source, revenir ».
   - **Fichiers** — ce test ; corrections dans `TableBlock.tsx`, `Chart.tsx` ou `ConversationFrame.tsx`.
   - **Dépend de T021. FR-14, FR-23, FR-24. AC-15.**
@@ -242,3 +242,10 @@
 - **Dessin coupé du réseau** : la phrase et le tableau s'affichent, le focus reste sur le bouton, et un nouvel appui charge le graphique.
 - **Corrigé** : un nom long était écrit en entier dans le titre et le résumé (FR-26 ; quinze lignes à 360 px). Il y est coupé à 60 signes, et reste entier dans le tableau. Test « un nom long est raccourci dans le titre et le résumé », vu rouge puis vert.
 - **Reste** : le bouton « Répondre avec un tableau », la version construite, et les blocs du vrai serveur.
+
+### T021, T022 et partie interface de T013 — « Répondre avec un tableau » (2026-12-25)
+
+- **Tests** : 357 verts (`lib/api.test.ts`, tout `chat/`, `WorkflowLaunch`, `keyboard`, `demo/build`). Types et lint verts. Quatre nouveaux tests vus rouges avant le code ; « aucun bouton » des workflows est vert dès son premier lancement, car il prouve une absence.
+- **T013, interface seulement** : `as_table: true` part si le bouton est activé, sinon le champ est absent. La case reste ouverte. Tant que le serveur n'a pas le champ, une question posée avec le bouton est refusée (422).
+- **T021** : le bouton passe sur sa propre ligne quand le champ a moins de 512 px (`@container`), et pas seulement à 360 px : à 820 px, une source ouverte réduit aussi la place. Vu dans Chrome, thème sombre, de 360 à 820 px.
+- **T022** : aucune correction nécessaire. Test vert dès son premier lancement, puis vu rouge par deux mutations : `aria-pressed` retiré, bouton de vue recréé à chaque changement. Fichiers rétablis, mêmes empreintes (`4c909ab8831e7d89`, `ac4bd552a5311ed7`).

@@ -114,6 +114,12 @@ describe('avant le lancement (FR-9, FR-10, AC-5)', () => {
     expect(screen.getByText(/Drive/)).toHaveAttribute('role', 'status')
   })
 
+  it('aucun bouton « Répondre avec un tableau » : la forme est celle de l’auteur (spec 027, AC-8)', async () => {
+    show()
+    await launchButton()
+    expect(screen.queryByRole('button', { name: /avec un tableau/ })).not.toBeInTheDocument()
+  })
+
   it('un texte piégé reste du texte', async () => {
     show({
       [PREVIEW]: preview({

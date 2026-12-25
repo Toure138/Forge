@@ -852,6 +852,26 @@ describe('api client: knowledge bases (spec 004)', () => {
     expect(callsTo(spy, configured)[0].body).toEqual(sent)
   })
 
+  it('as_table : envoyé seulement si le bouton est activé (spec 027, AC-2)', async () => {
+    const configured = 'POST /api/configured-agents/a-1/stream'
+    const spy = mockFetch({
+      'POST /api/agents/rag/stream': sse(DONE),
+      [configured]: sse(DONE),
+    })
+    for (const options of [{ asTable: true }, { asTable: false }, {}]) {
+      await collect(streamAgent(ORG, 'rag', 'Quels loyers ?', options))
+      await collect(streamConfiguredAgent(ORG, 'a-1', 'Quels loyers ?', options))
+    }
+    const message = 'Quels loyers ?'
+    for (const route of ['POST /api/agents/rag/stream', configured]) {
+      expect(callsTo(spy, route).map((c) => c.body)).toEqual([
+        { message, as_table: true },
+        { message },
+        { message },
+      ])
+    }
+  })
+
   it('invokeAgent posts the run and returns the RAG result', async () => {
     const response: RunResponse = {
       thread_id: CONV,

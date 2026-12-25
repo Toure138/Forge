@@ -17,8 +17,13 @@ export interface FrameProps {
   /** Under the message field. */
   footnote?: string
   canSend: boolean
-  /** False when a spending limit refused the message: it goes back to the field (spec 013). */
-  onSend: (text: string) => Promise<boolean>
+  /** « Répondre avec un tableau » (spec 027, FR-14): for the agents that take it. */
+  offersTable?: boolean
+  /**
+   * False when a spending limit refused the message: it goes back to the field (spec 013).
+   * `asTable`: a table was asked for this question.
+   */
+  onSend: (text: string, options: { asTable: boolean }) => Promise<boolean>
   onNew: () => void
 }
 
@@ -45,6 +50,7 @@ export function ConversationFrame({
   scope,
   footnote,
   canSend,
+  offersTable = false,
   onSend,
   onNew,
   isEmpty,
@@ -56,6 +62,8 @@ export function ConversationFrame({
   children,
 }: Props) {
   const [input, setInput] = useState('')
+  /** For the next question only. */
+  const [asTable, setAsTable] = useState(false)
   const field = useRef<HTMLInputElement>(null)
   const [refusals, setRefusals] = useState(0)
   const end = useRef<HTMLDivElement>(null)
@@ -75,11 +83,13 @@ export function ConversationFrame({
 
   const submit = async (text: string) => {
     setInput('')
+    setAsTable(false)
     // « Envoyer » leaves its place: on « Arrêter », a second press would stop at once.
     if (onStop !== undefined) field.current?.focus()
-    if (await onSend(text)) return
+    if (await onSend(text, { asTable })) return
     // Something else may have been typed meanwhile.
     setInput((typed) => (typed.trim() === '' ? text : `${text} ${typed}`))
+    if (asTable) setAsTable(true)
     setRefusals((count) => count + 1)
   }
 
@@ -94,7 +104,10 @@ export function ConversationFrame({
     <div className="mr-(--source) flex min-h-0 flex-1 flex-col">
       <button
         type="button"
-        onClick={onNew}
+        onClick={() => {
+          setAsTable(false)
+          onNew()
+        }}
         className="absolute top-4 right-[calc(var(--source)+1rem)] inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full bg-control px-4 text-[0.9375rem] font-medium hover:bg-control-hover split:right-[calc(var(--source)+1.75rem)]"
       >
         <Icon name="add" />
@@ -144,7 +157,7 @@ export function ConversationFrame({
         {/* The same room as above, where no bar ever comes: the field stays under the text. */}
         <div className="overflow-hidden [scrollbar-gutter:stable]">
           <form onSubmit={onSubmit} className="mx-auto w-full max-w-180 px-4 pb-5 split:px-7">
-            <div className="rounded-lg border border-edge bg-field has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-1 has-[input:focus-visible]:outline-ink">
+            <div className="@container rounded-lg border border-edge bg-field has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-1 has-[input:focus-visible]:outline-ink">
               <input
                 ref={field}
                 className="w-full bg-transparent px-4 pt-3.5 pb-2 outline-none"
@@ -153,10 +166,24 @@ export function ConversationFrame({
                 placeholder="Votre message…"
                 aria-label="Message"
               />
-              <div className="flex items-center justify-between gap-3 pr-2 pb-2 pl-4">
-                <div className="min-w-0 text-sm text-muted">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pr-2 pb-2 pl-4">
+                <div className="min-w-0 flex-1 text-sm text-muted">
                   {model !== null && <p className="truncate">Modèle : {modelRefLabel(model)}</p>}
                 </div>
+                {offersTable && (
+                  // Without enough room for the three, on its own line, above the two others.
+                  <div className="@max-lg:order-first @max-lg:-ml-2 @max-lg:basis-full">
+                    <button
+                      type="button"
+                      aria-pressed={asTable}
+                      onClick={() => setAsTable(!asTable)}
+                      className={`${BUTTON} border border-transparent aria-pressed:border-ink`}
+                    >
+                      {asTable && <Icon name="check" />}
+                      Répondre avec un tableau
+                    </button>
+                  </div>
+                )}
                 {isBusy && onStop !== undefined ? (
                   <button
                     key="stop"

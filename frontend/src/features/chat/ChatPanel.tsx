@@ -262,7 +262,8 @@ function RagConversation({ orgId, agent }: { orgId: string; agent: string }) {
       scope={started && <p className="break-all">Bases : {choice.names.join(', ')}</p>}
       canSend={started || choice.canStart}
       canDownload // this agent is offered only with `knowledge_bases:use`
-      onSend={(text) => chat.send(text, started ? undefined : choice.start)}
+      offersTable
+      onSend={(text, { asTable }) => chat.send(text, { ...(started ? {} : choice.start), asTable })}
       onNew={onNew}
     />
   )

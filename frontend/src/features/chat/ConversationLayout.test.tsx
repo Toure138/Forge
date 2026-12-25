@@ -5,6 +5,7 @@ import { type AnswerBlock, setCsrfToken } from '../../lib/api'
 import { CITATION, MESSAGE, PLAN, THREAD, controlledStream, ev } from '../../test/analysis'
 import { CHARTED, CHARTED_BLOCKS, expectChart } from '../../test/answer'
 import { type Handler, callsTo, mockFetch, sse } from '../../test/fetch'
+import { refusedByLimit } from '../../test/fixtures'
 import { Answer } from '../answer/Answer'
 import { ConversationLayout } from './ConversationLayout'
 import { useChat } from './useChat'
@@ -42,6 +43,7 @@ function Discussion({ agent }: { agent: Agent }) {
       setup={null}
       canSend
       canDownload={false}
+      offersTable={agent === 'rag'}
       onSend={chat.send}
       onNew={chat.reset}
     />
@@ -212,6 +214,58 @@ describe('graphiques (spec 027, AC-13)', () => {
     await screen.findByRole('button', { name: /^Voir en graphique/ })
     expect(screen.getByRole('table')).toBe(table)
     await expectChart(document.body)
+  })
+})
+
+describe('« Répondre avec un tableau » (spec 027, AC-8)', () => {
+  it('activé pour une question, puis désactivé ; gardé après un refus de dépense', async () => {
+    const answer = sse(metadata + FINAL + DONE)
+    const bodies = open('rag', [answer, answer, refusedByLimit(), answer, refusedByLimit()])
+    const table = () => screen.getByRole('button', { name: 'Répondre avec un tableau' })
+    const isOn = (on: boolean) => {
+      expect(table()).toHaveAttribute('aria-pressed', String(on))
+      // A sign, not the colour alone.
+      expect(table().querySelectorAll('svg')).toHaveLength(on ? 1 : 0)
+    }
+    const ask = async (text: string) => {
+      const sent = bodies().length
+      await userEvent.type(field(), `${text}{Enter}`)
+      expect(bodies()).toHaveLength(sent + 1)
+      await screen.findByRole('button', { name: 'Envoyer' })
+    }
+    isOn(false)
+    await userEvent.click(table())
+    isOn(true)
+    expect(bodies()).toEqual([])
+    await userEvent.type(field(), 'Un{Enter}')
+    // At once, without waiting for the answer.
+    isOn(false)
+    await screen.findByText(/Trois mois/)
+    await ask('Deux')
+    isOn(false)
+
+    // Never asked: the question comes back as it was.
+    await userEvent.click(table())
+    await ask('Trois')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(field()).toHaveValue('Trois')
+    isOn(true)
+    await ask('')
+    isOn(false)
+    expect(bodies()).toEqual([
+      { message: 'Un', as_table: true },
+      { message: 'Deux', thread_id: THREAD },
+      { message: 'Trois', thread_id: THREAD, as_table: true },
+      { message: 'Trois', thread_id: THREAD, as_table: true },
+    ])
+    // A question refused without it comes back without it.
+    await ask('Quatre')
+    await screen.findByRole('alert')
+    isOn(false)
+
+    await userEvent.click(table())
+    await userEvent.click(screen.getByRole('button', { name: 'Nouveau' }))
+    isOn(false)
   })
 })
 

@@ -97,6 +97,12 @@ export interface ConversationStart {
   knowledgeBaseIds?: readonly string[]
 }
 
+/** What goes with a message; what a conversation starts with is read for its first one only. */
+export interface SendOptions extends ConversationStart {
+  /** « Répondre avec un tableau », for this question only (spec 027, FR-14). */
+  asTable?: boolean
+}
+
 /** Not an answer of the server: the connection was lost. */
 const LOST = 'network_error'
 
@@ -242,7 +248,7 @@ export function useChat(orgId: string, target: AgentTarget) {
   )
 
   const send = useCallback(
-    async (text: string, start?: ConversationStart): Promise<boolean> => {
+    async (text: string, { modelId, knowledgeBaseIds, asTable }: SendOptions = {}): Promise<boolean> => {
       const rag = answersFromBases(target)
       const questionId = ++lastId.current
       const id = ++lastId.current
@@ -281,8 +287,8 @@ export function useChat(orgId: string, target: AgentTarget) {
       // An existing conversation keeps its model and its bases: never ask for others (FR-18, FR-46).
       const options: StreamOptions =
         threadId.current === undefined
-          ? { modelId: start?.modelId, knowledgeBaseIds: start?.knowledgeBaseIds }
-          : { threadId: threadId.current, stoppedAnswerIds: stoppedIds.current }
+          ? { modelId, knowledgeBaseIds, asTable }
+          : { threadId: threadId.current, stoppedAnswerIds: stoppedIds.current, asTable }
       let failure: Refusal | null = null
       let done = false
       try {

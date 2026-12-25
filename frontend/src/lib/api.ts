@@ -318,6 +318,8 @@ export interface AgentInfo {
  * its surrounding blanks are stripped (422 of validation, like the direct search).
  * `stopped_answer_ids` (spec 025, FR-29): the `answer_id` of the answers stopped in this
  * conversation, 50 at most (422 beyond); read for `rag` and the configured agents.
+ * `as_table` (spec 027, FR-14): « Répondre avec un tableau », for this question only; true or false,
+ * anything else is a 422. Read for `rag` and the configured agents.
  */
 export interface RunRequest {
   message: string
@@ -325,6 +327,7 @@ export interface RunRequest {
   model_id?: string
   knowledge_base_ids?: string[]
   stopped_answer_ids?: string[]
+  as_table?: boolean
 }
 /** Mirror of `RagOutcome` (`app/schemas/agents.py`). */
 export type RagOutcome = 'answered' | 'not_found' | 'no_source' | 'no_documents'
@@ -781,14 +784,15 @@ export interface ConfiguredAgentShareAdd {
 }
 /**
  * Body of `POST /api/configured-agents/{id}/stream`: message 1 to 2,000 characters (trimmed), no
- * bases (they come from the agent). `model_id`: a new conversation only. `stopped_answer_ids`: as
- * in `RunRequest`.
+ * bases (they come from the agent). `model_id`: a new conversation only. `stopped_answer_ids` and
+ * `as_table`: as in `RunRequest`.
  */
 export interface ConfiguredRunRequest {
   message: string
   thread_id?: string
   model_id?: string
   stopped_answer_ids?: string[]
+  as_table?: boolean
 }
 
 /** `app/schemas/spending.py` (spec 013). Amounts are dollars, computed by Forge. */
@@ -2255,6 +2259,8 @@ export interface StreamOptions {
    * 50 are sent.
    */
   stoppedAnswerIds?: readonly string[]
+  /** Spec 027 (FR-14): a table is asked for this question. Sent only when true. */
+  asTable?: boolean
 }
 
 /** Mirror of `MAX_STOPPED_ANSWERS` (`app/schemas/agents.py`): beyond, a 422. */
@@ -2262,7 +2268,7 @@ const MAX_STOPPED_ANSWERS = 50
 
 function runRequest(
   message: string,
-  { threadId, modelId, knowledgeBaseIds, stoppedAnswerIds = [] }: StreamOptions,
+  { threadId, modelId, knowledgeBaseIds, stoppedAnswerIds = [], asTable = false }: StreamOptions,
 ): RunRequest {
   const body: RunRequest = { message }
   if (threadId !== undefined) body.thread_id = threadId
@@ -2271,6 +2277,7 @@ function runRequest(
   if (stoppedAnswerIds.length > 0) {
     body.stopped_answer_ids = stoppedAnswerIds.slice(-MAX_STOPPED_ANSWERS)
   }
+  if (asTable) body.as_table = true
   return body
 }
 
@@ -2483,7 +2490,7 @@ export function listConfiguredAgentModels(orgId: string, agentId: string): Promi
 /** What a run of a configured agent may say: its bases come from the agent, never from here. */
 export type ConfiguredStreamOptions = Pick<
   StreamOptions,
-  'threadId' | 'modelId' | 'stoppedAnswerIds'
+  'threadId' | 'modelId' | 'stoppedAnswerIds' | 'asTable'
 >
 
 /**
@@ -2497,10 +2504,11 @@ export function streamConfiguredAgent(
   orgId: string,
   agentId: string,
   message: string,
-  { threadId, modelId, stoppedAnswerIds }: ConfiguredStreamOptions = {},
+  { threadId, modelId, stoppedAnswerIds, asTable }: ConfiguredStreamOptions = {},
   signal?: AbortSignal,
 ): AsyncGenerator<StreamEvent> {
-  const body: ConfiguredRunRequest = runRequest(message, { threadId, modelId, stoppedAnswerIds })
+  const options = { threadId, modelId, stoppedAnswerIds, asTable }
+  const body: ConfiguredRunRequest = runRequest(message, options)
   return streamRun(`/configured-agents/${id(agentId)}/stream`, orgId, body, signal)
 }
 
