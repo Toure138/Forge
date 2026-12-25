@@ -1,4 +1,4 @@
-import type { CitedSource } from '../lib/api'
+import type { AnswerBlock, CitedSource } from '../lib/api'
 
 /**
  * The answers of the demonstration page (spec 025, FR-32): each form, its limits, its invalid
@@ -9,9 +9,11 @@ export interface Sample {
   title: string
   kind: SampleKind
   text: string
+  /** What the server would give beside it (spec 027). */
+  blocks?: readonly AnswerBlock[]
 }
 
-export type SampleKind = 'form' | 'limit' | 'invalid' | 'attack'
+export type SampleKind = 'chart' | 'refusal' | 'form' | 'limit' | 'invalid' | 'attack'
 
 /** The numbers that the server has verified in every sample: any other one stays text. */
 export const VERIFIED_SOURCES: readonly number[] = [1, 2]

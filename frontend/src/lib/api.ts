@@ -318,6 +318,8 @@ export interface AgentInfo {
  * its surrounding blanks are stripped (422 of validation, like the direct search).
  * `stopped_answer_ids` (spec 025, FR-29): the `answer_id` of the answers stopped in this
  * conversation, 50 at most (422 beyond); read for `rag` and the configured agents.
+ * `as_table` (spec 027, FR-14): « Répondre avec un tableau », for this question only; true or false,
+ * anything else is a 422. Read for `rag` and the configured agents.
  */
 export interface RunRequest {
   message: string
@@ -325,6 +327,7 @@ export interface RunRequest {
   model_id?: string
   knowledge_base_ids?: string[]
   stopped_answer_ids?: string[]
+  as_table?: boolean
 }
 /** Mirror of `RagOutcome` (`app/schemas/agents.py`). */
 export type RagOutcome = 'answered' | 'not_found' | 'no_source' | 'no_documents'
@@ -333,6 +336,56 @@ export interface PartialAccess {
   readable: number
   total: number
 }
+/** A number as the answer writes it, and its exact value; both null if the answer gives none. */
+export interface ChartCell {
+  row: number
+  text: string | null
+  value: string | null
+}
+export interface ChartColumn {
+  column: number
+  /** Those where a number of this column was found. */
+  sources: number[]
+  cells: ChartCell[]
+}
+export type ChartView = 'curve' | 'bars' | 'indicators'
+export interface Chart {
+  /** The first one by default. */
+  views: ChartView[]
+  columns: ChartColumn[]
+}
+/** The date of a row: `text` is its cell, `day` its place (`2024-01-01`). */
+export interface ChartDay {
+  row: number
+  text: string
+  day: string
+}
+/**
+ * Mirror of `AnswerBlock` (`app/schemas/answer_blocks.py`; spec 027): what can be drawn from one
+ * table of a verified answer. `line` counts from 1, `row` and `column` from 0, without the header.
+ */
+export interface ChartBlock {
+  version: 1
+  id: string
+  kind: 'chart'
+  state: 'ready' | 'impossible'
+  line: number
+  rows: number
+  columns: number
+  charts: Chart[]
+  days: ChartDay[] | null
+  /** The rows of a total. */
+  left_out: number[]
+  /** The columns where a number is not in its source. */
+  not_found: number[]
+  too_large: boolean
+}
+/** A block that cannot be read, kept to say so in its place. */
+export interface InvalidBlock {
+  state: 'invalid'
+  line: number
+}
+export type AnswerBlock = ChartBlock | InvalidBlock
 /** The result of a RAG run: outcome, verified citations, partial access, the answer's message. */
 export interface RagResult {
   outcome: RagOutcome
@@ -346,6 +399,7 @@ export interface RagResult {
   searched_question: string | null
   /** Spec 013 (FR-13): cut, its maximum length being reached. */
   truncated: boolean
+  blocks: AnswerBlock[]
 }
 export interface RunResponse {
   thread_id: string
@@ -730,14 +784,15 @@ export interface ConfiguredAgentShareAdd {
 }
 /**
  * Body of `POST /api/configured-agents/{id}/stream`: message 1 to 2,000 characters (trimmed), no
- * bases (they come from the agent). `model_id`: a new conversation only. `stopped_answer_ids`: as
- * in `RunRequest`.
+ * bases (they come from the agent). `model_id`: a new conversation only. `stopped_answer_ids` and
+ * `as_table`: as in `RunRequest`.
  */
 export interface ConfiguredRunRequest {
   message: string
   thread_id?: string
   model_id?: string
   stopped_answer_ids?: string[]
+  as_table?: boolean
 }
 
 /** `app/schemas/spending.py` (spec 013). Amounts are dollars, computed by Forge. */
@@ -852,6 +907,7 @@ export interface RagFinal {
   searched_question: string | null
   /** Spec 013 (FR-13): cut, its maximum length being reached. */
   truncated: boolean
+  blocks: AnswerBlock[]
 }
 
 /** SSE events of `POST /api/agents/{name}/stream` (docs/architecture.md). */
@@ -944,6 +1000,7 @@ export interface AnalysisFinal {
   incomplete: boolean
   /** The text itself was cut. */
   truncated: boolean
+  blocks: AnswerBlock[]
 }
 type MetadataEvent = Extract<StreamEvent, { type: 'metadata' }>
 type NoticeEvent = Extract<StreamEvent, { type: 'notice' }>
@@ -1167,6 +1224,7 @@ export interface WorkflowApproval {
   reserved_usd: number
   /** The budget may not be enough to read everything. */
   may_stop_early: boolean
+  blocks: AnswerBlock[]
 }
 /** `GET /api/workflow-runs/{id}`, and `data` of the SSE `approval` event. */
 export interface WorkflowRun {
@@ -1214,6 +1272,7 @@ export interface WorkflowFinal {
   failed_step: number | null
   /** Of the whole run. */
   cost_usd: number
+  blocks: AnswerBlock[]
 }
 /** SSE events of a launch and of an approval (docs/architecture.md). */
 export type WorkflowEvent =
@@ -1742,6 +1801,82 @@ function toDrivePath(value: unknown): string[] | null | undefined {
   return value.map(String)
 }
 
+const CHART_VIEWS: readonly ChartView[] = ['curve', 'bars', 'indicators']
+/** As the server writes a value: never `1e9`. */
+const EXACT_NUMBER = /^-?\d{1,15}(?:\.\d{1,15})?$/
+const MAX_BLOCKS = 10
+
+const toIndex = (value: unknown): number | null => (isCount(value) ? value : null)
+
+function toChartCell(value: unknown): ChartCell | null {
+  if (!isObject(value) || !isCount(value.row)) return null
+  const { row, text, value: number } = value
+  if (text === null && number === null) return { row, text, value: number }
+  if (typeof text !== 'string' || typeof number !== 'string') return null
+  return EXACT_NUMBER.test(number) ? { row, text, value: number } : null
+}
+
+function toChartColumn(value: unknown): ChartColumn | null {
+  if (!isObject(value) || !isCount(value.column, 1)) return null
+  const sources = toList(value.sources, (n) => (isCount(n, 1) ? n : null))
+  const cells = toList(value.cells, toChartCell)
+  return sources === null || cells === null ? null : { column: value.column, sources, cells }
+}
+
+function toChart(value: unknown): Chart | null {
+  if (!isObject(value)) return null
+  const views = toList(value.views, (view) => CHART_VIEWS.find((known) => known === view) ?? null)
+  const columns = toList(value.columns, toChartColumn)
+  return views === null || columns === null ? null : { views, columns }
+}
+
+function toChartDay(value: unknown): ChartDay | null {
+  if (!isObject(value) || !isCount(value.row)) return null
+  const { row, text, day } = value
+  if (typeof text !== 'string' || typeof day !== 'string') return null
+  return /^\d{4}-\d\d-\d\d$/.test(day) && !Number.isNaN(Date.parse(day)) ? { row, text, day } : null
+}
+
+function toChartBlock(value: Record<string, unknown>, line: number): ChartBlock | null {
+  const { version, id: blockId, kind, state, rows, columns, too_large } = value
+  if (version !== 1 || kind !== 'chart' || typeof blockId !== 'string') return null
+  if (state !== 'ready' && state !== 'impossible') return null
+  if (!isCount(rows) || !isCount(columns, 1) || typeof too_large !== 'boolean') return null
+  const charts = toList(value.charts, toChart)
+  const days = value.days === null ? null : toList(value.days, toChartDay)
+  const left_out = toList(value.left_out, toIndex)
+  const not_found = toList(value.not_found, toIndex)
+  if (charts === null || left_out === null || not_found === null) return null
+  if (days === null && value.days !== null) return null
+  return {
+    version,
+    id: blockId,
+    kind,
+    state,
+    line,
+    rows,
+    columns,
+    charts,
+    days,
+    left_out,
+    not_found,
+    too_large,
+  }
+}
+
+/**
+ * The blocks of an answer. Never null: one that is malformed must not take the answer with it
+ * (FR-21). It stays as invalid if its line is known, to say so there. Whether a block goes with its
+ * table is checked by `answer/chartOf.ts`.
+ */
+function toAnswerBlocks(value: unknown): AnswerBlock[] {
+  if (!Array.isArray(value)) return []
+  return value.slice(0, MAX_BLOCKS).flatMap((block: unknown): AnswerBlock[] => {
+    if (!isObject(block) || !isCount(block.line, 1)) return []
+    return [toChartBlock(block, block.line) ?? { state: 'invalid', line: block.line }]
+  })
+}
+
 /** Mirror of `RagFinal`: a single malformed citation makes the whole event malformed. */
 function toRagFinal(payload: Record<string, unknown>): RagFinal | null {
   const { text, outcome, citations, message_id: messageId } = payload
@@ -1762,6 +1897,7 @@ function toRagFinal(payload: Record<string, unknown>): RagFinal | null {
         message_id: messageId,
         searched_question: searched,
         truncated,
+        blocks: toAnswerBlocks(payload.blocks),
       }
     : null
 }
@@ -1917,7 +2053,8 @@ function toAnalysisFinal(payload: Record<string, unknown>): AnalysisFinal | null
   if (typeof text !== 'string' || typeof message_id !== 'string') return null
   if (outcome === undefined || citations === null || readings === null || limits === null) return null
   if (typeof incomplete !== 'boolean' || typeof truncated !== 'boolean') return null
-  return { text, outcome, citations, message_id, readings, limits, incomplete, truncated }
+  const blocks = toAnswerBlocks(payload.blocks)
+  return { text, outcome, citations, message_id, readings, limits, incomplete, truncated, blocks }
 }
 
 /** A typed event of the Analyst, or `null` (unknown or malformed: ignored whole). */
@@ -2009,6 +2146,7 @@ function toWorkflowApproval(value: unknown): WorkflowApproval | null {
     spent_usd: spent,
     reserved_usd: reserved,
     may_stop_early,
+    blocks: text === null ? [] : toAnswerBlocks(value.blocks),
   }
 }
 
@@ -2058,6 +2196,7 @@ function toWorkflowFinal(payload: Record<string, unknown>): WorkflowFinal | null
     truncated,
     failed_step,
     cost_usd: cost,
+    blocks: toAnswerBlocks(payload.blocks),
   }
 }
 
@@ -2120,6 +2259,8 @@ export interface StreamOptions {
    * 50 are sent.
    */
   stoppedAnswerIds?: readonly string[]
+  /** Spec 027 (FR-14): a table is asked for this question. Sent only when true. */
+  asTable?: boolean
 }
 
 /** Mirror of `MAX_STOPPED_ANSWERS` (`app/schemas/agents.py`): beyond, a 422. */
@@ -2127,7 +2268,7 @@ const MAX_STOPPED_ANSWERS = 50
 
 function runRequest(
   message: string,
-  { threadId, modelId, knowledgeBaseIds, stoppedAnswerIds = [] }: StreamOptions,
+  { threadId, modelId, knowledgeBaseIds, stoppedAnswerIds = [], asTable = false }: StreamOptions,
 ): RunRequest {
   const body: RunRequest = { message }
   if (threadId !== undefined) body.thread_id = threadId
@@ -2136,6 +2277,7 @@ function runRequest(
   if (stoppedAnswerIds.length > 0) {
     body.stopped_answer_ids = stoppedAnswerIds.slice(-MAX_STOPPED_ANSWERS)
   }
+  if (asTable) body.as_table = true
   return body
 }
 
@@ -2348,7 +2490,7 @@ export function listConfiguredAgentModels(orgId: string, agentId: string): Promi
 /** What a run of a configured agent may say: its bases come from the agent, never from here. */
 export type ConfiguredStreamOptions = Pick<
   StreamOptions,
-  'threadId' | 'modelId' | 'stoppedAnswerIds'
+  'threadId' | 'modelId' | 'stoppedAnswerIds' | 'asTable'
 >
 
 /**
@@ -2362,10 +2504,11 @@ export function streamConfiguredAgent(
   orgId: string,
   agentId: string,
   message: string,
-  { threadId, modelId, stoppedAnswerIds }: ConfiguredStreamOptions = {},
+  { threadId, modelId, stoppedAnswerIds, asTable }: ConfiguredStreamOptions = {},
   signal?: AbortSignal,
 ): AsyncGenerator<StreamEvent> {
-  const body: ConfiguredRunRequest = runRequest(message, { threadId, modelId, stoppedAnswerIds })
+  const options = { threadId, modelId, stoppedAnswerIds, asTable }
+  const body: ConfiguredRunRequest = runRequest(message, options)
   return streamRun(`/configured-agents/${id(agentId)}/stream`, orgId, body, signal)
 }
 
@@ -2512,8 +2655,10 @@ export function launchWorkflow(
 }
 
 /** Where a run is, and what waits for my answer. */
-export function getWorkflowRun(orgId: string, runId: string): Promise<WorkflowRun> {
-  return requestJson(runPath(runId), { orgId })
+export async function getWorkflowRun(orgId: string, runId: string): Promise<WorkflowRun> {
+  const run = await requestJson<WorkflowRun>(runPath(runId), { orgId })
+  if (run.approval === null) return run
+  return { ...run, approval: { ...run.approval, blocks: toAnswerBlocks(run.approval.blocks) } }
 }
 
 /**

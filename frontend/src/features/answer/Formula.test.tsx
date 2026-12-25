@@ -27,6 +27,10 @@ const REFUSED: [string, string][] = [
   ['trop longue', `$$${'x+'.repeat(1_000)}x$$`],
   ['définition sans fin', raw`$$\def\a{\a\a}\a$$`],
   ['définition qui grossit', raw`$$\def\a{${LARGE}}${raw`\a `.repeat(300)}$$`],
+  // Few signs to read, many elements to draw: the uses are counted at the price of what they draw.
+  ['définition de lettres accentuées', raw`$$\def\a{${'é'.repeat(800)}}${raw`\a `.repeat(11)}$$`],
+  ['définition de lettres composées', raw`$$\def\a{${'ḉ'.repeat(800)}}${raw`\a `.repeat(11)}$$`],
+  ['définition de primes', raw`$$\def\a{${"x'".repeat(300)}}${raw`\a `.repeat(14)}$$`],
   ['définition à argument', raw`$$\def\a#1{#1#1#1#1#1#1#1#1#1}\a{\a{\a{\a{\a{\a{\a{x}}}}}}}$$`],
   ['définition de cases', raw`$$\def\a{&&&&}\begin{matrix}\a\a\a\end{matrix}$$`],
   ['définition développée', raw`$$\edef\a{xx}${raw`\edef\a{\a\a}`.repeat(30)}\a$$`],

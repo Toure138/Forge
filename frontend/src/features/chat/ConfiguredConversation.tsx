@@ -85,8 +85,9 @@ function OpenConversation({ orgId, agent, canDownload, onReload }: Props) {
       describePartialAccess={agentPartialAccessMessage}
       canSend={!gone && (started || canStartConversation(usable.state, usable.selected))}
       canDownload={canDownload}
-      onSend={(text) =>
-        chat.send(text, started ? undefined : { modelId: usable.selected ?? undefined })
+      offersTable
+      onSend={(text, { asTable }) =>
+        chat.send(text, { modelId: started ? undefined : (usable.selected ?? undefined), asTable })
       }
       onNew={() => {
         chat.reset()

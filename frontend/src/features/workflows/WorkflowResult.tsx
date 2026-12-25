@@ -71,6 +71,7 @@ export function WorkflowResult({ orgId, runId, steps, final }: Props) {
           <div className="text-[1.0625rem] leading-[1.75]">
             <Answer
               text={text}
+              blocks={final.blocks}
               citationNumbers={numbers}
               openNumber={viewer.opened?.n}
               onCite={(n, marker) => viewer.open(n, { returnTo: marker, moveFocus: true })}

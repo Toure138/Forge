@@ -18,7 +18,16 @@ import {
   partialAccessMessage,
 } from '../../lib/errors'
 import { FIVE_SOURCES } from '../../test/analysis'
-import { FORMED, RAW, RAW_TYPED, expectClosedSources, expectFormed } from '../../test/answer'
+import {
+  CHARTED,
+  CHARTED_BLOCKS,
+  FORMED,
+  RAW,
+  RAW_TYPED,
+  expectChart,
+  expectClosedSources,
+  expectFormed,
+} from '../../test/answer'
 import { type Handler, apiError, calls, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import {
   AGENT_JURIDIQUE,
@@ -705,6 +714,28 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expectClosedSources(document.body)
   })
 
+  it('Voir en graphique ; aucun avec l’assistant (spec 027, AC-1)', async () => {
+    const text = CHARTED
+    ragBackend({
+      [RAG_STREAM]: sse(ragMetadata + final({ text, blocks: CHARTED_BLOCKS }) + DONE),
+      // Were its answer to hold the same table, and even a block.
+      [STREAM]: sse(metadata() + ev('token', { text, blocks: CHARTED_BLOCKS }) + DONE),
+    })
+    render(<ChatPanel orgId={ORG} permissions={ALICE} />)
+    await screen.findByLabelText('Message')
+    await send('Quels loyers ?')
+    await screen.findByRole('button', { name: 'Copier la réponse' })
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Voir/ })).not.toBeInTheDocument()
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Agent' }), 'rag')
+    await screen.findByRole('group', { name: 'Bases de la conversation' })
+    await chooseBase('RH')
+    await screen.findByText('Qwen3 1.7B (local)')
+    await send('Quels loyers ?')
+    await expectChart(document.body)
+  })
+
   it('même affichage ; question, passage et nom en texte brut (spec 025, AC-1)', async () => {
     const citation = { ...CITATION_1, document_name: RAW, text: RAW }
     ragBackend({
@@ -1032,6 +1063,37 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(screen.queryByRole('group', { name: 'Bases de la conversation' })).not.toBeInTheDocument()
     expect(callsTo(spy, KB_LIST)).toHaveLength(0)
     expect(callsTo(spy, RAG_MODELS)).toHaveLength(0)
+  })
+
+  it('« Répondre avec un tableau » : le bouton selon l’agent (spec 027, AC-8)', async () => {
+    // Dave and the shared agents: in ConfiguredConversation.test.tsx.
+    const names = ['assistant', 'rag', 'analyst']
+    const spy = ragBackend({
+      'GET /api/agents': json(names.map((name) => ({ name, description: '' }))),
+      [RAG_STREAM]: ANSWERED,
+    })
+    render(<ChatPanel orgId={ORG} permissions={ALICE} />)
+    const picker = await screen.findByRole('combobox', { name: 'Agent' })
+    const offered: Record<string, boolean> = {}
+    for (const name of names) {
+      await userEvent.selectOptions(picker, name)
+      expect(screen.getByLabelText('Message')).toBeInTheDocument()
+      offered[name] = screen.queryByRole('button', { name: /tableau/ }) !== null
+    }
+    expect(offered).toEqual({ assistant: false, rag: true, analyst: false })
+
+    // The first question goes with its bases and its model, as without it.
+    await userEvent.selectOptions(picker, 'rag')
+    await chooseBase('RH')
+    await userEvent.click(screen.getByRole('button', { name: 'Répondre avec un tableau' }))
+    await send('Quels loyers ?')
+    await vi.waitFor(() => expect(callsTo(spy, RAG_STREAM)).toHaveLength(1))
+    expect(callsTo(spy, RAG_STREAM)[0].body).toEqual({
+      message: 'Quels loyers ?',
+      model_id: QWEN_MODEL.id,
+      knowledge_base_ids: [KB_RH.id],
+      as_table: true,
+    })
   })
 
   it('avec knowledge_bases:use, rag présent ; assistant toujours présent', async () => {

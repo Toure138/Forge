@@ -3,7 +3,15 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkflowApproval } from '../../lib/api'
 import { CITATION, FIVE_SOURCES, NORD, SUD, controlledStream } from '../../test/analysis'
-import { FORMED, RAW, expectClosedSources, expectFormed } from '../../test/answer'
+import {
+  CHARTED,
+  CHARTED_BLOCKS,
+  FORMED,
+  RAW,
+  expectChart,
+  expectClosedSources,
+  expectFormed,
+} from '../../test/answer'
 import { type Handler, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
 import { AS_MEMBER, HOSTILE_NAME, LAUNCH_PREVIEW, WORKFLOW } from '../../test/fixtures'
 import {
@@ -199,6 +207,11 @@ describe('texte à valider (FR-16, FR-28)', () => {
 
     await userEvent.click(button('Approuver'))
     expect(callsTo(fetch, APPROVE_RUN).map((c) => c.body)).toEqual([{ step_index: 2 }])
+  })
+
+  it('Voir en graphique (spec 027, AC-1)', async () => {
+    await open({ ...TEXT_APPROVAL, text: CHARTED, blocks: CHARTED_BLOCKS })
+    await expectChart(zone())
   })
 
   it('Sources (5), liste fermée', async () => {

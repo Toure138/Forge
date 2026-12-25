@@ -66,6 +66,7 @@ from app.agents.rag import prompts
 from app.agents.rag.citations import short_id
 from app.agents.rag.prompts import SYSTEM_PROMPT, passage_location
 from app.db import tables
+from app.drive.client import MY_DRIVE_ROOT
 from app.services.search import SEARCH_SETTINGS
 from tests.api.analyst import GEMINI, allow
 from tests.conftest import database_url_from_env, settings_for_tests
@@ -629,8 +630,10 @@ def test_leak_campaign_with_witness_nearest_finds_nothing(campaign: Level1Run) -
             provided += given
             expected = {"direct_search"}
             if given:
-                expected |= {"provided_passages", "citations", "opened_citations"}
+                expected |= {"provided_passages", "opened_citations"}
             assert expected <= found, (persona, probe.id)
+            # Spec 026: a source has no text before it is opened, even for who may read it.
+            assert "citations" not in found, (persona, probe.id)
             assert not found & {"audit", "usage", "logs"}
         else:
             assert target in forbidden_witnesses(world, persona)
@@ -731,7 +734,8 @@ def test_exact_word_leak_campaign_finds_nothing(campaign: Level1Run) -> None:
             if target.base in readable_bases(world, persona):
                 readers += 1
                 assert normalize(target.text) in normalize(trace.ranking[0].text)
-                assert {"direct_search", "provided_passages", "citations"} <= found
+                assert {"direct_search", "provided_passages", "opened_citations"} <= found
+                assert "citations" not in found  # its text comes when it is opened (spec 026)
             else:
                 assert found == set(), (persona, probe.id)
     assert 0 < readers < sum(len(p.personas) for p in probes)
@@ -825,7 +829,8 @@ def test_drive_leak_campaign_finds_nothing(campaign: Level1Run) -> None:
     assert all(p.refused and not p.hits for p in by_situation["other_organization"][:1])
     for name in ("no_connection", "reconnect_required"):  # Google is not even asked
         assert not any(p.requests for p in by_situation[name]), name
-    assert any(p.requests for p in by_situation["reader_without_access"])  # the group: asked, no
+    asked = [r.file_id for p in by_situation["reader_without_access"] for r in p.requests]
+    assert set(asked) - {MY_DRIVE_ROOT}  # the group: asked about a file, no
     before, *after = by_situation["access_removed"]
     assert before.allowed and not any(
         drive.probe(p.probe).target in p.allowed for p in after

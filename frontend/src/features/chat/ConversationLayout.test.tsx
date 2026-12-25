@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setCsrfToken } from '../../lib/api'
+import { type AnswerBlock, setCsrfToken } from '../../lib/api'
 import { CITATION, MESSAGE, PLAN, THREAD, controlledStream, ev } from '../../test/analysis'
+import { CHARTED, CHARTED_BLOCKS, expectChart } from '../../test/answer'
 import { type Handler, callsTo, mockFetch, sse } from '../../test/fetch'
+import { refusedByLimit } from '../../test/fixtures'
 import { Answer } from '../answer/Answer'
 import { ConversationLayout } from './ConversationLayout'
 import { useChat } from './useChat'
@@ -18,14 +20,17 @@ type Agent = 'assistant' | 'rag'
 
 const metadata = ev('metadata', { thread_id: THREAD, model: PLAN.model })
 const token = (text: string) => ev('token', { text })
-const FINAL = ev('final', {
-  text: 'Trois mois [1].',
-  outcome: 'answered',
-  citations: [CITATION],
-  message_id: MESSAGE,
-  searched_question: null,
-  truncated: false,
-})
+const finalOf = (text: string, blocks: AnswerBlock[]) =>
+  ev('final', {
+    text,
+    outcome: 'answered',
+    citations: [CITATION],
+    message_id: MESSAGE,
+    searched_question: null,
+    truncated: false,
+    blocks,
+  })
+const FINAL = finalOf('Trois mois [1].', [])
 const DONE = ev('done')
 
 function Discussion({ agent }: { agent: Agent }) {
@@ -38,6 +43,7 @@ function Discussion({ agent }: { agent: Agent }) {
       setup={null}
       canSend
       canDownload={false}
+      offersTable={agent === 'rag'}
       onSend={chat.send}
       onNew={chat.reset}
     />
@@ -175,6 +181,91 @@ describe('arrivée du texte (AC-21)', () => {
     act(() => screen.getByRole('button', { name: 'Arrêter' }).click())
     expect(shown('Première')).toBe(before)
     expect(screen.getByText('Première')).toBe(node)
+  })
+})
+
+describe('graphiques (spec 027, AC-13)', () => {
+  it('aucune vue pendant l’arrivée, après un arrêt ou une coupure', async () => {
+    const [stopped, cut, whole] = [controlledStream(), controlledStream(), controlledStream()]
+    open('rag', [stopped.handler, cut.handler, whole.handler])
+    const views = () => screen.queryAllByRole('button', { name: /^Voir/ })
+    const ask = async (stream: typeof whole) => {
+      await userEvent.type(field(), 'Un{Enter}')
+      act(() => stream.push(metadata + token(CHARTED)))
+      const table = await screen.findByRole('table')
+      expect(views()).toEqual([])
+      return table
+    }
+    await ask(stopped)
+    await userEvent.click(screen.getByRole('button', { name: 'Arrêter' }))
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+
+    await ask(cut)
+    act(() => cut.cut())
+    await screen.findByRole('alert')
+    expect(views()).toEqual([])
+
+    // Verified: the same table, at the same place, then what it can become.
+    const table = await ask(whole)
+    act(() => {
+      whole.push(finalOf(CHARTED, CHARTED_BLOCKS) + DONE)
+      whole.end()
+    })
+    await screen.findByRole('button', { name: /^Voir en graphique/ })
+    expect(screen.getByRole('table')).toBe(table)
+    await expectChart(document.body)
+  })
+})
+
+describe('« Répondre avec un tableau » (spec 027, AC-8)', () => {
+  it('activé pour une question, puis désactivé ; gardé après un refus de dépense', async () => {
+    const answer = sse(metadata + FINAL + DONE)
+    const bodies = open('rag', [answer, answer, refusedByLimit(), answer, refusedByLimit()])
+    const table = () => screen.getByRole('button', { name: 'Répondre avec un tableau' })
+    const isOn = (on: boolean) => {
+      expect(table()).toHaveAttribute('aria-pressed', String(on))
+      // A sign, not the colour alone.
+      expect(table().querySelectorAll('svg')).toHaveLength(on ? 1 : 0)
+    }
+    const ask = async (text: string) => {
+      const sent = bodies().length
+      await userEvent.type(field(), `${text}{Enter}`)
+      expect(bodies()).toHaveLength(sent + 1)
+      await screen.findByRole('button', { name: 'Envoyer' })
+    }
+    isOn(false)
+    await userEvent.click(table())
+    isOn(true)
+    expect(bodies()).toEqual([])
+    await userEvent.type(field(), 'Un{Enter}')
+    // At once, without waiting for the answer.
+    isOn(false)
+    await screen.findByText(/Trois mois/)
+    await ask('Deux')
+    isOn(false)
+
+    // Never asked: the question comes back as it was.
+    await userEvent.click(table())
+    await ask('Trois')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(field()).toHaveValue('Trois')
+    isOn(true)
+    await ask('')
+    isOn(false)
+    expect(bodies()).toEqual([
+      { message: 'Un', as_table: true },
+      { message: 'Deux', thread_id: THREAD },
+      { message: 'Trois', thread_id: THREAD, as_table: true },
+      { message: 'Trois', thread_id: THREAD, as_table: true },
+    ])
+    // A question refused without it comes back without it.
+    await ask('Quatre')
+    await screen.findByRole('alert')
+    isOn(false)
+
+    await userEvent.click(table())
+    await userEvent.click(screen.getByRole('button', { name: 'Nouveau' }))
+    isOn(false)
   })
 })
 

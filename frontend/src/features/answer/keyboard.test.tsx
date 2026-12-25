@@ -2,11 +2,12 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CITATION, MESSAGE, SOURCE, THREAD, controlledStream, ev } from '../../test/analysis'
-import { json, mockFetch } from '../../test/fetch'
+import { callsTo, json, mockFetch, sse } from '../../test/fetch'
 import { ConversationLayout } from '../chat/ConversationLayout'
 import { useChat } from '../chat/useChat'
 import { Answer } from './Answer'
 import { AnswerCopy } from './AnswerCopy'
+import { blockFor, tableOf } from './charts/blockFor'
 
 const many = (count: number, line: (i: number) => string) =>
   Array.from({ length: count }, (_, i) => line(i + 1)).join('\n')
@@ -131,17 +132,6 @@ describe('clavier (AC-19)', () => {
       }),
     })
     render(<Discussion agent="rag" />)
-    const on = (name: string) => expect(document.activeElement).toHaveAccessibleName(name)
-    const press = (keys = '{Enter}') => userEvent.keyboard(keys)
-    /** Tab, as many times as needed, never out of the page. */
-    const tabTo = async (name: string) => {
-      for (let i = 0; i < 20; i++) {
-        await userEvent.tab()
-        if (screen.queryByRole('button', { name }) === document.activeElement) return
-      }
-      throw new Error(`Out of reach: ${name}`)
-    }
-
     await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), 'Un{Enter}')
     const steps = ['contextualization', 'generation', 'verification']
     act(() => stream.push(ev('metadata', { thread_id: THREAD, model: MODEL })))
@@ -198,6 +188,87 @@ describe('clavier (AC-19)', () => {
     on('Sources (1)')
   })
 
+  it('demander un tableau, changer de vue, choisir, ouvrir une source, revenir', async () => {
+    // Spec 027, AC-15.
+    const text =
+      '| Bail | Loyer | Durée |\n|---|---|---|\n| Sud | 950 € [1] | 12 mois [1] |\n| Nord | 1 200 € [1] | 36 mois [1] |'
+    const block = blockFor(tableOf(text), {
+      charts: [
+        { views: ['bars'], columns: [1] },
+        { views: ['bars'], columns: [2] },
+      ],
+    })
+    const route = 'POST /api/agents/rag/stream'
+    const spy = mockFetch({
+      [route]: sse(
+        ev('metadata', { thread_id: THREAD, model: MODEL }) +
+          ev('final', {
+            text,
+            outcome: 'answered',
+            citations: [SOURCE],
+            message_id: MESSAGE,
+            searched_question: null,
+            truncated: false,
+            blocks: [block],
+          }) +
+          ev('done'),
+      ),
+      [`GET /api/conversations/${THREAD}/messages/${MESSAGE}/citations/1`]: json({
+        status: 'available',
+        citation: CITATION,
+      }),
+    })
+    render(<Discussion agent="rag" />)
+    const pressed = (state: boolean) =>
+      expect(document.activeElement).toHaveAttribute('aria-pressed', String(state))
+
+    await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), 'Quels loyers ?')
+    await userEvent.tab()
+    on('Répondre avec un tableau')
+    pressed(false)
+    await press(' ')
+    on('Répondre avec un tableau')
+    pressed(true)
+    await userEvent.tab()
+    on('Envoyer')
+    await press()
+    on('Message')
+    expect(callsTo(spy, route)[0].body).toEqual({ message: 'Quels loyers ?', as_table: true })
+    await screen.findByRole('table')
+    expect(screen.getByRole('button', { name: 'Répondre avec un tableau', pressed: false })).toBeVisible()
+
+    act(() => screen.getByRole('button', { name: 'Nouveau' }).focus())
+    await tabTo('Voir en graphique, tableau 1')
+    await press()
+    on('Voir le tableau 1')
+    expect(await screen.findByRole('figure', { name: 'Loyer par Bail' })).toHaveAccessibleDescription(
+      'Barres. 2 valeurs, de 950 € (Sud) à 1 200 € (Nord).',
+    )
+    on('Voir le tableau 1')
+    await tabTo('Durée')
+    pressed(false)
+    await press(' ')
+    on('Durée')
+    pressed(true)
+    expect(screen.getByRole('figure', { name: 'Durée par Bail' })).toHaveTextContent('36 mois')
+
+    await tabTo('Ouvrir la source 1')
+    await press()
+    expect(await screen.findByText(CITATION.text)).toBeVisible()
+    expect(screen.getByText('Source 1')).toHaveFocus()
+    await press('{Escape}')
+    on('Ouvrir la source 1')
+
+    await tabTo('Voir le tableau 1', { shift: true })
+    await press()
+    on('Voir en graphique, tableau 1')
+    expect(screen.queryByRole('figure')).not.toBeInTheDocument()
+    await userEvent.tab()
+    await userEvent.tab()
+    await userEvent.tab()
+    on('Tableau 1')
+  })
+
   it('arrêter au clavier', async () => {
     const stream = controlledStream()
     mockFetch({ 'POST /api/agents/assistant/stream': stream.handler })
@@ -214,6 +285,17 @@ describe('clavier (AC-19)', () => {
   })
 })
 
+const on = (name: string) => expect(document.activeElement).toHaveAccessibleName(name)
+const press = (keys = '{Enter}') => userEvent.keyboard(keys)
+/** Tab, as many times as needed, never out of the page. */
+async function tabTo(name: string, options?: { shift: boolean }) {
+  for (let i = 0; i < 20; i++) {
+    await userEvent.tab(options)
+    if (screen.queryByRole('button', { name }) === document.activeElement) return
+  }
+  throw new Error(`Out of reach: ${name}`)
+}
+
 function Discussion({ agent = 'assistant' }: { agent?: keyof typeof TARGETS }) {
   const chat = useChat('org-acme', TARGETS[agent])
   return (
@@ -224,6 +306,7 @@ function Discussion({ agent = 'assistant' }: { agent?: keyof typeof TARGETS }) {
       setup={null}
       canSend
       canDownload={false}
+      offersTable={agent === 'rag'}
       onSend={chat.send}
       onNew={chat.reset}
     />

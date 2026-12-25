@@ -416,7 +416,8 @@ def test_rag_and_search_usage_count_drive_checks(drive_world: World) -> None:
     runs = ("agent.run", "knowledge_base.search")
     entries = {e["action"]: e["details"] for e in world.audit(world.acme) if e["action"] in runs}
     rag_checks = {"drive_checks": 3, "drive_checks_ms": 300}
-    search_checks = {"drive_checks": 0, "drive_checks_ms": 0}  # the answers of the RAG run, kept
+    # The answers of the RAG run, kept: no file asked again, only whether Drive accepts the token.
+    search_checks = {"drive_checks": 0, "drive_checks_ms": 100}
     for action, checks in (("agent.run", rag_checks), ("knowledge_base.search", search_checks)):
         details = entries[action]
         assert {k: v for k, v in details.items() if k.startswith("drive_")} == {

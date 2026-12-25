@@ -10,7 +10,16 @@ import {
 } from '../../lib/api'
 import { ANSWER_CUT, messageFor } from '../../lib/errors'
 import { FIVE_SOURCES } from '../../test/analysis'
-import { FORMED, RAW, RAW_TYPED, expectClosedSources, expectFormed } from '../../test/answer'
+import {
+  CHARTED,
+  CHARTED_BLOCKS,
+  FORMED,
+  RAW,
+  RAW_TYPED,
+  expectChart,
+  expectClosedSources,
+  expectFormed,
+} from '../../test/answer'
 import { type Handler, apiError, calls, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import {
   AGENT_JURIDIQUE,
@@ -286,6 +295,36 @@ describe('discussion avec un agent configuré', () => {
     await vi.waitFor(async () => expect(await picker()).toHaveValue('assistant'))
     expect(await picker()).toHaveFocus()
     expect(screen.queryByRole('option', { name: /Juridique/ })).not.toBeInTheDocument()
+  })
+
+  it('Voir en graphique, pour un Invité aussi (spec 027, AC-1)', async () => {
+    mockFetch({
+      [LIST]: json([agent()]),
+      [MODELS]: json(USABLE_DEFAULT_ONLY),
+      [STREAM]: answered('', false, { text: CHARTED, blocks: CHARTED_BLOCKS }),
+    })
+    render(<ChatPanel orgId={ORG} permissions={GUEST_PERMISSIONS} />)
+    await screen.findByLabelText('Message')
+    await send('Quels loyers ?')
+    await expectChart(document.body)
+  })
+
+  it('« Répondre avec un tableau », pour Dave aussi (spec 027, AC-8)', async () => {
+    const spy = mockFetch({
+      [LIST]: json([agent()]),
+      [MODELS]: json(USABLE_DEFAULT_ONLY),
+      [STREAM]: [answered(), answered()],
+    })
+    render(<ChatPanel orgId={ORG} permissions={GUEST_PERMISSIONS} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Répondre avec un tableau' }))
+    await send('Quels loyers ?')
+    await screen.findByText(/Trois mois/)
+    await send('Et ensuite ?')
+    await vi.waitFor(() => expect(callsTo(spy, STREAM)).toHaveLength(2))
+    expect(callsTo(spy, STREAM).map((c) => c.body)).toEqual([
+      { message: 'Quels loyers ?', model_id: OPUS_MODEL.id, as_table: true },
+      { message: 'Et ensuite ?', thread_id: THREAD },
+    ])
   })
 
   it('Sources (5), liste fermée ; Invité : aucun nom, aucune place vide', async () => {

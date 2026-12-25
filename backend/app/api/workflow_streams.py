@@ -76,6 +76,7 @@ from app.core.authz import OrgContext
 from app.core.errors import ApiError
 from app.core.llm import ModelEntry, ProviderErrorCategory
 from app.db.context import RequestDb, organization_transaction
+from app.schemas.answer_blocks import AnswerBlock
 from app.schemas.search import CitedSource
 from app.schemas.workflows import (
     ApprovalDocument,
@@ -94,6 +95,7 @@ from app.schemas.workflows import (
     WorkflowStep,
 )
 from app.services import person_runs, shown_sources, workflow_runs
+from app.services.answer_blocks import blocks_of
 from app.services.document_access import DocumentAccess, plugged_bases
 from app.services.search import ListedDocument
 from app.services.spending import MICROS_PER_DOLLAR, PrepaidAccount, SpendingUnavailable
@@ -162,6 +164,7 @@ class _Content:
     documents: Sequence[ListedDocument] = ()
     text: VerifiedAnswer | None = None
     sources: Sequence[CitedSource] = ()  # of the text
+    blocks: Sequence[AnswerBlock] = ()  # of the text
 
 
 async def shown_run(state: State, ctx: OrgContext, run: Run) -> WorkflowRun:
@@ -193,8 +196,13 @@ async def _read(state: State, ctx: OrgContext, run: Run, held: Held) -> _Content
     with suppress(AccessLost):
         text = await show_again(access, held.material)
         sources = await shown_sources.shown_apart(state.engine, ctx, text.citations)
-        return _Content(text=text, sources=sources)
+        return _Content(text=text, sources=sources, blocks=_blocks(text, held.truncated))
     return _Content()
+
+
+def _blocks(text: VerifiedAnswer, truncated: bool) -> list[AnswerBlock]:
+    """The charts of a text (spec 027), from the passages it cites: never kept."""
+    return blocks_of(text.answer, text.citations, text.outcome, truncated)
 
 
 def _approval(state: State, run: Run, entry: ModelEntry, content: _Content) -> WorkflowApproval:
@@ -215,6 +223,7 @@ def _approval(state: State, run: Run, entry: ModelEntry, content: _Content) -> W
         ],
         text=None if text is None else text.answer,
         citations=list(content.sources),
+        blocks=list(content.blocks),
         spent_usd=run.usage.spent_micros / MICROS_PER_DOLLAR,
         reserved_usd=max(0, run.max_cost_micros - run.usage.spent_micros) / MICROS_PER_DOLLAR,
         may_stop_early=_may_stop_early(state, run, entry, [d.characters for d in documents]),
@@ -451,6 +460,7 @@ class _Stream:
             limits=list(outcome.limits),
             incomplete=outcome.incomplete,
             truncated=outcome.truncated,
+            blocks=[] if answer is None else _blocks(answer, outcome.truncated),
             failed_step=outcome.failed_step,
             cost_usd=self._spent / MICROS_PER_DOLLAR,
         )

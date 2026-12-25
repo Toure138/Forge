@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Answer } from './Answer'
 import { AnswerCopy } from './AnswerCopy'
+import { blockFor, tableOf } from './charts/blockFor'
 
 const { createObjectURL: savedCreate, revokeObjectURL: savedRevoke } = URL
 
@@ -255,6 +256,150 @@ describe('TableBlock', () => {
     for (const stop of stops) {
       await user.tab()
       expect(stop).toHaveFocus()
+    }
+  })
+  const LEASES = table(
+    '| Bail | Loyer |',
+    '|---|---|',
+    '| =Nord | 1 200 € [1] |',
+    '| Sud | 950 € [2] |',
+    '| Est | 1 000 € [2] |',
+  )
+  const BARS = blockFor(tableOf(LEASES), {
+    charts: [{ views: ['bars', 'indicators'], columns: [1], sources: [1, 2] }],
+  })
+  const names = () =>
+    within(screen.getByRole('list', { name: 'Valeurs' }))
+      .getAllByRole('listitem')
+      .map((row) => row.textContent)
+
+  it('tri, vue, copie, export, retour', async () => {
+    const user = userEvent.setup()
+    const files = savedFiles()
+    const answer = (inProgress: boolean) => (
+      <Answer
+        text={LEASES}
+        blocks={inProgress ? undefined : [BARS]}
+        inProgress={inProgress}
+        citationNumbers={[1, 2]}
+        onCite={() => {}}
+      />
+    )
+    const { rerender } = render(answer(true))
+    expect(screen.queryByRole('button', { name: /^Voir/ })).not.toBeInTheDocument()
+    rerender(answer(false))
+    // The table first, whatever can be drawn (D2).
+    expect(rowsOf(1)).toHaveLength(3)
+    await user.click(screen.getByRole('button', { name: 'Trier par Loyer' }))
+
+    const graph = screen.getByRole('button', { name: 'Voir en graphique, tableau 1' })
+    await user.click(graph)
+    expect(await screen.findByRole('figure', { name: 'Loyer par Bail' })).toBeVisible()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(names()).toEqual(['Sud950 €', 'Est1 000 €', '=Nord1 200 €'])
+    // The same button goes back: the focus has not moved.
+    expect(graph).toHaveFocus()
+    expect(graph).toHaveAccessibleName('Voir le tableau 1')
+
+    await user.click(screen.getByRole('button', { name: 'Copier le tableau 1' }))
+    expect(await navigator.clipboard.readText()).toBe(
+      "Bail\tLoyer\nSud\t950 €\nEst\t1 000 €\n'=Nord\t1 200 €",
+    )
+    await user.click(screen.getByRole('button', { name: 'Exporter le tableau 1 en CSV' }))
+    expect((await contentOf(files[0].blob)).split('\r\n')).toEqual([
+      '\ufeffBail;Loyer',
+      'Sud;950 €',
+      'Est;1 000 €',
+      "'=Nord;1 200 €",
+    ])
+
+    await user.click(screen.getByRole('button', { name: 'Voir en indicateurs, tableau 1' }))
+    expect(screen.getAllByRole('term').map((one) => one.textContent)).toEqual(['Sud', 'Est', '=Nord'])
+    await user.click(screen.getByRole('button', { name: 'Voir le tableau 1' }))
+    expect(rowsOf(1).map((row) => row.textContent)).toEqual(['Sud950 € [2]', 'Est1 000 € [2]', '=Nord1 200 € [1]'])
+    expect(screen.getByText('Trié par Loyer, ordre croissant')).toBeVisible()
+  })
+
+  it('copie identique, avec et sans bloc', async () => {
+    const user = userEvent.setup()
+    const copied: string[] = []
+    const shown: string[] = []
+    for (const blocks of [undefined, [], [BARS]]) {
+      const { unmount } = render(
+        <>
+          <Answer text={LEASES} blocks={blocks} citationNumbers={[1, 2]} onCite={() => {}} />
+          <AnswerCopy text={LEASES} citationNumbers={[1, 2]} />
+        </>,
+      )
+      shown.push(zone(1).outerHTML)
+      if (blocks !== undefined && blocks.length > 0) {
+        await user.click(screen.getByRole('button', { name: /^Voir en graphique/ }))
+      }
+      for (const name of ['Copier le tableau 1', 'Copier avec les numéros']) {
+        await user.click(screen.getByRole('button', { name }))
+        copied.push(await navigator.clipboard.readText())
+      }
+      unmount()
+    }
+    expect(new Set(shown).size).toBe(1)
+    expect(copied.slice(2)).toEqual([...copied.slice(0, 2), ...copied.slice(0, 2)])
+    expect(copied[1]).toBe(LEASES)
+  })
+
+  it('colonne refusée : la phrase, sans détail', async () => {
+    const text = table(
+      '| Bail | Montant | Écart | **Part** |',
+      '|---|---|---|---|',
+      '| Nord | 1 200 € [1] | 77 € | 61 % |',
+      '| Sud | 950 € [1] | 88 € | 39 % |',
+    )
+    const show = (block: ReturnType<typeof blockFor>) =>
+      render(<Answer text={text} blocks={[block]} citationNumbers={[1]} onCite={() => {}} />)
+    const drawn = blockFor(tableOf(text), {
+      charts: [{ views: ['bars'], columns: [1] }],
+      notFound: [2, 3],
+    })
+    const { container, unmount } = show(drawn)
+    const said =
+      "Graphique non proposé pour « Écart » et « Part » : un chiffre n'a pas été retrouvé dans sa source."
+    const sentences = () => [...container.querySelectorAll('p')].map((p) => p.textContent)
+    expect(sentences()).toContain(said)
+    await userEvent.click(screen.getByRole('button', { name: /^Voir en graphique/ }))
+    expect(await screen.findByRole('figure')).toHaveAccessibleName('Montant par Bail')
+    expect(sentences()).toContain(said)
+    expect(container).not.toHaveTextContent(/77|88|61|39/)
+    unmount()
+
+    // Nothing else to draw: the sentence alone.
+    const alone = show(blockFor(tableOf(text), { notFound: [2] }))
+    expect(alone.container).toHaveTextContent('Graphique non proposé pour « Écart » : un chiffre')
+    expect(screen.queryByRole('button', { name: /^Voir/ })).not.toBeInTheDocument()
+  })
+  it('chargement en échec : la phrase et le tableau, puis un nouvel essai', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    // Another copy of the answer, whose drawings cannot be reached.
+    vi.resetModules()
+    vi.doMock('./charts/Chart', () => {
+      throw new Error('offline')
+    })
+    try {
+      const { Answer: Offline } = await import('./Answer')
+      render(<Offline text={LEASES} blocks={[BARS]} citationNumbers={[1, 2]} onCite={() => {}} />)
+      const graph = screen.getByRole('button', { name: /^Voir en graphique/ })
+      await userEvent.click(graph)
+      expect(await screen.findByRole('alert')).toHaveTextContent("Cet affichage n'est pas disponible.")
+      expect(rowsOf(1)).toHaveLength(3)
+      expect(graph).toHaveFocus()
+      expect(graph).toHaveAccessibleName('Voir en graphique, tableau 1')
+
+      vi.doUnmock('./charts/Chart')
+      await userEvent.click(graph)
+      expect(await screen.findByRole('figure', { name: 'Loyer par Bail' })).toBeVisible()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(JSON.stringify(logged.mock.calls)).not.toMatch(/Nord|1 200/)
+    } finally {
+      vi.doUnmock('./charts/Chart')
+      vi.resetModules()
     }
   })
 })

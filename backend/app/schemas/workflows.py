@@ -29,6 +29,7 @@ from pydantic import (
 
 from app.schemas.agents import RagOutcome
 from app.schemas.analyses import DocumentReading
+from app.schemas.answer_blocks import AnswerBlocks
 from app.schemas.configured_agents import ConfiguredAgentScope, ConfiguredAgentShare
 from app.schemas.drive import DriveNotice
 from app.schemas.invitations import UserRef
@@ -414,6 +415,7 @@ class WorkflowApproval(BaseModel):
     spent_usd: float = Field(ge=0)
     reserved_usd: float = Field(ge=0)  # set aside until the answer, or the deadline (FR-19)
     may_stop_early: bool  # the budget may not be enough to read everything
+    blocks: AnswerBlocks = []  # spec 027 (FR-1): made again each time
 
     @model_validator(mode="after")
     def _a_list_or_a_text(self) -> Self:
@@ -421,8 +423,8 @@ class WorkflowApproval(BaseModel):
             raise ValueError("a list of documents has no text")
         if self.kind == "text" and self.documents:
             raise ValueError("a text has no list of documents")
-        if self.text is None and self.citations:
-            raise ValueError("the sources go with the text")
+        if self.text is None and (self.citations or self.blocks):
+            raise ValueError("the sources and the blocks go with the text")
         return self
 
 
@@ -512,6 +514,7 @@ class WorkflowFinal(BaseModel):
     truncated: bool  # the text itself was cut
     failed_step: int | None = Field(ge=0)
     cost_usd: float = Field(ge=0)  # of the whole run
+    blocks: AnswerBlocks = []  # spec 027 (FR-1)
 
     @model_validator(mode="after")
     def _a_partial_result_says_so(self) -> Self:

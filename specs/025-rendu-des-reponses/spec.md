@@ -225,7 +225,7 @@ La demande entière donnerait environ 31 tâches. Ces points sont reportés :
 
 | Point | Tâches évitées, estimation | Où | Raison |
 |---|---|---|---|
-| Aperçu HTML et CSS | 2 | 027 | C'est la partie la plus risquée, et peu de réponses d'entreprise en ont besoin. La 027 aura aussi des contenus à isoler. Les règles sont déjà écrites ci-dessous |
+| Aperçu HTML et CSS | 2 | Non prévu (027, D8) | C'est la partie la plus risquée, et peu de réponses d'entreprise en ont besoin. La 027 aura aussi des contenus à isoler. Les règles sont déjà écrites ci-dessous |
 | Tri des colonnes | 1 | 026 | L'export CSV permet de trier dans un tableur. Un tableau trié n'est plus celui que le modèle a commenté |
 | Copie mise en forme, pour un traitement de texte | 1 | 022, ou après usage | La 022 enverra vers Google Docs |
 | Notes de bas de page | 1 | 026 | Elles ressemblent aux numéros de source, que la 026 doit revoir |
@@ -234,7 +234,7 @@ La demande entière donnerait environ 31 tâches. Ces points sont reportés :
 
 ### Règles gardées pour l'aperçu HTML et CSS (D4)
 
-Elles seront reprises par la spec 027 :
+La spec 027 a encore reporté cet aperçu (décision D8). Elles seront reprises par une petite spec à part, si le besoin apparaît :
 
 - L'aperçu s'ouvre à la demande, sur un bloc terminé, sous le titre « Aperçu, contenu non vérifié ».
 - Son cadre est isolé : ni JavaScript, ni requête, ni formulaire envoyé, ni lien ouvert, ni changement de page, ni accès à Forge ou à la session.
@@ -253,7 +253,7 @@ Elles seront reprises par la spec 027 :
 | Sujet | Où, ou pourquoi |
 |---|---|
 | Réponse en blocs typés et versionnés, sources plus riches, état des activités des agents | Spec 026 |
-| Graphiques, indicateurs, schémas | Spec 027 |
+| Graphiques et indicateurs ; les schémas ne sont pas prévus (027, D7) | Spec 027 |
 | Images, galeries, audio, vidéo, PDF, fichiers joints | Spec 028 |
 | Images distantes | Interdites (constitution XII, D2) |
 | Images créées par une IA, recherche sur Internet | Autres specs (D6) |

@@ -55,6 +55,16 @@ describe('version livrée (AC-21, AC-22)', () => {
     expect(modulesOf(forge.first).filter(isLate)).toEqual([])
   })
 
+  it('dessins hors du premier fichier', () => {
+    // Spec 027: loaded when a table is seen otherwise, and with nothing of the tests.
+    const drawings = (chunks: readonly Rolldown.OutputChunk[]) =>
+      modulesOf(chunks).filter((id) => id.includes('/answer/charts/'))
+    expect(drawings(forge.chunks)).toContainEqual(expect.stringMatching(/charts\/Chart\.tsx$/))
+    expect(drawings(forge.chunks)).not.toContainEqual(expect.stringMatching(/blockFor/))
+    expect(modulesOf(forge.first)).toContainEqual(expect.stringMatching(/answer\/chartOf\.ts$/))
+    expect(drawings(forge.first)).toEqual([])
+  })
+
   it('poids ajouté sous la borne', async () => {
     // The answers alone, without React, which Forge already loads.
     const { first } = await built({

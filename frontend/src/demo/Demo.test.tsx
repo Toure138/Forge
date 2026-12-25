@@ -157,6 +157,91 @@ describe('Demo', () => {
     expect(spy).not.toHaveBeenCalled()
   }, 30_000)
 
+  it('chaque genre, chaque refus, contenus piégés', async () => {
+    // Spec 027: the blocks of the server are made by the page.
+    const spy = mockFetch({})
+    const { container } = render(<Demo />)
+    const section = (title: string) => {
+      const found = screen.getByRole('heading', { name: title }).closest('section')
+      if (found === null) throw new Error(title)
+      return found
+    }
+    const views = (title: string) =>
+      within(section(title)).queryAllByRole('button', { name: /^Voir en / }).map((one) => one.textContent?.split(',')[0])
+    const see = async (title: string, view = /^Voir en graphique/) => {
+      await userEvent.click(within(section(title)).getByRole('button', { name: view }))
+      return within(section(title)).findByRole('figure')
+    }
+    const signs = (figure: HTMLElement) =>
+      within(within(figure).getByRole('list', { name: 'Séries' })).getAllByRole('listitem').length
+
+    // Each kind.
+    const four = await see('Barres à quatre séries')
+    expect(four).toHaveAccessibleDescription(/^Barres\. 20 valeurs/)
+    expect(signs(four)).toBe(4)
+    const negative = await see('Valeurs négatives, absentes, et ligne de total')
+    expect(negative).toHaveAccessibleDescription(/de −1 250,00 € \(Bail Sud\)/)
+    expect(within(negative).getAllByText('non renseigné')).toHaveLength(2)
+    expect(negative).toHaveTextContent('Ligne « Total » non dessinée.')
+    await see('Deux unités : une colonne à choisir')
+    const units = within(section('Deux unités : une colonne à choisir'))
+    expect(within(units.getByRole('group', { name: 'Colonne à voir' })).getAllByRole('button')).toHaveLength(2)
+    expect(await see('Trente lignes, le maximum')).toHaveAccessibleDescription(/^Barres\. 30 valeurs/)
+
+    const years = await see('Courbe sur dix ans, avec une coupure')
+    expect(years).toHaveAccessibleDescription(/^Courbe\./)
+    expect(within(years).getByText('non renseigné')).toBeVisible()
+    // Eleven years: ten parts for the first series, eight for the one that is cut.
+    expect([1, 2].map((n) => years.querySelectorAll(`svg .text-series-${n} line`).length)).toEqual([10, 8])
+    const close = await see('Courbe à quatre séries, sans le zéro')
+    expect(close).toHaveTextContent("L'échelle ne part pas de zéro.")
+    expect(signs(close)).toBe(4)
+
+    expect(views('Indicateurs aux unités différentes')).toEqual(['Voir en indicateurs'])
+    expect(await see('Indicateurs aux unités différentes', /indicateurs/)).toHaveAccessibleDescription(
+      'Indicateurs. 4 valeurs.',
+    )
+    expect(views('Barres ou indicateurs')).toEqual(['Voir en graphique', 'Voir en indicateurs'])
+
+    const long = await see('Noms très longs')
+    expect(within(long).getAllByText(/.{180}/).length).toBeGreaterThan(1)
+    const arabic = await see('Noms en arabe')
+    expect(arabic.querySelectorAll('[dir="rtl"]').length).toBeGreaterThan(3)
+
+    // Each refusal: its sentence, its table, and what is still drawn.
+    const TOO_MANY = 'Trop de valeurs pour un graphique lisible.'
+    const UNAVAILABLE = "Cet affichage n'est pas disponible."
+    const refusals: [string, string, number][] = [
+      ['Colonne refusée, une autre dessinée', 'Graphique non proposé pour « Écart » : un chiffre', 1],
+      ['Deux colonnes refusées, rien à dessiner', 'Graphique non proposé pour « Écart » et « Part » : un chiffre', 0],
+      ['Trop de lignes', TOO_MANY, 0],
+      ['Trop de séries, une autre unité dessinée', TOO_MANY, 1],
+      ['Trop de colonnes', TOO_MANY, 0],
+      ['Nom trop long', TOO_MANY, 0],
+      ['Genre ou version inconnus', UNAVAILABLE, 0],
+      ['Tableau lu autrement par le serveur', UNAVAILABLE, 0],
+    ]
+    for (const [title, sentence, drawn] of refusals) {
+      expect(section(title), title).toHaveTextContent(sentence)
+      expect(within(section(title)).getByRole('table'), title).toBeInTheDocument()
+      expect(views(title), title).toHaveLength(drawn)
+    }
+
+    // Hostile contents, in each view.
+    const TRAPS = 'Contenus piégés, dans chaque vue'
+    for (const view of [/graphique/, /indicateurs/]) {
+      const figure = await see(TRAPS, view)
+      expect(figure).toHaveTextContent('<img src=x onerror=alert()>')
+      expect(figure).toHaveTextContent('U+202E')
+    }
+    expect(container.querySelector('[src], [href], script, iframe, img')).toBeNull()
+
+    // As it was written, nothing is drawn.
+    await userEvent.click(screen.getByRole('button', { name: 'Texte brut' }))
+    expect(screen.queryByRole('button', { name: /^Voir/ })).not.toBeInTheDocument()
+    expect(spy).not.toHaveBeenCalled()
+  }, 120_000)
+
   it('la mesure donne une ligne par affichage et par passage', async () => {
     expect(longAnswer(20_000)).toHaveLength(20_000)
     expect(manyFormulas(500).match(/\$[^$]+\$/g)).toHaveLength(500)

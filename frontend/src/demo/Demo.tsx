@@ -2,6 +2,8 @@ import { memo, useEffect, useId, useRef, useState } from 'react'
 import { BUTTON, TOGGLE } from '../features/agents/styles'
 import { Answer } from '../features/answer/Answer'
 import { AnswerText, type CitationMarkers } from '../features/chat/AnswerText'
+import type { AnswerBlock } from '../lib/api'
+import { CHART_SAMPLES } from './charts'
 import { Discussion } from './Discussion'
 import { FULL_PLAN, type MeasurePlan, measure } from './measure'
 import { SAMPLES, SORTED_ANSWER, type Sample, type SampleKind, VERIFIED_SOURCES } from './samples'
@@ -15,6 +17,8 @@ const RENDERINGS: readonly { id: RenderingId; label: string }[] = [
 ]
 
 const KINDS: Record<SampleKind, string> = {
+  chart: 'Graphiques',
+  refusal: 'Graphiques refusés',
   form: 'Formes',
   limit: 'Cas limites',
   invalid: 'Contenus invalides',
@@ -24,11 +28,12 @@ const KINDS: Record<SampleKind, string> = {
 /** Little by little: every text at the same pace, a few characters at a time. */
 const STEP = 4
 const EVERY_MS = 30
-const LONGEST = Math.max(SORTED_ANSWER.length, ...SAMPLES.map(({ text }) => text.length))
+const ALL = [...CHART_SAMPLES, ...SAMPLES]
+const LONGEST = Math.max(SORTED_ANSWER.length, ...ALL.map(({ text }) => text.length))
 
 /**
- * The demonstration page (spec 025, FR-32, and spec 026): made-up answers, without a model, a server nor a
- * request. It exists in development only.
+ * The demonstration page (spec 025, FR-32, then specs 026 and 027): made-up answers, without a
+ * model, a server nor a request. It exists in development only.
  */
 export function Demo({ plan = FULL_PLAN }: { plan?: MeasurePlan }) {
   const [rendering, setRendering] = useState<RenderingId>('formatted')
@@ -141,7 +146,7 @@ export function Demo({ plan = FULL_PLAN }: { plan?: MeasurePlan }) {
               />
             )}
           />
-          {SAMPLES.map((sample) => (
+          {ALL.map((sample) => (
             <SampleView
               key={sample.title}
               sample={sample}
@@ -183,6 +188,7 @@ const SampleView = memo(function SampleView({
         <Rendered
           rendering={rendering}
           text={shown}
+          blocks={sample.blocks}
           inProgress={inProgress}
           openNumber={opened}
           onCite={setOpened}
@@ -200,15 +206,17 @@ function Rendered({
   inProgress = false,
   citationNumbers = VERIFIED_SOURCES,
   onCite = openNothing,
+  blocks,
   ...answer
 }: Partial<CitationMarkers> & {
   rendering: RenderingId
   text: string
+  blocks?: readonly AnswerBlock[]
   inProgress?: boolean
 }) {
   const markers = { citationNumbers, onCite }
   return rendering === 'formatted' ? (
-    <Answer {...answer} {...markers} inProgress={inProgress} />
+    <Answer {...answer} {...markers} blocks={blocks} inProgress={inProgress} />
   ) : (
     <AnswerText {...answer} {...markers} />
   )

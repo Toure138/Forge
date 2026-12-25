@@ -605,6 +605,13 @@ def test_drive_settings_are_validated(field: str) -> None:
             Settings(_env_file=None, **{field: value})
 
 
+def test_drive_answers_serve_five_minutes_at_most() -> None:
+    """T079 (M1, spec 006 FR-40): the setting can only make the live checks more frequent."""
+    assert Settings(_env_file=None, drive_access_cache_seconds=1).drive_access_cache_seconds == 1
+    with pytest.raises(ValidationError, match="drive_access_cache_seconds"):
+        Settings(_env_file=None, drive_access_cache_seconds=301)
+
+
 @pytest.mark.parametrize("hour", [-1, 24])
 def test_drive_sync_hour_is_an_hour_of_the_day(hour: int) -> None:
     with pytest.raises(ValidationError, match="drive_sync_hour"):

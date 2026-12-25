@@ -25,6 +25,21 @@ const metadata = (answerId?: string) =>
   ev('metadata', { thread_id: THREAD, model: PLAN.model, answer_id: answerId })
 const token = (text: string) => ev('token', { text })
 const SEARCH = ev('step', { name: 'retrieval', status: 'start' })
+/** Spec 027: a column whose number was not found. */
+const BLOCK = {
+  version: 1,
+  id: 'table-1',
+  kind: 'chart',
+  state: 'impossible',
+  line: 1,
+  rows: 2,
+  columns: 2,
+  charts: [],
+  days: null,
+  left_out: [],
+  not_found: [1],
+  too_large: false,
+}
 const FINAL = ev('final', {
   text: 'Trois mois [1].',
   outcome: 'answered',
@@ -32,6 +47,7 @@ const FINAL = ev('final', {
   message_id: MESSAGE,
   searched_question: null,
   truncated: false,
+  blocks: [BLOCK],
 })
 const DONE = ev('done')
 
@@ -158,7 +174,9 @@ describe('arrêter, pour chaque agent (FR-28, FR-29, AC-16)', () => {
     act(() => stream.push(metadata('id-1') + token('Brouillon') + FINAL))
     await waitFor(() => expect(last()).toMatchObject({ answer: { status: 'verified' } }))
     act(() => result.current.stop())
-    expect(last()).toMatchObject({ answer: { status: 'verified', final: { text: 'Trois mois [1].' } } })
+    expect(last()).toMatchObject({
+      answer: { status: 'verified', final: { text: 'Trois mois [1].', blocks: [BLOCK] } },
+    })
     expect(result.current.isStreaming).toBe(false)
 
     // It was read: it stays in the memory of the conversation.

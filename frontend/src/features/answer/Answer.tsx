@@ -1,5 +1,7 @@
 import { memo, useMemo, useState } from 'react'
+import type { AnswerBlock as GivenBlock } from '../../lib/api'
 import type { CitationMarkers } from '../chat/AnswerText'
+import { AnswerBlocks } from './answerBlocks'
 import { BlockBoundary } from './BlockBoundary'
 import { BlockView, Paragraph } from './blocks'
 import { growingAnswer } from './growingAnswer'
@@ -12,9 +14,12 @@ interface Props extends CitationMarkers {
   text: string
   /** It still arrives, or is a draft: its numbers, links, copies and exports do nothing (FR-25). */
   inProgress?: boolean
+  /** What the server gives beside the verified text, to draw its tables (spec 027). */
+  blocks?: readonly GivenBlock[]
 }
 
 const NONE: readonly number[] = []
+const NO_BLOCKS: readonly GivenBlock[] = []
 
 /**
  * An answer put in form, the same way everywhere (spec 025, FR-1): the text is read as a tree, and
@@ -23,6 +28,7 @@ const NONE: readonly number[] = []
 export function Answer({
   text,
   inProgress = false,
+  blocks: given = NO_BLOCKS,
   citationNumbers = NONE,
   openNumber,
   onCite: whenFinished,
@@ -39,9 +45,12 @@ export function Answer({
     <InProgress value={inProgress}>
       <OpenedSource value={opened}>
         <div className="space-y-4 break-words">
-          {blocks.map((block, i) => (
-            <SameBlock key={i} {...block} />
-          ))}
+          {/* A chart opens its sources (FR-8): without that, as in a draft, there is none. */}
+          <AnswerBlocks value={onCite === undefined ? NO_BLOCKS : given}>
+            {blocks.map((block, i) => (
+              <SameBlock key={i} {...block} />
+            ))}
+          </AnswerBlocks>
         </div>
       </OpenedSource>
     </InProgress>

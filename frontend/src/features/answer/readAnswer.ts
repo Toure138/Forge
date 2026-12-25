@@ -62,6 +62,8 @@ export interface TableBlock {
   type: 'table'
   /** Its place among the tables of the answer, from 1: it names its zone and its file. */
   number: number
+  /** Where its header is in the answer, from 1: how the server names it (spec 027). */
+  line: number
   /** One per column. */
   align: AlignType[]
   header: Inline[][]
@@ -93,9 +95,11 @@ export interface Settled {
   blocks: readonly AnswerBlock[]
   /** How many tables it holds. */
   tables: number
+  /** The line that comes next. */
+  line: number
 }
 
-export const NOTHING_SETTLED: Settled = { text: '', blocks: [], tables: 0 }
+export const NOTHING_SETTLED: Settled = { text: '', blocks: [], tables: 0, line: 1 }
 
 /**
  * The same as `readAnswer` for a text that starts with `before`, whose blocks are not read again.
@@ -112,7 +116,7 @@ export function readFrom(
   const start = before.text.length
   // Markdown drops this mark, and does not count it.
   const dropped = text[start] === '\ufeff' ? 1 : 0
-  const reader = new Reader(masked, start + dropped, before.tables)
+  const reader = new Reader(masked, start + dropped, before)
   if (isTooCostly(masked.text)) {
     const written = reader.written(0, text.length)
     const block: Block = { type: 'paragraph', children: written }
@@ -124,7 +128,8 @@ export function readFrom(
   for (const node of parse(masked.text.slice(start)).children) {
     const [from, to] = reader.rangeOf(node)
     if (from > start && startsAfresh(masked.text, from, afterList)) {
-      settled = { text: text.slice(0, from), blocks: [...blocks], tables: reader.tables }
+      const line = reader.lineAt(from)
+      settled = { text: text.slice(0, from), blocks: [...blocks], tables: reader.tables, line }
     }
     const written = reader.written(from, to)
     const source = text.slice(from, to)
@@ -252,11 +257,31 @@ class Reader {
   private readonly start: number
   /** Those already read. */
   tables: number
+  /** The line of the place `counted`. */
+  private line: number
+  private counted: number
 
-  constructor(masked: Masked, start: number, tables: number) {
+  constructor(masked: Masked, start: number, before: Settled) {
     this.masked = masked
     this.start = start
-    this.tables = tables
+    this.tables = before.tables
+    this.line = before.line
+    this.counted = before.text.length
+  }
+
+  /**
+   * The line of a place in the answer as it is written: a masked formula has no line ends left. It
+   * goes on from the last place asked for, so each place comes after the one before.
+   */
+  lineAt(at: number): number {
+    const { original } = this.masked
+    LINE_ENDS.lastIndex = this.counted
+    for (let end = LINE_ENDS.exec(original); end !== null; end = LINE_ENDS.exec(original)) {
+      if (end.index >= at) break
+      this.line++
+    }
+    this.counted = at
+    return this.line
   }
 
   /** Where a node is in the answer. */
@@ -337,6 +362,7 @@ class Reader {
     const table: Block = {
       type: 'table',
       number: ++this.tables,
+      line: this.lineAt(this.rangeOf(node)[0]),
       align,
       header: cells(header),
       rows: rows.map(cells),
@@ -415,6 +441,8 @@ function isClosedCode(source: string): boolean {
 function isOnlyAMark({ children }: List): boolean {
   return children.length === 1 && children[0].children.length === 0
 }
+
+const LINE_ENDS = /\r\n|\r|\n/g
 
 const LINE_END: Inline = { type: 'text', text: '\n' }
 

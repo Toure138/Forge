@@ -305,8 +305,10 @@ def test_the_whole_scenario_passes(
 def leak_to_everyone(patch: pytest.MonkeyPatch, _: Rehearsal) -> None:
     """The platform forgets both protections of the Drive files."""
 
-    async def allowed(self: object, file_ids: list[str]) -> dict[str, bool]:
-        return dict.fromkeys(file_ids, True)
+    async def allowed(self: drive_access.LiveChecks, file_ids: list[str]) -> dict[str, bool]:
+        decided = dict.fromkeys(file_ids, True)
+        self._decided.update(decided)  # what `allowed` reads
+        return decided
 
     patch.setattr(search, "names_reader", lambda drive: search.tables.documents.c.id.is_not(None))
     patch.setattr(drive_access.LiveChecks, "check", allowed)
@@ -364,7 +366,9 @@ def test_a_removed_share_still_served_is_an_incident(
         email = self._reader.email
         for file_id, allowed in (await real(self, file_ids)).items():
             answers[f"{email}{file_id}"] = answers.get(f"{email}{file_id}") or allowed
-        return {file_id: answers[f"{email}{file_id}"] for file_id in file_ids}
+        kept = {file_id: answers[f"{email}{file_id}"] for file_id in file_ids}
+        self._decided.update(kept)  # what `allowed` reads
+        return kept
 
     monkeypatch.setattr(drive_access.LiveChecks, "check", for_ever)
     problem = rehearsal.play()

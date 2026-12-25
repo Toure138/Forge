@@ -188,6 +188,7 @@ from app.schemas.agents import (
     RunRequest,
     RunResponse,
 )
+from app.schemas.answer_blocks import AnswerBlock
 from app.schemas.audit import AuditDetailValue
 from app.schemas.configured_agents import ConfiguredRunRequest
 from app.schemas.models import UsableModels
@@ -206,6 +207,7 @@ from app.services import (
     spending,
 )
 from app.services.analyses import Analysis
+from app.services.answer_blocks import blocks_of
 from app.services.configured_agents import RunConfiguration
 from app.services.document_access import BasesNow, plugged_bases
 from app.services.drive_access import DriveScope, Retrieval
@@ -1659,6 +1661,12 @@ async def _append_exchange(
         return message_id, await shown_sources.shown(tx, state["citations"])
 
 
+def _blocks(state: dict[str, Any]) -> list[AnswerBlock]:
+    """The charts of a verified answer (spec 027), from the passages it cites: never kept."""
+    truncated = state.get("truncated", False)
+    return blocks_of(state["answer"], state["citations"], state["outcome"], truncated)
+
+
 async def _invoke_rag(
     agent: RunAgent,
     ctx: OrgContext,
@@ -1693,6 +1701,7 @@ async def _invoke_rag(
             drive_notice=None if rag.drive is None else rag.drive.notice,
             searched_question=state["query"],
             truncated=state.get("truncated", False),
+            blocks=_blocks(state),
         ),
     )
 
@@ -1937,8 +1946,19 @@ async def _rag_events(
     yield sse("metadata", {**_metadata(run), "answer_id": str(rag.answer_id)})
     if rag.partial_access is not None:
         yield sse("notice", {"code": "partial_access", **rag.partial_access.model_dump()})
-    if rag.drive is not None and rag.drive.notice is not None:
-        yield sse("notice", {"code": "drive_excluded", "reason": rag.drive.notice})
+    warned = False
+
+    def drive_warning() -> list[dict[str, str]]:
+        """The notice of the Drive side, once: known before the graph, or found by the search when
+        the access was withdrawn at Google (spec 006, T077)."""
+        nonlocal warned
+        if warned or rag.drive is None or rag.drive.notice is None:
+            return []
+        warned = True
+        return [sse("notice", {"code": "drive_excluded", "reason": rag.drive.notice})]
+
+    for warning in drive_warning():
+        yield warning
     try:
         state: dict[str, Any] = {}
         async with paying(run.account):
@@ -1951,6 +1971,8 @@ async def _rag_events(
             )
             async with aclosing(chunks):
                 async for stream_mode, chunk in chunks:
+                    for warning in drive_warning():
+                        yield warning
                     if stream_mode == "values":
                         state = chunk
                     elif stream_mode == "custom":
@@ -1967,6 +1989,7 @@ async def _rag_events(
             message_id=message_id,
             searched_question=state["query"],
             truncated=state.get("truncated", False),
+            blocks=_blocks(state),
         )
         yield sse("final", final.model_dump(mode="json"))
     except Exception as exc:

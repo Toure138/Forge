@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.answer_blocks import AnswerBlocks
 from app.schemas.drive import DriveNotice
 from app.schemas.models import ModelId, ModelRef
 from app.schemas.search import CitedSource
@@ -96,6 +97,7 @@ class RagResult(BaseModel):
     searched_question: str | None = None
     # Spec 013 (FR-13): the answer was cut, its maximum length being reached.
     truncated: bool = False
+    blocks: AnswerBlocks = []  # spec 027 (FR-1)
 
 
 # A spending limit was reached between two calls, or the maximum length of an answer.
@@ -125,3 +127,4 @@ class RagFinal(BaseModel):
     message_id: UUID
     searched_question: str | None = None  # spec 008 (FR-4): as in `RagResult`
     truncated: bool = False  # spec 013 (FR-13): as in `RagResult`
+    blocks: AnswerBlocks = []  # spec 027 (FR-1)

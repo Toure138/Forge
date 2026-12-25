@@ -1066,6 +1066,49 @@ def test_quota_and_outage_delay_without_loss(drive_world: World, fake_drive: Fak
     assert completed(world)["deleted"] == 1
 
 
+@pytest.mark.parametrize("reason", ["dailyLimitExceeded", "accessNotConfigured", None])
+@pytest.mark.parametrize("place", ["dossier_branche", "sous_dossier"])
+def test_quota_or_setting_of_google_is_no_loss_of_access(
+    drive_world: World, fake_drive: FakeDrive, place: str, reason: str | None
+) -> None:
+    """T078 (AC-26, FR-28): the daily quota is spent, or an administrator changes a setting: Google
+    answers 403 for the folder, or for one inside. The synchronization is delayed; the mount is not
+    suspended, and no document leaves the base. Google answers again: up to date."""
+    world, folder = drive_world, drive_world.drive.private_folder
+    inside = fake_drive.add_folder("Sous-dossier", parent=folder.id)
+    kept = [
+        fake_drive.add_file(f"{i}.pdf", parent=parent.id, content=files.pdf(i))
+        for i, parent in enumerate((folder, inside))
+    ]
+    mount = carole_mounts(world, folder)
+    world.sync()
+    due_tomorrow(world)
+    kept.append(fake_drive.add_file("2.pdf", parent=folder.id, content=files.pdf(2)))
+    fake_drive.expire_page_tokens()  # the whole folder is walked again
+    if place == "dossier_branche":
+        fake_drive.fail("refused", operation="files.get", file_id=folder.id, reason=reason)
+
+    def google(request: httpx.Request) -> httpx.Response:
+        if place == "sous_dossier" and inside.id in request.url.params.get("q", ""):
+            fake_drive.fail("refused", reason=reason, times=1)
+        return fake_drive.handler(request)
+
+    assert world.sync(drive_handler=google) == 1
+
+    row = world.mounts(world.acme)[mount.id]
+    assert (row["state"], row["suspension_reason"], row["purge_at"]) == ("active", None, None)
+    assert row["delayed_until"] == world.now + timedelta(minutes=5)
+    assert set(documents_of(world, mount)) >= {item.id for item in kept[:2]}
+    assert len(delays(world)) == 1
+
+    fake_drive.clear_faults()
+    world.clock.advance(minutes=5)
+    assert world.sync() == 1
+    row = world.mounts(world.acme)[mount.id]
+    assert (row["delayed_until"], row["last_success_at"]) == (None, world.now)
+    assert set(documents_of(world, mount)) == {item.id for item in kept}
+
+
 def test_delayed_status_shows_retry_at(drive_world: World, fake_drive: FakeDrive) -> None:
     """AC-26 (FR-24): during the first synchronization already, Eve sees « delayed » and when Google
     is asked again; then « up to date »."""
