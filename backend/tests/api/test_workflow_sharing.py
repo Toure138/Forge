@@ -2,33 +2,55 @@
 it in their list, reads it and changes it, and what the list tells to whoever received it.
 
 Then how its owner shares it and takes it back (T010), and what a person who received it launches,
-with their own rights and budget (T011). What its owner alone sees of a workflow that is not
+with their own rights and budget (T011), without ever getting the texts of its owner, who is told
+nothing of the runs (T017). What its owner alone sees of a workflow that is not
 shared is in `test_workflow_rights.py`.
 """
 
+import asyncio
 import logging
 import uuid
+from datetime import timedelta
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.exceptions import ModelAPIError
+from langchain_core.messages import BaseMessage
 
+from app.agents.blocks import limits
 from app.agents.blocks.limits import Limits
+from app.agents.workflow import prompts
+from app.schemas.models import UsableModels
 from app.services import workflow_runs
 from tests.agents.bench import sent
-from tests.api.analyst import GEMINI, data_of, events_of
+from tests.agents.test_workflow_graph import writer
+from tests.api.analyst import CLAUDE, GEMINI, allow, data_of, events_of, leave
+from tests.api.spending import USAGE
+from tests.api.test_analyst_logs import failure, words_in
+from tests.api.test_analyst_runs import Blocked
 from tests.api.test_configured_agents import depart, race
+from tests.api.test_rag_confidentiality import add_kb_member
 from tests.api.test_require_kb import PERMISSION_DENIED, security_events, snapshot
 from tests.api.test_workflow_approval import approve as approve_run
 from tests.api.test_workflow_launch import NO_BASE, nothing_started, preview, refused
-from tests.api.test_workflow_rights import NOT_FOUND, WHOLE, by_size, told
+from tests.api.test_workflow_rights import (
+    DRAWN,
+    NOT_FOUND,
+    RUN_REQUESTS,
+    WHOLE,
+    by_size,
+    told,
+)
 from tests.api.test_workflows import LAUNCH, WORKFLOWS, body
-from tests.api.workflow import Office, careful
+from tests.api.workflow import RUNS, Office, careful
 from tests.conftest import settings_for_tests
 from tests.db.conftest import insert, org_row, set_context
-from tests.factories import SeededFile, Workflow, World
+from tests.factories import Person, SeededFile, Workflow, World
 from tests.fakes.catalog import TEST_CATALOG
 from tests.fakes.drive import FakeDrive
+from tests.fakes.models import FakeModels
 from tests.test_workflow_schemas import approve, read, search, write
 
 # The texts of the owner, that nobody else ever gets (FR-5), and what the list shows of the steps.
@@ -139,6 +161,9 @@ def test_each_person_does_only_what_the_scope_allows(
         assert [refused(a) for a in launches[0]] == codes
     else:
         assert [refused(a) for a in launches[0]] == [(409, NO_BASE)] * 2
+    usable = client.get(f"{path}/models").status_code
+    reads = key in ("carole", "eve", "alice")  # one of the bases
+    assert usable == (403 if guest else 404 if not listed else 200 if reads else 409)
     before = len(world.audit(world.acme))
 
     caplog.clear()
@@ -178,6 +203,7 @@ def test_each_person_does_only_what_the_scope_allows(
         assert client.post(f"{path}/shares", json={"email": world.bob.email}).status_code == 201
         assert client.delete(f"{path}/shares/{world.bob.id}").status_code == 204
         assert world.workflow_row(workflow) == renamed_row | sharing
+        manages(world, workflow, key, listed)
         return
 
     assert world.workflow_row(workflow) == saved
@@ -191,6 +217,27 @@ def test_each_person_does_only_what_the_scope_allows(
     assert denials == ([denial] * 5 if listed else [])
     # The missing ones, and this one if it must look missing too.
     assert looked_for == ["workflow_access_denied"] * (0 if guest else 5 if listed else 10)
+    manages(world, workflow, key, listed)
+
+
+def manages(world: World, workflow: Workflow, key: str, listed: bool) -> None:
+    """FR-6, FR-14, FR-15: the management view, the designation of an owner (Carole again, which
+    changes nothing), then the deletion, whatever the scope: for the administrators, received or
+    not; the deletion for Carole too; for the others, as for any other action."""
+    client = world.client_as(world.people[key], world.acme)
+    path, saved = f"{WORKFLOWS}/{workflow.id}", world.workflow_row(workflow)
+    codes = [
+        client.get(f"{WORKFLOWS}/administration").status_code,
+        client.put(f"{path}/owner", json={"user_id": str(world.carole.id)}).status_code,
+        client.delete(path).status_code,
+    ]
+    if key in ("alice", "bob"):
+        assert codes == [200, 200, 204]
+    elif key == "carole":
+        assert codes == [403, 403, 204]
+    else:
+        assert codes == [403] * 3 if listed or key == "dave" else codes == [403, 404, 404]
+    assert world.workflow_row(workflow) == (None if codes[-1] == 204 else saved)
 
 
 def test_former_owner_has_no_name(office: World) -> None:
@@ -243,7 +290,7 @@ def sharing_entries(world: World) -> list[tuple[Any, ...]]:
     return [
         (e["actor_user_id"], e["action"], e["target_id"], e["details"])
         for e in world.audit(world.acme)
-        if e["action"] in ("workflow.shared", "workflow.unshared")
+        if e["action"] in ("workflow.shared", "workflow.unshared", "workflow.ownerless")
     ]
 
 
@@ -331,8 +378,8 @@ def test_shares_come_and_go(office: World) -> None:
 @pytest.mark.parametrize("way", ["leave", "remove", "demote"])
 def test_departure_takes_received_shares_away(office: World, way: str) -> None:
     """FR-17, FR-20: Eve leaves Acme, is removed or becomes a Guest: she loses each workflow she
-    received by name there, with one entry each. The shares of the others, her own workflow and
-    what she received in Globex stay."""
+    received by name there, with one entry each. The shares of the others, her own workflow, left
+    without an owner, and what she received in Globex stay."""
     world = office
     world.add_member(world.globex, world.eve, "member")
     received = [shared(world, "people"), shared(world, "organization")]
@@ -352,7 +399,7 @@ def test_departure_takes_received_shares_away(office: World, way: str) -> None:
     assert sharing_entries(world) == [
         (author, "workflow.unshared", workflow_id, details)
         for workflow_id in sorted(str(workflow.id) for workflow in received)
-    ]
+    ] + [(author, "workflow.ownerless", str(hers.id), {"user_id": str(world.eve.id)})]
 
 
 @pytest.mark.parametrize("moment", ["before", "after"])
@@ -530,9 +577,9 @@ def test_fingerprint_says_nothing_of_the_steps(office: World) -> None:
 
     def offer(steps: list[dict[str, Any]], revision: uuid.UUID) -> str:
         accepted = workflow_runs.STEPS.validate_python(steps)
-        limits = Limits.from_settings(settings_for_tests())
+        maximum = Limits.from_settings(settings_for_tests())
         entry = TEST_CATALOG.require(GEMINI)
-        return workflow_runs.offer(revision, accepted, [], entry, limits).fingerprint
+        return workflow_runs.offer(revision, accepted, [], entry, maximum).fingerprint
 
     revision = uuid.uuid4()
     other_texts = [step | {"name": "Autre"} for step in STEPS]
@@ -564,3 +611,329 @@ def test_fingerprint_says_nothing_of_the_steps(office: World) -> None:
     assert row is not None
     for answer in (eve.get(WORKFLOWS), eve.get(f"{path}/launch"), carole.get(path)):
         assert str(row["revision"]) not in answer.text
+
+
+def test_receiver_chooses_among_their_models(office: World) -> None:
+    """R7, AC-5 (FR-5, FR-7): the model of the workflow is no longer permitted: Eve is offered those
+    permitted on the bases SHE reads, with a known price, and launches with one of them. No model
+    is preselected, and the one of the workflow is not named; nor is a base, nor a text of Carole.
+    Alice, who reads the other base, gets those of a confidential base. Hugo reads no base; Bob did
+    not receive the workflow: for him it does not exist."""
+    world, eves, models = office, Office(office), careful()
+    hugo = world.people["hugo"]
+    world.indexed_document(world.contrats, ["contrat Acme : préavis"], name="Acme.pdf")
+    owner_and_alice = {world.carole: "owner", world.alice: "reader"}
+    secret = world.kb("Zibeline", world.acme, "confidential", members=owner_and_alice)
+    steps = [search(text="contrat Quokka"), write(instructions="Narval")]
+    workflow = world.workflow(
+        world.carole,
+        [world.contrats, secret],
+        steps=steps,
+        default_model_id=CLAUDE,
+        shared_with=[world.eve, world.alice, hugo],
+    )
+    gpt = "openai:gpt-test"
+    allow(world, GEMINI, gpt, "openai:gpt-unpriced-test", confidential=[gpt])
+
+    def usable(person: Person, target: uuid.UUID = workflow.id) -> httpx.Response:
+        client = world.client_as(person, world.acme, models=models)
+        return client.get(f"{WORKFLOWS}/{target}/models")
+
+    def listed(answer: httpx.Response) -> tuple[Any, ...]:
+        assert answer.status_code == 200, answer.text
+        found = answer.json()
+        assert set(found) == set(UsableModels.model_fields)
+        for word in (CLAUDE, "Contrats", "Zibeline", "Quokka", "Narval", workflow.name):
+            assert word not in answer.text
+        return (
+            [model["id"] for model in found["models"]],
+            found["default_model_id"],
+            found["confidential_scope"],
+            [model["id"] for model in found["not_permitted_for_confidential"]],
+        )
+
+    assert listed(usable(world.eve)) == ([GEMINI, gpt], None, False, [])
+    assert (
+        listed(usable(world.alice)) == listed(usable(world.carole)) == ([gpt], None, True, [GEMINI])
+    )
+    nobody = usable(hugo)
+    assert refused(nobody) == (409, NO_BASE)
+    hidden = usable(world.bob)
+    assert (hidden.status_code, hidden.json()) == (404, NOT_FOUND)
+    assert snapshot(hidden) == snapshot(usable(world.bob, uuid.uuid4()))
+    assert models.received == []
+
+    eve = eves.client(models)
+    path = f"{WORKFLOWS}/{workflow.id}"
+    assert refused(eve.get(f"{path}/launch")) == (409, "agent_default_model_unavailable")
+    agreed = eves.agreed(eve, workflow, model_id=GEMINI)
+    launched = eve.post(f"{path}/runs", json=agreed)
+    assert data_of(events_of(launched), "final")["outcome"] == "answered"
+    assert set(models.calls) == {GEMINI}
+
+    allow(world, GEMINI, CLAUDE)  # permitted again: preselected
+    assert usable(world.eve).json()["default_model_id"] == CLAUDE
+
+
+# --- nothing of the owner reaches the launcher, nor the other way round (T017) ---
+
+OWNERS = {
+    "search": "Quokka",
+    "message": "Tarsier",
+    "reading": "Okapi",
+    "writing": "Narval",
+    "base": "Zibeline",
+    "document": "Pangolin",
+    "passage": "Cormoran",
+}
+
+
+def test_receiver_never_gets_the_owners_texts(
+    office: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-3 (FR-4, FR-5, FR-6): Carole wrote words that can be recognized in each of her texts, in
+    the name of a base that Eve does not read and in its document; Bob and Hugo have the workflow
+    too. The model repeats none of it. Whatever Eve asks (list, launch, runs that succeed, fail or
+    are refused, their sources) and whatever refuses her, none of these words nor of these people
+    comes, but the message of the approval, when it is hers to give, and only then."""
+    monkeypatch.setattr(limits, "RETRY_PAUSE", timedelta(0))
+    world, eves = office, Office(office)
+    hugo = world.people["hugo"]
+    hidden = world.kb(OWNERS["base"], world.acme, members={world.carole: "owner"})
+    world.indexed_document(world.contrats, ["contrat Acme : préavis"], name="Acme.pdf")
+    world.indexed_document(
+        hidden, [f"contrat {OWNERS['passage']}"], name=f"{OWNERS['document']}.pdf"
+    )
+    steps = [
+        search(text=f"contrat {OWNERS['search']}"),
+        approve(message=f"Voyez le {OWNERS['message']}"),
+        read(instructions=f"Relever {OWNERS['reading']}."),
+        write(instructions=f"Un tableau {OWNERS['writing']}."),
+    ]
+    workflow = world.workflow(
+        world.carole,
+        [world.contrats, hidden],
+        steps=steps,
+        shared_with=[world.eve, world.bob, hugo],
+    )
+    words = OWNERS | {f"{p.key} {n}": v for p in (world.bob, hugo) for n, v in told_of(p).items()}
+    words |= {"id of the base": str(hidden.id)}
+    failing: list[type[Exception]] = []
+
+    def reply(messages: list[BaseMessage]) -> str:
+        if failing and messages[0].content == prompts.WRITE_PROMPT:  # it quotes all it was sent
+            raise failure(failing.pop(), sent(messages) + " ".join(OWNERS.values()))
+        return writer(messages)
+
+    models = FakeModels(default=reply, usage=USAGE)
+    eve, nobody = eves.client(models), world.client_as(hugo, world.acme, models=models)
+    path = f"{WORKFLOWS}/{workflow.id}"
+    heard: list[tuple[str, str]] = []
+
+    def hears(label: str, answer: httpx.Response, status: int) -> httpx.Response:
+        assert answer.status_code == status, (label, answer.text)
+        heard.append((label, f"{answer.headers} {answer.text}"))
+        return answer
+
+    def waits() -> dict[str, Any]:
+        """A new run, that waits for Eve: the only two places of the message."""
+        launched = eves.launch(eve, workflow)
+        shown: dict[str, Any] = data_of(events_of(launched), "approval")
+        again = eve.get(f"{RUNS}/{shown['run_id']}")
+        for text in (launched.text, again.text):
+            assert words_in(text, words) == {"message"}
+        assert shown == again.json()
+        assert shown["approval"]["message"] == steps[1]["message"]
+        shown["approval"].pop("message")
+        rest = [data for name, data in events_of(launched) if name != "approval"]
+        heard.append(("waiting", repr([shown, rest])))
+        return shown
+
+    hears("list", eve.get(WORKFLOWS), 200)
+    hears("launch", eve.get(f"{path}/launch"), 200)
+    changes: list[tuple[str, str, Any]] = [
+        ("GET", "", None),
+        ("PUT", "", body(world.contrats)),
+        ("DELETE", "", None),
+        ("PUT", "/sharing", {"shared_with_organization": True}),
+        ("POST", "/shares", {"email": world.bob.email}),
+        ("DELETE", f"/shares/{world.carole.id}", None),
+        ("PUT", "/owner", {"user_id": str(world.eve.id)}),
+    ]
+    for method, end, given in changes:
+        hears(f"{method} {end}", eve.request(method, path + end, json=given), 403)
+    hears("administration", eve.get(f"{WORKFLOWS}/administration"), 403)
+    hears("no base", nobody.get(f"{path}/launch"), 409)
+    agreed = eves.agreed(eve, workflow)
+    hears("changed", eve.post(f"{path}/runs", json=agreed | {"fingerprint": "0" * 64}), 409)
+    hears("answers", eve.post(f"{path}/runs", json=agreed | {"answers": ["x"]}), 422)
+    hears("model", eve.post(f"{path}/runs", json=agreed | {"model_id": CLAUDE}), 403)
+    world.set_spending_limit(world.acme, world.eve, 0)
+    hears("budget", eve.post(f"{path}/runs", json=agreed), 409)
+    world.set_spending_limit(world.acme, world.eve, None)
+
+    shown = waits()
+    run = f"{RUNS}/{shown['run_id']}"
+    kept = [d["document_id"] for d in shown["approval"]["documents"]]
+    wrong = {"step_index": 0, "document_ids": kept}
+    hears("wrong step", eve.post(f"{run}/approve", json=wrong), 409)
+    foreign = {"step_index": 1, "document_ids": [str(uuid.uuid4())]}
+    hears("wrong document", eve.post(f"{run}/approve", json=foreign), 422)
+    final = hears("approved", approve_run(eve, shown), 200)
+    assert data_of(events_of(final), "final")["outcome"] == "answered"
+    hears("over", eve.get(run), 200)
+    hears("source", eve.get(f"{run}/sources/1"), 200)
+    hears("approved twice", approve_run(eve, shown), 409)
+
+    for error, code in ((RuntimeError, "agent_error"), (ModelAPIError, "model_unavailable")):
+        shown = waits()
+        failing[:] = [error] * 2  # a call that fails is made again
+        answer = hears(code, approve_run(eve, shown), 200)
+        assert data_of(events_of(answer), "error")["code"] == code
+        failing.clear()
+        hears(f"after {code}", eve.get(f"{RUNS}/{shown['run_id']}"), 200)
+
+    shown = waits()
+    hears("refused", eve.post(f"{RUNS}/{shown['run_id']}/refuse"), 204)
+    shown = waits()
+    allow(world, CLAUDE)
+    hears("model lost", approve_run(eve, shown), 409)
+    allow(world, GEMINI)
+    shown = waits()
+    leave(world, world.contrats, world.eve)
+    hears("base lost", approve_run(eve, shown), 409)
+
+    told_model = "".join(map(sent, models.received))
+    assert words_in(told_model, OWNERS) == {"reading", "writing"}  # these went through Forge
+    assert [(label, found) for label, text in heard if (found := words_in(text, words))] == []
+
+
+def told_of(person: Person) -> dict[str, str]:
+    return {"id": str(person.id), "name": person.name, "email": person.email}
+
+
+@pytest.mark.parametrize("trouble", ["refused", "silent"])
+def test_drive_document_of_the_owner_changes_nothing(
+    drive_world: World, fake_drive: FakeDrive, trouble: str
+) -> None:
+    """AC-6 (FR-7): in « Contrats », a Drive document that Carole, the owner, may open, and that
+    answers best. Eve may not, or Google does not answer about it: what her run tells, to her, to
+    the model and to the journal, its cost and what is set aside are, byte for byte, what they were
+    before this document existed. For Carole, it is there."""
+    world, eves, models = drive_world, Office(drive_world), by_size()
+    mount = world.mount(world.contrats, world.drive.shared_folder, world.carole)
+    for person in (world.carole, world.eve):
+        world.connect_drive(person)
+    world.indexed_document(world.contrats, ["contrat Acme : préavis"], name="Acme.pdf")
+    workflow = world.workflow(
+        world.carole, [world.contrats], steps=[search(), *WHOLE], shared_with=[world.eve]
+    )
+    eve = eves.client(models)
+    without = told(eves, eve, models, workflow)
+    assert "Acme.pdf" in repr(without)
+
+    world.clock.advance(minutes=1)
+    file = fake_drive.add_file("Avenant-Wombat.pdf", parent=mount.folder_id)
+    fake_drive.share(file.id, user=world.carole.email)
+    seeded = SeededFile("Avenant-Wombat.pdf", blocks=("contrat",), file=file)
+    world.seed_drive_documents(mount, seeded)
+    owner = Office(world, world.carole)
+    whole = told(owner, owner.client(models), models, workflow)
+    assert all("Avenant-Wombat.pdf" in repr(whole[part]) for part in ("sent", "shown"))
+
+    if trouble == "silent":  # she could open it, if Google said so
+        fake_drive.share(file.id, user=world.eve.email)
+        fake_drive.fail("timeout", operation="files.get", file_id=file.id, seconds=4)
+    fake_drive.clear_requests()
+    assert told(eves, eve, models, workflow) == without
+    assert fake_drive.requests_for(file.id) != []  # Google was asked
+
+
+@pytest.mark.parametrize("state", ["at work", "waiting", "completed"])
+async def test_run_of_another_person_does_not_exist(kb_world: World, state: str) -> None:
+    """AC-8 (FR-9): Carole, who owns the workflow, Alice and Bob, who administer Acme, Bob having
+    received it too, and Gina, of Globex, see, open a source of, stop, refuse or approve the run of
+    Eve: the answer of a run that does not exist. It changes nothing of it."""
+    world, eves = kb_world, Office(kb_world)
+    add_kb_member(world, world.contrats, world.bob, "reader")
+    world.indexed_document(world.contrats, ["contrat Acme : préavis"], name="Acme.pdf")
+    steps = [search(), write(), *([approve(), write()] if state == "waiting" else [])]
+    workflow = world.workflow(
+        world.carole, [world.contrats], steps=steps, shared_with=[world.eve, world.bob]
+    )
+    blocked = Blocked(writer)
+    models = FakeModels(default=blocked if state == "at work" else writer, usage=USAGE)
+    app = eves.app(models)
+    async with app.router.lifespan_context(app):
+        page = eves.page(app, workflow)
+        reading = asyncio.create_task(page.read())
+        try:
+            await (blocked.reached() if state == "at work" else page.over.wait())
+            before = eves.run()
+            assert before["status"] == ("running" if state == "at work" else state)
+            for person, org in (
+                (world.carole, world.acme),
+                (world.alice, world.acme),
+                (world.bob, world.acme),
+                (world.gina, world.globex),
+            ):
+                client = world.client_as(person, org)
+                for method, end, given in RUN_REQUESTS:
+                    theirs = client.request(method, f"{RUNS}/{before['id']}{end}", json=given)
+                    missing = client.request(method, f"{RUNS}/{uuid.uuid4()}{end}", json=given)
+                    assert (theirs.status_code, theirs.json()) == (404, NOT_FOUND), person.key
+                    assert snapshot(theirs) == snapshot(missing)
+            assert eves.run() == before
+        finally:
+            blocked.release.set()
+        await reading
+    assert page.events[-2][0] == ("approval" if state == "waiting" else "final")
+
+
+def test_owner_sees_the_same_with_and_without_runs(kb_world: World) -> None:
+    """AC-8 (FR-9): everything Carole is told of her workflow, read, changed, shared, taken back and
+    deleted, and of her own spending, is the same whether Eve launched it (one run over, one that
+    waits) or not. So is what Bob, an administrator, is told of it."""
+    world, eves, models = kb_world, Office(kb_world), careful()
+    world.indexed_document(world.contrats, ["contrat Acme : préavis"], name="Acme.pdf")
+    carole = world.client_as(world.carole, world.acme)
+    bob = world.client_as(world.bob, world.acme)
+    steps = [search(), write(), approve(), write()]
+
+    def everything(launched: bool) -> list[tuple[str, str]]:
+        workflow = world.workflow(
+            world.carole, [world.contrats], steps=steps, shared_with=[world.eve]
+        )
+        if launched:
+            eve = eves.client(models)
+            for _ in range(2):
+                shown = data_of(events_of(eves.launch(eve, workflow)), "approval")
+            assert events_of(approve_run(eve, shown))[-2][0] == "final"
+            assert sorted(run["status"] for run in eves.runs()) == ["completed", "waiting"]
+        path = f"{WORKFLOWS}/{workflow.id}"
+        changed = body(world.contrats, steps=steps)
+        answers = [
+            carole.get(WORKFLOWS),
+            carole.get(path),
+            carole.get(f"{path}/launch"),
+            carole.put(path, json=changed),
+            carole.put(f"{path}/sharing", json={"shared_with_organization": True}),
+            carole.put(f"{path}/sharing", json={"shared_with_organization": False}),
+            carole.post(f"{path}/shares", json={"email": world.bob.email}),
+            carole.delete(f"{path}/shares/{world.eve.id}"),
+            bob.get(f"{WORKFLOWS}/administration"),
+            carole.get(WORKFLOWS),
+            carole.get("/api/organization/spending/me"),
+            carole.delete(path),
+            carole.get(path),
+        ]
+        codes = [200, 200, 200, 200, 204, 204, 201, 204, 200, 200, 200, 204, 404]
+        assert [answer.status_code for answer in answers] == codes
+        return [
+            (str(a.headers), DRAWN.sub(r'"\1": "-"', a.text).replace(str(workflow.id), "-"))
+            for a in answers
+        ]
+
+    without, launched = everything(launched=False), everything(launched=True)
+    assert launched == without
+    assert eves.runs() == []

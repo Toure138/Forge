@@ -7,6 +7,7 @@ import {
   DRIVE_FOLDER,
   DRIVE_MOUNT,
   LAUNCH_PREVIEW,
+  USABLE_DEFAULT_ONLY,
   WORKFLOW,
   WORKFLOW_DETAIL,
   driveFiles,
@@ -88,6 +89,7 @@ import {
   listKnowledgeBasesForAdministration,
   listMyOrganizations,
   listUsableModels,
+  listWorkflowModels,
   listWorkflows,
   listWorkflowsForAdministration,
   logout,
@@ -1394,6 +1396,8 @@ describe('api client: workflows (spec 018)', () => {
       scope: 'people',
       created_at: '2026-12-25T08:12:00Z',
     }
+    // The default of the workflow is not permitted to me: it is not named.
+    const usable = { ...USABLE_DEFAULT_ONLY, default_model_id: null }
     const spy = mockFetch({
       'GET /api/workflows': json([WORKFLOW, received]),
       'GET /api/workflows/administration': json([managed]),
@@ -1406,6 +1410,7 @@ describe('api client: workflows (spec 018)', () => {
       [`POST ${workflow}/shares`]: json(share, 201),
       [`DELETE ${workflow}/shares/${USER}`]: noContent(),
       [`GET ${workflow}/launch`]: json(LAUNCH_PREVIEW),
+      [`GET ${workflow}/models`]: json(usable),
       [`POST ${workflow}/runs`]: sse(
         STARTED + ev('step', { step_index: 1, block: 'search' }) + ev('approval', WAITING) + DONE,
       ),
@@ -1434,6 +1439,7 @@ describe('api client: workflows (spec 018)', () => {
     await unshareWorkflow(ORG, WORKFLOW.id, USER)
     expect(await previewLaunch(ORG, WORKFLOW.id)).toEqual(LAUNCH_PREVIEW)
     await previewLaunch(ORG, WORKFLOW.id, model.id)
+    expect(await listWorkflowModels(ORG, WORKFLOW.id)).toEqual(usable)
     expect(await collect(launchWorkflow(ORG, WORKFLOW.id, LAUNCH))).toEqual([
       { type: 'metadata', run_id: RUN, steps, model },
       { type: 'step', step_index: 1, block: 'search' },

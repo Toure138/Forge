@@ -37,7 +37,7 @@ const LAUNCH = `POST /api/workflows/${ID}/runs`
 function show(initial: WorkflowView, routes: Record<string, Handler | Handler[]> = {}) {
   const fetch = mockFetch({
     [`GET /api/workflows/${ID}/launch`]: json({ ...LAUNCH_PREVIEW, questions: [] }),
-    'GET /api/agents/workflow/models': json({ ...USABLE_DEFAULT_ONLY, models: [PRICED_GEMINI] }),
+    [`GET /api/workflows/${ID}/models`]: json({ ...USABLE_DEFAULT_ONLY, models: [PRICED_GEMINI] }),
     ...routes,
   })
   const onClose = vi.fn()

@@ -31,8 +31,8 @@ Such an operation takes the lock of the person who LEAVES first, before the Owne
 or an approval of theirs is either over before, and its run ends here, or comes after, and is
 refused. A refused operation ends nothing.
 
-Spec 020 (FR-17): the same operations take away the workflow shares the person received
-(`workflows.release_person`), before the runs are ended.
+Spec 020 (FR-17): the same operations take away the workflow shares the person received and log
+that their own workflows are « ownerless » (`workflows.release_person`), before the runs are ended.
 """
 
 from collections.abc import Set

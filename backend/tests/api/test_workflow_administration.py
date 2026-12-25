@@ -55,6 +55,7 @@ OWNERS_ONLY: tuple[tuple[str, str, Any], ...] = (
     ("PUT", "/sharing", {"shared_with_organization": True}),
     ("POST", "/shares", {"email": "bob@acme.example"}),
     ("GET", "/launch", None),
+    ("GET", "/models", None),
     ("POST", "/runs", LAUNCH),
 )
 NEVER_READ = ("description", "steps", "default_model_id", "knowledge_base", "workflow_runs")

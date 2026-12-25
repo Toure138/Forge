@@ -2338,7 +2338,10 @@ export function streamConfiguredAgent(
 // A launch and an approval are refused by a JSON error thrown as `ApiError` before the stream
 // opens; after it, by an `error` event.
 
-/** The name under which `listUsableModels` gives the models of a workflow (known price only). */
+/**
+ * The name under which `listUsableModels` gives the models of a workflow (known price only) for the
+ * bases chosen in its editor, perhaps not saved yet; a launch uses `listWorkflowModels`.
+ */
 export const WORKFLOW_AGENT = 'workflow'
 
 const workflowPath = (workflowId: string) => `/workflows/${id(workflowId)}`
@@ -2444,6 +2447,15 @@ export function previewLaunch(
   modelId?: string,
 ): Promise<LaunchPreview> {
   return requestJson(`${workflowPath(workflowId)}/launch`, { orgId, query: { model_id: modelId } })
+}
+
+/**
+ * The models that I may choose to launch this workflow, for the bases I can read now. A null
+ * `default_model_id`: the default cannot be used, and no other model takes its place (FR-13). 409
+ * `no_readable_knowledge_base`.
+ */
+export function listWorkflowModels(orgId: string, workflowId: string): Promise<UsableModels> {
+  return requestJson(`${workflowPath(workflowId)}/models`, { orgId })
 }
 
 /**

@@ -146,6 +146,7 @@ SHARING_OPERATIONS: dict[str, tuple[str, str, Any]] = {
     "retirer": ("DELETE", "/shares/{user_id}", None),
     "supprimer": ("DELETE", "", None),
     "designer": ("PUT", "/owner", None),  # the body names the person
+    "modeles": ("GET", "/models", None),
 }
 
 

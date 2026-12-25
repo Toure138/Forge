@@ -503,6 +503,11 @@ WORKFLOW_ROUTES: dict[str, tuple[str, str, set[str]]] = {
         "/api/workflows/{workflow_id}/launch",
         {"workflows:use", "workflow:launch"},
     ),
+    "list_workflow_models": (
+        "GET",
+        "/api/workflows/{workflow_id}/models",
+        {"workflows:use", "workflow:launch"},
+    ),
     "launch_workflow": (
         "POST",
         "/api/workflows/{workflow_id}/runs",

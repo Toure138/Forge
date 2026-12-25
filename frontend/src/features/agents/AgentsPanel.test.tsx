@@ -558,7 +558,7 @@ describe('workflows (spec 018)', () => {
       ],
       [READ_RUN]: json(waitingRun()),
       [`GET /api/workflows/${WORKFLOW.id}/launch`]: json({ ...LAUNCH_PREVIEW, questions: [] }),
-      'GET /api/agents/workflow/models': json({ ...USABLE_DEFAULT_ONLY, models: [PRICED_GEMINI] }),
+      [`GET /api/workflows/${WORKFLOW.id}/models`]: json({ ...USABLE_DEFAULT_ONLY, models: [PRICED_GEMINI] }),
       ...routes,
     })
     await screen.findByRole('button', { name: /^Comparer des contrats Workflow/ })
@@ -762,7 +762,7 @@ describe('workflows (spec 018)', () => {
     it('se lance depuis la fiche, sans jamais mener à l’éditeur', async () => {
       await openReceived(RECEIVED_WORKFLOW, {
         [`GET /api/workflows/${WORKFLOW.id}/launch`]: json({ ...LAUNCH_PREVIEW, questions: [] }),
-        'GET /api/agents/workflow/models': json({ ...USABLE_DEFAULT_ONLY, models: [PRICED_GEMINI] }),
+        [`GET /api/workflows/${WORKFLOW.id}/models`]: json({ ...USABLE_DEFAULT_ONLY, models: [PRICED_GEMINI] }),
       })
       await userEvent.click(within(workflowSheet()).getByRole('button', { name: 'Lancer' }))
       expect(await screen.findByRole('button', { name: /^Lancer \(/ })).toBeInTheDocument()

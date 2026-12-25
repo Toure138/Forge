@@ -136,7 +136,7 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
   - **Inventaires** — routes, `test_cross_org_ids.py`, matrice.
   - **Garde** — partage du nouveau propriétaire gardé ; exécutions de l'ancien non terminées ; limite de 50 appliquée ; `workflow.admin_access` oublié.
   - **Dépend de T014. FR-12, FR-15, FR-16, FR-20. AC-1, AC-11, AC-14, AC-15.**
-- [ ] **T016** `backend` — Départ du propriétaire et retour.
+- [x] **T016** `backend` — Départ du propriétaire et retour.
   - **Tests** — `api/test_workflow_departures.py::test_received_workflow_survives_its_owner` (départ, retrait, passage à Invité ; Eve approuve et relance ; un `workflow.ownerless` par workflow, privés compris) ; `::test_return_gives_back_what_nobody_took`.
   - **Fichiers** — `services/workflows.py` (`release_person` complété). Aucune modification de workflow au départ.
   - **Garde** — propriétaire vidé au départ ; exécution d'une autre personne terminée ; partages reçus rendus au retour.
@@ -146,12 +146,12 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
 
 ## Phase 5 — Preuves
 
-- [ ] **T017** `backend` — Confidentialité, tests complets.
+- [x] **T017** `backend` — Confidentialité, tests complets.
   - **Tests** — `partage::test_receiver_never_gets_the_owners_texts` (mots repères ; fiche, lancement, flux, refus, panne ; seul le message de validation arrive, au moment d'y répondre) ; `::test_drive_document_of_the_owner_changes_nothing` (refus et silence de Google) ; `::test_run_of_another_person_does_not_exist` (trois états, quatre personnes, cinq actions) ; `::test_owner_sees_the_same_with_and_without_runs`. Relire que `test_each_person_does_only_what_the_scope_allows` couvre chaque route et chaque portée.
   - **Fichiers** — corrections éventuelles.
   - **Garde** — consigne dans un refus ; nom d'une base illisible ; attentes d'Eve dans la fiche d'Alice ; nom des autres personnes désignées.
   - **Dépend de T016. FR-4 à FR-9. AC-1, AC-3, AC-6, AC-8.**
-- [ ] **T018** `backend` — Injection et journaux, tests complets.
+- [x] **T018** `backend` — Injection et journaux, tests complets.
   - **Tests** — `api/test_workflow_injection.py::test_owner_texts_change_nothing_for_the_launcher` (consigne, nom d'étape, message ; modèle factice qui obéit) ; `api/test_workflow_logs.py::test_sharing_is_logged_without_content` (chaque fait de FR-20 avec son auteur ; mots repères absents de tous les journaux au niveau DEBUG et de toutes les tables d'audit).
   - **Fichiers** — corrections éventuelles.
   - **Garde** — nom du workflow au journal ; message pris pour un accord ; auteur du retrait mis sur l'entrée d'Eve.
@@ -183,7 +183,7 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
   - **Garde** — détail inconnu affiché.
   - **Dépend de T015. En parallèle de T019, T020 et T021. FR-20. AC-19.**
 
-- [ ] **T025** `backend` `frontend` — Choisir un autre modèle pour un workflow reçu (R7).
+- [x] **T025** `backend` `frontend` — Choisir un autre modèle pour un workflow reçu (R7).
   - **Tests** — `partage::test_receiver_chooses_among_their_models` : modèle du workflow non permis à Eve, liste selon **ses** bases, défaut vide et non nommé, puis lancement accepté avec un autre modèle ; aucune base lisible : 409 ; workflow non partagé : 404 ; aucun nom de base ni consigne dans la réponse. `WorkflowLaunch.test.tsx` : la personne choisit un autre modèle et lance, sans lire `GET /workflows/{id}`. `lib/api.test.ts`.
   - **Fichiers** — `routes/workflows.py`, `api.ts` (`listWorkflowModels`), `useLaunch.ts`, `useUsableModels.ts`.
   - **Inventaires** — routes, `ROUTES_ADDED_BY_020`, `test_cross_org_ids.py`, matrice.
@@ -194,7 +194,7 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
 
 ## Phase 7 — Clôture
 
-- [ ] **T023** `docs` — Documentation. `architecture.md` (routes, permissions, tables, fonctions, fins, journal ; « Limites connues » corrigées), `conventions.md` (exception provisoire retirée), `docs/backend/{base-de-donnees,agents-configures,regles,tests}.md`, `docs/frontend/{structure,regles}.md`, `docs/commandes.md` (ce que termine le worker), spec 018 (fin de l'exception de FR-35), `plan.md` (R1 à R6 et précisions des tâches). **Test** — relecture : chaque route, permission, table, fonction, action et code nouveau y figure. **Dépend de T020, T021, T022, T025. FR-19, FR-21.**
+- [x] **T023** `docs` — Documentation. `architecture.md` (routes, permissions, tables, fonctions, fins, journal ; « Limites connues » corrigées), `conventions.md` (exception provisoire retirée), `docs/backend/{base-de-donnees,agents-configures,regles,tests}.md`, `docs/frontend/{structure,regles}.md`, `docs/commandes.md` (ce que termine le worker), spec 018 (fin de l'exception de FR-35), `plan.md` (R1 à R6 et précisions des tâches). **Test** — relecture : chaque route, permission, table, fonction, action et code nouveau y figure. **Dépend de T020, T021, T022, T025. FR-19, FR-21.**
 - [ ] **T024** `docs` — Clôture : `.\scripts\check.ps1` complet et vert, `pnpm build`. Parcours dans un navigateur, base jetable, faux modèle et données fictives, à 1440 et 360 px, à la souris puis au clavier : partager, lancer, retirer pendant une attente, gérer, désigner, partir et revenir. Chaque test nommé ici existe, chaque garde est au Journal, chaque critère a son test. **Dépend de T023. AC-1 à AC-21.**
 
 **Fin de phase 7** — `.\scripts\check.ps1` complet (T024), avant `/spec-verify 020`.
@@ -416,3 +416,47 @@ Notes d'implémentation, attentes changées, gardes vues rouges, avec la date.
 - **Attentes changées** dans `WorkflowRun.test.tsx` : un 404 d'exécution et `run_stopped` donnent le message unique.
 - **Gardes vues rouges, puis restaurées** : « Modifier » montré à une personne qui a reçu (1 test, renforcé après un premier essai resté vert) ; raison du retrait affichée (5).
 - **Manque du plan** : une personne qui a reçu un workflow dont le modèle ne lui est pas permis ne peut pas en choisir un autre. `useLaunch.ts` lit les bases dans `GET /workflows/{id}`, réservé au propriétaire. Traité en T025 (R7).
+
+### T016 (2026-12-25)
+
+- **Fait** : au départ, au retrait ou au passage à Invité d'un propriétaire, `release_person` écrit un `workflow.ownerless` par workflow, privés compris, après les `workflow.unshared`. Auteur : la personne qui agit. Détails : `{"user_id": ancien propriétaire}`.
+- **Précisions** :
+  - aucun workflow n'est modifié : l'absence de propriétaire se déduit de l'adhésion (`_with_owners`), donc le retour rend ce que personne n'a repris ;
+  - les workflows de la personne sont verrouillés avec ceux qu'elle a reçus, par identifiant ;
+  - un Invité qui part ensuite n'a pas de seconde entrée.
+- **Attentes changées** : l'entrée `workflow.ownerless` s'ajoute dans `test_departure_takes_received_shares_away` et dans `test_every_end_is_logged_without_content`, où Eve possédait un workflow.
+- **Test vert d'emblée** : `test_return_gives_back_what_nobody_took`, car le propriétaire est déduit depuis T014. Prouvé par deux des gardes.
+- **Gardes vues rouges, puis restaurées** : propriétaire vidé au départ (la base refuse aussi) ; exécution d'une autre personne terminée ; partages reçus rendus au retour.
+
+### T017 (2026-12-25)
+
+- **Fait** : quatre tests de confidentialité, sans défaut trouvé ni correction de l'application.
+- **Relecture** de `test_each_person_does_only_what_the_scope_allows` : il ne couvrait ni la vue de gestion, ni la désignation, ni la suppression. Ajoutées pour chaque personne et chaque portée (`manages`).
+- **Précision** : le modèle factice ne répète pas les consignes. Un modèle qui les recopierait dans son résultat les montrerait à la personne : limite acceptée par la spec (FR-5).
+- **Gardes vues rouges, puis restaurées** : consigne dans un refus ; nom d'une base illisible ; attentes d'Eve dans la fiche du propriétaire ; nom des autres personnes désignées.
+
+### T018 (2026-12-25)
+
+- **Fait** : deux tests, sans défaut trouvé ni correction de l'application. Le message de validation n'est jamais envoyé au modèle.
+- **Précisions** : la garde sur la fiche « d'Alice » de T017 vise Carole, propriétaire dans les tests. Dans le test du journal, une exécution d'Eve attend à chaque fin d'accès : retrait nommé, fin du partage général, désignation, suppression.
+- **Gardes vues rouges, puis restaurées** : nom du workflow au journal ; message pris pour un accord ; auteur du retrait mis sur l'entrée d'Eve.
+
+### T025, partie serveur (2026-12-25)
+
+- **Fait** : `GET /workflows/{id}/models` (`workflow:launch`), selon les bases lisibles par la personne qui demande et avec un prix connu. `default_model_id` est vide si le modèle prévu ne lui est pas permis.
+- **Précisions** :
+  - la vue d'un modèle et la liste des modèles utilisables passent dans `app/api/usable_models.py`, commun aux routes des agents, des modèles et des workflows ;
+  - pour une base confidentielle, `not_permitted_for_confidential` peut nommer le modèle du workflow comme tout autre modèle autorisé par l'organisation, exactement comme la route des agents, sans dire que c'est le sien.
+- **Inventaires** : routes, `ROUTES_ADDED_BY_020`, `test_cross_org_ids.py`, matrice (27 lignes, 232 cas), test de portée, vue d'un administrateur.
+- **Gardes vues rouges, puis restaurées** : modèles calculés avec les bases du propriétaire ; modèle non permis nommé.
+
+### T025, partie interface (2026-12-25)
+
+- **Fait** : `listWorkflowModels` ; `useUsableModels` accepte un workflow, sans présélection quand le défaut manque ; `useLaunch` ne lit plus `GET /workflows/{id}`. `WORKFLOW_AGENT` reste pour l'éditeur seul, dont les bases peuvent ne pas être enregistrées.
+- **Corrigé au passage** : quand la liste des modèles ne se charge pas, l'écran dit l'erreur, et non plus « Aucun modèle à proposer. » (test vu rouge).
+- **Attentes changées** : la requête des modèles du lancement est `GET /workflows/{id}/models`, sans identifiant de base (`WorkflowLaunch.test.tsx`, `WorkflowRun.test.tsx`, `AgentsPanel.test.tsx`).
+- **Limite** : les modèles sont demandés en même temps que l'aperçu. Un workflow introuvable donne donc deux refus au journal de la plateforme, un seul à l'écran.
+
+### T023 (2026-12-25)
+
+- **Fait** : documentation comparée au code (routes, permissions, tables, fonctions, actions d'audit, codes). L'exception provisoire de FR-35 (spec 018) est retirée.

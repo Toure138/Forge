@@ -13,7 +13,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 
-from app.api.routes.models import catalog_model
+from app.api.usable_models import catalog_model
 from app.core.config import Settings
 from app.core.llm import PLATFORM_CATALOG, Catalog, ModelEntry, model_status
 from app.core.llm.catalog import LongPromptCost, ModelCost, provider_configured

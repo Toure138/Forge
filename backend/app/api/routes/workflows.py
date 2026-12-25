@@ -10,6 +10,7 @@ PUT    /workflows/{workflow_id}/owner    -> designate its owner (an administrato
 PUT    /workflows/{workflow_id}/sharing  -> share it with the whole organization, or no longer
 POST   /workflows/{workflow_id}/shares   -> share it by address
 DELETE /workflows/{workflow_id}/shares/{user_id}  -> take that share back
+GET    /workflows/{workflow_id}/models -> the models the person asking may launch it with
 GET    /workflows/{workflow_id}/launch?model_id=…  -> what a launch would do, and cost at most
 POST   /workflows/{workflow_id}/runs   -> launch it: Server-Sent Events (`api/workflow_streams.py`)
 
@@ -37,11 +38,14 @@ from fastapi import APIRouter, Request, Response
 from sse_starlette.sse import EventSourceResponse
 
 from app.agents.blocks.limits import Limits
+from app.agents.registry import AgentRegistry
+from app.agents.workflow.graph import NAME as WORKFLOW_GRAPH
 from app.api import workflow_streams
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.api.events import drive_scope, model_ref, spending_refusal
 from app.api.routes.agents import spending_limit_reached, workflow_model, workflow_segment
-from app.core.authz import OrgContext, WorkflowContext, require, require_workflow
+from app.api.usable_models import usable_models
+from app.core.authz import KbContext, OrgContext, WorkflowContext, require, require_workflow
 from app.core.clock import Clock
 from app.core.errors import ApiError
 from app.db.context import RequestDb, RequestDbDep
@@ -51,7 +55,7 @@ from app.schemas.configured_agents import (
     ConfiguredAgentShare,
     ConfiguredAgentShareAdd,
 )
-from app.schemas.models import ModelId
+from app.schemas.models import ModelId, UsableModels
 from app.schemas.workflows import (
     AskStep,
     LaunchPreview,
@@ -63,7 +67,7 @@ from app.schemas.workflows import (
     WorkflowSharingUpdate,
     WorkflowSummary,
 )
-from app.services import knowledge_bases, spending, workflow_runs, workflows
+from app.services import knowledge_bases, model_gateway, spending, workflow_runs, workflows
 from app.services.spending import MICROS_PER_DOLLAR, PrepaidAccount, SpendingRefused
 from app.services.workflow_runs import NewRun, Offer, Run
 from app.services.workflows import Launchable
@@ -210,6 +214,13 @@ def no_readable_knowledge_base() -> ApiError:
     )
 
 
+async def _readable(db: RequestDb, ctx: OrgContext, workflow: Launchable) -> list[KbContext]:
+    readable = await knowledge_bases.readable_now(db, ctx, workflow.knowledge_base_ids)
+    if not readable:
+        raise no_readable_knowledge_base()
+    return readable
+
+
 async def _offer(
     db: RequestDb,
     ctx: OrgContext,
@@ -219,9 +230,7 @@ async def _offer(
 ) -> Offer:
     """What the person may launch now: the bases they can read, whose levels alone restrict the
     model (FR-30), then the model."""
-    readable = await knowledge_bases.readable_now(db, ctx, workflow.knowledge_base_ids)
-    if not readable:
-        raise no_readable_knowledge_base()
+    readable = await _readable(db, ctx, workflow)
     decided = await workflow_model(
         db,
         request,
@@ -231,6 +240,34 @@ async def _offer(
     )
     limits = Limits.from_settings(request.app.state.settings)
     return workflow_runs.offer(workflow.revision, workflow.steps, readable, decided.entry, limits)
+
+
+@router.get("/{workflow_id}/models", name="list_workflow_models", response_model=UsableModels)
+async def list_workflow_models(
+    launched: LaunchedWorkflow,
+    db: RequestDbDep,
+    catalog: CatalogDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    request: Request,
+) -> UsableModels:
+    """Spec 020, R7: what the person asking may launch it with, in the scope of the bases THEY can
+    read now, with a known price. Preselected: the workflow's model, else the organization's; none
+    if that one is not permitted to them, and it is not named. The launch decides again."""
+    workflow = await workflows.to_launch(db, launched.org, launched.workflow_id, now=clock.now())
+    readable = await _readable(db, launched.org, workflow)
+    registry: AgentRegistry = request.app.state.registry
+    spec = registry.spec(WORKFLOW_GRAPH)
+    assert spec is not None  # always registered (`agents/registry.py`)
+    rules = await model_gateway.read_rules(db)
+    return usable_models(
+        rules,
+        catalog,
+        settings,
+        spec,
+        confidential=knowledge_bases.confidential_scope(readable),
+        default_model_id=workflow.default_model_id or rules.default_model_id,
+    )
 
 
 @router.get("/{workflow_id}/launch", name="preview_launch", response_model=LaunchPreview)

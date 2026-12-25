@@ -222,6 +222,13 @@ function ModelChoice({ state, current, value, disabled, onChange }: ModelChoiceP
   const models = missing ? [current, ...listed] : listed
   const provider = models.find((model) => model.id === value)?.provider
 
+  if (models.length === 0 && state.status === 'error') {
+    return (
+      <p role="alert" className="text-danger">
+        {messageFor(state.code, { purpose: 'workflow' })}
+      </p>
+    )
+  }
   if (models.length === 0) {
     return (
       <p className="text-muted">

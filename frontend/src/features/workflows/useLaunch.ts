@@ -1,11 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  type LaunchPreview,
-  type LaunchRequest,
-  WORKFLOW_AGENT,
-  getWorkflow,
-  previewLaunch,
-} from '../../lib/api'
+import { type LaunchPreview, type LaunchRequest, previewLaunch } from '../../lib/api'
 import { codeOf } from '../agents/useConfiguredAgents'
 import { type Refusal, refusalOf } from '../chat/refusal'
 import { useUsableModels } from '../chat/useUsableModels'
@@ -15,7 +9,7 @@ export type LaunchScreen =
   | { status: 'loading' }
   | { status: 'error'; code: string }
   /** Nothing can be shown before the person chooses another model than the default (FR-13). */
-  | { status: 'needs_model'; code: string; knowledgeBaseIds: string[] }
+  | { status: 'needs_model'; code: string }
   /** `outdated`: what is shown was refused, and could not be read again yet. */
   | { status: 'ready'; preview: LaunchPreview; answers: string[]; outdated: boolean }
 
@@ -26,8 +20,6 @@ const CHOOSE_A_MODEL: ReadonlySet<string> = new Set([
   'model_not_allowed',
   'model_not_confidential',
 ])
-
-const WORKFLOW_MODELS = { kind: 'builtin', name: WORKFLOW_AGENT } as const
 
 /**
  * What a launch shows, and the agreement to it (FR-9 to FR-13). The agreement is about what is on
@@ -67,27 +59,14 @@ export function useLaunch(
 
   useEffect(() => {
     const request = ++last.current
-    const isLast = () => request === last.current
-    const open = async () => {
-      try {
-        const preview = await previewLaunch(orgId, workflowId)
-        if (isLast()) show(preview)
-      } catch (error) {
+    previewLaunch(orgId, workflowId).then(
+      (preview) => request === last.current && show(preview),
+      (error: unknown) => {
+        if (request !== last.current) return
         const code = codeOf(error)
-        if (!CHOOSE_A_MODEL.has(code)) {
-          if (isLast()) setScreen({ status: 'error', code })
-          return
-        }
-        // The models depend on the bases I can read, which this refusal does not give.
-        const workflow = await getWorkflow(orgId, workflowId)
-        const readable = workflow.knowledge_bases.filter((base) => base.name !== null)
-        const knowledgeBaseIds = readable.map((base) => base.id)
-        if (isLast()) setScreen({ status: 'needs_model', code, knowledgeBaseIds })
-      }
-    }
-    open().catch((error: unknown) => {
-      if (isLast()) setScreen({ status: 'error', code: codeOf(error) })
-    })
+        setScreen({ status: CHOOSE_A_MODEL.has(code) ? 'needs_model' : 'error', code })
+      },
+    )
     return () => {
       last.current += 1
     }
@@ -105,17 +84,11 @@ export function useLaunch(
     }
   }
 
-  const readable =
-    screen.status === 'ready'
-      ? screen.preview.knowledge_bases.map((base) => base.id)
-      : screen.status === 'needs_model'
-        ? screen.knowledgeBaseIds
-        : []
-  const { state: models, reload: reloadModels } = useUsableModels(
-    orgId,
-    WORKFLOW_MODELS,
-    readable,
-  )
+  /** For the bases that I can read, which the server alone knows (spec 020, R7). */
+  const { state: models, reload: reloadModels } = useUsableModels(orgId, {
+    kind: 'workflow',
+    id: workflowId,
+  })
 
   /** The maximum cost is that of the model: worked out again by the server. */
   const chooseModel = async (modelId: string) => {

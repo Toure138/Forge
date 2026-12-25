@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 
-from app.api.routes.models import catalog_model
+from app.api.usable_models import catalog_model
 from app.core.llm import ModelEntry
 from tests.api.test_conversations import conversations_of, snapshot, sse_events
 from tests.api.test_model_rules import (

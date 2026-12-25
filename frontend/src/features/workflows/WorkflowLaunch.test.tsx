@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Owned } from '../../lib/agents'
 import type { LaunchPreview, Permission } from '../../lib/api'
+import { messageFor } from '../../lib/errors'
 import { controlledStream, ev } from '../../test/analysis'
 import { type Handler, apiError, callsTo, json, mockFetch } from '../../test/fetch'
 import {
@@ -23,7 +24,7 @@ import { WorkflowScreen } from './WorkflowScreen'
 const { id: ID } = WORKFLOW_DETAIL
 const PREVIEW = `GET /api/workflows/${ID}/launch`
 const LAUNCH = `POST /api/workflows/${ID}/runs`
-const MODELS = 'GET /api/agents/workflow/models'
+const MODELS = `GET /api/workflows/${ID}/models`
 const OTHER = { ...PRICED_GEMINI, id: 'google_genai:gemini-3.8-pro', display_name: 'Gemini 3.8 Pro' }
 
 const preview = (changes: Partial<LaunchPreview> = {}): Handler =>
@@ -100,12 +101,8 @@ describe('avant le lancement (FR-9, FR-10, AC-5)', () => {
     expect(document.body).not.toHaveTextContent(/sans vous montrer leur liste/)
     expect(document.body).not.toHaveTextContent(LOST_BASE_ID)
 
-    // Only the bases that I can read are given to choose the models (FR-27).
-    await waitFor(() =>
-      expect(callsTo(fetch, MODELS).map((c) => c.query.getAll('knowledge_base_ids'))).toEqual([
-        [KB_CONTRATS.id],
-      ]),
-    )
+    // The server alone knows which bases I can read (spec 020, R7).
+    expect(callsTo(fetch, MODELS).map((c) => [...c.query.keys()])).toEqual([[]])
     expect(callsTo(fetch, LAUNCH)).toHaveLength(0)
   })
 
@@ -145,23 +142,54 @@ describe('refus avant l’affichage', () => {
     expect(screen.getByRole('button', { name: 'Modifier le workflow' })).toBeInTheDocument()
   })
 
-  it('modèle par défaut inutilisable : la personne en choisit un, jamais Forge (FR-13)', async () => {
-    const { fetch } = show({
-      [PREVIEW]: [apiError(409, 'agent_default_model_unavailable'), preview(WITH_OTHER)],
-      [`GET /api/workflows/${ID}`]: json(WORKFLOW_DETAIL),
+  it('modèles illisibles : le dit, au lieu de « Aucun modèle à proposer »', async () => {
+    show({
+      [PREVIEW]: apiError(409, 'agent_default_model_unavailable'),
+      [MODELS]: apiError(500, 'internal_error'),
     })
+    expect(await screen.findByText(messageFor('internal_error'))).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('Aucun modèle à proposer')
+  })
+
+  it.each<[string, Owned]>([
+    ['son propriétaire', WORKFLOW],
+    ['une personne qui l’a reçu (spec 020, R7)', RECEIVED_WORKFLOW],
+  ])('modèle par défaut inutilisable : %s en choisit un, jamais Forge (FR-13)', async (_, owner) => {
+    const stream = controlledStream()
+    const { fetch } = show(
+      {
+        [PREVIEW]: [
+          apiError(409, 'agent_default_model_unavailable'),
+          preview({ ...WITH_OTHER, questions: [] }),
+        ],
+        // The only one left is not chosen for the person either.
+        [MODELS]: json({ ...USABLE_DEFAULT_ONLY, models: [OTHER], default_model_id: null }),
+        [LAUNCH]: stream.handler,
+      },
+      undefined,
+      owner,
+    )
     expect(await screen.findByRole('alert')).toHaveTextContent(
       "Le modèle par défaut de ce workflow n'est pas utilisable. Choisissez un autre modèle.",
     )
     expect(await screen.findByRole('combobox', { name: 'Modèle' })).toHaveDisplayValue(
       'Choisissez un modèle',
     )
-    expect(callsTo(fetch, MODELS)[0].query.getAll('knowledge_base_ids')).toEqual([KB_CONTRATS.id])
+    expect(callsTo(fetch, PREVIEW)).toHaveLength(1)
 
     await userEvent.selectOptions(model(), OTHER.id)
     expect(text(await launchButton())).toBe('Lancer (4,50 $ au plus)')
     expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
     expect(callsTo(fetch, PREVIEW)[1].query.get('model_id')).toBe(OTHER.id)
+
+    await userEvent.click(await launchButton())
+    stream.push(STARTED)
+    expect(await screen.findByRole('region', { name: 'Exécution en cours' })).toBeInTheDocument()
+    expect(callsTo(fetch, LAUNCH).map((c) => c.body)).toEqual([
+      { model_id: OTHER.id, fingerprint: WITH_OTHER.fingerprint, answers: [] },
+    ])
+    // Read by its owner only.
+    expect(callsTo(fetch, `GET /api/workflows/${ID}`)).toHaveLength(0)
   })
 })
 

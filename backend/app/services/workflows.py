@@ -818,10 +818,16 @@ async def unshare(
 async def release_person(
     db: RequestDb, user_id: UUID, *, reason: people.ReleaseReason, now: datetime
 ) -> None:
-    """FR-17: take away the shares `user_id` received in the active organization, one
-    `workflow.unshared` each, in the caller's transaction, BEFORE their organization membership is
-    deleted (the foreign key to it has no cascade). The workflows are locked by id: two departures
-    never wait for each other in a circle. Those the person owns are not touched."""
+    """FR-17, FR-18: take away the shares `user_id` received in the active organization, one
+    `workflow.unshared` each, then say with one `workflow.ownerless` each, private or not, that
+    their own workflows have no owner any more. In the caller's transaction, BEFORE their
+    membership is deleted (the shares hold it without a cascade) or changed.
+
+    Nothing is written in a workflow: having no owner is deduced from the memberships
+    (`_with_owners`), so the runs of the others go on, and whoever comes back finds again what
+    nobody was given meanwhile. A Guest who leaves had no workflow any more: no entry. All of them
+    are locked, by id: two departures never wait for each other in a circle, and a designation at
+    the same time comes before or after."""
     organization_id = db.organization_id
     if organization_id is None:
         raise RuntimeError("releasing a person needs the active organization (set_organization)")
@@ -833,7 +839,7 @@ async def release_person(
     await db.connection.execute(
         select(_workflows.c.id)
         .where(_workflows.c.organization_id == organization_id)
-        .where(_workflows.c.id.in_(received))
+        .where(or_(_workflows.c.owner_user_id == user_id, _workflows.c.id.in_(received)))
         .order_by(_workflows.c.id)
         .with_for_update()
     )
@@ -848,3 +854,13 @@ async def release_person(
     details = {"scope": "person", "user_id": str(user_id), "reason": reason}
     for workflow_id in sorted(lost):
         await _record_details(db, "workflow.unshared", workflow_id, details, now=now)
+    left = (
+        select(_workflows.c.id)
+        .select_from(_with_owners())
+        .where(_workflows.c.organization_id == organization_id)
+        .where(_owners.c.id == user_id)
+        .order_by(_workflows.c.id)
+    )
+    for workflow_id in (await db.connection.execute(left)).scalars().all():
+        who = {"user_id": str(user_id)}
+        await _record_details(db, "workflow.ownerless", workflow_id, who, now=now)

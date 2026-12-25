@@ -397,6 +397,7 @@ ACTIONS: dict[str, dict[str, Action]] = {
     "Créer un workflow, voir et lancer les siens": {
         "list_workflows": lambda c, _: c.get("/api/workflows"),
         "create_workflow": create_workflow,
+        "list_workflow_models": lambda c, case: c.get(f"{my_workflow(c, case)}/models"),
     },
     # spec 020 (what each scope allows: `test_workflow_sharing.py`)
     "Partager un de ses workflows": {
@@ -454,7 +455,7 @@ def test_every_row_of_the_matrix_is_tried() -> None:
     # 2 of spec 013, 1 of spec 018, 1 of spec 020
     assert len(MATRIX) == 27
     assert all(ACTIONS[label] for label in MATRIX)
-    assert len(CASES) == len(set(CASES)) == 228  # 57 actions, 4 roles
+    assert len(CASES) == len(set(CASES)) == 232  # 58 actions, 4 roles
     assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE
 
 

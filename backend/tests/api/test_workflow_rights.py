@@ -100,6 +100,7 @@ def test_unreadable_bases_and_others_workflows_answer_the_same(kb_world: World) 
             ("PUT", "", body(world.contrats, steps=[])),
             ("DELETE", "", None),
             ("GET", "/launch", None),
+            ("GET", "/models", None),
             ("POST", "/runs", LAUNCH),
         ):
             if method == "DELETE" and person in (world.alice, world.bob):

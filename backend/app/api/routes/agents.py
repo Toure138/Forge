@@ -147,7 +147,7 @@ from app.api.events import (
     spending_refusal,
     sse,
 )
-from app.api.routes.models import catalog_model
+from app.api.usable_models import usable_models
 from app.api.workflow_streams import NOTHING_HELD, Segment
 from app.core.aio import whatever_happens
 from app.core.authz import (
@@ -207,7 +207,6 @@ from app.services.document_access import BasesNow, plugged_bases
 from app.services.drive_access import DriveScope, Retrieval
 from app.services.model_gateway import (
     ModelRefusal,
-    ModelRules,
     RagRunUsage,
     RefusalCode,
     RunMode,
@@ -519,45 +518,13 @@ async def list_agent_models(
     spec = _agent_spec(request, name)
     scope = await _knowledge_base_scope(db, ctx, spec, knowledge_base_ids, settings, clock.now())
     rules = await model_gateway.read_rules(db)
-    return _usable_models(
+    return usable_models(
         rules,
         catalog,
         settings,
         spec,
         confidential=scope is not None and scope.confidential,
         default_model_id=rules.default_model_id,
-    )
-
-
-def _usable_models(
-    rules: ModelRules,
-    catalog: Catalog,
-    settings: Settings,
-    spec: AgentSpec,
-    *,
-    confidential: bool,
-    default_model_id: str,
-) -> UsableModels:
-    """The models usable in a scope; `default_model_id`, the one a run without a choice would use,
-    is null when it is not one of them (no other takes its place)."""
-    required = spec.required_capabilities
-    priced = spec.requires_known_price
-    entries = model_gateway.usable_models(
-        rules, catalog, settings, required, confidential=confidential, requires_known_price=priced
-    )
-    left_out = (
-        model_gateway.not_permitted_for_confidential(
-            rules, catalog, settings, required, requires_known_price=priced
-        )
-        if confidential
-        else []
-    )
-    usable_ids = {entry.id for entry in entries}
-    return UsableModels(
-        models=[catalog_model(entry, settings) for entry in entries],
-        default_model_id=default_model_id if default_model_id in usable_ids else None,
-        confidential_scope=confidential,
-        not_permitted_for_confidential=[catalog_model(entry, settings) for entry in left_out],
     )
 
 
@@ -583,7 +550,7 @@ async def list_configured_agent_models(
     if refusal is not None:
         raise refusal
     rules = await model_gateway.read_rules(db)
-    return _usable_models(
+    return usable_models(
         rules,
         catalog,
         settings,
