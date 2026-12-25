@@ -5,8 +5,8 @@ import { formatSpending } from '../../lib/models'
 import { stepTitle } from '../../lib/workflows'
 import { Answer } from '../answer/Answer'
 import { AnswerCopy } from '../answer/AnswerCopy'
-import { VerifiedCitations } from '../chat/Citations'
 import { Readings } from '../chat/Readings'
+import { Sources } from '../chat/Sources'
 import { useArrival } from '../chat/useArrival'
 import { useRunSourceViewer } from '../chat/useCitationViewer'
 
@@ -26,7 +26,7 @@ interface Props {
 export function WorkflowResult({ orgId, runId, steps, final }: Props) {
   const titleId = useId()
   const title = useArrival<HTMLHeadingElement>()
-  const viewer = useRunSourceViewer(orgId, runId)
+  const viewer = useRunSourceViewer(orgId, runId, final.citations)
   const numbers = final.citations.map((c) => c.n)
   const text = final.text.trim() === '' ? null : final.text
 
@@ -79,15 +79,13 @@ export function WorkflowResult({ orgId, runId, steps, final }: Props) {
           <AnswerCopy text={text} citationNumbers={numbers} />
         </>
       )}
-      {/* `Citations` lies over the frame: nothing around it may be positioned. */}
-      <div>
-        <VerifiedCitations
-          orgId={orgId}
-          citations={final.citations}
-          viewer={viewer}
-          canDownload // `workflows:use` comes with `knowledge_bases:use`
-        />
-      </div>
+      {/* `Sources` lies over the frame: nothing around it may be positioned. */}
+      <Sources
+        orgId={orgId}
+        sources={final.citations}
+        viewer={viewer}
+        canDownload // `workflows:use` comes with `knowledge_bases:use`
+      />
       <p className="border-t border-line pt-4 text-sm text-pretty text-muted">
         {final.cost_usd === 0
           ? "Cette exécution n'a rien coûté."

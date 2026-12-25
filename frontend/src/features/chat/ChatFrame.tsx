@@ -4,8 +4,8 @@ import { PageHeader } from '../layout/PageHeader'
 const NO_SHARED_AGENT = "Aucun agent ne vous est partagé pour l'instant."
 
 /**
- * The header and the conversation. While a citation is open (`data-source`), the right part of a
- * large screen (`--source` of its width) is left to it: `Citations` lays it there, over this frame.
+ * The header and the conversation. While sources are open (`data-source`), the right part of a
+ * large screen (`--source` of its width) is left to them: `Sources` lays them there, over this frame.
  * Without any, the conversation has the whole width.
  */
 export function ChatFrame({ title, children }: { title: ReactNode; children: ReactNode }) {

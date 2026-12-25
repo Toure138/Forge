@@ -1,0 +1,137 @@
+import { type RefObject, useId } from 'react'
+import { formatPassageSource } from '../../lib/drive'
+import { CITATION_STATUS_MESSAGES, messageFor } from '../../lib/errors'
+import { ROUND_BUTTON } from '../agents/styles'
+import { OpenInDrive } from '../drive/OpenInDrive'
+import { Icon } from '../layout/Icon'
+import { type OpenedCitation, useOriginalDownload } from './useCitationViewer'
+
+interface Props {
+  orgId: string
+  opened: OpenedCitation
+  /** « Source n », which takes the focus. */
+  titleRef: RefObject<HTMLParagraphElement | null>
+  /** Offers the original document: `knowledge_bases:use`, without which it is refused. */
+  canDownload: boolean
+  /** Alone in its panel: back to the list, and close it all. Under its line, neither. */
+  onBack?: () => void
+  onClose?: () => void
+}
+
+/**
+ * The passage of a source, read again by the server at this opening (FR-49), with its document, its
+ * place, its base, and a way to the original: a download, or « Ouvrir dans Drive » for a document
+ * that Forge has no copy of (spec 026, FR-9). Refused or gone: its message, and nothing of the
+ * document. All of it is untrusted (FR-59, AC-75): React text only.
+ */
+export function Passage({ orgId, opened, titleRef, canDownload, onBack, onClose }: Props) {
+  const titleId = useId()
+  const { state, download } = useOriginalDownload(orgId)
+  const citation =
+    opened.status === 'ready' && opened.view.status === 'available' ? opened.view.citation : null
+  const place = citation === null ? '' : formatPassageSource(citation)
+  const original = canDownload ? citation : null
+
+  return (
+    <section aria-labelledby={titleId} className="flex min-h-0 flex-1 flex-col bg-desk">
+      {onBack !== undefined && (
+        <button
+          type="button"
+          onClick={onBack}
+          className="mx-4 mt-2 -mb-1 inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 self-start rounded-lg text-[0.9375rem] font-medium hover:underline"
+        >
+          <Icon name="back" />
+          Toutes les sources
+        </button>
+      )}
+      <div className="flex min-h-19 shrink-0 items-center gap-3 border-b border-line px-4 py-3 split:px-6">
+        <div className="min-w-0 flex-1">
+          <p
+            id={titleId}
+            ref={titleRef}
+            tabIndex={-1}
+            className="-mx-1 w-fit rounded-sm px-1 text-[0.8125rem] leading-snug text-muted outline-offset-0"
+          >
+            {`Source ${opened.n}`}
+          </p>
+          {citation !== null && (
+            <div className="leading-snug wrap-anywhere">
+              <p className="font-semibold">{citation.document_name}</p>
+              {place !== '' && <p className="text-sm text-muted">{place}</p>}
+              {citation.knowledge_base_name !== null && (
+                <p className="text-sm text-muted">{`Base : ${citation.knowledge_base_name}`}</p>
+              )}
+            </div>
+          )}
+        </div>
+        {original !== null && original.drive_path === null && (
+          <button
+            type="button"
+            aria-label="Télécharger l'original"
+            title="Télécharger l'original"
+            disabled={state.status === 'downloading'}
+            onClick={() =>
+              void download(original.knowledge_base_id, original.document_id, original.document_name)
+            }
+            className={`${ROUND_BUTTON} disabled:cursor-default disabled:opacity-50`}
+          >
+            <Icon name="download" />
+          </button>
+        )}
+        {onClose !== undefined && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={`Fermer la source ${opened.n}`}
+            className="min-h-11 shrink-0 cursor-pointer rounded-full bg-control px-4 text-[0.9375rem] font-medium hover:bg-control-hover"
+          >
+            Fermer
+          </button>
+        )}
+      </div>
+      {original !== null && original.drive_path !== null && (
+        <div className="shrink-0 border-b border-line px-4 py-3 text-[0.9375rem] split:px-6">
+          <OpenInDrive
+            orgId={orgId}
+            kbId={original.knowledge_base_id}
+            documentId={original.document_id}
+            name={original.document_name}
+          />
+        </div>
+      )}
+      {original !== null && state.status === 'error' && (
+        <p role="alert" className="border-b border-line px-4 py-3 text-danger split:px-6">
+          {messageFor(state.code)}
+        </p>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 split:px-6 split:py-7">
+        <PassageText opened={opened} />
+      </div>
+    </section>
+  )
+}
+
+function PassageText({ opened }: { opened: OpenedCitation }) {
+  if (opened.status === 'loading') {
+    return <p className="text-muted">Ouverture de la source…</p>
+  }
+  if (opened.status === 'error') {
+    return (
+      <p role="alert" className="text-danger">
+        {messageFor(opened.code)}
+      </p>
+    )
+  }
+  const { view } = opened
+  if (view.status !== 'available') {
+    // FR-49: nothing of the passage, only why it cannot be opened.
+    return <p className="text-warn">{CITATION_STATUS_MESSAGES[view.status]}</p>
+  }
+  return (
+    <div className="mx-auto max-w-150 bg-paper px-6 py-8 font-serif text-base leading-[1.75] text-paper-ink shadow-md split:min-h-120 split:px-14 split:py-13">
+      <p className="break-words whitespace-pre-wrap">
+        <span className="highlighter motion-safe:animate-mark">{view.citation.text}</span>
+      </p>
+    </div>
+  )
+}

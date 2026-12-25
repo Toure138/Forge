@@ -89,28 +89,28 @@
   - **Tests** — `lib/errors.test.ts` « aucun message ne dit citation » ; `audit/AuditLogPanel.test.tsx` ; `chat/AnalystConversation.test.tsx` « vérification des sources » ; « Ouvrir la source n » dans le test de chacun des cinq écrans.
   - **Fichiers** — les textes du tableau « Mots » (P5) : `CitationButton.tsx`, `Citations.tsx`, `AnalysisProgress.tsx`, `lib/errors.ts`, `lib/knowledgeBases.ts`, `audit/auditFormat.ts`. Remplacement mécanique dans les tests. Noms du code, contrat et clés d'audit inchangés.
   - **Dépend de T011. FR-20. AC-18.**
-- [ ] **T013** `[P]` `frontend` — Liste ouverte, passage choisi, documents refusés.
+- [x] **T013** `[P]` `frontend` — Liste ouverte, passage choisi, documents refusés.
   - **Tests** — `chat/useCitationViewer.test.tsx` « liste, passage, retour, fermeture : le focus revient » ; « un refus tardif compte, une panne ne retire rien ; une réussite rend les informations ».
   - **Fichiers** — `chat/useCitationViewer.ts`. Ajouts seulement : `Citations.tsx` marche encore jusqu'à T018.
   - **Garde** — refus tardif ignoré.
   - **Dépend de T012. FR-3, FR-7. AC-2, AC-6.**
-- [ ] **T014** `[P]` `frontend` — Le passage, et le document d'origine.
+- [x] **T014** `[P]` `frontend` — Le passage, et le document d'origine.
   - **Tests** — `chat/Passage.test.tsx` « télécharger ou ouvrir dans Drive » (Dave n'a aucun des deux ; refus de Drive : message, aucune adresse) ; « nom de la base au-dessus du passage, sauf s'il manque ».
   - **Fichiers** — `chat/Passage.tsx`, `drive/OpenInDrive.tsx` (couleurs de Forge).
   - **Dépend de T004, T012. FR-5, FR-9. AC-4, AC-8.**
-- [ ] **T015** `frontend` — Le bouton et la liste.
+- [x] **T015** `frontend` — Le bouton et la liste.
   - **Tests** — `chat/Sources.test.tsx` « bouton et nombre, liste fermée, aucun bouton sans source » ; « aucun texte de passage dans la liste » ; « refus ou suppression : le document disparaît de toutes ses lignes, puis revient » ; « noms piégés : texte brut, aucune requête ».
   - **Fichiers** — `chat/Sources.tsx`.
   - **Dépend de T008, T013, T014. FR-1, FR-4 à FR-7. AC-1, AC-5, AC-6, AC-9.**
-- [ ] **T016** `frontend` — Volet sur grand écran, liste sur téléphone.
+- [x] **T016** `frontend` — Volet sur grand écran, liste sur téléphone.
   - **Tests** — `chat/Sources.test.tsx` « grand écran : liste, passage, retour, Échap » ; « téléphone : la liste, avec le passage sous sa ligne » ; « une seule réponse ouverte » ; « le seuil est celui de `index.css` ».
   - **Fichiers** — `chat/Sources.tsx`, `chat/useIsWide.ts`, `test/setup.ts` (faux `matchMedia`).
   - **Dépend de T015. FR-2, FR-3. AC-2.**
-- [ ] **T017** `frontend` — Brancher la Discussion.
+- [x] **T017** `frontend` — Brancher la Discussion.
   - **Tests** — `chat/ChatPanel.test.tsx` « Sources (5), liste fermée ; aucun bouton avec l'assistant » ; `chat/ConfiguredConversation.test.tsx` « Invité : aucun nom, aucune place vide ».
   - **Fichiers** — `ConversationLayout.tsx`.
   - **Dépend de T016. FR-1, FR-5. AC-1, AC-4.**
-- [ ] **T018** `frontend` — Brancher l'Analyste et les workflows.
+- [x] **T018** `frontend` — Brancher l'Analyste et les workflows.
   - **Tests** — `chat/AnalystConversation.test.tsx`, `workflows/WorkflowResult.test.tsx`, `workflows/ApprovalStep.test.tsx` « Sources (5), liste fermée ».
   - **Fichiers** — `AnalysisResult.tsx`, `WorkflowResult.tsx`, `ApprovalStep.tsx` ; supprimer `Citations.tsx` et son test, après avoir vérifié que chaque cas est repris, Échap depuis la liste compris (025, FR-33).
   - **Dépend de T017. FR-1. AC-1.**
@@ -211,3 +211,29 @@ T005 passe après T004 si un seul agent travaille sur le serveur : `lib/api.ts` 
 - **Écran** : bouton à côté du nom de la colonne ; sa place est gardée pendant l'arrivée de la réponse, donc rien ne bouge à la fin. « Trié par Montant, ordre croissant » s'affiche près du titre du tableau, dans une zone annoncée.
 - **Attentes changées** : case d'angle devenue un en-tête (`Answer.test.tsx`) ; parcours au clavier, qui passe par les boutons de tri ; la recherche d'images interdites n'excepte que l'icône du bouton de tri.
 - **Garde vue rouge** : tri après la coupe à 50 lignes, 1 échec. Fichier rétabli, même empreinte (`6f1475d3500e8640`).
+
+### T013 à T018 — Le volet des sources (2026-12-25)
+
+- **Garde de T013, vue rouge** : dans `useCitationViewer.ts`, un refus qui n'est pas le dernier demandé est ignoré ; « un refus tardif compte… » échoue (`doc-nord` attendu, rien reçu). Fichier rétabli, même empreinte (`2ea3860f…`).
+- **T015 et T016** : tests des deux écrits et vus rouges ensemble, car ils portent sur le même composant.
+- **Tests** : 405 verts, dans `chat/`, `workflows/`, `DriveFilesList.test.tsx` et `Demo.test.tsx` ; types et lint verts. Rien vu dans un navigateur : T023.
+- **Écran tourné** : le passage change de place dans la page. S'il avait le focus, il le reprend.
+- **« Sources » avec un passage ouvert, sur grand écran** : le bouton montre la liste ; un second appui ferme.
+- **Téléphone** : la ligne ouverte replie son passage, et la liste reste. « Fermer les sources » ferme tout.
+- **`test/setup.ts`** : grand écran par défaut ; `setScreenWidth` (`test/screenWidth.ts`) change la largeur.
+
+**Où est repris chaque cas de `Citations.test.tsx`, supprimé en T018**
+
+| Ancien cas | Repris dans |
+|---|---|
+| Liste numérotée ouvrable au clavier, rien demandé avant l'ouverture | `Sources.test.tsx` « bouton et nombre… », « grand écran… » |
+| Fermeture par « Fermer », Échap depuis le passage **et depuis la liste** : le focus revient | `Sources.test.tsx` « grand écran… », `ChatPanel.test.tsx` « fermer la source rend le focus au marqueur » |
+| La même ligne referme le passage | `Sources.test.tsx` « téléphone… » |
+| Chaque ouverture rappelle le serveur, avec l'organisation | `Sources.test.tsx` « refus ou suppression… » |
+| Document supprimé, accès retiré : aucun texte | `Passage.test.tsx` « en ouverture, refusé ou en panne… », `Sources.test.tsx` « refus ou suppression… » |
+| Propriétaire ou Admin non membre : message, aucun texte | `Passage.test.tsx` « en ouverture, refusé ou en panne… », `useCitationViewer.test.tsx` « un refus tardif… » |
+| Télécharger l'original, nom relu, lien retiré | `Passage.test.tsx` « document déposé… » |
+| Sans `knowledge_bases:use`, pas d'original | `Passage.test.tsx` « sans knowledge_bases:use… » |
+| Téléchargement refusé : message propre au code | `Passage.test.tsx` « téléchargement refusé… » |
+| **Contenu piégé en texte brut, aucune requête** | `Sources.test.tsx` « noms piégés… » (liste), `Passage.test.tsx` « passage, noms et chemin piégés… » |
+| Chemin Drive en texte brut, sans téléchargement | `Passage.test.tsx` « document Drive… » et « passage, noms et chemin piégés… », `Sources.test.tsx` « noms piégés… » |

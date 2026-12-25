@@ -16,7 +16,7 @@ interface Props {
   /** Where `onBack` leads. */
   backLabel?: string
   /**
-   * The right part of a large screen is left to a source while it is open (`Citations`), as in
+   * The right part of a large screen is left to the sources while they are open (`Sources`), as in
    * `ChatFrame`: nothing around them may then be positioned.
    */
   withSources?: boolean

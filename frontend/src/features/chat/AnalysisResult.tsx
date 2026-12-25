@@ -2,9 +2,9 @@ import { useId } from 'react'
 import type { AnalysisFinal, PlannedDocument } from '../../lib/api'
 import { OUTCOME_MESSAGES, limitsSentence } from '../../lib/errors'
 import { Answer } from '../answer/Answer'
-import { VerifiedCitations } from './Citations'
 import { CopyButton } from './CopyButton'
 import { Readings } from './Readings'
+import { Sources } from './Sources'
 import { useArrival } from './useArrival'
 import { useCitationViewer } from './useCitationViewer'
 
@@ -25,7 +25,7 @@ interface Props {
 export function AnalysisResult({ orgId, conversationId, documents, final }: Props) {
   const titleId = useId()
   const title = useArrival<HTMLHeadingElement>()
-  const viewer = useCitationViewer(orgId, conversationId, final.message_id)
+  const viewer = useCitationViewer(orgId, conversationId, final.message_id, final.citations)
   const text = final.text.trim() === '' ? null : final.text
   const readingOf = new Map(final.readings.map((r) => [r.document_id, r.reading]))
   // A document of which nothing was said is never shown as read.
@@ -66,15 +66,13 @@ export function AnalysisResult({ orgId, conversationId, documents, final }: Prop
           <CopyButton text={text} />
         </>
       )}
-      {/* `Citations` lies over the frame of the chat: nothing around it may be positioned. */}
-      <div>
-        <VerifiedCitations
-          orgId={orgId}
-          citations={final.citations}
-          viewer={viewer}
-          canDownload // the Analyst is offered only with `knowledge_bases:use`
-        />
-      </div>
+      {/* `Sources` lies over the frame of the chat: nothing around it may be positioned. */}
+      <Sources
+        orgId={orgId}
+        sources={final.citations}
+        viewer={viewer}
+        canDownload // the Analyst is offered only with `knowledge_bases:use`
+      />
     </section>
   )
 }

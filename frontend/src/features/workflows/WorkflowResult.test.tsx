@@ -2,8 +2,8 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkflowFinal } from '../../lib/api'
-import { CITATION } from '../../test/analysis'
-import { FORMED, RAW, expectFormed } from '../../test/answer'
+import { CITATION, FIVE_SOURCES } from '../../test/analysis'
+import { FORMED, RAW, expectClosedSources, expectFormed } from '../../test/answer'
 import { type Handler, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import { AS_MEMBER, HOSTILE_NAME, LAUNCH_PREVIEW, WORKFLOW } from '../../test/fixtures'
 import {
@@ -74,6 +74,11 @@ describe('résultat (FR-20, AC-14)', () => {
     expect(document.body).not.toHaveTextContent(CITATION.text)
     expect(callsTo(fetch, SOURCE)).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'Ouvrir la source 7' })).not.toBeInTheDocument()
+  })
+
+  it('Sources (5), liste fermée', async () => {
+    const { region } = await finished({ citations: FIVE_SOURCES })
+    expectClosedSources(region)
   })
 
   it('se copie avec ou sans ses numéros, sans autre différence (FR-21)', async () => {

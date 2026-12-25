@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -18,6 +18,7 @@ import {
   APPROVE,
   CITATION,
   EST,
+  FIVE_SOURCES,
   MESSAGE,
   METADATA,
   NORD,
@@ -39,7 +40,7 @@ import {
   read,
   withoutDocuments,
 } from '../../test/analysis'
-import { FORMED, RAW, RAW_TYPED, expectFormed } from '../../test/answer'
+import { FORMED, RAW, RAW_TYPED, expectClosedSources, expectFormed } from '../../test/answer'
 import { type Handler, apiError, callsTo, json, mockFetch, noContent, sse } from '../../test/fetch'
 import {
   GEMINI_MODEL,
@@ -277,6 +278,15 @@ describe('Analyste : progression et résultat', () => {
     expect(within(region).getByText(text)).toBeInTheDocument()
     expect(within(region).getByText('2 lus en entier')).toBeInTheDocument()
     expect(within(region).queryByRole('button', { name: 'Copier' })).toBeNull()
+  })
+
+  it('Sources (5), liste fermée ; sans source, aucun bouton', async () => {
+    await analyze(analyzed({ ...RESULT, citations: FIVE_SOURCES }))
+    expectClosedSources(await result())
+    cleanup()
+    vi.restoreAllMocks()
+    await analyze(analyzed({ ...RESULT, citations: [] }))
+    expect(within(await result()).queryByRole('button', { name: /source/i })).toBeNull()
   })
 
   it("la source vérifiée s'ouvre, et rend le focus", async () => {
