@@ -127,7 +127,7 @@ Une seule passe, de gauche à droite ; la première zone ouverte gagne. Un signe
 |---|---|---|
 | `trust` | fonction qui note le refus et répond `false` | adresse, image, HTML : toute la formule reste écrite telle quelle |
 | `throwOnError` | `true`, attrapée | formule invalide : texte source, jamais le message de KaTeX |
-| `maxExpand`, `maxSize` | 500 et 10 | définition sans fin, taille énorme |
+| `maxExpand`, `maxSize` | 500 et 10 ; avec une définition, moins : 10 000 signes ajoutés au plus. Définition à argument, `\edef`, `\xdef` : texte source | définition sans fin, taille énorme. (Précisé pendant T015 : `maxExpand` compte les usages, pas ce qu'ils ajoutent ; 1 900 signes bloquaient la page 56 s) |
 | `macros`, `globalGroup` | objet neuf, `false` | une formule n'agit pas sur la suivante |
 | `strict` | `ignore` | aucun texte de réponse dans la console |
 | Longueur | 2 000 caractères | au-delà, texte source |

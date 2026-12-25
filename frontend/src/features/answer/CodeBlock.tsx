@@ -1,15 +1,30 @@
-import { type MouseEvent, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { BUTTON } from '../agents/styles'
 import { CopyButton } from '../chat/CopyButton'
 import { saveBlob } from '../chat/useCitationViewer'
+import type { Color, Colored } from './highlight'
 import { hiddenMadeVisible } from './invisible'
 import { languageOf } from './languages'
+import { onDemand } from './onDemand'
+import { ShowAllButton } from './ShowAllButton'
+
+const useHighlight = onDemand(() => import('./highlight'))
 
 interface Props {
   /** The code, untrusted, as the model wrote it: copied and saved without any change. */
   code: string
   /** The language written above the code. */
   language?: string | null
+  /** The block is still being written: its colour comes once, when it is closed. */
+  growing?: boolean
+}
+
+const COLORS: Record<Color, string> = {
+  comment: 'text-muted italic',
+  keyword: 'text-code-keyword',
+  string: 'text-code-string',
+  number: 'text-code-number',
+  name: 'text-code-name',
 }
 
 /** Beyond it, a code is reduced to its first lines (spec 025, « Performance »). */
@@ -17,25 +32,28 @@ const LINES_SHOWN = 30
 
 /**
  * A block of code (FR-10, FR-12 to FR-14): its language, its text and what can be done with it. It
- * scrolls in its own zone, always from left to right. A hidden character is shown by its number:
- * it could make the code say something else than what it does.
+ * scrolls in its own zone, always from left to right. The colour of a known language comes after
+ * the text, without moving it (FR-11). A hidden character is shown by its number: it could make the
+ * code say something else than what it does.
  */
-export function CodeBlock({ code, language: written }: Props) {
+export function CodeBlock({ code, language: written, growing = false }: Props) {
   const [expanded, setExpanded] = useState(false)
   const language = languageOf(written)
   /** Ends the accessible name of each button: « Copier le code SQL ». */
   const subject = language === undefined ? 'code' : `code ${language.name}`
   // Windows line ends are ordinary: only a lone `\r` is a hidden character.
-  const lines = code.replaceAll('\r\n', '\n').split('\n')
+  const text = code.replaceAll('\r\n', '\n')
+  const lines = text.split('\n')
   const long = lines.length > LINES_SHOWN
-  const shown = (long && !expanded ? lines.slice(0, LINES_SHOWN) : lines).join('\n')
+  const shown = long && !expanded ? lines.slice(0, LINES_SHOWN).join('\n') : text
 
-  const toggle = (e: MouseEvent<HTMLButtonElement>) => {
-    const button = e.currentTarget
-    setExpanded(!expanded)
-    // Once reduced, the button is far above. `scrollIntoView` is absent from jsdom.
-    if (expanded) requestAnimationFrame(() => button.scrollIntoView?.({ block: 'nearest' }))
-  }
+  const grammar = growing ? undefined : language?.grammar
+  const highlight = useHighlight(grammar !== undefined)?.highlight
+  // The whole code: a comment may open before the first line shown.
+  const colored = useMemo(
+    () => (grammar === undefined ? undefined : highlight?.(text, grammar)),
+    [highlight, text, grammar],
+  )
 
   return (
     <div dir="ltr" className="overflow-hidden rounded-lg border border-line text-left">
@@ -71,28 +89,44 @@ export function CodeBlock({ code, language: written }: Props) {
         tabIndex={0}
         className="overflow-x-auto px-3 py-3 font-mono text-sm leading-relaxed whitespace-pre focus-visible:-outline-offset-2"
       >
-        <CodeText text={shown} />
+        {colored === undefined ? (
+          <CodeText text={shown} />
+        ) : (
+          startOf(colored, shown.length).map((part, i) =>
+            part.color === undefined ? (
+              <CodeText key={i} text={part.text} />
+            ) : (
+              <span key={i} className={COLORS[part.color]}>
+                <CodeText text={part.text} />
+              </span>
+            ),
+          )
+        )}
       </pre>
       {long && (
         <div className="border-t border-line px-3 py-1.5">
-          <button
-            type="button"
-            aria-expanded={expanded}
-            onClick={toggle}
-            className={`${BUTTON} relative`}
-          >
-            <span>
-              {expanded ? 'Réduire' : `Tout afficher (${lines.length} lignes)`}{' '}
-              <span className="sr-only">
-                {expanded ? 'le ' : 'du '}
-                {subject}
-              </span>
-            </span>
-          </button>
+          <ShowAllButton
+            expanded={expanded}
+            onToggle={() => setExpanded(!expanded)}
+            lines={lines.length}
+            subject={subject}
+          />
         </div>
       )}
     </div>
   )
+}
+
+/** The parts that make the first `length` signs of a code. */
+function startOf(parts: readonly Colored[], length: number): Colored[] {
+  const start: Colored[] = []
+  let left = length
+  for (const part of parts) {
+    if (left <= 0) break
+    start.push(part.text.length <= left ? part : { ...part, text: part.text.slice(0, left) })
+    left -= part.text.length
+  }
+  return start
 }
 
 /** A code as React text, its hidden characters shown by their number. */

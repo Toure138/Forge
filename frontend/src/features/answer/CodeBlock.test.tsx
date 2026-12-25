@@ -154,6 +154,61 @@ describe('CodeBlock', () => {
     expect(await navigator.clipboard.readText()).toBe(code)
   })
 
+  it('coloré, sans changer une ligne ni un caractère', async () => {
+    // The comment holds the 30th line: its colour comes from the whole code.
+    const lines = ['def total():', '  """', ...Array.from({ length: 40 }, (_, i) => `ligne ${i}`), '  """']
+    render(<CodeBlock code={lines.join('\r\n')} language="python" />)
+
+    const code = zone('Code Python')
+    const before = code.textContent
+    expect(await within(code).findByText('def')).toHaveClass('text-code-keyword')
+    expect(within(code).getByText(/ligne 27/)).toHaveClass('text-code-string')
+    expect(code.textContent).toBe(before)
+    expect(before).toBe(lines.slice(0, 30).join('\n'))
+    await userEvent.click(screen.getByRole('button', { name: /^Tout afficher/ }))
+    expect(code.textContent).toBe(lines.join('\n'))
+  })
+
+  it.each([undefined, 'cobol', 'constructor'])(
+    'sans langage connu : aucune couleur, jamais devinée (%s)',
+    async (language) => {
+      render(
+        <>
+          <CodeBlock code="def total(): return 1" language={language} />
+          <CodeBlock code="def total(): return 1" language="python" />
+        </>,
+      )
+
+      const [unknown, known] = screen.getAllByRole('region')
+      expect(await within(known).findByText('def')).toHaveClass('text-code-keyword')
+      expect(unknown.querySelector('span')).toBeNull()
+    },
+  )
+
+  it('pas encore fermé : la couleur attend la fin du bloc', async () => {
+    const block = (growing: boolean) => (
+      <>
+        <CodeBlock code="def total(): return 1" language="python" growing={growing} />
+        <CodeBlock code="SELECT 1" language="sql" />
+      </>
+    )
+    const { rerender } = render(block(true))
+    await within(zone('Code SQL')).findByText('SELECT')
+
+    expect(zone('Code Python').querySelector('span')).toBeNull()
+    rerender(block(false))
+    expect(within(zone('Code Python')).getByText('def')).toHaveClass('text-code-keyword')
+  })
+
+  it('un caractère caché reste visible dans un code coloré', async () => {
+    render(<CodeBlock code={'x = "a\u202eb"'} language="python" />)
+
+    const code = zone('Code Python')
+    await vi.waitFor(() => expect(code.querySelector('.text-code-string')).not.toBeNull())
+    expect(code.textContent).toBe('x = "aU+202Eb"')
+    expect(within(code).getByText('U+202E')).toHaveClass('text-warn')
+  })
+
   it('un emoji composé et l’arabe ne sont pas des caractères cachés', () => {
     const code = 'x = "👩🏽‍💻 ❤️ مرحبا"'
     render(<CodeBlock code={code} />)

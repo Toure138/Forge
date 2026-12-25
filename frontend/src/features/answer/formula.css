@@ -1,0 +1,42 @@
+/* The formulas of an answer (spec 025, plan P5), after the style of KaTeX. */
+
+/* Each scrolls in its own zone, and draws nothing outside it. */
+.formula-line,
+.formula-block {
+  contain: paint;
+  overflow: auto hidden;
+  max-width: 100%;
+  /* KaTeX draws two pixels too far after an index or a root: no scroll for so little. */
+  padding-right: 2px;
+}
+
+/* `inline-flex`, not `inline-block`: with a scroll, the latter would leave the line of the text. */
+.formula-line {
+  display: inline-flex;
+  padding-block: 0.25em;
+  margin-block: -0.25em;
+}
+
+.formula-block {
+  display: block;
+  padding-block: 0.5em;
+}
+
+.formula-block > .katex-display {
+  margin: 0;
+}
+
+/*
+ * A formula never looks like the button of a source (FR-23): it has the colours of the text, never
+ * its own, which also keeps it readable in both themes, and its frames are dashed.
+ */
+.katex-html [style] {
+  color: inherit !important;
+  background-color: transparent !important;
+  border-color: currentColor !important;
+}
+
+.katex-html .fbox,
+.katex-html .fcolorbox {
+  border-style: dashed !important;
+}
