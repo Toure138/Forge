@@ -169,7 +169,7 @@ Tous sont automatisables sans réseau, avec un modèle factice et un faux Drive.
 - **Coût** : aucun appel au modèle en plus. Ouvrir la liste n'interroge pas Google.
 - **Démonstration** : la page de la 025 montre la liste, chaque état d'une étape et le tri, avec des textes fictifs.
 - **Style** : couleurs, police et composants de Forge.
-- **Taille du travail** : 23 tâches ; 25 au maximum.
+- **Taille du travail** : 24 tâches ; 25 au maximum. Trois corrections s'y ajoutent après la revue.
 
 ## Ce qui est reporté
 

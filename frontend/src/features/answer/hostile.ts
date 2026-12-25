@@ -58,13 +58,26 @@ function countSigns(line: string, start: number): number {
 const MAX_FORMULAS_COST = 20_000
 /** `$x$` alone makes a dozen elements: 500 of them at most. */
 const MIN_FORMULA_COST = 40
-/** A cell of a matrix, even empty, makes many more elements than a letter. */
+/** A cell of a matrix, even empty, or an arrow of a diagram makes many more elements than a letter. */
 const CELL_COST = 10
-/** So does what is set apart from its line: a prime, an exponent, an index. */
+/** So does what is set apart from its line, a prime, an exponent, an index, and any command. */
 const APART_COST = 2
-/** What the definitions of a formula may add to it (`katex.ts`). */
-export const MAX_ADDED_SIGNS = 10_000
+/** A letter with its accents, `²`, `₂`: up to 34 elements, when `x` or `+` makes 4 at most. */
+const NOT_ASCII_COST = 9
+/** What the definitions of a formula may add to its cost (`katex.ts`). */
+export const MAX_ADDED_COST = 10_000
 export const DEFINES = /\\(?:[gex]?def|let|futurelet|(?:new|renew|provide)command)(?![A-Za-z@])/
+
+/** What a formula costs to draw, in signs: about the elements that KaTeX makes for it. */
+export function drawingCost(formula: string): number {
+  const count = (sign: RegExp) => formula.match(sign)?.length ?? 0
+  return (
+    formula.length +
+    CELL_COST * count(/[&@]/g) +
+    APART_COST * count(/['^_\\]/g) +
+    NOT_ASCII_COST * count(/[\u0080-\uffff]/g)
+  )
+}
 
 /**
  * Tells, for each formula of an answer in order, whether it may still be drawn. The start of an
@@ -73,9 +86,8 @@ export const DEFINES = /\\(?:[gex]?def|let|futurelet|(?:new|renew|provide)comman
 export function formulaBudget(): (formula: string) => boolean {
   let left = MAX_FORMULAS_COST
   return (formula) => {
-    const count = (sign: RegExp) => formula.match(sign)?.length ?? 0
-    const signs = formula.length + CELL_COST * count(/&/g) + APART_COST * count(/['^_]/g)
-    const cost = Math.max(MIN_FORMULA_COST, signs, DEFINES.test(formula) ? MAX_ADDED_SIGNS : 0)
+    const added = DEFINES.test(formula) ? MAX_ADDED_COST : 0
+    const cost = Math.max(MIN_FORMULA_COST, drawingCost(formula), added)
     if (cost > left) return false
     left -= cost
     return true
