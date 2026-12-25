@@ -2,7 +2,7 @@ import type { ChartBlock, ChartView } from '../../../lib/api'
 import { type TableBlock, readAnswer } from '../readAnswer'
 import { cellText } from '../tableText'
 
-/** For the tests only: the block that the server would send for a table. */
+/** For the tests and the demonstration page only: the block that the server would send for a table. */
 
 export function tableOf(text: string, numbers: readonly number[] = [1, 2, 3]): TableBlock {
   const block = readAnswer(text, numbers)
@@ -21,7 +21,7 @@ interface Wanted {
   tooLarge?: boolean
 }
 
-/** `1 234,50 €` is 1234.50: enough for the tables of the tests, never for Forge. */
+/** `1 234,50 €` is 1234.50: enough for these made-up tables, never for Forge. */
 const valueOf = (text: string) =>
   text.replace(/−/g, '-').replace(/[^\d,-]/g, '').replace(',', '.')
 

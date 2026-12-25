@@ -136,7 +136,7 @@
 
 ## Phase 5 — Clôture
 
-- [ ] **T025** `[P]` `frontend` — La page de démonstration.
+- [x] **T025** `[P]` `frontend` — La page de démonstration.
   - **Test** — `demo/Demo.test.tsx` « chaque genre, chaque refus, contenus piégés ».
   - **Fichiers** — `demo/Demo.tsx`, `demo/Discussion.tsx`, `demo/samples.ts`. Données fictives, aucune requête.
   - **Dépend de T024. Exigence « Démonstration ».**
@@ -214,3 +214,11 @@
 - **T024** : « Chargement… » pendant l'attente. Après un échec, le bouton essaie de nouveau de charger.
 - **Poids** : 38 892 octets pour `Answer.tsx`, sous la borne de 40 000. Avec les dessins dans le premier fichier, il était de 41 018.
 - **T023** : aucune correction nécessaire. Tests verts dès leur premier lancement, puis vus rouges (6 échecs) : caractères cachés laissés tels quels dans `chartOf.ts`, sens de lecture retiré de `charts/parts.tsx`. Fichiers rétablis, mêmes empreintes (`0fa8f58ef1d3d8a5`, `b5e3edd5b813d56d`).
+
+### T025 — La page de démonstration (2026-12-25)
+
+- **Tests** : 10 verts (`demo/Demo.test.tsx`, `demo/build.test.ts`), le nouveau vu rouge avant le code. Types et lint verts.
+- **Exemples** : dix dessins, un contenu piégé et huit refus, en tête de page, avec leurs blocs fabriqués par la page (`blockFor`). `demo/build.test.ts` vérifie toujours que rien n'en part dans la version livrée.
+- **Écart au plan** : les exemples sont dans un nouveau fichier, `demo/charts.ts`, et non dans `demo/samples.ts`, dont la liste sert aussi à trois autres tests. `demo/Discussion.tsx` n'a pas eu à changer.
+- **Hors de la page** : « Dessin en échec » n'a pas d'exemple, car il dépend du réseau. À voir en coupant le réseau avant le premier « Voir en graphique ».
+- Rien vu dans un navigateur : T027.
