@@ -510,6 +510,8 @@ L'ordre devient **019**, **025**, **026**, **027**, 021 à 024, 014, 017, **028*
 
 L'ordre du septième amendement ne change pas.
 
+*Neuvième amendement du 2026-12-25*, décision de l'utilisateur : la **027** se limite aux graphiques et aux indicateurs chiffrés, faits par Forge à partir des tableaux de la réponse, avec des nombres retrouvés dans les passages cités. Les schémas sont reportés, sans date : ils ne feraient que redessiner une liste déjà lisible. L'aperçu HTML et CSS, reporté de la 025, l'est encore. [Décisions de la spec 027](../../specs/027-graphiques-et-schemas/spec.md#décisions-de-lutilisateur-2026-12-25)
+
 *Décision du 2026-12-21* — après la calibration sur le poste cible, l'utilisateur conserve la recherche hybride de la spec 007 par défaut et autorise ensuite l'ajout d'un reclassement facultatif. La campagne de qualité de la 010 est reportée. [Décision de mise à disposition](../../specs/010-reranking/plan.md#mise-à-disposition-facultative)
 
 **Pourquoi cet ordre.** La sécurité d'abord (001), parce qu'elle est très difficile à ajouter après coup. Les bases de connaissances avec dépôt (004), avant Drive (006), pour apprendre une chose à la fois. Les évaluations (005) **avant** les optimisations (007), sinon on optimise à l'aveugle.
