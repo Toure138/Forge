@@ -222,3 +222,10 @@
 - **Écart au plan** : les exemples sont dans un nouveau fichier, `demo/charts.ts`, et non dans `demo/samples.ts`, dont la liste sert aussi à trois autres tests. `demo/Discussion.tsx` n'a pas eu à changer.
 - **Hors de la page** : « Dessin en échec » n'a pas d'exemple, car il dépend du réseau. À voir en coupant le réseau avant le premier « Voir en graphique ».
 - Rien vu dans un navigateur : T027.
+
+### T027 — Parcours dans un vrai navigateur, première partie (2026-12-25)
+
+- **Vu dans Chrome**, page de démonstration, à 1 440, 820 et 360 px, clair et sombre : douze graphiques et trois vues en indicateurs. La page ne défile jamais à l'horizontale, aucun texte ne sort de son cadre, aucune requête extérieure ne part. Contenus piégés : du texte partout.
+- **Dessin coupé du réseau** : la phrase et le tableau s'affichent, le focus reste sur le bouton, et un nouvel appui charge le graphique.
+- **Corrigé** : un nom long était écrit en entier dans le titre et le résumé (FR-26 ; quinze lignes à 360 px). Il y est coupé à 60 signes, et reste entier dans le tableau. Test « un nom long est raccourci dans le titre et le résumé », vu rouge puis vert.
+- **Reste** : le bouton « Répondre avec un tableau », la version construite, et les blocs du vrai serveur.

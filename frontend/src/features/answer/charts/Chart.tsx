@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode, useId, useState } from 'react'
 import type { ChartView } from '../../../lib/api'
 import { TOGGLE } from '../../agents/styles'
-import { QuotedNames } from '../QuotedNames'
+import { QuotedNames, ShortName } from '../QuotedNames'
 import { type ChartKind, type Drawing, type Value, chartsOf, isOf } from '../chartOf'
 import { Line } from '../inlines'
 import { Bars } from './Bars'
@@ -73,13 +73,13 @@ export function Chart({ drawing, kind, order }: Props) {
             {chart.series.map(({ name, column }, i) => (
               <Fragment key={column}>
                 {i > 0 && ', '}
-                <bdi>{name}</bdi>
+                <ShortName name={name} />
               </Fragment>
             ))}
             {label !== '' && (
               <>
                 {' par '}
-                <bdi>{label}</bdi>
+                <ShortName name={label} />
               </>
             )}
           </p>
@@ -133,7 +133,7 @@ function Summary({ chart: { series, views }, rows }: ViewProps) {
     .flatMap(({ row, name }) =>
       series.map((one) => ({
         value: one.values.get(row),
-        of: series.length > 1 ? `${name}, ${one.name}` : name,
+        of: series.length > 1 ? [name, one.name] : [name],
       })),
     )
     .filter((one): one is Told => one.value !== undefined)
@@ -152,11 +152,19 @@ function Summary({ chart: { series, views }, rows }: ViewProps) {
 
 interface Told {
   value: Value
-  of: string
+  /** The names of its row, and of its column if there are several. */
+  of: string[]
 }
 
 const Told = ({ value, of }: Told) => (
   <>
-    <bdi>{value.text}</bdi> (<bdi>{of}</bdi>)
+    <bdi>{value.text}</bdi> (
+    {of.map((name, i) => (
+      <Fragment key={i}>
+        {i > 0 && ', '}
+        <ShortName name={name} />
+      </Fragment>
+    ))}
+    )
   </>
 )

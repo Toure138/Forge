@@ -271,4 +271,17 @@ describe('Chart', () => {
     const title = within(figure).getByText('العقد')
     expect(title.tagName).toBe('BDI')
   })
+
+  it('un nom long est raccourci dans le titre et le résumé', () => {
+    const header = 'Montant'.repeat(20)
+    const long = 'Contrat'.repeat(20)
+    const { figure } = show(
+      lines(`| Bail | ${header} |`, '|---|---|', `| ${long} | 5 € [1] |`, '| Nord | 7 € |'),
+      { charts: [{ views: ['bars'], columns: [1] }] },
+    )
+    const caption = figure.querySelector('figcaption')
+    expect(caption).toHaveTextContent(`${header.slice(0, 60)}… par Bail`)
+    expect(caption).toHaveTextContent(`de 5 € (${long.slice(0, 60)}…) à 7 € (Nord)`)
+    expect(caption?.textContent).not.toMatch(/\p{L}{61}/u)
+  })
 })
