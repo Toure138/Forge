@@ -6,7 +6,8 @@ at the two tables. This module imports neither of them. Every query names the pe
 organization explicitly, with RLS underneath.
 
 A run whose lease is over was cut by a crash of the server: whatever starts next ends it, and logs
-its end, since nobody else will. The journal holds identifiers, closed values and numbers only.
+its end. If nothing does, the worker ends the run of a workflow (`ingestion/workflow_expiry`, spec
+020). The journal holds identifiers, closed values and numbers only.
 """
 
 import hashlib
@@ -36,10 +37,10 @@ ANALYST: Final = "analyst"
 # minutes at most), before which it is extended. After a crash of the server, the person may start
 # another one once it is over.
 LEASE: Final = timedelta(minutes=6)
-# The work of a run, analysis or workflow, lasts 30 minutes at most (`ANALYST_MAX_MINUTES`), and one
-# lease: this long after its last possible start, no stream of it can be open any more.
+# The work of an analysis lasts 30 minutes at most (`ANALYST_MAX_MINUTES`), and one lease: this long
+# after its last possible start, no stream of it can be open any more.
 LAST_STREAM: Final = timedelta(minutes=30) + LEASE
-APPROVAL_LIFETIME: Final = timedelta(hours=24)  # FR-18
+APPROVAL_LIFETIME: Final = timedelta(hours=24)  # FR-18 of the 018
 MAX_WAITING_RUNS: Final = 3
 
 Work = Literal["analysis", "workflow"]
@@ -89,7 +90,7 @@ async def at_work(db: RequestDb, *, catalog: Catalog, now: datetime) -> Work | N
     The caller holds the lock."""
     if await _analysis_at_work(db, catalog=catalog, now=now):
         return "analysis"
-    if await _workflow_at_work(db, catalog=catalog, now=now):
+    if await workflow_at_work(db, catalog=catalog, now=now):
         return "workflow"
     return None
 
@@ -158,7 +159,9 @@ def run_entry(run: EndedRun, catalog: Catalog) -> tuple[AuditOutcome, dict[str, 
 
 
 async def journal_run(db: RequestDb, run: EndedRun, *, catalog: Catalog, now: datetime) -> None:
-    """The entry of a run that is over, in the transaction that ends it: one for each run."""
+    """The entry of a run that is over, in the transaction that ends it: one for each run. A run
+    stopped because its person lost the workflow has no author, whoever writes this, like one that
+    expired (spec 020, FR-12): the entry of what took the workflow away has one."""
     outcome, details = run_entry(run, catalog)
     await audit.record(
         db,
@@ -168,6 +171,7 @@ async def journal_run(db: RequestDb, run: EndedRun, *, catalog: Catalog, now: da
         target_type="workflow",
         target_id=str(run.workflow_id),
         details=details,
+        without_author=run.status == "stopped" and run.reason == "access_lost",
     )
 
 
@@ -219,21 +223,18 @@ async def _analysis_at_work(db: RequestDb, *, catalog: Catalog, now: datetime) -
     return False
 
 
-async def _workflow_at_work(db: RequestDb, *, catalog: Catalog, now: datetime) -> bool:
-    """Whether a run of a workflow is at work; the same rules. A run that was stopped stays
-    « stopped »: only its end was still to be logged. Each of its approvals waited for
-    `APPROVAL_LIFETIME` at most, and these waits are not in the time it may work."""
+async def workflow_at_work(db: RequestDb, *, catalog: Catalog, now: datetime) -> bool:
+    """The part of `at_work` about workflows. A run whose lease is over ends here. So does one that
+    was stopped at work, which kept its lease (spec 020, FR-21): it is not at work any more, and
+    stays « stopped », but until then its end is left to its stream."""
     organization_id, user_id = owner(db)
     r = tables.workflow_runs
     mine = and_(r.c.organization_id == organization_id, r.c.user_id == user_id)
-    unlogged = and_(
-        r.c.status == "stopped",
-        r.c.finished_at.is_(None),
-        r.c.created_at + r.c.approvals * APPROVAL_LIFETIME <= now - LAST_STREAM,
-    )
+    unlogged = and_(r.c.status == "stopped", r.c.finished_at.is_(None))
+    at_work = False
     statement = select(
         r.c.id,
-        r.c.workflow_id,
+        func.coalesce(r.c.workflow_id, r.c.deleted_workflow_id).label("workflow_id"),
         r.c.model_id,
         r.c.blocks,
         r.c.status,
@@ -249,14 +250,19 @@ async def _workflow_at_work(db: RequestDb, *, catalog: Catalog, now: datetime) -
     ).where(mine, or_(r.c.status == "running", unlogged))
     for other in (await db.connection.execute(statement)).all():
         if other.lease_expires_at is not None and other.lease_expires_at > now:
-            return True
+            at_work = at_work or other.status == "running"
+            continue
         status: WorkflowRunStatus = "stopped" if other.status == "stopped" else "interrupted"
-        await db.connection.execute(
+        cut = await db.connection.execute(
             update(r)
             .where(mine)
             .where(r.c.id == other.id)
+            .where(r.c.status == other.status)
+            .where(r.c.finished_at.is_(None))
             .values(status=status, answers=None, lease_expires_at=None, finished_at=now)
         )
+        if cut.rowcount != 1:  # the worker, which does not take the lock, ended it meanwhile
+            continue
         # What it set aside for the work in progress stays counted too.
         reserved = await spending.counted_micros(db, other.reservation_id)
         ended = EndedRun(
@@ -275,4 +281,4 @@ async def _workflow_at_work(db: RequestDb, *, catalog: Catalog, now: datetime) -
             reason=other.ended_reason,
         )
         await journal_run(db, ended, catalog=catalog, now=now)
-    return False
+    return at_work

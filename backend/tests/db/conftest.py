@@ -518,6 +518,7 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "organization_id": org,
             "user_id": user,
             "workflow_id": uuid.uuid4(),  # a real workflow of `user`: pass `workflow_id=`
+            "deleted_workflow_id": None,
             "model_id": DEFAULT_MODEL_ID,
             "steps": Jsonb(WORKFLOW_STEPS),
             "answers": Jsonb(["nettoyage"]),

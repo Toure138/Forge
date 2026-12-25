@@ -221,26 +221,35 @@ async def test_analysis_whose_lease_is_over_lets_a_workflow_start(runs: Runs) ->
 
 
 async def test_stopped_run_is_logged_once(runs: Runs) -> None:
-    """A run stopped while at work is logged by its stream, which knows what it used (`end`); by
-    the next launch only once no stream can be open any more, each approval having waited for 24
-    hours at most. It stays « stopped », and is never logged twice."""
+    """A run stopped while at work keeps the lease of its last call (spec 020, FR-21). It is logged
+    by its stream, which knows what it used (`end`), or by the next launch once that lease is over,
+    whatever its approvals. It stays « stopped », and is never logged twice."""
     world = runs.world
-    stopped = "status = 'stopped', lease_expires_at = NULL, answers = NULL, approvals = 1"
-    by_its_stream = await runs.launch()
-    runs.write(by_its_stream.id, stopped)
+
+    async def launched_then_stopped() -> workflow_runs.Run:
+        run = await runs.launch()
+        runs.write(run.id, "approvals = 1")
+        async with runs.as_person(world.carole) as db:
+            await workflow_runs.stop(db, run.id, catalog=TEST_CATALOG, now=world.now)
+            stopped = await workflow_runs.find(db, run.id)
+        assert (stopped.status, stopped.answers) == ("stopped", None)
+        assert stopped.lease_expires_at == world.now + timedelta(minutes=6)
+        return run
+
+    by_its_stream = await launched_then_stopped()
     async with runs.as_person(world.carole) as db:
         assert await workflow_runs.end(db, by_its_stream.id, "failed", now=world.now) == "stopped"
         assert await workflow_runs.end(db, by_its_stream.id, "failed", now=world.now) is None
+        assert (await workflow_runs.find(db, by_its_stream.id)).lease_expires_at is None
 
-    dead = await runs.launch()
-    runs.write(dead.id, stopped)
+    dead = await launched_then_stopped()
     before = runs.journal()
-    world.clock.advance(hours=24, minutes=35)
+    world.clock.advance(minutes=5, seconds=59)
     last = await runs.launch()
     assert runs.journal() == before  # its stream may still be open
     async with runs.as_person(world.carole) as db:
         assert await workflow_runs.end(db, last.id, "completed", now=world.now) == "completed"
-    world.clock.advance(minutes=1)
+    world.clock.advance(seconds=1)
     await runs.launch()
     assert runs.run_statuses()[dead.id] == "stopped"
     assert runs.journal() == [*before, lost(dead, result="stopped", approvals=1)]

@@ -32,30 +32,30 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
 
 ## Phase 1 — Terminer ce que la 018 a laissé
 
-- [ ] **T001** `backend` — Migration `0016`, avec ce que le code doit changer pour rester vert.
+- [x] **T001** `backend` — Migration `0016`, avec ce que le code doit changer pour rester vert.
   - **Tests** — `db/test_db_roles.py::test_expire_run_ends_cut_runs` (au travail ou arrêtée, 10 minutes après l'heure limite de l'étape ; réserve comptée ; vivante intacte ; ligne détachée et finie effacée) ; `::test_end_workflow_runs_tells_no_text` (personnes gardées, organisation active seulement, budget rendu une fois, rien rendu à l'appelant pour une exécution au travail) ; `::test_expiry_role_reads_no_text` et `::test_end_member_runs_stays_in_the_active_organization` étendus ; `db/test_migrations.py::test_0016_downgrade_and_upgrade` ; `coupures::test_cut_run_ends_once[ne revient pas]` ; `services/test_person_runs.py::test_stopped_run_is_logged_once`.
   - **Fichiers** — `migrations/versions/0016_*.py`, `db/tables.py`, `services/{workflow_runs,person_runs}.py` (un arrêt garde l'heure limite, une fin l'efface, la règle des 24 heures par validation disparaît), `ingestion/workflow_expiry.py` (statut et raison rendus par la fonction).
   - **Attentes changées** — suppression d'exécutions permise à `forge_expiry` ; contraintes de l'heure limite et du workflow ; `test_0013` et `test_0014` partent de leur propre révision, car ils comparent des colonnes entières ; arrêt journalisé 6 minutes après, et non plus d'un jour.
   - **Inventaires** — `SECURITY_DEFINER_WHITELIST` (dix), `EXPIRY_*`, données de `db/conftest.py`, `SECURITY` (`api/test_workflows.py`, `api/test_workflow_crashes.py`).
   - **Garde** — marge de 10 minutes retirée ; budget rendu pour une exécution coupée ; organisation active oubliée ; colonne `answers` lisible par `forge_expiry`.
   - **Dépend de** : rien. **FR-12, FR-21. AC-20.**
-- [ ] **T002** `backend` — Suppression et retour de la personne.
+- [x] **T002** `backend` — Suppression et retour de la personne.
   - **Tests** — `coupures::test_cut_run_ends_once[supprime le workflow]`, `[rouvre sa liste]`, au travail et déjà arrêtée ; `api/test_workflow_approval.py::test_deleted_workflow_gives_the_rest_back`.
   - **Fichiers** — `services/workflows.py` (workflow verrouillé, puis `app_end_workflow_runs`, puis suppression), `services/workflow_runs.py` (`before_delete` disparaît ; `expire` termine aussi les flux morts ; une ligne détachée est introuvable par les routes, visible par son flux), `services/audit.py` (entrée sans auteur), `api/workflow_streams.py` (ligne disparue : aucune entrée).
   - **Attentes changées** — `workflow.deleted` sans `run_id` ; fin d'une attente supprimée : raison `access_lost`, sans auteur ; R5. `services/test_workflow_concurrency.py` : l'ordre des mois est tenu par la fonction SQL.
   - **Garde** — exécution au travail effacée avec le workflow ; ligne détachée montrée par `GET /workflow-runs/{id}` ; entrée écrite pour une ligne disparue.
   - **Dépend de T001. FR-12, FR-21. AC-20.**
-- [ ] **T003** `backend` — Une seule fin, quoi qu'il arrive.
+- [x] **T003** `backend` — Une seule fin, quoi qu'il arrive.
   - **Tests** — `coupures::test_cut_run_ends_once[quitte l'organisation]` ; `::test_live_run_is_never_touched` (étape longue, délai renouvelé, passages du worker) ; `services/test_workflow_concurrency.py::test_worker_and_return_end_a_cut_run_once` (vraies connexions ; flux qui se réveille trop tard compris).
   - **Fichiers** — `services/person_runs.py` (`_workflow_at_work` filtre sur le statut attendu et `finished_at`, puis contrôle le nombre de lignes).
   - **Garde** — nombre de lignes non contrôlé ; réserve non réglée par le flux tardif.
   - **Dépend de T002. FR-21. AC-20.**
-- [ ] **T004** `backend` — FR-22, côté serveur.
+- [x] **T004** `backend` — FR-22, côté serveur.
   - **Test** — `coupures::test_unreadable_approval_is_still_an_approval` : l'attente est écrite, la lecture échoue ; l'événement `approval` arrive sans liste ni texte, une seule exécution existe, et une lecture suivante montre le contenu. Liste, puis texte.
   - **Fichiers** — `api/workflow_streams.py`. Forme de l'événement inchangée, donc `api.ts` aussi.
   - **Garde** — erreur laissée après l'écriture de l'attente ; texte de l'exception au journal technique.
   - **Dépend de T003. FR-22. AC-21.**
-- [ ] **T005** `[P]` `frontend` — FR-22, côté écran.
+- [x] **T005** `[P]` `frontend` — FR-22, côté écran.
   - **Test** — `WorkflowRun.test.tsx` : « flux coupé : l'exécution est relue avant toute annonce » (en attente, arrêtée, relecture impossible avec « Réessayer », jamais « Lancer à nouveau ») ; validation sans contenu montrée comme une validation.
   - **Fichiers** — `features/workflows/useWorkflowRun.ts`, `WorkflowRun.tsx` si besoin.
   - **Garde** — échec annoncé sans relecture.
@@ -209,3 +209,53 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
 
 ## Journal
 
+Notes d'implémentation, attentes changées, gardes vues rouges, avec la date.
+
+### T001 (2026-12-25)
+
+- **Fait** : migration `0016`, dixième fonction protégée, un arrêt garde l'heure limite de l'étape, le worker termine les flux morts et efface les lignes détachées finies.
+- **Précisions, sans effet visible** :
+  - `p_deleted` ignore `p_kept` : personne ne garde une exécution d'un workflow supprimé ; `p_kept` nul vaut « personne n'est gardé » ;
+  - jusqu'à `0017`, une exécution appartient au propriétaire du workflow : « personnes gardées » est prouvé avec une seule personne, le cas à plusieurs vient en T012 ;
+  - le coût d'une exécution coupée compte la réserve au coût réel si elle était déjà réglée.
+- **Attentes changées** :
+  - celles prévues par la tâche, sauf `test_0013_downgrade_and_upgrade`, qui passe sans changement ;
+  - **non prévue** : `test_db_roles.py::test_expire_run_ends_one_and_gives_back_once`. Son exécution « au travail » avait un délai dépassé de 25 heures : FR-21 la termine, à raison. Elle a maintenant un délai en cours, et prouve toujours qu'une exécution vivante n'est pas touchée.
+- **Gardes vues rouges, puis restaurées** : marge de 10 minutes retirée ; budget rendu pour une exécution coupée ; organisation active oubliée ; colonne `answers` lisible par `forge_expiry`. Fonctions et droits comparés après remise (texte, propriétaire, droits).
+
+### T002 (2026-12-25)
+
+- **Fait** : une suppression verrouille le workflow et termine ses exécutions par `app_end_workflow_runs` ; ouvrir sa liste, une fiche ou une exécution termine les flux morts ; un flux dont la fin est déjà écrite, ou dont la ligne a disparu, rend le reste sans écrire d'entrée.
+- **Précisions** :
+  - « sans auteur » vaut pour toute fin `stopped` avec la raison `access_lost`, quel que soit celui qui l'écrit (suppression, flux, retour) : la règle est dans `person_runs.journal_run` ;
+  - ces entrées ont le résultat « refusé » (`denied`), comme toute fin par `access_lost`. Celle d'une suppression était « erreur » en 018 ;
+  - une exécution que la personne avait déjà arrêtée garde son entrée sans raison, avec son auteur si son flux l'écrit ;
+  - une exécution coupée, puis supprimée avant d'être terminée, finit `stopped` et non `interrupted`.
+- **Attentes changées** : celles prévues. `test_workflow_concurrency.py::test_only_one_wins[approved, then deleted]` : la ligne arrêtée reste, détachée. `test_workflow_rights.py::test_lost_right_acts_at_each_moment[workflow deleted]` (R5, raison `access_lost`). `test_months_are_taken_from_the_oldest[delete]` passe sans changement : il prouve maintenant l'ordre de la fonction SQL.
+- **Test ajouté en plus** : `coupures::test_stream_that_wakes_too_late_adds_no_entry` (ligne gardée ou effacée), dont la troisième garde a besoin.
+- **Gardes vues rouges, puis restaurées** : exécution au travail effacée avec le workflow ; ligne détachée montrée ; entrée écrite pour une ligne disparue ; en plus, auteur mis sur une fin par perte d'accès.
+
+### T003 (2026-12-25)
+
+- **Fait** : `person_runs.workflow_at_work` (sans tiret depuis T002, `workflow_runs.expire` l'appelle) filtre sur le statut attendu et l'absence de fin, puis contrôle le nombre de lignes. Avant la correction, le worker et le retour de la personne écrivaient deux entrées.
+- **Précisions** : la course est jouée par paires (worker, retour, flux tardif), dans les deux ordres, au travail et déjà arrêtée. Le flux est le vrai (`_Stream`), sur une vraie connexion. Les suites « quitte l'organisation » et « exécution vivante » étaient vertes dès leur écriture, grâce à T001 et T002 : leurs propres gardes le prouvent.
+- **Gardes vues rouges, puis restaurées** : nombre de lignes non contrôlé ; réserve non réglée par le flux tardif ; en plus, filtre sur le statut et la fin retiré, marge du worker retirée (exécution vivante), délai non renouvelé avant un appel, heure limite changée par un départ.
+
+### T004 (2026-12-25)
+
+- **Fait** : une fois l'attente écrite, l'événement `approval` part toujours. Si son contenu ne peut pas être lu, il part sans liste ni texte (`may_stop_early` faux), et la panne va au journal technique sous le nom `approval_not_shown`, avec les seuls noms de classe et l'endroit du code. Forme de l'événement inchangée.
+- **Limite** : `GET /workflow-runs/{id}` répond toujours par une erreur si la lecture échoue encore. L'écran la présente comme une relecture impossible, avec « Réessayer » (T005).
+- **Gardes vues rouges, puis restaurées** : erreur laissée après l'écriture de l'attente ; texte de l'exception au journal technique.
+
+### T005 (2026-12-25)
+
+- **Fait** : un flux coupé ou fermé sans fin ne dit plus un échec. L'écran relit l'exécution (« Vérification de l'exécution… »), puis montre la validation ou la fin. Relecture impossible : « Réessayer », jamais « Relancez ».
+- **Précision** (reportée dans `plan.md`) : relue encore au travail après une coupure, l'écran dit qu'elle n'est pas terminée et propose « Réessayer », sans relecture automatique ni « Lancer à nouveau ». « Dans une autre page » ne vaut que pour une exécution ouverte depuis la liste.
+- **Attente changée** : « un flux coupé ou incomplet n'est jamais une fin normale » attendait un échec immédiat ; remplacé par les tests « flux coupé (spec 020, FR-22, AC-21) ».
+- **Gardes vues rouges** (restaurées, empreintes identiques) : échec annoncé sans relecture ; `agent_error` qui invite à relancer ; exécution inconnue relue ; vérification sans focus ; coupure oubliée après une relecture ratée ; toute relecture prise pour une coupure.
+- **Limite gardée** : un flux coupé avant de nommer l'exécution ne peut pas être relu ; l'échec est dit, comme en 018.
+- **Vérifié** : lint et types sans erreur ; suite vitest entière, 933 passés (53 fichiers). Pas de navigateur (T024).
+
+### Fin de la phase 1 (2026-12-25)
+
+- **`check.ps1` complet** : vert, sur tout le code de la phase. Chiffres : rest 2621 passed, 54 skipped ; forge_test 817 passed ; api 1608 passed ; frontend 933.

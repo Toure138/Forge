@@ -6,7 +6,9 @@ like one that does not exist. What was launched (its steps, bases, model and max
 
 Every change starts with the lock of the person (`person_runs.lock`), taken before any other. A run
 ends once: whoever ends it, `end` tells how it ended, and the caller logs it in the same
-transaction. Its answers and the text that waited are erased with it.
+transaction. Its answers and the text that waited are erased with it. A run whose workflow is
+deleted while it works is stopped and detached from it: it exists for its stream and for the worker
+only, until its end is written (spec 020, plan P4).
 
 A run that waits (`wait`) keeps identifiers, sizes and at most a verified text (`Held`): neither the
 name nor a passage of a document. The rest of its budget is set aside for as long. `approve` puts it
@@ -28,7 +30,7 @@ from typing import Any, Final, Literal, get_args
 from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter
-from sqlalchemy import insert, select, text, update
+from sqlalchemy import Row, and_, insert, or_, select, text, update
 
 from app.agents.blocks.limits import Limits
 from app.agents.blocks.write import AccessLost, WrittenText
@@ -168,6 +170,7 @@ class Run:
     id: UUID
     user_id: UUID
     workflow_id: UUID
+    detached: bool  # its workflow is deleted
     model_id: str
     steps: tuple[WorkflowStep, ...]
     knowledge_base_ids: tuple[UUID, ...]
@@ -192,15 +195,16 @@ def not_found() -> ApiError:
 
 
 async def find(db: RequestDb, run_id: UUID) -> Run:
-    """The current person's run; 404 `not_found` for any other."""
+    """The current person's run; 404 `not_found` for any other, or once its workflow is deleted."""
     run = await look(db, run_id)
-    if run is None:
+    if run is None or run.detached:
         raise not_found()
     return run
 
 
 async def look(db: RequestDb, run_id: UUID) -> Run | None:
-    """The same; None for any other, or once its workflow is deleted."""
+    """The same for its stream, which also finds the run of a deleted workflow; None for any other,
+    or once the worker erased it."""
     organization_id, user_id = person_runs.owner(db)
     statement = (
         select(_runs)
@@ -214,7 +218,8 @@ async def look(db: RequestDb, run_id: UUID) -> Run | None:
     return Run(
         id=row.id,
         user_id=row.user_id,
-        workflow_id=row.workflow_id,
+        workflow_id=row.workflow_id or row.deleted_workflow_id,
+        detached=row.workflow_id is None,
         model_id=row.model_id,
         steps=STEPS.validate_python(row.steps),
         knowledge_base_ids=tuple(row.knowledge_base_ids),
@@ -385,7 +390,7 @@ async def end(
     stopped = await db.connection.execute(
         mine.where(_runs.c.status == "stopped")
         .where(_runs.c.finished_at.is_(None))
-        .values(**done, finished_at=now)
+        .values(**done, lease_expires_at=None, finished_at=now)
     )
     return "stopped" if stopped.rowcount == 1 else None
 
@@ -493,21 +498,22 @@ async def end_waits(
 
 
 async def expire(db: RequestDb, *, catalog: Catalog, now: datetime) -> None:
-    """The current person is back: their waits whose time is over end here, without waiting for the
-    worker (plan « Qui termine quoi »). An account that cannot be used leaves them to it: they are
-    not approved for all that."""
+    """The current person is back: their waits whose time is over end here, and so do their runs
+    whose stream is dead, without waiting for the worker (plans « Qui termine quoi »). An account
+    that cannot be used leaves these waits to it: they are not approved for all that."""
     organization_id, user_id = person_runs.owner(db)
-    overdue = (
+    mine = (
         select(_runs.c.id)
         .where(_runs.c.organization_id == organization_id)
         .where(_runs.c.user_id == user_id)
-        .where(_runs.c.status == "waiting")
-        .where(_runs.c.deadline <= now)
     )
-    if not (await db.connection.execute(overdue)).first():
+    overdue = and_(_runs.c.status == "waiting", _runs.c.deadline <= now)
+    cut = _runs.c.lease_expires_at <= now  # only a run without an end has a lease
+    if not (await db.connection.execute(mine.where(or_(overdue, cut)).limit(1))).first():
         return
     await person_runs.lock(db)
-    found = (await db.connection.execute(overdue)).scalars().all()
+    await person_runs.workflow_at_work(db, catalog=catalog, now=now)
+    found = (await db.connection.execute(mine.where(overdue))).scalars().all()
     await _end_overdue(db, [await find(db, i) for i in found], catalog=catalog, now=now)
 
 
@@ -637,34 +643,42 @@ async def refuse(db: RequestDb, run_id: UUID, *, catalog: Catalog, now: datetime
         raise approval_closed()
 
 
-async def before_delete(
+_END_WORKFLOW_RUNS: Final = text(
+    "SELECT * FROM app_end_workflow_runs(:workflow_id, CAST(:kept AS uuid[]), :deleted, :now)"
+)
+
+
+async def end_for_deletion(
     db: RequestDb, workflow_id: UUID, *, catalog: Catalog, now: datetime
-) -> UUID | None:
-    """The workflow is about to be deleted, and its runs with it: those that wait end here, and so
-    do those whose stream is dead. One at work is ended by its stream, without its row (R4). The
-    caller holds the lock.
-    Returns the run whose end is still to be logged, the one at work before one just stopped: its
-    stream may die before it does, and nothing else would tell that this run existed."""
-    await person_runs.at_work(db, catalog=catalog, now=now)
-    organization_id, user_id = person_runs.owner(db)
-    of_the_workflow = (
-        select(_runs.c.id)
-        .where(_runs.c.organization_id == organization_id)
-        .where(_runs.c.user_id == user_id)
-        .where(_runs.c.workflow_id == workflow_id)
+) -> None:
+    """The workflow, locked by the caller, is about to be deleted in this transaction (spec 020,
+    FR-12): a function of the database ends its runs, whoever launched them, and tells only those
+    that waited: they are over, their budget given back, one entry each. One at work is stopped and
+    detached from the workflow: its stream writes its end, or the worker if the stream is dead."""
+    await spending.limit_waits(db)
+    values = {"workflow_id": workflow_id, "kept": [], "deleted": True, "now": now}
+    for row in (await db.connection.execute(_END_WORKFLOW_RUNS, values)).all():
+        ended = _ended_wait(row, row.user_id, "access_lost")
+        await person_runs.journal_run(db, ended, catalog=catalog, now=now)
+
+
+def _ended_wait(row: Row[Any], user_id: UUID, reason: WorkflowEndedReason) -> EndedRun:
+    """A run that waited for `user_id`, as a function of the database tells it."""
+    return EndedRun(
+        run_id=row.run_id,
+        workflow_id=row.workflow_id,
+        user_id=user_id,
+        model_id=row.model_id,
+        blocks=row.blocks,
+        status="stopped",
+        limits=row.limits,
+        approvals=row.approvals,
+        model_calls=row.model_calls,
+        input_tokens=row.input_tokens,
+        output_tokens=row.output_tokens,
+        cost_micros=row.spent_micros,
+        reason=reason,
     )
-    waiting = of_the_workflow.where(_runs.c.status == "waiting")
-    found = (await db.connection.execute(waiting)).scalars().all()
-    runs = [await find(db, run_id) for run_id in found]
-    await end_waits(db, runs, "stopped", catalog=catalog, now=now)
-    unlogged = (
-        of_the_workflow.where(_runs.c.status.in_(("running", "stopped")))
-        .where(_runs.c.finished_at.is_(None))
-        .order_by(_runs.c.status, _runs.c.created_at.desc())
-        .limit(1)
-    )
-    left: UUID | None = (await db.connection.execute(unlogged)).scalar_one_or_none()
-    return left
 
 
 _END_MEMBER_RUNS: Final = text("SELECT * FROM app_end_member_workflow_runs(:user_id, :now)")
@@ -690,21 +704,7 @@ async def end_for_departure(
     for row in rows.all():
         if row.previous_status == "running":
             continue
-        ended = EndedRun(
-            run_id=row.run_id,
-            workflow_id=row.workflow_id,
-            user_id=user_id,
-            model_id=row.model_id,
-            blocks=row.blocks,
-            status="stopped",
-            limits=row.limits,
-            approvals=row.approvals,
-            model_calls=row.model_calls,
-            input_tokens=row.input_tokens,
-            output_tokens=row.output_tokens,
-            cost_micros=row.spent_micros,
-            reason="member_left",
-        )
+        ended = _ended_wait(row, user_id, "member_left")
         await person_runs.journal_run(db, ended, catalog=catalog, now=now)
 
 
@@ -723,8 +723,8 @@ async def source(db: RequestDb, run_id: UUID, n: int) -> tuple[Run, UUID]:
 async def stop(db: RequestDb, run_id: UUID, *, catalog: Catalog, now: datetime) -> None:
     """The person stops their run (404 for any other). At work: its answers are erased; without a
     `finished_at`, its end is still to be logged and paid, by its stream (`end`), which knows what
-    it used, or by a later launch if the stream is dead (`person_runs.at_work`). Waiting: it ends
-    here. Over: 409."""
+    it used, or, if the stream is dead, by whoever comes first after the lease, which it keeps: the
+    person (`person_runs.at_work`) or the worker. Waiting: it ends here. Over: 409."""
     await person_runs.lock(db)
     run = await find(db, run_id)
     if run.status == "waiting":
@@ -739,7 +739,7 @@ async def stop(db: RequestDb, run_id: UUID, *, catalog: Catalog, now: datetime) 
         .where(_runs.c.organization_id == organization_id)
         .where(_runs.c.user_id == user_id)
         .where(_runs.c.id == run_id)
-        .values(status="stopped", answers=None, lease_expires_at=None)
+        .values(status="stopped", answers=None)
     )
 
 

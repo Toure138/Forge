@@ -154,8 +154,21 @@ def access_of(state: State, ctx: OrgContext, run: Run) -> DocumentAccess:
     )
 
 
+@dataclass(frozen=True)
+class _Content:
+    """What the person of a run that waits is asked to approve, as far as they can read it now."""
+
+    documents: Sequence[ListedDocument] = ()
+    text: VerifiedAnswer | None = None
+
+
 async def shown_run(state: State, ctx: OrgContext, run: Run) -> WorkflowRun:
     """`run`, for its person. No connection is held: Google may be asked."""
+    content = _Content() if run.held is None else await _read(access_of(state, ctx, run), run.held)
+    return _shown(state, run, content)
+
+
+def _shown(state: State, run: Run, content: _Content) -> WorkflowRun:
     entry = state.catalog.require(run.model_id)
     return WorkflowRun(
         run_id=run.id,
@@ -165,23 +178,24 @@ async def shown_run(state: State, ctx: OrgContext, run: Run) -> WorkflowRun:
         steps=shown_steps(run.steps),
         step_index=run.usage.step_index,
         model=model_ref(entry),
-        approval=await _approval(state, ctx, run, entry) if run.status == "waiting" else None,
+        approval=_approval(state, run, entry, content) if run.status == "waiting" else None,
     )
 
 
-async def _approval(state: State, ctx: OrgContext, run: Run, entry: ModelEntry) -> WorkflowApproval:
-    step, held = run.steps[run.usage.step_index], run.held
-    assert isinstance(step, ApproveStep) and held is not None and run.deadline is not None
-    access = access_of(state, ctx, run)
-    documents: list[ListedDocument] = []
-    text: VerifiedAnswer | None = None
+async def _read(access: DocumentAccess, held: Held) -> _Content:
     if isinstance(held.material, Found):
         wanted = [document.document_id for document in held.material.documents]
         found = {d.document_id: d for d in (await access.list_documents(wanted)).documents}
-        documents = [found[i] for i in wanted if i in found]
-    else:
-        with suppress(AccessLost):
-            text = await show_again(access, held.material)
+        return _Content(documents=[found[i] for i in wanted if i in found])
+    with suppress(AccessLost):
+        return _Content(text=await show_again(access, held.material))
+    return _Content()
+
+
+def _approval(state: State, run: Run, entry: ModelEntry, content: _Content) -> WorkflowApproval:
+    step, held = run.steps[run.usage.step_index], run.held
+    assert isinstance(step, ApproveStep) and held is not None and run.deadline is not None
+    documents, text = content.documents, content.text
     return WorkflowApproval(
         kind="documents" if isinstance(held.material, Found) else "text",
         message=step.message,
@@ -368,7 +382,9 @@ class _Stream:
 
     async def _wait(self, outcome: Waiting) -> dict[str, str]:
         """Write the wait of the run; the event that shows it. A wait that cannot be written, or
-        paid, is the end of the run."""
+        paid, is the end of the run. Once written, it is told whatever happens: if what waits cannot
+        be read now, it is shown without a list nor a text, and the person reads it again (spec 020,
+        FR-22). An error would make them launch, and pay, a second time."""
         segment, now = self.segment, self._now()
         self._step, self._limits = outcome.step_index, outcome.held.limits
         with anyio.CancelScope(shield=True):
@@ -385,7 +401,11 @@ class _Stream:
                     raise AnalysisStopped
                 run = await workflow_runs.find(db, segment.run.id)
             self._ended = True
-        shown = await shown_run(segment.state, segment.ctx, run)
+        try:
+            shown = await shown_run(segment.state, segment.ctx, run)
+        except Exception as error:
+            self._log("approval_not_shown", error)
+            shown = _shown(segment.state, run, _Content())
         return sse("approval", shown.model_dump(mode="json"))
 
     # --- a result ---
@@ -411,7 +431,7 @@ class _Stream:
                     usage=self._usage(),
                     citations=[] if answer is None else answer.citations,
                 )
-                if written != status:  # stopped, or its workflow deleted, during the last step
+                if written != status:  # stopped, by its person or not, during the last step
                     raise AnalysisStopped
                 await self._close(db, status, failed_step=outcome.failed_step)
             self._ended = True
@@ -473,15 +493,17 @@ class _Stream:
                         usage=self._usage(),
                     )
                     left = await workflow_runs.look(db, run.id)
-                    if written != ending.status:  # stopped, replaced, or deleted, meanwhile
+                    if written != ending.status:  # stopped or replaced, meanwhile
                         ending = _STOPPED
-                    if written is None and left is not None:
-                        # Its end was logged by a launch, which could not give the rest back.
+                    if written is None or left is None:
+                        # Its end is already logged, by its person who came back or by the worker,
+                        # which may have erased its row since: only the rest is given back.
                         await self.segment.account.close(db, now=self._now())
                     else:
-                        reason = ending.reason if left is None else left.ended_reason
                         failed = self._step if ending.status == "failed" else None
-                        await self._close(db, ending.status, reason=reason, failed_step=failed)
+                        await self._close(
+                            db, ending.status, reason=left.ended_reason, failed_step=failed
+                        )
                 self._ended = True
             except Exception as error:
                 self._log("usage_log_error", error)

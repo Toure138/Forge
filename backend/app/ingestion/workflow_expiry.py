@@ -1,11 +1,13 @@
-"""The runs of workflows that waited for their person for more than 24 hours (spec 018, FR-18,
-FR-19; plan « Qui termine quoi »): the worker ends them, so that no text and no budget is kept for
-someone who does not come back.
+"""The runs of workflows that nobody else will end (spec 018, FR-18, FR-19; spec 020, FR-21; plans
+« Qui termine quoi »): those that waited for their person for more than 24 hours, and those that a
+crash of the server cut at work, ten minutes after their lease. No text is kept for someone who
+does not come back, and each end is in the journal.
 
 `forge_worker` reads neither the runs nor the accounts: `app_expire_workflow_run` ends the oldest
-one of any organization, erases its texts without reading them, gives its budget back to the month
-it was set aside in, and tells only what the journal keeps. SKIP LOCKED: a run being approved is
-left to its approval.
+one of any organization, erases its texts without reading them, and tells only what the journal
+keeps. The budget of a wait goes back to the month it was set aside in; that of a cut run stays
+counted, since nobody knows what it used. Then it erases the runs of deleted workflows whose end is
+written. SKIP LOCKED: a run being approved is left to its approval.
 
 One run per transaction, with its entry in the journal of its organization: both, or neither. The
 worker makes a pass beside its loop (`worker.Worker`), every `EXPIRY_EVERY`: it calls `expire_one`
@@ -48,8 +50,8 @@ async def expire_one(
     engine: AsyncEngine, *, catalog: Catalog, now: datetime, skip: int = 0
 ) -> UUID | None:
     """End one run whose time is over, the oldest after the `skip` first ones, which just failed;
-    its organization, or None when there is none left. An error undoes everything: the run still
-    waits, and cannot be approved for all that."""
+    its organization, or None when there is none left. An error undoes everything: the run stays as
+    it was, and cannot be approved for all that."""
     async with request_transaction(engine) as db:
         await spending.limit_waits(db)
         row = (await db.connection.execute(_EXPIRE, {"now": now, "skip": skip})).one_or_none()
@@ -61,13 +63,14 @@ async def expire_one(
             user_id=row.user_id,
             model_id=row.model_id,
             blocks=row.blocks,
-            status="expired",
+            status=row.status,
             limits=row.limits,
             approvals=row.approvals,
             model_calls=row.model_calls,
             input_tokens=row.input_tokens,
             output_tokens=row.output_tokens,
             cost_micros=row.spent_micros,
+            reason=row.ended_reason,
         )
         outcome, details = run_entry(ended, catalog)
         organization_id: UUID = row.organization_id

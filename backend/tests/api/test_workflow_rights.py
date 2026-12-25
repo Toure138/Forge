@@ -461,8 +461,9 @@ def test_lost_right_acts_at_each_moment(
     assert None not in [spent for _, spent in office.reservations()]
 
     if what == "workflow deleted":
+        office.nothing_left_to_end()
         assert (name, last["code"], after, office.runs()) == ("error", "run_stopped", [], [])
-        assert logged["result"] == "stopped"
+        assert (logged["result"], logged["reason"]) == ("stopped", "access_lost")
         return
     if what == "instructions changed":
         assert len(after) == {"at the approval": 5, "before the last writing": 1}[when]

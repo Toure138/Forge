@@ -2424,6 +2424,8 @@ ENDED: dict[str, Any] = {
     "deadline": None,
     "finished_at": NOW,
 }
+STOPPED = RUNNING | {"status": "stopped", "answers": None}  # its end is still to be written
+DELETED: dict[str, Any] = {"workflow_id": None, "deleted_workflow_id": uuid.uuid4()}
 ENDED_STATUSES = (
     "completed",
     "empty",
@@ -2470,13 +2472,29 @@ WORKFLOW_CHECKS: dict[str, tuple[str, list[dict[str, Any]], list[dict[str, Any]]
         [WAITING, RUNNING],
         [WAITING | {"deadline": None}, RUNNING | {"deadline": NOW}, ENDED | {"deadline": NOW}],
     ),
+    # At work, or stopped until its end is written (spec 020, migration 0016).
     "ck_workflow_runs_lease": (
         "workflow_runs",
-        [],
+        [STOPPED],
         [
             RUNNING | {"lease_expires_at": None},
             WAITING | {"lease_expires_at": NOW},
             ENDED | {"lease_expires_at": NOW},
+            STOPPED | {"lease_expires_at": None},
+            STOPPED | {"finished_at": NOW},
+            STOPPED | {"status": "failed"},
+        ],
+    ),
+    # A run is of one workflow, or of one that was deleted while its end was still to be written.
+    "ck_workflow_runs_workflow": (
+        "workflow_runs",
+        [STOPPED | DELETED, ENDED | DELETED | {"status": "stopped"}],
+        [
+            {"workflow_id": None},
+            STOPPED | {"deleted_workflow_id": uuid.uuid4()},
+            WAITING | DELETED,
+            RUNNING | DELETED,
+            ENDED | DELETED,
         ],
     ),
     # Nothing of what was asked, answered or written is left at the end (FR-34). A JSON null is
@@ -2736,10 +2754,12 @@ def test_0014_downgrade_and_upgrade(
     def expiry() -> list[str]:
         return [name for name, *_ in functions() if name.startswith("app_expire_workflow_run")]
 
-    latest, kept = functions(), rows()
-    assert all(kept)
-    assert expiry() == ["app_expire_workflow_run(timestamp with time zone,integer)"]
+    newest = functions()
     try:
+        alembic_command.downgrade(migrated_db, "0014")  # 0016 adds a column to `workflow_runs`
+        latest, kept = functions(), rows()
+        assert all(kept)
+        assert expiry() == ["app_expire_workflow_run(timestamp with time zone,integer)"]
         alembic_command.downgrade(migrated_db, "0013")
         restored = functions()
         assert expiry() == ["app_expire_workflow_run(timestamp with time zone)"]
@@ -2754,7 +2774,7 @@ def test_0014_downgrade_and_upgrade(
         pg_app.rollback()  # no lock held by forge_app while the migration runs
         pg_owner.rollback()
         alembic_command.upgrade(migrated_db, "head")
-    assert functions() == latest
+    assert functions() == newest
 
 
 # --- Fix of spec 006: migration 0015 (one mounted folder per claim) ------------------------------
@@ -2787,3 +2807,109 @@ def test_0015_downgrade_and_upgrade(
         pg_owner.rollback()
         alembic_command.upgrade(migrated_db, "head")
     assert claim() == (latest, kept)
+
+
+# --- Spec 020, T001: migration 0016 (the end of the runs cut by a crash) -------------------------
+
+
+def test_0016_downgrade_and_upgrade(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+) -> None:
+    """A run already stopped, its end still to be written, gets the time after which no stream of
+    it can be open, by the rule of the 018. The downgrade gives back the very functions, rights and
+    constraints of 0015, forgets that time, and erases the runs of deleted workflows only."""
+
+    def expiry() -> list[Any]:
+        """What forge_expiry holds and what guards the runs: functions, rights, policies, table."""
+        found = pg_owner.execute(
+            """
+            SELECT oid::regprocedure::text, pg_get_functiondef(oid) || coalesce(proacl::text, '')
+              FROM pg_proc WHERE proowner = 'forge_expiry'::regrole
+            UNION ALL SELECT 'schema',
+              has_schema_privilege('forge_expiry', 'public', 'CREATE')::text
+            UNION ALL SELECT 'table', c.relacl::text || c.relrowsecurity || c.relforcerowsecurity
+              FROM pg_class c WHERE c.oid = 'workflow_runs'::regclass
+            UNION ALL SELECT a.attname, a.attnotnull || coalesce(a.attacl::text, '')
+              FROM pg_attribute a WHERE a.attrelid = 'workflow_runs'::regclass
+               AND a.attnum > 0 AND NOT a.attisdropped
+            UNION ALL SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint
+             WHERE conrelid = 'workflow_runs'::regclass
+            UNION ALL SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'workflow_runs'
+            UNION ALL SELECT polname, polcmd::text || pg_get_expr(polqual, polrelid) FROM pg_policy
+             WHERE polrelid = 'workflow_runs'::regclass
+            ORDER BY 1, 2
+            """
+        ).fetchall()
+        pg_owner.rollback()
+        return found
+
+    def runs() -> dict[uuid.UUID, Any]:
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        found = pg_app.execute("SELECT id, lease_expires_at, status FROM workflow_runs").fetchall()
+        pg_app.rollback()
+        return {run: (lease, status) for run, lease, status in found}
+
+    def add(**values: Any) -> uuid.UUID:
+        row = org_row(
+            "workflow_runs",
+            two_orgs.acme,
+            two_orgs.alice,
+            workflow_id=two_orgs.acme_workflow,
+            **values,
+        )
+        if not with_deleted:
+            del row["deleted_workflow_id"]
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        insert(pg_app, "workflow_runs", row)
+        pg_app.commit()
+        added: uuid.UUID = row["id"]
+        return added
+
+    with_deleted = False
+    latest, waiting = expiry(), two_orgs.acme_run
+    try:
+        alembic_command.downgrade(migrated_db, "0015")
+        previous = expiry()
+        stopped = add(**STOPPED | {"lease_expires_at": None, "approvals": 1})
+        ended = add(**ENDED)
+        at_work = add(**RUNNING)
+
+        alembic_command.upgrade(migrated_db, "0016")
+        assert expiry() == latest
+        lease = NOW + timedelta(hours=24, minutes=36)
+        assert runs() == {
+            waiting: (None, "waiting"),
+            stopped: (lease, "stopped"),
+            ended: (None, "completed"),
+            at_work: (NOW, "running"),
+        }
+
+        with_deleted = True
+        detached = add(**STOPPED)
+        pg_owner.execute("SET LOCAL ROLE forge_expiry")
+        pg_owner.execute(
+            "UPDATE workflow_runs SET workflow_id = NULL, deleted_workflow_id = %s WHERE id = %s",
+            (uuid.uuid4(), detached),
+        )
+        pg_owner.commit()
+        alembic_command.downgrade(migrated_db, "0015")
+        assert expiry() == previous
+        assert runs() == {
+            waiting: (None, "waiting"),
+            stopped: (None, "stopped"),
+            ended: (None, "completed"),
+            at_work: (NOW, "running"),
+        }
+
+        # Those of 0015, and not only the same after a round trip.
+        alembic_command.downgrade(migrated_db, "0012")
+        alembic_command.upgrade(migrated_db, "0015")
+        assert expiry() == previous
+    finally:
+        pg_app.rollback()  # no lock held by forge_app while the migration runs
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+    assert expiry() == latest

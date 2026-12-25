@@ -15,6 +15,7 @@ import itertools
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import psycopg
@@ -23,11 +24,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.pool import NullPool
 
 from app.agents.workflow.context import Found, FoundDocument, Held
-from app.core.authz import Role, permissions_for
+from app.api.workflow_streams import Segment, _Stream
+from app.core.authz import OrgContext, Role, permissions_for
 from app.core.errors import ApiError
 from app.ingestion.workflow_expiry import expire_one
 from app.schemas.workflows import ApprovalRequest
 from app.services import audit, memberships, spending, workflow_runs, workflows
+from app.services.spending import PrepaidAccount
 from app.services.workflow_runs import Usage
 from tests.conftest import (
     connect_test_database,
@@ -38,7 +41,7 @@ from tests.conftest import (
 from tests.db.test_db_roles import used_on_platform
 from tests.factories import Person, World
 from tests.fakes.catalog import TEST_CATALOG
-from tests.services.test_analyses import code_of
+from tests.services.test_analyses import code_of, principal_of
 from tests.services.test_person_runs import AT_WORK, NOT_FOUND, Runs
 
 MAXIMUM, SPENT = 4_000_000, 1_000_000  # AC-12: 4 $ set aside, 1 $ spent before the approval
@@ -78,6 +81,7 @@ class Race(Runs):
         self.worker, self.owner = worker, owner
         self.document = uuid.uuid4()
         self.waits: dict[uuid.UUID, uuid.UUID] = {}  # person -> the run
+        self.at_work: workflow_runs.Run | None = None  # that of `_wake`
 
     async def waiting(self, person: Person) -> uuid.UUID:
         """A run of `person` that spent 1 $, and waits for the approval of its list."""
@@ -172,6 +176,40 @@ class Race(Runs):
             )
             await then()
 
+    async def _come_back(self, person: Person, then: Then) -> None:
+        """The person opens their list."""
+        async with self.as_person(person) as db:
+            await workflow_runs.expire(db, catalog=TEST_CATALOG, now=self.world.now)
+            await then()
+
+    async def _wake(self, person: Person, then: Then) -> None:
+        """The stream of `at_work`, which spent `SPENT`, writes its end: its client went away."""
+
+        class Account(PrepaidAccount):
+            spent_micros = SPENT
+
+            async def close(self, *args: Any, **values: Any) -> None:
+                await super().close(*args, **values)  # the last step of the transaction
+                await then()
+
+        async def permitted() -> bool:
+            return True
+
+        run, world = self.at_work, self.world
+        assert run is not None
+        role = Role.MEMBER
+        ctx = OrgContext(principal_of(person), world.acme, "Acme", role, permissions_for(role))
+        state: Any = SimpleNamespace(
+            engine=self.engine,
+            settings=settings_for_tests(),
+            clock=world.clock,
+            catalog=TEST_CATALOG,
+        )
+        account = Account(run.reservation_id, MAXIMUM)
+        entry = TEST_CATALOG.require(run.model_id)
+        segment = Segment(state, ctx, entry, run, account, permitted, run.created_at)
+        await _Stream(segment).interrupted()
+
     async def _launch(self, person: Person, _: Then) -> None:
         await self.launch(person, reserve=MAXIMUM)
 
@@ -265,8 +303,10 @@ async def until_it_waits(task: asyncio.Task[Any]) -> None:
         ),
         pytest.param("approve", "approve", True, {CLOSED}, ["running"], REST, [], id="twice"),
         pytest.param("delete", "approve", True, {NOT_FOUND}, [], 0, ["stopped"], id="deleted"),
-        # Deleted while at work: its stream gives the rest back and logs its end (R4).
-        pytest.param("approve", "delete", True, {DONE}, [], REST, [], id="approved, then deleted"),
+        # Deleted while at work: detached, until its stream gives the rest back and logs its end.
+        pytest.param(
+            "approve", "delete", True, {DONE}, ["stopped"], REST, [], id="approved, then deleted"
+        ),
         pytest.param(
             "depart", "launch", True, {DENIED}, ["stopped"], 0, ["stopped"], id="departed"
         ),
@@ -308,6 +348,55 @@ async def test_only_one_wins(
     assert [row["status"] for row in race.rows("workflow_runs", eve)] == statuses
     assert race.ends() == [(str(run_id), end) for end in ends]
     assert race.counted() == SPENT + aside
+
+
+@pytest.mark.parametrize("state", ["at work", "stopped"])
+@pytest.mark.parametrize(
+    ("first", "second", "waits"),
+    [
+        ("expire", "come_back", True),
+        ("come_back", "expire", False),  # SKIP LOCKED: the worker leaves it to the person
+        ("expire", "wake", True),
+        ("wake", "expire", False),
+        ("come_back", "wake", True),
+        ("wake", "come_back", True),
+    ],
+)
+async def test_worker_and_return_end_a_cut_run_once(
+    race: Race, first: str, second: str, waits: bool, state: str
+) -> None:
+    """AC-20 (FR-21): the lease of a run and the margin are over. The worker, its person who comes
+    back, and its stream if it wakes up after all, write its end at the same time: the first one
+    does, alone, in one entry. Without a stream, all that was set aside stays counted; the stream
+    gives the rest back, even when it comes last."""
+    eve = race.world.eve
+    async with asyncio.timeout(15):
+        race.at_work = run = await race.launch(eve, reserve=MAXIMUM)
+        if state == "stopped":
+            race.waits[eve.id] = run.id
+            assert await race.do("stop", eve) == DONE
+        race.world.clock.advance(minutes=16)
+        hold = Hold()
+        async with asyncio.TaskGroup() as tasks:
+            winner = tasks.create_task(race.do(first, eve, hold))
+            await hold.reached.wait()
+            late = tasks.create_task(race.do(second, eve))
+            if waits:
+                await until_it_waits(late)
+            else:
+                assert await late == NOTHING
+            assert not winner.done()
+            hold.release.set()
+        assert (winner.result(), late.result()) == (DONE, DONE if waits else NOTHING)
+        assert await race.do("expire", eve) == NOTHING
+    cut = "interrupted" if state == "at work" else "stopped"
+    ended = "stopped" if first == "wake" else cut
+    (row,) = race.rows("workflow_runs", eve)
+    assert (row["status"], row["finished_at"] is None) == (ended, False)
+    assert race.ends() == [(str(run.id), ended)]
+    (logged,) = [entry for entry in race.journal() if entry["action"] == "workflow.run"]
+    assert logged["cost_micros"] == (SPENT if first == "wake" else MAXIMUM)
+    assert race.counted() == (SPENT if "wake" in (first, second) else MAXIMUM)
 
 
 async def test_everything_at_once_ends_each_run_once(race: Race) -> None:

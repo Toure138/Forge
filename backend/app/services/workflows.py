@@ -79,8 +79,9 @@ async def list_mine(db: RequestDb) -> list[WorkflowSummary]:
     ]
 
 
-async def _row(db: RequestDb, workflow_id: UUID) -> Row[Any]:
-    """The current person's workflow; 404 `not_found` for any other."""
+async def _row(db: RequestDb, workflow_id: UUID, *, lock: bool = False) -> Row[Any]:
+    """The current person's workflow; 404 `not_found` for any other. `lock`: nobody else changes it
+    until the transaction ends. Taken after the person, before the runs."""
     organization_id, user_id = person_runs.owner(db)
     statement = (
         select(_workflows)
@@ -88,6 +89,8 @@ async def _row(db: RequestDb, workflow_id: UUID) -> Row[Any]:
         .where(_workflows.c.owner_user_id == user_id)
         .where(_workflows.c.id == workflow_id)
     )
+    if lock:
+        statement = statement.with_for_update()
     row = (await db.connection.execute(statement)).one_or_none()
     if row is None:
         raise workflow_runs.not_found()
@@ -164,14 +167,10 @@ async def _record(
     knowledge_base_count: int,
     now: datetime,
     fields: Sequence[str] = (),
-    run_id: UUID | None = None,
 ) -> None:
-    """FR-35: the names of the fields that changed, and the size of the workflow; `run_id`: the run
-    at work when it was deleted, if any."""
+    """FR-35: the names of the fields that changed, and the size of the workflow."""
     details: dict[str, AuditDetailValue] = {"fields": ",".join(sorted(fields))} if fields else {}
     details |= {"step_count": step_count, "knowledge_base_count": knowledge_base_count}
-    if run_id is not None:
-        details["run_id"] = str(run_id)
     await audit.record(
         db,
         action=action,
@@ -365,13 +364,13 @@ async def change(
 async def delete_workflow(
     db: RequestDb, workflow_id: UUID, *, catalog: Catalog, now: datetime
 ) -> None:
-    """Delete the workflow, its links to the bases and its runs (`ON DELETE CASCADE`). What was set
-    aside for its runs that wait is given back, and their end logged, before they go (FR-19). The
-    entry names the run at work, whose stream logs the end later."""
+    """Delete the workflow, its links to the bases and its runs that are over (`ON DELETE CASCADE`).
+    Those that wait or work are ended first (`workflow_runs.end_for_deletion`): each has its own
+    entry, now or once its stream is over."""
     await person_runs.lock(db)
-    row = await _row(db, workflow_id)
+    row = await _row(db, workflow_id, lock=True)
     plugged = await _plugged_ids(db, workflow_id)
-    unlogged = await workflow_runs.before_delete(db, workflow_id, catalog=catalog, now=now)
+    await workflow_runs.end_for_deletion(db, workflow_id, catalog=catalog, now=now)
     organization_id, user_id = person_runs.owner(db)
     await db.connection.execute(
         delete(_workflows)
@@ -386,5 +385,4 @@ async def delete_workflow(
         step_count=len(row.steps),
         knowledge_base_count=len(plugged),
         now=now,
-        run_id=unlogged,
     )

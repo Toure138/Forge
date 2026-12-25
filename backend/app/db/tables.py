@@ -1102,7 +1102,9 @@ workflow_knowledge_bases = Table(
 
 # One launch. At work while it has a lease, waiting while it has a time limit and something
 # pending; `answers` and `pending` are null (SQL, never a JSON null) once it is over. An ended run
-# without `finished_at` was stopped while at work: its stream still has to tell what it used.
+# without `finished_at` was stopped while at work: its stream still has to tell what it used, and
+# it keeps its lease until then (0016). If its workflow was deleted meanwhile, it is detached from
+# it (`deleted_workflow_id`), and goes once its end is written.
 # forge_app changes neither what was launched (steps, blocks, model, bases, maximum) nor whose it
 # is. The CHECK that keeps `citations` to references only is in the migration.
 workflow_runs = Table(
@@ -1111,7 +1113,7 @@ workflow_runs = Table(
     Column("id", Uuid, primary_key=True),
     Column("organization_id", Uuid, nullable=False),
     Column("user_id", Uuid, nullable=False),
-    Column("workflow_id", Uuid, nullable=False),
+    Column("workflow_id", Uuid),
     Column("model_id", Text, nullable=False),
     Column("steps", JSONB, nullable=False),
     Column("blocks", ARRAY(Text), nullable=False),  # those of `steps`, for the journal
@@ -1136,6 +1138,7 @@ workflow_runs = Table(
     _ts("deadline", nullable=True),
     _ts("created_at"),
     _ts("finished_at", nullable=True),
+    Column("deleted_workflow_id", Uuid),
     ForeignKeyConstraint(
         ["organization_id", "user_id", "workflow_id"],
         ["workflows.organization_id", "workflows.owner_user_id", "workflows.id"],
@@ -1157,7 +1160,16 @@ workflow_runs = Table(
         f"AND {_in('ended_reason', WORKFLOW_ENDED_REASON_VALUES)})",
         name="ended_reason",
     ),
-    CheckConstraint("(lease_expires_at IS NOT NULL) = (status = 'running')", name="lease"),
+    CheckConstraint(
+        "(lease_expires_at IS NOT NULL) = "
+        "(status = 'running' OR (status = 'stopped' AND finished_at IS NULL))",
+        name="lease",
+    ),
+    CheckConstraint(
+        "num_nonnulls(workflow_id, deleted_workflow_id) = 1 "
+        "AND (deleted_workflow_id IS NULL OR status = 'stopped')",
+        name="workflow",
+    ),
     CheckConstraint("(deadline IS NOT NULL) = (status = 'waiting')", name="deadline"),
     CheckConstraint(
         "(pending IS NOT NULL) = (status = 'waiting') "
@@ -1189,6 +1201,11 @@ workflow_runs = Table(
         postgresql_where=text("status = 'running'"),
     ),
     Index("ix_workflow_runs_deadline", "deadline", postgresql_where=text("status = 'waiting'")),
+    Index(
+        "ix_workflow_runs_lease_expires_at",
+        "lease_expires_at",
+        postgresql_where=text("lease_expires_at IS NOT NULL"),
+    ),
     Index(
         "ix_workflow_runs_organization_id_user_id_workflow_id",
         "organization_id",
