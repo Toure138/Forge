@@ -724,6 +724,18 @@ Objectif : écrire, **sans les lancer**, le test `models` d'AC-33 et le test `li
 
 ---
 
+## Phase 15 : Corrections de la revue du 2026-12-25
+
+- [ ] **T077** `backend` — Accès retiré chez Google : vu dès la question suivante (I1 de `review.md`, exigé pour clore).
+  - Un 401 pendant une vérification en direct : oublier le jeton en mémoire, le renouveler **une** fois, reposer la question. Si Google refuse le renouvellement : connexion « à renouveler », avis dès cette question, documents exclus. Même règle pour tous les lecteurs (`SearchAccess`, `DocumentAccess`, `FileAccess`), dans le budget de temps existant.
+  - Test : **un même client**, une question réussie, l'accès retiré, le cache expiré, puis une seconde question ; vu rouge d'abord. Un simple retard du jeton (renouvellement accepté) ne coûte rien à la personne.
+  - Couvre : AC-7 ; FR-8, FR-43.
+- [ ] **T078** `backend` — Un quota ou un réglage de Google n'est pas une perte d'accès (I2).
+  - Un 403 n'est un refus d'accès que pour une liste fermée de raisons ; toute autre raison est une panne : journalisée sans texte, retardée, jamais une suspension ni un refus gardé en cache. **Le passage reste exclu dans tous les cas.** Le faux Drive connaît ces réponses.
+  - Couvre : AC-26 ; FR-28.
+- [ ] **T079** `backend` — Petits défauts liés aux droits : M1 (cinq minutes au plus, plafond du réglage compris), M2 (la pagination ne laisse plus compter les fichiers cachés), M6 (six fichiers dans `SECURITY`).
+- M3, M4 et M5 : **non corrigés**, à reprendre avant tout usage avec de vrais documents.
+
 ## Chemin critique
 
 ```
