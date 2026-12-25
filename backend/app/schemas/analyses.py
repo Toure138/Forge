@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.agents import RagOutcome
+from app.schemas.answer_blocks import AnswerBlocks
 from app.schemas.models import ModelRef
 from app.schemas.search import CitedSource
 
@@ -137,3 +138,4 @@ class AnalysisFinal(BaseModel):
     limits: list[AnalysisLimit]
     incomplete: bool
     truncated: bool
+    blocks: AnswerBlocks = []  # spec 027 (FR-1)

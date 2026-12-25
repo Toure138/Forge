@@ -52,6 +52,7 @@ SECURITY: Final = (
     "agents/test_workflow_search.py",
     "ingestion/test_drive_suspension.py",
     "llm/test_metered.py",
+    "services/test_answer_blocks.py",
     "services/test_document_access.py",
     "services/test_drive_access.py",
     "services/test_drive_log.py",

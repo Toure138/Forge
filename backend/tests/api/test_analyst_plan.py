@@ -206,6 +206,7 @@ def test_nothing_matching_gives_no_plan(desk: World, case: str) -> None:
         "limits": [],
         "incomplete": False,
         "truncated": False,
+        "blocks": [],
     }
     assert messages["user"]["content"] == "Et le loyer ?"
     statuses = [row["status"] for row in rows(desk, "analyses")]

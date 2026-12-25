@@ -25,6 +25,7 @@ const FINAL = ev('final', {
   message_id: MESSAGE,
   searched_question: null,
   truncated: false,
+  blocks: [],
 })
 const DONE = ev('done')
 

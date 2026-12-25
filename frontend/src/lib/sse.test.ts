@@ -51,6 +51,7 @@ const FINAL = {
   message_id: MSG,
   searched_question: null,
   truncated: false,
+  blocks: [],
 }
 /** Spec 013 (FR-11): `spending` of a refusal, of a `notice` or of an `error`. */
 const SPENDING = { limit: 'organization', renews_on: '2027-01-01', free_model_available: true }
@@ -139,7 +140,7 @@ describe('RAG stream events', () => {
       address: { location_kind: 'sheet', page_start: 2, page_end: 2, heading_path: [] },
       drive_path: ['Contrats partagés', 'Archives'],
     }
-    const empty = { citations: [], message_id: MSG, searched_question: null, truncated: false }
+    const empty = { ...FINAL, citations: [] }
     const finals = [
       { ...FINAL, citations: [CITATION, slide, none, sheet] },
       { ...empty, text: 'Je ne trouve pas cette information.', outcome: 'not_found' },
@@ -320,6 +321,7 @@ const RESULT = {
   limits: ['volume', 'cost'],
   incomplete: true,
   truncated: false,
+  blocks: [],
 }
 
 const read = (event: string, data: unknown) => toAnalysisEvent(event, JSON.stringify(data))
@@ -453,6 +455,7 @@ describe('workflow stream events', () => {
     spent_usd: 1,
     reserved_usd: 3,
     may_stop_early: false,
+    blocks: [],
   }
   const TEXT = { ...APPROVAL, kind: 'text', documents: [], text: 'Trois mois [1].' }
   const RUN = {
@@ -475,6 +478,7 @@ describe('workflow stream events', () => {
     truncated: false,
     failed_step: null,
     cost_usd: 0.76,
+    blocks: [],
   }
 
   it('every event is read, without any extra field', () => {
@@ -535,10 +539,11 @@ describe('workflow stream events', () => {
       ['approval', approval({ may_stop_early: undefined })],
       ['approval', { ...RUN, approval: { ...TEXT, documents: APPROVAL.documents } }],
       ['approval', { ...RUN, approval: { ...TEXT, text: null, citations: [CITATION] } }],
-      // A result that does not say what is missing is never shown as whole.
-      ...Object.keys(DONE).map(
-        (key): [string, unknown] => ['final', { ...DONE, [key]: undefined }],
-      ),
+      // A result that does not say what is missing is never shown as whole. Only the blocks may be
+      // absent (spec 027).
+      ...Object.keys(DONE)
+        .filter((key) => key !== 'blocks')
+        .map((key): [string, unknown] => ['final', { ...DONE, [key]: undefined }]),
       ['final', { ...DONE, incomplete: false }],
       ['final', { ...DONE, limits: [], failed_step: 3, incomplete: false }],
       ['final', { ...DONE, limits: ['searches'] }],

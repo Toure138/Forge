@@ -133,6 +133,7 @@ function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | 
         message_id: ev.message_id,
         searched_question: ev.searched_question,
         truncated: ev.truncated,
+        blocks: ev.blocks,
       }
       return {
         ...m,

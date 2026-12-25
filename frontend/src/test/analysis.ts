@@ -83,6 +83,7 @@ export const RESULT: AnalysisFinal = {
   limits: [],
   incomplete: false,
   truncated: false,
+  blocks: [],
 }
 /** FR-6: neither a plan nor a reading, and no text from the server. */
 export const NO_DOCUMENTS: AnalysisFinal = {
