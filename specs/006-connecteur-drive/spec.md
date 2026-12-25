@@ -1,7 +1,7 @@
 ---
 id: "006"
 title: Connecteur Google Drive — connexion par utilisateur, dossiers branchés, synchronisation incrémentale et intersection des droits
-status: in-progress   # draft → planned → ready → in-progress → review → done
+status: review   # draft → planned → ready → in-progress → review → done
 created: 2026-12-16
 owner: utilisateur
 ---
@@ -324,7 +324,7 @@ Vocabulaire : un **document Drive** est un document d'une base issu d'un dossier
 - **FR-68** : Les tests automatisés NE DOIVENT appeler ni Google ni le réseau : ils utilisent un **faux Drive** (dossiers, sous-dossiers, fichiers ordinaires et natifs, partages, groupes, changements, exports, corbeille, erreurs, quotas, délais) et un **faux service d'autorisation Google** (consentement, refus, autorisation partielle, autre compte, rafraîchissement, révocation). Le faux Drive DOIT enregistrer chaque demande reçue (fichier, jeton utilisé, contenu de la demande) pour que les tests vérifient qui a demandé quoi.
   *Pourquoi : constitution III et spec 001 FR-50. C'est aussi le seul moyen de prouver FR-38 (jeton de la personne) et FR-44 (rien d'autre n'est envoyé).*
 
-- **FR-69** : Les vérifications contre le **vrai Google** DOIVENT être des tests « live », lancés à la demande avec l'accord de l'utilisateur, sur **deux comptes Gmail de test, créés par l'utilisateur** et déclarés comme utilisateurs de test de l'application Google, qui ne contiennent que des fichiers **fictifs** : un dossier dont un document natif, partagé avec un seul des deux comptes. Aucun compte réel d'un client ni fichier réel n'est utilisé. Aucun test « live » ne se lance sans l'accord de l'utilisateur. Le test « live » d'AC-74 est **exigé pour passer en `done`** (décision Q10).
+- **FR-69** : Les vérifications contre le **vrai Google** DOIVENT être des tests « live », lancés à la demande avec l'accord de l'utilisateur, sur **deux comptes Gmail de test, créés par l'utilisateur** et déclarés comme utilisateurs de test de l'application Google, qui ne contiennent que des fichiers **fictifs** : un dossier dont un document natif, partagé avec un seul des deux comptes. Aucun compte réel d'un client ni fichier réel n'est utilisé. Aucun test « live » ne se lance sans l'accord de l'utilisateur. Le test « live » d'AC-74 était **exigé pour passer en `done`** (décision Q10). **Changé le 2026-12-25** : l'utilisateur clôt la spec sans ce test. Il reste à faire avant tout usage avec de vrais fichiers.
   *Pourquoi : le faux Drive prouve la logique, pas la conformité aux réponses réelles de Google (formats d'export, codes d'erreur, révocation). Comme les tests live de la spec 004 (AC-89), un test réel, rare et gratuit, ferme cet écart.*
 
 - **FR-70** : Tous les fichiers de test Drive (fichiers ordinaires, exports de fichiers natifs, charges d'injection) DOIVENT être fictifs et recensés avec leur origine (spec 004, FR-74), avec des adresses dans des domaines réservés à la documentation.
@@ -564,5 +564,6 @@ Tranchées par l'utilisateur le **2026-12-16** : les dix recommandations de la r
 
 10. **Q10 — Tests avec le vrai Google : quels comptes, et sont-ils exigés pour `done` ?**
     - **Décision** : **deux comptes Gmail de test, créés par l'utilisateur** et déclarés comme utilisateurs de test de l'application, avec un dossier de fichiers fictifs dont un document natif, partagé avec un seul des deux ; un test « live » unique (AC-74), **jamais lancé sans l'accord de l'utilisateur**, et **exigé pour passer en `done`**. Aucun compte réel d'un client ni fichier réel.
+    - **Changé le 2026-12-25** : l'utilisateur demande de clore la spec sans ce test. **AC-74 n'est donc pas prouvé** : le connecteur n'a jamais parlé au vrai Google. Le test reste prêt, et sera à passer avant tout usage avec de vrais fichiers.
     - **Pourquoi** : le faux Drive prouve la logique, pas la conformité aux réponses réelles de Google ; comme les tests live de la spec 004 (AC-89), un test réel, rare et gratuit, ferme cet écart.
     - *Intégrée dans* : FR-69, AC-74.

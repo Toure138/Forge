@@ -492,7 +492,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Embeddings bge-m3 locaux, pgvector | D5, D8 | 004 | **fait (004)** : service d'embeddings, seul détenteur de bge-m3 (ADR-0005, décision 6) |
 | RAG v1 avec citations | D9, D10 | 004 | **fait (004)** : recherche dense seule, découpage structuré |
 | Évaluations, tests de fuite et d'injection | D13 | 005 | **fait (005)** : outil de test hors plateforme (ADR-0006), référence enregistrée le 2026-12-16 |
-| Connecteur Drive, synchro quotidienne, intersection des droits | D4, D6 | 006 | **en cours (006)** : code et tests avec un faux Google faits ; essai avec le vrai Google et revue à faire |
+| Connecteur Drive, synchro quotidienne, intersection des droits | D4, D6 | 006 | **codé (006)** : revue en cours ; jamais essayé avec le vrai Google, à faire avant tout usage avec de vrais fichiers |
 | Recherche hybride (vecteurs et mots exacts) | D8, D9 | 007 | close (22 décembre 2026) : active ; effet sur les réponses d'un vrai modèle non mesuré |
 | Reranking | D9 | 010 (juste après la 007) | close (22 décembre 2026) : option locale, désactivée par défaut, trop lente sur le poste de mesure. [Résultats](../specs/010-reranking/review.md) |
 | Contextualisation des passages | D9 | 011 (juste après la 010) | close (22 décembre 2026) : code et niveau 1 faits, désactivée par défaut ; gain non mesuré, sans campagne réelle |
