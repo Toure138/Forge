@@ -140,3 +140,11 @@ Accord de l'utilisateur reçu ce jour pour cinq lancements, 8,14 $ au plus. Base
 
 - **Cause** : les appels en échec portent la catégorie `provider_error` (`GoogleAPIError`), donc une erreur du service de Google. Le journal ne garde pas le code HTTP : la cause exacte n'est pas connue.
 - **Constat sur le texte** : « Lettre au client » a rendu un titre et des listes, sans salutation ni formule de politesse, et répète au client ce que les documents ne disent pas. La consigne de l'exemple est à corriger, avec l'accord de l'utilisateur.
+
+### T007, correction avant le second essai (2026-12-25)
+
+Accord de l'utilisateur reçu ce jour pour la nouvelle consigne de « Lettre au client » et pour relancer les cinq exemples, 8,14 $ au plus.
+
+- **Consigne** changée dans `spec.md` et `examples.json` ensemble ; tests de T001 et T002 et `WorkflowEditor.test.tsx` rejoués, verts.
+- **Essai** : l'exemple le moins cher part le premier, et le premier résultat incomplet arrête tout. Test vu rouge d'abord (`test_trial_is_capped_and_never_paid_twice`), puis vert.
+- Les résultats du premier essai sont dans `data/workflow-examples/essai-1/`, non versionné.

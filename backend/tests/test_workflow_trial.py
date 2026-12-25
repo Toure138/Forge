@@ -34,7 +34,8 @@ def test_trial_is_capped_and_never_paid_twice(
     launched once: its file is there before the first call, and the account can spend the maximums
     still to play, not more. The cheapest goes first. « letter », the second one, fails: this is
     noted, without what the provider says, and nothing more is launched. A second trial
-    plays the others, not that one. Then nothing is left to play; without its file, one example is, alone."""
+    plays the others, not that one. Then nothing is left to play; without its
+    file, one example is, alone."""
     monkeypatch.setattr(limits, "RETRY_PAUSE", timedelta(0))
     world, folder, entry = kb_world, tmp_path / "results", PLATFORM_CATALOG.require(TRIAL_MODEL)
     step_owners = {
