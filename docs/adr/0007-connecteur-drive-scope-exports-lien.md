@@ -1,6 +1,6 @@
 # ADR-0007 : Connecteur Drive : scope `drive.readonly` en mode test, exports OOXML, lien « ouvrir dans Drive », connexion personnelle
 
-- **Statut** : proposé (2026-12-16, avec le plan de la spec 006 ; à accepter par l'utilisateur, au plus tard à la revue de la 006 après le test live AC-74)
+- **Statut** : accepté par l'utilisateur le 2026-12-25 (proposé le 2026-12-16 ; test live AC-74 non fait : comptes de test et fichiers fictifs seulement jusque-là)
 - **Date** : 2026-12-16
 - **Spec liée** : specs/006-connecteur-drive
 - **Précise** : ADR-0002, section 4 (ligne « Scope Drive » : « le choix sera tranché dans la spec Drive »), D4 et D7. Ne modifie pas l'ADR-0002, accepté. Interprète la constitution X pour une donnée personnelle, sans l'amender.

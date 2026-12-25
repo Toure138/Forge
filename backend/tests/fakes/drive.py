@@ -917,15 +917,17 @@ class FakeDrive:
         times: int | None = None,
         seconds: float = 0.0,
         status: int = 503,
+        reason: str | None = None,
     ) -> "Fault":
         """A fault for the matching requests (all of them by default), `times` times or for
-        good: `quota_429`, `rate_limit_403`, `server_error` (`status`), `network`, `delay`
+        good: `quota_429`, `rate_limit_403`, `refused` (403 with this `reason`, None: a 403
+        that tells none), `server_error` (`status`), `network`, `delay`
         (the test clock advances by `seconds`, then the answer is normal), `timeout` (the clock
         advances by `seconds`, then `httpx.ReadTimeout`), `unexpected` (200, not JSON),
         `incomplete` (200, JSON without the expected fields)."""
         if kind not in get_args(FaultKind):
             raise ValueError(f"unknown fault {kind!r}")
-        fault = Fault(kind, operation, file_id, account, times, seconds, status)
+        fault = Fault(kind, operation, file_id, account, times, seconds, status, reason)
         self.faults.append(fault)
         return fault
 
@@ -955,6 +957,10 @@ class FakeDrive:
             return error(429, "rateLimitExceeded", "Rate Limit Exceeded")
         if fault.kind == "rate_limit_403":
             return error(403, "userRateLimitExceeded", "User Rate Limit Exceeded")
+        if fault.kind == "refused":
+            if fault.reason is None:
+                return httpx.Response(403, json={"error": {"code": 403, "message": "Forbidden"}})
+            return error(403, fault.reason, "Forbidden")
         if fault.kind == "server_error":
             return error(fault.status, "backendError", "Backend Error")
         if fault.kind == "network":
@@ -973,6 +979,7 @@ class FakeDrive:
 FaultKind = Literal[
     "quota_429",
     "rate_limit_403",
+    "refused",
     "server_error",
     "network",
     "delay",
@@ -991,6 +998,7 @@ class Fault:
     times: int | None = None
     seconds: float = 0.0
     status: int = 503
+    reason: str | None = None
 
 
 @dataclass(frozen=True)

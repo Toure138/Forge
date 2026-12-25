@@ -568,7 +568,7 @@ class DriveConnections:
             except DriveError as error:
                 if error.http_status != 401 or renewed:
                     raise
-                self.tokens.forget(principal.user_id)
+                self.tokens.forget(principal.user_id, token)
                 renewed = True
 
     async def answer[T](

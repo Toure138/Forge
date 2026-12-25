@@ -1919,8 +1919,19 @@ async def _rag_events(
     yield sse("metadata", _metadata(run))
     if rag.partial_access is not None:
         yield sse("notice", {"code": "partial_access", **rag.partial_access.model_dump()})
-    if rag.drive is not None and rag.drive.notice is not None:
-        yield sse("notice", {"code": "drive_excluded", "reason": rag.drive.notice})
+    warned = False
+
+    def drive_warning() -> list[dict[str, str]]:
+        """The notice of the Drive side, once: known before the graph, or found by the search when
+        the access was withdrawn at Google (spec 006, T077)."""
+        nonlocal warned
+        if warned or rag.drive is None or rag.drive.notice is None:
+            return []
+        warned = True
+        return [sse("notice", {"code": "drive_excluded", "reason": rag.drive.notice})]
+
+    for warning in drive_warning():
+        yield warning
     try:
         state: dict[str, Any] = {}
         async with paying(run.account):
@@ -1933,6 +1944,8 @@ async def _rag_events(
             )
             async with aclosing(chunks):
                 async for stream_mode, chunk in chunks:
+                    for warning in drive_warning():
+                        yield warning
                     if stream_mode == "values":
                         state = chunk
                     elif stream_mode == "custom":

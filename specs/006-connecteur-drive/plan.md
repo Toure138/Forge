@@ -189,7 +189,7 @@ Changements : `SearchHit` et `Citation` + `drive_path: list[str] | None` (chemin
 
 ### Événement SSE
 
-`notice` accepte un second code : `{"code": "drive_excluded", "reason": DriveNotice}`, émis au plus une fois, avant `step`, quand il s'applique (FR-43) ; `partial_access` est inchangé. L'interface ignore un `notice` mal formé (règle de la 004).
+`notice` accepte un second code : `{"code": "drive_excluded", "reason": DriveNotice}`, émis au plus une fois, avant `step`, ou juste après la recherche quand le retrait de l'accès chez Google est découvert par les vérifications (T077), quand il s'applique (FR-43) ; `partial_access` est inchangé. L'interface ignore un `notice` mal formé (règle de la 004).
 
 ### Codes d'erreur nouveaux
 
@@ -219,7 +219,7 @@ Sans `DriveReader`, `:drive_email` est nul : aucun passage Drive ne sort. Le pr�
 4. décisions écrites dans le cache (transaction courte), sauf les « non vérifié » (délai, borne) ;
 5. `usage` (FR-57) : passages Drive fournis, documents Drive écartés par la vérification, vérifications faites et leur durée, état de la connexion, et documents Drive **des bases du périmètre** écartés par le pré-filtre pour cette personne (une requête `COUNT`, sans nom).
 
-Classement d'une réponse de Google (`app/drive/client.py::classify_access`, pur, liste fermée) : `allowed` seulement pour 200 avec `id` égal et `trashed` faux ; `denied` (403, 404, corbeille) ; `error` (autre code, JSON inattendu, champ manquant, réseau, délai) ; `reconnect_required` (le rafraîchissement du jeton répond `invalid_grant`). Seul `allowed` garde un passage.
+Classement d'une réponse de Google (`app/drive/client.py::classify_access`, pur, liste fermée) : `allowed` seulement pour 200 avec `id` égal et `trashed` faux ; `denied` (404, corbeille, et 403 dont la raison est dans une liste fermée de pertes d'accès : `insufficientFilePermissions`, `appNotAuthorizedToFile`, `insufficientPermissions`, T078) ; `token_refused` (401 : le jeton est renouvelé une fois et la question reposée, T077) ; `error` (autre 403, avec ou sans raison, autre code, JSON inattendu, champ manquant, réseau, délai). Seul `allowed` garde un passage.
 
 Événements connus qui passent avant le cache (FR-40) : accès à la base (relu dans le SQL de chaque page), déconnexion (`connection_id` détruit : plus de `DriveReader`), débranchement et suppression (plus de passage en base).
 
@@ -227,7 +227,7 @@ Classement d'une réponse de Google (`app/drive/client.py::classify_access`, pur
 
 - `drive_not_connected` / `drive_reconnect_required` : la personne n'a pas de connexion utilisable **et** au moins une base du périmètre a un branchement (requête d'existence sur `drive_mounts` ; information déjà visible des membres, FR-10).
 - `drive_unavailable` : configuration absente (FR-6) et au moins une base avec un branchement.
-- `drive_unreachable` : connexion utilisable, une base avec un branchement, et **aucun jeton d'accès n'a pu être obtenu maintenant** (rafraîchissement en erreur réseau, 5xx ou délai). Le jeton d'accès est demandé pour toute question qui remplit les deux premières conditions s'il n'en existe pas un valable encore au moins 5 minutes, **quelle que soit la question** ; une vérification qui échoue ensuite exclut sans avertissement (précision 3).
+- `drive_unreachable` : connexion utilisable, une base avec un branchement, et **aucun jeton d'accès n'a pu être obtenu maintenant** (rafraîchissement en erreur réseau, 5xx ou délai). Le jeton d'accès est demandé pour toute question qui remplit les deux premières conditions s'il n'en existe pas un valable encore au moins 5 minutes, **quelle que soit la question** ; une vérification qui échoue ensuite exclut sans avertissement (précision 3), sauf si Google refuse le jeton lui-même (401) et ne le renouvelle pas : tout fichier Drive est exclu et l'avertissement est donné dès cette question (T077). Pour qu'il ne dise jamais qu'un fichier était à vérifier, une question qui n'a rien demandé à Google sur un fichier demande si le jeton est encore accepté (`files.get("root")`, sans identifiant de fichier, dans le même budget de temps).
 - Aucun compteur d'exclusion n'est jamais rendu à la personne : `usage` ne va qu'au journal d'usage.
 
 ### Les autres chemins (FR-46)

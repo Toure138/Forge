@@ -52,6 +52,12 @@ CAUSES: dict[str, tuple[Callable[[World], Any], str]] = {
         lambda w: w.fake_drive.revoke_access(w.drive.eve_notes.id, w.eve.email),
         "holder_lost_folder_access",
     ),
+    "acces_dossier_403": (  # T078: a frank refusal of the closed list
+        lambda w: w.fake_drive.fail(
+            "refused", file_id=w.drive.eve_notes.id, reason="insufficientFilePermissions"
+        ),
+        "holder_lost_folder_access",
+    ),
 }
 
 
@@ -112,7 +118,7 @@ def test_holder_loss_suspends_without_using_the_connection(
     assert documents(world) == {indexed.document_id, waiting.document_id}
 
     asked = [(r.operation, r.file_id) for r in fake_drive.requests_by(world.eve.email)]
-    checked = [("files.get", mount.folder_id)] if cause == "acces_dossier" else []
+    checked = [("files.get", mount.folder_id)] if reason == "holder_lost_folder_access" else []
     assert asked == checked
     assert len(fake_drive.requests) == len(checked)  # nor with anyone else's connection
     if cause == "a_renouveler":

@@ -274,7 +274,7 @@ Tous les refus (401, 403, 404 agent, organisation, base ou conversation, 409, 42
 |---|---|---|
 | `metadata` | `{"thread_id": uuid, "model": {"id", "display_name", "provider"}}` | premier événement : la conversation et son modèle |
 | `notice` | `{"code": "partial_access", "readable": N, "total": M}` | `rag` seulement : des bases de la conversation ne sont plus lisibles |
-| `notice` | `{"code": "drive_excluded", "reason": "drive_not_connected" \| "drive_reconnect_required" \| "drive_unreachable" \| "drive_unavailable" \| "drive_not_permitted"}` | `rag` et agents configurés (*006*, *009*) : un dossier Drive est branché sur une base de la conversation, et la connexion Drive de la personne n'est pas utilisable ou son rôle dans l'organisation n'a pas `drive:connect` (`drive_not_permitted`) ; une fois, avant les `step` ; ne dépend jamais de la question |
+| `notice` | `{"code": "drive_excluded", "reason": "drive_not_connected" \| "drive_reconnect_required" \| "drive_unreachable" \| "drive_unavailable" \| "drive_not_permitted"}` | `rag` et agents configurés (*006*, *009*) : un dossier Drive est branché sur une base de la conversation, et la connexion Drive de la personne n'est pas utilisable ou son rôle dans l'organisation n'a pas `drive:connect` (`drive_not_permitted`) ; une fois, avant les `step`, ou juste après la recherche si Google vient de refuser l'accès pendant les vérifications ; ne dépend jamais de la question |
 | `notice` | `{"code": "spending_limit_reached", "spending": SpendingRefusal}` ou `{"code": "answer_truncated"}` (*013*) | `assistant` seulement : arrêté entre deux appels par une limite de dépense, ou réponse coupée à sa longueur maximale ; le texte déjà envoyé reste, puis `done` |
 | `step` | `{"name": "retrieval", "status": "start"}`, puis `{"name": "retrieval", "status": "end", "passages": k, "documents": d}`, `{"name": "generation"}` (seulement s'il y a des passages), `{"name": "verification"}` ; *008* : `{"name": "contextualization"}`, `{"name": "rephrasing"}`, et `query` au début d'une recherche dont le texte vient du modèle | `rag` seulement : étapes du graphe |
 | `token` | `{"text": str}` | fragment de réponse : agent principal d'`assistant` ; nœud `generate` seul pour `rag` (brouillon, marqueurs compris) |
@@ -386,7 +386,7 @@ Chacun crée ses workflows, lance les siens et ceux partagés avec lui. Un Invit
 - **Limites connues** : une réserve de décembre qui attend encore en janvier ne figure plus dans « Dépenses », qui montre le mois en cours ; l'écran de validation dit toujours le montant. Si le serveur s'arrête pendant une étape, la réserve reste comptée. Un modèle peut répéter ses consignes dans un résultat, donc devant une personne qui a reçu le workflow : l'éditeur prévient de n'y rien écrire de secret. Une personne qui perd l'accès à un document pendant le tout dernier appel au modèle reçoit le texte, sans les sources de ce document, comme avec l'Analyste.
 - **Délai du flux** : le même que pour l'Analyste, plus de 30 minutes sur Cloud Run.
 
-## Connecteur Google Drive (spec 006, ADR-0007 proposé)
+## Connecteur Google Drive (spec 006, ADR-0007)
 
 Un document venu de Drive n'est lisible que par qui est membre de la base **et** peut ouvrir le fichier dans Drive (constitution XI). Tout vaut aussi pour un Propriétaire ou un Admin.
 

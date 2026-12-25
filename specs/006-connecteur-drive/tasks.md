@@ -726,14 +726,14 @@ Objectif : écrire, **sans les lancer**, le test `models` d'AC-33 et le test `li
 
 ## Phase 15 : Corrections de la revue du 2026-12-25
 
-- [ ] **T077** `backend` — Accès retiré chez Google : vu dès la question suivante (I1 de `review.md`, exigé pour clore).
+- [x] **T077** `backend` — Accès retiré chez Google : vu dès la question suivante (I1 de `review.md`, exigé pour clore).
   - Un 401 pendant une vérification en direct : oublier le jeton en mémoire, le renouveler **une** fois, reposer la question. Si Google refuse le renouvellement : connexion « à renouveler », avis dès cette question, documents exclus. Même règle pour tous les lecteurs (`SearchAccess`, `DocumentAccess`, `FileAccess`), dans le budget de temps existant.
   - Test : **un même client**, une question réussie, l'accès retiré, le cache expiré, puis une seconde question ; vu rouge d'abord. Un simple retard du jeton (renouvellement accepté) ne coûte rien à la personne.
   - Couvre : AC-7 ; FR-8, FR-43.
-- [ ] **T078** `backend` — Un quota ou un réglage de Google n'est pas une perte d'accès (I2).
+- [x] **T078** `backend` — Un quota ou un réglage de Google n'est pas une perte d'accès (I2).
   - Un 403 n'est un refus d'accès que pour une liste fermée de raisons ; toute autre raison est une panne : journalisée sans texte, retardée, jamais une suspension ni un refus gardé en cache. **Le passage reste exclu dans tous les cas.** Le faux Drive connaît ces réponses.
   - Couvre : AC-26 ; FR-28.
-- [ ] **T079** `backend` — Petits défauts liés aux droits : M1 (cinq minutes au plus, plafond du réglage compris), M2 (la pagination ne laisse plus compter les fichiers cachés), M6 (six fichiers dans `SECURITY`).
+- [ ] **T079** `backend` — Petits défauts liés aux droits : M1 (cinq minutes au plus, plafond du réglage compris), M2 (la pagination ne laisse plus compter les fichiers cachés), M6 (six fichiers dans `SECURITY`). *M1 et M6 faits le 2026-12-25 ; M2 non faite : elle change le contrat de l'API (Journal), à décider.*
 - M3, M4 et M5 : **non corrigés**, à reprendre avant tout usage avec de vrais documents.
 
 ## Chemin critique
@@ -1208,3 +1208,14 @@ Les campagnes de niveaux 2 et 3 jouent maintenant le monde Drive, servi par le f
 - **Décision de l'utilisateur** : clore la 006 sans l'essai avec le vrai Google. Q10, FR-69 et AC-74 le disent maintenant.
 - **Non prouvé** : tout ce qui dépend du vrai Google, dont AC-74 et les faits U1 à U10 du plan. Le même scénario passe avec le faux Google (`tests/test_drive_live_scenario.py`).
 - **Avant tout usage avec de vrais fichiers** : passer ce test, sur deux comptes de test. L'avertissement du `README.md` reste. L'ADR-0007 reste « proposé » tant que l'utilisateur ne l'a pas accepté.
+
+### 2026-12-25 — Phase 15 (T077, T078, et M1 et M6 de T079)
+
+- **T077** : `ReaderToken` (`services/drive_access.py`) porte le jeton d'une question. Un 401 le fait renouveler une seule fois, même si plusieurs vérifications le reçoivent ensemble ; la question est reposée, dans les 3 s existantes, et le fichier ne compte qu'une fois parmi les 20. Renouvellement refusé : connexion « à renouveler », aucun fichier Drive (réponses gardées en cache comprises), avis dès cette question. Google muet ou en panne : tout est exclu, avis « injoignable », la connexion reste.
+- **Avis sans oracle** : sans précaution, l'avis n'aurait paru que si un fichier était à vérifier. Une question ou une liste qui n'a rien demandé à Google demande donc si le jeton est accepté (`files.get("root")`, une fois, sans identifiant de fichier). Coût : un appel de plus à Google quand tout est en cache.
+- **Flux** : l'avis `drive_excluded` peut maintenant suivre la recherche au lieu de la précéder. L'interface l'accepte déjà à tout moment.
+- **T078** : perte d'accès seulement pour `insufficientFilePermissions`, `appNotAuthorizedToFile` et `insufficientPermissions`. Tout autre 403, sans raison lisible compris, est une panne : fichier exclu, rien en cache, synchronisation retardée, jamais suspendue. Téléchargement et export : un 403 reste l'affaire de ce fichier (« export impossible »), sauf quota et réglage (`accessNotConfigured`, `domainPolicy`).
+- **T079** : M1, chaque réponse est datée du départ de sa question, et `DRIVE_ACCESS_CACHE_SECONDS` va de 1 à 300 ; M6, six fichiers ajoutés à `SECURITY`. **M2 non faite** : cacher le nombre de fichiers écartés demande un curseur opaque et des pages complétées jusqu'à la limite, donc un nouveau contrat et un changement de l'interface.
+- **Attentes changées** : `test_classify_access` (401 : `token_refused` ; 403 sans raison : `error`) ; `test_notice[aucune]` et l'aide `checks_of` (question sur le jeton seul) ; le cas « refus » de `DOUBTS` a une raison franche.
+- **Gardes vues rouges**, puis fichiers rétablis (sha256 vérifiés) : renouvellement retiré, 10 échecs (`drive_access.py`, `ef6504600e820799`, puis `d4b35ad96cbfd677` : une ligne de commentaire coupée) ; « tout 403 = refus », 17 échecs (`client.py`, `cb26c0fa029e248f`).
+- **Non prouvé** : les raisons réelles de Google (aucun appel réel).

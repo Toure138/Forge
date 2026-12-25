@@ -9,6 +9,7 @@ decrypted. The access tokens are never encrypted nor written: they stay in memor
 """
 
 import asyncio
+import hmac
 import json
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -139,9 +140,15 @@ class AccessTokens:
         if connection_id not in self._gone:
             self._held[user_id] = _Held(connection_id, access)
 
-    def forget(self, user_id: UUID) -> None:
-        """Drop the user's token (connection « to be renewed », token refused by Drive)."""
-        self._held.pop(user_id, None)
+    def forget(self, user_id: UUID, refused: str | None = None) -> None:
+        """Drop the user's token (connection « to be renewed », token refused by Drive). With
+        `refused`, the token Drive refused: only that one, never the one that another request of
+        the person has already renewed."""
+        held = self._held.get(user_id)
+        if held is None or refused is None:
+            self._held.pop(user_id, None)
+        elif hmac.compare_digest(held.access.token.encode(), refused.encode()):
+            del self._held[user_id]
 
     def disconnect(self, user_id: UUID, connection_id: UUID) -> None:
         """The connection no longer exists (its row is deleted and committed): drop its token and
