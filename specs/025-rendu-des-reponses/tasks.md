@@ -13,21 +13,21 @@
 
 ## Phase 1 — Le serveur
 
-- [ ] **T001** `[P]` `agent` — Le lecteur de codes et de formules.
+- [x] **T001** `[P]` `agent` — Le lecteur de codes et de formules.
   - **Tests** — `tests/agents/test_zones.py::test_shared_cases` (fichier commun : cas écrits à la main, emoji et `\r\n` compris, plus quelques centaines de cas courts), `::test_amounts_are_not_formulas`, `::test_hostile_text_is_linear` (100 000 signes ; borne large, contre un temps qui explose).
   - **Fichiers** — `backend/app/agents/rag/zones.py` ; `frontend/src/features/answer/zones.cases.json` ; le test.
   - **Dépend de** : rien. **FR-19, FR-22. AC-11, AC-13.**
-- [ ] **T002** `agent` — La vérification des sources laisse intacts codes et formules.
+- [x] **T002** `agent` — La vérification des sources laisse intacts codes et formules.
   - **Tests** — `tests/agents/test_citations.py::test_code_and_formulas_are_left_intact`, `::test_real_reference_in_code_moves_after_it` (bloc non fermé, passage perdu, `[NOT_FOUND]`), `::test_every_number_outside_code_was_written_by_the_server` (cas de T001 mêlés à des numéros), `::test_strip_keeps_code` ; `tests/agents/test_blocks_write.py::test_code_survives_a_rewriting` ; `tests/api/test_workflow_rewriting.py::test_code_is_intact_in_the_result`. Le `rag` et l'Analyste utilisent la même fonction.
   - **Fichiers** — `rag/citations.py`, `blocks/write.py`. Les tests actuels de `test_citations.py` restent verts sans modification.
   - **Garde** — contrôle final retiré ; numéro inventé dans un code affiché hors du code.
   - **Dépend de T001. FR-21, FR-22. AC-13.**
-- [ ] **T003** `backend` — Une réponse arrêtée ne sert jamais à la suite.
+- [x] **T003** `backend` — Une réponse arrêtée ne sert jamais à la suite.
   - **Tests** — `tests/api/test_stopped_answers.py::test_answer_id_is_announced_then_stored`, `::test_answer_stopped_while_it_is_saved_is_never_used` (`rag` et agent configuré ; page fermée juste après l'enregistrement ; question suivante **et** celle d'après), `::test_stopped_answers_do_not_take_the_place_of_turns`, `::test_ids_of_others_change_nothing` (autre conversation, autre personne, autre organisation, inventé : même réponse, mémoire de chacun intacte), `::test_more_than_fifty_ids_is_422`, `::test_ids_are_not_logged`.
   - **Fichiers** — `schemas/agents.py`, `schemas/configured_agents.py`, `routes/agents.py`, `services/conversations.py`, `lib/api.ts` et son test ; `tests/run_parts.py` (`SECURITY`, avec le fichier de T004). Attente changée : `metadata` dans `test_rag_agent.py::test_stream_event_order`.
   - **Garde** — condition retirée de `history()` ; filtre de la personne retiré de la même requête.
   - **Dépend de T004** (même ligne de `run_parts.py`). **FR-29. AC-16.**
-- [ ] **T004** `[P]` `backend` — Preuves de l'arrêt, serveur inchangé.
+- [x] **T004** `[P]` `backend` — Preuves de l'arrêt, serveur inchangé.
   - **Tests** — `tests/api/test_stopped_runs.py::test_assistant_goes_on_after_a_stop_inside_a_tool` (outil factice qui attend ; l'outil n'est pas relancé ; chaque demande d'outil a sa réponse), `::test_assistant_does_not_know_the_text_it_was_writing`, `::test_stopped_answer_from_documents_leaves_nothing` (`rag`, configuré), `::test_stop_counts_the_maximum_of_the_call` (appels finis au coût réel ; modèle gratuit : 0 ; aucun autre appel).
   - **Fichiers** — ce fichier seulement. Réutilise `Page` (`tests/api/analyst.py`).
   - **Arrêt** — le premier test est **le premier à lancer de la spec**. S'il échoue, ne rien corriger : s'arrêter et prévenir l'utilisateur.
@@ -37,7 +37,7 @@
 
 ## Phase 2 — Les briques
 
-- [ ] **T005** `frontend` — Les bibliothèques et la lecture du Markdown.
+- [x] **T005** `frontend` — Les bibliothèques et la lecture du Markdown.
   - **Tests** — `readAnswer.test.ts` : « lit chaque forme de FR-3 » ; « balises, définitions et retraits restent du texte » ; « textes hostiles : lecture bornée, sinon texte brut » (cas de `RichText.test.tsx`, plus `>`, `*`, `_`, `|` et `[` répétés).
   - **Fichiers** — `package.json`, `pnpm-lock.yaml` (les 13 paquets du plan) ; `readAnswer.ts`. Limites de taille et de profondeur notées au Journal.
   - **Dépend de l'accord sur le plan. FR-3, FR-5. AC-3, AC-21.**
@@ -46,22 +46,22 @@
   - **Fichiers** — `zones.ts`, `mask.ts`.
   - **Garde** — numéros cherchés dans le texte décodé au lieu du texte source.
   - **Dépend de T001, T005. FR-19, FR-21, FR-23. AC-11, AC-12.**
-- [ ] **T007** `[P]` `frontend` — Les adresses permises.
+- [x] **T007** `[P]` `frontend` — Les adresses permises.
   - **Test** — `safeAddress.test.ts` « adresses interdites » (chaque genre de FR-7, avec majuscules, espaces et caractères invisibles) ; « chaque avertissement de FR-8 ».
   - **Fichiers** — `safeAddress.ts`.
   - **Garde** — nom d'utilisateur accepté dans l'adresse.
   - **Dépend de** : rien. **FR-7, FR-8. AC-5.**
-- [ ] **T008** `frontend` — Le lien et sa confirmation.
+- [x] **T008** `frontend` — Le lien et sa confirmation.
   - **Tests** — `LinkDialog.test.tsx` « adresse entière, forme sans ambiguïté et avertissements » ; « annuler et Échap ne chargent rien et rendent le focus » ; « ouvrir : adresse exacte, sans provenance, et redemandé à chaque fois ».
   - **Fichiers** — `AnswerLink.tsx`, `LinkDialog.tsx`.
   - **Garde** — `noreferrer` retiré ; `<a>` à la place du bouton dans la réponse.
   - **Dépend de T007. FR-8, FR-9. AC-6.**
-- [ ] **T009** `[P]` `frontend` — Le texte d'un tableau, pour la copie et le CSV.
+- [x] **T009** `[P]` `frontend` — Le texte d'un tableau, pour la copie et le CSV.
   - **Test** — `tableText.test.ts` « aucune case ne devient une formule » (cas de l'AC-10, tabulation et signes pleine largeur en plus) ; « accents, arabe, guillemets et lignes ».
   - **Fichiers** — `tableText.ts`.
   - **Garde** — espaces de tête non ignorés avant `=`.
   - **Dépend de** : rien. **FR-16, FR-17. AC-10.**
-- [ ] **T010** `[P]` `frontend` — Le bloc de code, sans couleur.
+- [x] **T010** `[P]` `frontend` — Le bloc de code, sans couleur.
   - **Tests** — `CodeBlock.test.tsx` « nom, texte et copie exacts » (les 14 langages, absent, inconnu) ; « long : réduit, copié en entier » ; « nom de fichier fermé, texte pour un langage exécutable » ; « caractères invisibles visibles ».
   - **Fichiers** — `CodeBlock.tsx`, `languages.ts`.
   - **Garde** — nom du langage de la réponse utilisé dans le nom du fichier.
@@ -163,3 +163,103 @@
 | Fin | T019 → T020 → T021 → T022 → T023 → T024 → T025 | — |
 
 ## Journal
+
+### T007 — Les adresses permises (2026-12-25)
+
+- **Fichiers** : `safeAddress.ts`, `safeAddress.test.ts`, et `invisible.ts` (les caractères qu'on ne voit pas), partagé avec T009 et T010.
+- **Tests** : rouge (fichier absent), puis 63 verts. Lint et typecheck verts.
+- **Garde** : nom d'utilisateur accepté dans l'adresse → 4 tests rouges ; restauré, empreinte `40109d357411`.
+- **Choix** : une barre inversée n'importe où, ou un nom de site écrit en codes (`%C2%AD`), est refusé, car le navigateur ouvrirait autre chose que ce qu'on lit. `https:site` et `https:/site` aussi, comme adresses incomplètes.
+- **Avertissements** : « autre adresse » compare le site, puis la page si le texte en écrit une ; `www.` ne compte pas. Dans le doute, il s'affiche (« Node.js » en texte d'un lien le déclenche). Ce qui suit `#` compte comme une information : le site peut le lire.
+- **Pour T012** : l'extension « adresse nue » transforme `www.site.example` en `http://www.site.example`. `safeAddress` ne peut pas le voir : il faut lui donner l'adresse **telle qu'écrite** (FR-7, adresse incomplète).
+
+### T009 — Le texte d'un tableau (2026-12-25)
+
+- **Fichiers** : `tableText.ts` (`tableAsText` pour coller, `tableAsCsv` pour exporter), `tableText.test.ts`.
+- **Tests** : rouge (fichier absent), puis 31 verts. Lint et typecheck verts.
+- **Garde** : espaces de tête non ignorés avant `=` → 6 tests rouges ; restauré, empreinte `df17fcaa28eb`.
+- **Choix** : une apostrophe placée tout au début neutralise la case. Dans un CSV ouvert par un tableur, elle peut se voir. Un tiret seul (« aucun ») et un nombre signé, avec `%` ou une monnaie au plus, restent tels quels.
+- **Pour T014** : les cases arrivent **sans** numéros de source. Le cas `12 % [1]` de l'AC-10 se prouve donc dans `TableBlock.test.tsx`, car un `prix[1]` dans un code doit rester.
+- **Limite** : la protection vaut pour un tableur qui lit le point-virgule (H5). Un tableur réglé en anglais coupe aussi aux virgules à l'ouverture directe : une case `a,=1+1` pourrait y donner une formule.
+
+### T010 — Le bloc de code, sans couleur (2026-12-25)
+
+- **Fichiers** : `CodeBlock.tsx`, `languages.ts`, `CodeBlock.test.tsx`, `invisible.ts` ; `chat/CopyButton.tsx` reçoit un `subject` facultatif, seulement entendu (« Copier **le code SQL** »).
+- **Tests** : rouge (fichier absent), puis 37 verts. `WorkflowResult.test.tsx` (8) et `AnalystConversation.test.tsx` (25), qui utilisent `CopyButton`, verts. Lint et typecheck verts.
+- **Garde** : nom du langage de la réponse dans le nom du fichier → 10 tests rouges ; restauré, empreinte `88b4c8a2685b`.
+- **Choix** : réduit au-delà de 30 lignes ; les lignes cachées ne sont pas dans la page. Un caractère invisible est remplacé à l'écran par son numéro (« U+202E ») et une phrase le dit ; la copie et le fichier gardent le code exact. Les emojis composés ne sont pas touchés. Un langage inconnu garde son nom écrit, 30 signes au plus.
+- **Pour T018** : « Copier » et « Télécharger » sont toujours actifs ici ; le mode « en cours » devra les retirer (FR-25).
+
+### T004 — Les preuves de l'arrêt (2026-12-25)
+
+- **Premier test de la spec : vert**, serveur inchangé. Arrêté pendant un outil, à côté d'un autre déjà fini, l'assistant répond aux deux questions suivantes. Aucun outil n'est relancé, et chaque demande d'outil a sa réponse. La lecture du code faite dans le plan (P8) est donc confirmée.
+- **Fichier** : `tests/api/test_stopped_runs.py`, 10 cas verts. Ils passent dès leur écriture, puisqu'ils décrivent le serveur tel qu'il est. La tâche ne nomme aucune garde.
+- **Dépense** : l'appel coupé compte sa réserve entière, les appels finis leur coût réel, un modèle gratuit 0. « Arrêt avant le premier appel : rien » était déjà prouvé par `test_model_usage_log.py::test_page_closed_before_the_first_call_is_logged`.
+
+### T003 — Une réponse arrêtée ne sert jamais à la suite (2026-12-25)
+
+- **Fichiers** : `schemas/agents.py`, `schemas/configured_agents.py`, `routes/agents.py`, `services/conversations.py`, `lib/api.ts` et son test, `tests/run_parts.py` (`SECURITY` : ce fichier de tests et celui de T004).
+- **Tests** : `tests/api/test_stopped_answers.py`, 11 rouges (champ refusé, `answer_id` absent), puis 11 verts. `api.test.ts` : 46 verts ; le nouveau cas a été écrit après `api.ts`, il n'a pas été vu rouge.
+- **Gardes**, dans `history()` : condition retirée → 5 rouges ; filtre de la personne retiré → `test_ids_of_others_change_nothing` rouge. Restauré, empreinte `bff2b9ff6406`.
+- **Filtre de la personne** : le RLS cache son absence par l'API. Le test appelle donc `history()` au nom de Carole dans le contexte SQL d'Eve, comme les autres tests de filtre explicite.
+- **Attentes changées** : `metadata` dans `test_rag_agent.py::test_stream_event_order` (prévue) **et** dans `test_configured_agent_runs.py::test_changes_apply_to_the_next_message` (non prévue) : ce test comparait deux `metadata` entiers, or `answer_id` change à chaque réponse. Il vérifie maintenant chaque `answer_id`, puis l'égalité du reste.
+- **Choix** : `api.ts` garde lui-même les 50 derniers identifiants (`stoppedAnswerIds`, du plus ancien au plus récent) : T019 donne la liste entière.
+
+### T011 — La page de démonstration (2026-12-25) : mesure « avant » encore à faire
+
+- **Fichiers** : `frontend/demo.html` ; dans `src/demo/` : `main.tsx`, `Demo.tsx`, `samples.ts`, `Demo.test.tsx`, plus `measure.tsx` (la mesure) et `runMeasure.mjs` (son lancement sans fenêtre).
+- **Tests** : rouge (fichier absent), puis 3 verts : toutes les formes sans requête, source ouverte, tableau de la mesure sur de petits textes. Lint et typecheck verts.
+- **Page** : formes, cas limites, contenus invalides et attaques, avec `RichText` ou en texte brut, d'un coup ou petit à petit. Les sources 1 et 2 sont vérifiées partout. T017 remplace `RichText` dans `Demo.tsx` seulement.
+- **Mesure à lancer, PC au repos, avant T017** : dans `frontend/`, `node src/demo/runMeasure.mjs`. À la main : `pnpm dev`, ouvrir `/demo.html`, puis « Mesurer ». Trois passages, 20 000 caractères par morceaux de 50, puis 20 000 et 60 000 d'un coup ; le tableau obtenu se colle ici.
+- **Incident** : le script s'appelait d'abord `measure.mjs`, et l'import `./measure` du test l'a pris à la place de `measure.tsx`. Deux lancements d'un navigateur sans fenêtre, arrêtés avant toute mesure ; aucun processus ni dossier temporaire ne reste. D'où le nom `runMeasure.mjs`.
+- **Pas vérifié** : la page dans un vrai navigateur, et le script jusqu'au bout.
+
+### T005 — La lecture du Markdown (2026-12-25)
+
+- **Fichiers** : `readAnswer.ts` (texte → arbre fermé de Forge), `hostile.ts` (limites), `readAnswer.test.ts`. Les paquets étaient déjà installés.
+- **Tests** : rouge (fichier absent), puis 36 verts. Lint et typecheck verts.
+- **Où sont les règles** : toutes dans la lecture, pas dans l'affichage (P1 : numéros écrits, tableau trop large, texte collé dessous, images, dix niveaux, `<br>`). L'arbre ne contient que ce que l'écran sait montrer.
+- **Adresses** (constat de T007) : `safeAddress` reçoit l'adresse telle qu'écrite. `www.…`, un courriel, une adresse écrite avec des codes (`&#58;`, `&amp;`) ou un signe protégé (`\_`) restent donc du texte. Un lien sans texte, ou dont le texte n'est que chiffres et crochets, aussi : il imiterait une source.
+- **Adresses nues** : la seconde recherche de `mdast-util-gfm-autolink-literal` est coupée. Elle lit le texte décodé et perd les positions, dont T006 a besoin.
+- **Limites, choisies par essai** (60 000 signes, PC occupé). Au-delà, la réponse entière reste en texte brut :
+
+  | Limite | Sans elle | Juste en dessous |
+  |---|---|---|
+  | 100 000 signes | — | 1,4 s (tableaux en série) |
+  | 1 500 ouvertures de citations et de listes | `>a` et ligne vide : 4,5 s dès 30 000 signes ; `1. ` répété : 4,6 s dès 16 000 | 0,2 s |
+  | signes d'emphase : somme des carrés, par paragraphe, 10 millions (environ 3 000 signes dans un paragraphe) | `*a_ ` : 3,5 s dès 16 000 | 0,6 s |
+  | 3 000 crochets fermants | `[a]` : 2,4 s dès 30 000 | 0,1 s |
+
+  Une réponse ordinaire de 60 000 signes n'est jamais refusée (test). Les autres textes répétés prennent un temps proportionnel, 1,3 s au plus.
+- **Profondeur** : au-delà de 10 citations, listes ou emphases l'une dans l'autre, la partie reste telle qu'écrite.
+
+### T001 — Le lecteur de codes et de formules (2026-12-25)
+
+- **Fichiers** : `rag/zones.py`, `tests/agents/test_zones.py`, `frontend/src/features/answer/zones.cases.json` (468 cas : 68 écrits à la main, 400 courts tirés au hasard, toujours les mêmes).
+- **Format des cas** : une suite de morceaux `[genre, texte]`, qui mis bout à bout redonnent le texte lu. Aucune position. Il est décrit dans l'en-tête du test, avec la commande qui refait les cas courts.
+- **Tests** : rouge (fichier absent), puis 45 verts. 100 000 signes hostiles : 0,4 s au plus par texte.
+- **Précisions de la règle du plan (P3), à suivre dans `zones.ts`** ; elles sont dans l'en-tête de `zones.py` :
+  - un bloc ouvert par des `` ` `` n'a pas d'autre `` ` `` sur sa première ligne (norme Markdown) ; un signe de liste est suivi d'un espace ; `>` peut précéder la fermeture si le bloc est dans une citation ;
+  - `\` protège un signe du début ou de la fin d'une formule, jamais la fin d'un code ;
+  - le `$` de fin est toujours le `$` suivant ; un troisième `$` collé empêche la formule courte ;
+  - « lettre », « espace » et « fin de ligne » sont des listes écrites, et les 200 caractères se comptent en caractères entiers (un emoji vaut 1) : rien ne dépend de Python ou de JavaScript.
+
+### T002 — Codes et formules intacts (2026-12-25)
+
+- **Fichiers** : `rag/citations.py`, `blocks/write.py`, leurs tests. Aucun prompt modifié. Les tests d'avant de `test_citations.py` n'ont pas changé.
+- **Tests** : rouges d'abord (25 cas de `test_citations.py`), puis tous verts ; `test_blocks_write.py::test_code_survives_a_rewriting` vert, sans base, avec des accès factices. ruff et mypy verts.
+- **Avec `forge_test`** : `test_workflow_rewriting.py`, `test_blocks_write.py`, `test_zones.py` et `test_citations.py` lancés ensemble, 124 tests verts.
+- **Gardes** : contrôle final retiré → 4 rouges ; numéro inventé dans un code affiché hors du code → rouge. Restauré, empreinte `3f7a0b64a057`. En plus : `to_keep` sans zones, vu rouge (`write.py`, `e1cbeac7f9be`).
+- **Trois défauts d'avant, trouvés par l'essai au hasard (9 360 textes) et corrigés**, car ils cassaient l'invariant ou bloquaient :
+  - `[[7]1]` : retirer `[7]` fabriquait `[1]`, un faux bouton. Le numéro ainsi formé est retiré aussi ;
+  - `[0001]` n'était pas retiré, et l'interface le lit comme 1. Il est retiré ;
+  - 100 000 espaces de suite : 23 s de lecture, maintenant moins d'une seconde.
+- **Choix** : un code qui ne contient que des références (« `[a1b2c3d4]` ») est remplacé par ses numéros ; dans une liste ou une citation, les numéros restent dans la liste ou la citation ; une liste qui mêle un vrai passage et autre chose est traitée comme une référence.
+- **Pour T006** : 33 numéros sur 1 961, dans des textes tirés au hasard, sont hors d'un code pour les deux lecteurs mais dans un code pour micromark. Le double accord en fait du texte : jamais une fausse source, mais une source sans bouton. Le cas le moins rare : un bloc ouvert dans une liste ou une citation, dont la suite n'est pas en retrait. `zones.ts` ne doit accepter que `[1]` à `[999]`, sans zéro devant.
+
+### T008 — Le lien et sa confirmation (2026-12-25)
+
+- **Fichiers** : `AnswerLink.tsx`, `LinkDialog.tsx`, `LinkDialog.test.tsx`.
+- **Tests** : rouge (fichier absent), puis 6 verts. Lint et typecheck verts.
+- **Gardes** : `noreferrer` retiré → 1 rouge, empreinte `e226f2e6933a` ; `<a>` à la place du bouton dans la réponse → 6 rouges, empreinte `900e24012a51`. Les deux restaurés.
+- **Choix** : la fenêtre est attachée à la page, hors de la réponse, car un paragraphe ne peut pas la contenir. Une adresse très longue défile dans sa zone : elle ne cache ni les avertissements ni les boutons. « Copier l'adresse » laisse la fenêtre ouverte. Un clic à côté ne fait rien.

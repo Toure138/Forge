@@ -27,14 +27,25 @@ still citable, and passes the answer in):
    disappears with the blanks before it when none of its elements is kept;
 4. no citation kept: outcome `no_source` and an empty answer (the interface shows « Je n'ai pas
    trouvé de source vérifiable pour répondre à cette question », FR-45); else `answered`.
+
+In a code or a formula (`zones.read_zones`; spec 025, FR-22), brackets are part of it: a number, an
+invented id, any other text stays, and is not counted. Only a marker that holds the short id of a
+provided passage is a citation: it leaves the code, and its number is written just after it, on a
+line of its own for a block, which is closed first if it was not.
+
+What is shown keeps one rule: every number in brackets outside of the codes and of the formulas was
+written here, since the interface makes a button of it. The answer is read again to check it; in
+doubt, the draft is checked without any zone, as if it held no code. A marker that the removal of
+another one puts together (`[[7]1]`) is removed too.
 """
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal
 from uuid import UUID
 
+from app.agents.rag.zones import Zone, end_of_line, read_zones
 from app.schemas.search import Citation, PassageAddress
 
 if TYPE_CHECKING:  # a plain dataclass; its module needs the database, this one must not
@@ -44,11 +55,16 @@ MAX_MARKER_LENGTH: Final = 40
 NOT_FOUND: Final = "[NOT_FOUND]"
 
 # A marker, with the blanks before it on the same line (removed with a removed marker).
-_MARKER: Final = re.compile(rf"[ \t]*\[([^\[\]\r\n]{{1,{MAX_MARKER_LENGTH}}})\]")
+# Never tried from the middle of blanks: a long line of them would take minutes.
+_MARKER: Final = re.compile(rf"(?<![ \t])[ \t]*\[([^\[\]\r\n]{{1,{MAX_MARKER_LENGTH}}})\]")
 _SHORT_ID: Final = re.compile(r"[0-9a-f]{8}", re.IGNORECASE)
-_NUMBER: Final = re.compile(r"[0-9]{1,3}")
+# With its zeros: `[0001]` would be read as 1.
+_NUMBER: Final = re.compile(r"0*[0-9]{1,3}")
 # Between the elements of a list of candidates: a comma, with blanks around it or not.
 _LIST_SEPARATOR: Final = re.compile(r"[ \t]*,[ \t]*")
+# What a removed marker had just before and just after it, in the same pair of brackets.
+_OPENED: Final = re.compile(rf"\[([^\[\]\r\n]{{0,{MAX_MARKER_LENGTH}}})\Z")
+_CLOSED: Final = re.compile(rf"([^\[\]\r\n]{{0,{MAX_MARKER_LENGTH}}})\]")
 
 Outcome = Literal["answered", "not_found", "no_source"]
 
@@ -92,10 +108,16 @@ def is_candidate(label: str) -> bool:
     return bool(candidates(label))
 
 
+def number_marker(n: int) -> str:
+    """How the server writes the number of a source: the interface makes a button of it."""
+    return f"[{n}]"
+
+
 def strip_citation_markers(text: str) -> str:
     """`text` without its candidate citations (and the blanks just before them): the past
-    answers sent back to the model carry no marker, which could point to another passage."""
-    return _MARKER.sub(lambda m: "" if is_candidate(m.group(1)) else m.group(0), text).strip()
+    answers sent back to the model carry no marker, which could point to another passage. Their
+    codes and their formulas stay as they are."""
+    return _checked(text, {}, ()).answer
 
 
 def _not_found_body(draft: str) -> str | None:
@@ -158,38 +180,177 @@ def verify_citations(
 ) -> VerifiedAnswer:
     """The answer to show for the model's `draft` (module docstring). `provided` is the passages
     given to the model for this question, `still_citable` the chunk ids still citable now."""
+    by_id = _by_short_id(provided)
     not_found = _not_found_body(draft)
     if not_found is not None:
-        removed = sum(len(candidates(m.group(1))) for m in _MARKER.finditer(not_found))
-        return VerifiedAnswer(strip_citation_markers(not_found), "not_found", [], removed)
+        checked = _checked(not_found, by_id, ())  # nothing is cited: no number
+        return VerifiedAnswer(checked.answer, "not_found", [], checked.removed)
+    checked = _checked(draft, by_id, still_citable)
+    if not checked.citations:
+        return VerifiedAnswer("", "no_source", [], checked.removed)
+    return VerifiedAnswer(checked.answer, "answered", checked.citations, checked.removed)
 
-    by_id = _by_short_id(provided)
-    numbers: dict[UUID, int] = {}
-    citations: list[Citation] = []
-    removed = 0
 
-    def replace(match: re.Match[str]) -> str:
-        nonlocal removed
-        elements = candidates(match.group(1))
-        if not elements:
-            return match.group(0)
-        shown: list[int] = []  # the numbers of this marker, each once, in order
+def _checked(
+    draft: str, by_id: Mapping[str, "Passage"], still_citable: Collection[UUID]
+) -> "_Check":
+    """`draft` checked with its codes and its formulas, or without them when what is written then
+    could be read in another way (module docstring)."""
+    zones = read_zones(draft)
+    if zones:
+        check = _Check(draft, zones, by_id, still_citable)
+        if check.is_sure():
+            return check
+    return _Check(draft, [], by_id, still_citable)
+
+
+class _Check:
+    """One reading of a draft: `answer`, what is left of it; its `citations`, numbered; how many
+    candidates were `removed`."""
+
+    def __init__(
+        self,
+        draft: str,
+        zones: Sequence[Zone],
+        by_id: Mapping[str, "Passage"],
+        still_citable: Collection[UUID],
+    ) -> None:
+        self.citations: list[Citation] = []
+        self.removed = 0
+        self._by_id, self._still_citable = by_id, still_citable
+        self._numbers: dict[UUID, int] = {}
+        self._out: list[str] = []  # character by character: its end is read and cut
+        self._written: list[int] = []  # where the numbers of the server start in it
+
+        at = 0
+        for zone in zones:
+            self._text(draft[at : zone.start])
+            self._zone(draft, zone)
+            at = zone.end
+        self._text(draft[at:])
+        written = "".join(self._out)
+        self.answer = written.strip()
+        self._cut = len(written) - len(written.lstrip())
+
+    def is_sure(self) -> bool:
+        """Read again, the answer has every number of the server outside of its codes and formulas,
+        and no other candidate there."""
+        starts = [start - self._cut for start in self._written]
+        zones = read_zones(self.answer)
+        candidate = (m.start(1) - 1 for m in _MARKER.finditer(self.answer) if is_candidate(m[1]))
+        outside = _outside(candidate, zones)
+        return set(starts).issuperset(outside) and len(_outside(starts, zones)) == len(starts)
+
+    def _numbers_of(self, elements: Sequence[str]) -> list[int]:
+        """The numbers of one marker, each once, in order; the elements without any are counted."""
+        shown: list[int] = []
         for element in elements:
-            passage = by_id.get(element.lower())
-            if passage is None or passage.chunk_id not in still_citable:
-                removed += 1
+            passage = self._by_id.get(element.lower())
+            if passage is None or passage.chunk_id not in self._still_citable:
+                self.removed += 1
                 continue
-            if passage.chunk_id not in numbers:
-                numbers[passage.chunk_id] = len(numbers) + 1
-                citations.append(citation_of(numbers[passage.chunk_id], passage))
-            if numbers[passage.chunk_id] not in shown:
-                shown.append(numbers[passage.chunk_id])
-        if not shown:
-            return ""
-        blanks = match.group(0)[: match.group(0).index("[")]
-        return blanks + "".join(f"[{n}]" for n in shown)
+            if passage.chunk_id not in self._numbers:
+                self._numbers[passage.chunk_id] = len(self._numbers) + 1
+                self.citations.append(citation_of(self._numbers[passage.chunk_id], passage))
+            if self._numbers[passage.chunk_id] not in shown:
+                shown.append(self._numbers[passage.chunk_id])
+        return shown
 
-    answer = _MARKER.sub(replace, draft).strip()
-    if not citations:
-        return VerifiedAnswer("", "no_source", [], removed)
-    return VerifiedAnswer(answer, "answered", citations, removed)
+    def _write(self, numbers: Sequence[int]) -> None:
+        for n in numbers:
+            self._written.append(len(self._out))
+            self._out.extend(number_marker(n))
+
+    def _remove_blanks(self) -> None:
+        while self._out and self._out[-1] in " \t":
+            self._out.pop()
+
+    # --- outside of the zones ---
+
+    def _text(self, text: str) -> None:
+        at = 0
+        while (marker := _MARKER.search(text, at)) is not None:
+            self._out.extend(text[at : marker.start(1) - 1])
+            at = marker.end()
+            elements = candidates(marker[1])
+            if not elements:
+                self._out.extend(f"[{marker[1]}]")
+                continue
+            shown = self._numbers_of(elements)
+            self._write(shown)
+            if not shown:
+                self._remove_blanks()
+                at = self._remove_joined(text, at)
+        self._out.extend(text[at:])
+
+    def _remove_joined(self, text: str, at: int) -> int:
+        """A marker was removed before `text[at]`: another one that this puts together goes too.
+        Where the reading goes on."""
+        while True:
+            opened = _OPENED.search("".join(self._out[-MAX_MARKER_LENGTH - 1 :]))
+            closed = _CLOSED.match(text, at)
+            if opened is None or closed is None:
+                return at
+            elements = candidates(opened[1] + closed[1])
+            if not elements:
+                return at
+            self.removed += len(elements)
+            del self._out[-len(opened[0]) :]
+            self._remove_blanks()
+            at = closed.end()
+
+    # --- a code or a formula ---
+
+    def _zone(self, draft: str, zone: Zone) -> None:
+        shown: list[int] = []
+
+        def replace(marker: re.Match[str]) -> str:
+            elements = candidates(marker[1])
+            if not any(element.lower() in self._by_id for element in elements):
+                return marker[0]
+            shown.extend(n for n in self._numbers_of(elements) if n not in shown)
+            return ""
+
+        content_start, content_end = zone.start + zone.opening, zone.end - zone.closing
+        opening = _MARKER.sub(replace, draft[zone.start : content_start])
+        content = _MARKER.sub(replace, draft[content_start:content_end])
+        before = draft[zone.start : content_end]
+        if opening + content != before and not content.strip(" \t\r\n>"):
+            if not shown:
+                self._remove_blanks()
+            self._write(shown)  # nothing but references: they take its place
+            return
+        self._out.extend(opening + content + draft[content_end : zone.end])
+        if shown and zone.kind == "block":
+            self._write_after_block(draft, zone, shown)
+        else:
+            self._write(shown)
+
+    def _write_after_block(self, draft: str, zone: Zone, shown: Sequence[int]) -> None:
+        """The numbers as a paragraph of their own, in the list or the quotation of the block."""
+        margin = re.sub(r"[^>\t]", " ", zone.before)
+        empty_line = margin.rstrip()
+        if not zone.closing:
+            if self._out[-1] not in "\r\n":
+                self._out.append("\n")
+            first_line = draft[zone.start : zone.start + zone.opening]
+            mark = first_line[0]
+            size = len(first_line) - len(first_line.lstrip(mark))
+            self._out.extend(margin + mark * size)
+        self._out.extend(f"\n{empty_line}\n{margin}")
+        self._write(shown)
+        _, following = end_of_line(draft, zone.end)
+        end, _ = end_of_line(draft, following)
+        if draft[following:end].strip(" \t>"):
+            self._out.extend(f"\n{empty_line}")
+
+
+def _outside(places: Iterable[int], zones: Sequence[Zone]) -> list[int]:
+    """Those of `places`, in order, that are in no zone."""
+    outside, following = [], 0
+    for place in places:
+        while following < len(zones) and zones[following].end <= place:
+            following += 1
+        if following == len(zones) or place < zones[following].start:
+            outside.append(place)
+    return outside
