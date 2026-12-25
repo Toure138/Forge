@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { NO_READABLE_BASE_TITLE, agentContactMessage } from '../../lib/agents'
+import { NO_READABLE_BASE_TITLE, accessLabel, agentContactMessage } from '../../lib/agents'
 import type {
   ActiveOrganization,
   ConfiguredAgentSummary,
@@ -47,9 +47,9 @@ type List = 'mine' | 'shared' | 'admin'
 
 /**
  * The « Agents » tab (`configured_agents:create`): my agents, with my workflows (`workflows:use`,
- * spec 018), those shared with me, and every agent of the organization for whoever administers them
- * (`configured_agents:administer`); then the form of one of mine, or one of my workflows. Another
- * tab unmounts it: the chat reads its list again when it opens.
+ * spec 018), those shared with me (spec 020), and every agent of the organization for whoever
+ * administers them (`configured_agents:administer`); then the form of one of mine, or a workflow.
+ * Another tab unmounts it: the chat reads its list again when it opens.
  */
 export function AgentsPanel({ organization, currentUser, onChat }: Props) {
   const [view, setView] = useState<View>({ kind: 'catalogue', returned: false })
@@ -241,7 +241,7 @@ function AgentCatalogue({
               onRetry={onRetry}
               onChat={onChat}
               onEdit={onEdit}
-              workflows={list === 'mine' ? workflows.state : NO_WORKFLOW}
+              workflows={workflows.state}
               onRetryWorkflows={workflows.retry}
               onWorkflow={onWorkflow}
               onDeleteWorkflow={async ({ id, name }) => {
@@ -257,34 +257,23 @@ function AgentCatalogue({
   )
 }
 
-/** « Vos accès »: how many of the bases of the agent I can read, never which ones (FR-11). */
-function accessLabel(agent: ConfiguredAgentSummary): string {
-  const { readable_knowledge_bases: readable, total_knowledge_bases: total } = agent
-  if (readable === 0) return 'Aucune base accessible'
-  const bases = `${readable} base${readable > 1 ? 's' : ''}`
-  return readable === total ? bases : `${bases} sur ${total}`
-}
-
-/** « Partagés avec moi » does not show the workflows yet (spec 020). */
-const NO_WORKFLOW: WorkflowsState = { status: 'ready', workflows: [] }
-
 /** A line of the list: `id` is that of the agent or of the workflow, never the same for two. */
 type Item =
   | { kind: 'agent'; id: string; name: string; agent: ConfiguredAgentSummary }
   | { kind: 'workflow'; id: string; name: string; workflow: WorkflowSummary }
 
-/** The agents as the server orders them, by name; my workflows find their place among them. */
+/** The agents as the server orders them, by name; the workflows find their place among them. */
 function itemsOf(agents: ConfiguredAgentSummary[], workflows: WorkflowSummary[]): Item[] {
   const items: Item[] = agents.map((agent) => {
     const { id, name } = agent
     return { kind: 'agent', id, name, agent }
   })
   if (workflows.length === 0) return items
-  const mine = workflows.map((workflow): Item => {
+  const others = workflows.map((workflow): Item => {
     const { id, name } = workflow
     return { kind: 'workflow', id, name, workflow }
   })
-  return [...items, ...mine].sort((a, b) => byName(a.name, b.name))
+  return [...items, ...others].sort((a, b) => byName(a.name, b.name))
 }
 
 function descriptionOf(item: Item): string {
@@ -316,8 +305,14 @@ function MyAgents({
   /** Throws the refusal of the server. */
   onDeleteWorkflow: (workflow: WorkflowSummary) => Promise<void>
 }) {
-  const onAnswer = ({ id, name }: WorkflowSummary, { run_id }: WaitingRun) =>
-    onWorkflow?.({ screen: 'run', workflowId: id, name, runId: run_id })
+  const onAnswer = (workflow: WorkflowSummary, { run_id }: WaitingRun) =>
+    onWorkflow?.({
+      screen: 'run',
+      workflowId: workflow.id,
+      owner: workflow,
+      name: workflow.name,
+      runId: run_id,
+    })
   if (state.status === 'loading' || workflows.status === 'loading') return <ListLoading />
   if (state.status === 'error') return <ListFailure code={state.code} onRetry={onRetry} />
   const items = itemsOf(
@@ -383,7 +378,9 @@ function MyAgents({
           <WorkflowSheet
             key={shown.id}
             workflow={shown.workflow}
-            onLaunch={() => onWorkflow?.({ screen: 'launch', workflowId: shown.id })}
+            onLaunch={() =>
+              onWorkflow?.({ screen: 'launch', workflowId: shown.id, owner: shown.workflow })
+            }
             onEdit={() => onWorkflow?.({ screen: 'edit', workflowId: shown.id })}
             onAnswer={(run) => onAnswer(shown.workflow, run)}
             onDelete={() => onDeleteWorkflow(shown.workflow)}

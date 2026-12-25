@@ -1,7 +1,12 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ActiveOrganization, ConfiguredAgentSummary, WaitingRun } from '../../lib/api'
+import type {
+  ActiveOrganization,
+  ConfiguredAgentSummary,
+  WaitingRun,
+  WorkflowSummary,
+} from '../../lib/api'
 import { controlledStream } from '../../test/analysis'
 import {
   type Handler,
@@ -28,6 +33,7 @@ import {
   LOST_BASE_ID,
   OPUS_MODEL,
   PRICED_GEMINI,
+  RECEIVED_WORKFLOW,
   USABLE_DEFAULT_ONLY,
   WORKFLOW,
 } from '../../test/fixtures'
@@ -514,14 +520,8 @@ describe('workflows (spec 018)', () => {
   })
 
   it('un workflow reçu n’est pas dans « Mes agents » (spec 020, FR-4)', async () => {
-    const received = {
-      ...WORKFLOW,
-      id: '9f5db0c2-3b7e-4c2f-8fa1-5e6f708192a3',
-      name: 'Zones de livraison',
-      is_owner: false,
-      owner_name: 'Alice Martin',
-      scope: null,
-    }
+    const id = '9f5db0c2-3b7e-4c2f-8fa1-5e6f708192a3'
+    const received = { ...RECEIVED_WORKFLOW, id, name: 'Zones de livraison' }
     show({ [WORKFLOWS]: json([WORKFLOW, received]) })
 
     expect(await screen.findByRole('button', { name: /^Comparer des contrats Workflow/ })).toBeVisible()
@@ -668,7 +668,9 @@ describe('workflows (spec 018)', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Supprimer le workflow' }))
     const dialog = screen.getByRole('alertdialog', { name: 'Supprimer « Comparer des contrats » ?' })
-    expect(dialog).toHaveTextContent("Les 2 exécutions qui attendent votre accord s'arrêteront")
+    expect(dialog).toHaveTextContent(
+      "Des exécutions de ce workflow peuvent s'arrêter. Les 2 exécutions qui attendent votre accord s'arrêteront",
+    )
     expect(callsTo(fetch, DELETE_WORKFLOW)).toHaveLength(0)
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Supprimer' }))
@@ -684,5 +686,87 @@ describe('workflows (spec 018)', () => {
     show({ [WORKFLOWS]: json([{ ...WORKFLOW, name: HOSTILE_NAME, description: HOSTILE_NAME }]) })
     expect(await screen.findAllByText(HOSTILE_NAME)).not.toHaveLength(0)
     expect(document.querySelector('script, img, a[href]')).toBeNull()
+  })
+
+  it('supprimer le mien : la même phrase, sans dire si des exécutions existent (FR-9)', async () => {
+    show({ [WORKFLOWS]: json([WORKFLOW]) })
+    await userEvent.click(await screen.findByRole('button', { name: 'Supprimer le workflow' }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+      "Des exécutions de ce workflow peuvent s'arrêter. C'est définitif.",
+    )
+  })
+
+  describe('reçus : « Partagés avec moi » (spec 020, FR-5)', () => {
+    const openReceived = async (workflow: WorkflowSummary, routes: Routes = {}) => {
+      const lists = { [LIST]: json([MINE, SUPPORT]), [WORKFLOWS]: json([workflow]) }
+      const shown = show({ ...lists, ...routes })
+      await screen.findByRole('button', { name: /^Juridique/ })
+      await userEvent.click(button('Partagés avec moi'))
+      await userEvent.click(button(/^Comparer des contrats Workflow/))
+      return shown
+    }
+
+    it('montre propriétaire, étapes, questions et accès ; ni « Modifier » ni « Supprimer »', async () => {
+      // Even if the server gave more than it should (AC-3).
+      const leaking = {
+        ...RECEIVED_WORKFLOW,
+        steps: RECEIVED_WORKFLOW.steps.map((step) => ({ ...step, instructions: 'CANARI' })),
+        knowledge_bases: [{ id: LOST_BASE_ID, name: 'CANARI RH' }],
+        shares: [{ user_id: 'u-frank', name: 'CANARI Frank', email: 'frank@acme.test' }],
+      }
+      await openReceived(leaking)
+
+      expect(button(/^Support produit/)).toBeInTheDocument()
+      const shown = within(workflowSheet())
+      expect(shown.getAllByRole('definition').map((fact) => fact.textContent)).toEqual([
+        'Carole',
+        '1 base sur 2',
+      ])
+      const steps = within(shown.getByRole('list', { name: 'Étapes' })).getAllByRole('listitem')
+      expect(steps).toHaveLength(5)
+      expect(steps[1]).toHaveTextContent('Chercher : Trouver les contrats')
+      const questions = shown.getByRole('list', { name: 'Questions au lancement' })
+      expect(questions).toHaveTextContent('Type de contrat')
+      expect(questions).toHaveTextContent('Points à comparer')
+      expect(workflowSheet()).toHaveTextContent("Vous n'avez pas accès à 1 des 2 bases de ce workflow.")
+
+      for (const action of [/Modifier/, /Supprimer/, /Partage/]) {
+        expect(shown.queryByRole('button', { name: action })).not.toBeInTheDocument()
+      }
+      expect(shown.getByRole('button', { name: 'Lancer' })).toBeInTheDocument()
+      expect(workflowSheet()).not.toHaveTextContent(/administrateurs|partagé avec/i)
+      expect(document.body).not.toHaveTextContent('CANARI')
+    })
+
+    it('sans propriétaire : le dit, et reste à lancer (FR-17)', async () => {
+      await openReceived({ ...RECEIVED_WORKFLOW, owner_name: null })
+      expect(workflowSheet()).toHaveTextContent('Sans propriétaire')
+      expect(within(workflowSheet()).getByRole('button', { name: 'Lancer' })).toBeInTheDocument()
+    })
+
+    it.each([
+      ['Carole', 'Contactez Carole, propriétaire du workflow, pour demander un accès.'],
+      [null, "Ce workflow n'a plus de propriétaire. Contactez un administrateur"],
+    ])('aucune base accessible, propriétaire %s : qui contacter, sans « Lancer » (FR-8)', async (owner_name, advice) => {
+      await openReceived({ ...RECEIVED_WORKFLOW, owner_name, readable_knowledge_bases: 0 })
+      expect(workflowSheet()).toHaveTextContent(
+        `Vous n'avez accès à aucune des bases de ce workflow. ${advice}`,
+      )
+      expect(workflowSheet()).toHaveTextContent('Aucune base accessible')
+      expect(workflowSheet()).not.toHaveTextContent(/choisissez d'autres bases/)
+      expect(
+        within(workflowSheet()).queryByRole('button', { name: 'Lancer' }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('se lance depuis la fiche, sans jamais mener à l’éditeur', async () => {
+      await openReceived(RECEIVED_WORKFLOW, {
+        [`GET /api/workflows/${WORKFLOW.id}/launch`]: json({ ...LAUNCH_PREVIEW, questions: [] }),
+        'GET /api/agents/workflow/models': json({ ...USABLE_DEFAULT_ONLY, models: [PRICED_GEMINI] }),
+      })
+      await userEvent.click(within(workflowSheet()).getByRole('button', { name: 'Lancer' }))
+      expect(await screen.findByRole('button', { name: /^Lancer \(/ })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Modifier/ })).not.toBeInTheDocument()
+    })
   })
 })

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkflowFinal } from '../../lib/api'
 import { CITATION } from '../../test/analysis'
 import { type Handler, callsTo, json, mockFetch, sse } from '../../test/fetch'
-import { AS_MEMBER, HOSTILE_NAME, LAUNCH_PREVIEW } from '../../test/fixtures'
+import { AS_MEMBER, HOSTILE_NAME, LAUNCH_PREVIEW, WORKFLOW } from '../../test/fixtures'
 import {
   APPROVE_RUN,
   READ_RUN,
@@ -32,7 +32,7 @@ async function finished(
   render(
     <WorkflowScreen
       organization={AS_MEMBER}
-      initial={{ screen: 'run', workflowId, name, runId: RUN }}
+      initial={{ screen: 'run', workflowId, owner: WORKFLOW, name, runId: RUN }}
       onChanged={vi.fn()}
       onClose={vi.fn()}
     />,

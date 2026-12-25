@@ -260,6 +260,9 @@ export const WORKFLOW: WorkflowSummary = {
   scope: 'private',
 }
 
+/** The same workflow, as Eve receives it from Carole (spec 020): never its scope. */
+export const RECEIVED_WORKFLOW: WorkflowSummary = { ...WORKFLOW, is_owner: false, scope: null }
+
 /** A model of known price: the others are never offered for a workflow. */
 export const PRICED_GEMINI: CatalogModel = {
   ...GEMINI_MODEL,

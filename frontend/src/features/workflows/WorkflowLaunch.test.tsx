@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Owned } from '../../lib/agents'
 import type { LaunchPreview, Permission } from '../../lib/api'
 import { controlledStream, ev } from '../../test/analysis'
 import { type Handler, apiError, callsTo, json, mockFetch } from '../../test/fetch'
@@ -12,7 +13,9 @@ import {
   LOST_BASE_ID,
   PRICED_GEMINI,
   QWEN_MODEL,
+  RECEIVED_WORKFLOW,
   USABLE_DEFAULT_ONLY,
+  WORKFLOW,
   WORKFLOW_DETAIL,
 } from '../../test/fixtures'
 import { WorkflowScreen } from './WorkflowScreen'
@@ -40,6 +43,7 @@ const STARTED = ev('metadata', {
 function show(
   routes: Record<string, Handler | Handler[]> = {},
   permissions: readonly Permission[] = AS_MEMBER.permissions,
+  owner: Owned = WORKFLOW,
 ) {
   const fetch = mockFetch({
     [PREVIEW]: preview(),
@@ -49,7 +53,7 @@ function show(
   const { unmount } = render(
     <WorkflowScreen
       organization={{ ...AS_MEMBER, permissions: [...permissions] }}
-      initial={{ screen: 'launch', workflowId: ID }}
+      initial={{ screen: 'launch', workflowId: ID, owner }}
       onChanged={vi.fn()}
       onClose={vi.fn()}
     />,
@@ -158,6 +162,47 @@ describe('refus avant l’affichage', () => {
     expect(text(await launchButton())).toBe('Lancer (4,50 $ au plus)')
     expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
     expect(callsTo(fetch, PREVIEW)[1].query.get('model_id')).toBe(OTHER.id)
+  })
+})
+
+describe('un workflow reçu (spec 020, FR-8)', () => {
+  const NONE = "Vous n'avez accès à aucune des bases de ce workflow."
+  const refused = { [PREVIEW]: apiError(409, 'no_readable_knowledge_base') }
+
+  it.each<[string, Owned, string]>([
+    ['son propriétaire', WORKFLOW, "Demandez un accès, ou choisissez d'autres bases dans le workflow."],
+    [
+      'une personne qui l’a reçu',
+      RECEIVED_WORKFLOW,
+      'Contactez Carole, propriétaire du workflow, pour demander un accès.',
+    ],
+    [
+      'une personne qui l’a reçu, sans propriétaire',
+      { is_owner: false, owner_name: null },
+      "Ce workflow n'a plus de propriétaire. Contactez un administrateur de votre organisation pour demander un accès.",
+    ],
+  ])('aucune base accessible, lu par %s', async (_, owner, advice) => {
+    show(refused, undefined, owner)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(`${NONE} ${advice}`)
+    expect(screen.queryAllByRole('button', { name: 'Modifier le workflow' })).toHaveLength(
+      owner.is_owner ? 1 : 0,
+    )
+  })
+
+  it('accès perdu au moment de lancer : le même message', async () => {
+    show({ [LAUNCH]: apiError(409, 'no_readable_knowledge_base') }, undefined, RECEIVED_WORKFLOW)
+    await fill()
+    await userEvent.click(await launchButton())
+    expect(await screen.findByRole('alert')).toHaveTextContent(`${NONE} Contactez Carole,`)
+  })
+
+  it('ne propose rien que son propriétaire seul peut faire', async () => {
+    show({ [PREVIEW]: preview({ reads_without_approval: true }) }, undefined, RECEIVED_WORKFLOW)
+    expect(await screen.findByText(/seront lus sans vous montrer leur liste/)).not.toHaveTextContent(
+      'ajoutez Faire valider',
+    )
+    expect(screen.queryByRole('button', { name: 'Modifier le workflow' })).not.toBeInTheDocument()
   })
 })
 

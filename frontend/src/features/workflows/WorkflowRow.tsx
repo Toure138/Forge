@@ -1,16 +1,23 @@
 import { useId } from 'react'
+import { accessLabel } from '../../lib/agents'
 import type { WaitingRun, WorkflowSummary } from '../../lib/api'
+import { messageFor, workflowPartialAccessMessage } from '../../lib/errors'
 import {
   ADMINISTRATORS_SEE,
+  RUNS_MAY_STOP,
   SCOPE_SENTENCES,
   stillWaiting,
   waitingLabel,
 } from '../../lib/workflows'
-import { AgentRow } from '../agents/Catalogue'
+import { AgentRow, Facts } from '../agents/Catalogue'
 import { Deletion } from '../agents/Deletion'
 import { BUTTON, MAIN_BUTTON } from '../agents/styles'
+import { StepList } from './StepList'
 
-/** One of my workflows, among my agents (FR-1): what waits for me comes before its description. */
+/**
+ * A workflow, mine or received, among the agents (FR-1): what waits for me comes before its
+ * description.
+ */
 export function WorkflowRow({
   workflow,
   current,
@@ -59,10 +66,17 @@ interface SheetProps {
   onDelete: () => Promise<void>
 }
 
-/** The sheet of a workflow: its runs that wait for me (FR-18), and what I may do with it. */
+/**
+ * The sheet of a workflow: its runs that wait for me (FR-18), and what I may do with it. Only its
+ * owner changes, shares or deletes it; whoever received it sees whose it is and what it does, never
+ * its instructions nor the name of a base (spec 020, FR-5).
+ */
 export function WorkflowSheet({ workflow, onLaunch, onEdit, onAnswer, onDelete }: SheetProps) {
   const baseId = useId()
   const waiting = stillWaiting(workflow.waiting_runs)
+  const { is_owner: isMine, owner_name: ownerName } = workflow
+  const readable = workflow.readable_knowledge_bases
+  const total = workflow.total_knowledge_bases
   return (
     <div className="space-y-6">
       <div>
@@ -95,27 +109,79 @@ export function WorkflowSheet({ workflow, onLaunch, onEdit, onAnswer, onDelete }
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={onLaunch} className={MAIN_BUTTON}>
-          Lancer
-        </button>
-        <button type="button" onClick={onEdit} className={BUTTON}>
-          Modifier
-        </button>
-      </div>
+      {(readable > 0 || isMine) && (
+        <div className="flex flex-wrap gap-2">
+          {readable > 0 && (
+            <button type="button" onClick={onLaunch} className={MAIN_BUTTON}>
+              Lancer
+            </button>
+          )}
+          {isMine && (
+            <button type="button" onClick={onEdit} className={BUTTON}>
+              Modifier
+            </button>
+          )}
+        </div>
+      )}
+      {(readable === 0 || (!isMine && readable < total)) && (
+        <p className="rounded-lg bg-page px-4 py-3.5 text-pretty wrap-anywhere">
+          {readable === 0
+            ? messageFor('no_readable_knowledge_base', { purpose: 'workflow', owner: workflow })
+            : workflowPartialAccessMessage({ readable, total })}
+        </p>
+      )}
+      {!isMine && (
+        <>
+          <Facts
+            facts={[
+              {
+                term: 'Propriétaire',
+                value: ownerName ?? 'Sans propriétaire',
+                warn: ownerName === null,
+              },
+              { term: 'Vos accès', value: accessLabel(workflow), warn: readable === 0 },
+            ]}
+          />
+          <Contents workflow={workflow} />
+        </>
+      )}
       {workflow.scope !== null && (
         <p className="text-sm text-pretty text-muted">
           {SCOPE_SENTENCES[workflow.scope]} {ADMINISTRATORS_SEE}
         </p>
       )}
-      <Deletion label="Supprimer le workflow" name={workflow.name} onDelete={onDelete}>
-        {endOfWaits(waiting.length)}C'est définitif.
-      </Deletion>
+      {isMine && (
+        <Deletion label="Supprimer le workflow" name={workflow.name} onDelete={onDelete}>
+          {RUNS_MAY_STOP} {endOfWaits(waiting.length)}C'est définitif.
+        </Deletion>
+      )}
     </div>
   )
 }
 
-/** FR-32: what the deletion does to the runs that wait. */
+/** What a workflow received does, and asks before its launch: plain text of its author. */
+function Contents({ workflow: { steps, questions } }: { workflow: WorkflowSummary }) {
+  return (
+    <>
+      <div className="space-y-2">
+        <h3 className="font-semibold">Étapes</h3>
+        <StepList steps={steps} />
+      </div>
+      {questions.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="font-semibold">Questions au lancement</h3>
+          <ul aria-label="Questions au lancement" className="space-y-1 text-pretty wrap-anywhere">
+            {questions.map((question, i) => (
+              <li key={i}>{question.text}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  )
+}
+
+/** FR-32: what the deletion does to my own runs that wait. */
 function endOfWaits(count: number): string {
   if (count === 0) return ''
   return count === 1

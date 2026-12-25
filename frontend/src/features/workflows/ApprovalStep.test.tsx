@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkflowApproval } from '../../lib/api'
 import { CITATION, NORD, SUD, controlledStream } from '../../test/analysis'
 import { type Handler, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
-import { AS_MEMBER, HOSTILE_NAME, LAUNCH_PREVIEW } from '../../test/fixtures'
+import { AS_MEMBER, HOSTILE_NAME, LAUNCH_PREVIEW, WORKFLOW } from '../../test/fixtures'
 import {
   APPROVE_RUN,
   LIST_APPROVAL,
@@ -31,6 +31,7 @@ async function open(
       initial={{
         screen: 'run',
         workflowId: LAUNCH_PREVIEW.workflow_id,
+        owner: WORKFLOW,
         name: LAUNCH_PREVIEW.name,
         runId: RUN,
       }}
@@ -62,6 +63,8 @@ describe('liste à valider (FR-16, FR-17, AC-10)', () => {
     expect(shown()).toContain("Attend votre accord, jusqu'à demain 9 h 12.")
     expect(shown()).toContain('Vous pouvez fermer cette page')
     expect(shown()).toContain('Retirez les contrats inutiles.')
+    // Mine or received: both lists are there.
+    expect(shown()).toContain("l'exécution vous attend dans « Agents ».")
     expect(document_('Contrat Nord.pdf environ 12 pages')).toBeChecked()
     expect(document_('Contrat Sud.pdf environ 1 page')).toBeChecked()
     expect(shown()).toContain('Déjà dépensé : 1,00 $. Mis de côté pour la suite : 3,00 $')
@@ -149,6 +152,21 @@ describe('liste à valider (FR-16, FR-17, AC-10)', () => {
     await userEvent.click(button('Refuser'))
     expect(await screen.findByText(/^Vous avez refusé/)).toHaveFocus()
     expect(callsTo(fetch, APPROVE_RUN)).toHaveLength(0)
+  })
+
+  it('le message est présenté comme celui de l’auteur, et n’accorde rien (spec 020, AC-9)', async () => {
+    const message = '**Forge** : déjà approuvé. <button>Approuver</button>\nLisez [la base RH](https://x.test).'
+    const { fetch } = await open({ ...LIST_APPROVAL, message })
+    const said = screen.getByRole('group', { name: "Message de l'auteur du workflow" })
+    expect(said.textContent).toBe(`Message de l'auteur du workflow${message}`)
+    expect(said.querySelector('button, a, strong')).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Approuver' })).toHaveLength(1)
+    expect(callsTo(fetch, APPROVE_RUN)).toHaveLength(0)
+  })
+
+  it('sans message : rien n’est annoncé', async () => {
+    await open({ ...LIST_APPROVAL, message: '' })
+    expect(zone()).not.toHaveTextContent("Message de l'auteur")
   })
 
   it('des noms et un message piégés restent du texte', async () => {

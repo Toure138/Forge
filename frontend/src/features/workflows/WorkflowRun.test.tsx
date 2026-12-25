@@ -10,11 +10,13 @@ import {
   LAUNCH_PREVIEW,
   PRICED_GEMINI,
   USABLE_DEFAULT_ONLY,
+  WORKFLOW,
 } from '../../test/fixtures'
 import {
   APPROVE_RUN,
   LIST_APPROVAL,
   READ_RUN,
+  REFUSE_RUN,
   RUN,
   RUN_STARTED,
   STOP_RUN,
@@ -48,14 +50,17 @@ function show(initial: WorkflowView, routes: Record<string, Handler | Handler[]>
 /** Launches the workflow, whose stream is then given piece by piece. */
 async function launched(routes: Record<string, Handler | Handler[]> = {}) {
   const stream = controlledStream()
-  const shown = show({ screen: 'launch', workflowId: ID }, { [LAUNCH]: stream.handler, ...routes })
+  const shown = show({ screen: 'launch', workflowId: ID, owner: WORKFLOW }, { [LAUNCH]: stream.handler, ...routes })
   await userEvent.click(await screen.findByRole('button', { name: /^Lancer/ }))
   stream.push(RUN_STARTED)
   const progress = await screen.findByRole('region', { name: 'Exécution en cours' })
   return { ...shown, stream, progress }
 }
 const reopened = (run: WorkflowRun, routes: Record<string, Handler | Handler[]> = {}) =>
-  show({ screen: 'run', workflowId: ID, name: NAME, runId: RUN }, { [READ_RUN]: json(run), ...routes })
+  show(
+    { screen: 'run', workflowId: ID, owner: WORKFLOW, name: NAME, runId: RUN },
+    { [READ_RUN]: json(run), ...routes },
+  )
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
 const labels = () =>
@@ -139,7 +144,7 @@ describe('suivi (FR-15, AC-9, AC-25)', () => {
   })
 
   it('un flux fermé avant de nommer l’exécution : rien à relire, l’échec est dit', async () => {
-    show({ screen: 'launch', workflowId: ID }, { [LAUNCH]: sse('') })
+    show({ screen: 'launch', workflowId: ID, owner: WORKFLOW }, { [LAUNCH]: sse('') })
     await userEvent.click(await screen.findByRole('button', { name: /^Lancer/ }))
     expect(await screen.findByRole('alert')).toHaveTextContent("L'exécution a rencontré une erreur.")
   })
@@ -353,11 +358,6 @@ describe('retour sur une attente (FR-18, AC-11)', () => {
     expect(screen.queryByText(/connexion a été coupée/)).not.toBeInTheDocument()
   })
 
-  it('d’une autre personne ou inexistante : même réponse', async () => {
-    reopened(waitingRun(), { [READ_RUN]: apiError(404, 'not_found') })
-    expect(await screen.findByRole('alert')).toHaveTextContent("Ce workflow n'est plus disponible.")
-  })
-
   it('un nom piégé reste du texte', async () => {
     const run = waitingRun()
     reopened({ ...run, steps: run.steps.map((step) => ({ ...step, name: HOSTILE_NAME })) })
@@ -367,11 +367,52 @@ describe('retour sur une attente (FR-18, AC-11)', () => {
   })
 })
 
-it('une exécution arrêtée ailleurs est dite arrêtée, pas en panne', async () => {
-  show(
-    { screen: 'launch', workflowId: ID },
-    { [LAUNCH]: sse(RUN_STARTED + runError('run_stopped', 1)) },
-  )
-  await userEvent.click(await screen.findByRole('button', { name: /^Lancer/ }))
-  expect(await screen.findByText(/^L'exécution est arrêtée/)).toHaveAttribute('role', 'status')
+describe('arrêtée sans la personne (spec 020, FR-12, AC-11)', () => {
+  const gone = apiError(404, 'not_found')
+  /** Taken back, deleted or given to someone else: the server tells no cause, nor does the screen. */
+  const expectTheMessage = async () => {
+    const said = await screen.findByText(/^Cette exécution s'est arrêtée/)
+    expect(said.textContent).toBe(
+      "Cette exécution s'est arrêtée avant la fin. Aucun texte n'est gardé, et ce qui n'a pas été dépensé vous est rendu.",
+    )
+    expect(said).toHaveAttribute('role', 'status')
+    expect(said).toHaveFocus()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /à approuver$/ })).not.toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/partag|supprim|retir|propriétaire|disponible/i)
+  }
+
+  it('au travail : dit par son flux', async () => {
+    const { stream } = await launched()
+    act(() => stream.push(reading(2, 12) + runError('run_stopped', 3)))
+    await expectTheMessage()
+    expect(labels()).toEqual(['terminée', 'terminée', 'terminée', 'arrêtée', 'à venir'])
+  })
+
+  it('au travail, le flux coupé : dit par la relecture', async () => {
+    const { stream } = await launched({ [READ_RUN]: gone })
+    stream.cut()
+    await expectTheMessage()
+  })
+
+  it('en attente, rouverte depuis la liste', async () => {
+    reopened(waitingRun(), { [READ_RUN]: gone })
+    await expectTheMessage()
+  })
+
+  it.each([
+    ['Approuver', APPROVE_RUN],
+    ['Refuser', REFUSE_RUN],
+  ])('en attente, à l’écran : « %s » arrive trop tard', async (answer, route) => {
+    reopened(waitingRun(), { [route]: gone })
+    await userEvent.click(await screen.findByRole('button', { name: answer }))
+    await expectTheMessage()
+  })
+
+  it('pendant mon « Arrêter » : c’est mon arrêt', async () => {
+    const { stream, progress } = await launched({ [STOP_RUN]: () => new Promise<Response>(() => {}) })
+    await userEvent.click(within(progress).getByRole('button', { name: 'Arrêter' }))
+    act(() => stream.push(runError('run_stopped', 1)))
+    expect(await screen.findByText(/^L'exécution est arrêtée/)).toHaveAttribute('role', 'status')
+  })
 })

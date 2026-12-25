@@ -30,7 +30,8 @@ export function sharingLabel({ shared_with_organization, shares }: Sharing): str
   return shares.length === 0 ? 'Privé' : `Partagé avec ${people}`
 }
 
-type Owned = Pick<ConfiguredAgentSummary, 'is_owner' | 'owner_name'>
+/** Whose an agent or a workflow is, for the person who reads. */
+export type Owned = Pick<ConfiguredAgentSummary, 'is_owner' | 'owner_name'>
 
 /** « Juridique · Alice »: in a list, two agents may have the same name (FR-2). */
 export function configuredAgentLabel({ name, ...owned }: Owned & { name: string }): string {
@@ -45,6 +46,16 @@ export function agentOwnerLine({ is_owner, owner_name }: Owned): string | null {
   if (is_owner) return 'Votre agent'
   if (owner_name === null) return null
   return VOWEL.test(owner_name) ? `Agent d'${owner_name}` : `Agent de ${owner_name}`
+}
+
+/** « Vos accès »: how many of the bases I can read, never which ones (FR-11). */
+export function accessLabel({
+  readable_knowledge_bases: readable,
+  total_knowledge_bases: total,
+}: Pick<ConfiguredAgentSummary, 'readable_knowledge_bases' | 'total_knowledge_bases'>): string {
+  if (readable === 0) return 'Aucune base accessible'
+  const bases = `${readable} base${readable > 1 ? 's' : ''}`
+  return readable === total ? bases : `${bases} sur ${total}`
 }
 
 /** The title that goes with it: I can read none of the bases of the agent (FR-11). */

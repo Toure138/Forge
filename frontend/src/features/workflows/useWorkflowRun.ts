@@ -17,10 +17,17 @@ import {
 import { codeOf } from '../agents/useConfiguredAgents'
 
 /**
- * How a run is over without a result to show here: answered or stopped by me, out of time, cut by
- * the server, finished already, or at work in another page.
+ * How a run is over without a result to show here: answered or stopped by me, ended without me
+ * (`ended_early`), out of time, cut by the server, finished already, or at work in another page.
  */
-export type RunEnd = 'refused' | 'stopped' | 'expired' | 'interrupted' | 'done' | 'elsewhere'
+export type RunEnd =
+  | 'refused'
+  | 'stopped'
+  | 'ended_early'
+  | 'expired'
+  | 'interrupted'
+  | 'done'
+  | 'elsewhere'
 
 export type WorkflowRunState =
   /**
@@ -74,8 +81,10 @@ const NO_LONGER_WAITS: ReadonlySet<string> = new Set([
   'approval_expired',
   'access_lost',
   'model_not_allowed',
-  'not_found',
 ])
+
+/** The run of a workflow taken back, deleted or given to someone else: nothing tells which. */
+const NO_LONGER_THERE = 'not_found'
 
 /** What an event changes. */
 function next(run: FollowedRun, ev: WorkflowEvent): FollowedRun {
@@ -99,9 +108,10 @@ function next(run: FollowedRun, ev: WorkflowEvent): FollowedRun {
     }
     case 'error': {
       const { code, step_index: stepIndex } = ev
+      const byMe = run.state.status === 'working' && run.state.stopping
       const state: WorkflowRunState =
         code === 'run_stopped'
-          ? { status: 'over', how: 'stopped' }
+          ? { status: 'over', how: byMe ? 'stopped' : 'ended_early' }
           : { status: 'failed', code, stepIndex }
       return { ...run, at: stepIndex ?? run.at, state }
     }
@@ -178,7 +188,9 @@ export function useWorkflowRun(orgId: string, toOpen: RunToOpen | null) {
       const code = codeOf(error)
       // `agent_error` would tell to launch again: this run was not touched.
       const refusal = code === 'agent_error' ? 'unknown' : code
-      if (NO_LONGER_WAITS.has(code)) {
+      if (code === NO_LONGER_THERE) {
+        show({ ...asked, state: { status: 'over', how: 'ended_early' } })
+      } else if (NO_LONGER_WAITS.has(code)) {
         show({ ...asked, state: { status: 'failed', code, stepIndex: null } })
       } else if (asked.state.status === 'waiting') {
         show({ ...asked, state: { ...asked.state, busy: null, refusal } })

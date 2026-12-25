@@ -157,6 +157,9 @@ const END_MESSAGES: Readonly<Record<RunEnd, string>> = {
     "Vous avez refusé : l'exécution est arrêtée. Ce qui n'a pas été dépensé vous est rendu.",
   stopped:
     "L'exécution est arrêtée. Aucun résultat n'a été rédigé, et ce qui n'a pas été dépensé vous est rendu.",
+  // The same words whatever the cause, which is not told (spec 020, FR-12).
+  ended_early:
+    "Cette exécution s'est arrêtée avant la fin. Aucun texte n'est gardé, et ce qui n'a pas été dépensé vous est rendu.",
   expired: messageFor('approval_expired'),
   interrupted: "L'exécution a été interrompue. Aucun résultat n'a été rédigé.",
   done: 'Cette exécution est déjà terminée. Son résultat ne peut pas être rouvert.',
