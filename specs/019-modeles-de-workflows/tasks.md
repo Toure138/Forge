@@ -59,7 +59,7 @@
   - **Suite** — un texte « à corriger » : changer la spec et le JSON, relancer T001 à T003, puis demander un nouvel accord pour ce seul exemple. Coût, issue et avis de l'utilisateur au Journal.
   - **Dépend de T005, T006. Q5.**
 - [x] **T008** `docs` — `architecture.md` (exemples, feuille de route), `docs/frontend/{structure,regles}.md` (écran, préremplissage, fichier contrôlé par le backend), `docs/commandes.md` (essai et ses deux variables). **Test** — relecture : chaque fichier nouveau y figure. **Dépend de T007. FR-13, FR-15.**
-- [ ] **T009** `docs` — Clôture : `.\scripts\check.ps1` complet et vert, une fois. Parcours dans un navigateur, base jetable et faux modèle, à 1440 et 360 px, à la souris puis au clavier : choisir, revenir, adapter, créer, essayer. Chaque test nommé existe, chaque garde est au Journal. **Dépend de T008. AC-1 à AC-13.**
+- [x] **T009** `docs` — Clôture : `.\scripts\check.ps1` complet et vert, une fois. Parcours dans un navigateur, base jetable et faux modèle, à 1440 et 360 px, à la souris puis au clavier : choisir, revenir, adapter, créer, essayer. Chaque test nommé existe, chaque garde est au Journal. **Dépend de T008. AC-1 à AC-13.**
 
 ## Couverture des critères
 
@@ -160,3 +160,8 @@ Accord de l'utilisateur reçu ce jour pour la nouvelle consigne de « Lettre au 
 - **Décision de l'utilisateur** : « je pense qu'il faut valider parce qu'on peut utiliser un autre modèle ». Le troisième essai, prévu à 14 h 07, est annulé. Aucun autre appel payant.
 - **Vérifié** : un exemple n'impose aucun modèle (`test_nothing_but_texts_and_settings`) ; chacun choisit celui de son workflow parmi ceux de son organisation.
 - **Non mesuré** : la qualité des textes avec un vrai modèle, dont la nouvelle consigne de « Lettre au client ». L'essai reste disponible (`docs/commandes.md`), avec un accord.
+
+### T009, clôture (2026-12-25)
+
+- `check.ps1` complet, une fois, sur `13e8bb7` : **vert**. Serveur : 5 236 tests (2 869 + 976 + 1 391), 55 ignorés (`live`, `models`, `infra`). Interface : 1 022 tests. ruff, mypy, lint et typecheck verts.
+- Lancé depuis le worktree, avec l'environnement Python et le `compose.yaml` du dossier principal, dont les fichiers sont identiques.
