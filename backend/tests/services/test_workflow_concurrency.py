@@ -451,6 +451,21 @@ async def test_worker_and_return_end_a_cut_run_once(
     assert race.counted() == (SPENT if "wake" in (first, second) else MAXIMUM)
 
 
+async def test_a_run_ended_by_the_worker_is_not_stopped_again(race: Race) -> None:
+    """Review of the spec 020 (plan « Qui termine quoi », never two ends): the stream of the run is
+    dead, and its person stops it while the worker ends it. The run keeps the end that the journal
+    tells, and the person is told that it is over."""
+    eve = race.world.eve
+    async with asyncio.timeout(15):
+        run = await race.launch(eve, reserve=MAXIMUM)
+        race.waits[eve.id] = run.id
+        race.world.clock.advance(minutes=16)
+        assert await in_order(race, "expire", "stop") == (DONE, CLOSED)
+    (row,) = race.rows("workflow_runs", eve)
+    assert race.ends() == [(str(run.id), row["status"])] == [(str(run.id), "interrupted")]
+    assert race.counted() == MAXIMUM
+
+
 async def in_order(
     race: Race, first: str, second: str, *, waits: bool = True
 ) -> tuple[Answer, Answer]:
@@ -477,6 +492,8 @@ async def in_order(
         ("launch", "withdraw", DONE, 1, MAXIMUM),
         ("withdraw", "approve", NOT_FOUND, 0, 0),
         ("approve", "withdraw", DONE, 1, REST),
+        ("withdraw", "refuse", NOT_FOUND, 0, 0),
+        ("withdraw", "stop", NOT_FOUND, 0, 0),
         ("withdraw", "wait", NOTHING, 1, MAXIMUM),
         ("wait", "withdraw", DONE, 0, SPENT),
     ],
@@ -485,9 +502,10 @@ async def test_withdrawal_against_launch_and_approval(
     race: Race, first: str, second: str, answer: Answer, left: int, aside: int
 ) -> None:
     """AC-12 (FR-12): Carole takes her workflow back from Eve, one run of whom waits, while Eve
-    launches it, approves, or while another run of hers is about to wait. Either her action finds no
-    access, or her run is stopped: none goes on. One at work is `left` to its stream, with what is
-    set aside for it; the run of Bob, who still has the workflow, waits as before."""
+    launches it, approves, refuses, stops, or while another run of hers is about to wait. Either her
+    action finds no access, or her run is stopped: none goes on. One at work is `left` to its
+    stream, with what is set aside for it; the run of Bob, who still has the workflow, waits as
+    before."""
     world, eve = race.world, race.world.eve
     race.give(world.carole, eve, world.bob)
     async with asyncio.timeout(15):
@@ -512,6 +530,30 @@ async def test_withdrawal_against_launch_and_approval(
         assert await race.do("launch", eve) == NOT_FOUND
     (untouched,) = race.rows("workflow_runs", world.bob)
     assert (untouched["id"], untouched["status"]) == (kept, "waiting")
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "answer", "at_work"),
+    [("delete", "launch", NOT_FOUND, 0), ("launch", "delete", DONE, 1)],
+)
+async def test_deletion_against_launch(
+    race: Race, first: str, second: str, answer: Answer, at_work: int
+) -> None:
+    """AC-12 (FR-12): Carole deletes her workflow, a run of which waits for Eve, while Eve launches
+    it. Either there is nothing to launch any more, or the new run is stopped, and left to its
+    stream with what is set aside for it. The one that waited is over, and erased."""
+    eve = race.world.eve
+    race.give(race.world.carole, eve)
+    async with asyncio.timeout(15):
+        waited = str(await race.waiting(eve))
+        assert await in_order(race, first, second) == (DONE, answer)
+        runs = race.rows("workflow_runs", eve)
+        assert [(r["status"], r["finished_at"]) for r in runs] == [("stopped", None)] * at_work
+        assert race.ends() == [(waited, "stopped")]
+        assert race.counted() == SPENT + at_work * MAXIMUM
+        await race.end_streams(eve)
+        assert race.counted() == SPENT
+        assert await race.do("launch", eve) == NOT_FOUND
 
 
 @pytest.mark.parametrize(

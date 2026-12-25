@@ -672,6 +672,7 @@ async def refuse(db: RequestDb, run_id: UUID, *, catalog: Catalog, now: datetime
     if run.status != "waiting":
         raise approval_closed()
     if not await end_waits(db, [run], "refused", catalog=catalog, now=now):
+        await find(db, run_id)  # 404 if the workflow was taken back meanwhile
         raise approval_closed()
 
 
@@ -783,18 +784,23 @@ async def stop(db: RequestDb, run_id: UUID, *, catalog: Catalog, now: datetime) 
     run = await find(db, run_id)
     if run.status == "waiting":
         if not await end_waits(db, [run], "stopped", catalog=catalog, now=now):
+            await find(db, run_id)  # 404 if the workflow was taken back meanwhile
             raise approval_closed()
         return
     if run.status != "running":
         raise approval_closed()
     organization_id, user_id = person_runs.owner(db)
-    await db.connection.execute(
+    stopped = await db.connection.execute(
         update(_runs)
         .where(_runs.c.organization_id == organization_id)
         .where(_runs.c.user_id == user_id)
         .where(_runs.c.id == run_id)
+        .where(_runs.c.status == "running")
         .values(status="stopped", answers=None)
     )
+    if stopped.rowcount != 1:  # the worker, or a withdrawal, which do not take the lock, came first
+        await find(db, run_id)
+        raise approval_closed()
 
 
 def documents_not_in_list() -> ApiError:
