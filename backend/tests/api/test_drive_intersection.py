@@ -624,7 +624,7 @@ def _shape(response: httpx.Response, ids: Mapping[str, str]) -> list[tuple[str, 
     for value, role in ids.items():
         text = text.replace(value, role)
     return [
-        (name, {k: v for k, v in data.items() if k not in ("thread_id", "message_id")})
+        (name, {k: v for k, v in data.items() if k not in ("thread_id", "message_id", "answer_id")})
         for name, data in sse_events(text)
     ]
 

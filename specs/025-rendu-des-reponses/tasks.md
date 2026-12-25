@@ -474,3 +474,9 @@ Chaque cas de `RichText.test.tsx`, et où il est repris :
 - **CSV** : ouvert dans Excel en français ; aucune formule, `-5,2` et une case sur deux lignes intacts. L'apostrophe de protection se voit (`'=1+1`), comme prévu en T009.
 - **Arrêt** : assistant et Documents, à 1 280, 840 et 390 px, avec de fausses réponses ; la question suivante est prouvée par les tests (T019).
 - **`\boxed{1}`** : cadre en pointillés, sans fond ni bouton.
+
+### T025 — Premier `check.ps1` complet (2026-12-25) : rouge, sans défaut du produit
+
+- **Serveur, quatre tests rouges** : ils ne connaissaient pas encore les champs de la 025. `answer_id` est tiré au hasard, comme `message_id` qu'il annonce ; `stopped_answer_ids` vaut `null` par défaut. Trois de ces tests comparent deux réponses pour prouver qu'un document Drive exclu ne laisse aucune trace : `answer_id` y est écarté comme `message_id`, et tout le reste est toujours comparé, et identique.
+- **Interface, un test rouge** : les formules de la page de démonstration, chargées à la demande, ont pris plus d'une seconde sur un PC chargé. L'attente passe à 10 s (`src/test/setup.ts`).
+- **Relancés seuls** : 118 tests du serveur et 26 de l'interface verts.
