@@ -1,10 +1,10 @@
 import { useId } from 'react'
 import type { AnalysisFinal, PlannedDocument } from '../../lib/api'
 import { OUTCOME_MESSAGES, limitsSentence } from '../../lib/errors'
+import { Answer } from '../answer/Answer'
 import { VerifiedCitations } from './Citations'
 import { CopyButton } from './CopyButton'
 import { Readings } from './Readings'
-import { RichText } from './RichText'
 import { useArrival } from './useArrival'
 import { useCitationViewer } from './useCitationViewer'
 
@@ -56,7 +56,7 @@ export function AnalysisResult({ orgId, conversationId, documents, final }: Prop
       ) : (
         <>
           <div className="text-[1.0625rem] leading-[1.75]">
-            <RichText
+            <Answer
               text={text}
               citationNumbers={final.citations.map((c) => c.n)}
               openNumber={viewer.opened?.n}

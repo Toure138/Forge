@@ -158,7 +158,10 @@ def test_other_requests_refuse(
 def test_run_request_accepts_a_model_and_a_conversation() -> None:
     body = {"message": " Quel préavis ? ", "thread_id": BASE, "model_id": MODEL}
     parsed = ConfiguredRunRequest.model_validate(body)
-    assert parsed.model_dump(mode="json") == body | {"message": "Quel préavis ?"}
+    assert parsed.model_dump(mode="json") == body | {
+        "message": "Quel préavis ?",
+        "stopped_answer_ids": None,  # spec 025
+    }
 
 
 def test_answers_have_exactly_the_planned_fields() -> None:

@@ -27,6 +27,7 @@ from app.agents.blocks.limits import MAX_INPUT_BYTES, CallFailed, LimitReached, 
 from app.agents.blocks.prompts import passage_element, write_messages
 from app.agents.blocks.read import NOTES_BYTES, DocumentNotes, note_size
 from app.agents.rag.citations import NOT_FOUND, VerifiedAnswer, short_id, verify_citations
+from app.agents.rag.zones import read_zones
 from app.core.llm import input_bytes, output_problem
 from app.services.document_access import DocumentAccess
 from app.services.search import Passage
@@ -214,10 +215,13 @@ def to_keep(draft: Draft, result: Result) -> WrittenText:
         n = int(marker.group(1))
         return f"[{short_id(sources[n - 1])}]" if 1 <= n <= len(sources) else ""
 
+    text, written, at = result.answer.answer, "", 0
+    for zone in read_zones(text):  # a number there is no source: it stays
+        written += _NUMBER.sub(by_identifier, text[at : zone.start]) + text[zone.start : zone.end]
+        at = zone.end
+    written += _NUMBER.sub(by_identifier, text[at:])
     given = tuple(d.passages[0].chunk_id for d in draft.documents if d.passages)
-    return WrittenText(
-        _NUMBER.sub(by_identifier, result.answer.answer), sources, draft.supports or given
-    )
+    return WrittenText(written, sources, draft.supports or given)
 
 
 async def _attempts(

@@ -3,13 +3,12 @@ import type { WorkflowFinal, WorkflowRunStep } from '../../lib/api'
 import { OUTCOME_MESSAGES, limitsSentence } from '../../lib/errors'
 import { formatSpending } from '../../lib/models'
 import { stepTitle } from '../../lib/workflows'
+import { Answer } from '../answer/Answer'
+import { AnswerCopy } from '../answer/AnswerCopy'
 import { VerifiedCitations } from '../chat/Citations'
-import { CopyButton } from '../chat/CopyButton'
 import { Readings } from '../chat/Readings'
-import { RichText } from '../chat/RichText'
 import { useArrival } from '../chat/useArrival'
 import { useRunSourceViewer } from '../chat/useCitationViewer'
-import { withoutSources } from './copyResult'
 
 interface Props {
   orgId: string
@@ -70,21 +69,14 @@ export function WorkflowResult({ orgId, runId, steps, final }: Props) {
       ) : (
         <>
           <div className="text-[1.0625rem] leading-[1.75]">
-            <RichText
+            <Answer
               text={text}
               citationNumbers={numbers}
               openNumber={viewer.opened?.n}
               onCite={(n, marker) => viewer.open(n, { returnTo: marker, moveFocus: true })}
             />
           </div>
-          {numbers.length === 0 ? (
-            <CopyButton text={text} />
-          ) : (
-            <div className="flex flex-wrap gap-x-3 gap-y-2">
-              <CopyButton label="Copier avec les numéros" text={text} />
-              <CopyButton label="Copier sans les numéros" text={withoutSources(text, numbers)} />
-            </div>
-          )}
+          <AnswerCopy text={text} citationNumbers={numbers} />
         </>
       )}
       {/* `Citations` lies over the frame: nothing around it may be positioned. */}

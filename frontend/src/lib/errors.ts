@@ -353,6 +353,15 @@ function noReadableWorkflowBase({ is_owner, owner_name }: Owned): string {
 export const STOPPED_BY_LIMIT = 'Incomplet : limite de dépense atteinte.'
 /** Spec 013, FR-13. */
 export const ANSWER_CUT = 'Réponse coupée : longueur maximale atteinte.'
+/** Spec 025, FR-27: the connection was lost; the text already received stays. */
+export const ANSWER_INCOMPLETE = 'Réponse incomplète.'
+/** Spec 025, FR-28. */
+export const ANSWER_STOPPED = 'Réponse arrêtée.'
+
+/** Spec 025, FR-30: what a stop may change, without any amount. */
+export function stoppedMessage(hasText: boolean): string {
+  return `${hasText ? 'Ce texte' : 'Cet échange'} peut ne pas être gardé. Un arrêt peut compter plus qu'une réponse complète.`
+}
 
 const LIMIT_REACHED: Readonly<Record<SpendingLimit, string>> = {
   person: 'Vous avez atteint votre limite du mois. Elle',

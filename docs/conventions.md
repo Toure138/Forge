@@ -14,7 +14,7 @@ Les règles essentielles sont dans `CLAUDE.md`, à la racine.
 - **Bases de connaissances** (spec 004, ADR-0005) :
   - **Permissions de base** : une route d'une base déclare `require_kb("kb:read" | "kb:write" | "kb:manage")` (rôles de base Propriétaire de base, Éditeur, Lecteur, nommés seulement dans `app/core/authz.py`) ; une route à plusieurs bases vérifie chacune par `knowledge_bases.require_readable`. L'admin d'organisation gère sans lire : `knowledge_bases:administer` ne donne jamais la lecture d'une base dont on n'est pas membre. Une base invisible ou d'une autre organisation répond 404, identique à une base inexistante.
   - **Filtrage avant le modèle** : la recherche filtre l'appartenance aux bases **dans la requête SQL**, avant tout passage donné au modèle ; `decide()` reçoit la confidentialité calculée sur les seuls niveaux des bases lisibles ; l'agent `rag` n'a aucun outil et traite tout texte de document comme une donnée délimitée.
-  - **Texte brut** : l'interface affiche réponses, passages et noms en texte React, jamais en HTML, jamais en image ni en lien construits depuis le serveur. Aucun journal ne contient de nom de document, de passage, de question ni de réponse.
+  - **Texte brut** : l'interface affiche réponses, passages et noms en texte React, jamais en HTML ni en image. La réponse d'un modèle est mise en forme par des composants (spec 025, ADR-0017) ; un lien n'y est ouvert qu'après confirmation, adresse entière affichée. Aucun journal ne contient de nom de document, de passage, de question ni de réponse.
   - **Modèles locaux** : seul le service d'embeddings charge bge-m3 ; l'API et le worker n'importent jamais `torch` ni `sentence_transformers`. Les tests injectent `FakeReader` et `FakeEmbedder`. Aucun téléchargement de modèle sans l'accord de l'utilisateur.
 - **Connecteur Drive** (spec 006, ADR-0007) :
   - **Un seul paquet** : seul `backend/app/drive/` parle à Google Drive (la connexion à Forge reste dans `app/auth/google.py`). Aucun appel à Google pendant une transaction.
@@ -26,6 +26,9 @@ Les règles essentielles sont dans `CLAUDE.md`, à la racine.
   - **Parties** : tout appel à un modèle passe par `Meter.call` et toute lecture par `DocumentAccess`, avec les droits de la personne qui lance. Une partie refuse d'elle-même : les workflows (ADR-0013) les réutilisent.
   - **Limites** : fixées par le serveur ; les réglages `ANALYST_*` ne peuvent que les baisser. Le coût maximal affiché n'est jamais dépassé.
   - **Honnêteté du résultat** : un résultat incomplet le dit. Un document « non lu » l'est sans raison, pour ne rien révéler des droits.
+- **Affichage des réponses** (spec 025, ADR-0017) :
+  - **Codes et formules** : un numéro de source n'y est jamais ajouté ni lu. Le serveur (`rag/zones.py`) et l'interface (`answer/zones.ts`) les trouvent avec la même règle, prouvée par les mêmes cas (`zones.cases.json`).
+  - **Arrêter** : ferme le flux. Une réponse arrêtée ne sert jamais à la suite de la conversation, même si le serveur l'avait déjà enregistrée. Un appel coupé compte toute sa réserve.
 - **Dépenses** (spec 013, ADR-0015) :
   - **Jamais de modèle nu** : un agent ne reçoit qu'un `MeteredModel`, avec le compte de la personne qui demande (jamais celui du propriétaire de l'agent). Un modèle payant sans prix ou sans compte n'est pas construit.
   - **Réserver avant, régler après** : le coût maximal est compté avant l'appel, le coût réel ensuite. Dans le doute, toute la réserve reste comptée.

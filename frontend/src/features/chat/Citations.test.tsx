@@ -125,6 +125,14 @@ describe('Citations', () => {
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
     expect(toggle(1)).toHaveFocus()
+
+    // FR-33 (spec 025): also while the focus is still on the button of the list.
+    await userEvent.keyboard('{Enter}')
+    await region(1)
+    expect(toggle(1)).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    expect(toggle(1)).toHaveFocus()
   })
 
   it('chaque ouverture rappelle le serveur', async () => {

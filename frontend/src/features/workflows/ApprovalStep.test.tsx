@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkflowApproval } from '../../lib/api'
 import { CITATION, NORD, SUD, controlledStream } from '../../test/analysis'
+import { FORMED, RAW, expectFormed } from '../../test/answer'
 import { type Handler, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
 import { AS_MEMBER, HOSTILE_NAME, LAUNCH_PREVIEW, WORKFLOW } from '../../test/fixtures'
 import {
@@ -198,6 +199,16 @@ describe('texte à valider (FR-16, FR-28)', () => {
 
     await userEvent.click(button('Approuver'))
     expect(callsTo(fetch, APPROVE_RUN).map((c) => c.body)).toEqual([{ step_index: 2 }])
+  })
+
+  it('même affichage ; message et passage en texte brut (spec 025, AC-1)', async () => {
+    await open(
+      { ...TEXT_APPROVAL, text: FORMED, message: RAW },
+      { [SOURCE]: json({ status: 'available', citation: { ...CITATION, text: RAW } }) },
+    )
+    expectFormed(zone())
+    await userEvent.click(button('Ouvrir la citation 1'))
+    await waitFor(() => expect(within(zone()).getAllByText(RAW)).toHaveLength(2))
   })
 
   it.each([

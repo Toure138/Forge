@@ -16,7 +16,7 @@ interface Props {
   /** Where `onBack` leads. */
   backLabel?: string
   /**
-   * The right part of a large screen is kept for the source that is opened (`Citations`), as in
+   * The right part of a large screen is left to a source while it is open (`Citations`), as in
    * `ChatFrame`: nothing around them may then be positioned.
    */
   withSources?: boolean
@@ -40,9 +40,7 @@ export function WorkflowFrame({
   }, [takesFocus])
 
   return (
-    <div
-      className={`relative isolate flex h-full flex-col [--source:0%] ${withSources ? 'split:[--source:46%]' : ''}`}
-    >
+    <div className="relative isolate flex h-full flex-col [--source:0%] split:has-data-source:[--source:46%]">
       {/* On a phone, a title beside no button takes two lines; otherwise it goes under the buttons. The status is last. */}
       <PageHeader className="mr-(--source) gap-y-1.5 max-split:flex-wrap">
         <button
@@ -76,11 +74,6 @@ export function WorkflowFrame({
       >
         <div className="mx-auto max-w-180 px-4 pt-6 pb-12 split:px-7">{children}</div>
       </div>
-      {withSources && (
-        <div className="absolute inset-y-0 right-0 hidden w-(--source) items-center justify-center border-l border-line bg-desk p-6 text-center text-muted split:flex">
-          <p>Ouvrez une source pour la lire ici.</p>
-        </div>
-      )}
     </div>
   )
 }

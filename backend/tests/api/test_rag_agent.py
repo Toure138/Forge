@@ -1100,7 +1100,11 @@ def test_stream_event_order(kb_world: World) -> None:
         "done",
     ]
     data = dict(events)
-    assert data["metadata"] == {"thread_id": thread_id, "model": CLAUDE_REF}
+    assert data["metadata"] == {
+        "thread_id": thread_id,
+        "model": CLAUDE_REF,
+        "answer_id": data["final"]["message_id"],  # spec 025
+    }
     assert data["notice"] == {"code": "partial_access", "readable": 1, "total": 2}
     assert [d for name, d in events if name == "step"] == [
         {"name": "contextualization"},

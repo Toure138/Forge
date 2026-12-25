@@ -4,7 +4,8 @@ AC-21)."""
 
 import dataclasses
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
+from uuid import UUID
 
 import pytest
 from langchain_core.exceptions import ModelAPIError, ModelAuthenticationError, ModelRateLimitError
@@ -29,6 +30,7 @@ from app.agents.blocks.write import (
 from app.agents.rag.citations import short_id
 from app.core.llm import ModelEntry, bounded, input_bytes, reserved_micros
 from app.services.document_access import DocumentAccess
+from app.services.search import Passage
 from tests.agents import make_passage
 from tests.agents.bench import (
     CLAUDE,
@@ -403,6 +405,47 @@ async def test_rewriting_keeps_only_known_sources(bench: Bench) -> None:
         result = await verify(access, draft)
         assert (result.answer.outcome, result.answer.answer) == (outcome, "")
         assert len(models.calls) == (1 if reply else 0)
+
+
+async def test_code_survives_a_rewriting() -> None:
+    """Spec 025 (FR-22, AC-13): the codes and the formulas of a text are taken up as they are; the
+    reference of a passage written in one is a source like any other, just after it. No database:
+    the rights are not the subject."""
+    passage = make_passage("Trois mois")
+    ref = short_id(passage.chunk_id)
+
+    class Access:
+        async def still_citable(self, chunk_ids: Sequence[UUID]) -> set[UUID]:
+            return set(chunk_ids)
+
+        async def passages(self, chunk_ids: Sequence[UUID]) -> list[Passage]:
+            return [passage] * len(chunk_ids)
+
+    class Free:
+        async def call(self, model: Any, messages: list[BaseMessage], **_: Any) -> AIMessage:
+            answer = await model.ainvoke(messages)
+            assert isinstance(answer, AIMessage)
+            return answer
+
+    access, meter = cast(DocumentAccess, Access()), cast(Meter, Free())
+    notes = DocumentNotes(
+        passage.document_id, "full", "A.pdf", lines=("Trois mois",), passages=(passage,)
+    )
+    code = "`prix[0]`, \\(\\sqrt[3]{x}\\) [1]\n```py\nprix[1]  # voir [dddddddd]"
+    first = f"{code} [{ref}]\n```\nFin."
+    models = FakeModels(
+        lambda messages: first if messages[0].content != "Réécriture" else f"Bien. {first}"
+    )
+    draft = await draft_of(access, meter, [notes], models)
+    text = to_keep(draft, await verify(access, draft))
+    code = code.replace(" [1]", "")  # outside, a number of the model still goes
+    kept = f"{code}\n```\n\n[n]\n\nFin."
+    assert text.text == kept.replace("[n]", f"[{ref}]")
+    draft = await rewrite(model_of(models), access, meter, previous=text, messages_of=again)
+    assert sent(models.received[1]) == f"Réécriture\n{text.text}"
+    result = await verify(access, draft)
+    assert result.answer.answer == "Bien. " + kept.replace("[n]", "[1]")
+    assert [c.chunk_id for c in result.answer.citations] == [passage.chunk_id]
 
 
 async def test_passages_lost_before_the_call_are_not_sent(bench: Bench) -> None:

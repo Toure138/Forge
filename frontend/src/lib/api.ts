@@ -316,12 +316,15 @@ export interface AgentInfo {
  * `knowledge_bases_not_supported`); for a next message, omit it or give the same set (409
  * `conversation_knowledge_bases_fixed`). For the RAG agent, `message` is 1 to 2 000 characters once
  * its surrounding blanks are stripped (422 of validation, like the direct search).
+ * `stopped_answer_ids` (spec 025, FR-29): the `answer_id` of the answers stopped in this
+ * conversation, 50 at most (422 beyond); read for `rag` and the configured agents.
  */
 export interface RunRequest {
   message: string
   thread_id?: string
   model_id?: string
   knowledge_base_ids?: string[]
+  stopped_answer_ids?: string[]
 }
 /** Mirror of `RagOutcome` (`app/schemas/agents.py`). */
 export type RagOutcome = 'answered' | 'not_found' | 'no_source' | 'no_documents'
@@ -721,12 +724,14 @@ export interface ConfiguredAgentShareAdd {
 }
 /**
  * Body of `POST /api/configured-agents/{id}/stream`: message 1 to 2,000 characters (trimmed), no
- * bases (they come from the agent). `model_id`: a new conversation only.
+ * bases (they come from the agent). `model_id`: a new conversation only. `stopped_answer_ids`: as
+ * in `RunRequest`.
  */
 export interface ConfiguredRunRequest {
   message: string
   thread_id?: string
   model_id?: string
+  stopped_answer_ids?: string[]
 }
 
 /** `app/schemas/spending.py` (spec 013). Amounts are dollars, computed by Forge. */
@@ -843,8 +848,11 @@ export interface RagFinal {
 
 /** SSE events of `POST /api/agents/{name}/stream` (docs/architecture.md). */
 export type StreamEvent =
-  /** `model`: the conversation's model, fixed for its whole life (spec 003, FR-21). */
-  | { type: 'metadata'; thread_id: string; model: ModelRef }
+  /**
+   * `model`: the conversation's model, fixed for its whole life (spec 003, FR-21). `answer_id`
+   * (spec 025), for `rag` and the configured agents only: the `message_id` of the answer to come.
+   */
+  | { type: 'metadata'; thread_id: string; model: ModelRef; answer_id?: string }
   | { type: 'token'; text: string }
   | { type: 'tool'; name: string; status: 'start' | 'end' }
   /** RAG agent only (spec 004): a step of its fixed run (FR-50). */
@@ -1757,9 +1765,10 @@ function toPayload(data: string): Record<string, unknown> | null {
 
 function toMetadata(payload: Record<string, unknown>): MetadataEvent | null {
   const model = toModelRef(payload.model)
-  return typeof payload.thread_id === 'string' && model !== null
-    ? { type: 'metadata', thread_id: payload.thread_id, model }
-    : null
+  const { thread_id, answer_id } = payload
+  if (typeof thread_id !== 'string' || model === null) return null
+  const metadata: MetadataEvent = { type: 'metadata', thread_id, model }
+  return typeof answer_id === 'string' ? { ...metadata, answer_id } : metadata
 }
 
 function toNotice(payload: Record<string, unknown>): NoticeEvent | null {
@@ -2091,16 +2100,28 @@ export interface StreamOptions {
    * message, omit them (or give the same set: 409 `conversation_knowledge_bases_fixed` otherwise).
    */
   knowledgeBaseIds?: readonly string[]
+  /**
+   * Spec 025 (FR-29): the `answer_id` of the answers stopped in this conversation, oldest first,
+   * given again with EACH next question: the agent then never gets these exchanges back. The last
+   * 50 are sent.
+   */
+  stoppedAnswerIds?: readonly string[]
 }
+
+/** Mirror of `MAX_STOPPED_ANSWERS` (`app/schemas/agents.py`): beyond, a 422. */
+const MAX_STOPPED_ANSWERS = 50
 
 function runRequest(
   message: string,
-  { threadId, modelId, knowledgeBaseIds }: StreamOptions,
+  { threadId, modelId, knowledgeBaseIds, stoppedAnswerIds = [] }: StreamOptions,
 ): RunRequest {
   const body: RunRequest = { message }
   if (threadId !== undefined) body.thread_id = threadId
   if (modelId !== undefined) body.model_id = modelId
   if (knowledgeBaseIds !== undefined) body.knowledge_base_ids = [...knowledgeBaseIds]
+  if (stoppedAnswerIds.length > 0) {
+    body.stopped_answer_ids = stoppedAnswerIds.slice(-MAX_STOPPED_ANSWERS)
+  }
   return body
 }
 
@@ -2128,7 +2149,7 @@ export function invokeAgent(
  * `model_not_allowed`, 404 `agent_not_found` / `conversation_not_found`, 409 model refusals,
  * 422...; for `rag`, the refusals of its bases and 503 `embedding_model_unavailable` too) are JSON
  * errors thrown as `ApiError` before the stream opens; the `error` event is for failures while
- * the agent runs. `model_id` / `thread_id` / `knowledge_base_ids` are sent only when given. A
+ * the agent runs. The options are sent only when given. A
  * malformed event (`step`, `notice` and `final` of the RAG agent included) is ignored.
  */
 export async function* streamAgent(
@@ -2311,7 +2332,10 @@ export function listConfiguredAgentModels(orgId: string, agentId: string): Promi
 }
 
 /** What a run of a configured agent may say: its bases come from the agent, never from here. */
-export type ConfiguredStreamOptions = Pick<StreamOptions, 'threadId' | 'modelId'>
+export type ConfiguredStreamOptions = Pick<
+  StreamOptions,
+  'threadId' | 'modelId' | 'stoppedAnswerIds'
+>
 
 /**
  * A message to a configured agent, with the events of the RAG agent (`streamAgent`). Refused before
@@ -2324,10 +2348,10 @@ export function streamConfiguredAgent(
   orgId: string,
   agentId: string,
   message: string,
-  { threadId, modelId }: ConfiguredStreamOptions = {},
+  { threadId, modelId, stoppedAnswerIds }: ConfiguredStreamOptions = {},
   signal?: AbortSignal,
 ): AsyncGenerator<StreamEvent> {
-  const body: ConfiguredRunRequest = runRequest(message, { threadId, modelId })
+  const body: ConfiguredRunRequest = runRequest(message, { threadId, modelId, stoppedAnswerIds })
   return streamRun(`/configured-agents/${id(agentId)}/stream`, orgId, body, signal)
 }
 

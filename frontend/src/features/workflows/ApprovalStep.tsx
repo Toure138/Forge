@@ -4,9 +4,9 @@ import { messageFor } from '../../lib/errors'
 import { formatSpending } from '../../lib/models'
 import { waitingLabel } from '../../lib/workflows'
 import { BUTTON, DARK_BUTTON } from '../agents/styles'
+import { Answer } from '../answer/Answer'
 import { VerifiedCitations } from '../chat/Citations'
 import { DocumentChoice } from '../chat/DocumentChoice'
-import { RichText } from '../chat/RichText'
 import { useArrival } from '../chat/useArrival'
 import { useRunSourceViewer } from '../chat/useCitationViewer'
 
@@ -137,11 +137,11 @@ export function ApprovalStep({
       {/* `aria-disabled` while the answer is sent: a disabled button would lose the focus. */}
       <div className="flex flex-wrap gap-2">
         {hidden ? (
-          <Answer busy={busy} onClick={onRetry} className={BUTTON}>
+          <ReplyButton busy={busy} onClick={onRetry} className={BUTTON}>
             Réessayer
-          </Answer>
+          </ReplyButton>
         ) : (
-          <Answer
+          <ReplyButton
             busy={busy}
             disabled={isList && kept.length === 0}
             describedBy={moneyId}
@@ -149,11 +149,11 @@ export function ApprovalStep({
             className={DARK_BUTTON}
           >
             Approuver
-          </Answer>
+          </ReplyButton>
         )}
-        <Answer busy={busy} onClick={onRefuse} className={BUTTON}>
+        <ReplyButton busy={busy} onClick={onRefuse} className={BUTTON}>
           Refuser
-        </Answer>
+        </ReplyButton>
       </div>
       <p className="text-sm text-pretty text-muted">
         Refuser arrête l'exécution. Ce qui n'a pas été dépensé vous est rendu.
@@ -162,7 +162,7 @@ export function ApprovalStep({
   )
 }
 
-function Answer({
+function ReplyButton({
   busy,
   disabled,
   describedBy,
@@ -205,7 +205,7 @@ function WrittenText({
   return (
     <div>
       <div className="text-[1.0625rem] leading-[1.75]">
-        <RichText
+        <Answer
           text={approval.text ?? ''}
           citationNumbers={approval.citations.map((c) => c.n)}
           openNumber={viewer.opened?.n}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { withoutSources } from './copyResult'
+import { withoutSources } from './withoutSources'
 
 describe('copie sans numéros de source (FR-21, AC-14)', () => {
   it('un tableau garde sa forme, ses titres et ses mots', () => {
@@ -45,6 +45,18 @@ describe('copie sans numéros de source (FR-21, AC-14)', () => {
     '',
   ])('« %s » : ce qui n’est pas une source reste, mot pour mot', (text) => {
     expect(withoutSources(text, [1, 2])).toBe(text)
+  })
+
+  it.each([
+    ['un code dans une phrase', 'Lire `prix[1]` puis `t[2] `.'],
+    ['un bloc de code', '```python\nprix[1] = t[2]\n```'],
+    ['un bloc jamais fermé', 'Avant.\n\n```\nprix[1]'],
+    ['des formules', String.raw`La racine $\sqrt[1]{x}$, \(\sqrt[2]{y}\) et $$\sqrt[1]{z}$$`],
+  ])('ni le code ni les formules ne changent : %s', (_, text) => {
+    expect(withoutSources(text, [1, 2])).toBe(text)
+    expect(withoutSources(`Trois mois [1].\n\n${text}`, [1, 2])).toBe(`Trois mois.\n\n${text}`)
+    // The number that the server puts just after.
+    expect(withoutSources('`prix[1]` [1], fin', [1])).toBe('`prix[1]`, fin')
   })
 
   it('une source et un nombre du texte côte à côte : seule la source part', () => {

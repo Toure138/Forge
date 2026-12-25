@@ -39,6 +39,7 @@ import {
   read,
   withoutDocuments,
 } from '../../test/analysis'
+import { FORMED, RAW, RAW_TYPED, expectFormed } from '../../test/answer'
 import { type Handler, apiError, callsTo, json, mockFetch, noContent, sse } from '../../test/fetch'
 import {
   GEMINI_MODEL,
@@ -300,6 +301,22 @@ describe('Analyste : progression et résultat', () => {
     await user.click(within(region).getByRole('button', { name: 'Copier' }))
     expect(await within(region).findByRole('alert')).toHaveTextContent('La copie a échoué')
     expect(within(region).queryByText('Texte copié.')).toBeNull()
+  })
+
+  it('même affichage ; question, passage et nom en texte brut (spec 025, AC-1)', async () => {
+    await open({
+      [PREPARE]: planned({ ...SMALL_PLAN, documents: [{ ...NORD, name: RAW }, SUD] }),
+      [APPROVE]: analyzed({ ...RESULT, text: FORMED }),
+      [CITATION_ROUTE]: json({ status: 'available', citation: { ...CITATION, text: RAW } }),
+    })
+    await send(RAW_TYPED)
+    await userEvent.click(await approveButton())
+    const region = await result()
+    expectFormed(region)
+    expect(screen.getByRole('heading', { name: RAW })).toBeInTheDocument()
+    await userEvent.click(within(region).getByRole('button', { name: 'Ouvrir la citation 1' }))
+    // The name of the document read, then the passage.
+    await waitFor(() => expect(within(region).getAllByText(RAW)).toHaveLength(2))
   })
 
   it('texte, nom et reformulation piégés : du texte, aucune adresse appelée', async () => {

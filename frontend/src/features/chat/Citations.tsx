@@ -9,7 +9,7 @@ interface Props {
   orgId: string
   /** The verified citations of the answer (`final`), in its order. */
   citations: readonly Citation[]
-  /** `useCitationViewer` of the same answer (shared with the markers of `AnswerText`). */
+  /** `useCitationViewer` of the same answer (shared with the numbers in its text). */
   viewer: CitationViewer
   /** Offers « Télécharger l'original »: `knowledge_bases:use`, without which it is refused. */
   canDownload: boolean
@@ -40,15 +40,24 @@ export function VerifiedCitations(props: Props) {
  * the list; the focus then goes back to what opened it.
  *
  * On a large screen, the opened citation lies over the right part of the chat (`ChatFrame`), which
- * is its nearest positioned ancestor: nothing between the two may be positioned. Its `z-1` keeps it
- * in front of the text that waits there, which comes later in the page.
+ * is its nearest positioned ancestor: nothing between the two may be positioned. `data-source` tells
+ * the frame to make room for it.
  */
 export function Citations({ orgId, citations, viewer, canDownload }: Props) {
   const baseId = useId()
   const { opened } = viewer
 
   return (
-    <ol aria-label="Citations" className="space-y-1 text-[0.9375rem] leading-normal">
+    <ol
+      aria-label="Citations"
+      // From the passage, and from the button of the list that opened it.
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || opened === null) return
+        e.stopPropagation()
+        viewer.close()
+      }}
+      className="space-y-1 text-[0.9375rem] leading-normal"
+    >
       {citations.map((c) => {
         const isOpen = opened !== null && opened.n === c.n
         const regionId = `${baseId}-${c.n}`
@@ -125,13 +134,9 @@ function OpenedPanel({
   return (
     <div
       id={id}
+      data-source
       role="region"
       aria-labelledby={titleId}
-      onKeyDown={(e) => {
-        if (e.key !== 'Escape') return
-        e.stopPropagation()
-        viewer.close()
-      }}
       className="mt-2 mb-4 flex flex-col overflow-hidden rounded-lg border border-line bg-desk split:absolute split:inset-y-0 split:right-0 split:z-1 split:m-0 split:w-(--source) split:rounded-none split:border-0 split:border-l"
     >
       <div className="flex min-h-19 shrink-0 items-center gap-3 border-b border-line px-4 py-3 split:px-6 split:py-1.5">

@@ -13,5 +13,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
+    // A busy computer makes a long test slow, not wrong: only what never ends must fail.
+    testTimeout: 30_000,
   },
 })

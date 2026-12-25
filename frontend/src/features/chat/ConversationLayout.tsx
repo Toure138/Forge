@@ -1,14 +1,18 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import type { PartialAccess, RagFinal, RagStep } from '../../lib/api'
 import {
   ANSWER_CUT,
+  ANSWER_INCOMPLETE,
+  ANSWER_STOPPED,
   OUTCOME_MESSAGES,
   STOPPED_BY_LIMIT,
   partialAccessMessage,
+  stoppedMessage,
 } from '../../lib/errors'
+import { Answer } from '../answer/Answer'
+import { AnswerCopy } from '../answer/AnswerCopy'
 import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
 import { Icon } from '../layout/Icon'
-import { AnswerText } from './AnswerText'
 import { VerifiedCitations } from './Citations'
 import { ConversationFrame, type FrameProps, RequestTitle } from './ConversationFrame'
 import { useRefusalMessage } from './refusal'
@@ -36,9 +40,9 @@ export function ConversationLayout({
   canDownload,
   ...frame
 }: LayoutProps) {
-  const { messages, isStreaming, error, model } = chat
+  const { messages, isStreaming, error, model, stop } = chat
   const refusalMessage = useRefusalMessage()
-  const thread = useFollowEnd(messages, error)
+  const follow = useFollowEnd(messages, error)
   const [answerId, setAnswerId] = useState<string | null>(null)
   const openedAnswer = useMemo(() => ({ answerId, setAnswerId }), [answerId])
 
@@ -47,22 +51,22 @@ export function ConversationLayout({
       {...frame}
       isEmpty={messages.length === 0}
       isBusy={isStreaming}
+      onStop={stop}
+      announcement={announcementOf(messages.at(-1), isStreaming)}
       model={model}
-      thread={thread}
+      follow={follow}
     >
       <OpenedAnswerContext value={openedAnswer}>
-        <div aria-live="polite">
-          {messages.map((m, i) => (
-            <Message
-              key={i}
-              orgId={orgId}
-              message={m}
-              pending={isStreaming && i === messages.length - 1}
-              describePartialAccess={describePartialAccess}
-              canDownload={canDownload}
-            />
-          ))}
-        </div>
+        {messages.map((m, i) => (
+          <Message
+            key={m.id}
+            orgId={orgId}
+            message={m}
+            pending={isStreaming && i === messages.length - 1}
+            describePartialAccess={describePartialAccess}
+            canDownload={canDownload}
+          />
+        ))}
       </OpenedAnswerContext>
       {error !== null && (
         <p role="alert" className="text-danger">
@@ -73,9 +77,20 @@ export function ConversationLayout({
   )
 }
 
+/** Never the text of the answer. A failure is told by its own `alert`. */
+function announcementOf(last: ChatMessage | undefined, isStreaming: boolean): string {
+  if (last === undefined || last.kind === 'user') return ''
+  if (isStreaming) return 'Réponse en cours'
+  const ending = last.kind === 'assistant' ? last.ending : last.answer.status
+  if (ending === 'stopped') return 'Réponse arrêtée'
+  if (ending === null) return last.kind === 'assistant' && last.content === '' ? '' : 'Réponse terminée'
+  return ending === 'verified' ? 'Réponse terminée' : ''
+}
+
 const ANSWER = 'mb-9 text-[1.0625rem] leading-[1.75]'
 
-function Message({
+/** Worked out again only when it changes: a new text concerns the last one only (AC-21). */
+const Message = memo(function Message({
   orgId,
   message,
   pending,
@@ -100,10 +115,21 @@ function Message({
               <span className="min-w-0 break-words">{message.tools.join(', ')}</span>
             </p>
           )}
-          {(message.content !== '' || pending) && (
-            <p className="break-words whitespace-pre-wrap">{message.content || '…'}</p>
+          {message.content !== '' ? (
+            <Answer text={message.content} inProgress={pending} />
+          ) : (
+            pending && <p>…</p>
           )}
           {message.notice !== null && <EndNotice notice={message.notice} />}
+          {message.ending === 'stopped' && <Stopped hasText={message.content !== ''} />}
+          {message.ending === 'cut' && (
+            <p className={`${MENTION} font-semibold`}>{ANSWER_INCOMPLETE}</p>
+          )}
+          {message.content !== '' && !pending && (
+            <div className="mt-3">
+              <AnswerCopy text={message.content} />
+            </div>
+          )}
         </div>
       )
     case 'rag':
@@ -131,7 +157,7 @@ function Message({
         </div>
       )
   }
-}
+})
 
 const MENTION = 'mt-3 text-[0.9375rem] leading-normal text-pretty text-warn'
 
@@ -151,6 +177,15 @@ function AnswerCut() {
   return (
     <p role="status" className={`${MENTION} font-semibold`}>
       {ANSWER_CUT}
+    </p>
+  )
+}
+
+/** Spec 025, FR-30. Told to a screen reader by the announcement of the conversation. */
+function Stopped({ hasText }: { hasText: boolean }) {
+  return (
+    <p className={MENTION}>
+      <strong className="font-semibold">{ANSWER_STOPPED}</strong> {stoppedMessage(hasText)}
     </p>
   )
 }
@@ -210,8 +245,8 @@ function stepLabel(step: RagStep): string {
 }
 
 /**
- * The answer as the user may see it: the draft while it streams (plain text, its raw markers
- * included), then ONLY the verified answer (AC-60); nothing of the draft after a failure.
+ * The answer as the user may see it: the draft while it streams (its raw markers included, nothing
+ * to click on), then ONLY the verified answer (AC-60); nothing of the draft after a failure.
  */
 function RagAnswerView({
   orgId,
@@ -226,11 +261,13 @@ function RagAnswerView({
     case 'streaming':
       return (
         <div className="text-muted">
-          {answer.draft === '' ? <p>…</p> : <AnswerText text={answer.draft} />}
+          {answer.draft === '' ? <p>…</p> : <Answer text={answer.draft} inProgress />}
         </div>
       )
     case 'failed':
       return null
+    case 'stopped':
+      return <Stopped hasText={false} />
     case 'verified':
       return (
         <VerifiedAnswer
@@ -263,16 +300,20 @@ function VerifiedAnswer({
     // Cut before anything that can be verified: « not found » would be false.
     return final.truncated ? <AnswerCut /> : <p>{OUTCOME_MESSAGES.not_found}</p>
   }
+  const numbers = final.citations.map((c) => c.n)
   return (
     <div>
-      <AnswerText
+      <Answer
         text={final.text}
-        citationNumbers={final.citations.map((c) => c.n)}
+        citationNumbers={numbers}
         openNumber={viewer.opened?.n}
         // T085: the citation takes the focus; closing it gives the focus back to this marker.
         onCite={(n, marker) => viewer.open(n, { returnTo: marker, moveFocus: true })}
       />
       {final.truncated && <AnswerCut />}
+      <div className="mt-3">
+        <AnswerCopy text={final.text} citationNumbers={numbers} />
+      </div>
       <VerifiedCitations
         orgId={orgId}
         citations={final.citations}

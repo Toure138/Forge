@@ -9,7 +9,7 @@ Ce fichier contient les règles à respecter dans toute modification. Les détai
 | Sujet | Fichier (depuis la racine) |
 |---|---|
 | Où se trouve quoi dans `src/`, proxy Vite | `docs/frontend/structure.md` |
-| Session, CSRF, organisation active, texte brut, citations affichées | `docs/frontend/securite.md` |
+| Session, CSRF, organisation active, texte brut, réponses mises en forme, liens, citations | `docs/frontend/securite.md` |
 | Écran Modèles, choix du modèle, codes d'erreur des modèles, `StreamEvent` | `docs/frontend/modeles.md` |
 | Bases, dépôt, membres, chat RAG, agents configurés, citations, journal, recherche | `docs/frontend/bases-de-connaissances.md` |
 | Google Drive | `docs/frontend/drive.md` |
@@ -21,9 +21,9 @@ Lis le fichier du sujet **avant** la première modification, pas après un éche
 
 - **Le serveur est la seule autorité** : l'interface masque, elle ne protège rien.
 - **Permissions, jamais des rôles** : `organization.permissions.includes("…")`, ou les `permissions` `kb:*` d'une base, ou `is_owner` pour un agent configuré. Seul `lib/roles.ts` connaît les rôles.
-- **Texte brut** : tout texte venu du serveur ou de Google est du texte React (`{text}`). Jamais `dangerouslySetInnerHTML`, HTML, `<img>` ni `<a href>` construits depuis ce texte. Aucune image distante. Mise en forme (titres, listes, tableaux, gras) seulement par `RichText`, pour le résultat de l'Analyste, vers des éléments React. Seuls deux liens existent : `saveBlob` et « Ouvrir dans Drive » (`driveOpenUrl`, identifiant validé).
-- **Citations** : seuls les marqueurs `[n]` vérifiés deviennent des boutons. Le passage n'est jamais affiché avant l'ouverture, et chaque ouverture appelle `openCitation`, sans cache.
-- **Brouillon** : le texte de `token` n'est pas vérifié. `final` le remplace ; sans `final` valide, il est effacé et une erreur s'affiche.
+- **Texte brut** : tout texte venu du serveur ou de Google est du texte React (`{text}`). Jamais `dangerouslySetInnerHTML`, HTML, `<img>` ni `<a href>` construits depuis ce texte. Aucune image distante. Mise en forme seulement par `Answer` (`features/answer/`), pour la réponse d'un modèle. Un lien de réponse est un bouton, ouvert après confirmation (`LinkDialog`). Seuls autres liens : `saveBlob` et « Ouvrir dans Drive » (`driveOpenUrl`, identifiant validé).
+- **Citations** : seuls les marqueurs `[n]` vérifiés deviennent des boutons, jamais dans un code ni une formule (`zones.ts`, même règle que `rag/zones.py`). Le passage n'est jamais affiché avant l'ouverture, et chaque ouverture appelle `openCitation`, sans cache.
+- **Brouillon** : le texte de `token` n'est pas vérifié. `final` le remplace ; sans `final` valide, il est effacé et une erreur s'affiche. Après « Arrêter », il est effacé aussi ; seul le texte de l'assistant reste.
 - **CSRF** : jeton en mémoire de `lib/api.ts` seulement. La seule clé `localStorage` autorisée est `forge.activeOrganizationId`.
 - **Organisation active** : passée explicitement (`orgId`) à chaque fonction d'organisation.
 - **Erreurs** : seulement `messageFor(code)` / `errorMessage(err)`, jamais `error.message` ni un texte brut du serveur. Tout nouveau code reçoit son message français dans `lib/errors.ts`.
