@@ -62,7 +62,7 @@ Il n'a pas de question au départ. Il lit sans montrer la liste avant : l'écran
 | 2 | Chercher | Trouver les règles utiles | Par sujet : « offre, conditions de vente, garantie, délai », plus la réponse 1 ; 8 documents |
 | 3 | **Rédiger** | Points de la réponse | « Fais la liste des faits utiles pour répondre au client, chacun avec sa source. Signale ce que les documents ne disent pas. » |
 | 4 | Faire valider | Vérifier les faits | « Contrôlez ces faits avant que la lettre soit écrite. » |
-| 5 | **Rédiger** | Lettre au client | « Écris une lettre polie, d'une page au plus, à partir de ces faits seulement. Ne promets rien d'autre. » |
+| 5 | **Rédiger** | Lettre au client | « Écris une lettre polie, d'une page au plus, à partir de ces faits seulement. Commence par une salutation, écris des paragraphes sans titre ni liste, et finis par une formule de politesse. Ne promets rien d'autre, et ne parle pas de ce que les documents ne disent pas. » |
 
 La lettre se copie sans les numéros de source (018, FR-21). Forge ne l'envoie jamais.
 

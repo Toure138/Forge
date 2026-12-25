@@ -9,7 +9,9 @@ What keeps the trial under what the user agreed to:
 - the account of the person has, for limit, the sum of the maximums still to play: the server
   itself refuses any call beyond;
 - the file of an example is created BEFORE its launch. An example that has a file is not played
-  again, however it ended; nothing is ever tried again by itself.
+  again, however it ended; nothing is ever tried again by itself;
+- the cheapest example goes first, and the first one that does not end with a complete text stops
+  the trial: a provider that is down is not paid for the others.
 
 A result tells how a failure is named, never what the exception says: a provider may quote a key.
 """
@@ -184,23 +186,27 @@ def run_trial(
     *,
     cap_micros: int = TRIAL_CAP_MICROS,
 ) -> list[Outcome]:
-    """Launch, once each, the examples that have no file in `folder`, on `entry`. `client` is the
-    browser of Carole in Acme, on an application that builds the models."""
+    """Launch, once each, the examples that have no file in `folder`, on `entry`, until one is not
+    complete. `client` is the browser of Carole in Acme, on an app that builds the models."""
     most = maximums(entry)
     if sum(most.values()) > cap_micros:
         raise TrialRefused(f"{dollars(sum(most.values()))} at most, {dollars(cap_micros)} agreed")
     to_play = [example for example in EXAMPLES if not file_of(folder, example).exists()]
     if not to_play:
         return []
+    to_play.sort(key=lambda example: most[example["id"]])
     office = Office(world, world.carole)
     allow(world, entry.id)
     budget = office.used + sum(most[example["id"]] for example in to_play)
     world.set_spending_limit(world.acme, world.carole, budget)
     folder.mkdir(parents=True, exist_ok=True)
-    return [
-        _play(office, client, entry, example, most[example["id"]], file_of(folder, example))
-        for example in to_play
-    ]
+    outcomes: list[Outcome] = []
+    for example in to_play:
+        file = file_of(folder, example)
+        outcomes.append(_play(office, client, entry, example, most[example["id"]], file))
+        if not outcomes[-1].complete:
+            break
+    return outcomes
 
 
 def file_of(folder: Path, example: Mapping[str, Any]) -> Path:

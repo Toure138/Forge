@@ -72,7 +72,7 @@ def browser(world: World, settings: Settings) -> Iterator[TestClient]:
 
 def test_each_example_with_a_real_model(configured: Settings, kb_world: World) -> None:
     """Q5: every example ends with a complete text that has a source, below the maximum announced.
-    All are played before any is judged; whether they are any good, the user says."""
+    The first one that is not complete stops the trial; whether they are any good, the user says."""
     with browser(kb_world, live_settings(configured)) as client:
         outcomes = run_trial(kb_world, client, PLATFORM_CATALOG.require(TRIAL_MODEL))
     if not outcomes:

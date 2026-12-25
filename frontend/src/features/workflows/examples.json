@@ -86,7 +86,7 @@
       {
         "block": "write",
         "name": "Lettre au client",
-        "instructions": "Écris une lettre polie, d'une page au plus, à partir de ces faits seulement. Ne promets rien d'autre."
+        "instructions": "Écris une lettre polie, d'une page au plus, à partir de ces faits seulement. Commence par une salutation, écris des paragraphes sans titre ni liste, et finis par une formule de politesse. Ne promets rien d'autre, et ne parle pas de ce que les documents ne disent pas."
       }
     ]
   },

@@ -32,8 +32,9 @@ def test_trial_is_capped_and_never_paid_twice(
 ) -> None:
     """Q5. Above what was agreed to, nothing is called nor written. Otherwise each example is
     launched once: its file is there before the first call, and the account can spend the maximums
-    still to play, not more. « letter » fails: it is noted, without what the provider says, and not
-    tried again. Then nothing is left to play; without its file, one example is, alone."""
+    still to play, not more. The cheapest goes first. « letter », the second one, fails: this is
+    noted, without what the provider says, and nothing more is launched. A second trial
+    plays the others, not that one. Then nothing is left to play; without its file, one example is, alone."""
     monkeypatch.setattr(limits, "RETRY_PAUSE", timedelta(0))
     world, folder, entry = kb_world, tmp_path / "results", PLATFORM_CATALOG.require(TRIAL_MODEL)
     step_owners = {
@@ -72,9 +73,16 @@ def test_trial_is_capped_and_never_paid_twice(
         run_trial(world, carole, entry, folder, cap_micros=sum(most.values()) - 1)
     assert (asked, folder.exists()) == ([], False)
 
+    cheapest_first = sorted(IDS, key=lambda example: most[example])
     outcomes = run_trial(world, carole, entry, folder)
-    assert [outcome.example for outcome in outcomes] == IDS
+    assert [outcome.example for outcome in outcomes] == cheapest_first[:2] == ["guide", "letter"]
     assert limit() == sum(most.values())
+    assert {path.stem for path in folder.iterdir()} == {"guide", "letter"}
+
+    used = world.spending(world.acme)[world.carole.id]
+    outcomes += run_trial(world, carole, entry, folder)
+    assert [outcome.example for outcome in outcomes] == cheapest_first
+    assert limit() == used + sum(most[example] for example in cheapest_first[2:])
     assert {example for example, _ in asked} == set(IDS)
     assert all(there for _, there in asked)
     assert set(models.calls) == {TRIAL_MODEL}
