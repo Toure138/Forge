@@ -85,7 +85,9 @@ src/
 │                                 blocs : TableBlock, CodeBlock, Formula, BlockActions, ShowAllButton ; à la demande
 │                                 (onDemand) : highlight, katex ; liens : AnswerLink, LinkDialog, safeAddress, invisible ;
 │                                 sources : CitationButton, openedSource, sentence ; copie : AnswerCopy, withoutSources,
-│                                 tableText ; tableSort (spec 026) ; direction (droite à gauche), inProgress
+│                                 tableText ; tableSort (spec 026) ; direction (droite à gauche), inProgress ;
+│                                 spec 027 : answerBlocks (blocs du serveur), chartOf (comparés au tableau), QuotedNames ;
+│                                 charts/, chargé à la demande : Chart (cadre), Bars, Curve, Indicators, scale, signs, parts
 ├── demo/                         page de démonstration (`/demo.html`, en développement seulement) et mesure de vitesse
 │                                 (`node src/demo/runMeasure.mjs`)
 └── test/                         setup.ts (jest-dom, cleanup, requête non simulée = échec), fetch.ts (mockFetch,
