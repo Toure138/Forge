@@ -119,6 +119,7 @@ tests/
 ├── models/                @pytest.mark.models : vrais Docling, OCR et bge-m3 (test_local_models.py), RUN_MODELS=1
 ├── infra/                 @pytest.mark.infra posé test par test : Docker réel (projet compose forge-smoke), RUN_INFRA=1 ;
 │                          les lectures statiques de dev.ps1 n'ont pas de marqueur
-├── live/                  @pytest.mark.live : vrais fournisseurs (test_models_live.py, test_rag_live.py), RUN_LIVE=1
+├── live/                  @pytest.mark.live : vrais fournisseurs (test_models_live.py, test_rag_live.py), RUN_LIVE=1 ;
+│                          spec 019 : essai des exemples de workflows (workflow_trial.py), RUN_EXAMPLES_TRIAL=1 en plus
 └── evaluations/           outil d'évaluation du RAG (spec 005, ADR-0006) : voir « Évaluations du RAG » plus bas
 ```

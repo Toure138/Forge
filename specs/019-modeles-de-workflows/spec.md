@@ -1,7 +1,7 @@
 ---
 id: "019"
 title: Modèles de workflows prêts à copier
-status: review    # draft → planned → ready → in-progress → review → done
+status: done    # draft → planned → ready → in-progress → review → done
 created: 2026-12-24
 owner: utilisateur
 ---
