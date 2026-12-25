@@ -1,6 +1,6 @@
 # Tâches de la spec 026 — Sources plus riches et état des étapes
 
-**État** : prêt à implémenter. 24 tâches en 5 phases. [Spec](spec.md) · [Plan](plan.md)
+**État** : terminée. 28 tâches, dont 4 corrections après la revue. [Spec](spec.md) · [Plan](plan.md)
 
 **Règles communes**
 
@@ -135,7 +135,7 @@
 - [x] **T022** `docs` — Les règles changées.
   - **Fichiers** — `docs/architecture.md` (contrat, `skipped`), `docs/frontend/` et `docs/backend/` (fichiers listés dans le plan), huitième amendement de l'ADR-0002 (déjà ajouté) ; une ligne « remplacé par la 026 » dans les specs 004, 006 et 025.
   - **Dépend de T021.**
-- [ ] **T023** `docs` — Clôture, par l'agent principal.
+- [x] **T023** `docs` — Clôture, par l'agent principal.
   - **Parcours navigateur** — page de démonstration à 360, 820 et 1 440 px, thèmes clair et sombre : nom très long, écran tourné avec un passage ouvert, étapes qui se replient sans saut de page. Le volet est vu sur les cinq écrans, avec un modèle factice.
   - **Vérification** — mise à jour avec `main`, puis `.\scripts\check.ps1` complet et vert, une seule fois. Résultat et écarts au Journal.
   - **Dépend de T022.**
@@ -307,3 +307,9 @@ T005 passe après T004 si un seul agent travaille sur le serveur : `lib/api.ts` 
 - **Test** : trois définitions (`é`, `ḉ`, `x'`) dans `Formula.test.tsx`, vues rouges puis vertes.
 - **Mesuré dans Chrome**, PC chargé par la vérification complète : les définitions refusées prennent 20 ms. Les plus coûteuses encore acceptées font 26 900 à 76 800 éléments, contre 79 700 pour `x+` écrit directement, et 1,0 à 3,6 s contre 2,5 s. Au repos, `x+` prenait environ 1 s.
 - **Limite connue** : une définition utilisée une vingtaine de fois ou plus dans une même formule reste écrite en texte, même honnête (`\def\d{\partial}`, 20 usages, 417 signes).
+
+### T023 — Clôture (2026-12-25)
+
+- **`check.ps1` complet : vert.** Serveur : 5 443 réussis, 55 ignorés. Interface : 79 fichiers, 1 589 tests, lint et types verts.
+- **Un seul lancement, sur deux commits** : il a commencé sur `9803a3d`. La correction T028 (`ac320ae`, trois fichiers de l'interface) est arrivée pendant les tests du serveur, qu'elle ne touche pas ; toute l'étape de l'interface a tourné ensuite sur le code final. Entre les deux commits, aucun fichier du serveur n'a changé.
+- **`main` n'avait pas avancé** depuis sa dernière fusion dans la branche : le code vérifié est celui qui est fusionné.

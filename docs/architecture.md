@@ -508,7 +508,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Partage et gestion des workflows (portées, administrateurs, départ du propriétaire) | D12 | 020 | **fait (020)** |
 | Modèles de workflows prêts à copier | D12 | 019 | **fait (019)** ; qualité des textes avec un vrai modèle non mesurée |
 | Réponses bien affichées : mise en forme, liens, code, tableaux, formules, bouton « Arrêter » | D13 | 025 | **fait (025)** |
-| Sources plus riches, état des étapes, tri des tableaux | D9, D13 | 026 | **en cours (026)** |
+| Sources plus riches, état des étapes, tri des tableaux | D9, D13 | 026 | **fait (026)** : revue approuvée le 2026-12-25 |
 | Graphiques et indicateurs, en blocs typés, faits à partir des nombres retrouvés dans les sources | D13 | 027 | à faire, juste après la 026 |
 | Décrire son besoin et recevoir un workflow prérempli | D12 | 021 | à faire, juste après la 027 |
 | Envoyer un résultat vers Google Docs ou Sheets, avec accord à chaque envoi | D12, D13 | 022 | à faire, juste après la 021 |
