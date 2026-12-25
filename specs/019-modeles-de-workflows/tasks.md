@@ -13,7 +13,7 @@
 
 ## Phase 1 — Les exemples et leurs preuves
 
-- [ ] **T001** `backend` — Les cinq exemples et leur contrôle.
+- [x] **T001** `backend` — Les cinq exemples et leur contrôle.
   - **Tests** — `tests/test_workflow_examples.py::test_each_example_is_valid` (textes de la spec, étapes rendues identiques), `::test_nothing_but_texts_and_settings`, `::test_a_broken_example_is_refused` (étape déplacée, sixième bloc, base ajoutée), `::test_trial_stays_under_the_agreed_cap`.
   - **Fichiers** — `frontend/src/features/workflows/examples.json`, `examples.ts` ; `backend/tests/test_workflow_examples.py` (lit le JSON pour tous les tests du backend).
   - **Garde** — « Faire valider » mis en dernier dans un exemple du vrai fichier.
@@ -28,17 +28,17 @@
 
 ## Phase 2 — L'interface
 
-- [ ] **T003** `[P]` `frontend` — L'éditeur prérempli.
+- [x] **T003** `[P]` `frontend` — L'éditeur prérempli.
   - **Tests** — `WorkflowEditor.test.tsx` : « chaque exemple s'enregistre après le seul choix d'une base » (corps envoyé : exactement les étapes du JSON, modèle `null`) ; « sans base, ou au nombre maximal : refus, exemple intact » ; « non modifié : le retour ne demande rien ; modifié, il demande ».
   - **Fichiers** — `workflowDraft.ts`, `WorkflowEditor.tsx`, `WorkflowFrame.tsx` (libellé du retour).
   - **Garde** — référence de comparaison calculée sur un brouillon vide.
   - **Dépend de T001. FR-5, FR-6, FR-7, FR-8. AC-3, AC-4, AC-5.**
-- [ ] **T004** `[P]` `frontend` — L'écran de choix.
+- [x] **T004** `[P]` `frontend` — L'écran de choix.
   - **Tests** — `WorkflowExamples.test.tsx` : « montre cinq exemples, leurs questions et leurs étapes payantes » (sans montant) ; « aucun bouton ne modifie un exemple » (liste exacte des boutons).
   - **Fichiers** — `WorkflowExamples.tsx`, `StepList.tsx`, `lib/workflows.ts`.
   - **Garde** — « Payant » retiré de Rédiger.
   - **Dépend de T001. En parallèle de T002 et T003. FR-2, FR-13. AC-1, AC-11.**
-- [ ] **T005** `frontend` — De « Créer » à l'éditeur, et retour.
+- [x] **T005** `frontend` — De « Créer » à l'éditeur, et retour.
   - **Tests** — `AgentsPanel.test.tsx` : « un Propriétaire, un Admin et un Membre voient les mêmes exemples » ; « partir de zéro ouvre l'éditeur vide » ; « regarder, choisir et quitter n'envoie rien et ne demande rien ; modifié, il demande » ; « choisir, revenir et rechoisir au clavier ; le titre prend le focus ».
   - **Fichiers** — `WorkflowScreen.tsx`, `AgentsPanel.tsx`.
   - **Attente changée** — « « Créer » propose un agent simple ou un workflow, au clavier » : « Workflow » ouvre « Créer un workflow ».
@@ -77,3 +77,32 @@ T009 vérifie en plus tous les critères.
 
 ## Journal
 
+### T001, partie serveur (2026-12-25)
+
+- **Fait** : `tests/test_workflow_examples.py` lit `examples.json` et compare chaque exemple, entier, aux tableaux de `spec.md`, qu'il lit aussi : nom, but, base conseillée, étapes, questions, réglages. Aucun écart.
+- **Précisions** :
+  - changer un texte demande donc de changer la spec et le JSON ensemble, comme le prévoit T007 ;
+  - maximums avec les prix du catalogue : 2,070 + 2,742 + 1,062 + 0,531 + 1,734 = 8,139 $. Au-delà de 8,14 $, le test est rouge.
+- **Garde vue rouge, puis restaurée** (empreinte identique) : « Faire valider » mis en dernier dans « Comparer des contrats » du vrai fichier.
+
+### T003 (2026-12-25)
+
+- **Fait** : `examples.ts` (type et conversion, prévu en T001) ; l'éditeur s'ouvre rempli, avec sa phrase, le statut « Pas encore enregistré » et « Retour aux exemples » tant que rien n'est enregistré.
+- **Précision** : « Retour aux exemples » vaut aussi en partant de zéro, puisqu'on vient du même écran.
+- **Rouge puis vert** : 7 tests nouveaux rouges avant le code ; `WorkflowEditor.test.tsx`, 34 verts.
+- **Garde** : référence calculée sur un brouillon vide → « non modifié : le retour ne demande rien » rouge. Restaurée, empreinte `44c3a7d5550a`.
+
+### T004 (2026-12-25)
+
+- **Fait** : `WorkflowExamples.tsx`, option `showPaid` de `StepList`, `IS_PAID` dans `lib/workflows.ts`.
+- **Précisions** : le bouton affiche « Utiliser cet exemple » ; le nom, écrit juste au-dessus, complète son nom pour un lecteur d'écran. En entier, il dépasserait la largeur d'un téléphone. Un exemple sans question dit « Aucune question au lancement. »
+- **Rouge puis vert** : 2 tests rouges sur un écran vide, puis verts.
+- **Garde** : « Payant » retiré de Rédiger → « montre cinq exemples… » rouge. Restaurée, empreinte `4229ce3f8a93`. Refaite une fois : la garde de T001 modifiait `examples.json` au même moment.
+
+### T005 (2026-12-25)
+
+- **Fait** : vues `choose` et `create` de `WorkflowScreen` ; « Créer », puis « Workflow » ouvre le choix.
+- **Rouge puis vert** : 6 tests nouveaux et l'attente changée rouges avant le code ; `AgentsPanel.test.tsx`, 50 verts.
+- **Attente changée** : celle prévue par la tâche, aucune autre.
+- **Garde** : retour aux exemples sans question après une modification → « regarder, choisir et quitter… » rouge. Restaurée, empreinte `44c3a7d5550a`.
+- **Pas encore vérifié** : l'aspect dans un navigateur, à 360 et 1440 px (T009).
