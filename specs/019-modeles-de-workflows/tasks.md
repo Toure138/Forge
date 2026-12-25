@@ -148,3 +148,9 @@ Accord de l'utilisateur reçu ce jour pour la nouvelle consigne de « Lettre au 
 - **Consigne** changée dans `spec.md` et `examples.json` ensemble ; tests de T001 et T002 et `WorkflowEditor.test.tsx` rejoués, verts.
 - **Essai** : l'exemple le moins cher part le premier, et le premier résultat incomplet arrête tout. Test vu rouge d'abord (`test_trial_is_capped_and_never_paid_twice`), puis vert.
 - Les résultats du premier essai sont dans `data/workflow-examples/essai-1/`, non versionné.
+
+### T007, deuxième essai (2026-12-25), arrêté au premier exemple
+
+- « Rédiger une fiche pratique » : `model_unavailable`, 109 s, deux appels refusés, 0 $. L'essai s'est arrêté seul ; les quatre autres n'ont pas été lancés.
+- **Cause** : `GoogleAPIError` n'est levée que pour une erreur interne du serveur de Google (HTTP 5xx), et le coût nul confirme un refus complet. Ni la clé, ni le quota, ni la demande ne sont en cause.
+- Dépense comptée depuis le début : 0,077 $. Reprise seulement avec un nouvel accord.
