@@ -30,6 +30,9 @@ person's workflows (`workflow_runs.end_for_departure`), in the same transaction;
 Such an operation takes the lock of the person who LEAVES first, before the Owners' rows: a launch
 or an approval of theirs is either over before, and its run ends here, or comes after, and is
 refused. A refused operation ends nothing.
+
+Spec 020 (FR-17): the same operations take away the workflow shares the person received
+(`workflows.release_person`), before the runs are ended.
 """
 
 from collections.abc import Set
@@ -53,6 +56,7 @@ from app.services import (
     person_runs,
     spending,
     workflow_runs,
+    workflows,
 )
 
 
@@ -138,6 +142,7 @@ async def leave(db: RequestDb, *, settings: Settings, catalog: Catalog, now: dat
         )
     await knowledge_bases.revoke_all_memberships(db, me.user_id, now, settings=settings)
     await configured_agents.release_person(db, me.user_id, reason="left_organization", now=now)
+    await workflows.release_person(db, me.user_id, reason="left_organization", now=now)
     await _delete(db, me.user_id)
     await audit.record(
         db,
@@ -244,6 +249,8 @@ async def change_role(
             await knowledge_bases.revoke_all_memberships(db, user_id, now, settings=settings)
         if "configured_agents:create" not in permissions_for(role):
             await configured_agents.release_person(db, user_id, reason="role_changed", now=now)
+        if loses_workflows:
+            await workflows.release_person(db, user_id, reason="role_changed", now=now)
         m = tables.memberships
         await db.connection.execute(
             update(m)
@@ -356,6 +363,7 @@ async def remove(
         )
     await knowledge_bases.revoke_all_memberships(db, user_id, now, settings=settings)
     await configured_agents.release_person(db, user_id, reason="left_organization", now=now)
+    await workflows.release_person(db, user_id, reason="left_organization", now=now)
     await _delete(db, user_id)
     await audit.record(
         db,

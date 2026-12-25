@@ -16,6 +16,9 @@ from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
 
+# Why a person lost, by a departure, the shares they had received (audit log).
+ReleaseReason = Literal["left_organization", "role_changed"]
+
 
 def person_not_eligible(target: Literal["agent", "workflow"]) -> ApiError:
     """Same answer for an unknown person, one of another organization, and a member whose role does

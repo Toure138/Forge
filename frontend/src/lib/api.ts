@@ -2333,8 +2333,8 @@ export function streamConfiguredAgent(
 
 // --- Workflows (spec 018, in the active organization: `workflows:use`) -----------------------
 //
-// Mine only: the workflow or the run of anyone else, or one that does not exist, is 404
-// `not_found`. A launch and an approval are refused by a JSON error thrown as `ApiError` before
+// A workflow nobody shared with me, the run of anyone else, or one that does not exist, is 404
+// `not_found`. Reading, changing or sharing a workflow I only received is 403 `permission_denied`. A launch and an approval are refused by a JSON error thrown as `ApiError` before
 // the stream opens; after it, by an `error` event.
 
 /** The name under which `listUsableModels` gives the models of a workflow (known price only). */
@@ -2373,6 +2373,40 @@ export function updateWorkflow(
 /** Its runs that wait end with it, and the rest of their budget is given back. */
 export function deleteWorkflow(orgId: string, workflowId: string): Promise<void> {
   return requestVoid(workflowPath(workflowId), { method: 'DELETE', orgId })
+}
+
+/**
+ * Shares a workflow of mine with the whole organization (its Guests aside), or no longer. The
+ * shares by name stay. Shared or not, it gives no right on its bases.
+ */
+export function setWorkflowSharing(
+  orgId: string,
+  workflowId: string,
+  sharedWithOrganization: boolean,
+): Promise<void> {
+  const body: WorkflowSharingUpdate = { shared_with_organization: sharedWithOrganization }
+  return requestVoid(`${workflowPath(workflowId)}/sharing`, { method: 'PUT', orgId, body })
+}
+
+/**
+ * Shares a workflow of mine by address. 422 `person_not_eligible`, the same for a Guest, a person
+ * of another organization and one nobody knows; 409 `workflow_already_shared`, me included.
+ */
+export function shareWorkflow(
+  orgId: string,
+  workflowId: string,
+  email: string,
+): Promise<ConfiguredAgentShare> {
+  const body: ConfiguredAgentShareAdd = { email }
+  return requestJson(`${workflowPath(workflowId)}/shares`, { method: 'POST', orgId, body })
+}
+
+/** Takes a share by name back; 404 `share_not_found`. */
+export function unshareWorkflow(orgId: string, workflowId: string, userId: string): Promise<void> {
+  return requestVoid(`${workflowPath(workflowId)}/shares/${id(userId)}`, {
+    method: 'DELETE',
+    orgId,
+  })
 }
 
 /**

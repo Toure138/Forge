@@ -95,7 +95,7 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
 
 ## Phase 3 — Partager et lancer
 
-- [ ] **T010** `backend` — Partager, retirer un partage, partager avec l'organisation.
+- [x] **T010** `backend` — Partager, retirer un partage, partager avec l'organisation.
   - **Tests** — `partage::test_ineligible_people_get_one_answer` (Gina, inconnue, Dave : réponses identiques, rien n'est créé) ; `partage::test_shares_come_and_go` (déjà partagé, déjà retiré, partages nommés gardés sous un partage avec l'organisation, partages reçus retirés par un départ avec leur entrée) ; `lib/api.test.ts`.
   - **Fichiers** — `services/workflows.py` (partages, `release_person` pour les partages reçus : R4), `services/memberships.py`, `routes/workflows.py` (trois routes), `api.ts` (trois appels).
   - **Inventaires** — `ROUTES_ADDED_BY_020`, `UNSAFE_ROUTES_REVIEWED`, `test_cross_org_ids.py`, matrice.
@@ -304,3 +304,16 @@ Notes d'implémentation, attentes changées, gardes vues rouges, avec la date.
 ### Fin de la phase 2 (2026-12-25)
 
 - **`check.ps1` complet** : un seul échec, `test_model_schemas.py::test_audit_literals_include_knowledge_base_actions`, une liste de contrôle qui ne connaissait pas les cinq actions ajoutées en T006. Tout le reste était vert : 2 625 (et 54 sautés), 825 et 1 635 passés, frontend 940. Liste complétée, fichier relancé et vert ; aucun code du produit n'a changé depuis, donc la suite entière n'a pas été relancée.
+
+### T010 (2026-12-25)
+
+- **Fait** : trois routes, `PUT /workflows/{id}/sharing`, `POST /workflows/{id}/shares` et `DELETE /workflows/{id}/shares/{user_id}`, derrière `workflow:manage`. Un départ, un retrait ou un passage à Invité supprime les partages reçus, avec une entrée chacun. `api.ts` a ses trois appels.
+- **Précisions** :
+  - partager avec le propriétaire lui-même répond « déjà partagé », comme pour un agent. Choisir la portée déjà en place réussit et n'écrit rien ;
+  - la personne désignée est verrouillée avant le workflow : son départ attend, puis retire le partage ;
+  - `ReleaseReason` passe dans `services/people.py`, commun aux agents et aux workflows ;
+  - la matrice des permissions gagne la ligne « Partager un de ses workflows » (trois actions).
+- **Tests en plus de la liste** : `test_departure_takes_received_shares_away` et `test_share_during_departure`, pour les partages reçus et le verrou. `test_workflows_of_another_org_look_nonexistent` porte l'inventaire de `test_cross_org_ids.py`.
+- **Attentes changées** : `test_guest_is_refused_and_logged` compte dix refus au lieu de sept ; la matrice compte 26 lignes et 220 cas.
+- **Gardes vues rouges, puis restaurées** : message différent pour un Invité ; Invité accepté ; adhésion non verrouillée ; adresse au journal d'audit ; partages nommés effacés par la portée ; entrée écrite sans changement ; partages reçus gardés au départ ; droit non relu avant de retirer.
+- **Limite** : une personne à qui l'on retire le workflow perd l'accès au workflow, mais **ses exécutions en cours ou en attente ne sont pas encore terminées**. Cela vient en T012, qui doit aussi couvrir le retrait du partage avec l'organisation. D'ici là, personne ne peut lancer un workflow reçu (T011).

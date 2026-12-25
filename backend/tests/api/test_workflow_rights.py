@@ -21,7 +21,7 @@ from app.agents.workflow import graph as workflow_graph
 from app.agents.workflow import prompts
 from app.agents.workflow.context import Found
 from app.agents.workflow.search import find
-from app.core.authz import OrgContext, Role, permissions_for
+from app.core.authz import OrgContext, Role, WorkflowContext, permissions_for
 from app.schemas.workflows import ApprovalRequest, WorkflowInput
 from app.services import workflow_runs, workflows
 from tests.agents.bench import sent as told_to_model
@@ -144,8 +144,11 @@ async def test_every_query_names_the_person(desk: Desk) -> None:
             ctx = context(person, organization_id)
             db.user_id, db.organization_id = person.id, organization_id
             assert await workflows.list_mine(db, ctx) == []
+            held = WorkflowContext(ctx, workflow.id, True, frozenset({"workflow:manage"}))
             for attempt in (
                 workflows.authorize(db, ctx, workflow.id, "workflow:manage", now=world.now),
+                workflows.set_sharing(db, held, with_organization=True, now=world.now),
+                workflows.unshare(db, held, user_id=world.eve.id, now=world.now),
                 workflows.get(db, ctx, workflow.id),
                 workflows.change(db, ctx, workflow.id, new, **checks),
                 workflows.to_launch(db, workflow.id),

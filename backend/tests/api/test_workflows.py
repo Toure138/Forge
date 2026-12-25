@@ -112,7 +112,7 @@ def test_the_three_examples_are_created_and_private(kb_world: World) -> None:
 
 
 def test_guest_is_refused_and_logged(kb_world: World) -> None:
-    """AC-1 (FR-1): Dave, a Guest, can neither list, see, create, change, delete nor launch a
+    """AC-1 (FR-1): Dave, a Guest, can neither list, see, create, change, delete, share nor launch a
     workflow, even on a base he reads; each refusal is logged."""
     world = kb_world
     world.add_kb_member(world.contrats, world.dave, "reader")
@@ -125,13 +125,16 @@ def test_guest_is_refused_and_logged(kb_world: World) -> None:
         dave.get(path),
         dave.put(path, json=sent),
         dave.delete(path),
+        dave.put(f"{path}/sharing", json={"shared_with_organization": True}),
+        dave.post(f"{path}/shares", json={"email": world.eve.email}),
+        dave.delete(f"{path}/shares/{world.eve.id}"),
         dave.get(f"{path}/launch"),
         dave.post(f"{path}/runs", json=LAUNCH),
     ]
-    assert [(r.status_code, r.json()) for r in responses] == [(403, PERMISSION_DENIED)] * 7
+    assert [(r.status_code, r.json()) for r in responses] == [(403, PERMISSION_DENIED)] * 10
     assert names_of(world, world.dave) == []
     refused = (world.dave.id, "permission.denied", "denied", "organization", str(world.acme))
-    assert entries(world) == [(*refused, {"permission": "workflows:use"})] * 7
+    assert entries(world) == [(*refused, {"permission": "workflows:use"})] * 10
 
 
 TOOL = {"block": "tool", "name": "Envoyer un message", "instructions": "Envoyez."}

@@ -16,7 +16,7 @@ takes the membership `FOR UPDATE` before it touches the agents (`release_person`
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Final, Literal
+from typing import Final
 from uuid import UUID, uuid4
 
 from sqlalchemy import ColumnElement, and_, delete, exists, insert, or_, select, update
@@ -54,8 +54,6 @@ from app.schemas.configured_agents import (
 from app.schemas.invitations import UserRef
 from app.services import audit, knowledge_bases, model_gateway, people
 
-# Why a person lost the shares they had received, in the audit log.
-ReleaseReason = Literal["left_organization", "role_changed"]
 # Why a share by name ended without being taken back by the owner (`agent.unshared`).
 BECAME_OWNER: Final = "became_owner"
 
@@ -689,7 +687,7 @@ async def delete_agent(db: RequestDb, ctx: AgentContext, *, now: datetime) -> No
 
 
 async def release_person(
-    db: RequestDb, user_id: UUID, *, reason: ReleaseReason, now: datetime
+    db: RequestDb, user_id: UUID, *, reason: people.ReleaseReason, now: datetime
 ) -> None:
     """FR-19: take away the shares `user_id` received in the active organization and leave the
     agents they own « ownerless », in the caller's transaction, BEFORE their organization

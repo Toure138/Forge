@@ -101,7 +101,9 @@ import {
   setCsrfToken,
   setMemberSpendingLimit,
   setOnUnauthenticated,
+  setWorkflowSharing,
   shareConfiguredAgent,
+  shareWorkflow,
   startDriveAuthorization,
   stopAnalysis,
   stopWorkflowRun,
@@ -110,6 +112,7 @@ import {
   syncDriveMount,
   takeOverDriveMount,
   unshareConfiguredAgent,
+  unshareWorkflow,
   updateConfiguredAgent,
   updateOrganizationModels,
   updateSpendingLimits,
@@ -1380,12 +1383,16 @@ describe('api client: workflows (spec 018)', () => {
       owner_name: null,
       scope: null,
     }
+    const share: ConfiguredAgentShare = { user_id: USER, name: 'Eve', email: 'eve@acme.test' }
     const spy = mockFetch({
       'GET /api/workflows': json([WORKFLOW, received]),
       'POST /api/workflows': json(WORKFLOW_DETAIL, 201),
       [`GET ${workflow}`]: json(WORKFLOW_DETAIL),
       [`PUT ${workflow}`]: json(WORKFLOW_DETAIL),
       [`DELETE ${workflow}`]: noContent(),
+      [`PUT ${workflow}/sharing`]: noContent(),
+      [`POST ${workflow}/shares`]: json(share, 201),
+      [`DELETE ${workflow}/shares/${USER}`]: noContent(),
       [`GET ${workflow}/launch`]: json(LAUNCH_PREVIEW),
       [`POST ${workflow}/runs`]: sse(
         STARTED + ev('step', { step_index: 1, block: 'search' }) + ev('approval', WAITING) + DONE,
@@ -1408,6 +1415,9 @@ describe('api client: workflows (spec 018)', () => {
     expect(await getWorkflow(ORG, WORKFLOW.id)).toEqual(WORKFLOW_DETAIL)
     expect(await updateWorkflow(ORG, WORKFLOW.id, INPUT)).toEqual(WORKFLOW_DETAIL)
     await deleteWorkflow(ORG, WORKFLOW.id)
+    await setWorkflowSharing(ORG, WORKFLOW.id, true)
+    expect(await shareWorkflow(ORG, WORKFLOW.id, share.email)).toEqual(share)
+    await unshareWorkflow(ORG, WORKFLOW.id, USER)
     expect(await previewLaunch(ORG, WORKFLOW.id)).toEqual(LAUNCH_PREVIEW)
     await previewLaunch(ORG, WORKFLOW.id, model.id)
     expect(await collect(launchWorkflow(ORG, WORKFLOW.id, LAUNCH))).toEqual([
@@ -1431,6 +1441,9 @@ describe('api client: workflows (spec 018)', () => {
       ['POST /api/workflows', INPUT],
       [`PUT ${workflow}`, INPUT],
       [`DELETE ${workflow}`, undefined],
+      [`PUT ${workflow}/sharing`, { shared_with_organization: true }],
+      [`POST ${workflow}/shares`, { email: share.email }],
+      [`DELETE ${workflow}/shares/${USER}`, undefined],
       [`POST ${workflow}/runs`, LAUNCH],
       [`POST ${run}/approve`, approval],
       [`POST ${run}/refuse`, undefined],

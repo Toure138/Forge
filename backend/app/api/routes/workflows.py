@@ -5,12 +5,15 @@ POST   /workflows                -> create one, private
 GET    /workflows/{workflow_id}  -> the whole workflow
 PUT    /workflows/{workflow_id}  -> replace it
 DELETE /workflows/{workflow_id}  -> delete it, with its runs
+PUT    /workflows/{workflow_id}/sharing  -> share it with the whole organization, or no longer
+POST   /workflows/{workflow_id}/shares   -> share it by address
+DELETE /workflows/{workflow_id}/shares/{user_id}  -> take that share back
 GET    /workflows/{workflow_id}/launch?model_id=…  -> what a launch would do, and cost at most
 POST   /workflows/{workflow_id}/runs   -> launch it: Server-Sent Events (`api/workflow_streams.py`)
 
-Every route requires `workflows:use` (never a Guest). Reading and changing a workflow go through
-`require_workflow` (spec 020): refused with 403 to whoever may launch it. The deletion and the
-launch only ever reach the workflows of the person who asks. For anyone a workflow is not shared
+Every route requires `workflows:use` (never a Guest). Reading, changing and sharing a workflow go
+through `require_workflow` (spec 020): refused with 403 to whoever may launch it. The deletion and
+the launch only ever reach the workflows of the person who asks. For anyone a workflow is not shared
 with, administrators included, it answers 404 `not_found`, like one that does not exist (FR-6).
 
 The launch checks, in this order: the permission, the workflow, its bases, the model, what the
@@ -37,6 +40,7 @@ from app.core.clock import Clock
 from app.core.errors import ApiError
 from app.db.context import RequestDb, RequestDbDep
 from app.schemas.audit import AuditDetailValue
+from app.schemas.configured_agents import ConfiguredAgentShare, ConfiguredAgentShareAdd
 from app.schemas.models import ModelId
 from app.schemas.workflows import (
     AskStep,
@@ -45,6 +49,7 @@ from app.schemas.workflows import (
     ReadableKnowledgeBase,
     WorkflowDetail,
     WorkflowInput,
+    WorkflowSharingUpdate,
     WorkflowSummary,
 )
 from app.services import knowledge_bases, spending, workflow_runs, workflows
@@ -107,6 +112,49 @@ async def delete_workflow(
     workflow_id: UUID, ctx: WorkflowsUser, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
 ) -> Response:
     await workflows.delete_workflow(db, workflow_id, catalog=catalog, now=clock.now())
+    return Response(status_code=204)
+
+
+# --- sharing (spec 020, FR-1 to FR-3) ---
+
+
+@router.put(
+    "/{workflow_id}/sharing",
+    name="set_workflow_sharing",
+    status_code=204,
+    response_class=Response,
+)
+async def set_workflow_sharing(
+    body: WorkflowSharingUpdate, ctx: ManagedWorkflow, db: RequestDbDep, clock: ClockDep
+) -> Response:
+    await workflows.set_sharing(
+        db, ctx, with_organization=body.shared_with_organization, now=clock.now()
+    )
+    return Response(status_code=204)
+
+
+@router.post(
+    "/{workflow_id}/shares",
+    name="share_workflow",
+    response_model=ConfiguredAgentShare,
+    status_code=201,
+)
+async def share_workflow(
+    body: ConfiguredAgentShareAdd, ctx: ManagedWorkflow, db: RequestDbDep, clock: ClockDep
+) -> ConfiguredAgentShare:
+    return await workflows.share(db, ctx, email=body.email, now=clock.now())
+
+
+@router.delete(
+    "/{workflow_id}/shares/{user_id}",
+    name="unshare_workflow",
+    status_code=204,
+    response_class=Response,
+)
+async def unshare_workflow(
+    user_id: UUID, ctx: ManagedWorkflow, db: RequestDbDep, clock: ClockDep
+) -> Response:
+    await workflows.unshare(db, ctx, user_id=user_id, now=clock.now())
     return Response(status_code=204)
 
 

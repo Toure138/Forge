@@ -8,11 +8,12 @@ write name the owner too. A person the workflow is not shared with, administrato
 added must be readable, and one that is out of reach since then is shown without its name.
 
 No name, instruction nor question goes to a log: the audit entries hold the names of the fields
-and two numbers. Every change starts with the lock of the person (`person_runs.lock`), which also
-serializes their launches.
+and two numbers, or who gets or loses a share, by their identifier. Every change of its content
+starts with the lock of the person (`person_runs.lock`), which also serializes their launches;
+sharing it starts with the membership of the person named, if any. The workflow comes after.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final
@@ -30,8 +31,10 @@ from sqlalchemy import (
     select,
     update,
 )
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
+from app.auth.users import normalize_email
 from app.core.authz import (
     KnowledgeBaseRole,
     OrgContext,
@@ -63,7 +66,14 @@ from app.schemas.workflows import (
     WorkflowSummary,
     broken_rule,
 )
-from app.services import audit, knowledge_bases, model_gateway, person_runs, workflow_runs
+from app.services import (
+    audit,
+    knowledge_bases,
+    model_gateway,
+    people,
+    person_runs,
+    workflow_runs,
+)
 
 MAX_WORKFLOWS: Final = 50  # per person and organization
 
@@ -376,6 +386,17 @@ async def _record(
     """FR-35: the names of the fields that changed, and the size of the workflow."""
     details: dict[str, AuditDetailValue] = {"fields": ",".join(sorted(fields))} if fields else {}
     details |= {"step_count": step_count, "knowledge_base_count": knowledge_base_count}
+    await _record_details(db, action, workflow_id, details, now=now)
+
+
+async def _record_details(
+    db: RequestDb,
+    action: AuditAction,
+    workflow_id: UUID,
+    details: Mapping[str, AuditDetailValue],
+    *,
+    now: datetime,
+) -> None:
     await audit.record(
         db,
         action=action,
@@ -592,3 +613,128 @@ async def delete_workflow(
         knowledge_base_count=len(plugged),
         now=now,
     )
+
+
+# --- sharing (spec 020, FR-1 to FR-3) ---
+
+
+def workflow_already_shared() -> ApiError:
+    return ApiError(
+        409, "workflow_already_shared", "This workflow is already shared with this person."
+    )
+
+
+def share_not_found() -> ApiError:
+    """Same answer for anyone the workflow is not shared with by name, known or not."""
+    return ApiError(404, "share_not_found", "Share not found.")
+
+
+async def set_sharing(
+    db: RequestDb, ctx: WorkflowContext, *, with_organization: bool, now: datetime
+) -> None:
+    """FR-1: share the workflow with the whole organization, but for its Guests, or no longer. The
+    shares by name stay. Nothing is written when it is so already."""
+    await authorize(db, ctx.org, ctx.workflow_id, "workflow:manage", now=now, lock=True)
+    changed = (
+        update(_workflows)
+        .where(_workflows.c.organization_id == ctx.org.organization_id)
+        .where(_workflows.c.owner_user_id == ctx.org.principal.user_id)
+        .where(_workflows.c.id == ctx.workflow_id)
+        .where(_workflows.c.shared_with_organization != with_organization)
+        .values(shared_with_organization=with_organization, updated_at=now)
+        .returning(_workflows.c.id)
+    )
+    if (await db.connection.execute(changed)).one_or_none() is None:
+        return
+    action: AuditAction = "workflow.shared" if with_organization else "workflow.unshared"
+    await _record_details(db, action, ctx.workflow_id, {"scope": "organization"}, now=now)
+
+
+async def share(
+    db: RequestDb, ctx: WorkflowContext, *, email: str, now: datetime
+) -> ConfiguredAgentShare:
+    """FR-1, FR-2: share the workflow by name with the member of the organization who has this
+    address: 422 `person_not_eligible` for anyone else, a Guest included; 409
+    `workflow_already_shared` for its owner and for whoever already has it. It gives no right on
+    its bases (FR-3). The person is locked before the workflow: their departure waits, then takes
+    the share away."""
+    organization_id = ctx.org.organization_id
+    person = await people.lock_eligible(
+        db,
+        organization_id,
+        tables.users.c.email_normalized == normalize_email(email),
+        "workflows:use",
+    )
+    if person is None:
+        raise people.person_not_eligible("workflow")
+    await authorize(db, ctx.org, ctx.workflow_id, "workflow:manage", now=now, lock=True)
+    if person.user_id == ctx.org.principal.user_id:  # the owner: only they manage it
+        raise workflow_already_shared()
+    created = (
+        pg_insert(_shares)
+        .values(
+            organization_id=organization_id,
+            workflow_id=ctx.workflow_id,
+            user_id=person.user_id,
+            created_at=now,
+        )
+        .on_conflict_do_nothing(index_elements=[_shares.c.workflow_id, _shares.c.user_id])
+        .returning(_shares.c.user_id)
+    )
+    if (await db.connection.execute(created)).one_or_none() is None:
+        raise workflow_already_shared()
+    details = {"scope": "person", "user_id": str(person.user_id)}
+    await _record_details(db, "workflow.shared", ctx.workflow_id, details, now=now)
+    return ConfiguredAgentShare(user_id=person.user_id, name=person.name, email=person.email)
+
+
+async def unshare(db: RequestDb, ctx: WorkflowContext, *, user_id: UUID, now: datetime) -> None:
+    """Take the share by name back: 404 `share_not_found` if there is none. The person may still
+    have the workflow with the whole organization."""
+    await authorize(db, ctx.org, ctx.workflow_id, "workflow:manage", now=now, lock=True)
+    deleted = (
+        delete(_shares)
+        .where(_shares.c.organization_id == ctx.org.organization_id)
+        .where(_shares.c.workflow_id == ctx.workflow_id)
+        .where(_shares.c.user_id == user_id)
+        .returning(_shares.c.user_id)
+    )
+    if (await db.connection.execute(deleted)).one_or_none() is None:
+        raise share_not_found()
+    details = {"scope": "person", "user_id": str(user_id)}
+    await _record_details(db, "workflow.unshared", ctx.workflow_id, details, now=now)
+
+
+async def release_person(
+    db: RequestDb, user_id: UUID, *, reason: people.ReleaseReason, now: datetime
+) -> None:
+    """FR-17: take away the shares `user_id` received in the active organization, one
+    `workflow.unshared` each, in the caller's transaction, BEFORE their organization membership is
+    deleted (the foreign key to it has no cascade). The workflows are locked by id: two departures
+    never wait for each other in a circle. Those the person owns are not touched."""
+    organization_id = db.organization_id
+    if organization_id is None:
+        raise RuntimeError("releasing a person needs the active organization (set_organization)")
+    received = (
+        select(_shares.c.workflow_id)
+        .where(_shares.c.organization_id == organization_id)
+        .where(_shares.c.user_id == user_id)
+    )
+    await db.connection.execute(
+        select(_workflows.c.id)
+        .where(_workflows.c.organization_id == organization_id)
+        .where(_workflows.c.id.in_(received))
+        .order_by(_workflows.c.id)
+        .with_for_update()
+    )
+    lost = (
+        await db.connection.execute(
+            delete(_shares)
+            .where(_shares.c.organization_id == organization_id)
+            .where(_shares.c.user_id == user_id)
+            .returning(_shares.c.workflow_id)
+        )
+    ).scalars()
+    details = {"scope": "person", "user_id": str(user_id), "reason": reason}
+    for workflow_id in sorted(lost):
+        await _record_details(db, "workflow.unshared", workflow_id, details, now=now)
