@@ -1,13 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type {
-  ActiveOrganization,
-  ConfiguredAgentAdminItem,
-  ConfiguredAgentKind,
-  ConfiguredAgentScope,
-} from '../../lib/api'
+import type { ActiveOrganization, ConfiguredAgentScope } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { formatDate } from '../../lib/format'
 import { canOwnAgent } from '../../lib/roles'
+import { RUNS_MAY_STOP } from '../../lib/workflows'
 import {
   AgentRow,
   type CatalogueView,
@@ -16,14 +12,18 @@ import {
   ListFailure,
   ListLoading,
   NothingFound,
+  PartFailure,
   SheetFrame,
 } from './Catalogue'
 import { ConfirmBox } from './ConfirmBox'
-import { matches } from './search'
+import { byName, matches } from './search'
 import { BUTTON, DANGER_BUTTON, FIELD } from './styles'
-import { type MembersState, useAdminAgents } from './useAdminAgents'
+import { type AdminItem, type AdminView, type MembersState, useAdminAgents } from './useAdminAgents'
 
-const KIND_LABELS: Readonly<Record<ConfiguredAgentKind, string>> = { rag: 'Agent sur documents' }
+const KIND_LABELS: Readonly<Record<AdminItem['kind'], string>> = {
+  rag: 'Agent sur documents',
+  workflow: 'Workflow',
+}
 
 const SCOPE_LABELS: Readonly<Record<ConfiguredAgentScope, string>> = {
   private: 'Personne',
@@ -37,18 +37,20 @@ interface Props {
   organization: ActiveOrganization
   currentUserId: string
   view: CatalogueView
-  /** My own agents may have changed. */
-  onChanged: () => void
+  /** My own agents, or my own workflows, may have changed. */
+  onChanged: (view: AdminView) => void
 }
 
 /**
- * Every agent of the organization (`configured_agents:administer`, FR-16): its name, type, owner,
- * scope and date, never its description, instructions nor bases; to delete it, or to give it
- * another owner. An administrator cannot question an agent from here.
+ * Every agent of the organization (`configured_agents:administer`, FR-16) and every workflow
+ * (`workflows:administer`, spec 020, FR-14), in one list: the name, type, owner, scope and date,
+ * never a description, instructions, steps, bases nor runs; to delete one, or to give it another
+ * owner. An administrator can neither question an agent nor launch a workflow from here.
  */
 export function AdminAgentsPanel({ organization, currentUserId, view, onChanged }: Props) {
-  const admin = useAdminAgents(organization.id, onChanged)
-  const { state, notice } = admin
+  const withWorkflows = organization.permissions.includes('workflows:administer')
+  const admin = useAdminAgents(organization.id, withWorkflows, onChanged)
+  const { agents, workflows, notice, retry } = admin
   const noticeRef = useRef<HTMLParagraphElement>(null)
   // What was used is gone (an agent deleted, a question closed): the focus goes to its outcome,
   // once the sheet that covers it on a phone is closed.
@@ -57,11 +59,22 @@ export function AdminAgentsPanel({ organization, currentUserId, view, onChanged 
     if (notice !== null) noticeRef.current?.focus()
   }, [notice, sheetOpen])
 
-  if (state.status === 'loading') return <ListLoading />
-  if (state.status === 'error') {
-    return <ListFailure code={state.code} onRetry={() => void admin.retry()} />
+  if (agents.status === 'loading' || workflows.status === 'loading') return <ListLoading />
+  if (agents.status === 'error' && (workflows.status === 'error' || !withWorkflows)) {
+    const retryAll = () => {
+      retry('agents')
+      if (withWorkflows) retry('workflows')
+    }
+    return <ListFailure code={agents.code} onRetry={retryAll} />
   }
-  const found = state.items.filter((item) => matches(view.query, item.name))
+  const partial = agents.status === 'error' || workflows.status === 'error'
+  const items = agents.status === 'ready' ? [...agents.items] : []
+  // The agents as the server orders them, by name; the workflows find their place among them.
+  if (workflows.status === 'ready' && workflows.items.length > 0) {
+    items.push(...workflows.items)
+    items.sort((a, b) => byName(a.name, b.name))
+  }
+  const found = items.filter((item) => matches(view.query, item.name))
   const shown = found.find((item) => item.id === view.selected) ?? found.at(0)
 
   return (
@@ -73,15 +86,30 @@ export function AdminAgentsPanel({ organization, currentUserId, view, onChanged 
         className="mx-3.5 mt-3 mb-1 text-sm wrap-anywhere text-muted"
       >
         {notice ??
-          "Tous les agents de l'organisation, sans leurs instructions ni leurs conversations."}
+          (withWorkflows
+            ? "Tous les agents et workflows de l'organisation, sans leurs consignes, leurs conversations ni leurs exécutions."
+            : "Tous les agents de l'organisation, sans leurs instructions ni leurs conversations.")}
       </p>
+      {agents.status === 'error' && (
+        <PartFailure what="Les agents" code={agents.code} onRetry={() => retry('agents')} />
+      )}
+      {workflows.status === 'error' && (
+        <PartFailure
+          what="Les workflows"
+          code={workflows.code}
+          onRetry={() => retry('workflows')}
+        />
+      )}
       {shown === undefined ? (
-        state.items.length > 0 ? (
+        items.length > 0 ? (
           <NothingFound />
         ) : (
-          <ListEmpty title="Aucun agent dans l'organisation">
-            Les agents créés par ses membres apparaîtront ici.
-          </ListEmpty>
+          !partial && (
+            <ListEmpty title="Aucun agent dans l'organisation">
+              Les agents {withWorkflows && 'et les workflows '}créés par ses membres apparaîtront
+              ici.
+            </ListEmpty>
+          )
         )
       ) : (
         <ul>
@@ -89,6 +117,7 @@ export function AdminAgentsPanel({ organization, currentUserId, view, onChanged 
             <AgentRow
               key={item.id}
               name={item.name}
+              tag={item.kind === 'workflow' ? KIND_LABELS.workflow : undefined}
               detail={item.owner?.name ?? NO_OWNER}
               side={formatDate(item.created_at)}
               warn={item.owner === null ? 'detail' : undefined}
@@ -101,7 +130,10 @@ export function AdminAgentsPanel({ organization, currentUserId, view, onChanged 
           ))}
         </ul>
       )}
-      <SheetFrame view={view}>
+      <SheetFrame
+        view={view}
+        label={shown?.kind === 'workflow' ? 'Fiche du workflow' : undefined}
+      >
         {shown !== undefined && (
           <AdminSheet
             key={shown.id}
@@ -124,7 +156,7 @@ export function AdminAgentsPanel({ organization, currentUserId, view, onChanged 
 }
 
 interface SheetProps {
-  item: ConfiguredAgentAdminItem
+  item: AdminItem
   currentUserId: string
   members: MembersState
   busy: boolean
@@ -136,6 +168,7 @@ interface SheetProps {
 function AdminSheet(props: SheetProps) {
   const { item, busy, error, onRemove } = props
   const [deleting, setDeleting] = useState(false)
+  const isWorkflow = item.kind === 'workflow'
 
   return (
     <div className="space-y-6">
@@ -155,7 +188,7 @@ function AdminSheet(props: SheetProps) {
       <div className="space-y-5.5 border-t border-line pt-5.5">
         {error !== null && (
           <p role="alert" className="text-danger">
-            {messageFor(error)}
+            {messageFor(error, isWorkflow ? { purpose: 'workflow' } : {})}
           </p>
         )}
         <Designation {...props} />
@@ -165,7 +198,7 @@ function AdminSheet(props: SheetProps) {
           onClick={() => setDeleting(true)}
           className={DANGER_BUTTON}
         >
-          Supprimer l'agent
+          {isWorkflow ? 'Supprimer le workflow' : "Supprimer l'agent"}
         </button>
         {deleting && (
           <ConfirmBox
@@ -176,7 +209,10 @@ function AdminSheet(props: SheetProps) {
             onConfirm={() => void onRemove().then(() => setDeleting(false))}
             onCancel={() => setDeleting(false)}
           >
-            Plus personne ne pourra continuer ses conversations. C'est définitif.
+            {isWorkflow
+              ? RUNS_MAY_STOP
+              : 'Plus personne ne pourra continuer ses conversations.'}{' '}
+            C'est définitif.
           </ConfirmBox>
         )}
       </div>
@@ -185,8 +221,8 @@ function AdminSheet(props: SheetProps) {
 }
 
 /**
- * The choice of another owner among the members who may own an agent (never a Guest), with their
- * address: two of them may have the same name.
+ * The choice of another owner among the members who may own an agent or a workflow (never a
+ * Guest), with their address: two of them may have the same name.
  */
 function Designation({ item, currentUserId, members, busy, onDesignate }: SheetProps) {
   const [userId, setUserId] = useState('')
@@ -208,6 +244,7 @@ function Designation({ item, currentUserId, members, busy, onDesignate }: SheetP
   )
   const chosen = eligible.find((m) => m.user_id === userId)
   const isMe = chosen?.user_id === currentUserId
+  const isWorkflow = item.kind === 'workflow'
 
   return (
     <div className="space-y-4">
@@ -260,9 +297,10 @@ function Designation({ item, currentUserId, members, busy, onDesignate }: SheetP
           onCancel={() => setAsking(false)}
         >
           {isMe &&
-            "Vous pourrez lire ses instructions. Cette désignation sera inscrite au journal d'audit. "}
+            `Vous pourrez lire ses ${isWorkflow ? 'consignes' : 'instructions'}. Cette désignation sera inscrite au journal d'audit. `}
+          {isWorkflow && `${RUNS_MAY_STOP} `}
           {item.owner !== null &&
-            "L'ancien propriétaire perd l'accès, sauf si l'agent est partagé avec lui."}
+            `L'ancien propriétaire perd l'accès, sauf si ${isWorkflow ? 'le workflow' : "l'agent"} est partagé avec lui.`}
         </ConfirmBox>
       )}
     </div>

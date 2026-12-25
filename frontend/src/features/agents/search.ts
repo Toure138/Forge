@@ -1,3 +1,6 @@
+/** The order of a list by name. */
+export const byName = new Intl.Collator('fr').compare
+
 function plain(text: string): string {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 }

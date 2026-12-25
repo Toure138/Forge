@@ -170,13 +170,13 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
   - **Fichiers** — `AgentsPanel.tsx`, `WorkflowRow.tsx`, `WorkflowLaunch.tsx`, `WorkflowRun.tsx`, `useWorkflowRun.ts`, `ApprovalStep.tsx`, `lib/errors.ts`.
   - **Garde** — « Modifier » montré à une personne qui a reçu ; raison du retrait affichée.
   - **Dépend de T018, T019. FR-5, FR-7, FR-8, FR-10, FR-12, FR-14, FR-17. AC-3, AC-5, AC-9, AC-11.**
-- [ ] **T021** `[P]` `frontend` — Gestion.
+- [x] **T021** `[P]` `frontend` — Gestion.
   - **Tests** — `AdminAgentsPanel.test.tsx` : agents et workflows dans une liste, avec leur type ; désigner, se désigner (avertissement), supprimer ; panne d'une vue sans cacher l'autre ; clavier.
   - **Fichiers** — `AdminAgentsPanel.tsx`, `useAdminAgents.ts`.
   - **Attente changée** — liste des requêtes.
   - **Garde** — suppression envoyée à la route des agents.
   - **Dépend de T015. En parallèle de T019, T020 et T022. FR-9, FR-14, FR-15. AC-14.**
-- [ ] **T022** `[P]` `frontend` — Journal d'audit.
+- [x] **T022** `[P]` `frontend` — Journal d'audit.
   - **Tests** — `auditFormat.test.ts`, `AuditLogPanel.test.tsx` : portée, personne, raison, ancien et nouveau propriétaire, suppression par un administrateur, exécution terminée sans auteur ; tout autre détail caché ; `run_id` des anciennes suppressions toujours affiché.
   - **Fichiers** — `features/audit/auditFormat.ts`.
   - **Garde** — détail inconnu affiché.
@@ -388,3 +388,15 @@ Notes d'implémentation, attentes changées, gardes vues rouges, avec la date.
 - **Inventaires** : routes, `ROUTES_ADDED_BY_020`, `UNSAFE_ROUTES_REVIEWED`, `test_cross_org_ids.py`, matrice (27 lignes, 228 cas).
 - **Gardes vues rouges, puis restaurées** : partage du nouveau propriétaire gardé ; exécutions de l'ancien non terminées ; limite de 50 appliquée ; `workflow.admin_access` oublié ; personne désignée non verrouillée ; Invité désignable.
 - **Reste pour T016** : le départ d'un propriétaire n'écrit pas encore `workflow.ownerless`.
+
+### T021 (2026-12-25)
+
+- **Fait** : « Gestion » montre agents et workflows dans une seule liste. `useAdminAgents` lit les deux vues d'administration, chacune avec son état : une panne de l'une ne cache pas l'autre. `kind` (`rag` ou `workflow`) choisit la route de chaque action. Requête ajoutée à l'ouverture : `GET /workflows/administration`, avec `workflows:administer` seulement.
+- **Changement visible, agents compris** : un élément supprimé entre-temps par quelqu'un d'autre est annoncé au-dessus de la liste, et sa fiche se ferme. Avant, l'erreur s'affichait sur la fiche de l'élément suivant.
+- **Garde vue rouge, puis restaurée** : suppression envoyée à la route des agents.
+
+### T022 (2026-12-25)
+
+- **Fait** : le journal d'audit affiche la portée, la personne, la raison, l'ancien et le nouveau propriétaire, et la suppression par un administrateur. `run_id` des anciennes suppressions reste affiché. `workflow.ownerless` est prêt pour T016.
+- **Précision** : libellés propres au workflow pour `became_owner` et `access_lost`, ce dernier couvrant aussi un retrait ou une suppression.
+- **Garde vue rouge, puis restaurée** : détail inconnu affiché.

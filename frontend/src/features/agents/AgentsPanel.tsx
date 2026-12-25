@@ -6,7 +6,7 @@ import type {
   WaitingRun,
   WorkflowSummary,
 } from '../../lib/api'
-import { agentPartialAccessMessage, messageFor } from '../../lib/errors'
+import { agentPartialAccessMessage } from '../../lib/errors'
 import { useArrival } from '../chat/useArrival'
 import { PageHeader } from '../layout/PageHeader'
 import { WorkflowRow, WorkflowSheet } from '../workflows/WorkflowRow'
@@ -22,10 +22,11 @@ import {
   ListFailure,
   ListLoading,
   NothingFound,
+  PartFailure,
   SheetFrame,
 } from './Catalogue'
 import { CreateMenu } from './CreateMenu'
-import { matches } from './search'
+import { byName, matches } from './search'
 import { BUTTON, FIELD, MAIN_BUTTON, TOGGLE, coveredBy } from './styles'
 import { type ConfiguredAgentsState, useConfiguredAgents } from './useConfiguredAgents'
 
@@ -229,7 +230,7 @@ function AgentCatalogue({
               organization={organization}
               currentUserId={currentUser.id}
               view={view}
-              onChanged={onReload}
+              onChanged={(changed) => (changed === 'workflows' ? workflows.reload() : onReload())}
             />
           ) : (
             <MyAgents
@@ -271,8 +272,6 @@ const NO_WORKFLOW: WorkflowsState = { status: 'ready', workflows: [] }
 type Item =
   | { kind: 'agent'; id: string; name: string; agent: ConfiguredAgentSummary }
   | { kind: 'workflow'; id: string; name: string; workflow: WorkflowSummary }
-
-const byName = new Intl.Collator('fr').compare
 
 /** The agents as the server orders them, by name; my workflows find their place among them. */
 function itemsOf(agents: ConfiguredAgentSummary[], workflows: WorkflowSummary[]): Item[] {
@@ -328,7 +327,7 @@ function MyAgents({
   const found = items.filter((item) => matches(view.query, item.name, descriptionOf(item)))
   const shown = found.find((item) => item.id === view.selected) ?? found.at(0)
   const failure = workflows.status === 'error' && (
-    <WorkflowsFailure code={workflows.code} onRetry={onRetryWorkflows} />
+    <PartFailure what="Vos workflows" code={workflows.code} onRetry={onRetryWorkflows} />
   )
 
   if (shown === undefined) {
@@ -400,20 +399,6 @@ function MyAgents({
         </SheetFrame>
       )}
     </>
-  )
-}
-
-/** My agents stay usable when my workflows alone cannot be read. */
-function WorkflowsFailure({ code, onRetry }: { code: string; onRetry: () => void }) {
-  return (
-    <div className="mt-4 flex flex-wrap items-center gap-3 px-3.5">
-      <p role="alert" className="text-danger">
-        Vos workflows n'ont pas pu être chargés. {messageFor(code)}
-      </p>
-      <button type="button" onClick={onRetry} className={BUTTON}>
-        Réessayer
-      </button>
-    </div>
   )
 }
 

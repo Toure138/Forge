@@ -377,4 +377,100 @@ describe('actions workflow.*', () => {
     const actor = { user_id: null, name: null }
     expect(actorLabel({ action: 'workflow.run', actor })).toBe('Plateforme (contrôle automatique)')
   })
+
+  // Spec 020 (FR-20, AC-19).
+  const EVE = 'e0000000-0000-4000-8000-00000000000e'
+  const ALICE = 'a0000000-0000-4000-8000-00000000000a'
+
+  it.each([
+    ['workflow.shared', { scope: 'organization' }, ["Portée : toute l'organisation"]],
+    [
+      'workflow.shared',
+      { scope: 'person', user_id: EVE },
+      [`Personne concernée : ${EVE}`, 'Portée : une personne'],
+    ],
+    ['workflow.unshared', { scope: 'organization' }, ["Portée : toute l'organisation"]],
+    [
+      'workflow.unshared',
+      { scope: 'person', user_id: EVE, reason: 'left_organization' },
+      [`Personne concernée : ${EVE}`, 'Portée : une personne', "Motif : départ de l'organisation"],
+    ],
+    [
+      'workflow.unshared',
+      { scope: 'person', user_id: EVE, reason: 'role_changed' },
+      [`Personne concernée : ${EVE}`, 'Portée : une personne', 'Motif : changement de rôle'],
+    ],
+    [
+      'workflow.unshared',
+      { scope: 'person', user_id: EVE, reason: 'became_owner' },
+      [
+        `Personne concernée : ${EVE}`,
+        'Portée : une personne',
+        'Motif : devenue propriétaire du workflow',
+      ],
+    ],
+    [
+      'workflow.owner_changed',
+      { from_user_id: ALICE, user_id: EVE },
+      [`Ancien propriétaire : ${ALICE}`, `Nouveau propriétaire : ${EVE}`],
+    ],
+    [
+      'workflow.owner_changed',
+      { from_user_id: null, user_id: EVE },
+      ['Ancien propriétaire : aucun', `Nouveau propriétaire : ${EVE}`],
+    ],
+    ['workflow.admin_access', { user_id: EVE }, [`Personne concernée : ${EVE}`]],
+    ['workflow.ownerless', { user_id: ALICE }, [`Personne concernée : ${ALICE}`]],
+    [
+      'workflow.deleted',
+      { step_count: 5, knowledge_base_count: 2, by_administrator: true },
+      ["Nombre d'étapes : 5", 'Nombre de bases : 2', 'Supprimé par un administrateur : oui'],
+    ],
+    // As written before spec 020: the run at work when its workflow was deleted.
+    [
+      'workflow.deleted',
+      { step_count: 5, knowledge_base_count: 2, run_id: 'run-1' },
+      ["Nombre d'étapes : 5", 'Nombre de bases : 2', 'Exécution : run-1'],
+    ],
+    // Ended because its workflow was taken back or deleted: no author, but whose run it was.
+    [
+      'workflow.run',
+      { run_id: 'run-1', user_id: EVE, result: 'stopped', reason: 'access_lost' },
+      [
+        'Exécution : run-1',
+        `Personne concernée : ${EVE}`,
+        'Résultat : arrêtée',
+        'Motif : accès perdu au workflow ou à une partie des informations',
+      ],
+    ],
+  ] as const)('%s : %o', (action, details, expected) => {
+    expect(detailLines(entry(action, details))).toEqual(expected)
+  })
+
+  it.each([
+    'workflow.created',
+    'workflow.updated',
+    'workflow.shared',
+    'workflow.unshared',
+    'workflow.owner_changed',
+    'workflow.admin_access',
+    'workflow.ownerless',
+    'workflow.deleted',
+    'workflow.run',
+  ] as const)('clé inconnue ignorée [%s]', (action) => {
+    // Neither a text of the workflow nor one of a run may reach the screen, even by mistake.
+    const canary = {
+      name: 'CANARI',
+      description: 'CANARI',
+      step_name: 'CANARI',
+      instructions: 'CANARI',
+      question: 'CANARI',
+      answer: 'CANARI',
+      result_text: 'CANARI',
+      knowledge_base_name: 'CANARI',
+      document_name: 'CANARI',
+      secret: 'CANARI',
+    }
+    expect(detailLines(entry(action, canary))).toEqual([])
+  })
 })

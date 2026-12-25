@@ -132,6 +132,29 @@ export function ListFailure({ code, onRetry }: { code: string; onRetry: () => vo
   )
 }
 
+/** A part of a list could not be read: the rest stays usable. */
+export function PartFailure({
+  what,
+  code,
+  onRetry,
+}: {
+  /** « Vos workflows ». */
+  what: string
+  code: string
+  onRetry: () => void
+}) {
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-3 px-3.5">
+      <p role="alert" className="text-danger">
+        {what} n'ont pas pu être chargés. {messageFor(code)}
+      </p>
+      <button type="button" onClick={onRetry} className={BUTTON}>
+        Réessayer
+      </button>
+    </div>
+  )
+}
+
 export function ListEmpty({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="px-3.5 py-10">

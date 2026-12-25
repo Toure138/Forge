@@ -975,6 +975,40 @@ describe('AuditLogPanel — personne concernée (T087)', () => {
     expect(callsTo(spy, 'GET /api/organization/audit')).toHaveLength(1)
   })
 
+  it('workflows : la personne nommée, une exécution sans auteur, aucun texte (AC-19)', async () => {
+    const onWorkflow = (id: number, fields: Partial<AuditEvent>) =>
+      event(id, { target_type: 'workflow', target_id: DOC_ID, ...fields })
+    const items = [
+      onWorkflow(73, {
+        action: 'workflow.owner_changed',
+        details: { from_user_id: null, user_id: CAROLE_ID, name: 'CANARI' },
+        subject: named(CAROLE_ID, 'Carole Dupont'),
+      }),
+      onWorkflow(72, {
+        action: 'workflow.deleted',
+        details: { step_count: 5, by_administrator: true, instructions: 'CANARI' },
+      }),
+      onWorkflow(71, {
+        actor: { user_id: null, name: null },
+        action: 'workflow.run',
+        details: { run_id: 'run-1', user_id: CAROLE_ID, result: 'stopped', answer: 'CANARI' },
+        subject: named(CAROLE_ID, 'Carole Dupont'),
+      }),
+    ]
+    mockFetch({ 'GET /api/organization/audit': json({ items, next_before_id: null }) })
+    render(<AuditLogPanel orgId="org-acme" />)
+    await screen.findByRole('table', { name: "Journal d'audit" })
+
+    const [changed, deleted, ended] = within(table()).getAllByRole('row').slice(1)
+    expect(changed).toHaveTextContent('Ancien propriétaire : aucun')
+    expect(changed).toHaveTextContent('Nouveau propriétaire : Carole Dupont')
+    expect(deleted).toHaveTextContent('Bob')
+    expect(deleted).toHaveTextContent('Supprimé par un administrateur : oui')
+    expect(ended).toHaveTextContent('Plateforme (contrôle automatique)')
+    expect(ended).toHaveTextContent('Personne concernée : Carole Dupont')
+    expect(table()).not.toHaveTextContent('CANARI')
+  })
+
   it('sans subject : affichage inchangé', async () => {
     const lost = onBase(80, {
       action: 'kb_member.lost',
