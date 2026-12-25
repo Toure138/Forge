@@ -1,6 +1,6 @@
 # Plan technique de la spec 021 — Décrire son besoin et recevoir un workflow prérempli
 
-**État** : à valider par l'utilisateur. [Spec 021](spec.md) · base lue : `f30bb80` (code de la 026, migration `0017`). Rien n'a été lancé : ni test, ni modèle. Les montants sont des **calculs**, pas des mesures. La 021 se code après la 027 : voir « À relire après la 027 ».
+**État** : validé par l'utilisateur le 2026-12-25, avec ses cinq précisions. L'essai réel (AC-18) reste non autorisé. [Spec 021](spec.md) · [Tâches](tasks.md) · base lue : `f30bb80` (code de la 026, migration `0017`). Rien n'a été lancé : ni test, ni modèle. Les montants sont des **calculs**, pas des mesures. La 021 se code après la 027 : voir « À relire après la 027 ».
 
 ## Résumé de l'approche
 
@@ -14,7 +14,7 @@ Aucune migration, aucune table, aucun droit nouveau, aucune dépendance, aucun A
 
 | Principe | Respecté ? | Note |
 |---|---|---|
-| I. Spec d'abord | Oui | Q1 à Q7 décidées. Précisions proposées à la fin |
+| I. Spec d'abord | Oui | Q1 à Q7 décidées. Cinq précisions acceptées, reportées dans la spec |
 | II. TDD | Oui | Test d'abord ; gardes à voir rouges nommées plus bas |
 | III. Pas de vrai LLM en test | Oui | `FakeModels`. AC-18 est à part, avec un nouvel accord |
 | IV. Agents déterministes | Oui | Suite fixe : demander, contrôler, redemander une fois, finir |
@@ -219,7 +219,7 @@ Schémas dans `schemas/workflow_proposals.py`. Rien n'est envoyé avant la fin d
 | Agent caché | Avec `listed=False`, un message lui répond déjà comme à un agent inconnu (`routes/agents.py:286`). Seule la liste de ses modèles se lit, comme pour `workflow` (`:96`) ; elle ne dit rien de confidentiel |
 | Taille de la demande | Environ 32 000 octets au plus, sous `MAX_INPUT_BYTES` (95 000) |
 | Traces | `langsmith` interdit comme dépendance directe (`tests/evaluations/test_surface.py`) |
-| Statut | `draft`, puis `planned` après validation, puis `ready` avec `tasks.md`. Aucun marqueur `[À CLARIFIER]` ouvert |
+| Statut | `ready`. Aucun marqueur `[À CLARIFIER]` ouvert |
 
 ### Tests existants dont l'attente change
 
@@ -285,7 +285,7 @@ Backend sous `backend/tests/`, frontend sous `frontend/src/features/workflows/`.
 | AC-1 | `WorkflowExamples.test.tsx` « décrire vient en premier » ; `WorkflowDescribe.test.tsx` « modèle, coût et avertissements, rien pendant la saisie » et « texte vide ou trop long : saisie intacte » ; `api/test_workflow_proposals.py::test_empty_or_long_need_calls_nothing` | UI, API |
 | AC-2 | `api/test_workflow_proposals.py::test_proposal_creates_nothing_until_saved` ; `WorkflowEditor.test.tsx` « proposition : étapes et réglages exacts, ni base ni modèle » | API, UI |
 | AC-3 | `WorkflowEditor.test.tsx` « chaque phrase suit son étape, puis disparaît à l'enregistrement » | UI |
-| AC-4 | `WorkflowDescribe.test.tsx` « retour confirmé, besoin gardé, nouvelle proposition » | UI |
+| AC-4 | `WorkflowScreen.test.tsx` « retour confirmé, besoin gardé, nouvelle proposition » | UI |
 | AC-5 | `api/test_workflow_proposals.py::test_each_outcome` ; `WorkflowDescribe.test.tsx` « partielle, précisions, impossible » | API, UI |
 | AC-6 | `agents/test_proposal.py::test_wrong_answer_is_rejected_whole` (un cas par défaut) ; `api/test_workflow_proposals.py::test_two_wrong_answers_then_nothing` et `::test_second_answer_is_shown` | unit, API |
 | AC-7 | `agents/test_proposal.py::test_approval_is_added_before_reading` et `::test_seven_steps_are_rejected` ; `api/test_workflow_proposals.py::test_saved_proposal_still_asks_for_agreement` | unit, API |
@@ -298,10 +298,10 @@ Backend sous `backend/tests/`, frontend sous `frontend/src/features/workflows/`.
 | AC-14 | (S) `api/test_workflow_proposal_cost.py::test_model_withdrawn`, `::test_provider_down_is_tried_twice`, `::test_refused_key_is_tried_once`, `::test_too_slow` | API |
 | AC-15 | (S) `api/test_workflow_proposal_cost.py::test_closed_page_counts_the_cut_call` ; `WorkflowDescribe.test.tsx` « arrêter : rien ne s'affiche » | API, UI |
 | AC-16 | (S) `api/test_workflow_proposal_logs.py::test_every_outcome_is_logged_without_content` (journaux, erreurs, toutes les tables) et `::test_entry_is_invisible_from_globex` | API |
-| AC-17 | `WorkflowDescribe.test.tsx` « clavier seul, annonces, focus » ; contrôle dans un navigateur à 360 px, noté dans `tasks.md` | UI, manuel |
+| AC-17 | `WorkflowScreen.test.tsx` « clavier seul, annonces, focus » ; contrôle dans un navigateur à 360 px, noté dans `tasks.md` | UI, manuel |
 | AC-18 | `live/test_workflow_proposals_live.py::test_ten_needs`, **non autorisé** ; répétition gratuite : `test_proposal_trial.py::test_trial_stops_before_the_cap` | live, unit |
 
-**Gardes à voir rouges** : retirer `extra="forbid"` d'`AnswerNeed` ; retirer l'ajout de Faire valider ; remplacer `escape_text` par le texte brut ; ne plus rendre le reste ; placer la réserve avant le contrôle du modèle ; journaliser le texte d'une exception.
+**Gardes à voir rouges**, pour la sécurité seulement : retirer `extra="forbid"` d'`AnswerNeed` ; remplacer `escape_text` par le texte brut ; faire passer les 50 workflows et le budget avant le modèle ; ajouter le nom de l'organisation au message ; journaliser le texte d'une exception.
 
 Les tests de fuite existants de `tests/db/test_isolation.py` suffisent : aucune table nouvelle.
 
@@ -340,20 +340,13 @@ Au début du travail, relire et corriger ce plan si besoin :
 - la dernière migration et la liste des actions du journal ;
 - les numéros de ligne cités ici.
 
-## Tâches prévues (21, plafond 22)
+## Tâches
 
-| Phase | Tâches |
-|---|---|
-| A. Contrat | 1. `WorkflowContent` ; 2. schémas de la proposition et `api.ts` ; 3. action du journal et libellés |
-| B. Agent | 4. déplacer la demande à deux essais ; 5. prompt ; 6. schéma plat et contrôle ; 7. agent, registre, gardes |
-| C. API | 8. modèles et coût maximal ; 9. `POST` : contrôles et réserve ; 10. flux, fin et journal ; 11. inventaires et matrice |
-| D. Sécurité | 12. droits et non-révélation ; 13. injection ; 14. journaux ; 15. coût, arrêt et panne |
-| E. Interface | 16. écran et demande ; 17. choix de départ et navigation ; 18. éditeur : explications et retour |
-| F. Clôture | 19. documentation ; 20. outil d'essai et répétition gratuite ; 21. navigateur à 360 px, `check.ps1` complet, puis AC-18 après un nouvel accord |
+Voir [tasks.md](tasks.md) : 21 tâches en 6 phases, plafond 22.
 
-## Précisions proposées pour la spec
+## Précisions de la spec
 
-À écrire dans `spec.md` avec la validation du plan. Aucune ne change une décision Q1 à Q7.
+Acceptées le 2026-12-25 et reportées dans `spec.md`. Aucune ne change une décision Q1 à Q7.
 
 1. **FR-15, AC-14** : pas de second essai si le fournisseur refuse pour une raison qui ne changera pas (clé, permission, modèle inconnu), ni si les 5 minutes sont passées.
 2. **FR-26** : 5 minutes en tout.

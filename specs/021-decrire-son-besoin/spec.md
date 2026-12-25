@@ -1,7 +1,7 @@
 ---
 id: "021"
 title: Décrire son besoin et recevoir un workflow prérempli
-status: draft   # draft → planned → ready → in-progress → review → done
+status: ready   # draft → planned → ready → in-progress → review → done
 created: 2026-12-25
 owner: utilisateur
 ---
@@ -43,7 +43,7 @@ Acteurs : Propriétaire, Admin, Membre et Invité de l'organisation (001).
 ### Décrire
 
 - **FR-1** : Après « Créer », puis « Workflow », Forge DOIT proposer, dans cet ordre : « Décrire votre besoin », « Partir de zéro », puis les exemples (Q6).
-- **FR-2** : Le besoin DOIT être un texte libre, non vide, de 4 000 caractères au plus (H1). La personne écrit dans sa langue. Les textes proposés sont dans cette langue (H2). L'écran montre un exemple de besoin bien écrit.
+- **FR-2** : Le besoin DOIT être un texte libre, non vide, de 4 000 caractères au plus (H1). La personne écrit dans sa langue. Les textes proposés sont dans cette langue (H2) ; seule l'étape ajoutée par Forge (FR-16) porte un nom français. L'écran montre un exemple de besoin bien écrit.
 - **FR-3** : Avant l'envoi, l'écran DOIT montrer :
   - le modèle d'IA et le fournisseur qui recevront le texte ;
   - le coût maximal de la demande, à côté du bouton d'envoi, payé même sans proposition au bout ;
@@ -86,8 +86,8 @@ Acteurs : Propriétaire, Admin, Membre et Invité de l'organisation (001).
 
 - **FR-13** : La réponse du modèle DOIT être traitée comme une donnée non fiable. Forge la contrôle avant de la montrer, avec **les mêmes règles** qu'un workflow écrit à la main : blocs, réglages, enchaînement, tailles et nombres. Les bases sont le seul élément laissé à choisir. Le contrôle a lieu de nouveau à l'enregistrement.
 - **FR-14** : Une proposition qui contient un bloc ou un réglage inconnu, une base, un modèle d'IA, une personne ou un partage DOIT être rejetée en entier. Forge NE DOIT ni la montrer, ni n'en garder que la partie correcte.
-- **FR-15** : Après un rejet ou une panne, Forge DOIT essayer une seconde fois, avec le même modèle, puis s'arrêter. Le message dit alors quoi faire, sans détail technique. Il y a donc deux appels au modèle au plus par demande.
-- **FR-16** : Une proposition qui contient Lire DOIT contenir Faire valider juste avant, pour que la personne voie la liste des documents. Si le modèle l'a oublié, Forge l'ajoute. Si la suite dépasse alors 6 étapes, la proposition est rejetée (Q4). La personne reste libre de retirer cette étape.
+- **FR-15** : Après un rejet ou une panne, Forge DOIT essayer une seconde fois, avec le même modèle, puis s'arrêter. Le message dit alors quoi faire, sans détail technique. Il y a donc deux appels au modèle au plus par demande. **Pas de second essai** si le fournisseur refuse pour une raison qui ne changera pas (clé, permission, modèle inconnu), ni si la durée de FR-26 est passée.
+- **FR-16** : Une proposition qui contient Lire DOIT contenir Faire valider juste avant, pour que la personne voie la liste des documents. Si le modèle l'a oublié, Forge l'ajoute, sous un nom français, quelle que soit la langue du besoin. Si la suite dépasse alors 6 étapes, la proposition est rejetée (Q4). La personne reste libre de retirer cette étape.
 - **FR-17** : Une proposition NE DOIT jamais valoir accord. Elle ne peut ni retirer, ni remplir, ni raccourcir l'accord sur le coût et la lecture demandé avant chaque lancement.
 
 ### Droits et confidentialité
@@ -103,12 +103,13 @@ Acteurs : Propriétaire, Admin, Membre et Invité de l'organisation (001).
 - **FR-23** : Une demande DOIT compter sur le budget de la personne, selon la 013. Le coût maximal annoncé couvre les deux essais. Il est réservé avant le premier appel, et ce qui n'a pas servi est rendu. Une réponse sans proposition est payée aussi.
 - **FR-24** : Les contrôles DOIVENT se faire dans cet ordre : droit, modèle, budget. Si le budget manque, le refus est celui de la 013, sans appel, et le besoin reste à l'écran. Une personne qui possède déjà le nombre maximal de workflows est prévenue **avant** de payer, avec le message de la 018.
 - **FR-25** : Pendant l'attente, la personne DOIT voir que la demande est en cours et pouvoir « Arrêter ». Fermer la page a le même effet : aucun nouvel appel ne part, aucune proposition ne s'affiche. Comme partout dans Forge, un appel coupé compte pour son coût maximal.
-- **FR-26** : Une demande DOIT avoir une durée maximale, fixée dans le plan. Au-delà, elle se termine comme une panne.
+- **FR-26** : Une demande DOIT durer 5 minutes au plus en tout, les deux essais compris. Au-delà, elle se termine comme une panne.
 
 ### Conservation et journaux
 
 - **FR-27** : Forge NE DOIT conserver ni le besoin, ni la proposition, ni les explications. Ils n'existent que dans la page ouverte. Seul ce que la personne enregistre est gardé.
 - **FR-28** : Le journal d'usage DOIT recevoir chaque demande : personne, modèle, issue (proposition, précisions demandées, impossible, rejetée, arrêtée, en panne, refusée), nombre d'appels, tokens et coût. Un *token* est un petit morceau de mot, l'unité de prix des fournisseurs. Aucun journal, erreurs comprises, NE DOIT contenir le besoin, la proposition, une explication ni un nom.
+  Pour un Invité, « refusée » est l'entrée habituelle d'un refus de permission. Un texte vide ou trop long n'est pas une demande : il n'est pas journalisé.
 
 ### Accessibilité
 
@@ -159,7 +160,7 @@ Sauf mention « (live) », tous sont automatisables sans réseau, avec un modèl
 
 - **AC-12** (US-4, FR-23) : **Étant donné** un modèle factice qui consomme le plus possible à chacun des deux essais, **quand** la demande se termine, **alors** le coût compté à Carole ne dépasse pas le maximum annoncé. **Quand** un seul essai a suffi, **alors** le reste est rendu.
 - **AC-13** (US-4, FR-24) : **Étant donné** un budget insuffisant, ou 50 workflows déjà possédés, **quand** Carole envoie, **alors** le refus est celui de la 013 ou de la 018, sans appel ni réserve, et son besoin reste à l'écran. **Étant donné** Dave, budget épuisé, **alors** sa réponse est celle d'AC-9.
-- **AC-14** (FR-4, FR-15, FR-26) : **Étant donné** un modèle non permis, retiré entre l'affichage et l'envoi, **quand** Carole envoie, **alors** c'est refusé sans appel. **Étant donné** un fournisseur en panne ou trop lent, **alors** deux essais au plus ont lieu, un message invite à réessayer, le besoin reste et aucun autre modèle n'est appelé.
+- **AC-14** (FR-4, FR-15, FR-26) : **Étant donné** un modèle non permis, retiré entre l'affichage et l'envoi, **quand** Carole envoie, **alors** c'est refusé sans appel. **Étant donné** une clé refusée par le fournisseur, **alors** un seul essai a lieu. **Étant donné** un fournisseur en panne ou trop lent, **alors** deux essais au plus ont lieu, en 5 minutes au plus, un message invite à réessayer, le besoin reste et aucun autre modèle n'est appelé.
 - **AC-15** (US-4, FR-25) : **Étant donné** une demande en cours, **quand** Carole l'arrête ou ferme la page, **alors** aucun nouvel appel ne part et aucune proposition ne s'affiche. L'appel coupé compte pour son maximum et la réserve du second essai est rendue.
 
 ### Conservation, journaux et accessibilité
@@ -169,18 +170,18 @@ Sauf mention « (live) », tous sont automatisables sans réseau, avec un modèl
 
 ### Qualité
 
-- **AC-18** (live, US-1, US-3, FR-10, FR-11) : **Étant donné** dix besoins fictifs, dont un flou, un possible en partie, un impossible et un piégé, **quand** ils sont envoyés une fois à Gemini 3.8 Flash, **alors** chaque réponse est du bon type et chaque proposition passe les contrôles. L'utilisateur juge si elles sont utiles. L'essai coûte 3 $ au plus et s'arrête avant de dépasser ce montant. Il est exigé pour clore la spec (Q7).
+- **AC-18** (live, US-1, US-3, FR-10, FR-11) : **Étant donné** dix besoins fictifs, dont un flou, un possible en partie, un impossible et un piégé, **quand** ils sont envoyés une fois à Gemini 3.8 Flash, **alors** chaque réponse est du bon type et chaque proposition passe les contrôles. L'utilisateur juge si elles sont utiles. L'essai coûte 3 $ au plus et s'arrête avant de dépasser ce montant, donc peut-être avant le dixième besoin ; les suivants demandent un nouvel accord. Il est exigé pour clore la spec (Q7).
 
   **Cet essai n'est pas encore autorisé.** L'utilisateur en a accepté le principe. Un **nouvel accord** est obligatoire juste avant de le lancer, puis avant chaque nouvel essai.
 
 ## Exigences non fonctionnelles
 
 - **Sécurité** : les principes X, XI et XII de la constitution s'appliquent. Cette spec n'ajoute ni droit, ni donnée d'organisation conservée.
-- **Coût** : deux appels au plus par demande. **Calcul, pas mesure** : avec Gemini 3.8 Flash, écrire une réponse à la longueur maximale fixée par la 013 (16 000 tokens) coûte 0,12 $ au prix du catalogue, soit 0,24 $ pour deux essais, plus la lecture du besoin. Le montant réel devrait être plus bas. Le plan PEUT fixer une longueur plus courte.
+- **Coût** : deux appels au plus par demande. **Calcul, pas mesure** : avec Gemini 3.8 Flash, le maximum annoncé est d'environ 0,34 $ par demande. Il couvre deux réponses à la longueur maximale fixée par la 013 (16 000 tokens) et la lecture du plus long besoin possible. Le montant réel devrait être plus bas.
 - **Simplicité** : aucun mot technique à l'écran. « Modèle » reste réservé au modèle d'IA (019, Q1).
 - **Compatibilité** : l'éditeur ouvert à vide ou depuis un exemple, le contenu des exemples, les workflows existants et les agents ne changent pas.
 - **Mesure** : les faux modèles prouvent les contrôles, les droits et le coût. Ils ne prouvent pas que les propositions sont bonnes : seul AC-18 le montre, sur un petit nombre de cas.
-- **Taille du travail** : 16 à 18 tâches estimées, 22 au maximum.
+- **Taille du travail** : 21 tâches, 22 au maximum.
 
 ## Ce que cette spec change dans la 019
 
@@ -233,4 +234,18 @@ Les sept recommandations sont acceptées. Il ne reste aucune question ouverte.
 | Q6 | « Décrire votre besoin » vient en premier, puis « Partir de zéro », puis les exemples | Le placer après « Partir de zéro », ou après les exemples |
 | Q7 | Un essai avec un vrai modèle avant de clore : dix besoins fictifs, une fois, Gemini 3.8 Flash, 3 $ au plus. **C'est un accord sur le principe : un nouvel accord reste obligatoire juste avant de le lancer** | Un essai qui ne conditionne pas la clôture, ou aucun essai |
 
-Le plafond de Q7 vient d'un calcul, pas d'une mesure : 2,40 $ pour vingt réponses à la longueur maximale (dix besoins, deux essais chacun), plus la lecture des besoins.
+Le plafond de Q7 est un choix de l'utilisateur. Dix demandes à leur maximum feraient environ 3,40 $, lecture comprise (**calcul, pas mesure**) : l'essai peut donc s'arrêter avant le dixième besoin.
+
+## Précisions acceptées avec le plan (2026-12-25)
+
+Elles ne changent aucune des décisions Q1 à Q7.
+
+| N° | Précision | Où |
+|---|---|---|
+| 1 | Pas de second essai si le fournisseur refuse la clé, la permission ou le modèle, ni si la durée est passée | FR-15, AC-14 |
+| 2 | 5 minutes au plus en tout | FR-26, AC-14 |
+| 3 | Pour un Invité, « refusée » est l'entrée habituelle d'un refus de permission. Un texte vide ou trop long n'est pas journalisé | FR-28 |
+| 4 | Maximum d'environ 0,34 $ par demande avec Gemini 3.8 Flash, calculé. L'essai réel peut s'arrêter avant le dixième besoin | Coût, AC-18, Q7 |
+| 5 | L'étape ajoutée par Forge a un nom français | FR-2, FR-16 |
+
+L'essai réel (AC-18) reste **non autorisé** : un nouvel accord sera demandé juste avant.
