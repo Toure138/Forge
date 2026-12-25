@@ -249,3 +249,11 @@
 - **T013, interface seulement** : `as_table: true` part si le bouton est activé, sinon le champ est absent. La case reste ouverte. Tant que le serveur n'a pas le champ, une question posée avec le bouton est refusée (422).
 - **T021** : le bouton passe sur sa propre ligne quand le champ a moins de 512 px (`@container`), et pas seulement à 360 px : à 820 px, une source ouverte réduit aussi la place. Vu dans Chrome, thème sombre, de 360 à 820 px.
 - **T022** : aucune correction nécessaire. Test vert dès son premier lancement, puis vu rouge par deux mutations : `aria-pressed` retiré, bouton de vue recréé à chaque changement. Fichiers rétablis, mêmes empreintes (`4c909ab8831e7d89`, `ac4bd552a5311ed7`).
+
+### T027 — Parcours, deuxième partie : la Discussion, avec les blocs du serveur (2026-12-25)
+
+- **Vu dans Chrome**, écran réel de l'agent Documents, à 1 280 (clair), 820 (sombre) et 360 px (clair). Le serveur est simulé, mais les blocs viennent du vrai `blocks_of`, sur un texte et trois passages fictifs. Les deux lecteurs sont d'accord : barres, courbe et indicateurs se dessinent.
+- **Colonne calculée par le modèle** (« Coût total », absent des passages) : refusée, avec la phrase. « Loyer annuel » et « Charges » ne partagent pas un graphique : l'en-tête du premier dit « par an ».
+- **Bouton** : atteint avec Tab, activé avec Espace, contour visible dans les deux thèmes. La demande porte `"as_table": true`, puis il se désactive. Aucun graphique dans le brouillon.
+- **Source** ouverte depuis un graphique, à côté ou dessous selon la largeur. Aucun débordement, aucune requête extérieure, console vide.
+- **Reste** : la version construite.
