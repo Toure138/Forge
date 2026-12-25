@@ -1,6 +1,6 @@
 # Plan technique de la spec 025 — Réponses bien affichées
 
-**État** : proposé, à valider par l'utilisateur. [Spec 025](spec.md) · [Tâches](tasks.md) · [ADR-0017](../../docs/adr/0017-liens-confirmes-et-bibliotheques-d-affichage.md) · base : code de la 019 (`59f3263`)
+**État** : accepté par l'utilisateur le 2026-12-25. [Spec 025](spec.md) · [Tâches](tasks.md) · [ADR-0017](../../docs/adr/0017-liens-confirmes-et-bibliotheques-d-affichage.md) · base : code de la 019 (`59f3263`)
 
 ## Résumé de l'approche
 
@@ -373,4 +373,4 @@ Toutes dans `frontend/`. Le backend n'en a **aucune**. Versions, licences et fai
 
 ## ADR créés
 
-- [ADR-0017](../../docs/adr/0017-liens-confirmes-et-bibliotheques-d-affichage.md), **proposé** : liens après confirmation, et bibliothèques d'affichage.
+- [ADR-0017](../../docs/adr/0017-liens-confirmes-et-bibliotheques-d-affichage.md), **accepté** : liens après confirmation, et bibliothèques d'affichage.

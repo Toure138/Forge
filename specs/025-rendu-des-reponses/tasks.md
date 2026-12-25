@@ -1,6 +1,6 @@
 # Tâches de la spec 025 — Réponses bien affichées
 
-**État** : proposé, à valider avec le plan. 25 tâches en 5 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0017](../../docs/adr/0017-liens-confirmes-et-bibliotheques-d-affichage.md)
+**État** : accepté par l'utilisateur le 2026-12-25. 25 tâches en 5 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0017](../../docs/adr/0017-liens-confirmes-et-bibliotheques-d-affichage.md)
 
 **Règles communes**
 

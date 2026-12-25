@@ -1,6 +1,6 @@
 # ADR-0017 — Liens ouverts après confirmation, et bibliothèques d'affichage des réponses
 
-**Statut** : proposé  
+**Statut** : accepté le 25 décembre 2026  
 **Date** : 25 décembre 2026  
 **Spec** : [025](../../specs/025-rendu-des-reponses/spec.md)  
 **Complète** : [ADR-0002](0002-architecture-rag-multi-organisations.md), D13 et septième amendement
