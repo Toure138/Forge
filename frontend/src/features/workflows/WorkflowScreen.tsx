@@ -2,15 +2,21 @@ import { useState } from 'react'
 import type { Owned } from '../../lib/agents'
 import type { ActiveOrganization } from '../../lib/api'
 import { WorkflowEditor } from './WorkflowEditor'
+import { WorkflowExamples } from './WorkflowExamples'
 import { WorkflowLaunch } from './WorkflowLaunch'
 import { WorkflowRun } from './WorkflowRun'
+import type { WorkflowExample } from './examples'
 import { type RunToOpen, useWorkflowRun } from './useWorkflowRun'
 
 /** `owner`: whose it is, as the list tells it (spec 020). */
 type ToLaunch = { workflowId: string; owner: Owned }
 type Place =
-  /** Null: a new workflow. */
-  { screen: 'edit'; workflowId: string | null } | ({ screen: 'launch' } & ToLaunch)
+  /** What a new workflow starts from (spec 019). */
+  | { screen: 'choose' }
+  /** A new workflow; without an example, from scratch. */
+  | { screen: 'create'; example?: WorkflowExample }
+  | { screen: 'edit'; workflowId: string }
+  | ({ screen: 'launch' } & ToLaunch)
 /** `run`: one that waits for me (FR-18). */
 export type WorkflowView = Place | ({ screen: 'run' } & ToLaunch & RunToOpen)
 
@@ -29,7 +35,7 @@ interface Props {
 
 /**
  * One of my workflows (spec 018): its editor, its launch, from one to the other, then its run; or
- * one that I received (spec 020), without its editor.
+ * one that I received (spec 020), without its editor. A new one starts from the examples (spec 019).
  */
 export function WorkflowScreen({ organization, initial, onChanged, onClose }: Props) {
   // Behind a run that is opened again: its launch, for « Lancer à nouveau ».
@@ -52,11 +58,22 @@ export function WorkflowScreen({ organization, initial, onChanged, onClose }: Pr
       />
     )
   }
-  if (view.screen === 'edit') {
+  if (view.screen === 'choose') {
+    return (
+      <WorkflowExamples
+        onBlank={() => setView({ screen: 'create' })}
+        onChoose={(example) => setView({ screen: 'create', example })}
+        onBack={onClose}
+      />
+    )
+  }
+  if (view.screen !== 'launch') {
     return (
       <WorkflowEditor
         orgId={organization.id}
-        workflowId={view.workflowId}
+        workflowId={view.screen === 'edit' ? view.workflowId : null}
+        example={view.screen === 'create' ? view.example : undefined}
+        onExamples={() => setView({ screen: 'choose' })}
         onChanged={onChanged}
         onLaunch={(workflowId) => setView({ screen: 'launch', workflowId, owner: MINE })}
         onClose={onClose}

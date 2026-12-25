@@ -15,6 +15,7 @@ import {
   WORKFLOW_DETAIL,
 } from '../../test/fixtures'
 import { WorkflowEditor } from './WorkflowEditor'
+import { EXAMPLES, type WorkflowExample } from './examples'
 
 const { id: ID } = WORKFLOW_DETAIL
 const DETAIL = `GET /api/workflows/${ID}`
@@ -47,6 +48,7 @@ const withBlocks = (...blocks: WorkflowBlock[]): WorkflowDetail => ({
 function show(
   workflow: WorkflowDetail | null = WORKFLOW_DETAIL,
   routes: Record<string, Handler | Handler[]> = {},
+  example?: WorkflowExample,
 ) {
   const fetch = mockFetch({
     [DETAIL]: json(workflow),
@@ -62,16 +64,19 @@ function show(
   })
   const onLaunch = vi.fn()
   const onClose = vi.fn()
+  const onExamples = vi.fn()
   render(
     <WorkflowEditor
       orgId="org-acme"
       workflowId={workflow === null ? null : ID}
+      example={example}
+      onExamples={example && onExamples}
       onChanged={vi.fn()}
       onLaunch={onLaunch}
       onClose={onClose}
     />,
   )
-  return { fetch, onLaunch, onClose }
+  return { fetch, onLaunch, onClose, onExamples }
 }
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
@@ -197,6 +202,86 @@ describe('règles (FR-5, AC-2)', () => {
     expect(text).toHaveFocus()
     expect(text).toHaveAccessibleDescription(/Écrivez ce qu'il faut chercher\./)
     expect(callsTo(fetch, CREATE)).toHaveLength(0)
+  })
+})
+
+describe('depuis un exemple (spec 019)', () => {
+  const [CONTRACTS] = EXAMPLES
+  const TO_DO = 'Choisissez vos bases, puis adaptez les étapes si vous le souhaitez.'
+  /** All that is typed in the form. */
+  const typed = () => [
+    ...order(),
+    ...screen.getAllByRole<HTMLInputElement>('textbox').map((field) => field.value),
+  ]
+
+  it.each(EXAMPLES)(
+    '« $name » : chaque exemple s’enregistre après le seul choix d’une base (AC-3)',
+    async (example) => {
+      const { fetch } = show(null, {}, example)
+      const title = screen.getByRole('heading', { level: 1, name: example.name })
+      expect(title).toHaveFocus()
+      expect(title.nextElementSibling).toHaveTextContent('Pas encore enregistré')
+      expect(screen.getByText(TO_DO)).toBeInTheDocument()
+      expect(order()).toHaveLength(example.steps.length)
+      const base = await screen.findByRole('checkbox', { name: /Contrats/ })
+      expect(base).not.toBeChecked()
+      expect(callsTo(fetch, CREATE)).toHaveLength(0)
+
+      await userEvent.click(base)
+      await userEvent.click(button('Créer'))
+
+      await screen.findByText('Workflow créé. Vous seul pouvez le lancer.')
+      expect(callsTo(fetch, CREATE).map((c) => c.body)).toEqual([
+        {
+          name: example.name,
+          description: example.description,
+          default_model_id: null,
+          knowledge_base_ids: [KB_CONTRATS.id],
+          steps: example.steps,
+        },
+      ])
+      expect(screen.queryByText(TO_DO)).not.toBeInTheDocument()
+      expect(button('Retour aux agents')).toBeInTheDocument()
+    },
+  )
+
+  it('sans base, ou au nombre maximal : refus, exemple intact (AC-5)', async () => {
+    const routes = { [CREATE]: apiError(409, 'too_many_workflows') }
+    const { fetch } = show(null, routes, CONTRACTS)
+    const base = await screen.findByRole('checkbox', { name: /Contrats/ })
+    await userEvent.type(await nameField(), ' bis')
+    const before = typed()
+
+    await userEvent.click(button('Créer'))
+    expect(screen.getByRole('alert')).toHaveTextContent('Choisissez au moins une base.')
+    expect(callsTo(fetch, CREATE)).toHaveLength(0)
+    expect(typed()).toEqual(before)
+
+    await userEvent.click(base)
+    await userEvent.click(button('Créer'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/nombre maximal de workflows/)
+    expect(typed()).toEqual(before)
+    expect(base).toBeChecked()
+    expect(screen.getByText(TO_DO)).toBeInTheDocument()
+  })
+
+  it('non modifié : le retour ne demande rien ; modifié, il demande (AC-4)', async () => {
+    const { onExamples, onClose } = show(null, {}, CONTRACTS)
+    await screen.findByRole('checkbox', { name: /Contrats/ })
+    await userEvent.click(button('Retour aux exemples'))
+    expect(onExamples).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+
+    await userEvent.type(await nameField(), ' bis')
+    await userEvent.click(button('Retour aux exemples'))
+    expect(screen.getByRole('alertdialog', { name: 'Quitter sans enregistrer ?' })).toBeVisible()
+    await userEvent.click(button('Rester'))
+    expect(onExamples).toHaveBeenCalledTimes(1)
+
+    await userEvent.click(button('Retour aux exemples'))
+    await userEvent.click(button('Quitter'))
+    expect(onExamples).toHaveBeenCalledTimes(2)
+    expect(onClose).not.toHaveBeenCalled()
   })
 })
 

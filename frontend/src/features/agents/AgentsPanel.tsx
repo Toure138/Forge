@@ -116,7 +116,7 @@ interface CatalogueProps extends Props {
   onCreate: () => void
   onEdit: (agentId: string) => void
   workflows: ReturnType<typeof useWorkflows>
-  /** Opens one of my workflows, or a new one; null without `workflows:use`. */
+  /** Opens one of my workflows, or the choice of a new one; null without `workflows:use`. */
   onWorkflow: ((open: WorkflowView) => void) | null
 }
 
@@ -178,9 +178,7 @@ function AgentCatalogue({
         </div>
         <CreateMenu
           onAgent={onCreate}
-          onWorkflow={
-            onWorkflow === null ? null : () => onWorkflow({ screen: 'edit', workflowId: null })
-          }
+          onWorkflow={onWorkflow === null ? null : () => onWorkflow({ screen: 'choose' })}
         />
       </PageHeader>
       <div

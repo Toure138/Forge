@@ -1,0 +1,159 @@
+[
+  {
+    "id": "contracts",
+    "name": "Comparer des contrats",
+    "description": "Voir les différences entre plusieurs contrats dans un tableau.",
+    "suited_base": "Des contrats",
+    "steps": [
+      {
+        "block": "ask",
+        "name": "Que voulez-vous comparer ?",
+        "questions": [
+          { "text": "Quel type de contrat ?", "kind": "short", "required": true },
+          { "text": "Quels points comparer ? Par exemple : préavis, pénalités, durée.", "kind": "short", "required": true }
+        ]
+      },
+      {
+        "block": "search",
+        "name": "Trouver les contrats",
+        "mode": "topic",
+        "text": "contrat",
+        "question_indexes": [0],
+        "recent_days": 30,
+        "max_documents": 12
+      },
+      { "block": "approve", "name": "Vérifier la liste", "message": "Retirez les contrats inutiles ou qui ne sont plus en cours." },
+      {
+        "block": "read",
+        "name": "Lire chaque contrat",
+        "instructions": "Relève les points demandés au départ, avec les dates, durées et montants exacts. Si un point n'est pas dans le document, dis-le."
+      },
+      {
+        "block": "write",
+        "name": "Tableau des différences",
+        "instructions": "Fais un tableau : une ligne par contrat, une colonne par point demandé. Écris \"non trouvé\" quand un point manque. Termine par les différences les plus importantes."
+      }
+    ]
+  },
+  {
+    "id": "news",
+    "name": "Résumer les nouveautés",
+    "description": "Savoir ce qui a été ajouté depuis 30 jours, sans tout lire.",
+    "suited_base": "Des procédures, des notes internes",
+    "steps": [
+      {
+        "block": "search",
+        "name": "Trouver les nouveautés",
+        "mode": "recent",
+        "text": "",
+        "question_indexes": [],
+        "recent_days": 30,
+        "max_documents": 20
+      },
+      { "block": "read", "name": "Lire les nouveautés", "instructions": "Relève ce qui change, pour qui, et à partir de quand." },
+      { "block": "write", "name": "Résumé du mois", "instructions": "Écris trois lignes par document, le plus important d'abord." }
+    ]
+  },
+  {
+    "id": "letter",
+    "name": "Préparer une réponse à un client",
+    "description": "Écrire une lettre appuyée sur les règles de l'entreprise.",
+    "suited_base": "Des offres, des conditions de vente",
+    "steps": [
+      {
+        "block": "ask",
+        "name": "La demande du client",
+        "questions": [
+          { "text": "Quel est le sujet, en quelques mots ?", "kind": "short", "required": true },
+          { "text": "Collez le message du client.", "kind": "long", "required": true }
+        ]
+      },
+      {
+        "block": "search",
+        "name": "Trouver les règles utiles",
+        "mode": "topic",
+        "text": "offre, conditions de vente, garantie, délai",
+        "question_indexes": [0],
+        "recent_days": 30,
+        "max_documents": 8
+      },
+      {
+        "block": "write",
+        "name": "Points de la réponse",
+        "instructions": "Fais la liste des faits utiles pour répondre au client, chacun avec sa source. Signale ce que les documents ne disent pas."
+      },
+      { "block": "approve", "name": "Vérifier les faits", "message": "Contrôlez ces faits avant que la lettre soit écrite." },
+      {
+        "block": "write",
+        "name": "Lettre au client",
+        "instructions": "Écris une lettre polie, d'une page au plus, à partir de ces faits seulement. Ne promets rien d'autre."
+      }
+    ]
+  },
+  {
+    "id": "guide",
+    "name": "Rédiger une fiche pratique",
+    "description": "Expliquer une tâche à un collègue, étape par étape.",
+    "suited_base": "Des procédures, des modes d'emploi",
+    "steps": [
+      {
+        "block": "ask",
+        "name": "Quelle fiche voulez-vous ?",
+        "questions": [
+          { "text": "Quelle tâche faut-il expliquer ?", "kind": "short", "required": true },
+          { "text": "Pour qui est cette fiche ?", "kind": "short", "required": false }
+        ]
+      },
+      {
+        "block": "search",
+        "name": "Trouver les règles à suivre",
+        "mode": "topic",
+        "text": "procédure, étapes à suivre",
+        "question_indexes": [0],
+        "recent_days": 30,
+        "max_documents": 5
+      },
+      {
+        "block": "write",
+        "name": "Fiche pratique",
+        "instructions": "Écris une fiche d'une page : à quoi sert la tâche, ce qu'il faut préparer, les étapes numérotées, les erreurs à éviter. Signale ce que les documents ne disent pas."
+      }
+    ]
+  },
+  {
+    "id": "meeting",
+    "name": "Préparer une réunion",
+    "description": "Rassembler ce qui est déjà décidé et ce qui reste à trancher.",
+    "suited_base": "Des comptes rendus, des dossiers de projet",
+    "steps": [
+      {
+        "block": "ask",
+        "name": "Le sujet de la réunion",
+        "questions": [
+          { "text": "Quel est le sujet ?", "kind": "short", "required": true },
+          { "text": "Quels points sont à l'ordre du jour ?", "kind": "long", "required": false }
+        ]
+      },
+      {
+        "block": "search",
+        "name": "Trouver les documents utiles",
+        "mode": "topic",
+        "text": "compte rendu, décision, point en suspens",
+        "question_indexes": [0],
+        "recent_days": 30,
+        "max_documents": 8
+      },
+      { "block": "approve", "name": "Vérifier la liste", "message": "Retirez les documents sans rapport avec la réunion." },
+      {
+        "block": "read",
+        "name": "Lire les documents",
+        "instructions": "Relève les décisions prises, leurs dates, les engagements de chacun et les points encore ouverts."
+      },
+      {
+        "block": "write",
+        "name": "Note de préparation",
+        "instructions": "Écris une note d'une page : le contexte, ce qui est décidé, ce qui reste à trancher, les questions à poser."
+      }
+    ]
+  }
+]

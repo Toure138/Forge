@@ -13,6 +13,8 @@ interface Props {
   /** The title takes the focus of the button that opened the screen, gone with its own. */
   takesFocus?: boolean
   onBack: () => void
+  /** Where `onBack` leads. */
+  backLabel?: string
   /**
    * The right part of a large screen is kept for the source that is opened (`Citations`), as in
    * `ChatFrame`: nothing around them may then be positioned.
@@ -28,6 +30,7 @@ export function WorkflowFrame({
   action,
   takesFocus = false,
   onBack,
+  backLabel = 'Retour aux agents',
   withSources = false,
   children,
 }: Props) {
@@ -44,7 +47,7 @@ export function WorkflowFrame({
       <PageHeader className="mr-(--source) gap-y-1.5 max-split:flex-wrap">
         <button
           type="button"
-          aria-label="Retour aux agents"
+          aria-label={backLabel}
           onClick={onBack}
           className={ROUND_BUTTON}
         >

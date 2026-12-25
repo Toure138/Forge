@@ -15,6 +15,15 @@ export const BLOCK_LABELS: Readonly<Record<WorkflowBlock, string>> = {
   approve: 'Faire valider',
 }
 
+/** The blocks that call a model (018, FR-3). */
+export const IS_PAID: Readonly<Record<WorkflowBlock, boolean>> = {
+  ask: false,
+  search: false,
+  read: true,
+  write: true,
+  approve: false,
+}
+
 /** For the owner of a workflow (spec 020, FR-1). */
 export const SCOPE_SENTENCES: Readonly<Record<ConfiguredAgentScope, string>> = {
   private: 'Ce workflow est privé.',
