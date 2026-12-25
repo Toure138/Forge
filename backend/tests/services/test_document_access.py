@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.errors import ApiError
 from app.services import document_access, search
 from app.services.document_access import DocumentAccess, plugged_bases
-from app.services.drive_access import CheckBounds
+from app.services.drive_access import CheckBounds, own_connection
 from tests.conftest import RequestDbFactory, create_test_engine, settings_for_tests
 from tests.db.conftest import set_context
 from tests.factories import (
@@ -37,6 +37,7 @@ from tests.factories import (
 )
 from tests.fakes.drive import DriveItem, FakeDrive
 from tests.fakes.embedder import FakeEmbedder
+from tests.fakes.google import FakeGoogle
 from tests.services.test_drive_access import Checking, checked, checking, principal_of
 from tests.services.test_search import as_user, statements, unit
 
@@ -404,6 +405,40 @@ async def test_time_of_drive_is_bounded(
         assert await gives(access, drive_base, document_id) == set()
         assert await gives(access, drive_base, uploaded) == EVERY_READING
         assert time.monotonic() - began < 10
+
+
+@pytest.mark.parametrize("reading", ["list", "search", "read", "cite"])
+@pytest.mark.parametrize("withdrawn", [True, False], ids=["retire", "en_retard"])
+async def test_refused_token_is_renewed_or_marks_the_connection(
+    drive_base: DriveBase, fake_google: FakeGoogle, reading: str, withdrawn: bool
+) -> None:
+    """T077 (AC-7, FR-8): the readings of the Analyst and of the workflows too see an access token
+    refused by Drive: renewed, the person loses nothing; the access withdrawn at Google, nothing
+    of Drive comes out and the connection is « to be renewed »."""
+    world = drive_base.world
+    document_id, _ = drive_base.file("b.pdf")
+    chunks = drive_base.chunks(document_id)
+    async with checking(world) as check:
+        access = drive_access_of(check, world.eve)
+        assert await names(access) == ["b.pdf"]
+        fake_google.forget_access_tokens()
+        if withdrawn:
+            fake_google.revoke_grants_of(world.google_account(world.eve))
+        world.clock.advance(minutes=5, seconds=1)
+
+        given = {
+            "list": lambda: access.list_documents([document_id]),
+            "search": lambda: access.search("Texte", 50),
+            "read": lambda: access.read(document_id, max_characters=EVERYTHING),
+            "cite": lambda: access.still_citable(chunks),
+        }[reading]
+        found = await given()
+        if reading == "list":
+            found = found.documents
+        assert bool(found) is not withdrawn
+        connection = await own_connection(check.engine, principal_of(world.eve), world.acme)
+        assert connection is not None
+        assert connection.status == ("reconnect_required" if withdrawn else "connected")
 
 
 async def test_preparation_and_reading_have_their_own_bounds(

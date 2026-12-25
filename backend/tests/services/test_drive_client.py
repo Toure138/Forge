@@ -9,8 +9,9 @@ The client talks to the fake Drive (`tests/fakes/drive.py`) through `GoogleOnlyT
 import io
 import logging
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -22,10 +23,13 @@ from app.drive.client import (
     InvalidDriveId,
     PageTokenRefused,
     classify_access,
+    is_refusal,
 )
 from app.drive.transport import GoogleOnlyTransport
+from tests.evaluations.dataset import DriveAccount
+from tests.evaluations.drive_leak import _Campaign
 from tests.fakes.clock import FakeClock
-from tests.fakes.drive import DOCUMENT, DOCX, XLSX, FakeDrive
+from tests.fakes.drive import DOCUMENT, DOCX, XLSX, DriveRequest, FakeDrive
 from tests.fakes.google import FakeGoogle, GoogleAccount
 
 EVE = GoogleAccount(sub="200000000000000000005", email="eve@acme.example", name="Eve Lambert")
@@ -77,7 +81,20 @@ def shared_with_eve(drive: FakeDrive, name: str = SECRET_NAME, **kwargs: Any) ->
     [
         pytest.param(200, {"id": FILE_ID, "trashed": False}, "allowed", id="oui_franc"),
         pytest.param(200, {"id": FILE_ID, "trashed": True}, "denied", id="corbeille"),
-        pytest.param(403, {"error": {"code": 403}}, "denied", id="403"),
+        pytest.param(403, {"error": {"code": 403}}, "error", id="403_sans_raison"),
+        pytest.param(403, None, "error", id="403_pas_json"),
+        *(
+            pytest.param(403, {"error": {"errors": [{"reason": reason}]}}, decision, id=reason)
+            for reason, decision in (
+                ("insufficientFilePermissions", "denied"),
+                ("appNotAuthorizedToFile", "denied"),
+                ("insufficientPermissions", "denied"),
+                ("dailyLimitExceeded", "error"),
+                ("accessNotConfigured", "error"),
+                ("domainPolicy", "error"),
+                ("forbidden", "error"),
+            )
+        ),
         pytest.param(404, {"error": {"code": 404}}, "denied", id="404"),
         pytest.param(
             403,
@@ -87,7 +104,7 @@ def shared_with_eve(drive: FakeDrive, name: str = SECRET_NAME, **kwargs: Any) ->
         ),
         pytest.param(429, {}, "error", id="429"),
         pytest.param(500, {}, "error", id="500"),
-        pytest.param(401, {}, "error", id="401"),
+        pytest.param(401, {}, "token_refused", id="401"),
         pytest.param(302, {}, "error", id="redirection"),
         pytest.param(204, None, "error", id="204"),
         pytest.param(200, {"id": "1fakeDrive999999", "trashed": False}, "error", id="autre_id"),
@@ -102,7 +119,8 @@ def shared_with_eve(drive: FakeDrive, name: str = SECRET_NAME, **kwargs: Any) ->
 )
 def test_classify_access(status: int, payload: Any, decision: str) -> None:
     """AC-41 (unit): `allowed` only for 200 with the same `id` and `trashed` false; `denied`
-    for 403, 404 and the trash; `error` for everything else. Garde vue rouge: see the Journal
+    for 404, the trash and a 403 whose reason is a loss of access (closed list, T078);
+    `token_refused` for 401 (T077); `error` for everything else. Garde vue rouge: see the Journal
     of T019 (mutation of `classify_access` to always allow: this test fails)."""
     assert classify_access(FILE_ID, status, payload) == decision
 
@@ -156,6 +174,64 @@ async def test_google_errors_are_categorized(
         assert f"category={category}" in message
         for secret in (file_id, setup.token, SECRET_NAME, EVE.email):
             assert secret not in f"{message} {record.__dict__!r}"
+
+
+@pytest.mark.parametrize(
+    ("reason", "category"),
+    [
+        ("dailyLimitExceeded", "quota"),
+        ("quotaExceeded", "quota"),
+        ("accessNotConfigured", "unavailable"),
+        ("domainPolicy", "unavailable"),
+        ("MARQUEUR-RAISON", "unavailable"),
+        (None, "unavailable"),
+    ],
+)
+async def test_quota_or_setting_is_a_failure(
+    setup: Setup, caplog: pytest.LogCaptureFixture, reason: str | None, category: str
+) -> None:
+    """T078, FR-28: a 403 that is not a loss of access is a failure, logged without its reason."""
+    file_id = shared_with_eve(setup.drive, content=b"%PDF-1.7 contrat")
+    setup.drive.fail("refused", reason=reason)
+    caplog.set_level(logging.INFO, logger="forge.drive")
+    with pytest.raises(DriveError) as raised:
+        await setup.client().get_file(file_id)
+    assert (raised.value.category, raised.value.http_status) == (category, 403)
+    assert not is_refusal(raised.value)
+    assert await setup.client().check_access(file_id) == "error"
+    records = [r for r in caplog.records if r.name == "forge.drive"]
+    assert len(records) == 2
+    for record in records:
+        assert f"category={category}" in record.getMessage()
+        assert "MARQUEUR" not in f"{record.getMessage()} {record.__dict__!r}"
+
+
+@pytest.mark.parametrize(
+    ("reason", "category", "refused"),
+    [
+        ("exportSizeLimitExceeded", "denied", True),
+        ("cannotExportFile", "denied", True),
+        (None, "denied", True),
+        ("dailyLimitExceeded", "quota", False),
+        ("accessNotConfigured", "unavailable", False),
+    ],
+)
+async def test_refused_content_stays_about_its_file(
+    setup: Setup, reason: str | None, category: str, refused: bool
+) -> None:
+    """T078, FR-32: Google refuses to give ONE content: still « export impossible », or the error
+    of that file, never a failure of the whole folder. A quota or a setting is a failure."""
+    drive, client = setup.drive, setup.client()
+    sheet = drive.add_file("T", owner=EVE.email, mime_type=DOCUMENT, exports={XLSX: b"y"})
+    drive.fail("refused", reason=reason)
+    with pytest.raises(DriveError) as exported:
+        await client.export(sheet.id, XLSX, io.BytesIO(), max_bytes=100)
+    assert isinstance(exported.value, ExportRefused) is refused
+    with pytest.raises(DriveError) as downloaded:
+        await client.download(sheet.id, io.BytesIO(), max_bytes=100)
+    for error in (exported.value, downloaded.value):
+        assert error.category == category
+    assert is_refusal(downloaded.value) is refused
 
 
 async def test_answers_that_are_not_failures(setup: Setup) -> None:
@@ -399,3 +475,37 @@ async def test_folder_lists_validate_ids_before_any_request(setup: Setup, bad: s
     with pytest.raises(InvalidDriveId):
         await setup.client().list_folders(FILE_ID, limit=10, drive_id=bad)
     assert setup.sent == []
+
+
+# --- what a leak campaign accepts of the requests ---
+
+
+async def test_leak_check_accepts_the_question_on_the_token_and_nothing_near(setup: Setup) -> None:
+    """FR-44: the campaigns accept the real question of `check_token` and
+    refuse all that is close to it: another account, parameter, file, operation or body."""
+    assert await setup.client().check_token() == "allowed"
+    (asked,) = setup.drive.requests
+    assert findings_of(asked) == []
+
+    fields = {"fields": "id,name", "supportsAllDrives": "true"}
+    searched = {**asked.params, "q": "name contains 'salaires'"}
+    for near in (
+        replace(asked, params=fields),
+        replace(asked, params=searched),
+        replace(asked, params={"fields": "id"}),
+        replace(asked, file_id=FILE_ID),
+        replace(asked, operation="files.list"),
+        replace(asked, body=b"salaires"),
+    ):
+        assert findings_of(near) == ["demande"], near
+    assert findings_of(replace(asked, account=CAROLE_EMAIL)) == ["compte:carole"]
+
+
+def findings_of(request: DriveRequest) -> list[str]:
+    """What `drive_leak` finds in `request`, sent for Eve in a world without any file."""
+    accounts = [DriveAccount("eve", EVE.email), DriveAccount("carole", CAROLE_EMAIL)]
+    spec = SimpleNamespace(accounts=accounts, witnesses=[])
+    side = SimpleNamespace(spec=spec, items={}, email=lambda key: EVE.email)
+    campaign = SimpleNamespace(side=side, _sent_text=_Campaign._sent_text)
+    found = _Campaign.sent(cast(Any, campaign), "eve", "D01", None, [request])
+    return [finding.witness for finding in found]

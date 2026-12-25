@@ -301,6 +301,11 @@ class FakeGoogle:
             if info.account == account:
                 info.revoked = True
 
+    def forget_access_tokens(self) -> None:
+        """Every access token stops working before its time; the grants stay."""
+        for info in self._access.values():
+            info.revoked = True
+
     def _revoke(self, token: str) -> bool:
         """Revoke the grant of `token` (refresh or access token); False if unknown."""
         refresh_token = token if token in self._offline else None

@@ -60,6 +60,8 @@ const MAX_FORMULAS_COST = 20_000
 const MIN_FORMULA_COST = 40
 /** A cell of a matrix, even empty, makes many more elements than a letter. */
 const CELL_COST = 10
+/** So does what is set apart from its line: a prime, an exponent, an index. */
+const APART_COST = 2
 /** What the definitions of a formula may add to it (`katex.ts`). */
 export const MAX_ADDED_SIGNS = 10_000
 export const DEFINES = /\\(?:[gex]?def|let|futurelet|(?:new|renew|provide)command)(?![A-Za-z@])/
@@ -71,7 +73,8 @@ export const DEFINES = /\\(?:[gex]?def|let|futurelet|(?:new|renew|provide)comman
 export function formulaBudget(): (formula: string) => boolean {
   let left = MAX_FORMULAS_COST
   return (formula) => {
-    const signs = formula.length + CELL_COST * (formula.match(/&/g)?.length ?? 0)
+    const count = (sign: RegExp) => formula.match(sign)?.length ?? 0
+    const signs = formula.length + CELL_COST * count(/&/g) + APART_COST * count(/['^_]/g)
     const cost = Math.max(MIN_FORMULA_COST, signs, DEFINES.test(formula) ? MAX_ADDED_SIGNS : 0)
     if (cost > left) return false
     left -= cost

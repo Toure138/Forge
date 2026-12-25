@@ -526,7 +526,9 @@ async def list_files(
     async with organization_transaction(access.engine, principal, organization_id) as db:
         rows = await _file_rows(db, ctx, mount_id, reader.drive, offset=offset, limit=limit + 1)
     page = rows[:limit]
-    readable = await access.readable(reader, [row.file_id for row in page])
+    readable = await access.readable(reader, [row.file_id for row in page], told=True)
+    if (lost := drive_access.notice_of(reader)) is not None:  # withdrawn at Google (T077)
+        return DriveFilePage(files=[], next_offset=None, drive_notice=lost)
     files = [
         DriveFile(
             item_id=row.id,

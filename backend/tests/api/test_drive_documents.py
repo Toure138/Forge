@@ -12,6 +12,7 @@ from tests.api.test_drive_intersection import checks_of, index_drive, nobody_fil
 from tests.factories import Mount, Person, SeededFile, World
 from tests.fakes import files
 from tests.fakes.drive import FakeDrive
+from tests.fakes.google import FakeGoogle
 from tests.fakes.reader import FakeReader, simple_document
 from tests.ingestion.conftest import run_worker_until_idle
 from tests.ingestion.test_drive_content import kept_files, sha256, states
@@ -241,6 +242,31 @@ def test_drive_file_list_needs_a_usable_connection(
     assert fake_drive.requests == []
 
 
+@pytest.mark.parametrize("readable", [True, False], ids=["fichier_lisible", "rien_pour_elle"])
+def test_drive_file_list_sees_an_access_withdrawn_at_google(
+    drive_world: World, fake_google: FakeGoogle, readable: bool
+) -> None:
+    """AC-7, FR-43 (T077): Eve withdrew the access in her Google account while the application holds
+    her access token: her list is empty and says to renew the connection, whether or not a file was
+    for her; a file is not opened either."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    item = world.drive.framework_contract if readable else world.drive.amendment
+    indexed = index_drive(world, [(item, "Texte")])
+    eve = world.client_as(world.eve, world.acme)
+    before = eve.get(files_url(world, indexed.mount)).json()
+    assert (len(before["files"]), before["drive_notice"]) == (int(readable), None)
+
+    fake_google.revoke_grants_of(world.google_account(world.eve))
+    world.clock.advance(minutes=5, seconds=1)
+
+    after = eve.get(files_url(world, indexed.mount))
+    assert (after.status_code, after.json()) == (
+        200,
+        {"files": [], "next_offset": None, "drive_notice": "drive_reconnect_required"},
+    )
+
+
 def test_drive_file_list_pages_by_position(drive_world: World, fake_drive: FakeDrive) -> None:
     """FR-41, FR-61 (P14): a page reads 20 files at most and asks Google as many times at most;
     `next_offset` advances by the files read, whether shown or not, and names nothing; an ignored
@@ -363,3 +389,23 @@ def test_drive_link_of_what_is_not_mine(drive_world: World, fake_drive: FakeDriv
         response = eve.get(link_url(world, document))
         assert (response.status_code, response.json()) == (404, unknown.json())
     assert checks_of(fake_drive) == []
+
+
+def test_drive_link_after_a_withdrawn_share(drive_world: World, fake_drive: FakeDrive) -> None:
+    """Spec 026, FR-9, AC-8: Eve opened the file, then its owner takes the share back. Once the
+    answer of Google is no longer kept, after 5 minutes: « access removed », nothing else."""
+    world = drive_world
+    world.connect_drive(world.eve)
+    item = world.drive.framework_contract
+    indexed = spec_files(world)
+    eve = world.client_as(world.eve, world.acme)
+    url = link_url(world, indexed.documents[item.id])
+    assert eve.get(url).json() == {"status": "available", "file_id": item.id}
+
+    fake_drive.unshare(item.id, world.eve.email)
+    world.clock.advance(minutes=5, seconds=1)
+    response = eve.get(url)
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "access_removed", "file_id": None}
+    assert item.id not in response.text and item.name not in response.text

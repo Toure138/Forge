@@ -40,7 +40,7 @@
   - **Fichiers** — `rag/graph.py`, `routes/agents.py` (événement `tool`), `lib/api.ts`.
   - **Garde** — classe de l'erreur ajoutée à l'événement `skipped`.
   - **Dépend de T002** (mêmes fichiers). **FR-10, FR-13, FR-14. AC-10, AC-12, AC-13.**
-- [ ] **T006** `backend` — Rien ne trahit un document Drive exclu.
+- [x] **T006** `backend` — Rien ne trahit un document Drive exclu.
   - **Tests** — `api/test_drive_intersection.py::test_excluded_document_leaves_no_trace`, étendu : seconde recherche, panne de Google, étapes et états comparés, au nom de la base près ; `api/test_drive_documents.py::test_drive_link_after_a_withdrawn_share` (partage retiré, 5 minutes passées : refus, sans identifiant).
   - **Fichiers** — ces deux tests seulement. Si l'un échoue, c'est une fuite : s'arrêter et prévenir.
   - **Dépend de T005. FR-8, FR-9. AC-7, AC-8.**
@@ -258,3 +258,21 @@ T005 passe après T004 si un seul agent travaille sur le serveur : `lib/api.ts` 
 - **Test** : `ConversationLayout.test.tsx` « la réponse vérifiée garde les paragraphes du brouillon… », vu rouge sur l'ancien code. 277 tests verts (`chat/`, `Answer.test.tsx`), types et lint verts.
 - **Limite** : ce repère est tenu par le navigateur. Vérifié dans Chrome seulement ; Safari n'a pas été essayé.
 - **Reste** : la mesure de la pire réponse de formules, PC au repos, et le `check.ps1` complet.
+
+### T023 — La pire réponse de formules, dans Chrome (2026-12-25)
+
+- **Mesure** : 21 textes piégés, de 20 000 signes au plus, trois essais chacun, médiane, PC peu chargé (14 %), de l'affichage à l'image suivante.
+- **Avant** : 1,6 s pour `x'` répété, 1,1 s pour `x''`, 1,0 s pour des lignes `a'\\`. Au-delà de la seconde fixée par le plan.
+- **Corrigé** (`hostile.ts`) : une prime, un exposant ou un indice compte pour 3 signes au lieu de 1. Les lignes `\\` seules prennent 0,6 s : elles ne sont pas comptées, contrairement à ce que le plan prévoyait.
+- **Après** : 0,9 s au pire (une simple suite `x+x+…`), 0,9 s pour `x'`. Test de `mask.test.ts` « au-delà d'un total par réponse… » complété, vu rouge puis vert ; 504 tests verts dans `answer/`.
+- **Limite** : mesure faite avec le serveur de développement de Vite, sur ce PC. Un téléphone lent prendra plus de temps.
+
+### T006 — Rien ne trahit un document Drive exclu (2026-12-25)
+
+- **Fait après la fusion de la 006** dans `main`, puis de `main` dans cette branche. Aucune fuite trouvée.
+- **`test_excluded_document_leaves_no_trace`** : quatre chemins (question, seconde recherche, panne de Google, recherche directe). Un seul passage par recherche, et le document exclu est le plus proche à chaque fois : il prendrait la place du bon. Événements, étapes, états, avis et sources identiques sur les deux bases. Le test vérifie aussi que Google a bien été interrogé sur ce fichier.
+- **Panne de Google** : aucun avis, sur aucune des deux bases. C'est la règle de la 006 (plan, précision 3) : une vérification qui échoue exclut en silence.
+- **`test_drive_link_after_a_withdrawn_share`** : partage retiré, 5 minutes passées, refus sans identifiant ni nom.
+- **Ces deux tests passent sans code changé.** Le second a été vert dès son premier lancement ; le premier n'a échoué que sur sa préparation, puis sur une attente fausse (un avis attendu pendant la panne).
+- **Attente changée** : `test_access_withdrawn_at_google_is_seen_at_the_next_question`, venu de la 006, cherchait le passage dans la réponse. Il cherche maintenant le nom du document, puisque la réponse ne porte plus le passage.
+- **Aide `index_drive`** : `others` peut aussi donner un autre rang à un texte d'un fichier Drive.
