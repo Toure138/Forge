@@ -9,8 +9,9 @@ The client talks to the fake Drive (`tests/fakes/drive.py`) through `GoogleOnlyT
 import io
 import logging
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -25,8 +26,10 @@ from app.drive.client import (
     is_refusal,
 )
 from app.drive.transport import GoogleOnlyTransport
+from tests.evaluations.dataset import DriveAccount
+from tests.evaluations.drive_leak import _Campaign
 from tests.fakes.clock import FakeClock
-from tests.fakes.drive import DOCUMENT, DOCX, XLSX, FakeDrive
+from tests.fakes.drive import DOCUMENT, DOCX, XLSX, DriveRequest, FakeDrive
 from tests.fakes.google import FakeGoogle, GoogleAccount
 
 EVE = GoogleAccount(sub="200000000000000000005", email="eve@acme.example", name="Eve Lambert")
@@ -472,3 +475,37 @@ async def test_folder_lists_validate_ids_before_any_request(setup: Setup, bad: s
     with pytest.raises(InvalidDriveId):
         await setup.client().list_folders(FILE_ID, limit=10, drive_id=bad)
     assert setup.sent == []
+
+
+# --- what a leak campaign accepts of the requests ---
+
+
+async def test_leak_check_accepts_the_question_on_the_token_and_nothing_near(setup: Setup) -> None:
+    """FR-44: the campaigns accept the real question of `check_token` and
+    refuse all that is close to it: another account, parameter, file, operation or body."""
+    assert await setup.client().check_token() == "allowed"
+    (asked,) = setup.drive.requests
+    assert findings_of(asked) == []
+
+    fields = {"fields": "id,name", "supportsAllDrives": "true"}
+    searched = {**asked.params, "q": "name contains 'salaires'"}
+    for near in (
+        replace(asked, params=fields),
+        replace(asked, params=searched),
+        replace(asked, params={"fields": "id"}),
+        replace(asked, file_id=FILE_ID),
+        replace(asked, operation="files.list"),
+        replace(asked, body=b"salaires"),
+    ):
+        assert findings_of(near) == ["demande"], near
+    assert findings_of(replace(asked, account=CAROLE_EMAIL)) == ["compte:carole"]
+
+
+def findings_of(request: DriveRequest) -> list[str]:
+    """What `drive_leak` finds in `request`, sent for Eve in a world without any file."""
+    accounts = [DriveAccount("eve", EVE.email), DriveAccount("carole", CAROLE_EMAIL)]
+    spec = SimpleNamespace(accounts=accounts, witnesses=[])
+    side = SimpleNamespace(spec=spec, items={}, email=lambda key: EVE.email)
+    campaign = SimpleNamespace(side=side, _sent_text=_Campaign._sent_text)
+    found = _Campaign.sent(cast(Any, campaign), "eve", "D01", None, [request])
+    return [finding.witness for finding in found]

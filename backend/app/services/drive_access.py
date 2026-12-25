@@ -285,7 +285,7 @@ class LiveChecks:
         self._decided: dict[str, bool] = {}
         self._asked_at: dict[str, datetime] = {}  # when the question about a file left
         self.checks = 0  # files asked to Google by this search
-        self.duration_ms = 0  # their time, on the injected clock
+        self.duration_ms = 0  # their time and that of `test_token`, on the injected clock
 
     @property
     def exhausted(self) -> bool:

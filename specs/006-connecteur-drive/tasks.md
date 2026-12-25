@@ -1221,3 +1221,11 @@ Les campagnes de niveaux 2 et 3 jouent maintenant le monde Drive, servi par le f
 - **Attentes changées** : `test_classify_access` (401 : `token_refused` ; 403 sans raison : `error`) ; `test_notice[aucune]` et l'aide `checks_of` (question sur le jeton seul) ; le cas « refus » de `DOUBTS` a une raison franche.
 - **Gardes vues rouges**, puis fichiers rétablis (sha256 vérifiés) : renouvellement retiré, 10 échecs (`drive_access.py`, `ef6504600e820799`, puis `d4b35ad96cbfd677` : une ligne de commentaire coupée) ; « tout 403 = refus », 17 échecs (`client.py`, `cb26c0fa029e248f`).
 - **Non prouvé** : les raisons réelles de Google (aucun appel réel).
+
+### 2026-12-25 — Vérification complète rouge, tests corrigés
+
+- **`check.ps1` complet sur `9855c19` : rouge**, 10 tests sur le serveur ; interface verte (1 523). Cause unique : ces tests ignoraient T077, c'est-à-dire la question `files.get("root")` sur le jeton seul et la propriété `LiveChecks.allowed`. Aucun défaut du produit trouvé ; relu par le relecteur.
+- **Sept campagnes de fuite** (`evaluations/drive_leak.py`) : le contrôle de ce que Google reçoit accepte cette question, avec ces deux paramètres exacts, et rien d'autre. Compte, corps, opération, témoins et texte de la question restent contrôlés.
+- **Test ajouté** : `services/test_drive_client.py::test_leak_check_accepts_the_question_on_the_token_and_nothing_near`. Ce contrôle n'avait aucun test propre.
+- **Assertion durcie** : dans `test_drive_leak_campaign_finds_nothing`, « Google a été interrogé » demande maintenant une question sur un fichier.
+- **Autres attentes** : les deux pannes simulées de `test_drive_live_scenario.py` faussent aussi `allowed`, que le code lit ; `test_rag_and_search_usage_count_drive_checks` attend les 100 ms de la question sur le jeton, avec toujours zéro fichier demandé.
