@@ -18,6 +18,7 @@ src/
 ├── lib/errors.ts                 messageFor(code, { model, existingDocument, spending, canManageSpending… }) / errorMessage(err, …) : messages français par
 │                                 code ; PROCESSING_ERROR_MESSAGES, OUTCOME_MESSAGES, CITATION_STATUS_MESSAGES,
 │                                 partialAccessMessage (spec 004)
+├── lib/assistantTools.ts         une phrase française par outil de l'assistant (spec 026)
 ├── lib/models.ts                 libellés des fournisseurs, capacités, états et destinations (Record exhaustifs), formatCost,
 │                                 formatContextWindow, modelRefLabel (« Gemini 3.5 Flash · Google »), formatSpending,
 │                                 formatRemaining (spec 013)
@@ -70,11 +71,13 @@ src/
 │                                 AgentTarget), ChatPanel (liste en deux groupes ; parcours assistant, ou RagConversation pour
 │                                 rag), ConfiguredConversation (agent configuré, spec 009), ConversationLayout (fil et champ de
 │                                 message, communs), ChatFrame (en-tête, et place du passage tant qu'il est ouvert), useUsableModels,
-│                                 ModelPicker, KnowledgeBasePicker, Citations, useCitationViewer, useFollowEnd
+│                                 ModelPicker, KnowledgeBasePicker, useFollowEnd
 │                                 (fil gardé à la fin, sauf si la personne est remontée lire) ;
 │                                 spec 012 : AnalystConversation, useAnalysis (un état par demande), PlanCard (plan à approuver),
 │                                 AnalysisProgress, AnalysisResult, useArrival (focus à ce qui arrive) ; communs avec rag : ConversationFrame, BasesAndModel, useBasesAndModel ;
-│                                 communs avec les workflows : RunProgress, DocumentChoice, Readings, CopyButton
+│                                 communs avec les workflows : RunProgress, DocumentChoice, Readings, CopyButton ;
+│                                 spec 026 : Sources (bouton, liste, volet), Passage, groupSources, useCitationViewer, useIsWide ;
+│                                 steps (états), AnswerSteps, useAnnouncement (ce qu'entend un lecteur d'écran)
 ├── features/answer/              spec 025, affichage d'une réponse, commun au chat, à l'Analyste et aux workflows :
 │                                 Answer (entrée) ; lecture : readAnswer (Markdown → arbre), growingAnswer (pendant
 │                                 l'arrivée, relire seulement la fin), zones (codes et formules), mask (ce que Markdown ne
@@ -82,7 +85,7 @@ src/
 │                                 blocs : TableBlock, CodeBlock, Formula, BlockActions, ShowAllButton ; à la demande
 │                                 (onDemand) : highlight, katex ; liens : AnswerLink, LinkDialog, safeAddress, invisible ;
 │                                 sources : CitationButton, openedSource, sentence ; copie : AnswerCopy, withoutSources,
-│                                 tableText ; direction (droite à gauche), inProgress
+│                                 tableText ; tableSort (spec 026) ; direction (droite à gauche), inProgress
 ├── demo/                         page de démonstration (`/demo.html`, en développement seulement) et mesure de vitesse
 │                                 (`node src/demo/runMeasure.mjs`)
 └── test/                         setup.ts (jest-dom, cleanup, requête non simulée = échec), fetch.ts (mockFetch,
