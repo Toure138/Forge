@@ -66,7 +66,7 @@
   - **Fichiers** — `CodeBlock.tsx`, `languages.ts`.
   - **Garde** — nom du langage de la réponse utilisé dans le nom du fichier.
   - **Dépend de** : rien. **FR-10, FR-12, FR-13, FR-14. AC-7, AC-8.**
-- [ ] **T011** `[P]` `frontend` — La page de démonstration et la mesure « avant ».
+- [x] **T011** `[P]` `frontend` — La page de démonstration et la mesure « avant ».
   - **Tests** — `src/demo/Demo.test.tsx` « toutes les formes, d'un coup ou petit à petit, sans requête ».
   - **Fichiers** — `frontend/demo.html`, `src/demo/main.tsx`, `Demo.tsx`, `samples.ts`. Elle montre d'abord `RichText` et le texte brut.
   - **Mesure** — protocole P9 du plan, chiffres au Journal. À faire PC au repos ; sinon la reporter **avant T017**.
@@ -274,3 +274,16 @@
 - **Liens** : une source ou une formule dans un lien, ou collée à une adresse (`https://a.example/[1]`), laisse le lien entier en texte ; la source reste un bouton. `[9](https://…)`, même non vérifié, n'est jamais un lien.
 - **`[01]`** reste du texte : le serveur n'écrit jamais ce numéro.
 - **Essai de plus, non gardé** : 30 000 textes tirés au hasard ; aucune erreur, aucun mot perdu, jamais plus de sources que de numéros vérifiés hors zone.
+
+### T011 — Mesure « avant » (2026-12-25, PC au repos, 54 s)
+
+`node src/demo/runMeasure.mjs`, 20 000 signes par morceaux de 50, durées en millisecondes. « Mise en forme » est `RichText`, l'affichage d'avant.
+
+| Affichage | Passage | Morceau, médiane | Morceau, 95 % | Morceau, maximum | React seul, médiane | Tâches > 50 ms | Déplacement | 20 000 signes d'un coup | 60 000 signes d'un coup |
+|---|---|---|---|---|---|---|---|---|---|
+| Mise en forme | 1 | 9,6 | 18,1 | 24,6 | 5,7 | 0 | 0,0011 | 47,7 | 136,2 |
+| Texte brut | 1 | 4,3 | 9,8 | 18,3 | 1,7 | 0 | 0 | 14,8 | 62,5 |
+| Mise en forme | 2 | 8,9 | 18,7 | 42,1 | 5,7 | 0 | 0,0007 | 43,9 | 145,9 |
+| Texte brut | 2 | 3,3 | 6,0 | 10,2 | 1,4 | 0 | 0 | 14,5 | 45,1 |
+| Mise en forme | 3 | 8,9 | 16,0 | 44,8 | 5,6 | 0 | 0,0007 | 44,3 | 128,0 |
+| Texte brut | 3 | 3,2 | 5,8 | 8,8 | 1,4 | 0 | 0 | 14,8 | 43,2 |
