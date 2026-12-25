@@ -157,7 +157,7 @@ Acteurs : Propriétaire, Admin, Membre et Invité de l'organisation (spec 001).
 
 - **FR-33** : Une exécution, ses réponses, ses textes et son résultat NE DOIVENT être visibles que par la personne qui l'a lancée. Pour toute autre, administrateurs compris, elle répond comme si elle n'existait pas. Toute donnée ajoutée est isolée par organisation jusque dans la base de données.
 - **FR-34** : Forge DOIT conserver seulement les réponses, les textes affichés, les références des sources et l'état de l'exécution. Il NE DOIT garder ni texte de document, ni note de Lire, même pendant une validation. Le texte d'une validation refusée, arrêtée ou expirée est effacé.
-- **FR-35** : Le journal d'audit DOIT recevoir la création, la modification, la suppression et les refus de permission. Le journal d'usage DOIT recevoir chaque exécution : personne, workflow, modèle, blocs, issue, étape en échec, limite atteinte, validations, nombre d'appels, tokens et coût. Aucun journal NE DOIT contenir un nom de workflow ou d'étape, une consigne, une question, une réponse, un résultat ni un nom de document. **Exception provisoire** (décision du 2026-12-24) : après un arrêt brutal du serveur pendant une étape, la fin peut manquer au journal si la personne supprime le workflow dans les 6 minutes, quitte l'organisation ou ne revient jamais. Dans ce dernier cas, ses réponses restent en base, lisibles par elle seule. À corriger au début de la 020, avant toute mise en service.
+- **FR-35** : Le journal d'audit DOIT recevoir la création, la modification, la suppression et les refus de permission. Le journal d'usage DOIT recevoir chaque exécution : personne, workflow, modèle, blocs, issue, étape en échec, limite atteinte, validations, nombre d'appels, tokens et coût. Aucun journal NE DOIT contenir un nom de workflow ou d'étape, une consigne, une question, une réponse, un résultat ni un nom de document. (L'exception provisoire du 2026-12-24, après un arrêt brutal du serveur, a pris fin avec la [spec 020](../020-partage-workflows/spec.md), FR-21.)
 
 ## Comportement de l'agent
 
@@ -303,4 +303,4 @@ Les onze recommandations ont été acceptées.
 | Q10 | Invités | Exclus des workflows, dans la 018 comme dans la 020 | Un Invité ne lit pas de document entier aujourd'hui | Un partenaire externe garde seulement les agents simples |
 | Q11 | Emplacement | L'onglet « Agents », bouton « Créer » : « Agent simple » ou « Workflow » | On les crée et on les gère au même endroit | Une seule liste, avec une étiquette « Workflow » |
 
-**Revue** (2026-12-24) : l'exception provisoire de FR-35 est acceptée pour la fusion. Les problèmes 1 à 4 de [review.md](review.md) sont corrigés au début de la spec 020.
+**Revue** (2026-12-24) : l'exception provisoire de FR-35 est acceptée pour la fusion. Les problèmes 1 à 4 de [review.md](review.md) sont corrigés au début de la spec 020 (faits le 2026-12-25, tâches T001 à T005).

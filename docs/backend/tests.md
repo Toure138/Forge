@@ -47,12 +47,13 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Contenu** : `test_analyst_logs.py` cherche un mot inventé par sorte de texte dans toutes les tables et tous les journaux. Complète-le pour tout nouveau texte ou toute nouvelle trace.
 - **Routes** : une nouvelle route rejoint aussi la liste de `tests/db/test_db_roles.py` (`ROUTES_ADDED_BY_012`).
 
-## Tests des workflows (spec 018)
+## Tests des workflows (specs 018 et 020)
 - **Aides** : `tests/api/workflow.py` pour les tests d'API ; `tests/agents/bench.py` pour les étapes, sans API.
+- **Partage** (sous `tests/api/`) : `test_workflow_sharing.py` (partager, lancer, ce que voit chacun), `test_workflow_withdrawal.py` (perte de l'accès), `test_workflow_administration.py` (gestion), `test_workflow_departures.py` (départ et retour), `test_workflow_crashes.py` (arrêt du serveur).
 - **Actions simultanées** : `tests/services/test_workflow_concurrency.py` utilise de vraies connexions. L'ordre se prouve en observant qui bloque qui, jamais par une attente fixe, et chaque test a un délai maximal.
 - **Contenu et droits** : une nouvelle sorte de texte rejoint `test_workflow_logs.py` (un mot inventé par sorte), `test_workflow_injection.py` (une origine de plus) et `test_workflow_rights.py`.
 - **Repères secrets** : un mot impossible dans un identifiant, par exemple « zanzibar ». Jamais seulement des chiffres ou des lettres de a à f : un UUID tiré au hasard peut les contenir et rendre le test instable.
-- **Routes** : une nouvelle route rejoint aussi `ROUTES_ADDED_BY_018` (`tests/evaluations/test_surface.py`).
+- **Routes** : une nouvelle route rejoint aussi l'inventaire `ROUTES_ADDED_BY_…` de sa spec (`tests/evaluations/test_surface.py`).
 
 ## Tests des dépenses (spec 013)
 

@@ -16,7 +16,7 @@ docker compose --profile local-llm up -d ollama   # modèle local optionnel (voi
 # Backend (dans backend/)
 uv run uvicorn app.main:app --reload --port 8000 --loop app.core.aio:selector_loop_factory   # --loop obligatoire sous Windows
 uv run python -m app.ingestion.embedding_service   # service d'embeddings : seul processus qui charge bge-m3
-uv run python -m app.ingestion.worker              # worker d'ingestion (rôle forge_worker) ; à garder allumé : il termine aussi les workflows sans réponse après 24 h
+uv run python -m app.ingestion.worker              # worker d'ingestion (rôle forge_worker) ; à garder allumé : il termine aussi les workflows sans réponse après 24 h, et ceux qu'un arrêt du serveur a coupés
 uv run python -m app.ingestion.search_backfill status  # avancement du rattrapage des mots exacts (rôle forge_worker)
 uv run python -m app.ingestion.context_refresh status|enqueue --organization <id> [--limit N]  # reprise des vecteurs vers EMBEDDING_INPUT_POLICY (rôle forge_worker)
 uv run python -m app.ingestion.local_models check  # modèles locaux (data/models/) ; `download` : ≈ 2,9 Go, accord de l'utilisateur

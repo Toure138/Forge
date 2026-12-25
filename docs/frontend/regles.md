@@ -24,13 +24,18 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 - **Focus** : `useArrival` le donne au titre du plan, puis à celui du résultat. Pendant un envoi, un bouton prend `aria-disabled`, pas `disabled`, pour ne pas perdre le focus.
 - **Tests** : données communes dans `src/test/analysis.ts`. Un test qui affiche l'Analyste simule aussi `GET /api/agents/analyst/models`.
 
-## Workflows (spec 018)
+## Workflows (specs 018 et 020)
 - **Le serveur décide** : `workflowDraft.ts` contrôle les mêmes règles avant l'envoi, seulement pour placer l'erreur à son étape. Un refus ne fait jamais perdre une saisie ni une réponse.
 - **Lancement** : l'accord porte sur l'empreinte affichée. Après `launch_changed`, le nouvel écran remplace l'ancien et chaque réponse suit sa question. Rien ne se lance pendant le recalcul du coût.
 - **Exécution** (`useWorkflowRun`) : états `opening`, `unreachable`, `unfinished`, `working`, `waiting`, `finished`, `over`, `failed`. Un refus d'accord laisse l'exécution en attente, sauf si le serveur dit qu'elle n'attend plus. On n'approuve que ce qui est affiché. Un flux coupé ne dit rien de l'exécution : elle est relue (`opening`, `again: true`) avant toute annonce ; illisible, elle se réessaie (`unreachable`), sans jamais inviter à relancer. Relue encore au travail après une coupure (`unfinished`), l'écran le dit et propose « Réessayer », sans relecture automatique ; « dans une autre page » ne vaut que pour une exécution ouverte depuis la liste.
 - **Quitter** : `useLeaveGuard(actif, 'run')` pendant qu'une étape travaille, car quitter l'arrête ; `'unsaved'` pour une saisie. Une exécution en attente ne bloque pas.
 - **Résultat** : il n'existe que dans la page, et l'écran le dit. « Copier sans les numéros » ne retire que les marqueurs des sources connues.
 - **Boutons** : `MAIN_BUTTON` pour créer et enregistrer, `DARK_BUTTON` pour une décision (lancer, approuver) ; une seule action principale par écran.
+- **Workflow reçu** (020) : ni « Modifier » ni « Supprimer », jamais `GET /workflows/{id}`, réservé au propriétaire. Les modèles du lancement viennent de `listWorkflowModels` ; si le défaut manque, la personne choisit, même s'il n'en reste qu'un.
+- **Exécution arrêtée sans la personne** (`ended_early`) : une seule phrase, quelle que soit la cause. Elle pourrait révéler un retrait.
+- **Retrait, suppression, désignation** : toujours la même confirmation, `RUNS_MAY_STOP`, sans dire s'il y a des exécutions.
+- **Texte de l'auteur** : le message d'une validation est introduit par « Message de l'auteur du workflow ».
+- **Gestion** : agents et workflows sont deux lectures ; la panne de l'une ne cache pas l'autre. `kind` choisit la route de chaque action.
 - **Tests** : données communes dans `src/test/workflowRun.ts`.
 
 ## Style (spec 009, P7)

@@ -115,7 +115,7 @@ Permission nouvelle, **`workflows:administer`** (Propriétaire, Admin). `workflo
 
 `/models` donne les modèles que **la personne qui demande** peut choisir pour lancer, selon les bases qu'elle lit maintenant et avec un prix connu. `default_model_id` est vide si le modèle du workflow ne lui est pas permis : il ne lui est pas nommé. Le lancement décide de nouveau. Sans cette lecture, une personne qui a reçu un workflow dont le modèle ne lui est pas permis ne pourrait pas en choisir un autre (FR-7) : l'écran lisait les bases dans `GET /workflows/{id}`, réservé au propriétaire.
 
- Aucune réponse de partage, de retrait, de suppression ou de désignation ne parle d'exécutions.
+Aucune réponse de partage, de retrait, de suppression ou de désignation ne parle d'exécutions.
 
 ### Trois lecteurs, trois schémas
 

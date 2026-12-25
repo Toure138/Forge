@@ -26,7 +26,7 @@ Lis le fichier du sujet **avant** la première modification, pas après un éche
 
 ## Sécurité (jamais d'exception)
 
-- **Permissions** : toute route déclare `require("perm")`, `require_authenticated("perm")`, `require_kb("kb:…")` ou `require_agent("agent:…")`. Jamais de test de rôle ; les rôles ne sont nommés que dans `core/authz.py` et ses copies testées. Une route à plusieurs bases appelle `knowledge_bases.require_readable`.
+- **Permissions** : toute route déclare `require("perm")`, `require_authenticated("perm")`, `require_kb("kb:…")`, `require_agent("agent:…")` ou `require_workflow("workflow:…")`. Jamais de test de rôle ; les rôles ne sont nommés que dans `core/authz.py` et ses copies testées. Une route à plusieurs bases appelle `knowledge_bases.require_readable`.
 - **Table d'organisation** : dans la **même** migration, `organization_id`, `ENABLE` + `FORCE ROW LEVEL SECURITY`, politiques USING + WITH CHECK, droits minimaux, et son test de fuite dans `tests/db/test_isolation.py`. Clés étrangères composites `(organization_id, id)`.
 - **Filtre explicite en plus du RLS** : chaque requête d'organisation filtre aussi `organization_id`. Une ressource d'une autre organisation, ou une base invisible, répond le même 404 qu'une ressource inexistante.
 - **Contexte SQL** : une transaction par requête (`RequestDbDep`), contexte posé par `set_config(…, true)`. Jamais de `SET` de session (seule exception : la connexion dédiée du checkpointer).
@@ -36,6 +36,7 @@ Lis le fichier du sujet **avant** la première modification, pas après un éche
 - **Journaux** : aucun nom de document, passage, question, réponse, jeton, cookie, clé ni chemin Drive. Jamais `str(exc)` vers le client. Secrets comparés par `hmac.compare_digest`.
 - **Filtrage avant le modèle** : l'appartenance aux bases se filtre dans la requête SQL. L'agent `rag` n'a aucun outil (`bind_tools` interdit), et tout texte de document est échappé dans `<passage …>`. `conversation_messages` ne contient jamais de passage ni de nom de document.
 - **Agents configurés** : un agent ne donne jamais de droit. Ses bases se relisent à chaque message avec les droits de la personne qui interroge ; une base absente se dit par un nombre, jamais par un nom.
+- **Workflows partagés** : un workflow ne donne jamais de droit. L'accès se relit sous le verrou du workflow, au lancement et à l'accord. Qui l'a reçu n'en voit pas les consignes ; son propriétaire n'apprend jamais qui l'a lancé.
 - **Drive** : seul `app/drive/` parle à Google Drive (`app/auth/google.py` pour la connexion). Tout chemin de lecture passe par `services/drive_access.py`, avec les droits de **la personne qui lit** ; refus, erreur ou doute excluent. Sans `DriveReader`, la recherche ne rend aucun passage Drive. Rien n'indique à une personne qu'un document est exclu pour elle.
 - **LangSmith** : ne pas activer le traçage avec des documents réels.
 
