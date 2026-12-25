@@ -1,6 +1,6 @@
 # Plan technique de la spec 027 — Graphiques dans les réponses
 
-**État** : proposé le 2026-12-25, à valider. [Spec 027](spec.md) · base lue : code de la 026 (`2bc17f0`). La branche partira de `main` une fois la 026 fusionnée.
+**État** : validé par l'utilisateur le 2026-12-25, avec ses huit précisions. [Spec 027](spec.md) · [Tâches](tasks.md) · base lue : code de la 026 (`2bc17f0`). La branche partira de `main` une fois la 026 fusionnée ; les numéros de ligne cités ici auront un peu bougé.
 
 ## Résumé de l'approche
 
@@ -16,7 +16,7 @@ Aucune migration, aucune route, aucun droit, aucune dépendance, aucun appel au 
 
 | Principe | Respecté ? | Note |
 |---|---|---|
-| I. Spec d'abord | Oui | D1 à D8 décidées. Précisions à reporter dans la spec : voir plus bas |
+| I. Spec d'abord | Oui | D1 à D8 décidées. Huit précisions reportées dans la spec : voir plus bas |
 | II. TDD | Oui | Test d'abord ; gardes nommées dans « Stratégie de test » |
 | III. Pas de vrai LLM en test | Oui | Faux modèles, faux Drive, prix connus |
 | IV. Agents déterministes | Oui | Mêmes graphes, mêmes appels. Blocs faits par des fonctions pures |
@@ -324,7 +324,7 @@ Aucune. Un texte à valider rouvert refait ses blocs.
 | Import `services` vers `agents/rag` | Déjà fait (`conversations.py:40`) |
 | Évaluations | `RagContext.as_table` vaut `False` : mesures inchangées. `test_surface.py` ne change pas |
 | Poids de la page | Garde existante : moins de 40 000 octets pour `Answer.tsx` et ses imports (`build.test.ts`). Les dessins sont hors de ce fichier |
-| Statut de la spec | `draft` ; `planned` après validation. Aucun marqueur `[À CLARIFIER]` |
+| Statut de la spec | `ready`, avec `tasks.md`. Aucun marqueur `[À CLARIFIER]` |
 
 ### Tests existants dont l'attente change
 
@@ -361,10 +361,10 @@ Backend sous `backend/tests/`, frontend sous `frontend/src/features/`.
 
 | Critère | Test | Type |
 |---|---|---|
-| AC-1 | `api/test_answer_blocks.py::test_every_answer_on_documents_has_its_blocks` (chaque sortie de P1), `::test_assistant_has_none` ; « Voir en graphique » dans le test de chacun des cinq écrans | API, UI |
+| AC-1 | `api/test_answer_blocks.py::test_every_answer_on_documents_has_its_blocks` (chaque sortie de P1), `::test_assistant_has_none` ; « Voir en graphique » dans le test de chacun des cinq écrans (la Discussion passe par `DocumentAnswer`) | API, UI |
 | AC-2 | `api/test_answer_blocks.py::test_without_the_button_nothing_changes` (messages, appels, réserve, coût, texte) ; empreintes de `test_rag_prompt.py` ; `lib/api.test.ts` « sans blocs » ; `answer/TableBlock.test.tsx` « copie identique, avec et sans bloc » | API, UI |
 | AC-3 | `agents/test_numbers.py::test_every_line_of_the_table` (tableau de P3) ; `services/test_answer_blocks.py::test_source_in_the_cell_the_row_or_the_header` | unit |
-| AC-4 | `services/test_answer_blocks.py::test_one_number_not_found_refuses_its_column` ; `answer/charts/Chart.test.tsx` « colonne refusée : la phrase, sans détail » | unit, UI |
+| AC-4 | `services/test_answer_blocks.py::test_one_number_not_found_refuses_its_column` ; `answer/TableBlock.test.tsx` « colonne refusée : la phrase, sans détail » | unit, UI |
 | AC-5 | `answer/charts/Chart.test.tsx` « ouvrir la source 2 depuis chaque vue » ; `chat/Sources.test.tsx` « accès retiré, depuis un graphique » | UI |
 | AC-6 | `services/test_answer_blocks.py::test_views_of_each_table`, `::test_two_units_never_share_a_chart` ; `Chart.test.tsx` « chaque genre : titre, noms, valeurs écrites » | unit, UI |
 | AC-7 | `services/test_answer_blocks.py::test_absent_values_dates_and_totals` ; `answer/charts/scale.test.ts` « zéro, négatifs, vraie distance » ; `Chart.test.tsx` « non renseigné, total signalé, échelle dite » | unit, UI |
@@ -377,15 +377,21 @@ Backend sous `backend/tests/`, frontend sous `frontend/src/features/`.
 | AC-14 | `answer/chartOf.test.ts` « chaque bloc invalide, chaque limite, chaque désaccord » ; `answer/Answer.test.tsx` « un bloc refusé entre deux blocs valides » ; `services/test_answer_blocks.py::test_limits_and_the_eleventh_table` | unit, UI |
 | AC-15 | `answer/keyboard.test.tsx` « demander un tableau, changer de vue, choisir, ouvrir une source, revenir » ; `Chart.test.tsx` « nom, résumé, un signe par série » | UI |
 | AC-16 | `answer/charts/Chart.test.tsx` « contenus piégés : du texte, aucune requête » ; `api/test_answer_blocks.py::test_false_block_creates_nothing` (réponse, document, question, instruction ; texte et code) | UI, API |
-| AC-17 | `api/test_drive_intersection.py::test_excluded_document_leaves_no_trace`, étendu aux blocs, avec et sans le bouton ; `api/test_answer_blocks.py::test_lost_source_reads_as_a_forgotten_one` | API |
+| AC-17 | `api/test_drive_intersection.py::test_excluded_document_leaves_no_trace`, avec et sans le bouton (voir dessous) ; `api/test_answer_blocks.py::test_lost_source_reads_as_a_forgotten_one` | API |
 | AC-18 | `api/test_answer_blocks.py::test_guest_gets_the_same_blocks_without_any_name` (texte brut de la réponse HTTP) | API |
 | AC-19 | `api/test_answer_blocks.py::test_blocks_are_neither_stored_nor_logged` (fin, échec, bloc refusé), `::test_reopened_text_makes_its_blocks_again`, `::test_reopened_text_out_of_reach_shows_nothing` | API |
+
+**Base du test AC-17** : la 026 a étendu ce test à quatre chemins (`rag`, `seconde_recherche`, `panne_google`, `recherche`). Il compare déjà tout l'événement `final`, donc aussi `blocks`. À ajouter, pour les trois premiers :
+
+- un nombre écrit seulement dans le document exclu, et un nombre écrit dans le document déposé ;
+- une réponse du faux modèle avec un tableau de ces deux nombres, qui cite le document déposé ;
+- l'attente : la colonne du premier nombre est dans `not_found`, l'autre se dessine, et les demandes à Google restent celles d'aujourd'hui.
 
 **Autres tests** : cas communs (`test_tables.py`, `readAnswer.test.ts`) ; `test_hostile_answer_is_linear` ; `test_failed_blocks_keep_the_answer` ; `build.test.ts` « dessins hors du premier fichier ».
 
 **Vu dans un navigateur** : 360 px, deux thèmes, contrastes, noms longs, arabe, quatre séries, courbe sur dix ans.
 
-**Gardes à voir rouges** : comparaison des cases retirée de `chartOf` ; unité ignorée dans la comparaison ; source de la ligne prise alors que la case en a une ; `TABLE_RULE` ajoutée sans le bouton ; blocs calculés avec les passages donnés au lieu des passages cités.
+**Gardes à voir rouges** (quatre, sécurité seulement, nommées dans `tasks.md`) : nombres cherchés dans tous les passages donnés au lieu des passages cités ; texte de l'erreur journalisé au lieu de sa classe ; `StrictBool` remplacé par `bool` ; comparaison des cases retirée de `chartOf`.
 
 ## Taille : 27 tâches
 
@@ -415,11 +421,11 @@ Aucune.
 | `ConversationFrame` serré à 360 px | Bouton sur sa propre ligne ; vu dans le navigateur |
 | Couleurs à deux valeurs cassées dans la version construite | Règle connue (`docs/frontend/regles.md`) : classes seulement, motifs en `currentColor`, et regarder `pnpm build` |
 
-## Précisions à reporter dans la spec
+## Précisions reportées dans la spec
 
-Aucune ne change une décision D1 à D8.
+Acceptées par l'utilisateur avec ce plan, et reportées le 2026-12-25. Aucune ne change une décision D1 à D8.
 
-| Où | Problème | Correction proposée |
+| Où | Problème | Correction |
 |---|---|---|
 | FR-1, FR-22 | « Un genre par bloc », mais un tableau peut donner barres **et** indicateurs ; et la limite de dix compte des tableaux (« le onzième tableau ») | Un bloc par tableau, qui liste ses vues ; 10 blocs font 10 tableaux |
 | FR-5, FR-12 | Un axe gradué montrerait des nombres absents du tableau | Pas de graduation : plus petite et plus grande valeur écrites, et le zéro |

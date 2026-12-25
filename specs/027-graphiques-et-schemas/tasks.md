@@ -1,0 +1,183 @@
+# Tâches de la spec 027 — Graphiques dans les réponses
+
+**État** : prêt à implémenter. 27 tâches en 5 phases. [Spec](spec.md) · [Plan](plan.md)
+
+**Règles communes**
+
+- Écrire le test nommé, le voir échouer, implémenter, puis lancer **seulement les fichiers de tests de la tâche**, avec ruff et mypy, ou lint et typecheck. Fin de phase : commit et push, rien de plus. `check.ps1` complet : une seule fois, en T027, par l'agent principal, jamais par un sous-agent.
+- **Garde** : mutation temporaire qui doit faire échouer le test. La restaurer, la vérifier par empreinte, la noter au Journal. Il y en a quatre, seulement celles nommées ici.
+- `[P]` : aucun fichier commun avec les autres `[P]` de la même phase. Jamais deux `pytest` en même temps.
+- **Attentes qui changent** : seulement celles du tableau « Tests existants dont l'attente change » du plan. Toute autre différence est un défaut.
+- **Interdits** : modifier une consigne existante ; ajouter une migration, une route, un droit, une dépendance ou un appel au modèle ; écrire `dangerouslySetInnerHTML` ; lire un nombre dans l'interface pour un graphique. Si l'un semble nécessaire, s'arrêter : le plan est faux.
+- Textes, noms et nombres fictifs. Aucun modèle payant, aucun test `live`, aucun vrai Drive.
+- Backend : code sous `backend/app/`, tests sous `backend/tests/`. Frontend : sous `frontend/src/features/`, sauf `lib/`, `test/`, `demo/` et `index.css`, sous `frontend/src/`.
+- **Branche** : `feat/027-graphiques-et-schemas`. Avant T001, elle reçoit la 026 terminée ; T008 et T010 en ont besoin (`routes/agents.py`, `test_drive_intersection.py`).
+
+## Phase 1 — Le calcul pur
+
+- [ ] **T001** `[P]` `backend` — Le contrat des blocs, des deux côtés. Aucun bloc n'est encore fait.
+  - **Tests** — `services/test_answer_blocks.py::test_schema_refuses_what_is_not_coherent` (tailles, ordre, champ en trop) ; `lib/api.test.ts` « sans blocs » et « un bloc mal formé ne fait jamais perdre la réponse » (gardé comme invalide s'il a une ligne, retiré sinon) ; `chat/useChat.test.tsx`, blocs recopiés.
+  - **Fichiers** — `schemas/answer_blocks.py`, `schemas/agents.py`, `schemas/analyses.py`, `schemas/workflows.py` ; `lib/api.ts` (`toAnswerBlocks`, `getWorkflowRun` compris), `chat/useChat.ts`.
+  - **Attentes changées** — `"blocks": []` dans `api/test_rag_agent.py`, `api/test_analyst_plan.py` et les exemples du frontend listés dans le plan.
+  - **Dépend de** : la 026 terminée dans la branche. **FR-1, FR-2, FR-21. AC-2, AC-14.**
+- [ ] **T002** `[P]` `backend` — Lire les tableaux d'un texte.
+  - **Tests** — `agents/test_tables.py::test_common_cases` (jeu commun) ; `::test_hostile_tables_are_linear`.
+  - **Fichiers** — `agents/rag/tables.py` ; `frontend/src/features/answer/tables.cases.json`, **à écrire en premier** : T014 l'attend.
+  - **Dépend de** : rien. **FR-3, FR-5. AC-3, AC-16.**
+- [ ] **T003** `[P]` `backend` — Lire le nombre d'une case, et comparer deux nombres.
+  - **Tests** — `agents/test_numbers.py::test_number_of_a_cell` (ambigu, zéro devant, `1er`, intervalle, trop long) ; `::test_units_that_contradict` (unité absente, échelle, HT et TTC, périodes).
+  - **Fichiers** — `agents/rag/numbers.py`.
+  - **Dépend de** : rien. **FR-5, FR-6. AC-3.**
+- [ ] **T004** `backend` — Lire les nombres d'un passage.
+  - **Test** — `agents/test_numbers.py::test_every_line_of_the_table` : chaque ligne du tableau de P3, dont les dates, les heures, les codes, et l'unité prise dans l'en-tête d'un tableau du passage.
+  - **Fichiers** — `agents/rag/numbers.py`.
+  - **Dépend de T002, T003. FR-6. AC-3.**
+- [ ] **T005** `backend` — La source de chaque nombre, et les colonnes refusées.
+  - **Tests** — `services/test_answer_blocks.py::test_source_in_the_cell_the_row_or_the_header` ; `::test_one_number_not_found_refuses_its_column`.
+  - **Fichiers** — `services/answer_blocks.py`.
+  - **Dépend de T001, T004. FR-5 à FR-8. AC-3, AC-4.**
+- [ ] **T006** `backend` — Les vues, les unités, les dates et les totaux.
+  - **Tests** — `services/test_answer_blocks.py::test_views_of_each_table` ; `::test_two_units_never_share_a_chart` (sans unité : chacune seule) ; `::test_absent_values_dates_and_totals` (total absent des sources : la colonne reste ; colonne d'années).
+  - **Fichiers** — `services/answer_blocks.py`.
+  - **Dépend de T005. FR-10 à FR-12. AC-6, AC-7.**
+- [ ] **T007** `backend` — Les limites, la réponse coupée, le texte hostile et la panne.
+  - **Tests** — `services/test_answer_blocks.py::test_limits_and_the_eleventh_table` ; `::test_last_table_of_a_cut_answer_has_none` ; `::test_hostile_answer_is_linear` ; `::test_failed_blocks_keep_the_answer` (liste vide ; le journal ne reçoit que la classe de l'erreur).
+  - **Fichiers** — `services/answer_blocks.py`. Noter au Journal le temps mesuré pour une réponse longue : 50 ms au plus sont visés.
+  - **Garde** — texte de l'erreur journalisé au lieu de sa classe.
+  - **Dépend de T006. FR-20 à FR-22, FR-30. AC-13, AC-14, AC-19.**
+
+**Fin de phase 1** — commit et push.
+
+## Phase 2 — Les sorties du serveur
+
+- [ ] **T008** `backend` — L'agent Documents et les agents configurés, réponse directe et flux.
+  - **Tests** — `api/test_answer_blocks.py::test_every_answer_on_documents_has_its_blocks` pour ces sorties ; `::test_assistant_has_none`.
+  - **Fichiers** — `api/routes/agents.py`, le test ; `tests/run_parts.py` (`SECURITY`).
+  - **Dépend de T007. FR-4. AC-1.**
+- [ ] **T009** `backend` — L'Analyste et les workflows, texte à valider rouvert compris.
+  - **Tests** — `api/test_answer_blocks.py` : le même test pour ces sorties ; `::test_reopened_text_makes_its_blocks_again` ; `::test_reopened_text_out_of_reach_shows_nothing`.
+  - **Fichiers** — `api/analysis_runs.py`, `api/workflow_streams.py`.
+  - **Dépend de T008. FR-4, FR-20, FR-30. AC-1, AC-13, AC-19.**
+- [ ] **T010** `backend` — Rien ne fuit : Drive, Invité, journaux, base.
+  - **Tests** — `api/test_drive_intersection.py::test_excluded_document_leaves_no_trace`, étendu comme le dit le plan (« Base du test AC-17 ») ; avec le bouton : ajouté en T013. `api/test_answer_blocks.py::test_lost_source_reads_as_a_forgotten_one` ; `::test_guest_gets_the_same_blocks_without_any_name` ; `::test_blocks_are_neither_stored_nor_logged`.
+  - **Fichiers** — ces deux tests seulement. Si l'un échoue, c'est une fuite : s'arrêter et prévenir.
+  - **Garde** — dans `services/answer_blocks.py` et son appel, nombres cherchés dans tous les passages donnés au modèle, au lieu des passages cités.
+  - **Dépend de T009. FR-27 à FR-30. AC-17, AC-18, AC-19.**
+- [ ] **T011** `backend` — Un faux bloc ne crée rien.
+  - **Test** — `api/test_answer_blocks.py::test_false_block_creates_nothing` (réponse, document, question, instruction ; dans un texte et dans un code).
+  - **Fichiers** — ce test. Aucun code attendu.
+  - **Dépend de T010. FR-3. AC-16.**
+
+**Fin de phase 2** — commit et push.
+
+## Phase 3 — La consigne
+
+- [ ] **T012** `agent` — Le texte fixe, ajouté à chaque rédaction et nulle part ailleurs.
+  - **Tests** — `agents/test_rag_prompt.py::test_table_rule_is_fixed` ; `::test_hostile_texts_never_enter_the_table_rule` ; `agents/test_rag_graph.py::test_table_rule_in_every_writing_and_nowhere_else` (première question, suite, seconde recherche). Les empreintes existantes ne changent pas.
+  - **Fichiers** — `agents/rag/prompts.py`, `agents/rag/context.py`, `agents/rag/graph.py`.
+  - **Dépend de** : la 026 terminée dans la branche. **FR-15, FR-17. AC-2, AC-9, AC-10.**
+- [ ] **T013** `backend` — Le champ `as_table`, sa réserve, et rien de gardé.
+  - **Tests** — `api/test_answer_blocks.py::test_as_table_is_true_or_false_only` ; `::test_table_rule_is_paid_and_never_kept` ; `::test_without_the_button_nothing_changes` (chaque sortie : messages, appels, réserve, coût, texte) ; `::test_button_never_changes_the_checks` (phrase, « non trouvé » avec un tableau, chiffres absents) ; `test_excluded_document_leaves_no_trace` avec `as_table` ; `lib/api.test.ts`, champ envoyé seulement s'il est activé.
+  - **Fichiers** — `schemas/agents.py`, `schemas/configured_agents.py`, `api/routes/agents.py`, `agents/rag/prompts.py` (`answer_bytes`), `lib/api.ts`.
+  - **Garde** — `StrictBool` remplacé par `bool`.
+  - **Dépend de T011, T012. FR-15 à FR-17, FR-31. AC-2, AC-9, AC-10, AC-11, AC-17.**
+
+**Fin de phase 3** — commit et push.
+
+## Phase 4 — L'interface
+
+- [ ] **T014** `frontend` — La ligne de chaque tableau.
+  - **Test** — `answer/readAnswer.test.ts` « tableaux : cas communs avec le serveur », formule sur plusieurs lignes avant le tableau comprise.
+  - **Fichiers** — `answer/readAnswer.ts`. Un cas commun corrigé : relancer aussi `agents/test_tables.py`.
+  - **Dépend de T002. FR-1, FR-21. AC-14.**
+- [ ] **T015** `frontend` — Comparer le bloc au tableau affiché.
+  - **Test** — `answer/chartOf.test.ts` « chaque bloc invalide, chaque limite, chaque désaccord ».
+  - **Fichiers** — `answer/chartOf.ts`.
+  - **Garde** — comparaison des cases retirée : un nombre non contrôlé serait dessiné.
+  - **Dépend de T001, T014. FR-5, FR-21, FR-22. AC-14.**
+- [ ] **T016** `frontend` — Le cadre d'un graphique et les barres.
+  - **Tests** — `answer/charts/scale.test.ts` « zéro, négatifs » ; `answer/charts/Chart.test.tsx` « barres : titre, noms, valeurs écrites » ; « non renseigné, total signalé » ; « nom, résumé, un signe par série » ; « ouvrir la source 2 depuis les barres » ; « aucune graduation ».
+  - **Fichiers** — `answer/charts/Chart.tsx`, `Bars.tsx`, `scale.ts`, `index.css` (quatre couleurs).
+  - **Dépend de T015. FR-8, FR-9, FR-11 à FR-13, FR-23 à FR-25. AC-5, AC-6, AC-7, AC-15.**
+- [ ] **T017** `frontend` — La courbe.
+  - **Tests** — `answer/charts/scale.test.ts` « vraie distance » ; `answer/charts/Chart.test.tsx` « courbe : valeurs écrites, sources, coupure sur une valeur absente » ; « échelle dite » ; « une courbe garde l'ordre des dates ».
+  - **Fichiers** — `answer/charts/Curve.tsx`, `Chart.tsx`, `scale.ts`.
+  - **Dépend de T016. FR-8, FR-10, FR-12, FR-19. AC-5, AC-6, AC-7, AC-12.**
+- [ ] **T018** `frontend` — Les indicateurs.
+  - **Test** — `answer/charts/Chart.test.tsx` « indicateurs : noms, valeurs écrites, sources ».
+  - **Fichiers** — `answer/charts/Indicators.tsx`, `Chart.tsx`.
+  - **Dépend de T017. FR-8, FR-10, FR-13. AC-5, AC-6.**
+- [ ] **T019** `frontend` — Changer de vue dans le tableau, et les phrases.
+  - **Tests** — `answer/TableBlock.test.tsx` « tri, vue, copie, export, retour » ; « copie identique, avec et sans bloc » ; « colonne refusée : la phrase, sans détail » ; `answer/Answer.test.tsx` « un bloc refusé entre deux blocs valides » (dessin en échec compris).
+  - **Fichiers** — `answer/Answer.tsx`, `answer/TableBlock.tsx`.
+  - **Dépend de T018. FR-2, FR-7, FR-18, FR-19, FR-21. AC-2, AC-4, AC-12, AC-14.**
+- [ ] **T020** `frontend` — Les cinq écrans.
+  - **Tests** — « Voir en graphique » dans `chat/ChatPanel.test.tsx` (assistant : aucun), `chat/ConfiguredConversation.test.tsx`, `chat/AnalystConversation.test.tsx`, `workflows/WorkflowResult.test.tsx`, `workflows/ApprovalStep.test.tsx` ; `chat/ConversationLayout.test.tsx` « aucune vue pendant l'arrivée, après un arrêt ou une coupure » ; `chat/Sources.test.tsx` « accès retiré, depuis un graphique ».
+  - **Fichiers** — `chat/ConversationLayout.tsx`, `chat/AnalysisResult.tsx`, `workflows/WorkflowResult.tsx`, `workflows/ApprovalStep.tsx`. Dans la Discussion, `DocumentAnswer` reste **un seul composant** pour le brouillon (sans blocs) et la réponse vérifiée (avec ses blocs) : sinon le texte saute à la fin (026, T023).
+  - **Dépend de T019. FR-4, FR-8, FR-20. AC-1, AC-5, AC-13.**
+- [ ] **T021** `frontend` — Le bouton « Répondre avec un tableau ».
+  - **Tests** — `chat/ChatPanel.test.tsx` « le bouton selon l'agent » ; `chat/ConfiguredConversation.test.tsx`, le bouton pour Dave ; `chat/ConversationLayout.test.tsx` « activé pour une question, puis désactivé ; gardé après un refus de dépense » ; `workflows/WorkflowLaunch.test.tsx` « aucun bouton ».
+  - **Fichiers** — `chat/ConversationFrame.tsx`, `ConversationLayout.tsx`, `ChatPanel.tsx`, `ConfiguredConversation.tsx`, `useChat.ts`.
+  - **Dépend de T013, T020. FR-14, FR-16. AC-8.**
+- [ ] **T022** `frontend` — Clavier et lecteur d'écran.
+  - **Test** — `answer/keyboard.test.tsx` « demander un tableau, changer de vue, choisir, ouvrir une source, revenir ».
+  - **Fichiers** — ce test ; corrections dans `TableBlock.tsx`, `Chart.tsx` ou `ConversationFrame.tsx`.
+  - **Dépend de T021. FR-14, FR-23, FR-24. AC-15.**
+- [ ] **T023** `frontend` — Contenus piégés.
+  - **Test** — `answer/charts/Chart.test.tsx` « contenus piégés : du texte, aucune requête » (nom, unité et en-tête ; chaque vue ; noms longs et noms en arabe).
+  - **Fichiers** — ce test ; corrections dans `answer/charts/`.
+  - **Dépend de T022. FR-24, FR-26. AC-16.**
+- [ ] **T024** `frontend` — Charger les dessins à la demande.
+  - **Tests** — `demo/build.test.ts` « dessins hors du premier fichier » ; `answer/TableBlock.test.tsx` « chargement en échec : la phrase et le tableau ».
+  - **Fichiers** — `answer/TableBlock.tsx`.
+  - **Dépend de T023. FR-21, exigence « Performance ». AC-14.**
+
+**Fin de phase 4** — commit et push.
+
+## Phase 5 — Clôture
+
+- [ ] **T025** `[P]` `frontend` — La page de démonstration.
+  - **Test** — `demo/Demo.test.tsx` « chaque genre, chaque refus, contenus piégés ».
+  - **Fichiers** — `demo/Demo.tsx`, `demo/Discussion.tsx`, `demo/samples.ts`. Données fictives, aucune requête.
+  - **Dépend de T024. Exigence « Démonstration ».**
+- [ ] **T026** `[P]` `docs` — Les règles changées.
+  - **Fichiers** — `docs/architecture.md`, `docs/conventions.md` (« en image »), `docs/backend/regles.md`, `docs/frontend/securite.md`, `structure.md`, `regles.md` ; une ligne dans la spec 025 pour ce que la 027 change. Écrire la limite « échelle écrite loin du nombre ». Le neuvième amendement de l'ADR-0002 est déjà ajouté.
+  - **Dépend de T024.**
+- [ ] **T027** `docs` — Clôture, par l'agent principal.
+  - **Parcours navigateur** — 360, 820 et 1 440 px, thèmes clair et sombre : contrastes, noms longs, arabe, quatre séries, courbe sur dix ans, bouton à 360 px. Regarder aussi la version construite (`pnpm build`), pour les couleurs.
+  - **Vérification** — mise à jour avec `main`, puis `.\scripts\check.ps1` complet et vert, une seule fois. Résultat et écarts au Journal.
+  - **Dépend de T025, T026.**
+
+**Fin de spec** — commit et push, puis `/spec-verify 027`.
+
+## Couverture
+
+| Critère | Tâches | Critère | Tâches |
+|---|---|---|---|
+| AC-1 | T008, T009, T020 | AC-11 | T013 |
+| AC-2 | T001, T012, T013, T019 | AC-12 | T017, T019 |
+| AC-3 | T002 à T005 | AC-13 | T007, T009, T020 |
+| AC-4 | T005, T019 | AC-14 | T001, T007, T014, T015, T019, T024 |
+| AC-5 | T016, T017, T018, T020 | AC-15 | T016, T022 |
+| AC-6 | T006, T016, T017, T018 | AC-16 | T002, T011, T023 |
+| AC-7 | T006, T016, T017 | AC-17 | T010, T013 |
+| AC-8 | T021 | AC-18 | T010 |
+| AC-9 | T012, T013 | AC-19 | T007, T009, T010 |
+| AC-10 | T012, T013 | | |
+
+## Ordre et parallélisme
+
+| Lot | Serveur | Interface |
+|---|---|---|
+| 1 | T001, T002, T003 et T012 : aucun fichier commun | T014, dès que `tables.cases.json` est écrit |
+| 2 | T004 → T005 → T006 → T007 | T015 (après T001) → T016 → T017 → T018 → T019 |
+| 3 | T008 → T009 → T010 → T011 → T013 | T020 |
+| 4 | — | T021 (après T013) → T022 → T023 → T024 |
+| 5 | T026 | T025 |
+| 6 | T027, par l'agent principal | |
+
+- Le serveur et l'interface avancent ensemble de T004 à T020 : aucun fichier commun, sauf `tables.cases.json` si un cas est corrigé.
+- `lib/api.ts` est touché par T001 et T013, `api/routes/agents.py` par T008 et T013 : ces tâches se suivent.
+- Si T013 est finie avant T020, T021 attend quand même : `ConversationLayout.tsx` est commun.
+
+## Journal

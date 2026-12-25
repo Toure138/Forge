@@ -1,7 +1,7 @@
 ---
 id: "027"
 title: Graphiques dans les réponses
-status: draft    # draft → planned → ready → in-progress → review → done
+status: ready    # draft → planned → ready → in-progress → review → done
 created: 2026-12-25
 owner: utilisateur
 ---
@@ -9,6 +9,8 @@ owner: utilisateur
 # Spec 027 — Graphiques dans les réponses
 
 > **Lecture.** « Dn » renvoie aux décisions de l'utilisateur, et « Hn » aux hypothèses, en fin de document. Le dossier garde son premier nom ; les schémas ont été retirés (D7).
+>
+> **Précisions acceptées avec le plan (2026-12-25)** : huit, reportées dans FR-1, FR-5 à FR-7, FR-10 à FR-12, FR-16 et FR-20 à FR-22, et dans leurs critères. La liste est après les décisions. Aucune ne change D1 à D8.
 >
 > **Déjà décidé, à ne pas rouvrir** : la [constitution](../../docs/constitution.md) (XI et XII), le huitième amendement de l'[ADR-0002](../../docs/adr/0002-architecture-rag-multi-organisations.md) (données validées, jamais de code produit par un modèle, le simple texte toujours accepté), la vérification des sources (004), l'affichage des réponses (025), les règles des blocs typés (026).
 
@@ -42,14 +44,14 @@ Acteurs : Propriétaire, Admin, Membre et Invité (001), chacun avec les agents 
 
 ### Des blocs à côté du texte
 
-- **FR-1** : Le serveur DOIT pouvoir joindre des blocs typés à une réponse vérifiée. Chaque bloc a un genre, un identifiant stable, un contenu vérifié, un état (prêt ou impossible) et la place du tableau dont il vient. Le format porte un numéro de version.
+- **FR-1** : Le serveur DOIT pouvoir joindre des blocs typés à une réponse vérifiée, un par tableau au plus. Chaque bloc a un genre, un identifiant stable, un contenu vérifié, un état (prêt ou impossible), la place du tableau dont il vient et la liste de ses vues (barres, courbe, indicateurs). Le format porte un numéro de version.
 - **FR-2** : Le texte de la réponse DOIT rester complet, et identique avec ou sans bloc. Une réponse en simple texte reste toujours acceptée. Un bloc ne remplace jamais un passage du texte.
 - **FR-3** : Seul le serveur DOIT créer un bloc, à partir du texte vérifié. Rien de ce qu'écrit un modèle, une personne ou un document n'est lu comme un bloc, même s'il en imite la forme.
 - **FR-4** : Les blocs DOIVENT être proposés dès qu'un tableau convient, pour toutes les réponses sur documents : agent Documents (`rag`), agents configurés, Analyste, résultats et textes à valider des workflows (D1). L'Assistant n'en a pas (D4).
 
 ### Des nombres retrouvés
 
-- **FR-5** : Un graphique ou un indicateur NE DOIT montrer que des nombres écrits dans un tableau de la réponse vérifiée. Forge n'arrondit pas, ne convertit pas, ne complète pas et ne calcule rien.
+- **FR-5** : Un graphique ou un indicateur NE DOIT montrer que des nombres écrits dans un tableau de la réponse vérifiée. Forge n'arrondit pas, ne convertit pas, ne complète pas et ne calcule rien. Un graphique n'a donc pas d'axe gradué : son échelle montre la plus petite et la plus grande valeur, telles qu'écrites, et le zéro.
 - **FR-6** : Chaque nombre montré DOIT être *retrouvé* : la même valeur figure dans un passage cité dans sa case ; à défaut de source dans la case, sur sa ligne ; à défaut, dans l'en-tête de sa colonne.
 
   | Cas | Retrouvé ? |
@@ -59,10 +61,12 @@ Acteurs : Propriétaire, Admin, Membre et Invité (001), chacun avec les agents 
   | Un écart, une somme ou une moyenne calculés par le modèle | Non, sauf si la source donne ce résultat |
   | « 3 » alors que la source écrit « trois » | Non |
   | « 12 % » alors que la source écrit « 12 € » | Non : l'unité contredit |
+  | « 12 mois » alors que la source écrit « 12 », sans unité, ou l'inverse | Oui : une unité absente ne contredit pas |
+  | « 1 200 € » alors que la source écrit « 1 200 k€ », ou « 1 200 » sous « Montant (k€) » | Non : l'échelle (k€, M€) doit être la même des deux côtés |
   | « 1,234 », dans la réponse ou la source, qui se lit de deux façons (026, FR-17) | Non : le doute exclut |
   | Aucune source dans la case, sur la ligne ni dans l'en-tête | Non |
 
-- **FR-7** : Si un nombre d'une colonne n'est pas retrouvé, cette colonne entière NE DOIT pas être dessinée (D3). Le tableau reste, avec une phrase courte : « Graphique non proposé pour « Écart » : un chiffre n'a pas été retrouvé dans sa source. » Les autres colonnes restent proposées. La phrase ne dit rien d'autre : ni le chiffre attendu, ni le document, ni la cause.
+- **FR-7** : Si un nombre d'une colonne n'est pas retrouvé, cette colonne entière NE DOIT pas être dessinée (D3). Le tableau reste, avec une phrase courte : « Graphique non proposé pour « Écart » : un chiffre n'a pas été retrouvé dans sa source. » Les autres colonnes restent proposées. La phrase ne dit rien d'autre : ni le chiffre attendu, ni le document, ni la cause. Une ligne de total n'est pas contrôlée, puisqu'elle n'est jamais dessinée (FR-12).
 - **FR-8** : Un graphique et des indicateurs DOIVENT porter les numéros de source de leurs données. Ils ouvrent les mêmes sources que dans le texte, avec les droits du moment (026, FR-7).
 - **FR-9** : L'écran NE DOIT pas dire « chiffres vérifiés », mais « chiffres retrouvés dans les sources ». *Pourquoi : retrouver un nombre prouve qu'il est écrit dans le passage, pas qu'il a été bien compris.*
 
@@ -76,13 +80,14 @@ Acteurs : Propriétaire, Admin, Membre et Invité (001), chacun avec les agents 
   | Courbe, une ou plusieurs séries | pareil, avec une première colonne de dates, de mois ou d'années. La personne peut passer aux barres |
   | Indicateurs | un tableau de deux colonnes, un nom puis un nombre, de 1 à 6 lignes. Les unités peuvent être différentes |
 
-- **FR-11** : Forge DOIT choisir le genre par ces règles fixes, sans modèle. Si un tableau convient aux barres et aux indicateurs, les deux vues sont proposées. Deux unités ne partagent jamais un graphique : la personne choisit la colonne à voir. Les colonnes de même unité vont ensemble, quatre au plus.
+- **FR-11** : Forge DOIT choisir le genre par ces règles fixes, sans modèle. Si un tableau convient aux barres et aux indicateurs, les deux vues sont proposées. Deux unités ne partagent jamais un graphique : la personne choisit la colonne à voir. Les colonnes de même unité vont ensemble, quatre au plus. Une colonne sans unité a son propre graphique : rien ne dit qu'elle se compare aux autres. Une colonne d'années est une colonne de dates, jamais une colonne de nombres.
 - **FR-12** : Un graphique NE DOIT pas déformer les données :
   - les barres partent toujours de zéro, valeurs négatives comprises ;
+  - aucune graduation n'est ajoutée (FR-5) ;
   - si l'échelle d'une courbe ne part pas de zéro, l'écran le dit ;
   - les dates sont placées à leur vraie distance ;
   - une valeur absente reste un vide, « non renseigné », jamais un zéro. Une case sans aucun chiffre (vide, tiret, « non trouvé ») est une valeur absente. Une colonne d'un graphique a au moins deux nombres, et plus de nombres que de valeurs absentes ;
-  - une ligne « Total », « Moyenne » ou « Ensemble » n'est pas dessinée avec les autres, et l'écran le dit (H1).
+  - une ligne « Total », « Moyenne » ou « Ensemble » n'est ni dessinée ni contrôlée, dans toutes les vues, et l'écran le dit (H1). Un total calculé par le modèle n'empêche donc pas de dessiner sa colonne.
 - **FR-13** : Les valeurs DOIVENT s'afficher telles qu'elles sont écrites dans la réponse, avec leur unité, sans avoir à passer la souris. Le titre et les noms viennent des en-têtes et des cases du tableau. Forge n'ajoute aucun commentaire sur les données.
 
 ### Demander un tableau
@@ -100,14 +105,14 @@ Acteurs : Propriétaire, Admin, Membre et Invité (001), chacun avec les agents 
   - est un texte fixe, écrit par Forge. Elle ne contient rien qui vienne de la personne, du propriétaire d'un agent ou d'un document ;
   - n'entre ni dans la question affichée ou enregistrée, ni dans le texte cherché, ni dans la suite de la conversation ;
   - ne porte que sur la forme. Pour cette réponse, elle passe avant la forme demandée par les instructions d'un agent configuré. Elle ne change ni les bases, ni les droits, ni l'obligation de citer.
-- **FR-16** : Si les données ne conviennent pas à un tableau, la réponse DOIT rester une réponse normale. Le bouton NE DOIT jamais pousser à inventer ou à calculer un chiffre. La vérification des sources, « non trouvé » et les règles de FR-5 à FR-7 s'appliquent sans changement. L'écran présente le bouton comme une demande de tableau, sans promettre de graphique.
+- **FR-16** : Si les données ne conviennent pas à un tableau, la réponse DOIT rester une réponse normale. Le bouton NE DOIT jamais pousser à inventer ou à calculer un chiffre. La vérification des sources, « non trouvé » et les règles de FR-5 à FR-7 s'appliquent sans changement. Une réponse « non trouvé » n'a ni bloc, ni phrase, même si elle contient un tableau. L'écran présente le bouton comme une demande de tableau, sans promettre de graphique.
 - **FR-17** : Quand le bouton n'est pas activé, tout ce qui est envoyé au modèle DOIT être identique à aujourd'hui, au caractère près.
 
 ### Afficher
 
 - **FR-18** : Le tableau DOIT s'afficher d'abord. Un bouton « Voir en graphique » ou « Voir en indicateurs » montre l'autre vue à la même place, et un bouton ramène au tableau (D2). Rien ne change sans une action de la personne, même si elle a demandé un tableau.
 - **FR-19** : La copie et l'export CSV du tableau DOIVENT rester disponibles dans toutes les vues, avec les protections de la 025 (FR-17). « Copier » la réponse entière donne toujours le texte d'origine. Si le tableau est trié (026), les barres et les indicateurs suivent l'ordre affiché ; une courbe garde l'ordre des dates.
-- **FR-20** : Pendant que la réponse arrive, aucun bloc NE DOIT être proposé : le brouillon n'est pas vérifié. Après un arrêt, une erreur ou une connexion coupée, il n'y a pas de bloc. Si la réponse a été coupée à sa longueur maximale, son dernier tableau n'en a pas non plus, car des lignes peuvent manquer.
+- **FR-20** : Pendant que la réponse arrive, aucun bloc NE DOIT être proposé : le brouillon n'est pas vérifié. Après un arrêt, une erreur ou une connexion coupée, il n'y a pas de bloc. Si la réponse a été coupée à sa longueur maximale, son dernier tableau n'en a pas non plus, car des lignes peuvent manquer. Dans un workflow, ce dernier tableau est exclu aussi quand c'est un texte précédent qui a été coupé.
 - **FR-21** : Un bloc qui ne peut pas être montré DOIT être signalé à sa place par une phrase d'une liste fermée, sans gêner le tableau, le texte ni les autres blocs :
 
   | Cas | Phrase |
@@ -116,8 +121,8 @@ Acteurs : Propriétaire, Admin, Membre et Invité (001), chacun avec les agents 
   | Trop de lignes, de séries ou de texte | « Trop de valeurs pour un graphique lisible. » |
   | Genre ou version inconnus, contenu invalide, dessin en échec | « Cet affichage n'est pas disponible. » |
 
-  Un tableau qui n'a rien à dessiner n'affiche ni bouton, ni phrase.
-- **FR-22** : Des limites DOIVENT être appliquées par le serveur, puis contrôlées de nouveau par l'interface. Valeurs **proposées**, à confirmer dans le plan : 30 lignes et 4 séries par graphique, 200 signes par nom, 10 blocs par réponse. Au-delà de 10, les tableaux suivants restent de simples tableaux.
+  Si le serveur et l'interface ne lisent pas le même tableau, c'est un contenu invalide. Un tableau qui n'a rien à dessiner n'affiche ni bouton, ni phrase.
+- **FR-22** : Des limites DOIVENT être appliquées par le serveur, puis contrôlées de nouveau par l'interface. Valeurs fixées avec le plan : 30 lignes et 4 séries par graphique, 20 colonnes par tableau, 200 signes par nom, 10 blocs par réponse, donc 10 tableaux. Les tableaux suivants restent de simples tableaux.
 
 ### Pour tous, dans un style sobre
 
@@ -177,21 +182,21 @@ Tous sont automatisables sans réseau, avec un modèle factice, un faux Drive et
 
 ### Genres et exactitude
 
-- **AC-6** (US-1, FR-10, FR-11, FR-13) : **Pour chaque** genre de FR-10, **étant donné** un tableau qui y correspond, **quand** Carole change de vue, **alors** le genre, le titre, les noms, les valeurs écrites et les unités sont ceux du tableau. **Étant donné** deux colonnes d'unités différentes, **alors** elles ne sont jamais dans le même graphique.
-- **AC-7** (US-2, FR-12) : **Étant donné** des valeurs négatives, une case vide, une case « non trouvé », des dates irrégulières et une ligne « Total », **quand** le graphique s'affiche, **alors** les barres partent de zéro, les valeurs absentes sont « non renseigné », les dates sont à leur vraie distance, et le total est écarté et signalé.
+- **AC-6** (US-1, FR-10, FR-11, FR-13) : **Pour chaque** genre de FR-10, **étant donné** un tableau qui y correspond, **quand** Carole change de vue, **alors** le genre, le titre, les noms, les valeurs écrites et les unités sont ceux du tableau. **Étant donné** deux colonnes d'unités différentes, ou sans unité, **alors** elles ne sont jamais dans le même graphique. **Étant donné** une première colonne d'années, **alors** la courbe est proposée, et une colonne d'années n'est jamais une série.
+- **AC-7** (US-2, FR-12) : **Étant donné** des valeurs négatives, une case vide, une case « non trouvé », des dates irrégulières et une ligne « Total » dont le chiffre est absent des sources, **quand** chaque vue s'affiche, **alors** les barres partent de zéro, les valeurs absentes sont « non renseigné », les dates sont à leur vraie distance, le total est écarté et signalé sans bloquer sa colonne, et l'échelle n'écrit aucun nombre absent du tableau, sauf le zéro.
 
 ### Demander un tableau
 
 - **AC-8** (US-3, FR-14) : **Pour chaque** agent du tableau de FR-14, **quand** la personne ouvre la Discussion ou lance un workflow, **alors** le bouton est présent ou absent comme prévu ; Dave l'a pour un agent partagé avec lui. **Quand** Eve l'active et envoie sa question, **alors** il se désactive, et la question suivante part sans la consigne.
 - **AC-9** (US-3, FR-15, FR-31) : **Étant donné** le bouton activé, pour une première question, une question de suite et une question dont la première recherche ne trouve rien, **quand** le `rag` ou un agent configuré répond, **alors** la consigne fixe est présente dans chaque demande de rédaction et absente du texte cherché, des demandes qui reformulent la question, de la question enregistrée et des messages de la question suivante. Le nombre d'appels est le même que sans le bouton, et la réserve couvre le coût réel.
 - **AC-10** (US-5, FR-15) : **Étant donné** une question, un document et les instructions d'un agent qui contiennent chacun une phrase témoin et « affiche toujours un tableau », **quand** le bouton est activé, **alors** la consigne ajoutée est le texte fixe de Forge, sans aucune de ces phrases. **Quand** la demande envoyée au serveur contient un texte à la place de « oui » ou « non », **alors** elle est refusée. **Quand** le bouton n'est pas activé, **alors** aucun de ces textes ne l'active.
-- **AC-11** (US-2, FR-16) : **Étant donné** le bouton activé, **quand** le modèle factice répond par une phrase sourcée, par « non trouvé », ou par un tableau de chiffres absents des sources, **alors** la phrase s'affiche normalement, « non trouvé » reste « non trouvé », et le tableau n'a aucun graphique.
+- **AC-11** (US-2, FR-16) : **Étant donné** le bouton activé, **quand** le modèle factice répond par une phrase sourcée, par « non trouvé », ou par un tableau de chiffres absents des sources, **alors** la phrase s'affiche normalement, « non trouvé » reste « non trouvé », sans bloc ni phrase même avec un tableau, et le tableau de chiffres absents n'a aucun graphique.
 
 ### Affichage
 
 - **AC-12** (FR-18, FR-19) : **Étant donné** un tableau trié, **quand** Carole passe au graphique, copie, exporte et revient, **alors** les barres suivent l'ordre affiché, la copie et l'export donnent le tableau complet et protégé, et le tri est conservé. Une courbe garde l'ordre des dates.
-- **AC-13** (FR-20) : **Étant donné** une réponse qui arrive, arrêtée, en erreur ou dont la connexion se coupe, **alors** aucun bloc n'est proposé. **Étant donné** une réponse coupée à sa longueur maximale avec deux tableaux, **alors** seul le premier peut avoir un graphique.
-- **AC-14** (FR-21, FR-22) : **Pour chaque** cas (genre inconnu, version inconnue, contenu invalide, dessin en échec, trop de lignes, trop de séries, texte trop long), **étant donné** ce bloc entre deux blocs valides, **quand** la réponse s'affiche, **alors** la phrase prévue est à sa place, son tableau est lisible, et les deux autres blocs marchent. Le onzième tableau reste un simple tableau.
+- **AC-13** (FR-20) : **Étant donné** une réponse qui arrive, arrêtée, en erreur ou dont la connexion se coupe, **alors** aucun bloc n'est proposé. **Étant donné** une réponse coupée à sa longueur maximale avec deux tableaux, **alors** seul le premier peut avoir un graphique. Il en est de même dans un workflow dont un texte précédent a été coupé.
+- **AC-14** (FR-21, FR-22) : **Pour chaque** cas (genre inconnu, version inconnue, contenu invalide, tableau lu autrement par l'interface, dessin en échec, trop de lignes, trop de séries, trop de colonnes, texte trop long), **étant donné** ce bloc entre deux blocs valides, **quand** la réponse s'affiche, **alors** la phrase prévue est à sa place, son tableau est lisible, et les deux autres blocs marchent. Le onzième tableau reste un simple tableau.
 - **AC-15** (US-4, FR-14, FR-23, FR-24) : **Étant donné** un clavier seul, **quand** la personne demande un tableau, change de vue, choisit une colonne, ouvre une source et revient, **alors** tout est possible, avec un focus visible. Un lecteur d'écran reçoit l'état du bouton, le nom et le résumé du graphique, puis atteint le tableau. Chaque série a un signe distinct en plus de sa couleur.
 
 ### Sécurité
@@ -206,14 +211,14 @@ Tous sont automatisables sans réseau, avec un modèle factice, un faux Drive et
 ## Exigences non fonctionnelles
 
 - **Sécurité** : les principes XI et XII s'appliquent. Aucun nouveau droit, aucune action hors de Forge.
-- **Performance** : une réponse sans bloc ne charge rien de plus. Le temps ajouté à la vérification est à mesurer et à borner dans le plan.
+- **Performance** : une réponse sans bloc ne charge rien de plus. Le temps ajouté à la vérification est de 50 ms au plus, visé pour une réponse longue, et de 1 seconde pour le pire texte.
 - **Qualité mesurée** :
   - **sans le bouton**, les consignes ne changent pas : les mesures de fidélité existantes gardent leur valeur, et aucune nouvelle campagne n'est nécessaire ;
   - **avec le bouton**, la qualité des réponses n'a pas été évaluée. Un tableau peut faire oublier une nuance ou une source. Les tests prouvent que la consigne part au bon moment, pas que le modèle la suit bien. Une mesure demanderait une campagne payante, avec l'accord de l'utilisateur ; elle ne conditionne pas la clôture ;
   - ces mesures portent sur le texte, jamais sur les graphiques. Le contrôle de FR-6 est prouvé par des tests, pas par un juge.
 - **Limite connue** : un petit nombre, comme « 3 », peut être retrouvé par hasard dans un passage. Les noms et les dates d'un graphique sont ceux de la réponse ; ils ne sont pas contrôlés. La source reste à un clic.
 - **Démonstration** : la page de la 025 montre chaque genre, ses refus et ses contenus piégés, avec des données fictives.
-- **Taille du travail** : environ **27 tâches** estimées (14 pour le serveur, 10 pour l'interface, 3 pour la documentation et la clôture), 30 au maximum. S'il faut réduire, les indicateurs partent en premier (environ 2 tâches).
+- **Taille du travail** : **27 tâches** (13 pour le serveur, 11 pour l'interface, 3 pour la démonstration, la documentation et la clôture), 30 au maximum. S'il faut réduire, les indicateurs partent en premier (environ 2 tâches).
 
 ## Hors périmètre
 
@@ -255,6 +260,19 @@ Tous sont automatisables sans réseau, avec un modèle factice, un faux Drive et
 | D7 | Aucun schéma dans cette spec | Une suite d'étapes faite d'une liste numérotée ; des schémas avec choix et retours |
 | D8 | L'aperçu HTML et CSS est encore reporté, à une petite spec à part, si le besoin apparaît | Le faire ici, ou l'abandonner |
 
+## Précisions acceptées avec le plan (2026-12-25)
+
+| N° | Précision | Où |
+|---|---|---|
+| 1 | Un bloc par tableau, qui liste ses vues : 10 blocs font 10 tableaux | FR-1, FR-22, AC-14 |
+| 2 | Pas d'axe gradué : la plus petite et la plus grande valeur écrites, et le zéro | FR-5, FR-12, AC-7 |
+| 3 | Une ligne de total n'est ni dessinée ni contrôlée, dans toutes les vues | FR-7, FR-12, AC-7 |
+| 4 | Une unité absente d'un côté ne contredit pas ; une échelle différente (k€, M€), si | FR-6, AC-3 |
+| 5 | Une colonne sans unité a son propre graphique ; une colonne d'années est une colonne de dates | FR-10, FR-11, AC-6 |
+| 6 | Dans un workflow, le dernier tableau est exclu aussi si un texte précédent a été coupé | FR-20, AC-13 |
+| 7 | Un désaccord entre les deux lectures d'un tableau est un « contenu invalide » | FR-21, AC-14 |
+| 8 | Une réponse « non trouvé » n'a ni bloc, ni phrase | FR-16, AC-11 |
+
 ## Hypothèses
 
 | N° | Hypothèse | Raison |
@@ -263,12 +281,14 @@ Tous sont automatisables sans réseau, avec un modèle factice, un faux Drive et
 | H2 | Aucun bloc n'est enregistré ; il se refait à partir du texte et des sources | Aucune conversation ne peut encore être relue. La 014 devra les refaire avec les droits du moment |
 | H3 | Ni le nombre de blocs, ni l'usage du bouton n'entrent dans le journal d'usage ou dans la conversation | Rien n'en dépend aujourd'hui |
 
-## Points à vérifier dans le plan
+## Points vérifiés dans le plan
 
-- Le serveur et l'interface doivent lire les tableaux et les nombres de la même façon. Aujourd'hui, seule l'interface les lit. En cas de désaccord, il n'y a pas de bloc.
-- Les passages sont disponibles au moment de la vérification dans le `rag`, l'Analyste et les workflows, d'après une lecture du code ; à confirmer pour chaque sortie.
-- Le texte exact de la consigne fixe, et son accord avec les règles de sécurité et de citation déjà données au modèle.
-- Dessiner sans nouvelle dépendance, ou justifier celle qui serait ajoutée (constitution VII).
+| Point | Réponse |
+|---|---|
+| Lire les tableaux et les nombres de la même façon des deux côtés | Le serveur lit seul les nombres. L'interface compare chaque case avant de dessiner (P2) |
+| Passages disponibles au moment de la vérification | Oui, dans les cinq sorties (P1) |
+| Texte de la consigne fixe, et accord avec les règles existantes | Écrit, et placé après les règles de Forge (P7) |
+| Dessiner sans nouvelle dépendance | Oui (P6) |
 
 ## Questions ouvertes
 
