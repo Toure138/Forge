@@ -1,6 +1,6 @@
 # Tâches de la spec 021 — Décrire son besoin et recevoir un workflow prérempli
 
-**État** : prêt à implémenter, **après la 027**. 21 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md)
+**État** : T001 faite ; trois attentes de tests à faire accepter par l'utilisateur avant T004 et T008 (voir le Journal). 21 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md)
 
 **Règles communes**
 
@@ -16,8 +16,8 @@
 
 ## Phase 1 — Relecture et contrat
 
-- [ ] **T001** `docs` — Relire le plan face au code d'après la 027.
-  - **À faire** — chaque point de « À relire après la 027 » : flux et événements, `lib/api.ts`, schémas, éditeur, inventaires et comptes, catalogue et prix, dernière migration, lignes citées. Corriger ces détails dans `plan.md`.
+- [x] **T001** `docs` — Relire le plan face au code d'après la 027.
+  - **À faire** — chaque point à relire après la 027 : flux et événements, `lib/api.ts`, schémas, éditeur, inventaires et comptes, catalogue et prix, dernière migration, lignes citées. Corriger ces détails dans `plan.md`.
   - **Arrêt** — si un choix accepté (P1 à P9, contrat, aucune migration) ne tient plus, ou si le maximum calculé dépasse nettement 0,34 $ : s'arrêter et le dire à l'utilisateur. Aucun code avant.
   - **Preuve** — le tableau « relu / corrigé » au Journal. Pas de test : aucun code.
   - **Fichiers** — `plan.md`, `tasks.md`.
@@ -31,7 +31,8 @@
   - **Fichiers** — `schemas/workflow_proposals.py`, `lib/api.ts`, `lib/errors.ts` (`proposal_rejected`, `proposal_cost_changed`).
   - **Dépend de T002. FR-2, FR-10. AC-1, AC-5.**
 - [ ] **T004** `backend` — L'action `workflow.proposed` et ses libellés.
-  - **Test** — `audit/auditFormat.test.ts` « une demande de proposition, chaque issue ».
+  - **Tests** — `audit/auditFormat.test.ts` « une demande de proposition, chaque issue ».
+  - **Attentes changées, à accepter** — `test_model_schemas.py` (toutes les actions), `audit/AuditLogPanel.test.tsx` (tous les libellés).
   - **Fichiers** — `schemas/audit.py`, `lib/api.ts` (`AuditAction`), `audit/auditFormat.ts`.
   - **Dépend de T003** (`lib/api.ts`). **FR-28. AC-16.**
 
@@ -45,7 +46,7 @@
   - **Dépend de T001. FR-15. AC-6, AC-14.**
 - [ ] **T006** `[P]` `agent` — Le prompt, avec le besoin dans sa zone.
   - **Tests** — (S) `agents/test_proposal_prompt.py::test_need_stays_in_its_zone` (besoin qui ferme `</need>`, caractères invisibles) ; `::test_prompt_version_is_pinned`.
-  - **Fichiers** — `agents/proposal/prompts.py`, `tests/run_parts.py`.
+  - **Fichiers** — `agents/proposal/prompts.py`, `tests/run_parts.py`. Ni nom ni consigne d'un exemple de la 019 dans le prompt (`api/test_workflow_examples.py` le refuse).
   - **Garde** — `escape_text` remplacé par le texte brut.
   - **Dépend de T001. FR-2, FR-11, FR-19, FR-20, FR-22. AC-8, AC-10.**
 - [ ] **T007** `agent` — Le schéma plat et son contrôle.
@@ -55,6 +56,7 @@
   - **Dépend de T003, T006. FR-10, FR-11, FR-13, FR-14, FR-16. AC-6, AC-7.**
 - [ ] **T008** `agent` — L'agent caché et son inscription.
   - **Tests** — `agents/test_proposal.py::test_second_answer_wins` et `::test_two_calls_at_most` ; `test_registry.py` (aucun nouvel essai caché) ; `agents/test_blocks_alone.py` (seul `Meter` appelle un modèle).
+  - **Attente changée, à accepter** — `test_registry.py:203` (tous les agents cachés).
   - **Fichiers** — `agents/proposal/agent.py`, `agents/registry.py`.
   - **Dépend de T005, T007. FR-4, FR-15. AC-6, AC-14.**
 
@@ -64,7 +66,7 @@
 
 - [ ] **T009** `backend` — Les modèles offerts et leur coût maximal.
   - **Tests** — `api/test_workflow_proposals.py::test_options_give_the_maximum_of_each_model` (défaut inutilisable : aucun choix à la place ; ni GPT-6.x ni modèle local) ; inventaires de routes.
-  - **Fichiers** — `api/routes/workflow_proposals.py`, `api/routes/agents.py` (décision du modèle), `main.py`. Inventaires : `api/test_route_protection.py`, `route_requests.py`, `evaluations/test_surface.py`, `db/test_db_roles.py`, `api/test_permission_matrix.py`.
+  - **Fichiers** — `api/routes/workflow_proposals.py`, `api/routes/agents.py` (décision du modèle), `main.py`. Inventaires : `api/test_route_protection.py` (un test des permissions des deux routes ; le `POST` relu, en T010), `evaluations/test_surface.py`, `db/test_db_roles.py`, `api/test_permission_matrix.py`.
   - **Dépend de T008. FR-3, FR-4, FR-18, FR-23. AC-1, AC-9.**
 - [ ] **T010** `backend` — La demande : contrôles, réserve, bonne réponse.
   - **Tests** — `api/test_workflow_proposals.py::test_each_outcome`, `::test_empty_or_long_need_calls_nothing`, `::test_proposal_creates_nothing_until_saved` ; (S) `api/test_workflow_proposal_cost.py::test_refusals_come_before_any_call` (modèle, montant monté, 50 workflows, budget, dans cet ordre) ; mêmes inventaires que T009.
@@ -83,7 +85,7 @@
 Ces tests visent du code déjà écrit. Un échec est un défaut à corriger dans le fichier fautif. Une fuite : s'arrêter et prévenir.
 
 - [ ] **T012** `backend` — Droits et non-révélation.
-  - **Tests** — (S) `api/test_workflow_proposal_rights.py::test_roles`, `::test_other_organization_does_not_exist`, `::test_model_receives_the_same_text_for_everyone` (Alice, Eve, Gina, puis « RH » supprimée), `::test_unreadable_bases_are_refused_alike`, `::test_confidential_base_restricts_the_launch`, `::test_right_lost_between_two_calls` ; `api/test_cross_org_ids.py`.
+  - **Tests** — (S) `api/test_workflow_proposal_rights.py::test_roles`, `::test_other_organization_does_not_exist`, `::test_model_receives_the_same_text_for_everyone` (Alice, Eve, Gina, puis « RH » supprimée), `::test_unreadable_bases_are_refused_alike`, `::test_confidential_base_restricts_the_launch`, `::test_right_lost_between_two_calls`. Pas de cas dans `test_cross_org_ids.py` : aucune des deux routes ne reçoit d'identifiant d'une ressource.
   - **Fichiers** — ces tests, `tests/run_parts.py`.
   - **Garde** — nom de l'organisation ajouté au message.
   - **Dépend de T011. FR-18 à FR-21. AC-9, AC-10, AC-11.**
@@ -166,4 +168,27 @@ La phase 5 peut avancer pendant la phase 4 : aucun fichier commun, et l'interfac
 
 ## Journal
 
-Rien encore.
+### T001 — Relecture après la 027 (2026-12-25)
+
+Code lu : `0dff7c4`. Aucun test lancé, aucun modèle appelé. **Aucun choix accepté ne tombe.**
+
+| Point | Relu | Corrigé dans le plan |
+|---|---|---|
+| Flux et événements | `api/events.py` n'a pas changé. `final` d'une réponse sur documents porte `blocks` ; une proposition n'en a pas besoin | Une phrase |
+| `lib/api.ts` | `toAnswerBlocks` ajouté pour les réponses. Lecteur d'événements inchangé pour nous | Rien |
+| `schemas/workflows.py` | Seuls `WorkflowApproval` et `WorkflowFinal` ont `blocks`. `WorkflowInput`, étapes et `broken_rule` identiques | Rien |
+| Éditeur | `WorkflowScreen`, `WorkflowExamples`, `WorkflowEditor`, `StepCard`, `workflowDraft` identiques | Rien |
+| Agents, compteur, dépense, modèles | `blocks/`, `analyst/`, `registry.py`, `core/llm/`, `spending.py` identiques | Rien |
+| Routes et matrice | Aucune route ni permission nouvelle. 27 lignes, 58 actions, 232 cas aujourd'hui ; 60 et 240 après T010 | Comptes confirmés. `route_requests.py` et `WORKFLOW_ROUTES` retirés : ils ne changent pas |
+| `SECURITY` | 8 fichiers de plus avec la 006 et la 027. Nos cinq fichiers s'y ajoutent | Rien |
+| Prix et maximum | Catalogue inchangé. Recalculé : **0,342 $** (Gemini 3.8 Flash), 0,10 $ (3.5 Flash-Lite), 0,91 $ (Opus 5.5), 1,30 $ (GPT-5.5) | Rien |
+| Schéma de l'outil | Conversion Google refaite hors réseau : même résultat, `Literal` de nombres toujours refusé | Rien |
+| Migration, journal | Dernière : `0017`. Actions du journal inchangées | Rien |
+| Lignes citées | Relues | `registry.py:142`, `routes/agents.py:287` et `:1308`, `test_registry.py:80`, `test_permission_matrix.py:458` |
+| T012 et T013 de la 027, lues dans leur copie de travail | `as_table` ne touche que la Discussion | Une phrase |
+
+**Attentes manquantes, à accepter par l'utilisateur.** Ces tests comparent une liste entière :
+
+1. `backend/tests/test_registry.py:203` — agents cachés : ajouter `workflow-proposal` (T008).
+2. `backend/tests/test_model_schemas.py:294` et `:343` — actions du journal : ajouter `workflow.proposed` (T004).
+3. `frontend/src/features/audit/AuditLogPanel.test.tsx:269` et `:414` — libellés du journal : ajouter `workflow.proposed` (T004).

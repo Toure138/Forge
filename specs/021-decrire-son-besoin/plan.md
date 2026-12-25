@@ -1,6 +1,6 @@
 # Plan technique de la spec 021 — Décrire son besoin et recevoir un workflow prérempli
 
-**État** : validé par l'utilisateur le 2026-12-25, avec ses cinq précisions. L'essai réel (AC-18) reste non autorisé. [Spec 021](spec.md) · [Tâches](tasks.md) · base lue : `f30bb80` (code de la 026, migration `0017`). Rien n'a été lancé : ni test, ni modèle. Les montants sont des **calculs**, pas des mesures. La 021 se code après la 027 : voir « À relire après la 027 ».
+**État** : validé par l'utilisateur le 2026-12-25, avec ses cinq précisions. L'essai réel (AC-18) reste non autorisé. [Spec 021](spec.md) · [Tâches](tasks.md) · base lue : `f30bb80` (code de la 026, migration `0017`). Rien n'a été lancé : ni test, ni modèle. Les montants sont des **calculs**, pas des mesures. **Relu le 2026-12-25** face au code de la 027 (`0dff7c4`, migration `0017`) : aucun choix ne change, voir « Relecture après la 027 ».
 
 ## Résumé de l'approche
 
@@ -29,7 +29,7 @@ Aucune migration, aucune table, aucun droit nouveau, aucune dépendance, aucun A
 
 ## Conception de l'agent
 
-- **Type** : ni `create_deep_agent`, ni `create_agent`, ni `StateGraph`. `build(model, _)` rend un petit objet avec une méthode `answer(need, meter)`. Le registre l'accepte (`agents/registry.py:135`, `get` rend `Any`).
+- **Type** : ni `create_deep_agent`, ni `create_agent`, ni `StateGraph`. `build(model, _)` rend un petit objet avec une méthode `answer(need, meter)`. Le registre l'accepte (`agents/registry.py:142`, `get` rend `Any`).
 
 ```mermaid
 graph TD
@@ -135,7 +135,7 @@ Un préfixe à part, `/workflow-proposals`, comme `/workflow-runs`. Sous `/workf
 
 1. session, CSRF, organisation, `workflows:use` (`require`) ;
 2. forme du texte : 422, qui ne renvoie jamais la valeur (`core/errors.py`) ;
-3. modèle : `decide()`, sans niveau confidentiel. `decide()` n'est permis que dans `model_gateway` et `routes/agents.py` (`test_single_model_path.py`), donc deux petites fonctions y rejoignent `workflow_model` (`:1306`) ;
+3. modèle : `decide()`, sans niveau confidentiel. `decide()` n'est permis que dans `model_gateway` et `routes/agents.py` (`test_single_model_path.py`), donc deux petites fonctions y rejoignent `workflow_model` (`:1308`) ;
 4. montant accepté ;
 5. moins de 50 workflows : le comptage de `services/workflows.py::create` devient une fonction partagée ;
 6. budget : la réserve, puis la fin de la transaction, puis le flux.
@@ -216,7 +216,7 @@ Schémas dans `schemas/workflow_proposals.py`. Rien n'est envoyé avant la fin d
 | Journal | CHECK sur `outcome` et `target_type` seulement (`db/tables.py`, `audit_events`) ; `workflow` y est déjà. **`action` n'a pas de CHECK** : liste de `schemas/audit.py:12` et libellés de `auditFormat.ts` |
 | Permission | `workflows:use` : Propriétaire, Admin, Membre (`authz.py:178`, `:200`, `:214`), pas l'Invité |
 | Migration | Aucune |
-| Agent caché | Avec `listed=False`, un message lui répond déjà comme à un agent inconnu (`routes/agents.py:286`). Seule la liste de ses modèles se lit, comme pour `workflow` (`:96`) ; elle ne dit rien de confidentiel |
+| Agent caché | Avec `listed=False`, un message lui répond déjà comme à un agent inconnu (`routes/agents.py:287`). Seule la liste de ses modèles se lit, comme pour `workflow` (`:96`) ; elle ne dit rien de confidentiel |
 | Taille de la demande | Environ 32 000 octets au plus, sous `MAX_INPUT_BYTES` (95 000) |
 | Traces | `langsmith` interdit comme dépendance directe (`tests/evaluations/test_surface.py`) |
 | Statut | `ready`. Aucun marqueur `[À CLARIFIER]` ouvert |
@@ -225,14 +225,17 @@ Schémas dans `schemas/workflow_proposals.py`. Rien n'est envoyé avant la fin d
 
 | Fichier | Changement |
 |---|---|
-| `tests/test_registry.py:89` | `workflow-proposal` n'a pas de nouvel essai caché |
+| `tests/test_registry.py:80` | `workflow-proposal` n'a pas de nouvel essai caché |
+| `tests/test_registry.py:203` — **à accepter** | la liste entière des agents cachés devient `["workflow", "workflow-proposal"]` |
+| `tests/test_model_schemas.py:294` et `:343` — **à accepter** | la liste entière des actions du journal reçoit `workflow.proposed` |
+| `frontend/src/features/audit/AuditLogPanel.test.tsx:269` et `:414` — **à accepter** | la liste entière des libellés du journal reçoit `workflow.proposed` |
 | `tests/agents/test_blocks_alone.py:428` | le paquet `proposal` rejoint la liste : seul `Meter` appelle un modèle |
 | `tests/agents/test_analyst_graph.py:30` | import de `PreparationFailed` |
-| `tests/api/test_route_protection.py`, `tests/route_requests.py` | les deux routes ; `POST` relu parmi les routes qui écrivent |
-| `tests/evaluations/test_surface.py`, `tests/db/test_db_roles.py` | `ROUTES_ADDED_BY_021` |
-| `tests/api/test_permission_matrix.py:455` | deux actions dans la ligne « Créer un workflow… » : 60 actions, 240 cas (à recompter après la 027) |
+| `tests/api/test_route_protection.py:583` | `UNSAFE_ROUTES_REVIEWED` reçoit le `POST`. `WORKFLOW_ROUTES` ne change pas : il ne liste que `/api/workflows…`. `tests/route_requests.py` non plus : ses exemples de corps conviennent déjà |
+| `tests/evaluations/test_surface.py`, `tests/db/test_db_roles.py` | `ROUTES_ADDED_BY_021`, dans les deux comparaisons de toutes les routes (`:296` et `:965`) |
+| `tests/api/test_permission_matrix.py:458` | deux actions dans la ligne « Créer un workflow… » : 58 actions et 232 cas deviennent 60 et 240. La matrice garde 27 lignes |
 | `tests/run_parts.py`, `SECURITY` | les nouveaux fichiers de droits, d'injection, de journaux et de coût, et le test du prompt |
-| `WorkflowExamples.test.tsx`, `AgentsPanel.test.tsx` | « Décrire votre besoin » en premier |
+| `WorkflowExamples.test.tsx:52`, `AgentsPanel.test.tsx:580-595` | « Décrire votre besoin » en premier : un bouton de plus dans la liste entière, une tabulation de plus au clavier |
 
 Toute autre différence est un défaut.
 
@@ -328,17 +331,15 @@ Aucune.
 | Une proposition correcte mais peu utile | « À vérifier », éditeur, jugement de l'utilisateur à AC-18 |
 | Le déplacement de `_propose` change l'Analyste | déplacé sans modification ; ses tests existants le prouvent |
 
-## À relire après la 027
+## Relecture après la 027
 
-Au début du travail, relire et corriger ce plan si besoin :
+Faite le 2026-12-25 (T001). Le détail est au Journal de [tasks.md](tasks.md).
 
-- `api/events.py` et le flux : la 027 ajoute des blocs typés à côté du texte ;
-- `lib/api.ts` : lecture des événements et numéro de version ;
-- `schemas/workflows.py`, `WorkflowEditor.tsx`, `StepCard.tsx`, `workflowDraft.ts` ;
-- les comptes de `test_permission_matrix.py`, les inventaires de routes et `SECURITY` ;
-- le catalogue et ses prix, donc les montants de P5 ;
-- la dernière migration et la liste des actions du journal ;
-- les numéros de ligne cités ici.
+- Les choix P1 à P9, le contrat et « aucune migration » tiennent.
+- Le coût maximal calculé ne change pas : 0,342 $ avec Gemini 3.8 Flash.
+- La 027 ajoute un champ `blocks` aux réponses sur documents. Une proposition n'en a pas : ce n'est pas une réponse.
+- T012 et T013 de la 027 (`as_table`) ne sont pas encore dans la branche. Elles ne touchent que la Discussion. Elles décaleront des lignes de `routes/agents.py` : chercher les fonctions par leur nom.
+- **Deux gardes à respecter en codant** : aucun nom ni aucune consigne d'un exemple de la 019 dans `backend/app/`, prompt compris (`api/test_workflow_examples.py:138-144`) ; « Décrire votre besoin » reste un bouton, sans titre de niveau 3, car `AgentsPanel.test.tsx` compte ces titres.
 
 ## Tâches
 

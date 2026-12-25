@@ -1,7 +1,7 @@
 ---
 id: "021"
 title: Décrire son besoin et recevoir un workflow prérempli
-status: ready   # draft → planned → ready → in-progress → review → done
+status: in-progress   # draft → planned → ready → in-progress → review → done
 created: 2026-12-25
 owner: utilisateur
 ---
