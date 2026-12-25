@@ -54,7 +54,7 @@
   - **Fichiers** — `tests/live/workflow_trial.py` (documents fictifs, déroulé), `tests/live/test_workflow_examples_live.py` (`RUN_LIVE=1` et `RUN_EXAMPLES_TRIAL=1`).
   - **Garde** — fichier de résultat écrit après le lancement au lieu d'avant ; limite du compte retirée.
   - **Dépend de T002. Q5.**
-- [ ] **T007** `backend` — **Arrêt : accord de l'utilisateur.** Montrer l'annonce : cinq lancements, Gemini 3.8 Flash, textes fictifs envoyés à Google, 1 $ environ estimé, maximums 2,07 + 2,74 + 1,06 + 0,53 + 1,73 = 8,14 $. Attendre son message. Ensuite seulement, lancer l'essai, puis lui montrer les cinq textes.
+- [x] **T007** `backend` — *Close sans essai complet, par décision de l'utilisateur du 2026-12-25 (Journal).* **Arrêt : accord de l'utilisateur.** Montrer l'annonce : cinq lancements, Gemini 3.8 Flash, textes fictifs envoyés à Google, 1 $ environ estimé, maximums 2,07 + 2,74 + 1,06 + 0,53 + 1,73 = 8,14 $. Attendre son message. Ensuite seulement, lancer l'essai, puis lui montrer les cinq textes.
   - **Test** — `tests/live/test_workflow_examples_live.py::test_each_example_with_a_real_model`. Clé absente : le test est ignoré, donc l'essai n'est **pas** fait ; le dire.
   - **Suite** — un texte « à corriger » : changer la spec et le JSON, relancer T001 à T003, puis demander un nouvel accord pour ce seul exemple. Coût, issue et avis de l'utilisateur au Journal.
   - **Dépend de T005, T006. Q5.**
@@ -154,3 +154,9 @@ Accord de l'utilisateur reçu ce jour pour la nouvelle consigne de « Lettre au 
 - « Rédiger une fiche pratique » : `model_unavailable`, 109 s, deux appels refusés, 0 $. L'essai s'est arrêté seul ; les quatre autres n'ont pas été lancés.
 - **Cause** : `GoogleAPIError` n'est levée que pour une erreur interne du serveur de Google (HTTP 5xx), et le coût nul confirme un refus complet. Ni la clé, ni le quota, ni la demande ne sont en cause.
 - Dépense comptée depuis le début : 0,077 $. Reprise seulement avec un nouvel accord.
+
+### T007, close sans essai complet (2026-12-25)
+
+- **Décision de l'utilisateur** : « je pense qu'il faut valider parce qu'on peut utiliser un autre modèle ». Le troisième essai, prévu à 14 h 07, est annulé. Aucun autre appel payant.
+- **Vérifié** : un exemple n'impose aucun modèle (`test_nothing_but_texts_and_settings`) ; chacun choisit celui de son workflow parmi ceux de son organisation.
+- **Non mesuré** : la qualité des textes avec un vrai modèle, dont la nouvelle consigne de « Lettre au client ». L'essai reste disponible (`docs/commandes.md`), avec un accord.
