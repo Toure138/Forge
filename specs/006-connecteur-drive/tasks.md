@@ -735,6 +735,8 @@ Objectif : écrire, **sans les lancer**, le test `models` d'AC-33 et le test `li
   - Couvre : AC-26 ; FR-28.
 - [x] **T079** `backend` — Petits défauts liés aux droits : M1 (cinq minutes au plus, plafond du réglage compris) et M6 (six fichiers dans `SECURITY`).
 - M2, M3, M4 et M5 : **non corrigés**, à reprendre **avant tout usage avec de vrais documents**. M2 (la pagination de la liste laisse compter les fichiers cachés, jamais lire leur nom) change le contrat de l'API. L'utilisateur a accepté le 2026-12-25 de clore la 006 ainsi ; Drive reste réservé aux comptes de test et aux fichiers fictifs.
+- R1 et R2, trouvés par la relecture des corrections : **non corrigés**, même échéance. R1 : l'Analyste, les workflows, la citation et le lien ne testent pas le jeton quand aucun fichier n'est à vérifier ; l'état de « Mon Drive » peut alors dire qu'au moins un l'était. R2 : un 403 d'une raison imprévue peut retarder longtemps tout un branchement, sans fuite. Détail dans `review.md`.
+- AC-74, à la même échéance : y relever les vraies raisons des 403, et essayer un fichier dont on voit la fiche sans pouvoir l'ouvrir.
 
 ## Chemin critique
 
