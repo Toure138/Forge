@@ -100,7 +100,8 @@ export function ConversationFrame({
         <Icon name="add" />
         Nouveau
       </button>
-      <div ref={thread} className="min-h-0 flex-1 overflow-y-auto">
+      {/* The room of the scroll bar is kept: its arrival would move every line of the answer. */}
+      <div ref={thread} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         <div className="mx-auto max-w-180 px-4 pt-6 pb-8 split:px-7">
           {scope && <div className="mb-6.5 text-sm text-pretty text-muted">{scope}</div>}
           {isEmpty && (
@@ -125,7 +126,7 @@ export function ConversationFrame({
           {announcement}
         </p>
       )}
-      <form onSubmit={onSubmit} className="relative mx-auto w-full max-w-180 px-4 pb-5 split:px-7">
+      <div className="relative shrink-0">
         {away && (
           <button
             type="button"
@@ -140,44 +141,49 @@ export function ConversationFrame({
             Revenir à la fin
           </button>
         )}
-        <div className="rounded-lg border border-edge bg-field has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-1 has-[input:focus-visible]:outline-ink">
-          <input
-            ref={field}
-            className="w-full bg-transparent px-4 pt-3.5 pb-2 outline-none"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Votre message…"
-            aria-label="Message"
-          />
-          <div className="flex items-center justify-between gap-3 pr-2 pb-2 pl-4">
-            <div className="min-w-0 text-sm text-muted">
-              {model !== null && <p className="truncate">Modèle : {modelRefLabel(model)}</p>}
+        {/* The same room as above, where no bar ever comes: the field stays under the text. */}
+        <div className="overflow-hidden [scrollbar-gutter:stable]">
+          <form onSubmit={onSubmit} className="mx-auto w-full max-w-180 px-4 pb-5 split:px-7">
+            <div className="rounded-lg border border-edge bg-field has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-1 has-[input:focus-visible]:outline-ink">
+              <input
+                ref={field}
+                className="w-full bg-transparent px-4 pt-3.5 pb-2 outline-none"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="Votre message…"
+                aria-label="Message"
+              />
+              <div className="flex items-center justify-between gap-3 pr-2 pb-2 pl-4">
+                <div className="min-w-0 text-sm text-muted">
+                  {model !== null && <p className="truncate">Modèle : {modelRefLabel(model)}</p>}
+                </div>
+                {isBusy && onStop !== undefined ? (
+                  <button
+                    key="stop"
+                    type="button"
+                    onFocus={() => (stopHasFocus.current = true)}
+                    onBlur={() => (stopHasFocus.current = false)}
+                    onClick={onStop}
+                    className={DARK_BUTTON}
+                  >
+                    Arrêter
+                  </button>
+                ) : (
+                  <button
+                    key="send"
+                    type="submit"
+                    disabled={isBusy || !input.trim() || !canSend}
+                    className="min-h-11 shrink-0 cursor-pointer rounded-full bg-brand px-4 text-[0.9375rem] font-semibold text-on-brand hover:bg-brand-hover disabled:cursor-default disabled:bg-control disabled:text-muted"
+                  >
+                    Envoyer
+                  </button>
+                )}
+              </div>
             </div>
-            {isBusy && onStop !== undefined ? (
-              <button
-                key="stop"
-                type="button"
-                onFocus={() => (stopHasFocus.current = true)}
-                onBlur={() => (stopHasFocus.current = false)}
-                onClick={onStop}
-                className={DARK_BUTTON}
-              >
-                Arrêter
-              </button>
-            ) : (
-              <button
-                key="send"
-                type="submit"
-                disabled={isBusy || !input.trim() || !canSend}
-                className="min-h-11 shrink-0 cursor-pointer rounded-full bg-brand px-4 text-[0.9375rem] font-semibold text-on-brand hover:bg-brand-hover disabled:cursor-default disabled:bg-control disabled:text-muted"
-              >
-                Envoyer
-              </button>
-            )}
-          </div>
+            {footnote !== undefined && <p className="mt-2 text-[0.8125rem] text-muted">{footnote}</p>}
+          </form>
         </div>
-        {footnote !== undefined && <p className="mt-2 text-[0.8125rem] text-muted">{footnote}</p>}
-      </form>
+      </div>
     </div>
   )
 }

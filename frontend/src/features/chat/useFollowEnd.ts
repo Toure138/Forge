@@ -15,7 +15,7 @@ export interface FollowEnd {
 /**
  * Keeps the end of the conversation in sight: at each new question, then while the answer comes.
  * As soon as the reader scrolls up, even a little, nothing moves any more (spec 025, FR-26), until
- * the end is reached again, by hand or by `toEnd`.
+ * the end is in sight again: by hand, by `toEnd`, or because the text is shorter or its place larger.
  */
 export function useFollowEnd(messages: readonly unknown[], error: unknown): FollowEnd {
   const thread = useRef<HTMLDivElement>(null)
@@ -31,8 +31,9 @@ export function useFollowEnd(messages: readonly unknown[], error: unknown): Foll
   /** Did the reader move, in a conversation that ends at `end`? */
   const look = useCallback((el: HTMLElement, end: number) => {
     const left = end - el.scrollTop - el.clientHeight
-    // At the very end, a shorter text has moved it, not the reader.
-    if (el.scrollTop < seen.current.top && left > 1) follow(false)
+    // Nothing below. A shorter text may have moved it, not the reader.
+    if (el.scrollHeight - el.scrollTop - el.clientHeight <= 1) follow(true)
+    else if (el.scrollTop < seen.current.top && left > 1) follow(false)
     else if (el.scrollTop > seen.current.top && left < NEAR_END) follow(true)
     seen.current.top = el.scrollTop
   }, [])
@@ -51,6 +52,15 @@ export function useFollowEnd(messages: readonly unknown[], error: unknown): Foll
     const onScroll = () => look(el, el.scrollHeight)
     el.addEventListener('scroll', onScroll, { passive: true })
     return () => el.removeEventListener('scroll', onScroll)
+  }, [look])
+
+  // The window, or a code that is reduced: neither a scroll nor a message tells it.
+  useEffect(() => {
+    const el = thread.current
+    if (el === null || typeof ResizeObserver === 'undefined') return
+    const sizes = new ResizeObserver(() => look(el, el.scrollHeight))
+    for (const watched of [el, ...el.children]) sizes.observe(watched)
+    return () => sizes.disconnect()
   }, [look])
 
   useLayoutEffect(() => {

@@ -30,7 +30,7 @@ export const FULL_PLAN: MeasurePlan = {
 
 export interface Rendering {
   label: string
-  render: (text: string) => ReactNode
+  render: (text: string, inProgress: boolean) => ReactNode
 }
 
 interface Timing {
@@ -44,6 +44,8 @@ interface Timing {
   longTasks: number[] | undefined
   /** Cumulative layout shift, or `undefined` if the browser cannot tell. */
   shift: number | undefined
+  /** Once the last chunk is there: the whole answer read again, its numbers and buttons. */
+  end: number
   whole: number[]
 }
 
@@ -70,7 +72,7 @@ export async function measure(
   return asTable(timings, plan)
 }
 
-type Streamed = Pick<Timing, 'chunks' | 'react' | 'longTasks' | 'shift'>
+type Streamed = Pick<Timing, 'chunks' | 'react' | 'longTasks' | 'shift' | 'end'>
 
 async function stream(host: HTMLElement, { render }: Rendering, plan: MeasurePlan): Promise<Streamed> {
   const text = longAnswer(plan.streamed)
@@ -87,7 +89,7 @@ async function stream(host: HTMLElement, { render }: Rendering, plan: MeasurePla
     flushSync(() =>
       root.render(
         <Profiler id="answer" onRender={(_id, _phase, duration) => (spent += duration)}>
-          {render(text.slice(0, end))}
+          {render(text.slice(0, end), true)}
         </Profiler>,
       ),
     )
@@ -96,11 +98,17 @@ async function stream(host: HTMLElement, { render }: Rendering, plan: MeasurePla
     chunks.push(performance.now() - start)
     react.push(spent)
   }
+  await nextImage()
+  const start = performance.now()
+  flushSync(() => root.render(<Profiler id="answer" onRender={() => {}}>{render(text, false)}</Profiler>))
+  host.scrollTop = host.scrollHeight
+  const end = performance.now() - start
   await pause(plan.settle)
   root.unmount()
   return {
     chunks,
     react,
+    end,
     longTasks: longTasks()?.map((entry) => entry.duration),
     shift: shifts()?.reduce((total, entry) => total + ('value' in entry ? Number(entry.value) : 0), 0),
   }
@@ -115,7 +123,7 @@ async function showWhole(
   const root = createRoot(host)
   await nextImage()
   const start = performance.now()
-  flushSync(() => root.render(render(text)))
+  flushSync(() => root.render(render(text, false)))
   host.scrollTop = host.scrollHeight
   const duration = performance.now() - start
   await pause(plan.settle)
@@ -159,10 +167,11 @@ function asTable(timings: readonly Timing[], plan: MeasurePlan): string {
     'Tâches > 50 ms',
     'La plus longue',
     'Déplacement',
+    'Fin de la réponse',
     ...plan.whole.map((size) => `${size} signes d’un coup`),
     `${plan.formulas} formules d’un coup`,
   ]
-  const rows = timings.map(({ rendering, pass, chunks, react, longTasks, shift, whole }) => [
+  const rows = timings.map(({ rendering, pass, chunks, react, longTasks, shift, end, whole }) => [
     rendering,
     pass,
     ms(quantile(chunks, 0.5)),
@@ -172,6 +181,7 @@ function asTable(timings: readonly Timing[], plan: MeasurePlan): string {
     longTasks?.length ?? 'inconnu',
     longTasks === undefined ? 'inconnu' : ms(quantile(longTasks, 1)),
     shift?.toFixed(4) ?? 'inconnu',
+    ms(end),
     ...whole.map(ms),
   ])
   return [

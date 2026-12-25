@@ -128,6 +128,10 @@ Acteurs : Propriétaire, Admin, Membre et Invité (001), chacun avec les agents 
 
 - **FR-31** : Chaque réponse terminée de la Discussion DOIT avoir un bouton « Copier », avec ou sans les numéros de source quand il y en a (comme la 018, FR-21). La copie donne le texte tel que le modèle l'a écrit. Copier sans les numéros ne touche ni au code ni aux formules.
 
+### Voir ou fermer un passage cité
+
+- **FR-33** (ajoutée le 25 décembre 2026, demande de l'utilisateur) : Sur un grand écran, la place du passage cité NE DOIT exister que pendant qu'une source est ouverte. Sinon, la réponse a toute la largeur. Un clic sur un numéro, ou sur une ligne de la liste des sources, ouvre le passage ; « Fermer » ou Échap le ferme. Même règle dans la Discussion et les workflows. Sur téléphone, rien ne change.
+
 ### Page de démonstration
 
 - **FR-32** : Une page de démonstration DOIT montrer chaque forme de cette spec, ses cas limites, ses contenus invalides et ses attaques, en un coup ou petit à petit, sans modèle ni serveur, avec des textes fictifs. Elle existe seulement en développement et elle est absente de la version livrée (D5).
@@ -192,6 +196,7 @@ Tous sont automatisables sans réseau, avec un modèle factice et des prix connu
 - **AC-20** (US-4) : **Étant donné** un écran de 360 px, en thème clair puis sombre, **quand** la page de démonstration s'affiche, **alors** la page ne défile jamais à l'horizontale, seuls les tableaux, codes et formules défilent dans leur zone, et les contrastes respectent les règles de Forge, couleurs du code comprises.
 - **AC-21** (US-3) : **Étant donné** une réponse de la taille maximale et des textes construits pour ralentir la lecture, **quand** ils s'affichent, **alors** le temps grandit en proportion de la taille, sans bloquer la page. **Quand** un morceau de texte arrive, **alors** les autres messages ne sont pas refaits. Une réponse sans code ni formule ne charge rien pour eux.
 - **AC-22** (US-5, FR-32) : **Étant donné** la version livrée, **quand** on y cherche la page de démonstration et ses textes, **alors** rien n'y figure. En développement, elle montre toutes les formes de cette spec sans aucune requête.
+- **AC-23** (FR-33) : **Étant donné** une réponse avec des sources, **quand** aucune n'est ouverte, **alors** aucune place vide n'est gardée. **Quand** Carole ouvre la source 1, **alors** le passage s'affiche à côté. **Quand** elle le ferme, **alors** la réponse reprend toute la largeur et le focus revient au numéro.
 
 ## Exigences non fonctionnelles
 

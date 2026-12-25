@@ -48,7 +48,9 @@ export function Demo({ plan = FULL_PLAN }: { plan?: MeasurePlan }) {
     if (!measuring || host.current === null) return
     const renderings = RENDERINGS.map(({ id, label }) => ({
       label,
-      render: (text: string) => <Rendered rendering={id} text={text} />,
+      render: (text: string, inProgress: boolean) => (
+        <Rendered rendering={id} text={text} inProgress={inProgress} />
+      ),
     }))
     void measure(host.current, renderings, plan)
       .then(setReport, () => setReport('La mesure a échoué.'))
@@ -121,7 +123,10 @@ export function Demo({ plan = FULL_PLAN }: { plan?: MeasurePlan }) {
       )}
 
       {measuring ? (
-        <div ref={host} className="h-144 overflow-y-auto text-[1.0625rem] leading-[1.75]" />
+        <div
+          ref={host}
+          className="h-144 overflow-y-auto [scrollbar-gutter:stable] text-[1.0625rem] leading-[1.75]"
+        />
       ) : (
         SAMPLES.map((sample) => (
           <SampleView

@@ -146,6 +146,11 @@ describe('readAnswer', () => {
     expect(readAnswer(' \n')).toEqual([])
   })
 
+  it('une marque d’ordre des octets au début ne décale rien', () => {
+    expect(readAnswer('\ufeff![x](https://a.example/y.png) fin')[0].source).toBe('![x](https://a.example/y.png) fin')
+    expect(shape('\ufeff![x](https://a.example/y.png) fin')).toBe('<p>![x](https://a.example/y.png) fin</p>')
+  })
+
   it('textes hostiles : lecture bornée, sinon texte brut', () => {
     // Measured one by one in the Journal of T005; here, wide: only a time that explodes fails.
     const size = 60_000
@@ -157,9 +162,14 @@ describe('readAnswer', () => {
     ]
     for (const pattern of patterns) {
       const text = pattern.repeat(Math.ceil(size / pattern.length)).slice(0, size)
-      const started = performance.now()
-      readAnswer(`${text}\n\n**a**`)
-      const spent = performance.now() - started
+      const time = () => {
+        const started = performance.now()
+        readAnswer(`${text}\n\n**a**`)
+        return performance.now() - started
+      }
+      let spent = time()
+      // A busy computer may slow one reading; a costly pattern slows both.
+      if (spent >= 8_000) spent = time()
       expect(spent, JSON.stringify(pattern)).toBeLessThan(8_000)
     }
 

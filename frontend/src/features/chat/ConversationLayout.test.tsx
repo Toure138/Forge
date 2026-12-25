@@ -59,6 +59,7 @@ const announced = () => document.querySelector('[role="status"].sr-only')?.textC
 beforeEach(() => setCsrfToken('csrf-carole'))
 afterEach(() => {
   setCsrfToken(null)
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -268,5 +269,60 @@ describe('suivre la fin (FR-26, AC-15)', () => {
     thread.scrollTop = 990
     fireEvent.scroll(thread)
     expect(button('Revenir à la fin')).not.toBeInTheDocument()
+  })
+
+  it.each<[Agent, string]>([
+    ['rag', 'un brouillon effacé par l’arrêt'],
+    ['assistant', 'une fenêtre agrandie, ou un bloc réduit'],
+  ])('%s, %s : la fin est visible, elle est suivie de nouveau', async (agent, _case) => {
+    // jsdom has no layout, so nothing to observe either.
+    let resized = () => {}
+    const watched: Element[] = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(tell: () => void) {
+          resized = tell
+        }
+        observe = (el: Element) => watched.push(el)
+        disconnect = () => {}
+      },
+    )
+    const stream = controlledStream()
+    open(agent, stream.handler)
+    await userEvent.type(field(), 'Un{Enter}')
+    const thread = screen.getByRole('heading', { name: 'Un' }).closest('.overflow-y-auto') as HTMLElement
+    const size = { client: 400, scroll: 1000 }
+    let top = 0
+    Object.defineProperty(thread, 'clientHeight', { get: () => size.client })
+    Object.defineProperty(thread, 'scrollHeight', { get: () => size.scroll })
+    // As in a browser: never below the end.
+    Object.defineProperty(thread, 'scrollTop', {
+      get: () => Math.min(top, Math.max(0, size.scroll - size.client)),
+      set: (asked: number) => {
+        top = asked
+      },
+    })
+    act(() => stream.push(metadata + token('début')))
+    await screen.findByText('début')
+    thread.scrollTop = 300
+    fireEvent.scroll(thread)
+    expect(button('Revenir à la fin')).toBeInTheDocument()
+
+    if (agent === 'rag') {
+      size.scroll = 400
+      await userEvent.click(screen.getByRole('button', { name: 'Arrêter' }))
+    } else {
+      expect(watched).toEqual([thread, thread.firstElementChild])
+      size.client = 1000
+      act(() => resized())
+    }
+    expect(button('Revenir à la fin')).not.toBeInTheDocument()
+    if (agent === 'rag') return
+
+    size.scroll = 3000
+    act(() => stream.push(token(' et suite')))
+    await screen.findByText('début et suite')
+    expect(thread.scrollTop).toBe(2000)
   })
 })

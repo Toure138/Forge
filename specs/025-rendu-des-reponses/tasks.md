@@ -127,7 +127,7 @@
   - **Tests** — `withoutSources.test.ts` (déplacé de `copyResult.test.ts`, plus « ni le code ni les formules ne changent ») ; `AnswerCopy.test.tsx` « avec ou sans les numéros, seulement une fois terminée ».
   - **Fichiers** — `withoutSources.ts`, `AnswerCopy.tsx`, `WorkflowResult.tsx` ; `ConversationLayout.tsx`.
   - **Dépend de T006, T020. FR-31. AC-13.**
-- [ ] **T022** `frontend` — Ne refaire que ce qui change ; mesure « après ».
+- [x] **T022** `frontend` — Ne refaire que ce qui change ; mesure « après ».
   - **Tests** — `streaming.test.tsx` « chaque exemple : petit à petit ou d'un coup, même affichage, rien ne disparaît » ; « les blocs finis ne sont pas refaits » ; `chat/ConversationLayout.test.tsx` « les autres messages ne sont pas refaits ».
   - **Fichiers** — `Answer.tsx`, `ConversationLayout.tsx`, `useChat.ts` (identifiant stable).
   - **Mesure** — mêmes textes que T011. Un seuil dépassé : regrouper par image, puis mesurer ; encore dépassé : relire seulement le dernier bloc. Sinon, ne rien ajouter.
@@ -137,14 +137,18 @@
 
 ## Phase 5 — Clôture
 
-- [ ] **T023** `frontend` — Clavier et version livrée.
+- [x] **T023** `frontend` — Clavier et version livrée.
   - **Tests** — `keyboard.test.tsx` « tout au clavier, focus stable, chaque bouton dit ce qu'il concerne » ; `src/demo/build.test.ts` « la page de démonstration est absente de la version livrée » ; « formules et couleurs hors du premier fichier » ; « poids ajouté sous la borne ».
   - **Fichiers** — ces tests ; corrections dans `features/answer/`.
   - **Garde** — `src/demo/` importé depuis `App.tsx`.
   - **Dépend de T015, T016, T022. FR-32. AC-19, AC-21, AC-22.**
-- [ ] **T024** `docs` — Les règles changées.
+- [x] **T024** `docs` — Les règles changées.
   - **Fichiers** — `docs/frontend/securite.md`, `docs/frontend/structure.md`, `docs/conventions.md`, `docs/architecture.md` (contrat, mémoire du `rag`, échange écarté pour la 014), `docs/backend/regles.md` (zones : deux lecteurs, un fichier de cas), `frontend/CLAUDE.md` ; une ligne « remplacé par la 025 » dans les specs 004, 012 et 018.
   - **Dépend de T023.**
+- [x] **T026** `frontend` — La place du passage cité, seulement quand il est ouvert (ajoutée le 2026-12-25, demande de l'utilisateur).
+  - **Tests** — `ChatPanel.test.tsx` « la place du passage n’existe que pendant qu’une citation est ouverte » ; largeur vérifiée dans Chrome.
+  - **Fichiers** — `ChatFrame.tsx`, `ChatPanel.tsx`, `Citations.tsx`, `WorkflowFrame.tsx`.
+  - **FR-33. AC-23.**
 - [ ] **T025** `docs` — Clôture.
   - **Parcours navigateur** — page de démonstration à 360 et 1 440 px, thèmes clair et sombre, sans défilement horizontal de la page ; contrastes, couleurs du code comprises ; `\boxed{1}` ne ressemble pas à une source ; arabe ; lien ouvert, annulé, copié ; CSV ouvert dans un tableur en français ; arrêt et question suivante, avec un modèle local ou factice. **Aucun modèle payant sans accord de l'utilisateur.**
   - **Vérification** — mise à jour avec `main`, puis `.\scripts\check.ps1` complet et vert, une seule fois. Résultat, mesures et écarts au Journal.
@@ -413,3 +417,50 @@ Chaque cas de `RichText.test.tsx`, et où il est repris :
 
 - Mode développement ; une relecture (019) tournait en même temps. Texte brut inchangé : 5 ms par morceau.
 - **Tenu** : 60 000 signes en moins d'une seconde. **Dépassé** : 50 ms par morceau, en fin de réponse. P9 s'applique : un rendu par image, puis la relecture du seul dernier bloc si cela ne suffit pas.
+
+### T022 — Ne relire que la fin, et ne plus bouger (2026-12-25)
+
+- **Où part le temps** (15 000 à 20 000 signes, médianes) : Markdown (micromark) 35 ms ; zones, masque et coût 0,8 ms ensemble ; comparaison des blocs 0,7 ms. La mise en page est la petite différence entre « morceau » et « React seul ». C'est donc la lecture seule qui dépassait.
+- **Fichiers** : `growingAnswer.ts` et son test, `readAnswer.ts` (`readFrom`), `Answer.tsx`, `BlockActions.tsx`, `useChat.ts`, `ConversationFrame.tsx`, `measure.tsx`, `Demo.tsx`.
+- **Un rendu par image** (`useChat.ts`) : 2 tests rouges, puis verts. Un onglet caché n'a pas d'image : le texte attend l'événement suivant ou la fin, rien ne se perd. « Arrêter » montre d'abord ce qui est reçu. La mesure envoyait déjà un morceau par image : ce changement n'y paraît pas.
+- **Ne relire que la fin** : Markdown repart du dernier bloc qui commence une ligne, après une ligne vide, hors d'une liste qui peut continuer et hors d'une balise ouverte. Les zones, le masque, les sources et la limite de coût se calculent toujours sur le texte entier ; `zones.ts`, `mask.ts` et `hostile.ts` ne changent pas. Une réponse terminée est relue en entier.
+- **Preuve** : `growingAnswer.test.ts` compare la lecture par la fin à la lecture entière, morceau par morceau, sur chaque exemple de la démo et sur 100 textes au hasard. Hors des tests, 4 000 autres textes, 145 827 lectures : aucun écart. Test et code écrits ensemble, donc rougis après coup : sans la règle des listes, sans celle des balises, sans celle de la marque d'ordre des octets, sans aucune règle, et sans le raccourci, un test au moins est rouge. Fichier restauré, empreinte `a5e06eb3388e`.
+- **Défaut d'avant, trouvé par cet essai et corrigé** : une marque d'ordre des octets au début d'une réponse décalait d'un signe les textes montrés tels quels. Test rouge, puis vert.
+- **Déplacement** : deux causes, toutes deux chez nous. 0,071 sur 0,075 : la barre de défilement, qui apparaît et rétrécit le texte ; sa place est maintenant gardée, dans la Discussion et dans la mesure. À la fin de la réponse, les boutons agrandissaient chaque bandeau de code et de tableau (0,374, que l'ancienne mesure ne voyait pas) ; leur hauteur est réservée. Reste 0,02, surtout quand les numéros de source deviennent des boutons.
+- **La mesure change sur trois points** : le texte arrive comme dans la Discussion (`inProgress`), la place de la barre est gardée, et une colonne donne la fin de la réponse. Mêmes textes. La première ligne ci-dessous est refaite dans ces conditions, avec la lecture entière.
+
+| Mise en forme, passages 1 / 2 / 3 | Morceau, médiane | Morceau, 95 % | Morceau, maximum | Tâches > 50 ms | Déplacement | Fin de la réponse | 20 000 signes d'un coup | 60 000 signes d'un coup | 500 formules d'un coup |
+|---|---|---|---|---|---|---|---|---|---|
+| Lecture entière | 20,3 / 22,6 / 19,2 | 41,3 / 40,4 / 38,2 | 90,5 / 94,7 / 83,8 | 9 / 8 / 5 | 0,374 | 131 / 123 / 113 | 184 / 148 / 160 | 421 / 453 / 393 | 810 / 365 / 377 |
+| Lecture de la fin | 3,5 / 3,0 / 2,8 | 5,9 / 4,9 / 5,4 | 33,1 / 8,4 / 8,2 | 1 / 1 / 1 | 0,022 / 0,021 / 0,021 | 113 / 109 / 105 | 173 / 145 / 139 | 391 / 414 / 527 | 432 / 346 / 732 |
+
+- **Tenu** : 50 ms par morceau (33 au plus) et 60 000 signes en moins d'une seconde. Mode développement.
+- **Limite 1** : la seule tâche de plus de 50 ms qui reste est la fin de la réponse, une fois, 105 à 113 ms. Elle est relue en entier et ses boutons arrivent. Le seuil de la spec ne parle que des morceaux.
+- **Limite 2** : une réponse faite d'une seule liste ou d'un seul tableau de 20 000 signes n'a pas d'endroit où repartir. Sa lecture reste à 35 ms en médiane, 96 au plus, comme avant : le seuil n'y est pas tenu. Un seul code : 5 ms ; un seul paragraphe : 22 ms, 40 au plus.
+- **Limite 3** : à 360 px, les boutons d'un tableau peuvent passer sous son nom ; ce bandeau gagne alors une ligne à la fin.
+
+### T023 — Clavier et version livrée (2026-12-25)
+
+- **Fichiers** : `features/answer/keyboard.test.tsx`, `src/demo/build.test.ts`. Aucune correction nécessaire dans `features/answer/`.
+- **Tests** : verts dès l'écriture, car le comportement existait : `keyboard` (4), `build` (3, environ 3 s, rien n'est écrit sur le disque).
+- **Garde** : `src/demo/` importé depuis `App.tsx` → 1 rouge ; restauré, empreinte `6b779a1315c8`. En plus, une zone de code recréée à sa fermeture → le test du focus est rouge ; restaurée.
+- **Clavier** : chaque arrêt de Tab est vérifié dans l'ordre, avec son nom (« Copier le code SQL », « Tout afficher (60 lignes) du tableau 1 »). Le focus reste sur un code ou un tableau pendant que le texte arrive, à la fin de la réponse et quand la couleur vient.
+- **Poids** : lecture et composants, 34,6 ko compressés ; borne resserrée de 55 à 40 ko. Premier chargement de Forge : 194 ko compressés. KaTeX et la couleur du code n'y sont pas.
+
+### Deux défauts vus dans la vraie Discussion (2026-12-25)
+
+- **« Revenir à la fin » restait affiché** alors que tout tenait à l'écran (`useFollowEnd.ts`). Le suivi reprend maintenant dès que la fin est visible : texte plus court, fenêtre agrandie. Deux tests ajoutés à `ConversationLayout.test.tsx`.
+- **Texte et champ décalés** d'environ 7 px sur ordinateur (`ConversationFrame.tsx`) : le champ garde la même place que la barre de défilement. Vu dans Chrome à 1 280, 840 et 390 px : mêmes bords, au demi-pixel près.
+- **Délais des tests** : trois tests de l'interface ont dépassé 5 s quand le PC était chargé, sans être faux. `testTimeout` passe à 30 s. Pour les textes hostiles (`readAnswer.test.ts`), une lecture de plus de 8 s est refaite une fois : un pic à 10,7 s a été vu sur `** a`, mais le même texte, lu deux fois de suite, prend 0,6 s au plus et reste proportionnel à sa taille.
+
+### T026 — La place du passage cité (2026-12-25)
+
+- **Pourquoi** : la moitié droite de l'écran restait vide tant qu'aucune source n'était ouverte.
+- **Comment** : `Citations` marque le passage ouvert (`data-source`) ; `ChatFrame` et `WorkflowFrame` lui font une place en CSS (`:has`). Les phrases d'attente (« Le passage cité s'affichera ici. ») disparaissent.
+- **Tests** : `ChatPanel`, `ConversationLayout`, `AnalystConversation` et `workflows` verts. Test écrit après le code, puis vu rouge sans `data-source` ; restauré, empreinte `fd3d948e37f2`.
+- **Vu dans Chrome** : à 1 280 px, la réponse passe de 720 à 487 px à l'ouverture, puis revient ; la source cliquée reste visible (50 px plus bas) ; le focus va au passage, puis revient au numéro. À 390 px, rien ne change.
+
+### T024 — Les règles changées (2026-12-25)
+
+- **Fichiers** : ceux de la tâche, plus `docs/frontend/regles.md`. Une ligne « Remplacé par la 025 » sous FR-59 (004), FR-10 (012) et FR-20 (018).
+- **`AnswerText`** ne sert plus qu'à la page de démonstration, pour le texte brut de la mesure ; il reste aussi le propriétaire du type `CitationMarkers`. Gardé.

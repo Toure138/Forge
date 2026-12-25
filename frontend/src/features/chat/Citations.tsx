@@ -40,8 +40,8 @@ export function VerifiedCitations(props: Props) {
  * the list; the focus then goes back to what opened it.
  *
  * On a large screen, the opened citation lies over the right part of the chat (`ChatFrame`), which
- * is its nearest positioned ancestor: nothing between the two may be positioned. Its `z-1` keeps it
- * in front of the text that waits there, which comes later in the page.
+ * is its nearest positioned ancestor: nothing between the two may be positioned. `data-source` tells
+ * the frame to make room for it.
  */
 export function Citations({ orgId, citations, viewer, canDownload }: Props) {
   const baseId = useId()
@@ -125,6 +125,7 @@ function OpenedPanel({
   return (
     <div
       id={id}
+      data-source
       role="region"
       aria-labelledby={titleId}
       onKeyDown={(e) => {

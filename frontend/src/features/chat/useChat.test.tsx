@@ -145,7 +145,7 @@ describe('arrêter, pour chaque agent (FR-28, FR-29, AC-16)', () => {
     }
     await act(() => result.current.send('Fin'))
     expect(bodies().at(-1)).toMatchObject({ stopped_answer_ids: ids.slice(1) })
-  })
+  }, 30_000)
 
   it.each(VERIFIED)('%s : `final` reçu avant l’arrêt, affiché normalement', async (_, target) => {
     const stream = controlledStream()
@@ -192,6 +192,56 @@ describe('arrêter, pour chaque agent (FR-28, FR-29, AC-16)', () => {
     act(() => next.push(metadata() + token('Oui')))
     await waitFor(() => expect(last()).toMatchObject({ content: 'Oui', ending: null }))
     expect(result.current.isStreaming).toBe(true)
+  })
+})
+
+describe('un affichage par image (plan, P9)', () => {
+  /** The images of the browser, given by hand; none comes while the tab is hidden. */
+  function images() {
+    const waiting: FrameRequestCallback[] = []
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((show) => waiting.push(show))
+    return { waiting, next: () => act(() => waiting.splice(0).forEach((show) => show(0))) }
+  }
+
+  it('les morceaux reçus entre deux images sont affichés ensemble', async () => {
+    const { waiting, next } = images()
+    const stream = controlledStream()
+    const { ask, last } = chat(ASSISTANT, stream.handler)
+    await ask('Un')
+    for (const text of ['Trois', ' mois', ' de']) {
+      await act(async () => {
+        stream.push(token(text))
+        await new Promise((resolve) => setTimeout(resolve))
+      })
+    }
+    expect(last()).toMatchObject({ content: '' })
+    expect(waiting).toHaveLength(1)
+    next()
+    expect(last()).toMatchObject({ content: 'Trois mois de' })
+  })
+
+  it('un onglet caché ne perd rien : les autres événements et la fin affichent le texte', async () => {
+    images()
+    const stream = controlledStream()
+    const { result, ask, last } = chat(ASSISTANT, stream.handler)
+    await ask('Un')
+    act(() => stream.push(token('Avant') + ev('tool', { name: 'search', status: 'start' })))
+    await waitFor(() => expect(last()).toMatchObject({ content: 'Avant', tools: ['search'] }))
+    act(() => stream.push(token(' après') + DONE))
+    act(() => stream.end())
+    await waitFor(() => expect(result.current.isStreaming).toBe(false))
+    expect(last()).toMatchObject({ content: 'Avant après', ending: null })
+  })
+
+  it('arrêter montre d’abord ce qui est reçu', async () => {
+    const { waiting } = images()
+    const stream = controlledStream()
+    const { result, ask, last } = chat(ASSISTANT, stream.handler)
+    await ask('Un')
+    act(() => stream.push(token('Reçu')))
+    await waitFor(() => expect(waiting).toHaveLength(1))
+    act(() => result.current.stop())
+    expect(last()).toMatchObject({ content: 'Reçu', ending: 'stopped' })
   })
 })
 

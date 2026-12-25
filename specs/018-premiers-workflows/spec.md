@@ -133,7 +133,8 @@ Acteurs : Propriétaire, Admin, Membre et Invité de l'organisation (spec 001).
 
 ### Résultat, limites et pannes
 
-- **FR-20** : Le résultat DOIT suivre les règles de l'Analyste (012, FR-8 à FR-10) : citations vérifiées et ouvrables, documents lus en entier, en partie ou pas du tout, titres, listes et tableaux, jamais de HTML, d'image distante ni de lien actif. Quand un Rédiger reprend le texte d'un autre, il ne peut garder que des sources déjà présentes dans ce texte. Sans aucune source valide, le message habituel remplace le résultat. L'écran prévient que le résultat ne pourra pas être rouvert une fois la page fermée (H9).
+- **FR-20** : Le résultat DOIT suivre les règles de l'Analyste (012, FR-8 à FR-10) : citations vérifiées et ouvrables, documents lus en entier, en partie ou pas du tout, titres, listes et tableaux, jamais de HTML, d'image distante ni de lien actif. Quand un Rédiger reprend le texte d'un autre, il ne peut garder que des sources déjà présentes dans ce texte. Sans aucune source valide, le message habituel remplace le résultat. L'écran prévient que le résultat ne pourra pas être rouvert une fois la page fermée (H9).  
+  *Remplacé par la [025](../025-rendu-des-reponses/spec.md) pour les réponses des modèles : un lien s'ouvre après confirmation ; code et formules sont mis en forme. Toujours ni HTML ni image distante.*
 - **FR-21** : Un bouton DOIT permettre de copier le résultat avec les numéros de source, un autre sans eux.
 - **FR-22** : Une exécution entière DOIT respecter les limites d'une analyse (012, Q4) : 20 documents, 600 pages, 30 minutes de travail sans compter les attentes de validation, 5 $. Ni un réglage, ni une réponse, ni un document ne peut les relever.
 - **FR-23** : Quand une limite est atteinte pendant Lire, l'exécution DOIT continuer avec ce qui est déjà lu. Le résultat est marqué « incomplet » et nomme la limite, avec la même exception que la 012 pour les essais (FR-12).

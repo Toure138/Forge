@@ -326,6 +326,7 @@ Backend sous `backend/tests/`, frontend sous `frontend/src/features/answer/` sau
 | AC-20 | parcours navigateur, T025 | manuel |
 | AC-21 | `readAnswer.test.ts` « textes hostiles » ; `chat/ConversationLayout.test.tsx` « les autres messages ne sont pas refaits » ; `src/demo/build.test.ts` ; mesures T011 et T022 | unit, UI, mesure |
 | AC-22 | `src/demo/build.test.ts` « la page de démonstration est absente de la version livrée » ; `src/demo/Demo.test.tsx` « toutes les formes, sans requête » | construction, UI |
+| AC-23 | `chat/ChatPanel.test.tsx` « la place du passage n’existe que pendant qu’une citation est ouverte » ; largeur vue dans Chrome | UI, manuel |
 
 **Page de démonstration** : `demo.html` est une seconde entrée que Vite sert en développement et ne construit pas. `build.test.ts` appelle `build({ write: false })`, cherche les modules de `src/demo/` et une phrase témoin, vérifie que KaTeX et la couleur ne sont pas dans le premier fichier, et borne le poids ajouté. Quelques secondes ; `check.ps1` n'a pas d'étape de plus.
 

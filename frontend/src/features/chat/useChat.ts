@@ -157,6 +157,11 @@ function applyAssistantEvent(m: AssistantMessage, ev: StreamEvent): AssistantMes
   }
 }
 
+function applyEvent(m: ChatMessage, ev: StreamEvent, conversationId: string | undefined): ChatMessage {
+  if (m.kind === 'rag') return applyRagEvent(m, ev, conversationId)
+  return m.kind === 'assistant' ? applyAssistantEvent(m, ev) : m
+}
+
 /**
  * What stays of an answer that ends before its end. A draft is never kept: a run over without a
  * verified answer has failed. A verified answer is whole.
@@ -210,6 +215,8 @@ export function useChat(orgId: string, target: AgentTarget) {
     abort: AbortController
     answerId?: string
     verified: boolean
+    /** Puts on the screen the text received since the last image. */
+    showText: () => void
   } | null>(null)
   /** The answers stopped in this conversation, oldest first. */
   const stoppedIds = useRef<readonly string[]>([])
@@ -244,7 +251,20 @@ export function useChat(orgId: string, target: AgentTarget) {
           : { kind: 'assistant', id, content: '', tools: [], notice: null, ending: null },
       ])
       const abort = new AbortController()
-      const run: NonNullable<typeof running.current> = { messageId: id, abort, verified: false }
+      // At most one new text per image: more would only be work that nobody sees (plan, P9).
+      let waiting: StreamEvent[] = []
+      const showText = () => {
+        if (waiting.length === 0) return
+        const received = waiting
+        waiting = []
+        update(id, (m) => received.reduce((now, ev) => applyEvent(now, ev, threadId.current), m))
+      }
+      const run: NonNullable<typeof running.current> = {
+        messageId: id,
+        abort,
+        verified: false,
+        showText,
+      }
       running.current = run
       // An existing conversation keeps its model and its bases: never ask for others (FR-18, FR-46).
       const options: StreamOptions =
@@ -257,6 +277,16 @@ export function useChat(orgId: string, target: AgentTarget) {
         for await (const ev of stream(orgId, target, text, options, abort.signal)) {
           // Received with what came before the stop, but not shown yet: too late.
           if (abort.signal.aborted) return true
+          if (ev.type === 'token') {
+            // A hidden tab has no image: the text waits for the next event of another kind.
+            if (waiting.push(ev) === 1) {
+              requestAnimationFrame(() => {
+                if (!abort.signal.aborted) showText()
+              })
+            }
+            continue
+          }
+          showText()
           if (ev.type === 'metadata') {
             threadId.current = ev.thread_id
             run.answerId = ev.answer_id
@@ -271,10 +301,7 @@ export function useChat(orgId: string, target: AgentTarget) {
           if (ev.type === 'final' && failure === null && conversationId !== undefined) {
             run.verified = true
           }
-          update(id, (m) => {
-            if (m.kind === 'rag') return applyRagEvent(m, ev, conversationId)
-            return m.kind === 'assistant' ? applyAssistantEvent(m, ev) : m
-          })
+          update(id, (m) => applyEvent(m, ev, conversationId))
         }
         if (abort.signal.aborted) return true
         if (rag && !run.verified) failure ??= { code: 'agent_error' }
@@ -290,6 +317,7 @@ export function useChat(orgId: string, target: AgentTarget) {
         if (isForbidden(e)) setForbidden(true)
         failure = refusalOf(e, LOST)
       } finally {
+        if (!abort.signal.aborted) showText()
         // Stopped, or replaced by another one: no longer its place to say.
         if (running.current === run) {
           running.current = null
@@ -310,6 +338,7 @@ export function useChat(orgId: string, target: AgentTarget) {
     const run = running.current
     if (run === null) return
     running.current = null
+    run.showText()
     run.abort.abort()
     setIsStreaming(false)
     if (run.verified) return // already whole: read, so it stays in the memory of the conversation

@@ -84,19 +84,72 @@ export interface AnswerBlock {
  * `numbers`: those of the sources that the server has verified.
  */
 export function readAnswer(text: string, numbers: readonly number[] = []): AnswerBlock[] {
-  if (text.trim() === '') return []
+  return readFrom(text, numbers, NOTHING_SETTLED).blocks
+}
+
+/** The start of an answer that still arrives: what comes next can no longer change it. */
+export interface Settled {
+  text: string
+  blocks: readonly AnswerBlock[]
+  /** How many tables it holds. */
+  tables: number
+}
+
+export const NOTHING_SETTLED: Settled = { text: '', blocks: [], tables: 0 }
+
+/**
+ * The same as `readAnswer` for a text that starts with `before`, whose blocks are not read again.
+ * `settled` is for the next time. The codes, the formulas and the sources are still looked for in
+ * the whole text: only Markdown, by far the longest to read, starts later.
+ */
+export function readFrom(
+  text: string,
+  numbers: readonly number[],
+  before: Settled,
+): { blocks: AnswerBlock[]; settled: Settled } {
+  if (text.trim() === '') return { blocks: [], settled: before }
   const masked = mask(text, numbers)
-  const reader = new Reader(masked)
+  const start = before.text.length
+  // Markdown drops this mark, and does not count it.
+  const dropped = text[start] === '\ufeff' ? 1 : 0
+  const reader = new Reader(masked, start + dropped, before.tables)
   if (isTooCostly(masked.text)) {
     const written = reader.written(0, text.length)
-    return [{ block: { type: 'paragraph', children: written }, source: text, written }]
+    const block: Block = { type: 'paragraph', children: written }
+    return { blocks: [{ block, source: text, written }], settled: before }
   }
-  return parse(masked.text).children.flatMap((node) => {
-    const [start, end] = rangeOf(node)
-    const written = reader.written(start, end)
-    const source = text.slice(start, end)
-    return reader.block(node, 0).map((block) => ({ block, source, written }))
-  })
+  const blocks = [...before.blocks]
+  let settled = before
+  let afterList = false
+  for (const node of parse(masked.text.slice(start)).children) {
+    const [from, to] = reader.rangeOf(node)
+    if (from > start && startsAfresh(masked.text, from, afterList)) {
+      settled = { text: text.slice(0, from), blocks: [...blocks], tables: reader.tables }
+    }
+    const written = reader.written(from, to)
+    const source = text.slice(from, to)
+    blocks.push(...reader.block(node, 0).map((block) => ({ block, source, written })))
+    afterList = node.type === 'list'
+  }
+  return { blocks, settled }
+}
+
+/**
+ * Whether the block that starts at `at` could be the first of a text, whatever comes next: after an
+ * empty line, at the start of its own, and never the item of a list still open. An empty line ends
+ * every paragraph, quotation, table and formula; the start of a line ends the lists. A code still
+ * open would hold this block.
+ */
+function startsAfresh(text: string, at: number, afterList: boolean): boolean {
+  let end = at - 1
+  if (text[end] !== '\n' && text[end] !== '\r') return false
+  if (text[end] === '\n' && text[end - 1] === '\r') end--
+  end--
+  while (text[end] === ' ' || text[end] === '\t') end--
+  if (text[end] !== '\n' && text[end] !== '\r') return false
+  // `2` may become `2. …`. The other one is dropped at the start of a text.
+  if ((afterList && /[-*+0-9]/.test(text[at])) || text[at] === '\ufeff') return false
+  return !isInOpenTag(text, at)
 }
 
 /** The text of a part of an answer, without its form. */
@@ -174,6 +227,7 @@ const NOT_A_LINK_TEXT = new RegExp(`^[${UNSEEN}\\p{N}[\\]]*$`, 'u')
 const TAG = /^<[a-z][a-z0-9-]*\s[^<>]*>/i
 /** Enough for any real tag; without it, a text full of addresses would be read again and again. */
 const TAG_LENGTH = 1_000
+const OPEN_TAG = /^<[a-z][a-z0-9-]*\s[^<>]*$/i
 
 /** An address inside a tag (`<img src="https://…">`) stays text with it (FR-4). */
 function isInTag(text: string, at: number): boolean {
@@ -185,12 +239,30 @@ function isInTag(text: string, at: number): boolean {
   return tag !== null && start + tag[0].length > at
 }
 
+/** A tag opened before `at`, whose end may still come: it concerns the addresses around `at`. */
+function isInOpenTag(text: string, at: number): boolean {
+  // An address and its tag are at most this far from each other, on each side.
+  const before = text.slice(Math.max(0, at - 2 * TAG_LENGTH), at)
+  return OPEN_TAG.test(before.slice(before.lastIndexOf('<')))
+}
+
 class Reader {
   private readonly masked: Masked
-  private tables = 0
+  /** Where the text given to Markdown starts. */
+  private readonly start: number
+  /** Those already read. */
+  tables: number
 
-  constructor(masked: Masked) {
+  constructor(masked: Masked, start: number, tables: number) {
     this.masked = masked
+    this.start = start
+    this.tables = tables
+  }
+
+  /** Where a node is in the answer. */
+  rangeOf(node: Nodes): [start: number, end: number] {
+    const [start, end] = rangeOf(node)
+    return [this.start + start, this.start + end]
   }
 
   /** A part of the answer as it is written. */
@@ -200,13 +272,13 @@ class Reader {
 
   /** What Markdown read there. */
   private read(node: Nodes): string {
-    return this.masked.text.slice(...rangeOf(node))
+    return this.masked.text.slice(...this.rangeOf(node))
   }
 
   /** `depth`: the quotations and lists around. One table may give two blocks. */
   block(node: RootContent, depth: number): Block[] {
     const asWritten = (): Block[] => [
-      { type: 'paragraph', children: this.written(...rangeOf(node)) },
+      { type: 'paragraph', children: this.written(...this.rangeOf(node)) },
     ]
     switch (node.type) {
       case 'paragraph':
@@ -221,7 +293,7 @@ class Reader {
         return [
           {
             type: 'code',
-            text: restoredText(this.masked, node.value, rangeOf(node)[0]),
+            text: restoredText(this.masked, node.value, this.rangeOf(node)[0]),
             language: node.lang ?? undefined,
             closed: isClosedCode(this.read(node)),
           },
@@ -278,10 +350,10 @@ class Reader {
 
   /** A line that the standard cut into cells, as one text. */
   private withoutCells(row: TableRow): Inline[] {
-    let [at, end] = rangeOf(row)
+    let [at, end] = this.rangeOf(row)
     const parts: Inline[] = []
     for (const node of row.children.flatMap((cell) => cell.children)) {
-      const [start, after] = rangeOf(node)
+      const [start, after] = this.rangeOf(node)
       parts.push(...this.written(at, start), ...this.inline(node, 0))
       at = after
     }
@@ -300,7 +372,7 @@ class Reader {
 
   /** `depth`: the emphases around. */
   private inline(node: PhrasingContent, depth: number): Inline[] {
-    const [start, end] = rangeOf(node)
+    const [start, end] = this.rangeOf(node)
     switch (node.type) {
       case 'text':
         return withLineBreaks(restored(this.masked, node.value, start))
@@ -360,7 +432,7 @@ function withLineBreaks(children: Inline[]): Inline[] {
   })
 }
 
-/** Where a node is in the text: every node read from a text has a position. */
+/** Where a node is in the text given to Markdown: every node read from a text has a position. */
 function rangeOf({ position }: Nodes): [start: number, end: number] {
   const start = position?.start.offset
   const end = position?.end.offset

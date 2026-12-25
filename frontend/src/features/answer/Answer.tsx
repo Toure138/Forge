@@ -1,7 +1,8 @@
-import { memo, useMemo } from 'react'
+import { memo, useMemo, useState } from 'react'
 import type { CitationMarkers } from '../chat/AnswerText'
 import { BlockBoundary } from './BlockBoundary'
 import { BlockView, Paragraph } from './blocks'
+import { growingAnswer } from './growingAnswer'
 import { InProgress } from './inProgress'
 import { OpenedSource } from './openedSource'
 import { type AnswerBlock, readAnswer } from './readAnswer'
@@ -28,8 +29,12 @@ export function Answer({
 }: Props) {
   const onCite = inProgress ? undefined : whenFinished
   const opened = useMemo(() => ({ openNumber, onCite }), [openNumber, onCite])
-  // Without what opens a source, its number is only text.
-  const blocks = readAnswer(text, onCite === undefined ? NONE : citationNumbers)
+  // It only remembers what it has read: the same text always gives the same blocks.
+  const [readGrowing] = useState(growingAnswer)
+  // Once finished, the answer is read whole. Without what opens a source, its number is only text.
+  const blocks = inProgress
+    ? readGrowing(text)
+    : readAnswer(text, onCite === undefined ? NONE : citationNumbers)
   return (
     <InProgress value={inProgress}>
       <OpenedSource value={opened}>
@@ -56,5 +61,6 @@ const SameBlock = memo(
     )
   },
   (before, after) =>
-    before.source === after.source && JSON.stringify(before.block) === JSON.stringify(after.block),
+    before.block === after.block ||
+    (before.source === after.source && JSON.stringify(before.block) === JSON.stringify(after.block)),
 )

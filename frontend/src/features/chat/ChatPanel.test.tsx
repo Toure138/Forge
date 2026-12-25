@@ -1118,6 +1118,21 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
     expect(marker).toHaveFocus()
   })
+
+  it('la place du passage n’existe que pendant qu’une citation est ouverte (spec 025, FR-33)', async () => {
+    const marker = await answered()
+    // `ChatFrame` makes room for `data-source`: without any, the answer has the whole width.
+    const place = () => document.querySelector('[data-source]')
+    expect(place()).toBeNull()
+    expect(screen.queryByText(/passage cité/)).not.toBeInTheDocument()
+
+    await userEvent.click(marker)
+    expect(place()).toBe(await screen.findByRole('region', { name: 'Citation 1' }))
+    expect(place()?.closest('.isolate')).toHaveClass('split:has-data-source:[--source:51%]')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Fermer la citation 1' }))
+    expect(place()).toBeNull()
+  })
 })
 
 describe('ChatPanel — une seule citation ouverte (spec 009)', () => {

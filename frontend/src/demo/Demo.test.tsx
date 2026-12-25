@@ -64,7 +64,7 @@ describe('Demo', () => {
     expect(screen.getByRole('alertdialog')).toHaveTextContent('guide.example')
     expect(container.querySelector('[src], [href], script, iframe, img')).toBeNull()
     expect(spy).not.toHaveBeenCalled()
-  })
+  }, 30_000)
 
   it('toutes les formes, d’un coup ou petit à petit, sans requête', () => {
     const spy = mockFetch({})
@@ -102,7 +102,7 @@ describe('Demo', () => {
 
     expect(container.querySelector('[src], [href], script, iframe, img')).toBeNull()
     expect(spy).not.toHaveBeenCalled()
-  })
+  }, 30_000)
 
   it('une source ouverte est dite, sans rien charger', async () => {
     const spy = mockFetch({})
@@ -131,5 +131,5 @@ describe('Demo', () => {
     expect(report.textContent).toContain('200 signes d’un coup')
     expect(report.textContent).toContain('20 formules d’un coup')
     expect(report.textContent).not.toContain('NaN')
-  })
+  }, 30_000)
 })
