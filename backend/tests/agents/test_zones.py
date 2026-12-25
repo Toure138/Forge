@@ -86,6 +86,8 @@ def test_shared_cases() -> None:
         "de $5_000 à $6_000",
         "$a+b$",
         "un prix de $12$",
+        "Le Zinc ($$), la Table ($$)",
+        "| Zinc | $$ |\n| Table | $$ |",
     ],
 )
 def test_amounts_are_not_formulas(text: str) -> None:
@@ -97,7 +99,7 @@ def test_amounts_are_not_formulas(text: str) -> None:
     "repeated",
     [
         *("`", "` ", "`a``", "`\n\n", "``` ", "```\n", "```a\n", "> ", "- ", "- `", "1. ", "~~~\n"),
-        *("$", "$ ", "$x", "$x^2 ", "$$", "$$ ", "$$x ", "\\$", "\\$$", "$\\$"),
+        *("$", "$ ", "$x", "$x^2 ", "$$", "$$ ", "$$x ", "$$\n", "\\$", "\\$$", "$\\$"),
         *("\\", "\\[", "\\[ ", "\\(\\[", "\\\\]", "\\( `", "[", "\n", "\r", " ", " \n", "\t"),
     ],
 )
@@ -106,7 +108,9 @@ def test_hostile_text_is_linear(repeated: str) -> None:
     text = (repeated * 100_000)[:100_000]
     # The runs of each length once, then what never closes.
     runs = " ".join("`" * n for n in range(1, 400))
-    for hostile in (text, text + "`", "x" + text + "$$", runs + text):
+    # A long start of line, asked for by each formula of the line.
+    quoted = "> " * 25_000 + text[:50_000]
+    for hostile in (text, text + "`", "x" + text + "$$", runs + text, quoted):
         started = time.perf_counter()
         read_zones(hostile)
         assert time.perf_counter() - started < 3

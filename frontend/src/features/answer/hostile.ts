@@ -11,7 +11,7 @@ const MAX_CONTAINERS = 1_500
 const MAX_BRACKETS = 3_000
 
 /** The marks of quotations and lists at the start of a line. No part can match in two ways. */
-const HEAD = /^[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$))[ \t]*)*/
+export const HEAD = /^[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$))[ \t]*)*/
 const MARK = />|[-*+]|\d+[.)]/g
 const EMPHASIS = /\*+|_+|~+/g
 
@@ -52,4 +52,29 @@ function countSigns(line: string, start: number): number {
     count++
   }
   return count
+}
+
+/** What the formulas of one answer may cost, in signs: beyond, KaTeX blocks the page for seconds. */
+const MAX_FORMULAS_COST = 20_000
+/** `$x$` alone makes a dozen elements: 500 of them at most. */
+const MIN_FORMULA_COST = 40
+/** A cell of a matrix, even empty, makes many more elements than a letter. */
+const CELL_COST = 10
+/** What the definitions of a formula may add to it (`katex.ts`). */
+export const MAX_ADDED_SIGNS = 10_000
+export const DEFINES = /\\(?:[gex]?def|let|futurelet|(?:new|renew|provide)command)(?![A-Za-z@])/
+
+/**
+ * Tells, for each formula of an answer in order, whether it may still be drawn. The start of an
+ * answer decides alone: a formula already drawn stays so while the rest arrives.
+ */
+export function formulaBudget(): (formula: string) => boolean {
+  let left = MAX_FORMULAS_COST
+  return (formula) => {
+    const signs = formula.length + CELL_COST * (formula.match(/&/g)?.length ?? 0)
+    const cost = Math.max(MIN_FORMULA_COST, signs, DEFINES.test(formula) ? MAX_ADDED_SIGNS : 0)
+    if (cost > left) return false
+    left -= cost
+    return true
+  }
 }

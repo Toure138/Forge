@@ -8,6 +8,7 @@
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import './formula.css'
+import { DEFINES, MAX_ADDED_SIGNS } from './hostile'
 
 /** The opening sign, the closing one, and if the formula stands on its own line. */
 const SIGNS = [
@@ -21,17 +22,14 @@ const MAX_LENGTH = 2_000
 /** In times the size of the text. */
 const MAX_SIZE = 10
 const MAX_EXPANSIONS = 500
-/** What the definitions of a formula may add to it. */
-const MAX_ADDED_SIGNS = 10_000
 
 /**
  * `maxExpand` counts the uses of a definition, not what they add: 300 uses of a definition of 900
  * letters block the page for a minute. So a definition may be used less when the formula is long,
- * and those whose result can grow from one use to the next (an argument repeated, `\edef`) are
- * refused.
+ * and those whose result can grow from one use to the next (an argument repeated, `\edef`), or that
+ * may repeat the cells of a matrix, are refused.
  */
-const DEFINES = /\\(?:[gex]?def|let|futurelet|(?:new|renew|provide)command)(?![A-Za-z@])/
-const GROWS = /#|\\[ex]def(?![A-Za-z@])/
+const GROWS = /[#&]|\\[ex]def(?![A-Za-z@])/
 
 /** These write in the console, where no text of an answer may go. */
 const WRITES_IN_CONSOLE = /\\(?:message|errmessage|show)(?![A-Za-z@])/

@@ -13,7 +13,8 @@ One pass, from left to right: the first zone opened wins, and nothing is looked 
   other one on the line. Up to the end of the line made of as many of them or more, with nothing but
   blanks, and `>` if the block is in a quotation; without it, up to the end of the text.
 - `code`: a run of N backquotes, up to the next run of exactly N, no empty line between them.
-- `formula`: `$$…$$`, `\\[…\\]` or `\\(…\\)`, no empty line in it; or `$…$` (`_short_formula`).
+- `formula`: `\\[…\\]` or `\\(…\\)`, no empty line in it; `$$…$$` too (`_double_formula`); or `$…$`
+  (`_short_formula`).
 - A mark after an odd number of backslashes opens nothing, and closes no formula: in a code, a
   backslash is only a backslash.
 - A mark that nothing closes is text; the reading goes on after it.
@@ -36,6 +37,8 @@ ZoneKind = Literal["block", "code", "formula"]
 MAX_SHORT_FORMULA: Final = 200  # code points between the dollars
 
 _END_OF_LINE: Final = re.compile(r"\r\n|\r|\n")
+# The marks of lists and quotations at the start of a line.
+_HEAD: Final = re.compile(r"[ \t]*(?:(?:>|[-*+][ \t]|[0-9]{1,9}[.)][ \t])[ \t]*)*")
 _FENCE: Final = re.compile(
     r"([ \t]*(?:(?:>|[-*+][ \t]|[0-9]{1,9}[.)][ \t])[ \t]*)*)(`{3,}|~{3,})([^\r\n]*)"
 )
@@ -54,6 +57,7 @@ _HOLDS_OUTSIDE: Final = re.compile(
 )
 _ONE_LETTER: Final = re.compile(r"[A-Za-z\u0370-\u03ff]")
 _FORMULA_SIGN: Final = re.compile(r"[\\^_]")
+_DOUBLE_FORMULA_SIGN: Final = re.compile(r"[\\^_=]")
 
 
 @dataclass(frozen=True)
@@ -98,6 +102,9 @@ class _Reader:
 
     def __init__(self, text: str) -> None:
         self._text = text
+        # Where the line being read starts, and where its first text does, once asked for.
+        self._line = 0
+        self._line_text: int | None = None
         self._runs: dict[int, list[int]] = {}
         for run in _BACKQUOTES.finditer(text):
             self._runs.setdefault(len(run[0]), []).append(run.start())
@@ -111,6 +118,7 @@ class _Reader:
         at, starts_line = 0, True
         while True:
             if starts_line:
+                self._line, self._line_text = at, None
                 zone = self._block(at)
                 if zone is not None:
                     zones.append(zone)
@@ -153,7 +161,7 @@ class _Reader:
             return self._code(start, after)
         if mark[0] == "$":
             if text.startswith("$$", start):
-                return self._formula(start, "$$")
+                return self._double_formula(start)
             return self._short_formula(start)
         protected = text[after : after + 1] if len(mark[0]) % 2 else ""
         if protected == "[":
@@ -177,6 +185,30 @@ class _Reader:
         if end == len(self._text) or self._empty_line(after) < end:
             return None, after
         return Zone("formula", start, end + 2, 2, 2), end + 2
+
+    def _double_formula(self, start: int) -> tuple[Zone | None, int]:
+        """`$$…$$`, unless it looks like two prices (« Le Zinc ($$), la Table ($$) », the rows of a
+        table): on several lines, it starts its line; in a sentence, it has `\\`, `^`, `_`, `=` or a
+        single letter; and no third dollar follows it."""
+        text = self._text
+        zone, at = self._formula(start, "$$")
+        if zone is None:
+            return None, at
+        content = text[start + 2 : zone.end - 2]
+        accepted = self._starts_its_line(start) or (
+            not _END_OF_LINE.search(content)
+            and bool(_DOUBLE_FORMULA_SIGN.search(content) or _ONE_LETTER.fullmatch(content))
+        )
+        if not accepted or text.startswith("$", zone.end):
+            return None, start + 2
+        return zone, at
+
+    def _starts_its_line(self, start: int) -> bool:
+        """Whether only marks of lists and quotations come before `start` on its line."""
+        if self._line_text is None:
+            head = _HEAD.match(self._text, self._line)
+            self._line_text = head.end() if head else self._line
+        return start == self._line_text
 
     def _short_formula(self, start: int) -> tuple[Zone | None, int]:
         """`$…$` on one line, `MAX_SHORT_FORMULA` at most, no blank just inside, nothing that holds

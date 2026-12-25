@@ -120,6 +120,35 @@ describe('mask', () => {
     expect(shown('$$\n\\frac{a}{b}\n$$')).toBe('$$\n\\frac{a}{b}\n$$')
   })
 
+  it.each([
+    ['> $$\n> x = 1\n> $$', '$$\n x = 1\n $$'],
+    ['> a\n>> \\[\n>> x > 1\n> > \\]', '\\[\n x > 1\n \\]'],
+    ['- > $$\r\n  > x\r\n  y\r\n  > $$', '$$\r\n x\r\n  y\r\n $$'],
+    // No quotation: a sign of the formula.
+    ['\\[ a\n> b \\]', '\\[ a\n> b \\]'],
+  ])('une formule sur plusieurs lignes, sans les signes de sa citation : %j', (text, formula) => {
+    expect(parts(text).filter(({ type }) => type === 'formula')).toEqual([{ type: 'formula', text: formula }])
+    expect(readAnswer(text).map(({ source }) => source).join('')).toBe(text)
+  })
+
+  it('au-delà d’un total par réponse, les formules restent du texte, tel qu’écrit', () => {
+    const drawn = (text: string) => parts(text).filter(({ type }) => type === 'formula').length
+    expect(drawn('$x$ '.repeat(500))).toBe(500)
+    expect(drawn('$x$ '.repeat(600))).toBe(500)
+    const long = `$$${'x+'.repeat(900)}x$$ [1]\n\n`
+    expect(drawn(long.repeat(10))).toBe(10)
+    expect(drawn(long.repeat(50))).toBe(11)
+    expect(sources(long.repeat(50))).toHaveLength(50)
+    const definition = '$$\\def\\a{xx}\\a$$\n\n'
+    expect(drawn(definition.repeat(9))).toBe(2)
+    const matrix = `$$\\begin{matrix}${'&'.repeat(900)}\\end{matrix}$$\n\n`
+    expect(drawn(matrix.repeat(9))).toBe(2)
+    // A small one still comes after a large one refused, whose backslashes are kept.
+    const text = `${matrix.repeat(3)}$\\{x\\}$`
+    expect(drawn(text)).toBe(3)
+    expect(parts(text)).toContainEqual({ type: 'text', text: matrix.trim() })
+  })
+
   it('un texte refusé, trop coûteux à lire, garde ses sources', () => {
     expect(sources(`${'*a '.repeat(20_000)}[1]`)).toEqual([1])
   })

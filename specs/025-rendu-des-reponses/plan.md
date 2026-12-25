@@ -87,12 +87,15 @@ Les masques sont retrouvés par position, nœud par nœud. Un seul composant aff
 |---|---|---|
 | Bloc de code | ligne qui commence, après les signes de liste et de citation, par au moins 3 `` ` `` ou `~` | ligne faite d'au moins autant du même signe ; sinon la fin du texte |
 | Code dans une phrase | N signes `` ` `` | groupe suivant d'exactement N, sans ligne vide entre eux ; sinon pas de zone |
-| Formule | `$$`, `\[` ou `\(` | signe correspondant, sans ligne vide entre eux ; sinon pas de zone |
+| Formule | `\[` ou `\(` | signe correspondant, sans ligne vide entre eux ; sinon pas de zone |
+| Formule `$$…$$` | même règle, et la condition ci-dessous | `$$` suivant |
 | Formule courte `$…$` | règle ci-dessous | même ligne |
 
 Une seule passe, de gauche à droite ; la première zone ouverte gagne. Un signe précédé d'un `\` impair n'ouvre rien.
 
 **`$…$` est une formule seulement si** : 200 caractères au plus ; pas d'espace juste à l'intérieur ; ni lettre ni chiffre collé à l'extérieur ; et le contenu a `\`, `^` ou `_`, ou est une seule lettre. « 5 $ et 10 $ », « $5 and $10 », « 5$ ou 10$ », « 5$/mois à 10$ » restent du texte. `$a+b$` aussi : c'est le prix de la prudence.
+
+**`$$…$$` est une formule seulement si** (décision de l'utilisateur du 2026-12-25, après la revue) : le premier `$$` commence sa ligne, après les signes de liste et de citation ; ou bien tout tient sur une ligne, avec `\`, `^`, `_`, `=` ou une seule lettre. Jamais si un troisième `$` suit. Sinon, « Le Zinc ($$), la Table ($$) » devient une formule, et deux lignes d'un tableau de prix fusionnent. Le prix : `$$a+b$$` dans une phrase reste du texte.
 
 **Trois protections** :
 
@@ -131,6 +134,7 @@ Une seule passe, de gauche à droite ; la première zone ouverte gagne. Un signe
 | `macros`, `globalGroup` | objet neuf, `false` | une formule n'agit pas sur la suivante |
 | `strict` | `ignore` | aucun texte de réponse dans la console |
 | Longueur | 2 000 caractères | au-delà, texte source |
+| Total par réponse (ajouté après la revue) | 20 000 signes ; 40 au moins par formule, 10 de plus par case de matrice, 10 000 avec une définition | au-delà, texte source : beaucoup de petites formules bloquaient la page |
 
 - `contain: paint` : une formule ne peut pas dessiner sur le reste de la page.
 - `\boxed{1}` dessine un cadre : son style doit être très différent du bouton de source (FR-23).

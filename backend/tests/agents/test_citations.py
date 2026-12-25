@@ -355,7 +355,7 @@ def _check(draft: str) -> VerifiedAnswer:
         "```py\nprix[0] = prix[1]  # [dddddddd], [1, 2]\n\n[3]\n```",
         "~~~\r\nprix[1]\r\n~~~",
         "- ```py\n  prix[1]\n  ```\n- suite",
-        "\\(\\sqrt[3]{x}\\) et $$x[1]$$, \\[ a \\\\[2pt] b[2] \\] et $x_[1]$",
+        "\\(\\sqrt[3]{x}\\) et $$x = y[1]$$, \\[ a \\\\[2pt] b[2] \\] et $x_[1]$",
     ],
 )
 def test_code_and_formulas_are_left_intact(code: str) -> None:

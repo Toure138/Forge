@@ -1,3 +1,4 @@
+import { HEAD, formulaBudget } from './hostile'
 import type { Inline } from './readAnswer'
 import { type Zone, readZones } from './zones'
 
@@ -40,12 +41,13 @@ export function mask(text: string, numbers: readonly number[]): Masked {
   const zones = readZones(text)
   const parts: Part[] = []
   const known = new Map(numbers.map((n) => [String(n), n]))
+  const mayDraw = formulaBudget()
   let at = 0
   // The end of the text closes the last part without a zone.
   for (const zone of [...zones, undefined]) {
     addMarks(text, at, zone?.start ?? text.length, known, parts)
     if (zone === undefined) break
-    if (zone.kind === 'formula') parts.push(formula(text, zone))
+    if (zone.kind === 'formula') parts.push(formula(text, zone, mayDraw))
     at = zone.end
   }
 
@@ -61,8 +63,20 @@ export function mask(text: string, numbers: readonly number[]): Masked {
   return { original: text, text: masked + text.slice(last), parts, sign }
 }
 
-function formula(text: string, { start, end }: Zone): Part {
-  return { start, end, shown: [{ type: 'formula', text: text.slice(start, end) }] }
+function formula(text: string, { start, end }: Zone, mayDraw: (formula: string) => boolean): Part {
+  const written = withoutQuotationMarks(text, start, text.slice(start, end))
+  return { start, end, shown: [{ type: mayDraw(written) ? 'formula' : 'text', text: written }] }
+}
+
+/** On several lines in a quotation, the `>` that starts each line is not a sign of the formula. */
+function withoutQuotationMarks(text: string, start: number, formula: string): string {
+  if (!/[\r\n]/.test(formula)) return formula
+  // Each line is read back once: it opens one formula of several lines at most.
+  let line = start
+  while (line > 0 && !/[\r\n]/.test(text[line - 1])) line--
+  const depth = HEAD.exec(text.slice(line, start))?.[0].match(/>/g)?.length ?? 0
+  if (depth === 0) return formula
+  return formula.replace(new RegExp(`(\\r\\n|\\r|\\n)(?:[ \\t]*>){1,${depth}}`, 'g'), '$1')
 }
 
 /**

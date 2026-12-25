@@ -154,6 +154,13 @@
   - **Vérification** — mise à jour avec `main`, puis `.\scripts\check.ps1` complet et vert, une seule fois. Résultat, mesures et écarts au Journal.
   - **Dépend de T024. AC-20.**
 
+**Corrections après la revue** (acceptées par l'utilisateur le 2026-12-25)
+
+- [x] **T027** `frontend` — Une formule sur plusieurs lignes dans une citation, sans les `>` de la citation. `mask.ts`, `mask.test.ts`. **FR-18. AC-11.**
+- [x] **T028** `frontend` — Un total de formules par réponse. `hostile.ts`, `mask.ts`, `katex.ts` ; `mask.test.ts`, `Formula.test.tsx`. **FR-20. AC-21.**
+- [x] **T029** `agent` — Deux `$$` éloignés ne sont plus une formule. `rag/zones.py`, `zones.ts`, `zones.cases.json`. **FR-19, FR-22. AC-4, AC-11.**
+- [x] **T030** `frontend` — Échap ferme aussi un passage ouvert depuis la liste ; une phrase n'est plus relue à chaque numéro. `Citations.tsx`, `sentence.ts`. **FR-33. AC-21, AC-23.**
+
 **Fin de spec** — commit et push, puis `/spec-verify 025`.
 
 ## Ordre et parallélisme
@@ -480,3 +487,11 @@ Chaque cas de `RichText.test.tsx`, et où il est repris :
 - **Serveur, quatre tests rouges** : ils ne connaissaient pas encore les champs de la 025. `answer_id` est tiré au hasard, comme `message_id` qu'il annonce ; `stopped_answer_ids` vaut `null` par défaut. Trois de ces tests comparent deux réponses pour prouver qu'un document Drive exclu ne laisse aucune trace : `answer_id` y est écarté comme `message_id`, et tout le reste est toujours comparé, et identique.
 - **Interface, un test rouge** : les formules de la page de démonstration, chargées à la demande, ont pris plus d'une seconde sur un PC chargé. L'attente passe à 10 s (`src/test/setup.ts`).
 - **Relancés seuls** : 118 tests du serveur et 26 de l'interface verts.
+
+### T027 à T030 — Corrections après la revue (2026-12-25)
+
+- **Rouge d'abord** : 6 tests de l'interface et 3 du serveur, puis verts. Ensuite, 502 tests de l'affichage et tous ceux des codes, des citations et des réécritures ; lint, types, ruff et mypy verts.
+- **Total de formules** : un premier essai à 25 000 signes laissait 6 s de blocage à des matrices vides, d'où le coût de chaque case. Mesures dans jsdom, plus lent qu'un navigateur : la réponse piégée de la revue passe de 3,3 s à 0,05 s ; 2 500 fois `$x$`, de 2,9 à 0,4 s ; pire cas trouvé, presque 100 000 signes, environ 2 s. Non mesuré dans Chrome.
+- **Définition et cases** : une définition ne peut plus contenir `&`, car elle répéterait les cases d'une matrice.
+- **`$$…$$`** : les cas « short » du fichier commun ont été relus par le lecteur du serveur, et l'interface donne les mêmes. `$$x[1]$$` dans une phrase est maintenant du texte : un test de `test_citations.py` utilise donc `$$x = y[1]$$`.
+- **`AnswerText`** : laissé, il sert à la page de démonstration.

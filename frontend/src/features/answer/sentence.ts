@@ -22,6 +22,8 @@ export function withOpenedSentence(line: readonly Inline[], opened: number): Inl
   let part: Leaf[] = []
   /** The last part with a text: `[1][2]` share the same one. */
   let sentence: Leaf[] = []
+  /** The last one underlined: `[1][1]` do not read it again. */
+  let done: Leaf[] | undefined
   for (const leaf of leavesOf(line)) {
     if (leaf.type !== 'source') {
       part.push(leaf)
@@ -29,7 +31,9 @@ export function withOpenedSentence(line: readonly Inline[], opened: number): Inl
     }
     if (part.some((before) => textOf(before).trim() !== '')) sentence = part
     part = []
-    if (leaf.n === opened) addLastSentence(sentence, ranges)
+    if (leaf.n !== opened || sentence === done) continue
+    addLastSentence(sentence, ranges)
+    done = sentence
   }
   return ranges.size === 0 ? [...line] : cited(line, ranges)
 }

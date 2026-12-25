@@ -75,8 +75,8 @@ Acteurs : Propriétaire, Admin, Membre et Invité (001), chacun avec les agents 
 ### Formules
 
 - **FR-18** : Les formules écrites en LaTeX DOIVENT s'afficher, dans une phrase ou sur plusieurs lignes : fractions, matrices, intégrales, dérivées, symboles scientifiques, suites d'équations. Une formule large défile dans sa zone.
-- **FR-19** : Un montant NE DOIT jamais devenir une formule : « entre 5 $ et 10 $ », « $5 and $10 » et « 5$ ou 10$ » restent du texte.
-- **FR-20** : Une formule invalide, trop longue ou qui demande un effet interdit (adresse, image, HTML, définition sans fin) DOIT s'afficher telle qu'elle est écrite. Un lecteur d'écran lit la formule, pas une suite de signes. La copie donne le texte d'origine.
+- **FR-19** : Un montant NE DOIT jamais devenir une formule : « entre 5 $ et 10 $ », « $5 and $10 » et « 5$ ou 10$ » restent du texte. Même règle pour une gamme de prix, dans une phrase ou un tableau : « Le Zinc ($$), la Table ($$) » (ajouté le 25 décembre 2026, après la revue).
+- **FR-20** : Une formule invalide, trop longue ou qui demande un effet interdit (adresse, image, HTML, définition sans fin) DOIT s'afficher telle qu'elle est écrite. Même chose pour les formules au-delà d'un total par réponse, qui bloqueraient la page. Un lecteur d'écran lit la formule, pas une suite de signes. La copie donne le texte d'origine.
 
 ### Numéros de source
 

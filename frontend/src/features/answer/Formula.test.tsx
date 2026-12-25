@@ -28,6 +28,7 @@ const REFUSED: [string, string][] = [
   ['définition sans fin', raw`$$\def\a{\a\a}\a$$`],
   ['définition qui grossit', raw`$$\def\a{${LARGE}}${raw`\a `.repeat(300)}$$`],
   ['définition à argument', raw`$$\def\a#1{#1#1#1#1#1#1#1#1#1}\a{\a{\a{\a{\a{\a{\a{x}}}}}}}$$`],
+  ['définition de cases', raw`$$\def\a{&&&&}\begin{matrix}\a\a\a\end{matrix}$$`],
   ['définition développée', raw`$$\edef\a{xx}${raw`\edef\a{\a\a}`.repeat(30)}\a$$`],
   ['adresse', raw`$$\href{https://piege.example}{x}$$`],
   ['adresse seule', raw`$$\url{https://piege.example}$$`],

@@ -17,6 +17,8 @@ export interface Zone {
 const MAX_SHORT_FORMULA = 200
 
 const END_OF_LINE = /\r\n|\r|\n/g
+/** The marks of lists and quotations at the start of a line. */
+const HEAD = /[ \t]*(?:(?:>|[-*+][ \t]|[0-9]{1,9}[.)][ \t])[ \t]*)*/y
 const FENCE = /([ \t]*(?:(?:>|[-*+][ \t]|[0-9]{1,9}[.)][ \t])[ \t]*)*)(`{3,}|~{3,})([^\r\n]*)/y
 const CLOSING_FENCE = /^([ \t>]*)(`{3,}|~{3,})[ \t]*$/
 const MARK = /\r\n|\r|\n|\\+|`+|\$/g
@@ -29,6 +31,7 @@ const HOLDS_OUTSIDE =
   /^[$0-9A-Za-z\u00c0-\u060b\u060d-\u061a\u061c-\u061e\u0620-\u1fff\u3040-\ud7ff]/
 const ONE_LETTER = /^[A-Za-z\u0370-\u03ff]$/
 const FORMULA_SIGN = /[\\^_]/
+const DOUBLE_FORMULA_SIGN = /[\\^_=]/
 
 /** The codes and the formulas of `text`, in order. The time is proportional to its length. */
 export function readZones(text: string): Zone[] {
@@ -60,6 +63,9 @@ class Reader {
   private readonly runs = new Map<number, number[]>()
   private readonly emptyLine: (start: number) => number
   private readonly closings: Record<Closing, (start: number) => number>
+  /** Where the line being read starts, and where its first text does, once asked for. */
+  private line = 0
+  private lineText: number | undefined
 
   constructor(text: string) {
     this.text = text
@@ -84,6 +90,8 @@ class Reader {
     let startsLine = true
     for (;;) {
       if (startsLine) {
+        this.line = at
+        this.lineText = undefined
         const block = this.block(at)
         if (block !== undefined) {
           zones.push(block)
@@ -128,7 +136,7 @@ class Reader {
     const after = start + mark.length
     if (mark.startsWith('`')) return this.code(start, mark.length)
     if (mark === '$') {
-      return this.text.startsWith('$$', start) ? this.formula(start, '$$') : this.shortFormula(start)
+      return this.text.startsWith('$$', start) ? this.doubleFormula(start) : this.shortFormula(start)
     }
     const protectedMark = mark.length % 2 === 1 ? this.text.charAt(after) : ''
     if (protectedMark === '[') return this.formula(after - 1, '\\]')
@@ -148,6 +156,29 @@ class Reader {
     const end = this.closings[closing](after)
     if (end === this.text.length || this.emptyLine(after) < end) return [undefined, after]
     return [{ kind: 'formula', start, end: end + 2 }, end + 2]
+  }
+
+  /**
+   * `$$…$$`, unless it looks like two prices (« Le Zinc ($$), la Table ($$) », the rows of a table):
+   * on several lines, it starts its line; in a sentence, it has `\`, `^`, `_`, `=` or a single
+   * letter; and no third dollar follows it.
+   */
+  private doubleFormula(start: number): Read {
+    const { text } = this
+    const read = this.formula(start, '$$')
+    const [zone] = read
+    if (zone === undefined) return read
+    const content = text.slice(start + 2, zone.end - 2)
+    const accepted =
+      this.startsItsLine(start) ||
+      (!/[\r\n]/.test(content) && (DOUBLE_FORMULA_SIGN.test(content) || ONE_LETTER.test(content)))
+    return accepted && text[zone.end] !== '$' ? read : [undefined, start + 2]
+  }
+
+  /** Whether only marks of lists and quotations come before `start` on its line. */
+  private startsItsLine(start: number): boolean {
+    this.lineText ??= this.line + (next(HEAD, this.text, this.line)?.[0].length ?? 0)
+    return start === this.lineText
   }
 
   /**
