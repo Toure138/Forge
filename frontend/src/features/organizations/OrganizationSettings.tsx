@@ -2,6 +2,7 @@ import { type FormEvent, useId, useState } from 'react'
 import { type ActiveOrganization, leaveOrganization, renameOrganization } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { ROLE_LABELS } from '../../lib/roles'
+import { ConfirmBox } from '../agents/ConfirmBox'
 import { ORGANIZATION_NAME_MAX } from './CreateOrganizationForm'
 
 interface Props {
@@ -133,39 +134,25 @@ function LeaveSection({
   return (
     <section className="space-y-2">
       <h3 className="font-semibold">Quitter l'organisation</h3>
-      {!confirming ? (
-        <button
-          type="button"
-          onClick={() => setConfirming(true)}
-          className="rounded-lg border border-red-300 px-4 py-2 text-red-700"
+      <button
+        type="button"
+        hidden={confirming}
+        onClick={() => setConfirming(true)}
+        className="rounded-lg border border-red-300 px-4 py-2 text-red-700"
+      >
+        Quitter l'organisation
+      </button>
+      {confirming && (
+        <ConfirmBox
+          title={`Quitter « ${organization.name} » ?`}
+          confirmLabel="Confirmer le départ"
+          cancelLabel="Annuler"
+          busy={submitting}
+          onConfirm={() => void onConfirm()}
+          onCancel={() => setConfirming(false)}
         >
-          Quitter l'organisation
-        </button>
-      ) : (
-        <div className="space-y-2 rounded-lg border border-red-200 bg-red-50 p-3">
-          <p className="text-sm">
-            Vous n'aurez plus accès à « {organization.name} » tant qu'on ne vous aura pas invité à
-            nouveau.
-          </p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => void onConfirm()}
-              className="rounded-lg bg-red-600 px-4 py-2 text-white disabled:opacity-50"
-            >
-              Confirmer le départ
-            </button>
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => setConfirming(false)}
-              className="rounded-lg border border-slate-300 px-4 py-2"
-            >
-              Annuler
-            </button>
-          </div>
-        </div>
+          Vous n'aurez plus accès à cette organisation tant qu'on ne vous aura pas invité à nouveau.
+        </ConfirmBox>
       )}
       {error !== null && (
         <p role="alert" className="text-sm text-red-600">

@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AgentsPanel } from './features/agents/AgentsPanel'
 import { UnsavedAgentBox } from './features/agents/UnsavedAgentBox'
@@ -86,6 +86,14 @@ function SignedIn({ user, logout }: { user: User; logout: () => Promise<void> })
   const { state, switchTo, refresh } = useOrganizations()
   const { result: driveResult, clear: clearDriveResult } = useDriveResult()
   const account = <Account user={user} logout={logout} />
+  // An organization left or joined takes away what had the focus: it goes to the title shown now.
+  const before = useRef(state)
+  useLayoutEffect(() => {
+    const was = before.current
+    before.current = state
+    if (was === state || was.status === 'loading' || document.activeElement !== document.body) return
+    document.querySelector('h1')?.focus()
+  }, [state])
 
   switch (state.status) {
     case 'loading':
@@ -409,12 +417,16 @@ function OrganizationShell({
       {menu?.sections != null && createPortal(tabList, menu.sections)}
       {current === 'chat' && (
         // The chat has its own header: the agent and the conversation.
-        <h1 className="sr-only">{organization.name}</h1>
+        <h1 tabIndex={-1} className="sr-only">
+          {organization.name}
+        </h1>
       )}
       {!RESTYLED.has(current) && (
         <PageHeader>
           <div className="min-w-0">
-            <h1 className="truncate text-xl leading-tight font-bold">{organization.name}</h1>
+            <h1 tabIndex={-1} className="truncate text-xl leading-tight font-bold outline-none">
+              {organization.name}
+            </h1>
             <p className="text-sm text-muted">Votre rôle : {ROLE_LABELS[organization.role]}</p>
           </div>
         </PageHeader>

@@ -222,7 +222,10 @@ export function AgentForm({ orgId, agent, ownerName, onChanged, onClose }: Props
           <Icon name="back" />
         </button>
         <div className="min-w-0 flex-1 max-split:contents">
-          <h1 className="min-w-0 truncate text-xl leading-tight font-bold max-split:flex-1">
+          <h1
+            tabIndex={-1}
+            className="min-w-0 truncate text-xl leading-tight font-bold outline-none max-split:flex-1"
+          >
             {title}
           </h1>
           <p
