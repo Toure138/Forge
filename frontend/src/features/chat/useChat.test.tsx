@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setCsrfToken } from '../../lib/api'
 import { CITATION, MESSAGE, PLAN, THREAD, controlledStream, ev } from '../../test/analysis'
 import { type Handler, apiError, callsTo, mockFetch, sse } from '../../test/fetch'
+import { MY_LIMIT_REACHED } from '../../test/fixtures'
 import { type AgentTarget, useChat } from './useChat'
 
 const ORG = 'org-acme'
@@ -98,7 +99,7 @@ describe('arrêter, pour chaque agent (FR-28, FR-29, AC-16)', () => {
       await waitFor(() => expect(last()).toMatchObject({ answer: { draft: 'Brouillon' } }))
       act(() => result.current.stop())
       expect(last()).toMatchObject({
-        steps: [{ name: 'retrieval', status: 'start' }],
+        steps: [{ name: 'retrieval', state: 'stopped' }],
         answer: { status: 'stopped' },
       })
       expect(JSON.stringify(result.current.messages)).not.toContain('Brouillon')
@@ -226,7 +227,7 @@ describe('un affichage par image (plan, P9)', () => {
     const { result, ask, last } = chat(ASSISTANT, stream.handler)
     await ask('Un')
     act(() => stream.push(token('Avant') + ev('tool', { name: 'search', status: 'start' })))
-    await waitFor(() => expect(last()).toMatchObject({ content: 'Avant', tools: ['search'] }))
+    await waitFor(() => expect(last()).toMatchObject({ content: 'Avant', steps: [{ name: 'search' }] }))
     act(() => stream.push(token(' après') + DONE))
     act(() => stream.end())
     await waitFor(() => expect(result.current.isStreaming).toBe(false))
@@ -278,5 +279,62 @@ describe('connexion coupée (FR-27, AC-17)', () => {
     await act(() => result.current.send('Un'))
     expect(last()).toMatchObject({ content: '', ending: null })
     expect(result.current.error).toMatchObject({ code: 'model_unavailable' })
+  })
+})
+
+describe('étapes : fin, échec, coupure et arrêt (spec 026, FR-10)', () => {
+  type Stream = ReturnType<typeof controlledStream>
+  const step = (name: string, status?: string) => ev('step', { name, status })
+  const tool = (name: string, status: string) => ev('tool', { name, status })
+  const LIMIT = ev('notice', { code: 'spending_limit_reached', spending: MY_LIMIT_REACHED })
+  const FAILED = ev('error', { code: 'model_unavailable', message: 'Raw.' })
+  const end = (events: string) => (stream: Stream) => {
+    stream.push(events)
+    stream.end()
+  }
+  const WRITING =
+    SEARCH + ev('step', { name: 'retrieval', status: 'end', passages: 6, documents: 2 }) + step('generation')
+
+  async function statesAfter(target: AgentTarget, events: string, finish: (stream: Stream, stop: () => void) => void) {
+    const stream = controlledStream()
+    const { result, ask, last } = chat(target, stream.handler)
+    const steps = () => {
+      const message = last()
+      return message === undefined || message.kind === 'user' ? [] : message.steps
+    }
+    await ask('Un')
+    act(() => stream.push(metadata('id-1') + events))
+    await waitFor(() => expect(steps().length).toBeGreaterThan(0))
+    act(() => finish(stream, result.current.stop))
+    await waitFor(() => expect(result.current.isStreaming).toBe(false))
+    return steps().map(({ name, state }) => `${name} ${state}`)
+  }
+
+  it.each<[string, string, (stream: Stream, stop: () => void) => void, string[]]>([
+    ['terminée', WRITING, end(FINAL + DONE), ['retrieval done', 'generation done']],
+    ['en échec', WRITING, end(FAILED + DONE), ['retrieval done', 'generation failed']],
+    ['coupée', WRITING, (stream) => stream.cut(), ['retrieval done', 'generation failed']],
+    ['sans `final`', WRITING, end(DONE), ['retrieval done', 'generation failed']],
+    ['arrêtée', WRITING, (_, stop) => stop(), ['retrieval done', 'generation stopped']],
+    [
+      'une étape passée',
+      step('contextualization') + step('contextualization', 'skipped') + WRITING,
+      end(step('verification') + FINAL + DONE),
+      ['contextualization skipped', 'retrieval done', 'generation done', 'verification done'],
+    ],
+  ])('rag, %s', async (_, events, finish, expected) => {
+    expect(await statesAfter(RAG, events, finish)).toEqual(expected)
+  })
+
+  const WORKING = tool('ls', 'start') + tool('ls', 'end') + tool('task', 'start')
+  it.each<[string, (stream: Stream, stop: () => void) => void, string]>([
+    ['terminée', end(tool('task', 'end') + DONE), 'done'],
+    ['un outil sans fin', end(DONE), 'skipped'],
+    ['une limite de dépense', end(LIMIT + DONE), 'failed'],
+    ['en échec', end(FAILED + DONE), 'failed'],
+    ['coupée', (stream) => stream.cut(), 'failed'],
+    ['arrêtée', (_, stop) => stop(), 'stopped'],
+  ])('assistant, %s', async (_, finish, expected) => {
+    expect(await statesAfter(ASSISTANT, WORKING, finish)).toEqual(['ls done', `task ${expected}`])
   })
 })

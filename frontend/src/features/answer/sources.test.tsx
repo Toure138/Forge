@@ -15,7 +15,7 @@ function show(text: string, openNumber?: number) {
   return { container, onCite, unmount }
 }
 
-const NAME = /^Ouvrir la citation/
+const NAME = /^Ouvrir la source/
 const markers = () =>
   screen.queryAllByRole('button', { name: NAME }).map((button) => button.textContent)
 
@@ -36,7 +36,7 @@ describe('numéros de source', () => {
   ])('un numéro vérifié dans chaque endroit : %s', async (_place, text, parent) => {
     const { onCite } = show(text)
 
-    const marker = screen.getByRole('button', { name: 'Ouvrir la citation 1' })
+    const marker = screen.getByRole('button', { name: 'Ouvrir la source 1' })
     expect(marker.parentElement?.tagName).toBe(parent)
     // The brackets stay, for whoever copies the text.
     expect(marker).toHaveTextContent('[1]')

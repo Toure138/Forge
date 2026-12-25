@@ -17,7 +17,7 @@ const STEP_LABELS: Readonly<Record<Progress['step'], string>> = {
   select: 'Choix des documents',
   read: 'Lecture des documents',
   write: 'Rédaction du résultat',
-  verify: 'Vérification des citations',
+  verify: 'Vérification des sources',
 }
 
 const STAGES: Readonly<

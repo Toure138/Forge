@@ -15,27 +15,27 @@
 
 ## Phase 1 — Le serveur
 
-- [ ] **T001** `backend` — Une seule fonction pour les sources montrées.
+- [x] **T001** `backend` — Une seule fonction pour les sources montrées.
   - **Tests** — `api/test_shown_sources.py::test_base_name_for_members_only` (Alice, Carole et Eve ; un Propriétaire non membre et une autre organisation n'ont rien), `::test_guest_never_receives_the_base_name` (Dave, lecteur de la base), `::test_base_name_needs_the_membership_of_the_moment`. Ici, la fonction seule.
   - **Fichiers** — `schemas/search.py` (`CitedSource`, `Citation`), `services/shown_sources.py`, le test ; `tests/run_parts.py` (`SECURITY`).
   - **Garde** — condition `knowledge_bases:use` retirée de `shown_sources`.
   - **Dépend de** : rien. **FR-5. AC-4.**
-- [ ] **T002** `backend` — La Discussion : nom de la base en plus, texte des passages en moins.
+- [x] **T002** `backend` — La Discussion : nom de la base en plus, texte des passages en moins.
   - **Tests** — `api/test_shown_sources.py` : les deux premiers tests de T001 passent aussi par le `rag` et un agent configuré, réponse directe et flux, sur le texte brut de la réponse HTTP ; `::test_no_passage_text_is_sent_with_an_answer` (phrase témoin dans un passage cité et dans un passage non cité) ; `::test_base_name_is_neither_stored_nor_logged` ; `lib/api.test.ts` « sans nom de base ni statut », pour le nom.
   - **Fichiers** — `schemas/agents.py`, `routes/agents.py`, `lib/api.ts` ; types dans `Citations.tsx`, et exemples de `test/`.
   - **Attentes changées** — `test_rag_agent.py`, `test_conversation_persistence.py`, `test_configured_agent_guests.py`, `test_configured_agent_runs.py`, `test_kb_admin.py`, `test_search.py` ; `tests/live/test_rag_live.py`, corrigé sans être lancé.
   - **Garde** — `text` laissé dans `CitedSource`.
   - **Dépend de T001. FR-5, FR-6, FR-14. AC-4, AC-5, AC-13.**
-- [ ] **T003** `backend` — Même chose pour l'Analyste et les workflows.
+- [x] **T003** `backend` — Même chose pour l'Analyste et les workflows.
   - **Tests** — `api/test_shown_sources.py`, mêmes tests : résultat de l'Analyste, résultat d'un workflow, texte à valider (flux et réouverture) ; `::test_failed_name_reading_keeps_a_paid_end` (panne de lecture : la fin est écrite, sans nom).
   - **Fichiers** — `schemas/analyses.py`, `schemas/workflows.py`, `analysis_runs.py`, `workflow_streams.py`, `lib/api.ts` ; type dans `WorkflowRun.tsx`.
   - **Attentes changées** — `test_workflow_runs.py` ; `tests/live/workflow_trial.py`, corrigé sans être lancé.
   - **Dépend de T002. FR-5, FR-6. AC-4, AC-5.**
-- [ ] **T004** `backend` — Le nom de la base à l'ouverture d'un passage.
+- [x] **T004** `backend` — Le nom de la base à l'ouverture d'un passage.
   - **Test** — `api/test_shown_sources.py` : ouverture en Discussion, avec l'Analyste et dans un workflow ; nom pour Eve, rien pour Dave ; accès retiré : ni nom ni texte.
   - **Fichiers** — `services/conversations.py`, `routes/workflow_runs.py`.
   - **Dépend de T003. FR-5, FR-7. AC-4, AC-6.**
-- [ ] **T005** `agent` — « Passée », sans la cause.
+- [x] **T005** `agent` — « Passée », sans la cause.
   - **Tests** — `agents/test_rag_graph.py::test_skipped_step_is_told_without_its_cause` (chaque cas de P3 ; seules clés envoyées : `name` et `status`) ; `api/test_model_choice.py::test_tool_events_carry_no_content` (outil réussi, en erreur, inconnu ; phrase témoin dans l'appel et la réponse) ; `lib/api.test.ts` « sans nom de base ni statut », pour le statut.
   - **Fichiers** — `rag/graph.py`, `routes/agents.py` (événement `tool`), `lib/api.ts`.
   - **Garde** — classe de l'erreur ajoutée à l'événement `skipped`.
@@ -49,11 +49,11 @@
 
 ## Phase 2 — Les fonctions pures de l'interface
 
-- [ ] **T007** `[P]` `frontend` — L'état de chaque étape.
+- [x] **T007** `[P]` `frontend` — L'état de chaque étape.
   - **Test** — `chat/steps.test.ts` « chaque fin donne chaque état » (tableau de P3) ; « même outil de suite : une étape et un nombre ».
   - **Fichiers** — `chat/steps.ts`.
   - **Dépend de T005. FR-10, FR-12. AC-10, AC-12.**
-- [ ] **T008** `[P]` `frontend` — Les sources par document.
+- [x] **T008** `[P]` `frontend` — Les sources par document.
   - **Test** — `chat/groupSources.test.ts` « cinq sources, trois documents, deux de même nom ».
   - **Fichiers** — `chat/groupSources.ts`.
   - **Dépend de T002. FR-4. AC-3.**
@@ -71,11 +71,11 @@
   - **Tests** — cas écrits à la main dans `answer/zones.cases.json`, lus par `agents/test_zones.py` et `zones.test.ts`.
   - **Fichiers** — `rag/zones.py`, `answer/zones.ts`, `zones.cases.json`. La mesure dans Chrome de la pire réponse de formules (primes, lignes `\\`) se fait en T023, PC au repos ; si la page bloque plus d'une seconde, compter ces signes dans `hostile.ts`.
   - **Dépend de** : rien.
-- [ ] **T010** `frontend` — La liste des étapes.
+- [x] **T010** `frontend` — La liste des étapes.
   - **Tests** — `chat/Steps.test.tsx` « seule une étape terminée a une coche » ; « repliées à la fin, dépliées après un échec ou un arrêt » ; « outils de l'assistant en français, répétés, inconnus, `constructor` ».
   - **Fichiers** — `chat/Steps.tsx`, `lib/assistantTools.ts`, `layout/Icon.tsx` (deux signes). Les phrases disent déjà « source » : « Vérification des sources ».
   - **Dépend de T007. FR-10 à FR-13. AC-10, AC-11, AC-12.**
-- [ ] **T011** `frontend` — Les étapes dans la Discussion, et leur annonce.
+- [x] **T011** `frontend` — Les étapes dans la Discussion, et leur annonce.
   - **Tests** — `chat/useChat.test.tsx` « étapes : fin, échec, coupure et arrêt » ; `chat/ConversationLayout.test.tsx` « sans étapes : rien de vide » ; « annonce de chaque étape ».
   - **Fichiers** — `chat/useChat.ts` (`tools` devient `steps`), `ConversationLayout.tsx`, `ConversationFrame.tsx`.
   - **Attentes changées** — `ChatPanel.test.tsx`, `ConfiguredConversation.test.tsx` : lignes d'étapes seulement.
@@ -85,7 +85,7 @@
 
 ## Phase 4 — Les sources
 
-- [ ] **T012** `frontend` — « Source » partout à la place de « citation ».
+- [x] **T012** `frontend` — « Source » partout à la place de « citation ».
   - **Tests** — `lib/errors.test.ts` « aucun message ne dit citation » ; `audit/AuditLogPanel.test.tsx` ; `chat/AnalystConversation.test.tsx` « vérification des sources » ; « Ouvrir la source n » dans le test de chacun des cinq écrans.
   - **Fichiers** — les textes du tableau « Mots » (P5) : `CitationButton.tsx`, `Citations.tsx`, `AnalysisProgress.tsx`, `lib/errors.ts`, `lib/knowledgeBases.ts`, `audit/auditFormat.ts`. Remplacement mécanique dans les tests. Noms du code, contrat et clés d'audit inchangés.
   - **Dépend de T011. FR-20. AC-18.**
@@ -119,14 +119,14 @@
 
 ## Phase 5 — Tableaux et clôture
 
-- [ ] **T019** `frontend` — Trier un tableau.
+- [x] **T019** `frontend` — Trier un tableau.
   - **Tests** — `answer/TableBlock.test.tsx` « tri de toutes les lignes, sources comprises, seulement une fois terminé » (plus de 50 lignes) ; « copie et export dans l'ordre affiché » (tirets gardés ; la réponse entière garde l'ordre d'origine).
   - **Fichiers** — `answer/TableBlock.tsx`. Attente changée : case d'angle dans `Answer.test.tsx`.
   - **Garde** — tri fait après la coupe à 50 lignes.
   - **Dépend de T009, T012. FR-15, FR-16, FR-18. AC-14, AC-15.**
 - [ ] **T020** `frontend` — Notes de bas de page et clavier.
   - **Tests** — `answer/sources.test.tsx` « une note de bas de page reste du texte » (une seule source dans la liste) ; `answer/keyboard.test.tsx` « sources, étapes et tri au clavier » (focus stable à l'arrivée d'une étape).
-  - **Fichiers** — ces tests. Aucun code attendu pour la note ; pour le clavier, corrections dans `Sources.tsx`, `Steps.tsx` ou `TableBlock.tsx`.
+  - **Fichiers** — ces tests. Aucun code attendu pour la note ; pour le clavier, corrections dans `Sources.tsx`, `AnswerSteps.tsx` ou `TableBlock.tsx`.
   - **Dépend de T018, T019. FR-3, FR-15, FR-19. AC-16, AC-17.**
 - [ ] **T021** `frontend` — La page de démonstration.
   - **Test** — `demo/Demo.test.tsx` « liste, chaque état d'une étape et tri ».
@@ -180,3 +180,34 @@ T005 passe après T004 si un seul agent travaille sur le serveur : `lib/api.ts` 
 - **Tests** : rouges dans les deux lecteurs (listes et lignes de tableau), puis verts ; 500 tests de `answer/` verts, ruff, mypy, lint et types aussi.
 - **Attente changée** : la formule « a block in a formula never closed » commence maintenant par `$$` seul sur sa ligne.
 - **À relancer** : `agents/test_blocks_write.py`, qui demande la base, occupée par la vérification de la 006.
+
+### T001 à T005 — Le serveur (2026-12-25)
+
+- **Tests** : ceux des tâches et ceux dont l'attente change, verts avec base ; ruff, mypy, types et lint verts.
+- **Gardes vues rouges**, fichiers rétablis à la même empreinte : `knowledge_bases:use` retirée de `shown_sources`, 2 échecs ; `text` laissé dans `CitedSource`, 10 échecs.
+- **Deux autres attentes changées, trouvées en lançant** : `test_configured_agent_logs.py` lit le passage en ouvrant la source, puisque la réponse ne l'apporte plus ; `test_drive_intersection.py::test_excluded_document_leaves_no_trace` compare les réponses au nom de la base près, comme T006 le dit.
+- **Garde de T005, vue rouge** : classe de l'erreur ajoutée à l'événement `skipped` de la recherche (`rag/graph.py`) ; `test_skipped_step_is_told_without_its_cause[vector of the question]` échoue. Fichier restauré, même empreinte (`6030afb2…`). Sans le code de T005, huit cas sur neuf échouent ; le neuvième, « même question », n'attend aucun `skipped`.
+- **Droits relus** : `shown_sources` relit aussi la permission `knowledge_bases:use` au moment d'envoyer, pas seulement l'appartenance.
+- **Panne de lecture du nom** : tolérée partout (point de reprise dans la transaction), pas seulement pour un workflow. Le journal ne reçoit que la classe de l'erreur.
+- **Attentes changées hors du tableau du plan** : `api/test_workflow_approval.py` et `ingestion/test_search_backfill.py`, qui comparaient la source envoyée et la source ouverte ; `lib/sse.test.ts`. Même raison : plus de `text`, un nom en plus.
+
+### T007 et T008 — États des étapes, sources par document (2026-12-25)
+
+- **Fichiers** : `chat/steps.ts`, `chat/groupSources.ts` et leurs tests, 5 verts.
+- **Plusieurs outils à la fois** : un modèle peut en demander deux d'un coup. Le début de l'un ne termine donc pas l'autre ; chacun reste « en cours » jusqu'à sa propre fin.
+
+### T010 à T012 — Étapes à l'écran, « source » partout (2026-12-25)
+
+- **Tests** : rouges d'abord, puis verts : 245 tests de `chat/`, 406 pour les autres fichiers touchés ; types et lint verts.
+- **Nom changé** : `chat/AnswerSteps.tsx` et son test, au lieu de `Steps.tsx`. Sous Windows, `./Steps` et `./steps` désignent le même fichier. T020 et T022 : lire `AnswerSteps.tsx`.
+- **En plus du plan** : `chat/useAnnouncement.ts`. Il dit chaque étape qui change, une seule fois, puis où en est la réponse, dans la zone qui existe. `ConversationFrame.tsx` ne change que d'un commentaire. Les phrases et les mots des états sont dans `steps.ts`.
+- **Coupure avant le premier mot** : l'outil reste affiché « en échec », déplié ; « Réponse incomplète » ne s'affiche que s'il y a un texte.
+- **Limite de dépense** : les étapes de l'assistant restent dépliées, comme après un échec.
+- **Mots** : la ligne « 5 sources vérifiées » et la liste « Sources » changent aussi dans `Citations.tsx`, remplacé en T015 à T018.
+
+### T019 — Tri des tableaux (2026-12-25)
+
+- **Fichiers** : `answer/TableBlock.tsx` ; 30 tests verts (`TableBlock`, `Answer`, `keyboard`).
+- **Écran** : bouton à côté du nom de la colonne ; sa place est gardée pendant l'arrivée de la réponse, donc rien ne bouge à la fin. « Trié par Montant, ordre croissant » s'affiche près du titre du tableau, dans une zone annoncée.
+- **Attentes changées** : case d'angle devenue un en-tête (`Answer.test.tsx`) ; parcours au clavier, qui passe par les boutons de tri ; la recherche d'images interdites n'excepte que l'icône du bouton de tri.
+- **Garde vue rouge** : tri après la coupe à 50 lignes, 1 échec. Fichier rétabli, même empreinte (`6f1475d3500e8640`).

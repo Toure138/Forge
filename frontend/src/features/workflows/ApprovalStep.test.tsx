@@ -191,9 +191,9 @@ describe('texte à valider (FR-16, FR-28)', () => {
     expect(within(zone()).getByRole('heading', { name: 'Faits' })).toBeInTheDocument()
     // [7] is no known source: it stays text.
     expect(zone()).toHaveTextContent('selon le bon [7].')
-    expect(screen.queryByRole('button', { name: 'Ouvrir la citation 7' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ouvrir la source 7' })).not.toBeInTheDocument()
 
-    await userEvent.click(button('Ouvrir la citation 1'))
+    await userEvent.click(button('Ouvrir la source 1'))
     expect(await screen.findByText('Le préavis est de trois mois.')).toBeInTheDocument()
     expect(callsTo(fetch, SOURCE)).toHaveLength(1)
 
@@ -207,7 +207,7 @@ describe('texte à valider (FR-16, FR-28)', () => {
       { [SOURCE]: json({ status: 'available', citation: { ...CITATION, text: RAW } }) },
     )
     expectFormed(zone())
-    await userEvent.click(button('Ouvrir la citation 1'))
+    await userEvent.click(button('Ouvrir la source 1'))
     await waitFor(() => expect(within(zone()).getAllByText(RAW)).toHaveLength(2))
   })
 

@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import type { Citation } from '../../lib/api'
+import type { CitedSource } from '../../lib/api'
 import { formatPassageSource } from '../../lib/drive'
 import { CITATION_STATUS_MESSAGES, messageFor } from '../../lib/errors'
 import { Icon } from '../layout/Icon'
@@ -8,7 +8,7 @@ import { type CitationViewer, type OpenedCitation, useOriginalDownload } from '.
 interface Props {
   orgId: string
   /** The verified citations of the answer (`final`), in its order. */
-  citations: readonly Citation[]
+  citations: readonly CitedSource[]
   /** `useCitationViewer` of the same answer (shared with the numbers in its text). */
   viewer: CitationViewer
   /** Offers « Télécharger l'original »: `knowledge_bases:use`, without which it is refused. */
@@ -22,7 +22,7 @@ export function VerifiedCitations(props: Props) {
   return (
     <>
       <p className="mt-4 mb-1 text-sm text-muted">
-        {count > 1 ? `${count} citations vérifiées` : 'Citation vérifiée'}
+        {count > 1 ? `${count} sources vérifiées` : 'Source vérifiée'}
       </p>
       <Citations {...props} />
     </>
@@ -36,7 +36,7 @@ export function VerifiedCitations(props: Props) {
  * only: the address of a Drive one starts with its path in the mounted folder). A deleted document
  * or a removed access shows its message without any text of the passage. Everything that comes
  * from the documents is untrusted (FR-59, AC-75): React text only. An opened citation is titled
- * « Citation n » (focusable, T085) and closes with its « Fermer » button, Escape or its button in
+ * « Source n » (focusable, T085) and closes with its « Fermer » button, Escape or its button in
  * the list; the focus then goes back to what opened it.
  *
  * On a large screen, the opened citation lies over the right part of the chat (`ChatFrame`), which
@@ -49,7 +49,7 @@ export function Citations({ orgId, citations, viewer, canDownload }: Props) {
 
   return (
     <ol
-      aria-label="Citations"
+      aria-label="Sources"
       // From the passage, and from the button of the list that opened it.
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || opened === null) return
@@ -147,7 +147,7 @@ function OpenedPanel({
             tabIndex={-1}
             className="-mx-1 w-fit rounded-sm px-1 text-[0.8125rem] leading-snug text-muted outline-offset-0"
           >
-            {`Citation ${opened.n}`}
+            {`Source ${opened.n}`}
           </p>
           {citation !== null && (
             <>
@@ -176,7 +176,7 @@ function OpenedPanel({
         <button
           type="button"
           onClick={viewer.close}
-          aria-label={`Fermer la citation ${opened.n}`}
+          aria-label={`Fermer la source ${opened.n}`}
           className="min-h-11 shrink-0 cursor-pointer rounded-full bg-control px-4 text-[0.9375rem] font-medium hover:bg-control-hover"
         >
           Fermer
@@ -196,7 +196,7 @@ function OpenedPanel({
 
 function OpenedContent({ opened }: { opened: OpenedCitation }) {
   if (opened.status === 'loading') {
-    return <p className="text-muted">Ouverture de la citation…</p>
+    return <p className="text-muted">Ouverture de la source…</p>
   }
   if (opened.status === 'error') {
     return (

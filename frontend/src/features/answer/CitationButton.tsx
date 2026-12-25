@@ -12,7 +12,7 @@ export function CitationButton({ n, opened, onCite }: Props) {
   return (
     <button
       type="button"
-      aria-label={`Ouvrir la citation ${n}`}
+      aria-label={`Ouvrir la source ${n}`}
       onClick={(e) => onCite(n, e.currentTarget)}
       className={`relative mx-0.5 inline-flex h-6.5 min-w-6.5 cursor-pointer items-center justify-center rounded border px-1.5 align-[1px] text-sm leading-none font-semibold ${
         opened ? 'border-brand bg-brand text-on-brand' : 'border-edge hover:ring-1 hover:ring-ink'

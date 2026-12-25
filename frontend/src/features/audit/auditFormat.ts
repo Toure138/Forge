@@ -831,9 +831,9 @@ export function detailLines(event: AuditEntry): string[] {
   const documents = take('document_ids')
   if (documents !== undefined) lines.push(`Documents : ${idList(documents)}`)
   const kept = take('citations_kept')
-  if (kept !== undefined) lines.push(`Citations gardées : ${text(kept)}`)
+  if (kept !== undefined) lines.push(`Sources gardées : ${text(kept)}`)
   const removed = take('citations_removed')
-  if (removed !== undefined) lines.push(`Citations retirées : ${text(removed)}`)
+  if (removed !== undefined) lines.push(`Sources retirées : ${text(removed)}`)
   const outcome = take('outcome')
   if (outcome !== undefined) lines.push(`Issue : ${lookup(RAG_OUTCOME_LABELS, outcome)}`)
   for (const [key, label] of Object.entries(CONSUMPTION)) {

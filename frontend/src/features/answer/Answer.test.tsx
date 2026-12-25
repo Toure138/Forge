@@ -18,7 +18,9 @@ vi.mock('./CodeBlock', async (original) => {
 afterEach(() => vi.restoreAllMocks())
 
 // `br` comes from `<br>`; `svg` and `style` will only exist inside a formula (T015).
-const FORBIDDEN = 'img, a, script, iframe, object, embed, picture, svg, style, form'
+// The only other `svg` is the sign of our own button, which sorts a table (spec 026).
+const FORBIDDEN =
+  'img, a, script, iframe, object, embed, picture, svg:not(button[aria-label^="Trier par "] > svg), style, form'
 
 describe('Answer', () => {
   it('chaque forme de FR-3 : titres sous ceux de la page, listes, gras', () => {
@@ -132,9 +134,9 @@ describe('Answer', () => {
 
     const zone = screen.getByRole('region', { name: 'Tableau 1' })
     const table = within(zone).getByRole('table')
-    // The corner of a comparison is the header of nothing.
+    // The corner of a comparison is a header too: its column can be sorted (spec 026).
     const headers = within(table).getAllByRole('columnheader')
-    expect(headers.map((th) => th.textContent)).toEqual(['Contrat A', 'Contrat B'])
+    expect(headers.map((th) => th.textContent)).toEqual(['', 'Contrat A', 'Contrat B'])
     for (const th of headers) expect(th).toHaveAttribute('scope', 'col')
     const rows = within(table).getAllByRole('row').slice(1)
     expect(

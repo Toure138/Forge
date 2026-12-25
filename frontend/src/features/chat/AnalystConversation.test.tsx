@@ -219,6 +219,9 @@ describe('Analyste : progression et résultat', () => {
     expect(screen.getByRole('button', { name: 'Envoyer' })).toBeDisabled()
     act(() => stream.push(ev('step', { step: 'write' })))
     await waitFor(() => expect(status).toHaveTextContent('Rédaction du résultat'))
+    // Spec 026, FR-20.
+    act(() => stream.push(ev('step', { step: 'verify' })))
+    await waitFor(() => expect(status).toHaveTextContent('Vérification des sources'))
     act(() => {
       stream.push(ev('final', RESULT) + ev('done'))
       stream.end()
@@ -276,19 +279,19 @@ describe('Analyste : progression et résultat', () => {
     expect(within(region).queryByRole('button', { name: 'Copier' })).toBeNull()
   })
 
-  it("la citation vérifiée s'ouvre, et rend le focus", async () => {
+  it("la source vérifiée s'ouvre, et rend le focus", async () => {
     await analyze(analyzed(), {
       [CITATION_ROUTE]: json({ status: 'available', citation: CITATION }),
     })
-    const marker = await screen.findByRole('button', { name: 'Ouvrir la citation 1' })
+    const marker = await screen.findByRole('button', { name: 'Ouvrir la source 1' })
     await userEvent.click(marker)
     expect(await screen.findByText(CITATION.text)).toBeInTheDocument()
-    expect(screen.getByText('Citation 1')).toHaveFocus()
-    await userEvent.click(screen.getByRole('button', { name: 'Fermer la citation 1' }))
+    expect(screen.getByText('Source 1')).toHaveFocus()
+    await userEvent.click(screen.getByRole('button', { name: 'Fermer la source 1' }))
     expect(marker).toHaveFocus()
   })
 
-  it('« Copier » : le texte affiché, avec les numéros de citation', async () => {
+  it('« Copier » : le texte affiché, avec les numéros de source', async () => {
     const user = userEvent.setup() // gives the page a clipboard
     await analyze(analyzed())
     const region = await result()
@@ -314,7 +317,7 @@ describe('Analyste : progression et résultat', () => {
     const region = await result()
     expectFormed(region)
     expect(screen.getByRole('heading', { name: RAW })).toBeInTheDocument()
-    await userEvent.click(within(region).getByRole('button', { name: 'Ouvrir la citation 1' }))
+    await userEvent.click(within(region).getByRole('button', { name: 'Ouvrir la source 1' }))
     // The name of the document read, then the passage.
     await waitFor(() => expect(within(region).getAllByText(RAW)).toHaveLength(2))
   })

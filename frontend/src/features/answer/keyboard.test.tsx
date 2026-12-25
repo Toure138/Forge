@@ -49,7 +49,7 @@ describe('clavier (AC-19)', () => {
     await user.keyboard('{Escape}')
     stays('le guide')
 
-    await next('Ouvrir la citation 1')
+    await next('Ouvrir la source 1')
     await press()
     expect(onCite).toHaveBeenCalledWith(1, document.activeElement)
 
@@ -73,6 +73,11 @@ describe('clavier (AC-19)', () => {
     await press()
     expect(saved).toHaveBeenCalledTimes(2)
     await next('Tableau 1')
+    await next('Trier par a')
+    await press()
+    expect(screen.getByText('Trié par a, ordre croissant')).toBeVisible()
+    stays('Trier par a')
+    await next('Trier par b')
     await next('Tout afficher (60 lignes) du tableau 1')
     await press()
     expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(61)

@@ -4,13 +4,13 @@ import {
   type ModelRef,
   type PartialAccess,
   type RagFinal,
-  type RagStep,
   type StreamEvent,
   type StreamOptions,
   streamAgent,
   streamConfiguredAgent,
 } from '../../lib/api'
 import { type Refusal, isSpendingRefusal, refusalOf } from './refusal'
+import { type Step, endSteps, withRagStep, withTool } from './steps'
 import { isForbidden } from './useAgents'
 
 /** Who a conversation is with: an agent of Forge, or an agent configured by someone (spec 009). */
@@ -52,7 +52,8 @@ export type ChatMessage =
       kind: 'assistant'
       id: number
       content: string
-      tools: string[]
+      /** The tools it used, in the order received. */
+      steps: Step[]
       notice: AnswerNotice | null
       ending: AnswerEnding | null
     }
@@ -60,7 +61,7 @@ export type ChatMessage =
       kind: 'rag'
       id: number
       /** The steps of the run, in the order received (FR-50). */
-      steps: RagStep[]
+      steps: Step[]
       /** FR-47: some bases of the conversation are no longer readable. */
       partialAccess: PartialAccess | null
       /** Spec 006 (FR-43): the Drive documents are left out for me, whatever the question. */
@@ -102,16 +103,17 @@ const LOST = 'network_error'
 /** The RAG message after one event of its stream; the same message when the event changes nothing. */
 function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | undefined): RagMessage {
   switch (ev.type) {
-    case 'step':
+    case 'step': {
+      if (m.answer.status !== 'streaming') return m
+      const { step } = ev
+      // Spec 008: a second answer is written from the start; `final` gives the one that is kept.
+      const again = step.name === 'rephrasing' && !('status' in step)
       return {
         ...m,
-        steps: [...m.steps, ev.step],
-        // Spec 008: a second answer is written from the start; `final` gives the one that is kept.
-        answer:
-          ev.step.name === 'rephrasing' && m.answer.status === 'streaming'
-            ? { status: 'streaming', draft: '' }
-            : m.answer,
+        steps: withRagStep(m.steps, step),
+        answer: again ? { status: 'streaming', draft: '' } : m.answer,
       }
+    }
     case 'notice':
       if (ev.code === 'drive_excluded') return { ...m, driveNotice: ev.reason }
       return ev.code === 'partial_access'
@@ -132,10 +134,14 @@ function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | 
         searched_question: ev.searched_question,
         truncated: ev.truncated,
       }
-      return { ...m, answer: { status: 'verified', final, conversationId } }
+      return {
+        ...m,
+        steps: endSteps(m.steps, 'done'),
+        answer: { status: 'verified', final, conversationId },
+      }
     }
     case 'error':
-      return { ...m, answer: { status: 'failed' } }
+      return { ...m, steps: endSteps(m.steps, 'failed'), answer: { status: 'failed' } }
     default:
       return m
   }
@@ -147,11 +153,18 @@ function applyAssistantEvent(m: AssistantMessage, ev: StreamEvent): AssistantMes
     case 'token':
       return { ...m, content: m.content + ev.text }
     case 'tool':
-      return ev.status === 'start' ? { ...m, tools: [...m.tools, ev.name] } : m
+      return { ...m, steps: withTool(m.steps, ev) }
     case 'notice':
       return ev.code === 'spending_limit_reached' || ev.code === 'answer_truncated'
         ? { ...m, notice: ev }
         : m
+    case 'error':
+      return { ...m, steps: endSteps(m.steps, 'failed') }
+    case 'done': {
+      // A tool without its end: the limit stopped it, or the answer went on without it.
+      const limited = m.notice?.code === 'spending_limit_reached'
+      return { ...m, steps: endSteps(m.steps, limited ? 'failed' : 'skipped') }
+    }
     default:
       return m
   }
@@ -167,16 +180,14 @@ function applyEvent(m: ChatMessage, ev: StreamEvent, conversationId: string | un
  * verified answer has failed. A verified answer is whole.
  */
 function endedBy(ending: AnswerEnding, m: ChatMessage): ChatMessage {
-  switch (m.kind) {
-    case 'user':
-      return m
-    case 'assistant':
-      // Cut before its first word: the error says it all.
-      return ending === 'cut' && m.content === '' ? m : { ...m, ending }
-    case 'rag':
-      if (m.answer.status !== 'streaming') return m
-      return { ...m, answer: { status: ending === 'stopped' ? 'stopped' : 'failed' } }
+  if (m.kind === 'user') return m
+  const status = ending === 'stopped' ? 'stopped' : 'failed'
+  const steps = endSteps(m.steps, status)
+  if (m.kind === 'rag') {
+    return m.answer.status === 'streaming' ? { ...m, steps, answer: { status } } : m
   }
+  // Cut before anything was shown: the error says it all.
+  return ending === 'cut' && m.content === '' && steps.length === 0 ? m : { ...m, steps, ending }
 }
 
 /**
@@ -248,7 +259,7 @@ export function useChat(orgId: string, target: AgentTarget) {
               driveNotice: null,
               answer: { status: 'streaming', draft: '' },
             }
-          : { kind: 'assistant', id, content: '', tools: [], notice: null, ending: null },
+          : { kind: 'assistant', id, content: '', steps: [], notice: null, ending: null },
       ])
       const abort = new AbortController()
       // At most one new text per image: more would only be work that nobody sees (plan, P9).

@@ -20,6 +20,7 @@ const citation = (n: number, extra: Partial<Citation> = {}): Citation => ({
   document_id: `doc-${n}`,
   document_name: n === 1 ? 'Contrat-A.pdf' : 'Avenant.docx',
   knowledge_base_id: 'kb-contrats',
+  knowledge_base_name: 'Contrats',
   address:
     n === 1
       ? { location_kind: 'page', page_start: 4, page_end: 4, heading_path: ['Article 9'] }
@@ -48,9 +49,9 @@ function Harness({
   )
 }
 
-const list = () => screen.getByRole('list', { name: 'Citations' })
+const list = () => screen.getByRole('list', { name: 'Sources' })
 const toggle = (n: number) => screen.getByRole('button', { name: new RegExp(`^\\[${n}\\]`) })
-const region = (n: number) => screen.findByRole('region', { name: `Citation ${n}` })
+const region = (n: number) => screen.findByRole('region', { name: `Source ${n}` })
 
 const { createObjectURL: savedCreate, revokeObjectURL: savedRevoke } = URL
 
@@ -62,7 +63,7 @@ afterEach(() => {
   URL.revokeObjectURL = savedRevoke
 })
 
-describe('Citations', () => {
+describe('Sources', () => {
   it('liste numérotée ouvrable au clavier', async () => {
     const spy = mockFetch({ [route(1)]: json(available(1)), [route(2)]: json(available(2)) })
     render(<Harness citations={[citation(1), citation(2)]} />)
@@ -90,7 +91,7 @@ describe('Citations', () => {
 
     // Enter again closes it, without asking the server.
     await userEvent.keyboard('{Enter}')
-    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Source 1' })).not.toBeInTheDocument()
     expect(toggle(1)).toHaveAttribute('aria-expanded', 'false')
     expect(callsTo(spy, route(1))).toHaveLength(1)
 
@@ -112,10 +113,10 @@ describe('Citations', () => {
     await userEvent.click(toggle(1))
     const opened = await region(1)
     expect(toggle(1)).toHaveFocus()
-    expect(within(opened).getByText('Citation 1')).toHaveAttribute('tabindex', '-1')
+    expect(within(opened).getByText('Source 1')).toHaveAttribute('tabindex', '-1')
 
-    await userEvent.click(within(opened).getByRole('button', { name: 'Fermer la citation 1' }))
-    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    await userEvent.click(within(opened).getByRole('button', { name: 'Fermer la source 1' }))
+    expect(screen.queryByRole('region', { name: 'Source 1' })).not.toBeInTheDocument()
     expect(toggle(1)).toHaveFocus()
     expect(toggle(1)).toHaveAttribute('aria-expanded', 'false')
 
@@ -123,7 +124,7 @@ describe('Citations', () => {
     await within(await region(1)).findByText("Texte relu à l'ouverture, passage 1.")
     within(await region(1)).getByRole('button', { name: "Télécharger l'original" }).focus()
     await userEvent.keyboard('{Escape}')
-    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Source 1' })).not.toBeInTheDocument()
     expect(toggle(1)).toHaveFocus()
 
     // FR-33 (spec 025): also while the focus is still on the button of the list.
@@ -131,7 +132,7 @@ describe('Citations', () => {
     await region(1)
     expect(toggle(1)).toHaveFocus()
     await userEvent.keyboard('{Escape}')
-    expect(screen.queryByRole('region', { name: 'Citation 1' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Source 1' })).not.toBeInTheDocument()
     expect(toggle(1)).toHaveFocus()
   })
 

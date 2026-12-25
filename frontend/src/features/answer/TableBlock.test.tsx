@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Answer } from './Answer'
+import { AnswerCopy } from './AnswerCopy'
 
 const { createObjectURL: savedCreate, revokeObjectURL: savedRevoke } = URL
 
@@ -147,13 +148,93 @@ describe('TableBlock', () => {
     expect(cells).toContainEqual(['égal', "'=1+1"])
   })
 
+  it('tri de toutes les lignes, sources comprises, seulement une fois terminé', async () => {
+    const user = userEvent.setup()
+    const onCite = vi.fn()
+    // 60 rows: amounts from 60 down to 1, the last ones beyond what is shown first.
+    const rows = Array.from({ length: 60 }, (_, i) => `| Client ${i} | ${60 - i} € [${60 - i}] |`)
+    rows[1] = '| Client 1 | — [59] |'
+    rows[2] = '| Client 2 | |'
+    const text = table('| | Montant [1] |', '|---|---|', ...rows)
+    const answer = (inProgress: boolean) => (
+      <Answer
+        text={text}
+        inProgress={inProgress}
+        citationNumbers={Array.from({ length: 60 }, (_, i) => i + 1)}
+        onCite={onCite}
+      />
+    )
+    const { rerender } = render(answer(true))
+    expect(screen.queryByRole('button', { name: /^Trier/ })).not.toBeInTheDocument()
+
+    rerender(answer(false))
+    const first = zone(1).innerHTML
+    const byAmount = screen.getByRole('button', { name: 'Trier par Montant' })
+    const column = screen.getByRole('columnheader', { name: /Montant/ })
+    const clients = () => rowsOf(1).map((row) => within(row).getAllByRole('cell')[0].textContent)
+
+    await user.click(byAmount)
+    expect(column).toHaveAttribute('aria-sort', 'ascending')
+    expect(screen.getByText('Trié par Montant, ordre croissant')).toBeVisible()
+    expect(rowsOf(1)).toHaveLength(50)
+    expect(clients().slice(0, 3)).toEqual(['Client 59', 'Client 58', 'Client 57'])
+    // The number of a row goes with it.
+    await user.click(within(rowsOf(1)[0]).getByRole('button', { name: 'Ouvrir la source 1' }))
+    expect(onCite).toHaveBeenLastCalledWith(1, document.activeElement)
+
+    await user.click(byAmount)
+    expect(column).toHaveAttribute('aria-sort', 'descending')
+    expect(screen.getByText('Trié par Montant, ordre décroissant')).toBeVisible()
+    expect(clients().slice(0, 3)).toEqual(['Client 0', 'Client 3', 'Client 4'])
+    await user.click(screen.getByRole('button', { name: /^Tout afficher/ }))
+    // An empty cell and a dash alone, last both ways, in their first order.
+    expect(clients().slice(-2)).toEqual(['Client 1', 'Client 2'])
+    await user.click(screen.getByRole('button', { name: /^Réduire/ }))
+
+    await user.click(byAmount)
+    expect(screen.queryByText(/^Trié/)).not.toBeInTheDocument()
+    expect(zone(1).innerHTML).toBe(first)
+
+    // A header without words has its button too, and one column at a time is sorted.
+    await user.click(byAmount)
+    await user.click(screen.getByRole('button', { name: 'Trier par la colonne 1' }))
+    expect(screen.getByText('Trié par la colonne 1, ordre croissant')).toBeVisible()
+    expect(column).toHaveAttribute('aria-sort', 'none')
+    expect(clients().slice(0, 3)).toEqual(['Client 0', 'Client 1', 'Client 2'])
+  })
+
+  it("copie et export dans l'ordre affiché", async () => {
+    const user = userEvent.setup()
+    const files = savedFiles()
+    const text = table('| Lot | Prix |', '|---|---|', '| A | – |', '| B | 1 234 € |', '| =C | 999 € [1] |')
+    render(
+      <>
+        <Answer text={text} citationNumbers={[1]} onCite={() => {}} />
+        <AnswerCopy text={text} citationNumbers={[1]} />
+      </>,
+    )
+    await user.click(screen.getByRole('button', { name: 'Trier par Prix' }))
+
+    await user.click(screen.getByRole('button', { name: 'Copier le tableau 1' }))
+    expect(await navigator.clipboard.readText()).toBe("Lot\tPrix\n'=C\t999 €\nB\t1 234 €\nA\t–")
+    await user.click(screen.getByRole('button', { name: 'Exporter le tableau 1 en CSV' }))
+    expect((await contentOf(files[0].blob)).split('\r\n').slice(1)).toEqual([
+      "'=C;999 €",
+      'B;1 234 €',
+      'A;–',
+    ])
+    // The whole answer is copied as it was written.
+    await user.click(screen.getByRole('button', { name: 'Copier avec les numéros' }))
+    expect((await navigator.clipboard.readText()).split('\n').at(-1)).toMatch(/^\| =C/)
+  })
+
   it('trop de cases : texte ; texte collé dessous : paragraphe', () => {
     const wide = table('| a | b |', '|---|---|', '| 1 | 2 | 3 [1] |')
     const { container } = show(`${wide}\n\n${table('| c |', '|---|', '| 4 |', 'La **suite** [2].')}`)
 
     // A cell under the wrong column would mislead: as written, its source still opens.
     expect(container.querySelector('p')?.textContent).toBe(wide)
-    expect(screen.getByRole('button', { name: 'Ouvrir la citation 1' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Ouvrir la source 1' })).toBeVisible()
     expect(rowsOf(1).map((row) => row.textContent)).toEqual(['4'])
     const below = screen.getByText('suite').closest('p')
     expect(below).toHaveTextContent('La suite [2].')
@@ -169,6 +250,7 @@ describe('TableBlock', () => {
       screen.getByRole('button', { name: `Copier le tableau ${n}` }),
       screen.getByRole('button', { name: `Exporter le tableau ${n} en CSV` }),
       zone(n),
+      within(zone(n)).getByRole('button', { name: 'Trier par a' }),
     ])
     for (const stop of stops) {
       await user.tab()

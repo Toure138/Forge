@@ -69,11 +69,11 @@ describe('résultat (FR-20, AC-14)', () => {
 
   it('une source s’ouvre avec les droits du moment ; [7] n’en est pas une', async () => {
     const { fetch } = await finished({}, { [SOURCE]: json({ status: 'access_removed', citation: null }) })
-    await userEvent.click(screen.getByRole('button', { name: 'Ouvrir la citation 1' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Ouvrir la source 1' }))
     expect(await screen.findByText(/^Accès retiré/)).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent(CITATION.text)
     expect(callsTo(fetch, SOURCE)).toHaveLength(1)
-    expect(screen.queryByRole('button', { name: 'Ouvrir la citation 7' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ouvrir la source 7' })).not.toBeInTheDocument()
   })
 
   it('se copie avec ou sans ses numéros, sans autre différence (FR-21)', async () => {
@@ -94,7 +94,7 @@ describe('résultat (FR-20, AC-14)', () => {
       { [SOURCE]: json({ status: 'available', citation: { ...CITATION, text: RAW } }) },
     )
     expectFormed(region)
-    await userEvent.click(within(region).getByRole('button', { name: 'Ouvrir la citation 1' }))
+    await userEvent.click(within(region).getByRole('button', { name: 'Ouvrir la source 1' }))
     // The name of the document read, then the passage.
     await waitFor(() => expect(within(region).getAllByText(RAW)).toHaveLength(2))
   })

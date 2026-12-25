@@ -109,7 +109,7 @@ describe('Demo', () => {
     render(<Demo />)
 
     const zone = screen.getByRole('region', { name: 'Tableau aligné, avec ses sources' })
-    await userEvent.click(within(zone).getByRole('button', { name: 'Ouvrir la citation 2' }))
+    await userEvent.click(within(zone).getByRole('button', { name: 'Ouvrir la source 2' }))
     expect(within(zone).getByText('Source 2 ouverte')).toBeVisible()
     expect(spy).not.toHaveBeenCalled()
   })

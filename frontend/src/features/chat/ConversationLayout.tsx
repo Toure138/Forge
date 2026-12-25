@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react'
-import type { PartialAccess, RagFinal, RagStep } from '../../lib/api'
+import type { PartialAccess, RagFinal } from '../../lib/api'
 import {
   ANSWER_CUT,
   ANSWER_INCOMPLETE,
@@ -12,10 +12,11 @@ import {
 import { Answer } from '../answer/Answer'
 import { AnswerCopy } from '../answer/AnswerCopy'
 import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
-import { Icon } from '../layout/Icon'
-import { VerifiedCitations } from './Citations'
+import { AnswerSteps } from './AnswerSteps'
 import { ConversationFrame, type FrameProps, RequestTitle } from './ConversationFrame'
+import { Sources } from './Sources'
 import { useRefusalMessage } from './refusal'
+import { useAnnouncement } from './useAnnouncement'
 import type { AnswerNotice, ChatMessage, RagAnswer, useChat } from './useChat'
 import { OpenedAnswerContext, useCitationViewer } from './useCitationViewer'
 import { useFollowEnd } from './useFollowEnd'
@@ -43,6 +44,7 @@ export function ConversationLayout({
   const { messages, isStreaming, error, model, stop } = chat
   const refusalMessage = useRefusalMessage()
   const follow = useFollowEnd(messages, error)
+  const announcement = useAnnouncement(messages.at(-1), isStreaming)
   const [answerId, setAnswerId] = useState<string | null>(null)
   const openedAnswer = useMemo(() => ({ answerId, setAnswerId }), [answerId])
 
@@ -52,7 +54,7 @@ export function ConversationLayout({
       isEmpty={messages.length === 0}
       isBusy={isStreaming}
       onStop={stop}
-      announcement={announcementOf(messages.at(-1), isStreaming)}
+      announcement={announcement}
       model={model}
       follow={follow}
     >
@@ -77,14 +79,19 @@ export function ConversationLayout({
   )
 }
 
-/** Never the text of the answer. A failure is told by its own `alert`. */
-function announcementOf(last: ChatMessage | undefined, isStreaming: boolean): string {
-  if (last === undefined || last.kind === 'user') return ''
-  if (isStreaming) return 'Réponse en cours'
-  const ending = last.kind === 'assistant' ? last.ending : last.answer.status
-  if (ending === 'stopped') return 'Réponse arrêtée'
-  if (ending === null) return last.kind === 'assistant' && last.content === '' ? '' : 'Réponse terminée'
-  return ending === 'verified' ? 'Réponse terminée' : ''
+const RAG_PROGRESS = {
+  streaming: 'running',
+  verified: 'done',
+  failed: 'broken',
+  stopped: 'broken',
+} as const satisfies Record<RagAnswer['status'], unknown>
+
+function progressOf(
+  { ending, notice }: Extract<ChatMessage, { kind: 'assistant' }>,
+  pending: boolean,
+): 'running' | 'done' | 'broken' {
+  if (pending) return 'running'
+  return ending !== null || notice?.code === 'spending_limit_reached' ? 'broken' : 'done'
 }
 
 const ANSWER = 'mb-9 text-[1.0625rem] leading-[1.75]'
@@ -109,11 +116,10 @@ const Message = memo(function Message({
     case 'assistant':
       return (
         <div className={ANSWER}>
-          {message.tools.length > 0 && (
-            <p className="mb-2 flex items-center gap-2 text-sm text-muted">
-              <Icon name="tool" />
-              <span className="min-w-0 break-words">{message.tools.join(', ')}</span>
-            </p>
+          {message.steps.length > 0 && (
+            <div className="mb-3">
+              <AnswerSteps steps={message.steps} answer={progressOf(message, pending)} />
+            </div>
           )}
           {message.content !== '' ? (
             <Answer text={message.content} inProgress={pending} />
@@ -122,7 +128,7 @@ const Message = memo(function Message({
           )}
           {message.notice !== null && <EndNotice notice={message.notice} />}
           {message.ending === 'stopped' && <Stopped hasText={message.content !== ''} />}
-          {message.ending === 'cut' && (
+          {message.ending === 'cut' && message.content !== '' && (
             <p className={`${MENTION} font-semibold`}>{ANSWER_INCOMPLETE}</p>
           )}
           {message.content !== '' && !pending && (
@@ -145,7 +151,7 @@ const Message = memo(function Message({
       return (
         <div className={`${ANSWER} space-y-3`}>
           {message.steps.length > 0 && (
-            <Steps steps={message.steps} running={message.answer.status === 'streaming'} />
+            <AnswerSteps steps={message.steps} answer={RAG_PROGRESS[message.answer.status]} />
           )}
           {message.partialAccess !== null && (
             <p role="status" className="text-sm text-warn">
@@ -188,60 +194,6 @@ function Stopped({ hasText }: { hasText: boolean }) {
       <strong className="font-semibold">{ANSWER_STOPPED}</strong> {stoppedMessage(hasText)}
     </p>
   )
-}
-
-/** The steps of a run (FR-50): one per line while it lasts, then on a discreet line. */
-function Steps({ steps, running }: { steps: readonly RagStep[]; running: boolean }) {
-  return (
-    <ol
-      aria-label="Étapes"
-      className={`flex text-muted ${
-        running ? 'flex-col gap-1.5 text-[0.9375rem]' : 'flex-wrap gap-x-4 gap-y-0.5 text-[0.8125rem]'
-      }`}
-    >
-      {steps.map((step, i) => {
-        const now = running && i === steps.length - 1
-        return (
-          <li
-            key={i}
-            className={`flex min-w-0 items-center leading-normal ${running ? 'gap-2.5' : 'gap-1.5'} ${now ? 'text-ink' : ''}`}
-          >
-            <Icon
-              name={now ? 'running' : 'check'}
-              className={`${running ? 'size-4' : 'size-3.5'} ${now ? 'motion-safe:animate-spin' : ''}`}
-            />
-            <span className="min-w-0 break-words">{stepLabel(step)}</span>
-          </li>
-        )
-      })}
-    </ol>
-  )
-}
-
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count > 1 ? many : one}`
-}
-
-/** FR-50: what the run is doing, in French (« 6 passages trouvés dans 2 documents »). */
-function stepLabel(step: RagStep): string {
-  switch (step.name) {
-    case 'retrieval':
-      if (step.status === 'start') {
-        return step.query === undefined
-          ? 'Recherche dans les documents…'
-          : `Recherche : ${step.query}`
-      }
-      if (step.passages === 0) return 'Aucun passage trouvé'
-      return `${plural(step.passages, 'passage trouvé', 'passages trouvés')} dans ${plural(step.documents, 'document', 'documents')}`
-    case 'contextualization':
-      return 'Compréhension de la question…'
-    case 'rephrasing':
-      return 'Nouvelle formulation…'
-    case 'generation':
-      return 'Génération de la réponse…'
-    case 'verification':
-      return 'Vérification des citations…'
-  }
 }
 
 /**
@@ -291,7 +243,7 @@ function VerifiedAnswer({
   conversationId: string
   canDownload: boolean
 }) {
-  const viewer = useCitationViewer(orgId, conversationId, final.message_id)
+  const viewer = useCitationViewer(orgId, conversationId, final.message_id, final.citations)
   // FR-45, FR-48: no answer at all, its message instead ("" from the server).
   if (final.outcome === 'no_source' || final.outcome === 'no_documents') {
     return <p>{OUTCOME_MESSAGES[final.outcome]}</p>
@@ -314,9 +266,9 @@ function VerifiedAnswer({
       <div className="mt-3">
         <AnswerCopy text={final.text} citationNumbers={numbers} />
       </div>
-      <VerifiedCitations
+      <Sources
         orgId={orgId}
-        citations={final.citations}
+        sources={final.citations}
         viewer={viewer}
         canDownload={canDownload}
       />
