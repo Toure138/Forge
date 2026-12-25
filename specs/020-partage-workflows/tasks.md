@@ -195,7 +195,7 @@ Trouvées en découpant. Aucune ne change le comportement décidé.
 ## Phase 7 — Clôture
 
 - [x] **T023** `docs` — Documentation. `architecture.md` (routes, permissions, tables, fonctions, fins, journal ; « Limites connues » corrigées), `conventions.md` (exception provisoire retirée), `docs/backend/{base-de-donnees,agents-configures,regles,tests}.md`, `docs/frontend/{structure,regles}.md`, `docs/commandes.md` (ce que termine le worker), spec 018 (fin de l'exception de FR-35), `plan.md` (R1 à R6 et précisions des tâches). **Test** — relecture : chaque route, permission, table, fonction, action et code nouveau y figure. **Dépend de T020, T021, T022, T025. FR-19, FR-21.**
-- [ ] **T024** `docs` — Clôture : `.\scripts\check.ps1` complet et vert, `pnpm build`. Parcours dans un navigateur, base jetable, faux modèle et données fictives, à 1440 et 360 px, à la souris puis au clavier : partager, lancer, retirer pendant une attente, gérer, désigner, partir et revenir. Chaque test nommé ici existe, chaque garde est au Journal, chaque critère a son test. **Dépend de T023. AC-1 à AC-21.**
+- [x] **T024** `docs` — Clôture : `.\scripts\check.ps1` complet et vert, `pnpm build`. Parcours dans un navigateur, base jetable, faux modèle et données fictives, à 1440 et 360 px, à la souris puis au clavier : partager, lancer, retirer pendant une attente, gérer, désigner, partir et revenir. Chaque test nommé ici existe, chaque garde est au Journal, chaque critère a son test. **Dépend de T023. AC-1 à AC-21.**
 
 **Fin de phase 7** — `.\scripts\check.ps1` complet (T024), avant `/spec-verify 020`.
 
@@ -460,3 +460,10 @@ Notes d'implémentation, attentes changées, gardes vues rouges, avec la date.
 ### T023 (2026-12-25)
 
 - **Fait** : documentation comparée au code (routes, permissions, tables, fonctions, actions d'audit, codes). L'exception provisoire de FR-35 (spec 018) est retirée.
+
+### T024 (2026-12-25)
+
+- **Parcours dans un navigateur** (vrai serveur, base jetable, faux modèle) : quatre passes, 1440 et 360 px, à la souris puis au clavier, 68 vérifications sur 68 à chacune. Il a montré six défauts d'affichage, corrigés dans `4ea5458` et `b8525ed` ; les deux passes à la souris, rejouées et complétées, donnent 74 sur 74.
+- **Revue** : approuvée, trois points mineurs corrigés dans `e75aa54` ([review.md](review.md)).
+- **Gardes vues rouges** : les trois tests de la revue avant leur correction ; `test_deletion_against_launch` sans le verrou « use » du workflow, pour « suppression puis lancement ». L'autre ordre reste vert : la clé étrangère le protège aussi.
+- **Vérification complète** : les tests de l'API sont répartis entre les trois parties (`736508c`), sans en retirer aucun. `check.ps1` complet sur le code final (`e75aa54`) : **vert**, 5 204 tests serveur (2 865 + 929 + 1 410) et 1 007 tests d'interface ; ruff, mypy, lint et types sans erreur. 54 tests ignorés, comme prévu : `live`, `models` et `infra`. La plus longue partie dure 33 min.

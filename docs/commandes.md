@@ -26,6 +26,7 @@ $env:RUN_INFRA=1; uv run pytest -m infra   # tests d'infrastructure (Docker rée
 $env:RUN_MODELS=1; uv run pytest -m models # vrais Docling, OCR et bge-m3 (minutes, Go de RAM, aucun modèle Ollama chargé ; accord de l'utilisateur)
 $env:RUN_LIVE=1; uv run pytest -m live     # tests contre les vrais fournisseurs configurés (payants ; RUN_MODELS=1 aussi pour tests/live/test_rag_live.py)
 $env:RUN_LIVE=1; $env:RUN_MODELS=1; uv run pytest -m live -s tests/live/test_drive_live.py   # vrai Google Drive, guidé (README ; accord de l'utilisateur)
+$env:RUN_LIVE=1; $env:RUN_EXAMPLES_TRIAL=1; uv run pytest -s tests/live/test_workflow_examples_live.py   # essai des cinq exemples de workflows avec Gemini : payant, 8,14 $ au plus, accord de l'utilisateur ; textes dans data/workflow-examples/, un exemple qui a déjà son fichier n'est pas rejoué
 uv run ruff format . ; uv run ruff check --fix . ; uv run mypy
 $env:LANGGRAPH_CLI_NO_ANALYTICS="1"; $env:LANGGRAPH_NO_VERSION_CHECK="true"; uv run langgraph dev   # LangGraph Studio, sans statistique ni appel à pypi.org
 uv add <pkg>                      # jamais pip install

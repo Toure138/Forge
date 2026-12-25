@@ -116,7 +116,7 @@ Aucune route, aucun schéma, aucun événement SSE nouveau ou modifié. `api.ts`
 | Nom du workflow | 80 | 32 |
 | Description | 300 | 62 |
 | Nom d'étape | 80 | 28 |
-| Consigne | 4 000 | 163 |
+| Consigne | 4 000 | 267 |
 | Questions | 5 | 2 |
 | Documents | 20 | 20 |
 
@@ -158,6 +158,8 @@ N/A.
 1. `test_trial_stays_under_the_agreed_cap` recalcule le total avec le vrai catalogue, sans rien payer. Au-delà de 8,14 $, il est rouge et l'essai est refusé.
 2. Les cinq lancements ont lieu dans un seul test, avec le même compte. Sa limite de dépense vaut la somme des maximums à jouer : le serveur refuse lui-même tout appel au-delà.
 3. Le fichier d'un exemple est créé **avant** son lancement. S'il existe, l'exemple n'est pas rejoué, même après une panne. Aucune relance automatique.
+
+Depuis le premier essai, le moins cher part le premier, et le premier résultat incomplet arrête tout.
 
 Si un texte est à corriger, la spec et le JSON changent, puis **un nouvel accord** est demandé pour rejouer ce seul exemple, dans la limite de son maximum.
 

@@ -341,6 +341,7 @@ Aucune.
 | Élargir la lecture de `workflows` expose les consignes à une requête mal écrite | Décision dans une seule fonction, une requête et un schéma par lecteur, mots repères cherchés dans toutes les réponses |
 | Fonction qui touche les exécutions des autres | Organisation active seulement ; ne rend aucun texte ; les routes ne transmettent rien ; testée sous l'identité de chaque rôle |
 | Interblocage entre retrait, départ, worker et accord | Un seul ordre ; test avec tout en même temps, observé dans PostgreSQL |
+| Le refus `answers_too_long` dépend aussi de la taille des consignes : en essayant des réponses très longues, une personne qui a reçu le workflow peut en estimer la **longueur**, jamais le texte | Limite acceptée (revue du 2026-12-25). Le refus ne donne aucun nombre |
 | Compte de dépenses abîmé d'une personne : le retrait qui doit lui rendre son budget échoue et s'annule | Même limite qu'un départ en 018. Rien n'est à moitié fait ; l'erreur est journalisée. L'attente finit dans les 24 heures |
 | Worker arrêté : fins retardées, lignes détachées gardées | Comme en 018 ; la personne qui revient termine ses propres exécutions. Écrit dans `architecture.md` |
 | Changement de `SharingSection` et de la gestion : régression sur les agents | Leurs tests restent, sans changer d'attente, sauf la liste des requêtes |

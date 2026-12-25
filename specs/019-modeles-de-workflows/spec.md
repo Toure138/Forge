@@ -1,7 +1,7 @@
 ---
 id: "019"
 title: Modèles de workflows prêts à copier
-status: in-progress    # draft → planned → ready → in-progress → review → done
+status: done    # draft → planned → ready → in-progress → review → done
 created: 2026-12-24
 owner: utilisateur
 ---
@@ -62,7 +62,7 @@ Il n'a pas de question au départ. Il lit sans montrer la liste avant : l'écran
 | 2 | Chercher | Trouver les règles utiles | Par sujet : « offre, conditions de vente, garantie, délai », plus la réponse 1 ; 8 documents |
 | 3 | **Rédiger** | Points de la réponse | « Fais la liste des faits utiles pour répondre au client, chacun avec sa source. Signale ce que les documents ne disent pas. » |
 | 4 | Faire valider | Vérifier les faits | « Contrôlez ces faits avant que la lettre soit écrite. » |
-| 5 | **Rédiger** | Lettre au client | « Écris une lettre polie, d'une page au plus, à partir de ces faits seulement. Ne promets rien d'autre. » |
+| 5 | **Rédiger** | Lettre au client | « Écris une lettre polie, d'une page au plus, à partir de ces faits seulement. Commence par une salutation, écris des paragraphes sans titre ni liste, et finis par une formule de politesse. Ne promets rien d'autre, et ne parle pas de ce que les documents ne disent pas. » |
 
 La lettre se copie sans les numéros de source (018, FR-21). Forge ne l'envoie jamais.
 
@@ -185,7 +185,7 @@ Tous sont automatisables sans réseau, avec un modèle factice et des prix connu
 - **Coût** : choisir et copier sont gratuits. Le lancement suit la 018, 5 $ au plus.
 - **Simplicité** : aucun mot technique. À l'écran, « modèle » reste réservé au modèle d'IA.
 - **Langue** : les exemples sont en français, comme l'interface.
-- **Mesure** : les faux modèles prouvent que les exemples se lancent, pas que leurs textes sont bons (Q5).
+- **Mesure** : les faux modèles prouvent que les exemples se lancent, pas que leurs textes sont bons (Q5). L'essai réel n'ayant pas été terminé, **la qualité des textes avec un vrai modèle n'est pas mesurée**.
 - **Compatibilité** : les workflows existants, l'éditeur ouvert à vide et les agents ne changent pas.
 - **Taille du travail** : 6 à 8 tâches estimées, 10 au maximum.
 
@@ -226,4 +226,4 @@ Les cinq recommandations sont acceptées. Il ne reste aucune question ouverte.
 | Q2 | Exemples fournis | **Les cinq de cette spec** |
 | Q3 | Emplacement | **Après « Créer », puis « Workflow »** : « Partir de zéro » en premier, puis les exemples |
 | Q4 | Montant à côté d'un exemple | **Aucun** : les étapes payantes sont marquées, et l'écran dit que le coût maximal s'affiche avant le lancement |
-| Q5 | Essai avec un vrai modèle | **Une fois par exemple, avec Gemini 3.8 Flash**, sur quelques documents fictifs courts, avant de clore la spec. Environ 1 $ estimé, 8,14 $ au maximum (calculs). **Un nouvel accord de l'utilisateur est demandé juste avant l'essai** : cette décision ne le remplace pas |
+| Q5 | Essai avec un vrai modèle | **Une fois par exemple, avec Gemini 3.8 Flash**, sur quelques documents fictifs courts, avant de clore la spec. Environ 1 $ estimé, 8,14 $ au maximum (calculs). **Un nouvel accord de l'utilisateur est demandé juste avant l'essai** : cette décision ne le remplace pas. **Changé le 2026-12-25** : l'utilisateur valide la spec sans la fin de l'essai, arrêté deux fois par des pannes de Google, puisqu'un workflow peut utiliser un autre modèle. Seule la lettre a été obtenue en entier, avec l'ancienne consigne |
