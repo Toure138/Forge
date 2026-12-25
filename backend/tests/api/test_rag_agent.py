@@ -12,10 +12,10 @@ conversation and its bases created -> the graph built and run, inside the error 
 
 `assistant` has no access to the knowledge bases (FR-51, AC-61): bases sent to it are refused.
 
-T048: the run (`invoke`): the verified answer, its citations (document name, address, text of the
-stored passage), the exchange appended to `conversation_messages` without any passage text, and
-the usage log entry with the RAG details (bases, passages, documents, citations kept and removed,
-partial access, outcome).
+T048: the run (`invoke`): the verified answer, its citations (names of the document and of its
+base, address; never the passage, spec 026), the exchange appended to `conversation_messages`
+without any passage text, and the usage log entry with the RAG details (bases, passages, documents,
+citations kept and removed, partial access, outcome).
 
 T049: the next message: the conversation's bases are fixed, the scope is recomputed at each
 message (partial access, base deleted, no base readable any more: refused before any model), the
@@ -539,7 +539,7 @@ def run_result(response: httpx.Response, mode: str) -> tuple[str, str, dict[str,
 def test_answer_with_citation(kb_world: World, mode: str) -> None:
     """AC-50 (FR-41, FR-44): Eve asks « Contrats » with Claude; the fake model answers « Le
     préavis est de trois mois [1]. », citing the first passage given: the answer shows a citation
-    with the document's name, its address and a text identical to the stored passage, and
+    with the document's name, its base and its address, never the text of the passage, and
     `RunResponse.rag` carries the outcome, no partial access, and the id of the stored answer."""
     world = kb_world
     document = world.indexed_document(
@@ -564,13 +564,13 @@ def test_answer_with_citation(kb_world: World, mode: str) -> None:
             "document_id": str(document.id),
             "document_name": "Contrat de maintenance fictif.pdf",
             "knowledge_base_id": str(world.contrats.id),
+            "knowledge_base_name": world.contrats.name,
             "address": {
                 "location_kind": stored["location_kind"],
                 "page_start": stored["page_start"],
                 "page_end": stored["page_end"],
                 "heading_path": stored["heading_path"],
             },
-            "text": stored["text"],
             "drive_path": None,
         }
     ]
@@ -1126,13 +1126,13 @@ def test_stream_event_order(kb_world: World) -> None:
                 "document_id": str(double.id),
                 "document_name": "Préavis.pdf",
                 "knowledge_base_id": str(world.contrats.id),
+                "knowledge_base_name": world.contrats.name,
                 "address": {
                     "location_kind": stored["location_kind"],
                     "page_start": stored["page_start"],
                     "page_end": stored["page_end"],
                     "heading_path": stored["heading_path"],
                 },
-                "text": "Le préavis est de trois mois.",
                 "drive_path": None,
             }
         ],

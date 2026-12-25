@@ -672,6 +672,7 @@ def test_excluded_document_leaves_no_trace(
         assert response.status_code == 200, response.text
         ids = {
             str(kb.id): "BASE",
+            f'"knowledge_base_name": "{kb.name}"': '"knowledge_base_name": "NAME"',
             str(document.id): "DOCUMENT",
             str(document.chunks[0]): "CHUNK",
             short_id(document.chunks[0]): "SHORT",
@@ -680,7 +681,8 @@ def test_excluded_document_leaves_no_trace(
         assert "secret" not in received(models)
     assert seen[0] == seen[1]
     final = dict(seen[0])["final"]
-    assert final["outcome"] == "answered" and len(final["citations"]) == 1
+    assert final["outcome"] == "answered"
+    assert [source["knowledge_base_name"] for source in final["citations"]] == ["NAME"]
 
 
 def test_disconnected_reader_gets_no_drive_passage_despite_cache(

@@ -15,8 +15,16 @@ export function expectFormed(screen: HTMLElement) {
   const zone = within(screen)
   expect(zone.getByRole('heading', { name: 'Délais' })).toBeInTheDocument()
   expect(zone.getByRole('button', { name: 'le guide' })).toBeInTheDocument()
-  expect(zone.getByRole('button', { name: 'Ouvrir la citation 1' })).toBeInTheDocument()
+  expect(zone.getByRole('button', { name: 'Ouvrir la source 1' })).toBeInTheDocument()
   expect(zone.getByRole('button', { name: 'Copier le code SQL' })).toBeInTheDocument()
   expect(zone.getByRole('button', { name: 'Exporter le tableau 1 en CSV' })).toBeInTheDocument()
   expect(screen.querySelector('a, img, script')).toBeNull()
+}
+
+/** `FIVE_SOURCES` under an answer, whatever the screen: their list is closed (spec 026, AC-1). */
+export function expectClosedSources(screen: HTMLElement) {
+  const button = within(screen).getByRole('button', { name: 'Sources (5)' })
+  expect(button).toHaveAttribute('aria-expanded', 'false')
+  expect(within(screen).queryByRole('region', { name: /^Source/ })).not.toBeInTheDocument()
+  expect(screen.querySelector('[data-source]')).toBeNull()
 }

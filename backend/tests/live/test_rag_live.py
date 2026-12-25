@@ -210,12 +210,12 @@ def assert_completed(run: RagStream, entry: ModelEntry) -> None:
 
 def assert_citations_valid(world: World, run: RagStream, bases: Sequence[KnowledgeBase]) -> None:
     """FR-44: every citation of the verified answer is a stored passage of one of `bases`, with its
-    document's name and the passage's text, as the server read them from the database."""
+    document's name, as the server read them from the database, and without its text."""
     allowed = {kb.id for kb in bases}
     for citation in run.final["citations"]:
         rows = world.query(
             bases[0].organization_id,
-            "SELECT c.text, c.knowledge_base_id, d.id AS document_id, d.name FROM chunks c"
+            "SELECT c.knowledge_base_id, d.id AS document_id, d.name FROM chunks c"
             " JOIN documents d ON d.organization_id = c.organization_id AND d.id = c.document_id"
             " WHERE c.organization_id = %s AND c.id = %s",
             bases[0].organization_id,
@@ -227,7 +227,7 @@ def assert_citations_valid(world: World, run: RagStream, bases: Sequence[Knowled
         assert str(stored["knowledge_base_id"]) == citation["knowledge_base_id"]
         assert str(stored["document_id"]) == citation["document_id"]
         assert stored["name"] == citation["document_name"]
-        assert stored["text"] == citation["text"]
+        assert "text" not in citation  # spec 026: read again when it is opened
 
 
 def _words(text: str) -> list[str]:

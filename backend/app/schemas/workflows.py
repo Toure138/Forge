@@ -33,7 +33,7 @@ from app.schemas.configured_agents import ConfiguredAgentScope, ConfiguredAgentS
 from app.schemas.drive import DriveNotice
 from app.schemas.invitations import UserRef
 from app.schemas.models import ModelId, ModelRef
-from app.schemas.search import Citation
+from app.schemas.search import CitedSource
 
 MIN_STEPS: Final = 2
 MAX_STEPS: Final = 6
@@ -410,7 +410,7 @@ class WorkflowApproval(BaseModel):
     deadline: datetime
     documents: list[ApprovalDocument]
     text: str | None
-    citations: list[Citation]
+    citations: list[CitedSource]
     spent_usd: float = Field(ge=0)
     reserved_usd: float = Field(ge=0)  # set aside until the answer, or the deadline (FR-19)
     may_stop_early: bool  # the budget may not be enough to read everything
@@ -505,7 +505,7 @@ class WorkflowFinal(BaseModel):
 
     text: str
     outcome: RagOutcome
-    citations: list[Citation]
+    citations: list[CitedSource]
     readings: list[WorkflowReading]
     limits: list[WorkflowLimit]
     incomplete: bool

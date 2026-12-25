@@ -33,7 +33,8 @@ the answer.
 
 At most four calls to the model (spec 008, FR-7). Each node writes its step to the `custom`
 stream: `{"event": "step", "data": {...}}`, the data of the SSE `step` event (plan « Événements
-SSE »). The dependencies come from the run's context, never from the state; the graph has NO
+SSE »). A step of spec 008 that comes to nothing is told as `skipped`, without its cause (spec 026,
+FR-10). The dependencies come from the run's context, never from the state; the graph has NO
 checkpointer: its state holds passage texts, which no memory may keep (FR-62). The conversation's
 memory is written by the route, as messages.
 """
@@ -117,7 +118,13 @@ def _start(state: RagState, runtime: Runtime[RagContext]) -> Literal["contextual
     return "contextualize" if state["history"] and _context(runtime).robust else "retrieve"
 
 
-def _skipped(step: str, error: Exception) -> None:
+def _skipped(name: str) -> dict[str, Any]:
+    """The step `name` came to nothing, and the run goes on. The page is never told why: the same
+    event whatever the cause."""
+    return _step(name, status="skipped")
+
+
+def _log_skipped(step: str, error: Exception) -> None:
     """A step of spec 008 failed: the run goes on without it. Class name only (FR-12)."""
     logger.warning("rag_step_skipped step=%s error_class=%s", step, type(error).__name__)
 
@@ -144,7 +151,8 @@ async def retrieve(state: RagState, runtime: Runtime[RagContext]) -> dict[str, A
         try:
             passages = await _found(context, query)
         except QueryEmbeddingError as error:
-            _skipped("contextualize", error)
+            _log_skipped("contextualize", error)
+            runtime.stream_writer(_skipped("retrieval"))
             query = None
             runtime.stream_writer(_retrieval_start(query))
             passages = await _found(context, query)
@@ -163,7 +171,8 @@ async def retrieve_again(state: RagState, runtime: Runtime[RagContext]) -> dict[
     try:
         passages = await _found(_context(runtime), query)
     except Exception as error:
-        _skipped("retrieve_again", error)
+        _log_skipped("retrieve_again", error)
+        runtime.stream_writer(_skipped("retrieval"))
         return {**first, "over": True}
     runtime.stream_writer(_retrieval_end(passages))
     known = {passage.chunk_id for passage in first["passages"]}
@@ -242,9 +251,12 @@ def build(
             messages = contextualize_messages(question, state["history"])
             query = search_query((await ask(messages, _context(runtime))).text)
         except Exception as error:
-            _skipped("contextualize", error)
+            _log_skipped("contextualize", error)
             query = None
-        return {"query": None if query is None or same_query(query, question) else query}
+        if query is None:
+            runtime.stream_writer(_skipped("contextualization"))
+            return {"query": None}
+        return {"query": None if same_query(query, question) else query}
 
     async def generate(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
         runtime.stream_writer(_step("generation"))
@@ -258,7 +270,8 @@ def build(
         except Exception as error:
             if first is None:
                 raise
-            _skipped("generate", error)
+            _log_skipped("generate", error)
+            runtime.stream_writer(_skipped("generation"))
             return {**first, "over": True}
         return {"draft": str(response.text), "truncated": stopped_by_maximum(response)}
 
@@ -269,9 +282,12 @@ def build(
             response = await ask(rephrase_messages(searched), _context(runtime))
             query = search_query(response.text)
         except Exception as error:
-            _skipped("rephrase", error)
+            _log_skipped("rephrase", error)
             query = None
-        if query is None or same_query(query, searched):
+        if query is None:
+            runtime.stream_writer(_skipped("rephrasing"))
+            return {"over": True}
+        if same_query(query, searched):
             return {"over": True}
         first = Attempt(
             query=state.get("query"),

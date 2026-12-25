@@ -106,9 +106,7 @@ def test_recent_documents_only_and_nothing_found(
     final = data_of(events, "final")
     WorkflowFinal.model_validate(final)
     assert (final["text"], final["outcome"]) == ("# Bilan\n\nTrois mois [1]", "answered")
-    assert [(c["n"], c["document_name"], c["text"]) for c in final["citations"]] == [
-        (1, "Nouveau.pdf", FIRST)
-    ]
+    assert [(c["n"], c["document_name"]) for c in final["citations"]] == [(1, "Nouveau.pdf")]
     assert final["readings"] == [
         {"document_id": str(new.id), "name": "Nouveau.pdf", "reading": "full"}
     ]
@@ -119,6 +117,7 @@ def test_recent_documents_only_and_nothing_found(
         None,
     )
     assert final["cost_usd"] == dollars(2 * COST)
+    assert FIRST not in response.text
     for hidden in (NOTE, UNCITED):
         assert hidden not in response.text
         assert given and hidden not in repr(given)

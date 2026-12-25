@@ -267,7 +267,7 @@ def _play(
         maximum_micros=announced,
         seconds=seconds,
     )
-    file.write_text(title + _report(outcome, final), encoding="utf-8")
+    file.write_text(title + _report(world, outcome, final), encoding="utf-8")
     return outcome
 
 
@@ -292,7 +292,7 @@ def _to_the_end(
     return response.json()["code"], None
 
 
-def _report(outcome: Outcome, final: dict[str, Any] | None) -> str:
+def _report(world: World, outcome: Outcome, final: dict[str, Any] | None) -> str:
     facts = (
         f"- Issue : {outcome.result}{'' if outcome.complete else ' (non terminé)'}\n"
         f"- Durée : {outcome.seconds} s\n"
@@ -302,7 +302,14 @@ def _report(outcome: Outcome, final: dict[str, Any] | None) -> str:
     if final is None:
         return facts
     sources = "".join(
-        f"- [{found['n']}] {found['document_name']} : {found['text']}\n"
+        f"- [{found['n']}] {found['document_name']} : {_passage(world, found['chunk_id'])}\n"
         for found in final["citations"]
     )
     return f"{facts}\n## Résultat\n\n{final['text']}\n\n## Sources\n\n{sources}"
+
+
+def _passage(world: World, chunk_id: str) -> str:
+    """Its text, which no result carries (spec 026)."""
+    query = "SELECT text FROM chunks WHERE organization_id = %s AND id = %s"
+    (found,) = world.query(world.acme, query, world.acme, chunk_id)
+    return str(found["text"])

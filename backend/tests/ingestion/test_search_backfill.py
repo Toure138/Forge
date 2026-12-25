@@ -160,7 +160,8 @@ def test_backfill_after_upgrade_reads_nothing_and_keeps_ids(
 
     opened = open_citation(carole, thread_id, message_id, 1)
     assert opened.status_code == 200, opened.text
-    assert opened.json() == {"status": "available", "citation": citations[0]}
+    text = "Le préavis ZORGLUB-77 est de trois mois."
+    assert opened.json() == {"status": "available", "citation": citations[0] | {"text": text}}
 
     logged = "\n".join(r.getMessage() for r in caplog.records if r.name == "forge.ingestion")
     assert (

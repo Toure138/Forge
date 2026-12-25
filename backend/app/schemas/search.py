@@ -100,17 +100,26 @@ class SearchResults(BaseModel):
     drive_notice: DriveNotice | None
 
 
-class Citation(BaseModel):
-    """A passage cited by an answer (FR-44), numbered from 1 in the order of the answer."""
+class CitedSource(BaseModel):
+    """A passage cited by an answer (FR-44), numbered from 1 in the order of the answer, as it is
+    sent with this answer: never its text, only read when it is opened (spec 026, FR-6)."""
 
     n: int = Field(ge=1)
     chunk_id: UUID
     document_id: UUID
     document_name: str  # untrusted (FR-19)
     knowledge_base_id: UUID
+    # Untrusted. Read by `services/shown_sources.py` only, for a person who may know it: null for
+    # anyone else, and wherever it was not asked for (spec 026, FR-5).
+    knowledge_base_name: str | None = None
     address: PassageAddress
-    text: str
     drive_path: list[str] | None  # as in `SearchHit`
+
+
+class Citation(CitedSource):
+    """The same with its passage: what the agents work on, and what an opening gives."""
+
+    text: str
 
 
 CitationStatus = Literal["available", "document_deleted", "access_removed"]

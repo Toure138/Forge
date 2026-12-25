@@ -18,7 +18,7 @@ import pytest
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, SystemMessage
-from langchain_core.outputs import ChatResult
+from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import PrivateAttr
 
@@ -630,6 +630,80 @@ async def test_new_steps_are_shown_and_their_tokens_are_not_generation() -> None
     ]
     assert [step["query"] for step in steps if "query" in step] == [STANDALONE, OTHER_WORDING]
     assert nodes == {"contextualize", "generate", "rephrase"}
+
+
+CAUSE = "zanzibar"  # the text of every error
+SEARCHED = ["retrieval start", "retrieval end", "generation"]
+FIRST_ATTEMPT = [*SEARCHED, "verification", "rephrasing"]
+
+
+@pytest.mark.parametrize(
+    ("replies", "expected"),
+    [
+        # A follow-up question: the rewriting, then the answer.
+        ([None, "cited"], ["contextualization", "contextualization skipped", *SEARCHED]),
+        (["", "cited"], ["contextualization", "contextualization skipped", *SEARCHED]),
+        (["no vector", "cited"], ["contextualization", "retrieval start", "retrieval skipped"]),
+        # Normally over: the question was already clear.
+        ([FOLLOW_UP, "cited"], ["contextualization", *SEARCHED, "verification"]),
+        # « Not found »: another wording, another search, another answer.
+        (["[NOT_FOUND]", None], [*FIRST_ATTEMPT, "rephrasing skipped"]),
+        (["[NOT_FOUND]", ""], [*FIRST_ATTEMPT, "rephrasing skipped"]),
+        (["[NOT_FOUND]", "no vector"], [*FIRST_ATTEMPT, "retrieval start", "retrieval skipped"]),
+        (["[NOT_FOUND]", "no database"], [*FIRST_ATTEMPT, "retrieval start", "retrieval skipped"]),
+        (["[NOT_FOUND]", OTHER_WORDING, None], [*FIRST_ATTEMPT, *SEARCHED, "generation skipped"]),
+    ],
+    ids=[
+        "question",
+        "unusable question",
+        "vector of the question",
+        "same question",
+        "wording",
+        "unusable wording",
+        "vector of the wording",
+        "second search",
+        "second answer",
+    ],
+)
+async def test_skipped_step_is_told_without_its_cause(
+    replies: list[str | None], expected: list[str]
+) -> None:
+    """Spec 026, AC-10 (FR-10): an optional step that comes to nothing is « skipped », whatever the
+    cause, and the run goes on. Its event has a name and a status, nothing else. None: the model
+    fails."""
+    passage = make_passage("un")
+
+    class Failing(RecordingModel):
+        def _generate(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> ChatResult:
+            reply = replies[len(self._requests)]
+            self._requests.append((messages, {}))
+            if reply is None:
+                raise RuntimeError(CAUSE)
+            text = f"Trois mois {_ref(passage)}." if reply == "cited" else reply
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(text))])
+
+    errors = {"no vector": QueryEmbeddingError(CAUSE), "no database": ConnectionError(CAUSE)}
+    probe = Probe([passage], again=[passage, make_passage("deux")], query_errors=errors)
+    history = [] if replies[0] == "[NOT_FOUND]" else HISTORY
+    steps: list[dict[str, Any]] = []
+    state: dict[str, Any] = {}
+    async for mode, chunk in rag.build(Failing(model_id=CLAUDE.id, messages=iter([]))).astream(
+        {"question": FOLLOW_UP, "history": history},
+        context=probe.context(),
+        stream_mode=["custom", "values"],
+    ):
+        if mode == "custom":
+            steps.append(chunk["data"])
+        else:
+            state = chunk
+
+    told = [" ".join(filter(None, (step["name"], step.get("status")))) for step in steps]
+    assert told[: len(expected)] == expected
+    skipped = [step for step in steps if step.get("status") == "skipped"]
+    assert len(skipped) == sum(step.endswith("skipped") for step in expected)
+    assert all(step.keys() == {"name", "status"} for step in skipped)
+    assert CAUSE not in repr(steps)
+    assert state["outcome"] == ("not_found" if replies[0] == "[NOT_FOUND]" else "answered")
 
 
 async def test_only_generate_gets_the_instructions() -> None:

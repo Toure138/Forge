@@ -70,7 +70,7 @@ from app.schemas.analyses import (
     DocumentReadingResult,
 )
 from app.schemas.spending import SpendingLimit
-from app.services import analyses, model_gateway
+from app.services import analyses, model_gateway, shown_sources
 from app.services.analyses import Analysis
 from app.services.document_access import DocumentAccess
 from app.services.model_gateway import AnalysisRunUsage, RunResult
@@ -492,7 +492,7 @@ class _Analysis(_Stream):
         final = AnalysisFinal(
             text=answer.answer,
             outcome=answer.outcome,
-            citations=answer.citations,
+            citations=await shown_sources.shown(db, answer.citations),
             message_id=message_id,
             readings=[
                 DocumentReadingResult(

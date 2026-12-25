@@ -14,7 +14,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from app.schemas.agents import RagOutcome
 from app.schemas.models import ModelRef
-from app.schemas.search import Citation
+from app.schemas.search import CitedSource
 
 MAX_REQUEST_CHARACTERS: Final = 2_000
 MAX_UNDERSTANDING_CHARACTERS: Final = 1_000
@@ -131,7 +131,7 @@ class AnalysisFinal(BaseModel):
 
     text: str
     outcome: RagOutcome
-    citations: list[Citation]
+    citations: list[CitedSource]
     message_id: UUID
     readings: list[DocumentReadingResult]
     limits: list[AnalysisLimit]

@@ -60,16 +60,16 @@ HEADING = "Article 12 Sortie"
 
 
 def reference(citation: dict[str, Any]) -> dict[str, Any]:
-    """What the memory keeps of a citation of the API: everything but its text, its name and its
-    Drive path (spec 006: read again at each opening, like the name)."""
-    left_out = ("text", "document_name", "drive_path")
+    """What the memory keeps of a citation of the API: everything but the names of its document and
+    of its base, and its Drive path, read again at each opening."""
+    left_out = ("document_name", "knowledge_base_name", "drive_path")
     return {key: value for key, value in citation.items() if key not in left_out}
 
 
 def test_rag_memory_has_no_passage_text(kb_world: World) -> None:
     """FR-62 (AC-62, AC-44, memory side): after a RAG answer citing two passages, the stored
     memory holds the question, the displayed answer, its outcome and the references of its two
-    citations (the same as the API's, minus the text and the document name), and, read raw, no
+    citations (the same as the API's, minus the names), and, read raw, no
     passage text and no document name anywhere; the same for an answer without citation."""
     world = kb_world
     document = world.indexed_document(
@@ -243,8 +243,8 @@ def test_deleted_document_citation_and_memory(kb_world: World) -> None:
     before = open_citation(carole, thread_id, message_id, 1)
 
     assert before.status_code == 200, before.text
-    assert before.json() == {"status": "available", "citation": citations[0]}
-    assert citations[0]["text"] == d_text == stored["text"]
+    assert before.json() == {"status": "available", "citation": citations[0] | {"text": d_text}}
+    assert d_text == stored["text"]
     assert citations[0]["document_name"] == SECRET_NAME
     assert citations[0]["address"]["heading_path"] == [HEADING]
 
@@ -257,7 +257,7 @@ def test_deleted_document_citation_and_memory(kb_world: World) -> None:
     assert after.json() == {"status": "document_deleted", "citation": None}
     for secret in ("Quetzalcoatl", SECRET_NAME, HEADING):
         assert secret not in after.text
-    assert other.json() == {"status": "available", "citation": citations[1]}
+    assert other.json() == {"status": "available", "citation": citations[1] | {"text": e_text}}
     rows = messages_of(world, world.carole, thread_id)
     assert rows[1]["content"] == "Trois mois [1], deux mois [2]."
     assert "Quetzalcoatl" not in "\n".join(row["raw"] for row in rows)

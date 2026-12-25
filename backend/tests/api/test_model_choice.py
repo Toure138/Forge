@@ -13,7 +13,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from app.api.usable_models import catalog_model
 from app.core.llm import ModelEntry
@@ -497,6 +497,37 @@ def test_stream_with_non_streaming_model_sends_answer_once(world: World) -> None
         ("token", {"text": "Il est midi, réponse entière."}),
     ]
     assert models.calls == [LOCAL, LOCAL]
+
+
+def test_tool_events_carry_no_content(world: World) -> None:
+    """Spec 026, AC-12 (FR-12, FR-13): a tool that worked, one that answered with an error and one
+    that does not exist. The page gets their names and how each ended; nothing of what the model
+    gave them, nor of what they answered."""
+    secret = "zanzibar"
+    asked: list[tuple[str, dict[str, Any], str]] = [
+        ("write_file", {"file_path": "/note.txt", "content": secret}, "end"),
+        ("read_file", {"file_path": "/note.txt"}, "end"),
+        ("read_file", {"file_path": f"/{secret}.txt"}, "skipped"),
+        ("send_mail", {"to": secret}, "skipped"),
+    ]
+    turns = [
+        AIMessage("", tool_calls=[{"name": name, "args": args, "id": f"call_{n}"}])
+        for n, (name, args, _) in enumerate(asked)
+    ]
+    models = FakeModels(default=[*turns, "Fini."])
+    carole = world.client_as(world.carole, world.acme, models=models)
+
+    response = run(carole, "Range mes notes", mode="stream")
+
+    events = sse_events(response.text)
+    assert [data for name, data in events if name == "tool"] == [
+        {"name": name, "status": status} for name, _, end in asked for status in ("start", end)
+    ]
+    assert secret not in response.text
+    # Each answer went to the model: the text of the file, and the errors that quote the request.
+    answers = [str(m.content) for m in models.received[-1] if isinstance(m, ToolMessage)]
+    assert len(answers) == 4 and secret in answers[1] and secret in answers[2]
+    assert [name for name, _ in events][-1] == "done" and "error" not in dict(events)
 
 
 def test_stream_with_streaming_model_sends_each_event_once(world: World) -> None:

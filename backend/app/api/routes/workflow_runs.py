@@ -23,6 +23,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Path, Request, Response
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sse_starlette.sse import EventSourceResponse
 
 from app.agents.rag.citations import citation_of
@@ -31,10 +32,10 @@ from app.api.dependencies import CatalogDep, ClockDep
 from app.api.routes.agents import workflow_may_go_on, workflow_segment
 from app.api.routes.workflows import WorkflowsUser
 from app.core.errors import ApiError
-from app.db.context import RequestDbDep
+from app.db.context import RequestDbDep, organization_transaction
 from app.schemas.search import CitationView
 from app.schemas.workflows import ApprovalRequest, WorkflowRun
-from app.services import workflow_runs
+from app.services import shown_sources, workflow_runs
 from app.services.spending import PrepaidAccount
 from app.services.workflow_runs import Run
 
@@ -70,7 +71,11 @@ async def open_workflow_source(
     await db.release()
     access = workflow_streams.access_of(request.app.state, ctx, run)
     for passage in await access.passages([chunk_id]):
-        return CitationView(status="available", citation=citation_of(n, passage))
+        engine: AsyncEngine = request.app.state.engine
+        async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
+            base_name = await shown_sources.base_name(tx, passage.knowledge_base_id)
+        citation = citation_of(n, passage).model_copy(update={"knowledge_base_name": base_name})
+        return CitationView(status="available", citation=citation)
     return CitationView(status="access_removed", citation=None)
 
 

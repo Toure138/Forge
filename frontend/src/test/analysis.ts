@@ -1,5 +1,11 @@
 /** Test data of the Analyst (spec 012): Carole's contracts, with a Gemini model. */
-import type { AnalysisFinal, AnalysisPlan, Citation, PlannedDocument } from '../lib/api'
+import type {
+  AnalysisFinal,
+  AnalysisPlan,
+  Citation,
+  CitedSource,
+  PlannedDocument,
+} from '../lib/api'
 import { type Handler, sse } from './fetch'
 import { KB_CONTRATS } from './fixtures'
 
@@ -47,22 +53,28 @@ export const PLAN: AnalysisPlan = {
 /** Two contracts, read whole: no limit, no warning. */
 export const SMALL_PLAN: AnalysisPlan = { ...PLAN, documents: [NORD, SUD], limits: [] }
 
-export const CITATION: Citation = {
+export const SOURCE: CitedSource = {
   n: 1,
   chunk_id: 'a1b2c3d4-0000-4000-8000-000000000001',
   document_id: NORD.document_id,
   document_name: NORD.name,
   knowledge_base_id: KB_CONTRATS.id,
+  knowledge_base_name: KB_CONTRATS.name,
   address: { location_kind: 'page', page_start: 4, page_end: 4, heading_path: ['Article 9'] },
-  text: 'Le préavis est de trois mois.',
   drive_path: null,
 }
+
+/** The same, once opened. */
+export const CITATION: Citation = { ...SOURCE, text: 'Le préavis est de trois mois.' }
+
+/** Five sources of one document. */
+export const FIVE_SOURCES: CitedSource[] = [1, 2, 3, 4, 5].map((n) => ({ ...SOURCE, n }))
 
 /** The result of `SMALL_PLAN`. */
 export const RESULT: AnalysisFinal = {
   text: '# Préavis\n\n| Contrat | Préavis |\n|---|---|\n| Nord | **Trois mois** [1] |\n| Sud | Non précisé |',
   outcome: 'answered',
-  citations: [CITATION],
+  citations: [SOURCE],
   message_id: MESSAGE,
   readings: [
     { document_id: NORD.document_id, reading: 'full' },
