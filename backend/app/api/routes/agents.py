@@ -59,7 +59,7 @@ POST /agents/{name}/stream  -> Server-Sent Events:
     event: error     data: {"code": "model_unavailable"|"agent_error", "message": generic}
     event: done      data: {}
   for the RAG agent (spec 004, FR-50; plan « Événements SSE »), in this order:
-    event: metadata  (as above)
+    event: metadata  (as above, and "answer_id": the `message_id` of `final`, spec 025)
     event: notice    data: {"code": "partial_access", "readable": N, "total": M}   (FR-47, if any)
     event: step      data: {"name": "retrieval", "status": "start"}, then
                            {"name": "retrieval", "status": "end", "passages": k, "documents": d}
@@ -582,6 +582,8 @@ class RagRun:
     calls: list[ModelCall] = field(default_factory=list)
     # Spec 009: the untrusted instructions of the configured agent, for the prompt alone.
     instructions: str = ""
+    # Spec 025: the id of the answer, if it is saved; told before the graph runs.
+    answer_id: UUID = field(default_factory=uuid4)
 
 
 @dataclass(frozen=True)
@@ -846,7 +848,9 @@ async def _prepare(
     history: list[tuple[str, str]] = []
     if thread_id is not None:
         settings: Settings = request.app.state.settings
-        history = await conversations.history(db, thread_id, settings.rag_history_turns)
+        history = await conversations.history(
+            db, thread_id, settings.rag_history_turns, body.stopped_answer_ids or ()
+        )
     return await _start_rag(
         db,
         ctx,
@@ -1077,7 +1081,9 @@ async def _prepare_configured(
         )
         recorded = await conversations.knowledge_bases_of(db, thread_id)
         bases = [base for base in recorded if base in bases]
-        history = await conversations.history(db, thread_id, settings.rag_history_turns)
+        history = await conversations.history(
+            db, thread_id, settings.rag_history_turns, body.stopped_answer_ids or ()
+        )
     readable = await knowledge_bases.readable_now(db, ctx, bases)
     refusal = _scope_refusal(readable, settings, new_conversation=thread_id is None)
     if refusal is not None:
@@ -1643,6 +1649,7 @@ async def _append_exchange(
             citations=state["citations"],
             partial_access=rag.partial_access,
             now=clock.now(),
+            answer_id=rag.answer_id,
         )
 
 
@@ -1915,8 +1922,11 @@ async def _rag_events(
     built inside the error handling, streams its steps (`custom`), the fragments of its model
     (`messages`, node `generate` only) and its state (`values`: the
     last one is the final state). Once it is over, the exchange is appended to the conversation's
-    memory, then `final` gives the verified answer. `end` is told how the run ended."""
-    yield sse("metadata", _metadata(run))
+    memory, then `final` gives the verified answer. `end` is told how the run ended.
+
+    A person who stops between the two sees no answer, though it is saved: they know its id from
+    `metadata`, and their next questions leave it out (spec 025, `conversations.history`)."""
+    yield sse("metadata", {**_metadata(run), "answer_id": str(rag.answer_id)})
     if rag.partial_access is not None:
         yield sse("notice", {"code": "partial_access", **rag.partial_access.model_dump()})
     if rag.drive is not None and rag.drive.notice is not None:

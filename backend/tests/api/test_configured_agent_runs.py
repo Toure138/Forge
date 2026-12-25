@@ -399,6 +399,8 @@ def test_changes_apply_to_the_next_message(acme: World) -> None:
     assert given() == {"Bravo", "Consigne DEUX"}
     assert searched_bases(world) == ids(world.rh)
     assert "notice" not in following  # 1 of 1: an unplugged base is not « out of reach »
+    for events in (first, following):  # spec 025: the only thing that changes
+        assert events["metadata"].pop("answer_id") == events["final"]["message_id"]
     assert following["metadata"] == first["metadata"]  # the same conversation and model
 
     change(world.contrats, world.rh, projets)

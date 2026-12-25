@@ -819,6 +819,35 @@ describe('api client: knowledge bases (spec 004)', () => {
     ])
   })
 
+  it('stopped answers: their id is announced, and the last 50 are sent back', async () => {
+    const announced = (answerId: unknown) =>
+      sse(
+        `event: metadata\ndata: ${JSON.stringify({ thread_id: 't-1', model: OPUS, answer_id: answerId })}\n\n` +
+          DONE,
+      )
+    const configured = 'POST /api/configured-agents/a-1/stream'
+    const spy = mockFetch({
+      'POST /api/agents/rag/stream': [announced(MSG), announced(12)],
+      [configured]: announced(MSG),
+    })
+    const ids = Array.from({ length: 51 }, (_, n) => `answer-${n}`)
+    const next = { threadId: 't-1', stoppedAnswerIds: ids }
+    const told = { type: 'metadata', thread_id: 't-1', model: OPUS, answer_id: MSG }
+
+    expect(await collect(streamAgent(ORG, 'rag', 'Et ensuite ?', next))).toContainEqual(told)
+    expect(await collect(streamConfiguredAgent(ORG, 'a-1', 'Et ensuite ?', next))).toContainEqual(
+      told,
+    )
+    // Malformed: left out, the conversation goes on.
+    const events = await collect(streamAgent(ORG, 'rag', 'Un', { stoppedAnswerIds: [] }))
+    expect(events[0]).toEqual({ type: 'metadata', thread_id: 't-1', model: OPUS })
+
+    const sent = { message: 'Et ensuite ?', thread_id: 't-1', stopped_answer_ids: ids.slice(1) }
+    const bodies = callsTo(spy, 'POST /api/agents/rag/stream').map((c) => c.body)
+    expect(bodies).toEqual([sent, { message: 'Un' }])
+    expect(callsTo(spy, configured)[0].body).toEqual(sent)
+  })
+
   it('invokeAgent posts the run and returns the RAG result', async () => {
     const response: RunResponse = {
       thread_id: CONV,
