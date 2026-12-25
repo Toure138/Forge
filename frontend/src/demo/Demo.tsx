@@ -2,8 +2,9 @@ import { memo, useEffect, useId, useRef, useState } from 'react'
 import { BUTTON, TOGGLE } from '../features/agents/styles'
 import { Answer } from '../features/answer/Answer'
 import { AnswerText, type CitationMarkers } from '../features/chat/AnswerText'
+import { Discussion } from './Discussion'
 import { FULL_PLAN, type MeasurePlan, measure } from './measure'
-import { SAMPLES, type Sample, type SampleKind, VERIFIED_SOURCES } from './samples'
+import { SAMPLES, SORTED_ANSWER, type Sample, type SampleKind, VERIFIED_SOURCES } from './samples'
 
 type RenderingId = 'formatted' | 'plain'
 
@@ -23,10 +24,10 @@ const KINDS: Record<SampleKind, string> = {
 /** Little by little: every text at the same pace, a few characters at a time. */
 const STEP = 4
 const EVERY_MS = 30
-const LONGEST = Math.max(...SAMPLES.map(({ text }) => text.length))
+const LONGEST = Math.max(SORTED_ANSWER.length, ...SAMPLES.map(({ text }) => text.length))
 
 /**
- * The demonstration page (spec 025, FR-32): made-up answers, without a model, a server nor a
+ * The demonstration page (spec 025, FR-32, and spec 026): made-up answers, without a model, a server nor a
  * request. It exists in development only.
  */
 export function Demo({ plan = FULL_PLAN }: { plan?: MeasurePlan }) {
@@ -128,15 +129,28 @@ export function Demo({ plan = FULL_PLAN }: { plan?: MeasurePlan }) {
           className="h-144 overflow-y-auto [scrollbar-gutter:stable] text-[1.0625rem] leading-[1.75]"
         />
       ) : (
-        SAMPLES.map((sample) => (
-          <SampleView
-            key={sample.title}
-            sample={sample}
-            shown={beginning(sample.text, arrived)}
-            inProgress={arrived < sample.text.length}
-            rendering={rendering}
+        <>
+          <Discussion
+            inProgress={arrived < SORTED_ANSWER.length}
+            renderAnswer={(markers) => (
+              <Rendered
+                rendering={rendering}
+                text={beginning(SORTED_ANSWER, arrived)}
+                inProgress={arrived < SORTED_ANSWER.length}
+                {...markers}
+              />
+            )}
           />
-        ))
+          {SAMPLES.map((sample) => (
+            <SampleView
+              key={sample.title}
+              sample={sample}
+              shown={beginning(sample.text, arrived)}
+              inProgress={arrived < sample.text.length}
+              rendering={rendering}
+            />
+          ))}
+        </>
       )}
     </main>
   )
@@ -184,14 +198,15 @@ const openNothing = () => {}
 function Rendered({
   rendering,
   inProgress = false,
+  citationNumbers = VERIFIED_SOURCES,
   onCite = openNothing,
   ...answer
-}: Omit<CitationMarkers, 'citationNumbers'> & {
+}: Partial<CitationMarkers> & {
   rendering: RenderingId
   text: string
   inProgress?: boolean
 }) {
-  const markers = { citationNumbers: VERIFIED_SOURCES, onCite }
+  const markers = { citationNumbers, onCite }
   return rendering === 'formatted' ? (
     <Answer {...answer} {...markers} inProgress={inProgress} />
   ) : (

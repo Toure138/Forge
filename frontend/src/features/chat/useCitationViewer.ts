@@ -109,9 +109,9 @@ export function useRunSourceViewer(
  * an access removed since the answer shows as such, without any text. A late answer of an older
  * opening is dropped, except a refusal: the document is out of reach, whatever is shown now
  * (spec 026, P5). T085: opened from a marker, the citation takes the focus (its title); closed, it
- * gives the focus back to what opened it.
+ * gives the focus back to what opened it. `read` keeps the same identity between two renders.
  */
-function useSourceViewer(
+export function useSourceViewer(
   messageId: string,
   read: (n: number) => Promise<CitationView>,
   sources: readonly CitedSource[],

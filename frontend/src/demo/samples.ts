@@ -1,3 +1,5 @@
+import type { CitedSource } from '../lib/api'
+
 /**
  * The answers of the demonstration page (spec 025, FR-32): each form, its limits, its invalid
  * contents and its attacks. Made up, with addresses in `.example`. Development only: nothing
@@ -386,3 +388,70 @@ export function longAnswer(size: number): string {
 export function manyFormulas(count: number): string {
   return repeat(count, (i) => String.raw`- La valeur $\frac{x_{${i}}}{2}$ est connue.`)
 }
+
+const CONTRACTS = { knowledge_base_id: 'base-contrats', knowledge_base_name: 'Contrats' }
+const LEASE = { ...CONTRACTS, document_id: 'doc-nord', document_name: 'Bail Nord.pdf', drive_path: null }
+const page = (title: string, number: number): CitedSource['address'] => ({
+  location_kind: 'page',
+  page_start: number,
+  page_end: number,
+  heading_path: [title],
+})
+
+/** Spec 026: two passages of one document, a base without a name, a very long name. */
+export const DEMO_SOURCES: readonly CitedSource[] = [
+  { ...LEASE, n: 1, chunk_id: 'p1', address: page('Article 9', 4) },
+  {
+    n: 2,
+    chunk_id: 'p2',
+    document_id: 'doc-sud',
+    document_name: 'Avenant Sud.docx',
+    knowledge_base_id: 'base-partagee',
+    knowledge_base_name: null,
+    drive_path: ['Contrats partagés', 'Archives'],
+    address: { location_kind: 'none', page_start: null, page_end: null, heading_path: ['Durée'] },
+  },
+  { ...LEASE, n: 3, chunk_id: 'p3', address: page('Article 12', 6) },
+  {
+    ...CONTRACTS,
+    n: 4,
+    chunk_id: 'p4',
+    document_id: 'doc-long',
+    document_name: `Annexe_${'relevé-des-loyers-et-des-charges_'.repeat(5)}version-finale.xlsx`,
+    drive_path: null,
+    address: { location_kind: 'sheet', page_start: 2, page_end: 2, heading_path: [] },
+  },
+  {
+    ...CONTRACTS,
+    n: 5,
+    chunk_id: 'p5',
+    document_id: 'doc-retire',
+    document_name: 'Contrat retiré.pdf',
+    drive_path: null,
+    address: page('Préambule', 1),
+  },
+]
+
+/** Their passages; none for a document out of reach since the answer. */
+export const DEMO_PASSAGES: ReadonlyMap<number, string> = new Map([
+  [1, 'Le locataire donne congé trois mois avant la fin du bail, par lettre recommandée.'],
+  [2, 'Le présent avenant porte la durée du contrat à vingt-quatre mois.'],
+  [3, 'Tout accord contraire est écrit et signé des deux parties.\n\nIl est joint au bail.'],
+  [4, repeat(30, (i) => `Ligne ${i} : loyer et charges du mois.`)],
+])
+
+const money = (cents: number) =>
+  `${String(Math.floor(cents / 100)).replace(/\B(?=(\d{3})+$)/g, ' ')},${String(cents % 100).padStart(2, '0')} €`
+
+/** Sources and a table to sort: 60 rows, amounts in no order, a dash where there is none. */
+export const SORTED_ANSWER = lines(
+  'Le préavis est de **trois mois** [1], sauf accord écrit [3]. Le bail Sud dure deux ans [2]. Les loyers viennent du relevé [4], et le préambule rappelle les parties [5].',
+  '',
+  '| Client | Échéance | Montant |',
+  '|---|---|---:|',
+  repeat(60, (i) => {
+    const day = String(((i * 11) % 28) + 1).padStart(2, '0')
+    const amount = i % 20 === 7 ? '—' : money(950 + ((i * 37) % 61) * 3750)
+    return `| Client ${i}${i === 3 ? ' [4]' : ''} | ${day}/${String((i % 12) + 1).padStart(2, '0')}/2026 | ${amount} |`
+  }),
+)

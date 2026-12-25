@@ -124,15 +124,15 @@
   - **Fichiers** — `answer/TableBlock.tsx`. Attente changée : case d'angle dans `Answer.test.tsx`.
   - **Garde** — tri fait après la coupe à 50 lignes.
   - **Dépend de T009, T012. FR-15, FR-16, FR-18. AC-14, AC-15.**
-- [ ] **T020** `frontend` — Notes de bas de page et clavier.
+- [x] **T020** `frontend` — Notes de bas de page et clavier.
   - **Tests** — `answer/sources.test.tsx` « une note de bas de page reste du texte » (une seule source dans la liste) ; `answer/keyboard.test.tsx` « sources, étapes et tri au clavier » (focus stable à l'arrivée d'une étape).
   - **Fichiers** — ces tests. Aucun code attendu pour la note ; pour le clavier, corrections dans `Sources.tsx`, `AnswerSteps.tsx` ou `TableBlock.tsx`.
   - **Dépend de T018, T019. FR-3, FR-15, FR-19. AC-16, AC-17.**
-- [ ] **T021** `frontend` — La page de démonstration.
+- [x] **T021** `frontend` — La page de démonstration.
   - **Test** — `demo/Demo.test.tsx` « liste, chaque état d'une étape et tri ».
   - **Fichiers** — `demo/Demo.tsx`, `demo/samples.ts`. Réponse du serveur simulée dans la page, sans réseau.
   - **Dépend de T020. Exigence « Démonstration » ; montre AC-2, AC-10 et AC-14.**
-- [ ] **T022** `docs` — Les règles changées.
+- [x] **T022** `docs` — Les règles changées.
   - **Fichiers** — `docs/architecture.md` (contrat, `skipped`), `docs/frontend/` et `docs/backend/` (fichiers listés dans le plan), huitième amendement de l'ADR-0002 (déjà ajouté) ; une ligne « remplacé par la 026 » dans les specs 004, 006 et 025.
   - **Dépend de T021.**
 - [ ] **T023** `docs` — Clôture, par l'agent principal.
@@ -237,3 +237,11 @@ T005 passe après T004 si un seul agent travaille sur le serveur : `lib/api.ts` 
 | Téléchargement refusé : message propre au code | `Passage.test.tsx` « téléchargement refusé… » |
 | **Contenu piégé en texte brut, aucune requête** | `Sources.test.tsx` « noms piégés… » (liste), `Passage.test.tsx` « passage, noms et chemin piégés… » |
 | Chemin Drive en texte brut, sans téléchargement | `Passage.test.tsx` « document Drive… » et « passage, noms et chemin piégés… », `Sources.test.tsx` « noms piégés… » |
+
+### T020 et T021 — Notes, clavier et démonstration (2026-12-25)
+
+- **T020** : les deux tests passent dès leur premier lancement, sans code changé ; ils n'ont donc jamais été vus rouges.
+- **Attente changée** : `sources.test.tsx`, numéro dans un en-tête. Depuis T019, le nom de la colonne est dans un `span` : le test cherche maintenant la case qui contient le numéro, pas son parent direct. Ce cas échouait depuis T019.
+- **T021** : test vu rouge, puis vert. En plus des fichiers prévus : `demo/Discussion.tsx`, et `useSourceViewer` exporté de `chat/useCitationViewer.ts`, pour que la page joue le serveur.
+- **À voir en T023** : « Petit à petit » montre les étapes en cours, puis repliées à la fin. La source 5 répond « Accès retiré ». Ni téléchargement ni « Ouvrir dans Drive » : ils feraient une requête.
+- **Tests** : 40 verts (`sources`, `keyboard`, `useCitationViewer`, `Demo`), types et lint verts.

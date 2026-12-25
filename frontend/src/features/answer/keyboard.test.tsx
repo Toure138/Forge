@@ -1,8 +1,8 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { controlledStream, ev } from '../../test/analysis'
-import { mockFetch } from '../../test/fetch'
+import { CITATION, MESSAGE, SOURCE, THREAD, controlledStream, ev } from '../../test/analysis'
+import { json, mockFetch } from '../../test/fetch'
 import { ConversationLayout } from '../chat/ConversationLayout'
 import { useChat } from '../chat/useChat'
 import { Answer } from './Answer'
@@ -120,6 +120,84 @@ describe('clavier (AC-19)', () => {
     }
   })
 
+  it('sources, étapes et tri au clavier', async () => {
+    // Spec 026, AC-17. Sorting itself is above: here, a source that moved with its row.
+    const stream = controlledStream()
+    mockFetch({
+      'POST /api/agents/rag/stream': stream.handler,
+      [`GET /api/conversations/${THREAD}/messages/${MESSAGE}/citations/1`]: json({
+        status: 'available',
+        citation: CITATION,
+      }),
+    })
+    render(<Discussion agent="rag" />)
+    const on = (name: string) => expect(document.activeElement).toHaveAccessibleName(name)
+    const press = (keys = '{Enter}') => userEvent.keyboard(keys)
+    /** Tab, as many times as needed, never out of the page. */
+    const tabTo = async (name: string) => {
+      for (let i = 0; i < 20; i++) {
+        await userEvent.tab()
+        if (screen.queryByRole('button', { name }) === document.activeElement) return
+      }
+      throw new Error(`Out of reach: ${name}`)
+    }
+
+    await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), 'Un{Enter}')
+    const steps = ['contextualization', 'generation', 'verification']
+    act(() => stream.push(ev('metadata', { thread_id: THREAD, model: MODEL })))
+    await tabTo('Arrêter')
+    for (const [i, name] of steps.entries()) {
+      act(() => stream.push(ev('step', { name })))
+      await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(i + 1))
+      on('Arrêter')
+    }
+    act(() => {
+      stream.push(
+        ev('final', {
+          text: '| Contrat | Préavis |\n|---|---|\n| Sud | un mois |\n| Nord | trois mois [1] |',
+          outcome: 'answered',
+          citations: [SOURCE],
+          message_id: MESSAGE,
+          searched_question: null,
+          truncated: false,
+        }) + ev('done'),
+      )
+      stream.end()
+    })
+    await screen.findByRole('table')
+
+    act(() => screen.getByRole('button', { name: 'Nouveau' }).focus())
+    await tabTo('3 étapes')
+    await press()
+    expect(screen.getByRole('list', { name: 'Étapes' })).toBeVisible()
+    on('3 étapes')
+
+    await tabTo('Trier par Contrat')
+    await press()
+    const rows = within(screen.getByRole('table')).getAllByRole('row')
+    expect(rows[1]).toHaveTextContent('Nord')
+    await tabTo('Ouvrir la source 1')
+    await press()
+    expect(await screen.findByText(CITATION.text)).toBeVisible()
+    expect(screen.getByText('Source 1')).toHaveFocus()
+    await userEvent.tab({ shift: true })
+    on('Toutes les sources')
+    await press()
+    on('Source 1 Article 9 › page 4')
+    await press(' ')
+    expect(screen.getByText('Source 1')).toHaveFocus()
+    await press('{Escape}')
+    on('Ouvrir la source 1')
+
+    await tabTo('Sources (1)')
+    await press()
+    expect(document.activeElement).toHaveTextContent('Sources (1)')
+    await userEvent.tab()
+    on('Fermer les sources')
+    await press()
+    on('Sources (1)')
+  })
+
   it('arrêter au clavier', async () => {
     const stream = controlledStream()
     mockFetch({ 'POST /api/agents/assistant/stream': stream.handler })
@@ -136,8 +214,8 @@ describe('clavier (AC-19)', () => {
   })
 })
 
-function Discussion() {
-  const chat = useChat('org-acme', ASSISTANT)
+function Discussion({ agent = 'assistant' }: { agent?: keyof typeof TARGETS }) {
+  const chat = useChat('org-acme', TARGETS[agent])
   return (
     <ConversationLayout
       orgId="org-acme"
@@ -152,4 +230,8 @@ function Discussion() {
   )
 }
 
-const ASSISTANT = { kind: 'builtin', name: 'assistant' } as const
+const TARGETS = {
+  assistant: { kind: 'builtin', name: 'assistant' },
+  rag: { kind: 'builtin', name: 'rag' },
+} as const
+const MODEL = { id: 'm', display_name: 'Modèle', provider: 'google_genai' }

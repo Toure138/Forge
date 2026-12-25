@@ -114,6 +114,49 @@ describe('Demo', () => {
     expect(spy).not.toHaveBeenCalled()
   })
 
+  it('liste, chaque état d’une étape et tri', async () => {
+    // Spec 026: the server is played by the page.
+    const spy = mockFetch({})
+    const { container } = render(<Demo />)
+    const zone = within(screen.getByRole('region', { name: 'Sources, étapes et tri' }))
+    for (const state of ['En cours', 'Terminée', 'Passée', 'En échec', 'Arrêtée']) {
+      expect(zone.getAllByText(state)[0], state).toBeVisible()
+    }
+    expect(zone.getByText("Consultation de l'heure · 2 fois")).toBeVisible()
+    await userEvent.click(zone.getByRole('button', { name: '4 étapes' }))
+
+    // Two passages of one document, a base without a name, a name that is very long.
+    await userEvent.click(zone.getByRole('button', { name: 'Sources (5)' }))
+    const list = within(zone.getByRole('region', { name: 'Sources (5)' }))
+    const documents = within(list.getByRole('list', { name: 'Sources par document' })).getAllByRole('list')
+    expect(documents.map((lines) => within(lines).getAllByRole('button').length)).toEqual([2, 1, 1, 1])
+    expect(list.getAllByText(/^Base : /)).toHaveLength(3)
+    expect(list.getAllByText(/.{120}/)).toHaveLength(1)
+    await userEvent.click(list.getByRole('button', { name: /^Source 1/ }))
+    expect(await zone.findByText(/^Le locataire donne congé/)).toBeVisible()
+    await userEvent.click(zone.getByRole('button', { name: 'Toutes les sources' }))
+    await userEvent.click(zone.getByRole('button', { name: /^Source 5/ }))
+    expect(await zone.findByText(/^Accès retiré/)).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+
+    const table = within(zone.getByRole('table'))
+    const amounts = () => table.getAllByRole('row').slice(1).map((row) => row.lastChild?.textContent)
+    const written = amounts()
+    expect(written).toHaveLength(50)
+    await userEvent.click(table.getByRole('button', { name: 'Trier par Montant' }))
+    // By value: as text, « 1 022,00 € » would come first.
+    expect(amounts().slice(0, 2)).toEqual(['47,00 €', '84,50 €'])
+    await userEvent.click(table.getByRole('button', { name: 'Trier par Montant' }))
+    await userEvent.click(zone.getByRole('button', { name: /^Tout afficher/ }))
+    // The dashes come last, in both directions.
+    expect(amounts().slice(-3)).toEqual(['—', '—', '—'])
+    await userEvent.click(table.getByRole('button', { name: 'Trier par Montant' }))
+    expect(amounts().slice(0, 50)).toEqual(written)
+
+    expect(container.querySelector('[src], [href], script, iframe, img')).toBeNull()
+    expect(spy).not.toHaveBeenCalled()
+  }, 30_000)
+
   it('la mesure donne une ligne par affichage et par passage', async () => {
     expect(longAnswer(20_000)).toHaveLength(20_000)
     expect(manyFormulas(500).match(/\$[^$]+\$/g)).toHaveLength(500)
