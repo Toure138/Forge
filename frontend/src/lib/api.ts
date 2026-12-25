@@ -2334,8 +2334,9 @@ export function streamConfiguredAgent(
 // --- Workflows (spec 018, in the active organization: `workflows:use`) -----------------------
 //
 // A workflow nobody shared with me, the run of anyone else, or one that does not exist, is 404
-// `not_found`. Reading, changing or sharing a workflow I only received is 403 `permission_denied`. A launch and an approval are refused by a JSON error thrown as `ApiError` before
-// the stream opens; after it, by an `error` event.
+// `not_found`. Reading, changing or sharing a workflow I only received is 403 `permission_denied`.
+// A launch and an approval are refused by a JSON error thrown as `ApiError` before the stream
+// opens; after it, by an `error` event.
 
 /** The name under which `listUsableModels` gives the models of a workflow (known price only). */
 export const WORKFLOW_AGENT = 'workflow'

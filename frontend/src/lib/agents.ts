@@ -2,7 +2,7 @@
  * Agents as named in the UI (spec 009). The name of a configured agent and of its owner are written
  * by users (untrusted): render them as React text only.
  */
-import type { ConfiguredAgentSummary } from './api'
+import type { ConfiguredAgentDetail, ConfiguredAgentSummary } from './api'
 
 /** Display only: what the server gets is always the name of the agent (`rag`, `analyst`). */
 const BUILTIN_LABELS: Readonly<Record<string, string>> = {
@@ -14,6 +14,20 @@ const BUILTIN_LABELS: Readonly<Record<string, string>> = {
 /** The French name of an agent of Forge; an unknown one is shown as it is. */
 export function builtinAgentLabel(name: string): string {
   return Object.hasOwn(BUILTIN_LABELS, name) ? BUILTIN_LABELS[name] : name
+}
+
+/** Who may use an agent, or launch a workflow, besides its owner. */
+export type Sharing = Pick<ConfiguredAgentDetail, 'shared_with_organization' | 'shares'>
+
+/** « Partagé avec 2 personnes »: for its owner only. */
+export function sharingLabel({ shared_with_organization, shares }: Sharing): string {
+  const people = `${shares.length} personne${shares.length > 1 ? 's' : ''}`
+  if (shared_with_organization) {
+    return shares.length === 0
+      ? "Partagé avec toute l'organisation"
+      : `Partagé avec toute l'organisation et ${people}`
+  }
+  return shares.length === 0 ? 'Privé' : `Partagé avec ${people}`
 }
 
 type Owned = Pick<ConfiguredAgentSummary, 'is_owner' | 'owner_name'>

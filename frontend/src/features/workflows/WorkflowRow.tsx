@@ -1,6 +1,11 @@
 import { useId } from 'react'
 import type { WaitingRun, WorkflowSummary } from '../../lib/api'
-import { stillWaiting, waitingLabel } from '../../lib/workflows'
+import {
+  ADMINISTRATORS_SEE,
+  SCOPE_SENTENCES,
+  stillWaiting,
+  waitingLabel,
+} from '../../lib/workflows'
 import { AgentRow } from '../agents/Catalogue'
 import { Deletion } from '../agents/Deletion'
 import { BUTTON, MAIN_BUTTON } from '../agents/styles'
@@ -98,9 +103,11 @@ export function WorkflowSheet({ workflow, onLaunch, onEdit, onAnswer, onDelete }
           Modifier
         </button>
       </div>
-      <p className="text-sm text-pretty text-muted">
-        Ce workflow est privé : vous seul pouvez le voir, le modifier et le lancer.
-      </p>
+      {workflow.scope !== null && (
+        <p className="text-sm text-pretty text-muted">
+          {SCOPE_SENTENCES[workflow.scope]} {ADMINISTRATORS_SEE}
+        </p>
+      )}
       <Deletion label="Supprimer le workflow" name={workflow.name} onDelete={onDelete}>
         {endOfWaits(waiting.length)}C'est définitif.
       </Deletion>

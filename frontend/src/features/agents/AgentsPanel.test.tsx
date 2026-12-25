@@ -449,6 +449,18 @@ describe('workflows (spec 018)', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it.each([
+    ['private', /^Ce workflow est privé\. /],
+    ['people', /^Ce workflow est partagé avec des personnes désignées\. /],
+    ['organization', /^Ce workflow est partagé avec toute l'organisation, sauf les Invités\. /],
+  ] as const)('la fiche dit la portée (%s) et ce que voient les administrateurs', async (scope, said) => {
+    show({ [WORKFLOWS]: json([{ ...WORKFLOW, scope }]) })
+    await screen.findByRole('complementary', { name: 'Fiche du workflow' })
+    const line = within(workflowSheet()).getByText(said)
+    expect(line).toHaveTextContent(/ Les administrateurs voient son nom, .*, jamais son contenu\.$/)
+    expect(workflowSheet()).not.toHaveTextContent(/vous seul/i)
+  })
+
   it('« Créer » propose un agent simple ou un workflow, au clavier (FR-1)', async () => {
     show()
     const create = await screen.findByRole('button', { name: 'Créer' })

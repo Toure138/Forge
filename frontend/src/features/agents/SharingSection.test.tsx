@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConfiguredAgentDetail } from '../../lib/api'
 import { type Handler, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
 import { CAROLE, DAVE, HOSTILE_NAME, JURIDIQUE_DETAIL } from '../../test/fixtures'
-import { SharingSection } from './SharingSection'
+import { AgentSharing } from './AgentSharing'
 
 const AGENT = `/api/configured-agents/${JURIDIQUE_DETAIL.id}`
 const SHARE = `POST ${AGENT}/shares`
@@ -20,7 +20,7 @@ function show(
   function Section() {
     const [shown, setShown] = useState(agent)
     return (
-      <SharingSection
+      <AgentSharing
         orgId="org-acme"
         agent={shown}
         onChange={(shared) => setShown((current) => ({ ...current, ...shared }))}
@@ -93,6 +93,19 @@ describe('SharingSection', () => {
     expect(within(people()).queryByText('Dave')).not.toBeInTheDocument()
     // The button is gone with the person: the focus is not lost.
     expect(address()).toHaveFocus()
+  })
+
+  it('ne dit pas que l’accès finit si toute l’organisation l’a encore', async () => {
+    show(
+      { [UNSHARE]: noContent() },
+      { ...JURIDIQUE_DETAIL, shared_with_organization: true, shares: [DAVE] },
+    )
+    await userEvent.click(screen.getByRole('button', { name: /^Retirer Dave/ }))
+    expect(
+      await screen.findByText(
+        "Dave n'est plus dans la liste. Le partage avec toute l'organisation ne change pas.",
+      ),
+    ).toBeInTheDocument()
   })
 
   it('même message, exactement, pour une personne inconnue et d’une autre organisation (AC-5)', async () => {
