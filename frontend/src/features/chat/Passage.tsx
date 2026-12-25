@@ -50,7 +50,8 @@ export function Passage({ orgId, opened, titleRef, canDownload, onBack, onClose 
             id={titleId}
             ref={titleRef}
             tabIndex={-1}
-            className="-mx-1 w-fit rounded-sm px-1 text-[0.8125rem] leading-snug text-muted outline-offset-0"
+            // On a phone, its focus brings the start of the passage on the screen too.
+            className="-mx-1 w-fit rounded-sm px-1 text-[0.8125rem] leading-snug text-muted outline-offset-0 max-split:scroll-mb-80"
           >
             {`Source ${opened.n}`}
           </p>

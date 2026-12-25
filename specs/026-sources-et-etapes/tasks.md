@@ -245,3 +245,9 @@ T005 passe après T004 si un seul agent travaille sur le serveur : `lib/api.ts` 
 - **T021** : test vu rouge, puis vert. En plus des fichiers prévus : `demo/Discussion.tsx`, et `useSourceViewer` exporté de `chat/useCitationViewer.ts`, pour que la page joue le serveur.
 - **À voir en T023** : « Petit à petit » montre les étapes en cours, puis repliées à la fin. La source 5 répond « Accès retiré ». Ni téléchargement ni « Ouvrir dans Drive » : ils feraient une requête.
 - **Tests** : 40 verts (`sources`, `keyboard`, `useCitationViewer`, `Demo`), types et lint verts.
+
+### T023 — Parcours dans un vrai navigateur, première partie (2026-12-25)
+
+- **Vu dans Chrome**, page de démonstration, à 360, 820 et 1 440 px, clair et sombre : liste, passage, retour, refus, tri, étapes. Aucun débordement, aucune requête hors de la page, aucune erreur dans la console. Le focus va au titre ouvert, à la ligne quittée, puis au bouton « Sources » après Échap. Écran passé de 820 à 360 px et retour, passage ouvert : rien n'est perdu.
+- **Corrigé** : sur téléphone, le passage s'ouvrait sous le bas de l'écran (`Passage.tsx`, marge de défilement du titre).
+- **Reste** : les étapes qui se replient sans saut de page, les cinq écrans avec un modèle factice, la mesure de la pire réponse de formules, et le `check.ps1` complet.
