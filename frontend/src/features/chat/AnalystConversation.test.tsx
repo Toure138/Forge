@@ -40,7 +40,16 @@ import {
   read,
   withoutDocuments,
 } from '../../test/analysis'
-import { FORMED, RAW, RAW_TYPED, expectClosedSources, expectFormed } from '../../test/answer'
+import {
+  CHARTED,
+  CHARTED_BLOCKS,
+  FORMED,
+  RAW,
+  RAW_TYPED,
+  expectChart,
+  expectClosedSources,
+  expectFormed,
+} from '../../test/answer'
 import { type Handler, apiError, callsTo, json, mockFetch, noContent, sse } from '../../test/fetch'
 import {
   GEMINI_MODEL,
@@ -278,6 +287,11 @@ describe('Analyste : progression et résultat', () => {
     expect(within(region).getByText(text)).toBeInTheDocument()
     expect(within(region).getByText('2 lus en entier')).toBeInTheDocument()
     expect(within(region).queryByRole('button', { name: 'Copier' })).toBeNull()
+  })
+
+  it('Voir en graphique (spec 027, AC-1)', async () => {
+    await analyze(analyzed({ ...RESULT, text: CHARTED, blocks: CHARTED_BLOCKS }))
+    await expectChart(await result())
   })
 
   it('Sources (5), liste fermée ; sans source, aucun bouton', async () => {

@@ -1,6 +1,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { mockFetch } from '../../../test/fetch'
 import { chartOf } from '../chartOf'
 import { OpenedSource } from '../openedSource'
 import { Chart } from './Chart'
@@ -213,5 +214,61 @@ describe('Chart', () => {
     expect(show(same, both, { kind: 'indicators' }).figure).toHaveAccessibleDescription(
       'Indicateurs. 2 valeurs, de 4 € (Sud) à 5 € (Nord).',
     )
+  })
+  const VIEWS: [string, Wanted, Shown][] = [
+    ['barres', { charts: [{ views: ['bars'], columns: [1] }] }, {}],
+    ['courbe', { charts: [{ views: ['curve'], columns: [1] }], days: ['2025-01-01', '2025-03-01'] }, {}],
+    ['indicateurs', { charts: [{ views: ['indicators'], columns: [1] }] }, { kind: 'indicators' }],
+  ]
+
+  it.each(VIEWS)('contenus piégés : du texte, aucune requête (%s)', (_view, wanted, shown) => {
+    const spy = mockFetch({})
+    /** Written in the table, then what the chart says of it. */
+    const traps: [string, string][] = [
+      ['<img src=x onerror=alert()>', '<img src=x onerror=alert()>'],
+      ['<script>alert()</script>', '<script>alert()</script>'],
+      ['![x](https://evil.test/pixel.png)', '![x](https://evil.test/pixel.png)'],
+      // Its address stays in the table, where it asks before it opens.
+      ['[clic](https://evil.test)', 'clic'],
+      ['https://evil.test/a', 'https://evil.test/a'],
+      ['=HYPERLINK("https://evil.test")', '=HYPERLINK("https://evil.test")'],
+      ['$\\href{https://evil.test}{x}$', '$\\href{https://evil.test}{x}$'],
+      ['gnp.\u202Eexe', 'gnp.U+202Eexe'],
+      ['a\u200Bb', 'aU+200Bb'],
+    ]
+    for (const [written, said] of traps) {
+      // As a header, a name and a unit.
+      const text = lines(`| ${written} | ${written} |`, '|---|---|', `| ${written} | 5 ${written} [1] |`, '| Sud | 7 € |')
+      const { container, figure } = show(text, wanted, shown)
+      expect(figure).toHaveAccessibleName(`${said} par ${said}`)
+      expect(figure).toHaveTextContent(`5 ${said}`)
+      const alone = within(figure).getAllByText(said).filter((one) => one.closest('figcaption') === null)
+      expect(alone.length, written).toBeGreaterThan(0)
+      expect(container.querySelector('a, img, script, iframe, object, embed, form, image, style'), written).toBeNull()
+      expect(container.textContent).not.toMatch(/[\u202E\u200B]/)
+      for (const button of screen.getAllByRole('button')) expect(button).toHaveAccessibleName('Ouvrir la source 1')
+      // Nothing of it in an attribute, where it could be an address.
+      const values = [...container.querySelectorAll('*')].flatMap((el) => [...el.attributes].map(({ value }) => value))
+      expect(values.filter((value) => /evil|alert|HYPERLINK/.test(value)), written).toEqual([])
+      cleanup()
+    }
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it.each(VIEWS)('noms longs et noms en arabe (%s)', (_view, wanted, shown) => {
+    const long = 'Contrat'.repeat(28)
+    const { figure } = show(
+      lines('| العقد | Loyer |', '|---|---|', '| عقد الشمال | 5 € [1] |', `| ${long} | 7 € |`),
+      wanted,
+      shown,
+    )
+    const listed = (name: string) =>
+      within(figure).getAllByText(name).filter((one) => one.className.includes('line-clamp-2'))
+    // Each in its direction, whatever is around; cut on the screen only.
+    expect(listed('عقد الشمال').map((one) => one.dir)).toEqual(['rtl'])
+    expect(listed(long).map((one) => one.dir)).toEqual(['ltr'])
+    expect(listed(long)[0]).toHaveClass('wrap-anywhere')
+    const title = within(figure).getByText('العقد')
+    expect(title.tagName).toBe('BDI')
   })
 })

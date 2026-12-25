@@ -294,7 +294,7 @@ describe('TableBlock', () => {
 
     const graph = screen.getByRole('button', { name: 'Voir en graphique, tableau 1' })
     await user.click(graph)
-    expect(screen.getByRole('figure', { name: 'Loyer par Bail' })).toBeVisible()
+    expect(await screen.findByRole('figure', { name: 'Loyer par Bail' })).toBeVisible()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
     expect(names()).toEqual(['Sud950 €', 'Est1 000 €', '=Nord1 200 €'])
     // The same button goes back: the focus has not moved.
@@ -365,7 +365,7 @@ describe('TableBlock', () => {
     const sentences = () => [...container.querySelectorAll('p')].map((p) => p.textContent)
     expect(sentences()).toContain(said)
     await userEvent.click(screen.getByRole('button', { name: /^Voir en graphique/ }))
-    expect(screen.getByRole('figure')).toHaveAccessibleName('Montant par Bail')
+    expect(await screen.findByRole('figure')).toHaveAccessibleName('Montant par Bail')
     expect(sentences()).toContain(said)
     expect(container).not.toHaveTextContent(/77|88|61|39/)
     unmount()
@@ -374,5 +374,32 @@ describe('TableBlock', () => {
     const alone = show(blockFor(tableOf(text), { notFound: [2] }))
     expect(alone.container).toHaveTextContent('Graphique non proposé pour « Écart » : un chiffre')
     expect(screen.queryByRole('button', { name: /^Voir/ })).not.toBeInTheDocument()
+  })
+  it('chargement en échec : la phrase et le tableau, puis un nouvel essai', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    // Another copy of the answer, whose drawings cannot be reached.
+    vi.resetModules()
+    vi.doMock('./charts/Chart', () => {
+      throw new Error('offline')
+    })
+    try {
+      const { Answer: Offline } = await import('./Answer')
+      render(<Offline text={LEASES} blocks={[BARS]} citationNumbers={[1, 2]} onCite={() => {}} />)
+      const graph = screen.getByRole('button', { name: /^Voir en graphique/ })
+      await userEvent.click(graph)
+      expect(await screen.findByRole('alert')).toHaveTextContent("Cet affichage n'est pas disponible.")
+      expect(rowsOf(1)).toHaveLength(3)
+      expect(graph).toHaveFocus()
+      expect(graph).toHaveAccessibleName('Voir en graphique, tableau 1')
+
+      vi.doUnmock('./charts/Chart')
+      await userEvent.click(graph)
+      expect(await screen.findByRole('figure', { name: 'Loyer par Bail' })).toBeVisible()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(JSON.stringify(logged.mock.calls)).not.toMatch(/Nord|1 200/)
+    } finally {
+      vi.doUnmock('./charts/Chart')
+      vi.resetModules()
+    }
   })
 })

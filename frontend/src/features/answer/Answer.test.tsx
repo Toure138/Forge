@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AnswerBlock } from '../../lib/api'
@@ -370,7 +370,7 @@ describe('Answer', () => {
     const broken = screen.queryByRole('button', { name: 'Voir en graphique, tableau 2' })
     if (broken !== null) await userEvent.click(broken)
     // Its sentence and its table, then the two others.
-    expect(screen.getAllByText(sentence)).toHaveLength(1)
+    expect(await screen.findAllByText(sentence)).toHaveLength(1)
     const middleTable = screen.getByRole('region', { name: 'Tableau 2' })
     expect(within(middleTable).getAllByRole('row').length).toBeGreaterThan(2)
     expect(screen.getByText(sentence).compareDocumentPosition(middleTable)).toBe(
@@ -378,6 +378,7 @@ describe('Answer', () => {
     )
     for (const [i, n] of [1, 3].entries()) {
       await userEvent.click(screen.getByRole('button', { name: `Voir en graphique, tableau ${n}` }))
+      await waitFor(() => expect(screen.getAllByRole('figure')).toHaveLength(i + 1))
       expect(screen.getAllByRole('figure')[i]).toHaveAccessibleName(`Loyer par ${'AC'[i]}`)
     }
     expect(container).toHaveTextContent('Fin.')

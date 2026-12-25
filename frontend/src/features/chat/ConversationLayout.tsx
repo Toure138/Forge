@@ -255,6 +255,7 @@ function DocumentAnswer({
     <div>
       <Answer
         text={final.text}
+        blocks={final.blocks}
         citationNumbers={numbers}
         openNumber={viewer.opened?.n}
         // T085: the citation takes the focus; closing it gives the focus back to this marker.

@@ -1,5 +1,5 @@
 import type { AlignType } from 'mdast'
-import { type ReactNode, use, useLayoutEffect, useMemo, useState } from 'react'
+import { type ReactNode, Suspense, lazy, use, useLayoutEffect, useMemo, useState } from 'react'
 import { BUTTON } from '../agents/styles'
 import { CopyButton } from '../chat/CopyButton'
 import { saveBlob } from '../chat/useCitationViewer'
@@ -10,7 +10,6 @@ import { BlockBoundary } from './BlockBoundary'
 import { QuotedNames } from './QuotedNames'
 import { ShowAllButton } from './ShowAllButton'
 import { type ChartKind, chartOf, chartsOf } from './chartOf'
-import { Chart } from './charts/Chart'
 import { directionOf } from './direction'
 import { InProgress } from './inProgress'
 import { Line } from './inlines'
@@ -47,6 +46,10 @@ const KINDS: readonly { kind: ChartKind; label: string }[] = [
   { kind: 'indicators', label: 'Voir en indicateurs' },
 ]
 
+/** The drawings, loaded when a table is first seen otherwise: most answers have none. */
+const chartOnDemand = () =>
+  lazy(() => import('./charts/Chart').then(({ Chart }) => ({ default: Chart })))
+
 /** Ascending, descending, then the order of the answer again. */
 function nextSort(sort: Sort | null, column: number): Sort | null {
   if (sort?.column !== column) return { column, direction: 'ascending' }
@@ -64,6 +67,7 @@ export function TableBlock({ table }: { table: Table }) {
   /** The table first, always (D2). */
   const [view, setView] = useState<ChartKind | 'table'>('table')
   const [hasFailed, setHasFailed] = useState(false)
+  const [Chart, setChart] = useState(chartOnDemand)
   const inProgress = use(InProgress)
   const given = use(AnswerBlocks).find(({ line }) => line === table.line)
   const read = useMemo(() => (given === undefined ? undefined : chartOf(table, given)), [table, given])
@@ -138,11 +142,15 @@ export function TableBlock({ table }: { table: Table }) {
               onFailed={() => {
                 setView('table')
                 setHasFailed(true)
+                // It would keep its failure for ever: the next one tries to load again.
+                setChart(chartOnDemand())
               }}
             />
           }
         >
-          <Chart key={view} drawing={drawing} kind={view} order={order} />
+          <Suspense fallback={<p className="px-3 py-4 text-muted">Chargement…</p>}>
+            <Chart key={view} drawing={drawing} kind={view} order={order} />
+          </Suspense>
         </BlockBoundary>
       ) : (
         <>

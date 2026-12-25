@@ -111,7 +111,7 @@
   - **Tests** — `answer/TableBlock.test.tsx` « tri, vue, copie, export, retour » ; « copie identique, avec et sans bloc » ; « colonne refusée : la phrase, sans détail » ; `answer/Answer.test.tsx` « un bloc refusé entre deux blocs valides » (dessin en échec compris).
   - **Fichiers** — `answer/Answer.tsx`, `answer/TableBlock.tsx`.
   - **Dépend de T018. FR-2, FR-7, FR-18, FR-19, FR-21. AC-2, AC-4, AC-12, AC-14.**
-- [ ] **T020** `frontend` — Les cinq écrans.
+- [x] **T020** `frontend` — Les cinq écrans.
   - **Tests** — « Voir en graphique » dans `chat/ChatPanel.test.tsx` (assistant : aucun), `chat/ConfiguredConversation.test.tsx`, `chat/AnalystConversation.test.tsx`, `workflows/WorkflowResult.test.tsx`, `workflows/ApprovalStep.test.tsx` ; `chat/ConversationLayout.test.tsx` « aucune vue pendant l'arrivée, après un arrêt ou une coupure » ; `chat/Sources.test.tsx` « accès retiré, depuis un graphique ».
   - **Fichiers** — `chat/ConversationLayout.tsx`, `chat/AnalysisResult.tsx`, `workflows/WorkflowResult.tsx`, `workflows/ApprovalStep.tsx`. Dans la Discussion, `DocumentAnswer` reste **un seul composant** pour le brouillon (sans blocs) et la réponse vérifiée (avec ses blocs) : sinon le texte saute à la fin (026, T023).
   - **Dépend de T019. FR-4, FR-8, FR-20. AC-1, AC-5, AC-13.**
@@ -123,11 +123,11 @@
   - **Test** — `answer/keyboard.test.tsx` « demander un tableau, changer de vue, choisir, ouvrir une source, revenir ».
   - **Fichiers** — ce test ; corrections dans `TableBlock.tsx`, `Chart.tsx` ou `ConversationFrame.tsx`.
   - **Dépend de T021. FR-14, FR-23, FR-24. AC-15.**
-- [ ] **T023** `frontend` — Contenus piégés.
+- [x] **T023** `frontend` — Contenus piégés.
   - **Test** — `answer/charts/Chart.test.tsx` « contenus piégés : du texte, aucune requête » (nom, unité et en-tête ; chaque vue ; noms longs et noms en arabe).
   - **Fichiers** — ce test ; corrections dans `answer/charts/`.
   - **Dépend de T022. FR-24, FR-26. AC-16.**
-- [ ] **T024** `frontend` — Charger les dessins à la demande.
+- [x] **T024** `frontend` — Charger les dessins à la demande.
   - **Tests** — `demo/build.test.ts` « dessins hors du premier fichier » ; `answer/TableBlock.test.tsx` « chargement en échec : la phrase et le tableau ».
   - **Fichiers** — `answer/TableBlock.tsx`.
   - **Dépend de T023. FR-21, exigence « Performance ». AC-14.**
@@ -205,3 +205,12 @@
 - **Couleurs** : contrastes d'au moins 3:1 calculés sur les deux fonds. Rien vu dans un navigateur : T027.
 - **T024** : `TableBlock.tsx` importe encore `charts/Chart` directement. Un dessin en échec ramène au tableau, avec la phrase.
 - **Test de durée fragile** : « textes hostiles » de `readAnswer.test.ts` (8 s au plus) a échoué deux fois sur ce PC chargé (8,1 et 9,1 s). Mesuré côte à côte, l'ancien lecteur prend le même temps.
+
+### T020, T024 et T023 — Écrans, chargement à la demande, contenus piégés (2026-12-25)
+
+- **Tests** : 178 verts dans les sept fichiers de T020, relancés après T024 ; 43 pour T024 (`build`, `TableBlock`, `Answer`) ; 19 dans `charts/`. Types et lint verts.
+- **T020** : `DocumentAnswer` reste un seul composant ; le tableau vérifié est le même élément que celui du brouillon. « Accès retiré, depuis un graphique » est vert dès son premier lancement, car il passe par `Answer`, déjà fait en T019.
+- **Données communes** : `CHARTED`, `CHARTED_BLOCKS` et `expectChart` dans `test/answer.ts`.
+- **T024** : « Chargement… » pendant l'attente. Après un échec, le bouton essaie de nouveau de charger.
+- **Poids** : 38 892 octets pour `Answer.tsx`, sous la borne de 40 000. Avec les dessins dans le premier fichier, il était de 41 018.
+- **T023** : aucune correction nécessaire. Tests verts dès leur premier lancement, puis vus rouges (6 échecs) : caractères cachés laissés tels quels dans `chartOf.ts`, sens de lecture retiré de `charts/parts.tsx`. Fichiers rétablis, mêmes empreintes (`0fa8f58ef1d3d8a5`, `b5e3edd5b813d56d`).
