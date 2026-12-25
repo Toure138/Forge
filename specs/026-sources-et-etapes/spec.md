@@ -1,7 +1,7 @@
 ---
 id: "026"
 title: Sources plus riches et état des étapes
-status: in-progress    # draft → planned → ready → in-progress → review → done
+status: done    # draft → planned → ready → in-progress → review → done
 created: 2026-12-25
 owner: utilisateur
 ---

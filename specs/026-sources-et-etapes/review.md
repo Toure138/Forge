@@ -1,10 +1,10 @@
 # Revue : spec 026 — Sources plus riches et état des étapes
 
-Date : 2026-12-25 · Code relu : `origin/main` (`b46f02f`) → `ac320ae` · **Verdict : APPROUVÉ SOUS RÉSERVE DU CHECK**
+Date : 2026-12-25 · Code relu : `origin/main` (`b46f02f`) → `ac320ae` · **Verdict : APPROUVÉ**
 
 Les 18 critères sont couverts et aucune fuite n'a été trouvée. Trois passages : quatre problèmes sur `78c5320`, un cinquième sur `9803a3d`, tous réglés dans `ac320ae`. Il reste un point mineur, qui n'empêche pas la fusion (problème 6).
 
-**`check.ps1`** : **en attente**. Un passage complet et vert sur le code final est la seule condition restante. Le passage sur `78c5320` était **rouge**. Serveur : 5 441 réussis, 55 ignorés, 2 échecs. Interface : 1 586 réussis, lint et types verts. Avis sur les deux échecs : problème 1.
+**`check.ps1`** : **vert**, complet, sur le code final (ajouté à la clôture ; détail au Journal de `tasks.md`, T023). Serveur : 5 443 réussis, 55 ignorés. Interface : 1 589 réussis. Le passage précédent, sur `78c5320`, était **rouge**. Serveur : 5 441 réussis, 55 ignorés, 2 échecs. Interface : 1 586 réussis, lint et types verts. Avis sur les deux échecs : problème 1.
 
 ## Relecture de T028 (`9803a3d` → `ac320ae`)
 
@@ -175,7 +175,7 @@ T025 à T027 sont faites. Ajoutée ensuite :
 
 - **T028** `frontend` — Le coût d'une définition de formule (problème 5) : faite.
 
-Reste T023 : `check.ps1` complet et vert sur le code final.
+T023 est faite : `check.ps1` complet et vert sur le code final.
 
 ## Recommandations
 
