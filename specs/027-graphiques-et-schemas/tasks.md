@@ -143,7 +143,7 @@
 - [x] **T026** `[P]` `docs` — Les règles changées.
   - **Fichiers** — `docs/architecture.md`, `docs/conventions.md` (« en image »), `docs/backend/regles.md`, `docs/frontend/securite.md`, `structure.md`, `regles.md` ; une ligne dans la spec 025 pour ce que la 027 change. Écrire la limite « échelle écrite loin du nombre ». Le neuvième amendement de l'ADR-0002 est déjà ajouté.
   - **Dépend de T024.**
-- [ ] **T027** `docs` — Clôture, par l'agent principal.
+- [x] **T027** `docs` — Clôture, par l'agent principal.
   - **Parcours navigateur** — 360, 820 et 1 440 px, thèmes clair et sombre : contrastes, noms longs, arabe, quatre séries, courbe sur dix ans, bouton à 360 px. Regarder aussi la version construite (`pnpm build`), pour les couleurs.
   - **Vérification** — mise à jour avec `main`, puis `.\scripts\check.ps1` complet et vert, une seule fois. Résultat et écarts au Journal.
   - **Dépend de T025, T026.**
@@ -269,3 +269,10 @@
 
 - **Vu dans Chrome**, version construite (`pnpm build`) : les couleurs des graphiques sont bonnes dans les deux thèmes.
 - **Reste** : la vérification complète.
+
+### T027 — Vérification complète (2026-12-26)
+
+- **Branche à jour avec `main`** (`ab9388f`, la 026). `check.ps1` complet lancé une fois, sur `d3ded81` : ruff, mypy (194 fichiers), base, rôles, base d'évaluation, **pytest vert** en trois parties (1 004, 3 586 et 1 290 tests, 55 sautés), lint et types verts.
+- **Un échec, dans l'interface** : « textes hostiles » de `readAnswer.test.ts`. Mesuré seul, un paragraphe de 12 000 lignes courtes prend 2,5 à 8 s : avec les quatre extensions GFM réunies, micromark lit 6 000 lignes en 0,4 s et 12 000 en 6,5 s (`resolveAllText`). Le lecteur de la 025 avait le même défaut. Il échouait aussi avec le PC au repos, la suite entière tournant.
+- **Correctif** (`79f1394`, `hostile.ts`) : au-delà de 3 000 lignes dans un même paragraphe, la réponse s'affiche en texte brut, sans être lue, comme pour les autres bornes. Deux motifs ajoutés au test (`a\n`, `xx a\n`) et un texte refusé. Vu rouge sans la borne, fichier rétabli (`25bdafd86a3437ef`).
+- **Après le correctif**, seule l'interface a changé : lint, types et **les 82 fichiers de tests de l'interface relancés, verts** (1 678 tests). Le serveur n'a pas été relancé : aucun de ses fichiers n'a changé depuis `d3ded81`.
