@@ -5,6 +5,7 @@ end. The approvals: `test_workflow_approval.py`; the text taken up: `test_workfl
 import asyncio
 import json
 import logging
+import uuid
 from datetime import timedelta
 from typing import Any
 
@@ -15,6 +16,7 @@ from langgraph.pregel import Pregel
 
 from app.agents.blocks import limits
 from app.agents.workflow import prompts
+from app.core.seal import SealKey, check
 from app.ingestion.embedder import EmbeddingUnavailable
 from app.schemas.workflows import WorkflowFinal, WorkflowRunStarted
 from app.services import document_access
@@ -25,6 +27,7 @@ from tests.api.spending import COST, USAGE
 from tests.api.test_analyst_runs import Blocked
 from tests.api.test_workflows import body
 from tests.api.workflow import RUNS, WORKFLOWS, Office, careful, dollars, entry, usage
+from tests.conftest import drive_test_settings
 from tests.factories import SeededFile, World
 from tests.fakes.drive import FakeDrive
 from tests.fakes.embedder import FakeEmbedder
@@ -383,3 +386,23 @@ def test_nothing_read_names_the_reading_and_its_limit(
     assert len(models.received) == 4
     (logged,) = office.journal()
     assert (logged["failed_step"], logged["limits"]) == (1, "volume")
+
+
+def test_final_is_sealed(kb_world: World) -> None:
+    """Spec 022 (T005, plan P1; FR-12, H1, AC-7): the result sent to the page carries Forge's seal,
+    for this run, this person and this organization, and the page can send it back as received.
+    Without the installation's key, the result is not sealed (sending is then unavailable)."""
+    world, office = kb_world, Office(kb_world)
+    workflow = office.workflow(NEWS)
+    events = events_of(office.launch(office.client(careful()), workflow))
+    final = WorkflowFinal.model_validate(data_of(events, "final"))
+    run_id = uuid.UUID(data_of(events, "metadata")["run_id"])
+    key = SealKey.from_settings(drive_test_settings())
+    assert key is not None and final.seal is not None
+    ids = {"run_id": run_id, "user_id": office.person.id, "organization_id": world.acme}
+    assert check(final, key=key, **ids)
+    assert not check(final, key=key, **(ids | {"user_id": world.carole.id}))
+    assert not check(final.model_copy(update={"text": final.text + " "}), key=key, **ids)
+
+    unsealed = office.client(careful(), settings={"drive_token_encryption_key": None})
+    assert data_of(events_of(office.launch(unsealed, workflow)), "final")["seal"] is None

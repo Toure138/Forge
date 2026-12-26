@@ -75,6 +75,7 @@ from app.api.events import (
 from app.core.authz import OrgContext
 from app.core.errors import ApiError
 from app.core.llm import ModelEntry, ProviderErrorCategory
+from app.core.seal import SealKey, seal
 from app.db.context import RequestDb, organization_transaction
 from app.schemas.answer_blocks import AnswerBlock
 from app.schemas.search import CitedSource
@@ -464,7 +465,23 @@ class _Stream:
             failed_step=outcome.failed_step,
             cost_usd=self._spent / MICROS_PER_DOLLAR,
         )
-        return sse("final", final.model_dump(mode="json"))
+        return sse("final", self._sealed(final).model_dump(mode="json"))
+
+    def _sealed(self, final: WorkflowFinal) -> WorkflowFinal:
+        """The result with Forge's seal, put last (spec 022, plan P1): for this run, this person
+        and this organization. Without the installation's key, it is sent without one."""
+        segment = self.segment
+        key = SealKey.from_settings(segment.state.settings)
+        if key is None:
+            return final
+        stamp = seal(
+            final,
+            key=key,
+            run_id=segment.run.id,
+            user_id=segment.ctx.principal.user_id,
+            organization_id=segment.ctx.organization_id,
+        )
+        return final.model_copy(update={"seal": stamp})
 
     async def _named(self, readings: Sequence[DocumentRead]) -> list[WorkflowReading]:
         """The names are read now: a document out of reach since then is not listed."""
