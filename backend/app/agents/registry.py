@@ -31,6 +31,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from app.agents.analyst import graph as analyst
 from app.agents.assistant import graph as assistant
 from app.agents.blocks.limits import OUTPUT_TOKENS
+from app.agents.proposal import agent as proposal
 from app.agents.rag import graph as rag
 from app.agents.workflow import graph as workflow
 from app.core.llm.catalog import Capability, ModelEntry
@@ -63,8 +64,9 @@ class AgentSpec:
     # Spec 012: a run only prepares a plan, that the person then approves (`api/analysis_runs.py`):
     # there is no full answer to give at once (`invoke`).
     requires_approval: bool = False
-    # Spec 018: whether people talk to it. The graph of the workflows is run by its own routes: it
-    # is not shown, and a message to it answers like one to an unknown agent.
+    # Specs 018 and 021: whether people talk to it. The graph of the workflows and the proposals are
+    # run by their own routes: they are not shown, and a message to them answers like one to an
+    # unknown agent.
     listed: bool = True
 
     def capped(self, entry: ModelEntry) -> ModelEntry:
@@ -110,6 +112,19 @@ AGENTS: dict[str, AgentSpec] = {
         workflow.build,
         workflow.REQUIRED_CAPABILITIES,
         uses_knowledge_bases=True,
+        persistence="messages",
+        max_output_tokens=OUTPUT_TOKENS,
+        requires_known_price=True,
+        retries=0,
+        listed=False,
+    ),
+    # Spec 021: not a graph; its route runs it (`proposal.ProposalAgent`).
+    proposal.NAME: AgentSpec(
+        proposal.NAME,
+        proposal.DESCRIPTION,
+        proposal.build,
+        proposal.REQUIRED_CAPABILITIES,
+        uses_knowledge_bases=False,
         persistence="messages",
         max_output_tokens=OUTPUT_TOKENS,
         requires_known_price=True,

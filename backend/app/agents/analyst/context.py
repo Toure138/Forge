@@ -17,13 +17,6 @@ from app.services.document_access import DocumentAccess
 from app.services.search import Passage
 
 
-class PreparationFailed(Exception):
-    """C1: the model proposed nothing that can be used, twice. No plan."""
-
-    def __init__(self) -> None:
-        super().__init__("the model gave no usable answer while preparing")
-
-
 def _ignore(document_id: UUID, reading: DocumentReading, limits: Sequence[AnalysisLimit]) -> None:
     return None
 

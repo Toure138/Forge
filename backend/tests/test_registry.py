@@ -77,7 +77,7 @@ def test_every_agent_receives_a_metered_model(name: str, monkeypatch: pytest.Mon
     (model,) = given
     assert isinstance(model, MeteredModel)
     assert model._account is account
-    assert model._retries == (0 if name in ("analyst", "workflow") else 2)
+    assert model._retries == (0 if name in ("analyst", "workflow", "workflow-proposal") else 2)
     assert model.max_output_tokens == 16_000
 
 
@@ -200,7 +200,8 @@ def test_unlisted_agent_is_unknown_to_its_callers(world: World, call: str) -> No
     assert (spec.listed, spec.requires_known_price, spec.retries) == (False, True, 0)
     assert spec.required_capabilities == frozenset()
     assert spec.max_output_tokens == OUTPUT_TOKENS
-    assert [name for name, known in AGENTS.items() if not known.listed] == ["workflow"]
+    hidden = [name for name, known in AGENTS.items() if not known.listed]
+    assert hidden == ["workflow", "workflow-proposal"]
     assert AgentRegistry(FakeModels()).get("workflow", GEMINI, FakeAccount()).checkpointer is None
 
     carole = world.client_as(world.carole, world.acme)

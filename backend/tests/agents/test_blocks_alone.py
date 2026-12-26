@@ -425,7 +425,7 @@ def test_only_the_meter_calls_a_model() -> None:
     """AC-21: `agents/blocks/` and the agents made of them reach a model by `Meter.call` only."""
     sources = {
         path.relative_to(APP).as_posix(): path.read_text(encoding="utf-8")
-        for package in ("blocks", "analyst", "workflow")
+        for package in ("blocks", "analyst", "workflow", "proposal")
         for path in (APP / "agents" / package).rglob("*.py")
     }
     assert {f"agents/blocks/{name}.py" for name in ("limits", "search", "read", "write")} <= set(

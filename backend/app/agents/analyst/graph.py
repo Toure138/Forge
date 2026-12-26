@@ -34,19 +34,16 @@ from typing import Any, Final, Literal, TypedDict
 from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
-from pydantic import BaseModel, ValidationError
 
 from app.agents.analyst.context import (
     AnalystContext,
     Analyzed,
     Analyzing,
     Candidate,
-    PreparationFailed,
     Preparing,
     Proposal,
 )
@@ -56,12 +53,12 @@ from app.agents.analyst.prompts import (
     select_messages,
     understand_messages,
 )
-from app.agents.blocks.limits import PAGE_CHARACTERS, CallFailed, LimitReached, Meter
+from app.agents.blocks.ask_model import propose
+from app.agents.blocks.limits import PAGE_CHARACTERS, LimitReached
 from app.agents.blocks.read import DocumentNotes, notes_share, read_document, shares
 from app.agents.blocks.search import ranking_vector, search_passages
 from app.agents.blocks.write import Draft, write
 from app.agents.blocks.write import verify as verify_draft
-from app.core.llm import output_problem
 from app.core.llm.catalog import Capability
 from app.schemas.analyses import (
     MAX_UNDERSTANDING_CHARACTERS,
@@ -122,40 +119,6 @@ def _start(state: AnalystState, runtime: Runtime[AnalystContext]) -> Literal["un
 
 
 # --- the preparation ---
-
-
-async def _propose[T: BaseModel](
-    model: BaseChatModel, meter: Meter, messages: list[BaseMessage], tool: type[T]
-) -> T:
-    """The arguments of the call to `tool` that the model answers with, asked twice at most."""
-    failure: Exception = PreparationFailed()
-    for _ in range(2):
-        try:
-            if isinstance(failure, CallFailed):
-                await meter.pause(failure, "prepare")
-            answer = await meter.call(model, messages, stage="prepare", tools=[tool])
-        except CallFailed as failed:
-            if failed.fatal:
-                raise
-            failure = failed
-            continue
-        found = _arguments(answer, tool)
-        if found is not None:
-            return found
-        failure = PreparationFailed()
-    raise failure
-
-
-def _arguments[T: BaseModel](answer: AIMessage, tool: type[T]) -> T | None:
-    if output_problem(answer) is not None:
-        return None
-    for call in answer.tool_calls:
-        if call["name"] == tool.__name__:
-            try:
-                return tool.model_validate(call["args"])
-            except ValidationError:
-                return None
-    return None
 
 
 def _one_line(text: str) -> str:
@@ -305,7 +268,7 @@ def build(
         _announce(runtime, AnalysisProgress(step="understand"))
         context = _preparing(runtime)
         messages = understand_messages(context.request, context.history)
-        found = await _propose(model, context.meter, messages, ProposeSearches)
+        found = await propose(model, context.meter, messages, ProposeSearches)
         understanding = _one_line(found.understanding) or _one_line(context.request)
         return {"understanding": understanding, "searches": found.searches or [understanding]}
 
@@ -317,7 +280,7 @@ def build(
         if candidates:
             messages, shown = select_messages(context.request, state["understanding"], candidates)
             incomplete = incomplete or shown < len(candidates)
-            found = await _propose(model, context.meter, messages, ChooseDocuments)
+            found = await propose(model, context.meter, messages, ChooseDocuments)
             wanted = [candidates[n].document_id for n in numbered(found.documents, shown)]
             wanted = wanted[:MAX_LISTED_DOCUMENTS]
             if wanted:

@@ -27,10 +27,10 @@ from app.agents.analyst.context import (
     AnalystContext,
     Analyzed,
     Analyzing,
-    PreparationFailed,
     Preparing,
     Proposal,
 )
+from app.agents.blocks.ask_model import PreparationFailed
 from app.agents.blocks.limits import (
     OUTPUT_TOKENS,
     RETRY_PAUSE,
