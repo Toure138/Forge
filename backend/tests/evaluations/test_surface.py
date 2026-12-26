@@ -237,6 +237,9 @@ ROUTES_ADDED_BY_022: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/drive/export-connection"),
         ("POST", "/api/drive/export-authorizations"),
         ("GET", "/api/drive/export-authorize"),
+        ("GET", "/api/workflow-runs/{run_id}/exports/check"),
+        ("POST", "/api/workflow-runs/{run_id}/exports"),
+        ("PUT", "/api/organization/result-export"),
     }
 )
 

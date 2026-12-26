@@ -5,6 +5,8 @@ POST /organizations  -> create one; the user becomes its sole Owner (`organizati
 GET  /organization   -> the active organization, role and permissions (`organization:read`)
 PATCH /organization  -> rename it (`organization:rename`)
 POST /organization/leave -> the user leaves it, unless last Owner (`organization:leave`)
+PUT  /organization/result-export -> allow or stop the sending of results to Google (spec 022,
+                                    `results:manage_export`)
 
 Routes under `/organization` act in the organization named by `X-Organization-Id`, once
 `authz.require(...)` has proven the user's membership.
@@ -24,6 +26,7 @@ from app.schemas.organizations import (
     OrganizationRename,
     OrganizationSummary,
 )
+from app.schemas.result_exports import ResultExportSetting
 from app.services import memberships, organizations
 
 router = APIRouter(tags=["organizations"])
@@ -92,6 +95,21 @@ async def rename_organization(
 ) -> ActiveOrganization:
     await organizations.rename(db, name=body.name, now=clock.now())
     return active_organization(ctx, name=body.name)
+
+
+@router.put(
+    "/organization/result-export",
+    name="set_result_export",
+    response_model=ActiveOrganization,
+)
+async def set_result_export(
+    body: ResultExportSetting,
+    ctx: Annotated[OrgContext, require("results:manage_export")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> ActiveOrganization:
+    await organizations.set_result_export(db, enabled=body.enabled, now=clock.now())
+    return active_organization(ctx).model_copy(update={"result_export_enabled": body.enabled})
 
 
 @router.post(

@@ -581,6 +581,34 @@ def test_drive_routes_declare_expected_permissions() -> None:
     assert with_drive == set(DRIVE_MOUNT_ROUTES)
 
 
+# Spec 022 (plan P3, P6): the sending of a result to Google, and the organization's setting.
+RESULT_EXPORT_ROUTES: dict[str, tuple[str, str, set[str]]] = {
+    "check_result_export": (
+        "GET",
+        "/api/workflow-runs/{run_id}/exports/check",
+        {"results:export"},
+    ),
+    "export_result": ("POST", "/api/workflow-runs/{run_id}/exports", {"results:export"}),
+    "set_result_export": ("PUT", "/api/organization/result-export", {"results:manage_export"}),
+}
+
+
+def test_result_export_routes_declare_expected_permissions() -> None:
+    """Spec 022 (FR-14, FR-15): sending needs `results:export` only (not `workflows:use`), the
+    setting `results:manage_export`; no other route under `/exports` or `/result-export`."""
+    routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
+    found = {
+        name
+        for name, route in routes.items()
+        if name is not None and ("/exports" in route.path or "/result-export" in route.path)
+    }
+    assert found == set(RESULT_EXPORT_ROUTES)
+    for name, (method, path, permissions) in RESULT_EXPORT_ROUTES.items():
+        route = routes[name]
+        assert (set(route.methods), route.path) == ({method}, path), name
+        assert declared_permissions(route.dependant) == permissions, name
+
+
 def test_knowledge_base_routes_declare_expected_permissions() -> None:
     """AC-79 (FR-65; plan « Contrat API »): the 17 new routes of spec 004 exist, no other route
     under `/knowledge-bases` or `/conversations`, and each one declares exactly its permission,
@@ -676,6 +704,9 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         # spec 022: the person's own authorization to send a result to Google, never the catalog
         ("POST", "/api/drive/export-authorizations"),
         ("DELETE", "/api/drive/export-connection"),
+        # the sending of a result (its body: a sealed result, never a model), and the setting
+        ("POST", "/api/workflow-runs/{run_id}/exports"),
+        ("PUT", "/api/organization/result-export"),
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")

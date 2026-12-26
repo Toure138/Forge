@@ -66,6 +66,8 @@ ACCESS_TOKEN_LIFETIME = timedelta(seconds=3599)
 # Scopes as Google lists them in a token answer (short names expanded, U2).
 DRIVE_READONLY = "https://www.googleapis.com/auth/drive.readonly"
 DRIVE_FULL = "https://www.googleapis.com/auth/drive"
+# Spec 022: only the files the application creates (the authorization to send a result).
+DRIVE_FILE = "https://www.googleapis.com/auth/drive.file"
 USERINFO_EMAIL = "https://www.googleapis.com/auth/userinfo.email"
 USERINFO_PROFILE = "https://www.googleapis.com/auth/userinfo.profile"
 SCOPE_ALIASES = {"email": USERINFO_EMAIL, "profile": USERINFO_PROFILE}

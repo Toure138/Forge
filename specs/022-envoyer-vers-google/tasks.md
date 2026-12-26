@@ -1,6 +1,6 @@
 # Tâches : spec 022 — Envoyer le résultat d'un workflow vers Google Docs ou Sheets
 
-**État** : T001 à T003 faites. 24 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0018](../../docs/adr/0018-envoi-vers-google-fichiers-crees-par-forge.md)
+**État** : T001 à T014 faites. 24 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0018](../../docs/adr/0018-envoi-vers-google-fichiers-crees-par-forge.md)
 
 **Règles communes**
 
@@ -68,19 +68,19 @@
 
 ## Phase 4 — L'envoi
 
-- [ ] **T011** `backend` — Le client Google d'envoi.
-  - **Tests** — `tests/drive/test_export_client.py` (Doc : envoi multipart converti ; Sheet : création avec valeurs ; issues `created`, `refused`, `unreachable`, `uncertain` ; hôte hors liste refusé ; lien vérifié) ; `tests/fakes/test_fake_drive.py` (le faux Google enregistre les créations).
+- [x] **T011** `backend` — Le client Google d'envoi.
+  - **Tests** — `tests/services/test_export_client.py` (Doc : envoi multipart converti ; Sheet : création avec valeurs ; issues `created`, `refused`, `unreachable`, `uncertain` ; hôte hors liste refusé ; lien vérifié) ; `tests/fakes/test_fake_drive.py` (le faux Google enregistre les créations).
   - **Fichiers** — `app/drive/export.py`, `app/drive/transport.py`, `tests/fakes/drive.py`.
   - **FR-4, FR-23, FR-24. AC-3, AC-13.**
-- [ ] **T012** `backend` — Le service d'envoi : contrôles dans l'ordre du plan.
+- [x] **T012** `backend` — Le service d'envoi : contrôles dans l'ordre du plan.
   - **Tests** — `tests/services/test_result_exports.py` (chaque refus de P3, chacun sans appel à Google ; titres des sources lus en base).
   - **Fichiers** — `app/services/result_exports.py`.
   - **FR-5, FR-6, FR-9, FR-12, FR-13. AC-4, AC-6, AC-7, AC-8.**
-- [ ] **T013** `backend` — Les routes d'envoi et de contrôle.
+- [x] **T013** `backend` — Les routes d'envoi et de contrôle.
   - **Tests** — `tests/api/test_result_exports.py` : `::test_document_created_once_after_confirmation`, `::test_spreadsheet_one_tab_per_table`, `::test_one_file_per_confirmation`, `::test_failures`, `::test_check_says_why` ; inventaires de routes.
   - **Fichiers** — `app/api/routes/workflow_runs.py`.
   - **FR-1 à FR-6, FR-23, FR-24. AC-1, AC-2, AC-4, AC-13.**
-- [ ] **T014** `backend` — Le réglage d'organisation.
+- [x] **T014** `backend` — Le réglage d'organisation.
   - **Tests** — (S) `tests/api/test_result_export_setting.py` (Admin coupe, Membre refusé, Globex non touchée, défaut permis, journal du changement).
   - **Fichiers** — `app/api/routes/organizations.py`, `app/services/organizations.py`.
   - **FR-14. AC-9.**
@@ -180,3 +180,14 @@
 - **Attentes changées, acceptées** : `App.test.tsx` (route `GET /api/drive/export-connection` dans le faux serveur), `MyDrivePanel.test.tsx` (même route dans `open` et « statut illisible » ; « adresse piégée » compte les lectures de la connexion Drive seulement).
 - **Rouges vus** : avant le code, 48 échecs sur les six fichiers (composants et hook absents, route non simulée). Garde : `exportFileUrl` qui rend l'adresse reçue telle quelle : `ExportDialog.test.tsx` « sources … un Sheet n'en a pas » échoue (un lien apparaît) ; restauré, empreinte vérifiée (`56a616f49e710519…` avant et après).
 - **Tests** : `WorkflowResult.test.tsx`, `ExportDialog.test.tsx` (nouveau), `useExportAuthorization.test.ts` (nouveau), `App.test.tsx`, `MyDrivePanel.test.tsx`, `OrganizationSettings.test.tsx`, plus `WorkflowRun.test.tsx` et `WorkflowScreen.test.tsx` (signature de `WorkflowRun`) : 8 fichiers, 141 réussis. `pnpm lint` (oxlint), `pnpm typecheck` (`tsc -b`) : verts.
+
+### 2026-12-26 — T011 à T014 (l'envoi)
+
+- **T011** : `app/drive/export.py` : `GoogleExport(http)` (`app.state.google_export`, sur le client de Drive limité aux hôtes de Google), `create_document(token, title, html)` (envoi `multipart` vers `/upload/drive/v3/files`, `mimeType` Doc, frontière tirée au hasard) et `create_spreadsheet(token, title, sheets)` (`POST /v4/spreadsheets`). Délai 20 s (par requête et pour l'ensemble). Issues `Exported` : `created` (lien construit depuis l'identifiant du Doc, ou `spreadsheetUrl`, puis vérifié : https, hôte `docs.google.com`, sans port ni identifiants), `refused` (4xx ; 401 : `token_refused`), `unreachable` (connexion impossible, hôte refusé par le transport, 5xx), `uncertain` (délai ou coupure après le départ, réponse 2xx sans lien valable). Jamais de nouvel essai. `GOOGLE_HOSTS` gagne `sheets.googleapis.com` ; `DriveOperation` gagne `files.create` et `spreadsheets.create` (événement `google_error` : opération, catégorie, statut, rien d'autre). Faux Google (`tests/fakes/drive.py`) : les deux créations acceptées avec `drive.file` (ou tout Drive), enregistrées dans `created` et dans `requests` comme écritures ; `fail(..., operation="files.create")` simule refus, panne et coupure ; `tests/fakes/google.py` gagne `DRIVE_FILE`.
+- **T012** : `app/services/result_exports.py` : `send` dans l'ordre de P3 ; la transaction de la requête porte les étapes 2 à 7 (bases) et les refus y sont journalisés par `record_denial` ; elle est relâchée avant la vérification des documents cités (`DocumentAccess.passages` sur les bases de l'exécution, vérification Drive en direct comprise) ; titres des sources lus en base (`document_name` des passages) ; étapes 8 et 9 dans une transaction courte, sous un verrou consultatif par personne et organisation (`INSERT … ON CONFLICT (confirmation_id) DO NOTHING`), réglage et confidentialité relus là (un envoi confirmé est refusé si l'organisation a coupé entre-temps) ; jeton d'accès puis création hors transaction ; issue et entrée d'audit dans une transaction courte. `check_export` pour la route de contrôle. Audit `workflow_run.result_exported`, cible `workflow` (l'identifiant du workflow), détails fermés `kind`, `reason`, `sections`, `tables`, `sources`, `with_sources`.
+- **T013** : `GET /api/workflow-runs/{run_id}/exports/check` (`ResultExportCheck`, aucun appel à Google) et `POST /api/workflow-runs/{run_id}/exports` (201 `ResultExportDone`), `results:export` seule (pas `workflows:use`).
+- **T014** : `PUT /api/organization/result-export` (`results:manage_export`), `organizations.set_result_export`, entrée `organization.result_export_changed` avec `{enabled}` seulement ; réponse `ActiveOrganization` avec la nouvelle valeur.
+- **Inventaires** : `test_route_protection.py` (`UNSAFE_ROUTES_REVIEWED`, nouveau `test_result_export_routes_declare_expected_permissions`), `evaluations/test_surface.py` (`ROUTES_ADDED_BY_022`), `test_permission_matrix.py` (deux lignes `RESULTS_022` : « Envoyer le résultat d'une de ses exécutions vers Google », essayée par la route de contrôle sur une exécution terminée de l'acteur ; « Permettre ou couper l'envoi vers Google » ; 29 lignes, 248 cas), `test_drive_transport.py` (liste des hôtes). `api/test_result_export_setting.py` rejoint `SECURITY`.
+- **Écarts au plan** : (1) les tests de T011 sont dans `tests/services/test_export_client.py` (`tests/drive/` n'existe pas ; chemin corrigé ci-dessus). (2) Les tests du service (T012) passent par sa route, qui lui donne le faux Google, la clé du sceau et l'horloge de l'application ; ils vérifient l'ordre en partant d'une exécution où tout refuse, puis en corrigeant un point à la fois. (3) Statuts : `workflow_run_not_found` 404, `result_not_recognized`, `result_has_no_table`, `result_too_large` 422, `result_export_disabled` 403, refus de l'étape 6 à 9 409, et les trois issues de Google (`export_refused`, `export_unreachable`, `export_uncertain`) 503, comme le contrat (« 503, codes de P5 »). (4) Une exécution « terminée avec un résultat » : `completed` ou `failed` ; `empty` (rien trouvé) répond 404. (5) Les refus avant de trouver l'exécution (404) ne sont pas journalisés : elle n'existe pas pour la personne. (6) Un jeton refusé au renouvellement ou à la création (401) rend 409 `export_reconnect_required` et marque l'autorisation « à renouveler » ; l'issue en base est `refused`. Une autorisation retirée pendant l'envoi (`ConnectionGone`) rend 409 `export_not_authorized`. (7) Un envoi resté sans issue (processus arrêté) cesse de bloquer après 2 minutes.
+- **Rouges vus** : `test_export_client.py` (module absent) ; `test_result_export_setting.py` (route absente) ; inventaires (`test_no_route_writes_the_catalog`, `test_evaluation_stays_out_of_the_platform` : routes nouvelles). Le faux Google et le service ont été écrits avant leurs tests : leurs tests ont été vus rouges par mutation. Sceau non vérifié (`_sealed` toujours vrai) : `test_checks_in_the_order_of_the_plan` en échec (403 au lieu de 422 `result_not_recognized`) ; une confirmation rejouée et l'envoi en cours non vérifiés : `test_one_file_per_confirmation` en échec ; restauré, empreinte vérifiée (`9731e4f64335eee8` avant et après).
+- **Tests** (base jetable) : `services/test_export_client.py` (13, nouveau), `fakes/test_fake_drive.py` (39), `services/test_drive_transport.py`, `test_drive_log.py`, `test_drive_client.py` : 138 réussis ; `services/test_result_exports.py` (3, nouveau), `api/test_result_exports.py` (5, nouveau), `api/test_result_export_setting.py` (2, nouveau, S) : 10 réussis ; `test_permission_matrix.py`, `test_route_protection.py`, `evaluations/test_surface.py`, `test_single_model_path.py`, `test_run_parts.py` : 426 réussis ; `api/test_drive_export_connection.py`, `test_organizations.py`, `test_workflow_runs.py` : 49 réussis. ruff, `mypy app` : verts.

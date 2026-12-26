@@ -119,3 +119,24 @@ async def rename(db: RequestDb, *, name: str, now: datetime) -> None:
         target_id=str(db.organization_id),
         details={"from_name": old_name, "to_name": name},
     )
+
+
+async def set_result_export(db: RequestDb, *, enabled: bool, now: datetime) -> None:
+    """Allow or stop the sending of results to Google for the active organization (spec 022,
+    FR-14); `organization.result_export_changed` with the new value only. A sending already
+    confirmed reads it again before it leaves (`services/result_exports.py`)."""
+    if db.organization_id is None:
+        raise RuntimeError("the setting needs the active organization (set_organization)")
+    o = tables.organizations
+    await db.connection.execute(
+        update(o).where(o.c.id == db.organization_id).values(result_export_enabled=enabled)
+    )
+    await audit.record(
+        db,
+        action="organization.result_export_changed",
+        outcome="success",
+        now=now,
+        target_type="organization",
+        target_id=str(db.organization_id),
+        details={"enabled": enabled},
+    )

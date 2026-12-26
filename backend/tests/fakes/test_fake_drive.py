@@ -9,6 +9,7 @@ and records every request: method, path, parameters, account of the token, body.
 write.
 """
 
+import json
 import socket
 from collections.abc import Iterator
 from typing import Any
@@ -30,7 +31,7 @@ from tests.fakes.drive import (
     XLSX,
     FakeDrive,
 )
-from tests.fakes.google import USERINFO_EMAIL, FakeGoogle, GoogleAccount
+from tests.fakes.google import DRIVE_FILE, USERINFO_EMAIL, FakeGoogle, GoogleAccount
 
 
 def account(key: str, domain: str = "acme.example") -> GoogleAccount:
@@ -655,3 +656,51 @@ async def test_no_real_google_host_is_contacted(
     assert no_socket == []
     hosts = {r.url.host for r in google.requests} | {"www.googleapis.com" for _ in drive.requests}
     assert hosts <= GOOGLE_HOSTS
+
+
+# --- spec 022 (T011): the creations of the sending of a result ---
+
+
+def test_creations_are_recorded_and_need_drive_file(
+    drive: FakeDrive, google: FakeGoogle, http: httpx.Client
+) -> None:
+    """A Doc uploaded as HTML and a new Sheet are created for the token's account, recorded in
+    `created` and in `requests` as writes; a token without `drive.file` (Drive read-only) creates
+    nothing; any other write is still refused."""
+    upload = "https://www.googleapis.com/upload/drive/v3/files"
+    sheets = "https://sheets.googleapis.com/v4/spreadsheets"
+    send = {"Authorization": f"Bearer {token_of(google, CAROLE, scopes=('openid', DRIVE_FILE))}"}
+    boundary = "fake-boundary"
+    metadata = json.dumps({"name": "Bilan", "mimeType": DOCUMENT})
+    body = (
+        f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n"
+        f"--{boundary}\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<p>Texte</p>\r\n"
+        f"--{boundary}--\r\n"
+    ).encode()
+    headers = send | {"Content-Type": f"multipart/related; boundary={boundary}"}
+
+    doc = http.post(upload, params={"uploadType": "multipart"}, content=body, headers=headers)
+    tabs = [{"properties": {"title": "Tableau 1"}}]
+    sheet = http.post(
+        sheets, json={"properties": {"title": "Chiffres"}, "sheets": tabs}, headers=send
+    )
+
+    assert doc.status_code == 200 and sheet.status_code == 200
+    first, second = drive.created
+    assert (first.kind, first.account, first.title, first.html) == (
+        "document",
+        CAROLE.email,
+        "Bilan",
+        "<p>Texte</p>",
+    )
+    assert doc.json()["id"] == first.file_id
+    assert (second.kind, second.title, second.sheets) == ("spreadsheet", "Chiffres", tabs)
+    assert sheet.json()["spreadsheetUrl"].startswith("https://docs.google.com/spreadsheets/d/")
+    assert [r.operation for r in drive.writes] == ["files.create", "spreadsheets.create"]
+
+    read_only = {"Authorization": f"Bearer {token_of(google, EVE)}"}
+    refused = http.post(sheets, json={"properties": {"title": "x"}}, headers=read_only)
+    assert (refused.status_code, reason(refused)) == (403, "insufficientPermissions")
+    assert http.post(sheets, json={}).status_code == 401
+    assert http.post(f"{DRIVE_API}/files", json={"name": "x"}, headers=send).status_code == 403
+    assert len(drive.created) == 2

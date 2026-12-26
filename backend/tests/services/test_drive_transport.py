@@ -125,6 +125,13 @@ def test_refusal_is_an_httpx_transport_error() -> None:
     assert isinstance(error, httpx.TransportError)
     assert "evil" not in str(error)
     assert (
-        frozenset({"oauth2.googleapis.com", "www.googleapis.com", "accounts.google.com"})
+        frozenset(
+            {
+                "oauth2.googleapis.com",
+                "www.googleapis.com",
+                "accounts.google.com",
+                "sheets.googleapis.com",  # spec 022: the creation of a Sheet
+            }
+        )
         == GOOGLE_HOSTS
     )

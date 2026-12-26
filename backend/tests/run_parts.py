@@ -88,6 +88,7 @@ SECURITY: Final = (
     "api/test_rag_confidentiality.py",
     "api/test_require_kb.py",
     "api/test_require_somewhere.py",
+    "api/test_result_export_setting.py",
     "api/test_route_protection.py",
     "api/test_shown_sources.py",
     "api/test_spending_analyses.py",

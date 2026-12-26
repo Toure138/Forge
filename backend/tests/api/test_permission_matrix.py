@@ -28,10 +28,11 @@ import httpx
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
 
 from app.auth.sessions import SESSION_COOKIE, hash_token, new_token
 from tests.conftest import client_for, connect_test_database, create_test_app
-from tests.db.conftest import DEFAULT_MODEL_ID, insert, organization_rules, set_context
+from tests.db.conftest import DEFAULT_MODEL_ID, insert, org_row, organization_rules, set_context
 from tests.factories import CSRF_HEADER, ORG_HEADER
 from tests.fakes.clock import FakeClock
 from tests.fakes.google import FakeGoogle
@@ -112,6 +113,14 @@ WORKFLOWS_020 = """
   | Voir tous les workflows (métadonnées), en supprimer un, lui désigner un propriétaire | ✅ | ✅ | ❌ | ❌ |
 """  # noqa: E501
 
+# specs/022-envoyer-vers-google/plan.md, P3 and P6 (FR-14, FR-15; rows added to the matrix).
+RESULTS_022 = """
+  | Action | Propriétaire | Admin | Membre | Invité |
+  |---|:-:|:-:|:-:|:-:|
+  | Envoyer le résultat d'une de ses exécutions vers Google | ✅ | ✅ | ✅ | ❌ |
+  | Permettre ou couper l'envoi vers Google pour l'organisation | ✅ | ✅ | ❌ | ❌ |
+"""
+
 ROLES = ("owner", "admin", "member", "guest")  # the table's columns, in order
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
 KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
@@ -144,6 +153,7 @@ MATRIX = (
     | parse_matrix(SPENDING_013)
     | parse_matrix(WORKFLOWS_018)
     | parse_matrix(WORKFLOWS_020)
+    | parse_matrix(RESULTS_022)
 )
 
 
@@ -241,6 +251,38 @@ def my_workflow(c: TestClient, case: Case) -> str:
     """The path of a workflow of the actor; of none, for whoever cannot create one."""
     made = create_workflow(c, case)
     return f"/api/workflows/{made.json()['id'] if made.is_success else uuid.uuid4()}"
+
+
+def my_finished_run(c: TestClient, case: Case) -> str:
+    """The path of a run of the actor over with a result (spec 022), written as its stream
+    leaves it; of none, for whoever cannot create a workflow."""
+    made = create_workflow(c, case)
+    if not made.is_success:
+        return f"/api/workflow-runs/{uuid.uuid4()}"
+    workflow_id = uuid.UUID(made.json()["id"])
+    with connect_test_database("TEST_DATABASE_URL") as conn:
+        set_context(conn, org=case.org, user=case.actor)
+        (steps,) = conn.execute(
+            "SELECT steps FROM workflows WHERE id = %s", (workflow_id,)
+        ).fetchone()
+        run = org_row(
+            "workflow_runs",
+            case.org,
+            case.actor,
+            workflow_id=workflow_id,
+            steps=Jsonb(steps),
+            blocks=[step["block"] for step in steps],
+            knowledge_base_ids=[case.bases["mine"]],
+            status="completed",
+            step_index=len(steps) - 1,
+            answers=None,
+            pending=None,
+            deadline=None,
+        )
+        run["finished_at"] = run["created_at"]
+        insert(conn, "workflow_runs", run)
+        conn.commit()
+    return f"/api/workflow-runs/{run['id']}"
 
 
 def share_workflow(c: TestClient, path: str) -> httpx.Response:
@@ -424,6 +466,16 @@ ACTIONS: dict[str, dict[str, Action]] = {
             f"{my_workflow(c, case)}/owner", json={"user_id": str(case.targets["member"])}
         ),
     },
+    # spec 022 (the sending itself, its refusals and its rights: `test_result_exports.py`,
+    # `test_result_export_rights.py`; its route declares the same permission)
+    "Envoyer le résultat d'une de ses exécutions vers Google": {
+        "check_result_export": lambda c, case: c.get(f"{my_finished_run(c, case)}/exports/check"),
+    },
+    "Permettre ou couper l'envoi vers Google pour l'organisation": {
+        "set_result_export": lambda c, _: c.put(
+            "/api/organization/result-export", json={"enabled": True}
+        ),
+    },
 }
 
 # Spec 004: the actions on a knowledge base the actor is not a member of, refused with the answer
@@ -462,10 +514,10 @@ CASES = [
 def test_every_row_of_the_matrix_is_tried() -> None:
     assert list(ACTIONS) == list(MATRIX)
     # 9 rows of spec 001, 3 of spec 003, 6 of spec 004, 1 of spec 006, 3 of spec 009,
-    # 2 of spec 013, 1 of spec 018 (two actions of spec 021 in it), 1 of spec 020
-    assert len(MATRIX) == 27
+    # 2 of spec 013, 1 of spec 018 (two actions of spec 021 in it), 1 of spec 020, 2 of spec 022
+    assert len(MATRIX) == 29
     assert all(ACTIONS[label] for label in MATRIX)
-    assert len(CASES) == len(set(CASES)) == 240  # 60 actions, 4 roles
+    assert len(CASES) == len(set(CASES)) == 248  # 62 actions, 4 roles
     assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE
 
 

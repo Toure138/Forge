@@ -5,8 +5,11 @@ GET  /workflow-runs/{run_id}/sources/{n}  -> the source [n] of the text that wai
 POST /workflow-runs/{run_id}/approve      -> it goes on: Server-Sent Events, as for a launch
 POST /workflow-runs/{run_id}/refuse       -> 204: it is over
 POST /workflow-runs/{run_id}/stop         -> 204: no other call to the model
+GET  /workflow-runs/{run_id}/exports/check -> may its result be sent to Google (spec 022)
+POST /workflow-runs/{run_id}/exports       -> 201: a file created in my Google Drive (spec 022)
 
-Every route requires `workflows:use`. A run is the current person's: that of anyone else,
+Every route requires `workflows:use`, but those of the sending to Google (spec 022, plan P3):
+`results:export` (`services/result_exports.py`). A run is the current person's: that of anyone else,
 administrators included, answers 404 `not_found`, like one that does not exist (FR-33).
 
 An approval serves once, for what was shown (`workflow_runs.approve`). Out of time, or without the
@@ -31,15 +34,19 @@ from app.api import workflow_streams
 from app.api.dependencies import CatalogDep, ClockDep
 from app.api.routes.agents import workflow_may_go_on, workflow_segment
 from app.api.routes.workflows import WorkflowsUser
+from app.core.authz import OrgContext, require
 from app.core.errors import ApiError
 from app.db.context import RequestDbDep, organization_transaction
+from app.schemas.result_exports import ResultExportCheck, ResultExportDone, ResultExportRequest
 from app.schemas.search import CitationView
 from app.schemas.workflows import ApprovalRequest, WorkflowRun
-from app.services import shown_sources, workflow_runs
+from app.services import result_exports, shown_sources, workflow_runs
 from app.services.spending import PrepaidAccount
 from app.services.workflow_runs import Run
 
 router = APIRouter(prefix="/workflow-runs", tags=["workflows"])
+
+ExportUser = Annotated[OrgContext, require("results:export")]
 
 
 @router.get("/{run_id}", name="get_workflow_run", response_model=WorkflowRun)
@@ -132,3 +139,24 @@ async def stop_workflow_run(
 ) -> Response:
     await workflow_runs.stop(db, run_id, catalog=catalog, now=clock.now())
     return Response(status_code=204)
+
+
+@router.get("/{run_id}/exports/check", name="check_result_export", response_model=ResultExportCheck)
+async def check_result_export(run_id: UUID, ctx: ExportUser, db: RequestDbDep) -> ResultExportCheck:
+    """Before the confirmation opens: no call to Google."""
+    return await result_exports.check_export(db, run_id)
+
+
+@router.post(
+    "/{run_id}/exports", name="export_result", status_code=201, response_model=ResultExportDone
+)
+async def export_result(
+    run_id: UUID,
+    body: ResultExportRequest,
+    ctx: ExportUser,
+    db: RequestDbDep,
+    request: Request,
+) -> ResultExportDone:
+    """One file per confirmation, in the person's Google Drive (FR-2 to FR-6)."""
+    services = result_exports.Services.of(request.app.state)
+    return await result_exports.send(db, ctx, run_id, body, services)

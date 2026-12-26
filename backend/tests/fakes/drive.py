@@ -23,9 +23,20 @@ like a missing file. `permissions` is absent from a file the caller cannot share
 
 Every request is recorded (`requests`: method, path, operation, parameters, account and token,
 body, file id); a request that is not a read is a write (`writes`), refused, never applied.
+
+Spec 022 (T011): two writes only are accepted, the creations of the sending of a result, with a
+token that holds `drive.file` (or the whole Drive): a Doc converted from an HTML upload
+(`POST /upload/drive/v3/files?uploadType=multipart`, operation `files.create`) and a new Sheet
+(`POST https://sheets.googleapis.com/v4/spreadsheets`, operation `spreadsheets.create`). Each is
+recorded in `created` (kind, account, title, HTML or tabs) and in `requests`, as a write; the file
+joins no folder of the tree, which Forge never reads back. `fail(..., operation="files.create")`
+simulates a refusal, an outage or a cut.
 """
 
+import email
+import email.policy
 import hashlib
+import json
 import re
 from collections.abc import AsyncIterator, Iterable, Iterator
 from dataclasses import dataclass, field
@@ -35,12 +46,18 @@ from urllib.parse import unquote
 
 import httpx
 
-from tests.fakes.google import DRIVE_FULL, DRIVE_READONLY, FakeGoogle
+from tests.fakes.google import DRIVE_FILE, DRIVE_FULL, DRIVE_READONLY, FakeGoogle
 
 DRIVE_HOST: Final = "www.googleapis.com"
 DRIVE_API: Final = f"https://{DRIVE_HOST}/drive/v3"
 DRIVE_PATH: Final = "/drive/v3"
 READ_SCOPES: Final = frozenset({DRIVE_READONLY, DRIVE_FULL})
+# Spec 022: the creations of the sending of a result.
+UPLOAD_PATH: Final = "/upload/drive/v3/files"
+SHEETS_HOST: Final = "sheets.googleapis.com"
+SHEETS_PATH: Final = "/v4/spreadsheets"
+CREATE_SCOPES: Final = frozenset({DRIVE_FILE, DRIVE_FULL})
+CREATIONS: Final = frozenset({"files.create", "spreadsheets.create"})
 
 # Native types (U5).
 NATIVE_PREFIX: Final = "application/vnd.google-apps."
@@ -177,6 +194,19 @@ class DriveRequest:
     write: bool
 
 
+@dataclass(frozen=True)
+class CreatedFile:
+    """A file created by a sending (spec 022): the Doc's HTML, or the Sheet's tabs."""
+
+    kind: Literal["document", "spreadsheet"]
+    file_id: str
+    account: str
+    title: str
+    mime_type: str
+    html: str | None = None
+    sheets: list[dict[str, Any]] | None = None
+
+
 class _Zeros(httpx.SyncByteStream, httpx.AsyncByteStream):
     """`size` zero bytes, streamed: a declared-size file is never held in memory."""
 
@@ -309,6 +339,7 @@ class FakeDrive:
         self.groups: dict[str, set[str]] = {}
         self.shared_drives: dict[str, SharedDrive] = {}
         self.requests: list[DriveRequest] = []
+        self.created: list[CreatedFile] = []
         self.accounts: set[str] = set()
         self._roots: dict[str, str] = {}  # email → id of « My Drive »
         self._counter = 0
@@ -609,6 +640,8 @@ class FakeDrive:
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = request.url
+        if url.host == SHEETS_HOST or (url.host == DRIVE_HOST and url.path == UPLOAD_PATH):
+            return self._creation(request)
         if url.host != DRIVE_HOST or not url.path.startswith(f"{DRIVE_PATH}/"):
             return self.google.handler(request)
         params = dict(url.params)
@@ -652,6 +685,85 @@ class FakeDrive:
         if fault is not None and fault.kind == "incomplete" and response.status_code == 200:
             return httpx.Response(200, json={"kind": response.json().get("kind", "drive#file")})
         return response
+
+    # --- the creations of spec 022 ---
+
+    def _creation(self, request: httpx.Request) -> httpx.Response:
+        """A Doc uploaded as HTML, or a new Sheet; anything else on these paths is refused."""
+        url = request.url
+        params = dict(url.params)
+        operation = None
+        if request.method == "POST" and url.host == SHEETS_HOST and url.path == SHEETS_PATH:
+            operation = "spreadsheets.create"
+        elif request.method == "POST" and params.get("uploadType") == "multipart":
+            operation = "files.create"
+        authorization = request.headers.get("authorization", "")
+        token = authorization[7:] if authorization.lower().startswith("bearer ") else None
+        info = self.google.access_token_info(token) if token else None
+        account = info.account.email if info is not None else None
+        self.requests.append(
+            DriveRequest(
+                request.method,
+                url.path,
+                operation,
+                params,
+                account,
+                token,
+                request.content,
+                None,
+                True,
+            )
+        )
+        fault = self._fault_for(operation, None, account)
+        if fault is not None:
+            response = self._apply_fault(fault, request)
+            if response is not None:
+                return response
+        if info is None or account is None:
+            return error(401, "authError", "Request had invalid authentication credentials.")
+        if not CREATE_SCOPES & set(info.scopes):
+            return error(403, "insufficientPermissions", "Insufficient Permission.")
+        if operation == "files.create":
+            return self._create_document(request, account)
+        if operation == "spreadsheets.create":
+            return self._create_spreadsheet(request, account)
+        return error(400, "badRequest", "Bad Request")
+
+    def _create_document(self, request: httpx.Request, account: str) -> httpx.Response:
+        content_type = request.headers.get("content-type", "")
+        raw = b"Content-Type: " + content_type.encode() + b"\r\n\r\n" + request.content
+        message = email.message_from_bytes(raw, policy=email.policy.default)
+        parts = list(message.iter_parts()) if message.is_multipart() else []
+        if len(parts) != 2 or parts[0].get_content_type() != "application/json":
+            return error(400, "badMultipart", "Bad multipart body")
+        metadata = json.loads(parts[0].get_payload(decode=True))
+        html = parts[1].get_payload(decode=True).decode("utf-8")
+        if metadata.get("mimeType") != DOCUMENT or parts[1].get_content_type() != "text/html":
+            return error(400, "badRequest", "Not a conversion to a Doc")
+        file_id = self._new_id()
+        title = metadata.get("name", "")
+        self.created.append(CreatedFile("document", file_id, account, title, DOCUMENT, html=html))
+        return httpx.Response(
+            200, json={"kind": "drive#file", "id": file_id, "name": title, "mimeType": DOCUMENT}
+        )
+
+    def _create_spreadsheet(self, request: httpx.Request, account: str) -> httpx.Response:
+        body = json.loads(request.content)
+        title = body.get("properties", {}).get("title", "")
+        sheets = body.get("sheets", [])
+        file_id = self._new_id()
+        self.created.append(
+            CreatedFile("spreadsheet", file_id, account, title, SPREADSHEET, sheets=sheets)
+        )
+        return httpx.Response(
+            200,
+            json={
+                "spreadsheetId": file_id,
+                "properties": {"title": title},
+                "sheets": sheets,
+                "spreadsheetUrl": f"https://docs.google.com/spreadsheets/d/{file_id}/edit",
+            },
+        )
 
     # --- the operations (account: the token's; never anything else) ---
 

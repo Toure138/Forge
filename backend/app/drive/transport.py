@@ -19,7 +19,13 @@ import httpx
 from app.drive.log import log_event
 
 GOOGLE_HOSTS: Final = frozenset(
-    {"oauth2.googleapis.com", "www.googleapis.com", "accounts.google.com"}
+    {
+        "oauth2.googleapis.com",
+        "www.googleapis.com",
+        "accounts.google.com",
+        # Spec 022 (plan P5): the creation of a Sheet, for the sending of a result.
+        "sheets.googleapis.com",
+    }
 )
 
 

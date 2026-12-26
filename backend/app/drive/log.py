@@ -63,6 +63,9 @@ DriveOperation = Literal[
     "permissions.list",
     "oauth.token",
     "oauth.revoke",
+    # Spec 022: the creations of the sending of a result, and nothing else.
+    "files.create",
+    "spreadsheets.create",
 ]
 
 
