@@ -293,6 +293,11 @@ class FakeGoogle:
             return None
         return info
 
+    def issued_info(self, token: str) -> AccessTokenInfo | None:
+        """What `token` was issued with (account, scopes), revoked or expired alike; None if this
+        fake never issued it (spec 022: what each creation was sent with)."""
+        return self._access.get(token)
+
     def revoke_grants_of(self, account: GoogleAccount) -> None:
         """`account` withdraws Forge's access in its Google account: every grant and access
         token of that account is revoked."""

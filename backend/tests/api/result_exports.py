@@ -21,8 +21,17 @@ from app.schemas.search import CitedSource, PassageAddress
 from app.schemas.workflows import WorkflowFinal
 from tests.conftest import drive_test_settings
 from tests.db.conftest import insert, org_row, set_context
-from tests.factories import IndexedDocument, KnowledgeBase, Person, Workflow, World, _transaction
-from tests.fakes.drive import CreatedFile, FakeDrive
+from tests.factories import (
+    IndexedDocument,
+    KnowledgeBase,
+    Mount,
+    Person,
+    SeededFile,
+    Workflow,
+    World,
+    _transaction,
+)
+from tests.fakes.drive import CreatedFile, DriveItem, FakeDrive
 from tests.fakes.google import DRIVE_FILE, USERINFO_EMAIL
 
 RUNS = "/api/workflow-runs"
@@ -53,6 +62,25 @@ def cited(n: int, document: IndexedDocument, name: str = "") -> CitedSource:
         address=PAGE,
         drive_path=None,
     )
+
+
+def drive_document(
+    world: World, mount: Mount, name: str, text: str
+) -> tuple[IndexedDocument, DriveItem]:
+    """A file of the fake Drive in `mount`'s folder, indexed in its base as the worker leaves it:
+    its readers are those of the folder; its rights are checked live at each reading (FR-12)."""
+    drive = world.fake_drive
+    assert isinstance(drive, FakeDrive)
+    file = drive.add_file(name, parent=mount.folder_id)
+    (seeded,) = world.seed_drive_documents(mount, SeededFile(name, blocks=(text,), file=file))
+    assert seeded.document_id is not None
+    rows = world.query(
+        mount.knowledge_base.organization_id,
+        "SELECT id FROM chunks WHERE document_id = %s ORDER BY ordinal",
+        seeded.document_id,
+    )
+    chunks = tuple(row["id"] for row in rows)
+    return IndexedDocument(seeded.document_id, mount.knowledge_base, chunks), file
 
 
 def finished_run(
@@ -99,8 +127,10 @@ def final(
     *,
     incomplete: bool = False,
     sealed: bool = True,
+    key: SealKey | None = None,
 ) -> dict[str, Any]:
-    """The `final` the page received for `run`, sealed as the stream seals it."""
+    """The `final` the page received for `run`, sealed as the stream seals it (with the test
+    key, or `key`)."""
     result = WorkflowFinal(
         text=text,
         outcome="answered",
@@ -113,7 +143,7 @@ def final(
         cost_usd=0.012,
     )
     if sealed:
-        key = SealKey.from_settings(drive_test_settings())
+        key = key or SealKey.from_settings(drive_test_settings())
         assert key is not None
         stamp = seal(result, key=key, run_id=run.id, user_id=run.person.id, organization_id=run.org)
         result = result.model_copy(update={"seal": stamp})

@@ -26,6 +26,7 @@ $env:RUN_INFRA=1; uv run pytest -m infra   # tests d'infrastructure (Docker rée
 $env:RUN_MODELS=1; uv run pytest -m models # vrais Docling, OCR et bge-m3 (minutes, Go de RAM, aucun modèle Ollama chargé ; accord de l'utilisateur)
 $env:RUN_LIVE=1; uv run pytest -m live     # tests contre les vrais fournisseurs configurés (payants ; RUN_MODELS=1 aussi pour tests/live/test_rag_live.py)
 $env:RUN_LIVE=1; $env:RUN_MODELS=1; uv run pytest -m live -s tests/live/test_drive_live.py   # vrai Google Drive, guidé (README ; accord de l'utilisateur)
+$env:RUN_LIVE=1; $env:RUN_EXPORT_TRIAL=1; uv run pytest -m live -s tests/live/test_result_export_live.py   # envoi réel d'un résultat fictif vers Google Docs et Sheets, guidé : compte Google de test, accord de l'utilisateur (voir plus bas)
 $env:RUN_LIVE=1; $env:RUN_EXAMPLES_TRIAL=1; uv run pytest -s tests/live/test_workflow_examples_live.py   # essai des cinq exemples de workflows avec Gemini : payant, 8,14 $ au plus, accord de l'utilisateur ; textes dans data/workflow-examples/, un exemple qui a déjà son fichier n'est pas rejoué
 $env:RUN_LIVE=1; $env:RUN_PROPOSAL_TRIAL=1; uv run pytest -s tests/live/test_workflow_proposals_live.py   # essai de dix besoins avec Gemini : payant, 3 $ au plus, nouvel accord de l'utilisateur à chaque fois ; textes dans data/workflow-proposals/, un besoin qui a déjà son fichier n'est pas renvoyé
 uv run ruff format . ; uv run ruff check --fix . ; uv run mypy
@@ -48,3 +49,17 @@ uv run python -m tests.evaluations export-fixtures   # réponses obéissantes po
 pnpm dev | pnpm test | pnpm lint | pnpm build
 pnpm add <pkg>                    # jamais npm ou yarn
 ```
+
+## Essai réel de l'envoi vers Google
+
+Spec 022, AC-16. Il crée deux fichiers (un Doc et un Sheet) dans le Drive d'un **compte Google de test**, à partir d'un résultat fictif. Il ne se lance **jamais sans l'accord de l'utilisateur pour ce lancement** : ni `pytest`, ni `check.ps1`, ni `pytest -m live` seul ne le démarrent (il faut `RUN_LIVE=1` **et** `RUN_EXPORT_TRIAL=1`). Il ne conditionne pas la clôture de la spec (Q9). Aucun modèle n'est appelé, rien n'est payé.
+
+**Préparer** : la même console Google que pour le test réel de Drive (README, « Test avec le vrai Google ») : l'URI de redirection `http://localhost:<LIVE_DRIVE_RELAY_PORT>/callback` (8765 par défaut), le compte de test déclaré comme utilisateur de test du projet ; dans le `.env` de la racine, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` et `LIVE_DRIVE_ACCOUNT_A` (le compte de test). Sans eux, l'essai est sauté. Docker démarré, aucun autre `pytest` en cours, une fenêtre de navigation privée connectée au compte de test.
+
+**Lancer**, depuis `backend/` :
+
+```powershell
+$env:RUN_LIVE=1; $env:RUN_EXPORT_TRIAL=1; uv run pytest -m live -s tests/live/test_result_export_live.py
+```
+
+Il est guidé (`-s`) : il donne des adresses locales à ouvrir (connexion à Forge, autorisation d'envoi limitée aux fichiers créés par Forge, puis chaque fichier créé), sans jamais afficher de jeton ni l'adresse d'un fichier. Il vérifie que Forge ne demande que l'identité et `drive.file`, que chaque envoi répond par un lien vers `docs.google.com`, et que tu as ouvert chaque fichier ; à toi de dire si le contenu est le bon (titres, liste, lien en texte et tableau dans le Doc ; un onglet « Tableau 1 », nombres et `=1+1` en texte dans le Sheet). À la fin, l'autorisation d'envoi est retirée (révoquée chez Google) et `forge_test` a été vidée au début ; **les deux fichiers restent dans le Drive du compte de test** : supprime-les après vérification.
