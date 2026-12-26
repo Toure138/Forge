@@ -43,7 +43,7 @@ Règles de passage :
 
 ```powershell
 .\scripts\dev.ps1                 # base Docker, migrations, API :8000, interface :5173, service d'embeddings, worker
-.\scripts\check.ps1               # TOUTES les vérifications (exige Docker ; une fois, à la fin de la spec)
+.\scripts\check.ps1               # TOUTES les vérifications (exige Docker ; une seule fois, quand toutes les specs prévues sont finies)
 .\scripts\db-reset.ps1            # détruit la base locale : seulement à la demande de l'utilisateur
 ```
 
@@ -60,15 +60,16 @@ Une tâche est terminée seulement si :
 
 Ne déclare jamais une tâche terminée sans avoir lancé les vérifications. Si l'une échoue, dis-le avec la sortie.
 
-**Quand tester quoi** (décision de l'utilisateur du 2026-12-25, qui remplace celle du 2026-12-23) :
+**Quand tester quoi** (décision de l'utilisateur du 2026-12-26, qui remplace celle du 2026-12-25) :
 
 | Moment | Ce qu'on lance |
 |---|---|
 | Pendant une tâche | seulement les fichiers de tests de cette tâche, ruff et mypy (ou lint et typecheck) |
 | Fin de phase | rien de plus : commit et push sur la branche de la spec |
-| Fin de spec, avant `/spec-verify` | **une seule fois**, `check.ps1` complet |
+| Fin de spec | rien de plus : la relecture (`/spec-verify`), sans `check.ps1` |
+| Quand toutes les specs prévues sont finies (022, 023, 024, 014, 017, 028, 015) | **une seule fois**, `check.ps1` complet, puis la fusion de tout dans `main` |
 
-- Le `check.ps1` complet ne se relance que s'il est rouge, ou si du code a changé depuis (corrections de la revue). Jamais de fusion dans `main` sans un `check.ps1` complet et vert sur le code fusionné.
+- Les specs s'enchaînent sur des branches qui se suivent : chacune part de la précédente. Aucune fusion dans `main` avant ce `check.ps1` final. Il ne se relance que s'il est rouge, ou si du code a changé depuis. Jamais de fusion dans `main` sans un `check.ps1` complet et vert sur le code fusionné.
 - Une tâche qui touche aux droits, à une table ou à une migration compte ses tests de droits et de fuite (`tests/db/test_isolation.py`, inventaires de routes) parmi ses fichiers de tests.
 - Un sous-agent ne lance ni `check.ps1`, ni `run_parts`, ni la suite entière. Les gardes à voir rouges sont celles que la tâche nomme, pas davantage.
 - Les tests n'utilisent que des données fictives, dans `forge_test` ou une base jetable. Jamais la base `forge`, qui contient les vraies données : les tests vident les tables.
