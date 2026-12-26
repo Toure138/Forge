@@ -41,6 +41,7 @@ def active_organization(ctx: OrgContext, name: str | None = None) -> ActiveOrgan
         name=ctx.organization_name if name is None else name,
         role=ctx.role.value,
         permissions=sorted(ctx.permissions),
+        result_export_enabled=ctx.result_export_enabled,
     )
 
 

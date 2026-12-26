@@ -521,6 +521,9 @@ class WorkflowFinal(BaseModel):
     failed_step: int | None = Field(ge=0)
     cost_usd: float = Field(ge=0)  # of the whole run
     blocks: AnswerBlocks = []  # spec 027 (FR-1)
+    # Spec 022 (plan P1): Forge's seal of this result, for this run, person and organization; null
+    # when sending to Google is unavailable on this installation. Never logged.
+    seal: str | None = Field(default=None, max_length=128)
 
     @model_validator(mode="after")
     def _a_partial_result_says_so(self) -> Self:

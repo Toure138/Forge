@@ -45,6 +45,9 @@ ORG_PERMISSIONS = {
     "workflows:use",
     # spec 020 (plan, « Droits »)
     "workflows:administer",
+    # spec 022 (plan, « Applicabilité vérifiée »)
+    "results:export",
+    "results:manage_export",
 }
 USER_PERMISSIONS = {
     "session:read",
@@ -78,7 +81,8 @@ WORKFLOW_ACTIONS = {
 # and Member; `:administer` for Owner and Admin. Spec 013 (FR-2, FR-17): everyone sees their own
 # spending; Owner and Admin see the organization's and change its limits. Spec 018 (FR-1):
 # `workflows:use` for Owner, Admin and Member, never for a Guest. Spec 020 (FR-14):
-# `workflows:administer` for Owner and Admin.
+# `workflows:administer` for Owner and Admin. Spec 022 (FR-14, FR-15): `results:export` for Owner,
+# Admin and Member, never for a Guest; `results:manage_export` for Owner and Admin.
 EXPECTED_ROLE_PERMISSIONS = {
     "guest": {
         "organization:read",
@@ -96,6 +100,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "configured_agents:create",
         "spending:read_own",
         "workflows:use",
+        "results:export",
     },
     "admin": {
         "organization:read",
@@ -116,6 +121,8 @@ EXPECTED_ROLE_PERMISSIONS = {
         "spending:manage",
         "workflows:use",
         "workflows:administer",
+        "results:export",
+        "results:manage_export",
     },
     "owner": ORG_PERMISSIONS,
 }

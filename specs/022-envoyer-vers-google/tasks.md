@@ -1,6 +1,6 @@
 # Tâches : spec 022 — Envoyer le résultat d'un workflow vers Google Docs ou Sheets
 
-**État** : aucune tâche faite. 24 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0018](../../docs/adr/0018-envoi-vers-google-fichiers-crees-par-forge.md)
+**État** : T001 à T003 faites. 24 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0018](../../docs/adr/0018-envoi-vers-google-fichiers-crees-par-forge.md)
 
 **Règles communes**
 
@@ -12,20 +12,20 @@
 
 ## Phase 1 — Fondations
 
-- [ ] **T001** `backend` — Migration `0018_result_export` et tables.
+- [x] **T001** `backend` — Migration `0018_result_export` et tables.
   - **Tests** — `tests/db/test_isolation.py` (`result_exports` isolée par organisation) ; `test_db_roles.py` (droits de `forge_app` sur les deux tables, aucun pour `forge_worker`) ; `tests/db/test_migrations.py` (montée et descente).
   - **Fichiers** — `migrations/versions/0018_result_export.py`, `app/db/tables.py`.
   - **FR-6, FR-14, FR-19. AC-4, AC-9, AC-12.**
-- [ ] **T002** `backend` — Permissions `results:export` et `results:manage_export`.
+- [x] **T002** `backend` — Permissions `results:export` et `results:manage_export`.
   - **Tests** — `test_permission_matrix.py`, `test_authz.py` (Invité sans aucune des deux, Membre sans la seconde).
   - **Fichiers** — `app/core/authz.py`.
   - **FR-14, FR-15. AC-9, AC-10.**
-- [ ] **T003** `backend` — Le contrat, des deux côtés.
+- [x] **T003** `backend` — Le contrat, des deux côtés.
   - **Tests** — `tests/test_result_export_schemas.py` (titre vide, blancs seuls, 200 et 201 signes, champ en trop, type inconnu) ; `lib/api.test.ts` « envoi : requête et réponse ».
   - **Fichiers** — `schemas/result_exports.py`, `schemas/drive.py`, `schemas/workflows.py` (`seal`), `schemas/organizations.py`, `schemas/audit.py`, `lib/api.ts`, `lib/errors.ts`.
   - **Attentes changées, acceptées** — `test_model_schemas.py` (actions du journal), `audit/AuditLogPanel.test.tsx` (libellés).
   - **FR-3, FR-25. AC-1, AC-14.**
-- [ ] **T004** `docs` — ADR-0018 accepté, `architecture.md` (flux, tables, feuille de route), `conventions.md` (règle d'envoi), `backend/regles.md`.
+- [x] **T004** `docs` — ADR-0018 accepté, `architecture.md` (flux, tables, feuille de route), `conventions.md` (règle d'envoi), `backend/regles.md`.
   - **Preuve** — relecture ; pas de test.
 
 **Fin de phase 1** — commit et push.
@@ -142,3 +142,13 @@
 | AC-8 | T012, T015, T018 | AC-16 | T022 (accord) |
 
 ## Journal
+
+### 2026-12-26 — T001 à T003 (fondations : migration, permissions, contrat)
+
+- **T001** : `migrations/versions/0018_result_export.py`, `app/db/tables.py`. `drive_authorization_requests.purpose` (`read` par défaut, CHECK `read`/`export`) ; `drive_export_connections` (copie de `drive_connections` : personnelle, RLS forcé sur `user_id = app_current_user()`, statuts `connected`/`reconnect_required`, forge_app SELECT/INSERT/UPDATE/DELETE, rien pour forge_worker) ; `result_exports` (RLS forcé, `app_org_isolation`, forge_app SELECT, INSERT, UPDATE (`outcome`, `finished_at`), `confirmation_id` unique, issue toujours avec sa date) ; clé composite `(organization_id, run_id)` vers `workflow_runs` ON DELETE CASCADE, d'où `uq_workflow_runs_organization_id_id` ajoutée par 0018 ; `organizations.result_export_enabled` (défaut vrai ; forge_app avait déjà UPDATE sur toute la table depuis 0002, rien à accorder, vérifié par `test_0018_downgrade_and_upgrade`). Descente : tout est retiré, schéma identique après remontée.
+- **T002** : `results:export` (Propriétaire, Admin, Membre) et `results:manage_export` (Propriétaire, Admin) dans `app/core/authz.py` et `schemas/common.py`.
+- **T003** : `schemas/result_exports.py` (requête, réponses, réglage, codes d'erreur fermés), `schemas/drive.py` (`DriveExportConnection`), `WorkflowFinal.seal`, `ActiveOrganization.result_export_enabled` (rempli depuis `OrgContext`, lu avec l'appartenance), deux actions d'audit ; `lib/api.ts` (types, `seal` lu dans `final`, fonctions des routes du plan), `lib/errors.ts` (un message par code), `auditFormat.ts` (libellés, permissions, détails fermés d'un envoi).
+- **Écarts au plan** : `OrganizationRead` n'existe pas, c'est `ActiveOrganization` ; la route du réglage est `/api/organization/result-export` (comme les autres routes de l'organisation active), plan corrigé. Le statut en base de l'autorisation d'envoi reste `connected` (comme la 006) ; l'API dit `active` (traduction au service, T009).
+- **Tests** (base jetable) : `tests/db/test_isolation.py`, `test_db_roles.py`, `test_migrations.py` : 301 réussis, 2 échecs attendus (`test_worker_logs_in_with_the_env_password`, `test_test_database_is_postgres_with_forced_rls` exigent la base nommée `forge_test`). `test_authz.py`, `test_result_export_schemas.py` (nouveau), `test_model_schemas.py`, `test_workflow_schemas.py`, `test_drive_schemas.py`, `evaluations/test_surface.py`, `api/test_permission_matrix.py`, `api/test_route_protection.py`, `api/test_organizations.py`, `api/test_members.py` : 659 réussis. Interface : `lib/api.test.ts`, `lib/errors.test.ts`, `features/audit/*` : 298 réussis ; `OrganizationSettings.test.tsx` : 7 réussis. ruff, mypy, `tsc -b`, oxlint : verts. Rouges vus avant la migration (tables absentes) et avant les schémas (import).
+- **Attentes changées** : `test_migrations.py` (inventaire des tables, `test_0012` : la colonne de 0018 part aussi, `test_0017` comparé à 0017), `test_db_roles.py` (droits de forge_app), `test_isolation.py` (`result_exports`, `drive_export_connections`, nouveau `test_worker_never_reaches_the_sendings`), `test_surface.py` (tables de la 022), `test_authz.py`, `test_organizations.py`, `test_members.py` (permissions par rôle, `result_export_enabled`), `test_model_schemas.py` (actions), `AuditLogPanel.test.tsx` (libellés), fixtures de l'interface (`test/fixtures.ts`, `test/workflowRun.ts`, `OrganizationSettings.test.tsx`).
+- `test_permission_matrix.py` : inchangé ; ses lignes viendront avec les routes (T013, T014).

@@ -321,6 +321,9 @@ const NEW_ACTION_LABELS = [
   ['workflow.ownerless', 'Workflow devenu sans propriétaire'],
   // Spec 021 (FR-28).
   ['workflow.proposed', 'Proposition de workflow demandée'],
+  // Spec 022 (FR-14, FR-25).
+  ['workflow_run.result_exported', 'Résultat envoyé vers Google'],
+  ['organization.result_export_changed', "Envoi vers Google modifié pour l'organisation"],
 ] as const satisfies readonly (readonly [AuditEvent['action'], string])[]
 
 const PREVIOUS_ACTIONS = [
@@ -1089,9 +1092,52 @@ describe('detailLines', () => {
     ['spending:manage', "voir la dépense de l'organisation et gérer ses limites"],
     ['workflows:use', 'créer et lancer ses workflows'],
     ['workflows:administer', 'administrer les workflows'],
+    ['results:export', 'envoyer un résultat vers Google'],
+    ['results:manage_export', "permettre ou couper l'envoi vers Google"],
   ] as const)('labels the refused permission %s', (permission, label) => {
     expect(detailLines(event(1, { action: 'permission.denied', details: { permission } }))).toEqual(
       [`Permission : ${label}`],
     )
+  })
+})
+
+// Spec 022 (FR-25, plan P7): the kind, the numbers and the reason; nothing else, even if received.
+describe('envoi vers Google', () => {
+  it('le type, les nombres et le motif, sans titre ni fichier', () => {
+    const sent = event(30, {
+      action: 'workflow_run.result_exported',
+      target_type: 'workflow',
+      details: {
+        kind: 'spreadsheet',
+        sections: 2,
+        tables: 3,
+        sources: 4,
+        with_sources: true,
+        title: 'Bilan secret',
+        file_id: '1AbCdEfGhIjKlMn',
+      },
+    })
+    expect(detailLines(sent)).toEqual([
+      'Fichier : Google Sheets',
+      'Sections : 2',
+      'Tableaux : 3',
+      'Sources : 4',
+      'Avec les sources : oui',
+    ])
+    const refused = event(31, {
+      action: 'workflow_run.result_exported',
+      outcome: 'denied',
+      details: { kind: 'document', reason: 'result_confidential', with_sources: false },
+    })
+    expect(detailLines(refused)).toEqual([
+      'Fichier : Google Docs',
+      'Avec les sources : non',
+      'Motif : résultat tiré d’une base confidentielle',
+    ])
+    const changed = event(32, {
+      action: 'organization.result_export_changed',
+      details: { enabled: false },
+    })
+    expect(detailLines(changed)).toEqual(['Envoi vers Google : coupé'])
   })
 })

@@ -72,7 +72,7 @@ Les titres des sources viennent de la base de données (droits relus), jamais du
 
 ### P6. Le réglage d'organisation
 
-`organizations.result_export_enabled boolean NOT NULL DEFAULT true`. `PUT /api/organizations/current/result-export` (`results:manage_export`, Propriétaire et Admin), journal `organization.result_export_changed`. `OrganizationRead` gagne `result_export_enabled`.
+`organizations.result_export_enabled boolean NOT NULL DEFAULT true`. `PUT /api/organization/result-export` (`results:manage_export`, Propriétaire et Admin), journal `organization.result_export_changed` (détail `enabled`). `ActiveOrganization` gagne `result_export_enabled` (lu avec l'appartenance, dans `OrgContext`).
 
 ### P7. Le journal
 
@@ -96,7 +96,7 @@ Audit, cible `workflow` : `workflow_run.result_exported` (`success`, `denied`, `
 | GET | `/api/drive/export-authorize` | — | 302 Google | 400 |
 | GET | `/api/workflow-runs/{run_id}/exports/check` | — | `ResultExportCheck` | 404 |
 | POST | `/api/workflow-runs/{run_id}/exports` | `ResultExportRequest` | 201 `ResultExportDone` | 403, 404, 409, 422, 503 (codes de P3 et P5) |
-| PUT | `/api/organizations/current/result-export` | `ResultExportSetting` | 200 `OrganizationRead` | 403 |
+| PUT | `/api/organization/result-export` | `ResultExportSetting` (`enabled`) | 200 `ActiveOrganization` | 403 |
 
 - `ResultExportRequest` : `kind: "document" | "spreadsheet"`, `title` (1 à 200, sans blancs seuls), `with_sources: bool`, `confirmation_id: UUID`, `result: WorkflowFinal` (avec `seal`).
 - `ResultExportDone` : `url`, `kind`.

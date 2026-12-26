@@ -85,6 +85,11 @@ AuditAction = Literal[
     # spec 021 (FR-28): one per request for a proposal; the model, closed values and numbers, never
     # the need nor a text of the model
     "workflow.proposed",
+    # spec 022 (FR-25, plan P7): one per sending or refusal, by the run's workflow; the kind, the
+    # outcome, closed reasons and numbers, never a title, a text, a document nor the file
+    "workflow_run.result_exported",
+    # spec 022 (FR-14): sending to Google allowed or stopped for the organization
+    "organization.result_export_changed",
 ]
 # Mirror the CHECK constraints of `audit_events` (last changed by migration 0013,
 # `app/db/tables.py`).

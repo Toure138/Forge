@@ -412,6 +412,7 @@ Un document venu de Drive n'est lisible que par qui est membre de la base **et**
 - **Intersection** (`services/search.py`, `services/drive_access.py`) : le SQL écarte les fichiers dont les partages copiés excluent la personne. Les fichiers Drive qui apparaissent dans les 50 premiers rangs de l'un des deux classements sont candidats à la vérification avec le jeton de la personne qui lit. Les réponses franches sont gardées 5 min. Les vérifications sont bornées à 20 fichiers et 3 s par question, à raison de 4 à la fois ; les deux recherches possibles d'une question (008) se partagent ces bornes, sans compter le temps où le modèle écrit. La fusion finale classe les dépôts et les fichiers Drive dont l'accès est confirmé.
 - **Où elle s'applique** : agents `rag`, configurés et Analyste, workflows, recherche directe, ouverture d'une citation, liste des fichiers, lien « ouvrir dans Drive », refus de suppression.
 - **Non-révélation** : rien ne dit à une personne qu'un document a été exclu. Le seul avertissement dépend de sa connexion et de la présence d'un dossier branché, jamais de la question.
+- **Envoi d'un résultat vers Google** (spec 022, [ADR-0018](adr/0018-envoi-vers-google-fichiers-crees-par-forge.md)) : une autorisation à part, `drive.file` (Forge ne voit que les fichiers qu'il crée), dans `drive_export_connections`, demandée dans une fenêtre à part par le même client OAuth et la même adresse de retour que la connexion Drive (la demande en cours porte son but). Le résultat final d'une exécution est scellé (HMAC, clé dérivée de `DRIVE_TOKEN_ENCRYPTION_KEY`) ; le navigateur le renvoie avec le type, le titre et le choix des sources. Avant tout appel à Google : sceau, exécution de la personne, réglage de l'organisation (`result_export_enabled`), aucune base confidentielle, droits sur les bases et les documents cités relus (Drive en direct). Puis un HTML écrit par Forge, converti en Doc par Drive, ou un Sheet créé avec ses valeurs (jamais de formule). `result_exports` (RLS forcé) ne garde que l'issue, sans titre, contenu ni lien. Aucun nouvel essai automatique.
 
 ## Évaluations (spec 005, ADR-0006)
 
@@ -523,7 +524,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Sources plus riches, état des étapes, tri des tableaux | D9, D13 | 026 | **fait (026)** : revue approuvée le 2026-12-25 |
 | Graphiques et indicateurs, en blocs typés, faits à partir des nombres retrouvés dans les sources | D13 | 027 | **fait (027)** : revue approuvée le 2026-12-26 |
 | Décrire son besoin et recevoir un workflow prérempli | D12 | 021 | fait (021), sauf l'essai avec un vrai modèle |
-| Envoyer un résultat vers Google Docs ou Sheets, avec accord à chaque envoi | D12, D13 | 022 | à faire, juste après la 021 |
+| Envoyer un résultat vers Google Docs ou Sheets, avec accord à chaque envoi | D12, D13 | 022 | en cours |
 | Lire Gmail et l'Agenda de la personne qui lance, en lecture seule | D4, D13 | 023 | à faire, juste après la 022 |
 | Serveurs MCP d'une liste approuvée par un administrateur | D12, D13 | 024 | à faire, juste après la 023 |
 | Historique des conversations, lisible par leur seul auteur | D12 | 014 | à faire |

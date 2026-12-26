@@ -328,6 +328,8 @@ WORKFLOW_AUDIT_ACTIONS = {
     # Spec 021.
     "workflow.proposed",
 }
+# Spec 022 (plan P6, P7): one entry per sending or refusal, and the change of the setting.
+RESULT_EXPORT_AUDIT_ACTIONS = {"workflow_run.result_exported", "organization.result_export_changed"}
 
 
 def test_audit_literals_include_knowledge_base_actions() -> None:
@@ -341,6 +343,7 @@ def test_audit_literals_include_knowledge_base_actions() -> None:
         | ANALYST_AUDIT_ACTIONS
         | SPENDING_AUDIT_ACTIONS
         | WORKFLOW_AUDIT_ACTIONS
+        | RESULT_EXPORT_AUDIT_ACTIONS
     )
     assert set(get_args(audit.AuditAction)) == known
     assert len(get_args(audit.AuditAction)) == len(known)

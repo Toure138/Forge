@@ -20,6 +20,7 @@ const OWNER: ActiveOrganization = {
     'organization:rename',
     'owners:manage',
   ],
+  result_export_enabled: true,
 }
 const ADMIN: ActiveOrganization = {
   ...OWNER,

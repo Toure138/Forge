@@ -103,6 +103,11 @@ OrganizationPermission = Literal[
     # Spec 020 (FR-14 to FR-16): see every workflow (metadata only), delete one, designate its
     # owner: never read its steps nor launch it.
     "workflows:administer",
+    # Spec 022 (FR-15): send the result of one's own run to Google Docs or Sheets. A Guest has
+    # none. The rights on the bases and the documents of the run are read again at each sending.
+    "results:export",
+    # Spec 022 (FR-14): allow or stop the sending to Google for the whole organization.
+    "results:manage_export",
 ]
 
 # Granted by a base role, inside one knowledge base only (obtained through a base membership).
@@ -177,6 +182,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "spending:manage",
             "workflows:use",
             "workflows:administer",
+            "results:export",
+            "results:manage_export",
         }
     ),
     Role.ADMIN: frozenset(
@@ -199,6 +206,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "spending:manage",
             "workflows:use",
             "workflows:administer",
+            "results:export",
+            "results:manage_export",
         }
     ),
     Role.MEMBER: frozenset(
@@ -212,6 +221,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "configured_agents:create",
             "spending:read_own",
             "workflows:use",
+            "results:export",
         }
     ),
     Role.GUEST: frozenset(
@@ -503,6 +513,9 @@ class OrgContext:
     organization_name: str
     role: Role
     permissions: frozenset[OrganizationPermission]
+    # Spec 022 (FR-14): may the results of this organization be sent to Google, as read with the
+    # membership. Shown to the interface only: the sending reads it again, in its transaction.
+    result_export_enabled: bool = True
 
 
 def _organization_id(request: Request) -> UUID:
@@ -514,11 +527,12 @@ def _organization_id(request: Request) -> UUID:
 
 
 async def _membership(db: RequestDb, organization_id: UUID, user_id: UUID) -> Any:
-    """(organization name, role) of the user in the organization, or None. Filtered explicitly
-    on the organization and the user, with RLS underneath (constitution X)."""
+    """(organization name, role, sending to Google allowed) of the user in the organization, or
+    None. Filtered explicitly on the organization and the user, with RLS underneath (constitution
+    X)."""
     m, o = tables.memberships, tables.organizations
     statement = (
-        select(o.c.name, m.c.role)
+        select(o.c.name, m.c.role, o.c.result_export_enabled)
         .join(o, o.c.id == m.c.organization_id)
         .where(m.c.organization_id == organization_id)
         .where(m.c.user_id == user_id)
@@ -572,7 +586,14 @@ def require(permission: OrganizationPermission) -> Any:
                 target_id=str(organization_id),
                 details={"permission": permission},
             )
-        return OrgContext(principal, organization_id, membership.name, role, permissions)
+        return OrgContext(
+            principal,
+            organization_id,
+            membership.name,
+            role,
+            permissions,
+            membership.result_export_enabled,
+        )
 
     check.__name__ = f"require_{permission.replace(':', '_')}"
     return Depends(declare_permission(check, permission))

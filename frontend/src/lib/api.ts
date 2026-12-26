@@ -43,6 +43,9 @@ export type Permission =
   | 'workflows:use'
   // Spec 020: see every workflow (never its content), delete one, designate its owner.
   | 'workflows:administer'
+  // Spec 022: send the result of one's own run to Google; allow or stop it for the organization.
+  | 'results:export'
+  | 'results:manage_export'
 /**
  * Spec 009: what a person may do with one configured agent (`AgentAction`, `app/core/authz.py`).
  * Derived by the server, never granted by a role: only met in a refusal of the audit log.
@@ -76,6 +79,8 @@ export interface OrganizationSummary {
 export interface ActiveOrganization extends OrganizationSummary {
   /** Sorted alphabetically by the server. */
   permissions: Permission[]
+  /** Spec 022 (FR-14): may the results of this organization be sent to Google. */
+  result_export_enabled: boolean
 }
 
 /** `app/schemas/members.py` */
@@ -182,6 +187,10 @@ export type AuditAction =
   | 'workflow.ownerless'
   // Spec 021 (FR-28): a request for a proposal, never its texts.
   | 'workflow.proposed'
+  // Spec 022 (FR-25): a sending to Google or its refusal, never a title, a text nor the file.
+  | 'workflow_run.result_exported'
+  // Spec 022 (FR-14): sending to Google allowed or stopped for the organization.
+  | 'organization.result_export_changed'
 export type AuditTargetType =
   | 'organization'
   | 'member'
@@ -587,6 +596,51 @@ export type CitationView =
   | { status: 'available'; citation: Citation }
   | { status: 'document_deleted' | 'access_removed'; citation: null }
 
+/** `app/schemas/result_exports.py` (spec 022): sending the result of a run to Google. */
+export type ResultExportKind = 'document' | 'spreadsheet'
+/** Every refusal of a sending, and the outcomes of Google that are not a creation (plan P3, P5). */
+export type ResultExportErrorCode =
+  | 'workflow_run_not_found'
+  | 'result_not_recognized'
+  | 'result_export_disabled'
+  | 'result_has_no_table'
+  | 'result_confidential'
+  | 'result_access_lost'
+  | 'export_not_authorized'
+  | 'export_reconnect_required'
+  | 'result_export_in_progress'
+  | 'result_too_large'
+  | 'export_refused'
+  | 'export_unreachable'
+  | 'export_uncertain'
+/** Body of `POST /api/workflow-runs/{run_id}/exports`: a confirmed sending (FR-2). */
+export interface ResultExportRequest {
+  kind: ResultExportKind
+  /** 1 to 200 characters, never blank (FR-3). */
+  title: string
+  with_sources: boolean
+  /** A new one for each confirmation: one file per confirmation (FR-6). */
+  confirmation_id: string
+  /** The result as received, with its seal. */
+  result: WorkflowFinal
+}
+/** The file created (AC-1): an address of `https://docs.google.com`, never kept by Forge. */
+export interface ResultExportDone {
+  url: string
+  kind: ResultExportKind
+}
+/** Before the confirmation, without calling Google: may this result be sent, and why not. */
+export interface ResultExportCheck {
+  allowed: boolean
+  reason: 'result_confidential' | 'result_export_disabled' | null
+  /** My authorization to send is already given. */
+  authorized: boolean
+}
+/** Body of `PUT /api/organization/result-export` (FR-14). */
+export interface ResultExportSetting {
+  enabled: boolean
+}
+
 /** `app/schemas/drive.py` (spec 006). Names, paths and addresses come from Google: plain text only. */
 /** Pattern `^[A-Za-z0-9_-]{10,128}$`, checked by the server and again before any link is built. */
 export type DriveId = string
@@ -600,6 +654,12 @@ export type DriveCallbackResult =
   | 'blocked'
   | 'expired'
   | 'error'
+/** My authorization to send a result to Google (spec 022, FR-19): apart from my connection. */
+export interface DriveExportConnection {
+  status: 'none' | 'active' | 'reconnect_required'
+  /** `null` exactly when `status` is `none`. */
+  google_email: string | null
+}
 /** My own connection (FR-8): nobody else ever sees it. */
 export interface DriveConnection {
   state: DriveConnectionState
@@ -1321,6 +1381,11 @@ export interface WorkflowFinal {
   /** Of the whole run. */
   cost_usd: number
   blocks: AnswerBlock[]
+  /**
+   * Spec 022 (plan P1): Forge's seal of this result, sent back as is with a sending to Google;
+   * `null` when sending is unavailable on this installation.
+   */
+  seal: string | null
 }
 /** SSE events of a launch and of an approval (docs/architecture.md). */
 export type WorkflowEvent =
@@ -1437,6 +1502,8 @@ export const LOGIN_URL = `${BASE}/auth/login`
 /** Fixed address of Forge that redirects to Google's consent page (spec 006): the interface never
  * navigates to an address given by an answer. */
 export const DRIVE_AUTHORIZE_URL = `${BASE}/drive/authorize`
+/** The same for the authorization to send a result to Google (spec 022), opened in a window apart. */
+export const DRIVE_EXPORT_AUTHORIZE_URL = `${BASE}/drive/export-authorize`
 
 let csrfToken: string | null = null
 let onUnauthenticated: (() => void) | null = null
@@ -2252,6 +2319,7 @@ function toWorkflowFinal(payload: Record<string, unknown>): WorkflowFinal | null
     failed_step,
     cost_usd: cost,
     blocks: toAnswerBlocks(payload.blocks),
+    seal: typeof payload.seal === 'string' ? payload.seal : null,
   }
 }
 
@@ -2865,6 +2933,34 @@ export function openWorkflowSource(orgId: string, runId: string, n: number): Pro
   return requestJson(`${runPath(runId)}/sources/${id(String(n))}`, { orgId })
 }
 
+// --- Sending a result to Google (spec 022) ------------------------------------------------------
+
+/**
+ * When the confirmation opens (`results:export`): may this result be sent, and is my authorization
+ * given. Google is not called. 404 `workflow_run_not_found`.
+ */
+export function checkResultExport(orgId: string, runId: string): Promise<ResultExportCheck> {
+  return requestJson(`${runPath(runId)}/exports/check`, { orgId })
+}
+
+/**
+ * Creates one file in my Google Drive (`results:export`), once per confirmation. Refusals: the
+ * codes of `ResultExportErrorCode` (403, 404, 409, 422, 503), each with its own message.
+ */
+export function exportResult(
+  orgId: string,
+  runId: string,
+  sending: ResultExportRequest,
+): Promise<ResultExportDone> {
+  return requestJson(`${runPath(runId)}/exports`, { method: 'POST', orgId, body: sending })
+}
+
+/** Allows or stops the sending to Google for the organization (`results:manage_export`). */
+export function setResultExport(orgId: string, enabled: boolean): Promise<ActiveOrganization> {
+  const body: ResultExportSetting = { enabled }
+  return requestJson('/organization/result-export', { method: 'PUT', orgId, body })
+}
+
 // --- Knowledge bases (spec 004, in the active organization) ----------------------------------
 //
 // Refusals: 404 `knowledge_base_not_found` for a base of another organization, that does not
@@ -3099,6 +3195,24 @@ export function startDriveAuthorization(): Promise<void> {
 /** Always allowed and idempotent (FR-9): my token is destroyed at once. */
 export function disconnectDrive(): Promise<void> {
   return requestVoid('/drive/connection', { method: 'DELETE' })
+}
+
+/** Spec 022: my authorization to send results to Google, whatever the active organization. */
+export function getDriveExportConnection(): Promise<DriveExportConnection> {
+  return requestJson('/drive/export-connection')
+}
+
+/**
+ * Prepares the authorization to send (FR-17); the window opened apart then goes to
+ * `DRIVE_EXPORT_AUTHORIZE_URL`. 403 `permission_denied`, 503 `drive_unavailable`.
+ */
+export function startDriveExportAuthorization(): Promise<void> {
+  return requestVoid('/drive/export-authorizations', { method: 'POST' })
+}
+
+/** Removes my authorization to send, here and at Google (FR-20); my Drive connection stays. */
+export function removeDriveExportConnection(): Promise<void> {
+  return requestVoid('/drive/export-connection', { method: 'DELETE' })
 }
 
 /**

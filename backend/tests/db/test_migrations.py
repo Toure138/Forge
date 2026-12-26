@@ -91,6 +91,9 @@ EXPECTED_TABLES = {
     "workflow_runs",
     # Spec 020 (migration 0017).
     "workflow_shares",
+    # Spec 022 (migration 0018).
+    "drive_export_connections",
+    "result_exports",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -102,6 +105,7 @@ TABLES_ADDED_BY_0011 = {"analyses", "analysis_documents"}
 TABLES_ADDED_BY_0012 = {"person_spending", "spending_reservations", "platform_spending"}
 TABLES_ADDED_BY_0013 = {"workflows", "workflow_knowledge_bases", "workflow_runs"}
 TABLES_ADDED_BY_0017 = {"workflow_shares"}
+TABLES_ADDED_BY_0018 = {"drive_export_connections", "result_exports"}
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
@@ -230,6 +234,7 @@ def base_row(table: str) -> dict[str, Any]:
                 "workflow_knowledge_bases",
                 "workflow_runs",
                 "workflow_shares",
+                "result_exports",
             )
         },
         **{table: personal_row(table, user) for table in PERSONAL_TABLES},
@@ -1579,6 +1584,7 @@ def test_0006_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0012
             - TABLES_ADDED_BY_0013
             - TABLES_ADDED_BY_0017
+            - TABLES_ADDED_BY_0018
         ) | {"alembic_version"}
         assert function_source(pg_owner, "app_claim_drive_mount") is None
         old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
@@ -1656,6 +1662,7 @@ def test_0007_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0012
             - TABLES_ADDED_BY_0013
             - TABLES_ADDED_BY_0017
+            - TABLES_ADDED_BY_0018
         ) | {"alembic_version"}
         pg_owner.rollback()
     finally:
@@ -2068,6 +2075,7 @@ def test_0010_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0012
             - TABLES_ADDED_BY_0013
             - TABLES_ADDED_BY_0017
+            - TABLES_ADDED_BY_0018
         ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "conversations")
         assert set(before) - set(columns) == {"configured_agent_id"}
@@ -2227,6 +2235,7 @@ def test_0011_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0012
             - TABLES_ADDED_BY_0013
             - TABLES_ADDED_BY_0017
+            - TABLES_ADDED_BY_0018
         ) | {"alembic_version"}
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
         assert pg_app.execute(
@@ -2308,14 +2317,19 @@ def test_0012_downgrade_and_upgrade(
     alembic_command.downgrade(migrated_db, "0011")
     try:
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0012 - TABLES_ADDED_BY_0013 - TABLES_ADDED_BY_0017
+            EXPECTED_TABLES
+            - TABLES_ADDED_BY_0012
+            - TABLES_ADDED_BY_0013
+            - TABLES_ADDED_BY_0017
+            - TABLES_ADDED_BY_0018
         ) | {"alembic_version"}
         removed = {
             table: columns - set(table_columns(pg_owner, "public", table))
             for table, columns in before.items()
         }
         assert removed == {
-            "organizations": set(LIMIT_COLUMNS),
+            # `result_export_enabled`: migration 0018, on the way down to 0011.
+            "organizations": {*LIMIT_COLUMNS, "result_export_enabled"},
             "memberships": {"spending_limit_micros"},
         }
         assert function_source(pg_owner, "app_count_platform_spending") is None
@@ -2703,7 +2717,7 @@ def test_0013_downgrade_and_upgrade(
     alembic_command.downgrade(migrated_db, "0012")
     try:
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0013 - TABLES_ADDED_BY_0017
+            EXPECTED_TABLES - TABLES_ADDED_BY_0013 - TABLES_ADDED_BY_0017 - TABLES_ADDED_BY_0018
         ) | {"alembic_version"}
         for name in functions:
             assert function_source(pg_owner, name) is None
@@ -2985,10 +2999,12 @@ def test_0017_downgrade_and_upgrade(
     insert(pg_app, "workflows", second)
     pg_app.commit()
 
-    latest = schema()
+    newest = schema()
     kept = "SELECT id, name, steps, owner_user_id FROM workflows ORDER BY id"
     links = "SELECT workflow_id, knowledge_base_id FROM workflow_knowledge_bases"
     try:
+        alembic_command.downgrade(migrated_db, "0017")  # 0018 adds a key to `workflow_runs`
+        latest = schema()
         workflows, plugged = rows(kept), rows(links)
         assert (len(workflows), len(plugged)) == (2, 1)
         alembic_command.downgrade(migrated_db, "0016")
@@ -3015,4 +3031,130 @@ def test_0017_downgrade_and_upgrade(
         pg_app.rollback()  # no lock held by forge_app while the migration runs
         pg_owner.rollback()
         alembic_command.upgrade(migrated_db, "head")
-    assert schema() == latest
+    assert schema() == newest
+
+
+# --- Spec 022, T001: migration 0018 (sending a result to Google) ---------------------------------
+
+
+def test_result_export_constraints(
+    migrated_db: AlembicConfig, pg_owner: psycopg.Connection
+) -> None:
+    """Closed lists (plan P2, P3, P6): the purpose of an authorization in progress, `read` unless
+    told; the statuses of the authorization to send, those of the Drive connection; the kind and
+    the outcome of a sending, an outcome always with its date. One sending per confirmation, one
+    authorization per person (FR-6). Sending is allowed by default (FR-14)."""
+    requests = TempTable(pg_owner, "drive_authorization_requests")
+    for purpose in ("read", "export"):
+        assert not requests.rejects(Exception, {"purpose": purpose}), purpose
+    for purpose in ("write", "Export", ""):
+        assert requests.rejects(errors.CheckViolation, {"purpose": purpose}), purpose
+    requests.insert()
+    assert pg_owner.execute("SELECT purpose FROM tmp_drive_authorization_requests").fetchall() == [
+        ("read",)
+    ]
+
+    connections = TempTable(pg_owner, "drive_export_connections")
+    for status in ("connected", "reconnect_required"):
+        assert not connections.rejects(Exception, {"status": status}), status
+    for status in ("active", "not_connected", ""):
+        assert connections.rejects(errors.CheckViolation, {"status": status}), status
+    user = {"user_id": uuid.uuid4()}
+    assert connections.rejects(errors.UniqueViolation, user, user)
+
+    exports = TempTable(pg_owner, "result_exports")
+    for kind in ("document", "spreadsheet"):
+        assert not exports.rejects(Exception, {"kind": kind}), kind
+    assert exports.rejects(errors.CheckViolation, {"kind": "pdf"})
+    for outcome in ("created", "refused", "unreachable", "uncertain"):
+        assert not exports.rejects(Exception, {"outcome": outcome, "finished_at": NOW}), outcome
+    for refused in (
+        {"outcome": "done", "finished_at": NOW},
+        {"outcome": "created"},
+        {"finished_at": NOW},
+        {"outcome": "created", "finished_at": NOW - timedelta(seconds=1)},
+    ):
+        assert exports.rejects(errors.CheckViolation, refused), refused
+    confirmation = {"confirmation_id": uuid.uuid4()}
+    assert exports.rejects(
+        errors.UniqueViolation, confirmation, confirmation | {"id": uuid.uuid4()}
+    )
+
+    organizations = TempTable(pg_owner, "organizations")
+    organizations.insert()
+    assert pg_owner.execute("SELECT result_export_enabled FROM tmp_organizations").fetchall() == [
+        (True,)
+    ]
+    pg_owner.rollback()
+
+
+def test_0018_downgrade_and_upgrade(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+) -> None:
+    """The organizations that exist may send (Q6), and forge_app may change that (it holds UPDATE
+    on `organizations` since 0002); an authorization in progress of the 006 is for reading. The
+    downgrade removes the two tables, the two columns and the key, and only them; the upgrade
+    gives back the very same schema."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    touched = ("organizations", "drive_authorization_requests", "workflow_runs")
+
+    def schema() -> list[Any]:
+        found = pg_owner.execute(
+            """
+            WITH t AS (SELECT oid, relname FROM pg_class WHERE oid = ANY (%s::regclass[]))
+            SELECT relname, 'table', c.relacl::text || c.relrowsecurity || c.relforcerowsecurity
+              FROM t JOIN pg_class c USING (oid, relname)
+            UNION ALL SELECT relname, a.attname, format_type(a.atttypid, a.atttypmod)
+                || a.attnotnull || a.atthasdef || coalesce(nullif(a.attacl::text, '{}'), '')
+              FROM t JOIN pg_attribute a ON a.attrelid = t.oid
+             WHERE a.attnum > 0 AND NOT a.attisdropped
+            UNION ALL SELECT relname, conname, pg_get_constraintdef(c.oid)
+              FROM t JOIN pg_constraint c ON c.conrelid = t.oid
+            UNION ALL SELECT relname, i.indexname, i.indexdef
+              FROM t JOIN pg_indexes i ON i.tablename = t.relname
+            ORDER BY 1, 2, 3
+            """,
+            (list(touched),),
+        ).fetchall()
+        pg_owner.rollback()
+        return found
+
+    def enabled() -> list[Any]:
+        set_context(pg_app, org=acme, user=alice)
+        found = pg_app.execute("SELECT result_export_enabled FROM organizations").fetchall()
+        pg_app.rollback()
+        return found
+
+    newest = schema()
+    assert enabled() == [(True,)]
+    set_context(pg_app, org=acme, user=alice)
+    assert pg_app.execute("UPDATE organizations SET result_export_enabled = false").rowcount == 1
+    pg_app.rollback()
+    try:
+        alembic_command.downgrade(migrated_db, "0017")
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0018) | {
+            "alembic_version"
+        }
+        pg_owner.rollback()
+        set_context(pg_app, user=alice)
+        insert(
+            pg_app,
+            "drive_authorization_requests",
+            personal_row("drive_authorization_requests", alice),
+        )
+        pg_app.commit()
+
+        alembic_command.upgrade(migrated_db, "head")
+        assert schema() == newest
+        assert enabled() == [(True,)]
+        set_context(pg_app, user=alice)
+        purposes = pg_app.execute("SELECT purpose FROM drive_authorization_requests").fetchall()
+        assert purposes == [("read",)]
+        pg_app.rollback()
+    finally:
+        pg_app.rollback()  # no lock held by forge_app while the migration runs
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")

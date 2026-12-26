@@ -6,10 +6,10 @@ match the migrated schema.
 
 Scopes (constitution X): `users`, `sessions`, `login_requests` and `platform_spending` (spec 013,
 ADR-0015: a month and an amount, that no login role reads) are global;
-`drive_connections` and `drive_authorization_requests` are personal (spec 006, ADR-0007: RLS on
-the current user, no organization); every other table belongs to an organization
-(`organization_id`, or `id` for `organizations`) and is protected by RLS (migration 0002 for
-spec 001, and the migration that creates each later table).
+`drive_connections`, `drive_authorization_requests` and `drive_export_connections` (spec 022)
+are personal (spec 006, ADR-0007: RLS on the current user, no organization); every other table
+belongs to an organization (`organization_id`, or `id` for `organizations`) and is protected by
+RLS (migration 0002 for spec 001, and the migration that creates each later table).
 
 No timestamp has a server default: dates come from the injected clock (`now` passed by services),
 so that expirations are testable and never decided by the database's `now()`.
@@ -123,6 +123,8 @@ DRIVE_SKIP_REASON_VALUES = (
     "export_failed",
 )
 DRIVE_CONNECTION_STATUS_VALUES = ("connected", "reconnect_required")
+# Spec 022 (migration 0018): what an authorization in progress is for (plan P2).
+DRIVE_AUTHORIZATION_PURPOSE_VALUES = ("read", "export")
 
 # Configured agents (spec 009, migration 0010): the kinds open to creation (FR-3), and the name
 # that marks a conversation with a configured agent (reserved: no agent of the registry has it).
@@ -165,6 +167,11 @@ WORKFLOW_ENDED_REASON_VALUES = (
     "member_left",
 )
 WORKFLOW_LIMIT_VALUES = ("documents", "volume", "duration", "cost")
+
+# Sending a result to Google (spec 022, migration 0018): mirrors of the literals of
+# `app/schemas/result_exports.py` (`tests/test_result_export_schemas.py`).
+RESULT_EXPORT_KIND_VALUES = ("document", "spreadsheet")
+RESULT_EXPORT_OUTCOME_VALUES = ("created", "refused", "unreachable", "uncertain")
 
 # Model rules of an organization (spec 003, FR-10): 1 to 50 allowed models, the default among them.
 MAX_ALLOWED_MODELS = 50
@@ -254,6 +261,8 @@ organizations = Table(
         "organization_limit_micros >= 0 AND member_limit_micros >= 0 AND guest_limit_micros >= 0",
         name="spending_limits",
     ),
+    # Sending a result to Google (spec 022, FR-14, migration 0018): allowed by default (Q6).
+    Column("result_export_enabled", Boolean, nullable=False, server_default=text("true")),
 )
 
 memberships = Table(
@@ -754,7 +763,8 @@ drive_connections = Table(
 )
 
 # An authorization in progress (plan P2): bound to the person and her session (hashes only),
-# single use, 10 minutes.
+# single use, 10 minutes. Spec 022 (migration 0018): for the Drive connection (`read`) or for
+# the authorization to send (`export`).
 drive_authorization_requests = Table(
     "drive_authorization_requests",
     metadata,
@@ -766,6 +776,24 @@ drive_authorization_requests = Table(
     Column("code_verifier", Text, nullable=False),
     _ts("created_at"),
     _ts("expires_at"),
+    Column("purpose", Text, nullable=False, server_default=text("'read'")),
+    CheckConstraint(_in("purpose", DRIVE_AUTHORIZATION_PURPOSE_VALUES), name="purpose"),
+)
+
+# The authorization to send of a person (spec 022, ADR-0018): `drive.file` only, a copy of
+# `drive_connections` and never mixed with it (FR-19). forge_worker has no right on it.
+drive_export_connections = Table(
+    "drive_export_connections",
+    metadata,
+    Column("user_id", Uuid, ForeignKey("users.id"), primary_key=True),
+    Column("connection_id", Uuid, nullable=False, unique=True),
+    Column("google_sub", Text, nullable=False),
+    Column("google_email", Text, nullable=False),
+    Column("refresh_token_ciphertext", LargeBinary, nullable=False),
+    Column("status", Text, nullable=False),
+    _ts("granted_at"),
+    _ts("updated_at"),
+    CheckConstraint(_in("status", DRIVE_CONNECTION_STATUS_VALUES), name="status"),
 )
 
 # --- Configured agents (spec 009, migration 0010, ADR-0012) -------------------------------------
@@ -1170,6 +1198,7 @@ workflow_runs = Table(
         ["workflows.organization_id", "workflows.id"],
         ondelete="CASCADE",
     ),
+    UniqueConstraint("organization_id", "id"),  # the target of `result_exports` (0018)
     _steps(),
     CheckConstraint(
         f"cardinality(blocks) BETWEEN 2 AND 6 AND blocks <@ {_array(WORKFLOW_BLOCK_VALUES)}",
@@ -1239,6 +1268,39 @@ workflow_runs = Table(
         "workflow_id",
     ),
     Index("ix_workflow_runs_organization_id_workflow_id", "organization_id", "workflow_id"),
+)
+
+# One sending of a result to Google (spec 022, plan P3), from its confirmation to its outcome
+# (none while it runs). `confirmation_id` is unique: one file per confirmation (FR-6). Never a
+# title, a text, nor the identifier or the link of the file (FR-26). forge_app writes the outcome
+# and its date only; a deleted run takes its sendings with it.
+result_exports = Table(
+    "result_exports",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("user_id", Uuid, ForeignKey("users.id"), nullable=False),
+    Column("run_id", Uuid, nullable=False),
+    Column("confirmation_id", Uuid, nullable=False, unique=True),
+    Column("kind", Text, nullable=False),
+    Column("outcome", Text),
+    _ts("started_at"),
+    _ts("finished_at", nullable=True),
+    ForeignKeyConstraint(
+        ["organization_id", "run_id"],
+        ["workflow_runs.organization_id", "workflow_runs.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint(_in("kind", RESULT_EXPORT_KIND_VALUES), name="kind"),
+    CheckConstraint(
+        f"outcome IS NULL OR {_in('outcome', RESULT_EXPORT_OUTCOME_VALUES)}", name="outcome"
+    ),
+    CheckConstraint(
+        "(outcome IS NULL) = (finished_at IS NULL) "
+        "AND (finished_at IS NULL OR finished_at >= started_at)",
+        name="finished",
+    ),
+    Index("ix_result_exports_organization_id_run_id", "organization_id", "run_id"),
 )
 
 # Checkpoints of `assistant` (AsyncPostgresSaver, langgraph-checkpoint-postgres 3.2.1): the

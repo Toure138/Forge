@@ -293,6 +293,10 @@ APP_PRIVILEGES = {
     # Spec 020 (migration 0017): shared, then taken back; never changed.
     "workflow_shares": {"SELECT", "INSERT", "DELETE"},
     "workflow_runs": {"SELECT", "INSERT"},
+    # Spec 022 (migration 0018): a person's authorization to send, like her Drive connection; a
+    # sending is recorded, then gets its outcome (UPDATE: columns below), never deleted.
+    "drive_export_connections": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "result_exports": {"SELECT", "INSERT"},
 }
 # Spec 009 (FR-3): the only columns of an agent the API may change. Its `kind`, its id, its
 # organization and its creation date are fixed in the database.
@@ -349,6 +353,8 @@ WORKFLOW_WRITES = {
         "finished_at",
     ),
 }
+# Spec 022: the outcome of a sending, never its run, its person, its confirmation nor its kind.
+RESULT_EXPORT_WRITES = {"result_exports": ("outcome", "finished_at")}
 # Spec 018 (ADR-0016): the owner of the functions that end the runs nobody will answer. It gives a
 # reservation back and erases a waiting text without reading it: neither `pending`, nor `answers`,
 # nor `steps` are among its reads. DELETE (spec 020, migration 0016): the runs of a deleted
@@ -443,7 +449,9 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
     "forge_app": {("configured_agents", column, "UPDATE") for column in AGENT_WRITES}
     | {
         (table, column, "UPDATE")
-        for table, columns in (ANALYSIS_WRITES | SPENDING_WRITES | WORKFLOW_WRITES).items()
+        for table, columns in (
+            ANALYSIS_WRITES | SPENDING_WRITES | WORKFLOW_WRITES | RESULT_EXPORT_WRITES
+        ).items()
         for column in columns
     },
     "forge_spending": set(),

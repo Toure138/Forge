@@ -14,6 +14,14 @@ POST   /api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/takeover  -> DriveMo
 GET    /api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}/files     -> DriveFilePage
 GET    /api/knowledge-bases/{kb_id}/documents/{document_id}/drive-link -> DriveLinkView
 
+Spec 022 (ADR-0018), the authorization to send a result to Google (`drive.file`), apart from the
+Drive connection:
+
+GET    /api/drive/export-connection                           -> DriveExportConnection (mine)
+DELETE /api/drive/export-connection                           -> 204
+POST   /api/drive/export-authorizations                       -> 204 and a cookie
+GET    /api/drive/export-authorize                            -> 302 to Google
+
 No schema carries a Google token, an authorization code nor the Drive status of someone else
 (FR-4, FR-54). Names and paths come from Drive: untrusted data, shown as plain text only. The
 closed lists mirror the CHECK constraints of `app/db/tables.py`; `tests/test_drive_schemas.py`
@@ -59,6 +67,25 @@ class DriveConnection(BaseModel):
     email: str | None
     can_connect: bool
     drive_available: bool
+
+
+# --- my authorization to send (spec 022, personal) ---
+
+DriveExportConnectionStatus = Literal["none", "active", "reconnect_required"]
+
+
+class DriveExportConnection(BaseModel):
+    """My authorization to send a result to Google (FR-19, FR-20): independent of my Drive
+    connection. `google_email` is null exactly when there is none."""
+
+    status: DriveExportConnectionStatus
+    google_email: str | None
+
+    @model_validator(mode="after")
+    def _an_address_when_given(self) -> Self:
+        if (self.status == "none") != (self.google_email is None):
+            raise ValueError("an address exactly when the authorization is given")
+        return self
 
 
 # --- my folders (the picker) ---

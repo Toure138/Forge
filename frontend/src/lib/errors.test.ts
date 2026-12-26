@@ -729,3 +729,45 @@ it('aucun message ne dit citation', () => {
   }
   expect(messageFor('citation_not_found')).toBe('Cette source est introuvable.')
 })
+
+// Spec 022: a sending to Google. Each code its own message, none naming a base nor a document.
+describe('envoi vers Google (spec 022)', () => {
+  const CODES = [
+    'workflow_run_not_found',
+    'result_not_recognized',
+    'result_export_disabled',
+    'result_has_no_table',
+    'result_confidential',
+    'result_access_lost',
+    'export_not_authorized',
+    'export_reconnect_required',
+    'result_export_in_progress',
+    'result_too_large',
+    'export_refused',
+    'export_unreachable',
+    'export_uncertain',
+  ]
+
+  it('chaque code a son propre message, sans texte du serveur ni mot technique', () => {
+    const others = [...BACKEND_CODES, ...CLIENT_CODES, ...MODEL_CODES]
+    const all = [...CODES, ...others].map((code) => messageFor(code))
+    expect(new Set(all).size).toBe(all.length)
+    for (const code of CODES) {
+      expectHumanMessage(messageFor(code))
+      expect(errorMessage({ code, status: 409, message: 'Raw server message.' })).toBe(
+        messageFor(code),
+      )
+    }
+  })
+
+  it('les messages de la spec, mot pour mot ; un refus ne nomme ni base ni document', () => {
+    expect(messageFor('result_confidential')).toBe(
+      "Ce résultat vient d'une base confidentielle : il ne peut pas sortir de Forge.",
+    )
+    expect(messageFor('export_uncertain')).toBe(
+      'Le fichier a peut-être été créé : vérifiez votre Google Drive avant de réessayer.',
+    )
+    expect(messageFor('result_access_lost')).not.toMatch(/base|document|\d/i)
+    expect(messageFor('export_refused')).toMatch(/Réessayez/)
+  })
+})

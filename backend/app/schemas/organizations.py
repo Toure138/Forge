@@ -30,6 +30,8 @@ class OrganizationSummary(BaseModel):
 
 
 class ActiveOrganization(OrganizationSummary):
-    """The active organization (`X-Organization-Id`) and what the user may do in it."""
+    """The active organization (`X-Organization-Id`) and what the user may do in it.
+    `result_export_enabled` (spec 022, FR-14): may its results be sent to Google."""
 
     permissions: list[Permission]
+    result_export_enabled: bool

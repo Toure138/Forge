@@ -13,7 +13,8 @@
  * notice about Drive and the names of its limits. Spec 013: the same for the spending limits; which
  * one is reached, when it starts again and what to do come from `spending`. Spec 018: the same for
  * the workflows; the rule that a list of steps breaks comes from `workflow`. Spec 021: the same for
- * a request for a proposal.
+ * a request for a proposal. Spec 022: the same for a sending to Google; none names a base nor a
+ * document (FR-12).
  *
  * Independent of `api.ts` at run time (types only): `errorMessage` reads any value with a string
  * `code`, the name of `existingDocument` for `duplicate_content`, `reason` and
@@ -178,6 +179,29 @@ const MESSAGES: Readonly<Record<string, string>> = {
     'Le coût maximal a changé. Vérifiez le nouveau montant avant de renvoyer votre demande.',
   // Spec 020.
   workflow_already_shared: 'Cette personne a déjà accès à ce workflow.',
+  // Spec 022: sending a result to Google Docs or Sheets.
+  workflow_run_not_found: "Ce résultat n'est plus disponible. Relancez le workflow si besoin.",
+  result_not_recognized:
+    "Ce résultat n'a pas pu être vérifié. Relancez le workflow pour l'envoyer.",
+  result_export_disabled: "L'envoi vers Google est coupé dans votre organisation.",
+  result_has_no_table:
+    'Ce résultat ne contient aucun tableau : envoyez-le plutôt vers Google Docs.',
+  result_confidential:
+    "Ce résultat vient d'une base confidentielle : il ne peut pas sortir de Forge.",
+  result_access_lost:
+    "Ce résultat ne peut plus être envoyé : une partie des informations n'est plus disponible pour vous.",
+  export_not_authorized:
+    'Autorisez d’abord Forge à créer des fichiers dans votre Google Drive, puis réessayez.',
+  export_reconnect_required:
+    "Votre autorisation d'envoi vers Google n'est plus valable. Renouvelez-la, puis réessayez.",
+  result_export_in_progress: 'Un envoi de ce résultat est déjà en cours. Attendez sa fin.',
+  result_too_large: 'Ce résultat est trop volumineux pour être envoyé vers Google.',
+  export_refused:
+    "Google n'a pas accepté la création du fichier. Réessayez dans quelques minutes.",
+  export_unreachable:
+    "Google est injoignable pour le moment : aucun fichier n'a été créé. Réessayez dans quelques minutes.",
+  export_uncertain:
+    'Le fichier a peut-être été créé : vérifiez votre Google Drive avant de réessayer.',
   // Google Drive (spec 006).
   drive_unavailable: "Drive n'est pas disponible sur cette installation.",
   drive_unreachable: 'Google Drive est injoignable pour le moment. Réessayez dans quelques minutes.',

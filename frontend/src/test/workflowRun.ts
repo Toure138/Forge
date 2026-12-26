@@ -81,5 +81,6 @@ export const RUN_RESULT: WorkflowFinal = {
   failed_step: null,
   cost_usd: 1.234567,
   blocks: [],
+  seal: 'c2NlYXUtZGUtdGVzdA',
 }
 export const finalEvent = (final: WorkflowFinal = RUN_RESULT) => ev('final', final) + ev('done')

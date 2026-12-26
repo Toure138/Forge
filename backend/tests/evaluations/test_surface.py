@@ -193,6 +193,8 @@ ROUTES_ADDED_BY_013: frozenset[tuple[str, str]] = frozenset(
 TABLES_ADDED_BY_018 = frozenset({"workflow_knowledge_bases", "workflow_runs", "workflows"})
 # Spec 020 (partage, migration 0017).
 TABLES_ADDED_BY_020 = frozenset({"workflow_shares"})
+# Spec 022 (envoi vers Google, migration 0018): the evaluation uses none of them.
+TABLES_ADDED_BY_022 = frozenset({"drive_export_connections", "result_exports"})
 ROUTES_ADDED_BY_018: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/api/workflows"),
@@ -336,10 +338,11 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_013
         | TABLES_ADDED_BY_018
         | TABLES_ADDED_BY_020
+        | TABLES_ADDED_BY_022
     )
     assert names == expected_tables, (
         "the tables differ from those of the end of spec 004 and of specs 006, 007, 009, 012, "
-        "013, 018 and 020 (FR-47, AC-45): "
+        "013, 018, 020 and 022 (FR-47, AC-45): "
         f"added {sorted(names - expected_tables)}, "
         f"removed {sorted(expected_tables - names)}"
     )

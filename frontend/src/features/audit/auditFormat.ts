@@ -74,6 +74,11 @@
  * category?, model_calls, input_tokens, output_tokens, cost_micros}`, one per request for a
  * proposal, without target; `result` is its outcome. Never the need, nor a text of the model.
  *
+ * Spec 022 (FR-25, plan P7): `workflow_run.result_exported {kind, reason?, sections, tables,
+ * sources, with_sources}` targets the run's workflow; any other detail is dropped
+ * (`RESULT_EXPORT_KEYS`): never a title, a text, a document name nor the file.
+ * `organization.result_export_changed {enabled}` (FR-14).
+ *
  * T087: `subject` names the person an entry is about (`details.user_id`, else the target of a
  * `member` entry), like `actor`. Its name replaces their id where the id was shown; without a
  * name (or without `subject`) the id stays. Never read for an entry about a document.
@@ -173,6 +178,9 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'workflow.ownerless': 'Workflow devenu sans propriétaire',
   // Spec 021 (FR-28).
   'workflow.proposed': 'Proposition de workflow demandée',
+  // Spec 022 (FR-14, FR-25).
+  'workflow_run.result_exported': 'Résultat envoyé vers Google',
+  'organization.result_export_changed': "Envoi vers Google modifié pour l'organisation",
 }
 
 /** FR-12, AC-17: an administrator who gave themselves access to a base's content. */
@@ -234,6 +242,9 @@ const PERMISSION_LABELS: Readonly<
   'workflows:use': 'créer et lancer ses workflows',
   // Spec 020.
   'workflows:administer': 'administrer les workflows',
+  // Spec 022.
+  'results:export': 'envoyer un résultat vers Google',
+  'results:manage_export': "permettre ou couper l'envoi vers Google",
   'kb:read': 'lire le contenu de la base',
   // Spec 006 (FR-10): mounting a Drive folder needs the same permission as an upload.
   'kb:write': 'modifier les documents et les dossiers Drive de la base',
@@ -591,6 +602,43 @@ const WORKFLOW_KEYS: ReadonlySet<string> = new Set([
   'spending_limit',
 ])
 
+/**
+ * Spec 022 (FR-25, plan P7): a sending to Google, by the run's workflow. Its kind, why it was
+ * refused or failed, and numbers only: never a title, a text, a document nor the file.
+ */
+const RESULT_EXPORT_KEYS: ReadonlySet<string> = new Set([
+  'kind',
+  'reason',
+  'sections',
+  'tables',
+  'sources',
+  'with_sources',
+])
+const EXPORT_KIND_LABELS: Readonly<Record<string, string>> = {
+  document: 'Google Docs',
+  spreadsheet: 'Google Sheets',
+}
+const EXPORT_COUNTERS: Readonly<Record<string, string>> = {
+  sections: 'Sections',
+  tables: 'Tableaux',
+  sources: 'Sources',
+}
+const EXPORT_REASON_LABELS: Readonly<Record<string, string>> = {
+  workflow_run_not_found: 'exécution introuvable',
+  result_not_recognized: 'résultat non reconnu',
+  result_export_disabled: "envoi coupé dans l'organisation",
+  result_has_no_table: 'aucun tableau',
+  result_confidential: 'résultat tiré d’une base confidentielle',
+  result_access_lost: 'accès perdu',
+  export_not_authorized: 'autorisation d’envoi absente',
+  export_reconnect_required: 'autorisation d’envoi à renouveler',
+  result_export_in_progress: 'envoi déjà en cours',
+  result_too_large: 'résultat trop volumineux',
+  export_refused: 'refusé par Google',
+  export_unreachable: 'Google injoignable',
+  export_uncertain: 'fichier peut-être créé',
+}
+
 const AGENT_KIND_LABELS: Readonly<Record<string, string>> = { rag: 'agent sur documents' }
 
 const SCOPE_LABELS: Readonly<Record<string, string>> = {
@@ -628,6 +676,7 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (isAgentAction(action)) return AGENT_KEYS
   if (action.startsWith('spending.')) return SPENDING_KEYS
   if (isWorkflowAction(action)) return WORKFLOW_KEYS
+  if (action === 'workflow_run.result_exported') return RESULT_EXPORT_KEYS
   return isDriveAction(action) ? DRIVE_KEYS : null
 }
 
@@ -918,9 +967,21 @@ export function detailLines(event: AuditEntry): string[] {
     const ignored = counted(IGNORED_COUNTERS).map(([count, label]) => `${count} (${label})`)
     if (ignored.length > 0) lines.push(`Fichiers ignorés : ${ignored.join(', ')}`)
   }
+  // A sending to Google (spec 022): the kind of file and what it held; the setting changed.
+  const exportKind = take('kind')
+  if (exportKind !== undefined) lines.push(`Fichier : ${lookup(EXPORT_KIND_LABELS, exportKind)}`)
+  for (const [key, label] of Object.entries(EXPORT_COUNTERS)) {
+    const count = take(key)
+    if (count !== undefined) lines.push(`${label} : ${text(count)}`)
+  }
+  const withSources = take('with_sources')
+  if (withSources !== undefined) lines.push(`Avec les sources : ${withSources ? 'oui' : 'non'}`)
+  const enabled = take('enabled')
+  if (enabled !== undefined) lines.push(`Envoi vers Google : ${enabled ? 'permis' : 'coupé'}`)
   const reason = take('reason')
   if (reason !== undefined) {
-    const labels = ofWorkflow ? WORKFLOW_REASON_LABELS : REASON_LABELS
+    const ofExport = event.action === 'workflow_run.result_exported'
+    const labels = ofExport ? EXPORT_REASON_LABELS : ofWorkflow ? WORKFLOW_REASON_LABELS : REASON_LABELS
     lines.push(`Motif : ${lookup(labels, reason)}`)
   }
   for (const [key, value] of Object.entries(rest)) lines.push(`${key} : ${text(value)}`)

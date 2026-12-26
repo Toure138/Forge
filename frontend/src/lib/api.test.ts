@@ -14,10 +14,11 @@ import {
   driveMounts,
 } from '../test/fixtures'
 import * as analyst from '../test/analysis'
-import { RUN, waitingRun } from '../test/workflowRun'
+import { RUN, RUN_RESULT, waitingRun } from '../test/workflowRun'
 import {
   ApiError,
   DRIVE_AUTHORIZE_URL,
+  DRIVE_EXPORT_AUTHORIZE_URL,
   LOGIN_URL,
   type CatalogModel,
   type Citation,
@@ -37,6 +38,9 @@ import {
   type OrganizationModels,
   type ProposalFinal,
   type ProposalOptions,
+  type ResultExportCheck,
+  type ResultExportDone,
+  type ResultExportRequest,
   type RunResponse,
   type SearchResults,
   type SpendingLimits,
@@ -53,6 +57,7 @@ import {
   assignWorkflowOwner,
   changeKnowledgeBaseLevel,
   changeKnowledgeBaseMemberRole,
+  checkResultExport,
   createConfiguredAgent,
   createDriveMount,
   createKnowledgeBase,
@@ -65,9 +70,11 @@ import {
   deleteWorkflow,
   disconnectDrive,
   downloadOriginal,
+  exportResult,
   getActiveOrganization,
   getConfiguredAgent,
   getDriveConnection,
+  getDriveExportConnection,
   getDriveLink,
   getKnowledgeBase,
   getMySpending,
@@ -103,6 +110,7 @@ import {
   previewLaunch,
   refuseAnalysis,
   refuseWorkflowRun,
+  removeDriveExportConnection,
   removeKnowledgeBaseMember,
   removeMember,
   renameKnowledgeBase,
@@ -111,10 +119,12 @@ import {
   setCsrfToken,
   setMemberSpendingLimit,
   setOnUnauthenticated,
+  setResultExport,
   setWorkflowSharing,
   shareConfiguredAgent,
   shareWorkflow,
   startDriveAuthorization,
+  startDriveExportAuthorization,
   stopAnalysis,
   stopWorkflowRun,
   streamAgent,
@@ -1594,6 +1604,7 @@ describe('api client: workflows (spec 018)', () => {
     failed_step: null,
     cost_usd: 0.76,
     blocks: [],
+    seal: 'c2NlYXUtZGUtdGVzdA',
   }
   const { ev } = analyst
   const STARTED = ev('metadata', { run_id: RUN, steps, model })
@@ -1802,5 +1813,85 @@ describe('api client: workflow proposals (spec 021)', () => {
     await expect(requestProposal(ORG, REQUEST).next()).rejects.toMatchObject({
       code: 'proposal_cost_changed',
     })
+  })
+})
+
+// Spec 022 (plan « Contrat API »).
+describe('api client: sending a result to Google (spec 022)', () => {
+  const run = `/api/workflow-runs/${RUN}`
+
+  it('envoi : requête et réponse', async () => {
+    const sending: ResultExportRequest = {
+      kind: 'spreadsheet',
+      title: 'Tableau des différences — 26 décembre 2026',
+      with_sources: false,
+      confirmation_id: '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+      result: RUN_RESULT,
+    }
+    const done: ResultExportDone = {
+      url: 'https://docs.google.com/spreadsheets/d/1AbC/edit',
+      kind: 'spreadsheet',
+    }
+    const check: ResultExportCheck = {
+      allowed: false,
+      reason: 'result_confidential',
+      authorized: true,
+    }
+    const organization = { id: ORG, name: 'Acme', role: 'admin', permissions: [] }
+    const spy = mockFetch({
+      [`GET ${run}/exports/check`]: json(check),
+      [`POST ${run}/exports`]: json(done, 201),
+      'PUT /api/organization/result-export': json({ ...organization, result_export_enabled: false }),
+    })
+    setCsrfToken('csrf-1')
+
+    expect(await checkResultExport(ORG, RUN)).toEqual(check)
+    expect(await exportResult(ORG, RUN, sending)).toEqual(done)
+    expect(await setResultExport(ORG, false)).toMatchObject({ result_export_enabled: false })
+
+    // The result goes back whole, with its seal; nothing else is added.
+    expect(callsTo(spy, `POST ${run}/exports`)[0].body).toEqual(sending)
+    expect(sending.result.seal).not.toBeNull()
+    expect(callsTo(spy, 'PUT /api/organization/result-export')[0].body).toEqual({
+      enabled: false,
+    })
+    for (const call of calls(spy)) {
+      expect(call.headers.get('X-Organization-Id')).toBe(ORG)
+      expect(call.headers.get('X-CSRF-Token')).toBe(call.method === 'GET' ? null : 'csrf-1')
+    }
+  })
+
+  it("le sceau du résultat est gardé tel quel, et vaut null s'il manque", () => {
+    const final = toWorkflowEvent('final', JSON.stringify(RUN_RESULT))
+    expect(final).toMatchObject({ type: 'final', seal: RUN_RESULT.seal })
+    const { seal: _, ...unsealed } = RUN_RESULT
+    expect(toWorkflowEvent('final', JSON.stringify(unsealed))).toMatchObject({ seal: null })
+    expect(toWorkflowEvent('final', JSON.stringify({ ...RUN_RESULT, seal: 7 }))).toMatchObject({
+      seal: null,
+    })
+  })
+
+  it("mon autorisation d'envoi n'appartient à aucune organisation", async () => {
+    const spy = mockFetch({
+      'GET /api/drive/export-connection': json({
+        status: 'active',
+        google_email: 'carole@example.com',
+      }),
+      'POST /api/drive/export-authorizations': noContent(),
+      'DELETE /api/drive/export-connection': noContent(),
+    })
+    setCsrfToken('csrf-1')
+
+    expect(await getDriveExportConnection()).toEqual({
+      status: 'active',
+      google_email: 'carole@example.com',
+    })
+    expect(await startDriveExportAuthorization()).toBeUndefined()
+    expect(await removeDriveExportConnection()).toBeUndefined()
+    for (const call of calls(spy)) {
+      expect(call.headers.get('X-Organization-Id')).toBeNull()
+      expect(call.headers.get('X-CSRF-Token')).toBe(call.method === 'GET' ? null : 'csrf-1')
+    }
+    expect(DRIVE_EXPORT_AUTHORIZE_URL).toBe('/api/drive/export-authorize')
   })
 })

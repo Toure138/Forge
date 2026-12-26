@@ -42,6 +42,8 @@ ADMIN_PERMISSIONS = sorted(
         "spending:manage",
         "workflows:use",  # spec 018
         "workflows:administer",  # spec 020
+        "results:export",  # spec 022
+        "results:manage_export",
     ]
 )
 MEMBER_PERMISSIONS = sorted(
@@ -55,6 +57,7 @@ MEMBER_PERMISSIONS = sorted(
         "configured_agents:create",
         "spending:read_own",
         "workflows:use",
+        "results:export",
     ]
 )
 OWNER_PERMISSIONS = [
@@ -95,6 +98,7 @@ def test_get_active_organization_returns_role_and_permissions(world: World) -> N
         "name": "Acme",
         "role": "admin",
         "permissions": ADMIN_PERMISSIONS,
+        "result_export_enabled": True,  # spec 022 (FR-14): allowed by default
     }
 
 
@@ -278,6 +282,7 @@ def test_owner_renames_organization(world: World) -> None:
         "name": "Acme SA",
         "role": "owner",
         "permissions": sorted(OWNER_PERMISSIONS),
+        "result_export_enabled": True,  # spec 022 (FR-14): allowed by default
     }
     for person in (world.bob, world.carole, world.dave):
         active = world.client_as(person, world.acme).get("/api/organization").json()

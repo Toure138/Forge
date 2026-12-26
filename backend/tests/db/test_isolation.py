@@ -107,6 +107,13 @@ WRITES = {
     "workflow_runs": Writes(
         "approvals = approvals + 1", can_update=True, can_delete=False, columns_only=True
     ),
+    # Spec 022 (migration 0018): a sending gets its outcome, and is never deleted but with its run.
+    "result_exports": Writes(
+        "outcome = 'created', finished_at = started_at",
+        can_update=True,
+        can_delete=False,
+        columns_only=True,
+    ),
 }
 # `ingestion_jobs` (forge_app may only INSERT there), `chunks` and `drive_items` (forge_app may
 # only SELECT) and the checkpoint tables (generated organization column): these tests skip them;
@@ -507,6 +514,11 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("workflow_runs", "app"): Access(
         "approvals = approvals + 1", can_insert=True, can_delete=False, owner_only=True
     ),
+    # Spec 022 (migration 0018, AC-4, AC-14): forge_app only, read by the organization; the
+    # sending of Acme is out of reach from Globex.
+    ("result_exports", "app"): Access(
+        "outcome = 'refused', finished_at = started_at", can_insert=True, can_delete=False
+    ),
 }
 # Variants of a table: the same table, a row of another kind (spec 006: a Drive document).
 TABLE_VARIANTS = {"documents_drive": "documents", "ingestion_jobs_drive": "ingestion_jobs"}
@@ -542,6 +554,8 @@ def globex_row(two_orgs: TwoOrgs, table: str) -> dict[str, object]:
         row["analysis_id"] = two_orgs.globex_analysis
     if table in ("workflow_runs", "workflow_shares"):
         row["workflow_id"] = two_orgs.globex_workflow
+    if "run_id" in row:
+        row["run_id"] = two_orgs.globex_run
     if table == "workflow_knowledge_bases":
         row["workflow_id"] = insert_globex_workflow(two_orgs)  # not plugged into the base yet
     return row
@@ -1225,6 +1239,8 @@ PERSONAL_UPDATES = {
     "drive_connections": "status = 'reconnect_required'",
     # An authorization request is created, then consumed (deleted): never updated.
     "drive_authorization_requests": None,
+    # Spec 022: the authorization to send, replaced and marked « to renew » like the connection.
+    "drive_export_connections": "status = 'reconnect_required'",
 }
 assert PERSONAL_UPDATES.keys() == set(PERSONAL_TABLES)
 
@@ -1380,6 +1396,39 @@ def test_worker_sees_only_holders_of_its_organization(
     rows = pg_worker.execute("SELECT user_id FROM drive_connections").fetchall()
     assert rows == [(eve,)]
     pg_worker.rollback()
+
+
+def test_worker_never_reaches_the_sendings(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection
+) -> None:
+    """Spec 022 (ADR-0018, FR-19): the worker reaches neither the authorization to send of a
+    person, even the holder of a mount of its organization, nor the sendings of its organization:
+    nothing but the person's own request uses them."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    set_context(pg_app, user=alice)  # Alice holds Acme's mount
+    insert(pg_app, "drive_export_connections", personal_row("drive_export_connections", alice))
+    pg_app.commit()
+
+    for statement in (
+        "SELECT user_id FROM drive_export_connections",
+        "UPDATE drive_export_connections SET status = 'reconnect_required'",
+        "DELETE FROM drive_export_connections",
+        "SELECT id FROM result_exports",
+        "UPDATE result_exports SET outcome = 'created', finished_at = started_at",
+        "DELETE FROM result_exports",
+    ):
+        set_context(pg_worker, org=acme)
+        with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+            pg_worker.execute(statement)  # type: ignore[call-overload]
+        pg_worker.rollback()
+    for table, row in (
+        ("drive_export_connections", personal_row("drive_export_connections", alice)),
+        ("result_exports", org_row("result_exports", acme, alice, run_id=two_orgs.acme_run)),
+    ):
+        set_context(pg_worker, org=acme)
+        with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+            insert(pg_worker, table, row)
+        pg_worker.rollback()
 
 
 HOLDER_ROLE_QUERIES = {

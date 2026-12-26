@@ -63,11 +63,13 @@ export const GUEST_PERMISSIONS: Permission[] = [
 // Spec 009: `configured_agents:create` from Member up, `:administer` from Admin.
 // Spec 013: `spending:read_own` for everyone, `spending:manage` from Admin.
 // Spec 018 (FR-1): `workflows:use` from Member up. Spec 020: `workflows:administer` from Admin.
+// Spec 022: `results:export` from Member up, `results:manage_export` from Admin.
 export const MEMBER_PERMISSIONS: Permission[] = [
   'agents:use',
   'configured_agents:create',
   'drive:connect',
   'knowledge_bases:use',
+  'results:export',
   'workflows:use',
   ...GUEST_PERMISSIONS,
 ]
@@ -80,6 +82,7 @@ export const ADMIN_PERMISSIONS: Permission[] = [
   'members:read',
   'models:manage',
   'models:read',
+  'results:manage_export',
   'spending:manage',
   'workflows:administer',
 ]
@@ -95,6 +98,7 @@ export const AS_ADMIN: ActiveOrganization = {
   name: 'Acme',
   role: 'admin',
   permissions: ADMIN_PERMISSIONS,
+  result_export_enabled: true,
 }
 export const AS_OWNER: ActiveOrganization = {
   ...AS_ADMIN,

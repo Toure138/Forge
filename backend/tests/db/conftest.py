@@ -115,12 +115,21 @@ ORG_TABLES: dict[str, str] = {
     "workflow_knowledge_bases": "organization_id",
     "workflow_shares": "organization_id",
     "workflow_runs": "organization_id",
+    # Spec 022 (migration 0018): the sendings of a result to Google, read by the organization
+    # (like `workflow_shares`); forge_app writes their outcome only.
+    "result_exports": "organization_id",
 }
 CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
 # Spec 006 (ADR-0007, decision 4): the « personal » tables, a third closed category besides the
 # global and the organization ones. A row belongs to a person, not to an organization: no
 # `organization_id`, RLS forced, the policy of forge_app is `user_id = app_current_user()`.
-PERSONAL_TABLES = ("drive_connections", "drive_authorization_requests")
+PERSONAL_TABLES = (
+    "drive_connections",
+    "drive_authorization_requests",
+    # Spec 022 (migration 0018, ADR-0018): the authorization to send, never mixed with the Drive
+    # connection.
+    "drive_export_connections",
+)
 # Tables the generic tests of `forge_app` cannot exercise (it may not INSERT, or not SELECT, or
 # the organization column is generated).
 APP_GENERIC_EXCLUDED = {
@@ -551,6 +560,18 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "created_at": NOW,
             "finished_at": None,
         },
+        # Spec 022 (migration 0018). A sending in progress: no outcome yet.
+        "result_exports": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "user_id": user,
+            "run_id": uuid.uuid4(),  # a real run: pass `run_id=`
+            "confirmation_id": uuid.uuid4(),
+            "kind": "document",
+            "outcome": None,
+            "started_at": NOW,
+            "finished_at": None,
+        },
         "checkpoint_writes": {
             "thread_id": thread,
             "checkpoint_ns": "",
@@ -589,6 +610,17 @@ def personal_row(table: str, user: uuid.UUID, **overrides: Any) -> dict[str, Any
             "code_verifier": f"verifier-{seed.hex}",
             "created_at": NOW,
             "expires_at": NOW + timedelta(minutes=10),
+        },
+        # Spec 022 (migration 0018): the authorization to send, the columns of the connection.
+        "drive_export_connections": {
+            "user_id": user,
+            "connection_id": uuid.uuid4(),
+            "google_sub": f"sub-{user}",
+            "google_email": f"export-{seed.hex[:8]}@example.com",
+            "refresh_token_ciphertext": b"gAAAAA-not-a-real-token-" + seed.bytes,
+            "status": "connected",
+            "granted_at": NOW,
+            "updated_at": NOW,
         },
     }
     return rows[table] | overrides
@@ -665,7 +697,8 @@ class TwoOrgs:
     spec 012: one plan waiting for the owner's approval in the conversation, with one document;
     spec 013: the owner's spending of the month, with one reservation in progress; spec 018: one
     workflow of the owner, plugged into the base, and one of its runs, waiting for an answer with
-    that reservation; spec 020: that workflow shared by name with its owner (as for the agent)."""
+    that reservation; spec 020: that workflow shared by name with its owner (as for the agent);
+    spec 022: one sending of that run's result, in progress."""
 
     acme: uuid.UUID
     globex: uuid.UUID
@@ -764,6 +797,8 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
                     reservations[org] = row["id"]
                 if table == "workflows":
                     workflows[org] = row["id"]
+                if table == "result_exports":
+                    row["run_id"] = runs[org]
                 if table == "workflow_runs":
                     runs[org] = row["id"]
                     row |= {

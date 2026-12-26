@@ -101,6 +101,7 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "configured_agents:create",
             "spending:read_own",
             "workflows:use",
+            "results:export",
         ]
     ),
     "admin": sorted(
@@ -123,6 +124,8 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "spending:manage",
             "workflows:use",
             "workflows:administer",
+            "results:export",
+            "results:manage_export",
         ]
     ),
 }
