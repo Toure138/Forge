@@ -305,8 +305,8 @@ L'Analyste n'envoie jamais de `token`.
 |---|---|---|
 | `metadata` | `{"run_id", "steps": [{"block", "name"}], "model"}` | premier événement |
 | `step` | `{"step_index", "block": "search" \| "write"}`, ou `{"step_index", "block": "read", "documents_read": n, "documents_total": m}` | début de l'étape, puis chaque document lu |
-| `approval` | `WorkflowRun` : étape, heure limite, liste ou texte avec ses sources, montants dépensé et mis de côté | l'exécution attend ; le flux finit |
-| `final` | `WorkflowFinal` : texte, sources, lecture de chaque document, limites, `incomplete`, `truncated`, `failed_step`, coût | résultat, texte précédent après une panne, ou aucun document |
+| `approval` | `WorkflowRun` : étape, heure limite, liste ou texte avec ses sources et, depuis la *027*, ses `blocks`, montants dépensé et mis de côté | l'exécution attend ; le flux finit |
+| `final` | `WorkflowFinal` : texte, sources, lecture de chaque document, limites, `incomplete`, `truncated`, `failed_step`, coût, `blocks` (*027*) | résultat, texte précédent après une panne, ou aucun document |
 | `error` | `{"code": "model_unavailable" \| "agent_error" \| "access_lost" \| "model_not_allowed" \| "run_stopped", "message", "step_index"}` | fin sans résultat |
 
 Un workflow n'envoie jamais de `token`.
@@ -513,7 +513,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Modèles de workflows prêts à copier | D12 | 019 | **fait (019)** ; qualité des textes avec un vrai modèle non mesurée |
 | Réponses bien affichées : mise en forme, liens, code, tableaux, formules, bouton « Arrêter » | D13 | 025 | **fait (025)** |
 | Sources plus riches, état des étapes, tri des tableaux | D9, D13 | 026 | **fait (026)** : revue approuvée le 2026-12-25 |
-| Graphiques et indicateurs, en blocs typés, faits à partir des nombres retrouvés dans les sources | D13 | 027 | **en cours (027)** |
+| Graphiques et indicateurs, en blocs typés, faits à partir des nombres retrouvés dans les sources | D13 | 027 | **fait (027)** : revue approuvée le 2026-12-26 |
 | Décrire son besoin et recevoir un workflow prérempli | D12 | 021 | à faire, juste après la 027 |
 | Envoyer un résultat vers Google Docs ou Sheets, avec accord à chaque envoi | D12, D13 | 022 | à faire, juste après la 021 |
 | Lire Gmail et l'Agenda de la personne qui lance, en lecture seule | D4, D13 | 023 | à faire, juste après la 022 |

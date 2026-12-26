@@ -1,6 +1,6 @@
 # Tâches de la spec 027 — Graphiques dans les réponses
 
-**État** : prêt à implémenter. 27 tâches en 5 phases. [Spec](spec.md) · [Plan](plan.md)
+**État** : terminée, revue approuvée le 2026-12-26. 27 tâches en 5 phases. [Spec](spec.md) · [Plan](plan.md)
 
 **Règles communes**
 
@@ -276,3 +276,10 @@
 - **Un échec, dans l'interface** : « textes hostiles » de `readAnswer.test.ts`. Mesuré seul, un paragraphe de 12 000 lignes courtes prend 2,5 à 8 s : avec les quatre extensions GFM réunies, micromark lit 6 000 lignes en 0,4 s et 12 000 en 6,5 s (`resolveAllText`). Le lecteur de la 025 avait le même défaut. Il échouait aussi avec le PC au repos, la suite entière tournant.
 - **Correctif** (`79f1394`, `hostile.ts`) : au-delà de 3 000 lignes dans un même paragraphe, la réponse s'affiche en texte brut, sans être lue, comme pour les autres bornes. Deux motifs ajoutés au test (`a\n`, `xx a\n`) et un texte refusé. Vu rouge sans la borne, fichier rétabli (`25bdafd86a3437ef`).
 - **Après le correctif**, seule l'interface a changé : lint, types et **les 82 fichiers de tests de l'interface relancés, verts** (1 678 tests). Le serveur n'a pas été relancé : aucun de ses fichiers n'a changé depuis `d3ded81`.
+
+### Revue (2026-12-26)
+
+- **Approuvée** : 19 critères sur 19 prouvés, aucun problème bloquant ni majeur (`review.md`).
+- **Corrigés avant la fusion** : mineur 2, un test prouve que le compte des lignes repart à zéro après une ligne vide (vu rouge sans la remise à zéro, `hostile.ts` rétabli, `25bdafd86a3437ef`) ; mineur 3, documentation (`architecture.md`, `frontend/securite.md`, état de ce fichier).
+- **Gardés comme limites connues** : mineurs 1, 4 et 5 (lignes de code et de tableau comptées ; `blocks_of` synchrone, 44 à 98 ms d'ordinaire ; `invokeAgent` sans `toAnswerBlocks`, qu'aucun écran n'utilise).
+- **Après ces changements**, seule l'interface a changé : lint, types et les 82 fichiers de tests relancés, verts (1 679 tests). Le serveur reste celui de la vérification complète de `d3ded81`.

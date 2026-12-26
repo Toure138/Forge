@@ -211,6 +211,11 @@ describe('readAnswer', () => {
     }
   }, 120_000)
 
+  it('les lignes se comptent par paragraphe : une ligne vide remet le compte à zéro', () => {
+    const half = 'a\n'.repeat(2_000)
+    expect(blocks(`${half}\n${half}`)).toMatchObject([{ type: 'paragraph' }, { type: 'paragraph' }])
+  })
+
   it('une longue réponse ordinaire n’est jamais refusée', () => {
     const part = `## Partie\n\n${'Du **gras**, `du code` et _du reste_. '.repeat(8)}\n\n${'- un **point**\n  - un autre\n'.repeat(5)}\n> citation\n\n| a | b |\n|---|---|\n${'| **1** | *2* |\n'.repeat(6)}\n`
     const read = blocks(part.repeat(Math.ceil(60_000 / part.length)))
