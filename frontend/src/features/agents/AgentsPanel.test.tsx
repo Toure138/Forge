@@ -33,6 +33,7 @@ import {
   LAUNCH_PREVIEW,
   LOST_BASE_ID,
   OPUS_MODEL,
+  PERMISSIONS_OF,
   PRICED_GEMINI,
   RECEIVED_WORKFLOW,
   USABLE_DEFAULT_ONLY,
@@ -578,6 +579,8 @@ describe('workflows (spec 018)', () => {
       expect(heading('Créer un workflow')).toHaveFocus()
 
       await userEvent.tab()
+      expect(button('Décrire votre besoin')).toHaveFocus()
+      await userEvent.tab()
       expect(button('Partir de zéro')).toHaveFocus()
       await userEvent.tab()
       expect(use(NAMES[0])).toHaveFocus()
@@ -592,10 +595,22 @@ describe('workflows (spec 018)', () => {
       await userEvent.tab()
       await userEvent.tab()
       await userEvent.tab()
+      await userEvent.tab()
       expect(use(NAMES[1])).toHaveFocus()
       await userEvent.keyboard('{Enter}')
       expect(heading(NAMES[1])).toHaveFocus()
     })
+  })
+
+  it('un Invité n’a pas l’écran « Décrire votre besoin » (spec 021, AC-9)', async () => {
+    const guest = { ...AS_MEMBER, role: 'guest' as const, permissions: PERMISSIONS_OF.guest }
+    const { fetch } = show({}, guest)
+    await screen.findByRole('heading', { name: 'Agents' })
+    const create = screen.queryByRole('button', { name: 'Créer' })
+    if (create !== null) await userEvent.click(create)
+    expect(screen.queryByRole('button', { name: /^Workflow/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Décrire votre besoin' })).not.toBeInTheDocument()
+    expect(callsTo(fetch, 'GET /api/workflow-proposals/options')).toHaveLength(0)
   })
 
   it('sans workflows:use, « Créer » ouvre un agent et rien n’est demandé au serveur', async () => {

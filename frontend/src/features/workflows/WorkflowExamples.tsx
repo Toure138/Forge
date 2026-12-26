@@ -5,6 +5,8 @@ import { WorkflowFrame } from './WorkflowFrame'
 import { EXAMPLES, type WorkflowExample } from './examples'
 
 interface Props {
+  /** « Décrire votre besoin » (spec 021). */
+  onDescribe: () => void
   /** « Partir de zéro ». */
   onBlank: () => void
   onChoose: (example: WorkflowExample) => void
@@ -12,13 +14,19 @@ interface Props {
 }
 
 /**
- * What a new workflow starts from (spec 019): nothing, or a copy of an example. All of an example
- * is shown before it is chosen, its paid steps too; nothing here is asked to the server.
+ * What a new workflow starts from: a need that is described (spec 021), nothing, or a copy of an
+ * example (spec 019). All of an example is shown before it is chosen, its paid steps too; nothing here is asked to the server.
  */
-export function WorkflowExamples({ onBlank, onChoose, onBack }: Props) {
+export function WorkflowExamples({ onDescribe, onBlank, onChoose, onBack }: Props) {
   return (
     <WorkflowFrame title="Créer un workflow" takesFocus onBack={onBack}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <button type="button" onClick={onDescribe} className={BUTTON}>
+          Décrire votre besoin
+        </button>
+        <p className="text-pretty text-muted">Un modèle d'IA vous propose les étapes. Payant.</p>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
         <button type="button" onClick={onBlank} className={BUTTON}>
           Partir de zéro
         </button>

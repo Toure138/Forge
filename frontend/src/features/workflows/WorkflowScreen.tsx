@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Owned } from '../../lib/agents'
-import type { ActiveOrganization } from '../../lib/api'
+import type { ActiveOrganization, WorkflowProposal } from '../../lib/api'
+import { type Need, WorkflowDescribe } from './WorkflowDescribe'
 import { WorkflowEditor } from './WorkflowEditor'
 import { WorkflowExamples } from './WorkflowExamples'
 import { WorkflowLaunch } from './WorkflowLaunch'
@@ -13,8 +14,10 @@ type ToLaunch = { workflowId: string; owner: Owned }
 type Place =
   /** What a new workflow starts from (spec 019). */
   | { screen: 'choose' }
-  /** A new workflow; without an example, from scratch. */
-  | { screen: 'create'; example?: WorkflowExample }
+  /** A need to describe (spec 021). */
+  | { screen: 'describe' }
+  /** A new workflow; without an example nor a proposal, from scratch. */
+  | { screen: 'create'; example?: WorkflowExample; proposal?: WorkflowProposal }
   | { screen: 'edit'; workflowId: string }
   | ({ screen: 'launch' } & ToLaunch)
 /** `run`: one that waits for me (FR-18). */
@@ -35,7 +38,8 @@ interface Props {
 
 /**
  * One of my workflows (spec 018): its editor, its launch, from one to the other, then its run; or
- * one that I received (spec 020), without its editor. A new one starts from the examples (spec 019).
+ * one that I received (spec 020), without its editor. A new one starts from a need (spec 021) or
+ * from the examples (spec 019).
  */
 export function WorkflowScreen({ organization, initial, onChanged, onClose }: Props) {
   // Behind a run that is opened again: its launch, for « Lancer à nouveau ».
@@ -45,7 +49,11 @@ export function WorkflowScreen({ organization, initial, onChanged, onClose }: Pr
       : initial,
   )
   const [toOpen] = useState(() => (initial.screen === 'run' ? initial : null))
+  /** Kept while the proposal is read, and nowhere else (spec 021, FR-9, FR-27). */
+  const [need, setNeed] = useState<Need>({ text: '', modelId: null })
   const { run, launch, forget, ...answers } = useWorkflowRun(organization.id, toOpen)
+
+  const canManageSpending = organization.permissions.includes('spending:manage')
 
   if (run !== null) {
     return (
@@ -61,19 +69,35 @@ export function WorkflowScreen({ organization, initial, onChanged, onClose }: Pr
   if (view.screen === 'choose') {
     return (
       <WorkflowExamples
+        onDescribe={() => setView({ screen: 'describe' })}
         onBlank={() => setView({ screen: 'create' })}
         onChoose={(example) => setView({ screen: 'create', example })}
         onBack={onClose}
       />
     )
   }
+  if (view.screen === 'describe') {
+    return (
+      <WorkflowDescribe
+        orgId={organization.id}
+        need={need}
+        canManageSpending={canManageSpending}
+        onNeed={setNeed}
+        onProposal={(proposal) => setView({ screen: 'create', proposal })}
+        onExamples={() => setView({ screen: 'choose' })}
+        onBlank={() => setView({ screen: 'create' })}
+      />
+    )
+  }
   if (view.screen !== 'launch') {
+    const proposal = view.screen === 'create' ? view.proposal : undefined
     return (
       <WorkflowEditor
         orgId={organization.id}
         workflowId={view.screen === 'edit' ? view.workflowId : null}
         example={view.screen === 'create' ? view.example : undefined}
-        onExamples={() => setView({ screen: 'choose' })}
+        proposal={proposal}
+        onStart={() => setView({ screen: proposal ? 'describe' : 'choose' })}
         onChanged={onChanged}
         onLaunch={(workflowId) => setView({ screen: 'launch', workflowId, owner: MINE })}
         onClose={onClose}
@@ -85,7 +109,7 @@ export function WorkflowScreen({ organization, initial, onChanged, onClose }: Pr
       orgId={organization.id}
       workflowId={view.workflowId}
       owner={view.owner}
-      canManageSpending={organization.permissions.includes('spending:manage')}
+      canManageSpending={canManageSpending}
       onLaunch={(name, request) => launch(view.workflowId, name, request)}
       onEdit={() => setView({ screen: 'edit', workflowId: view.workflowId })}
       onClose={onClose}

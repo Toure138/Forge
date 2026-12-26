@@ -7,6 +7,8 @@ interface Props {
   label: string
   value: string
   max: number
+  /** A longer text is kept as typed, for the screen to refuse: never cut without a word. */
+  keepsAll?: boolean
   onChange: (value: string) => void
   /** Several lines, this many to begin with. */
   rows?: number
@@ -24,6 +26,7 @@ export function TextField({
   label,
   value,
   max,
+  keepsAll = false,
   onChange,
   rows,
   optional = false,
@@ -36,7 +39,7 @@ export function TextField({
   const field = {
     id,
     value,
-    maxLength: max,
+    maxLength: keepsAll ? undefined : max,
     autoComplete: 'off',
     autoFocus,
     'aria-invalid': error !== null,

@@ -4,6 +4,7 @@ import {
   WORKFLOW_AGENT,
   type WorkflowBlock,
   type WorkflowDetail,
+  type WorkflowProposal,
   createWorkflow,
   getWorkflow,
   updateWorkflow,
@@ -21,6 +22,7 @@ import { useUsableModels } from '../chat/useUsableModels'
 import { useKnowledgeBases } from '../knowledge-bases/useKnowledgeBases'
 import { type CardFocus, StepCard } from './StepCard'
 import { TextField } from './TextField'
+import { WRITTEN_BY_A_MODEL } from './WorkflowDescribe'
 import { WorkflowFrame } from './WorkflowFrame'
 import { WorkflowSharing } from './WorkflowSharing'
 import type { WorkflowExample } from './examples'
@@ -48,8 +50,13 @@ interface Props {
   workflowId: string | null
   /** What a new workflow is a copy of (spec 019); none: it starts from scratch. */
   example?: WorkflowExample
-  /** Back to the examples, as long as a new workflow is not saved; then, and without it, `onClose`. */
-  onExamples?: () => void
+  /** Or what a model proposed (spec 021): untrusted texts, with explanations that are never sent. */
+  proposal?: WorkflowProposal
+  /**
+   * Back to the examples, or to the need, as long as a new workflow is not saved; then, and without
+   * it, `onClose`.
+   */
+  onStart?: () => void
   onChanged: () => void
   /** « Essayer »: the launch of the workflow, once saved. */
   onLaunch: (workflowId: string) => void
@@ -125,18 +132,24 @@ function WorkflowForm({
   orgId,
   workflow,
   example,
-  onExamples,
+  proposal,
+  onStart,
   onChanged,
   onLaunch,
   onClose,
 }: Omit<Props, 'workflowId'> & { workflow: WorkflowDetail | null }) {
   const [saved, setSaved] = useState(workflow)
+  const source = proposal ?? example
   const [draft, setDraft] = useState<WorkflowDraft>(() =>
     workflow !== null
       ? draftOf(workflow)
-      : example !== undefined
-        ? draftFrom(example)
+      : source !== undefined
+        ? draftFrom(source)
         : emptyDraft(),
+  )
+  /** By step: each reason follows its own, and goes away with it. */
+  const [reasons] = useState(
+    () => new Map(proposal?.why.map((why, i) => [draft.steps[i].key, why])),
   )
   /** What the server holds, to tell a change; the form as it opened for a new workflow. */
   const [reference, setReference] = useState(() => JSON.stringify(inputOf(draft)))
@@ -151,7 +164,10 @@ function WorkflowForm({
   const { steps } = draft
   const dirty = JSON.stringify(inputOf(draft)) !== reference
   const unchanged = saved !== null && !dirty
-  useLeaveGuard(dirty)
+  /** Until it is saved, a proposal was paid for: leaving loses it, even unchanged (FR-9). */
+  const explained = saved === null ? proposal : undefined
+  const toLose = dirty || explained !== undefined
+  useLeaveGuard(toLose)
 
   // The bases plugged that are not in my list: I can read them no longer (FR-27).
   const mine = bases.state.status === 'ready' ? bases.state.bases.map((b) => b.id) : null
@@ -288,23 +304,23 @@ function WorkflowForm({
   }
 
   const messageAt = (at: Failure['at']) => (failure?.at === at ? failure.message : null)
-  const copying = saved === null && example !== undefined
+  const copying = saved === null && source !== undefined
   const status =
     dirty || copying
       ? saved === null
         ? 'Pas encore enregistré'
         : 'Modifications non enregistrées'
       : (notice ?? (saved === null ? 'Privé' : sharingLabel(saved)))
-  const toExamples = saved === null ? onExamples : undefined
-  const leave = toExamples ?? onClose
+  const toStart = saved === null ? onStart : undefined
+  const leave = toStart ?? onClose
 
   return (
     <WorkflowFrame
       title={draft.name.trim() || (saved === null ? 'Nouveau workflow' : 'Workflow sans nom')}
       status={status}
       takesFocus
-      onBack={() => (dirty ? setLeaving(true) : leave())}
-      backLabel={toExamples && 'Retour aux exemples'}
+      onBack={() => (toLose ? setLeaving(true) : leave())}
+      backLabel={toStart && (proposal ? 'Retour à votre besoin' : 'Retour aux exemples')}
       action={
         // Never `disabled`: once everything is saved, it would lose the focus.
         <button
@@ -325,9 +341,13 @@ function WorkflowForm({
         )}
         {leaving && (
           <div className="mb-6">
-            <UnsavedAgentBox onStay={() => setLeaving(false)} onLeave={leave} />
+            <UnsavedAgentBox onStay={() => setLeaving(false)} onLeave={leave}>
+              {explained &&
+                'Cette proposition et vos modifications seront perdues. Votre besoin reste écrit.'}
+            </UnsavedAgentBox>
           </div>
         )}
+        {explained && <Explanations proposal={explained} />}
         <FailureText message={messageAt('whole')} />
         {/* What is typed while saving would not be saved. */}
         <fieldset disabled={busy} className="min-w-0 space-y-8">
@@ -389,6 +409,7 @@ function WorkflowForm({
                   onMove={(by) => move(i, by)}
                   onDelete={() => remove(i)}
                   onAddApproval={() => add('approve', i)}
+                  why={explained && reasons.get(step.key)}
                 />
               ))}
             </div>
@@ -422,6 +443,45 @@ function WorkflowForm({
         )}
       </div>
     </WorkflowFrame>
+  )
+}
+
+/** What the model says of its proposal (spec 021, FR-6), until it is saved: plain text. */
+function Explanations({ proposal }: { proposal: WorkflowProposal }) {
+  const { not_done: notDone, to_check: toCheck, suited_base: suitedBase } = proposal
+  return (
+    <section
+      aria-labelledby="proposal-explanations"
+      className="mb-8 space-y-4 rounded-lg border border-line p-4 split:p-5"
+    >
+      <div>
+        <h2 id="proposal-explanations" className="text-lg leading-snug font-bold">
+          À propos de cette proposition
+        </h2>
+        <p className="mt-1 text-sm text-muted">{WRITTEN_BY_A_MODEL}</p>
+      </div>
+      <Sentences title="Ce que ce workflow ne fera pas" sentences={notDone} />
+      <Sentences title="À vérifier" sentences={toCheck} />
+      <p className="text-pretty wrap-anywhere">
+        <span className="font-semibold">Base qui convient :</span> {suitedBase}
+      </p>
+    </section>
+  )
+}
+
+function Sentences({ title, sentences }: { title: string; sentences: readonly string[] }) {
+  if (sentences.length === 0) return null
+  return (
+    <div>
+      <p className="font-semibold">{title}</p>
+      <ul aria-label={title} className="mt-1 list-disc space-y-1 pl-5">
+        {sentences.map((sentence, i) => (
+          <li key={i} className="text-pretty wrap-anywhere">
+            {sentence}
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 

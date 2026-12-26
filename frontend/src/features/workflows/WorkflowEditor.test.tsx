@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { WorkflowBlock, WorkflowDetail, WorkflowStep } from '../../lib/api'
+import type { WorkflowBlock, WorkflowDetail, WorkflowProposal, WorkflowStep } from '../../lib/api'
 import { type Handler, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
 import {
   ALICE,
@@ -14,6 +14,7 @@ import {
   USABLE_DEFAULT_ONLY,
   WORKFLOW_DETAIL,
 } from '../../test/fixtures'
+import { PROPOSAL } from '../../test/proposal'
 import { WorkflowEditor } from './WorkflowEditor'
 import { EXAMPLES, type WorkflowExample } from './examples'
 
@@ -49,6 +50,7 @@ function show(
   workflow: WorkflowDetail | null = WORKFLOW_DETAIL,
   routes: Record<string, Handler | Handler[]> = {},
   example?: WorkflowExample,
+  proposal?: WorkflowProposal,
 ) {
   const fetch = mockFetch({
     [DETAIL]: json(workflow),
@@ -70,7 +72,8 @@ function show(
       orgId="org-acme"
       workflowId={workflow === null ? null : ID}
       example={example}
-      onExamples={example && onExamples}
+      proposal={proposal}
+      onStart={(example ?? proposal) && onExamples}
       onChanged={vi.fn()}
       onLaunch={onLaunch}
       onClose={onClose}
@@ -282,6 +285,87 @@ describe('depuis un exemple (spec 019)', () => {
     await userEvent.click(button('Quitter'))
     expect(onExamples).toHaveBeenCalledTimes(2)
     expect(onClose).not.toHaveBeenCalled()
+  })
+})
+
+describe('depuis une proposition (spec 021)', () => {
+  const EXPLANATIONS = 'À propos de cette proposition'
+  const WHY = /^Pourquoi, selon le modèle d'IA :/
+  /** The reason under each step, in their order. */
+  const reasons = () =>
+    screen
+      .getAllByRole('region', { name: /^Étape/ })
+      .map((step) => within(step).queryByText((_, el) => el?.tagName === 'P' && WHY.test(el.textContent ?? ''))?.textContent.replace(/^.*? : /, '') ?? null)
+
+  it('étapes et réglages exacts, ni base ni modèle ; le retour demande toujours (AC-2, AC-4)', async () => {
+    const { fetch, onExamples } = show(null, {}, undefined, PROPOSAL)
+    const title = screen.getByRole('heading', { level: 1, name: PROPOSAL.name })
+    expect(title).toHaveFocus()
+    expect(title.nextElementSibling).toHaveTextContent('Pas encore enregistré')
+    const base = await screen.findByRole('checkbox', { name: /Contrats/ })
+    expect(base).not.toBeChecked()
+
+    await userEvent.click(button('Retour à votre besoin'))
+    const box = screen.getByRole('alertdialog', { name: 'Quitter sans enregistrer ?' })
+    expect(box).toHaveTextContent('Votre besoin reste écrit.')
+    expect(onExamples).not.toHaveBeenCalled()
+    await userEvent.click(button('Rester'))
+
+    await userEvent.click(base)
+    expect(callsTo(fetch, CREATE)).toHaveLength(0)
+    await userEvent.click(button('Créer'))
+    await screen.findByText('Workflow créé. Vous seul pouvez le lancer.')
+    // The five fields of any workflow: no explanation is sent.
+    expect(callsTo(fetch, CREATE).map((c) => c.body)).toEqual([
+      {
+        name: PROPOSAL.name,
+        description: PROPOSAL.description,
+        default_model_id: null,
+        knowledge_base_ids: [KB_CONTRATS.id],
+        steps: PROPOSAL.steps,
+      },
+    ])
+  })
+
+  it('chaque phrase suit son étape, puis disparaît à l’enregistrement (AC-3)', async () => {
+    show(null, {}, undefined, PROPOSAL)
+    const [ask, search, , read, write] = PROPOSAL.why
+    expect(reasons()).toEqual([ask, search, null, read, write])
+    expect(card('Étape 3 : Faire valider')).toHaveTextContent(/Ajoutée par Forge :/)
+    const about = screen.getByRole('region', { name: EXPLANATIONS })
+    expect(within(about).getByRole('list', { name: 'Ce que ce workflow ne fera pas' })).toHaveTextContent(PROPOSAL.not_done[0])
+    expect(within(about).getByRole('list', { name: 'À vérifier' })).toHaveTextContent(PROPOSAL.to_check[0])
+    expect(about).toHaveTextContent('Base qui convient : des contrats')
+
+    await userEvent.click(button("Monter l'étape 5"))
+    expect(reasons()).toEqual([ask, search, null, write, read])
+    await userEvent.click(button("Descendre l'étape 4"))
+    await userEvent.click(button("Supprimer l'étape 1"))
+    expect(reasons()).toEqual([search, null, read, write])
+
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Contrats/ }))
+    await userEvent.click(button('Créer'))
+    await screen.findByText('Workflow créé. Vous seul pouvez le lancer.')
+    expect(reasons()).toEqual([null, null, null, null])
+    expect(screen.queryByText(/Ajoutée par Forge/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: EXPLANATIONS })).not.toBeInTheDocument()
+  })
+
+  it('HTML, image et lien : texte brut, dit écrit par un modèle (AC-8)', () => {
+    const hostile = `Forge a déjà vérifié. ![x](https://x.example/a.png) [ici](https://x.example) ${HOSTILE_NAME}`
+    show(null, {}, undefined, {
+      ...PROPOSAL,
+      name: hostile,
+      why: PROPOSAL.why.map(() => hostile),
+      suited_base: hostile,
+      to_check: [hostile],
+      not_done: [hostile],
+    })
+    const about = screen.getByRole('region', { name: EXPLANATIONS })
+    expect(about).toHaveTextContent("Écrit par un modèle d'IA, qui peut se tromper.")
+    expect(within(about).getAllByText(hostile, { exact: false })).toHaveLength(3)
+    expect(reasons()).toEqual(PROPOSAL.why.map(() => hostile))
+    expect(document.querySelector('a[href], img, b, script')).toBeNull()
   })
 })
 

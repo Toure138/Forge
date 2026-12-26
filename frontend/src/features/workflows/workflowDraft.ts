@@ -123,8 +123,12 @@ export function draftOf(workflow: WorkflowDetail): WorkflowDraft {
   }
 }
 
-/** A copy of an example (spec 019, FR-5): only its bases are left to choose. */
-export function draftFrom({ name, description, steps }: WorkflowExample): WorkflowDraft {
+/** A copy of an example (spec 019, FR-5), or a proposal (spec 021): only its bases are left to choose. */
+export function draftFrom({
+  name,
+  description,
+  steps,
+}: Pick<WorkflowExample, 'name' | 'description' | 'steps'>): WorkflowDraft {
   return {
     name,
     description,

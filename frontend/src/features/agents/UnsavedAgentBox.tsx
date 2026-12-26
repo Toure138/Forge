@@ -1,7 +1,17 @@
+import type { ReactNode } from 'react'
 import { ConfirmBox } from './ConfirmBox'
 
 /** Asked before leaving an agent or a workflow not saved: back to the lists, or to another tab. */
-export function UnsavedAgentBox({ onStay, onLeave }: { onStay: () => void; onLeave: () => void }) {
+export function UnsavedAgentBox({
+  onStay,
+  onLeave,
+  children = 'Ce que vous avez saisi sera perdu.',
+}: {
+  onStay: () => void
+  onLeave: () => void
+  /** What leaving loses. */
+  children?: ReactNode
+}) {
   return (
     <ConfirmBox
       title="Quitter sans enregistrer ?"
@@ -10,7 +20,7 @@ export function UnsavedAgentBox({ onStay, onLeave }: { onStay: () => void; onLea
       onConfirm={onLeave}
       onCancel={onStay}
     >
-      Ce que vous avez saisi sera perdu.
+      {children}
     </ConfirmBox>
   )
 }

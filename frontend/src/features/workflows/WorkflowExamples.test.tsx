@@ -4,7 +4,9 @@ import { WorkflowExamples } from './WorkflowExamples'
 import { EXAMPLES } from './examples'
 
 function show() {
-  render(<WorkflowExamples onBlank={vi.fn()} onChoose={vi.fn()} onBack={vi.fn()} />)
+  render(
+    <WorkflowExamples onDescribe={vi.fn()} onBlank={vi.fn()} onChoose={vi.fn()} onBack={vi.fn()} />,
+  )
 }
 const itemsOf = (example: string, list: string) =>
   within(
@@ -48,11 +50,12 @@ describe('écran de choix (spec 019)', () => {
     expect(document.body).not.toHaveTextContent(/[$€]/)
   })
 
-  it('aucun bouton ne modifie un exemple (AC-11)', () => {
+  it('décrire vient en premier ; aucun bouton ne modifie un exemple (AC-11 ; 021, AC-1)', () => {
     show()
     const buttons = screen.getAllByRole('button')
     const names = [
       'Retour aux agents',
+      'Décrire votre besoin',
       'Partir de zéro',
       'Utiliser cet exemple : Comparer des contrats',
       'Utiliser cet exemple : Résumer les nouveautés',

@@ -35,6 +35,11 @@ interface Props {
   onDelete: () => void
   /** FR-10: adds « Faire valider » before this step. */
   onAddApproval: () => void
+  /**
+   * Why a step of a proposal is there (spec 021): written by a model, plain text. Null: Forge added
+   * the step. None: nothing to say.
+   */
+  why?: string | null
 }
 
 const NAME_EXAMPLES: Readonly<Record<StepDraft['block'], string>> = {
@@ -53,7 +58,7 @@ const CARD_BUTTON =
  * An error on its place is read with its title; one on a setting, with its field.
  */
 export function StepCard(props: Props) {
-  const { steps, index, failure, onChange, onMove, onDelete, onAddApproval } = props
+  const { steps, index, failure, onChange, onMove, onDelete, onAddApproval, why } = props
   const id = useId()
   const step = steps[index]
   const flow = flowOf(steps, index)
@@ -117,6 +122,14 @@ export function StepCard(props: Props) {
         <span className="font-semibold">Reçoit :</span> {flow.receives}.{' '}
         <span className="font-semibold">Rend :</span> {flow.gives}.
       </p>
+      {why !== undefined && (
+        <p className="mt-2 text-[0.9375rem] text-pretty wrap-anywhere">
+          <span className="font-semibold">
+            {why === null ? 'Ajoutée par Forge :' : "Pourquoi, selon le modèle d'IA :"}
+          </span>{' '}
+          {why ?? 'vous vérifiez la liste des documents avant de payer leur lecture.'}
+        </p>
+      )}
       <div className="mt-5 space-y-5">
         <TextField
           label="Nom de l'étape"
