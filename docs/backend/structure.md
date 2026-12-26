@@ -74,22 +74,26 @@ app/
 │                          write.py (write, verify), prompts.py (READ_ et WRITE_PROMPT_VERSION)
 ├── agents/workflow/       spec 018 : graph.py (StateGraph à un nœud `step`) · context.py · search.py · steps.py · prompts.py ·
 │                          cost.py (coût maximal)
+├── agents/proposal/       spec 021 : prompts.py · answer.py (AnswerNeed, contrôle de la réponse) · agent.py (deux essais, coût maximal)
 ├── api/analysis_runs.py   spec 012 : flux `preparation` et `analysis`, fin écrite une seule fois ; api/events.py : sse, model_ref, run_account, paying, RunStream (spec 013)
 ├── api/usable_models.py   spec 020 : vue d'un modèle, modèles utilisables (agents et workflows)
 ├── api/workflow_streams.py spec 018 : flux d'un segment (lancement ou accord), fin écrite une seule fois
+├── api/proposal_stream.py spec 021 : flux d'une demande de proposition, une seule fin
 ├── api/dependencies.py    ClockDep, CatalogDep, SettingsDep, StoreDep, EmbedderDep
 ├── api/routes/            health, auth, organizations, members, invitations, audit, models (règles de l'organisation),
 │                          agents (modèles utilisables, invoke + stream SSE, et configured_router : modèles et stream d'un
 │                          agent configuré), configured_agents (gestion et partage), conversations (ouvrir une citation),
 │                          knowledge_bases, documents, search (inclus AVANT knowledge_bases dans main.py),
 │                          analyses (approve, refuse, stop ; spec 012), spending (ma dépense, vue d'ensemble, limites ; spec 013),
-│                          workflows (gestion, partage, administration, modèles, lancement), workflow_runs (validation, arrêt, sources ; spec 018)
+│                          workflows (gestion, partage, administration, modèles, lancement), workflow_runs (validation, arrêt, sources ; spec 018),
+│                          workflow_proposals (modèles et coût, demande ; spec 021)
 └── schemas/               modèles Pydantic = contrat API (miroir : frontend/src/lib/api.ts) ; models.py : catalogue, règles, ModelRef ;
                            knowledge_bases.py, documents.py, search.py (CitedSource envoyée,
                            Citation avec son passage, CitationView), agents.py (RagResult, RagFinal),
                            analyses.py (AnalysisPlan, AnalysisProgress, AnalysisFinal, ApproveRequest),
                            spending.py (MySpending, SpendingOverview, SpendingLimits, SpendingRefusal),
-                           workflows.py (WorkflowInput et ses blocs, LaunchPreview, WorkflowRun, WorkflowFinal, règles d'enchaînement)
+                           workflows.py (WorkflowInput et ses blocs, LaunchPreview, WorkflowRun, WorkflowFinal, règles d'enchaînement),
+                           workflow_proposals.py (ProposalOptions, ProposalRequest, ProposalFinal)
 migrations/                Alembic (env.py synchrone, rôle forge_owner) : 0001 tables, 0002 RLS + droits + SECURITY DEFINER,
                            0003 règles de modèles (organizations) et conversations.model_id, 0004 bases, membres, documents,
                            ingestion_jobs, chunks, confidential_model_ids, app_claim_ingestion_job, 0005 conversation_knowledge_bases,
@@ -122,6 +126,7 @@ tests/
 ├── infra/                 @pytest.mark.infra posé test par test : Docker réel (projet compose forge-smoke), RUN_INFRA=1 ;
 │                          les lectures statiques de dev.ps1 n'ont pas de marqueur
 ├── live/                  @pytest.mark.live : vrais fournisseurs (test_models_live.py, test_rag_live.py), RUN_LIVE=1 ;
-│                          spec 019 : essai des exemples de workflows (workflow_trial.py), RUN_EXAMPLES_TRIAL=1 en plus
+│                          spec 019 : essai des exemples de workflows (workflow_trial.py), RUN_EXAMPLES_TRIAL=1 en plus ;
+│                          spec 021 : essai des propositions (proposal_trial.py), RUN_PROPOSAL_TRIAL=1 en plus
 └── evaluations/           outil d'évaluation du RAG (spec 005, ADR-0006) : voir « Évaluations du RAG » plus bas
 ```

@@ -24,10 +24,12 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 - **Focus** : `useArrival` le donne au titre du plan, puis à celui du résultat. Pendant un envoi, un bouton prend `aria-disabled`, pas `disabled`, pour ne pas perdre le focus.
 - **Tests** : données communes dans `src/test/analysis.ts`. Un test qui affiche l'Analyste simule aussi `GET /api/agents/analyst/models`.
 
-## Workflows (specs 018, 019 et 020)
+## Workflows (specs 018 à 021)
 - **Le serveur décide** : `workflowDraft.ts` contrôle les mêmes règles avant l'envoi, seulement pour placer l'erreur à son étape. Un refus ne fait jamais perdre une saisie ni une réponse.
 - **Exemples** (019) : `examples.json` contient des textes et des réglages, jamais une base, un modèle ni une personne. Ces textes sont publics : ils sont dans le code livré au navigateur. Le backend contrôle ce fichier avec ses vrais schémas et le compare à la spec (`backend/tests/test_workflow_examples.py`) : changer un texte demande de changer les deux, puis de relancer ce test.
 - **Éditeur prérempli** (019) : `draftFrom` copie l'exemple. La copie n'est pas « modifiée » tant que la personne n'a rien changé, et rien n'est envoyé avant « Créer » ou « Essayer », qui enregistre aussi. Le retour va aux exemples jusqu'au premier enregistrement, puis aux agents.
+- **Décrire son besoin** (021) : `WorkflowScreen` garde le besoin, et lui seul ; ni `localStorage`, ni adresse. `useProposal` envoie une demande à la fois ; quitter l'écran ou « Arrêter » ferme le flux, et ce qui arrive après est ignoré. Un modèle retiré n'est jamais remplacé tout seul.
+- **Éditeur rempli par une proposition** (021) : les raisons sont rangées par clé d'étape, donc elles suivent l'étape et disparaissent avec elle. Elles n'entrent jamais dans `inputOf`. Une proposition non enregistrée est un travail à perdre, même sans modification. Tout texte du modèle est du texte React, sous « Écrit par un modèle d'IA, qui peut se tromper » ; jamais le rendu des réponses, qui crée des liens.
 - **Lancement** : l'accord porte sur l'empreinte affichée. Après `launch_changed`, le nouvel écran remplace l'ancien et chaque réponse suit sa question. Rien ne se lance pendant le recalcul du coût.
 - **Exécution** (`useWorkflowRun`) : états `opening`, `unreachable`, `unfinished`, `working`, `waiting`, `finished`, `over`, `failed`. Un refus d'accord laisse l'exécution en attente, sauf si le serveur dit qu'elle n'attend plus. On n'approuve que ce qui est affiché. Un flux coupé ne dit rien de l'exécution : elle est relue (`opening`, `again: true`) avant toute annonce ; illisible, elle se réessaie (`unreachable`), sans jamais inviter à relancer. Relue encore au travail après une coupure (`unfinished`), l'écran le dit et propose « Réessayer », sans relecture automatique ; « dans une autre page » ne vaut que pour une exécution ouverte depuis la liste.
 - **Quitter** : `useLeaveGuard(actif, 'run')` pendant qu'une étape travaille, car quitter l'arrête ; `'unsaved'` pour une saisie. Une exécution en attente ne bloque pas.
@@ -38,7 +40,7 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 - **Retrait, suppression, désignation** : toujours la même confirmation, `RUNS_MAY_STOP`, sans dire s'il y a des exécutions.
 - **Texte de l'auteur** : le message d'une validation est introduit par « Message de l'auteur du workflow ».
 - **Gestion** : agents et workflows sont deux lectures ; la panne de l'une ne cache pas l'autre. `kind` choisit la route de chaque action.
-- **Tests** : données communes dans `src/test/workflowRun.ts`.
+- **Tests** : données communes dans `src/test/workflowRun.ts` et `src/test/proposal.ts`.
 
 ## Style (spec 009, P7)
 - **Couleurs** : seulement les variables de `src/index.css` (`bg-page`, `text-ink`, `text-muted`, `border-line`, `border-edge`, `bg-control`, `text-warn`, `text-danger`, `bg-brand`…). Aucune couleur en dur dans un écran au nouveau style. Chaque variable porte sa valeur claire et sa valeur sombre (`light-dark()`) : pas de préfixe `dark:`.

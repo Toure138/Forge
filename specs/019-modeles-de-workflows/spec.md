@@ -137,7 +137,7 @@ Acteurs : Propriétaire, Admin, Membre et Invité de l'organisation (spec 001).
 - **FR-5** : Choisir un exemple DOIT ouvrir l'éditeur de la 018, rempli avec le nom, la description, les étapes et les réglages de l'exemple. Aucune base ni aucun modèle par défaut n'est choisi. L'écran dit quoi faire : « Choisissez vos bases, puis adaptez les étapes si vous le souhaitez. »
 - **FR-6** : Chaque exemple DOIT pouvoir être enregistré et lancé après le seul choix d'une base. Aucun autre réglage n'est laissé vide.
 - **FR-7** : La personne DOIT pouvoir tout modifier dans sa copie, avant et après l'enregistrement, comme si elle l'avait écrite : nom, étapes, ordre, consignes, questions, bases, modèle.
-- **FR-8** : Rien n'est enregistré avant « Créer » ou « Essayer ». Quitter sans avoir rien modifié ne demande pas de confirmation ; après une modification, l'avertissement habituel s'affiche.
+- **FR-8** : Rien n'est enregistré avant « Créer » ou « Essayer ». Quitter sans avoir rien modifié ne demande pas de confirmation ; après une modification, l'avertissement habituel s'affiche. **Complété par la [021](../021-decrire-son-besoin/spec.md)** : une proposition non enregistrée demande toujours une confirmation.
 - **FR-9** : La copie enregistrée DOIT être un workflow ordinaire, dont la personne est propriétaire. Toutes les règles de la 018 s'y appliquent : contrôle des étapes, nombre maximal de workflows, bases lisibles, accord et coût au lancement, journaux. Venir d'un exemple ne dispense d'aucun contrôle.
 - **FR-10** : La copie DOIT être indépendante. Modifier ou supprimer une copie ne change ni l'exemple ni une autre copie. Changer ou retirer un exemple dans une nouvelle version de Forge ne change aucune copie. On PEUT copier plusieurs fois le même exemple.
 
@@ -224,6 +224,6 @@ Les cinq recommandations sont acceptées. Il ne reste aucune question ouverte.
 |---|---|---|
 | Q1 | Mot affiché | **« Exemple »** : à l'écran, « modèle » reste réservé au modèle d'IA |
 | Q2 | Exemples fournis | **Les cinq de cette spec** |
-| Q3 | Emplacement | **Après « Créer », puis « Workflow »** : « Partir de zéro » en premier, puis les exemples |
+| Q3 | Emplacement | **Après « Créer », puis « Workflow »** : « Partir de zéro » en premier, puis les exemples. **Remplacé par la [021](../021-decrire-son-besoin/spec.md)** : « Décrire votre besoin » vient en premier |
 | Q4 | Montant à côté d'un exemple | **Aucun** : les étapes payantes sont marquées, et l'écran dit que le coût maximal s'affiche avant le lancement |
 | Q5 | Essai avec un vrai modèle | **Une fois par exemple, avec Gemini 3.8 Flash**, sur quelques documents fictifs courts, avant de clore la spec. Environ 1 $ estimé, 8,14 $ au maximum (calculs). **Un nouvel accord de l'utilisateur est demandé juste avant l'essai** : cette décision ne le remplace pas. **Changé le 2026-12-25** : l'utilisateur valide la spec sans la fin de l'essai, arrêté deux fois par des pannes de Google, puisqu'un workflow peut utiliser un autre modèle. Seule la lettre a été obtenue en entier, avec l'ancienne consigne |
