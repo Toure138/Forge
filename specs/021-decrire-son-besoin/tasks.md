@@ -131,7 +131,7 @@ Ces tests visent du code déjà écrit. Un échec est un défaut à corriger dan
 - [x] **T020** `docs` — La documentation.
   - **Fichiers** — `docs/architecture.md`, `docs/backend/regles.md` (besoins et LangSmith), `docs/backend/structure.md`, `docs/frontend/regles.md`, `docs/commandes.md` ; une ligne « remplacé par la 021 » dans la spec 019 (Q3, FR-8).
   - **Preuve** — relecture. **Dépend de T018, T019.**
-- [x] **T021** `docs` — Clôture, par l'agent principal, dans cet ordre.
+- [x] **T021** `docs` — Clôture, par l'agent principal, dans cet ordre. *Cochée avec deux restes, notés au Journal : l'essai réel est partiel (5 besoins sur 10 attendent un accord) et le `check.ps1` est reporté à la vérification finale (règle du 2026-12-26).*
   1. **Navigateur** — modèle factice, 1 280 et 360 px, clavier seul : décrire, envoyer, arrêter, relire, revenir. Noté au Journal. **AC-17.**
   2. **Essai réel, AC-18 : NON AUTORISÉ.** S'arrêter et demander un **nouvel accord** à l'utilisateur : dix besoins, Gemini 3.8 Flash, arrêt avant 3 $. Ne rien lancer sans son message, donné juste avant. Il juge l'utilité des propositions. Test : `live/test_workflow_proposals_live.py::test_ten_needs`.
   3. **Vérification** — mise à jour avec `main`, puis `.\scripts\check.ps1` complet et vert, une seule fois. Il vient après l'essai, car une consigne corrigée ensuite obligerait à le relancer.

@@ -30,7 +30,6 @@ export type RequestState =
 const OUTDATED: ReadonlySet<string> = new Set([
   'proposal_cost_changed',
   'model_not_allowed',
-  'model_not_available',
 ])
 
 /**
