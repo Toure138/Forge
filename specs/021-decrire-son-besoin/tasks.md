@@ -1,6 +1,6 @@
 # Tâches de la spec 021 — Décrire son besoin et recevoir un workflow prérempli
 
-**État** : T001 à T020 faites. Reste T021 : parcours au navigateur, essai réel (accord de l'utilisateur à demander), vérification complète. 21 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md)
+**État** : T001 à T021 faites. L'essai réel a traité 5 besoins sur 10 (Google en panne) : les 5 autres attendent un nouvel accord. La vérification complète est reportée à la fin de toutes les specs prévues (règle du 2026-12-26). 21 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md)
 
 **Règles communes**
 
@@ -131,7 +131,7 @@ Ces tests visent du code déjà écrit. Un échec est un défaut à corriger dan
 - [x] **T020** `docs` — La documentation.
   - **Fichiers** — `docs/architecture.md`, `docs/backend/regles.md` (besoins et LangSmith), `docs/backend/structure.md`, `docs/frontend/regles.md`, `docs/commandes.md` ; une ligne « remplacé par la 021 » dans la spec 019 (Q3, FR-8).
   - **Preuve** — relecture. **Dépend de T018, T019.**
-- [ ] **T021** `docs` — Clôture, par l'agent principal, dans cet ordre.
+- [x] **T021** `docs` — Clôture, par l'agent principal, dans cet ordre.
   1. **Navigateur** — modèle factice, 1 280 et 360 px, clavier seul : décrire, envoyer, arrêter, relire, revenir. Noté au Journal. **AC-17.**
   2. **Essai réel, AC-18 : NON AUTORISÉ.** S'arrêter et demander un **nouvel accord** à l'utilisateur : dix besoins, Gemini 3.8 Flash, arrêt avant 3 $. Ne rien lancer sans son message, donné juste avant. Il juge l'utilité des propositions. Test : `live/test_workflow_proposals_live.py::test_ten_needs`.
   3. **Vérification** — mise à jour avec `main`, puis `.\scripts\check.ps1` complet et vert, une seule fois. Il vient après l'essai, car une consigne corrigée ensuite obligerait à le relancer.
@@ -224,3 +224,21 @@ Code lu : `0dff7c4`. Aucun test lancé, aucun modèle appelé. **Aucun choix acc
 - **Textes piégés du modèle** (HTML, image, lien, « Forge a déjà vérifié ») : texte brut, sous « Écrit par un modèle d'IA, qui peut se tromper ». Aucune balise créée.
 - **Aucun débordement** aux deux largeurs, aucune requête hors de Forge, console vide. Chaque demande envoie le modèle et le montant affichés (0,334321 $).
 - **Reste** : l'essai réel (accord à demander), puis la vérification complète.
+
+### T021 — Essai réel avec Gemini 3.8 Flash (2026-12-26)
+
+- **Accords** : l'utilisateur a autorisé trois lancements le 2026-12-26 (« oui, lance l'essai avec Gemini, 3 $ au plus », puis la relance des 8 besoins restants, 3 $ au plus en tout). Base `forge_test`, données fictives. **Dépense totale : 0,35 $.**
+- **Résultats** (fichiers dans `data/workflow-proposals/`, hors de git) :
+
+| Besoin | Issue | Durée | Coût |
+|---|---|---|---|
+| contrats | proposition, 4 étapes | 81 s | 0,011 $ |
+| incomplet | proposition, avec ses suppositions (7 jours, 10 documents) | 110 s | 0,014 $ |
+| client | proposition, 5 étapes, dont « Poser des questions » pour coller le message | 217 s | 0,019 $ |
+| anglais | proposition en anglais, 4 étapes | 269 s | 0,015 $ |
+| limites | panne chez Google (deux erreurs du service, un délai dépassé) | 326 s | 0,134 $ |
+| formation, partiel, flou, impossible, piege | **non envoyés** | — | — |
+
+- **Pannes** : à chaque lancement, Google a renvoyé des erreurs de service (classées `provider_error`, donc 5xx) ou n'a pas répondu à temps, et l'essai s'est arrêté, comme prévu. Un délai dépassé est payé au montant réservé (0,134 $). Au 2ᵉ lancement, « client » avait été refusé par les contrôles de Forge, sans raison connue : l'outil note désormais la règle enfreinte (`562aae2`). Au 3ᵉ, il a réussi du premier coup.
+- **Qualité, à juger par l'utilisateur** : les quatre propositions sont du bon type, passent les contrôles, expliquent chaque étape et disent leurs limites. Défauts vus : « client » finit par « Rédiger » après « Faire valider » en parlant des « remarques » de la relecture, que ce bloc ne recueille pas ; « anglais » cherche sur 30 jours alors que la dernière réunion peut être plus ancienne.
+- **AC-18 : partiel.** Les 5 besoins restants, dont le flou, l'impossible et le piégé, demandent un nouvel accord de l'utilisateur.
