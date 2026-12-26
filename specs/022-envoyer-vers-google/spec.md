@@ -1,7 +1,7 @@
 ---
 id: "022"
 title: Envoyer le résultat d'un workflow vers Google Docs ou Sheets
-status: in-progress   # draft → planned → ready → in-progress → review → done
+status: review   # draft → planned → ready → in-progress → review → done
 created: 2026-12-26
 owner: utilisateur
 ---
@@ -60,7 +60,7 @@ Acteurs : Propriétaire, Admin et Membre de l'organisation (001). L'Invité n'a 
 - **FR-8** : Un lien du résultat DOIT être écrit en texte, avec son adresse visible, jamais comme un lien actif : la 025 exige une confirmation avant d'ouvrir un lien venu d'un modèle, et Google ne la demanderait pas (Q3).
 - **FR-9** : Les sources DOIVENT être incluses par défaut dans le Doc : les numéros dans le texte et, à la fin, une section « Sources » avec le titre de chaque document cité, sans passage ni lien vers Forge. La confirmation PEUT les retirer, comme le bouton « Copier sans les numéros » (018, FR-21). Un Sheet n'a pas de sources.
 - **FR-10** : Aucun HTML, image, script ni formule de tableur venu du résultat NE DOIT passer : son texte est toujours écrit comme du texte. Une cellule qui commence par `=`, `+`, `-` ou `@` est envoyée comme du texte, jamais comme une formule (Q4).
-- **FR-11** : Le résultat marqué « incomplet » (018, FR-23 et FR-24) DOIT garder cette mention en tête du fichier.
+- **FR-11** : Le résultat marqué « incomplet » (018, FR-23 et FR-24) DOIT garder cette mention en tête du fichier. Dans un Doc, « Résultat incomplet » est le premier paragraphe. Dans un Sheet, le premier onglet s'appelle « Tableau 1 (incomplet) », visible sans rien survoler, et sa première cellule porte la note « Résultat incomplet » ; la ligne d'en-tête du tableau reste en première ligne (revue m2).
 
 ### Droits et confidentialité
 

@@ -27,6 +27,8 @@ Spec 006 (T014, the Drive connector; FR-68):
   `timeout`);
 - `POST /revoke` (U3): recorded (`revocation_requests`, `revoked_tokens`); revoking a refresh or
   access token revokes the whole grant; `revoke_failure` (`network`, `server_error`);
+  `revocation_is_global`: revoking one token revokes every grant of that account to this client,
+  as the real Google may do (review I1 of spec 022: Drive read-only and `drive.file` share it);
 - every access token is tied to an account and its scopes, valid `ACCESS_TOKEN_LIFETIME` by the
   clock (`access_token_info`): the fake Drive decides access from it (`tests/fakes/drive.py`);
 - `grant(account)` / `issue_access_token(grant)`: an offline Drive grant without the consent page
@@ -167,6 +169,8 @@ class FakeGoogle:
     id_token_subjects: list[str] = field(default_factory=list)
     revocation_requests: list[str] = field(default_factory=list)
     revoked_tokens: list[str] = field(default_factory=list)
+    # Spec 022 (review I1): one revocation withdraws every grant of the account to this client.
+    revocation_is_global: bool = False
 
     def __post_init__(self) -> None:
         self._key_number = 1
@@ -314,7 +318,13 @@ class FakeGoogle:
             info.revoked = True
 
     def _revoke(self, token: str) -> bool:
-        """Revoke the grant of `token` (refresh or access token); False if unknown."""
+        """Revoke the grant of `token` (refresh or access token); False if unknown. With
+        `revocation_is_global`, every grant of its account."""
+        if self.revocation_is_global:
+            known = self._offline.get(token) or self._access.get(token)
+            if known is not None:
+                self.revoke_grants_of(known.account)
+                return True
         refresh_token = token if token in self._offline else None
         if refresh_token is None and token in self._access:
             refresh_token = self._access[token].refresh_token

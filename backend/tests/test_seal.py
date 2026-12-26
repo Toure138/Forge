@@ -5,7 +5,9 @@ this organization, and recognizes it when the page sends it back. Any change, or
 another context, is refused; without the installation's key, nothing is sealed.
 """
 
+import json
 import uuid
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,6 +20,7 @@ from app.schemas.workflows import WorkflowFinal
 KEY = Fernet.generate_key().decode()
 
 RUN, USER, ORG = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+IDS: dict[str, Any] = {"run_id": RUN, "user_id": USER, "organization_id": ORG}
 
 
 def result(**fields: Any) -> WorkflowFinal:
@@ -109,3 +112,29 @@ def test_no_key_no_seal(value: str | None) -> None:
 def test_the_key_is_never_shown() -> None:
     assert KEY not in repr(key())
     assert KEY not in str(key())
+
+
+# Review m5: a complete `final` as Forge writes it, read as it is by pytest and by vitest.
+CASE = Path(__file__).parents[2] / "frontend" / "src" / "lib" / "workflowFinal.case.json"
+
+
+def test_the_interface_case_is_what_forge_seals() -> None:
+    """Review m5: `workflowFinal.case.json` is a complete `final` (chart block with its days, a
+    Drive source, pages, the name of a base, an incomplete result), exactly as Forge writes it:
+    every field, none left to its default. `api.test.ts` proves that the interface rebuilds it
+    to the letter; here, Forge reads it back to the same canonical JSON, so the seal of what the
+    page sends back matches. A new field of `WorkflowFinal` or of a block, forgotten in the case,
+    turns this test red: then the case, and the mirror of `lib/api.ts`, are to be completed."""
+    case = json.loads(CASE.read_text(encoding="utf-8"))
+    final = WorkflowFinal.model_validate(case)
+    assert final.model_dump(mode="json") == case
+    (block,) = final.blocks
+    assert (block.state, block.days is not None, block.left_out) == ("ready", True, [2])
+    assert any(cited.drive_path for cited in final.citations)
+    assert any(cited.knowledge_base_name for cited in final.citations)
+    assert {cited.address.location_kind for cited in final.citations} >= {"page", "sheet"}
+    assert final.incomplete and final.failed_step is not None and final.seal is not None
+
+    ours = sealed(final)
+    sent_back = json.dumps(ours.model_dump(mode="json"), ensure_ascii=False)
+    assert check(WorkflowFinal.model_validate_json(sent_back), key=key(), **IDS)

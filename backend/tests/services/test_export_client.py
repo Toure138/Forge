@@ -96,15 +96,18 @@ async def test_spreadsheet_is_created_with_its_values(setup: Setup) -> None:
     ("fault", "outcome"),
     [
         pytest.param({"kind": "refused", "reason": "storageQuotaExceeded"}, "refused", id="4xx"),
-        pytest.param({"kind": "server_error", "status": 503}, "unreachable", id="5xx"),
+        pytest.param({"kind": "server_error", "status": 503}, "uncertain", id="5xx"),
+        pytest.param({"kind": "server_error", "status": 500}, "uncertain", id="500"),
         pytest.param({"kind": "network"}, "unreachable", id="connexion"),
         pytest.param({"kind": "timeout", "seconds": 21}, "uncertain", id="coupure"),
         pytest.param({"kind": "unexpected"}, "uncertain", id="reponse_inattendue"),
+        pytest.param({"kind": "undecodable"}, "uncertain", id="reponse_illisible"),
     ],
 )
 async def test_outcomes_without_retry(setup: Setup, fault: dict[str, object], outcome: str) -> None:
-    """FR-23, FR-24: refused (4xx), unreachable (nothing sent, or 5xx), uncertain (cut after the
-    request left, or an answer that does not say what was created); one request, never two."""
+    """FR-23, FR-24: refused (4xx), unreachable (nothing sent), uncertain (the request reached
+    Google and no usable answer came back: a 5xx, which may follow a creation, a cut, an answer
+    that does not say what was created or that cannot be read); one request, never two."""
     for operation, create in (
         ("files.create", lambda: setup.export.create_document(setup.token, "Bilan", HTML)),
         ("spreadsheets.create", lambda: setup.export.create_spreadsheet(setup.token, "T", TABS)),

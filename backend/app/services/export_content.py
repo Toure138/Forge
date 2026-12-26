@@ -10,7 +10,9 @@ neither their stars nor their backslashes. Everything else comes from Forge:
   027: its block only says where): that table is in the Doc, as a table. « Résultat incomplet »
   comes first (FR-11), and the « Sources » section last, with the titles the caller read in the
   database, never those the page sent (FR-9).
-- **Sheet**: one tab per table, in the order of the text, « Tableau N », its header first. A column
+- **Sheet**: one tab per table, in the order of the text, « Tableau N », its header first; for an
+  incomplete result, the first tab is « Tableau 1 (incomplet) » and its first cell has the note
+  « Résultat incomplet » (FR-11), so that the header row does not move. A column
   whose filled cells are all bare numbers, as the table of the screen reads them (spec 026,
   `tableSort.ts`), holds numbers; anything else is a text, and never a formula (FR-10, Q4).
 
@@ -36,6 +38,7 @@ MAX_TABS: Final = 50
 MAX_ROWS: Final = 5_000  # of a tab, its header included
 MAX_HTML_BYTES: Final = 2 * 1024 * 1024
 TAB_TITLE: Final = "Tableau {n}"
+INCOMPLETE_TAB: Final = " (incomplet)"  # after the first tab's title (FR-11)
 
 _MONOSPACE: Final = "font-family:'Courier New',monospace"
 _HEAD: Final = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>'
@@ -129,7 +132,8 @@ def spreadsheet_of(final: WorkflowFinal) -> ExportSpreadsheet:
     if len(tables) > MAX_TABS or any(len(rows) > MAX_ROWS for rows in tables):
         raise ResultTooLarge
     sheets = [_sheet(index, rows) for index, rows in enumerate(tables)]
-    if sheets and final.incomplete:
+    if sheets and final.incomplete:  # seen in the first tab's title; the header stays in A1
+        sheets[0]["properties"]["title"] += INCOMPLETE_TAB
         sheets[0]["data"][0]["rowData"][0]["values"][0]["note"] = INCOMPLETE
     return ExportSpreadsheet(sheets, counts_of(final))
 

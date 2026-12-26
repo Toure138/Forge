@@ -136,6 +136,15 @@ describe('confirmation de l’envoi (FR-2, FR-3, AC-1, AC-15)', () => {
     ])
   })
 
+  it('sources : compte les numéros distincts, comme le serveur (revue m4)', async () => {
+    const [cited] = RUN_RESULT.citations
+    const second = { ...cited, n: 2, chunk_id: 'chunk-autre' }
+    const final = { ...RUN_RESULT, citations: [cited, { ...cited, chunk_id: 'chunk-voisin' }, second] }
+    show({}, final)
+    const dialog = await confirm()
+    expect(dialog).toHaveTextContent('Ce document contiendra 1 section, 1 tableau et 2 sources.')
+  })
+
   it('fermer sans envoyer n’envoie rien ; le focus revient au bouton (AC-1)', async () => {
     const fetch = show({})
     await confirm()

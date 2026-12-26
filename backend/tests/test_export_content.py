@@ -293,6 +293,12 @@ def test_one_tab_per_table() -> None:
 
     incomplete = spreadsheet_of(result(TWO_TABLES, incomplete=True, limits=["volume"]))
     assert incomplete.sheets[0]["data"][0]["rowData"][0]["values"][0]["note"] == INCOMPLETE
+    # Review m2 (FR-11): seen without hovering, in the first tab's title; the header stays in A1.
+    assert [sheet["properties"]["title"] for sheet in incomplete.sheets] == [
+        "Tableau 1 (incomplet)",
+        "Tableau 2",
+    ]
+    assert values(incomplete.sheets[0]) == first
 
     nothing = result("Pas de tableau ici.\n\n- une liste")
     assert counts_of(nothing).tables == 0

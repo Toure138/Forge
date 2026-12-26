@@ -15,6 +15,7 @@ import {
 } from '../test/fixtures'
 import * as analyst from '../test/analysis'
 import { RUN, RUN_RESULT, waitingRun } from '../test/workflowRun'
+import sealedCase from './workflowFinal.case.json'
 import {
   ApiError,
   DRIVE_AUTHORIZE_URL,
@@ -180,6 +181,15 @@ afterEach(() => {
   setOnUnauthenticated(null)
   vi.restoreAllMocks()
 })
+
+/** JSON with sorted keys, compact: the form the server seals (`app/core/seal.py`, `_canonical`). */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item !== null && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : item,
+  )
+}
 
 describe('api client', () => {
   it('adds X-CSRF-Token on unsafe methods', async () => {
@@ -1859,6 +1869,17 @@ describe('api client: sending a result to Google (spec 022)', () => {
       expect(call.headers.get('X-Organization-Id')).toBe(ORG)
       expect(call.headers.get('X-CSRF-Token')).toBe(call.method === 'GET' ? null : 'csrf-1')
     }
+  })
+
+  it('un résultat complet revient à l’identique, tel que le serveur l’a scellé (revue m5)', () => {
+    // `workflowFinal.case.json`: a complete `final` exactly as Forge writes it (pytest checks it,
+    // `tests/test_seal.py`). The page sends back what it rebuilt: one field lost or added, and the
+    // seal no longer matches (`result_not_recognized`).
+    const event = toWorkflowEvent('final', JSON.stringify(sealedCase))
+    if (event?.type !== 'final') throw new Error('a final was expected')
+    const { type: _, ...rebuilt } = event
+    expect(rebuilt).toStrictEqual(sealedCase)
+    expect(canonical(rebuilt)).toBe(canonical(sealedCase))
   })
 
   it("le sceau du résultat est gardé tel quel, et vaut null s'il manque", () => {

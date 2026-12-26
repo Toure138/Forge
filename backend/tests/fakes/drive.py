@@ -1036,6 +1036,7 @@ class FakeDrive:
         that tells none), `server_error` (`status`), `network`, `delay`
         (the test clock advances by `seconds`, then the answer is normal), `timeout` (the clock
         advances by `seconds`, then `httpx.ReadTimeout`), `unexpected` (200, not JSON),
+        `undecodable` (200, a body that cannot be decoded: `httpx.DecodingError` when read),
         `incomplete` (200, JSON without the expected fields)."""
         if kind not in get_args(FaultKind):
             raise ValueError(f"unknown fault {kind!r}")
@@ -1085,6 +1086,12 @@ class FakeDrive:
         if fault.kind == "unexpected":
             html = b"<html><body>Unexpected answer</body></html>"
             return httpx.Response(200, headers={"content-type": "text/html"}, content=html)
+        if fault.kind == "undecodable":
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/json", "content-encoding": "gzip"},
+                stream=httpx.ByteStream(b"not gzip at all"),
+            )
         return None  # incomplete: answered, then stripped by the handler
 
 
@@ -1097,6 +1104,7 @@ FaultKind = Literal[
     "delay",
     "timeout",
     "unexpected",
+    "undecodable",
     "incomplete",
 ]
 

@@ -61,13 +61,16 @@ function count(blocks: readonly Block[], type: 'heading' | 'table'): number {
   return found
 }
 
-/** Headings and tables of the text as the screen reads it; a chart is drawn from one of them. */
+/**
+ * Headings and tables of the text as the screen reads it; a chart is drawn from one of them. The
+ * sources are the distinct numbers cited, as the server counts them (two passages may share one).
+ */
 export function contentOf(final: WorkflowFinal): ResultContent {
   const blocks = readAnswer(final.text).map((read) => read.block)
   return {
     sections: count(blocks, 'heading'),
     tables: count(blocks, 'table'),
-    sources: final.citations.length,
+    sources: new Set(final.citations.map((cited) => cited.n)).size,
   }
 }
 

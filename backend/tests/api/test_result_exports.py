@@ -10,8 +10,10 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.drive.export import GoogleExport
 from tests.api.result_exports import (
     RUNS,
     TEXT,
@@ -142,8 +144,9 @@ def test_one_file_per_confirmation(drive_world: World) -> None:
 
 def test_failures(drive_world: World) -> None:
     """AC-13 (FR-22 to FR-24): Google refuses, cannot be reached or does not say: one call each,
-    never another, and a message that says what to do; « may have been created » after a cut. A
-    token that Google refuses makes the authorization « to be renewed »."""
+    never another, and a message that says what to do; « may have been created » after a cut or a
+    5xx (the request reached Google, which may have created the file). A token that Google refuses
+    makes the authorization « to be renewed »."""
     world = drive_world
     carole, run = carole_with_a_run(world)
     drive = world.fake_drive
@@ -152,7 +155,7 @@ def test_failures(drive_world: World) -> None:
     cases = [
         ({"kind": "refused", "reason": "storageQuotaExceeded"}, "export_refused", "refused"),
         ({"kind": "network"}, "export_unreachable", "unreachable"),
-        ({"kind": "server_error", "status": 500}, "export_unreachable", "unreachable"),
+        ({"kind": "server_error", "status": 500}, "export_uncertain", "uncertain"),
         ({"kind": "timeout", "seconds": 21}, "export_uncertain", "uncertain"),
     ]
     for fault, code, outcome in cases:
@@ -180,11 +183,36 @@ def test_failures(drive_world: World) -> None:
     assert [e["reason"] for e in journal(world)] == [
         "export_refused",
         "export_unreachable",
-        "export_unreachable",
+        "export_uncertain",
         "export_uncertain",
         "export_reconnect_required",
     ]
     assert {e["outcome"] for e in journal(world)} == {"error"}
+
+
+def test_an_unexpected_failure_still_writes_its_outcome(
+    drive_world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review m6 (FR-24): an exception nobody foresaw while Google is asked (a defect, an answer
+    that cannot be read) answers « may have been created », writes the outcome `uncertain` and the
+    audit entry `error`: the sending never stays unfinished, and the next one is not blocked."""
+    world = drive_world
+    carole, run = carole_with_a_run(world)
+
+    async def broken(*_: object, **__: object) -> None:
+        raise RuntimeError("a defect")
+
+    monkeypatch.setattr(GoogleExport, "create_document", broken)
+    body = sending(final(run))
+    response = post(carole, run, body)
+    assert code_of(response) == (503, "export_uncertain")
+    (row,) = sendings(world)
+    assert (row["outcome"], row["finished_at"] is not None) == ("uncertain", True)
+    (entry,) = journal(world)
+    assert (entry["outcome"], entry["reason"]) == ("error", "export_uncertain")
+
+    monkeypatch.undo()
+    assert post(carole, run, sending(final(run))).status_code == 201
 
 
 def test_check_says_why(drive_world: World) -> None:

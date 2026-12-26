@@ -10,10 +10,10 @@ could create a second file.
 
 The outcome is closed (`ExportOutcome`): `created` with the link to open the file; `refused` (a 4xx
 answer; 401 says the authorization must be given again, `token_refused`); `unreachable` (nothing
-was sent: connection impossible, host refused by `GoogleOnlyTransport`; or a 5xx answer);
-`uncertain` (the request left and no usable answer came back: time out, cut, or an answer that
-does not give a valid link). The link is built from Google's answer and checked: https, host
-`docs.google.com`, nothing else.
+was sent: connection impossible, host refused by `GoogleOnlyTransport`); `uncertain` (the request
+left and no usable answer came back: a 5xx answer, which may follow a creation, a time out, a cut,
+an answer that cannot be read or that does not give a valid link). The link is built from
+Google's answer and checked: https, host `docs.google.com`, nothing else.
 
 Nothing of the title, the content, the file's identifier or link, nor the token is ever logged
 or put in an exception: a failure logs the closed event `google_error` with the operation, a
@@ -163,6 +163,8 @@ class GoogleExport:
             return _failed(operation, "uncertain", "timeout")
         except httpx.TransportError:  # cut while it was sent or answered
             return _failed(operation, "uncertain", "network")
+        except httpx.HTTPError:  # an answer that cannot be read (`DecodingError`, ...)
+            return _failed(operation, "uncertain", "unexpected")
         status = response.status_code
         if 200 <= status <= 299:
             try:
@@ -179,8 +181,8 @@ class GoogleExport:
         if 400 <= status <= 499:
             _failed(operation, "refused", categorize(status, payload), status)
             return Exported("refused", token_refused=status == 401)
-        if 500 <= status <= 599:
-            return _failed(operation, "unreachable", "unavailable", status)
+        if 500 <= status <= 599:  # Google got the request: the file may have been created
+            return _failed(operation, "uncertain", "unavailable", status)
         return _failed(operation, "uncertain", "unexpected", status)
 
 

@@ -26,6 +26,7 @@ from app.drive.oauth import (
     DRIVE_SCOPE,
     DriveAuthorizationRefused,
     DriveOAuth,
+    DrivePurpose,
     InvalidGrant,
 )
 from app.drive.transport import GoogleOnlyTransport
@@ -251,6 +252,33 @@ async def test_refresh_without_drive_scope_is_invalid_grant(flow: Flow) -> None:
     grant = flow.google.grant(EVE, scopes=("openid", USERINFO_EMAIL))
     with pytest.raises(InvalidGrant):
         await flow.oauth.refresh(grant.refresh_token)
+
+
+@pytest.mark.parametrize("purpose", ["read", "export"])
+async def test_no_incremental_authorization(flow: Flow, purpose: DrivePurpose) -> None:
+    """Review I1 (FR-19): each purpose asks for its own grant. `include_granted_scopes` would merge
+    Drive read-only and `drive.file` into one grant, which one revocation would withdraw whole."""
+    url = await flow.oauth.consent_url(
+        state="state-i1",
+        nonce="nonce-i1",
+        code_challenge=code_challenge_s256(new_code_verifier()),
+        login_hint=EVE.email,
+        purpose=purpose,
+    )
+    assert "include_granted_scopes" not in query(url)
+    assert set(query(url)) == {
+        "response_type",
+        "client_id",
+        "redirect_uri",
+        "scope",
+        "access_type",
+        "prompt",
+        "login_hint",
+        "state",
+        "nonce",
+        "code_challenge",
+        "code_challenge_method",
+    }
 
 
 async def test_export_scope(flow: Flow) -> None:

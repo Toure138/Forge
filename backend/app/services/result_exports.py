@@ -22,8 +22,10 @@ ADR-0018; FR-5, FR-6, FR-9, FR-12 to FR-16, FR-23 to FR-26).
 
 The request's transaction is committed and released before the live checks of Drive (step 7), and
 the row of step 9 is committed before the call to Google: no connection nor lock is held while
-Google answers. The outcome is written afterwards, in a short transaction, with its audit entry.
-Google is asked once, never again (Q8).
+Google answers. The outcome is written afterwards, in a short transaction, with its audit entry,
+whatever happens: an exception nobody foresaw during the call writes `uncertain` (the file may
+exist) and answers `export_uncertain`, so that no row stays unfinished. Google is asked once, never
+again (Q8).
 
 The audit entry `workflow_run.result_exported` (`success`, `denied`, `error`) has closed details
 only: `kind`, `reason` (a code), `sections`, `tables`, `sources`, `with_sources` (P7). Neither the
@@ -32,6 +34,7 @@ logged or put in an error (FR-26). The authorization to send itself never reache
 """
 
 import hashlib
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final, NoReturn
@@ -51,6 +54,7 @@ from app.db import tables
 from app.db.context import RequestDb, organization_transaction
 from app.drive.client import DriveError
 from app.drive.export import Exported, ExportOutcome, GoogleExport
+from app.drive.log import log_event
 from app.drive.tokens import ConnectionGone, ReconnectRequired
 from app.ingestion.embedder import Embedder
 from app.schemas.audit import AuditDetailValue, AuditOutcome
@@ -322,7 +326,18 @@ async def send(
             await _deny_apart(services, ctx, journal, "result_too_large", now)
 
     connection, export_id = await _start(ctx, run, body, journal, services, now)  # 8, 9
-    exported = await _create(ctx, connection, body, html, sheets, services)  # 10
+    try:
+        exported: Exported | ResultExportErrorCode = await _create(
+            ctx, connection, body, html, sheets, services
+        )  # 10
+    except Exception:  # a defect, an answer nobody foresaw: the file may exist (FR-24)
+        log_event(
+            "google_error",
+            level=logging.ERROR,
+            operation="files.create" if body.kind == "document" else "spreadsheets.create",
+            category="unexpected",
+        )
+        exported = Exported("uncertain")
     return await _finish(ctx, export_id, body.kind, journal, exported, services)
 
 

@@ -15,6 +15,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.api.result_exports import code_of, final, finished_run, sending
 from tests.api.test_drive_connection import (
     come_back,
     connection_rows,
@@ -208,6 +209,38 @@ def test_removing_one_leaves_the_other(
     assert carole.get("/api/drive/connection").json()["state"] == "not_connected"
     assert carole.get("/api/drive/export-connection").json()["status"] == "active"
     assert len(export_rows(world, world.carole)) == 1
+
+
+def test_a_global_revocation_asks_for_the_other_again(
+    drive_world: World, fake_google: FakeGoogle, carole: TestClient
+) -> None:
+    """Review I1 (FR-19, FR-22; to be checked with the real Google): both share one OAuth client.
+    Should Google withdraw every grant of the client when one is revoked, the other one is not
+    broken silently: its next use finds out, makes it « to be renewed » and asks for it again,
+    then works once it is given again. Both ways."""
+    world = drive_world
+    fake_google.revocation_is_global = True
+    account = world.google_account(world.carole)
+    folders = {"location": "my_drive"}
+    assert result_of(come_back(carole, fake_google.consent(start(carole), account))) == "connected"
+    assert authorize(carole, fake_google, account) == "connected"
+
+    assert carole.delete("/api/drive/export-connection").status_code == 204
+    refused = carole.get("/api/drive/folders", params=folders)
+    assert (refused.status_code, refused.json()["code"]) == (409, "drive_reconnect_required")
+    assert carole.get("/api/drive/connection").json()["state"] == "reconnect_required"
+    assert result_of(come_back(carole, fake_google.consent(start(carole), account))) == "connected"
+    assert carole.get("/api/drive/folders", params=folders).status_code == 200
+
+    run = finished_run(world, world.carole, [world.contrats])
+    path = f"/api/workflow-runs/{run.id}/exports"
+    assert authorize(carole, fake_google, account) == "connected"
+    assert carole.delete("/api/drive/connection").status_code == 204
+    refused = carole.post(path, json=sending(final(run)))
+    assert code_of(refused) == (409, "export_reconnect_required")
+    assert carole.get("/api/drive/export-connection").json()["status"] == "reconnect_required"
+    assert authorize(carole, fake_google, account) == "connected"
+    assert carole.post(path, json=sending(final(run))).status_code == 201
 
 
 def test_removal_when_google_cannot_be_reached(

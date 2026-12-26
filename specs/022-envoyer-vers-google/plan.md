@@ -60,7 +60,7 @@ Les titres des sources viennent de la base de données (droits relus), jamais du
 
 - `app/services/export_content.py` : lit le texte avec `markdown-it-py` (préréglage `commonmark`, tables activées, `html=False`), et les blocs typés de la 027.
   - **Doc** : HTML écrit par Forge seulement, chaque texte échappé (`html.escape`). Titres `h1`–`h3`, `p`, `strong`, `em`, `ul`/`ol`, `table`, `pre`/`code` en police à chasse fixe, formule `$…$` gardée telle quelle en texte, schéma Mermaid en `pre`, graphique en tableau de ses données. Lien : `libellé (adresse)` en texte. Image : son texte alternatif. Mention « Résultat incomplet » en tête si `incomplete`. Section « Sources » si demandée.
-  - **Sheet** : un onglet par tableau (Markdown, puis graphiques, dans l'ordre du texte), titre « Tableau N » ; cellules `numberValue` si le texte est un nombre au format de la 026, sinon `stringValue`. Jamais `formulaValue`.
+  - **Sheet** : un onglet par tableau (Markdown, puis graphiques, dans l'ordre du texte), titre « Tableau N » ; cellules `numberValue` si le texte est un nombre au format de la 026, sinon `stringValue`. Jamais `formulaValue`. Résultat incomplet : premier onglet « Tableau 1 (incomplet) » et note « Résultat incomplet » sur sa cellule A1 (revue m2).
   - Compteurs pour la confirmation et le journal : sections (titres), tableaux, sources.
 - Bornes : 50 onglets, 5 000 lignes par onglet, 2 Mo de HTML ; au-delà, 422 `result_too_large` (un résultat de la 018 reste bien en dessous).
 

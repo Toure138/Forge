@@ -19,9 +19,19 @@ files stay in the test account's Drive (FR-20), to be checked, then deleted by t
 What is checked: Forge asks for the identity and `drive.file` only; each sending answers 201 with
 a link to `docs.google.com`; the person opens each link and sees the expected content (AC-16: the
 headings, the list and the table in the Doc, one tab with its header and numbers in the Sheet).
+
+`test_removing_one_leaves_the_other_at_google` (review I1, FR-19, AC-12): both grants come from the
+same OAuth client. With the Drive connection (read-only) and the authorization to send, it removes
+the authorization to send, then reads the Drive; then it removes the Drive connection, then sends.
+If Google withdrew the whole grant of the client, the other one is « to be renewed »: the test
+fails with the message to reopen ADR-0018 before putting the sending in service.
 """
 
 import os
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any, Final
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -37,7 +47,8 @@ from app.core.config import Settings
 from app.core.seal import SealKey
 from app.drive.export import checked_link
 from app.main import create_app
-from tests.api.result_exports import final, finished_run, sending
+from tests.api.result_exports import Done, final, finished_run, sending
+from tests.api.test_drive_connection import start as start_drive
 from tests.conftest import REPO_ROOT, TEST_BASE_URL, client_for, settings_for_tests
 from tests.factories import CSRF_HEADER, ORG_HEADER, Person, World
 from tests.fakes.catalog import TEST_CATALOG
@@ -50,6 +61,8 @@ VARIABLE: Final = "RUN_EXPORT_TRIAL"
 COMMAND: Final = "uv run pytest -m live -s tests/live/test_result_export_live.py"
 CONSENT_SECONDS: Final = 300.0
 OPEN_SECONDS: Final = 300.0
+# Google may take a moment to apply a revocation everywhere (review I1).
+REVOCATION_SECONDS: Final = 60.0
 EXPORT_SCOPES: Final = frozenset(expand_scopes(("openid", "email", DRIVE_FILE)))
 TEXT: Final = (
     "# Essai d'envoi de Forge\n\n"
@@ -155,9 +168,19 @@ def show(url: str, port: int, what: str) -> bool:
         return relay.opened(OPEN_SECONDS)
 
 
-def test_send_once_to_docs_and_once_to_sheets(request: pytest.FixtureRequest, world: World) -> None:
-    """AC-16: a fictitious result sent once to Docs and once to Sheets; both files are created and
-    open in Google with the expected content (seen by the person)."""
+@dataclass
+class Trial:
+    """A signed-in test account, member of Acme, with a run over with a result."""
+
+    client: TestClient
+    port: int
+    key: SealKey
+    run: Done
+
+
+@contextmanager
+def trial(request: pytest.FixtureRequest, world: World) -> Iterator[Trial]:
+    """The app on the real Google, the test account signed in, a run of its own; or a skip."""
     if request.config.getoption("capture") != "no":
         pytest.skip(f"Essai guidé : lance-le avec -s, pour voir ses consignes ({COMMAND}).")
     live, developer = LiveExport(), Settings()
@@ -184,14 +207,27 @@ def test_send_once_to_docs_and_once_to_sheets(request: pytest.FixtureRequest, wo
         store=world.store,
         embedder=world.embedder,
     )
-    print("\nEssai réel de l'envoi vers Google Docs et Sheets.")
     with client_for(app) as client:
         person = sign_in(client, port, live.live_drive_account_a.get_secret_value())
         world.add_member(world.acme, person, "member")
         client.headers[ORG_HEADER] = str(world.acme)
         kb = world.kb("Essai d'envoi", world.acme, "standard", members={person: "owner"})
-        run = finished_run(world, person, [kb])
-        authorize_export(client, port)
+        yield Trial(client, port, key, finished_run(world, person, [kb]))
+
+
+def send(t: Trial, kind: str) -> Any:
+    body: dict[str, Any] = sending(
+        final(t.run, TEXT, key=t.key), kind, title=f"Essai Forge 022 ({kind})"
+    )
+    return t.client.post(f"/api/workflow-runs/{t.run.id}/exports", json=body)
+
+
+def test_send_once_to_docs_and_once_to_sheets(request: pytest.FixtureRequest, world: World) -> None:
+    """AC-16: a fictitious result sent once to Docs and once to Sheets; both files are created and
+    open in Google with the expected content (seen by the person)."""
+    print("\nEssai réel de l'envoi vers Google Docs et Sheets.")
+    with trial(request, world) as t:
+        authorize_export(t.client, t.port)
         opened: dict[str, bool] = {}
         try:
             expected = {
@@ -201,19 +237,65 @@ def test_send_once_to_docs_and_once_to_sheets(request: pytest.FixtureRequest, wo
                 "nombres alignés à droite et « =1+1 » en texte",
             }
             for kind, what in expected.items():
-                body: dict[str, Any] = sending(
-                    final(run, TEXT, key=key), kind, title=f"Essai Forge 022 ({kind})"
-                )
-                response = client.post(f"/api/workflow-runs/{run.id}/exports", json=body)
+                response = send(t, kind)
                 assert response.status_code == 201, response.json().get("code")
                 url = response.json()["url"]
                 assert checked_link(url) == url
-                opened[kind] = show(url, port, what)
+                opened[kind] = show(url, t.port, what)
         finally:
-            withdrawn = client.delete("/api/drive/export-connection")
+            withdrawn = t.client.delete("/api/drive/export-connection")
             print(f"  Autorisation d'envoi retirée (réponse {withdrawn.status_code}).")
     print(
         "  Les deux fichiers restent dans le Drive du compte de test : vérifie-les, puis "
         "supprime-les."
     )
     assert opened == {"document": True, "spreadsheet": True}, "a file was not opened in time"
+
+
+def connect_drive(client: TestClient, port: int) -> None:
+    """The Drive connection of 006 (read-only), as the person gives it."""
+    answer = through_google(start_drive(client), port, "connexion du Drive en lecture")
+    back = client.get("/api/drive/callback", params=answer, follow_redirects=False)
+    result = back.headers.get("location", "").removeprefix(f"{TEST_BASE_URL}/?drive=")
+    if result != "connected":
+        pytest.fail(f"Connexion Drive non donnée ({result}).", pytrace=False)
+
+
+GLOBAL_REVOCATION: Final = (
+    "Google a retiré tout l'accord du client OAuth : retirer l'une a coupé l'autre (FR-19). "
+    "Rouvrir l'ADR-0018 (second client OAuth, ou pas de révocation quand l'autre existe) avant "
+    "la mise en service."
+)
+
+
+def test_removing_one_leaves_the_other_at_google(
+    request: pytest.FixtureRequest, world: World
+) -> None:
+    """Review I1 (FR-19, AC-12) with the real Google: removing the authorization to send leaves the
+    Drive connection able to read, and removing the Drive connection leaves the sending possible.
+    Each check waits for Google to apply the revocation. One Doc is created, to be deleted."""
+    print("\nEssai réel : retirer l'une ne coupe pas l'autre chez Google (I1).")
+    with trial(request, world) as t:
+        try:
+            connect_drive(t.client, t.port)
+            authorize_export(t.client, t.port)
+            assert t.client.delete("/api/drive/export-connection").status_code == 204
+            print(f"  Autorisation d'envoi retirée ; attente de {round(REVOCATION_SECONDS)} s.")
+            time.sleep(REVOCATION_SECONDS)
+            read = t.client.get("/api/drive/folders", params={"location": "my_drive"})
+            if read.status_code == 409:
+                pytest.fail(GLOBAL_REVOCATION, pytrace=False)
+            assert read.status_code == 200, read.json().get("code")
+
+            authorize_export(t.client, t.port)
+            assert t.client.delete("/api/drive/connection").status_code == 204
+            print(f"  Connexion Drive retirée ; attente de {round(REVOCATION_SECONDS)} s.")
+            time.sleep(REVOCATION_SECONDS)
+            sent = send(t, "document")
+            if sent.status_code == 409:
+                pytest.fail(GLOBAL_REVOCATION, pytrace=False)
+            assert sent.status_code == 201, sent.json().get("code")
+        finally:
+            t.client.delete("/api/drive/export-connection")
+            t.client.delete("/api/drive/connection")
+    print("  Un Doc « Essai Forge 022 (document) » reste dans le Drive du compte : supprime-le.")

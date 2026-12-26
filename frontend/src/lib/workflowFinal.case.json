@@ -1,0 +1,158 @@
+{
+  "text": "# Loyers\n\n| Année | Loyer (€) | Charges |\n|---|---|---|\n| 2024 | 1 200,50 € | 80 |\n| 2025 | 1 250 € | 85 |\n| Total | 2 450,50 € | 165 |\n\nLe préavis est de trois mois [1], selon le bail signé [2].",
+  "outcome": "answered",
+  "citations": [
+    {
+      "n": 1,
+      "chunk_id": "0b6f7d3e-1c2a-4c55-9a51-2f3c8e9d1a01",
+      "document_id": "5d3b2a10-7e8f-4a9b-8c6d-1e2f3a4b5c01",
+      "document_name": "Bail Nord.pdf",
+      "knowledge_base_id": "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c01",
+      "knowledge_base_name": "Contrats",
+      "address": {
+        "location_kind": "page",
+        "page_start": 3,
+        "page_end": 4,
+        "heading_path": [
+          "Bail",
+          "Préavis"
+        ]
+      },
+      "drive_path": null
+    },
+    {
+      "n": 2,
+      "chunk_id": "0b6f7d3e-1c2a-4c55-9a51-2f3c8e9d1a02",
+      "document_id": "5d3b2a10-7e8f-4a9b-8c6d-1e2f3a4b5c02",
+      "document_name": "Bail Sud",
+      "knowledge_base_id": "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c02",
+      "knowledge_base_name": null,
+      "address": {
+        "location_kind": "sheet",
+        "page_start": 2,
+        "page_end": 2,
+        "heading_path": []
+      },
+      "drive_path": [
+        "Mon Drive",
+        "Contrats",
+        "2025"
+      ]
+    },
+    {
+      "n": 2,
+      "chunk_id": "0b6f7d3e-1c2a-4c55-9a51-2f3c8e9d1a03",
+      "document_id": "5d3b2a10-7e8f-4a9b-8c6d-1e2f3a4b5c02",
+      "document_name": "Bail Sud",
+      "knowledge_base_id": "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c02",
+      "knowledge_base_name": null,
+      "address": {
+        "location_kind": "none",
+        "page_start": null,
+        "page_end": null,
+        "heading_path": []
+      },
+      "drive_path": [
+        "Mon Drive",
+        "Contrats",
+        "2025"
+      ]
+    }
+  ],
+  "readings": [
+    {
+      "document_id": "5d3b2a10-7e8f-4a9b-8c6d-1e2f3a4b5c01",
+      "name": "Bail Nord.pdf",
+      "reading": "full"
+    },
+    {
+      "document_id": "5d3b2a10-7e8f-4a9b-8c6d-1e2f3a4b5c02",
+      "name": "Bail Sud",
+      "reading": "partial"
+    }
+  ],
+  "limits": [
+    "cost",
+    "duration"
+  ],
+  "incomplete": true,
+  "truncated": true,
+  "failed_step": 2,
+  "cost_usd": 0.012345,
+  "blocks": [
+    {
+      "version": 1,
+      "id": "table-3",
+      "kind": "chart",
+      "state": "ready",
+      "line": 3,
+      "rows": 3,
+      "columns": 3,
+      "charts": [
+        {
+          "views": [
+            "curve",
+            "bars"
+          ],
+          "columns": [
+            {
+              "column": 1,
+              "sources": [
+                1
+              ],
+              "cells": [
+                {
+                  "row": 0,
+                  "text": "1 200,50 €",
+                  "value": "1200.50"
+                },
+                {
+                  "row": 1,
+                  "text": "1 250 €",
+                  "value": "1250"
+                }
+              ]
+            },
+            {
+              "column": 2,
+              "sources": [
+                1,
+                2
+              ],
+              "cells": [
+                {
+                  "row": 0,
+                  "text": null,
+                  "value": null
+                },
+                {
+                  "row": 1,
+                  "text": "85",
+                  "value": "85"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "days": [
+        {
+          "row": 0,
+          "text": "2024",
+          "day": "2024-01-01"
+        },
+        {
+          "row": 1,
+          "text": "2025",
+          "day": "2025-01-01"
+        }
+      ],
+      "left_out": [
+        2
+      ],
+      "not_found": [],
+      "too_large": false
+    }
+  ],
+  "seal": "v1.c2NlYXUtZGUtdGVzdC1kdS1yZXN1bHRhdC1jb21wbGV0"
+}
