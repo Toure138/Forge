@@ -183,7 +183,7 @@ describe('readAnswer', () => {
     const patterns = [
       ...['>', '> ', '- ', '1. ', '> - ', '>a\n\n', '- a\n\nb\n\n', '- a\n  - b\n', '1. 1. 1. a\n'],
       ...['*', '_', '*a', 'a*', '*a_ ', '** a', '**[', '~~a', 'a**b', '***a* ', '** a\n'],
-      ...['|', '| a ', 'a|b\n-|-\n1|2|3\n', '`', '`a``', '```\n', '\\', '&', '#', '# ', '\n', ' '],
+      ...['|', '| a ', 'a|b\n-|-\n1|2|3\n', '`', '`a``', '```\n', '\\', '&', '#', '# ', '\n', ' ', 'a\n', 'xx a\n'],
       ...['[', '[a]', '[a](', '![', '](', '[a](<b', '<', '<a', 'https://', 'https://a.example/ ', 'a@b.c'],
     ]
     for (const pattern of patterns) {
@@ -200,7 +200,7 @@ describe('readAnswer', () => {
     }
 
     // Refused, it is shown whole, as it is written.
-    for (const refused of ['*a '.repeat(20_000), '1. '.repeat(5_000), 'mot '.repeat(50_000)]) {
+    for (const refused of ['*a '.repeat(20_000), '1. '.repeat(5_000), 'mot '.repeat(50_000), 'a\n'.repeat(3_001)]) {
       expect(readAnswer(refused)).toEqual([
         {
           block: { type: 'paragraph', children: [{ type: 'text', text: refused }] },
