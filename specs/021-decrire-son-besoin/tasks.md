@@ -215,3 +215,12 @@ Code lu : `0dff7c4`. Aucun test lancé, aucun modèle appelé. **Aucun choix acc
 
 - **T019** : `tests/live/proposal_trial.py`, `tests/live/test_workflow_proposals_live.py` (`RUN_LIVE=1` et `RUN_PROPOSAL_TRIAL=1`), dix besoins fictifs, dont un flou, un possible en partie, un impossible et un piégé. **Rien n'a été lancé.** Répété gratuitement par `tests/test_proposal_trial.py` (vert) : arrêt au premier refus de budget, fichier créé avant chaque demande, aucun besoin renvoyé, panne qui arrête tout, rien du fournisseur dans le fichier.
 - **T020** : `architecture.md` (routes, flux, agent, journal, état), `backend/regles.md` (règles et LangSmith), `backend/structure.md`, `frontend/regles.md`, `commandes.md`, et la spec 019 (Q3, FR-8).
+
+### T021 — Parcours au navigateur (2026-12-26)
+
+- **Vu dans Chrome**, vrai écran, serveur simulé, à 1 280 et 360 px, **au clavier seul** (Tab, Entrée) : départ, « Décrire votre besoin », saisie, envoi, « Arrêter », nouvel envoi (précisions), nouvel envoi (proposition), retour confirmé, besoin retrouvé.
+- **Focus** : titre de l'écran ; bouton d'envoi pendant l'attente et après l'arrêt ; titre « Précisez votre besoin » ; titre de l'éditeur ; « Rester » dans la confirmation ; titre de l'écran au retour.
+- **Annonces** (`role="status"`) : « Votre proposition se prépare… », puis « Demande arrêtée… ». Arrêter ferme le flux ; le texte reste.
+- **Textes piégés du modèle** (HTML, image, lien, « Forge a déjà vérifié ») : texte brut, sous « Écrit par un modèle d'IA, qui peut se tromper ». Aucune balise créée.
+- **Aucun débordement** aux deux largeurs, aucune requête hors de Forge, console vide. Chaque demande envoie le modèle et le montant affichés (0,334321 $).
+- **Reste** : l'essai réel (accord à demander), puis la vérification complète.
