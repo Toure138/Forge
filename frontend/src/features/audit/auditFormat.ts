@@ -70,6 +70,10 @@
  * `by_administrator` and no longer gives `run_id` (still shown in the old entries) · `workflow.run`
  * of a run ended because its workflow was taken back or deleted: `reason: "access_lost"`, no actor.
  *
+ * Spec 021 (FR-28, AC-16): `workflow.proposed {user_id, model_id, provider, result, reason?,
+ * category?, model_calls, input_tokens, output_tokens, cost_micros}`, one per request for a
+ * proposal, without target; `result` is its outcome. Never the need, nor a text of the model.
+ *
  * T087: `subject` names the person an entry is about (`details.user_id`, else the target of a
  * `member` entry), like `actor`. Its name replaces their id where the id was shown; without a
  * name (or without `subject`) the id stays. Never read for an entry about a document.
@@ -167,6 +171,8 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'workflow.owner_changed': "Propriétaire d'un workflow modifié",
   'workflow.admin_access': "Administrateur devenu propriétaire d'un workflow",
   'workflow.ownerless': 'Workflow devenu sans propriétaire',
+  // Spec 021 (FR-28).
+  'workflow.proposed': 'Proposition de workflow demandée',
 }
 
 /** FR-12, AC-17: an administrator who gave themselves access to a base's content. */
@@ -309,6 +315,9 @@ const WORKFLOW_REASON_LABELS: Readonly<Record<string, string>> = {
   answers_too_long: 'réponses trop longues ensemble',
   run_in_progress: 'autre exécution ou analyse en cours',
   too_many_waiting_runs: 'trop de validations en attente',
+  // Spec 021: a request refused before any call.
+  too_many_workflows: 'nombre maximal de workflows atteint',
+  proposal_cost_changed: "coût maximal changé depuis l'affichage",
 }
 
 const MODE_LABELS: Readonly<Record<string, string>> = {
@@ -336,6 +345,17 @@ const WORKFLOW_RESULT_LABELS: Readonly<Record<string, string>> = {
   failed: 'en échec',
   interrupted: 'interrompue',
   not_launched: 'lancement refusé',
+}
+
+/** Spec 021 (FR-28): the outcome of a request for a proposal. */
+const PROPOSAL_RESULT_LABELS: Readonly<Record<string, string>> = {
+  proposal: 'proposition',
+  precisions: 'précisions demandées',
+  impossible: 'impossible',
+  rejected: 'réponse du modèle rejetée',
+  stopped: 'arrêtée',
+  failed: 'en panne',
+  refused: 'refusée',
 }
 
 /** Spec 012: the two runs of an analysis, and what the person decided between them. */
@@ -560,6 +580,7 @@ const WORKFLOW_KEYS: ReadonlySet<string> = new Set([
   'blocks',
   'result',
   'reason',
+  'category',
   'failed_step',
   'limits',
   'approvals',
@@ -797,7 +818,8 @@ export function detailLines(event: AuditEntry): string[] {
   if (mode !== undefined) lines.push(`Mode : ${lookup(MODE_LABELS, mode)}`)
   const result = take('result')
   if (result !== undefined) {
-    const labels = ofWorkflow ? WORKFLOW_RESULT_LABELS : RESULT_LABELS
+    const ofRun = ofWorkflow ? WORKFLOW_RESULT_LABELS : RESULT_LABELS
+    const labels = event.action === 'workflow.proposed' ? PROPOSAL_RESULT_LABELS : ofRun
     lines.push(`Résultat : ${lookup(labels, result)}`)
   }
   const blocks = take('blocks')

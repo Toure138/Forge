@@ -689,6 +689,35 @@ describe('workflows (spec 018)', () => {
   })
 })
 
+// Spec 021, plan « Frontend ».
+it('messages de la proposition', () => {
+  const ofProposal = (code: string) => messageFor(code, { purpose: 'proposal' })
+  const failed =
+    "La proposition n'a pas pu être préparée. Réessayez, ou partez d'un exemple. Ce que le modèle a utilisé est compté sur votre budget."
+  expect(messageFor('proposal_rejected')).toBe(failed)
+  expect(messageFor('proposal_cost_changed')).toBe(
+    'Le coût maximal a changé. Vérifiez le nouveau montant avant de renvoyer votre demande.',
+  )
+  // Rejected or down: the same words, and no technical detail (FR-15).
+  expect(ofProposal('model_unavailable')).toBe(failed)
+  expect(ofProposal('agent_error')).toBe(failed)
+  // A proposal is neither a conversation, nor an agent, nor a run.
+  for (const code of ['access_lost', 'no_usable_model', 'model_not_allowed']) {
+    expectHumanMessage(ofProposal(code))
+    expect(ofProposal(code)).not.toMatch(/conversation|agent|exécution/i)
+  }
+  const spending = {
+    limit: 'person',
+    renews_on: '2027-01-01',
+    free_model_available: false,
+    needed_usd: 0.34,
+    available_usd: 0.1,
+  } satisfies SpendingRefusal
+  expect(messageFor('spending_limit_reached', { purpose: 'proposal', spending })).toMatch(
+    /^Cette demande peut coûter .* au plus, et il vous reste /,
+  )
+})
+
 // Spec 026 (FR-20): a cited passage is a « source ».
 it('aucun message ne dit citation', () => {
   const codes = [...BACKEND_CODES, ...CLIENT_CODES, ...MODEL_CODES, ...KB_CODES, ...DRIVE_CODES, ...AGENT_CODES]

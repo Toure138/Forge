@@ -12,7 +12,8 @@
  * Spec 009: the same for the configured agents. Spec 012: the same for the Analyst, its fixed
  * notice about Drive and the names of its limits. Spec 013: the same for the spending limits; which
  * one is reached, when it starts again and what to do come from `spending`. Spec 018: the same for
- * the workflows; the rule that a list of steps breaks comes from `workflow`.
+ * the workflows; the rule that a list of steps breaks comes from `workflow`. Spec 021: the same for
+ * a request for a proposal.
  *
  * Independent of `api.ts` at run time (types only): `errorMessage` reads any value with a string
  * `code`, the name of `existingDocument` for `duplicate_content`, `reason` and
@@ -38,6 +39,10 @@ import { formatRenewal } from './format'
 import { formatRemaining, formatSpending } from './models'
 
 export const GENERIC_ERROR = 'Une erreur est survenue. Réessayez dans un instant.'
+
+/** Spec 021, plan « Frontend »: two answers rejected, or a model that is down. */
+const PROPOSAL_FAILED =
+  "La proposition n'a pas pu être préparée. Réessayez, ou partez d'un exemple. Ce que le modèle a utilisé est compté sur votre budget."
 
 const MESSAGES: Readonly<Record<string, string>> = {
   // Backend codes (plan, « Contrat API »).
@@ -167,6 +172,10 @@ const MESSAGES: Readonly<Record<string, string>> = {
   documents_not_in_list: 'Gardez au moins un document de la liste, sans en ajouter.',
   access_lost: "L'exécution s'est arrêtée : une partie des informations n'est plus disponible.",
   run_stopped: "L'exécution a été arrêtée. Aucun résultat n'a été rédigé.",
+  // Spec 021: a request for a proposal. Rejected or down: the same words (FR-15).
+  proposal_rejected: PROPOSAL_FAILED,
+  proposal_cost_changed:
+    'Le coût maximal a changé. Vérifiez le nouveau montant avant de renvoyer votre demande.',
   // Spec 020.
   workflow_already_shared: 'Cette personne a déjà accès à ce workflow.',
   // Google Drive (spec 006).
@@ -394,13 +403,13 @@ function spendingAdvice(
 function spendingMessage(
   spending: SpendingRefusal,
   canManage: boolean,
-  purpose?: 'workflow',
+  purpose?: MessageContext['purpose'],
 ): string {
   const { limit, needed_usd: needed, available_usd: available } = spending
   let reached = LIMIT_REACHED[limit]
   if (needed !== null) {
     // Its preparation is already paid: a little less than the maximum shown in the plan.
-    const what = purpose === 'workflow' ? 'Cette exécution peut' : 'Cette analyse peut encore'
+    const what = purpose === undefined ? 'Cette analyse peut encore' : MAY_COST[purpose]
     reached = `${what} coûter ${formatSpending(needed)} au plus`
     reached +=
       available === null
@@ -409,6 +418,18 @@ function spendingMessage(
   }
   const advice = spendingAdvice(spending, canManage)
   return `${reached} se renouvelle le ${formatRenewal(spending.renews_on)}. ${advice}`
+}
+
+const MAY_COST = { workflow: 'Cette exécution peut', proposal: 'Cette demande peut' } as const
+
+/** Spec 021: where the usual message speaks of a conversation, of an agent or of a run. */
+const PROPOSAL_MESSAGES: Readonly<Record<string, string>> = {
+  model_unavailable: PROPOSAL_FAILED,
+  agent_error: PROPOSAL_FAILED,
+  access_lost: "La demande s'est arrêtée : vous ne pouvez plus créer de workflow ici.",
+  no_usable_model:
+    "Aucun modèle n'est utilisable pour préparer une proposition. Contactez un administrateur, ou partez d'un exemple.",
+  model_not_allowed: "Ce modèle n'est plus utilisable ici. Choisissez-en un autre.",
 }
 
 /** Spec 018: where the usual message speaks of a conversation or of an agent. */
@@ -429,8 +450,8 @@ const WORKFLOW_MESSAGES: Readonly<Record<string, string>> = {
 }
 
 export interface MessageContext {
-  /** The screens of a workflow (spec 018) have their own words for some codes. */
-  purpose?: 'workflow'
+  /** The screens of a workflow (specs 018 and 021) have their own words for some codes. */
+  purpose?: 'workflow' | 'proposal'
   /** Whose the workflow is (its name: untrusted, plain text): `no_readable_knowledge_base`. */
   owner?: Owned
   /** Display name of the conversation's model (from the catalog): named by `model_unavailable`. */
@@ -462,6 +483,9 @@ export function messageFor(code: string, context: MessageContext = {}): string {
   }
   if (context.purpose === 'workflow' && Object.hasOwn(WORKFLOW_MESSAGES, code)) {
     return WORKFLOW_MESSAGES[code]
+  }
+  if (context.purpose === 'proposal' && Object.hasOwn(PROPOSAL_MESSAGES, code)) {
+    return PROPOSAL_MESSAGES[code]
   }
   if (code === 'model_unavailable' && context.model !== undefined) {
     return `Le modèle ${context.model} est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.`

@@ -19,6 +19,7 @@ from app.schemas.workflows import (
     LaunchPreview,
     LaunchRequest,
     WorkflowAdminItem,
+    WorkflowContent,
     WorkflowFinal,
     WorkflowInput,
     WorkflowProgress,
@@ -197,6 +198,45 @@ def test_sizes_and_unknown_fields_are_refused() -> None:
     for sent, error in refused:
         with pytest.raises(ValidationError, match=error):
             WorkflowInput.model_validate(sent)
+
+
+def test_content_has_the_rules_of_a_workflow() -> None:
+    """AC-6 (spec 021, FR-13): one source for the rules, whoever writes the workflow. A content has
+    neither base nor model."""
+
+    def content(steps: list[dict[str, Any]], **fields: Any) -> dict[str, Any]:
+        return {"name": "Comparer des contrats", "steps": steps, **fields}
+
+    def refused(schema: Any, sent: dict[str, Any]) -> list[Any]:
+        with pytest.raises(ValidationError) as caught:
+            schema.model_validate(sent)
+        return caught.value.errors(include_url=False, include_context=False, include_input=False)
+
+    for steps in (CONTRACTS, NEWS, LETTER):
+        accepted = WorkflowContent.model_validate(content(steps))
+        assert accepted.steps == WorkflowInput.model_validate(body(steps)).steps
+
+    wrong: list[tuple[list[dict[str, Any]], dict[str, Any]]] = [
+        ([{"block": "mail", "name": "x"}], {}),
+        ([search(tools=["web"]), write()], {}),
+        ([search(max_documents=21), write()], {}),
+        ([search(mode="recent", recent_days=60), write()], {}),
+        ([search(), write(instructions="x" * (LONGEST + 1))], {}),
+        ([ask("long"), search(question_indexes=[0]), write()], {}),
+        (CONTRACTS, {"name": " "}),
+        (CONTRACTS, {"description": "d" * 301}),
+        (CONTRACTS, {"shared_with_organization": True}),
+    ]
+    for steps, fields in wrong:
+        errors = refused(WorkflowContent, content(steps, **fields))
+        assert errors == refused(WorkflowInput, body(steps, **fields))
+
+    # Both are left to the person: nothing else sets a workflow apart from its content.
+    chosen = {"knowledge_base_ids": [str(uuid4())], "default_model_id": MODEL["id"]}
+    assert set(WorkflowInput.model_fields) - set(WorkflowContent.model_fields) == set(chosen)
+    for field, value in chosen.items():
+        (error,) = refused(WorkflowContent, content(CONTRACTS, **{field: value}))
+        assert (error["type"], error["loc"]) == ("extra_forbidden", (field,))
 
 
 def test_literals_mirror_the_database() -> None:

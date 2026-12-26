@@ -319,6 +319,8 @@ const NEW_ACTION_LABELS = [
   ['workflow.owner_changed', "Propriétaire d'un workflow modifié"],
   ['workflow.admin_access', "Administrateur devenu propriétaire d'un workflow"],
   ['workflow.ownerless', 'Workflow devenu sans propriétaire'],
+  // Spec 021 (FR-28).
+  ['workflow.proposed', 'Proposition de workflow demandée'],
 ] as const satisfies readonly (readonly [AuditEvent['action'], string])[]
 
 const PREVIOUS_ACTIONS = [

@@ -308,6 +308,58 @@ describe('actions spending.*', () => {
   })
 })
 
+/** Spec 021 (FR-28, AC-16): one entry per request, with neither the need nor a text of the model. */
+describe('une demande de proposition, chaque issue', () => {
+  it.each([
+    ['proposal', 'proposition'],
+    ['precisions', 'précisions demandées'],
+    ['impossible', 'impossible'],
+    ['rejected', 'réponse du modèle rejetée'],
+    ['stopped', 'arrêtée'],
+    ['failed', 'en panne'],
+    ['refused', 'refusée'],
+  ])('issue %s', (result, label) => {
+    expect(detailLines(entry('workflow.proposed', { result }))).toEqual([`Résultat : ${label}`])
+  })
+
+  it('chaque champ, et aucun texte', () => {
+    const details = {
+      user_id: 'u-1',
+      model_id: 'google_genai:gemini-3.8-flash',
+      provider: 'google_genai',
+      result: 'failed',
+      category: 'rate_limit',
+      model_calls: 2,
+      input_tokens: 1200,
+      output_tokens: 300,
+      cost_micros: 12_500,
+      need: 'CANARI',
+      why: 'CANARI',
+    }
+    expect(detailLines(entry('workflow.proposed', details))).toEqual([
+      'Personne concernée : u-1',
+      'Modèle : google_genai:gemini-3.8-flash (Google)',
+      'Résultat : en panne',
+      'Catégorie : limite de débit',
+      'Appels au modèle : 2',
+      'Tokens en entrée : 1200',
+      'Tokens en sortie : 300',
+      'Coût : 0,0125 $',
+    ])
+  })
+
+  it.each([
+    ['too_many_workflows', 'nombre maximal de workflows atteint'],
+    ['proposal_cost_changed', "coût maximal changé depuis l'affichage"],
+    ['spending_limit_reached', 'limite de dépense atteinte'],
+  ])('refus avant tout appel : %s', (reason, label) => {
+    expect(detailLines(entry('workflow.proposed', { result: 'refused', reason }))).toEqual([
+      'Résultat : refusée',
+      `Motif : ${label}`,
+    ])
+  })
+})
+
 /** Spec 018 (FR-35, AC-24): a step by its number, a closed list of details, no text of anyone. */
 describe('actions workflow.*', () => {
   it('modification : les champs changés, jamais leur valeur', () => {
@@ -457,6 +509,7 @@ describe('actions workflow.*', () => {
     'workflow.ownerless',
     'workflow.deleted',
     'workflow.run',
+    'workflow.proposed',
   ] as const)('clé inconnue ignorée [%s]', (action) => {
     // Neither a text of the workflow nor one of a run may reach the screen, even by mistake.
     const canary = {

@@ -180,6 +180,8 @@ export type AuditAction =
   | 'workflow.owner_changed'
   | 'workflow.admin_access'
   | 'workflow.ownerless'
+  // Spec 021 (FR-28): a request for a proposal, never its texts.
+  | 'workflow.proposed'
 export type AuditTargetType =
   | 'organization'
   | 'member'
@@ -1114,6 +1116,52 @@ export interface WorkflowInput {
   knowledge_base_ids: string[]
   steps: WorkflowStep[]
 }
+/** Spec 021: a model that can write a proposal, and the most one request can cost with it. */
+export interface ProposalModel {
+  /** With the provider that will receive the need. */
+  model: ModelRef
+  max_cost_usd: number
+}
+export interface ProposalOptions {
+  models: ProposalModel[]
+  /** Null: the organization's default cannot be used, and no other takes its place (FR-4). */
+  default_model_id: string | null
+}
+/** Body of `POST /api/workflow-proposals`: 1 to 4,000 characters, the model and the cost shown. */
+export interface ProposalRequest {
+  need: string
+  model_id: string
+  max_cost_usd: number
+}
+/** The content of a workflow, without base nor model, and why. Every text is untrusted. */
+export interface WorkflowProposal {
+  outcome: 'proposal'
+  name: string
+  description: string
+  steps: WorkflowStep[]
+  /** One per step; null: « Faire valider » that Forge added before « Lire ». */
+  why: (string | null)[]
+  suited_base: string
+  to_check: string[]
+  not_done: string[]
+}
+/** `data` of the SSE `final` event: one of three outcomes. Written by a model: plain text only. */
+export type ProposalFinal =
+  | WorkflowProposal
+  | { outcome: 'precisions'; precisions: string[] }
+  | { outcome: 'impossible'; reason: string }
+export type ProposalErrorCode =
+  | 'proposal_rejected'
+  | 'model_unavailable'
+  | 'agent_error'
+  | 'access_lost'
+  | 'model_not_allowed'
+/** SSE events of a request for a proposal: nothing is sent before Forge has checked the answer. */
+export type ProposalEvent =
+  | { type: 'metadata'; model: ModelRef }
+  | ({ type: 'final' } & ProposalFinal)
+  | { type: 'error'; message: string; code: ProposalErrorCode }
+  | { type: 'done' }
 /** A run that waits for my approval, until `deadline` (FR-18). */
 export interface WaitingRun {
   run_id: string
@@ -1317,6 +1365,13 @@ const WORKFLOW_ERRORS: readonly WorkflowErrorCode[] = [
   'access_lost',
   'model_not_allowed',
   'run_stopped',
+]
+const PROPOSAL_ERRORS: readonly ProposalErrorCode[] = [
+  'proposal_rejected',
+  'model_unavailable',
+  'agent_error',
+  'access_lost',
+  'model_not_allowed',
 ]
 const MODEL_PROVIDERS: readonly ModelProvider[] = ['anthropic', 'google_genai', 'openai', 'ollama']
 const RAG_OUTCOMES: readonly RagOutcome[] = ['answered', 'not_found', 'no_source', 'no_documents']
@@ -2243,6 +2298,102 @@ export function toWorkflowEvent(event: string, data: string): WorkflowEvent | nu
   }
 }
 
+function toText(value: unknown): string | null {
+  return typeof value === 'string' ? value : null
+}
+
+function toQuestion(value: unknown): WorkflowQuestion | null {
+  if (!isObject(value)) return null
+  const { text, kind, required } = value
+  if (typeof text !== 'string' || typeof required !== 'boolean') return null
+  return kind === 'short' || kind === 'long' ? { text, kind, required } : null
+}
+
+/** Mirror of `WorkflowStep`, without any other field. */
+function toWorkflowStep(value: unknown): WorkflowStep | null {
+  if (!isObject(value) || typeof value.name !== 'string') return null
+  const { block, name } = value
+  switch (block) {
+    case 'ask': {
+      const questions = toList(value.questions, toQuestion)
+      return questions === null ? null : { block, name, questions }
+    }
+    case 'search': {
+      const { mode, text, max_documents } = value
+      const question_indexes = toList(value.question_indexes, (i) => (isCount(i) ? i : null))
+      const recent_days = ([7, 30, 90] as const).find((days) => days === value.recent_days)
+      if (mode !== 'topic' && mode !== 'recent') return null
+      if (typeof text !== 'string' || !isCount(max_documents, 1)) return null
+      if (question_indexes === null || recent_days === undefined) return null
+      return { block, name, mode, text, question_indexes, recent_days, max_documents }
+    }
+    case 'read':
+    case 'write': {
+      const { instructions } = value
+      return typeof instructions === 'string' ? { block, name, instructions } : null
+    }
+    case 'approve': {
+      const { message } = value
+      return typeof message === 'string' ? { block, name, message } : null
+    }
+    default:
+      return null
+  }
+}
+
+/** Mirror of `ProposalFinal`: a malformed outcome is ignored whole, never shown in part (FR-14). */
+function toProposalFinal(payload: Record<string, unknown>): ProposalFinal | null {
+  const { outcome } = payload
+  if (outcome === 'precisions') {
+    const precisions = toList(payload.precisions, toText)
+    return precisions === null || precisions.length === 0 ? null : { outcome, precisions }
+  }
+  if (outcome === 'impossible') {
+    const { reason } = payload
+    return typeof reason === 'string' ? { outcome, reason } : null
+  }
+  if (outcome !== 'proposal' || !Array.isArray(payload.why)) return null
+  const { name, description, suited_base } = payload
+  const steps = toList(payload.steps, toWorkflowStep)
+  const to_check = toList(payload.to_check, toText)
+  const not_done = toList(payload.not_done, toText)
+  const why: (string | null)[] = []
+  for (const reason of payload.why) {
+    if (reason !== null && typeof reason !== 'string') return null
+    why.push(reason)
+  }
+  if (typeof name !== 'string' || typeof description !== 'string') return null
+  if (typeof suited_base !== 'string' || to_check === null || not_done === null) return null
+  if (steps === null || steps.length === 0 || why.length !== steps.length) return null
+  return { outcome, name, description, steps, why, suited_base, to_check, not_done }
+}
+
+/** A typed event of a request for a proposal, or `null` (unknown or malformed: ignored whole). */
+export function toProposalEvent(event: string, data: string): ProposalEvent | null {
+  const payload = toPayload(data)
+  if (payload === null) return null
+  switch (event) {
+    case 'metadata': {
+      const model = toModelRef(payload.model)
+      return model === null ? null : { type: 'metadata', model }
+    }
+    case 'final': {
+      const final = toProposalFinal(payload)
+      return final === null ? null : { type: 'final', ...final }
+    }
+    case 'error': {
+      // Never ignored: the request is over.
+      const message = typeof payload.message === 'string' ? payload.message : ''
+      const code = PROPOSAL_ERRORS.find((known) => known === payload.code) ?? 'agent_error'
+      return { type: 'error', message, code }
+    }
+    case 'done':
+      return { type: 'done' }
+    default:
+      return null
+  }
+}
+
 export interface StreamOptions {
   /** Omit for a new conversation; else the id of a previous `metadata` event (server-created). */
   threadId?: string
@@ -2652,6 +2803,27 @@ export function launchWorkflow(
 ): AsyncGenerator<WorkflowEvent> {
   const path = `${workflowPath(workflowId)}/runs`
   return streamEvents(path, orgId, launch, toWorkflowEvent, signal)
+}
+
+/**
+ * Spec 021: the models that can write a proposal, with the most one request can cost. Nothing is
+ * sent to them.
+ */
+export function getProposalOptions(orgId: string): Promise<ProposalOptions> {
+  return requestJson('/workflow-proposals/options', { orgId })
+}
+
+/**
+ * Sends a need, and yields the outcome once Forge has checked it. Closing the stream stops the
+ * request. Nothing is saved. 409 `proposal_cost_changed`, `too_many_workflows`,
+ * `spending_limit_reached` and the refusals of a model: nothing was asked then.
+ */
+export function requestProposal(
+  orgId: string,
+  proposal: ProposalRequest,
+  signal?: AbortSignal,
+): AsyncGenerator<ProposalEvent> {
+  return streamEvents('/workflow-proposals', orgId, proposal, toProposalEvent, signal)
 }
 
 /** Where a run is, and what waits for my answer. */

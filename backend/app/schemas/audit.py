@@ -82,6 +82,9 @@ AuditAction = Literal[
     "workflow.owner_changed",
     "workflow.admin_access",
     "workflow.ownerless",
+    # spec 021 (FR-28): one per request for a proposal; the model, closed values and numbers, never
+    # the need nor a text of the model
+    "workflow.proposed",
 ]
 # Mirror the CHECK constraints of `audit_events` (last changed by migration 0013,
 # `app/db/tables.py`).

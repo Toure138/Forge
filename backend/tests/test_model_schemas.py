@@ -325,6 +325,8 @@ WORKFLOW_AUDIT_ACTIONS = {
     "workflow.owner_changed",
     "workflow.admin_access",
     "workflow.ownerless",
+    # Spec 021.
+    "workflow.proposed",
 }
 
 

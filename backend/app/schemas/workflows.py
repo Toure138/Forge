@@ -199,8 +199,8 @@ WorkflowStep = Annotated[
 ]
 
 
-class WorkflowInput(_Strict):
-    """Body of `POST /workflows` and `PUT /workflows/{workflow_id}`: the whole workflow. The order
+class WorkflowContent(_Strict):
+    """What a workflow says, whoever writes it: a person, or a model (spec 021, FR-13). The order
     of the steps is checked apart (`broken_rule`), to name the rule and the step (FR-5)."""
 
     name: Name
@@ -209,12 +209,6 @@ class WorkflowInput(_Strict):
         StringConstraints(strip_whitespace=True, max_length=MAX_DESCRIPTION_LENGTH),
         AfterValidator(_no_nul),
     ] = ""
-    default_model_id: ModelId | None = None  # null: the organization's default (FR-13)
-    knowledge_base_ids: Annotated[
-        list[UUID],
-        Field(min_length=1, max_length=MAX_KNOWLEDGE_BASES),
-        AfterValidator(_distinct),
-    ]
     steps: list[WorkflowStep] = Field(max_length=MAX_STEPS_RECEIVED)
 
     @model_validator(mode="after")
@@ -225,6 +219,18 @@ class WorkflowInput(_Strict):
             if isinstance(step, SearchStep) and not short.issuperset(step.question_indexes):
                 raise ValueError("only short answers to a question of the workflow are searched")
         return self
+
+
+class WorkflowInput(WorkflowContent):
+    """Body of `POST /workflows` and `PUT /workflows/{workflow_id}`: the whole workflow, with the
+    bases and the model that only its owner chooses."""
+
+    default_model_id: ModelId | None = None  # null: the organization's default (FR-13)
+    knowledge_base_ids: Annotated[
+        list[UUID],
+        Field(min_length=1, max_length=MAX_KNOWLEDGE_BASES),
+        AfterValidator(_distinct),
+    ]
 
 
 class WorkflowRefusal(BaseModel):

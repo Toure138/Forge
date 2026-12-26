@@ -35,6 +35,8 @@ import {
   type ModelRef,
   type MySpending,
   type OrganizationModels,
+  type ProposalFinal,
+  type ProposalOptions,
   type RunResponse,
   type SearchResults,
   type SpendingLimits,
@@ -70,6 +72,7 @@ import {
   getKnowledgeBase,
   getMySpending,
   getOrganizationModels,
+  getProposalOptions,
   getSession,
   getSpending,
   getWorkflow,
@@ -103,6 +106,7 @@ import {
   removeKnowledgeBaseMember,
   removeMember,
   renameKnowledgeBase,
+  requestProposal,
   searchKnowledgeBases,
   setCsrfToken,
   setMemberSpendingLimit,
@@ -1712,5 +1716,91 @@ describe('api client: workflows (spec 018)', () => {
     expect(await collect(launchWorkflow(ORG, WORKFLOW.id, LAUNCH))).toEqual([
       { type: 'error', message: '', code: 'agent_error', step_index: 3 },
     ])
+  })
+})
+
+describe('api client: workflow proposals (spec 021)', () => {
+  const PROPOSALS = 'POST /api/workflow-proposals'
+  const { model } = LAUNCH_PREVIEW
+  const { ev } = analyst
+  const REQUEST = { need: 'Comparer nos contrats.', model_id: model.id, max_cost_usd: 0.34 }
+  const { name, description, steps } = WORKFLOW_DETAIL
+  const PROPOSAL = {
+    outcome: 'proposal',
+    name,
+    description,
+    steps,
+    // « Faire valider » was added by Forge.
+    why: steps.map(({ block }) => (block === 'approve' ? null : 'Pour <b>comparer</b>.')),
+    suited_base: 'des contrats',
+    to_check: ['Douze documents au plus.'],
+    not_done: ['Envoyer un courriel.'],
+  } satisfies ProposalFinal
+
+  it('proposition : chaque issue, événement inconnu ignoré', async () => {
+    const options: ProposalOptions = {
+      models: [{ model, max_cost_usd: 0.34 }],
+      default_model_id: null,
+    }
+    const outcomes: ProposalFinal[] = [
+      PROPOSAL,
+      { outcome: 'precisions', precisions: ['Quels documents faut-il lire ?'] },
+      { outcome: 'impossible', reason: 'Forge ne réserve pas de train.' },
+    ]
+    const spy = mockFetch({
+      'GET /api/workflow-proposals/options': json(options),
+      [PROPOSALS]: outcomes.map((outcome) =>
+        sse(
+          ev('metadata', { model }) +
+            ev('token', { text: 'x' }) +
+            ev('final', { ...outcome, knowledge_base_ids: [KB] }) +
+            DONE,
+        ),
+      ),
+    })
+    setCsrfToken('csrf-1')
+
+    expect(await getProposalOptions(ORG)).toEqual(options)
+    for (const outcome of outcomes) {
+      expect(await collect(requestProposal(ORG, REQUEST))).toEqual([
+        { type: 'metadata', model },
+        { type: 'final', ...outcome },
+        { type: 'done' },
+      ])
+    }
+    expect(callsTo(spy, PROPOSALS)[0].body).toEqual(REQUEST)
+    expect(callsTo(spy, PROPOSALS)[0].headers.get('X-CSRF-Token')).toBe('csrf-1')
+    expect(calls(spy).every((c) => c.headers.get('X-Organization-Id') === ORG)).toBe(true)
+  })
+
+  it('proposition mal formée : ignorée en entier ; une erreur ne l’est jamais', async () => {
+    const [ask, search, ...rest] = steps
+    const malformed: unknown[] = [
+      { ...PROPOSAL, outcome: 'other' },
+      { ...PROPOSAL, steps: [ask, { ...search, recent_days: 60 }, ...rest] },
+      { ...PROPOSAL, steps: [ask, { ...search, block: 'mail' }, ...rest] },
+      { ...PROPOSAL, steps: [{ ...ask, questions: [{ text: 'Type ?' }] }, search, ...rest] },
+      { ...PROPOSAL, why: PROPOSAL.why.slice(1) },
+      { ...PROPOSAL, to_check: null },
+      { outcome: 'precisions', precisions: [] },
+      { outcome: 'impossible' },
+    ]
+    mockFetch({
+      [PROPOSALS]: [
+        sse(
+          malformed.map((final) => ev('final', final)).join('') +
+            ev('error', { code: 'proposal_rejected', message: 'Raw.' }) +
+            ev('error', { code: 'unheard_of' }),
+        ),
+        apiError(409, 'proposal_cost_changed'),
+      ],
+    })
+    expect(await collect(requestProposal(ORG, REQUEST))).toEqual([
+      { type: 'error', code: 'proposal_rejected', message: 'Raw.' },
+      { type: 'error', code: 'agent_error', message: '' },
+    ])
+    await expect(requestProposal(ORG, REQUEST).next()).rejects.toMatchObject({
+      code: 'proposal_cost_changed',
+    })
   })
 })
