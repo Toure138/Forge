@@ -26,6 +26,7 @@ export const LIST_APPROVAL: WorkflowApproval = {
   spent_usd: 0,
   reserved_usd: 2.07,
   may_stop_early: false,
+  blocks: [],
 }
 /** A text written by a first « Rédiger ». */
 export const TEXT_APPROVAL: WorkflowApproval = {
@@ -79,5 +80,6 @@ export const RUN_RESULT: WorkflowFinal = {
   truncated: false,
   failed_step: null,
   cost_usd: 1.234567,
+  blocks: [],
 }
 export const finalEvent = (final: WorkflowFinal = RUN_RESULT) => ev('final', final) + ev('done')

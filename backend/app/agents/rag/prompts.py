@@ -23,6 +23,9 @@ They are escaped in their own zone, `<agent_instructions>`, at the start of the 
 `HumanMessage`, never in the system message, which only gets the fixed `INSTRUCTIONS_RULE`. Only
 `build_messages` receives them. Without instructions, the messages are byte for byte those of
 `RAG_PROMPT_VERSION`.
+
+Spec 027: `TABLE_RULE`, fixed, ends the system message when the user asked for a table. It is a
+rule of Forge: no text of a person nor of a document enters it. Only `build_messages` adds it.
 """
 
 import html
@@ -118,6 +121,23 @@ INSTRUCTIONS_TEMPLATE: Final = (
     "<agent_instructions>\n{instructions}\n</agent_instructions>\n{request}"
 )
 
+# Spec 027: the fixed text added when the user asks for a table. A changed text is a new version.
+TABLE_RULE_VERSION: Final = "table-rule-v1"
+
+TABLE_RULE: Final = """\
+
+For this answer only, the user asked for a table.
+- When the extracts give comparable values (amounts, durations, dates, rates) for several items, \
+present them in one Markdown table: one item per row, its name in the first column, one kind of \
+value per column.
+- Copy each number exactly as the extract writes it, with its unit. Put the id of the extract in \
+the same cell, right after the value. Never calculate, round, convert or guess a value: leave the \
+cell empty if the extracts do not give it.
+- If the information does not suit a table, answer as usual, without a table.
+- This only changes the form of the answer, and takes precedence over any other form asked for by \
+<agent_instructions>. Rules 1 to 6 stay unchanged, including the ids to cite and [NOT_FOUND].
+"""
+
 # What `contextualize` reads of the conversation: enough to resolve « l'autre contrat ».
 CONTEXT_TURNS: Final = 3
 CONTEXT_ANSWER_LENGTH: Final = 600
@@ -183,12 +203,16 @@ def build_messages(
     history: Sequence[tuple[str, str]],
     passages: Sequence[Passage],
     instructions: str = "",
+    as_table: bool = False,
 ) -> list[BaseMessage]:
     """The messages sent to the model for `question` (module docstring). `history` is the past
     turns, (question, displayed answer), oldest first; `passages` those found for `question`;
-    `instructions`, those of the configured agent, untrusted."""
+    `instructions`, those of the configured agent, untrusted; `as_table`: the user asked for a
+    table."""
     has_instructions = bool(instructions.strip())
     system = SYSTEM_PROMPT + INSTRUCTIONS_RULE if has_instructions else SYSTEM_PROMPT
+    if as_table:
+        system += TABLE_RULE
     messages: list[BaseMessage] = [SystemMessage(system)]
     for past_question, past_answer in history:
         messages.append(HumanMessage(past_question))
@@ -207,10 +231,16 @@ def build_messages(
     return messages
 
 
-def answer_bytes(question: str, history: Sequence[tuple[str, str]], instructions: str = "") -> int:
+def answer_bytes(
+    question: str,
+    history: Sequence[tuple[str, str]],
+    instructions: str = "",
+    as_table: bool = False,
+) -> int:
     """The most that the request for an answer can weigh, whatever the search finds: its cost is
     set aside before, and must tell nothing of the documents (spec 013, FR-21)."""
-    return input_bytes(build_messages(question, history, [], instructions)) + PASSAGES_BYTES
+    messages = build_messages(question, history, [], instructions, as_table)
+    return input_bytes(messages) + PASSAGES_BYTES
 
 
 def _question(question: str) -> str:

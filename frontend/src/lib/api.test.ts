@@ -14,6 +14,7 @@ import {
   driveMounts,
 } from '../test/fixtures'
 import * as analyst from '../test/analysis'
+import { RUN, waitingRun } from '../test/workflowRun'
 import {
   ApiError,
   DRIVE_AUTHORIZE_URL,
@@ -123,6 +124,8 @@ import {
   updateSpendingLimits,
   updateWorkflow,
   uploadDocument,
+  toAnalysisEvent,
+  toWorkflowEvent,
 } from './api'
 
 const ORG = '11111111-1111-4111-8111-111111111111'
@@ -849,6 +852,26 @@ describe('api client: knowledge bases (spec 004)', () => {
     expect(callsTo(spy, configured)[0].body).toEqual(sent)
   })
 
+  it('as_table : envoyé seulement si le bouton est activé (spec 027, AC-2)', async () => {
+    const configured = 'POST /api/configured-agents/a-1/stream'
+    const spy = mockFetch({
+      'POST /api/agents/rag/stream': sse(DONE),
+      [configured]: sse(DONE),
+    })
+    for (const options of [{ asTable: true }, { asTable: false }, {}]) {
+      await collect(streamAgent(ORG, 'rag', 'Quels loyers ?', options))
+      await collect(streamConfiguredAgent(ORG, 'a-1', 'Quels loyers ?', options))
+    }
+    const message = 'Quels loyers ?'
+    for (const route of ['POST /api/agents/rag/stream', configured]) {
+      expect(callsTo(spy, route).map((c) => c.body)).toEqual([
+        { message, as_table: true },
+        { message },
+        { message },
+      ])
+    }
+  })
+
   it('invokeAgent posts the run and returns the RAG result', async () => {
     const response: RunResponse = {
       thread_id: CONV,
@@ -862,6 +885,7 @@ describe('api client: knowledge bases (spec 004)', () => {
         drive_notice: null,
         searched_question: null,
         truncated: false,
+        blocks: [],
       },
       incomplete: null,
     }
@@ -890,7 +914,7 @@ describe('api client: knowledge bases (spec 004)', () => {
       return collect(streamAgent(ORG, 'rag', 'Préavis ?', { knowledgeBaseIds: [KB] }))
     }
     const final = { text: 'Trois mois [1].', outcome: 'answered', message_id: MSG }
-    const whole = { type: 'final', ...final, searched_question: null, truncated: false }
+    const whole = { type: 'final', ...final, searched_question: null, truncated: false, blocks: [] }
     const unnamed = { ...SOURCE, knowledge_base_name: null }
 
     // Spec 026 (FR-14): as sent before it, then to a Guest, then to a Member.
@@ -922,6 +946,122 @@ describe('api client: knowledge bases (spec 004)', () => {
       { type: 'step', step: { name: 'rephrasing', status: 'skipped' } },
       { type: 'tool', name: 'read_file', status: 'skipped' },
     ])
+  })
+
+  describe('blocs d’une réponse (spec 027)', () => {
+    const { ev, SOURCE } = analyst
+    const final = { text: 'Trois mois [1].', outcome: 'answered', citations: [SOURCE] }
+    const cells = [
+      { row: 0, text: '1 200,50 €', value: '1200.50' },
+      { row: 1, text: null, value: null },
+    ]
+    const block = {
+      version: 1,
+      id: 'table-3',
+      kind: 'chart',
+      state: 'ready',
+      line: 3,
+      rows: 3,
+      columns: 3,
+      charts: [{ views: ['curve', 'bars'], columns: [{ column: 1, sources: [1], cells }] }],
+      days: [
+        { row: 0, text: '2024', day: '2024-01-01' },
+        { row: 1, text: '2025', day: '2025-01-01' },
+      ],
+      left_out: [2],
+      not_found: [2],
+      too_large: false,
+    }
+    const invalid = { state: 'invalid', line: 3 }
+
+    /** The blocks of the same answer, wherever it comes from; `undefined` if it is lost. */
+    async function read(sent: object): Promise<unknown[]> {
+      const spent = { spent_usd: 1, reserved_usd: 3, may_stop_early: false }
+      const text = { kind: 'text', message: '', deadline: '2026-12-25T09:12:00Z', documents: [] }
+      const approval = { ...text, ...spent, ...final, ...sent }
+      const waiting = { ...waitingRun(), approval }
+      const result = { ...final, readings: [], limits: [], incomplete: false, truncated: false }
+      mockFetch({
+        'POST /api/agents/rag/stream': sse(ev('final', { ...final, message_id: MSG, ...sent })),
+        [`GET /api/workflow-runs/${RUN}`]: json(waiting),
+      })
+      const [answer] = await collect(streamAgent(ORG, 'rag', 'Préavis ?', {}))
+      const analysis = JSON.stringify({ ...result, message_id: MSG, ...sent })
+      const ended = JSON.stringify({ ...result, failed_step: null, cost_usd: 1, ...sent })
+      const reopened = await getWorkflowRun(ORG, RUN)
+      const events = [
+        answer,
+        toAnalysisEvent('final', analysis),
+        toWorkflowEvent('final', ended),
+        toWorkflowEvent('approval', JSON.stringify(waiting)),
+      ]
+      vi.restoreAllMocks()
+      return [
+        ...events.map((event) => {
+          if (event?.type === 'approval') return event.approval.blocks
+          return event?.type === 'final' ? event.blocks : undefined
+        }),
+        reopened.approval?.blocks,
+      ]
+    }
+    const everywhere = (blocks: unknown[]) => Array.from({ length: 5 }, () => blocks)
+
+    it('sans blocs', async () => {
+      for (const sent of [{}, { blocks: null }, { blocks: 'x' }, { blocks: {} }, { blocks: [] }]) {
+        expect(await read(sent), JSON.stringify(sent)).toEqual(everywhere([]))
+      }
+    })
+
+    it('un bloc est lu, sans champ en trop', async () => {
+      const extra = { title: 'x', url: 'https://exemple.example' }
+      expect(await read({ blocks: [{ ...block, ...extra }] })).toEqual(everywhere([block]))
+      const impossible = { ...block, state: 'impossible', charts: [], days: null }
+      expect(await read({ blocks: [impossible] })).toEqual(everywhere([impossible]))
+    })
+
+    it('un bloc mal formé ne fait jamais perdre la réponse', async () => {
+      const [chart] = block.charts
+      const [column] = chart.columns
+      const withColumn = (changes: object) => ({
+        charts: [{ ...chart, columns: [{ ...column, ...changes }] }],
+      })
+      const withCell = (changes: object) => withColumn({ cells: [{ ...cells[0], ...changes }] })
+      const changes = [
+        { version: 2 },
+        { kind: 'diagram' },
+        { state: 'late' },
+        { id: 3 },
+        { rows: -1 },
+        { columns: '3' },
+        { charts: null },
+        { charts: [{ ...chart, views: ['pie'] }] },
+        { charts: [{ ...chart, columns: [null] }] },
+        withColumn({ sources: [0] }),
+        withColumn({ column: 1.5 }),
+        withCell({ text: 12 }),
+        withCell({ value: 12 }),
+        withCell({ value: '1e9' }),
+        withCell({ value: null }),
+        { days: [{ row: 0, text: '2024', day: 'hier' }] },
+        { left_out: ['2'] },
+        { not_found: undefined },
+        { too_large: 'non' },
+      ]
+      const other = { ...block, id: 'table-9', line: 9 }
+      for (const change of changes) {
+        const sent = { blocks: [{ ...block, ...change }, other] }
+        expect(await read(sent), JSON.stringify(change)).toEqual(everywhere([invalid, other]))
+      }
+      // Nobody knows where it goes: left out.
+      for (const lost of [null, 'x', [], {}, { ...block, line: 0 }, { ...block, line: '3' }]) {
+        expect(await read({ blocks: [lost, other] })).toEqual(everywhere([other]))
+      }
+    })
+
+    it('dix blocs au plus', async () => {
+      const blocks = Array.from({ length: 12 }, (_, i) => ({ ...block, line: i + 1 }))
+      expect(await read({ blocks })).toEqual(everywhere(blocks.slice(0, 10)))
+    })
   })
 
   it('throws the refusals of the RAG agent before the stream opens', async () => {
@@ -1436,6 +1576,7 @@ describe('api client: workflows (spec 018)', () => {
       spent_usd: 0,
       reserved_usd: 2.07,
       may_stop_early: false,
+      blocks: [],
     },
   }
   const FINAL: WorkflowFinal = {
@@ -1448,6 +1589,7 @@ describe('api client: workflows (spec 018)', () => {
     truncated: false,
     failed_step: null,
     cost_usd: 0.76,
+    blocks: [],
   }
   const { ev } = analyst
   const STARTED = ev('metadata', { run_id: RUN, steps, model })

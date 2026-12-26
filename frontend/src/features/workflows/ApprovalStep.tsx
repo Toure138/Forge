@@ -207,6 +207,7 @@ function WrittenText({
       <div className="text-[1.0625rem] leading-[1.75]">
         <Answer
           text={approval.text ?? ''}
+          blocks={approval.blocks}
           citationNumbers={approval.citations.map((c) => c.n)}
           openNumber={viewer.opened?.n}
           onCite={(n, marker) => viewer.open(n, { returnTo: marker, moveFocus: true })}

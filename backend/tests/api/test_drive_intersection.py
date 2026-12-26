@@ -23,6 +23,7 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from app.agents.rag.citations import short_id
+from app.agents.rag.prompts import TABLE_RULE
 from app.drive.client import MY_DRIVE_ROOT
 from app.ingestion.drive_mirror import copied_shares
 from app.services import search as search_service
@@ -740,24 +741,48 @@ def _shape(response: httpx.Response, ids: Mapping[str, str]) -> list[tuple[str, 
     ]
 
 
-@pytest.mark.parametrize("path", ["rag", "seconde_recherche", "panne_google", "recherche"])
+def _amounts(name: str, chunk_id: uuid.UUID) -> str:
+    """An answer that cites `chunk_id` for the amounts of both files, the secret one included."""
+    source = f"[{short_id(chunk_id)}]"
+    rows = [
+        f"| Avant | 1 200 € | 8 765 € | {source} |",
+        f"| Après | 1 500 € | 9 876 € | {source} |",
+    ]
+    header = ["| Date | Déposé | Autre | Source |", "| --- | --- | --- | --- |"]
+    return "\n".join([f"{name} {source}.", "", *header, *rows])
+
+
+@pytest.mark.parametrize(
+    ("path", "as_table"),
+    [
+        *[(path, False) for path in ("rag", "seconde_recherche", "panne_google", "recherche")],
+        *[(path, True) for path in ("rag", "seconde_recherche", "panne_google")],
+    ],
+)
 def test_excluded_document_leaves_no_trace(
-    drive_world: World, fake_drive: FakeDrive, path: str
+    drive_world: World, fake_drive: FakeDrive, path: str, as_table: bool
 ) -> None:
     """AC-44, FR-42, and FR-8, FR-9, AC-7 of the spec 026: two bases alike, but « Contrats » also
     holds the nearest document, a Drive file Eve may not open: the steps, their states and their
     numbers, the notices, the answer, the sources and the outcome she sees are the same on both.
     So they are when a second search finds the answer, for which this file is again the nearest,
-    and when Google is down."""
+    and when Google is down.
+
+    AC-17 of the spec 027: the model writes a table with the amounts of both files: those of the
+    excluded one read as absent from the sources, and Google is asked nothing for the charts. With
+    and without « Répondre avec un tableau »."""
     world = drive_world
     world.connect_drive(world.eve)
     copy = world.kb("Copie", world.acme, members={world.carole: "owner", world.eve: "reader"})
     secret = nobody_file(world, fake_drive, "Direction.pdf")
-    uploaded, deposit = "Montant ZORGLUB déposé", "Caution versée au dépôt"
-    wording, hidden = "Quelle caution a été versée ?", "Caution versée secret"
+    uploaded = "Montant ZORGLUB déposé : 1 200 €, puis 1 500 €"
+    deposit = "Caution versée au dépôt : 1 200 €, puis 1 500 €"
+    nearest = "Montant ZORGLUB secret : 8 765 €, puis 9 876 €"
+    hidden = "Caution versée secret : 8 765 €, puis 9 876 €"
+    wording = "Quelle caution a été versée ?"
     index_drive(
         world,
-        [(secret, ["Montant ZORGLUB secret", hidden])],
+        [(secret, [nearest, hidden])],
         others={uploaded: 5, deposit: 85, wording: 89, hidden: 90},
     )
     world.mount(copy, world.drive.private_folder, world.carole)
@@ -786,15 +811,17 @@ def test_excluded_document_leaves_no_trace(
     seen = []
     for kb in (world.contrats, copy):
         document = documents[kb.id]
-        replies = [f"Le montant [{short_id(document.chunks[0])}]."]
+        replies = [_amounts("Le montant", document.chunks[0])]
         if path == "seconde_recherche":
-            replies = [NOT_FOUND, wording, f"La caution [{short_id(document.chunks[1])}]."]
+            replies = [NOT_FOUND, wording, _amounts("La caution", document.chunks[1])]
         models = FakeModels(by_model={CLAUDE: replies})
         # One passage per search: the excluded one would take its place.
         client = world.client_as(world.eve, world.acme, models=models, settings={"rag_top_k": 1})
         fake_drive.clear_requests()
-        response = rag(client, mode="stream", kb_id=kb.id)
+        asked_for = {"as_table": True} if as_table else {}
+        response = rag(client, mode="stream", kb_id=kb.id, **asked_for)
         assert response.status_code == 200, response.text
+        assert (TABLE_RULE in received(models)) is as_table
         ids = {
             str(kb.id): "BASE",
             f'"knowledge_base_name": "{kb.name}"': '"knowledge_base_name": "NAME"',
@@ -809,10 +836,14 @@ def test_excluded_document_leaves_no_trace(
         assert len(models.calls) == len(replies)
         asked = {file for _, file in checks_of(fake_drive)}
         assert asked == ({secret.id} if kb is world.contrats else set())
+        assert len(fake_drive.requests) == 1  # the file, or the token alone: nothing for the charts
     assert seen[0] == seen[1]
     final = dict(seen[0])["final"]
     assert final["outcome"] == "answered"
     assert [source["knowledge_base_name"] for source in final["citations"]] == ["NAME"]
+    [block] = final["blocks"]
+    assert [column["column"] for chart in block["charts"] for column in chart["columns"]] == [1]
+    assert block["not_found"] == [2]
     steps = [data["name"] for name, data in seen[0] if name == "step"]
     assert ("rephrasing" in steps) == (path == "seconde_recherche")
     # A check that fails excludes in silence (spec 006, plan, precision 3).

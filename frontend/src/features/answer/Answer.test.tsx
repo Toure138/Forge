@@ -1,8 +1,11 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { AnswerBlock } from '../../lib/api'
 import { mockFetch } from '../../test/fetch'
 import { Answer } from './Answer'
+import { blockFor } from './charts/blockFor'
+import { type TableBlock, readAnswer } from './readAnswer'
 
 /** A block whose display fails, as a bug would: the only thing replaced here. */
 vi.mock('./CodeBlock', async (original) => {
@@ -11,6 +14,17 @@ vi.mock('./CodeBlock', async (original) => {
     CodeBlock: (props: Parameters<typeof CodeBlock>[0]) => {
       if (props.code === 'PANNE') throw new Error('Broken block')
       return CodeBlock(props)
+    },
+  }
+})
+
+/** The same for the drawing of a table. */
+vi.mock('./charts/Chart', async (original) => {
+  const { Chart } = await original<typeof import('./charts/Chart')>()
+  return {
+    Chart: (props: Parameters<typeof Chart>[0]) => {
+      if (props.drawing.label === 'PANNE') throw new Error('Broken drawing')
+      return Chart(props)
     },
   }
 })
@@ -314,4 +328,61 @@ describe('Answer', () => {
       unmount()
     }
   }, 60_000)
+  const TOO_MANY = 'Trop de valeurs pour un graphique lisible.'
+  const UNAVAILABLE = "Cet affichage n'est pas disponible."
+  const row = (cells: string[]) => `| ${cells.join(' | ')} |`
+  /** A table of numbers, whose first column has this header and this first name. */
+  const written = (label: string, { rows = 2, columns = 1, name = 'Nord' } = {}) =>
+    [
+      row([label, ...Array(columns).fill('Loyer')]),
+      row(Array(columns + 1).fill('---')),
+      ...Array.from({ length: rows }, (_, i) =>
+        row([i === 0 ? name : `Bail ${i}`, ...Array(columns).fill(`${i + 5} € [1]`)]),
+      ),
+    ].join('\n')
+
+  type Change = (block: ReturnType<typeof blockFor>) => AnswerBlock
+  const same: Change = (block) => block
+  it.each<[string, sentence: string, middle: string, columns: number[], Change]>([
+    ['genre ou version inconnus', UNAVAILABLE, written('B'), [1], ({ line }) => ({ state: 'invalid', line })],
+    ['contenu invalide', UNAVAILABLE, written('B'), [1], (block) => ({ ...block, charts: [] })],
+    ['tableau lu autrement', UNAVAILABLE, written('B'), [1], (block) => ({ ...block, rows: 3 })],
+    ['dessin en échec', UNAVAILABLE, written('PANNE'), [1], same],
+    ['trop de lignes', TOO_MANY, written('B', { rows: 31 }), [1], same],
+    ['trop de séries', TOO_MANY, written('B', { columns: 5 }), [1, 2, 3, 4, 5], same],
+    ['trop de colonnes', TOO_MANY, written('B', { columns: 20 }), [1], same],
+    ['nom trop long', TOO_MANY, written('B', { name: 'x'.repeat(201) }), [1], same],
+    ['refus du serveur', TOO_MANY, written('B'), [], (block) => ({ ...block, too_large: true })],
+  ])('un bloc refusé entre deux blocs valides : %s', async (_case, sentence, middle, columns, change) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const text = [written('A'), middle, `> ${written('C').replaceAll('\n', '\n> ')}`, 'Fin.'].join('\n\n')
+    const tables = readAnswer(text, [1]).flatMap(({ block }): TableBlock[] => {
+      if (block.type === 'quote') return block.blocks.filter((one) => one.type === 'table')
+      return block.type === 'table' ? [block] : []
+    })
+    const bars = (table: TableBlock, drawn: number[]) =>
+      blockFor(table, { charts: drawn.length === 0 ? [] : [{ views: ['bars'], columns: drawn }] })
+    const blocks = [bars(tables[0], [1]), change(bars(tables[1], columns)), bars(tables[2], [1])]
+    const { container } = render(
+      <Answer text={text} blocks={blocks} citationNumbers={[1]} onCite={() => {}} />,
+    )
+
+    const broken = screen.queryByRole('button', { name: 'Voir en graphique, tableau 2' })
+    if (broken !== null) await userEvent.click(broken)
+    // Its sentence and its table, then the two others.
+    expect(await screen.findAllByText(sentence)).toHaveLength(1)
+    const middleTable = screen.getByRole('region', { name: 'Tableau 2' })
+    expect(within(middleTable).getAllByRole('row').length).toBeGreaterThan(2)
+    expect(screen.getByText(sentence).compareDocumentPosition(middleTable)).toBe(
+      Node.DOCUMENT_POSITION_PRECEDING,
+    )
+    for (const [i, n] of [1, 3].entries()) {
+      await userEvent.click(screen.getByRole('button', { name: `Voir en graphique, tableau ${n}` }))
+      await waitFor(() => expect(screen.getAllByRole('figure')).toHaveLength(i + 1))
+      expect(screen.getAllByRole('figure')[i]).toHaveAccessibleName(`Loyer par ${'AC'[i]}`)
+    }
+    expect(container).toHaveTextContent('Fin.')
+    // Not a word of the answer in the console.
+    expect(JSON.stringify(logged.mock.calls)).not.toMatch(/PANNE|Loyer|Nord/)
+  })
 })

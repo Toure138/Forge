@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { type Block, type Inline, readAnswer } from './readAnswer'
+import { cellText } from './tableText'
+import cases from './tables.cases.json'
 
 const blocks = (text: string): Block[] => readAnswer(text).map(({ block }) => block)
 
@@ -55,7 +57,31 @@ function inlineShape(children: Inline[]): string {
     .join('')
 }
 
+/** Every table, those of the lists and quotations included, as the shared file writes them. */
+const tablesOf = (read: readonly Block[]): { line: number; rows: string[][] }[] =>
+  read.flatMap((block) => {
+    if (block.type === 'quote') return tablesOf(block.blocks)
+    if (block.type === 'list') return tablesOf(block.items.flatMap((item) => item.blocks))
+    if (block.type !== 'table') return []
+    const rows = [block.header, ...block.rows]
+    return [{ line: block.line, rows: rows.map((row) => block.header.map((_, i) => cellText(row[i] ?? []))) }]
+  })
+
 describe('readAnswer', () => {
+  it('tableaux : cas communs avec le serveur', () => {
+    // Spec 027: the format of this file is told in `test_tables.py`, which reads it too.
+    const wrong = cases.flatMap(({ name, text, tables }) => {
+      const read = tablesOf(readAnswer(text, [1, 2, 3]).map(({ block }) => block))
+      const expected = tables.map(({ line, rows }) => ({
+        line,
+        rows: rows.map((row) => row.map((cell) => (typeof cell === 'string' ? cell : cell.shown))),
+      }))
+      return JSON.stringify(read) === JSON.stringify(expected) ? [] : [{ name, read, expected }]
+    })
+    expect(wrong).toEqual([])
+    expect(cases.length).toBeGreaterThan(20)
+  })
+
   it.each([
     ['titres', '# Un\n## Deux\n###### Six #', '<h1>Un</h1>\n<h2>Deux</h2>\n<h6>Six</h6>'],
     ['paragraphes', 'Un,\ndeux.\r\nTrois.\n\nQuatre.', '<p>Un,\ndeux.\nTrois.</p>\n<p>Quatre.</p>'],
@@ -157,7 +183,7 @@ describe('readAnswer', () => {
     const patterns = [
       ...['>', '> ', '- ', '1. ', '> - ', '>a\n\n', '- a\n\nb\n\n', '- a\n  - b\n', '1. 1. 1. a\n'],
       ...['*', '_', '*a', 'a*', '*a_ ', '** a', '**[', '~~a', 'a**b', '***a* ', '** a\n'],
-      ...['|', '| a ', 'a|b\n-|-\n1|2|3\n', '`', '`a``', '```\n', '\\', '&', '#', '# ', '\n', ' '],
+      ...['|', '| a ', 'a|b\n-|-\n1|2|3\n', '`', '`a``', '```\n', '\\', '&', '#', '# ', '\n', ' ', 'a\n', 'xx a\n'],
       ...['[', '[a]', '[a](', '![', '](', '[a](<b', '<', '<a', 'https://', 'https://a.example/ ', 'a@b.c'],
     ]
     for (const pattern of patterns) {
@@ -174,7 +200,7 @@ describe('readAnswer', () => {
     }
 
     // Refused, it is shown whole, as it is written.
-    for (const refused of ['*a '.repeat(20_000), '1. '.repeat(5_000), 'mot '.repeat(50_000)]) {
+    for (const refused of ['*a '.repeat(20_000), '1. '.repeat(5_000), 'mot '.repeat(50_000), 'a\n'.repeat(3_001)]) {
       expect(readAnswer(refused)).toEqual([
         {
           block: { type: 'paragraph', children: [{ type: 'text', text: refused }] },
@@ -184,6 +210,11 @@ describe('readAnswer', () => {
       ])
     }
   }, 120_000)
+
+  it('les lignes se comptent par paragraphe : une ligne vide remet le compte à zéro', () => {
+    const half = 'a\n'.repeat(2_000)
+    expect(blocks(`${half}\n${half}`)).toMatchObject([{ type: 'paragraph' }, { type: 'paragraph' }])
+  })
 
   it('une longue réponse ordinaire n’est jamais refusée', () => {
     const part = `## Partie\n\n${'Du **gras**, `du code` et _du reste_. '.repeat(8)}\n\n${'- un **point**\n  - un autre\n'.repeat(5)}\n> citation\n\n| a | b |\n|---|---|\n${'| **1** | *2* |\n'.repeat(6)}\n`

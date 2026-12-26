@@ -58,6 +58,7 @@ export function AnalysisResult({ orgId, conversationId, documents, final }: Prop
           <div className="text-[1.0625rem] leading-[1.75]">
             <Answer
               text={text}
+              blocks={final.blocks}
               citationNumbers={final.citations.map((c) => c.n)}
               openNumber={viewer.opened?.n}
               onCite={(n, marker) => viewer.open(n, { returnTo: marker, moveFocus: true })}

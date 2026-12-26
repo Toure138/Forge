@@ -3,7 +3,15 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkflowFinal } from '../../lib/api'
 import { CITATION, FIVE_SOURCES } from '../../test/analysis'
-import { FORMED, RAW, expectClosedSources, expectFormed } from '../../test/answer'
+import {
+  CHARTED,
+  CHARTED_BLOCKS,
+  FORMED,
+  RAW,
+  expectChart,
+  expectClosedSources,
+  expectFormed,
+} from '../../test/answer'
 import { type Handler, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import { AS_MEMBER, HOSTILE_NAME, LAUNCH_PREVIEW, WORKFLOW } from '../../test/fixtures'
 import {
@@ -74,6 +82,11 @@ describe('résultat (FR-20, AC-14)', () => {
     expect(document.body).not.toHaveTextContent(CITATION.text)
     expect(callsTo(fetch, SOURCE)).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'Ouvrir la source 7' })).not.toBeInTheDocument()
+  })
+
+  it('Voir en graphique (spec 027, AC-1)', async () => {
+    const { region } = await finished({ text: CHARTED, blocks: CHARTED_BLOCKS })
+    await expectChart(region)
   })
 
   it('Sources (5), liste fermée', async () => {

@@ -188,6 +188,7 @@ from app.schemas.agents import (
     RunRequest,
     RunResponse,
 )
+from app.schemas.answer_blocks import AnswerBlock
 from app.schemas.audit import AuditDetailValue
 from app.schemas.configured_agents import ConfiguredRunRequest
 from app.schemas.models import UsableModels
@@ -206,6 +207,7 @@ from app.services import (
     spending,
 )
 from app.services.analyses import Analysis
+from app.services.answer_blocks import blocks_of
 from app.services.configured_agents import RunConfiguration
 from app.services.document_access import BasesNow, plugged_bases
 from app.services.drive_access import DriveScope, Retrieval
@@ -586,6 +588,8 @@ class RagRun:
     calls: list[ModelCall] = field(default_factory=list)
     # Spec 009: the untrusted instructions of the configured agent, for the prompt alone.
     instructions: str = ""
+    # Spec 027: a table was asked for, for this question only: never kept nor shown.
+    as_table: bool = False
     # Spec 025: the id of the answer, if it is saved; told before the graph runs.
     answer_id: UUID = field(default_factory=uuid4)
 
@@ -868,6 +872,7 @@ async def _prepare(
         thread_id=thread_id,
         conversation_bases=asked.scope.knowledge_base_ids,
         history=history,
+        as_table=body.as_table,
     )
 
 
@@ -1015,6 +1020,7 @@ async def _start_rag(
     thread_id: UUID | None,
     conversation_bases: Sequence[UUID],
     history: list[tuple[str, str]],
+    as_table: bool,
 ) -> PreparedRun:
     """The end of the preparation of a RAG run, its model decided: nothing is held while the
     question is embedded (up to `EMBEDDING_QUERY_TIMEOUT_SECONDS`) and Google asked for an access
@@ -1027,7 +1033,7 @@ async def _start_rag(
     vector = await _embed_rag_question(request, ctx, clock, agent, mode, entry, question)
     drive = await drive_scope(request.app.state, ctx, scope.knowledge_base_ids)
     instructions = "" if agent.configured is None else agent.configured.instructions
-    size = answer_bytes(question, history, instructions)
+    size = answer_bytes(question, history, instructions, as_table)
     engine: AsyncEngine = request.app.state.engine
     agent_name, configured_agent_id = agent.conversation_key
     with _opening(ctx, agent, mode, entry):
@@ -1053,6 +1059,7 @@ async def _start_rag(
         partial_access=scope.partial_access,
         drive=drive,
         instructions=instructions,
+        as_table=as_table,
     )
     return PreparedRun(decided, thread_id, _config(ctx, thread_id), account, rag)
 
@@ -1124,6 +1131,7 @@ async def _prepare_configured(
         thread_id=thread_id,
         conversation_bases=bases,
         history=history,
+        as_table=body.as_table,
     )
     return agent, run
 
@@ -1468,6 +1476,7 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, entry: ModelEnt
         robust=settings.rag_robust_steps,
         record_call=rag.calls.append,
         instructions=rag.instructions,
+        as_table=rag.as_table,
     )
 
 
@@ -1659,6 +1668,12 @@ async def _append_exchange(
         return message_id, await shown_sources.shown(tx, state["citations"])
 
 
+def _blocks(state: dict[str, Any]) -> list[AnswerBlock]:
+    """The charts of a verified answer (spec 027), from the passages it cites: never kept."""
+    truncated = state.get("truncated", False)
+    return blocks_of(state["answer"], state["citations"], state["outcome"], truncated)
+
+
 async def _invoke_rag(
     agent: RunAgent,
     ctx: OrgContext,
@@ -1693,6 +1708,7 @@ async def _invoke_rag(
             drive_notice=None if rag.drive is None else rag.drive.notice,
             searched_question=state["query"],
             truncated=state.get("truncated", False),
+            blocks=_blocks(state),
         ),
     )
 
@@ -1980,6 +1996,7 @@ async def _rag_events(
             message_id=message_id,
             searched_question=state["query"],
             truncated=state.get("truncated", False),
+            blocks=_blocks(state),
         )
         yield sse("final", final.model_dump(mode="json"))
     except Exception as exc:

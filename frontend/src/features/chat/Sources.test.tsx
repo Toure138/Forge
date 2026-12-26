@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type CitationView, type CitedSource, type PassageAddress, setCsrfToken } from '../../lib/api'
 import { CITATION_STATUS_MESSAGES } from '../../lib/errors'
 import { MESSAGE, SOURCE, THREAD } from '../../test/analysis'
+import { CHARTED, CHARTED_BLOCKS, expectChart } from '../../test/answer'
 import { type Handler, callsTo, json, mockFetch } from '../../test/fetch'
 import { HOSTILE_NAME } from '../../test/fixtures'
 import { PHONE, setScreenWidth } from '../../test/screenWidth'
+import { Answer } from '../answer/Answer'
 import { Sources } from './Sources'
 import { OpenedAnswerContext, useCitationViewer } from './useCitationViewer'
 import { WIDE_FROM } from './useIsWide'
@@ -180,6 +182,40 @@ describe('le bouton et la liste', () => {
       expect(callsTo(spy, route(1))[0].headers.get('X-Organization-Id')).toBe('org-acme')
     },
   )
+
+  it('accès retiré, depuis un graphique (spec 027, AC-5)', async () => {
+    const spy = mockFetch({ [route(1)]: [available(FIVE[0]), closedView('access_removed')] })
+    const cited = [FIVE[0]]
+    function Charted() {
+      const viewer = useCitationViewer('org-acme', THREAD, MESSAGE, cited)
+      return (
+        <>
+          <Answer
+            text={CHARTED}
+            blocks={CHARTED_BLOCKS}
+            citationNumbers={[1]}
+            openNumber={viewer.opened?.n}
+            onCite={(n, marker) => viewer.open(n, { returnTo: marker, moveFocus: true })}
+          />
+          <Sources orgId="org-acme" sources={cited} viewer={viewer} canDownload />
+        </>
+      )
+    }
+    render(<Charted />)
+    await expectChart(document.body)
+    // The chart asks nothing: only the opening does, each time (FR-27).
+    expect(spy).not.toHaveBeenCalled()
+    const marker = within(screen.getByRole('figure')).getByRole('button', { name: 'Ouvrir la source 1' })
+    await userEvent.click(marker)
+    expect(await screen.findByText(`${TEXT} 1.`)).toBeInTheDocument()
+    await press('Fermer la source 1')
+    expect(marker).toHaveFocus()
+
+    await userEvent.click(marker)
+    expect(await screen.findByText(CITATION_STATUS_MESSAGES.access_removed)).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(TEXT)
+    expect(screen.getByRole('figure')).toBeInTheDocument()
+  })
 
   it('noms piégés : texte brut, aucune requête', async () => {
     const spy = mockFetch({})
