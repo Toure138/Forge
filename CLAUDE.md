@@ -25,7 +25,7 @@ L'utilisateur pilote, Claude exécute. On travaille en **Spec-Driven Development
 
 Règles de passage :
 
-1. **Porte de validation humaine entre chaque étape.** À la fin d'une étape, résume ce qui a été produit, liste les questions ouvertes, puis **arrête-toi**. Ne passe à l'étape suivante que sur instruction explicite de l'utilisateur.
+1. **Porte de validation humaine entre chaque étape.** À la fin d'une étape, résume ce qui a été produit, liste les questions ouvertes, puis **arrête-toi**. Ne passe à l'étape suivante que sur instruction explicite de l'utilisateur. **Suspendue par l'utilisateur le 2026-12-26** pour les specs prévues (022, 023, 024, 014, 017, 028, 015) : l'agent prend sa propre recommandation pour chaque question, l'écrit dans la spec avec sa raison, et enchaîne sans s'arrêter. Les accords de la section « Accords de l'utilisateur » restent exigés : ce qui en dépend est mis de côté et listé à la fin, sans bloquer le reste.
 2. La spec décrit le **quoi et le pourquoi**, jamais le comment. Le comment va dans `plan.md`.
 3. Toute ambiguïté devient un marqueur `[À CLARIFIER: question]` dans la spec. On ne devine pas. Une spec qui contient encore des marqueurs ne peut pas passer en `planned`.
 4. Si l'implémentation révèle que la spec ou le plan est faux, **arrête-toi** et propose la mise à jour du document. Ne dérive pas en silence.
