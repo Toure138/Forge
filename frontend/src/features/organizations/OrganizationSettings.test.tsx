@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ActiveOrganization } from '../../lib/api'
-import { apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
+import { apiError, callsTo, json, jsonResponse, mockFetch, noContent } from '../../test/fetch'
 import { OrganizationSettings } from './OrganizationSettings'
 
 const OWNER: ActiveOrganization = {
@@ -173,6 +173,32 @@ describe('permettre l’envoi vers Google (spec 022, FR-14, AC-9)', () => {
     expect(calls.map((c) => c.body)).toEqual([{ enabled: false }, { enabled: true }])
     expect(calls[0].headers.get('X-Organization-Id')).toBe('org-acme')
     expect(onChanged).toHaveBeenCalledTimes(2)
+  })
+
+  it('pendant l’enregistrement, la case garde le focus et un second appui n’envoie rien', async () => {
+    // Seen in Chrome (T023): a focused checkbox that becomes `disabled` loses the focus.
+    let answer: (response: Response) => void = () => {}
+    const spy = mockFetch({
+      'PUT /api/organization/result-export': () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve
+        }),
+    })
+    render(<OrganizationSettings organization={MANAGER} onChanged={vi.fn()} />)
+    box().focus()
+    await userEvent.keyboard(' ')
+
+    expect(box()).not.toBeDisabled()
+    expect(box()).toHaveAttribute('aria-disabled', 'true')
+    expect(box()).toHaveFocus()
+    await userEvent.keyboard(' ')
+    expect(callsTo(spy, 'PUT /api/organization/result-export')).toHaveLength(1)
+
+    answer(jsonResponse({ ...MANAGER, result_export_enabled: false }))
+    expect(await screen.findByRole('status')).toHaveTextContent('coupé')
+    expect(box()).not.toBeChecked()
+    expect(box()).toHaveAttribute('aria-disabled', 'false')
+    expect(box()).toHaveFocus()
   })
 
   it('refusé : le message, et la case revient', async () => {

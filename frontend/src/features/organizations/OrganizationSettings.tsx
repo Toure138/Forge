@@ -1,4 +1,4 @@
-import { type FormEvent, useId, useState } from 'react'
+import { type FormEvent, useId, useRef, useState } from 'react'
 import {
   type ActiveOrganization,
   leaveOrganization,
@@ -129,8 +129,12 @@ function ResultExportSetting({
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const hintId = useId()
+  /** One saving at a time, whatever the presses. */
+  const busy = useRef(false)
 
   const onToggle = async (next: boolean) => {
+    if (busy.current) return
+    busy.current = true
     setError(null)
     setSaved(false)
     setSaving(true)
@@ -144,6 +148,7 @@ function ResultExportSetting({
       setEnabled(!next)
       setError(errorMessage(err))
     } finally {
+      busy.current = false
       setSaving(false)
     }
   }
@@ -155,7 +160,8 @@ function ResultExportSetting({
         <input
           type="checkbox"
           checked={enabled}
-          disabled={saving}
+          // Not `disabled`: a focused box that becomes disabled loses the focus (regles.md).
+          aria-disabled={saving}
           aria-describedby={hintId}
           onChange={(e) => void onToggle(e.target.checked)}
           className="size-4"
