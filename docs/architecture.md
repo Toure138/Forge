@@ -524,7 +524,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Sources plus riches, état des étapes, tri des tableaux | D9, D13 | 026 | **fait (026)** : revue approuvée le 2026-12-25 |
 | Graphiques et indicateurs, en blocs typés, faits à partir des nombres retrouvés dans les sources | D13 | 027 | **fait (027)** : revue approuvée le 2026-12-26 |
 | Décrire son besoin et recevoir un workflow prérempli | D12 | 021 | fait (021), sauf l'essai avec un vrai modèle |
-| Envoyer un résultat vers Google Docs ou Sheets, avec accord à chaque envoi | D12, D13 | 022 | en cours |
+| Envoyer un résultat vers Google Docs ou Sheets, avec accord à chaque envoi | D12, D13 | 022 | fait (022), sauf l'essai avec le vrai Google |
 | Lire Gmail et l'Agenda de la personne qui lance, en lecture seule | D4, D13 | 023 | à faire, juste après la 022 |
 | Serveurs MCP d'une liste approuvée par un administrateur | D12, D13 | 024 | à faire, juste après la 023 |
 | Historique des conversations, lisible par leur seul auteur | D12 | 014 | à faire |
