@@ -1,5 +1,10 @@
 import { type ReactNode, useState } from 'react'
-import type { CitedSource, WorkflowProgress, WorkflowRunStep } from '../../lib/api'
+import type {
+  ActiveOrganization,
+  CitedSource,
+  WorkflowProgress,
+  WorkflowRunStep,
+} from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { readCount } from '../../lib/format'
 import { useLeaveGuard } from '../../lib/leaveGuard'
@@ -19,7 +24,7 @@ type Answers = Pick<
 >
 
 interface Props extends Answers {
-  orgId: string
+  organization: ActiveOrganization
   run: FollowedRun
   /** The launch of the same workflow. */
   onRelaunch: () => void
@@ -32,7 +37,7 @@ interface Props extends Answers {
  * server.
  */
 export function WorkflowRun({
-  orgId,
+  organization,
   run,
   approve,
   refuse,
@@ -42,6 +47,7 @@ export function WorkflowRun({
   onClose,
 }: Props) {
   const { name, runId, steps, at, state } = run
+  const orgId = organization.id
   const [leaving, setLeaving] = useState(false)
   const isAtWork =
     state.status === 'working' || (state.status === 'waiting' && state.busy === 'approving')
@@ -105,7 +111,13 @@ export function WorkflowRun({
           />
         )}
         {state.status === 'finished' && runId !== null && (
-          <WorkflowResult orgId={orgId} runId={runId} steps={steps} final={state.final} />
+          <WorkflowResult
+            organization={organization}
+            workflowName={name}
+            runId={runId}
+            steps={steps}
+            final={state.final}
+          />
         )}
         {state.status === 'over' && (
           <End action={<Again label="Lancer à nouveau" onClick={onRelaunch} />}>

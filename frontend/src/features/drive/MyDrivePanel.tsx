@@ -3,6 +3,7 @@ import type { DriveCallbackResult, DriveConnection } from '../../lib/api'
 import { CONNECTION_STATE_LABELS } from '../../lib/drive'
 import { DRIVE_RESULT_MESSAGES, messageFor } from '../../lib/errors'
 import { ConfirmDialog } from './ConfirmDialog'
+import { ExportAuthorizationRow } from './ExportAuthorizationRow'
 import type { MyDrive } from './useDriveConnection'
 
 interface Props {
@@ -140,6 +141,8 @@ export function MyDrivePanel({ drive, result, onAction }: Props) {
           )}
         </>
       )}
+      {/* Spec 022: apart from the connection above; withdrawing one leaves the other. */}
+      <ExportAuthorizationRow />
     </section>
   )
 }

@@ -1,4 +1,12 @@
-import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { AgentsPanel } from './features/agents/AgentsPanel'
 import { UnsavedAgentBox } from './features/agents/UnsavedAgentBox'
@@ -32,10 +40,48 @@ import { LeaveGuardProvider, type LeaveReason, useLeaveGuardScope } from './lib/
 import { ROLE_LABELS } from './lib/roles'
 
 export default function App() {
+  const [exportReturn] = useState(readExportReturn)
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    if (exportReturn !== null || !url.searchParams.has(EXPORT_PARAM)) return
+    url.searchParams.delete(EXPORT_PARAM)
+    window.history.replaceState(window.history.state, '', url)
+  }, [exportReturn])
+  if (exportReturn !== null) return <ExportReturn result={exportReturn} />
   return (
     <AuthProvider>
       <Root />
     </AuthProvider>
+  )
+}
+
+const EXPORT_PARAM = 'drive_export'
+
+/**
+ * Spec 022 (FR-17): back from Google in the window that Forge opened for the authorization to
+ * send, `?drive_export=<result>`. That window has nothing else to show: the page that opened it
+ * reads the authorization again by itself. Out of such a window, the value is dropped from the
+ * address and the application shows as usual. Only `connected` is read; any other value is a
+ * failure, said without its reason.
+ */
+function readExportReturn(): 'connected' | 'failed' | null {
+  const value = new URLSearchParams(window.location.search).get(EXPORT_PARAM)
+  if (value === null || !window.opener) return null
+  return value === 'connected' ? 'connected' : 'failed'
+}
+
+function ExportReturn({ result }: { result: 'connected' | 'failed' }) {
+  useLayoutEffect(() => {
+    if (result === 'connected') window.close()
+  }, [result])
+  return (
+    <main className="theme-light min-h-dvh bg-page p-6 text-ink">
+      <p role="status" className="max-w-xl text-pretty">
+        {result === 'connected'
+          ? "L'autorisation est donnée : l'envoi reprend dans Forge. Vous pouvez fermer cette fenêtre."
+          : "L'autorisation n'a pas été donnée. Vous pouvez fermer cette fenêtre et réessayer depuis Forge."}
+      </p>
+    </main>
   )
 }
 

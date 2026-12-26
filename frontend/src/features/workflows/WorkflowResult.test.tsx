@@ -1,7 +1,7 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { WorkflowFinal } from '../../lib/api'
+import type { ActiveOrganization, WorkflowFinal } from '../../lib/api'
 import { CITATION, FIVE_SOURCES } from '../../test/analysis'
 import {
   CHARTED,
@@ -31,6 +31,7 @@ const SOURCE = `GET /api/workflow-runs/${RUN}/sources/1`
 async function finished(
   changes: Partial<WorkflowFinal> = {},
   routes: Record<string, Handler> = {},
+  organization: ActiveOrganization = AS_MEMBER,
 ) {
   const fetch = mockFetch({
     [READ_RUN]: json(waitingRun()),
@@ -40,7 +41,7 @@ async function finished(
   const { workflow_id: workflowId, name } = LAUNCH_PREVIEW
   render(
     <WorkflowScreen
-      organization={AS_MEMBER}
+      organization={organization}
       initial={{ screen: 'run', workflowId, owner: WORKFLOW, name, runId: RUN }}
       onChanged={vi.fn()}
       onClose={vi.fn()}
@@ -169,5 +170,68 @@ describe('résultat incomplet, ou aucun (FR-20, FR-23 à FR-25, AC-15 à AC-17)'
     expect(region).toHaveTextContent(message)
     expect(within(region).queryByRole('button', { name: /^Copier/ })).not.toBeInTheDocument()
     expect(region).not.toHaveTextContent('pourra pas être rouvert')
+  })
+})
+
+describe('envoi : Docs toujours, Sheets avec un tableau, rien pour un Invité ni si l’organisation a coupé, inactifs avec la raison si confidentiel (spec 022)', () => {
+  const CHECK = `GET /api/workflow-runs/${RUN}/exports/check`
+  const sending = (region: HTMLElement) =>
+    within(region)
+      .queryAllByRole('button', { name: /^Envoyer vers/ })
+      .map((b) => b.textContent)
+
+  it('Docs toujours ; Sheets seulement avec un tableau, y compris celui d’un graphique (FR-1, AC-2)', async () => {
+    const { region, fetch } = await finished()
+    expect(sending(region)).toEqual(['Envoyer vers Google Docs', 'Envoyer vers Google Sheets'])
+    // Nothing is asked of the server before a click.
+    expect(callsTo(fetch, CHECK)).toHaveLength(0)
+  })
+
+  it('sans tableau : Docs seulement', async () => {
+    const { region } = await finished({ text: '# Faits\n\nLe préavis est de trois mois [1].' })
+    expect(sending(region)).toEqual(['Envoyer vers Google Docs'])
+  })
+
+  it('le tableau d’un graphique compte', async () => {
+    const { region } = await finished({ text: CHARTED, blocks: CHARTED_BLOCKS })
+    expect(sending(region)).toEqual(['Envoyer vers Google Docs', 'Envoyer vers Google Sheets'])
+  })
+
+  it('rien pour un Invité, ni si l’organisation a coupé l’envoi, ni sans texte (FR-14, FR-15, AC-9, AC-10)', async () => {
+    const guest = { ...AS_MEMBER, permissions: AS_MEMBER.permissions.filter((p) => p !== 'results:export') }
+    const first = await finished({}, {}, guest)
+    expect(sending(first.region)).toEqual([])
+    cleanup()
+    vi.restoreAllMocks()
+
+    const second = await finished({}, {}, { ...AS_MEMBER, result_export_enabled: false })
+    expect(sending(second.region)).toEqual([])
+    cleanup()
+    vi.restoreAllMocks()
+
+    const third = await finished({ text: '', citations: [], outcome: 'no_source' })
+    expect(sending(third.region)).toEqual([])
+  })
+
+  it('confidentiel : boutons visibles mais inactifs, avec la raison (FR-13, AC-8)', async () => {
+    const { region, fetch } = await finished(
+      {},
+      { [CHECK]: json({ allowed: false, reason: 'result_confidential', authorized: true }) },
+    )
+    const docs = within(region).getByRole('button', { name: 'Envoyer vers Google Docs' })
+    await userEvent.click(docs)
+
+    const reason = "Ce résultat vient d'une base confidentielle : il ne peut pas sortir de Forge."
+    await waitFor(() => expect(docs).toHaveAttribute('aria-disabled', 'true'))
+    const sheets = within(region).getByRole('button', { name: 'Envoyer vers Google Sheets' })
+    expect(sheets).toHaveAttribute('aria-disabled', 'true')
+    expect(docs).toHaveAccessibleDescription(reason)
+    expect(sheets).toHaveAccessibleDescription(reason)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(docs).toHaveFocus()
+
+    await userEvent.click(sheets)
+    expect(callsTo(fetch, CHECK)).toHaveLength(1)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

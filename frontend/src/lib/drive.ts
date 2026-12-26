@@ -12,6 +12,7 @@ import type {
   DriveMountStatus,
   DriveSkipReason,
   DriveSuspensionReason,
+  ResultExportKind,
   SearchHit,
 } from './api'
 import { DOCUMENT_STATUS_LABELS, formatAddress } from './knowledgeBases'
@@ -98,6 +99,21 @@ export function driveOpenUrl(id: string): URL | null {
   const url = new URL('https://drive.google.com/open')
   url.searchParams.set('id', id)
   return url
+}
+
+/** Where Google puts a file of each kind (spec 022). */
+const EXPORT_PATHS = { document: 'document', spreadsheet: 'spreadsheets' } as const
+const EXPORT_ADDRESS = /^https:\/\/docs\.google\.com\/(document|spreadsheets)\/d\/([^/?#]+)(?:\/edit)?(?:[?#].*)?$/
+
+/**
+ * « Ouvrir dans Google Docs / Sheets » (spec 022, FR-5): the address of the file just created,
+ * built again from the fixed address of Google and a validated identifier, for the kind that was
+ * asked. Anything else (another host, another kind, an identifier out of the pattern) gives no link.
+ */
+export function exportFileUrl(url: string, kind: ResultExportKind): URL | null {
+  const match = EXPORT_ADDRESS.exec(url)
+  if (match === null || match[1] !== EXPORT_PATHS[kind] || !isDriveId(match[2])) return null
+  return new URL(`https://docs.google.com/${match[1]}/d/${match[2]}/edit`)
 }
 
 const FOLDER_PATH = /^\/drive\/(?:u\/\d+\/)?folders\/([^/]+)\/?$/

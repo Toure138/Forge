@@ -134,3 +134,52 @@ describe('OrganizationSettings', () => {
     expect(spy).not.toHaveBeenCalled()
   })
 })
+
+describe('permettre l’envoi vers Google (spec 022, FR-14, AC-9)', () => {
+  const MANAGER: ActiveOrganization = {
+    ...ADMIN,
+    permissions: [...ADMIN.permissions, 'results:manage_export'],
+  }
+  const box = () => screen.getByRole('checkbox', { name: "Permettre l'envoi vers Google" })
+
+  it('seulement avec results:manage_export', () => {
+    const { unmount } = render(<OrganizationSettings organization={OWNER} onChanged={vi.fn()} />)
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    unmount()
+    render(<OrganizationSettings organization={MANAGER} onChanged={vi.fn()} />)
+    expect(box()).toBeChecked()
+  })
+
+  it('couper puis rétablir : enregistré, annoncé, le parent relit', async () => {
+    const spy = mockFetch({
+      'PUT /api/organization/result-export': [
+        json({ ...MANAGER, result_export_enabled: false }),
+        json({ ...MANAGER, result_export_enabled: true }),
+      ],
+    })
+    const onChanged = vi.fn()
+    render(<OrganizationSettings organization={MANAGER} onChanged={onChanged} />)
+
+    await userEvent.click(box())
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      "L'envoi vers Google est coupé pour toute l'organisation.",
+    )
+    expect(box()).not.toBeChecked()
+    await userEvent.click(box())
+    expect(await screen.findByText("L'envoi vers Google est permis.")).toBeInTheDocument()
+    expect(box()).toBeChecked()
+
+    const calls = callsTo(spy, 'PUT /api/organization/result-export')
+    expect(calls.map((c) => c.body)).toEqual([{ enabled: false }, { enabled: true }])
+    expect(calls[0].headers.get('X-Organization-Id')).toBe('org-acme')
+    expect(onChanged).toHaveBeenCalledTimes(2)
+  })
+
+  it('refusé : le message, et la case revient', async () => {
+    mockFetch({ 'PUT /api/organization/result-export': apiError(403, 'permission_denied') })
+    render(<OrganizationSettings organization={MANAGER} onChanged={vi.fn()} />)
+    await userEvent.click(box())
+    expect(await screen.findByRole('alert')).not.toHaveTextContent('Raw server message')
+    expect(box()).toBeChecked()
+  })
+})

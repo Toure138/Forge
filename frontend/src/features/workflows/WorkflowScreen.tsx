@@ -58,7 +58,7 @@ export function WorkflowScreen({ organization, initial, onChanged, onClose }: Pr
   if (run !== null) {
     return (
       <WorkflowRun
-        orgId={organization.id}
+        organization={organization}
         run={run}
         {...answers}
         onRelaunch={forget}

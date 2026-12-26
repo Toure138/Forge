@@ -1,5 +1,10 @@
 import { type FormEvent, useId, useState } from 'react'
-import { type ActiveOrganization, leaveOrganization, renameOrganization } from '../../lib/api'
+import {
+  type ActiveOrganization,
+  leaveOrganization,
+  renameOrganization,
+  setResultExport,
+} from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { ROLE_LABELS } from '../../lib/roles'
 import { ConfirmBox } from '../agents/ConfirmBox'
@@ -15,6 +20,7 @@ interface Props {
 export function OrganizationSettings({ organization, onChanged }: Props) {
   const canRename = organization.permissions.includes('organization:rename')
   const canLeave = organization.permissions.includes('organization:leave')
+  const canManageExport = organization.permissions.includes('results:manage_export')
 
   return (
     <div className="space-y-8">
@@ -28,6 +34,7 @@ export function OrganizationSettings({ organization, onChanged }: Props) {
         </dl>
       </section>
       {canRename && <RenameForm organization={organization} onRenamed={onChanged} />}
+      {canManageExport && <ResultExportSetting organization={organization} onSet={onChanged} />}
       {canLeave && <LeaveSection organization={organization} onLeft={onChanged} />}
     </div>
   )
@@ -102,6 +109,75 @@ function RenameForm({
           </p>
         )}
       </form>
+    </section>
+  )
+}
+
+/**
+ * Spec 022 (FR-14): whether the results of workflows may be sent to Google Docs and Sheets in this
+ * organization; allowed by default. The server records it, and logs who changed it.
+ */
+function ResultExportSetting({
+  organization,
+  onSet,
+}: {
+  organization: ActiveOrganization
+  onSet: () => void
+}) {
+  const [enabled, setEnabled] = useState(organization.result_export_enabled)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState(false)
+  const hintId = useId()
+
+  const onToggle = async (next: boolean) => {
+    setError(null)
+    setSaved(false)
+    setSaving(true)
+    setEnabled(next)
+    try {
+      const updated = await setResultExport(organization.id, next)
+      setEnabled(updated.result_export_enabled)
+      setSaved(true)
+      onSet()
+    } catch (err) {
+      setEnabled(!next)
+      setError(errorMessage(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="space-y-2">
+      <h3 className="font-semibold">Envoi vers Google</h3>
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={enabled}
+          disabled={saving}
+          aria-describedby={hintId}
+          onChange={(e) => void onToggle(e.target.checked)}
+          className="size-4"
+        />
+        Permettre l'envoi vers Google
+      </label>
+      <p id={hintId} className="text-sm text-slate-600">
+        Les membres peuvent envoyer le résultat d'un workflow vers Google Docs ou Google Sheets,
+        dans leur propre Google Drive. Un résultat tiré d'une base confidentielle ne sort jamais.
+      </p>
+      {error !== null && (
+        <p role="alert" className="text-sm text-red-600">
+          {error}
+        </p>
+      )}
+      {saved && (
+        <p role="status" className="text-sm text-green-700">
+          {enabled
+            ? "L'envoi vers Google est permis."
+            : "L'envoi vers Google est coupé pour toute l'organisation."}
+        </p>
+      )}
     </section>
   )
 }

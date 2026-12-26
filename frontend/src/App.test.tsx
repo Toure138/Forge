@@ -92,6 +92,8 @@ function backend(
     'GET /api/drive/connection': json(
       organizations.some((o) => o.role !== 'guest') ? DRIVE_NOT_CONNECTED : DRIVE_GUEST,
     ),
+    // Spec 022: my authorization to send results to Google, shown in « Mon Drive ».
+    'GET /api/drive/export-connection': json({ status: 'none', google_email: null }),
     ...extra,
   })
 }
@@ -766,5 +768,49 @@ describe('App', () => {
     render(<App />)
 
     expect(await screen.findByRole('button', { name: 'Déconnecter mon Drive' })).toBeInTheDocument()
+  })
+})
+
+describe('retour drive_export dans la fenêtre ouverte par Forge (spec 022, FR-17)', () => {
+  afterEach(() => {
+    Object.defineProperty(window, 'opener', { configurable: true, value: null })
+    vi.unstubAllGlobals()
+  })
+
+  it('dit qu’on peut fermer la fenêtre et la ferme, sans rien demander au serveur', async () => {
+    window.history.replaceState(null, '', '/?drive_export=connected')
+    Object.defineProperty(window, 'opener', { configurable: true, value: {} })
+    const close = vi.fn()
+    vi.stubGlobal('close', close)
+    const spy = mockFetch({})
+    render(<App />)
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Vous pouvez fermer cette fenêtre.')
+    expect(close).toHaveBeenCalledOnce()
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('autorisation refusée : le dit, sans fermer la fenêtre', async () => {
+    window.history.replaceState(null, '', '/?drive_export=denied')
+    Object.defineProperty(window, 'opener', { configurable: true, value: {} })
+    const close = vi.fn()
+    vi.stubGlobal('close', close)
+    mockFetch({})
+    render(<App />)
+
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent("L'autorisation n'a pas été donnée.")
+    expect(status).toHaveTextContent('Vous pouvez fermer cette fenêtre')
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it('hors d’une fenêtre ouverte par Forge : l’application, sans le paramètre', async () => {
+    window.history.replaceState(null, '', '/?drive_export=connected')
+    backend([ACME])
+    render(<App />)
+
+    expect(await screen.findByRole('tab', { name: 'Chat' })).toBeInTheDocument()
+    expect(window.location.search).toBe('')
+    expect(screen.queryByText(/Vous pouvez fermer cette fenêtre/)).not.toBeInTheDocument()
   })
 })

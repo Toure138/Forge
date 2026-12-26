@@ -18,6 +18,10 @@ import { useDriveResult } from './useDriveResult'
 const CONNECTION = 'GET /api/drive/connection'
 const AUTHORIZE = 'POST /api/drive/authorizations'
 const DISCONNECT = 'DELETE /api/drive/connection'
+const EXPORT = 'GET /api/drive/export-connection'
+const REMOVE_EXPORT = 'DELETE /api/drive/export-connection'
+const NO_EXPORT = json({ status: 'none', google_email: null })
+const EXPORT_ACTIVE = json({ status: 'active', google_email: 'carole@acme.test' })
 
 /** Wired like in the application: the connection and the result are given by their hooks. */
 function Host() {
@@ -27,9 +31,10 @@ function Host() {
 }
 
 async function open(connection: DriveConnection, routes: Parameters<typeof mockFetch>[0] = {}) {
-  const spy = mockFetch({ [CONNECTION]: json(connection), ...routes })
+  const spy = mockFetch({ [CONNECTION]: json(connection), [EXPORT]: NO_EXPORT, ...routes })
   const view = render(<Host />)
   await screen.findByText(/^Statut :/)
+  await screen.findByText(/^État :/)
   return { spy, ...view }
 }
 
@@ -178,7 +183,10 @@ describe('MyDrivePanel', () => {
   })
 
   it('statut illisible : message et nouvel essai', async () => {
-    mockFetch({ [CONNECTION]: [apiError(500, 'http_error'), json(DRIVE_CONNECTED)] })
+    mockFetch({
+      [CONNECTION]: [apiError(500, 'http_error'), json(DRIVE_CONNECTED)],
+      [EXPORT]: NO_EXPORT,
+    })
     render(<Host />)
     expect(screen.getByText('Chargement de votre connexion Drive…')).toBeInTheDocument()
 
@@ -218,6 +226,81 @@ describe('MyDrivePanel', () => {
     const { spy, container } = await open({ ...DRIVE_CONNECTED, email: HOSTILE_NAME })
     expect(screen.getByText(`Compte Google : ${HOSTILE_NAME}`)).toBeInTheDocument()
     expect(container.querySelector('script, img, a')).toBeNull()
-    expect(spy).toHaveBeenCalledOnce()
+    expect(callsTo(spy, CONNECTION)).toHaveLength(1)
+  })
+})
+
+describe('autorisation d’envoi : affichée, retirée, la connexion Drive reste (spec 022, FR-19, FR-20, AC-12)', () => {
+  const exportRow = () =>
+    screen.getByRole('region', { name: 'Envoi vers Google Docs et Sheets' })
+
+  it.each([
+    ['non donnée', NO_EXPORT, 'État : Non autorisé', []],
+    ['donnée', EXPORT_ACTIVE, 'État : Autorisé', ['Retirer']],
+    [
+      'à renouveler',
+      json({ status: 'reconnect_required', google_email: 'carole@acme.test' }),
+      'État : À renouveler',
+      ['Retirer'],
+    ],
+  ] as const)('%s : son état et ce qu’on peut en faire', async (_name, answer, label, offered) => {
+    await open(DRIVE_CONNECTED, { [EXPORT]: answer })
+    const row = exportRow()
+    expect(within(row).getByText(label)).toBeInTheDocument()
+    expect(row).toHaveTextContent(/n'a accès qu'aux fichiers qu'il crée lui-même/)
+    expect(within(row).queryAllByRole('button').map((b) => b.textContent)).toEqual(offered)
+  })
+
+  it('retirer : demandé d’abord, retirée, la connexion Drive reste', async () => {
+    const { spy } = await open(DRIVE_CONNECTED, {
+      [EXPORT]: [EXPORT_ACTIVE, NO_EXPORT],
+      [REMOVE_EXPORT]: noContent(),
+    })
+    const row = exportRow()
+    expect(within(row).getByText('Compte Google : carole@acme.test')).toBeInTheDocument()
+    await userEvent.click(within(row).getByRole('button', { name: 'Retirer' }))
+    const dialog = screen.getByRole('alertdialog', { name: "Retirer l'autorisation d'envoi" })
+    expect(dialog).toHaveAccessibleDescription(
+      /aussi retirée chez Google.*fichiers déjà créés restent dans votre Drive.*connexion Drive n'est pas touchée/,
+    )
+    await userEvent.keyboard('{Escape}')
+    expect(within(row).getByRole('button', { name: 'Retirer' })).toHaveFocus()
+    expect(callsTo(spy, REMOVE_EXPORT)).toHaveLength(0)
+
+    await userEvent.click(within(row).getByRole('button', { name: 'Retirer' }))
+    await userEvent.click(screen.getByRole('button', { name: "Confirmer le retrait" }))
+
+    expect(await within(row).findByText('État : Non autorisé')).toBeInTheDocument()
+    expect(within(row).getByRole('status')).toHaveTextContent("L'autorisation d'envoi est retirée.")
+    expect(callsTo(spy, REMOVE_EXPORT)).toHaveLength(1)
+    // The Drive connection stays.
+    expect(callsTo(spy, DISCONNECT)).toHaveLength(0)
+    expect(screen.getByText('Statut : Connecté')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Déconnecter mon Drive' })).toBeInTheDocument()
+  })
+
+  it('Google injoignable : retirée dans Forge quand même, et le message le dit', async () => {
+    await open(DRIVE_CONNECTED, {
+      [EXPORT]: [EXPORT_ACTIVE, NO_EXPORT],
+      [REMOVE_EXPORT]: apiError(503, 'drive_unreachable'),
+    })
+    const row = exportRow()
+    await userEvent.click(within(row).getByRole('button', { name: 'Retirer' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmer le retrait' }))
+    expect(await within(row).findByRole('alert')).toHaveTextContent(messageFor('drive_unreachable'))
+    expect(await within(row).findByText('État : Non autorisé')).toBeInTheDocument()
+  })
+
+  it('déconnecter le Drive ne touche pas à l’autorisation d’envoi', async () => {
+    const { spy } = await open(DRIVE_CONNECTED, {
+      [CONNECTION]: [json(DRIVE_CONNECTED), json(DRIVE_NOT_CONNECTED)],
+      [EXPORT]: EXPORT_ACTIVE,
+      [DISCONNECT]: noContent(),
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Déconnecter mon Drive' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmer la déconnexion' }))
+    expect(await screen.findByText('Statut : Non connecté')).toBeInTheDocument()
+    expect(within(exportRow()).getByText('État : Autorisé')).toBeInTheDocument()
+    expect(callsTo(spy, REMOVE_EXPORT)).toHaveLength(0)
   })
 })
