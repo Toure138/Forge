@@ -588,6 +588,8 @@ class RagRun:
     calls: list[ModelCall] = field(default_factory=list)
     # Spec 009: the untrusted instructions of the configured agent, for the prompt alone.
     instructions: str = ""
+    # Spec 027: a table was asked for, for this question only: never kept nor shown.
+    as_table: bool = False
     # Spec 025: the id of the answer, if it is saved; told before the graph runs.
     answer_id: UUID = field(default_factory=uuid4)
 
@@ -870,6 +872,7 @@ async def _prepare(
         thread_id=thread_id,
         conversation_bases=asked.scope.knowledge_base_ids,
         history=history,
+        as_table=body.as_table,
     )
 
 
@@ -1017,6 +1020,7 @@ async def _start_rag(
     thread_id: UUID | None,
     conversation_bases: Sequence[UUID],
     history: list[tuple[str, str]],
+    as_table: bool,
 ) -> PreparedRun:
     """The end of the preparation of a RAG run, its model decided: nothing is held while the
     question is embedded (up to `EMBEDDING_QUERY_TIMEOUT_SECONDS`) and Google asked for an access
@@ -1029,7 +1033,7 @@ async def _start_rag(
     vector = await _embed_rag_question(request, ctx, clock, agent, mode, entry, question)
     drive = await drive_scope(request.app.state, ctx, scope.knowledge_base_ids)
     instructions = "" if agent.configured is None else agent.configured.instructions
-    size = answer_bytes(question, history, instructions)
+    size = answer_bytes(question, history, instructions, as_table)
     engine: AsyncEngine = request.app.state.engine
     agent_name, configured_agent_id = agent.conversation_key
     with _opening(ctx, agent, mode, entry):
@@ -1055,6 +1059,7 @@ async def _start_rag(
         partial_access=scope.partial_access,
         drive=drive,
         instructions=instructions,
+        as_table=as_table,
     )
     return PreparedRun(decided, thread_id, _config(ctx, thread_id), account, rag)
 
@@ -1126,6 +1131,7 @@ async def _prepare_configured(
         thread_id=thread_id,
         conversation_bases=bases,
         history=history,
+        as_table=body.as_table,
     )
     return agent, run
 
@@ -1470,6 +1476,7 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, entry: ModelEnt
         robust=settings.rag_robust_steps,
         record_call=rag.calls.append,
         instructions=rag.instructions,
+        as_table=rag.as_table,
     )
 
 

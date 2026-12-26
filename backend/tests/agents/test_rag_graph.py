@@ -26,7 +26,7 @@ from app.agents.rag import graph as rag
 from app.agents.rag.citations import short_id
 from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext, RetrievalError
 from app.agents.rag.graph import RagState
-from app.agents.rag.prompts import PASSAGES_BYTES, answer_bytes
+from app.agents.rag.prompts import PASSAGES_BYTES, TABLE_RULE, answer_bytes
 from app.agents.registry import AGENTS, AgentRegistry
 from app.core.llm import ModelEntry, classify_provider_error, reserved_micros
 from app.services.search import Passage
@@ -114,7 +114,13 @@ class Probe:
         citable = {p.chunk_id for p in found} if self.citable is None else self.citable
         return citable & set(chunk_ids)
 
-    def context(self, top_k: int = 8, robust: bool = True, instructions: str = "") -> RagContext:
+    def context(
+        self,
+        top_k: int = 8,
+        robust: bool = True,
+        instructions: str = "",
+        as_table: bool = False,
+    ) -> RagContext:
         return RagContext(
             search=self.search,
             still_citable=self.still_citable,
@@ -122,6 +128,7 @@ class Probe:
             robust=robust,
             record_call=self.recorded.append,
             instructions=instructions,
+            as_table=as_table,
         )
 
 
@@ -406,6 +413,7 @@ async def test_dependencies_live_in_context_not_state() -> None:
         "robust",
         "record_call",
         "instructions",
+        "as_table",  # spec 027
     }
 
     passage = make_passage()
@@ -723,6 +731,36 @@ async def test_only_generate_gets_the_instructions() -> None:
     assert all(instructions not in str(messages[0].content) for messages in requests)
     assert instructions not in str(state)
     assert probe.queries == [STANDALONE, OTHER_WORDING]
+
+
+@pytest.mark.parametrize("history", [[], HISTORY], ids=["first question", "follow-up"])
+async def test_table_rule_in_every_writing_and_nowhere_else(
+    history: list[tuple[str, str]],
+) -> None:
+    """Spec 027 (AC-9, FR-15): both requests that write an answer get the rule, at the end of the
+    system message; neither text of a search does, nor the state. Nothing else changes: the same
+    calls and the same messages."""
+    before = [STANDALONE] if history else []
+    replies = [*before, "[NOT_FOUND]", OTHER_WORDING, "[NOT_FOUND]"]
+    passages = make_passage("un"), make_passage("deux")
+
+    async def requests(as_table: bool) -> tuple[list[list[BaseMessage]], dict[str, Any]]:
+        probe = Probe([passages[0]], again=[passages[1]])
+        models = RecordingModels(*replies)
+        state = await _graph(models).ainvoke(
+            {"question": FOLLOW_UP, "history": history}, context=probe.context(as_table=as_table)
+        )
+        assert probe.queries == [before[0] if before else None, OTHER_WORDING]
+        return [messages for messages, _ in models.models[CLAUDE.id]._requests], state
+
+    (plain, _), (asked, state) = await requests(False), await requests(True)
+    given = [str(messages[0].content).endswith(TABLE_RULE) for messages in asked]
+    assert given == [*[False] * len(before), True, False, True]
+    assert all("asked for a table" not in str(messages) for messages in plain)
+    assert "asked for a table" not in str(state)
+    for without, with_rule, ruled in zip(plain, asked, given, strict=True):
+        assert with_rule[1:] == without[1:]
+        assert with_rule[0].content == str(without[0].content) + (TABLE_RULE if ruled else "")
 
 
 # --- Spec 013: what the answer costs, and a cut answer --------------------------------------------

@@ -297,6 +297,8 @@ L'Analyste n'envoie jamais de `token`.
 
 **Graphiques d'une réponse** (*027*, `AnswerBlock`) : les réponses sur documents, directes ou en flux, l'Analyste, le résultat d'un workflow et son texte à valider portent `blocks`, un par tableau et dix au plus. `services/answer_blocks.py` les calcule à partir du texte **vérifié** et des seuls passages **cités**, sans modèle ni base de données. Chaque nombre d'une colonne doit être retrouvé dans sa source, sinon la colonne entière est refusée. Un bloc donne la ligne du tableau, ses cases et leurs valeurs, jamais un nom, un passage ni une adresse. Il n'est ni gardé ni journalisé : un texte à valider rouvert le recalcule. L'interface ne dessine que si le bloc dit la même chose, case par case, que le tableau affiché. L'agent `assistant` n'en a pas.
 
+**« Répondre avec un tableau »** (*027*) : `as_table`, vrai ou faux seulement (422 sinon), dans la demande faite à `rag` ou à un agent configuré ; sans effet pour l'assistant et l'Analyste. Il ajoute un texte fixe de Forge (`TABLE_RULE`, `agents/rag/prompts.py`) à la fin du message système de chaque rédaction, seconde comprise, et jamais à la recherche. Il ne vaut que pour une question, compte dans la réserve de dépense, et n'est ni affiché, ni gardé. Il ne change aucune vérification des sources.
+
 **Workflows** (*018*) : un flux par lancement et un par accord. `notice` (`drive_excluded`) et `done` gardent leur forme ; les autres ont la leur (`schemas/workflows.py`), lue à part par l'interface (`WorkflowEvent`). Une étape est désignée par sa position, à partir de 0 :
 
 | event | data | Quand |

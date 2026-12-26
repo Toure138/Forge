@@ -16,6 +16,7 @@ The route builds one `RagContext` per run and passes it with `ainvoke(..., conte
 - `instructions` are those of the configured agent of the run (spec 009), "" for the built-in one.
   Untrusted: only the node `generate` reads them, for the prompt. The compiled graph is shared
   between agents, so they come with the run, never with the graph nor its state;
+- `as_table`: the user asked for a table with this question (spec 027). Read by `generate` only too;
 - `record_call` is told of each finished call to the model, for the usage log (numbers only).
 
 `RetrievalError` wraps any failure of the search or of the check. It is neither a
@@ -60,3 +61,4 @@ class RagContext:
     robust: bool = True
     record_call: Callable[[ModelCall], None] = _ignore
     instructions: str = ""
+    as_table: bool = False

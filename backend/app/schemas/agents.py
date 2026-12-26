@@ -7,7 +7,7 @@
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from app.schemas.answer_blocks import AnswerBlocks
 from app.schemas.drive import DriveNotice
@@ -26,6 +26,18 @@ StoppedAnswerIds = Annotated[
             "conversation (`rag` and configured agents; no effect elsewhere). If they were saved "
             "all the same, their exchanges are left out of what the model gets back. An id that "
             "is not one of this conversation changes nothing, and is not told."
+        ),
+    ),
+]
+
+# True or false only: neither a text nor a number.
+AsTable = Annotated[
+    StrictBool,
+    Field(
+        description=(
+            "Spec 027 (FR-15): the user asked for a table, for this question only (`rag` and "
+            "configured agents; no effect elsewhere). A fixed instruction is added to the request "
+            "that writes the answer. It is neither shown nor kept."
         ),
     ),
 ]
@@ -72,6 +84,7 @@ class RunRequest(BaseModel):
         ),
     )
     stopped_answer_ids: StoppedAnswerIds | None = None
+    as_table: AsTable = False
 
 
 class PartialAccess(BaseModel):

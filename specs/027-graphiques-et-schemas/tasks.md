@@ -72,11 +72,11 @@
 
 ## Phase 3 — La consigne
 
-- [ ] **T012** `agent` — Le texte fixe, ajouté à chaque rédaction et nulle part ailleurs.
+- [x] **T012** `agent` — Le texte fixe, ajouté à chaque rédaction et nulle part ailleurs.
   - **Tests** — `agents/test_rag_prompt.py::test_table_rule_is_fixed` ; `::test_hostile_texts_never_enter_the_table_rule` ; `agents/test_rag_graph.py::test_table_rule_in_every_writing_and_nowhere_else` (première question, suite, seconde recherche). Les empreintes existantes ne changent pas.
   - **Fichiers** — `agents/rag/prompts.py`, `agents/rag/context.py`, `agents/rag/graph.py`.
   - **Dépend de** : la 026 terminée dans la branche. **FR-15, FR-17. AC-2, AC-9, AC-10.**
-- [ ] **T013** `backend` — Le champ `as_table`, sa réserve, et rien de gardé.
+- [x] **T013** `backend` — Le champ `as_table`, sa réserve, et rien de gardé.
   - **Tests** — `api/test_answer_blocks.py::test_as_table_is_true_or_false_only` ; `::test_table_rule_is_paid_and_never_kept` ; `::test_without_the_button_nothing_changes` (chaque sortie : messages, appels, réserve, coût, texte) ; `::test_button_never_changes_the_checks` (phrase, « non trouvé » avec un tableau, chiffres absents) ; `test_excluded_document_leaves_no_trace` avec `as_table` ; `lib/api.test.ts`, champ envoyé seulement s'il est activé.
   - **Fichiers** — `schemas/agents.py`, `schemas/configured_agents.py`, `api/routes/agents.py`, `agents/rag/prompts.py` (`answer_bytes`), `lib/api.ts`.
   - **Garde** — `StrictBool` remplacé par `bool`.
@@ -140,7 +140,7 @@
   - **Test** — `demo/Demo.test.tsx` « chaque genre, chaque refus, contenus piégés ».
   - **Fichiers** — `demo/Demo.tsx`, `demo/Discussion.tsx`, `demo/samples.ts`. Données fictives, aucune requête.
   - **Dépend de T024. Exigence « Démonstration ».**
-- [ ] **T026** `[P]` `docs` — Les règles changées.
+- [x] **T026** `[P]` `docs` — Les règles changées.
   - **Fichiers** — `docs/architecture.md`, `docs/conventions.md` (« en image »), `docs/backend/regles.md`, `docs/frontend/securite.md`, `structure.md`, `regles.md` ; une ligne dans la spec 025 pour ce que la 027 change. Écrire la limite « échelle écrite loin du nombre ». Le neuvième amendement de l'ADR-0002 est déjà ajouté.
   - **Dépend de T024.**
 - [ ] **T027** `docs` — Clôture, par l'agent principal.
@@ -257,3 +257,15 @@
 - **Bouton** : atteint avec Tab, activé avec Espace, contour visible dans les deux thèmes. La demande porte `"as_table": true`, puis il se désactive. Aucun graphique dans le brouillon.
 - **Source** ouverte depuis un graphique, à côté ou dessous selon la largeur. Aucun débordement, aucune requête extérieure, console vide.
 - **Reste** : la version construite.
+
+### T012, T013 et T026 — « Répondre avec un tableau », côté serveur, et les règles (2026-12-26)
+
+- **Tests** : verts dans les sept fichiers de tests touchés (prompt, graphe, schémas, blocs, validation d'un workflow, Drive). ruff et mypy verts.
+- **Garde de T013, vue rouge** : `StrictBool` remplacé par `bool`, 12 échecs (`"true"`, `1` et `0` acceptés). Le travail avait été interrompu pendant cette garde, avec la mutation en place : type rétabli, puis tests relancés (`43f928937b6e8434`).
+- **Tests complétés** : un texte à valider porte `blocks`, vide sans tableau (`test_workflow_approval.py`).
+- **T026** : règles écrites et comparées au code.
+
+### T027 — Parcours, troisième partie : la version construite (2026-12-25)
+
+- **Vu dans Chrome**, version construite (`pnpm build`) : les couleurs des graphiques sont bonnes dans les deux thèmes.
+- **Reste** : la vérification complète.

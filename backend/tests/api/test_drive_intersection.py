@@ -23,6 +23,7 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from app.agents.rag.citations import short_id
+from app.agents.rag.prompts import TABLE_RULE
 from app.drive.client import MY_DRIVE_ROOT
 from app.ingestion.drive_mirror import copied_shares
 from app.services import search as search_service
@@ -751,9 +752,15 @@ def _amounts(name: str, chunk_id: uuid.UUID) -> str:
     return "\n".join([f"{name} {source}.", "", *header, *rows])
 
 
-@pytest.mark.parametrize("path", ["rag", "seconde_recherche", "panne_google", "recherche"])
+@pytest.mark.parametrize(
+    ("path", "as_table"),
+    [
+        *[(path, False) for path in ("rag", "seconde_recherche", "panne_google", "recherche")],
+        *[(path, True) for path in ("rag", "seconde_recherche", "panne_google")],
+    ],
+)
 def test_excluded_document_leaves_no_trace(
-    drive_world: World, fake_drive: FakeDrive, path: str
+    drive_world: World, fake_drive: FakeDrive, path: str, as_table: bool
 ) -> None:
     """AC-44, FR-42, and FR-8, FR-9, AC-7 of the spec 026: two bases alike, but « Contrats » also
     holds the nearest document, a Drive file Eve may not open: the steps, their states and their
@@ -762,7 +769,8 @@ def test_excluded_document_leaves_no_trace(
     and when Google is down.
 
     AC-17 of the spec 027: the model writes a table with the amounts of both files: those of the
-    excluded one read as absent from the sources, and Google is asked nothing for the charts."""
+    excluded one read as absent from the sources, and Google is asked nothing for the charts. With
+    and without « Répondre avec un tableau »."""
     world = drive_world
     world.connect_drive(world.eve)
     copy = world.kb("Copie", world.acme, members={world.carole: "owner", world.eve: "reader"})
@@ -810,8 +818,10 @@ def test_excluded_document_leaves_no_trace(
         # One passage per search: the excluded one would take its place.
         client = world.client_as(world.eve, world.acme, models=models, settings={"rag_top_k": 1})
         fake_drive.clear_requests()
-        response = rag(client, mode="stream", kb_id=kb.id)
+        asked_for = {"as_table": True} if as_table else {}
+        response = rag(client, mode="stream", kb_id=kb.id, **asked_for)
         assert response.status_code == 200, response.text
+        assert (TABLE_RULE in received(models)) is as_table
         ids = {
             str(kb.id): "BASE",
             f'"knowledge_base_name": "{kb.name}"': '"knowledge_base_name": "NAME"',
