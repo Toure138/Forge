@@ -161,6 +161,7 @@ def test_run_request_accepts_a_model_and_a_conversation() -> None:
     assert parsed.model_dump(mode="json") == body | {
         "message": "Quel préavis ?",
         "stopped_answer_ids": None,  # spec 025
+        "as_table": False,  # spec 027
     }
 
 

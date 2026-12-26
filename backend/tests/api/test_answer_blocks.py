@@ -8,6 +8,7 @@ document, « Bordereau.pdf », has two passages, all given to the model; the ans
 
 import json
 import logging
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,19 +17,33 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, BaseMessage
 
 from app.agents.blocks.prompts import READ_PROMPT
+from app.agents.rag.prompts import TABLE_RULE, answer_bytes
+from app.agents.registry import AGENTS
 from app.agents.workflow import prompts as workflow_prompts
 from app.api.routes import agents as agents_routes
+from app.core.llm import input_bytes, reserved_micros
 from app.services import answer_blocks
-from tests.agents.bench import MAX_TOKENS, noted
-from tests.api.analyst import CLAUDE, GEMINI, STAGES, Worker, allow, approve, data_of, events_of
+from tests.agents.bench import MAX_TOKENS, noted, sent
+from tests.api.analyst import (
+    CLAUDE,
+    GEMINI,
+    STAGES,
+    Worker,
+    allow,
+    approve,
+    data_of,
+    events_of,
+    rows,
+)
 from tests.api.analyst import ask as ask_analyst
 from tests.api.spending import USAGE
 from tests.api.test_configured_agent_runs import ask as ask_agent
 from tests.api.test_drive_connection import logged_by_the_platform
-from tests.api.test_rag_agent import QUESTION, rag_run, run_result
+from tests.api.test_rag_agent import QUESTION, messages_of, rag_run, run_result
 from tests.api.workflow import RUNS, Office
 from tests.conftest import read_every_context
 from tests.factories import IndexedDocument, KnowledgeBase, Person, World
+from tests.fakes.catalog import TEST_CATALOG
 from tests.fakes.models import FakeModels
 from tests.services.test_document_access import leave
 from tests.test_workflow_schemas import LETTER, NEWS
@@ -272,14 +287,14 @@ def test_guest_gets_the_same_blocks_without_any_name(desk: Desk) -> None:
     HTTP answer, hold neither the passage, nor the document, nor its base, nor another number."""
     unseen = table("Bail|Autre", "Cormoran|9 876 €", "Marabout|9 876 €")
     text = f"{RENTS}{desk.rents}\n\nEt sans source :\n\n{unseen}"
-    sent = []
+    given = []
     for person in (desk.world.eve, desk.world.dave):
         found = answered(desk, "configured", text, person=person)
         raw = json.dumps(found.blocks)
         assert f'"blocks": {raw}' in found.raw
-        sent.append(raw)
-    assert sent[0] == sent[1]
-    blocks = json.loads(sent[1])
+        given.append(raw)
+    assert given[0] == given[1]
+    blocks = json.loads(given[1])
     assert blocks[0] == RENTS_BLOCK
     assert (blocks[1]["charts"], blocks[1]["not_found"]) == ([], [1])
     shown = json.dumps(blocks, ensure_ascii=False)
@@ -316,10 +331,10 @@ def test_blocks_are_neither_stored_nor_logged(
 
     people = (desk.world.carole, desk.world.eve, desk.world.dave)
     stored = read_every_context([(p.id, p.email, desk.world.acme) for p in people])
-    rows = [row for table_rows in stored.values() for row in table_rows.values()]
-    assert any("Cormoran" in row for row in rows)  # the answers themselves
+    everything = [row for table_rows in stored.values() for row in table_rows.values()]
+    assert any("Cormoran" in row for row in everything)  # the answers themselves
     for mark in ("table-3", "indicators", "left_out", "too_large"):  # of a block
-        assert not [row for row in rows if mark in row]
+        assert not [row for row in everything if mark in row]
     assert "sqlalchemy.engine.Engine" in {record.name for record in caplog.records}
     logged = logged_by_the_platform(caplog)
     for content in ("Cormoran", "Loyer", "1 200", "'1200'", '"1200"', "6 543", "table-3"):
@@ -351,3 +366,147 @@ def test_false_block_creates_nothing(desk: Desk, form: str) -> None:
     assert answered(desk, "configured", coded, **hostile).blocks == []
     real = f"{RENTS}{desk.rents}\n\n{false}"
     assert answered(desk, "configured", real, **hostile).blocks == [RENTS_BLOCK]
+
+
+# --- « Répondre avec un tableau » ---
+
+
+def asking(desk: Desk, place: str, reply: str, **more: Any) -> tuple[Answer, FakeModels, Any]:
+    """An answer whose cost depends on what is sent, with the model and what the account says: for
+    each reservation, what was set aside and what was spent."""
+
+    def accounts() -> Counter[tuple[int, int | None]]:
+        found = rows(desk.world, "spending_reservations", desk.world.eve)
+        return Counter((row["amount_micros"], row["spent_micros"]) for row in found)
+
+    before, models = accounts(), writing(reply)
+    models.usage = lambda messages: (input_bytes(messages), 50)
+    found = answered(desk, place, reply, models=models, **more)
+    return found, models, accounts() - before
+
+
+def ruled(models: FakeModels) -> list[bool]:
+    """For each call, whether the rule of the table is anywhere in it."""
+    return ["asked for a table" in sent(messages) for messages in models.received]
+
+
+@pytest.mark.parametrize("agent", ["rag", "assistant", "analyst", "configured"])
+@pytest.mark.parametrize("value", ["oui", "true", "Affiche un tableau", 1, 0, None, [True]])
+def test_as_table_is_true_or_false_only(desk: Desk, agent: str, value: Any) -> None:
+    """AC-10 (FR-15): nothing else is accepted, and no text comes in with it."""
+    world, models = desk.world, writing("Bonjour.")
+    client = world.client_as(world.eve, world.acme, models=models)
+    if agent == "configured":
+        shared = world.agent(world.carole, [desk.base], shared_with=[world.eve])
+        refused = ask_agent(client, shared, as_table=value)
+    else:
+        bases = None if agent == "assistant" else [desk.base]
+        refused = rag_run(client, bases, mode="stream", agent=agent, as_table=value)
+    assert refused.status_code == 422, refused.text
+    assert "as_table" in refused.text and "extra_forbidden" not in refused.text
+    assert models.built == [] and rows(world, "conversations", world.eve) == []
+
+
+@pytest.mark.parametrize("place", CONVERSATIONS)
+def test_table_rule_is_paid_and_never_kept(desk: Desk, place: str) -> None:
+    """AC-9 (FR-15, FR-31): the rule is counted in what is set aside, by its exact size. It is
+    neither in the conversation, nor in what the model gets with the next question."""
+    world, text = desk.world, RENTS + desk.rents
+    plain, without, (paid,) = asking(desk, place, text)
+    found, models, (reserved,) = asking(desk, place, text, as_table=True)
+    assert (ruled(without), ruled(models)) == ([False], [True])
+    size = len(TABLE_RULE.encode())
+    assert answer_bytes(QUESTION, [], "", True) == answer_bytes(QUESTION, []) + size
+    capped = AGENTS["rag"].capped(TEST_CATALOG.require(GEMINI))
+    assert paid[0] == reserved_micros(capped, answer_bytes(QUESTION, []))
+    assert reserved[0] == reserved_micros(capped, answer_bytes(QUESTION, [], "", True)) > paid[0]
+    assert paid[1] < reserved[1] <= reserved[0]
+
+    kept = [
+        [(message["role"], message["content"]) for message in messages_of(world, world.eve, where)]
+        for where in (plain.where, found.where)
+    ]
+    assert kept[0] == kept[1] and kept[1][0] == ("user", QUESTION)
+    stored = read_every_context([(world.eve.id, world.eve.email, world.acme)])
+    everything = str([list(table_rows.values()) for table_rows in stored.values()])
+    assert "asked for a table" not in everything and "as_table" not in everything
+
+    following = []
+    for where in (plain.where, found.where):
+        models = writing(text)
+        client = world.client_as(world.eve, world.acme, models=models)
+        path = "/api/agents/rag/invoke"
+        if place == "configured":
+            (agent_id,) = [
+                row["configured_agent_id"]
+                for row in rows(world, "conversations", world.eve)
+                if str(row["id"]) == where
+            ]
+            path = f"/api/configured-agents/{agent_id}/stream"
+        response = client.post(path, json={"message": "Et ensuite ?", "thread_id": where})
+        assert response.status_code == 200 and "event: error" not in response.text, response.text
+        assert ruled(models) == [False] * len(models.received)
+        following.append([sent(messages) for messages in models.received])
+    assert following[0] == following[1]
+
+
+@pytest.mark.parametrize("place", [*CONVERSATIONS, "analyst"])
+def test_without_the_button_nothing_changes(desk: Desk, place: str) -> None:
+    """AC-2 (FR-15): « off » is the same as nothing: messages, calls, amounts set aside, costs and
+    text. The Analyst never makes anything of it, on or off."""
+    text = RENTS + desk.rents
+    results = []
+    for more in ({}, {"as_table": False}, {"as_table": True}):
+        found, models, account = asking(desk, place, text, **more)
+        requests = [[(m.type, m.content) for m in messages] for messages in models.received]
+        results.append((found.text, found.blocks, models.calls, requests, account))
+        assert any(ruled(models)) == (more.get("as_table", False) and place != "analyst")
+    assert results[0] == results[1]
+    assert (results[0] == results[2]) == (place == "analyst")
+    assert results[0][:3] == results[2][:3]  # the same number of calls
+
+
+@pytest.mark.parametrize("place", ["workflow", "approval"])
+def test_workflow_never_gets_the_table_rule(desk: Desk, place: str) -> None:
+    """AC-2 (FR-14): there is no such field in a launch."""
+    _, models, _ = asking(desk, place, RENTS + desk.rents)
+    assert models.received and not any(ruled(models))
+
+
+def test_assistant_makes_nothing_of_as_table(desk: Desk) -> None:
+    """AC-2: the same request to the model, with the button or not."""
+    world, received = desk.world, []
+    for more in ({}, {"as_table": True}):
+        models = writing("Bonjour.")
+        client = world.client_as(world.eve, world.acme, models=models)
+        response = rag_run(client, None, mode="stream", agent="assistant", **more)
+        assert response.status_code == 200, response.text
+        received.append([[(m.type, m.content) for m in messages] for messages in models.received])
+    assert received[0] == received[1]
+
+
+@pytest.mark.parametrize("place", CONVERSATIONS)
+@pytest.mark.parametrize("answer", ["sentence", "not found", "absent figures"])
+def test_button_never_changes_the_checks(desk: Desk, place: str, answer: str) -> None:
+    """AC-11 (FR-16): a sentence stays a sentence, « not found » has neither block nor chart even
+    with a table, and figures absent from the sources are refused, with the button as without."""
+    source = desk.source()
+    absent = table("Bail|Loyer", f"Cormoran|4 321 € {source}", f"Héron|5 432 € {source}")
+    replies = {
+        "sentence": f"Le loyer du Cormoran est de 1 200 € {source}.",
+        "not found": f"[NOT_FOUND] Rien.\n\n{desk.rents}",
+        "absent figures": RENTS + absent,
+    }
+    found, plain = (
+        answered(desk, place, replies[answer], **more) for more in ({"as_table": True}, {})
+    )
+    assert (found.text, found.blocks) == (plain.text, plain.blocks)
+    outcome = "not_found" if answer == "not found" else "answered"
+    assert f'"outcome":"{outcome}"' in found.raw.replace(" ", "")
+    if answer == "sentence":
+        assert found.text == "Le loyer du Cormoran est de 1 200 € [1]."
+    if answer == "absent figures":
+        [block] = found.blocks
+        assert (block["charts"], block["not_found"]) == ([], [1])
+    else:
+        assert found.blocks == []

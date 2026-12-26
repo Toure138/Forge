@@ -116,6 +116,7 @@ def test_waiting_run_is_shown_with_what_is_set_aside(kb_world: World) -> None:
             "spent_usd": 0.0,
             "reserved_usd": 0.4,
             "may_stop_early": False,
+            "blocks": [],  # spec 027
         },
     }
     assert seen(eve, shown["run_id"]) == shown

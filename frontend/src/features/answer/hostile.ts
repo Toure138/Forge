@@ -1,7 +1,8 @@
 /**
  * What micromark reads in a time out of proportion with the length (spec 025, AC-21; measured in
  * the Journal of T005): signs of emphasis that nothing closes, each compared with all those before
- * it, brackets, and containers (quotations, lists) opened and closed again and again. A text beyond these
+ * it, brackets, containers (quotations, lists) opened and closed again and again, and, with the
+ * extensions of GFM together, thousands of lines in one paragraph. A text beyond these
  * limits is not read at all: nobody writes one, and a trapped document may dictate it.
  */
 const MAX_LENGTH = 100_000
@@ -9,6 +10,8 @@ const MAX_LENGTH = 100_000
 const MAX_EMPHASIS_COST = 10_000_000
 const MAX_CONTAINERS = 1_500
 const MAX_BRACKETS = 3_000
+/** 6,000 lines are read in 0.4 s, 12,000 in 6.5 s (spec 027, Journal of T027). */
+const MAX_PARAGRAPH_LINES = 3_000
 
 /** The marks of quotations and lists at the start of a line. No part can match in two ways. */
 export const HEAD = /^[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$))[ \t]*)*/
@@ -20,6 +23,7 @@ export function isTooCostly(text: string): boolean {
   let emphasisCost = 0
   let signs = 0
   let containers = 0
+  let lines = 0
   let previousHead = ''
   for (const line of text.split(/\r\n|\r|\n/)) {
     const head = HEAD.exec(line)?.[0] ?? ''
@@ -27,6 +31,9 @@ export function isTooCostly(text: string): boolean {
       // A blank line, inside a container or not: the paragraph ends.
       emphasisCost += signs * signs
       signs = 0
+      lines = 0
+    } else if (++lines > MAX_PARAGRAPH_LINES) {
+      return true
     }
     const marks = head.match(MARK) ?? []
     // The same line start goes on with the same containers, but a list inside opens each time.

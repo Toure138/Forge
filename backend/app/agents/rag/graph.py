@@ -19,7 +19,7 @@ l'agent »; FR-41, FR-42, FR-48, FR-50; spec 008, « Conception de l'agent »).
 - `generate`: the messages of `prompts.build_messages`, then ONE call to the model, WITHOUT
   `bind_tools`; only its text is kept, a tool call it returns anyway is ignored (AC-51); its
   fragments are the only tokens to show (`stream_mode="messages"`, node `generate`). The only node
-  that reads the instructions of a configured agent (spec 009);
+  that reads the instructions of a configured agent (spec 009) and `as_table` (spec 027);
 - `verify`: asks which cited passages are still citable (`RagContext.still_citable`, one call,
   none without citation), then `citations.verify_citations` (pure);
 - `rephrase` and `retrieve_again` (spec 008): one other wording and one other search, once. They
@@ -262,7 +262,11 @@ def build(
         runtime.stream_writer(_step("generation"))
         context = _context(runtime)
         messages = build_messages(
-            state["question"], state["history"], state["passages"], context.instructions
+            state["question"],
+            state["history"],
+            state["passages"],
+            context.instructions,
+            context.as_table,
         )
         first = state.get("first")
         try:

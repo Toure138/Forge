@@ -301,14 +301,16 @@ L'Analyste n'envoie jamais de `token`.
 
 **Graphiques d'une réponse** (*027*, `AnswerBlock`) : les réponses sur documents, directes ou en flux, l'Analyste, le résultat d'un workflow et son texte à valider portent `blocks`, un par tableau et dix au plus. `services/answer_blocks.py` les calcule à partir du texte **vérifié** et des seuls passages **cités**, sans modèle ni base de données. Chaque nombre d'une colonne doit être retrouvé dans sa source, sinon la colonne entière est refusée. Un bloc donne la ligne du tableau, ses cases et leurs valeurs, jamais un nom, un passage ni une adresse. Il n'est ni gardé ni journalisé : un texte à valider rouvert le recalcule. L'interface ne dessine que si le bloc dit la même chose, case par case, que le tableau affiché. L'agent `assistant` n'en a pas.
 
+**« Répondre avec un tableau »** (*027*) : `as_table`, vrai ou faux seulement (422 sinon), dans la demande faite à `rag` ou à un agent configuré ; sans effet pour l'assistant et l'Analyste. Il ajoute un texte fixe de Forge (`TABLE_RULE`, `agents/rag/prompts.py`) à la fin du message système de chaque rédaction, seconde comprise, et jamais à la recherche. Il ne vaut que pour une question, compte dans la réserve de dépense, et n'est ni affiché, ni gardé. Il ne change aucune vérification des sources.
+
 **Workflows** (*018*) : un flux par lancement et un par accord. `notice` (`drive_excluded`) et `done` gardent leur forme ; les autres ont la leur (`schemas/workflows.py`), lue à part par l'interface (`WorkflowEvent`). Une étape est désignée par sa position, à partir de 0 :
 
 | event | data | Quand |
 |---|---|---|
 | `metadata` | `{"run_id", "steps": [{"block", "name"}], "model"}` | premier événement |
 | `step` | `{"step_index", "block": "search" \| "write"}`, ou `{"step_index", "block": "read", "documents_read": n, "documents_total": m}` | début de l'étape, puis chaque document lu |
-| `approval` | `WorkflowRun` : étape, heure limite, liste ou texte avec ses sources, montants dépensé et mis de côté | l'exécution attend ; le flux finit |
-| `final` | `WorkflowFinal` : texte, sources, lecture de chaque document, limites, `incomplete`, `truncated`, `failed_step`, coût | résultat, texte précédent après une panne, ou aucun document |
+| `approval` | `WorkflowRun` : étape, heure limite, liste ou texte avec ses sources et, depuis la *027*, ses `blocks`, montants dépensé et mis de côté | l'exécution attend ; le flux finit |
+| `final` | `WorkflowFinal` : texte, sources, lecture de chaque document, limites, `incomplete`, `truncated`, `failed_step`, coût, `blocks` (*027*) | résultat, texte précédent après une panne, ou aucun document |
 | `error` | `{"code": "model_unavailable" \| "agent_error" \| "access_lost" \| "model_not_allowed" \| "run_stopped", "message", "step_index"}` | fin sans résultat |
 
 Un workflow n'envoie jamais de `token`.
@@ -519,7 +521,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Modèles de workflows prêts à copier | D12 | 019 | **fait (019)** ; qualité des textes avec un vrai modèle non mesurée |
 | Réponses bien affichées : mise en forme, liens, code, tableaux, formules, bouton « Arrêter » | D13 | 025 | **fait (025)** |
 | Sources plus riches, état des étapes, tri des tableaux | D9, D13 | 026 | **fait (026)** : revue approuvée le 2026-12-25 |
-| Graphiques et indicateurs, en blocs typés, faits à partir des nombres retrouvés dans les sources | D13 | 027 | **en cours (027)** |
+| Graphiques et indicateurs, en blocs typés, faits à partir des nombres retrouvés dans les sources | D13 | 027 | **fait (027)** : revue approuvée le 2026-12-26 |
 | Décrire son besoin et recevoir un workflow prérempli | D12 | 021 | fait (021), sauf l'essai avec un vrai modèle |
 | Envoyer un résultat vers Google Docs ou Sheets, avec accord à chaque envoi | D12, D13 | 022 | à faire, juste après la 021 |
 | Lire Gmail et l'Agenda de la personne qui lance, en lecture seule | D4, D13 | 023 | à faire, juste après la 022 |
