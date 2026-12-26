@@ -11,6 +11,9 @@ Authorization, in three requests of the browser:
 2. `pending_authorization`: read again to send the browser to Google.
 3. `consume_authorization`: deleted when Google answers, whatever the answer, BEFORE any call to
    Google: an answer never serves twice.
+Spec 022: a request carries its `purpose`, « read » (this connection) or « export » (the
+authorization to send a result, `services/drive_export_connections.py`): the same three steps, the
+same cookie and the same callback, which follows the purpose of the request it consumes.
 
 `DriveConnections` is what the application keeps for its whole life: the OAuth client, the access
 tokens in memory and the cipher. None of its calls to Google happens inside a transaction: the
@@ -60,6 +63,7 @@ from app.drive.oauth import (
     DriveAuthorizationRefused,
     DriveGrant,
     DriveOAuth,
+    DrivePurpose,
     RefusalReason,
 )
 from app.drive.tokens import (
@@ -125,11 +129,13 @@ class Connection:
 
 @dataclass(frozen=True)
 class PendingAuthorization:
-    """An authorization in progress, read with the cookie of the browser that started it."""
+    """An authorization in progress, read with the cookie of the browser that started it, and
+    what it is for (spec 022)."""
 
     state: str = field(repr=False)
     nonce: str = field(repr=False)
     code_verifier: str = field(repr=False)
+    purpose: DrivePurpose = "read"
 
 
 def log_rejection(user_id: UUID, result: DriveCallbackResult) -> None:
@@ -190,9 +196,11 @@ async def delete_mine(db: RequestDb) -> Connection | None:
 # --- the authorization in progress ---
 
 
-async def start_authorization(db: RequestDb, principal: Principal, *, now: datetime) -> str:
-    """Purge the user's expired requests, store a new one bound to this session, and return its
-    token (the cookie's value; stored hashed)."""
+async def start_authorization(
+    db: RequestDb, principal: Principal, *, now: datetime, purpose: DrivePurpose = "read"
+) -> str:
+    """Purge the user's expired requests, store a new one for `purpose` bound to this session,
+    and return its token (the cookie's value; stored hashed)."""
     r = tables.drive_authorization_requests
     user_id = _current_user(db)
     await db.connection.execute(
@@ -209,15 +217,21 @@ async def start_authorization(db: RequestDb, principal: Principal, *, now: datet
             code_verifier=new_code_verifier(),
             created_at=now,
             expires_at=now + AUTHORIZATION_TTL,
+            purpose=purpose,
         )
     )
     return token
 
 
 async def pending_authorization(
-    db: RequestDb, principal: Principal, token: str | None, *, now: datetime
+    db: RequestDb,
+    principal: Principal,
+    token: str | None,
+    *,
+    now: datetime,
+    purpose: DrivePurpose = "read",
 ) -> PendingAuthorization | None:
-    """The request of `token`, if this session of this user started it less than
+    """The request of `token`, if this session of this user started it for `purpose` less than
     `AUTHORIZATION_TTL` ago. It stays usable: only Google's answer consumes it."""
     if not token:
         return None
@@ -228,32 +242,48 @@ async def pending_authorization(
         .where(r.c.user_id == _current_user(db))
         .where(r.c.session_token_hash == principal.session_token_hash)
         .where(r.c.expires_at > now)
+        .where(r.c.purpose == purpose)
     )
     row = (await db.connection.execute(statement)).one_or_none()
-    return None if row is None else PendingAuthorization(row.state, row.nonce, row.code_verifier)
+    if row is None:
+        return None
+    return PendingAuthorization(row.state, row.nonce, row.code_verifier, purpose)
 
 
 async def consume_authorization(
     db: RequestDb, principal: Principal, token: str | None, *, now: datetime
-) -> PendingAuthorization | None:
+) -> tuple[PendingAuthorization | None, DrivePurpose]:
     """Delete the request of `token`, then return it if it may serve: started by this session,
     not expired. A request presented by another session of the same user, or too late, is
-    deleted too and serves nobody. One DELETE: two concurrent answers cannot both get it."""
+    deleted too and serves nobody. One DELETE: two concurrent answers cannot both get it.
+
+    Also returned, the purpose of the request deleted, even one that serves nobody, so that the
+    browser goes back to the screen that started it (« read » when there is none)."""
     if not token:
-        return None
+        return None, "read"
     r = tables.drive_authorization_requests
     statement = (
         delete(r)
         .where(r.c.token_hash == hash_token(token))
         .where(r.c.user_id == _current_user(db))
-        .returning(r.c.state, r.c.nonce, r.c.code_verifier, r.c.session_token_hash, r.c.expires_at)
+        .returning(
+            r.c.state,
+            r.c.nonce,
+            r.c.code_verifier,
+            r.c.session_token_hash,
+            r.c.expires_at,
+            r.c.purpose,
+        )
     )
     row = (await db.connection.execute(statement)).one_or_none()
-    if row is None or row.expires_at <= now:
-        return None
+    if row is None:
+        return None, "read"
+    purpose: DrivePurpose = "export" if row.purpose == "export" else "read"
+    if row.expires_at <= now:
+        return None, purpose
     if not hmac.compare_digest(bytes(row.session_token_hash), principal.session_token_hash):
-        return None
-    return PendingAuthorization(row.state, row.nonce, row.code_verifier)
+        return None, purpose
+    return PendingAuthorization(row.state, row.nonce, row.code_verifier, purpose), purpose
 
 
 async def my_google_sub(db: RequestDb) -> str:
@@ -380,6 +410,7 @@ class DriveConnections:
             nonce=pending.nonce,
             code_challenge=code_challenge_s256(pending.code_verifier),
             login_hint=login_hint,
+            purpose=pending.purpose,
         )
 
     async def complete(

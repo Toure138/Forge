@@ -15,6 +15,11 @@ returned: the token received (refresh token, else access token) is revoked at Go
 no longer covers Drive read-only, is `InvalidGrant` (the connection is « to be renewed », FR-8);
 an outage is a `DriveError`. `revoke` posts the token to Google's revocation endpoint (U3).
 No token, code, `state` nor verifier is ever logged or put in an exception's message.
+
+Spec 022 (ADR-0018, FR-17, FR-18): the same flow, with the same client and redirect URI, serves
+the authorization to send a result to Google, whose `purpose` is « export »: it asks for
+`drive.file` (only the files Forge creates) instead of Drive read-only, and the exchange and the
+refresh demand that scope. The `sub` rule is the same.
 """
 
 import logging
@@ -34,11 +39,23 @@ from app.drive.log import DriveErrorCategory, DriveOperation, log_event
 
 DRIVE_READONLY_SCOPE: Final = "https://www.googleapis.com/auth/drive.readonly"
 DRIVE_SCOPE: Final = f"openid email {DRIVE_READONLY_SCOPE}"
+DRIVE_FILE_SCOPE: Final = "https://www.googleapis.com/auth/drive.file"
+DRIVE_EXPORT_SCOPE: Final = f"openid email {DRIVE_FILE_SCOPE}"
+
+# What an authorization is for (spec 022): reading for the search (006), or sending a result
+# (022). Mirror of `tables.DRIVE_AUTHORIZATION_PURPOSE_VALUES`.
+DrivePurpose = Literal["read", "export"]
+# The scope asked for each purpose, and the one a grant must keep to serve it.
+CONSENT_SCOPES: Final[dict[DrivePurpose, str]] = {"read": DRIVE_SCOPE, "export": DRIVE_EXPORT_SCOPE}
+REQUIRED_SCOPES: Final[dict[DrivePurpose, str]] = {
+    "read": DRIVE_READONLY_SCOPE,
+    "export": DRIVE_FILE_SCOPE,
+}
 REVOKE_URL: Final = "https://oauth2.googleapis.com/revoke"
 
 RefusalReason = Literal[
     "wrong_account",  # another Google account than the person's (FR-3)
-    "partial",  # Drive read-only not granted (FR-4)
+    "partial",  # the purpose's scope not granted (FR-4; 022: `drive.file`)
     "no_refresh_token",  # no offline access given (U2)
     "invalid_id_token",  # the ID token failed the sign-in's validation
     "provider_error",  # the exchange itself failed (network, 4xx, 5xx, unexpected answer)
@@ -158,9 +175,16 @@ class DriveOAuth:
     # --- authorization ---
 
     async def consent_url(
-        self, *, state: str, nonce: str, code_challenge: str, login_hint: str
+        self,
+        *,
+        state: str,
+        nonce: str,
+        code_challenge: str,
+        login_hint: str,
+        purpose: DrivePurpose = "read",
     ) -> str:
-        """The address of Google's consent page for Drive read-only (P2)."""
+        """The address of Google's consent page for Drive read-only (P2), or for `drive.file`
+        when the `purpose` is to send a result (spec 022)."""
         client_id, _ = self._client()
         try:
             discovery = await self._id_tokens.discovery_document()
@@ -171,7 +195,7 @@ class DriveOAuth:
             "response_type": "code",
             "client_id": client_id,
             "redirect_uri": self._redirect_uri(),
-            "scope": DRIVE_SCOPE,
+            "scope": CONSENT_SCOPES[purpose],
             "access_type": "offline",
             "prompt": "consent",
             "login_hint": login_hint,
@@ -194,10 +218,17 @@ class DriveOAuth:
         return DriveAuthorizationRefused(reason, revoked=revoked)
 
     async def exchange_code(
-        self, *, code: str, code_verifier: str, nonce: str, expected_sub: str
+        self,
+        *,
+        code: str,
+        code_verifier: str,
+        nonce: str,
+        expected_sub: str,
+        purpose: DrivePurpose = "read",
     ) -> DriveGrant:
-        """Exchange the code (PKCE), then validate the identity, the scope and the refresh
-        token; `DriveAuthorizationRefused` otherwise, after revoking what was received."""
+        """Exchange the code (PKCE), then validate the identity, the scope of `purpose` and the
+        refresh token; `DriveAuthorizationRefused` otherwise, after revoking what was
+        received."""
         client_id, client_secret = self._client()
         try:
             status, body = await self._post(
@@ -235,7 +266,7 @@ class DriveOAuth:
         if claims["sub"] != expected_sub:
             raise await self._refuse("wrong_account", to_revoke)
         scopes = _scopes(body.get("scope"))
-        if DRIVE_READONLY_SCOPE not in scopes:
+        if REQUIRED_SCOPES[purpose] not in scopes:
             raise await self._refuse("partial", to_revoke)
         expires_in = _expires_in(body.get("expires_in"))
         if refresh_token is None or access_token is None or expires_in is None:
@@ -253,9 +284,9 @@ class DriveOAuth:
 
     # --- tokens ---
 
-    async def refresh(self, refresh_token: str) -> AccessToken:
+    async def refresh(self, refresh_token: str, purpose: DrivePurpose = "read") -> AccessToken:
         """A new access token for the grant; `InvalidGrant` when Google refuses the grant or it
-        no longer covers Drive read-only; `DriveError` for an outage."""
+        no longer covers the scope of `purpose`; `DriveError` for an outage."""
         client_id, client_secret = self._client()
         status, body = await self._post(
             "oauth.token",
@@ -277,7 +308,7 @@ class DriveOAuth:
         expires_in = _expires_in(body.get("expires_in"))
         if not isinstance(token, str) or not token or expires_in is None:
             raise self._fail("oauth.token", "unexpected", status)
-        if "scope" in body and DRIVE_READONLY_SCOPE not in _scopes(body["scope"]):
+        if "scope" in body and REQUIRED_SCOPES[purpose] not in _scopes(body["scope"]):
             raise InvalidGrant()
         return AccessToken(token, self._clock.now() + timedelta(seconds=expires_in))
 

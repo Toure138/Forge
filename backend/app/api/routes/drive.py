@@ -5,7 +5,9 @@ DELETE /drive/connection      -> 204 (`drive:manage_own`)
 POST   /drive/authorizations  -> 204 + cookie `forge_drive_auth` (`drive:connect` in at least one
                                  organization); 503 `drive_unavailable`
 GET    /drive/authorize       -> 302 to Google's consent page (`drive:manage_own`)
-GET    /drive/callback        -> 302 to the application, `?drive=<DriveCallbackResult>`
+GET    /drive/callback        -> 302 to the application, `?drive=<DriveCallbackResult>`, or
+                                 `?drive_export=<DriveCallbackResult>` for an authorization to
+                                 send (spec 022): it follows the purpose of the request
 
 GET    /drive/folders         -> DriveFolderList, my own folders (`drive:connect` somewhere); 409
                                  `drive_not_connected`, `drive_reconnect_required`, 404
@@ -18,6 +20,17 @@ address given by an answer. The browser never receives a Google token nor the co
 (FR-4). No route keeps a database connection while it talks to Google: the request's transaction
 is committed and released first.
 
+Spec 022 (plan P2, ADR-0018), the authorization to send a result to Google (`drive.file`), apart
+from the Drive connection and never mixed with it (FR-19); every route `drive:manage_own`:
+
+GET    /drive/export-connection     -> DriveExportConnection, mine only
+DELETE /drive/export-connection     -> 204; 503 `drive_unreachable` when Google could not revoke
+                                       it (removed here all the same, FR-20)
+POST   /drive/export-authorizations -> 204 + the same cookie; 503 `drive_unavailable`
+GET    /drive/export-authorize      -> 302 to Google's consent page (`drive.file`)
+
+Nothing of it reaches the organization's audit log (FR-25).
+
 These routes belong to the person: none reads `X-Organization-Id`.
 """
 
@@ -28,7 +41,7 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 
-from app.api.dependencies import ClockDep, DriveDep, SettingsDep
+from app.api.dependencies import ClockDep, DriveDep, DriveExportDep, SettingsDep
 from app.auth.dependencies import Principal
 from app.core.authz import holds_somewhere, require_authenticated, require_somewhere
 from app.core.clock import Clock
@@ -36,19 +49,23 @@ from app.core.config import Settings
 from app.core.security_log import security_event
 from app.db.context import RequestDb, RequestDbDep
 from app.drive.client import DriveError
+from app.drive.oauth import DrivePurpose
 from app.schemas.drive import (
     DriveCallbackResult,
     DriveConnection,
+    DriveExportConnection,
     DriveFolderList,
     DriveFolderLocation,
     DriveId,
 )
-from app.services import drive_connections
+from app.services import drive_connections, drive_export_connections
 from app.services.drive_connections import (
     AUTHORIZATION_TTL,
     DriveConnections,
     PendingAuthorization,
+    drive_unreachable,
 )
+from app.services.drive_export_connections import DriveExportConnections
 
 router = APIRouter(prefix="/drive", tags=["drive"])
 
@@ -64,10 +81,28 @@ _GOOGLE_ERRORS: Final[dict[str, DriveCallbackResult]] = {
 OwnDrive = Annotated[Principal, require_authenticated("drive:manage_own")]
 
 
-def _to_application(settings: Settings, result: DriveCallbackResult) -> RedirectResponse:
+# The parameter that brings the result back to the interface, by purpose of the request.
+_RESULT_PARAMETERS: Final[dict[DrivePurpose, str]] = {"read": "drive", "export": "drive_export"}
+
+
+def _to_application(
+    settings: Settings, result: DriveCallbackResult, purpose: DrivePurpose = "read"
+) -> RedirectResponse:
     """Back to the interface, with a result of the closed list and nothing of Google's answer."""
     base = (settings.app_base_url or "").rstrip("/")
-    return RedirectResponse(f"{base}/?drive={result}", status_code=302)
+    return RedirectResponse(f"{base}/?{_RESULT_PARAMETERS[purpose]}={result}", status_code=302)
+
+
+def _set_authorization_cookie(response: Response, settings: Settings, token: str) -> None:
+    response.set_cookie(
+        AUTH_COOKIE,
+        token,
+        max_age=int(AUTHORIZATION_TTL.total_seconds()),
+        path=AUTH_COOKIE_PATH,
+        secure=settings.cookie_secure,
+        httponly=True,
+        samesite="lax",
+    )
 
 
 def _same_secret(received: str, expected: str) -> bool:
@@ -110,15 +145,7 @@ async def start_drive_authorization(
     drive.require_available()
     token = await drive_connections.start_authorization(db, principal, now=clock.now())
     response = Response(status_code=204)
-    response.set_cookie(
-        AUTH_COOKIE,
-        token,
-        max_age=int(AUTHORIZATION_TTL.total_seconds()),
-        path=AUTH_COOKIE_PATH,
-        secure=settings.cookie_secure,
-        httponly=True,
-        samesite="lax",
-    )
+    _set_authorization_cookie(response, settings, token)
     return response
 
 
@@ -132,18 +159,32 @@ async def authorize_drive(
     clock: ClockDep,
 ) -> RedirectResponse:
     """Send the browser that started the authorization to Google."""
+    return await _to_consent_page(request, principal, db, drive, settings, clock, "read")
+
+
+async def _to_consent_page(
+    request: Request,
+    principal: Principal,
+    db: RequestDb,
+    drive: DriveConnections,
+    settings: Settings,
+    clock: Clock,
+    purpose: DrivePurpose,
+) -> RedirectResponse:
+    """Google's consent page for the request of this browser started for `purpose`; a request
+    of the other purpose serves nobody here."""
     pending = await drive_connections.pending_authorization(
-        db, principal, request.cookies.get(AUTH_COOKIE), now=clock.now()
+        db, principal, request.cookies.get(AUTH_COOKIE), now=clock.now(), purpose=purpose
     )
     await db.release()
     if pending is None:
-        return _to_application(settings, "expired")
+        return _to_application(settings, "expired", purpose)
     if not drive.available:
-        return _to_application(settings, "error")
+        return _to_application(settings, "error", purpose)
     try:
         url = await drive.consent_url(pending, login_hint=principal.email)
     except DriveError:
-        return _to_application(settings, "error")
+        return _to_application(settings, "error", purpose)
     return RedirectResponse(url, status_code=302)
 
 
@@ -165,12 +206,14 @@ async def _complete(
     principal: Principal,
     db: RequestDb,
     drive: DriveConnections,
+    exports: DriveExportConnections,
     clock: Clock,
     code: str | None,
     state: str | None,
     error: str | None,
-) -> DriveCallbackResult:
-    pending = await drive_connections.consume_authorization(
+) -> tuple[DriveCallbackResult, DrivePurpose]:
+    """The result of Google's answer, and the purpose of the request it answers."""
+    pending, purpose = await drive_connections.consume_authorization(
         db, principal, request.cookies.get(AUTH_COOKIE), now=clock.now()
     )
     may_connect = await holds_somewhere(db, "drive:connect")
@@ -181,12 +224,14 @@ async def _complete(
         refusal = "error"
     if refusal is not None:
         drive_connections.log_rejection(principal.user_id, refusal)
-        return refusal
+        return refusal, purpose
     assert pending is not None and code  # no refusal
+    if pending.purpose == "export":  # spec 022: `drive:manage_own`, held by everyone signed in
+        return await exports.complete(principal, pending, code=code, google_sub=google_sub), purpose
     if not may_connect:  # no longer, since the departure (FR-1, constitution XI)
         security_event("drive_connect_denied", user_id=principal.user_id)
-        return "error"
-    return await drive.complete(principal, pending, code=code, google_sub=google_sub)
+        return "error", purpose
+    return await drive.complete(principal, pending, code=code, google_sub=google_sub), purpose
 
 
 @router.get("/callback", name="drive_callback", response_class=RedirectResponse, status_code=302)
@@ -195,15 +240,19 @@ async def drive_callback(
     principal: OwnDrive,
     db: RequestDbDep,
     drive: DriveDep,
+    exports: DriveExportDep,
     settings: SettingsDep,
     clock: ClockDep,
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
 ) -> RedirectResponse:
-    """Google's answer, then the interface with its closed result; the cookie is cleared."""
-    result = await _complete(request, principal, db, drive, clock, code, state, error)
-    response = _to_application(settings, result)
+    """Google's answer, then the interface with its closed result; the cookie is cleared. An
+    answer to an authorization to send goes back with `?drive_export=` (spec 022)."""
+    result, purpose = await _complete(
+        request, principal, db, drive, exports, clock, code, state, error
+    )
+    response = _to_application(settings, result, purpose)
     response.delete_cookie(
         AUTH_COOKIE,
         path=AUTH_COOKIE_PATH,
@@ -233,3 +282,73 @@ async def list_drive_folders(
     await db.release()
     folders = await drive.list_folders(principal, connection, location, folder_id)
     return DriveFolderList(folders=folders)
+
+
+# --- the authorization to send a result to Google (spec 022) ---
+
+
+@router.get(
+    "/export-connection", name="get_drive_export_connection", response_model=DriveExportConnection
+)
+async def get_drive_export_connection(
+    principal: OwnDrive, db: RequestDbDep
+) -> DriveExportConnection:
+    """My authorization to send (FR-19, FR-20): mine only, never anyone else's."""
+    return drive_export_connections.view(await drive_export_connections.read_mine(db))
+
+
+@router.delete(
+    "/export-connection",
+    name="remove_drive_export_connection",
+    status_code=204,
+    response_class=Response,
+)
+async def remove_drive_export_connection(
+    principal: OwnDrive, db: RequestDbDep, exports: DriveExportDep
+) -> Response:
+    """Remove my authorization to send, here and at Google (FR-20); the Drive connection stays
+    (FR-19). Idempotent."""
+    if not await exports.remove(db, principal):
+        raise drive_unreachable()
+    return Response(status_code=204)
+
+
+@router.post(
+    "/export-authorizations",
+    name="start_drive_export_authorization",
+    status_code=204,
+    response_class=Response,
+)
+async def start_drive_export_authorization(
+    principal: OwnDrive,
+    db: RequestDbDep,
+    drive: DriveDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> Response:
+    """« Authorize the sending » (FR-17): nothing is asked of Google yet."""
+    drive.require_available()
+    token = await drive_connections.start_authorization(
+        db, principal, now=clock.now(), purpose="export"
+    )
+    response = Response(status_code=204)
+    _set_authorization_cookie(response, settings, token)
+    return response
+
+
+@router.get(
+    "/export-authorize",
+    name="authorize_drive_export",
+    response_class=RedirectResponse,
+    status_code=302,
+)
+async def authorize_drive_export(
+    request: Request,
+    principal: OwnDrive,
+    db: RequestDbDep,
+    drive: DriveDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> RedirectResponse:
+    """Send the browser that started the authorization to send to Google (`drive.file`)."""
+    return await _to_consent_page(request, principal, db, drive, settings, clock, "export")

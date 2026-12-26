@@ -378,6 +378,19 @@ PERSONAL_DRIVE_ROUTES: dict[str, tuple[str, str, set[str]]] = {
     "authorize_drive": ("GET", "/api/drive/authorize", {"drive:manage_own"}),
     "drive_callback": ("GET", "/api/drive/callback", {"drive:manage_own"}),
     "list_drive_folders": ("GET", "/api/drive/folders", {"drive:connect"}),
+    # spec 022: the authorization to send a result to Google, personal as well (plan P2)
+    "get_drive_export_connection": ("GET", "/api/drive/export-connection", {"drive:manage_own"}),
+    "remove_drive_export_connection": (
+        "DELETE",
+        "/api/drive/export-connection",
+        {"drive:manage_own"},
+    ),
+    "start_drive_export_authorization": (
+        "POST",
+        "/api/drive/export-authorizations",
+        {"drive:manage_own"},
+    ),
+    "authorize_drive_export": ("GET", "/api/drive/export-authorize", {"drive:manage_own"}),
 }
 
 
@@ -660,6 +673,9 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/workflow-runs/{run_id}/approve"),
         ("POST", "/api/workflow-runs/{run_id}/refuse"),
         ("POST", "/api/workflow-runs/{run_id}/stop"),
+        # spec 022: the person's own authorization to send a result to Google, never the catalog
+        ("POST", "/api/drive/export-authorizations"),
+        ("DELETE", "/api/drive/export-connection"),
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")

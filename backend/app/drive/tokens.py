@@ -6,6 +6,10 @@ the database: a copy of the database alone gives nothing. The encrypted payload 
 `{"u": user_id, "t": refresh_token}`: a ciphertext copied onto another user's row is refused when
 decrypted. The access tokens are never encrypted nor written: they stay in memory
 (`AccessTokens`, T021).
+
+Spec 022 (ADR-0018): the authorization to send a result carries its purpose in the payload,
+`{"u": user_id, "p": "export", "t": refresh_token}`; the Drive connection's stays without one
+(the rows of 006 keep opening). A ciphertext of the one never opens as the other (FR-19).
 """
 
 import asyncio
@@ -19,7 +23,7 @@ from uuid import UUID
 from cryptography.fernet import Fernet, InvalidToken
 
 from app.core.clock import Clock
-from app.drive.oauth import AccessToken, InvalidGrant
+from app.drive.oauth import AccessToken, DrivePurpose, InvalidGrant
 
 if TYPE_CHECKING:
     from app.core.config import Settings
@@ -27,6 +31,7 @@ if TYPE_CHECKING:
 
 _USER: Final = "u"
 _TOKEN: Final = "t"
+_PURPOSE: Final = "p"  # absent for « read », the Drive connection of 006
 
 
 class UndecryptableToken(Exception):
@@ -62,18 +67,25 @@ class TokenCipher:
     def __repr__(self) -> str:
         return f"{type(self).__name__}(<key hidden>)"
 
-    def encrypt(self, user_id: UUID, refresh_token: str) -> bytes:
-        payload = json.dumps({_USER: str(user_id), _TOKEN: refresh_token}, separators=(",", ":"))
+    def encrypt(self, user_id: UUID, refresh_token: str, purpose: DrivePurpose = "read") -> bytes:
+        content = {_USER: str(user_id), _TOKEN: refresh_token}
+        if purpose != "read":
+            content[_PURPOSE] = purpose
+        payload = json.dumps(content, separators=(",", ":"))
         return self._fernet.encrypt(payload.encode("utf-8"))
 
-    def decrypt(self, user_id: UUID, ciphertext: bytes | memoryview) -> str:
-        """The refresh token of `user_id`, or `UndecryptableToken` if the key cannot open the
-        ciphertext or if it belongs to someone else."""
+    def decrypt(
+        self, user_id: UUID, ciphertext: bytes | memoryview, purpose: DrivePurpose = "read"
+    ) -> str:
+        """The refresh token of `user_id` for `purpose`, or `UndecryptableToken` if the key cannot
+        open the ciphertext, or if it belongs to someone else or serves another purpose."""
         try:
             payload = json.loads(self._fernet.decrypt(bytes(ciphertext)).decode("utf-8"))
         except (InvalidToken, ValueError):  # UnicodeDecodeError and JSONDecodeError included
             raise UndecryptableToken from None
         if not isinstance(payload, dict) or payload.get(_USER) != str(user_id):
+            raise UndecryptableToken
+        if payload.get(_PURPOSE, "read") != purpose:
             raise UndecryptableToken
         token = payload.get(_TOKEN)
         if not isinstance(token, str) or not token:
@@ -121,15 +133,21 @@ class AccessTokens:
     identifiers are never reused, so remembering them is enough (a few bytes per
     disconnection, for the life of the process)."""
 
-    def __init__(self, oauth: "DriveOAuth", clock: Clock) -> None:
+    def __init__(self, oauth: "DriveOAuth", clock: Clock, purpose: DrivePurpose = "read") -> None:
         self.oauth = oauth
         self._clock = clock
+        self._purpose: DrivePurpose = purpose  # the scope each renewal must keep (spec 022)
         self._held: dict[UUID, _Held] = {}
         self._locks: dict[UUID, asyncio.Lock] = {}
         self._gone: set[UUID] = set()  # connection ids disconnected in this process
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(<{len(self._held)} tokens hidden>)"
+
+    async def _refresh(self, refresh_token: str) -> AccessToken:
+        if self._purpose == "read":  # the Drive connection of 006, as it always was
+            return await self.oauth.refresh(refresh_token)
+        return await self.oauth.refresh(refresh_token, self._purpose)
 
     def __contains__(self, user_id: object) -> bool:
         return user_id in self._held
@@ -186,7 +204,7 @@ class AccessTokens:
             if token is not None:
                 return token
             try:
-                access = await self.oauth.refresh(refresh_token)
+                access = await self._refresh(refresh_token)
             except InvalidGrant:
                 self._check_not_gone(connection_id)  # revoked by the disconnection itself
                 self.forget(user_id)

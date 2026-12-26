@@ -1,6 +1,7 @@
 """Small FastAPI dependencies shared by the routes: the application's clock, settings (spec 001),
 model catalog (spec 003), store of the originals and embedder of the questions (spec 004),
-everyone's Drive connection and the check of a Drive file (spec 006), from `app.state`."""
+everyone's Drive connection and the check of a Drive file (spec 006), everyone's authorization to
+send a result to Google (spec 022), from `app.state`."""
 
 from typing import Annotated
 
@@ -12,6 +13,7 @@ from app.core.llm import Catalog
 from app.ingestion.embedder import Embedder
 from app.services.drive_access import FileAccess
 from app.services.drive_connections import DriveConnections
+from app.services.drive_export_connections import DriveExportConnections
 from app.services.storage import OriginalStore
 
 
@@ -45,6 +47,11 @@ def _drive(request: Request) -> DriveConnections:
     return drive
 
 
+def _drive_export(request: Request) -> DriveExportConnections:
+    exports: DriveExportConnections = request.app.state.drive_export
+    return exports
+
+
 def _file_access(request: Request) -> FileAccess:
     state = request.app.state
     return FileAccess(state.engine, state.drive, state.settings, state.clock)
@@ -56,4 +63,5 @@ SettingsDep = Annotated[Settings, Depends(_settings)]
 StoreDep = Annotated[OriginalStore, Depends(_store)]
 EmbedderDep = Annotated[Embedder, Depends(_embedder)]
 DriveDep = Annotated[DriveConnections, Depends(_drive)]
+DriveExportDep = Annotated[DriveExportConnections, Depends(_drive_export)]
 FileAccessDep = Annotated[FileAccess, Depends(_file_access)]

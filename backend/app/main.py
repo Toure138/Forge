@@ -51,6 +51,7 @@ from app.ingestion.embedder import Embedder
 from app.ingestion.embedding_service import EmbeddingClient
 from app.ingestion.rerank_service import RerankClient
 from app.services.drive_connections import DriveConnections
+from app.services.drive_export_connections import DriveExportConnections
 from app.services.rerank import Reranker
 from app.services.storage import OriginalStore
 
@@ -104,7 +105,8 @@ def create_app(
     creation,
     and `engine`, `identity_provider` (Google, through an `httpx.AsyncClient` on `http_transport`),
     `drive` (everyone's Drive connection, spec 006, through its own client limited to Google's
-    hosts) and `registry` while the lifespan runs. No model is built at startup: the registry
+    hosts), `drive_export` (everyone's authorization to send a result, spec 022, on the same
+    client) and `registry` while the lifespan runs. No model is built at startup: the registry
     builds each one on first use; the lifespan purges the old staging files of the store (plan P3).
     """
     settings = settings or get_settings()
@@ -133,6 +135,9 @@ def create_app(
         try:
             app.state.drive = DriveConnections(
                 app.state.engine, settings, drive_http, app.state.clock
+            )
+            app.state.drive_export = DriveExportConnections(
+                app.state.engine, settings, app.state.drive.oauth, app.state.clock
             )
             app.state.identity_provider = GoogleOIDCProvider(settings, google_http, app.state.clock)
             app.state.registry = AgentRegistry(model_factory)

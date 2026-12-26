@@ -20,6 +20,8 @@ from app.auth.provider import code_challenge_s256, new_code_verifier
 from app.core.config import Settings
 from app.drive.client import DriveError
 from app.drive.oauth import (
+    DRIVE_EXPORT_SCOPE,
+    DRIVE_FILE_SCOPE,
     DRIVE_READONLY_SCOPE,
     DRIVE_SCOPE,
     DriveAuthorizationRefused,
@@ -249,3 +251,64 @@ async def test_refresh_without_drive_scope_is_invalid_grant(flow: Flow) -> None:
     grant = flow.google.grant(EVE, scopes=("openid", USERINFO_EMAIL))
     with pytest.raises(InvalidGrant):
         await flow.oauth.refresh(grant.refresh_token)
+
+
+async def test_export_scope(flow: Flow) -> None:
+    """Spec 022 (FR-17, FR-18, AC-11): the authorization to send asks for the identity and
+    `drive.file` only, never Drive read-only; at the exchange, the granted scope must contain
+    `drive.file` and the account must be the person's, otherwise it is refused and revoked. A
+    refresh of an export grant must still cover `drive.file`."""
+    assert DRIVE_FILE_SCOPE == "https://www.googleapis.com/auth/drive.file"
+    assert f"openid email {DRIVE_FILE_SCOPE}" == DRIVE_EXPORT_SCOPE
+    verifier = new_code_verifier()
+    url = await flow.oauth.consent_url(
+        state="state-2",
+        nonce="nonce-2",
+        code_challenge=code_challenge_s256(verifier),
+        login_hint=EVE.email,
+        purpose="export",
+    )
+    asked = query(url)
+    assert asked["scope"] == ["openid email https://www.googleapis.com/auth/drive.file"]
+    assert (asked["access_type"], asked["prompt"]) == (["offline"], ["consent"])
+    assert asked["code_challenge_method"] == ["S256"]
+
+    code = flow.google.authorize(url, EVE)
+    grant = await flow.oauth.exchange_code(
+        code=code, code_verifier=verifier, nonce="nonce-2", expected_sub=EVE.sub, purpose="export"
+    )
+    assert DRIVE_FILE_SCOPE in grant.scopes and DRIVE_READONLY_SCOPE not in grant.scopes
+    assert flow.google.revocation_requests == []
+    access = await flow.oauth.refresh(grant.refresh_token, purpose="export")
+    assert access.token in flow.google.issued_access_tokens
+    with pytest.raises(InvalidGrant):  # an export grant never reads
+        await flow.oauth.refresh(grant.refresh_token)
+
+    refusals = [
+        (EVE, ("openid", USERINFO_EMAIL, DRIVE_READONLY_SCOPE), "partial"),
+        (GMAIL_ACCOUNT, None, "wrong_account"),
+    ]
+    for account, granted, reason in refusals:
+        url = await flow.oauth.consent_url(
+            state="state-3",
+            nonce="nonce-3",
+            code_challenge=code_challenge_s256(verifier),
+            login_hint=EVE.email,
+            purpose="export",
+        )
+        code = flow.google.authorize(url, account, granted_scopes=granted)
+        with pytest.raises(DriveAuthorizationRefused) as raised:
+            await flow.oauth.exchange_code(
+                code=code,
+                code_verifier=verifier,
+                nonce="nonce-3",
+                expected_sub=EVE.sub,
+                purpose="export",
+            )
+        assert (raised.value.reason, raised.value.revoked) == (reason, True)
+        assert flow.google.revocation_requests[-1] == flow.google.issued_refresh_tokens[-1]
+
+    # A read grant does not serve to send.
+    read_grant = flow.google.grant(EVE)
+    with pytest.raises(InvalidGrant):
+        await flow.oauth.refresh(read_grant.refresh_token, purpose="export")
