@@ -531,6 +531,21 @@ def test_workflow_routes_declare_expected_permissions() -> None:
         assert declared_permissions(route.dependant) == permissions, name
 
 
+def test_workflow_proposal_routes_declare_expected_permissions() -> None:
+    """Spec 021 (FR-18): both routes, and no other, for whoever may create a workflow."""
+    routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
+    found = {
+        name: (set(route.methods), route.path, declared_permissions(route.dependant))
+        for name, route in routes.items()
+        if name is not None and route.path.startswith("/api/workflow-proposals")
+    }
+    path = "/api/workflow-proposals"
+    assert found == {
+        "workflow_proposal_options": ({"GET"}, f"{path}/options", {"workflows:use"}),
+        "request_workflow_proposal": ({"POST"}, path, {"workflows:use"}),
+    }
+
+
 def test_drive_routes_declare_expected_permissions() -> None:
     """AC-57 (FR-55): every route of the Drive connector exists and declares exactly its
     permission; those of a base are checked with the routes of the bases (below)."""
@@ -640,6 +655,8 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/workflows/{workflow_id}/shares/{user_id}"),
         # their runs, on a model of the catalog
         ("POST", "/api/workflows/{workflow_id}/runs"),
+        # spec 021: a proposal, whose body names a model of the catalog and never changes it
+        ("POST", "/api/workflow-proposals"),
         ("POST", "/api/workflow-runs/{run_id}/approve"),
         ("POST", "/api/workflow-runs/{run_id}/refuse"),
         ("POST", "/api/workflow-runs/{run_id}/stop"),

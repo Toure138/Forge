@@ -130,6 +130,7 @@ from app.agents.analyst.prompts import HISTORY_TURNS, first_call_bytes
 from app.agents.assistant.graph import INSTRUCTIONS_BYTES
 from app.agents.blocks.write import AccessLost
 from app.agents.checkpoints import conversation_checkpointer, kept_messages
+from app.agents.proposal import agent as proposal
 from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext
 from app.agents.rag.prompts import answer_bytes
 from app.agents.registry import AgentRegistry, AgentSpec
@@ -1370,6 +1371,46 @@ def workflow_segment(
         start=start,
         held=held,
     )
+
+
+# --- the proposals of a workflow (spec 021): their routes are in `routes/workflow_proposals.py` ---
+
+
+async def proposal_model(db: RequestDb, request: Request, *, model_id: str) -> ModelEntry:
+    """The model that the person chose for a proposal (FR-4). It receives nothing of a base: the
+    rule of the confidential ones applies when the workflow is launched (FR-21). A refusal is
+    raised; the caller journals it."""
+    decided = await _choice(
+        db,
+        request,
+        proposal.NAME,
+        requested_model_id=model_id,
+        conversation_model_id=None,
+        agent_default_model_id=None,
+        confidential=False,
+    )
+    if isinstance(decided, ModelRefusal):
+        raise _model_refused(decided)
+    return decided.entry
+
+
+async def proposal_may_go_on(
+    db: RequestDb, request: Request, ctx: OrgContext, entry: ModelEntry
+) -> bool:
+    """Whether `entry` may still be asked, before each call. `AccessLost` without
+    `workflows:use`."""
+    if "workflows:use" not in await permissions_now(db, ctx.organization_id, ctx.principal.user_id):
+        raise AccessLost
+    decided = await _choice(
+        db,
+        request,
+        proposal.NAME,
+        requested_model_id=None,
+        conversation_model_id=entry.id,
+        agent_default_model_id=None,
+        confidential=False,
+    )
+    return isinstance(decided, Decided)
 
 
 async def _bases_for_model(

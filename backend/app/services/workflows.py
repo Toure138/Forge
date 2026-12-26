@@ -430,6 +430,20 @@ def _steps(body: WorkflowInput) -> list[dict[str, Any]]:
     return [step.model_dump(mode="json") for step in body.steps]
 
 
+async def require_room(db: RequestDb) -> None:
+    """Whether the current person may own one workflow more. Two creations at the same time wait for
+    each other (`person_runs.lock`); a request for a proposal (spec 021) only tells it early."""
+    organization_id, user_id = person_runs.owner(db)
+    owned = (
+        select(func.count())
+        .select_from(_workflows)
+        .where(_workflows.c.organization_id == organization_id)
+        .where(_workflows.c.owner_user_id == user_id)
+    )
+    if (await db.connection.execute(owned)).scalar_one() >= MAX_WORKFLOWS:
+        raise too_many_workflows()
+
+
 async def create(
     db: RequestDb,
     ctx: OrgContext,
@@ -443,15 +457,8 @@ async def create(
     (otherwise the answer of the first one that is not, `knowledge_bases.require_readable`)."""
     _require_possible(body)
     await person_runs.lock(db)
+    await require_room(db)
     organization_id, user_id = person_runs.owner(db)
-    owned = (
-        select(func.count())
-        .select_from(_workflows)
-        .where(_workflows.c.organization_id == organization_id)
-        .where(_workflows.c.owner_user_id == user_id)
-    )
-    if (await db.connection.execute(owned)).scalar_one() >= MAX_WORKFLOWS:
-        raise too_many_workflows()
     await knowledge_bases.require_readable(db, ctx, body.knowledge_base_ids, now=now)
     if body.default_model_id is not None:
         await _check_model(

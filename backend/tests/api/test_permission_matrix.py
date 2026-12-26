@@ -230,6 +230,13 @@ def create_workflow(c: TestClient, case: Case) -> httpx.Response:
     )
 
 
+def request_proposal(c: TestClient, _: Case) -> httpx.Response:
+    return c.post(
+        "/api/workflow-proposals",
+        json={"need": "Résumer.", "model_id": DEFAULT_MODEL_ID, "max_cost_usd": 5},
+    )
+
+
 def my_workflow(c: TestClient, case: Case) -> str:
     """The path of a workflow of the actor; of none, for whoever cannot create one."""
     made = create_workflow(c, case)
@@ -398,6 +405,9 @@ ACTIONS: dict[str, dict[str, Action]] = {
         "list_workflows": lambda c, _: c.get("/api/workflows"),
         "create_workflow": create_workflow,
         "list_workflow_models": lambda c, case: c.get(f"{my_workflow(c, case)}/models"),
+        # spec 021 (what is asked and paid: `test_workflow_proposals.py`)
+        "workflow_proposal_options": lambda c, _: c.get("/api/workflow-proposals/options"),
+        "request_workflow_proposal": request_proposal,
     },
     # spec 020 (what each scope allows: `test_workflow_sharing.py`)
     "Partager un de ses workflows": {
@@ -452,10 +462,10 @@ CASES = [
 def test_every_row_of_the_matrix_is_tried() -> None:
     assert list(ACTIONS) == list(MATRIX)
     # 9 rows of spec 001, 3 of spec 003, 6 of spec 004, 1 of spec 006, 3 of spec 009,
-    # 2 of spec 013, 1 of spec 018, 1 of spec 020
+    # 2 of spec 013, 1 of spec 018 (two actions of spec 021 in it), 1 of spec 020
     assert len(MATRIX) == 27
     assert all(ACTIONS[label] for label in MATRIX)
-    assert len(CASES) == len(set(CASES)) == 232  # 58 actions, 4 roles
+    assert len(CASES) == len(set(CASES)) == 240  # 60 actions, 4 roles
     assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE
 
 
