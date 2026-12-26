@@ -74,7 +74,7 @@ export function WorkflowDescribe({
     if (asking) return
     const text = need.text.trim()
     if (text === '') return setMistake({ at: 'need', message: 'Décrivez votre besoin.' })
-    if (text.length > NEED_MAX) {
+    if ([...text].length > NEED_MAX) {
       return setMistake({ at: 'need', message: 'Raccourcissez votre texte.' })
     }
     if (chosen === undefined) return setMistake({ at: 'model', message: 'Choisissez un modèle.' })
