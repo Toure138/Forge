@@ -1,0 +1,144 @@
+# Tâches : spec 022 — Envoyer le résultat d'un workflow vers Google Docs ou Sheets
+
+**État** : aucune tâche faite. 24 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0018](../../docs/adr/0018-envoi-vers-google-fichiers-crees-par-forge.md)
+
+**Règles communes**
+
+- Écrire le test nommé, le voir échouer, implémenter, puis lancer **seulement les fichiers de tests de la tâche**, avec ruff et mypy, ou lint et typecheck. Fin de phase : commit et push. Pas de `check.ps1` : il tourne une fois, à la fin de toutes les specs prévues (CLAUDE.md, règle du 2026-12-26).
+- **Garde** : mutation temporaire qui doit faire échouer le test, restaurée et vérifiée par empreinte, notée au Journal. Cinq, toutes de sécurité.
+- **Interdits** : un appel à Google pendant une transaction ; un texte du résultat, un titre, un identifiant ou un lien de fichier, un nom de document ou un jeton dans un journal ou une erreur ; `dangerouslySetInnerHTML` ; une `formulaValue`. Aucun test `live` sans accord de l'utilisateur.
+- **(S)** : le fichier de test rejoint `SECURITY` (`tests/run_parts.py`) dans la tâche qui le crée. Une tâche qui touche aux droits ou à une table compte `tests/db/test_isolation.py`, `test_db_roles.py`, `test_permission_matrix.py`, `test_route_protection.py` et `test_surface.py` parmi ses tests.
+- **Branche** : `feat/022-envoyer-vers-google`, partie de `feat/021-decrire-son-besoin`.
+
+## Phase 1 — Fondations
+
+- [ ] **T001** `backend` — Migration `0018_result_export` et tables.
+  - **Tests** — `tests/db/test_isolation.py` (`result_exports` isolée par organisation) ; `test_db_roles.py` (droits de `forge_app` sur les deux tables, aucun pour `forge_worker`) ; `tests/db/test_migrations.py` (montée et descente).
+  - **Fichiers** — `migrations/versions/0018_result_export.py`, `app/db/tables.py`.
+  - **FR-6, FR-14, FR-19. AC-4, AC-9, AC-12.**
+- [ ] **T002** `backend` — Permissions `results:export` et `results:manage_export`.
+  - **Tests** — `test_permission_matrix.py`, `test_authz.py` (Invité sans aucune des deux, Membre sans la seconde).
+  - **Fichiers** — `app/core/authz.py`.
+  - **FR-14, FR-15. AC-9, AC-10.**
+- [ ] **T003** `backend` — Le contrat, des deux côtés.
+  - **Tests** — `tests/test_result_export_schemas.py` (titre vide, blancs seuls, 200 et 201 signes, champ en trop, type inconnu) ; `lib/api.test.ts` « envoi : requête et réponse ».
+  - **Fichiers** — `schemas/result_exports.py`, `schemas/drive.py`, `schemas/workflows.py` (`seal`), `schemas/organizations.py`, `schemas/audit.py`, `lib/api.ts`, `lib/errors.ts`.
+  - **Attentes changées, acceptées** — `test_model_schemas.py` (actions du journal), `audit/AuditLogPanel.test.tsx` (libellés).
+  - **FR-3, FR-25. AC-1, AC-14.**
+- [ ] **T004** `docs` — ADR-0018 accepté, `architecture.md` (flux, tables, feuille de route), `conventions.md` (règle d'envoi), `backend/regles.md`.
+  - **Preuve** — relecture ; pas de test.
+
+**Fin de phase 1** — commit et push.
+
+## Phase 2 — Le sceau et le contenu
+
+- [ ] **T005** `backend` — Le sceau du résultat.
+  - **Tests** — (S) `tests/test_seal.py` (même résultat : valide ; un caractère changé, autre exécution, autre personne, autre organisation : refusé ; clé absente : pas de sceau) ; `tests/api/test_workflow_runs.py::test_final_is_sealed`.
+  - **Fichiers** — `app/core/seal.py`, `api/workflow_streams.py`.
+  - **Garde** — `check` qui rend toujours vrai.
+  - **FR-12, H1. AC-7.**
+- [ ] **T006** `backend` — Le Doc écrit par Forge.
+  - **Tests** — (S) `tests/test_export_content.py` : `::test_document_shape` (titres, listes, tableau, code, formule, schéma, graphique en tableau, mention « incomplet ») ; `::test_nothing_from_the_result_is_html` (balises, `<script>`, image, lien actif : tout en texte échappé, lien « libellé (adresse) ») ; `::test_sources_section` (avec et sans).
+  - **Fichiers** — `app/services/export_content.py`, `pyproject.toml` (`markdown-it-py` en direct).
+  - **FR-7 à FR-11. AC-5, AC-6.**
+- [ ] **T007** `backend` — Le Sheet écrit par Forge.
+  - **Tests** — (S) `test_export_content.py::test_one_tab_per_table`, `::test_numbers_stay_numbers`, `::test_no_formula_ever` (`=HYPERLINK`, `+`, `-`, `@` : `stringValue`) ; `::test_too_large`.
+  - **Fichiers** — `app/services/export_content.py`.
+  - **Garde** — un texte qui commence par `=` passé en `formulaValue`.
+  - **FR-7, FR-10. AC-2, AC-5.**
+
+**Fin de phase 2** — commit et push.
+
+## Phase 3 — L'autorisation d'envoi
+
+- [ ] **T008** `backend` — OAuth : le but de la demande et la portée `drive.file`.
+  - **Tests** — `tests/drive/test_oauth.py::test_export_scope` (portée demandée ; portée accordée sans `drive.file` refusée et révoquée ; autre compte refusé) ; tests existants de la 006 inchangés.
+  - **Fichiers** — `app/drive/oauth.py`, `app/services/drive_connections.py` (`purpose` dans la demande en cours).
+  - **FR-17, FR-18. AC-11.**
+- [ ] **T009** `backend` — Le service de l'autorisation d'envoi.
+  - **Tests** — `tests/services/test_drive_export_connections.py` (remplacer, lire, retirer avec révocation, marquer à renouveler ; chiffré de la 006 refusé ici et inversement).
+  - **Fichiers** — `app/services/drive_export_connections.py`, `app/drive/tokens.py` (but dans la charge chiffrée).
+  - **FR-19, FR-20, FR-22, FR-26. AC-12.**
+- [ ] **T010** `backend` — Les routes de l'autorisation d'envoi et l'aiguillage du retour.
+  - **Tests** — (S) `tests/api/test_drive_export_connection.py` (parcours complet avec le faux Google ; retour aiguillé vers `?drive_export=` ; connexion Drive intacte quand on retire l'autre et inversement ; rien dans le journal d'organisation) ; inventaires de routes.
+  - **Fichiers** — `app/api/routes/drive.py`.
+  - **FR-17 à FR-22, FR-25. AC-11, AC-12.**
+
+**Fin de phase 3** — commit et push.
+
+## Phase 4 — L'envoi
+
+- [ ] **T011** `backend` — Le client Google d'envoi.
+  - **Tests** — `tests/drive/test_export_client.py` (Doc : envoi multipart converti ; Sheet : création avec valeurs ; issues `created`, `refused`, `unreachable`, `uncertain` ; hôte hors liste refusé ; lien vérifié) ; `tests/fakes/test_fake_drive.py` (le faux Google enregistre les créations).
+  - **Fichiers** — `app/drive/export.py`, `app/drive/transport.py`, `tests/fakes/drive.py`.
+  - **FR-4, FR-23, FR-24. AC-3, AC-13.**
+- [ ] **T012** `backend` — Le service d'envoi : contrôles dans l'ordre du plan.
+  - **Tests** — `tests/services/test_result_exports.py` (chaque refus de P3, chacun sans appel à Google ; titres des sources lus en base).
+  - **Fichiers** — `app/services/result_exports.py`.
+  - **FR-5, FR-6, FR-9, FR-12, FR-13. AC-4, AC-6, AC-7, AC-8.**
+- [ ] **T013** `backend` — Les routes d'envoi et de contrôle.
+  - **Tests** — `tests/api/test_result_exports.py` : `::test_document_created_once_after_confirmation`, `::test_spreadsheet_one_tab_per_table`, `::test_one_file_per_confirmation`, `::test_failures`, `::test_check_says_why` ; inventaires de routes.
+  - **Fichiers** — `app/api/routes/workflow_runs.py`.
+  - **FR-1 à FR-6, FR-23, FR-24. AC-1, AC-2, AC-4, AC-13.**
+- [ ] **T014** `backend` — Le réglage d'organisation.
+  - **Tests** — (S) `tests/api/test_result_export_setting.py` (Admin coupe, Membre refusé, Globex non touchée, défaut permis, journal du changement).
+  - **Fichiers** — `app/api/routes/organizations.py`, `app/services/organizations.py`.
+  - **FR-14. AC-9.**
+
+**Fin de phase 4** — commit et push.
+
+## Phase 5 — Sécurité
+
+- [ ] **T015** `backend` — Droits et isolation de l'envoi.
+  - **Tests** — (S) `tests/api/test_result_export_rights.py` : base perdue, document Drive refusé, vérification Drive en échec, base devenue confidentielle, Invité, Admin sur l'exécution de Carole, Globex : refus attendus, aucun appel de création, messages sans nom.
+  - **Gardes** — confidentialité non relue ; droits Drive non relus.
+  - **FR-12, FR-13, FR-15, FR-16. AC-7, AC-8, AC-10.**
+- [ ] **T016** `backend` — Ce que reçoit Google.
+  - **Tests** — (S) `tests/api/test_result_export_google_calls.py` : pour tous les envois des tests, seulement des créations ; portée `drive.file` ; aucun partage, dossier, lecture ni suppression.
+  - **FR-4, FR-17. AC-3.**
+- [ ] **T017** `backend` — Les journaux.
+  - **Tests** — (S) `tests/api/test_result_export_logs.py` : textes reconnaissables (titre, contenu, noms de documents), identifiant et lien du fichier, jeton, sceau : absents des journaux (DEBUG compris), des erreurs et de toutes les tables ; entrée attendue pour chaque issue ; Acme invisible depuis Globex.
+  - **Garde** — le titre ajouté aux détails de l'entrée.
+  - **FR-25, FR-26. AC-14.**
+
+**Fin de phase 5** — commit et push.
+
+## Phase 6 — Interface et clôture
+
+- [ ] **T018** `frontend` — Les boutons sous le résultat.
+  - **Tests** — `WorkflowResult.test.tsx` « envoi : Docs toujours, Sheets avec un tableau, rien pour un Invité ni si l'organisation a coupé, inactifs avec la raison si confidentiel ».
+  - **Fichiers** — `features/workflows/WorkflowResult.tsx`, `useExport.ts`.
+  - **FR-1, FR-13 à FR-15. AC-2, AC-8, AC-9, AC-10.**
+- [ ] **T019** `frontend` — La confirmation et le résultat de l'envoi.
+  - **Tests** — `ExportDialog.test.tsx` (contenu de la confirmation, titre modifiable et borné, sources, fermer sans envoyer, un seul envoi par clic, lien affiché, messages d'échec dont « peut-être créé », annonces, focus).
+  - **Fichiers** — `features/workflows/ExportDialog.tsx`.
+  - **FR-2, FR-3, FR-5, FR-6, FR-9, FR-23, FR-24. AC-1, AC-6, AC-13, AC-15.**
+- [ ] **T020** `frontend` — Autoriser dans une fenêtre à part, puis reprendre.
+  - **Tests** — `useExportAuthorization.test.ts` (fenêtre ouverte après le POST, reprise avec le même titre, fenêtre bloquée, délai) ; `App.test.tsx` « retour `drive_export` dans la fenêtre ouverte par Forge ».
+  - **Fichiers** — `features/workflows/useExportAuthorization.ts`, `App.tsx`.
+  - **FR-17, FR-22. AC-11.**
+- [ ] **T021** `frontend` — Retirer son autorisation, régler l'organisation.
+  - **Tests** — `MyDrivePanel.test.tsx` « autorisation d'envoi : affichée, retirée, la connexion Drive reste » ; test du panneau de réglages de l'organisation « permettre l'envoi vers Google ».
+  - **Fichiers** — `features/drive/MyDrivePanel.tsx`, panneau des réglages de l'organisation.
+  - **FR-14, FR-19, FR-20. AC-9, AC-12.**
+- [ ] **T022** `backend` — L'outil de l'essai réel, sans le lancer.
+  - **Tests** — `tests/live/test_result_export_live.py` (`RUN_LIVE=1`, `RUN_EXPORT_TRIAL=1`), jamais lancé sans accord ; `docs/commandes.md`.
+  - **AC-16.**
+- [ ] **T023** `docs` — Parcours au navigateur, faux Google : 1 280 et 360 px, clavier seul ; captures ; Journal.
+  - **AC-15.**
+- [ ] **T024** `docs` — Clôture : `tasks.md`, `architecture.md` (« fait (022) »), relecture `/spec-verify 022` sans `check.ps1`.
+
+## Couverture
+
+| AC | Tâches | AC | Tâches |
+|---|---|---|---|
+| AC-1 | T003, T013, T019 | AC-9 | T014, T018, T021 |
+| AC-2 | T007, T013, T018 | AC-10 | T002, T015, T018 |
+| AC-3 | T011, T016 | AC-11 | T008, T010, T020 |
+| AC-4 | T001, T012, T013 | AC-12 | T009, T010, T021 |
+| AC-5 | T006, T007 | AC-13 | T011, T013, T019 |
+| AC-6 | T006, T012, T019 | AC-14 | T003, T017 |
+| AC-7 | T005, T012, T015 | AC-15 | T019, T023 |
+| AC-8 | T012, T015, T018 | AC-16 | T022 (accord) |
+
+## Journal

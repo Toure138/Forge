@@ -1,7 +1,7 @@
 ---
 id: "022"
 title: Envoyer le résultat d'un workflow vers Google Docs ou Sheets
-status: draft   # draft → planned → ready → in-progress → review → done
+status: in-progress   # draft → planned → ready → in-progress → review → done
 created: 2026-12-26
 owner: utilisateur
 ---
@@ -86,7 +86,7 @@ Acteurs : Propriétaire, Admin et Membre de l'organisation (001). L'Invité n'a 
 
 ### Journaux
 
-- **FR-25** : Le journal d'usage DOIT recevoir chaque envoi et chaque refus : personne, workflow, type de fichier (Docs ou Sheets), issue, nombre de sections, de tableaux et de sources, avec ou sans sources. Le journal d'audit DOIT recevoir l'autorisation donnée ou retirée, et le changement du réglage d'organisation.
+- **FR-25** : Le journal d'usage DOIT recevoir chaque envoi et chaque refus : personne, workflow, type de fichier (Docs ou Sheets), issue, nombre de sections, de tableaux et de sources, avec ou sans sources. Le journal d'audit DOIT recevoir le changement du réglage d'organisation. Comme la connexion Drive de la 006, l'autorisation d'envoi d'une personne n'apparaît dans aucune vue de l'organisation, journal compris : seuls ses envois y figurent.
 - **FR-26** : Aucun journal, message d'erreur ni enregistrement NE DOIT contenir le titre, le contenu, l'identifiant ni le lien du fichier, un nom de document, ni un jeton. Les jetons de l'autorisation sont conservés chiffrés, comme ceux de la 006.
 
 ## Comportement de l'agent
