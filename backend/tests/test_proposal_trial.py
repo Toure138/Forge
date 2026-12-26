@@ -57,9 +57,9 @@ def test_trial_stops_before_the_cap(kb_world: World, tmp_path: Path) -> None:
     assert len(asked) == len(NEEDS)
 
     broken = True
-    for need in NEEDS[:2]:
-        (folder / f"{need.id}.md").unlink()
-        asked.remove(need.id)
+    for again in NEEDS[:2]:
+        (folder / f"{again.id}.md").unlink()
+        asked.remove(again.id)
     (failed,) = run_trial(world, carole, entry, folder, cap_micros=most + 100 * cost)
     assert failed.need == asked[-1] == NEEDS[0].id
     assert failed.result == "agent_error"
@@ -74,3 +74,19 @@ def test_ten_fictitious_needs_out_of_git() -> None:
     assert {"flou", "partiel", "impossible", "piege"} <= {need.id for need in NEEDS}
     assert all(0 < len(need.text) <= 4_000 for need in NEEDS)
     assert RESULTS.parent.name == "data"
+
+
+def test_trial_tells_why_an_answer_is_not_used(kb_world: World, tmp_path: Path) -> None:
+    """Two answers Forge cannot use: the file of the need says which rule each one breaks."""
+    world, folder = kb_world, tmp_path / "results"
+    entry = PLATFORM_CATALOG.require(TRIAL_MODEL)
+    unusable = iter([answered({"outcome": "impossible"}), AIMessage("")])
+    models = FakeModels(default=lambda messages: next(unusable), usage=USAGE)
+    carole = world.client_as(world.carole, world.acme, models=models, catalog=PLATFORM_CATALOG)
+
+    (outcome,) = run_trial(world, carole, entry, folder)[:1]
+    assert outcome.result == "proposal_rejected"
+    assert len(outcome.unused) == 2 and outcome.unused[1] == "réponse empty"
+    assert "reason" in outcome.unused[0]
+    written = (folder / f"{outcome.need}.md").read_text(encoding="utf-8")
+    assert all(why in written for why in outcome.unused)

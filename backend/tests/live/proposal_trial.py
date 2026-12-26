@@ -13,16 +13,23 @@ What keeps the trial under what the user agreed to:
 - a provider that is down stops the trial: it is not paid for the others.
 
 A result tells how a failure is named, never what the exception says: a provider may quote a key.
+An answer that Forge does not use is told why: which field breaks which rule, as Pydantic says it
+of what the model answered, with no exception of the provider in it.
 """
 
 import time
-from dataclasses import dataclass
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
+from pydantic import BaseModel, ValidationError
 
-from app.core.llm import ModelEntry
+from app.agents.blocks import ask_model
+from app.core.llm import ModelEntry, output_problem
 from app.services.spending import MICROS_PER_DOLLAR
 from tests.api.analyst import allow
 from tests.api.proposals import OPTIONS, PROPOSALS, journal
@@ -94,6 +101,7 @@ class Outcome:
     calls: int
     cost_micros: int
     seconds: int
+    unused: tuple[str, ...] = field(default=())  # why each answer of the model was not used
 
 
 def run_trial(
@@ -148,8 +156,10 @@ def _send(
     body = {"need": need.text, "model_id": entry.id, "max_cost_usd": maximum}
     started = time.monotonic()
     final: dict[str, Any] | None = None
+    unused: list[str] = []
     try:
-        response = client.post(PROPOSALS, json=body)
+        with _unused_told(unused):
+            response = client.post(PROPOSALS, json=body)
         if response.status_code != 200:
             result = str(response.json()["code"])
             if result == "spending_limit_reached":
@@ -168,9 +178,48 @@ def _send(
         calls=sum(entry.get("model_calls", 0) for entry in entries),
         cost_micros=sum(entry.get("cost_micros", 0) for entry in entries),
         seconds=round(time.monotonic() - started),
+        unused=tuple(unused),
     )
     file.write_text(title + _report(outcome, final), encoding="utf-8")
     return outcome
+
+
+@contextmanager
+def _unused_told(unused: list[str]) -> Iterator[None]:
+    """While a request runs, why each answer of the model is not used goes into `unused`."""
+    read = ask_model._arguments
+
+    def told[T: BaseModel](answer: AIMessage, tool: type[T]) -> T | None:
+        found = read(answer, tool)
+        if found is None:
+            unused.append(_why_unused(answer, tool))
+        return found
+
+    ask_model._arguments = told  # type: ignore[assignment]
+    try:
+        yield
+    finally:
+        ask_model._arguments = read
+
+
+def _why_unused(answer: AIMessage, tool: type[BaseModel]) -> str:
+    problem = output_problem(answer)
+    if problem is not None:
+        return f"réponse {problem}"
+    calls = [call for call in answer.tool_calls if call["name"] == tool.__name__]
+    if not calls:
+        return "aucun appel de l'outil"
+    try:
+        tool.model_validate(calls[0]["args"])
+    except ValidationError as error:
+        return "; ".join(
+            f"{'.'.join(map(str, item['loc'])) or '(réponse)'} : {item['msg'][:MAX_WHY]}"
+            for item in error.errors(include_url=False, include_input=False)
+        )
+    return "inconnue"
+
+
+MAX_WHY: Final = 600
 
 
 def _report(outcome: Outcome, final: dict[str, Any] | None) -> str:
@@ -180,6 +229,8 @@ def _report(outcome: Outcome, final: dict[str, Any] | None) -> str:
         f"- Appels au modèle : {outcome.calls}\n"
         f"- Coût : {dollars(outcome.cost_micros)}\n"
     )
+    if outcome.unused:
+        facts += "\nRéponses non utilisées :\n\n" + _items(list(outcome.unused))
     if final is None:
         return facts
     if final["outcome"] == "precisions":
