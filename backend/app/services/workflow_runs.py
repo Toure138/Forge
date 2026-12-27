@@ -37,6 +37,7 @@ from app.agents.blocks.limits import Limits
 from app.agents.blocks.write import AccessLost, WrittenText
 from app.agents.workflow.context import Found, Held
 from app.agents.workflow.cost import check_answers, documents_at_most, maximum_micros
+from app.agents.workflow.mail import FoundEmails
 from app.core.authz import (
     KbContext,
     OrganizationPermission,
@@ -641,6 +642,14 @@ async def approve(
 def _kept(held: Held, document_ids: Sequence[UUID] | None) -> Held:
     """`held` with the documents kept only, in the order of the list. A text has no list: naming a
     document is then an error, as is approving a list without saying what is kept."""
+    if isinstance(held.material, FoundEmails):
+        listed_emails = held.material.emails
+        if document_ids is None or not {email.email_id for email in listed_emails}.issuperset(
+            document_ids
+        ):
+            raise documents_not_in_list()
+        kept_emails = tuple(email for email in listed_emails if email.email_id in document_ids)
+        return replace(held, material=FoundEmails(kept_emails), emails=kept_emails)
     if not isinstance(held.material, Found):
         if document_ids is not None:
             raise documents_not_in_list()

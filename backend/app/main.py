@@ -46,6 +46,7 @@ from app.core.security_log import (
 )
 from app.db.engine import create_engine
 from app.drive.export import GoogleExport
+from app.drive.gmail import GmailClient
 from app.drive.log import warn_if_drive_unavailable
 from app.drive.transport import GoogleOnlyTransport
 from app.ingestion.embedder import Embedder
@@ -146,6 +147,7 @@ def create_app(
                 app.state.engine, settings, app.state.drive.oauth, app.state.clock
             )
             # Spec 022 (plan P5): the creations of the sending of a result, on the same client.
+            app.state.gmail = GmailClient(drive_http)
             app.state.google_export = GoogleExport(drive_http)
             app.state.identity_provider = GoogleOIDCProvider(settings, google_http, app.state.clock)
             app.state.registry = AgentRegistry(model_factory)

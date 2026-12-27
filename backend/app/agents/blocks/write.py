@@ -23,13 +23,13 @@ from uuid import UUID
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 
+from app.agents.blocks.access import SourceAccess
 from app.agents.blocks.limits import MAX_INPUT_BYTES, CallFailed, LimitReached, Meter
 from app.agents.blocks.prompts import passage_element, write_messages
 from app.agents.blocks.read import NOTES_BYTES, DocumentNotes, note_size
 from app.agents.rag.citations import NOT_FOUND, VerifiedAnswer, short_id, verify_citations
 from app.agents.rag.zones import read_zones
 from app.core.llm import input_bytes, output_problem
-from app.services.document_access import DocumentAccess
 from app.services.search import Passage
 
 # Of one writing, measured as they are sent: escaped.
@@ -104,7 +104,7 @@ class WrittenText:
 
 async def write(
     model: BaseChatModel,
-    access: DocumentAccess,
+    access: SourceAccess,
     meter: Meter,
     *,
     request: str,
@@ -137,7 +137,7 @@ async def write(
 
 async def write_from_passages(
     model: BaseChatModel,
-    access: DocumentAccess,
+    access: SourceAccess,
     meter: Meter,
     *,
     documents: Sequence[DocumentNotes],
@@ -163,7 +163,7 @@ async def write_from_passages(
 
 async def rewrite(
     model: BaseChatModel,
-    access: DocumentAccess,
+    access: SourceAccess,
     meter: Meter,
     *,
     previous: WrittenText,
@@ -195,7 +195,7 @@ async def rewrite(
     return Draft(text, documents, truncated or given != previous.text, previous.supports)
 
 
-async def read_again(access: DocumentAccess, text: WrittenText) -> list[Passage]:
+async def read_again(access: SourceAccess, text: WrittenText) -> list[Passage]:
     """The sources of `text`, in their order, to write it again or to show it
     (`verify_citations`), with the rights of the moment. `AccessLost` if a single one of them, or
     of its supports, is missing, for whatever reason."""
@@ -256,7 +256,7 @@ async def _attempts(
     raise failure
 
 
-async def verify(access: DocumentAccess, draft: Draft) -> Result:
+async def verify(access: SourceAccess, draft: Draft) -> Result:
     """What may be shown of `draft`, with the rights of the moment."""
     documents = await _still_readable(access, draft.documents) if draft.documents else []
     noted = [passage for document in draft.documents for passage in document.passages]
@@ -265,7 +265,7 @@ async def verify(access: DocumentAccess, draft: Draft) -> Result:
 
 
 async def _still_readable(
-    access: DocumentAccess, documents: Sequence[DocumentNotes]
+    access: SourceAccess, documents: Sequence[DocumentNotes]
 ) -> list[DocumentNotes]:
     """`documents`, those whose rights were lost being « unread », without their notes. At least
     one of them was read."""

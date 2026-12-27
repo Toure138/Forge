@@ -141,6 +141,10 @@ class GoogleGrants:
         self.oauth = oauth
         self.tokens = AccessTokens(oauth, clock, purpose=self._store.purpose)
 
+    async def current(self, principal: Principal) -> GrantConnection | None:
+        async with user_transaction(self._engine, principal) as db:
+            return await self._store.read_mine(db)
+
     @property
     def available(self) -> bool:
         return self._settings.drive_available()

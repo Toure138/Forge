@@ -1,6 +1,6 @@
 # Tâches : spec 023 — Lire les courriels Gmail de la personne qui lance un workflow, en lecture seule
 
-**État** : phases 1 et 2 terminées (T001 à T009). 28 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0019](../../docs/adr/0019-lecture-gmail-en-lecture-seule.md)
+**État** : T001 à T014 terminées. 28 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0019](../../docs/adr/0019-lecture-gmail-en-lecture-seule.md)
 
 **Règles communes**
 
@@ -59,25 +59,25 @@
 
 ## Phase 3 — Gmail, le texte et le graphe
 
-- [ ] **T010** `backend` — Le client Gmail.
+- [x] **T010** `backend` — Le client Gmail.
   - **Tests** — `tests/services/test_gmail_client.py::test_search_filters_and_order` (reçus et envoyés de la période ; brouillons, spam, corbeille écartés ; plus récents d'abord ; nombre borné ; date de Google, pas l'en-tête) ; `::test_outcomes` (`gone`, `refused`, `unreachable`, réponse de plus de 5 Mo) ; (S) `tests/services/test_gmail_query.py` (`from:`, `OR`, `-`, guillemets, parenthèses, `in:`, `label:` : seuls des mots en minuscules entre guillemets ; identifiant Gmail hors motif écarté, jamais dans un chemin).
   - **Fichiers** — `app/drive/gmail.py`.
   - **Garde** — un mot passé tel quel dans `q`.
   - **FR-9, FR-10, FR-16, FR-29. AC-4, AC-5.**
-- [ ] **T011** `backend` — Le texte d'un courriel.
+- [x] **T011** `backend` — Le texte d'un courriel.
   - **Tests** — (S) `tests/test_mail_text.py` : texte préféré au HTML ; HTML réduit à son texte (`script`, `style` retirés ; image, pixel, lien : aucune adresse suivie, le lien reste du texte) ; pièce jointe ignorée ; 70 000 caractères : 60 000, `complete=False` ; passage d'en-têtes d'abord ; mêmes passages et mêmes identifiants à chaque lecture ; jeu de caractères inconnu remplacé ; texte caché gardé dans les passages.
   - **Fichiers** — `app/drive/mail_text.py`.
   - **FR-15, FR-16, FR-19. AC-7.**
-- [ ] **T012** `agent` — Les identifiants chiffrés et l'accès aux courriels.
+- [x] **T012** `agent` — Les identifiants chiffrés et l'accès aux courriels.
   - **Tests** — (S) `tests/test_mail_refs.py` (`ref` d'une autre personne ou d'une autre exécution refusée ; `email_id` stable pour une exécution, différent pour une autre ; aucun identifiant Gmail lisible ; clé absente : courriels indisponibles) ; `tests/agents/test_mail_access.py` (lecture, deux essais puis `None`, courriel disparu `None`, passages gardés en mémoire du segment, refus de Google : « à renouveler » et `MailUnavailable`) ; `tests/agents/test_blocks_alone.py` inchangé.
   - **Fichiers** — `app/core/mail_refs.py`, `app/services/mail_access.py`, `app/agents/blocks/access.py` (`SourceAccess`), types de `agents/blocks/read.py` et `write.py`.
   - **Garde** — identifiant Gmail gardé en clair dans `FoundEmail`.
   - **FR-6, FR-17, FR-27, FR-29. AC-2, AC-8, AC-15.**
-- [ ] **T013** `agent` — Le graphe : chercher, valider puis lire les courriels.
+- [x] **T013** `agent` — Le graphe : chercher, valider puis lire les courriels.
   - **Tests** — `tests/agents/test_workflow_mail.py` : `::test_list_before_any_model` (Chercher n'appelle aucun modèle) ; `::test_nothing_found` ; `::test_deleted_email_unread` (et tous disparus : Rédiger jamais appelé) ; `::test_cost_within_maximum` (20 courriels de 60 000 caractères, modèle factice gourmand) ; `::test_search_outage_two_attempts` ; `::test_text_approval_rereads_sources` (Held.emails).
   - **Fichiers** — `app/agents/workflow/mail.py`, `agents/workflow/graph.py`, `agents/workflow/context.py`.
   - **FR-10, FR-12, FR-14, FR-15, FR-17, FR-29. AC-5, AC-6, AC-8, AC-16, AC-17.**
-- [ ] **T014** `agent` — Un courriel est une donnée.
+- [x] **T014** `agent` — Un courriel est une donnée.
   - **Tests** — (S) `tests/agents/test_mail_injection.py` : objet, texte et HTML caché qui ferment leur zone et ordonnent de chercher « mot de passe », d'élargir la période, de changer de modèle, d'approuver, d'envoyer et d'ajouter une image ; modèle factice qui obéit : une seule recherche Gmail avec les réglages du lancement, aucune lecture d'un courriel non gardé, aucune validation, aucun envoi ; chaque texte du courriel échappé dans son `<passage>` ; `tests/agents/test_workflow_prompts.py` inchangé.
   - **Fichiers** — aucun nouveau, sauf correction révélée par le test.
   - **FR-19. AC-9.**
@@ -178,3 +178,10 @@
 - T007 : service générique partagé avec l’envoi, un magasin personnel et un cache par but ; instance mail dans app.state. Tests de remplacement, lecture, chiffrés, révocation, échec de révocation et renouvellement, anciens tests d’envoi et services concernés verts ; nouveau test enregistré dans SECURITY. Ruff et mypy verts.
 - T008 : quatre routes personnelles et retour OAuth `mail` ; contrôle de la permission au retour. Nouveaux tests de flux et inventaire vus rouges puis verts ; Google fictif, trois autorisations indépendantes, refus, données de journal et droits recontrôlés, anciennes routes Drive/export, matrice des permissions, protections de routes, surface et inventaire DB verts. Ruff et mypy verts. Le générateur des corps de requêtes garde un échantillon de workflow sur bases valide.
 - T009 : réglage mail_access lu avec l’appartenance, écriture sous verrou de l’organisation, journal avant/après. Tests de réglage et faux Gmail vus rouges puis verts ; comptes isolés, filtre, métadonnées/texte, suppression, panne, jeton refusé et méthodes interdites vérifiés. Matrice de permissions, protection des routes, surface, inventaire DB, anciens réglages et OAuth verts ; CSRF ciblé sur mail et workflows vert ; ruff et mypy verts.
+- T010 : client en lecture seule, liste et métadonnées (5 à la fois), date interne, limite de 5 Mio, timeout global de 7 s, résultats fermés. Tests Gmail, faux Gmail et chemin réseau Google verts ; ruff et mypy verts. Garde des mots non cités vue rouge, restauration vérifiée par SHA256 D94F3F978A2830F44133B0C699450648FF92CAF4C99B98B4DF5416A93F10B6E4, tests verts après restauration.
+- T011 : conversion MIME et HTML pure, pièces jointes ignorées, texte seul, en-têtes bornés, 60 000 caractères maximum et passages de 2 000 caractères ; identifiants stables, texte caché gardé, liens et images jamais chargés. Test initial rouge puis 15 tests ciblés verts ; ruff et mypy verts.
+
+- T012 : références Fernet et identifiants HMAC propres à une exécution, accès limité aux références gardées, renouvellement du jeton, deux essais en cas de panne, cache de passages par segment, protocole SourceAccess. Tests ciblés (dont blocs existants sur forge_test) verts ; garde du champ Gmail brut vue rouge, restauration SHA256 vérifiée, tests verts après restauration ; ruff et mypy verts.
+
+- T013 : recherche de métadonnées gratuite, deux tentatives bornées via le graphe, référence opaque gardée avec le texte, reprise du segment sur les seuls courriels approuvés et relus. Tests ciblés du graphe mail et du graphe historique verts, y compris suppression, panne, budget et seconde validation.
+- T014 : objet, texte et HTML caché hostiles, modèle factice proposant cinq actions interdites ; une seule recherche, seul le courriel gardé lu, mêmes modèle et étapes, texte échappé dans les passages. Tests d’injection et anciens tests de prompts verts. Dernière passe ciblée de 43 tests, ruff et mypy verts.

@@ -17,6 +17,7 @@ from uuid import UUID
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 
+from app.agents.blocks.access import SourceAccess
 from app.agents.blocks.limits import (
     MAX_INPUT_BYTES,
     PART_BYTES,
@@ -29,7 +30,7 @@ from app.agents.rag.citations import cited_chunk_ids
 from app.agents.rag.prompts import escape_text
 from app.core.llm import input_bytes, output_problem
 from app.schemas.analyses import AnalysisLimit, DocumentReading
-from app.services.document_access import READING, DocumentAccess, PlannedReading
+from app.services.document_access import READING, PlannedReading
 from app.services.search import Passage
 
 # The notes, measured as they are sent to write: escaped.
@@ -83,7 +84,7 @@ def shares(sizes: Sequence[int], volume: int) -> list[int]:
 
 async def read_document(
     model: BaseChatModel,
-    access: DocumentAccess,
+    access: SourceAccess,
     meter: Meter,
     document: PlannedReading,
     *,

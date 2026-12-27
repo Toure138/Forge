@@ -62,6 +62,7 @@ from app.agents.workflow.context import (
     WorkflowContext,
 )
 from app.agents.workflow.cost import writing_reserve
+from app.agents.workflow.mail import FoundEmails
 from app.agents.workflow.steps import show_again
 from app.api.events import (
     AGENT_ERROR_MESSAGE,
@@ -75,6 +76,7 @@ from app.api.events import (
 from app.core.authz import OrgContext
 from app.core.errors import ApiError
 from app.core.llm import ModelEntry, ProviderErrorCategory
+from app.core.mail_refs import MailRefs
 from app.core.seal import SealKey, seal
 from app.db.context import RequestDb, organization_transaction
 from app.schemas.answer_blocks import AnswerBlock
@@ -84,6 +86,7 @@ from app.schemas.workflows import (
     ApproveStep,
     ReadStep,
     RunStep,
+    SearchStep,
     WorkflowApproval,
     WorkflowEndedReason,
     WorkflowError,
@@ -98,6 +101,7 @@ from app.schemas.workflows import (
 from app.services import person_runs, shown_sources, workflow_runs
 from app.services.answer_blocks import blocks_of
 from app.services.document_access import DocumentAccess, plugged_bases
+from app.services.mail_access import MailAccess
 from app.services.search import ListedDocument
 from app.services.spending import MICROS_PER_DOLLAR, PrepaidAccount, SpendingUnavailable
 from app.services.workflow_runs import EndedStatus, Run, Usage
@@ -144,8 +148,21 @@ def shown_steps(steps: Sequence[WorkflowStep]) -> list[RunStep]:
     return [RunStep(block=step.block, name=step.name) for step in steps]
 
 
-def access_of(state: State, ctx: OrgContext, run: Run) -> DocumentAccess:
+def access_of(
+    state: State, ctx: OrgContext, run: Run, held: Held | None = None
+) -> DocumentAccess | MailAccess:
     """What the person may read now of the bases of their run."""
+    if any(isinstance(step, SearchStep) and step.mode == "mail" for step in run.steps):
+        kept = held or run.held or NOTHING_HELD
+        return MailAccess(
+            ctx.principal,
+            run.id,
+            kept.emails,
+            state.mail,
+            state.gmail,
+            MailRefs.from_settings(state.settings),
+            state.clock,
+        )
     return DocumentAccess(
         state.engine,
         ctx.principal,
@@ -190,8 +207,12 @@ def _shown(state: State, run: Run, content: _Content) -> WorkflowRun:
 
 async def _read(state: State, ctx: OrgContext, run: Run, held: Held) -> _Content:
     access = access_of(state, ctx, run)
-    if isinstance(held.material, Found):
-        wanted = [document.document_id for document in held.material.documents]
+    if isinstance(held.material, (Found, FoundEmails)):
+        wanted = (
+            [email.email_id for email in held.material.emails]
+            if isinstance(held.material, FoundEmails)
+            else [document.document_id for document in held.material.documents]
+        )
         found = {d.document_id: d for d in (await access.list_documents(wanted)).documents}
         return _Content(documents=[found[i] for i in wanted if i in found])
     with suppress(AccessLost):
@@ -211,7 +232,7 @@ def _approval(state: State, run: Run, entry: ModelEntry, content: _Content) -> W
     assert isinstance(step, ApproveStep) and held is not None and run.deadline is not None
     documents, text = content.documents, content.text
     return WorkflowApproval(
-        kind="documents" if isinstance(held.material, Found) else "text",
+        kind="documents" if isinstance(held.material, (Found, FoundEmails)) else "text",
         message=step.message,
         deadline=run.deadline,
         documents=[
@@ -390,8 +411,8 @@ class _Stream:
             held=self.segment.held,
         )
 
-    def _access(self) -> DocumentAccess:
-        return access_of(self.segment.state, self.segment.ctx, self.segment.run)
+    def _access(self) -> DocumentAccess | MailAccess:
+        return access_of(self.segment.state, self.segment.ctx, self.segment.run, self.segment.held)
 
     # --- an approval ---
 

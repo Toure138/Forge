@@ -13,9 +13,11 @@ from uuid import UUID
 from app.agents.blocks.limits import Meter
 from app.agents.blocks.write import WrittenText
 from app.agents.rag.citations import VerifiedAnswer
+from app.agents.workflow.mail import FoundEmails
 from app.schemas.analyses import DocumentReading
 from app.schemas.workflows import AskStep, ReadStep, WorkflowLimit, WorkflowStep, WriteStep
 from app.services.document_access import DocumentAccess
+from app.services.mail_access import FoundEmail, MailAccess
 
 
 @dataclass(frozen=True)
@@ -52,10 +54,11 @@ class Held:
     was found then the last text written, and what the end will tell of the whole run. Never the
     notes of « Lire »: no approval follows it (FR-5)."""
 
-    material: Found | WrittenText = Found(())
+    material: Found | FoundEmails | WrittenText = Found(())
     readings: tuple[DocumentRead, ...] = ()
     limits: tuple[WorkflowLimit, ...] = ()
     truncated: bool = False  # a text, this one or one it takes up, was cut by its maximum
+    emails: tuple[FoundEmail, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -66,8 +69,8 @@ class WorkflowContext:
     launch; after an approval, the step that follows it, with what was held, less the documents
     removed."""
 
-    access: DocumentAccess
-    renew_access: Callable[[], DocumentAccess]
+    access: DocumentAccess | MailAccess
+    renew_access: Callable[[], DocumentAccess | MailAccess]
     meter: Meter
     steps: Sequence[WorkflowStep]
     answers: Sequence[str]

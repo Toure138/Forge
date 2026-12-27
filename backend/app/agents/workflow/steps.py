@@ -12,13 +12,14 @@ from langchain_core.messages import BaseMessage
 
 from app.agents.blocks import read as reading
 from app.agents.blocks import write as writing
+from app.agents.blocks.access import SourceAccess
 from app.agents.blocks.limits import Meter
 from app.agents.blocks.read import DocumentNotes
 from app.agents.blocks.write import PASSAGES_BYTES, Draft, WrittenText, read_again
 from app.agents.rag.citations import VerifiedAnswer, verify_citations
 from app.agents.workflow import prompts
 from app.agents.workflow.context import Found, FoundDocument, StepRequest
-from app.services.document_access import DocumentAccess, PlannedReading
+from app.services.document_access import PlannedReading
 from app.services.search import Passage
 
 # What a writing starts from: the notes of « Lire », what « Chercher » found, or a text.
@@ -27,7 +28,7 @@ Material = Sequence[DocumentNotes] | Found | WrittenText
 
 async def read_step(
     model: BaseChatModel,
-    access: DocumentAccess,
+    access: SourceAccess,
     meter: Meter,
     request: StepRequest,
     document: PlannedReading,
@@ -56,7 +57,7 @@ async def read_step(
 
 async def write_step(
     model: BaseChatModel,
-    access: DocumentAccess,
+    access: SourceAccess,
     meter: Meter,
     request: StepRequest,
     material: Material,
@@ -96,14 +97,14 @@ async def write_step(
     )
 
 
-async def show_again(access: DocumentAccess, text: WrittenText) -> VerifiedAnswer:
+async def show_again(access: SourceAccess, text: WrittenText) -> VerifiedAnswer:
     """A finished text, to show it with the rights of the moment. `AccessLost`: a single document
     that it relies on is out of reach, or in doubt, and nothing of it is shown (FR-28)."""
     sources = await read_again(access, text)
     return verify_citations(text.text, sources, {passage.chunk_id for passage in sources})
 
 
-async def passages_of(access: DocumentAccess, found: Found) -> list[DocumentNotes]:
+async def passages_of(access: SourceAccess, found: Found) -> list[DocumentNotes]:
     """The useful passages of each document found, the most relevant first, or the beginning of a
     recent one, with the rights of the moment: « unread » once out of reach."""
     useful = [chunk_id for document in found.documents for chunk_id in document.passages]

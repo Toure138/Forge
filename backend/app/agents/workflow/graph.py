@@ -28,7 +28,7 @@ a run stopped are not failures: they always end the run without any text (FR-28,
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
-from typing import Any, Final, Literal, TypedDict
+from typing import Any, Final, Literal, TypedDict, cast
 
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -45,14 +45,17 @@ from app.agents.workflow.context import (
     DocumentRead,
     Finished,
     Found,
+    FoundDocument,
     Held,
     Waiting,
     WorkflowContext,
     request_of,
 )
+from app.agents.workflow.mail import FoundEmails, find_mail
 from app.agents.workflow.search import find, topic
 from app.agents.workflow.steps import read_step, show_again, write_step
 from app.core.llm.catalog import Capability
+from app.drive.mail_text import MAILBOX
 from app.schemas.analyses import AnalysisLimit
 from app.schemas.workflows import (
     ApproveStep,
@@ -64,6 +67,7 @@ from app.schemas.workflows import (
     WriteStep,
 )
 from app.services.document_access import DocumentAccess, PlannedReading
+from app.services.mail_access import MailAccess, MailSearchFailed, MailUnavailable
 
 NAME: Final = "workflow"
 DESCRIPTION: Final = "Runs the steps of a workflow, one segment at a time."
@@ -80,7 +84,7 @@ _NAMED: Final[dict[AnalysisLimit, WorkflowLimit]] = {
 }
 
 # The run may not go on: these are not failures of a step.
-_OVER: Final = (AnalysisStopped, AccessLost, ModelNotPermitted)
+_OVER: Final = (AnalysisStopped, AccessLost, ModelNotPermitted, MailUnavailable)
 
 
 class WorkflowGraphInput(TypedDict):
@@ -106,7 +110,7 @@ def _next(state: WorkflowState) -> Literal["step", "__end__"]:
 
 
 async def _twice[Given](
-    context: WorkflowContext, attempt: Callable[[DocumentAccess], Awaitable[Given]]
+    context: WorkflowContext, attempt: Callable[[DocumentAccess | MailAccess], Awaitable[Given]]
 ) -> Given:
     """What the search service gives, for free. The second attempt has an access of its own."""
     try:
@@ -118,9 +122,24 @@ async def _twice[Given](
 
 
 async def _search(context: WorkflowContext, step: SearchStep) -> dict[str, Any]:
+    if step.mode == "mail":
+        try:
+            emails = await _twice(
+                context,
+                lambda access: find_mail(
+                    cast(MailAccess, access), context.meter, step, context.answers, now=context.now
+                ),
+            )
+        except MailSearchFailed:
+            raise MailUnavailable("mail_unreachable") from None
+        if not emails.emails:
+            return {"outcome": _finished(context, None, Held())}
+        return {"held": Held(emails, emails=emails.emails)}
     found = await _twice(
         context,
-        lambda access: find(access, context.meter, step, context.answers, now=context.now),
+        lambda access: find(
+            cast(DocumentAccess, access), context.meter, step, context.answers, now=context.now
+        ),
     )
     if not found.documents:
         return {"outcome": _finished(context, None, Held())}
@@ -134,8 +153,15 @@ async def _read(
     (FR-23). `NothingRead`: not one document, this step failed."""
     context = runtime.context
     access, meter = context.access, context.meter
-    assert isinstance(held.material, Found)  # a rule of FR-5
-    documents = held.material.documents
+    assert isinstance(held.material, (Found, FoundEmails))  # a rule of FR-5
+    documents = (
+        tuple(
+            FoundDocument(email.email_id, MAILBOX, email.characters, ())
+            for email in held.material.emails
+        )
+        if isinstance(held.material, FoundEmails)
+        else held.material.documents
+    )
     given = shares([document.characters for document in documents], meter.characters_left)
     too_long = any(share < d.characters for share, d in zip(given, documents, strict=True))
     near = None
@@ -144,7 +170,9 @@ async def _read(
         search = next(s for s in context.steps if isinstance(s, SearchStep))
         if search.mode == "topic":
             wanted = topic(search, context.answers)
-            near = await _twice(context, lambda again: ranking_vector(again, meter, wanted))
+            near = await _twice(
+                context, lambda again: ranking_vector(cast(DocumentAccess, again), meter, wanted)
+            )
 
     request = request_of(step, context.steps, context.answers)
     notes: list[DocumentNotes] = []
@@ -167,6 +195,8 @@ async def _read(
             held = _tell(runtime, _reached(held, found.limits))
             break
     if all(document.reading == "unread" for document in notes):
+        if isinstance(held.material, FoundEmails):
+            raise NothingRead
         ids = [document.document_id for document in documents]
         listing = await context.renew_access().list_documents(ids)
         raise NothingRead if listing.documents else AccessLost
@@ -185,7 +215,8 @@ async def _write(
     """The text, verified. How the documents were read is told by the first writing, which was given
     them; the next ones only know the text they take up, shown as it is if they fail."""
     request = request_of(step, context.steps, context.answers)
-    material = notes or held.material
+    assert not isinstance(held.material, FoundEmails) or notes
+    material = notes or cast(Found | WrittenText, held.material)
     try:
         draft = await write_step(model, context.access, context.meter, request, material)
         result = await verify(context.access, draft)
@@ -199,7 +230,11 @@ async def _write(
     if not isinstance(held.material, WrittenText):
         readings = tuple(DocumentRead(d.document_id, d.reading) for d in result.documents)
     held = Held(
-        to_keep(draft, result), readings, held.limits, truncated=held.truncated or result.truncated
+        to_keep(draft, result),
+        readings,
+        held.limits,
+        truncated=held.truncated or result.truncated,
+        emails=held.emails,
     )
     if index == len(context.steps) - 1 or result.answer.outcome != "answered":
         return {"outcome": _finished(context, result.answer, held)}
@@ -230,6 +265,7 @@ def _reached(held: Held, limits: Sequence[AnalysisLimit]) -> Held:
         held.readings,
         tuple(dict.fromkeys([*held.limits, *named])),
         held.truncated,
+        held.emails,
     )
 
 
@@ -280,8 +316,13 @@ def build(
                 _announce(runtime, WorkflowProgress(step_index=index, block=current.block))
                 return after | await _search(context, current)
             case ReadStep():
-                assert isinstance(held.material, Found)
-                _announce(runtime, _reading(index, 0, len(held.material.documents)))
+                assert isinstance(held.material, (Found, FoundEmails))
+                total = (
+                    len(held.material.emails)
+                    if isinstance(held.material, FoundEmails)
+                    else len(held.material.documents)
+                )
+                _announce(runtime, _reading(index, 0, total))
                 return after | await _read(model, runtime, index, current, held)
             case WriteStep():
                 _announce(runtime, WorkflowProgress(step_index=index, block=current.block))
