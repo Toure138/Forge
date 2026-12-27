@@ -71,6 +71,9 @@ async def expire_one(
             output_tokens=row.output_tokens,
             cost_micros=row.spent_micros,
             reason=row.ended_reason,
+            source=row.source,
+            emails_found=row.emails_found,
+            emails_kept=row.emails_kept,
         )
         outcome, details = run_entry(ended, catalog)
         organization_id: UUID = row.organization_id

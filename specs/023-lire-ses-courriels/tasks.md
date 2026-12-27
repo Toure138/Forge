@@ -1,6 +1,6 @@
 # Tâches : spec 023 — Lire les courriels Gmail de la personne qui lance un workflow, en lecture seule
 
-**État** : T001 à T018 terminées. 28 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0019](../../docs/adr/0019-lecture-gmail-en-lecture-seule.md)
+**État** : T001 à T021 terminées. 28 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0019](../../docs/adr/0019-lecture-gmail-en-lecture-seule.md)
 
 **Règles communes**
 
@@ -108,15 +108,15 @@
 
 ## Phase 5 — Sécurité
 
-- [ ] **T019** `backend` — Droits et isolation.
+- [x] **T019** `backend` — Droits et isolation.
   - **Tests** — (S) `tests/api/test_mail_rights.py` : `::test_shared_workflow_uses_launcher_authorization` (le faux Gmail n'a reçu que des jetons de Carole) ; `::test_others_see_nothing` (Alice, Gina : exécution, liste, source et `email-sources` en 404 ; rien du lancement de Carole dans les vues d'Alice) ; `::test_authorization_invisible_and_unusable` (vues d'organisation et journaux d'Alice et de Gina ; lecture sans filtre au nom d'une autre personne) ; `::test_guest_cannot_authorize` (Dave : 403, `mail_connect_denied`, aucune demande à Google) ; chaque rôle suit sa permission.
   - **Garde** — jeton du propriétaire du workflow utilisé au lieu de celui de la personne qui lance.
   - **FR-6, FR-20, FR-21, FR-25. AC-3, AC-10, AC-11.**
-- [ ] **T020** `backend` — Ce que reçoit Google.
+- [x] **T020** `backend` — Ce que reçoit Google.
   - **Tests** — (S) `tests/api/test_mail_google_calls.py` : pour toutes les exécutions des tests, seulement `messages.list` et `messages.get` (`metadata`, `full`) ; jamais une pièce jointe, une modification, un envoi, un brouillon, un fil ; aucune connexion hors des hôtes de Google ; une seule recherche par exécution, avec les réglages du lancement ; état « non lu » inchangé dans le faux Gmail.
   - **Garde** — pièce jointe demandée par `message`.
   - **FR-16, FR-19. AC-7, AC-9.**
-- [ ] **T021** `backend` — Les journaux.
+- [x] **T021** `backend` — Les journaux.
   - **Tests** — (S) `tests/api/test_mail_logs.py` : objets, expéditeurs, adresses, textes et mots cherchés reconnaissables, identifiants Gmail, `ref`, jetons : absents des journaux (DEBUG compris), des erreurs et de toutes les tables, pour chaque issue (terminée, refusée, arrêtée, expirée, en échec) ; entrée `workflow.run` avec `source` et les cinq nombres ; seuls des identifiants chiffrés pendant l'attente, effacés à la fin ; Acme invisible depuis Globex ; `tests/services/test_person_runs.py` et `tests/api/test_workflow_expiry.py` (nombres portés par les fins de la base).
   - **Fichiers** — `app/services/person_runs.py` (`EndedRun`, `run_entry`), `app/services/workflow_runs.py`, `app/ingestion/workflow_expiry.py`, `app/api/workflow_streams.py`.
   - **Garde** — objet ajouté aux détails de l'entrée.
@@ -193,3 +193,8 @@
 - T017 : résultat mail scellé, références de citations opaques seules conservées, métadonnées et passages relus, route email-sources isolée. 25 tests ciblés verts (sources, validations, anciens runs et inventaire API), ruff et mypy verts.
 
 - T018 : envoi mail autorisé seulement au niveau standard et avec un jeton de lecture disponible, aucun accès au contenu Gmail pendant l’envoi, section Sources tirée du résultat scellé ; même refus à la confirmation et au contrôle. 10 tests ciblés d’export verts, dont ceux historiques ; ruff, mypy, oxlint, typecheck et 75 tests frontend ciblés verts.
+
+- T019 : isolation du lanceur (partage, comptes distincts, sources et listes des tiers en 404, RLS sans filtre, autorisation inaccessible aux administrateurs et invité refusé). Garde avec compte propriétaire substitué vue rouge sur l’objet OWNER ; restauration SHA256 et tests verts.
+- T020 : seules les opérations GET list/metadata/full du faux Gmail, recherche unique bornée par les paramètres de lancement, boîte inchangée. Demande de pièce jointe volontaire vue rouge, restauration SHA256 et tests verts. 20 tests ciblés de droits et Gmail verts.
+
+- T021 : source et compteurs dans les journaux de fin ; tests des cinq issues et expiration par le worker verts après correction du contexte repris et de la boucle asyncio Windows. Garde d’un objet dans le journal vue rouge, restauration SHA256 et test vert ensuite. Ruff et mypy verts.

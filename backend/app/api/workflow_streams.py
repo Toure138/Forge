@@ -534,7 +534,9 @@ class _Stream:
                 )
                 if written != status:  # stopped, by its person or not, during the last step
                     raise AnalysisStopped
-                await self._close(db, status, failed_step=outcome.failed_step)
+                await self._close(
+                    db, status, failed_step=outcome.failed_step, readings=outcome.readings
+                )
             self._ended = True
         final = WorkflowFinal(
             text="" if answer is None else answer.answer,
@@ -638,6 +640,7 @@ class _Stream:
         *,
         reason: WorkflowEndedReason | None = None,
         failed_step: int | None = None,
+        readings: Sequence[DocumentRead] | None = None,
     ) -> None:
         """The entry of the run, then the rest of what was set aside is given back: the last steps
         of the transaction that ends it. If the rest cannot be, the end is written all the same, a
@@ -645,7 +648,12 @@ class _Stream:
 
         async def journal() -> None:
             ended = workflow_runs.ended_run(
-                self.segment.run, status, self._usage(), reason=reason, failed_step=failed_step
+                self.segment.run,
+                status,
+                self._usage(),
+                reason=reason,
+                failed_step=failed_step,
+                readings=readings,
             )
             catalog = self.segment.state.catalog
             await person_runs.journal_run(db, ended, catalog=catalog, now=self._now())

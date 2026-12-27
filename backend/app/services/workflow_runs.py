@@ -35,7 +35,7 @@ from sqlalchemy import Row, and_, insert, or_, select, text, update
 
 from app.agents.blocks.limits import Limits
 from app.agents.blocks.write import AccessLost, WrittenText
-from app.agents.workflow.context import Found, Held
+from app.agents.workflow.context import DocumentRead, Found, Held
 from app.agents.workflow.cost import check_answers, documents_at_most, maximum_micros
 from app.agents.workflow.mail import FoundEmails
 from app.core.authz import (
@@ -212,6 +212,8 @@ class Run:
     created_at: datetime
     source: Literal["bases", "mail"] = "bases"
     email_citations: tuple[MailCitation, ...] = ()
+    emails_found: int | None = None
+    emails_kept: int | None = None
 
     @property
     def taken_back(self) -> bool:
@@ -275,6 +277,8 @@ async def look(db: RequestDb, run_id: UUID) -> Run | None:
         deadline=row.deadline,
         created_at=row.created_at,
         source=row.source,
+        emails_found=row.emails_found,
+        emails_kept=row.emails_kept,
         email_citations=_MAIL_CITATIONS.validate_python(row.citations)
         if row.source == "mail"
         else (),
@@ -450,8 +454,21 @@ def ended_run(
     *,
     reason: WorkflowEndedReason | None = None,
     failed_step: int | None = None,
+    readings: Sequence[DocumentRead] | None = None,
 ) -> EndedRun:
     """What the journal keeps of `run`."""
+    if readings is None and run.held is not None and run.held.readings:
+        readings = run.held.readings
+    emails_read: int | None = None
+    emails_partial: int | None = None
+    emails_unread: int | None = None
+    if readings is not None:
+        emails_read = sum(d.reading == "full" for d in readings)
+        emails_partial = sum(d.reading == "partial" for d in readings)
+        emails_unread = sum(d.reading == "unread" for d in readings)
+    elif run.source == "mail" and usage.model_calls == 0:
+        emails_read = emails_partial = 0
+        emails_unread = run.emails_kept or 0
     return EndedRun(
         run_id=run.id,
         workflow_id=run.workflow_id,
@@ -467,6 +484,12 @@ def ended_run(
         cost_micros=usage.spent_micros,
         reason=reason,
         failed_step=failed_step,
+        source=run.source,
+        emails_found=run.emails_found,
+        emails_kept=run.emails_kept,
+        emails_read=emails_read,
+        emails_partial=emails_partial,
+        emails_unread=emails_unread,
     )
 
 
@@ -661,7 +684,12 @@ async def approve(
         db, run.reservation_id, 0, now=now, lifetime=spending.LAUNCH_LIFETIME
     )
     await db.connection.execute(mine.values(reservation_id=rest.reservation_id))
-    going_on = replace(run, approvals=run.approvals + 1, reservation_id=rest.reservation_id)
+    going_on = replace(
+        run,
+        approvals=run.approvals + 1,
+        reservation_id=rest.reservation_id,
+        emails_kept=len(held.emails) if isinstance(held.material, FoundEmails) else run.emails_kept,
+    )
     return Approved(going_on, held, rest)
 
 
@@ -769,6 +797,9 @@ def _ended_wait(row: Row[Any], user_id: UUID, reason: WorkflowEndedReason) -> En
         input_tokens=row.input_tokens,
         output_tokens=row.output_tokens,
         cost_micros=row.spent_micros,
+        source=row.source,
+        emails_found=row.emails_found,
+        emails_kept=row.emails_kept,
         reason=reason,
     )
 

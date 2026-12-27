@@ -142,7 +142,17 @@ class Story:
 
 
 RUN = {
-    *("outcome", "target_id", "user_id", "run_id", "model_id", "provider", "blocks", "result"),
+    *(
+        "outcome",
+        "target_id",
+        "user_id",
+        "run_id",
+        "model_id",
+        "provider",
+        "blocks",
+        "result",
+        "source",
+    ),
     *("limits", "approvals", "model_calls", "input_tokens", "output_tokens", "cost_micros"),
 }
 

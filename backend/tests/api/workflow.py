@@ -155,6 +155,7 @@ def entry(
         "provider": "google_genai",
         "blocks": ",".join(step["block"] for step in steps["steps"]),
         "result": result,
+        "source": "bases",
         "limits": "",
         "approvals": 0,
         **details,

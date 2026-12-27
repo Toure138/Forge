@@ -26,6 +26,7 @@ def waiting(world, google):
                 f"sender-{i}@example.test",
                 f"contrat Acme {i}",
                 "contrat Acme : trois mois",
+                labels=("INBOX", "UNREAD"),
             ),
         )
     response = launch(carole, workflow, preview(carole, workflow, GEMINI))

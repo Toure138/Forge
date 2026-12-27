@@ -138,6 +138,12 @@ class EndedRun:
     cost_micros: int
     reason: WorkflowEndedReason | None = None
     failed_step: int | None = None  # its position, from 0
+    source: Literal["bases", "mail"] = "bases"
+    emails_found: int | None = None
+    emails_kept: int | None = None
+    emails_read: int | None = None
+    emails_partial: int | None = None
+    emails_unread: int | None = None
 
 
 def run_entry(run: EndedRun, catalog: Catalog) -> tuple[AuditOutcome, dict[str, AuditDetailValue]]:
@@ -149,6 +155,7 @@ def run_entry(run: EndedRun, catalog: Catalog) -> tuple[AuditOutcome, dict[str, 
         "provider": catalog.require(run.model_id).provider,
         "blocks": ",".join(run.blocks),
         "result": run.status,
+        "source": run.source,
         "limits": ",".join(run.limits),
         "approvals": run.approvals,
         "model_calls": run.model_calls,
@@ -156,6 +163,14 @@ def run_entry(run: EndedRun, catalog: Catalog) -> tuple[AuditOutcome, dict[str, 
         "output_tokens": run.output_tokens,
         "cost_micros": run.cost_micros,
     }
+    if run.source == "mail":
+        details.update(
+            emails_found=run.emails_found or 0,
+            emails_kept=run.emails_kept or 0,
+            emails_read=run.emails_read if run.emails_kept is not None else 0,
+            emails_partial=run.emails_partial if run.emails_kept is not None else 0,
+            emails_unread=run.emails_unread if run.emails_kept is not None else 0,
+        )
     if run.reason is not None:
         details["reason"] = run.reason
     if run.failed_step is not None:
@@ -252,6 +267,9 @@ async def workflow_at_work(db: RequestDb, *, catalog: Catalog, now: datetime) ->
         r.c.reservation_id,
         r.c.lease_expires_at,
         r.c.ended_reason,
+        r.c.source,
+        r.c.emails_found,
+        r.c.emails_kept,
     ).where(mine, or_(r.c.status == "running", unlogged))
     for other in (await db.connection.execute(statement)).all():
         if other.lease_expires_at is not None and other.lease_expires_at > now:
@@ -284,6 +302,9 @@ async def workflow_at_work(db: RequestDb, *, catalog: Catalog, now: datetime) ->
             output_tokens=other.output_tokens,
             cost_micros=other.spent_micros + (reserved or 0),
             reason=other.ended_reason,
+            source=other.source,
+            emails_found=other.emails_found,
+            emails_kept=other.emails_kept,
         )
         await journal_run(db, ended, catalog=catalog, now=now)
     return at_work

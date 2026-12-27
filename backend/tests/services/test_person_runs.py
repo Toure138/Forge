@@ -129,6 +129,7 @@ def lost(run: workflow_runs.Run, **more: Any) -> dict[str, Any]:
         "provider": "google_genai",
         "blocks": "ask,search,approve,read,write",
         "result": "interrupted",
+        "source": "bases",
         "limits": "",
         "approvals": 0,
         "model_calls": None,
