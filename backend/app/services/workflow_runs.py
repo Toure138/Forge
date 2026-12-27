@@ -48,6 +48,7 @@ from app.core.errors import ApiError
 from app.core.llm import Catalog, ModelEntry
 from app.db import tables
 from app.db.context import RequestDb
+from app.schemas.mail import MailLaunch
 from app.schemas.search import Citation
 from app.schemas.workflows import (
     MAX_SHORT_ANSWER_LENGTH,
@@ -61,6 +62,7 @@ from app.schemas.workflows import (
 )
 from app.services import person_runs, spending, workflow_access
 from app.services.conversations import citation_reference
+from app.services.mail_access import MailCitation, MailUnavailable
 from app.services.person_runs import EndedRun
 from app.services.spending import Rest, SpendingUnavailable
 from app.services.workflow_access import Access
@@ -78,6 +80,7 @@ STEPS: Final[TypeAdapter[tuple[WorkflowStep, ...]]] = TypeAdapter(tuple[Workflow
 # A wait, and one hour more than its deadline: whoever ends it may be late.
 _WAIT_LIFETIME: Final = person_runs.APPROVAL_LIFETIME + timedelta(hours=1)
 _HELD: Final = TypeAdapter(Held)
+_MAIL_CITATIONS: Final = TypeAdapter(tuple[MailCitation, ...])
 
 _runs = tables.workflow_runs
 
@@ -93,6 +96,7 @@ class Offer:
     entry: ModelEntry
     max_documents: int
     max_cost_micros: int
+    mail: MailLaunch | None = None
 
     @property
     def reads_without_approval(self) -> bool:
@@ -105,7 +109,7 @@ class Offer:
         """Of all that is agreed to; nothing about the bases out of reach. The `revision` stands
         for the steps: whoever received the workflow could otherwise check a guess about an
         instruction that they are not shown (spec 020, plan P6)."""
-        agreed = {
+        agreed: dict[str, Any] = {
             "revision": str(self.revision),
             "knowledge_bases": sorted(
                 [str(base.knowledge_base_id), base.level] for base in self.knowledge_bases
@@ -113,6 +117,8 @@ class Offer:
             "model_id": self.entry.id,
             "max_cost_micros": self.max_cost_micros,
         }
+        if self.mail is not None:
+            agreed["mail_level"] = self.mail.level
         return hashlib.sha256(json.dumps(agreed, sort_keys=True).encode()).hexdigest()
 
 
@@ -122,6 +128,8 @@ def offer(
     readable: Sequence[KbContext],
     entry: ModelEntry,
     limits: Limits,
+    *,
+    mail: MailLaunch | None = None,
 ) -> Offer:
     """`readable`: at least one base. `limits`: those of the operator."""
     return Offer(
@@ -131,6 +139,7 @@ def offer(
         entry,
         documents_at_most(steps, limits),
         maximum_micros(entry, steps, limits),
+        mail,
     )
 
 
@@ -163,6 +172,7 @@ class NewRun:
     answers: Sequence[str]
     knowledge_base_ids: Sequence[UUID]
     max_cost_micros: int
+    source: Literal["bases", "mail"] = "bases"
 
 
 @dataclass(frozen=True)
@@ -200,6 +210,8 @@ class Run:
     lease_expires_at: datetime | None
     deadline: datetime | None
     created_at: datetime
+    source: Literal["bases", "mail"] = "bases"
+    email_citations: tuple[MailCitation, ...] = ()
 
     @property
     def taken_back(self) -> bool:
@@ -262,6 +274,10 @@ async def look(db: RequestDb, run_id: UUID) -> Run | None:
         lease_expires_at=row.lease_expires_at,
         deadline=row.deadline,
         created_at=row.created_at,
+        source=row.source,
+        email_citations=_MAIL_CITATIONS.validate_python(row.citations)
+        if row.source == "mail"
+        else (),
     )
 
 
@@ -307,6 +323,7 @@ async def create(db: RequestDb, new: NewRun, *, catalog: Catalog, now: datetime)
             steps=[step.model_dump(mode="json") for step in new.steps],
             blocks=[step.block for step in new.steps],
             knowledge_base_ids=list(new.knowledge_base_ids),
+            source=new.source,
             max_cost_micros=new.max_cost_micros,
             status="running",
             step_index=0,
@@ -380,6 +397,7 @@ async def end(
     reason: WorkflowEndedReason | None = None,
     usage: Usage | None = None,
     citations: Sequence[Citation] = (),
+    mail_citations: Sequence[MailCitation] = (),
 ) -> EndedStatus | None:
     """End the person's run, at work or waiting; its answers and the text that waited are erased.
     `usage`: what it did, told by its stream; `citations`: those of the result shown, kept as
@@ -399,7 +417,9 @@ async def end(
     ended = await db.connection.execute(
         mine.where(_runs.c.status.in_(_ACTIVE)).values(
             **done,
-            citations=[citation_reference(citation) for citation in citations],
+            citations=_MAIL_CITATIONS.dump_python(tuple(mail_citations), mode="json")
+            if mail_citations
+            else [citation_reference(citation) for citation in citations],
             status=status,
             ended_reason=reason,
             answers=None,
@@ -480,6 +500,11 @@ async def wait(
             **_columns(usage),
             status="waiting",
             pending=_HELD.dump_python(held, mode="json"),
+            **(
+                {"emails_found": len(held.material.emails)}
+                if isinstance(held.material, FoundEmails)
+                else {}
+            ),
             deadline=now + person_runs.APPROVAL_LIFETIME,
             lease_expires_at=None,
             worked_seconds=run.worked_seconds + math.ceil(worked.total_seconds()),
@@ -619,6 +644,7 @@ async def approve(
             status="running",
             step_index=run.usage.step_index + 1,
             approvals=run.approvals + 1,
+            **({"emails_kept": len(held.emails)} if isinstance(held.material, FoundEmails) else {}),
             pending=None,
             deadline=None,
             lease_expires_at=now + person_runs.LEASE,
@@ -670,6 +696,8 @@ async def _lost(
             return None
     except AccessLost:
         return "access_lost", "Some of the information of this run is no longer available."
+    except MailUnavailable as unavailable:
+        return unavailable.reason, "Mail access is no longer available."
     return "model_not_allowed", "The model may no longer be used for these knowledge bases."
 
 

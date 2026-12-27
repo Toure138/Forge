@@ -66,6 +66,7 @@ SECURITY: Final = (
     "test_mail_refs.py",
     "agents/test_mail_access.py",
     "agents/test_mail_injection.py",
+    "api/test_result_export_mail.py",
     "services/test_model_gateway.py",
     "services/test_person_runs.py",
     "services/test_spending.py",

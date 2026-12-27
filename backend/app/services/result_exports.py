@@ -67,7 +67,14 @@ from app.schemas.result_exports import (
     ResultExportRequest,
 )
 from app.schemas.workflows import WorkflowFinal
-from app.services import audit, drive_export_connections, knowledge_bases, workflow_runs
+from app.services import (
+    audit,
+    drive_export_connections,
+    knowledge_bases,
+    mail_connections,
+    organizations,
+    workflow_runs,
+)
 from app.services.document_access import DocumentAccess
 from app.services.drive_connections import DriveConnections
 from app.services.drive_export_connections import DriveExportConnections, ExportConnection
@@ -79,6 +86,7 @@ from app.services.export_content import (
     document_of,
     spreadsheet_of,
 )
+from app.services.mail_connections import MailConnections
 from app.services.workflow_runs import Run
 
 ACTION: Final = "workflow_run.result_exported"
@@ -145,6 +153,7 @@ class Services:
     drive: DriveConnections | None
     exports: DriveExportConnections
     google: GoogleExport
+    mail: MailConnections | None = None
 
     @classmethod
     def of(cls, state: State) -> "Services":
@@ -156,6 +165,7 @@ class Services:
             drive=state.drive,
             exports=state.drive_export,
             google=state.google_export,
+            mail=state.mail,
         )
 
 
@@ -229,17 +239,46 @@ async def _confidential(db: RequestDb, run: Run) -> bool:
 async def _block(db: RequestDb, run: Run) -> ResultExportBlock | None:
     if db.organization_id is None or not await _enabled(db, db.organization_id):
         return "result_export_disabled"
-    if await _confidential(db, run):
+    if run.source == "mail":
+        if await organizations.mail_access_now(db) != "standard":
+            return "result_access_lost"
+        if mail_connections.status_of(await mail_connections.read_mine(db)) != "active":
+            return "result_access_lost"
+    elif await _confidential(db, run):
         return "result_confidential"
     return None
 
 
-async def check_export(db: RequestDb, run_id: UUID) -> ResultExportCheck:
+async def _mail_authorized(ctx: OrgContext, services: Services) -> bool:
+    mail = services.mail
+    if mail is None or not mail.available:
+        return False
+    connection = await mail.current(ctx.principal)
+    if connection is None or connection.status != "connected":
+        return False
+    try:
+        refresh_token = await mail.refresh_token(ctx.principal, connection)
+        await mail.tokens.get(ctx.principal.user_id, connection.connection_id, refresh_token)
+    except ReconnectRequired:
+        await mail.to_be_renewed(ctx.principal, connection)
+        return False
+    except (ConnectionGone, DriveError):
+        return False
+    return True
+
+
+async def check_export(
+    db: RequestDb, run_id: UUID, ctx: OrgContext, services: Services
+) -> ResultExportCheck:
     """Before the confirmation (no call to Google): may this result be sent, and is my
     authorization to send given."""
     run = await finished_run(db, run_id)
     reason = await _block(db, run)
     connection = await drive_export_connections.read_mine(db)
+    if run.source == "mail" and reason is None:
+        await db.release()
+        if not await _mail_authorized(ctx, services):
+            reason = "result_access_lost"
     return ResultExportCheck(
         allowed=reason is None,
         reason=reason,
@@ -264,7 +303,10 @@ def _sealed(final: WorkflowFinal, settings: Settings, ctx: OrgContext, run: Run)
 def _sources_count(body: ResultExportRequest) -> int:
     if body.kind != "document" or not body.with_sources:
         return 0
-    return len({cited.n for cited in body.result.citations})
+    return len(
+        {cited.n for cited in body.result.citations}
+        | {email.n for email in body.result.email_sources}
+    )
 
 
 async def send(
@@ -307,14 +349,27 @@ async def send(
             await deny("result_too_large")
         if not sheets:
             await deny("result_has_no_table")
-    if await _confidential(db, run):  # 6
-        await deny("result_confidential")
-    readable = await knowledge_bases.readable_now(db, ctx, run.knowledge_base_ids)  # 7
-    if len(readable) != len(set(run.knowledge_base_ids)):
-        await deny("result_access_lost")
-    await db.release()  # Google may be asked about the cited documents
+    if run.source == "mail":
+        block = await _block(db, run)
+        if block is not None:
+            await deny(block)
+    else:
+        if await _confidential(db, run):  # 6
+            await deny("result_confidential")
+        readable = await knowledge_bases.readable_now(db, ctx, run.knowledge_base_ids)  # 7
+        if len(readable) != len(set(run.knowledge_base_ids)):
+            await deny("result_access_lost")
+    await db.release()  # Google may be asked about the cited documents or the mail grant
 
-    titles = await _cited_titles(ctx, run, final, services)
+    if run.source == "mail":
+        if not await _mail_authorized(ctx, services):
+            await _deny_apart(services, ctx, journal, "result_access_lost", now)
+        titles: dict[int, str] | None = {
+            email.n: f"{email.subject} — {email.sender}, {email.date.isoformat()}"
+            for email in final.email_sources
+        }
+    else:
+        titles = await _cited_titles(ctx, run, final, services)
     if titles is None:
         await _deny_apart(services, ctx, journal, "result_access_lost", now)
     html = ""

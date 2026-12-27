@@ -58,6 +58,7 @@ from app.schemas.invitations import UserRef
 from app.schemas.workflows import (
     AskStep,
     RunStep,
+    SearchStep,
     WaitingRun,
     WorkflowAdminItem,
     WorkflowDetail,
@@ -337,6 +338,13 @@ class Launchable:
     default_model_id: str | None
     steps: tuple[WorkflowStep, ...]
     knowledge_base_ids: list[UUID]
+
+    @property
+    def mail_search(self) -> SearchStep | None:
+        return next(
+            (step for step in self.steps if isinstance(step, SearchStep) and step.mode == "mail"),
+            None,
+        )
 
 
 async def to_launch(

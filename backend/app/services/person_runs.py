@@ -55,7 +55,12 @@ RUN_OUTCOMES: Final[dict[WorkflowRunStatus, AuditOutcome]] = {
     "failed": "error",
     "interrupted": "error",
 }
-_RIGHTS_LOST: Final[tuple[WorkflowEndedReason, ...]] = ("access_lost", "model_not_allowed")
+_RIGHTS_LOST: Final[tuple[WorkflowEndedReason, ...]] = (
+    "access_lost",
+    "model_not_allowed",
+    "mail_disabled",
+    "mail_not_authorized",
+)
 
 
 def run_in_progress() -> ApiError:

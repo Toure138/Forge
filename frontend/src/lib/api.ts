@@ -636,7 +636,7 @@ export interface ResultExportDone {
 /** Before the confirmation, without calling Google: may this result be sent, and why not. */
 export interface ResultExportCheck {
   allowed: boolean
-  reason: 'result_confidential' | 'result_export_disabled' | null
+  reason: 'result_confidential' | 'result_export_disabled' | 'result_access_lost' | null
   /** My authorization to send is already given. */
   authorized: boolean
 }

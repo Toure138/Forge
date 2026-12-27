@@ -79,14 +79,15 @@ from app.core.llm import ModelEntry, ProviderErrorCategory
 from app.core.mail_refs import MailRefs
 from app.core.seal import SealKey, seal
 from app.db.context import RequestDb, organization_transaction
+from app.drive.mail_text import MAX_MAIL_CHARACTERS
 from app.schemas.answer_blocks import AnswerBlock
+from app.schemas.mail import ApprovalEmail, EmailSource
 from app.schemas.search import CitedSource
 from app.schemas.workflows import (
     ApprovalDocument,
     ApproveStep,
     ReadStep,
     RunStep,
-    SearchStep,
     WorkflowApproval,
     WorkflowEndedReason,
     WorkflowError,
@@ -101,7 +102,13 @@ from app.schemas.workflows import (
 from app.services import person_runs, shown_sources, workflow_runs
 from app.services.answer_blocks import blocks_of
 from app.services.document_access import DocumentAccess, plugged_bases
-from app.services.mail_access import MailAccess
+from app.services.mail_access import (
+    FoundEmail,
+    MailAccess,
+    MailCitation,
+    MailUnavailable,
+    mail_level_now,
+)
 from app.services.search import ListedDocument
 from app.services.spending import MICROS_PER_DOLLAR, PrepaidAccount, SpendingUnavailable
 from app.services.workflow_runs import EndedStatus, Run, Usage
@@ -114,6 +121,9 @@ MESSAGES: Final[dict[WorkflowErrorCode, str]] = {
     "access_lost": "Some of the information of this run is no longer available.",
     "model_not_allowed": "The model may no longer be used for these knowledge bases.",
     "run_stopped": "The run was stopped.",
+    "mail_disabled": "Mail access is disabled.",
+    "mail_not_authorized": "Mail authorization is required.",
+    "mail_unreachable": "Mail is temporarily unavailable.",
 }
 NOTHING_HELD: Final = Held()
 # The limits a result can name; that of the searches cannot be reached by a workflow.
@@ -152,12 +162,13 @@ def access_of(
     state: State, ctx: OrgContext, run: Run, held: Held | None = None
 ) -> DocumentAccess | MailAccess:
     """What the person may read now of the bases of their run."""
-    if any(isinstance(step, SearchStep) and step.mode == "mail" for step in run.steps):
+    if run.source == "mail":
         kept = held or run.held or NOTHING_HELD
+        emails = kept.emails or tuple(FoundEmail(c.email_id, c.ref) for c in run.email_citations)
         return MailAccess(
             ctx.principal,
             run.id,
-            kept.emails,
+            emails,
             state.mail,
             state.gmail,
             MailRefs.from_settings(state.settings),
@@ -180,6 +191,7 @@ class _Content:
     """What the person of a run that waits is asked to approve, as far as they can read it now."""
 
     documents: Sequence[ListedDocument] = ()
+    emails: Sequence[ApprovalEmail] = ()
     text: VerifiedAnswer | None = None
     sources: Sequence[CitedSource] = ()  # of the text
     blocks: Sequence[AnswerBlock] = ()  # of the text
@@ -187,7 +199,15 @@ class _Content:
 
 async def shown_run(state: State, ctx: OrgContext, run: Run) -> WorkflowRun:
     """`run`, for its person. No connection is held: Google may be asked."""
-    content = _Content() if run.held is None else await _read(state, ctx, run, run.held)
+    content = _Content()
+    if run.held is not None:
+        with suppress(AccessLost, MailUnavailable):
+            if run.source == "mail":
+                async with organization_transaction(
+                    state.engine, ctx.principal, ctx.organization_id
+                ) as db:
+                    await mail_level_now(db, ctx)
+            content = await _read(state, ctx, run, run.held)
     return _shown(state, run, content)
 
 
@@ -207,17 +227,22 @@ def _shown(state: State, run: Run, content: _Content) -> WorkflowRun:
 
 async def _read(state: State, ctx: OrgContext, run: Run, held: Held) -> _Content:
     access = access_of(state, ctx, run)
-    if isinstance(held.material, (Found, FoundEmails)):
-        wanted = (
-            [email.email_id for email in held.material.emails]
-            if isinstance(held.material, FoundEmails)
-            else [document.document_id for document in held.material.documents]
+    if isinstance(held.material, FoundEmails):
+        assert isinstance(access, MailAccess)
+        return _Content(
+            emails=await access.approval_emails([email.email_id for email in held.material.emails])
         )
+    if isinstance(held.material, Found):
+        wanted = [document.document_id for document in held.material.documents]
         found = {d.document_id: d for d in (await access.list_documents(wanted)).documents}
         return _Content(documents=[found[i] for i in wanted if i in found])
     with suppress(AccessLost):
         text = await show_again(access, held.material)
-        sources = await shown_sources.shown_apart(state.engine, ctx, text.citations)
+        sources = (
+            []
+            if run.source == "mail"
+            else await shown_sources.shown_apart(state.engine, ctx, text.citations)
+        )
         return _Content(text=text, sources=sources, blocks=_blocks(text, held.truncated))
     return _Content()
 
@@ -232,7 +257,11 @@ def _approval(state: State, run: Run, entry: ModelEntry, content: _Content) -> W
     assert isinstance(step, ApproveStep) and held is not None and run.deadline is not None
     documents, text = content.documents, content.text
     return WorkflowApproval(
-        kind="documents" if isinstance(held.material, (Found, FoundEmails)) else "text",
+        kind="emails"
+        if isinstance(held.material, FoundEmails)
+        else "documents"
+        if isinstance(held.material, Found)
+        else "text",
         message=step.message,
         deadline=run.deadline,
         documents=[
@@ -243,12 +272,18 @@ def _approval(state: State, run: Run, entry: ModelEntry, content: _Content) -> W
             )
             for d in documents
         ],
+        emails=list(content.emails),
         text=None if text is None else text.answer,
         citations=list(content.sources),
         blocks=list(content.blocks),
         spent_usd=run.usage.spent_micros / MICROS_PER_DOLLAR,
         reserved_usd=max(0, run.max_cost_micros - run.usage.spent_micros) / MICROS_PER_DOLLAR,
-        may_stop_early=_may_stop_early(state, run, entry, [d.characters for d in documents]),
+        may_stop_early=_may_stop_early(
+            state,
+            run,
+            entry,
+            [d.characters for d in documents] or [MAX_MAIL_CHARACTERS for _ in content.emails],
+        ),
     )
 
 
@@ -323,6 +358,8 @@ def _ending(exc: Exception) -> _Ending:
             return _STOPPED
         case AccessLost():
             return _Ending("access_lost", reason="access_lost")
+        case MailUnavailable(reason=reason):
+            return _Ending(reason, reason=reason)
         case ModelNotPermitted():
             return _Ending("model_not_allowed", reason="model_not_allowed")
         case CallFailed(category=category) if category is not None:
@@ -452,12 +489,36 @@ class _Stream:
         if outcome.failure is not None:
             self._log_failure(outcome.failure, _ending(outcome.failure))
         answer = outcome.answer
-        if answer is None:
+        mail = self.segment.run.source == "mail"
+        if answer is None or mail:
             await self.meter.check()  # a right lost since then is not « nothing found »
         readings = await self._named(outcome.readings)
-        sources = await shown_sources.shown_apart(
-            self.segment.state.engine, self.segment.ctx, [] if answer is None else answer.citations
+        citations = [] if answer is None else answer.citations
+        sources = (
+            []
+            if mail
+            else await shown_sources.shown_apart(
+                self.segment.state.engine, self.segment.ctx, citations
+            )
         )
+        email_sources: list[EmailSource] = []
+        mail_citations: list[MailCitation] = []
+        if mail and citations:
+            access = self._access()
+            assert isinstance(access, MailAccess)
+            metadata = {
+                email.email_id: email
+                for email in await access.approval_emails(
+                    {citation.document_id for citation in citations}
+                )
+            }
+            refs = {email.email_id: email.ref for email in self.segment.held.emails}
+            for citation in citations:
+                email_id = citation.document_id
+                if email_id not in metadata or email_id not in refs:
+                    raise AccessLost
+                email_sources.append(EmailSource(n=citation.n, **metadata[email_id].model_dump()))
+                mail_citations.append(MailCitation(citation.chunk_id, email_id, refs[email_id]))
         self._limits = outcome.limits
         status: EndedStatus = "empty" if answer is None else "completed"
         with anyio.CancelScope(shield=True):
@@ -468,7 +529,8 @@ class _Stream:
                     status,
                     now=self._now(),
                     usage=self._usage(),
-                    citations=[] if answer is None else answer.citations,
+                    citations=[] if mail else citations,
+                    mail_citations=mail_citations,
                 )
                 if written != status:  # stopped, by its person or not, during the last step
                     raise AnalysisStopped
@@ -478,6 +540,8 @@ class _Stream:
             text="" if answer is None else answer.answer,
             outcome="no_documents" if answer is None else answer.outcome,
             citations=sources,
+            source="mail" if mail else "bases",
+            email_sources=email_sources,
             readings=readings,
             limits=list(outcome.limits),
             incomplete=outcome.incomplete,

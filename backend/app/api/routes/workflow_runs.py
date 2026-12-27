@@ -22,6 +22,7 @@ the run and gives the rest of the budget back. The page then closes its stream, 
 call in progress.
 """
 
+from dataclasses import replace
 from typing import Annotated
 from uuid import UUID
 
@@ -29,6 +30,7 @@ from fastapi import APIRouter, Path, Request, Response
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sse_starlette.sse import EventSourceResponse
 
+from app.agents.blocks.write import AccessLost
 from app.agents.rag.citations import citation_of
 from app.api import workflow_streams
 from app.api.dependencies import CatalogDep, ClockDep
@@ -37,10 +39,12 @@ from app.api.routes.workflows import WorkflowsUser
 from app.core.authz import OrgContext, require
 from app.core.errors import ApiError
 from app.db.context import RequestDbDep, organization_transaction
+from app.schemas.mail import EmailPassage, EmailSourceView
 from app.schemas.result_exports import ResultExportCheck, ResultExportDone, ResultExportRequest
 from app.schemas.search import CitationView
 from app.schemas.workflows import ApprovalRequest, WorkflowRun
 from app.services import result_exports, shown_sources, workflow_runs
+from app.services.mail_access import MailAccess, MailUnavailable, mail_level_now
 from app.services.spending import PrepaidAccount
 from app.services.workflow_runs import Run
 
@@ -75,6 +79,8 @@ async def open_workflow_source(
     """FR-20, FR-28: the passage, read now with the rights of the moment. Out of reach, whatever the
     reason: « access removed », and nothing of it."""
     run, chunk_id = await workflow_runs.source(db, run_id, n)
+    if run.source != "bases":
+        raise workflow_runs.not_found()
     await db.release()
     access = workflow_streams.access_of(request.app.state, ctx, run)
     for passage in await access.passages([chunk_id]):
@@ -84,6 +90,45 @@ async def open_workflow_source(
         citation = citation_of(n, passage).model_copy(update={"knowledge_base_name": base_name})
         return CitationView(status="available", citation=citation)
     return CitationView(status="access_removed", citation=None)
+
+
+@router.get(
+    "/{run_id}/email-sources/{n}", name="open_workflow_email_source", response_model=EmailSourceView
+)
+async def open_workflow_email_source(
+    run_id: UUID,
+    n: Annotated[int, Path(ge=1)],
+    ctx: WorkflowsUser,
+    db: RequestDbDep,
+    request: Request,
+) -> EmailSourceView:
+    run, chunk_id = await workflow_runs.source(db, run_id, n)
+    if run.source != "mail":
+        raise workflow_runs.not_found()
+    try:
+        await mail_level_now(db, ctx)
+        await db.release()
+        selected = replace(
+            run, email_citations=tuple(c for c in run.email_citations if c.chunk_id == chunk_id)
+        )
+        access = workflow_streams.access_of(request.app.state, ctx, selected)
+        assert isinstance(access, MailAccess)
+        for passage in await access.passages([chunk_id]):
+            emails = await access.approval_emails([passage.document_id])
+            if emails:
+                email = emails[0]
+                return EmailSourceView(
+                    status="available",
+                    source=EmailPassage(
+                        sender=email.sender,
+                        subject=email.subject,
+                        date=email.date,
+                        text=passage.text,
+                    ),
+                )
+    except (MailUnavailable, AccessLost):
+        pass
+    return EmailSourceView(status="unavailable", source=None)
 
 
 @router.post("/{run_id}/approve", name="approve_workflow_run")
@@ -142,9 +187,13 @@ async def stop_workflow_run(
 
 
 @router.get("/{run_id}/exports/check", name="check_result_export", response_model=ResultExportCheck)
-async def check_result_export(run_id: UUID, ctx: ExportUser, db: RequestDbDep) -> ResultExportCheck:
+async def check_result_export(
+    run_id: UUID, ctx: ExportUser, db: RequestDbDep, request: Request
+) -> ResultExportCheck:
     """Before the confirmation opens: no call to Google."""
-    return await result_exports.check_export(db, run_id)
+    return await result_exports.check_export(
+        db, run_id, ctx, result_exports.Services.of(request.app.state)
+    )
 
 
 @router.post(

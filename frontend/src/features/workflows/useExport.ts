@@ -70,7 +70,7 @@ export function contentOf(final: WorkflowFinal): ResultContent {
   return {
     sections: count(blocks, 'heading'),
     tables: count(blocks, 'table'),
-    sources: new Set(final.citations.map((cited) => cited.n)).size,
+    sources: new Set([...final.citations, ...final.email_sources].map((cited) => cited.n)).size,
   }
 }
 

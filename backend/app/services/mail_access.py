@@ -7,13 +7,18 @@ from functools import partial
 from typing import Literal
 from uuid import UUID
 
+from app.agents.blocks.write import AccessLost
 from app.auth.dependencies import Principal
+from app.core.authz import OrgContext, permissions_now
 from app.core.clock import Clock
 from app.core.mail_refs import MailRefs
+from app.db.context import RequestDb
 from app.drive.client import DriveError
 from app.drive.gmail import GmailClient, GmailResult
 from app.drive.mail_text import MAILBOX, MAX_MAIL_CHARACTERS, mail_text
 from app.drive.tokens import ConnectionGone, ReconnectRequired
+from app.schemas.mail import ApprovalEmail
+from app.services import mail_connections, organizations
 from app.services.document_access import Listing
 from app.services.drive_access import CheckBounds
 from app.services.mail_connections import MailConnections
@@ -32,11 +37,29 @@ class MailSearchFailed(Exception):
     """The search had no usable answer and may be tried again."""
 
 
+async def mail_level_now(db: RequestDb, ctx: OrgContext) -> Literal["standard", "confidential"]:
+    if "workflows:use" not in await permissions_now(db, ctx.organization_id, ctx.principal.user_id):
+        raise AccessLost
+    level = await organizations.mail_access_now(db)
+    if level == "off":
+        raise MailUnavailable("mail_disabled")
+    if mail_connections.status_of(await mail_connections.read_mine(db)) != "active":
+        raise MailUnavailable("mail_not_authorized")
+    return level
+
+
 @dataclass(frozen=True)
 class FoundEmail:
     email_id: UUID
     ref: str = field(repr=False)
     characters: int = MAX_MAIL_CHARACTERS
+
+
+@dataclass(frozen=True)
+class MailCitation:
+    chunk_id: UUID
+    email_id: UUID
+    ref: str = field(repr=False)
 
 
 class MailAccess:
@@ -170,6 +193,29 @@ class MailAccess:
         self, chunk_ids: Sequence[UUID], *, bounds: CheckBounds | None = None
     ) -> set[UUID]:
         return {p.chunk_id for p in await self.passages(chunk_ids, bounds=bounds)}
+
+    async def approval_emails(self, email_ids: Collection[UUID]) -> list[ApprovalEmail]:
+        if self._keys is None:
+            raise MailUnavailable("mail_not_authorized")
+        emails = []
+        for email_id in self._emails:
+            if email_id not in email_ids:
+                continue
+            gmail_id = self._open(email_id)
+            if gmail_id is None:
+                continue
+            result = await self._twice(partial(self._gmail.metadata, gmail_id=gmail_id))
+            if result.value is not None:
+                metadata = result.value
+                emails.append(
+                    ApprovalEmail(
+                        email_id=email_id,
+                        sender=metadata.sender,
+                        subject=metadata.subject,
+                        date=metadata.date,
+                    )
+                )
+        return emails
 
     async def list_documents(
         self,

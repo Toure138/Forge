@@ -55,6 +55,7 @@ from app.schemas.configured_agents import (
     ConfiguredAgentShare,
     ConfiguredAgentShareAdd,
 )
+from app.schemas.mail import MailLaunch
 from app.schemas.models import ModelId, UsableModels
 from app.schemas.workflows import (
     AskStep,
@@ -67,7 +68,15 @@ from app.schemas.workflows import (
     WorkflowSharingUpdate,
     WorkflowSummary,
 )
-from app.services import knowledge_bases, model_gateway, spending, workflow_runs, workflows
+from app.services import (
+    knowledge_bases,
+    mail_connections,
+    model_gateway,
+    organizations,
+    spending,
+    workflow_runs,
+    workflows,
+)
 from app.services.spending import MICROS_PER_DOLLAR, PrepaidAccount, SpendingRefused
 from app.services.workflow_runs import NewRun, Offer, Run
 from app.services.workflows import Launchable
@@ -227,19 +236,52 @@ async def _offer(
     request: Request,
     workflow: Launchable,
     model_id: str | None,
+    *,
+    launching: bool = False,
 ) -> Offer:
     """What the person may launch now: the bases they can read, whose levels alone restrict the
     model (FR-30), then the model."""
-    readable = await _readable(db, ctx, workflow)
+    mail = None
+    if (search := workflow.mail_search) is not None:
+        level = await organizations.mail_access_now(db, lock=launching)
+        if level == "off":
+            raise ApiError(403, "mail_disabled", "Mail access is disabled.")
+        status = mail_connections.status_of(await mail_connections.read_mine(db, lock=launching))
+        if not request.app.state.mail.available:
+            status = "none"
+        if launching and status != "active":
+            code = (
+                "mail_reconnect_required"
+                if status == "reconnect_required"
+                else "mail_not_authorized"
+            )
+            raise ApiError(409, code, "Mail authorization is required.")
+        mail = MailLaunch(
+            days=search.recent_days,
+            words=search.text,
+            question_indexes=search.question_indexes,
+            max_emails=min(
+                search.max_documents, Limits.from_settings(request.app.state.settings).documents
+            ),
+            level=level,
+            authorization=status,
+        )
+        readable = []
+    else:
+        readable = await _readable(db, ctx, workflow)
     decided = await workflow_model(
         db,
         request,
         requested_model_id=model_id,
         default_model_id=workflow.default_model_id,
-        confidential=knowledge_bases.confidential_scope(readable),
+        confidential=mail.level == "confidential"
+        if mail
+        else knowledge_bases.confidential_scope(readable),
     )
     limits = Limits.from_settings(request.app.state.settings)
-    return workflow_runs.offer(workflow.revision, workflow.steps, readable, decided.entry, limits)
+    return workflow_runs.offer(
+        workflow.revision, workflow.steps, readable, decided.entry, limits, mail=mail
+    )
 
 
 @router.get("/{workflow_id}/models", name="list_workflow_models", response_model=UsableModels)
@@ -255,7 +297,14 @@ async def list_workflow_models(
     read now, with a known price. Preselected: the workflow's model, else the organization's; none
     if that one is not permitted to them, and it is not named. The launch decides again."""
     workflow = await workflows.to_launch(db, launched.org, launched.workflow_id, now=clock.now())
-    readable = await _readable(db, launched.org, workflow)
+    if workflow.mail_search is not None:
+        level = await organizations.mail_access_now(db)
+        if level == "off":
+            raise ApiError(403, "mail_disabled", "Mail access is disabled.")
+        confidential = level == "confidential"
+    else:
+        readable = await _readable(db, launched.org, workflow)
+        confidential = knowledge_bases.confidential_scope(readable)
     registry: AgentRegistry = request.app.state.registry
     spec = registry.spec(WORKFLOW_GRAPH)
     assert spec is not None  # always registered (`agents/registry.py`)
@@ -265,7 +314,7 @@ async def list_workflow_models(
         catalog,
         settings,
         spec,
-        confidential=knowledge_bases.confidential_scope(readable),
+        confidential=confidential,
         default_model_id=workflow.default_model_id or rules.default_model_id,
     )
 
@@ -284,7 +333,11 @@ async def preview_launch(
     offer = await _offer(db, ctx, request, workflow, model_id)
     await db.release()  # Google may be asked for an access token
     bases = offer.knowledge_bases
-    drive = await drive_scope(request.app.state, ctx, [base.knowledge_base_id for base in bases])
+    drive = (
+        None
+        if offer.mail
+        else await drive_scope(request.app.state, ctx, [base.knowledge_base_id for base in bases])
+    )
     return LaunchPreview(
         workflow_id=workflow.id,
         name=workflow.name,
@@ -299,7 +352,8 @@ async def preview_launch(
         model=model_ref(offer.entry),
         max_cost_usd=offer.max_cost_micros / MICROS_PER_DOLLAR,
         reads_without_approval=offer.reads_without_approval,
-        drive_notice=drive.notice,
+        drive_notice=None if drive is None else drive.notice,
+        mail=offer.mail,
         fingerprint=offer.fingerprint,
     )
 
@@ -315,7 +369,7 @@ async def launch_workflow(
     ctx, now = launched.org, clock.now()
     workflow = await workflows.to_launch(db, ctx, launched.workflow_id, now=now)
     try:
-        offer = await _offer(db, ctx, request, workflow, body.model_id)
+        offer = await _offer(db, ctx, request, workflow, body.model_id, launching=True)
         if not hmac.compare_digest(offer.fingerprint, body.fingerprint):
             raise workflow_runs.launch_changed()
         workflow_runs.require_answers(offer.steps, body.answers)
@@ -326,6 +380,7 @@ async def launch_workflow(
             answers=body.answers,
             knowledge_base_ids=[base.knowledge_base_id for base in offer.knowledge_bases],
             max_cost_micros=offer.max_cost_micros,
+            source="mail" if offer.mail is not None else "bases",
         )
         run = await workflow_runs.create(db, new, catalog=request.app.state.catalog, now=now)
         account = await _pay(db, request, run, clock)

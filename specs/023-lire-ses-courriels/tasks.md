@@ -1,6 +1,6 @@
 # Tâches : spec 023 — Lire les courriels Gmail de la personne qui lance un workflow, en lecture seule
 
-**État** : T001 à T014 terminées. 28 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0019](../../docs/adr/0019-lecture-gmail-en-lecture-seule.md)
+**État** : T001 à T018 terminées. 28 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0019](../../docs/adr/0019-lecture-gmail-en-lecture-seule.md)
 
 **Règles communes**
 
@@ -86,20 +86,20 @@
 
 ## Phase 4 — Lancement, exécution, résultat
 
-- [ ] **T015** `backend` — Aperçu et lancement d'un workflow qui cherche dans les courriels.
+- [x] **T015** `backend` — Aperçu et lancement d'un workflow qui cherche dans les courriels.
   - **Tests** — `tests/api/test_mail_launch.py` : `::test_preview_tells_everything` (période, mots, réponses ajoutées, nombre, niveau, modèle et fournisseur, état de l'autorisation, workflow reçu compris) ; `::test_off_cannot_launch` (403 `mail_disabled`) ; `::test_confidential_level` (modèle non permis : refus sans appel) ; `::test_not_authorized` (409 sans rien écrire ni mettre de côté) ; empreinte changée si le niveau change.
   - **Fichiers** — `app/api/routes/workflows.py`, `app/services/workflow_runs.py` (`Offer`, `NewRun.source`), `app/services/workflows.py`.
   - **FR-20, FR-22, FR-24, FR-25. AC-1, AC-10, AC-12, AC-13.**
-- [ ] **T016** `backend` — L'exécution : droits relus, liste, accord.
+- [x] **T016** `backend` — L'exécution : droits relus, liste, accord.
   - **Tests** — `tests/api/test_mail_runs.py` : `::test_list_then_only_kept_emails_read` ; `::test_withdrawn_stops_at_approval` ; `::test_refused_token_to_renew` ; `::test_cut_while_waiting` (rien lu, budget rendu) ; `::test_level_raised_while_waiting` ; `::test_authorization_refused_while_reading` ; liste relue chez Google à chaque affichage ; `emails_found` et `emails_kept` écrits.
   - **Fichiers** — `app/api/routes/agents.py` (`workflow_may_go_on`), `app/api/workflow_streams.py` (`access_of`, approbation, fins), `app/services/workflow_runs.py` (`wait`, `_kept`, `approve`, `_lost`).
   - **Garde** — réglage non relu à l'accord.
   - **FR-5, FR-11, FR-13, FR-23, FR-29. AC-2, AC-5, AC-12, AC-13, AC-17.**
-- [ ] **T017** `backend` — Le résultat et ses sources.
+- [x] **T017** `backend` — Le résultat et ses sources.
   - **Tests** — `tests/api/test_mail_sources.py` (sources du résultat : expéditeur, objet, date ; ouverture relue chez Google avec l'autorisation de la personne ; courriel supprimé : `unavailable` ; autorisation retirée : `unavailable` ; aucune adresse Gmail dans la réponse ; résultat scellé) ; `tests/api/test_workflow_runs.py` inchangé.
   - **Fichiers** — `app/api/workflow_streams.py` (`_finish`), `app/api/routes/workflow_runs.py`, `app/services/workflow_runs.py` (`source`).
   - **FR-18, FR-27. AC-8.**
-- [ ] **T018** `backend` — L'envoi vers Google d'un résultat tiré des courriels.
+- [x] **T018** `backend` — L'envoi vers Google d'un résultat tiré des courriels.
   - **Tests** — (S) `tests/api/test_result_export_mail.py` (réglage « permise » : envoi selon la 022, sources « objet — expéditeur, date » ; « coupée », niveau confidentiel, autorisation de lecture retirée : 409 `result_access_lost`, aucun appel de création ; `exports/check` donne la même raison) ; `tests/api/test_result_exports.py` inchangé.
   - **Fichiers** — `app/services/result_exports.py`.
   - **FR-26. AC-14.**
@@ -185,3 +185,11 @@
 
 - T013 : recherche de métadonnées gratuite, deux tentatives bornées via le graphe, référence opaque gardée avec le texte, reprise du segment sur les seuls courriels approuvés et relus. Tests ciblés du graphe mail et du graphe historique verts, y compris suppression, panne, budget et seconde validation.
 - T014 : objet, texte et HTML caché hostiles, modèle factice proposant cinq actions interdites ; une seule recherche, seul le courriel gardé lu, mêmes modèle et étapes, texte échappé dans les passages. Tests d’injection et anciens tests de prompts verts. Dernière passe ciblée de 43 tests, ruff et mypy verts.
+
+- T015 : aperçu sans base ni appel Google, réglage et autorisation personnelle relus, niveau dans l’empreinte, refus avant réservation, source enregistrée sur le run. Tests du lancement mail et du lancement historique verts (11), ruff et mypy verts.
+
+- T016 : droits et modèle revérifiés dans chaque segment et à l’accord, liste de métadonnées relue à chaque affichage, références filtrées, compteurs trouvés/gardés, refus et renouvellement. 24 tests ciblés verts, ruff et mypy verts. Garde du réglage ignoré à l’accord vue rouge, restauration vérifiée par SHA256 et test vert ensuite.
+
+- T017 : résultat mail scellé, références de citations opaques seules conservées, métadonnées et passages relus, route email-sources isolée. 25 tests ciblés verts (sources, validations, anciens runs et inventaire API), ruff et mypy verts.
+
+- T018 : envoi mail autorisé seulement au niveau standard et avec un jeton de lecture disponible, aucun accès au contenu Gmail pendant l’envoi, section Sources tirée du résultat scellé ; même refus à la confirmation et au contrôle. 10 tests ciblés d’export verts, dont ceux historiques ; ruff, mypy, oxlint, typecheck et 75 tests frontend ciblés verts.

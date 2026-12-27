@@ -212,6 +212,7 @@ from app.services.answer_blocks import blocks_of
 from app.services.configured_agents import RunConfiguration
 from app.services.document_access import BasesNow, plugged_bases
 from app.services.drive_access import DriveScope, Retrieval
+from app.services.mail_access import MailUnavailable, mail_level_now
 from app.services.model_gateway import (
     ModelRefusal,
     RagRunUsage,
@@ -1342,6 +1343,23 @@ async def workflow_may_go_on(
     """Whether `entry` may still be given the bases of `run`: those of its launch that are still
     plugged into the workflow, and that the person can read now (FR-28, FR-30, FR-32). `AccessLost`
     when none is left, or without `workflows:use`."""
+    if run.source == "mail":
+        level = await mail_level_now(db, ctx)
+        if not request.app.state.mail.available:
+            raise MailUnavailable("mail_not_authorized")
+        spec = _agent_spec(request, workflow.NAME)
+        decision = model_gateway.decide(
+            rules=await model_gateway.read_rules(db),
+            catalog=request.app.state.catalog,
+            settings=request.app.state.settings,
+            required=spec.required_capabilities,
+            requested_model_id=None,
+            conversation_model_id=entry.id,
+            agent_default_model_id=None,
+            confidential=level == "confidential",
+            requires_known_price=spec.requires_known_price,
+        )
+        return isinstance(decision, ModelEntry)
     bases = plugged_bases(run.workflow_id, run.knowledge_base_ids)
     return await _may_receive(db, request, ctx, workflow.NAME, "workflows:use", bases, entry)
 

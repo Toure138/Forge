@@ -44,7 +44,7 @@ ResultExportErrorCode = Literal[
     "export_uncertain",  # cut after the request left: the file may exist (FR-24)
 ]
 # Why sending is not possible, known before the confirmation opens (without calling Google).
-ResultExportBlock = Literal["result_confidential", "result_export_disabled"]
+ResultExportBlock = Literal["result_confidential", "result_export_disabled", "result_access_lost"]
 
 
 def _no_control(value: str) -> str:

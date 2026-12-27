@@ -211,6 +211,7 @@ ROUTES_ADDED_BY_018: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/workflow-runs/{run_id}/refuse"),
         ("GET", "/api/workflow-runs/{run_id}"),
         ("GET", "/api/workflow-runs/{run_id}/sources/{n}"),
+        ("GET", "/api/workflow-runs/{run_id}/email-sources/{n}"),
     }
 )
 

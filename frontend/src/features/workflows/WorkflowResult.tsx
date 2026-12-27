@@ -167,10 +167,10 @@ function ResultExport({
   const allowed =
     organization.permissions.includes('results:export') && organization.result_export_enabled
   if (!allowed) return null
-  if (blocked === 'result_export_disabled') {
+  if (blocked === 'result_export_disabled' || blocked === 'result_access_lost') {
     return (
       <p ref={stopped} tabIndex={-1} className="text-pretty text-muted outline-none">
-        {messageFor('result_export_disabled')}
+        {messageFor(blocked)}
       </p>
     )
   }

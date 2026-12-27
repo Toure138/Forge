@@ -109,7 +109,11 @@ def document_of(
     final: WorkflowFinal, *, with_sources: bool, sources: Sequence[Source]
 ) -> ExportDocument:
     """The HTML of the Doc. Without the sources, neither their numbers nor their section."""
-    numbers = {cited.n for cited in final.citations} | {source.n for source in sources}
+    numbers = (
+        {cited.n for cited in final.citations}
+        | {source.n for source in sources}
+        | {email.n for email in final.email_sources}
+    )
     read = _Read(final.text if with_sources else without_sources(final.text, numbers))
     body = [f"<p><strong>{INCOMPLETE}</strong></p>"] if final.incomplete else []
     body.append(read.html())
@@ -127,7 +131,10 @@ def document_of(
 
 def spreadsheet_of(final: WorkflowFinal) -> ExportSpreadsheet:
     """The tabs of the Sheet: none if the result has no table. A Sheet has no sources."""
-    text = without_sources(final.text, {cited.n for cited in final.citations})
+    text = without_sources(
+        final.text,
+        {cited.n for cited in final.citations} | {email.n for email in final.email_sources},
+    )
     tables = _Read(text).tables()
     if len(tables) > MAX_TABS or any(len(rows) > MAX_ROWS for rows in tables):
         raise ResultTooLarge

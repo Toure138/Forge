@@ -143,6 +143,17 @@ async def set_result_export(db: RequestDb, *, enabled: bool, now: datetime) -> N
     )
 
 
+async def mail_access_now(db: RequestDb, *, lock: bool = False) -> MailAccessMode:
+    if db.organization_id is None:
+        raise RuntimeError("an active organization is required")
+    o = tables.organizations
+    statement = select(o.c.mail_access).where(o.c.id == db.organization_id)
+    if lock:
+        statement = statement.with_for_update(read=True)
+    mode: MailAccessMode = (await db.connection.execute(statement)).scalar_one()
+    return mode
+
+
 async def set_mail_access(db: RequestDb, *, mode: MailAccessMode, now: datetime) -> None:
     """Change the organization's mail reading setting and audit both values under the row lock."""
     if db.organization_id is None:
