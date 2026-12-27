@@ -5,6 +5,7 @@ import {
   type DriveConnection,
   disconnectDrive,
   getDriveConnection,
+  getMailConnection,
   startDriveAuthorization,
 } from '../../lib/api'
 
@@ -26,6 +27,7 @@ function codeOf(error: unknown): string {
  */
 export function useDriveConnection() {
   const [state, setState] = useState<DriveConnectionView>({ status: 'loading' })
+  const [hasMail, setHasMail] = useState(false)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const mounted = useRef(true)
@@ -38,7 +40,13 @@ export function useDriveConnection() {
   const reload = useCallback(
     () =>
       getDriveConnection()
-        .then((connection) => show({ status: 'ready', connection }))
+        .then(async (connection) => {
+          show({ status: 'ready', connection })
+          if (!connection.can_connect && connection.state === 'not_connected') {
+            const mail = await getMailConnection().catch(() => null)
+            if (mounted.current) setHasMail(mail !== null && mail.status !== 'none')
+          }
+        })
         .catch((error: unknown) => show({ status: 'error', code: codeOf(error) })),
     [show],
   )
@@ -85,5 +93,5 @@ export function useDriveConnection() {
     [run, reload],
   )
 
-  return { state, busy, actionError, reload, connect, disconnect }
+  return { state, hasMail, busy, actionError, reload, connect, disconnect }
 }

@@ -65,3 +65,14 @@ $env:RUN_LIVE=1; $env:RUN_EXPORT_TRIAL=1; uv run pytest -m live -s tests/live/te
 Il est guidé (`-s`) : il donne des adresses locales à ouvrir (connexion à Forge, autorisation d'envoi limitée aux fichiers créés par Forge, puis chaque fichier créé), sans jamais afficher de jeton ni l'adresse d'un fichier. Il vérifie que Forge ne demande que l'identité et `drive.file`, que chaque envoi répond par un lien vers `docs.google.com`, et que tu as ouvert chaque fichier ; à toi de dire si le contenu est le bon (titres, liste, lien en texte et tableau dans le Doc ; un onglet « Tableau 1 », nombres et `=1+1` en texte dans le Sheet). À la fin, l'autorisation d'envoi est retirée (révoquée chez Google) et `forge_test` a été vidée au début ; **les deux fichiers restent dans le Drive du compte de test** : supprime-les après vérification.
 
 Un second essai, dans le même fichier, vérifie le point I1 de la revue : `test_removing_one_leaves_the_other_at_google`. Il connecte le Drive en lecture et autorise l'envoi, retire l'autorisation d'envoi puis lit le Drive, et fait l'inverse en retirant la connexion Drive puis en envoyant un Doc. Il attend 60 s avant chaque contrôle. S'il échoue avec le message « Google a retiré tout l'accord du client OAuth », l'ADR-0018 est à rouvrir avant la mise en service. Un Doc « Essai Forge 022 (document) » reste dans le Drive du compte de test.
+
+
+### Essai Gmail réel (spec 023)
+
+À lancer uniquement avec l’accord explicite de l’utilisateur, pour cet essai. Activer l’API Gmail dans la console Google, déclarer la permission Gmail en lecture seule et le compte de test, puis préparer un courriel fictif comportant le mot ForgeMailTrial. L’URI de retour locale et les variables sont celles de l’essai Drive.
+
+```powershell
+$env:RUN_LIVE=1; $env:RUN_MAIL_TRIAL=1; uv run pytest -m live -s tests/live/test_mail_live.py
+```
+
+L’essai demande l’accord Gmail, lance un workflow de test sur sept jours, valide un seul courriel, vérifie le résultat et relit sa source, puis retire l’autorisation. Préparer le mot ForgeMailTrial dans l’objet du courriel et vérifier manuellement que son état non lu est inchangé. Le modèle est factice et aucun modèle payant n’est appelé. Il ne conditionne pas la clôture de la spec.

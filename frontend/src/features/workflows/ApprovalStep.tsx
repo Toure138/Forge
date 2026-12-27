@@ -46,10 +46,12 @@ export function ApprovalStep({
   const title = useArrival<HTMLHeadingElement>()
   const [removed, setRemoved] = useState<readonly string[]>([])
   const { documents, text } = approval
-  const isList = approval.kind === 'documents'
+  const isEmails = approval.kind === 'emails'
+  const isList = approval.kind !== 'text'
+  const keptEmails = approval.emails.filter(email => !removed.includes(email.email_id))
   const kept = documents.filter((d) => !removed.includes(d.document_id))
   // Never why: a right taken away and a Drive that does not answer are not told apart (FR-28).
-  const hidden = isList ? documents.length === 0 : text === null
+  const hidden = isEmails ? approval.emails.length === 0 : isList ? documents.length === 0 : text === null
 
   return (
     <section
@@ -63,7 +65,7 @@ export function ApprovalStep({
           tabIndex={-1}
           className="scroll-my-10 text-xl leading-snug font-bold outline-none"
         >
-          {isList ? 'Documents à approuver' : 'Texte à approuver'}
+          {isEmails ? 'Courriels à approuver' : isList ? 'Documents à approuver' : 'Texte à approuver'}
         </h2>
         <p className="mt-1 text-sm text-pretty text-muted">
           {waitingLabel(approval)}. Vous pouvez fermer cette page : l'exécution vous attend dans
@@ -85,6 +87,26 @@ export function ApprovalStep({
           {isList ? 'La liste' : 'Le texte'} ne peut pas être {isList ? 'montrée' : 'montré'} pour le
           moment, donc pas approuvé{isList && 'e'}. Réessayez dans un instant.
         </p>
+      ) : isEmails ? (
+        <fieldset disabled={busy !== null}>
+          <legend className="font-semibold">Courriels trouvés</legend>
+          <ul className="mt-2 border-t border-line">
+            {approval.emails.map(email => (
+              <li key={email.email_id} className="border-b border-line py-3">
+                <label className="flex items-start gap-3">
+                  <input type="checkbox" checked={!removed.includes(email.email_id)}
+                    onChange={event => setRemoved(ids => event.target.checked ? ids.filter(id => id !== email.email_id) : [...ids, email.email_id])} />
+                  <span className="min-w-0 wrap-anywhere">
+                    <span className="block font-semibold">{email.subject || '(sans objet)'}</span>
+                    <span className="block">{email.sender}</span>
+                    <span className="block text-sm text-muted">{new Date(email.date).toLocaleString('fr-FR')}</span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <p role="status">{keptEmails.length === 0 ? 'Gardez au moins un courriel, ou refusez.' : `${keptEmails.length} sur ${approval.emails.length} courriels gardés.`}</p>
+        </fieldset>
       ) : isList ? (
         <fieldset disabled={busy !== null}>
           <legend className="font-semibold">Documents trouvés</legend>
@@ -143,9 +165,9 @@ export function ApprovalStep({
         ) : (
           <ReplyButton
             busy={busy}
-            disabled={isList && kept.length === 0}
+            disabled={isEmails ? keptEmails.length === 0 : isList && kept.length === 0}
             describedBy={moneyId}
-            onClick={() => onApprove(isList ? kept.map((d) => d.document_id) : null)}
+            onClick={() => onApprove(isEmails ? keptEmails.map(email => email.email_id) : isList ? kept.map((d) => d.document_id) : null)}
             className={DARK_BUTTON}
           >
             Approuver

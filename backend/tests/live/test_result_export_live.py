@@ -53,7 +53,7 @@ from tests.conftest import REPO_ROOT, TEST_BASE_URL, client_for, settings_for_te
 from tests.factories import CSRF_HEADER, ORG_HEADER, Person, World
 from tests.fakes.catalog import TEST_CATALOG
 from tests.fakes.google import DRIVE_FILE, expand_scopes
-from tests.fakes.models import fake_models
+from tests.fakes.models import FakeModels, fake_models
 from tests.live.drive_scenario import GOOGLE_CONSENT, redirections, same_google_account
 from tests.live.google_consent_relay import ConsentRelay
 
@@ -179,7 +179,9 @@ class Trial:
 
 
 @contextmanager
-def trial(request: pytest.FixtureRequest, world: World) -> Iterator[Trial]:
+def trial(
+    request: pytest.FixtureRequest, world: World, *, models: FakeModels | None = None
+) -> Iterator[Trial]:
     """The app on the real Google, the test account signed in, a run of its own; or a skip."""
     if request.config.getoption("capture") != "no":
         pytest.skip(f"Essai guidé : lance-le avec -s, pour voir ses consignes ({COMMAND}).")
@@ -199,7 +201,7 @@ def trial(request: pytest.FixtureRequest, world: World) -> Iterator[Trial]:
     key = SealKey.from_settings(settings)
     assert key is not None
     app = create_app(
-        fake_models(),  # no conversation model is ever called
+        models if models is not None else fake_models(),  # never a real conversation model
         settings=settings,
         catalog=TEST_CATALOG,
         http_transport=None,  # the real Google

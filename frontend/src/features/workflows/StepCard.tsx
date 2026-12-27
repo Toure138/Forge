@@ -39,6 +39,7 @@ interface Props {
    * Why a step of a proposal is there (spec 021): written by a model, plain text. Null: Forge added
    * the step. None: nothing to say.
    */
+  mayChooseMail?: boolean
   why?: string | null
 }
 
@@ -58,7 +59,7 @@ const CARD_BUTTON =
  * An error on its place is read with its title; one on a setting, with its field.
  */
 export function StepCard(props: Props) {
-  const { steps, index, failure, onChange, onMove, onDelete, onAddApproval, why } = props
+  const { steps, index, failure, onChange, onMove, onDelete, onAddApproval, mayChooseMail, why } = props
   const id = useId()
   const step = steps[index]
   const flow = flowOf(steps, index)
@@ -139,7 +140,7 @@ export function StepCard(props: Props) {
           error={failure?.field === 'name' ? failure.message : null}
           onChange={(name) => onChange({ ...step, name })}
         />
-        <Settings step={step} steps={steps} failure={failure} onChange={onChange} />
+        <Settings step={step} steps={steps} failure={failure} onChange={onChange} mayChooseMail={mayChooseMail} />
       </div>
       {readsUnchecked(steps, index) && (
         <div className="mt-5 space-y-3 rounded-lg border border-line px-4 py-3.5 text-[0.9375rem]">
@@ -159,6 +160,7 @@ export function StepCard(props: Props) {
 }
 
 interface SettingsProps<T extends StepDraft> {
+  mayChooseMail?: boolean
   step: T
   steps: readonly StepDraft[]
   failure: StepFailure | null
@@ -293,7 +295,7 @@ function AskSettings({ step, failure, onChange }: SettingsProps<AskDraft>) {
 const RECENT_DAYS = [7, 30, 90] as const
 const DOCUMENTS = Array.from({ length: MAX_DOCUMENTS }, (_, i) => i + 1)
 
-function SearchSettings({ step, steps, failure, onChange }: SettingsProps<SearchDraft>) {
+function SearchSettings({ step, steps, failure, onChange, mayChooseMail }: SettingsProps<SearchDraft>) {
   const name = useId()
   const short = questionsOf(steps).flatMap((question, i) =>
     question.kind === 'short' ? [{ ...question, number: i + 1 }] : [],
@@ -304,7 +306,7 @@ function SearchSettings({ step, steps, failure, onChange }: SettingsProps<Search
         type="radio"
         name={name}
         checked={step.mode === value}
-        onChange={() => onChange({ ...step, mode: value })}
+        onChange={() => onChange({ ...step, mode: value, baseMode: value === 'recent' ? 'recent' : 'topic' })}
         className={BOX}
       />
       <span>
@@ -316,15 +318,30 @@ function SearchSettings({ step, steps, failure, onChange }: SettingsProps<Search
 
   return (
     <div className="space-y-5">
-      <fieldset>
+      {(mayChooseMail || step.mode === 'mail') && (
+        <fieldset>
+          <legend className="mb-1 font-semibold">Où chercher</legend>
+          <label className={CHECK}>
+            <input type="radio" name={`${name}-source`} checked={step.mode !== 'mail'}
+              onChange={() => onChange({ ...step, mode: step.baseMode })} className={BOX} />
+            Dans des bases
+          </label>
+          <label className={CHECK}>
+            <input type="radio" name={`${name}-source`} checked={step.mode === 'mail'}
+              disabled={!mayChooseMail} onChange={() => onChange({ ...step, mode: 'mail' })} className={BOX} />
+            Dans mes courriels
+          </label>
+        </fieldset>
+      )}
+      {step.mode !== 'mail' && <fieldset>
         <legend className="mb-1 font-semibold">Comment chercher</legend>
         {mode('topic', 'Par sujet', 'Exemple : les contrats de nettoyage.')}
         {mode('recent', 'Documents récents', 'Exemple : les procédures ajoutées depuis 30 jours.')}
-      </fieldset>
-      {step.mode === 'topic' ? (
+      </fieldset>}
+      {step.mode !== 'recent' ? (
         <>
           <TextField
-            label="Texte à chercher"
+            label={step.mode === 'mail' ? 'Mots à chercher (facultatif)' : 'Texte à chercher'}
             value={step.text}
             max={SEARCH_TEXT_MAX}
             hint="Exemple : contrat de nettoyage, préavis et pénalités"
@@ -374,8 +391,22 @@ function SearchSettings({ step, steps, failure, onChange }: SettingsProps<Search
           hint="Exemple : 30 jours pour un résumé chaque mois. C'est la date d'ajout à la base qui compte : après avoir branché ou reconnecté un dossier Drive, tous ses documents paraissent récents."
         />
       )}
+      {step.mode === 'mail' && (
+        <div>
+          <Select
+            label="Courriels reçus depuis"
+            value={step.mailDays === null ? '' : String(step.mailDays)}
+            onChange={(days) => onChange({
+              ...step, mailDays: RECENT_DAYS.find((known) => String(known) === days) ?? null,
+            })}
+            options={[[ '', 'Choisir une période' ], ...RECENT_DAYS.map((days): [string, string] => [String(days), `${days} jours`])]}
+            hint="Vous verrez la liste avant toute lecture."
+          />
+          {failure?.field === 'period' && <p role="alert" data-failure="" className="text-danger">{failure.message}</p>}
+        </div>
+      )}
       <Select
-        label="Nombre de documents au plus"
+        label={step.mode === 'mail' ? 'Nombre de courriels au plus' : 'Nombre de documents au plus'}
         value={String(step.max_documents)}
         onChange={(count) => onChange({ ...step, max_documents: Number(count) })}
         options={DOCUMENTS.map((count) => [String(count), String(count)])}

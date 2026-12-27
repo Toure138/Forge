@@ -1,6 +1,6 @@
 # Tâches : spec 023 — Lire les courriels Gmail de la personne qui lance un workflow, en lecture seule
 
-**État** : T001 à T021 terminées. 28 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0019](../../docs/adr/0019-lecture-gmail-en-lecture-seule.md)
+**État** : T001 à T028 terminées. 28 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0019](../../docs/adr/0019-lecture-gmail-en-lecture-seule.md)
 
 **Règles communes**
 
@@ -126,30 +126,30 @@
 
 ## Phase 6 — Interface et clôture
 
-- [ ] **T022** `frontend` [P] — L'éditeur : « Où chercher ».
+- [x] **T022** `frontend` [P] — L'éditeur : « Où chercher ».
   - **Tests** — `WorkflowEditor.test.tsx` « courriels : proposé seulement si permis et disponible ; période sans défaut ; 1 à 20 ; bases cachées ; règles `mail_alone` et `mail_approval` désignées, saisie gardée ».
   - **Fichiers** — `features/workflows/WorkflowEditor.tsx`, `StepCard.tsx`, `workflowDraft.ts`.
   - **FR-8, FR-9, FR-11. AC-4.**
-- [ ] **T023** `frontend` — Autoriser dans une fenêtre à part, pour l'envoi comme pour les courriels.
+- [x] **T023** `frontend` — Autoriser dans une fenêtre à part, pour l'envoi comme pour les courriels.
   - **Tests** — `useGoogleAuthorization.test.ts` (les cas de `useExportAuthorization.test.ts`, pour `export` et `mail`) ; `App.test.tsx` « retour `mail` dans la fenêtre ouverte par Forge ».
   - **Fichiers** — `features/workflows/useGoogleAuthorization.ts` (depuis `useExportAuthorization.ts`), `App.tsx`.
   - **FR-3. AC-1.**
-- [ ] **T024** `frontend` — L'écran de lancement.
+- [x] **T024** `frontend` — L'écran de lancement.
   - **Tests** — `WorkflowLaunch.test.tsx` « courriels : encadré complet, workflow reçu compris ; inviter à autoriser avec ce que Forge fera et ne fera pas ; reprendre avec les réponses intactes ; « à renouveler » ; coupé : message ; niveau confidentiel : modèle et fournisseur montrés ».
   - **Fichiers** — `features/workflows/WorkflowLaunch.tsx`, `useLaunch.ts`.
   - **FR-1, FR-3, FR-24, FR-25. AC-1, AC-12, AC-13.**
-- [ ] **T025** `frontend` [P] — La liste à valider et le résultat.
+- [x] **T025** `frontend` [P] — La liste à valider et le résultat.
   - **Tests** — `ApprovalStep.test.tsx` « courriels : liste expéditeur, objet, date ; retirer, approuver, refuser ; annonce » ; `EmailSources.test.tsx` (liste, ouverture relue, « plus disponible », aucun lien vers Gmail, focus) ; `WorkflowResult.test.tsx` « courriels : aucun ne correspond ; lus en partie ».
   - **Fichiers** — `features/workflows/ApprovalStep.tsx`, `WorkflowResult.tsx`, `EmailSources.tsx`.
   - **FR-12, FR-13, FR-14, FR-15, FR-18, FR-30. AC-5, AC-6, AC-8, AC-18.**
-- [ ] **T026** `frontend` [P] — Son autorisation et le réglage de l'organisation.
+- [x] **T026** `frontend` [P] — Son autorisation et le réglage de l'organisation.
   - **Tests** — `MyDrivePanel.test.tsx` « courriels : autoriser, retirer après confirmation, les deux autres restent » ; `OrganizationSettings.test.tsx` « lecture des courriels : trois choix, réservé à qui peut le changer ».
   - **Fichiers** — `features/drive/MyDrivePanel.tsx`, `features/organizations/OrganizationSettings.tsx`.
   - **FR-3, FR-5, FR-22. AC-2, AC-12.**
-- [ ] **T027** `backend` — L'outil de l'essai réel, sans le lancer.
+- [x] **T027** `backend` — L'outil de l'essai réel, sans le lancer.
   - **Tests** — `tests/live/test_mail_live.py` (`RUN_LIVE=1`, `RUN_MAIL_TRIAL=1`), jamais lancé sans accord ; `docs/commandes.md` (préalables : API Gmail activée et permission déclarée par l'utilisateur dans la console Google, compte de test, courriels fictifs).
   - **AC-19** (ne conditionne pas la clôture, Q13).
-- [ ] **T028** `docs` — Parcours au navigateur avec le faux Google (1 280 et 360 px, clavier seul : autoriser, régler, lancer, valider, ouvrir une source, retirer ; captures), Journal ; clôture : `tasks.md`, `architecture.md` (« fait (023) »), relecture `/spec-verify 023` sans `check.ps1`.
+- [x] **T028** `docs` — Parcours au navigateur avec le faux Google (1 280 et 360 px, clavier seul : autoriser, régler, lancer, valider, ouvrir une source, retirer ; captures), Journal ; clôture : `tasks.md`, `architecture.md` (« fait (023) »), relecture `/spec-verify 023` sans `check.ps1`.
   - **AC-18.**
 
 ## Couverture
@@ -198,3 +198,8 @@
 - T020 : seules les opérations GET list/metadata/full du faux Gmail, recherche unique bornée par les paramètres de lancement, boîte inchangée. Demande de pièce jointe volontaire vue rouge, restauration SHA256 et tests verts. 20 tests ciblés de droits et Gmail verts.
 
 - T021 : source et compteurs dans les journaux de fin ; tests des cinq issues et expiration par le worker verts après correction du contexte repris et de la boucle asyncio Windows. Garde d’un objet dans le journal vue rouge, restauration SHA256 et test vert ensuite. Ruff et mypy verts.
+
+- T022 à T026 : éditeur mail, autorisation popup généralisée, lancement, liste à valider, sources relues et paramètres personnels/organisation. 192 tests ciblés frontend verts ; contrôle TypeScript et lint ciblé verts après séparation du hook. Derniers ajustements de navigation et sources : 81 tests verts.
+- T027 : essai réel préparé et doublement désactivé sauf consentement explicite ; documentation ajoutée et Ruff vert. Aucun essai réel lancé.
+
+- T028 : parcours clavier Chrome, à 1 280 et 360 px, avec les écrans réels et une API simulée de bout en bout ; les tests backend couvrent séparément le faux Google et les vraies routes Forge. Dix captures dans captures/. Débordement horizontal de la source à 360 px corrigé et deux parcours verts. Le libellé de lecture a été corrigé après les captures, vérifié par test. Tests complémentaires frontend : 122 puis 64 verts, TypeScript et lint ciblé verts. Relecture consignée dans review.md. Pas de check.ps1 global ni d’essai Google réel.

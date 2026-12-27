@@ -1,6 +1,6 @@
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { Owned } from '../../lib/agents'
-import type { LaunchPreview, LaunchRequest } from '../../lib/api'
+import { MAIL_AUTHORIZE_URL, type LaunchPreview, type LaunchRequest } from '../../lib/api'
 import { messageFor, workflowPartialAccessMessage } from '../../lib/errors'
 import { DOCUMENTS_SENTENCES, formatSpending, modelRefLabel } from '../../lib/models'
 import { BUTTON, DARK_BUTTON, FIELD } from '../agents/styles'
@@ -11,6 +11,7 @@ import { StepList } from './StepList'
 import { WorkflowFrame } from './WorkflowFrame'
 import { answerMistake } from './launchAnswers'
 import { useLaunch } from './useLaunch'
+import { useGoogleAuthorization } from './useGoogleAuthorization'
 
 interface Props {
   orgId: string
@@ -39,8 +40,9 @@ export function WorkflowLaunch({
   onEdit,
   onClose,
 }: Props) {
-  const { screen, models, pendingModel, launching, refusal, answer, chooseModel, launch } =
+  const { screen, models, pendingModel, launching, refusal, answer, chooseModel, launch, refreshAuthorization } =
     useLaunch(orgId, workflowId, onLaunch)
+  const authorization = useGoogleAuthorization('mail', () => void refreshAuthorization())
   const [checked, setChecked] = useState(false)
   /** A launch asked for with a wrong answer: counted, to take the focus back to it each time. */
   const [attempts, setAttempts] = useState(0)
@@ -106,7 +108,9 @@ export function WorkflowLaunch({
   const { preview, answers, outdated } = screen
   const { questions } = preview
   const changed = refusal?.code === 'launch_changed'
+  const needsMail = preview.mail !== null && preview.mail.authorization !== 'active'
   const onAsk = () => {
+    if (needsMail) return
     if (questions.some((question, i) => answerMistake(question, answers[i]) !== null)) {
       setChecked(true)
       setAttempts((count) => count + 1)
@@ -132,6 +136,37 @@ export function WorkflowLaunch({
           checked={checked}
           onAnswer={answer}
         />
+        {preview.mail !== null && (
+          <section aria-labelledby="mail-launch-title" className="space-y-3 rounded-lg border border-line p-4">
+            <h2 id="mail-launch-title" className="text-xl font-bold">Vos courriels</h2>
+            <p>Courriels reçus depuis {preview.mail.days} jours. Jusqu'à {preview.mail.max_emails} courriels.</p>
+            <p>Mots à chercher : {preview.mail.words || 'aucun filtre de mots'}</p>
+            {preview.mail.question_indexes.length > 0 && (
+              <p>Réponses ajoutées : {preview.mail.question_indexes.map(index => questions[index]?.text).join(', ')}</p>
+            )}
+            <p>Vous verrez la liste avant toute lecture. Seuls les courriels que vous gardez seront lus.</p>
+            <p>Modèle : {modelRefLabel(preview.model)}. {preview.mail.level === 'confidential' ? 'Niveau confidentiel.' : 'Niveau standard.'}</p>
+            {needsMail && (
+              <div className="space-y-3">
+                <p>Forge demande un accès en lecture seule. Il ne modifie ni n'envoie vos courriels et ne lit pas leurs pièces jointes.</p>
+                {preview.mail.authorization === 'reconnect_required' && <p>Votre autorisation est à renouveler.</p>}
+                <button type="button" className={BUTTON} onClick={() => void authorization.start()}
+                  disabled={authorization.state.status === 'starting' || authorization.state.status === 'waiting'}>
+                  Autoriser la lecture de mes courriels
+                </button>
+                {authorization.state.status === 'waiting' && (
+                  <div role="status">
+                    Autorisation en attente.
+                    {authorization.state.blocked && <a href={MAIL_AUTHORIZE_URL} target="_blank" rel="noreferrer">Ouvrir Google</a>}
+                    <button type="button" className={BUTTON} onClick={authorization.cancel}>Annuler</button>
+                  </div>
+                )}
+                {authorization.state.status === 'expired' && <p role="alert">L'autorisation a expiré. Réessayez.</p>}
+                {authorization.state.status === 'failed' && <p role="alert">{messageFor(authorization.state.code)}</p>}
+              </div>
+            )}
+          </section>
+        )}
         <Recap preview={preview}>
           <ModelChoice
             state={models}
@@ -158,7 +193,7 @@ export function WorkflowLaunch({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              aria-disabled={launching || pendingModel !== null}
+              aria-disabled={launching || pendingModel !== null || needsMail}
               onClick={onAsk}
               className={`${DARK_BUTTON} aria-disabled:bg-control aria-disabled:text-muted`}
             >
@@ -181,7 +216,7 @@ function Recap({ preview, children }: { preview: LaunchPreview; children: ReactN
         Ce qui sera fait
       </h2>
       <StepList steps={steps} />
-      <div>
+      {preview.mail === null && <div>
         <h3 className="font-semibold">Bases</h3>
         <p className="wrap-anywhere">{bases.map((base) => base.name).join(', ')}</p>
         {bases.length < total && (
@@ -189,15 +224,15 @@ function Recap({ preview, children }: { preview: LaunchPreview; children: ReactN
             {workflowPartialAccessMessage({ readable: bases.length, total })}
           </p>
         )}
-      </div>
-      <div>
+      </div>}
+      {preview.mail === null && <div>
         <h3 className="font-semibold">Documents</h3>
         <p>
           {preview.max_documents === 1
             ? '1 document au plus'
             : `${preview.max_documents} documents au plus`}
         </p>
-      </div>
+      </div>}
       {children}
     </section>
   )

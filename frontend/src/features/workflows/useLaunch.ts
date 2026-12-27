@@ -140,7 +140,7 @@ export function useLaunch(
       })
     } catch (error) {
       const refused = refusalOf(error, 'unknown')
-      if (refused.code === 'launch_changed') await showAgain(refused)
+      if (['launch_changed', 'mail_not_authorized', 'mail_reconnect_required', 'mail_disabled'].includes(refused.code)) await showAgain(refused)
       else setRefusal(refused)
       if (CHOOSE_A_MODEL.has(refused.code)) reloadModels()
     } finally {
@@ -149,5 +149,5 @@ export function useLaunch(
     }
   }
 
-  return { screen, models, pendingModel, launching, refusal, answer, chooseModel, launch }
+  return { screen, models, pendingModel, launching, refusal, answer, chooseModel, launch, refreshAuthorization: () => showAgain(null) }
 }

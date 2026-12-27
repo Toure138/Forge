@@ -251,3 +251,20 @@ describe('texte à valider (FR-16, FR-28)', () => {
     expect(callsTo(fetch, READ_RUN)).toHaveLength(3)
   })
 })
+
+
+it('permet de retirer un courriel de la liste à approuver', async () => {
+  const stream = controlledStream()
+  const { fetch } = await open({ ...LIST_APPROVAL, kind: 'emails', documents: [], emails: [
+    { email_id: 'mail-1', subject: 'Contrat A', sender: 'a@example.test', date: '2026-12-24T10:00:00Z' },
+    { email_id: 'mail-2', subject: 'Contrat B', sender: 'b@example.test', date: '2026-12-24T10:00:00Z' },
+  ] }, { [APPROVE_RUN]: stream.handler })
+  expect(screen.getByRole('heading', { name: 'Courriels à approuver' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('checkbox', { name: /Contrat A/ }))
+  expect(screen.getByText('1 sur 2 courriels gardés.')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('checkbox', { name: /Contrat B/ }))
+  expect(button('Approuver')).toBeDisabled()
+  await userEvent.click(screen.getByRole('checkbox', { name: /Contrat B/ }))
+  await userEvent.click(button('Approuver'))
+  expect(callsTo(fetch, APPROVE_RUN).map(call => call.body)).toEqual([{ step_index: 2, document_ids: ['mail-2'] }])
+})

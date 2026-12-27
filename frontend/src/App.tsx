@@ -43,11 +43,12 @@ export default function App() {
   const [exportReturn] = useState(readExportReturn)
   useEffect(() => {
     const url = new URL(window.location.href)
-    if (exportReturn !== null || !url.searchParams.has(EXPORT_PARAM)) return
+    if (exportReturn !== null || (!url.searchParams.has(EXPORT_PARAM) && !url.searchParams.has('mail'))) return
     url.searchParams.delete(EXPORT_PARAM)
+    url.searchParams.delete('mail')
     window.history.replaceState(window.history.state, '', url)
   }, [exportReturn])
-  if (exportReturn !== null) return <ExportReturn result={exportReturn} />
+  if (exportReturn !== null) return <ExportReturn result={exportReturn.result} mail={exportReturn.mail} />
   return (
     <AuthProvider>
       <Root />
@@ -64,13 +65,15 @@ const EXPORT_PARAM = 'drive_export'
  * address and the application shows as usual. Only `connected` is read; any other value is a
  * failure, said without its reason.
  */
-function readExportReturn(): 'connected' | 'failed' | null {
-  const value = new URLSearchParams(window.location.search).get(EXPORT_PARAM)
+function readExportReturn(): { result: 'connected' | 'failed'; mail: boolean } | null {
+  const params = new URLSearchParams(window.location.search)
+  const mail = params.has('mail')
+  const value = params.get(mail ? 'mail' : EXPORT_PARAM)
   if (value === null || !window.opener) return null
-  return value === 'connected' ? 'connected' : 'failed'
+  return { result: value === 'connected' ? 'connected' : 'failed', mail }
 }
 
-function ExportReturn({ result }: { result: 'connected' | 'failed' }) {
+function ExportReturn({ result, mail }: { result: 'connected' | 'failed'; mail: boolean }) {
   useLayoutEffect(() => {
     if (result === 'connected') window.close()
   }, [result])
@@ -78,7 +81,7 @@ function ExportReturn({ result }: { result: 'connected' | 'failed' }) {
     <main className="theme-light min-h-dvh bg-page p-6 text-ink">
       <p role="status" className="max-w-xl text-pretty">
         {result === 'connected'
-          ? "L'autorisation est donnée : l'envoi reprend dans Forge. Vous pouvez fermer cette fenêtre."
+          ? mail ? "La lecture de vos courriels est autorisée. Vous pouvez fermer cette fenêtre." : "L'autorisation est donnée : l'envoi reprend dans Forge. Vous pouvez fermer cette fenêtre."
           : "L'autorisation n'a pas été donnée. Vous pouvez fermer cette fenêtre et réessayer depuis Forge."}
       </p>
     </main>
@@ -207,7 +210,8 @@ function BareFrame({ account, children }: { account: ReactNode; children: ReactN
 }
 
 /** Whether « Mon Drive » has something for me: I may connect, or I have a connection left. */
-function hasDrive({ state }: MyDrive): boolean {
+function hasDrive({ state, hasMail }: MyDrive): boolean {
+  if (hasMail) return true
   if (state.status !== 'ready') return false
   return state.connection.can_connect || state.connection.state !== 'not_connected'
 }

@@ -48,7 +48,7 @@ async function finished(
     />,
   )
   await userEvent.click(await screen.findByRole('button', { name: 'Approuver' }))
-  const region = await screen.findByRole('region', { name: /Résultat|Aucun document/ })
+  const region = await screen.findByRole('region', { name: /Résultat|Aucun document|Aucun courriel/ })
   return { fetch, region, title: within(region).getByRole('heading', { level: 2 }) }
 }
 /** Whether `text` is said before the table of the result. */
@@ -234,4 +234,18 @@ describe('envoi : Docs toujours, Sheets avec un tableau, rien pour un Invité ni
     expect(callsTo(fetch, CHECK)).toHaveLength(1)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
+})
+
+
+it('annonce qu’aucun courriel ne correspond', async () => {
+  const { title } = await finished({ source: 'mail', text: '', outcome: 'no_documents', citations: [], email_sources: [], readings: [], seal: null })
+  expect(title).toHaveTextContent('Aucun courriel ne correspond')
+})
+
+
+it('nomme les courriels lus en partie', async () => {
+  const { region } = await finished({ source: 'mail', citations: [], email_sources: [],
+    readings: [{ document_id: 'mail-1', name: 'Contrat', reading: 'partial' }], incomplete: true, seal: null })
+  expect(within(region).getByText('Courriels :')).toBeInTheDocument()
+  expect(within(region).getByText('1 lu en partie')).toBeInTheDocument()
 })

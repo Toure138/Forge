@@ -31,7 +31,7 @@ function Host() {
 }
 
 async function open(connection: DriveConnection, routes: Parameters<typeof mockFetch>[0] = {}) {
-  const spy = mockFetch({ [CONNECTION]: json(connection), [EXPORT]: NO_EXPORT, ...routes })
+  const spy = mockFetch({ [CONNECTION]: json(connection), [EXPORT]: NO_EXPORT, 'GET /api/drive/mail-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }), ...routes })
   const view = render(<Host />)
   await screen.findByText(/^Statut :/)
   await screen.findByText(/^État :/)
@@ -186,6 +186,7 @@ describe('MyDrivePanel', () => {
     mockFetch({
       [CONNECTION]: [apiError(500, 'http_error'), json(DRIVE_CONNECTED)],
       [EXPORT]: NO_EXPORT,
+      'GET /api/drive/mail-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }),
     })
     render(<Host />)
     expect(screen.getByText('Chargement de votre connexion Drive…')).toBeInTheDocument()
@@ -303,4 +304,22 @@ describe('autorisation d’envoi : affichée, retirée, la connexion Drive reste
     expect(within(exportRow()).getByText('État : Autorisé')).toBeInTheDocument()
     expect(callsTo(spy, REMOVE_EXPORT)).toHaveLength(0)
   })
+})
+
+
+it('retire seulement l’autorisation de lecture des courriels après confirmation', async () => {
+  const absent = { status: 'none', google_email: null, can_connect: true, available: true }
+  const active = { ...absent, status: 'active', google_email: 'mail@example.test' }
+  const { spy } = await open(DRIVE_CONNECTED, {
+    'GET /api/drive/mail-connection': [json(active), json(absent)],
+    'DELETE /api/drive/mail-connection': noContent(),
+  })
+  const row = await screen.findByRole('region', { name: 'Lecture de vos courriels' })
+  await userEvent.click(within(row).getByRole('button', { name: 'Retirer la lecture des courriels' }))
+  expect(callsTo(spy, 'DELETE /api/drive/mail-connection')).toHaveLength(0)
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmer le retrait' }))
+  expect(await within(row).findByText('Lecture : Non autorisé')).toBeInTheDocument()
+  expect(callsTo(spy, 'DELETE /api/drive/mail-connection')).toHaveLength(1)
+  expect(callsTo(spy, 'DELETE /api/drive/connection')).toHaveLength(0)
+  expect(callsTo(spy, 'DELETE /api/drive/export-connection')).toHaveLength(0)
 })

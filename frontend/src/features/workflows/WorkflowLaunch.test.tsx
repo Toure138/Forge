@@ -5,7 +5,7 @@ import type { Owned } from '../../lib/agents'
 import type { LaunchPreview, Permission } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { controlledStream, ev } from '../../test/analysis'
-import { type Handler, apiError, callsTo, json, mockFetch } from '../../test/fetch'
+import { type Handler, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
 import {
   AS_MEMBER,
   HOSTILE_NAME,
@@ -466,4 +466,33 @@ describe('après l’accord', () => {
     await launchButton()
     expect(model()).toHaveAccessibleDescription(/restera sur l'infrastructure/)
   })
+})
+
+
+it('présente la recherche de courriels et interdit le lancement sans autorisation', async () => {
+  const { fetch } = show({ [PREVIEW]: preview({
+    knowledge_bases: [], total_knowledge_bases: 0, drive_notice: null,
+    mail: { days: 7, words: 'contrat', question_indexes: [0], max_emails: 12, level: 'confidential', authorization: 'none' },
+  }) })
+  expect(await screen.findByRole('heading', { name: 'Vos courriels' })).toBeInTheDocument()
+  expect(screen.getByText('Mots à chercher : contrat')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Autoriser la lecture de mes courriels' })).toBeInTheDocument()
+  expect(await launchButton()).toHaveAttribute('aria-disabled', 'true')
+  expect(callsTo(fetch, LAUNCH)).toHaveLength(0)
+})
+
+
+it('reprend le lancement après autorisation Gmail avec les réponses intactes', async () => {
+  const mail = { days: 7, words: 'contrat', question_indexes: [0], max_emails: 12, level: 'standard', authorization: 'none' } as const
+  const base = { knowledge_bases: [], total_knowledge_bases: 0, drive_notice: null }
+  show({
+    [PREVIEW]: [preview({ ...base, mail: { ...mail, question_indexes: [0] } }), preview({ ...base, mail: { ...mail, question_indexes: [0], authorization: 'active' } })],
+    'POST /api/drive/mail-authorizations': noContent(),
+    'GET /api/drive/mail-connection': json({ status: 'active', google_email: 'test@example.test', available: true, can_connect: true }),
+  })
+  vi.spyOn(window, 'open').mockReturnValue({} as Window)
+  await fill()
+  await userEvent.click(screen.getByRole('button', { name: 'Autoriser la lecture de mes courriels' }))
+  await waitFor(async () => expect(await launchButton()).toHaveAttribute('aria-disabled', 'false'), { timeout: 5000 })
+  await expectAnswersKept()
 })

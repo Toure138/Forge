@@ -16,6 +16,8 @@ import { useArrival } from '../chat/useArrival'
 import { useRunSourceViewer } from '../chat/useCitationViewer'
 import { BUTTON } from '../agents/styles'
 import { ExportDialog } from './ExportDialog'
+import { EmailSources } from './EmailSources'
+import { useEmailSources } from './useEmailSources'
 import { KIND_NAMES, TITLE_MAX, useExport } from './useExport'
 
 interface Props {
@@ -38,7 +40,9 @@ export function WorkflowResult({ organization, workflowName, runId, steps, final
   const titleId = useId()
   const title = useArrival<HTMLHeadingElement>()
   const viewer = useRunSourceViewer(orgId, runId, final.citations)
-  const numbers = final.citations.map((c) => c.n)
+  const mail = final.source === 'mail'
+  const emailViewer = useEmailSources(orgId, runId)
+  const numbers = (mail ? final.email_sources : final.citations).map((c) => c.n)
   const text = final.text.trim() === '' ? null : final.text
 
   return (
@@ -51,7 +55,7 @@ export function WorkflowResult({ organization, workflowName, runId, steps, final
           className={`scroll-my-6 text-xl leading-snug font-bold outline-none ${final.incomplete ? 'text-warn' : ''}`}
         >
           {final.outcome === 'no_documents'
-            ? 'Aucun document trouvé'
+            ? mail ? 'Aucun courriel ne correspond' : 'Aucun document trouvé'
             : final.incomplete
               ? 'Résultat incomplet'
               : 'Résultat'}
@@ -71,12 +75,12 @@ export function WorkflowResult({ organization, workflowName, runId, steps, final
           </p>
         )}
         {final.readings.length > 0 && (
-          <Readings label="Documents lus" documents={final.readings} open={final.incomplete} />
+          <Readings heading={mail ? "Courriels" : "Documents"} label={mail ? "Courriels lus" : "Documents lus"} documents={final.readings} open={final.incomplete} />
         )}
       </div>
 
       {text === null ? (
-        <p className="text-pretty">{NO_TEXT[final.outcome]}</p>
+        <p className="text-pretty">{mail && final.outcome === 'no_documents' ? "Aucun courriel ne correspond. L’exécution s’est arrêtée sans lecture ni rédaction." : NO_TEXT[final.outcome]}</p>
       ) : (
         <>
           <div className="text-[1.0625rem] leading-[1.75]">
@@ -84,8 +88,8 @@ export function WorkflowResult({ organization, workflowName, runId, steps, final
               text={text}
               blocks={final.blocks}
               citationNumbers={numbers}
-              openNumber={viewer.opened?.n}
-              onCite={(n, marker) => viewer.open(n, { returnTo: marker, moveFocus: true })}
+              openNumber={mail ? emailViewer.opened?.n : viewer.opened?.n}
+              onCite={(n, marker) => mail ? void emailViewer.open(n, marker) : viewer.open(n, { returnTo: marker, moveFocus: true })}
             />
           </div>
           <AnswerCopy text={text} citationNumbers={numbers} />
@@ -100,12 +104,12 @@ export function WorkflowResult({ organization, workflowName, runId, steps, final
         </>
       )}
       {/* `Sources` lies over the frame: nothing around it may be positioned. */}
-      <Sources
+      {mail ? <EmailSources sources={final.email_sources} viewer={emailViewer} /> : <Sources
         orgId={orgId}
         sources={final.citations}
         viewer={viewer}
         canDownload // `workflows:use` comes with `knowledge_bases:use`
-      />
+      />}
       <p className="border-t border-line pt-4 text-sm text-pretty text-muted">
         {final.cost_usd === 0
           ? "Cette exécution n'a rien coûté."

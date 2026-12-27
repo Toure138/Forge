@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ApiError,
+  getMailConnection,
+  type MailAccessMode,
   WORKFLOW_AGENT,
   type WorkflowBlock,
   type WorkflowDetail,
@@ -42,10 +44,12 @@ import {
   missingIn,
   newStep,
   placeOf,
+  searchesMail,
 } from './workflowDraft'
 
 interface Props {
   orgId: string
+  mailAccess?: MailAccessMode
   /** Null: a new workflow. */
   workflowId: string | null
   /** What a new workflow is a copy of (spec 019); none: it starts from scratch. */
@@ -130,6 +134,7 @@ const BLOCKS: readonly { block: WorkflowBlock; note: string }[] = [
  */
 function WorkflowForm({
   orgId,
+  mailAccess = 'off',
   workflow,
   example,
   proposal,
@@ -162,6 +167,18 @@ function WorkflowForm({
   const root = useRef<HTMLDivElement>(null)
 
   const { steps } = draft
+  const mail = searchesMail(steps)
+  const [mailAvailable, setMailAvailable] = useState(false)
+  useEffect(() => {
+    if (mailAccess === 'off') return
+    let mounted = true
+    getMailConnection().then(
+      connection => { if (mounted) setMailAvailable(connection.available && connection.can_connect) },
+      () => { if (mounted) setMailAvailable(false) },
+    )
+    return () => { mounted = false }
+  }, [mailAccess, orgId])
+  const mayChooseMail = mailAccess !== 'off' && mailAvailable
   const dirty = JSON.stringify(inputOf(draft)) !== reference
   const unchanged = saved !== null && !dirty
   /** Until it is saved, a proposal was paid for: leaving loses it, even unchanged (FR-9). */
@@ -180,7 +197,7 @@ function WorkflowForm({
   const usable = useUsableModels(
     orgId,
     WORKFLOW_MODELS,
-    draft.knowledgeBaseIds.filter((id) => mine?.includes(id)),
+    mail ? [] : draft.knowledgeBaseIds.filter((id) => mine?.includes(id)),
   ).state
 
   /** What to focus once it is shown: what is wrong, or a part of the card of a step. */
@@ -235,10 +252,10 @@ function WorkflowForm({
   /** The first thing that the server would refuse. */
   const check = (): Failure | null => {
     if (draft.name.trim() === '') return { at: 'name', message: 'Donnez un nom à ce workflow.' }
-    if (draft.knowledgeBaseIds.length === 0) {
+    if (!mail && draft.knowledgeBaseIds.length === 0) {
       return { at: 'bases', message: 'Choisissez au moins une base.' }
     }
-    const broken = brokenRule(steps.map((step) => step.block))
+    const broken = brokenRule(steps.map((step) => step.block), mail, inputOf(draft).knowledge_base_ids)
     if (broken !== null) {
       return misplaced(steps, broken.step_index, WORKFLOW_RULE_MESSAGES[broken.rule])
     }
@@ -369,7 +386,7 @@ function WorkflowForm({
               onChange={(description) => edit({ description })}
             />
           </div>
-          <div>
+          {!mail && <div>
             <FailureText message={messageAt('bases')} />
             <KnowledgeBasePicker
               purpose="workflow"
@@ -378,7 +395,7 @@ function WorkflowForm({
               unreadable={unreadable}
               onChange={(knowledgeBaseIds) => edit({ knowledgeBaseIds })}
             />
-          </div>
+          </div>}
           <div>
             <FailureText message={messageAt('model')} />
             <DefaultModelField
@@ -409,6 +426,7 @@ function WorkflowForm({
                   onMove={(by) => move(i, by)}
                   onDelete={() => remove(i)}
                   onAddApproval={() => add('approve', i)}
+                  mayChooseMail={mayChooseMail}
                   why={explained && reasons.get(step.key)}
                 />
               ))}

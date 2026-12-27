@@ -210,3 +210,15 @@ describe('permettre l’envoi vers Google (spec 022, FR-14, AC-9)', () => {
     expect(box()).toBeChecked()
   })
 })
+
+
+it('le réglage mail est réservé à la permission mail:manage', async () => {
+  const onChanged = vi.fn()
+  const organization: ActiveOrganization = { ...OWNER, permissions: [...OWNER.permissions, 'mail:manage'] }
+  const fetch = mockFetch({ 'PUT /api/organization/mail-access': json({ ...organization, mail_access: 'confidential' }) })
+  render(<OrganizationSettings organization={organization} onChanged={onChanged} />)
+  expect(screen.getByRole('radio', { name: 'Coupée' })).toBeChecked()
+  await userEvent.click(screen.getByRole('radio', { name: 'Permise, avec les modèles du confidentiel' }))
+  expect(callsTo(fetch, 'PUT /api/organization/mail-access')[0].body).toEqual({ mode: 'confidential' })
+  expect(screen.getByRole('radio', { name: 'Permise, avec les modèles du confidentiel' })).toBeChecked()
+})

@@ -94,6 +94,7 @@ function backend(
     ),
     // Spec 022: my authorization to send results to Google, shown in « Mon Drive ».
     'GET /api/drive/export-connection': json({ status: 'none', google_email: null }),
+    'GET /api/drive/mail-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }),
     ...extra,
   })
 }
@@ -777,8 +778,8 @@ describe('retour drive_export dans la fenêtre ouverte par Forge (spec 022, FR-1
     vi.unstubAllGlobals()
   })
 
-  it('dit qu’on peut fermer la fenêtre et la ferme, sans rien demander au serveur', async () => {
-    window.history.replaceState(null, '', '/?drive_export=connected')
+  it.each(['drive_export', 'mail'])('retour %s : ferme la fenêtre sans rien demander au serveur', async (parameter) => {
+    window.history.replaceState(null, '', `/?${parameter}=connected`)
     Object.defineProperty(window, 'opener', { configurable: true, value: {} })
     const close = vi.fn()
     vi.stubGlobal('close', close)

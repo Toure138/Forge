@@ -17,6 +17,7 @@ import {
 import { PROPOSAL } from '../../test/proposal'
 import { WorkflowEditor } from './WorkflowEditor'
 import { EXAMPLES, type WorkflowExample } from './examples'
+import { brokenRule } from './workflowDraft'
 
 const { id: ID } = WORKFLOW_DETAIL
 const DETAIL = `GET /api/workflows/${ID}`
@@ -51,6 +52,7 @@ function show(
   routes: Record<string, Handler | Handler[]> = {},
   example?: WorkflowExample,
   proposal?: WorkflowProposal,
+  mailAccess: 'off' | 'standard' | 'confidential' = 'off',
 ) {
   const fetch = mockFetch({
     [DETAIL]: json(workflow),
@@ -70,6 +72,7 @@ function show(
   render(
     <WorkflowEditor
       orgId="org-acme"
+      mailAccess={mailAccess}
       workflowId={workflow === null ? null : ID}
       example={example}
       proposal={proposal}
@@ -713,4 +716,40 @@ describe('bases, essai et départ', () => {
     show(WORKFLOW_DETAIL, { [DETAIL]: apiError(404, 'not_found') })
     expect(await screen.findByRole('alert')).toHaveTextContent('introuvable')
   })
+})
+
+
+describe('Recherche dans les courriels', () => {
+  const connection = { status: 'none', google_email: null, can_connect: true, available: true }
+
+  it('propose les courriels quand la lecture est disponible et garde les choix', async () => {
+    show(WORKFLOW_DETAIL, { 'GET /api/drive/mail-connection': json(connection) }, undefined, undefined, 'standard')
+    await userEvent.click(await screen.findByRole('radio', { name: 'Dans mes courriels' }))
+    const period = screen.getByRole('combobox', { name: 'Courriels reçus depuis' })
+    expect(period).toHaveValue('')
+    expect(screen.queryByRole('checkbox', { name: /Contrats/ })).not.toBeInTheDocument()
+    await userEvent.selectOptions(period, '7')
+    const count = screen.getByRole('combobox', { name: 'Nombre de courriels au plus' })
+    expect(within(count).getAllByRole('option')).toHaveLength(20)
+    await userEvent.selectOptions(count, '20')
+    await userEvent.click(screen.getByRole('radio', { name: 'Dans des bases' }))
+    expect(await screen.findByRole('checkbox', { name: /Contrats/ })).toBeChecked()
+    await userEvent.click(screen.getByRole('radio', { name: 'Dans mes courriels' }))
+    expect(screen.getByRole('combobox', { name: 'Courriels reçus depuis' })).toHaveValue('7')
+    expect(screen.getByRole('combobox', { name: 'Nombre de courriels au plus' })).toHaveValue('20')
+  })
+
+  it('ne propose pas les courriels quand le service est indisponible', async () => {
+    show(WORKFLOW_DETAIL, { 'GET /api/drive/mail-connection': json({ ...connection, available: false }) }, undefined, undefined, 'standard')
+    await screen.findByRole('radio', { name: /Par sujet/ })
+    expect(screen.queryByRole('radio', { name: 'Dans mes courriels' })).not.toBeInTheDocument()
+  })
+})
+
+
+it('valide la source unique et la validation obligatoire pour les courriels', () => {
+  expect(brokenRule(['search', 'approve', 'read', 'write'], true, ['kb-1'])?.rule).toBe('mail_alone')
+  expect(brokenRule(['search', 'read', 'write'], true)?.rule).toBe('mail_approval')
+  expect(brokenRule(['search', 'approve', 'write'], true)?.rule).toBe('mail_approval')
+  expect(brokenRule(['search', 'approve', 'read', 'write'], true)).toBeNull()
 })

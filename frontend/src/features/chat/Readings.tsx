@@ -14,13 +14,14 @@ const MANY_LABELS: Readonly<Record<DocumentReading, string>> = {
 interface Props {
   /** The name of the list. */
   label: string
+  heading?: string
   documents: readonly WorkflowReading[]
   /** Unfolded from the start. */
   open: boolean
 }
 
 /** How many documents were read whole, in part or not at all, and which ones (FR-9). */
-export function Readings({ label, documents, open }: Props) {
+export function Readings({ label, heading = 'Documents', documents, open }: Props) {
   const counts = (['full', 'partial', 'unread'] as const).flatMap((reading) => {
     const count = documents.filter((d) => d.reading === reading).length
     return count === 0 ? [] : `${count} ${(count > 1 ? MANY_LABELS : READING_LABELS)[reading]}`
@@ -28,7 +29,7 @@ export function Readings({ label, documents, open }: Props) {
   return (
     <details open={open} className="rounded-lg border border-line">
       <summary className="cursor-pointer rounded-lg px-4 py-3 hover:bg-control">
-        <span className="font-semibold">Documents : </span>
+        <span className="font-semibold">{heading} : </span>
         <span>{counts.join(', ')}</span>
       </summary>
       <ul aria-label={label} className="px-4 pb-2 text-[0.9375rem]">

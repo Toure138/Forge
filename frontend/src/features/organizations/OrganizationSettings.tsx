@@ -4,6 +4,8 @@ import {
   leaveOrganization,
   renameOrganization,
   setResultExport,
+  setMailAccess,
+  type MailAccessMode,
 } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { ROLE_LABELS } from '../../lib/roles'
@@ -35,6 +37,7 @@ export function OrganizationSettings({ organization, onChanged }: Props) {
       </section>
       {canRename && <RenameForm organization={organization} onRenamed={onChanged} />}
       {canManageExport && <ResultExportSetting organization={organization} onSet={onChanged} />}
+      {organization.permissions.includes('mail:manage') && <MailAccessSetting organization={organization} onSet={onChanged} />}
       {canLeave && <LeaveSection organization={organization} onLeft={onChanged} />}
     </div>
   )
@@ -241,6 +244,45 @@ function LeaveSection({
           {error}
         </p>
       )}
+    </section>
+  )
+}
+
+
+function MailAccessSetting({ organization, onSet }: { organization: ActiveOrganization; onSet: () => void }) {
+  const [mode, setMode] = useState(organization.mail_access)
+  const [busy, setBusy] = useState(false)
+  const saving = useRef(false)
+  const [error, setError] = useState<string | null>(null)
+  const update = async (next: MailAccessMode) => {
+    if (saving.current) return
+    saving.current = true
+    setBusy(true)
+    setError(null)
+    try {
+      const updated = await setMailAccess(organization.id, next)
+      setMode(updated.mail_access)
+      onSet()
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      saving.current = false
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="space-y-2">
+      <h3 className="font-semibold">Lecture des courriels</h3>
+      <fieldset className="space-y-2">
+        <legend className="text-sm">Accès aux courriels dans les workflows</legend>
+        {([['off', 'Coupée'], ['standard', 'Permise'], ['confidential', 'Permise, avec les modèles du confidentiel']] as const).map(([value, label]) => (
+          <label key={value} className="flex items-center gap-2 text-sm">
+            <input type="radio" name="mail-access" value={value} checked={mode === value} aria-disabled={busy} onChange={() => void update(value)} />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+      {error !== null && <p role="alert" className="text-sm text-red-600">{error}</p>}
     </section>
   )
 }
