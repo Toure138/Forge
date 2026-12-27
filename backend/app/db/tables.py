@@ -6,8 +6,9 @@ match the migrated schema.
 
 Scopes (constitution X): `users`, `sessions`, `login_requests` and `platform_spending` (spec 013,
 ADR-0015: a month and an amount, that no login role reads) are global;
-`drive_connections`, `drive_authorization_requests` and `drive_export_connections` (spec 022)
-are personal (spec 006, ADR-0007: RLS on the current user, no organization); every other table
+`drive_connections`, `drive_authorization_requests`, `drive_export_connections` (spec 022) and
+`gmail_connections` (spec 023) are personal (spec 006, ADR-0007: RLS on the current user,
+no organization); every other table
 belongs to an organization (`organization_id`, or `id` for `organizations`) and is protected by
 RLS (migration 0002 for spec 001, and the migration that creates each later table).
 
@@ -123,8 +124,9 @@ DRIVE_SKIP_REASON_VALUES = (
     "export_failed",
 )
 DRIVE_CONNECTION_STATUS_VALUES = ("connected", "reconnect_required")
-# Spec 022 (migration 0018): what an authorization in progress is for (plan P2).
-DRIVE_AUTHORIZATION_PURPOSE_VALUES = ("read", "export")
+# Spec 022 (migration 0018): what an authorization in progress is for (plan P2). Spec 023
+# (migration 0019): reading one's mail.
+DRIVE_AUTHORIZATION_PURPOSE_VALUES = ("read", "export", "mail")
 
 # Configured agents (spec 009, migration 0010): the kinds open to creation (FR-3), and the name
 # that marks a conversation with a configured agent (reserved: no agent of the registry has it).
@@ -165,6 +167,11 @@ WORKFLOW_ENDED_REASON_VALUES = (
     "access_lost",
     "model_not_allowed",
     "member_left",
+    # Spec 023 (migration 0019, plan P8): the mail cut by the organization, the authorization
+    # missing or refused, Google out of reach while searching.
+    "mail_disabled",
+    "mail_not_authorized",
+    "mail_unreachable",
 )
 WORKFLOW_LIMIT_VALUES = ("documents", "volume", "duration", "cost")
 
@@ -172,6 +179,11 @@ WORKFLOW_LIMIT_VALUES = ("documents", "volume", "duration", "cost")
 # `app/schemas/result_exports.py` (`tests/test_result_export_schemas.py`).
 RESULT_EXPORT_KIND_VALUES = ("document", "spreadsheet")
 RESULT_EXPORT_OUTCOME_VALUES = ("created", "refused", "unreachable", "uncertain")
+
+# Reading one's mail (spec 023, migration 0019): mirrors of the literals of `app/schemas/mail.py`
+# and `app/schemas/workflows.py`.
+MAIL_ACCESS_VALUES = ("off", "standard", "confidential")
+WORKFLOW_RUN_SOURCE_VALUES = ("bases", "mail")
 
 # Model rules of an organization (spec 003, FR-10): 1 to 50 allowed models, the default among them.
 MAX_ALLOWED_MODELS = 50
@@ -263,6 +275,9 @@ organizations = Table(
     ),
     # Sending a result to Google (spec 022, FR-14, migration 0018): allowed by default (Q6).
     Column("result_export_enabled", Boolean, nullable=False, server_default=text("true")),
+    # Reading the mail of the people (spec 023, FR-22, migration 0019): cut by default (Q7).
+    Column("mail_access", Text, nullable=False, server_default=text("'off'")),
+    CheckConstraint(_in("mail_access", MAIL_ACCESS_VALUES), name="mail_access"),
 )
 
 memberships = Table(
@@ -796,6 +811,23 @@ drive_export_connections = Table(
     CheckConstraint(_in("status", DRIVE_CONNECTION_STATUS_VALUES), name="status"),
 )
 
+# The authorization to read the mail of a person (spec 023, ADR-0019): `gmail.readonly` only, the
+# same columns, never mixed with the two others (FR-4). forge_worker and forge_expiry have no right
+# on it.
+gmail_connections = Table(
+    "gmail_connections",
+    metadata,
+    Column("user_id", Uuid, ForeignKey("users.id"), primary_key=True),
+    Column("connection_id", Uuid, nullable=False, unique=True),
+    Column("google_sub", Text, nullable=False),
+    Column("google_email", Text, nullable=False),
+    Column("refresh_token_ciphertext", LargeBinary, nullable=False),
+    Column("status", Text, nullable=False),
+    _ts("granted_at"),
+    _ts("updated_at"),
+    CheckConstraint(_in("status", DRIVE_CONNECTION_STATUS_VALUES), name="status"),
+)
+
 # --- Configured agents (spec 009, migration 0010, ADR-0012) -------------------------------------
 
 # A configured agent: a row run by the `rag` graph with the rights of the person who asks, never
@@ -1193,6 +1225,11 @@ workflow_runs = Table(
     _ts("created_at"),
     _ts("finished_at", nullable=True),
     Column("deleted_workflow_id", Uuid),
+    # Spec 023 (migration 0019): where Chercher looked, written at the launch; how many emails it
+    # found, then how many the person kept (numbers only; none for a run on bases).
+    Column("source", Text, nullable=False, server_default=text("'bases'")),
+    Column("emails_found", Integer),
+    Column("emails_kept", Integer),
     ForeignKeyConstraint(
         ["organization_id", "workflow_id"],
         ["workflows.organization_id", "workflows.id"],
@@ -1204,10 +1241,20 @@ workflow_runs = Table(
         f"cardinality(blocks) BETWEEN 2 AND 6 AND blocks <@ {_array(WORKFLOW_BLOCK_VALUES)}",
         name="blocks",
     ),
+    # A run on the mail has no base, a run on bases 1 to 10 (spec 023, plan P3).
     CheckConstraint(
-        "cardinality(knowledge_base_ids) BETWEEN 1 AND 10 "
-        "AND array_position(knowledge_base_ids, NULL) IS NULL",
+        "cardinality(knowledge_base_ids) BETWEEN 0 AND 10 "
+        "AND array_position(knowledge_base_ids, NULL) IS NULL "
+        "AND (source = 'bases') = (cardinality(knowledge_base_ids) >= 1)",
         name="knowledge_bases",
+    ),
+    CheckConstraint(_in("source", WORKFLOW_RUN_SOURCE_VALUES), name="source"),
+    CheckConstraint(
+        "(source = 'mail' OR (emails_found IS NULL AND emails_kept IS NULL)) "
+        "AND (emails_found IS NULL OR emails_found >= 0) "
+        "AND (emails_kept IS NULL OR (emails_found IS NOT NULL "
+        "AND emails_kept BETWEEN 0 AND emails_found))",
+        name="emails",
     ),
     CheckConstraint(_in("status", WORKFLOW_RUN_STATUS_VALUES), name="status"),
     CheckConstraint(

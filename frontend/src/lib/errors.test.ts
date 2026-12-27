@@ -607,6 +607,9 @@ describe('workflows (spec 018)', () => {
     approve_before_step:
       'Placez Faire valider avant une autre étape : ici, rien ne dépend de cet accord.',
     write_last: "Terminez par Rédiger : c'est l'étape qui écrit le résultat.",
+    mail_alone: "Choisissez une seule source : des bases ou vos courriels.",
+    mail_approval:
+      "Ajoutez Faire valider puis Lire après Chercher : vous verrez la liste de vos courriels avant que Forge ne les lise.",
   }
   const MESSAGES = {
     launch_changed: 'Le workflow, ses bases ou son coût ont changé. Vérifiez avant de lancer.',
@@ -618,6 +621,10 @@ describe('workflows (spec 018)', () => {
     access_lost:
       "L'exécution s'est arrêtée : une partie des informations n'est plus disponible.",
     answers_too_long: 'Vos réponses sont trop longues. Raccourcissez la plus longue.',
+    mail_disabled: 'La lecture des courriels est coupée dans votre organisation.',
+    mail_not_authorized: 'Autorisez la lecture de vos courriels pour lancer ou relancer ce workflow.',
+    mail_reconnect_required: "Renouvelez l'autorisation de lecture de vos courriels puis relancez le workflow.",
+    mail_unreachable: 'Google ne répond pas. Relancez le workflow plus tard.',
   }
   const OTHERS = [
     'invalid_workflow',

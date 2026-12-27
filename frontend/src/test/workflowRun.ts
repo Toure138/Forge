@@ -14,6 +14,7 @@ const { steps, model, workflow_id } = LAUNCH_PREVIEW
 /** The list of « Vérifier la liste »; nothing was spent yet. */
 export const LIST_APPROVAL: WorkflowApproval = {
   kind: 'documents',
+  emails: [],
   message: 'Retirez les contrats inutiles.',
   // Local time, in a time zone or another: « 25/12/2026 09:12 » or « demain 9 h 12 ».
   deadline: new Date(2026, 11, 25, 9, 12).toISOString(),
@@ -70,6 +71,8 @@ export const runError = (code: string, step_index: number | null) =>
 export const RUN_RESULT: WorkflowFinal = {
   text: '# Préavis\n\n| Contrat | Préavis |\n|---|---|\n| Nord | **Trois mois** [1] |\n| Sud | Selon le bon [7] |',
   outcome: 'answered',
+  source: 'bases',
+  email_sources: [],
   citations: [CITATION],
   readings: [
     { document_id: NORD.document_id, name: NORD.name, reading: 'full' },

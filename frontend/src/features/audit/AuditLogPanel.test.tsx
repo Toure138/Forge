@@ -324,6 +324,7 @@ const NEW_ACTION_LABELS = [
   // Spec 022 (FR-14, FR-25).
   ['workflow_run.result_exported', 'Résultat envoyé vers Google'],
   ['organization.result_export_changed', "Envoi vers Google modifié pour l'organisation"],
+  ['organization.mail_access_changed', "Lecture des courriels modifiée pour l'organisation"],
 ] as const satisfies readonly (readonly [AuditEvent['action'], string])[]
 
 const PREVIOUS_ACTIONS = [
@@ -1140,4 +1141,21 @@ describe('envoi vers Google', () => {
     })
     expect(detailLines(changed)).toEqual(['Envoi vers Google : coupé'])
   })
+})
+
+
+it('courriels : le réglage et les compteurs sans contenu des courriels', () => {
+  const changed = event(1, {
+    action: 'organization.mail_access_changed',
+    details: { before: 'off', after: 'standard', subject: 'Secret' },
+  })
+  expect(detailLines(changed)).toEqual(['Lecture des courriels : coupée → permise'])
+  const run = event(2, {
+    action: 'workflow.run',
+    details: { source: 'mail', emails_found: 5, emails_kept: 2, subject: 'Secret' },
+  })
+  expect(detailLines(run)).toEqual(expect.arrayContaining([
+    'Source : courriels', 'Courriels trouvés : 5', 'Courriels gardés : 2',
+  ]))
+  expect(detailLines(run).join(' ')).not.toContain('Secret')
 })

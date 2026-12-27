@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, StringConstraints
 
 from app.schemas.common import Permission, Role
+from app.schemas.mail import MailAccessMode
 
 # Leading and trailing spaces are removed BEFORE the length check: a blank name is refused.
 OrganizationName = Annotated[
@@ -35,3 +36,4 @@ class ActiveOrganization(OrganizationSummary):
 
     permissions: list[Permission]
     result_export_enabled: bool
+    mail_access: MailAccessMode = "off"

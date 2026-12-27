@@ -20,6 +20,7 @@ import {
   ApiError,
   DRIVE_AUTHORIZE_URL,
   DRIVE_EXPORT_AUTHORIZE_URL,
+  MAIL_AUTHORIZE_URL,
   LOGIN_URL,
   type CatalogModel,
   type Citation,
@@ -76,6 +77,7 @@ import {
   getConfiguredAgent,
   getDriveConnection,
   getDriveExportConnection,
+  getMailConnection,
   getDriveLink,
   getKnowledgeBase,
   getMySpending,
@@ -107,11 +109,13 @@ import {
   logout,
   openCitation,
   openWorkflowSource,
+  openEmailSource,
   prepareAnalysis,
   previewLaunch,
   refuseAnalysis,
   refuseWorkflowRun,
   removeDriveExportConnection,
+  removeMailConnection,
   removeKnowledgeBaseMember,
   removeMember,
   renameKnowledgeBase,
@@ -121,11 +125,13 @@ import {
   setMemberSpendingLimit,
   setOnUnauthenticated,
   setResultExport,
+  setMailAccess,
   setWorkflowSharing,
   shareConfiguredAgent,
   shareWorkflow,
   startDriveAuthorization,
   startDriveExportAuthorization,
+  startMailAuthorization,
   stopAnalysis,
   stopWorkflowRun,
   streamAgent,
@@ -1313,6 +1319,10 @@ describe('api client: spending limits (spec 013)', () => {
         { code: 'invalid_workflow', workflow: { rule: 'step_count' } },
         { rule: 'step_count', step_index: null },
       ],
+      ...['mail_alone', 'mail_approval'].map((rule): [object, unknown] => [
+        { code: 'invalid_workflow', workflow: { rule, step_index: 1 } },
+        { rule, step_index: 1 },
+      ]),
       [{ code: 'invalid_workflow', workflow: { ...workflow, rule: 'no_loop' } }, null],
       [{ code: 'invalid_workflow', workflow: { ...workflow, step_index: -1 } }, null],
       [{ code: 'invalid_workflow' }, null],
@@ -1592,6 +1602,7 @@ describe('api client: workflows (spec 018)', () => {
     model,
     approval: {
       kind: 'documents',
+      emails: [],
       message: 'Retirez les contrats inutiles.',
       deadline: '2026-12-25T08:12:00Z',
       documents: [{ document_id: 'doc-nord', name: 'Contrat Nord.pdf', pages: 12 }],
@@ -1606,6 +1617,8 @@ describe('api client: workflows (spec 018)', () => {
   const FINAL: WorkflowFinal = {
     text: 'Trois mois [1].',
     outcome: 'answered',
+    source: 'bases',
+    email_sources: [],
     citations: [analyst.SOURCE],
     readings: [{ document_id: 'doc-nord', name: 'Contrat Nord.pdf', reading: 'full' }],
     limits: [],
@@ -1800,6 +1813,7 @@ describe('api client: workflow proposals (spec 021)', () => {
       { ...PROPOSAL, outcome: 'other' },
       { ...PROPOSAL, steps: [ask, { ...search, recent_days: 60 }, ...rest] },
       { ...PROPOSAL, steps: [ask, { ...search, block: 'mail' }, ...rest] },
+      { ...PROPOSAL, steps: [ask, { ...search, mode: 'mail' }, ...rest] },
       { ...PROPOSAL, steps: [{ ...ask, questions: [{ text: 'Type ?' }] }, search, ...rest] },
       { ...PROPOSAL, why: PROPOSAL.why.slice(1) },
       { ...PROPOSAL, to_check: null },
@@ -1914,5 +1928,42 @@ describe('api client: sending a result to Google (spec 022)', () => {
       expect(call.headers.get('X-CSRF-Token')).toBe(call.method === 'GET' ? null : 'csrf-1')
     }
     expect(DRIVE_EXPORT_AUTHORIZE_URL).toBe('/api/drive/export-authorize')
+  })
+})
+
+
+describe('api client: courriels (spec 023)', () => {
+  it('courriels : autorisation personnelle, réglage, liste et source', async () => {
+    const email = { email_id: RUN, sender: 'a@example.test', subject: '<b>Bonjour</b>', date: '2026-12-26T12:00:00Z' }
+    const connection = { status: 'active', google_email: 'a@example.test', can_connect: true, available: true }
+    const launch = { ...LAUNCH_PREVIEW, knowledge_bases: [], total_knowledge_bases: 0,
+      mail: { days: 7, words: '', question_indexes: [], max_emails: LAUNCH_PREVIEW.max_documents,
+        level: 'standard', authorization: 'active' } }
+    const source = { status: 'available', source: { sender: email.sender, subject: email.subject, date: email.date, text: 'Passage' } }
+    const spy = mockFetch({
+      'GET /api/drive/mail-connection': json(connection),
+      'POST /api/drive/mail-authorizations': noContent(),
+      'DELETE /api/drive/mail-connection': noContent(),
+      'PUT /api/organization/mail-access': json({ mail_access: 'standard' }),
+      [`GET /api/workflows/${WORKFLOW.id}/launch`]: json(launch),
+      [`GET /api/workflow-runs/${RUN}/email-sources/1`]: json(source),
+    })
+    setCsrfToken('csrf-1')
+    expect(await getMailConnection()).toEqual(connection)
+    await startMailAuthorization()
+    await removeMailConnection()
+    expect(MAIL_AUTHORIZE_URL).toBe('/api/drive/mail-authorize')
+    expect(await setMailAccess(ORG, 'standard')).toMatchObject({ mail_access: 'standard' })
+    expect(callsTo(spy, 'PUT /api/organization/mail-access')[0].body).toEqual({ mode: 'standard' })
+    expect(await previewLaunch(ORG, WORKFLOW.id)).toEqual(launch)
+    expect(await openEmailSource(ORG, RUN, 1)).toEqual(source)
+    const run = waitingRun()
+    const approval = { ...run.approval!, kind: 'emails', documents: [], emails: [email] }
+    expect(toWorkflowEvent('approval', JSON.stringify({ ...run, approval }))).toMatchObject({ approval })
+    expect(toWorkflowEvent('approval', JSON.stringify({ ...run, approval: { ...approval, text: 'x' } }))).toBeNull()
+    const final = { ...RUN_RESULT, source: 'mail', citations: [], email_sources: [{ ...email, n: 1 }] }
+    expect(toWorkflowEvent('final', JSON.stringify(final))).toMatchObject(final)
+    expect(toWorkflowEvent('final', JSON.stringify({ ...final, citations: RUN_RESULT.citations }))).toBeNull()
+    expect(toWorkflowEvent('error', JSON.stringify({ code: 'mail_not_authorized', message: '', step_index: 0 }))).toMatchObject({ code: 'mail_not_authorized' })
   })
 })

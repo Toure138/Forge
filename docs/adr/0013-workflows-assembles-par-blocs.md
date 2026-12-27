@@ -62,3 +62,7 @@ Demandé par les décisions Q2 et Q10 de la [spec 018](../../specs/018-premiers-
 - **Invités** : ils ne voient, ne reçoivent et ne lancent aucun workflow.
 
 Les cinq blocs et les trois règles du point 4 ne changent pas.
+
+## Amendement du 2026-12-26 — spec 023
+
+Le point 2 est étendu par l'[ADR-0019](0019-lecture-gmail-en-lecture-seule.md). Chercher choisit une seule source : des bases de connaissances ou les courriels Gmail de la personne qui lance. Avec Gmail, aucune base n'est associée, la période est explicite et Faire valider puis Lire suivent immédiatement Chercher. Seuls les courriels gardés sont lus. Lire utilise une autorisation personnelle en lecture seule et les textes restent des données délimitées. Les cinq blocs, les limites et les trois règles du point 4 restent applicables.

@@ -118,6 +118,7 @@ DRIVE_SECURITY_EVENTS = (
     "drive_revocation_failed",
     "drive_wrong_account",
     "drive_connect_denied",
+    "mail_connect_denied",
     "drive_callback_rejected",
 )
 # The closed reasons of `drive_callback_rejected`: the results of `/drive/callback` that refuse
@@ -174,6 +175,7 @@ def test_drive_security_events_have_closed_fields(
     assert [value for value in CANARIES.values() if value in text] == []
     warnings = {
         "drive_connect_denied",
+        "mail_connect_denied",
         "drive_wrong_account",
         "drive_callback_rejected",
         "drive_revocation_failed",

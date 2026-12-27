@@ -167,6 +167,32 @@ def test_unknown_block_setting_or_size_creates_nothing(
     assert entries(world) == []
 
 
+def test_mail_workflow_contract(kb_world: World) -> None:
+    world = kb_world
+    carole = world.client_as(world.carole, world.acme)
+    mail = search(mode="mail", recent_days=7)
+    steps = [mail, approve(), read(), write()]
+    mixed = carole.post(WORKFLOWS, json=body(world.contrats, steps=steps))
+    assert mixed.status_code == 422
+    assert mixed.json()["workflow"] == {"rule": "mail_alone", "step_index": 0}
+    for broken, index in (([mail, read(), write()], 1), ([mail, approve(), write()], 2)):
+        refused = carole.post(WORKFLOWS, json=body(steps=broken))
+        assert refused.status_code == 422
+        assert refused.json()["workflow"] == {"rule": "mail_approval", "step_index": index}
+    for invalid in (search(mode="mail"), search(mode="mail", recent_days=7, max_documents=21)):
+        assert carole.post(WORKFLOWS, json=body(steps=[invalid, *steps[1:]])).status_code == 422
+    assert names_of(world, world.carole) == []
+    created = carole.post(WORKFLOWS, json=body(steps=steps))
+    assert created.status_code == 201, created.text
+    detail = created.json()
+    assert detail["knowledge_bases"] == []
+    assert detail["steps"][0]["mode"] == "mail"
+    path = f"{WORKFLOWS}/{detail['id']}"
+    refused = carole.put(path, json=body(steps=[mail, read(), write()]))
+    assert refused.status_code == 422
+    assert carole.get(path).json() == detail
+
+
 BROKEN: dict[str, tuple[list[dict[str, Any]], int | None]] = {
     "step_count": ([search()], None),
     "ask_first": ([search(), ask("short"), write()], 1),

@@ -1,6 +1,6 @@
 # Tâches : spec 023 — Lire les courriels Gmail de la personne qui lance un workflow, en lecture seule
 
-**État** : aucune tâche faite. 28 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0019](../../docs/adr/0019-lecture-gmail-en-lecture-seule.md)
+**État** : phase 1 terminée (T001 à T005). 28 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0019](../../docs/adr/0019-lecture-gmail-en-lecture-seule.md)
 
 **Règles communes**
 
@@ -13,25 +13,25 @@
 
 ## Phase 1 — Fondations
 
-- [ ] **T001** `backend` — Migration `0019_mail_reading` et tables.
+- [x] **T001** `backend` — Migration `0019_mail_reading` et tables.
   - **Contenu** — `drive_authorization_requests.purpose` accepte `mail` ; `gmail_connections` (copie de `drive_export_connections`, RLS forcé personnel, `forge_app` SELECT/INSERT/UPDATE/DELETE, rien pour `forge_worker` ni `forge_expiry`) ; `organizations.mail_access` (`off` par défaut) ; `workflow_runs.source` (`bases` par défaut), `emails_found`, `emails_kept`, CHECK `knowledge_bases` (0 à 10, règle de P3), CHECK `ended_reason` (trois fins de P8) ; `UPDATE (emails_found, emails_kept)` pour `forge_app`, `SELECT (source, emails_found, emails_kept)` pour `forge_expiry` ; les trois fonctions `SECURITY DEFINER` de 0016 recréées (DROP puis CREATE) avec `source`, `emails_found`, `emails_kept` dans leur résultat. Descente : versions de 0016.
   - **Tests** — `tests/db/test_isolation.py` (`gmail_connections` personnelle : une autre personne ne la voit ni ne l'écrit, même sans filtre) ; `test_db_roles.py` (droits des trois rôles, fonctions et leurs `EXECUTE`) ; `tests/db/test_migrations.py::test_0019_downgrade_and_upgrade` (schéma identique après remontée ; fonctions rendues).
   - **Fichiers** — `migrations/versions/0019_mail_reading.py`, `app/db/tables.py`.
   - **FR-2, FR-6, FR-7, FR-8, FR-22, FR-27, FR-28. AC-3, AC-12, AC-15.**
-- [ ] **T002** `backend` — Permissions `mail:connect` et `mail:manage`, événement `mail_connect_denied`.
+- [x] **T002** `backend` — Permissions `mail:connect` et `mail:manage`, événement `mail_connect_denied`.
   - **Tests** — `test_permission_matrix.py`, `test_authz.py` (Invité sans aucune des deux, Membre sans la seconde ; `require_somewhere("mail:connect")` accepté) ; `test_security_log.py` (événement fermé, sans raison).
   - **Fichiers** — `app/core/authz.py`, `schemas/common.py`, `app/core/security_log.py`.
   - **FR-20, FR-22. AC-11, AC-12.**
-- [ ] **T003** `backend` — Le contrat d'un workflow qui cherche dans les courriels, des deux côtés.
+- [x] **T003** `backend` — Le contrat d'un workflow qui cherche dans les courriels, des deux côtés.
   - **Tests** — `tests/test_workflow_schemas.py::test_mail_search_rules` (bases et courriels ensemble : `mail_alone` à l'étape Chercher ; période absente : 422 ; 21 courriels : 422 ; Faire valider puis Lire absents : `mail_approval` à l'étape fautive ; mode `mail` sans base accepté ; workflows sur des bases inchangés) ; `tests/test_workflow_proposal_schemas.py::test_no_mail_in_proposal` ; `lib/api.test.ts` « workflow : mode courriels ».
   - **Fichiers** — `schemas/workflows.py` (`SearchStep`, `WorkflowInput`, `broken_rule`, `WorkflowRule`), `schemas/workflow_proposals.py`, `lib/api.ts`, `lib/errors.ts` (deux messages de règle).
   - **FR-8, FR-9, FR-11. AC-4.**
-- [ ] **T004** `backend` — Le reste du contrat, des deux côtés.
+- [x] **T004** `backend` — Le reste du contrat, des deux côtés.
   - **Tests** — `tests/test_mail_schemas.py` (`MailConnection`, `MailAccessSetting` : valeur inconnue et champ en trop refusés ; `LaunchPreview` sans base seulement avec `mail` ; `WorkflowApproval` `emails` sans texte ; `WorkflowFinal` `mail` sans `citations` ; `EmailSourceView`) ; `test_model_schemas.py` (actions du journal) ; `lib/api.test.ts` « courriels : autorisation, lancement, liste, sources » ; `lib/errors.test.ts`.
   - **Fichiers** — `schemas/mail.py`, `schemas/workflows.py` (`LaunchPreview.mail`, `WorkflowApproval`, `WorkflowFinal`, fins et codes), `schemas/organizations.py`, `schemas/audit.py`, `lib/api.ts`, `lib/errors.ts`, `features/audit/auditFormat.ts`.
   - **Attentes changées, acceptées** — `AuditLogPanel.test.tsx` (libellés), fixtures de l'interface (`ActiveOrganization.mail_access`).
   - **FR-3, FR-12, FR-18, FR-22, FR-24, FR-28. AC-1, AC-5, AC-8, AC-12.**
-- [ ] **T005** `docs` — ADR-0019 accepté (écrit avec le plan) ; `architecture.md` (flux, tables, feuille de route : Agenda proposé en 029) ; `conventions.md` (règle Gmail) ; ADR-0002 (note au sixième amendement : ADR-0019, Gmail seul) ; ADR-0013 (amendement du point 2) ; `docs/backend/drive.md`, `docs/backend/regles.md` ; `backend/CLAUDE.md` (puce « Drive » : seul `app/drive/` parle à Google, Gmail compris).
+- [x] **T005** `docs` — ADR-0019 accepté (écrit avec le plan) ; `architecture.md` (flux, tables, feuille de route : Agenda proposé en 029) ; `conventions.md` (règle Gmail) ; ADR-0002 (note au sixième amendement : ADR-0019, Gmail seul) ; ADR-0013 (amendement du point 2) ; `docs/backend/drive.md`, `docs/backend/regles.md` ; `backend/CLAUDE.md` (puce « Drive » : seul `app/drive/` parle à Google, Gmail compris).
   - **Preuve** — relecture ; pas de test.
 
 **Fin de phase 1** — commit et push.
@@ -168,3 +168,9 @@
 | AC-10 | T015, T019 | | |
 
 ## Journal
+
+- T001 : migration et tables revues, contrainte des compteurs corrigée (un nombre gardé exige un nombre trouvé), inventaire de routes 022 et assertion de descente corrigés. Ruff et mypy verts. Tests ciblés : cinq échecs initiaux (dont deux liés au nom de la base jetable), cinq tests relancés sur forge_test et verts ; tous les autres verts.
+- T002 : tests de matrice des rôles, de require_somewhere et de journalisation vus rouges puis verts ; tests ciblés d’autorisation, matrice API et journalisation verts ; ruff, mypy, oxlint et typecheck verts. Contrat et libellés de permission synchronisés côté interface.
+- T003 : tests de règles mail et de lecture des refus frontend vus rouges puis verts ; création et modification vérifiées par les routes ; propositions mail refusées ; tests de schémas et routes workflows, 163 tests frontend, ruff, mypy, oxlint, typecheck verts. Les trois motifs de fin ont été synchronisés avec 0019 pour préserver le contrat existant (partie de T004).
+- T004 : contrats Gmail fermés, validation des sources et de la liste, sceau et miroir TypeScript ; tests rouges puis verts. Tests backend des schémas, du sceau et des routes lancement/accord, organisations et membres verts (quatre attentes de permissions historiques mises à jour puis relancées) ; 224 tests frontend verts, ruff, mypy, oxlint et typecheck verts. Le réglage est encore lu avec son défaut off, sa lecture en base et sa route sont prévues par T009.
+- T005 : architecture, conventions et ADR-0002/0013/0019 relus ; règles Gmail et inscription de l’Agenda en 029 (proposé). La documentation indique la 023 en cours.

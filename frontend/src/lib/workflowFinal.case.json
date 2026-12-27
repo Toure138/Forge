@@ -1,6 +1,8 @@
 {
   "text": "# Loyers\n\n| Année | Loyer (€) | Charges |\n|---|---|---|\n| 2024 | 1 200,50 € | 80 |\n| 2025 | 1 250 € | 85 |\n| Total | 2 450,50 € | 165 |\n\nLe préavis est de trois mois [1], selon le bail signé [2].",
   "outcome": "answered",
+  "source": "bases",
+  "email_sources": [],
   "citations": [
     {
       "n": 1,

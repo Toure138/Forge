@@ -173,6 +173,10 @@ const MESSAGES: Readonly<Record<string, string>> = {
   documents_not_in_list: 'Gardez au moins un document de la liste, sans en ajouter.',
   access_lost: "L'exécution s'est arrêtée : une partie des informations n'est plus disponible.",
   run_stopped: "L'exécution a été arrêtée. Aucun résultat n'a été rédigé.",
+  mail_disabled: "La lecture des courriels est coupée dans votre organisation.",
+  mail_not_authorized: "Autorisez la lecture de vos courriels pour lancer ou relancer ce workflow.",
+  mail_reconnect_required: "Renouvelez l'autorisation de lecture de vos courriels puis relancez le workflow.",
+  mail_unreachable: 'Google ne répond pas. Relancez le workflow plus tard.',
   // Spec 021: a request for a proposal. Rejected or down: the same words (FR-15).
   proposal_rejected: PROPOSAL_FAILED,
   proposal_cost_changed:
@@ -234,6 +238,9 @@ export const WORKFLOW_RULE_MESSAGES: Readonly<Record<WorkflowRule, string>> = {
   approve_before_step:
     'Placez Faire valider avant une autre étape : ici, rien ne dépend de cet accord.',
   write_last: "Terminez par Rédiger : c'est l'étape qui écrit le résultat.",
+  mail_alone: "Choisissez une seule source : des bases ou vos courriels.",
+  mail_approval:
+    "Ajoutez Faire valider puis Lire après Chercher : vous verrez la liste de vos courriels avant que Forge ne les lise.",
 }
 
 /** FR-28: why a document could not be indexed (shown with its `error` status). */

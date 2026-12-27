@@ -108,6 +108,9 @@ OrganizationPermission = Literal[
     "results:export",
     # Spec 022 (FR-14): allow or stop the sending to Google for the whole organization.
     "results:manage_export",
+    # Spec 023: personal mail authorization and organization-level access setting.
+    "mail:connect",
+    "mail:manage",
 ]
 
 # Granted by a base role, inside one knowledge base only (obtained through a base membership).
@@ -183,7 +186,9 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "workflows:use",
             "workflows:administer",
             "results:export",
+            "mail:connect",
             "results:manage_export",
+            "mail:manage",
         }
     ),
     Role.ADMIN: frozenset(
@@ -207,7 +212,9 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "workflows:use",
             "workflows:administer",
             "results:export",
+            "mail:connect",
             "results:manage_export",
+            "mail:manage",
         }
     ),
     Role.MEMBER: frozenset(
@@ -222,6 +229,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "spending:read_own",
             "workflows:use",
             "results:export",
+            "mail:connect",
         }
     ),
     Role.GUEST: frozenset(
@@ -443,6 +451,7 @@ def require_authenticated(permission: UserPermission) -> Any:
 # The permissions `require_somewhere` accepts, and the platform security event of a refusal.
 SOMEWHERE_DENIAL_EVENTS: Final[dict[OrganizationPermission, SecurityEventName]] = {
     "drive:connect": "drive_connect_denied",
+    "mail:connect": "mail_connect_denied",
 }
 
 

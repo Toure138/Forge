@@ -94,6 +94,8 @@ EXPECTED_TABLES = {
     # Spec 022 (migration 0018).
     "drive_export_connections",
     "result_exports",
+    # Spec 023 (migration 0019).
+    "gmail_connections",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -106,6 +108,7 @@ TABLES_ADDED_BY_0012 = {"person_spending", "spending_reservations", "platform_sp
 TABLES_ADDED_BY_0013 = {"workflows", "workflow_knowledge_bases", "workflow_runs"}
 TABLES_ADDED_BY_0017 = {"workflow_shares"}
 TABLES_ADDED_BY_0018 = {"drive_export_connections", "result_exports"}
+TABLES_ADDED_BY_0019 = {"gmail_connections"}
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
@@ -1585,6 +1588,7 @@ def test_0006_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0013
             - TABLES_ADDED_BY_0017
             - TABLES_ADDED_BY_0018
+            - TABLES_ADDED_BY_0019
         ) | {"alembic_version"}
         assert function_source(pg_owner, "app_claim_drive_mount") is None
         old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
@@ -1663,6 +1667,7 @@ def test_0007_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0013
             - TABLES_ADDED_BY_0017
             - TABLES_ADDED_BY_0018
+            - TABLES_ADDED_BY_0019
         ) | {"alembic_version"}
         pg_owner.rollback()
     finally:
@@ -2076,6 +2081,7 @@ def test_0010_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0013
             - TABLES_ADDED_BY_0017
             - TABLES_ADDED_BY_0018
+            - TABLES_ADDED_BY_0019
         ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "conversations")
         assert set(before) - set(columns) == {"configured_agent_id"}
@@ -2236,6 +2242,7 @@ def test_0011_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0013
             - TABLES_ADDED_BY_0017
             - TABLES_ADDED_BY_0018
+            - TABLES_ADDED_BY_0019
         ) | {"alembic_version"}
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
         assert pg_app.execute(
@@ -2322,14 +2329,15 @@ def test_0012_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0013
             - TABLES_ADDED_BY_0017
             - TABLES_ADDED_BY_0018
+            - TABLES_ADDED_BY_0019
         ) | {"alembic_version"}
         removed = {
             table: columns - set(table_columns(pg_owner, "public", table))
             for table, columns in before.items()
         }
         assert removed == {
-            # `result_export_enabled`: migration 0018, on the way down to 0011.
-            "organizations": {*LIMIT_COLUMNS, "result_export_enabled"},
+            # `result_export_enabled`: migration 0018, `mail_access`: 0019, on the way down to 0011.
+            "organizations": {*LIMIT_COLUMNS, "result_export_enabled", "mail_access"},
             "memberships": {"spending_limit_micros"},
         }
         assert function_source(pg_owner, "app_count_platform_spending") is None
@@ -2466,6 +2474,10 @@ ENDED_REASONS = (
     "access_lost",
     "model_not_allowed",
     "member_left",
+    # Spec 023 (migration 0019, plan P8).
+    "mail_disabled",
+    "mail_not_authorized",
+    "mail_unreachable",
 )
 RUN_COUNTERS = ("worked_seconds", "approvals", "model_calls", "input_tokens", "output_tokens")
 REFERENCE = citation()
@@ -2580,13 +2592,34 @@ WORKFLOW_CHECKS: dict[str, tuple[str, list[dict[str, Any]], list[dict[str, Any]]
         [{"limits": ["documents", "volume", "duration", "cost"]}],
         [{"limits": ["attempts"]}, {"limits": [None]}],
     ),
+    # Spec 023 (migration 0019, plan P3): a run on the mail has no base.
     "ck_workflow_runs_knowledge_bases": (
         "workflow_runs",
-        [{"knowledge_base_ids": [uuid.uuid4()] * 10}],
+        [{"knowledge_base_ids": [uuid.uuid4()] * 10}, {"source": "mail", "knowledge_base_ids": []}],
         [
             {"knowledge_base_ids": []},
             {"knowledge_base_ids": [uuid.uuid4()] * 11},
             {"knowledge_base_ids": [None]},
+            {"source": "mail", "knowledge_base_ids": [uuid.uuid4()]},
+        ],
+    ),
+    "ck_workflow_runs_source": (
+        "workflow_runs",
+        [],
+        [{"source": source, "knowledge_base_ids": []} for source in ("gmail", "Mail", "")],
+    ),
+    # Numbers only, none for a run on bases, kept among those found.
+    "ck_workflow_runs_emails": (
+        "workflow_runs",
+        [
+            {"source": "mail", "knowledge_base_ids": [], "emails_found": 0},
+            {"source": "mail", "knowledge_base_ids": [], "emails_found": 20, "emails_kept": 20},
+        ],
+        [
+            {"emails_found": 3},
+            {"source": "mail", "knowledge_base_ids": [], "emails_found": -1},
+            {"source": "mail", "knowledge_base_ids": [], "emails_kept": 1},
+            {"source": "mail", "knowledge_base_ids": [], "emails_found": 2, "emails_kept": 3},
         ],
     ),
     "ck_workflow_runs_step_index": (
@@ -2605,9 +2638,14 @@ WORKFLOW_CHECKS: dict[str, tuple[str, list[dict[str, Any]], list[dict[str, Any]]
         [{column: -1} for column in RUN_COUNTERS],
     ),
     # References only: neither a passage nor a document name (FR-34).
+    # Spec 023 (plan P6): a source of the mail also carries an opaque id and an encrypted
+    # reference.
     "ck_workflow_runs_citations": (
         "workflow_runs",
-        [{"citations": Jsonb([REFERENCE])}],
+        [
+            {"citations": Jsonb([REFERENCE])},
+            {"citations": Jsonb([REFERENCE | {"email_id": str(uuid.uuid4()), "ref": "gAAAAA"}])},
+        ],
         [
             {"citations": Jsonb(None)},
             {"citations": Jsonb(["x"])},
@@ -2717,7 +2755,11 @@ def test_0013_downgrade_and_upgrade(
     alembic_command.downgrade(migrated_db, "0012")
     try:
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0013 - TABLES_ADDED_BY_0017 - TABLES_ADDED_BY_0018
+            EXPECTED_TABLES
+            - TABLES_ADDED_BY_0013
+            - TABLES_ADDED_BY_0017
+            - TABLES_ADDED_BY_0018
+            - TABLES_ADDED_BY_0019
         ) | {"alembic_version"}
         for name in functions:
             assert function_source(pg_owner, name) is None
@@ -3135,9 +3177,9 @@ def test_0018_downgrade_and_upgrade(
     pg_app.rollback()
     try:
         alembic_command.downgrade(migrated_db, "0017")
-        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0018) | {
-            "alembic_version"
-        }
+        assert public_tables(pg_owner) == (
+            EXPECTED_TABLES - TABLES_ADDED_BY_0018 - TABLES_ADDED_BY_0019
+        ) | {"alembic_version"}
         pg_owner.rollback()
         set_context(pg_app, user=alice)
         insert(
@@ -3158,3 +3200,149 @@ def test_0018_downgrade_and_upgrade(
         pg_app.rollback()  # no lock held by forge_app while the migration runs
         pg_owner.rollback()
         alembic_command.upgrade(migrated_db, "head")
+
+
+# --- Spec 023, T001: migration 0019 (reading one's mail) -----------------------------------------
+
+
+def test_mail_reading_constraints(migrated_db: AlembicConfig, pg_owner: psycopg.Connection) -> None:
+    """Closed lists (plan P1, P2): an authorization in progress may be for the mail; the statuses
+    of the authorization to read the mail, those of the Drive connection, one per person; the
+    setting of an organization, cut by default (Q7); a run is on bases unless told."""
+    requests = TempTable(pg_owner, "drive_authorization_requests")
+    for purpose in ("read", "export", "mail"):
+        assert not requests.rejects(Exception, {"purpose": purpose}), purpose
+    for purpose in ("gmail", "Mail", ""):
+        assert requests.rejects(errors.CheckViolation, {"purpose": purpose}), purpose
+
+    connections = TempTable(pg_owner, "gmail_connections")
+    for status in ("connected", "reconnect_required"):
+        assert not connections.rejects(Exception, {"status": status}), status
+    for status in ("active", "none", ""):
+        assert connections.rejects(errors.CheckViolation, {"status": status}), status
+    user = {"user_id": uuid.uuid4()}
+    assert connections.rejects(errors.UniqueViolation, user, user)
+
+    organizations = TempTable(pg_owner, "organizations")
+    for mode in ("off", "standard", "confidential"):
+        assert not organizations.rejects(Exception, {"mail_access": mode}), mode
+    for mode in ("on", "Off", ""):
+        assert organizations.rejects(errors.CheckViolation, {"mail_access": mode}), mode
+    organizations.insert()
+    assert pg_owner.execute("SELECT mail_access FROM tmp_organizations").fetchall() == [("off",)]
+
+    runs = TempTable(pg_owner, "workflow_runs")
+    row = base_row("workflow_runs")
+    del row["id"]
+    runs.insert(**row)
+    found = pg_owner.execute("SELECT source, emails_found, emails_kept FROM tmp_workflow_runs")
+    assert found.fetchall() == [("bases", None, None)]
+    pg_owner.rollback()
+
+
+def test_0019_downgrade_and_upgrade(
+    two_orgs: TwoOrgs,
+    migrated_db: AlembicConfig,
+    pg_owner: psycopg.Connection,
+    pg_app: psycopg.Connection,
+) -> None:
+    """The organizations that exist do not read the mail (Q7), and forge_app may change that; the
+    runs that exist are on bases. The downgrade removes the table, the columns and the purpose,
+    the runs on the mail and the requests for it, and gives back the very functions, rights and
+    constraints of 0018; the upgrade gives back the very same schema."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    touched = (
+        "organizations",
+        "drive_authorization_requests",
+        "workflow_runs",
+        "drive_export_connections",
+    )
+
+    def schema() -> list[Any]:
+        """Tables, columns, rights, constraints, indexes and policies of what 0019 touches; the
+        functions of forge_expiry, their text, their result and their rights."""
+        found = pg_owner.execute(
+            """
+            WITH t AS (SELECT oid, relname FROM pg_class WHERE oid = ANY (%s::regclass[]))
+            SELECT relname, 'table', c.relacl::text || c.relrowsecurity || c.relforcerowsecurity
+              FROM t JOIN pg_class c USING (oid, relname)
+            UNION ALL SELECT relname, a.attname, format_type(a.atttypid, a.atttypmod)
+                || a.attnotnull || a.atthasdef || coalesce(nullif(a.attacl::text, '{}'), '')
+              FROM t JOIN pg_attribute a ON a.attrelid = t.oid
+             WHERE a.attnum > 0 AND NOT a.attisdropped
+            UNION ALL SELECT relname, conname, pg_get_constraintdef(c.oid)
+              FROM t JOIN pg_constraint c ON c.conrelid = t.oid
+            UNION ALL SELECT relname, i.indexname, i.indexdef
+              FROM t JOIN pg_indexes i ON i.tablename = t.relname
+            UNION ALL SELECT relname, polname, polroles::regrole[]::text
+                || pg_get_expr(polqual, polrelid) || pg_get_expr(polwithcheck, polrelid)
+              FROM t JOIN pg_policy p ON p.polrelid = t.oid
+            UNION ALL SELECT 'function', oid::regprocedure::text,
+                pg_get_functiondef(oid) || coalesce(proacl::text, '')
+              FROM pg_proc WHERE proowner = 'forge_expiry'::regrole
+            UNION ALL SELECT 'schema', 'forge_expiry',
+                has_schema_privilege('forge_expiry', 'public', 'CREATE')::text
+            ORDER BY 1, 2, 3
+            """,
+            (list(touched),),
+        ).fetchall()
+        pg_owner.rollback()
+        return found
+
+    def rows(statement: str) -> list[Any]:
+        set_context(pg_app, org=acme, user=alice)
+        found = pg_app.execute(statement).fetchall()  # type: ignore[call-overload]
+        pg_app.rollback()
+        return list(found)
+
+    newest = schema()
+    assert rows("SELECT mail_access FROM organizations") == [("off",)]
+    assert rows("SELECT source FROM workflow_runs") == [("bases",)]
+    set_context(pg_app, org=acme, user=alice)
+    assert pg_app.execute("UPDATE organizations SET mail_access = 'standard'").rowcount == 1
+    pg_app.rollback()
+
+    # What goes down: a run on the mail (its sending with it), an authorization to read the mail
+    # and a request for one.
+    mail_run = org_row(
+        "workflow_runs",
+        acme,
+        alice,
+        workflow_id=two_orgs.acme_workflow,
+        source="mail",
+        knowledge_base_ids=[],
+        emails_found=4,
+    )
+    set_context(pg_app, org=acme, user=alice)
+    insert(pg_app, "workflow_runs", mail_run)
+    insert(pg_app, "result_exports", org_row("result_exports", acme, alice, run_id=mail_run["id"]))
+    insert(pg_app, "gmail_connections", personal_row("gmail_connections", alice))
+    for purpose in ("read", "mail"):
+        request = personal_row("drive_authorization_requests", alice, purpose=purpose)
+        insert(pg_app, "drive_authorization_requests", request)
+    pg_app.commit()
+    try:
+        alembic_command.downgrade(migrated_db, "0018")
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0019) | {
+            "alembic_version"
+        }
+        pg_owner.rollback()
+        latest = schema()
+        assert rows("SELECT id FROM workflow_runs") == [(two_orgs.acme_run,)]
+        assert rows("SELECT run_id FROM result_exports") == [(two_orgs.acme_run,)]
+        assert rows("SELECT purpose FROM drive_authorization_requests") == [("read",)]
+
+        alembic_command.upgrade(migrated_db, "head")
+        assert schema() == newest
+        assert rows("SELECT mail_access FROM organizations") == [("off",)]
+        assert rows("SELECT id, source FROM workflow_runs") == [(two_orgs.acme_run, "bases")]
+
+        # Those of 0018, and not only the same after a round trip.
+        alembic_command.downgrade(migrated_db, "0017")
+        alembic_command.upgrade(migrated_db, "0018")
+        assert schema() == latest
+    finally:
+        pg_app.rollback()  # no lock held by forge_app while the migration runs
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+    assert schema() == newest

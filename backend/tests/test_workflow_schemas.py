@@ -132,11 +132,42 @@ def test_each_rule_names_its_step(blocks: str, expected: tuple[str, int | None] 
     assert refusal(blocks) == expected
 
 
+MAIL_RULES: dict[str, tuple[list[dict[str, Any]], bool, int]] = {
+    "mail_alone": ([search(mode="mail", recent_days=7), approve(), read(), write()], True, 0),
+    "mail_approval": ([search(mode="mail", recent_days=7), read(), write()], False, 1),
+}
+
+
+def test_mail_search_rules() -> None:
+    mail = search(mode="mail", text="", recent_days=7)
+    valid = WorkflowInput.model_validate(
+        body([mail, approve(), read(), write()], knowledge_base_ids=[])
+    )
+    assert broken_rule(valid.steps, valid.knowledge_base_ids) is None
+    assert WorkflowInput.model_validate(valid.model_dump(mode="json")) == valid
+    for rule, (steps, has_bases, index) in MAIL_RULES.items():
+        sent = body(steps) if has_bases else body(steps, knowledge_base_ids=[])
+        workflow = WorkflowInput.model_validate(sent)
+        refusal = broken_rule(workflow.steps, workflow.knowledge_base_ids)
+        assert refusal is not None
+        assert (refusal.rule, refusal.step_index) == (rule, index)
+    missing_read = WorkflowInput.model_validate(
+        body([mail, approve(), write()], knowledge_base_ids=[])
+    )
+    refusal = broken_rule(missing_read.steps, [])
+    assert refusal is not None and (refusal.rule, refusal.step_index) == ("mail_approval", 2)
+    for wrong in (search(mode="mail"), search(mode="mail", recent_days=7, max_documents=21)):
+        with pytest.raises(ValidationError):
+            WorkflowInput.model_validate(
+                body([wrong, approve(), read(), write()], knowledge_base_ids=[])
+            )
+
+
 def test_every_rule_can_be_broken() -> None:
     """The closed list has no rule that nothing breaks (nor any message never shown)."""
     marker = next(m for m in test_each_rule_names_its_step.pytestmark if m.name == "parametrize")
     broken = {expected[0] for _, expected in marker.args[1] if expected is not None}
-    assert broken == set(get_args(workflows.WorkflowRule))
+    assert broken | set(MAIL_RULES) == set(get_args(workflows.WorkflowRule))
 
 
 def test_sizes_and_unknown_fields_are_refused() -> None:
@@ -168,7 +199,7 @@ def test_sizes_and_unknown_fields_are_refused() -> None:
         (body(CONTRACTS, name="n" * 81), "too_long"),
         (body(CONTRACTS, name="  "), "too_short"),
         (body(CONTRACTS, description="d" * 301), "too_long"),
-        (body(CONTRACTS, knowledge_base_ids=[]), "too_short"),
+        (body(CONTRACTS, knowledge_base_ids=[]), "at least one knowledge base"),
         (body(CONTRACTS, knowledge_base_ids=bases), "too_long"),
         (body(CONTRACTS, knowledge_base_ids=bases[:1] * 2), "distinct"),
         (body(CONTRACTS, default_model_id="gemini"), "string_pattern_mismatch"),

@@ -21,6 +21,7 @@ const OWNER: ActiveOrganization = {
     'owners:manage',
   ],
   result_export_enabled: true,
+  mail_access: 'off',
 }
 const ADMIN: ActiveOrganization = {
   ...OWNER,

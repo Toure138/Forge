@@ -90,6 +90,7 @@ AuditAction = Literal[
     "workflow_run.result_exported",
     # spec 022 (FR-14): sending to Google allowed or stopped for the organization
     "organization.result_export_changed",
+    "organization.mail_access_changed",  # spec 023 (FR-22)
 ]
 # Mirror the CHECK constraints of `audit_events` (last changed by migration 0013,
 # `app/db/tables.py`).

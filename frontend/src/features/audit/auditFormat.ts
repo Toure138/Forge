@@ -181,6 +181,7 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   // Spec 022 (FR-14, FR-25).
   'workflow_run.result_exported': 'Résultat envoyé vers Google',
   'organization.result_export_changed': "Envoi vers Google modifié pour l'organisation",
+  'organization.mail_access_changed': "Lecture des courriels modifiée pour l'organisation",
 }
 
 /** FR-12, AC-17: an administrator who gave themselves access to a base's content. */
@@ -245,6 +246,8 @@ const PERMISSION_LABELS: Readonly<
   // Spec 022.
   'results:export': 'envoyer un résultat vers Google',
   'results:manage_export': "permettre ou couper l'envoi vers Google",
+  'mail:connect': 'autoriser la lecture de ses courriels',
+  'mail:manage': 'gérer la lecture des courriels dans l’organisation',
   'kb:read': 'lire le contenu de la base',
   // Spec 006 (FR-10): mounting a Drive folder needs the same permission as an upload.
   'kb:write': 'modifier les documents et les dossiers Drive de la base',
@@ -321,6 +324,9 @@ const WORKFLOW_REASON_LABELS: Readonly<Record<string, string>> = {
   access_lost: 'accès perdu au workflow ou à une partie des informations',
   became_owner: 'devenue propriétaire du workflow',
   member_left: "départ de l'organisation ou passage à Invité",
+  mail_disabled: 'lecture des courriels coupée',
+  mail_not_authorized: 'autorisation de lecture absente ou retirée',
+  mail_unreachable: 'Google injoignable',
   launch_changed: "workflow, bases ou coût changés depuis l'affichage",
   invalid_answers: 'réponse manquante ou trop longue',
   answers_too_long: 'réponses trop longues ensemble',
@@ -580,6 +586,12 @@ const WORKFLOW_KEYS: ReadonlySet<string> = new Set([
   'fields',
   'step_count',
   'knowledge_base_count',
+  'source',
+  'emails_found',
+  'emails_kept',
+  'emails_read',
+  'emails_partial',
+  'emails_unread',
   // Spec 020 (FR-20): the shares and the owner.
   'scope',
   'from_user_id',
@@ -677,6 +689,7 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (action.startsWith('spending.')) return SPENDING_KEYS
   if (isWorkflowAction(action)) return WORKFLOW_KEYS
   if (action === 'workflow_run.result_exported') return RESULT_EXPORT_KEYS
+  if (action === 'organization.mail_access_changed') return new Set(['before', 'after'])
   return isDriveAction(action) ? DRIVE_KEYS : null
 }
 
@@ -768,6 +781,33 @@ export function detailLines(event: AuditEntry): string[] {
     const value = rest[key]
     delete rest[key]
     return value
+  }
+  if (event.action === 'organization.mail_access_changed') {
+    const labels: Readonly<Record<string, string>> = {
+      off: 'coupée',
+      standard: 'permise',
+      confidential: 'confidentielle',
+    }
+    const label = (value: AuditDetailValue | undefined) =>
+      typeof value === 'string' && Object.hasOwn(labels, value) ? labels[value] : 'inconnu'
+    return [`Lecture des courriels : ${label(take('before'))} → ${label(take('after'))}`]
+  }
+  if (isWorkflowAction(event.action)) {
+    const source = take('source')
+    if (source === 'mail' || source === 'bases') {
+      lines.push(`Source : ${source === 'mail' ? 'courriels' : 'bases'}`)
+    }
+    const mailCounts = {
+      emails_found: 'Courriels trouvés',
+      emails_kept: 'Courriels gardés',
+      emails_read: 'Courriels lus',
+      emails_partial: 'Courriels lus en partie',
+      emails_unread: 'Courriels non lus',
+    }
+    for (const [key, label] of Object.entries(mailCounts)) {
+      const count = take(key)
+      if (typeof count === 'number') lines.push(`${label} : ${count}`)
+    }
   }
   const isTarget = (type: AuditTargetType, value: AuditDetailValue | undefined) =>
     event.target_type === type && value === event.target_id

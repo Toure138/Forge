@@ -494,6 +494,8 @@
 - **023**, lire Gmail et l'Agenda de la personne qui lance, en lecture seule. Leur contenu n'est visible que par elle, et reste une donnée, jamais une instruction (D13).
 - **024**, serveurs MCP choisis dans une liste approuvée par un administrateur. Toute action qui écrit ou qui envoie des données hors de Forge exige un accord humain (D13).
 
+*Précision du 2026-12-26* : l'[ADR-0019](0019-lecture-gmail-en-lecture-seule.md) limite la 023 à Gmail en lecture seule, via une autorisation personnelle et la validation de la liste de courriels. L'Agenda est reporté dans une spec 029 à planifier.
+
 Les règles D3, D11, D12 et D13 s'appliquent sans exception. Les nouvelles autorisations Google (022, 023) et les serveurs externes (024) demanderont chacun un ADR avant le code.
 
 *Septième amendement du 2026-12-25*, décisions de l'utilisateur : les réponses des modèles doivent s'afficher avec la richesse des assistants actuels. Quatre specs s'ajoutent.

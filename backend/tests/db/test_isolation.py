@@ -1241,6 +1241,8 @@ PERSONAL_UPDATES = {
     "drive_authorization_requests": None,
     # Spec 022: the authorization to send, replaced and marked « to renew » like the connection.
     "drive_export_connections": "status = 'reconnect_required'",
+    # Spec 023: the authorization to read one's mail, likewise.
+    "gmail_connections": "status = 'reconnect_required'",
 }
 assert PERSONAL_UPDATES.keys() == set(PERSONAL_TABLES)
 
@@ -1429,6 +1431,40 @@ def test_worker_never_reaches_the_sendings(
         with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
             insert(pg_worker, table, row)
         pg_worker.rollback()
+
+
+def test_only_the_api_reaches_the_mail_authorization(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection
+) -> None:
+    """Spec 023 (ADR-0019, FR-6, AC-3): the authorization to read Carole's mail is used by her own
+    requests only. The worker, under the context of her organization, and forge_expiry reach it
+    in no way; nor does anyone else through forge_app (`test_personal_tables_are_private`)."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    set_context(pg_app, user=alice)  # Alice holds Acme's mount
+    insert(pg_app, "gmail_connections", personal_row("gmail_connections", alice))
+    pg_app.commit()
+
+    statements = (
+        "SELECT user_id FROM gmail_connections",
+        "UPDATE gmail_connections SET status = 'reconnect_required'",
+        "DELETE FROM gmail_connections",
+    )
+    for statement in statements:
+        set_context(pg_worker, org=acme, user=alice)
+        with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+            pg_worker.execute(statement)  # type: ignore[call-overload]
+        pg_worker.rollback()
+    set_context(pg_worker, org=acme, user=alice)
+    with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+        insert(pg_worker, "gmail_connections", personal_row("gmail_connections", alice))
+    pg_worker.rollback()
+
+    with connect_test_database("TEST_DATABASE_OWNER_URL") as owner:
+        for statement in statements:
+            with owner.transaction(force_rollback=True):
+                owner.execute("SET LOCAL ROLE forge_expiry")
+                with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
+                    owner.execute(statement)  # type: ignore[call-overload]
 
 
 HOLDER_ROLE_QUERIES = {

@@ -69,6 +69,7 @@ export const MEMBER_PERMISSIONS: Permission[] = [
   'configured_agents:create',
   'drive:connect',
   'knowledge_bases:use',
+  'mail:connect',
   'results:export',
   'workflows:use',
   ...GUEST_PERMISSIONS,
@@ -82,6 +83,7 @@ export const ADMIN_PERMISSIONS: Permission[] = [
   'members:read',
   'models:manage',
   'models:read',
+  'mail:manage',
   'results:manage_export',
   'spending:manage',
   'workflows:administer',
@@ -99,6 +101,7 @@ export const AS_ADMIN: ActiveOrganization = {
   role: 'admin',
   permissions: ADMIN_PERMISSIONS,
   result_export_enabled: true,
+  mail_access: 'off',
 }
 export const AS_OWNER: ActiveOrganization = {
   ...AS_ADMIN,
@@ -287,6 +290,7 @@ export const LAUNCH_PREVIEW: LaunchPreview = {
   ],
   knowledge_bases: [{ id: KB_CONTRATS.id, name: KB_CONTRATS.name }],
   total_knowledge_bases: 2,
+  mail: null,
   max_documents: 12,
   model: {
     id: PRICED_GEMINI.id,

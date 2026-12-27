@@ -30,6 +30,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_018,
     ROUTES_ADDED_BY_020,
     ROUTES_ADDED_BY_021,
+    ROUTES_ADDED_BY_022,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -297,6 +298,8 @@ APP_PRIVILEGES = {
     # sending is recorded, then gets its outcome (UPDATE: columns below), never deleted.
     "drive_export_connections": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "result_exports": {"SELECT", "INSERT"},
+    # Spec 023 (migration 0019): a person's authorization to read her mail, likewise.
+    "gmail_connections": {"SELECT", "INSERT", "UPDATE", "DELETE"},
 }
 # Spec 009 (FR-3): the only columns of an agent the API may change. Its `kind`, its id, its
 # organization and its creation date are fixed in the database.
@@ -351,6 +354,9 @@ WORKFLOW_WRITES = {
         "lease_expires_at",
         "deadline",
         "finished_at",
+        # Spec 023 (migration 0019): how many emails were found, then kept at the approval.
+        "emails_found",
+        "emails_kept",
     ),
 }
 # Spec 022: the outcome of a sending, never its run, its person, its confirmation nor its kind.
@@ -385,6 +391,10 @@ EXPIRY_RUN_READS = (
     "finished_at",
     "ended_reason",
     "deleted_workflow_id",
+    # Spec 023 (migration 0019): the source and the numbers of emails, for the journal.
+    "source",
+    "emails_found",
+    "emails_kept",
 )
 EXPIRY_WRITES = {
     "workflow_runs": (
@@ -978,6 +988,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_018
         | ROUTES_ADDED_BY_020
         | ROUTES_ADDED_BY_021
+        | ROUTES_ADDED_BY_022
     )
     api_sources = [
         path
@@ -1102,6 +1113,10 @@ ENDED_RUN_COLUMNS = {
     "output_tokens",
     "limits",
     "spent_micros",
+    # Spec 023 (migration 0019, plan P12): the source, and the emails found and kept.
+    "source",
+    "emails_found",
+    "emails_kept",
 }
 
 
@@ -1664,3 +1679,48 @@ def test_end_workflow_runs_tells_no_text(
     pg_app.rollback()
     assert sorted(left) == sorted((run, None, workflow) for run in (stopped, at_work))
     assert run_state(pg_app, acme, alice, other)[0] == "waiting"
+
+
+# --- Spec 023, T001: the end functions tell the source and the emails (migration 0019) ----------
+
+MAIL_RUN: dict[str, Any] = {
+    "source": "mail",
+    "knowledge_base_ids": [],
+    "emails_found": 7,
+    "emails_kept": None,
+}
+
+
+def test_end_functions_tell_the_source_and_the_emails(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection
+) -> None:
+    """Plan P12: each of the three functions tells the source of a run, and how many emails it
+    found and kept: numbers, never an email. A run on bases tells `bases` and no number."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    pg_app.execute("SELECT app_count_platform_spending(%s, 640000, NULL)", (SPENDING_MONTH,))
+    pg_app.commit()
+    told = ("source", "emails_found", "emails_kept")
+
+    def tell(conn: psycopg.Connection, statement: str, values: tuple[Any, ...]) -> set[Any]:
+        set_context(conn, org=acme, user=alice)
+        rows = rows_as_dicts(conn, statement, values)
+        conn.commit()
+        return {tuple(row[column] for column in told) for row in rows}
+
+    expired = add_run(pg_app, acme, alice, **MAIL_RUN | {"deadline": DEADLINE + MARGIN})
+    now = DEADLINE + 2 * MARGIN
+    # The two sample runs of the 018 come first, then the one on the mail.
+    ended = [tell(pg_worker, EXPIRE, (now, 0)) for _ in range(3)]
+    assert ended == [{("bases", None, None)}, {("bases", None, None)}, {("mail", 7, None)}]
+    assert run_state(pg_app, acme, alice, expired)[0] == "expired"
+
+    add_run(pg_app, acme, alice, **MAIL_RUN | {"emails_kept": 5})
+    assert tell(pg_app, END_MEMBER, (alice, now)) == {("mail", 7, 5)}
+
+    workflow = org_row("workflows", acme, alice)
+    set_context(pg_app, org=acme, user=alice)
+    insert(pg_app, "workflows", workflow)
+    pg_app.commit()
+    add_run(pg_app, acme, alice, workflow=workflow["id"], **MAIL_RUN | {"emails_found": 0})
+    everyone: tuple[Any, ...] = (workflow["id"], [], False, now)
+    assert tell(pg_app, END_WORKFLOW, everyone) == {("mail", 0, None)}

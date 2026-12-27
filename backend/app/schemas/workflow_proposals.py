@@ -25,7 +25,7 @@ from pydantic import (
 )
 
 from app.schemas.models import ModelId, ModelRef
-from app.schemas.workflows import WorkflowContent, broken_rule
+from app.schemas.workflows import SearchStep, WorkflowContent, broken_rule
 
 MAX_NEED_LENGTH: Final = 4_000
 MAX_SENTENCE_LENGTH: Final = 300
@@ -106,6 +106,8 @@ class Proposal(WorkflowContent):
 
     @model_validator(mode="after")
     def _steps_can_follow_each_other(self) -> Self:
+        if any(isinstance(step, SearchStep) and step.mode == "mail" for step in self.steps):
+            raise ValueError("a proposal cannot search mail")
         if refusal := broken_rule(self.steps):
             raise ValueError(f"rule broken: {refusal.rule}")
         return self

@@ -101,6 +101,7 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "configured_agents:create",
             "spending:read_own",
             "workflows:use",
+            "mail:connect",
             "results:export",
         ]
     ),
@@ -124,7 +125,9 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "spending:manage",
             "workflows:use",
             "workflows:administer",
+            "mail:connect",
             "results:export",
+            "mail:manage",
             "results:manage_export",
         ]
     ),

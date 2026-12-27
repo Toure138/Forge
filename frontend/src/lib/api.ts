@@ -46,6 +46,8 @@ export type Permission =
   // Spec 022: send the result of one's own run to Google; allow or stop it for the organization.
   | 'results:export'
   | 'results:manage_export'
+  | 'mail:connect'
+  | 'mail:manage'
 /**
  * Spec 009: what a person may do with one configured agent (`AgentAction`, `app/core/authz.py`).
  * Derived by the server, never granted by a role: only met in a refusal of the audit log.
@@ -81,6 +83,7 @@ export interface ActiveOrganization extends OrganizationSummary {
   permissions: Permission[]
   /** Spec 022 (FR-14): may the results of this organization be sent to Google. */
   result_export_enabled: boolean
+  mail_access: MailAccessMode
 }
 
 /** `app/schemas/members.py` */
@@ -191,6 +194,7 @@ export type AuditAction =
   | 'workflow_run.result_exported'
   // Spec 022 (FR-14): sending to Google allowed or stopped for the organization.
   | 'organization.result_export_changed'
+  | 'organization.mail_access_changed'
 export type AuditTargetType =
   | 'organization'
   | 'member'
@@ -660,6 +664,18 @@ export interface DriveExportConnection {
   /** `null` exactly when `status` is `none`. */
   google_email: string | null
 }
+/** Spec 023: the independent authorization to read one's mail. */
+export type MailConnectionStatus = 'none' | 'active' | 'reconnect_required'
+export type MailAccessMode = 'off' | 'standard' | 'confidential'
+export interface MailConnection {
+  status: MailConnectionStatus
+  google_email: string | null
+  can_connect: boolean
+  available: boolean
+}
+export interface MailAccessSetting {
+  mode: MailAccessMode
+}
 /** My own connection (FR-8): nobody else ever sees it. */
 export interface DriveConnection {
   state: DriveConnectionState
@@ -1106,6 +1122,9 @@ export type WorkflowEndedReason =
   | 'access_lost'
   | 'model_not_allowed'
   | 'member_left'
+  | 'mail_disabled'
+  | 'mail_not_authorized'
+  | 'mail_unreachable'
 export type WorkflowLimit = Exclude<AnalysisLimit, 'searches'>
 /** The rules of FR-5, in the order in which they are checked. */
 export type WorkflowRule =
@@ -1115,6 +1134,8 @@ export type WorkflowRule =
   | 'read_after_search'
   | 'approve_before_step'
   | 'write_last'
+  | 'mail_alone'
+  | 'mail_approval'
 /** Which rule is broken, and the step to change; null: the number of steps. */
 export interface WorkflowRefusal {
   rule: WorkflowRule
@@ -1138,7 +1159,7 @@ export interface AskStep extends StepBase {
 export interface SearchStep extends StepBase {
   block: 'search'
   /** Each mode ignores the settings of the other. */
-  mode: 'topic' | 'recent'
+  mode: 'topic' | 'recent' | 'mail'
   /** By topic: 1 to 300 characters, then the short answers to these questions (positions). */
   text: string
   question_indexes: number[]
@@ -1165,7 +1186,7 @@ export interface ApproveStep extends StepBase {
 export type WorkflowStep = AskStep | SearchStep | ReadStep | WriteStep | ApproveStep
 /**
  * Body of `POST /api/workflows` and `PUT /api/workflows/{id}`: the whole workflow. Name 1 to 80
- * characters, description 300 at most (trimmed), 1 to 10 distinct bases. An order of steps that
+ * characters, description 300 at most (trimmed), 0 to 10 distinct bases (none in mail mode). An order of steps that
  * cannot work: 422 `invalid_workflow`. Any other field is refused (422).
  */
 export interface WorkflowInput {
@@ -1286,6 +1307,15 @@ export interface WorkflowRunStep {
   block: WorkflowBlock
   name: string
 }
+/** Spec 023: the mail search that the person agrees to. */
+export interface MailLaunch {
+  days: 7 | 30 | 90
+  words: string
+  question_indexes: number[]
+  max_emails: number
+  level: Exclude<MailAccessMode, 'off'>
+  authorization: MailConnectionStatus
+}
 /** `GET /api/workflows/{id}/launch`: what the person agrees to (FR-9). */
 export interface LaunchPreview {
   workflow_id: string
@@ -1295,6 +1325,7 @@ export interface LaunchPreview {
   /** Those I can read, out of `total_knowledge_bases`; the others are never named (FR-27). */
   knowledge_bases: { id: string; name: string }[]
   total_knowledge_bases: number
+  mail: MailLaunch | null
   max_documents: number
   /** The model, with the provider that will receive the texts. */
   model: ModelRef
@@ -1317,13 +1348,34 @@ export interface ApprovalDocument {
   /** An estimate (« environ »). */
   pages: number
 }
+/** Headers are untrusted text; an email ID is opaque and specific to the run. */
+export interface ApprovalEmail {
+  email_id: string
+  sender: string
+  subject: string
+  date: string
+}
+export interface EmailSource extends ApprovalEmail {
+  n: number
+}
+export interface EmailPassage {
+  sender: string
+  subject: string
+  date: string
+  text: string
+}
+export interface EmailSourceView {
+  status: 'available' | 'unavailable'
+  source: EmailPassage | null
+}
 /** What waits for my answer, read again with my rights of the moment. */
 export interface WorkflowApproval {
-  kind: 'documents' | 'text'
+  kind: 'documents' | 'text' | 'emails'
   /** Of the step, written by a user; empty if none. */
   message: string
   deadline: string
   documents: ApprovalDocument[]
+  emails: ApprovalEmail[]
   /** Null for a list, and for a text that can no longer be shown (never why). */
   text: string | null
   citations: CitedSource[]
@@ -1357,6 +1409,9 @@ export type WorkflowErrorCode =
   | 'access_lost'
   | 'model_not_allowed'
   | 'run_stopped'
+  | 'mail_disabled'
+  | 'mail_not_authorized'
+  | 'mail_unreachable'
 /** `data` of an SSE `step` event of a workflow (FR-15); the counts for `read` only. */
 export type WorkflowProgress =
   | { step_index: number; block: 'search' | 'write' }
@@ -1371,6 +1426,8 @@ export interface WorkflowFinal {
   /** `no_documents`: nothing was found, no model was called (FR-25). */
   outcome: RagOutcome
   citations: CitedSource[]
+  source: 'bases' | 'mail'
+  email_sources: EmailSource[]
   readings: WorkflowReading[]
   limits: WorkflowLimit[]
   incomplete: boolean
@@ -1423,6 +1480,8 @@ const WORKFLOW_RULES: readonly WorkflowRule[] = [
   'read_after_search',
   'approve_before_step',
   'write_last',
+  'mail_alone',
+  'mail_approval',
 ]
 const WORKFLOW_ERRORS: readonly WorkflowErrorCode[] = [
   'model_unavailable',
@@ -1430,6 +1489,9 @@ const WORKFLOW_ERRORS: readonly WorkflowErrorCode[] = [
   'access_lost',
   'model_not_allowed',
   'run_stopped',
+  'mail_disabled',
+  'mail_not_authorized',
+  'mail_unreachable',
 ]
 const PROPOSAL_ERRORS: readonly ProposalErrorCode[] = [
   'proposal_rejected',
@@ -1504,6 +1566,7 @@ export const LOGIN_URL = `${BASE}/auth/login`
 export const DRIVE_AUTHORIZE_URL = `${BASE}/drive/authorize`
 /** The same for the authorization to send a result to Google (spec 022), opened in a window apart. */
 export const DRIVE_EXPORT_AUTHORIZE_URL = `${BASE}/drive/export-authorize`
+export const MAIL_AUTHORIZE_URL = `${BASE}/drive/mail-authorize`
 
 let csrfToken: string | null = null
 let onUnauthenticated: (() => void) | null = null
@@ -2242,12 +2305,30 @@ function toApprovalDocument(value: unknown): ApprovalDocument | null {
   return isCount(pages, 1) ? { document_id, name, pages } : null
 }
 
+function toApprovalEmail(value: unknown): ApprovalEmail | null {
+  if (!isObject(value)) return null
+  const { email_id, sender, subject, date } = value
+  if (typeof email_id !== 'string' || typeof sender !== 'string' || typeof subject !== 'string') {
+    return null
+  }
+  if (typeof date !== 'string' || Number.isNaN(Date.parse(date))) return null
+  return { email_id, sender, subject, date }
+}
+
+function toEmailSource(value: unknown): EmailSource | null {
+  const email = toApprovalEmail(value)
+  if (email === null || !isObject(value) || !isCount(value.n, 1)) return null
+  return { ...email, n: value.n }
+}
+
 /** Mirror of `WorkflowApproval` and of its rules: a list, or a text with its sources. */
 function toWorkflowApproval(value: unknown): WorkflowApproval | null {
   if (!isObject(value)) return null
   const { kind, message, deadline, may_stop_early } = value
   const text = value.text ?? null
   const documents = toList(value.documents, toApprovalDocument)
+  const emails =
+    value.emails === undefined && kind !== 'emails' ? [] : toList(value.emails, toApprovalEmail)
   const citations = toList(value.citations, toCitedSource)
   const spent = toAmount(value.spent_usd) ?? null
   const reserved = toAmount(value.reserved_usd) ?? null
@@ -2255,14 +2336,17 @@ function toWorkflowApproval(value: unknown): WorkflowApproval | null {
   if (typeof message !== 'string' || typeof may_stop_early !== 'boolean') return null
   if (typeof deadline !== 'string' || Number.isNaN(Date.parse(deadline))) return null
   if (text !== null && typeof text !== 'string') return null
-  if (kind !== 'documents' && kind !== 'text') return null
-  if (kind === 'documents' ? text !== null : documents.length > 0) return null
+  if (kind !== 'documents' && kind !== 'text' && kind !== 'emails') return null
+  if (emails === null || (kind !== 'emails' && emails.length > 0)) return null
+  if (kind !== 'text' && text !== null) return null
+  if (kind !== 'documents' && documents.length > 0) return null
   if (text === null && citations.length > 0) return null
   return {
     kind,
     message,
     deadline,
     documents,
+    emails,
     text,
     citations,
     spent_usd: spent,
@@ -2300,11 +2384,18 @@ function toWorkflowFinal(payload: Record<string, unknown>): WorkflowFinal | null
   const { text, incomplete, truncated, failed_step } = payload
   const outcome = RAG_OUTCOMES.find((known) => known === payload.outcome)
   const citations = toList(payload.citations, toCitedSource)
+  const source = payload.source === undefined ? 'bases' : payload.source
+  const email_sources =
+    payload.email_sources === undefined && source === 'bases'
+      ? []
+      : toList(payload.email_sources, toEmailSource)
   const readings = toList(payload.readings, toWorkflowReading)
   const limits = toList(payload.limits, (item) => WORKFLOW_LIMITS.find((l) => l === item) ?? null)
   const cost = toAmount(payload.cost_usd) ?? null
   if (typeof text !== 'string' || outcome === undefined || cost === null) return null
-  if (citations === null || readings === null || limits === null) return null
+  if (citations === null || readings === null || limits === null || email_sources === null) return null
+  if (source !== 'bases' && source !== 'mail') return null
+  if (source === 'mail' ? citations.length > 0 : email_sources.length > 0) return null
   if (typeof incomplete !== 'boolean' || typeof truncated !== 'boolean') return null
   if (failed_step !== null && !isCount(failed_step)) return null
   if ((limits.length > 0 || failed_step !== null) && !incomplete) return null
@@ -2312,6 +2403,8 @@ function toWorkflowFinal(payload: Record<string, unknown>): WorkflowFinal | null
     text,
     outcome,
     citations,
+    source,
+    email_sources,
     readings,
     limits,
     incomplete,
@@ -2390,6 +2483,7 @@ function toWorkflowStep(value: unknown): WorkflowStep | null {
       const { mode, text, max_documents } = value
       const question_indexes = toList(value.question_indexes, (i) => (isCount(i) ? i : null))
       const recent_days = ([7, 30, 90] as const).find((days) => days === value.recent_days)
+      // Proposals (spec 021) cannot search mail, even though saved workflows can.
       if (mode !== 'topic' && mode !== 'recent') return null
       if (typeof text !== 'string' || !isCount(max_documents, 1)) return null
       if (question_indexes === null || recent_days === undefined) return null
@@ -2933,6 +3027,11 @@ export function openWorkflowSource(orgId: string, runId: string, n: number): Pro
   return requestJson(`${runPath(runId)}/sources/${id(String(n))}`, { orgId })
 }
 
+/** The passage of an email source, freshly checked using the caller's authorization. */
+export function openEmailSource(orgId: string, runId: string, n: number): Promise<EmailSourceView> {
+  return requestJson(`${runPath(runId)}/email-sources/${id(String(n))}`, { orgId })
+}
+
 // --- Sending a result to Google (spec 022) ------------------------------------------------------
 
 /**
@@ -2959,6 +3058,11 @@ export function exportResult(
 export function setResultExport(orgId: string, enabled: boolean): Promise<ActiveOrganization> {
   const body: ResultExportSetting = { enabled }
   return requestJson('/organization/result-export', { method: 'PUT', orgId, body })
+}
+
+export function setMailAccess(orgId: string, mode: MailAccessMode): Promise<ActiveOrganization> {
+  const body: MailAccessSetting = { mode }
+  return requestJson('/organization/mail-access', { method: 'PUT', orgId, body })
 }
 
 // --- Knowledge bases (spec 004, in the active organization) ----------------------------------
@@ -3213,6 +3317,18 @@ export function startDriveExportAuthorization(): Promise<void> {
 /** Removes my authorization to send, here and at Google (FR-20); my Drive connection stays. */
 export function removeDriveExportConnection(): Promise<void> {
   return requestVoid('/drive/export-connection', { method: 'DELETE' })
+}
+
+export function getMailConnection(): Promise<MailConnection> {
+  return requestJson('/drive/mail-connection')
+}
+
+export function startMailAuthorization(): Promise<void> {
+  return requestVoid('/drive/mail-authorizations', { method: 'POST' })
+}
+
+export function removeMailConnection(): Promise<void> {
+  return requestVoid('/drive/mail-connection', { method: 'DELETE' })
 }
 
 /**

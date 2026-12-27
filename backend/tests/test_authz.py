@@ -48,6 +48,8 @@ ORG_PERMISSIONS = {
     # spec 022 (plan, « Applicabilité vérifiée »)
     "results:export",
     "results:manage_export",
+    "mail:connect",
+    "mail:manage",
 }
 USER_PERMISSIONS = {
     "session:read",
@@ -101,6 +103,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "spending:read_own",
         "workflows:use",
         "results:export",
+        "mail:connect",
     },
     "admin": {
         "organization:read",
@@ -123,6 +126,8 @@ EXPECTED_ROLE_PERMISSIONS = {
         "workflows:administer",
         "results:export",
         "results:manage_export",
+        "mail:connect",
+        "mail:manage",
     },
     "owner": ORG_PERMISSIONS,
 }
@@ -528,6 +533,8 @@ def test_require_somewhere_declares_its_permission() -> None:
     takes only a permission whose refusal has a platform security event."""
     marker = authz.require_somewhere("drive:connect")
     assert authz.declared_permission(marker.dependency) == "drive:connect"
+    mail_marker = authz.require_somewhere("mail:connect")
+    assert authz.declared_permission(mail_marker.dependency) == "mail:connect"
     for permission in ("members:read", "session:read", "kb:read", "drive:manage_own"):
         with pytest.raises(ValueError):
             authz.require_somewhere(permission)  # type: ignore[arg-type]

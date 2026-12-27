@@ -42,7 +42,9 @@ ADMIN_PERMISSIONS = sorted(
         "spending:manage",
         "workflows:use",  # spec 018
         "workflows:administer",  # spec 020
+        "mail:connect",
         "results:export",  # spec 022
+        "mail:manage",
         "results:manage_export",
     ]
 )
@@ -57,6 +59,7 @@ MEMBER_PERMISSIONS = sorted(
         "configured_agents:create",
         "spending:read_own",
         "workflows:use",
+        "mail:connect",
         "results:export",
     ]
 )
@@ -98,6 +101,7 @@ def test_get_active_organization_returns_role_and_permissions(world: World) -> N
         "name": "Acme",
         "role": "admin",
         "permissions": ADMIN_PERMISSIONS,
+        "mail_access": "off",
         "result_export_enabled": True,  # spec 022 (FR-14): allowed by default
     }
 
@@ -282,6 +286,7 @@ def test_owner_renames_organization(world: World) -> None:
         "name": "Acme SA",
         "role": "owner",
         "permissions": sorted(OWNER_PERMISSIONS),
+        "mail_access": "off",
         "result_export_enabled": True,  # spec 022 (FR-14): allowed by default
     }
     for person in (world.bob, world.carole, world.dave):

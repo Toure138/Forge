@@ -344,6 +344,7 @@ def test_audit_literals_include_knowledge_base_actions() -> None:
         | SPENDING_AUDIT_ACTIONS
         | WORKFLOW_AUDIT_ACTIONS
         | RESULT_EXPORT_AUDIT_ACTIONS
+        | {"organization.mail_access_changed"}
     )
     assert set(get_args(audit.AuditAction)) == known
     assert len(get_args(audit.AuditAction)) == len(known)

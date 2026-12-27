@@ -108,6 +108,7 @@ def test_waiting_run_is_shown_with_what_is_set_aside(kb_world: World) -> None:
         "model": shown["model"],
         "approval": {
             "kind": "documents",
+            "emails": [],
             "message": "Retirez les contrats inutiles.",
             "deadline": deadline,
             "documents": [{"document_id": str(small.id), "name": "Acme.pdf", "pages": 1}],

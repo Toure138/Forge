@@ -52,6 +52,7 @@ SecurityEventName = Literal[
     "drive_revocation_failed",
     "drive_wrong_account",
     "drive_connect_denied",
+    "mail_connect_denied",
     "drive_callback_rejected",
 ]
 LoginFailureReason = Literal[
@@ -87,6 +88,7 @@ _WARNINGS: Final = frozenset(
         "drive_revocation_failed",
         "drive_wrong_account",
         "drive_connect_denied",
+        "mail_connect_denied",
         "drive_callback_rejected",
     }
 )

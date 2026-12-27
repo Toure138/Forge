@@ -14,6 +14,7 @@ administrators. The bodies that name a person are those of a configured agent
 (`ConfiguredAgentShareAdd`, `ConfiguredAgentOwnerUpdate`).
 """
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated, Final, Literal, Self
 from uuid import UUID
@@ -33,6 +34,7 @@ from app.schemas.answer_blocks import AnswerBlocks
 from app.schemas.configured_agents import ConfiguredAgentScope, ConfiguredAgentShare
 from app.schemas.drive import DriveNotice
 from app.schemas.invitations import UserRef
+from app.schemas.mail import ApprovalEmail, EmailSource, MailLaunch
 from app.schemas.models import ModelId, ModelRef
 from app.schemas.search import CitedSource
 
@@ -67,7 +69,14 @@ WorkflowRunStatus = Literal[
     "interrupted",
 ]
 WorkflowEndedReason = Literal[
-    "model_unavailable", "agent_error", "access_lost", "model_not_allowed", "member_left"
+    "model_unavailable",
+    "agent_error",
+    "access_lost",
+    "model_not_allowed",
+    "member_left",
+    "mail_disabled",
+    "mail_not_authorized",
+    "mail_unreachable",
 ]
 # The limits a result names. The one on attempts is never named (FR-23).
 WorkflowLimit = Literal["documents", "volume", "duration", "cost"]
@@ -79,10 +88,19 @@ WorkflowRule = Literal[
     "read_after_search",
     "approve_before_step",
     "write_last",
+    "mail_alone",
+    "mail_approval",
 ]
 # `code` of the SSE `error` event.
 WorkflowErrorCode = Literal[
-    "model_unavailable", "agent_error", "access_lost", "model_not_allowed", "run_stopped"
+    "model_unavailable",
+    "agent_error",
+    "access_lost",
+    "model_not_allowed",
+    "run_stopped",
+    "mail_disabled",
+    "mail_not_authorized",
+    "mail_unreachable",
 ]
 
 
@@ -144,7 +162,7 @@ class SearchStep(_Strict):
 
     block: Literal["search"]
     name: Name
-    mode: Literal["topic", "recent"]
+    mode: Literal["topic", "recent", "mail"]
     # By topic: this text, then the short answers to these questions (their positions).
     text: Annotated[
         str,
@@ -163,6 +181,8 @@ class SearchStep(_Strict):
     def _something_to_search(self) -> Self:
         if self.mode == "topic" and not self.text:
             raise ValueError("a search by topic has a text to search")
+        if self.mode == "mail" and "recent_days" not in self.model_fields_set:
+            raise ValueError("a search in mail requires an explicit period")
         return self
 
 
@@ -228,9 +248,17 @@ class WorkflowInput(WorkflowContent):
     default_model_id: ModelId | None = None  # null: the organization's default (FR-13)
     knowledge_base_ids: Annotated[
         list[UUID],
-        Field(min_length=1, max_length=MAX_KNOWLEDGE_BASES),
+        Field(max_length=MAX_KNOWLEDGE_BASES),
         AfterValidator(_distinct),
     ]
+
+    @model_validator(mode="after")
+    def _bases_for_document_search(self) -> Self:
+        if not self.knowledge_base_ids and not any(
+            isinstance(step, SearchStep) and step.mode == "mail" for step in self.steps
+        ):
+            raise ValueError("a search on bases requires at least one knowledge base")
+        return self
 
 
 class WorkflowRefusal(BaseModel):
@@ -241,7 +269,9 @@ class WorkflowRefusal(BaseModel):
     step_index: int | None = Field(default=None, ge=0)
 
 
-def broken_rule(steps: list[WorkflowStep]) -> WorkflowRefusal | None:
+def broken_rule(
+    steps: list[WorkflowStep], knowledge_base_ids: Sequence[UUID] = ()
+) -> WorkflowRefusal | None:
     """The first rule of FR-5 that `steps` break, in the order of its table; None if none."""
     blocks = [step.block for step in steps]
     if not MIN_STEPS <= len(blocks) <= MAX_STEPS:
@@ -267,7 +297,17 @@ def broken_rule(steps: list[WorkflowStep]) -> WorkflowRefusal | None:
     for index, block in enumerate(blocks):
         if block == "approve" and (index == last or blocks[index - 1] not in ("search", "write")):
             return at("approve_before_step", index)
-    return None if blocks[last] == "write" else at("write_last", last)
+    if blocks[last] != "write":
+        return at("write_last", last)
+    search_step = steps[search]
+    if isinstance(search_step, SearchStep) and search_step.mode == "mail":
+        if knowledge_base_ids:
+            return at("mail_alone", search)
+        if blocks[search + 1] != "approve":
+            return at("mail_approval", search + 1)
+        if blocks[search + 2] != "read":
+            return at("mail_approval", search + 2)
+    return None
 
 
 # --- my workflows ---
@@ -367,8 +407,9 @@ class LaunchPreview(BaseModel):
     name: str
     steps: list[RunStep]
     questions: list[Question]
-    knowledge_bases: list[ReadableKnowledgeBase] = Field(min_length=1)
-    total_knowledge_bases: int = Field(ge=1)
+    knowledge_bases: list[ReadableKnowledgeBase]
+    total_knowledge_bases: int = Field(ge=0)
+    mail: MailLaunch | None = None
     max_documents: int = Field(ge=1, le=MAX_WORKFLOW_DOCUMENTS)
     model: ModelRef  # with the provider that will receive the texts
     max_cost_usd: float = Field(ge=0, le=MAX_WORKFLOW_COST_USD)
@@ -378,6 +419,11 @@ class LaunchPreview(BaseModel):
 
     @model_validator(mode="after")
     def _bases_are_counted(self) -> Self:
+        if self.mail is not None:
+            if self.knowledge_bases or self.total_knowledge_bases or self.reads_without_approval:
+                raise ValueError("mail has no bases and requires approval before reading")
+        elif not self.knowledge_bases:
+            raise ValueError("a launch on bases has at least one readable base")
         if len(self.knowledge_bases) > self.total_knowledge_bases:
             raise ValueError("no more readable bases than plugged ones")
         return self
@@ -412,10 +458,11 @@ class WorkflowApproval(BaseModel):
     """What waits for the person, read again with their rights of the moment. A document they can no
     longer read is absent, without a word; a text that relies on one is null (FR-28)."""
 
-    kind: Literal["documents", "text"]
+    kind: Literal["documents", "text", "emails"]
     message: str  # of the step; "" if none
     deadline: datetime
     documents: list[ApprovalDocument]
+    emails: list[ApprovalEmail] = []
     text: str | None
     citations: list[CitedSource]
     spent_usd: float = Field(ge=0)
@@ -425,10 +472,12 @@ class WorkflowApproval(BaseModel):
 
     @model_validator(mode="after")
     def _a_list_or_a_text(self) -> Self:
-        if self.kind == "documents" and self.text is not None:
-            raise ValueError("a list of documents has no text")
-        if self.kind == "text" and self.documents:
-            raise ValueError("a text has no list of documents")
+        if self.kind != "text" and self.text is not None:
+            raise ValueError("a list has no text")
+        if self.kind != "documents" and self.documents:
+            raise ValueError("documents belong only to a document list")
+        if self.kind != "emails" and self.emails:
+            raise ValueError("emails belong only to an email list")
         if self.text is None and (self.citations or self.blocks):
             raise ValueError("the sources and the blocks go with the text")
         return self
@@ -514,6 +563,8 @@ class WorkflowFinal(BaseModel):
     text: str
     outcome: RagOutcome
     citations: list[CitedSource]
+    source: Literal["bases", "mail"] = "bases"
+    email_sources: list[EmailSource] = []
     readings: list[WorkflowReading]
     limits: list[WorkflowLimit]
     incomplete: bool
@@ -527,6 +578,10 @@ class WorkflowFinal(BaseModel):
 
     @model_validator(mode="after")
     def _a_partial_result_says_so(self) -> Self:
+        if self.source == "mail" and self.citations:
+            raise ValueError("mail results have no knowledge base citations")
+        if self.source == "bases" and self.email_sources:
+            raise ValueError("email sources belong only to mail results")
         if (self.limits or self.failed_step is not None) and not self.incomplete:
             raise ValueError("a limit or a failure makes the result incomplete")
         return self

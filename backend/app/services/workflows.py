@@ -93,7 +93,7 @@ def too_many_workflows() -> ApiError:
 
 def _require_possible(body: WorkflowInput) -> None:
     """FR-5: 422 `invalid_workflow`, with the rule broken and the step to change."""
-    refusal = broken_rule(body.steps)
+    refusal = broken_rule(body.steps, body.knowledge_base_ids)
     if refusal is not None:
         raise ApiError(422, "invalid_workflow", "These steps cannot follow.", workflow=refusal)
 
@@ -410,6 +410,8 @@ async def _record_details(
 async def _plug(db: RequestDb, workflow_id: UUID, bases: Sequence[UUID], now: datetime) -> None:
     """Plug `bases`, just checked as readable. One deleted meanwhile (foreign key) answers as a
     base that does not exist: the workflow itself cannot go, its owner's lock is held."""
+    if not bases:
+        return
     organization_id, _ = person_runs.owner(db)
     rows = [
         {
