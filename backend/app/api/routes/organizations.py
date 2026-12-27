@@ -20,6 +20,7 @@ from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.auth.dependencies import Principal
 from app.core.authz import OrgContext, require, require_authenticated
 from app.db.context import RequestDbDep
+from app.schemas.mail import MailAccessSetting
 from app.schemas.organizations import (
     ActiveOrganization,
     OrganizationCreate,
@@ -45,6 +46,7 @@ def active_organization(ctx: OrgContext, name: str | None = None) -> ActiveOrgan
         role=ctx.role.value,
         permissions=sorted(ctx.permissions),
         result_export_enabled=ctx.result_export_enabled,
+        mail_access=ctx.mail_access,
     )
 
 
@@ -110,6 +112,17 @@ async def set_result_export(
 ) -> ActiveOrganization:
     await organizations.set_result_export(db, enabled=body.enabled, now=clock.now())
     return active_organization(ctx).model_copy(update={"result_export_enabled": body.enabled})
+
+
+@router.put("/organization/mail-access", name="set_mail_access", response_model=ActiveOrganization)
+async def set_mail_access(
+    body: MailAccessSetting,
+    ctx: Annotated[OrgContext, require("mail:manage")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> ActiveOrganization:
+    await organizations.set_mail_access(db, mode=body.mode, now=clock.now())
+    return active_organization(ctx).model_copy(update={"mail_access": body.mode})
 
 
 @router.post(

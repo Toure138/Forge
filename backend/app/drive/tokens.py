@@ -9,7 +9,8 @@ decrypted. The access tokens are never encrypted nor written: they stay in memor
 
 Spec 022 (ADR-0018): the authorization to send a result carries its purpose in the payload,
 `{"u": user_id, "p": "export", "t": refresh_token}`; the Drive connection's stays without one
-(the rows of 006 keep opening). A ciphertext of the one never opens as the other (FR-19).
+(the rows of 006 keep opening). Spec 023 uses the same purpose field with `mail`. A ciphertext
+of one purpose never opens as another (FR-19).
 """
 
 import asyncio

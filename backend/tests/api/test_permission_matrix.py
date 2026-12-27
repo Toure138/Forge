@@ -121,6 +121,13 @@ RESULTS_022 = """
   | Permettre ou couper l'envoi vers Google pour l'organisation | ✅ | ✅ | ❌ | ❌ |
 """
 
+MAIL_023 = """
+  | Action | Propriétaire | Admin | Membre | Invité |
+  |---|:-:|:-:|:-:|:-:|
+  | Autoriser la lecture de ses courriels | ✅ | ✅ | ✅ | ❌ |
+  | Régler la lecture des courriels pour l'organisation | ✅ | ✅ | ❌ | ❌ |
+"""
+
 ROLES = ("owner", "admin", "member", "guest")  # the table's columns, in order
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
 KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
@@ -154,6 +161,7 @@ MATRIX = (
     | parse_matrix(WORKFLOWS_018)
     | parse_matrix(WORKFLOWS_020)
     | parse_matrix(RESULTS_022)
+    | parse_matrix(MAIL_023)
 )
 
 
@@ -476,6 +484,14 @@ ACTIONS: dict[str, dict[str, Action]] = {
             "/api/organization/result-export", json={"enabled": True}
         ),
     },
+    "Autoriser la lecture de ses courriels": {
+        "connect_mail": lambda c, _: c.post("/api/drive/mail-authorizations"),
+    },
+    "Régler la lecture des courriels pour l'organisation": {
+        "set_mail_access": lambda c, _: c.put(
+            "/api/organization/mail-access", json={"mode": "off"}
+        ),
+    },
 }
 
 # Spec 004: the actions on a knowledge base the actor is not a member of, refused with the answer
@@ -515,9 +531,9 @@ def test_every_row_of_the_matrix_is_tried() -> None:
     assert list(ACTIONS) == list(MATRIX)
     # 9 rows of spec 001, 3 of spec 003, 6 of spec 004, 1 of spec 006, 3 of spec 009,
     # 2 of spec 013, 1 of spec 018 (two actions of spec 021 in it), 1 of spec 020, 2 of spec 022
-    assert len(MATRIX) == 29
+    assert len(MATRIX) == 31
     assert all(ACTIONS[label] for label in MATRIX)
-    assert len(CASES) == len(set(CASES)) == 248  # 62 actions, 4 roles
+    assert len(CASES) == len(set(CASES)) == 256  # 64 actions, 4 roles
     assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE
 
 

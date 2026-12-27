@@ -52,6 +52,7 @@ from jwt.algorithms import RSAAlgorithm
 
 from app.auth.provider import code_challenge_s256
 from tests.fakes.clock import FakeClock
+from tests.fakes.gmail import GMAIL_HOST, FakeGmail
 
 ISSUER = "https://accounts.google.com"
 DISCOVERY_URL = "https://accounts.google.com/.well-known/openid-configuration"
@@ -179,6 +180,7 @@ class FakeGoogle:
         self._grants: dict[str, _Grant] = {}
         self._offline: dict[str, OfflineGrant] = {}  # by refresh token
         self._access: dict[str, AccessTokenInfo] = {}  # by access token
+        self.gmail = FakeGmail(self)
 
     # --- what Google publishes ---
 
@@ -437,7 +439,10 @@ class FakeGoogle:
             return httpx.Response(401, json={"error": "invalid_client"})
         grant = self._offline.get(form.get("refresh_token", ""))
         if grant is None or grant.revoked:
-            body = {"error": "invalid_grant", "error_description": "Token has been revoked."}
+            body: dict[str, Any] = {
+                "error": "invalid_grant",
+                "error_description": "Token has been revoked.",
+            }
             return httpx.Response(400, json=body)
         access_token = self.issue_access_token(grant)
         body = {
@@ -466,6 +471,8 @@ class FakeGoogle:
         self.requests.append(request)
         if self.unavailable:
             raise httpx.ConnectError("fake Google is unavailable", request=request)
+        if request.url.host == GMAIL_HOST:
+            return self.gmail.handler(request)
         routes: dict[tuple[str, str], Callable[[httpx.Request], httpx.Response]] = {
             ("GET", DISCOVERY_URL): lambda _: httpx.Response(200, json=self.discovery_document()),
             ("GET", JWKS_URI): lambda _: httpx.Response(200, json=self.jwks()),

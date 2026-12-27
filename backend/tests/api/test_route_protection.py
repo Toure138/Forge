@@ -391,6 +391,10 @@ PERSONAL_DRIVE_ROUTES: dict[str, tuple[str, str, set[str]]] = {
         {"drive:manage_own"},
     ),
     "authorize_drive_export": ("GET", "/api/drive/export-authorize", {"drive:manage_own"}),
+    "get_mail_connection": ("GET", "/api/drive/mail-connection", {"drive:manage_own"}),
+    "remove_mail_connection": ("DELETE", "/api/drive/mail-connection", {"drive:manage_own"}),
+    "start_mail_authorization": ("POST", "/api/drive/mail-authorizations", {"mail:connect"}),
+    "authorize_mail": ("GET", "/api/drive/mail-authorize", {"drive:manage_own"}),
 }
 
 
@@ -609,6 +613,13 @@ def test_result_export_routes_declare_expected_permissions() -> None:
         assert declared_permissions(route.dependant) == permissions, name
 
 
+def test_mail_setting_declares_expected_permission() -> None:
+    routes = {route.name: route for route in iter_route_contexts(real_app().routes)}
+    route = routes["set_mail_access"]
+    assert (set(route.methods), route.path) == ({"PUT"}, "/api/organization/mail-access")
+    assert declared_permissions(route.dependant) == {"mail:manage"}
+
+
 def test_knowledge_base_routes_declare_expected_permissions() -> None:
     """AC-79 (FR-65; plan « Contrat API »): the 17 new routes of spec 004 exist, no other route
     under `/knowledge-bases` or `/conversations`, and each one declares exactly its permission,
@@ -704,9 +715,12 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         # spec 022: the person's own authorization to send a result to Google, never the catalog
         ("POST", "/api/drive/export-authorizations"),
         ("DELETE", "/api/drive/export-connection"),
+        ("POST", "/api/drive/mail-authorizations"),
+        ("DELETE", "/api/drive/mail-connection"),
         # the sending of a result (its body: a sealed result, never a model), and the setting
         ("POST", "/api/workflow-runs/{run_id}/exports"),
         ("PUT", "/api/organization/result-export"),
+        ("PUT", "/api/organization/mail-access"),
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")

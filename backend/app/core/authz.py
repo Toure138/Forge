@@ -43,6 +43,7 @@ from app.core.errors import ApiError
 from app.core.security_log import SecurityEventName, security_event
 from app.db import tables
 from app.db.context import RequestDb, RequestDbDep
+from app.schemas.mail import MailAccessMode
 
 
 class Role(StrEnum):
@@ -525,6 +526,7 @@ class OrgContext:
     # Spec 022 (FR-14): may the results of this organization be sent to Google, as read with the
     # membership. Shown to the interface only: the sending reads it again, in its transaction.
     result_export_enabled: bool = True
+    mail_access: MailAccessMode = "off"
 
 
 def _organization_id(request: Request) -> UUID:
@@ -536,12 +538,12 @@ def _organization_id(request: Request) -> UUID:
 
 
 async def _membership(db: RequestDb, organization_id: UUID, user_id: UUID) -> Any:
-    """(organization name, role, sending to Google allowed) of the user in the organization, or
+    """Organization name, role and settings of the user in the organization, or
     None. Filtered explicitly on the organization and the user, with RLS underneath (constitution
     X)."""
     m, o = tables.memberships, tables.organizations
     statement = (
-        select(o.c.name, m.c.role, o.c.result_export_enabled)
+        select(o.c.name, m.c.role, o.c.result_export_enabled, o.c.mail_access)
         .join(o, o.c.id == m.c.organization_id)
         .where(m.c.organization_id == organization_id)
         .where(m.c.user_id == user_id)
@@ -602,6 +604,7 @@ def require(permission: OrganizationPermission) -> Any:
             role,
             permissions,
             membership.result_export_enabled,
+            membership.mail_access,
         )
 
     check.__name__ = f"require_{permission.replace(':', '_')}"

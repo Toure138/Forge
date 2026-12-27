@@ -43,6 +43,8 @@ class Recorder:
         pytest.param("https://oauth2.googleapis.com/token", True, id="oauth2"),
         pytest.param("https://www.googleapis.com/drive/v3/files?fields=files(id)", True, id="www"),
         pytest.param("https://accounts.google.com/o/oauth2/v2/auth", True, id="accounts"),
+        pytest.param("https://gmail.googleapis.com/gmail/v1/users/me/messages", True, id="gmail"),
+        pytest.param("https://gmail.googleapis.com.evil.example/messages", False, id="false-gmail"),
         pytest.param("https://evil.example/drive/v3/files", False, id="autre_hote"),
     ],
 )
@@ -131,6 +133,7 @@ def test_refusal_is_an_httpx_transport_error() -> None:
                 "www.googleapis.com",
                 "accounts.google.com",
                 "sheets.googleapis.com",  # spec 022: the creation of a Sheet
+                "gmail.googleapis.com",  # spec 023: reading mail
             }
         )
         == GOOGLE_HOSTS

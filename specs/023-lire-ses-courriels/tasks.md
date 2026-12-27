@@ -1,6 +1,6 @@
 # Tâches : spec 023 — Lire les courriels Gmail de la personne qui lance un workflow, en lecture seule
 
-**État** : phase 1 terminée (T001 à T005). 28 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0019](../../docs/adr/0019-lecture-gmail-en-lecture-seule.md)
+**État** : phases 1 et 2 terminées (T001 à T009). 28 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0019](../../docs/adr/0019-lecture-gmail-en-lecture-seule.md)
 
 **Règles communes**
 
@@ -38,19 +38,19 @@
 
 ## Phase 2 — L'autorisation et le réglage
 
-- [ ] **T006** `backend` — OAuth : le but `mail` et la portée `gmail.readonly` ; chiffré propre ; hôte Gmail.
+- [x] **T006** `backend` — OAuth : le but `mail` et la portée `gmail.readonly` ; chiffré propre ; hôte Gmail.
   - **Tests** — `tests/services/test_drive_oauth.py::test_mail_scope` (seule `gmail.readonly` demandée ; portée absente : refusée et révoquée ; autre compte : refusé et révoqué) ; `tests/services/test_drive_tokens.py::test_mail_purpose` (chiffré `read` ou `export` refusé ici, et inversement) ; `tests/services/test_drive_transport.py` (`gmail.googleapis.com` admis, autre hôte refusé).
   - **Fichiers** — `app/drive/oauth.py`, `app/drive/tokens.py`, `app/drive/transport.py`.
   - **FR-1, FR-2, FR-7. AC-1.**
-- [ ] **T007** `backend` — Le service des autorisations personnelles, générique ; l'instance « courriels ».
+- [x] **T007** `backend` — Le service des autorisations personnelles, générique ; l'instance « courriels ».
   - **Tests** — `tests/services/test_mail_connections.py` (remplacer, lire, retirer avec révocation, jeton détruit même si Google ne répond pas, marquer « à renouveler ») ; `tests/services/test_drive_export_connections.py` inchangé et vert.
   - **Fichiers** — `app/services/google_grants.py`, `app/services/drive_export_connections.py`, `app/services/mail_connections.py`, `app/main.py` (`app.state.mail`).
   - **FR-4, FR-5, FR-7. AC-2.**
-- [ ] **T008** `backend` — Les routes de l'autorisation de lecture et l'aiguillage du retour.
+- [x] **T008** `backend` — Les routes de l'autorisation de lecture et l'aiguillage du retour.
   - **Tests** — (S) `tests/api/test_mail_connection.py` : `::test_authorization_flow` (parcours complet avec le faux Google, retour `?mail=`, accord partiel et autre compte : rien de gardé) ; `::test_three_authorizations_independent` (Drive, envoi, courriels : retirer l'une laisse les deux autres) ; `::test_unavailable_without_configuration` ; jeton jamais dans une réponse ni en clair en base ; rien au journal d'organisation ; `tests/api/test_drive_export_connection.py` inchangé ; inventaires de routes.
   - **Fichiers** — `app/api/routes/drive.py`.
   - **FR-1 à FR-7, FR-20. AC-1, AC-2, AC-3, AC-11.**
-- [ ] **T009** `backend` — Le réglage de l'organisation, et le faux Gmail.
+- [x] **T009** `backend` — Le réglage de l'organisation, et le faux Gmail.
   - **Tests** — (S) `tests/api/test_mail_setting.py` (défaut « coupée » ; Alice change, audit avant et après ; Carole refusée et journalisée ; Globex non touchée) ; `tests/fakes/test_fake_gmail.py` (boîte par compte, filtres de `q`, `metadata` et `full`, 404 après suppression, panne, jeton refusé, toute autre requête enregistrée et refusée).
   - **Fichiers** — `app/api/routes/organizations.py`, `app/services/organizations.py`, `tests/fakes/gmail.py`, `tests/fakes/google.py` (aiguillage vers le faux Gmail).
   - **FR-22. AC-12.**
@@ -174,3 +174,7 @@
 - T003 : tests de règles mail et de lecture des refus frontend vus rouges puis verts ; création et modification vérifiées par les routes ; propositions mail refusées ; tests de schémas et routes workflows, 163 tests frontend, ruff, mypy, oxlint, typecheck verts. Les trois motifs de fin ont été synchronisés avec 0019 pour préserver le contrat existant (partie de T004).
 - T004 : contrats Gmail fermés, validation des sources et de la liste, sceau et miroir TypeScript ; tests rouges puis verts. Tests backend des schémas, du sceau et des routes lancement/accord, organisations et membres verts (quatre attentes de permissions historiques mises à jour puis relancées) ; 224 tests frontend verts, ruff, mypy, oxlint et typecheck verts. Le réglage est encore lu avec son défaut off, sa lecture en base et sa route sont prévues par T009.
 - T005 : architecture, conventions et ADR-0002/0013/0019 relus ; règles Gmail et inscription de l’Agenda en 029 (proposé). La documentation indique la 023 en cours.
+- T006 : tests de portée Gmail, séparation des trois buts et hôte autorisé vus rouges puis verts. Les fichiers OAuth, jetons, transport et le test de chemin vers Google passent avec le faux Google ; ruff et mypy verts.
+- T007 : service générique partagé avec l’envoi, un magasin personnel et un cache par but ; instance mail dans app.state. Tests de remplacement, lecture, chiffrés, révocation, échec de révocation et renouvellement, anciens tests d’envoi et services concernés verts ; nouveau test enregistré dans SECURITY. Ruff et mypy verts.
+- T008 : quatre routes personnelles et retour OAuth `mail` ; contrôle de la permission au retour. Nouveaux tests de flux et inventaire vus rouges puis verts ; Google fictif, trois autorisations indépendantes, refus, données de journal et droits recontrôlés, anciennes routes Drive/export, matrice des permissions, protections de routes, surface et inventaire DB verts. Ruff et mypy verts. Le générateur des corps de requêtes garde un échantillon de workflow sur bases valide.
+- T009 : réglage mail_access lu avec l’appartenance, écriture sous verrou de l’organisation, journal avant/après. Tests de réglage et faux Gmail vus rouges puis verts ; comptes isolés, filtre, métadonnées/texte, suppression, panne, jeton refusé et méthodes interdites vérifiés. Matrice de permissions, protection des routes, surface, inventaire DB, anciens réglages et OAuth verts ; CSRF ciblé sur mail et workflows vert ; ruff et mypy verts.

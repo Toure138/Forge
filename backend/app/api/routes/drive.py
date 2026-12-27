@@ -41,12 +41,12 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 
-from app.api.dependencies import ClockDep, DriveDep, DriveExportDep, SettingsDep
+from app.api.dependencies import ClockDep, DriveDep, DriveExportDep, MailDep, SettingsDep
 from app.auth.dependencies import Principal
 from app.core.authz import holds_somewhere, require_authenticated, require_somewhere
 from app.core.clock import Clock
 from app.core.config import Settings
-from app.core.security_log import security_event
+from app.core.security_log import SecurityEventName, security_event
 from app.db.context import RequestDb, RequestDbDep
 from app.drive.client import DriveError
 from app.drive.oauth import DrivePurpose
@@ -58,7 +58,8 @@ from app.schemas.drive import (
     DriveFolderLocation,
     DriveId,
 )
-from app.services import drive_connections, drive_export_connections
+from app.schemas.mail import MailConnection
+from app.services import drive_connections, drive_export_connections, mail_connections
 from app.services.drive_connections import (
     AUTHORIZATION_TTL,
     DriveConnections,
@@ -66,6 +67,7 @@ from app.services.drive_connections import (
     drive_unreachable,
 )
 from app.services.drive_export_connections import DriveExportConnections
+from app.services.mail_connections import MailConnections
 
 router = APIRouter(prefix="/drive", tags=["drive"])
 
@@ -82,7 +84,11 @@ OwnDrive = Annotated[Principal, require_authenticated("drive:manage_own")]
 
 
 # The parameter that brings the result back to the interface, by purpose of the request.
-_RESULT_PARAMETERS: Final[dict[DrivePurpose, str]] = {"read": "drive", "export": "drive_export"}
+_RESULT_PARAMETERS: Final[dict[DrivePurpose, str]] = {
+    "read": "drive",
+    "export": "drive_export",
+    "mail": "mail",
+}
 
 
 def _to_application(
@@ -207,6 +213,7 @@ async def _complete(
     db: RequestDb,
     drive: DriveConnections,
     exports: DriveExportConnections,
+    mail: MailConnections,
     clock: Clock,
     code: str | None,
     state: str | None,
@@ -216,7 +223,9 @@ async def _complete(
     pending, purpose = await drive_connections.consume_authorization(
         db, principal, request.cookies.get(AUTH_COOKIE), now=clock.now()
     )
-    may_connect = await holds_somewhere(db, "drive:connect")
+    may_connect = await holds_somewhere(
+        db, "mail:connect" if purpose == "mail" else "drive:connect"
+    )
     google_sub = await drive_connections.my_google_sub(db)
     await db.release()  # the request is consumed before anything is asked of Google
     refusal = _refused_by(pending, state, error)
@@ -229,8 +238,13 @@ async def _complete(
     if pending.purpose == "export":  # spec 022: `drive:manage_own`, held by everyone signed in
         return await exports.complete(principal, pending, code=code, google_sub=google_sub), purpose
     if not may_connect:  # no longer, since the departure (FR-1, constitution XI)
-        security_event("drive_connect_denied", user_id=principal.user_id)
+        denied_event: SecurityEventName = (
+            "mail_connect_denied" if purpose == "mail" else "drive_connect_denied"
+        )
+        security_event(denied_event, user_id=principal.user_id)
         return "error", purpose
+    if pending.purpose == "mail":
+        return await mail.complete(principal, pending, code=code, google_sub=google_sub), purpose
     return await drive.complete(principal, pending, code=code, google_sub=google_sub), purpose
 
 
@@ -241,6 +255,7 @@ async def drive_callback(
     db: RequestDbDep,
     drive: DriveDep,
     exports: DriveExportDep,
+    mail: MailDep,
     settings: SettingsDep,
     clock: ClockDep,
     code: str | None = None,
@@ -248,9 +263,10 @@ async def drive_callback(
     error: str | None = None,
 ) -> RedirectResponse:
     """Google's answer, then the interface with its closed result; the cookie is cleared. An
-    answer to an authorization to send goes back with `?drive_export=` (spec 022)."""
+    answer to an authorization to send goes back with `?drive_export=` (spec 022), or `?mail=`
+    for the mail grant (spec 023)."""
     result, purpose = await _complete(
-        request, principal, db, drive, exports, clock, code, state, error
+        request, principal, db, drive, exports, mail, clock, code, state, error
     )
     response = _to_application(settings, result, purpose)
     response.delete_cookie(
@@ -352,3 +368,62 @@ async def authorize_drive_export(
 ) -> RedirectResponse:
     """Send the browser that started the authorization to send to Google (`drive.file`)."""
     return await _to_consent_page(request, principal, db, drive, settings, clock, "export")
+
+
+# --- authorization to read one's Gmail (spec 023) ---
+
+
+@router.get("/mail-connection", name="get_mail_connection", response_model=MailConnection)
+async def get_mail_connection(
+    principal: OwnDrive, db: RequestDbDep, mail: MailDep
+) -> MailConnection:
+    return mail_connections.view(
+        await mail_connections.read_mine(db),
+        can_connect=await holds_somewhere(db, "mail:connect"),
+        available=mail.available,
+    )
+
+
+@router.delete(
+    "/mail-connection", name="remove_mail_connection", status_code=204, response_class=Response
+)
+async def remove_mail_connection(principal: OwnDrive, db: RequestDbDep, mail: MailDep) -> Response:
+    if not await mail.remove(db, principal):
+        raise drive_unreachable()
+    return Response(status_code=204)
+
+
+@router.post(
+    "/mail-authorizations",
+    name="start_mail_authorization",
+    status_code=204,
+    response_class=Response,
+)
+async def start_mail_authorization(
+    principal: Annotated[Principal, require_somewhere("mail:connect")],
+    db: RequestDbDep,
+    drive: DriveDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> Response:
+    drive.require_available()
+    token = await drive_connections.start_authorization(
+        db, principal, now=clock.now(), purpose="mail"
+    )
+    response = Response(status_code=204)
+    _set_authorization_cookie(response, settings, token)
+    return response
+
+
+@router.get(
+    "/mail-authorize", name="authorize_mail", response_class=RedirectResponse, status_code=302
+)
+async def authorize_mail(
+    request: Request,
+    principal: OwnDrive,
+    db: RequestDbDep,
+    drive: DriveDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> RedirectResponse:
+    return await _to_consent_page(request, principal, db, drive, settings, clock, "mail")

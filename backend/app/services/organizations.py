@@ -12,6 +12,7 @@ from app.core.authz import CREATOR_ROLE, Role
 from app.core.llm import ModelEntry
 from app.db import tables
 from app.db.context import RequestDb
+from app.schemas.mail import MailAccessMode
 from app.services import audit
 
 # SECURITY DEFINER function (migration 0002): the current user's memberships, across
@@ -139,4 +140,28 @@ async def set_result_export(db: RequestDb, *, enabled: bool, now: datetime) -> N
         target_type="organization",
         target_id=str(db.organization_id),
         details={"enabled": enabled},
+    )
+
+
+async def set_mail_access(db: RequestDb, *, mode: MailAccessMode, now: datetime) -> None:
+    """Change the organization's mail reading setting and audit both values under the row lock."""
+    if db.organization_id is None:
+        raise RuntimeError("the setting needs the active organization (set_organization)")
+    o = tables.organizations
+    before = (
+        await db.connection.execute(
+            select(o.c.mail_access).where(o.c.id == db.organization_id).with_for_update()
+        )
+    ).scalar_one()
+    await db.connection.execute(
+        update(o).where(o.c.id == db.organization_id).values(mail_access=mode)
+    )
+    await audit.record(
+        db,
+        action="organization.mail_access_changed",
+        outcome="success",
+        now=now,
+        target_type="organization",
+        target_id=str(db.organization_id),
+        details={"before": before, "after": mode},
     )

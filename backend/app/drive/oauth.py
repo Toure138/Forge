@@ -20,6 +20,7 @@ Spec 022 (ADR-0018, FR-17, FR-18): the same flow, with the same client and redir
 the authorization to send a result to Google, whose `purpose` is « export »: it asks for
 `drive.file` (only the files Forge creates) instead of Drive read-only, and the exchange and the
 refresh demand that scope. The `sub` rule is the same.
+Spec 023 (ADR-0019): `mail` asks for `gmail.readonly` with the same identity and refresh checks.
 """
 
 import logging
@@ -41,15 +42,22 @@ DRIVE_READONLY_SCOPE: Final = "https://www.googleapis.com/auth/drive.readonly"
 DRIVE_SCOPE: Final = f"openid email {DRIVE_READONLY_SCOPE}"
 DRIVE_FILE_SCOPE: Final = "https://www.googleapis.com/auth/drive.file"
 DRIVE_EXPORT_SCOPE: Final = f"openid email {DRIVE_FILE_SCOPE}"
+GMAIL_READONLY_SCOPE: Final = "https://www.googleapis.com/auth/gmail.readonly"
+MAIL_SCOPE: Final = f"openid email {GMAIL_READONLY_SCOPE}"
 
-# What an authorization is for (spec 022): reading for the search (006), or sending a result
-# (022). Mirror of `tables.DRIVE_AUTHORIZATION_PURPOSE_VALUES`.
-DrivePurpose = Literal["read", "export"]
+# Independent grants: reading Drive (006), sending a result (022), or reading Gmail (023).
+# Mirror of `tables.DRIVE_AUTHORIZATION_PURPOSE_VALUES`.
+DrivePurpose = Literal["read", "export", "mail"]
 # The scope asked for each purpose, and the one a grant must keep to serve it.
-CONSENT_SCOPES: Final[dict[DrivePurpose, str]] = {"read": DRIVE_SCOPE, "export": DRIVE_EXPORT_SCOPE}
+CONSENT_SCOPES: Final[dict[DrivePurpose, str]] = {
+    "read": DRIVE_SCOPE,
+    "export": DRIVE_EXPORT_SCOPE,
+    "mail": MAIL_SCOPE,
+}
 REQUIRED_SCOPES: Final[dict[DrivePurpose, str]] = {
     "read": DRIVE_READONLY_SCOPE,
     "export": DRIVE_FILE_SCOPE,
+    "mail": GMAIL_READONLY_SCOPE,
 }
 REVOKE_URL: Final = "https://oauth2.googleapis.com/revoke"
 
@@ -183,8 +191,7 @@ class DriveOAuth:
         login_hint: str,
         purpose: DrivePurpose = "read",
     ) -> str:
-        """The address of Google's consent page for Drive read-only (P2), or for `drive.file`
-        when the `purpose` is to send a result (spec 022)."""
+        """The consent page for the single scope of this purpose (006, 022, 023)."""
         client_id, _ = self._client()
         try:
             discovery = await self._id_tokens.discovery_document()

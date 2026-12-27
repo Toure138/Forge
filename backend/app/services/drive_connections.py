@@ -278,7 +278,11 @@ async def consume_authorization(
     row = (await db.connection.execute(statement)).one_or_none()
     if row is None:
         return None, "read"
-    purpose: DrivePurpose = "export" if row.purpose == "export" else "read"
+    purpose: DrivePurpose = "read"
+    if row.purpose == "export":
+        purpose = "export"
+    elif row.purpose == "mail":
+        purpose = "mail"
     if row.expires_at <= now:
         return None, purpose
     if not hmac.compare_digest(bytes(row.session_token_hash), principal.session_token_hash):

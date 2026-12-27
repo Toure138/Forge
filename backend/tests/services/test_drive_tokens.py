@@ -15,6 +15,7 @@ import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import get_args
 
 import httpx
 import pytest
@@ -22,7 +23,7 @@ from cryptography.fernet import Fernet
 
 from app.db import tables
 from app.drive.client import DriveError
-from app.drive.oauth import AccessToken, DriveOAuth
+from app.drive.oauth import AccessToken, DriveOAuth, DrivePurpose
 from app.drive.tokens import (
     AccessTokens,
     ConnectionGone,
@@ -82,6 +83,19 @@ def test_round_trip_with_the_right_key() -> None:
     assert cipher.decrypt(CAROLE, memoryview(ciphertext)) == REFRESH_TOKEN
     # Nothing of the key in the representation of the cipher.
     assert key not in repr(cipher)
+
+
+def test_mail_purpose() -> None:
+    assert tuple(get_args(DrivePurpose)) == tables.DRIVE_AUTHORIZATION_PURPOSE_VALUES
+    cipher = cipher_with(Fernet.generate_key().decode())
+    purposes: tuple[DrivePurpose, ...] = ("read", "export", "mail")
+    for purpose in purposes:
+        ciphertext = cipher.encrypt(CAROLE, REFRESH_TOKEN, purpose)
+        assert cipher.decrypt(CAROLE, ciphertext, purpose) == REFRESH_TOKEN
+        for other in purposes:
+            if other != purpose:
+                with pytest.raises(UndecryptableToken):
+                    cipher.decrypt(CAROLE, ciphertext, other)
 
 
 def test_other_key_cannot_decrypt() -> None:

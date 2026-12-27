@@ -20,6 +20,7 @@ from pydantic import TypeAdapter
 
 from app.core.config import Settings
 from app.main import create_app
+from app.schemas.workflows import WorkflowInput
 from tests.fakes.models import fake_models
 
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -92,6 +93,9 @@ def _valid_sample(annotation: Any) -> Any:
     adapter: TypeAdapter[Any] = TypeAdapter(annotation)
     schema = adapter.json_schema()
     value = _sample(schema, schema.get("$defs", {}))
+    # The generic minimal workflow sample is on bases, not mail (spec 023).
+    if annotation is WorkflowInput:
+        value["knowledge_base_ids"] = [str(uuid.uuid4())]
     try:
         adapter.validate_json(json.dumps(value))
     except ValueError as exc:  # pragma: no cover - tells the next phase what to extend

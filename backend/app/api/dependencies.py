@@ -14,6 +14,7 @@ from app.ingestion.embedder import Embedder
 from app.services.drive_access import FileAccess
 from app.services.drive_connections import DriveConnections
 from app.services.drive_export_connections import DriveExportConnections
+from app.services.mail_connections import MailConnections
 from app.services.storage import OriginalStore
 
 
@@ -52,6 +53,11 @@ def _drive_export(request: Request) -> DriveExportConnections:
     return exports
 
 
+def _mail(request: Request) -> MailConnections:
+    mail: MailConnections = request.app.state.mail
+    return mail
+
+
 def _file_access(request: Request) -> FileAccess:
     state = request.app.state
     return FileAccess(state.engine, state.drive, state.settings, state.clock)
@@ -64,4 +70,5 @@ StoreDep = Annotated[OriginalStore, Depends(_store)]
 EmbedderDep = Annotated[Embedder, Depends(_embedder)]
 DriveDep = Annotated[DriveConnections, Depends(_drive)]
 DriveExportDep = Annotated[DriveExportConnections, Depends(_drive_export)]
+MailDep = Annotated[MailConnections, Depends(_mail)]
 FileAccessDep = Annotated[FileAccess, Depends(_file_access)]

@@ -36,4 +36,4 @@ class ActiveOrganization(OrganizationSummary):
 
     permissions: list[Permission]
     result_export_enabled: bool
-    mail_access: MailAccessMode = "off"
+    mail_access: MailAccessMode

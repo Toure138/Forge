@@ -254,7 +254,7 @@ async def test_refresh_without_drive_scope_is_invalid_grant(flow: Flow) -> None:
         await flow.oauth.refresh(grant.refresh_token)
 
 
-@pytest.mark.parametrize("purpose", ["read", "export"])
+@pytest.mark.parametrize("purpose", ["read", "export", "mail"])
 async def test_no_incremental_authorization(flow: Flow, purpose: DrivePurpose) -> None:
     """Review I1 (FR-19): each purpose asks for its own grant. `include_granted_scopes` would merge
     Drive read-only and `drive.file` into one grant, which one revocation would withdraw whole."""
@@ -340,3 +340,51 @@ async def test_export_scope(flow: Flow) -> None:
     read_grant = flow.google.grant(EVE)
     with pytest.raises(InvalidGrant):
         await flow.oauth.refresh(read_grant.refresh_token, purpose="export")
+
+
+async def test_mail_scope(flow: Flow) -> None:
+    scope = "https://www.googleapis.com/auth/gmail.readonly"
+    verifier = new_code_verifier()
+    url = await flow.oauth.consent_url(
+        state="mail-state",
+        nonce="mail-nonce",
+        code_challenge=code_challenge_s256(verifier),
+        login_hint=EVE.email,
+        purpose="mail",
+    )
+    assert query(url)["scope"] == [f"openid email {scope}"]
+    code = flow.google.authorize(url, EVE)
+    grant = await flow.oauth.exchange_code(
+        code=code,
+        code_verifier=verifier,
+        nonce="mail-nonce",
+        expected_sub=EVE.sub,
+        purpose="mail",
+    )
+    assert scope in grant.scopes
+    assert DRIVE_READONLY_SCOPE not in grant.scopes and DRIVE_FILE_SCOPE not in grant.scopes
+    assert flow.google.revocation_requests == []
+    access = await flow.oauth.refresh(grant.refresh_token, purpose="mail")
+    assert access.token in flow.google.issued_access_tokens
+    for other in ("read", "export"):
+        with pytest.raises(InvalidGrant):
+            await flow.oauth.refresh(grant.refresh_token, purpose=other)  # type: ignore[arg-type]
+    for other_scope in (DRIVE_READONLY_SCOPE, DRIVE_FILE_SCOPE):
+        wrong_grant = flow.google.grant(EVE, ("openid", USERINFO_EMAIL, other_scope))
+        with pytest.raises(InvalidGrant):
+            await flow.oauth.refresh(wrong_grant.refresh_token, purpose="mail")
+    for account, scopes, reason in (
+        (EVE, ("openid", USERINFO_EMAIL, DRIVE_READONLY_SCOPE), "partial"),
+        (GMAIL_ACCOUNT, None, "wrong_account"),
+    ):
+        code = flow.google.authorize(url, account, granted_scopes=scopes)
+        with pytest.raises(DriveAuthorizationRefused) as refused:
+            await flow.oauth.exchange_code(
+                code=code,
+                code_verifier=verifier,
+                nonce="mail-nonce",
+                expected_sub=EVE.sub,
+                purpose="mail",
+            )
+        assert (refused.value.reason, refused.value.revoked) == (reason, True)
+        assert flow.google.revocation_requests[-1] == flow.google.issued_refresh_tokens[-1]

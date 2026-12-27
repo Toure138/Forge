@@ -53,6 +53,7 @@ from app.ingestion.embedding_service import EmbeddingClient
 from app.ingestion.rerank_service import RerankClient
 from app.services.drive_connections import DriveConnections
 from app.services.drive_export_connections import DriveExportConnections
+from app.services.mail_connections import MailConnections
 from app.services.rerank import Reranker
 from app.services.storage import OriginalStore
 
@@ -139,6 +140,9 @@ def create_app(
                 app.state.engine, settings, drive_http, app.state.clock
             )
             app.state.drive_export = DriveExportConnections(
+                app.state.engine, settings, app.state.drive.oauth, app.state.clock
+            )
+            app.state.mail = MailConnections(
                 app.state.engine, settings, app.state.drive.oauth, app.state.clock
             )
             # Spec 022 (plan P5): the creations of the sending of a result, on the same client.
