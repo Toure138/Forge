@@ -130,7 +130,7 @@
   - **Tests** — `HistoryPanel.test.tsx` : liste (titre, agent, date ; « Agent non accessible ») ; « Afficher plus » ; filtre envoyé dans le corps, jamais dans l'adresse ; phrase de conservation avec la durée reçue ; titre piégé (balise, image distante, consigne) en texte, rien chargé ; vide et erreur ; clavier seul ; entrée du menu pour les quatre rôles.
   - **Fichiers** — `features/history/HistoryPanel.tsx`, `useHistory.ts`, `features/layout/useAppMenu.ts`, `App.tsx` ou `features/layout/AppFrame.tsx`.
   - **FR-1 à FR-4, FR-6, FR-22, FR-31. AC-1, AC-2, AC-3, AC-11, AC-20.**
-- [ ] **T022** `frontend` — Renommer, supprimer, tout supprimer.
+- [x] **T022** `frontend` — Renommer, supprimer, tout supprimer.
   - **Tests** — `ConversationActions.test.tsx` : renommer (100 caractères, vide refusé, messages de `messageFor`) ; supprimer avec la phrase de FR-18 ; « Tout supprimer » avec le nombre ; « Annuler » par défaut ; fin annoncée (`role="status"`) et focus rendu à la liste ; clavier seul, 360 px.
   - **Fichiers** — `features/history/ConversationActions.tsx`, `HistoryPanel.tsx`, `useHistory.ts`.
   - **FR-5, FR-18, FR-19, FR-31. AC-3, AC-14, AC-20.**
@@ -189,3 +189,5 @@
 - T019 : cinq tests de suppression verts pour RAG, Assistant, Analyste, agent configur? et confirmation MCP en attente ; lecture transversale des tables apr?s suppression, approbation et confirmation refus?es par 404, aucun appel MCP, journal d?usage conserv?.
 - T020 : titre et r?ponse priv?s v?rifi?s absents des journaux DEBUG, de l?erreur 422/404 et des ?v?nements d?audit apr?s recherche, lecture, renommage et suppression ; test cibl? vert.
 - T021 : ?cran Historique branch? sur POST /conversations/list, menu pour les quatre r?les, recherche dans le corps, pagination, titre affich? comme texte, date et dur?e de conservation ; 37 tests frontend cibl?s, typecheck et lint verts. La r?ouverture appartient ? T023.
+
+- T022 : renommage et suppressions individuelles ou globales avec confirmation, nombre et message de retour ; libellé FR-18 exact, focus rendu à la liste, erreurs API traduites ; 40 tests frontend ciblés, typecheck et lint verts.

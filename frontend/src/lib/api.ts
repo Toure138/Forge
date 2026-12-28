@@ -3693,19 +3693,8 @@ export function deleteConversations(orgId: string): Promise<{deleted: number}> {
   return requestJson('/conversations', {method: 'DELETE', orgId})
 }
 
-export interface HistoryCursor { last_message_at: string; id: string }
-export interface HistoryEntry {
-  id: string
-  title: string
-  agent: { kind: 'assistant' | 'rag' | 'analyst' | 'configured'; name: string | null }
-  last_message_at: string
-}
-export interface HistoryPage {
-  entries: HistoryEntry[]
-  next: HistoryCursor | null
-  retention_days: number
-  deletable_count: number
-}
+export type HistoryEntry = ConversationEntry
+export type HistoryPage = ConversationPage
 export function listHistory(orgId: string, words = '', after: HistoryCursor | null = null, signal?: AbortSignal): Promise<HistoryPage> {
   return requestJson('/conversations/list', { method: 'POST', orgId, body: { words, after }, signal })
 }
