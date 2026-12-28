@@ -110,7 +110,7 @@
 
 ## Phase 6 — Sécurité
 
-- [ ] **T018** `backend` — Droits et isolation.
+- [x] **T018** `backend` — Droits et isolation.
   - **Tests** — (S) `tests/api/test_conversation_rights.py` : pour chaque action (lister, filtrer, rouvrir, plus anciens, renommer, supprimer, tout supprimer, poursuivre, ouvrir une citation), Alice, Dave et Gina visant une conversation de Carole : réponse d'une conversation inexistante, rien modifié ; lecture sans filtre au nom de Globex : rien d'Acme ; Carole dans Globex : ses seules conversations de Globex ; `::test_guest_sees_configured_only`, `::test_guest_deletes_all` (AC-13) ; Alice, par toutes les vues d'administration, d'audit et de dépense : ni titre, ni nombre, ni date de conversation de Carole.
   - **Garde** — politique de `conversations` réduite à l'organisation.
   - **FR-17, FR-19, FR-27, FR-28. AC-13, AC-18.**
@@ -183,3 +183,5 @@
 - T016 : suppression quotidienne par lots de 500 via le r?le worker et la fonction SQL de la migration 0021 ; journal technique born? au nombre et ? la dur?e, reprise au prochain passage en cas d?erreur. Le test 366/364 jours et le test cibl? de la boucle du worker sont verts ; mypy et ruff verts.
 - T016 compl?ment : erreur simul?e suivie d?un nouveau passage apr?s un jour, sans fuite du texte de l?exception dans le journal ; 2 tests cibl?s verts.
 - T018 en cours : isolation de lecture, pagination, renommage, suppression et liste v?rifi?e pour un Owner, un Invit? et une autre organisation ; 3 tests cibl?s verts.
+- T018 : isolation v?rifi?e sur les routes de lecture, pagination, titre, citation, reprise, suppression et liste pour Owner, Invit? et autre organisation ; Invit? limit? aux agents configur?s, suppression globale personnelle, titre et nombre priv?s face ? l?administrateur. 7 tests de droits verts.
+- T019 en cours : suppression des messages RAG et de la m?moire des checkpoints de l?Assistant v?rifi?e par lecture de toutes les tables accessibles aux r?les de test ; 2 tests verts.

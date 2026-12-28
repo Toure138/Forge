@@ -22,8 +22,9 @@ def seed_rag(
     bases=(),
     agent_name="rag",
     configured_agent_id=None,
+    person=None,
 ):
-    person = world.carole
+    person = person or world.carole
     conv = org_row(
         "conversations",
         world.acme,
