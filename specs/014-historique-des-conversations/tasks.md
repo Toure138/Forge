@@ -185,3 +185,4 @@
 - T018 en cours : isolation de lecture, pagination, renommage, suppression et liste v?rifi?e pour un Owner, un Invit? et une autre organisation ; 3 tests cibl?s verts.
 - T018 : isolation v?rifi?e sur les routes de lecture, pagination, titre, citation, reprise, suppression et liste pour Owner, Invit? et autre organisation ; Invit? limit? aux agents configur?s, suppression globale personnelle, titre et nombre priv?s face ? l?administrateur. 7 tests de droits verts.
 - T019 en cours : suppression des messages RAG et de la m?moire des checkpoints de l?Assistant v?rifi?e par lecture de toutes les tables accessibles aux r?les de test ; 2 tests verts.
+- T019 compl?ment : suppression v?rifi?e par lecture de toutes les tables accessibles pour RAG, Assistant, Analyste avec plan en attente et agent configur? ; 4 tests verts. Le sc?nario de confirmation MCP et la conservation des journaux restent ? v?rifier.
