@@ -114,7 +114,7 @@
   - **Tests** — (S) `tests/api/test_conversation_rights.py` : pour chaque action (lister, filtrer, rouvrir, plus anciens, renommer, supprimer, tout supprimer, poursuivre, ouvrir une citation), Alice, Dave et Gina visant une conversation de Carole : réponse d'une conversation inexistante, rien modifié ; lecture sans filtre au nom de Globex : rien d'Acme ; Carole dans Globex : ses seules conversations de Globex ; `::test_guest_sees_configured_only`, `::test_guest_deletes_all` (AC-13) ; Alice, par toutes les vues d'administration, d'audit et de dépense : ni titre, ni nombre, ni date de conversation de Carole.
   - **Garde** — politique de `conversations` réduite à l'organisation.
   - **FR-17, FR-19, FR-27, FR-28. AC-13, AC-18.**
-- [ ] **T019** `backend` — La suppression ne laisse rien.
+- [x] **T019** `backend` — La suppression ne laisse rien.
   - **Tests** — (S) `tests/api/test_conversation_deletion.py` : une conversation de chaque agent, textes témoins dans les questions, réponses, paramètres et réponses d'outil (024), un plan de l'Analyste en attente et une confirmation de la 024 en attente ; après suppression, lecture sans filtre de toutes les tables d'Acme (points de sauvegarde compris, octets) : aucun témoin, référence, base de conversation, mémoire ni analyse ; accord du plan : 404 ; clic de la confirmation : 404 ; entrées d'usage et dépense gardées ; « Tout supprimer » dans Acme : Globex intact.
   - **FR-18, FR-19, FR-21. AC-14.**
 - [ ] **T020** `backend` — Les journaux.
@@ -186,3 +186,4 @@
 - T018 : isolation v?rifi?e sur les routes de lecture, pagination, titre, citation, reprise, suppression et liste pour Owner, Invit? et autre organisation ; Invit? limit? aux agents configur?s, suppression globale personnelle, titre et nombre priv?s face ? l?administrateur. 7 tests de droits verts.
 - T019 en cours : suppression des messages RAG et de la m?moire des checkpoints de l?Assistant v?rifi?e par lecture de toutes les tables accessibles aux r?les de test ; 2 tests verts.
 - T019 compl?ment : suppression v?rifi?e par lecture de toutes les tables accessibles pour RAG, Assistant, Analyste avec plan en attente et agent configur? ; 4 tests verts. Le sc?nario de confirmation MCP et la conservation des journaux restent ? v?rifier.
+- T019 : cinq tests de suppression verts pour RAG, Assistant, Analyste, agent configur? et confirmation MCP en attente ; lecture transversale des tables apr?s suppression, approbation et confirmation refus?es par 404, aucun appel MCP, journal d?usage conserv?.

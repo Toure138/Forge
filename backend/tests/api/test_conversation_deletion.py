@@ -1,6 +1,10 @@
 """Deleting a conversation removes its stored messages from every readable table."""
 
+from uuid import uuid4
+
+from tests.agents.test_external_calls import sent
 from tests.api.test_conversation_reading import seed_rag
+from tests.api.test_tool_confirmations import path, paused, status
 from tests.api.test_tool_server_conversations import STREAM, events, metadata
 from tests.conftest import read_every_context
 from tests.db.conftest import insert, org_row, set_context
@@ -71,6 +75,9 @@ def test_delete_removes_pending_analysis(world):
     assert marker not in after
     assert str(analysis["id"]) not in after
     assert str(conversation["id"]) not in after
+    assert client.post(
+        f"/api/analyses/{analysis['id']}/approve", json={"document_ids": [str(uuid4())]}
+    ).status_code == 404
 
 
 def test_delete_removes_configured_agent_messages(world):
@@ -92,3 +99,17 @@ def test_delete_removes_configured_agent_messages(world):
     after = str(_rows(world))
     assert marker not in after
     assert str(thread) not in after
+
+
+def test_delete_removes_pending_mcp_confirmation(world):
+    fake, _, member, _, _, confirmation, thread, _ = paused(world)
+    assert status(world, confirmation) == "pending"
+    recorded = world.audit(world.acme)
+    assert any(event["action"] == "agent.run" for event in recorded)
+    assert member.delete(f"/api/conversations/{thread}").status_code == 204
+    assert world.audit(world.acme) == recorded
+    reply = member.post(path(confirmation), json={"decision": "approve"})
+    assert reply.status_code == 404
+    assert not sent(fake)
+    after = str(_rows(world))
+    assert str(confirmation["confirmation_id"]) not in after
