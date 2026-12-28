@@ -50,6 +50,7 @@ ORG_PERMISSIONS = {
     "results:manage_export",
     "mail:connect",
     "mail:manage",
+    "tool_servers:manage",
 }
 USER_PERMISSIONS = {
     "session:read",
@@ -128,6 +129,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "results:manage_export",
         "mail:connect",
         "mail:manage",
+        "tool_servers:manage",
     },
     "owner": ORG_PERMISSIONS,
 }

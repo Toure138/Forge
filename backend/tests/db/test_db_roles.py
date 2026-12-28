@@ -301,6 +301,9 @@ APP_PRIVILEGES = {
     "result_exports": {"SELECT", "INSERT"},
     # Spec 023 (migration 0019): a person's authorization to read her mail, likewise.
     "gmail_connections": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "tool_servers": {"SELECT", "INSERT", "DELETE"},
+    "tool_server_tools": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "tool_confirmations": {"SELECT", "INSERT"},
 }
 # Spec 009 (FR-3): the only columns of an agent the API may change. Its `kind`, its id, its
 # organization and its creation date are fixed in the database.
@@ -362,6 +365,10 @@ WORKFLOW_WRITES = {
 }
 # Spec 022: the outcome of a sending, never its run, its person, its confirmation nor its kind.
 RESULT_EXPORT_WRITES = {"result_exports": ("outcome", "finished_at")}
+TOOL_SERVER_WRITES = {
+    "tool_servers": ("name", "url", "host", "level", "secret_ciphertext", "updated_at"),
+    "tool_confirmations": ("status", "decided_at"),
+}
 # Spec 018 (ADR-0016): the owner of the functions that end the runs nobody will answer. It gives a
 # reservation back and erases a waiting text without reading it: neither `pending`, nor `answers`,
 # nor `steps` are among its reads. DELETE (spec 020, migration 0016): the runs of a deleted
@@ -461,7 +468,11 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
     | {
         (table, column, "UPDATE")
         for table, columns in (
-            ANALYSIS_WRITES | SPENDING_WRITES | WORKFLOW_WRITES | RESULT_EXPORT_WRITES
+            ANALYSIS_WRITES
+            | SPENDING_WRITES
+            | WORKFLOW_WRITES
+            | RESULT_EXPORT_WRITES
+            | TOOL_SERVER_WRITES
         ).items()
         for column in columns
     },

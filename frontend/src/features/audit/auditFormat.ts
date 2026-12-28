@@ -182,6 +182,15 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'workflow_run.result_exported': 'Résultat envoyé vers Google',
   'organization.result_export_changed': "Envoi vers Google modifié pour l'organisation",
   'organization.mail_access_changed': "Lecture des courriels modifiée pour l'organisation",
+  'tool_server.created': 'Serveur MCP ajouté',
+  'tool_server.updated': 'Serveur MCP modifié',
+  'tool_server.deleted': 'Serveur MCP supprimé',
+  'tool_server.secret_replaced': 'Secret du serveur remplacé',
+  'tool_server.secret_cleared': 'Secret du serveur retiré',
+  'tool_server.tool_opened': 'Outil externe ouvert',
+  'tool_server.tool_closed': 'Outil externe fermé',
+  'tool_server.tool_kind_changed': 'Classement de l’outil modifié',
+  'tool_server.tool_changed': 'Outil externe modifié, à revoir',
 }
 
 /** FR-12, AC-17: an administrator who gave themselves access to a base's content. */
@@ -211,6 +220,7 @@ const TARGET_LABELS: Readonly<Record<AuditTargetType, string>> = {
   drive_mount: 'Dossier Drive branché',
   // Spec 018: by id only (never its name).
   workflow: 'Workflow',
+  tool_server: 'Serveur MCP',
 }
 
 const PERMISSION_LABELS: Readonly<
@@ -247,6 +257,7 @@ const PERMISSION_LABELS: Readonly<
   'results:export': 'envoyer un résultat vers Google',
   'results:manage_export': "permettre ou couper l'envoi vers Google",
   'mail:connect': 'autoriser la lecture de ses courriels',
+  'tool_servers:manage': 'gérer les serveurs MCP',
   'mail:manage': 'gérer la lecture des courriels dans l’organisation',
   'kb:read': 'lire le contenu de la base',
   // Spec 006 (FR-10): mounting a Drive folder needs the same permission as an upload.
@@ -340,10 +351,12 @@ const WORKFLOW_REASON_LABELS: Readonly<Record<string, string>> = {
 const MODE_LABELS: Readonly<Record<string, string>> = {
   invoke: 'réponse complète',
   stream: 'en flux',
+  confirmation: 'confirmation d’action',
 }
 
 const RESULT_LABELS: Readonly<Record<string, string>> = {
   completed: 'terminée',
+  awaiting_confirmation: 'en attente de confirmation',
   provider_error: 'erreur du fournisseur',
   agent_error: "erreur de l'agent",
   interrupted: 'interrompue',
@@ -690,6 +703,7 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (isWorkflowAction(action)) return WORKFLOW_KEYS
   if (action === 'workflow_run.result_exported') return RESULT_EXPORT_KEYS
   if (action === 'organization.mail_access_changed') return new Set(['before', 'after'])
+  if (action.startsWith('tool_server.')) return new Set(['name', 'host', 'level', 'name_before', 'name_after', 'host_before', 'host_after', 'level_before', 'level_after', 'address_changed', 'tool', 'kind_before', 'kind_after'])
   return isDriveAction(action) ? DRIVE_KEYS : null
 }
 

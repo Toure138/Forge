@@ -1,0 +1,181 @@
+"""External MCP server contracts (spec 024, P12)."""
+
+import re
+from datetime import datetime
+from typing import Annotated, Literal, Self
+from uuid import UUID
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StringConstraints,
+    model_validator,
+)
+
+ToolServerLevel = Literal["standard", "confidential"]
+ToolKind = Literal["read", "action"]
+ToolUnusableReason = Literal[
+    "name_invalid", "name_reserved", "description_too_long", "schema_too_long", "schema_unsupported"
+]
+ServerName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+ServerUrl = Annotated[str, StringConstraints(min_length=1, max_length=2048)]
+Fingerprint = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+def _validate_secret(secret: SecretStr) -> SecretStr:
+    if not re.fullmatch(r"[\x21-\x7e]{1,4096}", secret.get_secret_value()):
+        raise ValueError("Secret must contain 1 to 4096 visible ASCII characters.")
+    return secret
+
+
+SecretInput = Annotated[SecretStr, AfterValidator(_validate_secret)]
+
+
+class ToolServerInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    name: ServerName
+    url: ServerUrl
+    level: ToolServerLevel
+    secret: SecretInput | None = None
+
+
+class ToolServerUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    name: ServerName | None = None
+    url: ServerUrl | None = None
+    level: ToolServerLevel | None = None
+
+
+class ToolServerSecret(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    secret: SecretInput
+
+
+class ToolSetting(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    open: bool
+    kind: ToolKind
+    fingerprint: Fingerprint
+
+
+class ToolVersion(BaseModel):
+    description: str
+    input_schema_text: str
+    fingerprint: Fingerprint
+
+
+class ToolView(ToolVersion):
+    name: str
+    declares_read_only: bool | None
+    present: bool
+    unusable_reason: ToolUnusableReason | None
+    open: bool
+    kind: ToolKind
+    changed: bool
+    approved: ToolVersion | None
+
+
+class ToolServerAdmin(BaseModel):
+    id: UUID
+    name: str
+    url: str
+    host: str
+    level: ToolServerLevel
+    secret_set: bool
+    host_allowed: bool
+    tools: list[ToolView]
+
+
+class ToolServersAdmin(BaseModel):
+    available: bool
+    allowed_hosts: list[str]
+    max_servers: int = Field(gt=0)
+    servers: list[ToolServerAdmin]
+
+
+class ToolChoice(BaseModel):
+    name: str
+    description: str
+    kind: ToolKind
+
+
+class ToolServerChoice(BaseModel):
+    id: UUID
+    name: str
+    host: str
+    level: ToolServerLevel
+    tools: list[ToolChoice]
+
+
+class ToolServerChoices(BaseModel):
+    available: bool
+    servers: list[ToolServerChoice]
+
+
+ExternalCallOutcome = Literal[
+    "succeeded",
+    "truncated",
+    "timed_out",
+    "failed",
+    "refused_by_limit",
+    "refused_by_person",
+    "withdrawn",
+    "expired",
+    "awaiting_confirmation",
+]
+
+
+class ConfirmationDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approve", "refuse"]
+
+
+class ToolServerIdentity(BaseModel):
+    name: str
+    host: str
+
+
+class ToolServerMetadata(ToolServerIdentity):
+    id: UUID
+
+
+class ExternalArgument(BaseModel):
+    name: str
+    value: str
+
+
+class ExternalCallEvent(BaseModel):
+    call_id: str
+    tool: str
+    kind: ToolKind
+    arguments: list[ExternalArgument]
+    status: Literal["sent", "ended"]
+    outcome: ExternalCallOutcome | None = None
+
+    @model_validator(mode="after")
+    def _ended_has_outcome(self) -> Self:
+        if (self.status == "ended") != (self.outcome is not None):
+            raise ValueError("An ended call must have an outcome, and a sent call cannot.")
+        return self
+
+
+class ConfirmationEvent(BaseModel):
+    confirmation_id: UUID
+    server: ToolServerIdentity
+    tool: str
+    description: str
+    arguments: list[ExternalArgument]
+    expires_at: datetime
+
+
+class ExternalToolsNotice(BaseModel):
+    code: Literal["external_tools_unavailable"] = "external_tools_unavailable"
+    reason: Literal["removed", "not_allowed", "unreachable"]

@@ -6,6 +6,7 @@ clear message where it is needed (at startup for the database, at login for Goog
 """
 
 import ipaddress
+import re
 import zoneinfo
 from functools import lru_cache
 from pathlib import Path
@@ -189,6 +190,40 @@ class Settings(BaseSettings):
     drive_sync_lease_seconds: int = Field(default=120, gt=0)
     drive_request_timeout_seconds: float = Field(default=20, gt=0)
     """Timeout of one call to Google."""
+
+    # Spec 024: operator-controlled allowlist for external MCP servers.
+    mcp_allowed_hosts: list[str] = Field(default_factory=list)
+
+    @field_validator("mcp_allowed_hosts")
+    @classmethod
+    def _mcp_dns_hosts(cls, values: list[str]) -> list[str]:
+        for host in values:
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                if (
+                    len(host) <= 253
+                    and "." in host
+                    and all(
+                        re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                        for label in host.split(".")
+                    )
+                ):
+                    continue
+            raise ValueError("MCP_ALLOWED_HOSTS must contain lowercase DNS hostnames only.")
+        return values
+
+    def tool_servers_available(self) -> bool:
+        """External tools require an allowlist and a valid encryption key."""
+        if not self.mcp_allowed_hosts or self.drive_token_encryption_key is None:
+            return False
+        from cryptography.fernet import Fernet
+
+        try:
+            Fernet(self.drive_token_encryption_key.get_secret_value())
+        except (ValueError, TypeError):
+            return False
+        return True
 
     @field_validator(
         "embedding_service_key",

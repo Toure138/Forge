@@ -18,6 +18,11 @@ import { RUN, RUN_RESULT, waitingRun } from '../test/workflowRun'
 import sealedCase from './workflowFinal.case.json'
 import {
   ApiError,
+  listToolServers,
+  decideToolConfirmation,
+  listToolServerChoices,
+  createToolServer,
+  setToolServerTool,
   DRIVE_AUTHORIZE_URL,
   DRIVE_EXPORT_AUTHORIZE_URL,
   MAIL_AUTHORIZE_URL,
@@ -1966,4 +1971,33 @@ describe('api client: courriels (spec 023)', () => {
     expect(toWorkflowEvent('final', JSON.stringify({ ...final, citations: RUN_RESULT.citations }))).toBeNull()
     expect(toWorkflowEvent('error', JSON.stringify({ code: 'mail_not_authorized', message: '', step_index: 0 }))).toMatchObject({ code: 'mail_not_authorized' })
   })
+})
+
+
+it('serveurs : administration, choix', async () => {
+  const server = { id: 'mcp-1', name: 'Tools', host: 'tools.example.com', level: 'standard', tools: [] }
+  const admin = { ...server, url: 'https://tools.example.com/mcp', secret_set: false, host_allowed: true }
+  const setting = { open: true, kind: 'read' as const, fingerprint: 'a'.repeat(64) }
+  const spy = mockFetch({
+    'GET /api/tool-servers/manage': json({ available: true, allowed_hosts: [server.host], max_servers: 10, servers: [admin] }),
+    'GET /api/tool-servers': json({ available: true, servers: [server] }),
+    'POST /api/tool-servers': json(admin),
+    'PUT /api/tool-servers/mcp-1/tools/search': json(admin),
+  })
+  setCsrfToken('csrf-1')
+  expect((await listToolServers(ORG)).servers).toEqual([admin])
+  expect((await listToolServerChoices(ORG)).servers).toEqual([server])
+  await createToolServer(ORG, { name: server.name, url: admin.url, level: 'standard' })
+  await setToolServerTool(ORG, server.id, 'search', setting)
+  expect(callsTo(spy, 'PUT /api/tool-servers/mcp-1/tools/search')[0].body).toEqual(setting)
+})
+
+
+it('confirmation MCP', async () => {
+  const spy = mockFetch({ 'POST /api/tool-confirmations/confirm-1': sse('event: done\ndata: {}\n\n') })
+  setCsrfToken('csrf-1')
+  const events = []
+  for await (const event of decideToolConfirmation(ORG, 'confirm-1', 'approve')) events.push(event)
+  expect(events).toEqual([{ type: 'done' }])
+  expect(callsTo(spy, 'POST /api/tool-confirmations/confirm-1')[0].body).toEqual({ decision: 'approve' })
 })

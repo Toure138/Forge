@@ -38,4 +38,5 @@ Permission = Literal[
     "results:manage_export",  # spec 022 (FR-14)
     "mail:connect",  # spec 023 (FR-20)
     "mail:manage",  # spec 023 (FR-22)
+    "tool_servers:manage",  # spec 024 (FR-1)
 ]

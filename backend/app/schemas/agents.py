@@ -83,6 +83,7 @@ class RunRequest(BaseModel):
             "`knowledge_bases_not_supported`)."
         ),
     )
+    tool_server_id: UUID | None = None  # spec 024: fixed for an assistant conversation
     stopped_answer_ids: StoppedAnswerIds | None = None
     as_table: AsTable = False
 

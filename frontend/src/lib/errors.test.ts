@@ -778,3 +778,10 @@ describe('envoi vers Google (spec 022)', () => {
     expect(messageFor('export_refused')).toMatch(/Réessayez/)
   })
 })
+
+
+it('messages MCP sans détail du serveur', () => {
+  expect(messageFor('tool_server_unreachable')).toBe('Forge n’a pas pu joindre ce serveur.')
+  expect(messageFor('tool_changed')).toBe('Cet outil a changé. Consultez sa nouvelle version.')
+  expect(messageFor('confirmation_expired')).toBe('La demande de confirmation a expiré. Rien n’est parti.')
+})

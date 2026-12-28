@@ -692,3 +692,33 @@ def test_spending_caps_are_positive(monkeypatch: pytest.MonkeyPatch) -> None:
         for refused in (0, -1, "", "nan", "inf"):
             with pytest.raises(ValidationError, match=field):
                 Settings(_env_file=None, **{field: refused})
+
+
+def test_mcp_allowed_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MCP_ALLOWED_HOSTS", raising=False)
+    monkeypatch.delenv("DRIVE_TOKEN_ENCRYPTION_KEY", raising=False)
+    assert Settings(_env_file=None).mcp_allowed_hosts == []
+    assert not Settings(_env_file=None).tool_servers_available()
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", '["tools.example.com"]')
+    settings = Settings(_env_file=None)
+    assert settings.mcp_allowed_hosts == ["tools.example.com"]
+    assert not settings.tool_servers_available()
+    monkeypatch.setenv("DRIVE_TOKEN_ENCRYPTION_KEY", "invalid")
+    assert not Settings(_env_file=None).tool_servers_available()
+    monkeypatch.setenv("DRIVE_TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    assert Settings(_env_file=None).tool_servers_available()
+    for invalid in (
+        "192.0.2.1",
+        "tools.example.com:443",
+        "*.example.com",
+        "tools.example.com.",
+        "Tools.example.com",
+        "localhost",
+        "-a.example.com",
+    ):
+        monkeypatch.setenv("MCP_ALLOWED_HOSTS", f'["{invalid}"]')
+        with pytest.raises(ValidationError) as error:
+            Settings(_env_file=None)
+        assert invalid not in str(error.value)
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", "[]")
+    assert not Settings(_env_file=None).tool_servers_available()

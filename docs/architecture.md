@@ -428,6 +428,14 @@ Un document venu de Drive n'est lisible que par qui est membre de la base **et**
 - **Stockage et sources** : `workflow_runs.source` vaut `bases` ou `mail`, avec les compteurs `emails_found` et `emails_kept` ; les contraintes et les trois fonctions `SECURITY DEFINER` de fin sont mises à jour par 0019. Les références Gmail sont chiffrées et liées à la personne et à l'exécution ; seuls les identifiants opaques sont transmis au navigateur. Les sources sont relues à l'ouverture. Aucun contenu de courriel, objet, adresse ni identifiant Gmail en clair dans les tables d'exécution. Les journaux n'enregistrent que des valeurs fermées et des compteurs, jamais le contenu, les mots cherchés ni les références chiffrées. Un résultat confidentiel ne peut être envoyé vers Google.
 - **Portée du réseau** : seul `app/drive/` parle à Gmail, via le transport limité aux hôtes Google. Tous les tests de développement emploient des données et clients factices. Les essais réels restent différés.
 
+## Serveurs MCP externes (spec 024, ADR-0020, en cours)
+
+- La migration 0020 ajoute `tool_servers` et `tool_server_tools` (RLS d'organisation), `tool_confirmations` (RLS personnel) et le choix de serveur dans `conversations`. Les outils sont fermés par défaut. `tool_servers:manage` est réservé au Propriétaire et à l'Admin. La liste `MCP_ALLOWED_HOSTS` et la clé Fernet déterminent la disponibilité.
+- Contrats de la phase 1 : administration via `/api/tool-servers/manage` et `/api/tool-servers/{id}` (secret, outils, relecture), choix sans adresse complète via `GET /api/tool-servers`, choix du modèle par `tool_server_id`, reprise via `POST /api/tool-confirmations/{id}`. Les routes et leur câblage seront ajoutés aux phases suivantes.
+- Flux prévu : choix d'un serveur au début de la Discussion de l'assistant, vérification des droits et du modèle, libération de la transaction, session HTTPS vers une IP publique vérifiée, liste des outils et comparaison des empreintes. Seuls les outils approuvés restent dans le graphe principal. Chaque action attend une décision personnelle à usage unique ; une lecture peut partir après l'annonce.
+- SSE : `metadata.tool_server` (identité), `external_call` (paramètres en texte et issue fermée), `confirmation` (paramètres entiers, échéance), `notice` avec `external_tools_unavailable`. Le résultat `awaiting_confirmation` est journalisé comme succès de mise en attente. Aucun contenu ou secret dans le journal d'audit.
+- Voir [règles détaillées](backend/outils-externes.md) et [plan](../specs/024-serveurs-mcp/plan.md).
+
 ## Évaluations (spec 005, ADR-0006)
 
 - **Hors plateforme** : `backend/tests/evaluations/` est un outil de test lancé par `uv run python -m tests.evaluations`. Il pilote la vraie chaîne (API, worker, service d'embeddings, agent `rag`) sans rien ajouter à `app/` : aucune route, table, migration, dépendance ni écran ([ADR-0006](adr/0006-evaluations-rag.md)).
@@ -541,7 +549,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Envoyer un résultat vers Google Docs ou Sheets, avec accord à chaque envoi | D12, D13 | 022 | fait (022), sauf l'essai avec le vrai Google |
 | Lire Gmail de la personne qui lance, en lecture seule | D4, D13 | 023 | fait (023) |
 | Lire l'Agenda de la personne qui lance, en lecture seule | D4, D13 | 029 | proposé, à planifier |
-| Serveurs MCP d'une liste approuvée par un administrateur | D12, D13 | 024 | à faire, juste après la 023 |
+| Serveurs MCP d'une liste approuvée par un administrateur | D12, D13 | 024 | en cours (fondations) |
 | Historique des conversations, lisible par leur seul auteur | D12 | 014 | à faire |
 | Versions d'agents : brouillon et publication, duplication, questions suggérées | D12 | 015 | à faire |
 | Refonte de l'interface : style commun, page du document autour du passage cité | — | 016 | à faire |

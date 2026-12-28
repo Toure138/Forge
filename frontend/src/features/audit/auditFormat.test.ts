@@ -527,3 +527,15 @@ describe('actions workflow.*', () => {
     expect(detailLines(entry(action, canary))).toEqual([])
   })
 })
+
+
+it('serveurs MCP : seuls les détails autorisés sont affichés', () => {
+  const lines = detailLines(entry('tool_server.updated', {
+    name: 'Tools', host: 'tools.example.com', level: 'standard',
+    url: 'https://tools.example.com/private', secret: 'SECRET_MARKER',
+    arguments: 'ARGUMENT_MARKER', result: 'RESULT_MARKER',
+  })).join('\n')
+  expect(lines).toContain('tools.example.com')
+  expect(lines).not.toContain('https://')
+  expect(lines).not.toMatch(/SECRET_MARKER|ARGUMENT_MARKER|RESULT_MARKER/)
+})

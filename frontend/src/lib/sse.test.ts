@@ -450,6 +450,7 @@ describe('workflow stream events', () => {
     message: 'Retirez les contrats inutiles.',
     deadline: '2026-12-25T09:12:00Z',
     documents: [{ document_id: CITATION.document_id, name: 'Contrat.pdf', pages: 12 }],
+    emails: [],
     text: null,
     citations: [],
     spent_usd: 1,
@@ -472,6 +473,8 @@ describe('workflow stream events', () => {
     text: 'Trois mois [1].',
     outcome: 'answered',
     citations: [CITATION],
+    source: 'bases',
+    email_sources: [],
     readings: [{ document_id: CITATION.document_id, name: 'Contrat.pdf', reading: 'partial' }],
     limits: ['cost'],
     incomplete: true,
@@ -479,6 +482,7 @@ describe('workflow stream events', () => {
     failed_step: null,
     cost_usd: 0.76,
     blocks: [],
+    seal: null,
   }
 
   it('every event is read, without any extra field', () => {
@@ -501,6 +505,7 @@ describe('workflow stream events', () => {
     const hidden = { ...RUN, approval: { ...TEXT, text: null } }
     expect(readEvent('approval', hidden)).toEqual({ type: 'approval', ...hidden })
     expect(readEvent('final', { ...DONE, ...extra })).toEqual({ type: 'final', ...DONE })
+    expect(readEvent('final', { ...DONE, source: undefined, email_sources: undefined, seal: undefined })).toEqual({ type: 'final', ...DONE })
     expect(readEvent('error', { code: 'access_lost', message: 'x', step_index: 3 })).toEqual({
       type: 'error',
       code: 'access_lost',
@@ -539,11 +544,12 @@ describe('workflow stream events', () => {
       ['approval', approval({ may_stop_early: undefined })],
       ['approval', { ...RUN, approval: { ...TEXT, documents: APPROVAL.documents } }],
       ['approval', { ...RUN, approval: { ...TEXT, text: null, citations: [CITATION] } }],
-      // A result that does not say what is missing is never shown as whole. Only the blocks may be
-      // absent (spec 027).
+      // Older results may omit blocks, the source, email sources and the seal.
       ...Object.keys(DONE)
-        .filter((key) => key !== 'blocks')
+        .filter((key) => !['blocks', 'source', 'email_sources', 'seal'].includes(key))
         .map((key): [string, unknown] => ['final', { ...DONE, [key]: undefined }]),
+      ['final', { ...DONE, source: 'unknown' }],
+      ['final', { ...DONE, source: 'mail' }],
       ['final', { ...DONE, incomplete: false }],
       ['final', { ...DONE, limits: [], failed_step: 3, incomplete: false }],
       ['final', { ...DONE, limits: ['searches'] }],
@@ -558,4 +564,22 @@ describe('workflow stream events', () => {
     }
     expect(toWorkflowEvent('final', 'not json')).toBeNull()
   })
+})
+
+
+it('appel externe, confirmation et avis', async () => {
+  const args = [{ name: 'text', value: 'complete value' }]
+  const call = { call_id: 'call-1', tool: 'search', kind: 'read', arguments: args }
+  const confirmation = { confirmation_id: 'confirm-1', server: { name: 'Tools', host: 'tools.example.com' }, tool: 'create', description: 'Create a ticket', arguments: args, expires_at: '2027-01-01T10:00:00Z' }
+  const notice = { code: 'external_tools_unavailable', reason: 'removed' }
+  const body = ev('external_call', { ...call, status: 'sent' }) + ev('external_call', { ...call, status: 'ended', outcome: 'succeeded' }) + ev('external_call', { ...call, status: 'ended', outcome: 'unknown' }) + ev('confirmation', confirmation) + ev('notice', notice)
+  mockFetch({ 'POST /api/agents/assistant/stream': sse(body) })
+  const events: StreamEvent[] = []
+  for await (const event of streamAgent(ORG, 'assistant', 'Hello', { toolServerId: 'mcp-1' })) events.push(event)
+  expect(events).toEqual([
+    { type: 'external_call', ...call, status: 'sent' },
+    { type: 'external_call', ...call, status: 'ended', outcome: 'succeeded' },
+    { type: 'confirmation', ...confirmation },
+    { type: 'notice', ...notice },
+  ])
 })

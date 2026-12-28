@@ -68,6 +68,7 @@ AUDIT_TARGET_TYPE_VALUES = (
     "document",
     "drive_mount",  # spec 006 (migration 0006)
     "workflow",  # spec 018 (migration 0013)
+    "tool_server",  # spec 024 (migration 0020)
 )
 # Knowledge bases (spec 004). The base roles mirror `authz.KnowledgeBaseRole` (same rule as
 # `ROLE_VALUES`, checked by `tests/test_authz.py` from T019 on).
@@ -333,6 +334,8 @@ conversations = Table(
     # Spec 009 (migration 0010): the configured agent of the conversation, whose `agent_name` is
     # then `configured`. Null for a built-in agent, and once the configured agent is deleted.
     Column("configured_agent_id", Uuid),
+    Column("tool_server_id", Uuid),
+    Column("had_tool_server", Boolean, nullable=False, server_default=text("false")),
     Index("ix_conversations_organization_id_user_id", "organization_id", "user_id"),
     Index(
         "ix_conversations_organization_id_configured_agent_id",
@@ -348,6 +351,15 @@ conversations = Table(
     CheckConstraint(
         f"configured_agent_id IS NULL OR agent_name = '{CONFIGURED_AGENT_NAME}'",
         name="configured_agent",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "tool_server_id"],
+        ["tool_servers.organization_id", "tool_servers.id"],
+        ondelete="SET NULL (tool_server_id)",
+    ),
+    CheckConstraint(
+        "tool_server_id IS NULL OR (agent_name = 'assistant' AND had_tool_server)",
+        name="tool_server",
     ),
     # Target of the composite foreign keys of the conversation tables (spec 004, migration 0005):
     # a row of a conversation carries its organization and its owner.
@@ -1425,4 +1437,110 @@ checkpoint_writes = Table(
         name="checkpoint_writes_pkey",
     ),
     Index("checkpoint_writes_thread_id_idx", "thread_id"),
+)
+
+
+# Spec 024: organization MCP catalog and private action confirmations.
+TOOL_UNUSABLE_REASONS = (
+    "name_invalid",
+    "name_reserved",
+    "description_too_long",
+    "schema_too_long",
+    "schema_unsupported",
+)
+TOOL_CONFIRMATION_STATUSES = (
+    "pending",
+    "approved",
+    "refused",
+    "expired",
+    "superseded",
+    "withdrawn",
+)
+
+tool_servers = Table(
+    "tool_servers",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, ForeignKey("organizations.id"), nullable=False),
+    Column("name", Text, nullable=False),
+    Column("url", Text, nullable=False),
+    Column("host", Text, nullable=False),
+    Column("level", Text, nullable=False),
+    Column("secret_ciphertext", LargeBinary),
+    _ts("created_at"),
+    _ts("updated_at"),
+    UniqueConstraint("organization_id", "id"),
+    CheckConstraint(_in("level", ("standard", "confidential")), name="level"),
+)
+
+tool_server_tools = Table(
+    "tool_server_tools",
+    metadata,
+    Column("organization_id", Uuid, primary_key=True),
+    Column("server_id", Uuid, primary_key=True),
+    Column("name", Text, primary_key=True),
+    Column("description", Text, nullable=False),
+    Column("input_schema_text", Text, nullable=False),
+    Column("declares_read_only", Boolean),
+    Column("fingerprint", Text, nullable=False),
+    Column("present", Boolean, nullable=False, server_default=text("true")),
+    Column("unusable_reason", Text),
+    Column("open", Boolean, nullable=False, server_default=text("false")),
+    Column("kind", Text, nullable=False, server_default=text("'action'")),
+    Column("approved_description", Text),
+    Column("approved_input_schema_text", Text),
+    Column("approved_fingerprint", Text),
+    Column("changed", Boolean, nullable=False, server_default=text("false")),
+    Column("changed_fingerprint", Text),
+    _ts("read_at"),
+    ForeignKeyConstraint(
+        ["organization_id", "server_id"],
+        ["tool_servers.organization_id", "tool_servers.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint(_in("kind", ("read", "action")), name="kind"),
+    CheckConstraint(
+        f"unusable_reason IS NULL OR {_in('unusable_reason', TOOL_UNUSABLE_REASONS)}",
+        name="unusable_reason",
+    ),
+    CheckConstraint(
+        "NOT open OR (unusable_reason IS NULL AND present AND approved_fingerprint IS NOT NULL "
+        "AND approved_fingerprint = fingerprint AND NOT changed)",
+        name="open",
+    ),
+)
+
+tool_confirmations = Table(
+    "tool_confirmations",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    Column("conversation_id", Uuid, nullable=False),
+    Column("server_id", Uuid),
+    Column("tool_name", Text, nullable=False),
+    Column("tool_call_id", Text, nullable=False),
+    Column("fingerprint", Text, nullable=False),
+    Column("arguments_digest", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    _ts("created_at"),
+    _ts("expires_at"),
+    Column("decided_at", DateTime(timezone=True)),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id", "conversation_id"],
+        ["conversations.organization_id", "conversations.user_id", "conversations.id"],
+        ondelete="CASCADE",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "server_id"],
+        ["tool_servers.organization_id", "tool_servers.id"],
+        ondelete="SET NULL (server_id)",
+    ),
+    CheckConstraint(_in("status", TOOL_CONFIRMATION_STATUSES), name="status"),
+    Index(
+        "ix_tool_confirmations_pending",
+        "conversation_id",
+        unique=True,
+        postgresql_where=text("status = 'pending'"),
+    ),
 )

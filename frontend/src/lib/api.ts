@@ -48,6 +48,7 @@ export type Permission =
   | 'results:manage_export'
   | 'mail:connect'
   | 'mail:manage'
+  | 'tool_servers:manage'
 /**
  * Spec 009: what a person may do with one configured agent (`AgentAction`, `app/core/authz.py`).
  * Derived by the server, never granted by a role: only met in a refusal of the audit log.
@@ -195,6 +196,15 @@ export type AuditAction =
   // Spec 022 (FR-14): sending to Google allowed or stopped for the organization.
   | 'organization.result_export_changed'
   | 'organization.mail_access_changed'
+  | 'tool_server.created'
+  | 'tool_server.updated'
+  | 'tool_server.deleted'
+  | 'tool_server.secret_replaced'
+  | 'tool_server.secret_cleared'
+  | 'tool_server.tool_opened'
+  | 'tool_server.tool_closed'
+  | 'tool_server.tool_kind_changed'
+  | 'tool_server.tool_changed'
 export type AuditTargetType =
   | 'organization'
   | 'member'
@@ -205,6 +215,7 @@ export type AuditTargetType =
   | 'drive_mount'
   // Spec 018: a workflow by its id, never by its name.
   | 'workflow'
+  | 'tool_server'
 export type AuditOutcome = 'success' | 'denied' | 'error'
 export type AuditDetailValue = string | number | boolean | null
 /**
@@ -342,6 +353,7 @@ export interface RunRequest {
   model_id?: string
   knowledge_base_ids?: string[]
   stopped_answer_ids?: string[]
+  tool_server_id?: string | null
   as_table?: boolean
 }
 /** Mirror of `RagOutcome` (`app/schemas/agents.py`). */
@@ -994,7 +1006,16 @@ export type StreamEvent =
    * `model`: the conversation's model, fixed for its whole life (spec 003, FR-21). `answer_id`
    * (spec 025), for `rag` and the configured agents only: the `message_id` of the answer to come.
    */
-  | { type: 'metadata'; thread_id: string; model: ModelRef; answer_id?: string }
+  | {
+      type: 'metadata'
+      thread_id: string
+      model: ModelRef
+      answer_id?: string
+      tool_server?: ToolServerMetadata | null
+    }
+  | ({ type: 'external_call' } & ExternalCallEvent)
+  | ({ type: 'confirmation' } & ConfirmationEvent)
+  | { type: 'notice'; code: 'external_tools_unavailable'; reason: 'removed' | 'not_allowed' | 'unreachable' }
   | { type: 'token'; text: string }
   /** `skipped` (spec 026): it answered with an error, and the assistant goes on. */
   | { type: 'tool'; name: string; status: 'start' | 'end' | 'skipped' }
@@ -1889,10 +1910,11 @@ export function listUsableModels(
   orgId: string,
   agent: string,
   knowledgeBaseIds?: readonly string[],
+  toolServerId?: string,
 ): Promise<UsableModels> {
   return requestJson(`/agents/${id(agent)}/models`, {
     orgId,
-    query: { knowledge_base_ids: knowledgeBaseIds },
+    query: { knowledge_base_ids: knowledgeBaseIds, tool_server_id: toolServerId },
   })
 }
 
@@ -2102,11 +2124,24 @@ function toMetadata(payload: Record<string, unknown>): MetadataEvent | null {
   const { thread_id, answer_id } = payload
   if (typeof thread_id !== 'string' || model === null) return null
   const metadata: MetadataEvent = { type: 'metadata', thread_id, model }
-  return typeof answer_id === 'string' ? { ...metadata, answer_id } : metadata
+  if (typeof answer_id === 'string') metadata.answer_id = answer_id
+  const server = payload.tool_server
+  if (server === null) metadata.tool_server = null
+  else if (
+    isObject(server) && typeof server.id === 'string' &&
+    typeof server.name === 'string' && typeof server.host === 'string'
+  ) {
+    metadata.tool_server = { id: server.id, name: server.name, host: server.host }
+  }
+  return metadata
 }
 
 function toNotice(payload: Record<string, unknown>): NoticeEvent | null {
   const { code, readable, total, reason } = payload
+  if (code === 'external_tools_unavailable') {
+    return reason === 'removed' || reason === 'not_allowed' || reason === 'unreachable'
+      ? { type: 'notice', code, reason } : null
+  }
   if (code === 'drive_excluded') {
     const known = DRIVE_NOTICES.find((n) => n === reason)
     return known === undefined ? null : { type: 'notice', code, reason: known }
@@ -2127,6 +2162,10 @@ function toStreamEvent(event: string, data: string): StreamEvent | null {
   switch (event) {
     case 'metadata':
       return toMetadata(payload)
+    case 'external_call':
+      return toExternalCall(payload)
+    case 'confirmation':
+      return toConfirmation(payload)
     case 'token':
       return typeof payload.text === 'string' ? { type: 'token', text: payload.text } : null
     case 'tool': {
@@ -2561,6 +2600,7 @@ export interface StreamOptions {
   threadId?: string
   /** Model of a NEW conversation, among the usable models; omit for the organization's default. */
   modelId?: string
+  toolServerId?: string | null
   /**
    * Spec 004: the bases of a NEW conversation with the RAG agent (1 to 10, distinct); for a next
    * message, omit them (or give the same set: 409 `conversation_knowledge_bases_fixed` otherwise).
@@ -2581,11 +2621,12 @@ const MAX_STOPPED_ANSWERS = 50
 
 function runRequest(
   message: string,
-  { threadId, modelId, knowledgeBaseIds, stoppedAnswerIds = [], asTable = false }: StreamOptions,
+  { threadId, modelId, knowledgeBaseIds, toolServerId, stoppedAnswerIds = [], asTable = false }: StreamOptions,
 ): RunRequest {
   const body: RunRequest = { message }
   if (threadId !== undefined) body.thread_id = threadId
   if (modelId !== undefined) body.model_id = modelId
+  if (toolServerId !== undefined) body.tool_server_id = toolServerId
   if (knowledgeBaseIds !== undefined) body.knowledge_base_ids = [...knowledgeBaseIds]
   if (stoppedAnswerIds.length > 0) {
     body.stopped_answer_ids = stoppedAnswerIds.slice(-MAX_STOPPED_ANSWERS)
@@ -3421,4 +3462,161 @@ export function getDriveLink(
   return requestJson(`/knowledge-bases/${id(kbId)}/documents/${id(documentId)}/drive-link`, {
     orgId,
   })
+}
+
+/** External MCP server contracts (spec 024). */
+export type ToolServerLevel = 'standard' | 'confidential'
+export type ToolKind = 'read' | 'action'
+export type ToolUnusableReason =
+  | 'name_invalid'
+  | 'name_reserved'
+  | 'description_too_long'
+  | 'schema_too_long'
+  | 'schema_unsupported'
+export interface ToolServerInput {
+  name: string
+  url: string
+  level: ToolServerLevel
+  secret?: string | null
+}
+export type ToolServerUpdate = Partial<Omit<ToolServerInput, 'secret'>>
+export interface ToolSetting {
+  open: boolean
+  kind: ToolKind
+  fingerprint: string
+}
+export interface ToolVersion {
+  description: string
+  input_schema_text: string
+  fingerprint: string
+}
+export interface ToolView extends ToolVersion {
+  name: string
+  declares_read_only: boolean | null
+  present: boolean
+  unusable_reason: ToolUnusableReason | null
+  open: boolean
+  kind: ToolKind
+  changed: boolean
+  approved: ToolVersion | null
+}
+export interface ToolServerChoice {
+  id: string
+  name: string
+  host: string
+  level: ToolServerLevel
+  tools: { name: string; description: string; kind: ToolKind }[]
+}
+export interface ToolServerAdmin extends Omit<ToolServerChoice, 'tools'> {
+  url: string
+  secret_set: boolean
+  host_allowed: boolean
+  tools: ToolView[]
+}
+export interface ToolServersAdmin {
+  available: boolean
+  allowed_hosts: string[]
+  max_servers: number
+  servers: ToolServerAdmin[]
+}
+export interface ToolServerChoices {
+  available: boolean
+  servers: ToolServerChoice[]
+}
+export function listToolServers(orgId: string): Promise<ToolServersAdmin> {
+  return requestJson('/tool-servers/manage', { orgId })
+}
+export function listToolServerChoices(orgId: string): Promise<ToolServerChoices> {
+  return requestJson('/tool-servers', { orgId })
+}
+export function createToolServer(orgId: string, body: ToolServerInput): Promise<ToolServerAdmin> {
+  return requestJson('/tool-servers', { method: 'POST', orgId, body })
+}
+export function updateToolServer(orgId: string, serverId: string, body: ToolServerUpdate): Promise<ToolServerAdmin> {
+  return requestJson(`/tool-servers/${id(serverId)}`, { method: 'PATCH', orgId, body })
+}
+export function deleteToolServer(orgId: string, serverId: string): Promise<void> {
+  return requestVoid(`/tool-servers/${id(serverId)}`, { method: 'DELETE', orgId })
+}
+export function replaceToolServerSecret(orgId: string, serverId: string, secret: string): Promise<void> {
+  return requestVoid(`/tool-servers/${id(serverId)}/secret`, { method: 'PUT', orgId, body: { secret } })
+}
+export function clearToolServerSecret(orgId: string, serverId: string): Promise<void> {
+  return requestVoid(`/tool-servers/${id(serverId)}/secret`, { method: 'DELETE', orgId })
+}
+export function refreshToolServer(orgId: string, serverId: string): Promise<ToolServerAdmin> {
+  return requestJson(`/tool-servers/${id(serverId)}/refresh`, { method: 'POST', orgId })
+}
+export function setToolServerTool(orgId: string, serverId: string, toolName: string, body: ToolSetting): Promise<ToolServerAdmin> {
+  return requestJson(`/tool-servers/${id(serverId)}/tools/${id(toolName)}`, { method: 'PUT', orgId, body })
+}
+
+export interface ToolServerIdentity {
+  name: string
+  host: string
+}
+export interface ToolServerMetadata extends ToolServerIdentity {
+  id: string
+}
+export interface ExternalArgument {
+  name: string
+  value: string
+}
+const EXTERNAL_OUTCOMES = [
+  'succeeded', 'truncated', 'timed_out', 'failed', 'refused_by_limit', 'refused_by_person',
+  'withdrawn', 'expired', 'awaiting_confirmation',
+] as const
+export type ExternalCallOutcome = (typeof EXTERNAL_OUTCOMES)[number]
+export type ExternalCallEvent = {
+  call_id: string
+  tool: string
+  kind: ToolKind
+  arguments: ExternalArgument[]
+} & ({ status: 'sent' } | { status: 'ended'; outcome: ExternalCallOutcome })
+export interface ConfirmationEvent {
+  confirmation_id: string
+  server: ToolServerIdentity
+  tool: string
+  description: string
+  arguments: ExternalArgument[]
+  expires_at: string
+}
+export type ConfirmationDecision = 'approve' | 'refuse'
+
+function toExternalArguments(value: unknown): ExternalArgument[] | null {
+  return toList(value, (item) => {
+    if (!isObject(item) || typeof item.name !== 'string' || typeof item.value !== 'string') return null
+    return { name: item.name, value: item.value }
+  })
+}
+function toExternalCall(payload: Record<string, unknown>): StreamEvent | null {
+  const { call_id, tool, kind, status } = payload
+  const args = toExternalArguments(payload.arguments)
+  if (
+    typeof call_id !== 'string' || typeof tool !== 'string' ||
+    (kind !== 'read' && kind !== 'action') || args === null
+  ) return null
+  if (status === 'sent' && (payload.outcome === undefined || payload.outcome === null)) {
+    return { type: 'external_call', call_id, tool, kind, arguments: args, status }
+  }
+  const outcome = EXTERNAL_OUTCOMES.find((value) => value === payload.outcome)
+  if (status !== 'ended' || outcome === undefined) return null
+  return { type: 'external_call', call_id, tool, kind, arguments: args, status, outcome }
+}
+function toConfirmation(payload: Record<string, unknown>): StreamEvent | null {
+  const { confirmation_id, server, tool, description, expires_at } = payload
+  const args = toExternalArguments(payload.arguments)
+  if (
+    typeof confirmation_id !== 'string' || !isObject(server) ||
+    typeof server.name !== 'string' || typeof server.host !== 'string' ||
+    typeof tool !== 'string' || typeof description !== 'string' ||
+    typeof expires_at !== 'string' || !Number.isFinite(Date.parse(expires_at)) || args === null
+  ) return null
+  return {
+    type: 'confirmation', confirmation_id, server: { name: server.name, host: server.host },
+    tool, description, arguments: args, expires_at,
+  }
+}
+export function decideToolConfirmation(orgId: string, confirmationId: string, decision: ConfirmationDecision, signal?: AbortSignal): AsyncGenerator<StreamEvent> {
+  return streamEvents(`/tool-confirmations/${id(confirmationId)}`, orgId, { decision }, toStreamEvent, signal)
 }

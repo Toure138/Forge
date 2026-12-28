@@ -76,3 +76,7 @@ $env:RUN_LIVE=1; $env:RUN_MAIL_TRIAL=1; uv run pytest -m live -s tests/live/test
 ```
 
 L’essai demande l’accord Gmail, lance un workflow de test sur sept jours, valide un seul courriel, vérifie le résultat et relit sa source, puis retire l’autorisation. Préparer le mot ForgeMailTrial dans l’objet du courriel et vérifier manuellement que son état non lu est inchangé. Le modèle est factice et aucun modèle payant n’est appelé. Il ne conditionne pas la clôture de la spec.
+
+## Configuration MCP (spec 024)
+
+L'exploitant renseigne `MCP_ALLOWED_HOSTS` (liste JSON de noms DNS exacts en minuscules) après vérification de chaque serveur. Exemple de forme : `MCP_ALLOWED_HOSTS=["tools.example.com"]`. La liste est vide par défaut. Une clé `DRIVE_TOKEN_ENCRYPTION_KEY` Fernet valide est également nécessaire. La plateforme n'autorise aucun serveur tant que ces deux conditions ne sont pas remplies. L'agent ne modifie jamais `.env` ; les essais utilisent les faux serveurs et résolveurs locaux.

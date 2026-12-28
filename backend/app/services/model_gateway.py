@@ -413,12 +413,15 @@ async def update_rules(
 
 # --- usage log (FR-29, plan « Journal d'usage ») ---
 
-RunMode = Literal["invoke", "stream"]
+RunMode = Literal["invoke", "stream", "confirmation"]
 # How a run ended (a refusal, decided before any run, is journaled by the route with
 # `db.record_denial`, `result: "refused"`).
-RunResult = Literal["completed", "provider_error", "agent_error", "interrupted", "stopped"]
+RunResult = Literal[
+    "completed", "provider_error", "agent_error", "interrupted", "stopped", "awaiting_confirmation"
+]
 RUN_OUTCOMES: Final[dict[RunResult, AuditOutcome]] = {
     "completed": "success",
+    "awaiting_confirmation": "success",
     "provider_error": "error",
     "agent_error": "error",
     "interrupted": "error",  # the client went away: the run did not complete

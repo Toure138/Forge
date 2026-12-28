@@ -91,6 +91,15 @@ AuditAction = Literal[
     # spec 022 (FR-14): sending to Google allowed or stopped for the organization
     "organization.result_export_changed",
     "organization.mail_access_changed",  # spec 023 (FR-22)
+    "tool_server.created",
+    "tool_server.updated",
+    "tool_server.deleted",
+    "tool_server.secret_replaced",
+    "tool_server.secret_cleared",
+    "tool_server.tool_opened",
+    "tool_server.tool_closed",
+    "tool_server.tool_kind_changed",
+    "tool_server.tool_changed",
 ]
 # Mirror the CHECK constraints of `audit_events` (last changed by migration 0013,
 # `app/db/tables.py`).
@@ -103,6 +112,7 @@ AuditTargetType = Literal[
     "document",
     "drive_mount",  # spec 006
     "workflow",  # spec 018
+    "tool_server",  # spec 024
 ]
 AuditOutcome = Literal["success", "denied", "error"]
 AuditDetailValue = str | int | bool | None

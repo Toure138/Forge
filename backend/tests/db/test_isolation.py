@@ -1696,3 +1696,166 @@ def test_worker_unfiltered_drive_reads_stay_in_org(
     for table in ("drive_mounts", "drive_items", "documents", "ingestion_jobs"):
         assert org_values(pg_worker, table) == [], table
     pg_worker.rollback()
+
+
+def test_tool_server_organization_and_confirmation_owner(two_orgs, pg_app):
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC)
+    server_id, conversation_id, confirmation_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    insert(
+        pg_app,
+        "tool_servers",
+        {
+            "id": server_id,
+            "organization_id": two_orgs.acme,
+            "name": "Test",
+            "url": "https://tools.example.test/mcp",
+            "host": "tools.example.test",
+            "level": "standard",
+            "created_at": now,
+            "updated_at": now,
+        },
+    )
+    insert(
+        pg_app,
+        "tool_server_tools",
+        {
+            "organization_id": two_orgs.acme,
+            "server_id": server_id,
+            "name": "read",
+            "description": "Read",
+            "input_schema_text": '{"type":"object"}',
+            "fingerprint": "a" * 64,
+            "read_at": now,
+        },
+    )
+    insert(
+        pg_app,
+        "conversations",
+        org_row(
+            "conversations",
+            two_orgs.acme,
+            two_orgs.alice,
+            id=conversation_id,
+            agent_name="assistant",
+            tool_server_id=server_id,
+            had_tool_server=True,
+        ),
+    )
+    insert(
+        pg_app,
+        "tool_confirmations",
+        {
+            "id": confirmation_id,
+            "organization_id": two_orgs.acme,
+            "user_id": two_orgs.alice,
+            "conversation_id": conversation_id,
+            "server_id": server_id,
+            "tool_name": "read",
+            "tool_call_id": "call",
+            "fingerprint": "a" * 64,
+            "arguments_digest": "b" * 64,
+            "status": "pending",
+            "created_at": now,
+            "expires_at": now + timedelta(hours=1),
+        },
+    )
+    with pytest.raises(errors.CheckViolation), pg_app.transaction():
+        pg_app.execute("UPDATE tool_server_tools SET open = true")
+    with pytest.raises(errors.CheckViolation), pg_app.transaction():
+        pg_app.execute("UPDATE tool_servers SET level = 'unknown'")
+    with pytest.raises(errors.CheckViolation), pg_app.transaction():
+        pg_app.execute("UPDATE tool_confirmations SET status = 'unknown'")
+    with pytest.raises(errors.UniqueViolation), pg_app.transaction():
+        pg_app.execute(
+            """
+            INSERT INTO tool_confirmations
+                (id, organization_id, user_id, conversation_id, server_id, tool_name, tool_call_id,
+                 fingerprint, arguments_digest, status, created_at, expires_at)
+            SELECT %s, organization_id, user_id, conversation_id, server_id, tool_name, 'other',
+                fingerprint, arguments_digest, status, created_at, expires_at
+            FROM tool_confirmations WHERE id = %s
+            """,
+            (uuid.uuid4(), confirmation_id),
+        )
+    pg_app.commit()
+
+    set_context(pg_app, org=two_orgs.globex, user=two_orgs.gina)
+    for table in ("tool_servers", "tool_server_tools", "tool_confirmations"):
+        assert not pg_app.execute(
+            sql.SQL("SELECT * FROM {}").format(sql.Identifier(table))
+        ).fetchall()
+    assert pg_app.execute("UPDATE tool_servers SET name = 'other'").rowcount == 0
+    assert pg_app.execute("UPDATE tool_server_tools SET description = 'other'").rowcount == 0
+    assert pg_app.execute("DELETE FROM tool_server_tools").rowcount == 0
+    assert pg_app.execute("DELETE FROM tool_servers").rowcount == 0
+    assert pg_app.execute("UPDATE tool_confirmations SET status = 'approved'").rowcount == 0
+    with pytest.raises(errors.InsufficientPrivilege), pg_app.transaction():
+        insert(
+            pg_app,
+            "tool_servers",
+            {
+                "id": uuid.uuid4(),
+                "organization_id": two_orgs.acme,
+                "name": "Other",
+                "url": "https://tools.example.test/mcp",
+                "host": "tools.example.test",
+                "level": "standard",
+                "created_at": now,
+                "updated_at": now,
+            },
+        )
+    with pytest.raises(errors.InsufficientPrivilege), pg_app.transaction():
+        insert(
+            pg_app,
+            "tool_server_tools",
+            {
+                "organization_id": two_orgs.acme,
+                "server_id": server_id,
+                "name": "other",
+                "description": "Other",
+                "input_schema_text": '{"type":"object"}',
+                "fingerprint": "a" * 64,
+                "read_at": now,
+            },
+        )
+    with pytest.raises(errors.InsufficientPrivilege), pg_app.transaction():
+        insert(
+            pg_app,
+            "tool_confirmations",
+            {
+                "id": uuid.uuid4(),
+                "organization_id": two_orgs.acme,
+                "user_id": two_orgs.alice,
+                "conversation_id": conversation_id,
+                "server_id": server_id,
+                "tool_name": "read",
+                "tool_call_id": "other",
+                "fingerprint": "a" * 64,
+                "arguments_digest": "b" * 64,
+                "status": "pending",
+                "created_at": now,
+                "expires_at": now + timedelta(hours=1),
+            },
+        )
+    pg_app.rollback()
+
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.gina)
+    assert pg_app.execute("SELECT id FROM tool_servers").fetchall() == [(server_id,)]
+    assert not pg_app.execute("SELECT id FROM tool_confirmations").fetchall()
+    assert pg_app.execute("UPDATE tool_confirmations SET status = 'approved'").rowcount == 0
+    pg_app.rollback()
+
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    assert pg_app.execute("DELETE FROM tool_servers").rowcount == 1
+    assert pg_app.execute(
+        "SELECT tool_server_id, had_tool_server FROM conversations WHERE id = %s",
+        (conversation_id,),
+    ).fetchone() == (None, True)
+    assert pg_app.execute(
+        "SELECT server_id FROM tool_confirmations WHERE id = %s", (confirmation_id,)
+    ).fetchone() == (None,)
+    assert not pg_app.execute("SELECT * FROM tool_server_tools").fetchall()
+    pg_app.rollback()

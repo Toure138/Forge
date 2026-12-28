@@ -688,3 +688,18 @@ def test_role_permission_matrix(
         assert 200 <= response.status_code < 300, (response.status_code, response.text)
     else:
         assert (response.status_code, response.json()) == refusal(role, action), response.text
+
+
+@pytest.mark.parametrize(
+    "role,allowed", [("owner", True), ("admin", True), ("member", False), ("guest", False)]
+)
+def test_tool_server_permission_in_active_organization(
+    clean_db: None, module_clock: FakeClock, browser: TestClient, role: str, allowed: bool
+) -> None:
+    with connect_test_database("TEST_DATABASE_URL") as conn:
+        case = build_case(conn, role, module_clock.now())
+    browser.cookies.set(SESSION_COOKIE, case.session_token)
+    browser.headers[ORG_HEADER] = str(case.org)
+    response = browser.get("/api/organization")
+    assert response.status_code == 200
+    assert ("tool_servers:manage" in response.json()["permissions"]) is allowed

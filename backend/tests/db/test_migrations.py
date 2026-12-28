@@ -96,6 +96,9 @@ EXPECTED_TABLES = {
     "result_exports",
     # Spec 023 (migration 0019).
     "gmail_connections",
+    "tool_servers",
+    "tool_server_tools",
+    "tool_confirmations",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -109,6 +112,7 @@ TABLES_ADDED_BY_0013 = {"workflows", "workflow_knowledge_bases", "workflow_runs"
 TABLES_ADDED_BY_0017 = {"workflow_shares"}
 TABLES_ADDED_BY_0018 = {"drive_export_connections", "result_exports"}
 TABLES_ADDED_BY_0019 = {"gmail_connections"}
+TABLES_ADDED_BY_0020 = {"tool_servers", "tool_server_tools", "tool_confirmations"}
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
@@ -1589,6 +1593,7 @@ def test_0006_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0017
             - TABLES_ADDED_BY_0018
             - TABLES_ADDED_BY_0019
+            - TABLES_ADDED_BY_0020
         ) | {"alembic_version"}
         assert function_source(pg_owner, "app_claim_drive_mount") is None
         old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
@@ -1668,6 +1673,7 @@ def test_0007_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0017
             - TABLES_ADDED_BY_0018
             - TABLES_ADDED_BY_0019
+            - TABLES_ADDED_BY_0020
         ) | {"alembic_version"}
         pg_owner.rollback()
     finally:
@@ -2082,6 +2088,7 @@ def test_0010_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0017
             - TABLES_ADDED_BY_0018
             - TABLES_ADDED_BY_0019
+            - TABLES_ADDED_BY_0020
         ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "conversations")
         assert set(before) - set(columns) == {"configured_agent_id"}
@@ -2243,6 +2250,7 @@ def test_0011_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0017
             - TABLES_ADDED_BY_0018
             - TABLES_ADDED_BY_0019
+            - TABLES_ADDED_BY_0020
         ) | {"alembic_version"}
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
         assert pg_app.execute(
@@ -2330,6 +2338,7 @@ def test_0012_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0017
             - TABLES_ADDED_BY_0018
             - TABLES_ADDED_BY_0019
+            - TABLES_ADDED_BY_0020
         ) | {"alembic_version"}
         removed = {
             table: columns - set(table_columns(pg_owner, "public", table))
@@ -2760,6 +2769,7 @@ def test_0013_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0017
             - TABLES_ADDED_BY_0018
             - TABLES_ADDED_BY_0019
+            - TABLES_ADDED_BY_0020
         ) | {"alembic_version"}
         for name in functions:
             assert function_source(pg_owner, name) is None
@@ -3178,7 +3188,7 @@ def test_0018_downgrade_and_upgrade(
     try:
         alembic_command.downgrade(migrated_db, "0017")
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0018 - TABLES_ADDED_BY_0019
+            EXPECTED_TABLES - TABLES_ADDED_BY_0018 - TABLES_ADDED_BY_0019 - TABLES_ADDED_BY_0020
         ) | {"alembic_version"}
         pg_owner.rollback()
         set_context(pg_app, user=alice)
@@ -3323,9 +3333,9 @@ def test_0019_downgrade_and_upgrade(
     pg_app.commit()
     try:
         alembic_command.downgrade(migrated_db, "0018")
-        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0019) | {
-            "alembic_version"
-        }
+        assert public_tables(pg_owner) == (
+            EXPECTED_TABLES - TABLES_ADDED_BY_0019 - TABLES_ADDED_BY_0020
+        ) | {"alembic_version"}
         pg_owner.rollback()
         latest = schema()
         assert rows("SELECT id FROM workflow_runs") == [(two_orgs.acme_run,)]
@@ -3346,3 +3356,18 @@ def test_0019_downgrade_and_upgrade(
         pg_owner.rollback()
         alembic_command.upgrade(migrated_db, "head")
     assert schema() == newest
+
+
+def test_0020_downgrade_and_upgrade(migrated_db, pg_owner):
+    added = {"tool_servers", "tool_server_tools", "tool_confirmations"}
+    assert added <= public_tables(pg_owner)
+    pg_owner.rollback()
+    try:
+        alembic_command.downgrade(migrated_db, "0019")
+        assert not added.intersection(public_tables(pg_owner))
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "0020")
+        assert added <= public_tables(pg_owner)
+    finally:
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")

@@ -325,6 +325,15 @@ const NEW_ACTION_LABELS = [
   ['workflow_run.result_exported', 'Résultat envoyé vers Google'],
   ['organization.result_export_changed', "Envoi vers Google modifié pour l'organisation"],
   ['organization.mail_access_changed', "Lecture des courriels modifiée pour l'organisation"],
+  ['tool_server.created', 'Serveur MCP ajouté'],
+  ['tool_server.updated', 'Serveur MCP modifié'],
+  ['tool_server.deleted', 'Serveur MCP supprimé'],
+  ['tool_server.secret_replaced', 'Secret du serveur remplacé'],
+  ['tool_server.secret_cleared', 'Secret du serveur retiré'],
+  ['tool_server.tool_opened', 'Outil externe ouvert'],
+  ['tool_server.tool_closed', 'Outil externe fermé'],
+  ['tool_server.tool_kind_changed', 'Classement de l’outil modifié'],
+  ['tool_server.tool_changed', 'Outil externe modifié, à revoir'],
 ] as const satisfies readonly (readonly [AuditEvent['action'], string])[]
 
 const PREVIOUS_ACTIONS = [

@@ -112,6 +112,7 @@ OrganizationPermission = Literal[
     # Spec 023: personal mail authorization and organization-level access setting.
     "mail:connect",
     "mail:manage",
+    "tool_servers:manage",
 ]
 
 # Granted by a base role, inside one knowledge base only (obtained through a base membership).
@@ -190,6 +191,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "mail:connect",
             "results:manage_export",
             "mail:manage",
+            "tool_servers:manage",
         }
     ),
     Role.ADMIN: frozenset(
@@ -216,6 +218,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "mail:connect",
             "results:manage_export",
             "mail:manage",
+            "tool_servers:manage",
         }
     ),
     Role.MEMBER: frozenset(

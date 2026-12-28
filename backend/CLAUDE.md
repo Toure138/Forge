@@ -16,6 +16,7 @@ Ce fichier contient les règles à respecter dans toute modification. Les détai
 | Worker, lecteur, service d'embeddings, modèles locaux | `docs/backend/ingestion.md` |
 | Limites de dépense, coût d'un appel (ADR-0015) | `docs/backend/modeles.md`, `docs/backend/base-de-donnees.md` |
 | Google Drive et Gmail | `docs/backend/drive.md` |
+| Serveurs MCP externes | `docs/backend/outils-externes.md` |
 | Recherche hybride, contexte des passages, reclassement | `docs/backend/recherche.md` |
 | Évaluations du RAG | `docs/backend/evaluations.md` |
 | Agents configurés et partagés, accès des Invités | `docs/backend/agents-configures.md` |
@@ -37,6 +38,7 @@ Lis le fichier du sujet **avant** la première modification, pas après un éche
 - **Filtrage avant le modèle** : l'appartenance aux bases se filtre dans la requête SQL. L'agent `rag` n'a aucun outil (`bind_tools` interdit), et tout texte de document est échappé dans `<passage …>`. `conversation_messages` ne contient jamais de passage ni de nom de document.
 - **Agents configurés** : un agent ne donne jamais de droit. Ses bases se relisent à chaque message avec les droits de la personne qui interroge ; une base absente se dit par un nombre, jamais par un nom.
 - **Workflows partagés** : un workflow ne donne jamais de droit. L'accès se relit sous le verrou du workflow, au lancement et à l'accord. Qui l'a reçu n'en voit pas les consignes ; son propriétaire n'apprend jamais qui l'a lancé.
+- **Serveurs externes** : seul `app/tool_servers/` les joint, par une adresse IP publique vérifiée avec le nom TLS attendu, sans redirection ni réseau pendant une transaction. Les outils externes restent dans l'assistant principal ; chaque action exige la confirmation personnelle à usage unique. Aucun paramètre ni résultat dans un journal.
 - **Drive** : seul `app/drive/` parle à Google Drive et à Gmail (`app/auth/google.py` pour la connexion). Tout chemin de lecture Drive passe par `services/drive_access.py`, avec les droits de **la personne qui lit** ; refus, erreur ou doute excluent. Sans `DriveReader`, la recherche ne rend aucun passage Drive. Rien n'indique à une personne qu'un document est exclu pour elle.
 - **Gmail** : autorisation `gmail.readonly` de la personne qui lance, réglage de l'organisation et droits sur le modèle relus ; liste validée avant lecture du contenu. Aucun identifiant Gmail en clair, adresse, objet, mot recherché, texte de courriel, référence chiffrée ni jeton dans un journal. Aucun lien, image ou pièce jointe chargé.
 - **LangSmith** : ne pas activer le traçage avec des documents réels.
