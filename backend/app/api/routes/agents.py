@@ -953,7 +953,12 @@ async def _ask(
         if body.knowledge_base_ids is not None:
             _check_knowledge_base_ids(body.knowledge_base_ids, settings)
         thread_id, conversation_model_id = await conversations.find(
-            db, body.thread_id, *agent.conversation_key
+            db,
+            body.thread_id,
+            *agent.conversation_key,
+            ctx=ctx,
+            now=clock.now(),
+            retention_days=settings.conversation_retention_days,
         )
         scope: KnowledgeBaseScope | None = await _conversation_scope(
             db,
@@ -972,7 +977,12 @@ async def _ask(
         )
         if body.thread_id is not None:
             thread_id, conversation_model_id = await conversations.find(
-                db, body.thread_id, *agent.conversation_key
+                db,
+                body.thread_id,
+                *agent.conversation_key,
+                ctx=ctx,
+                now=clock.now(),
+                retention_days=settings.conversation_retention_days,
             )
     selection = await _tool_selection(db, request, name, body, thread_id, mode)
     external_confidential = (
@@ -1192,7 +1202,12 @@ async def _prepare_configured(
     conversation_model_id: str | None = None
     if body.thread_id is not None:
         thread_id, conversation_model_id = await conversations.find(
-            db, body.thread_id, *agent.conversation_key
+            db,
+            body.thread_id,
+            *agent.conversation_key,
+            ctx=ctx,
+            now=clock.now(),
+            retention_days=settings.conversation_retention_days,
         )
         recorded = await conversations.knowledge_bases_of(db, thread_id)
         bases = [base for base in recorded if base in bases]
@@ -2181,7 +2196,14 @@ async def decide_tool_confirmation(
     request: Request,
 ) -> EventSourceResponse:
     row = await tool_confirmations.locked(db, confirmation_id)
-    thread_id, model_id = await conversations.find(db, row["conversation_id"], "assistant")
+    thread_id, model_id = await conversations.find(
+        db,
+        row["conversation_id"],
+        "assistant",
+        ctx=ctx,
+        now=clock.now(),
+        retention_days=request.app.state.settings.conversation_retention_days,
+    )
     catalog: Catalog = request.app.state.catalog
     if row["status"] != "pending":
         await _reject_confirmation(

@@ -23,7 +23,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Path
 
-from app.api.dependencies import ClockDep, FileAccessDep
+from app.api.dependencies import ClockDep, FileAccessDep, SettingsDep
 from app.core.authz import OrgContext, require
 from app.db.context import RequestDbDep
 from app.schemas.search import CitationView
@@ -45,6 +45,7 @@ async def open_citation(
     db: RequestDbDep,
     clock: ClockDep,
     files: FileAccessDep,
+    settings: SettingsDep,
 ) -> CitationView:
     async def drive_check(file_id: str, acl_emails: Sequence[str], acl_uncertain: bool) -> bool:
         # Spec 006 (FR-48): the reader's own access to the file, checked now (cache permitted).
@@ -58,5 +59,12 @@ async def open_citation(
         )
 
     return await conversations.open_citation(
-        db, ctx, conversation_id, message_id, n, now=clock.now(), drive_check=drive_check
+        db,
+        ctx,
+        conversation_id,
+        message_id,
+        n,
+        now=clock.now(),
+        retention_days=settings.conversation_retention_days,
+        drive_check=drive_check,
     )

@@ -65,6 +65,7 @@ SECURITY: Final = (
     "api/test_tool_server_admin.py",
     "api/test_tool_server_rights.py",
     "db/test_conversation_functions.py",
+    "services/test_answer_access.py",
     "api/test_tool_server_addresses.py",
     "api/test_tool_server_secrets.py",
     "api/test_tool_server_logs.py",

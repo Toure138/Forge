@@ -1,6 +1,6 @@
 # Tâches : spec 014 — Historique des conversations, lisible par leur seul auteur
 
-**État** : 5 tâches faites. 25 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0021](../../docs/adr/0021-historique-suppression-reelle-et-expiration.md)
+**État** : 8 tâches faites. 25 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0021](../../docs/adr/0021-historique-suppression-reelle-et-expiration.md)
 
 **Règles communes**
 
@@ -39,17 +39,17 @@
 
 ## Phase 2 — Lire la mémoire, contrôler les droits
 
-- [ ] **T006** `agent` [P] — Relire la mémoire de l'assistant sans modèle.
+- [x] **T006** `agent` [P] — Relire la mémoire de l'assistant sans modèle.
   - **Tests** — `tests/test_closed_model.py` (tout appel lève, synchrone, asynchrone, flux, outils liés ; aucun fournisseur importé) ; `tests/services/test_assistant_turns.py` (tours : questions et réponses seules ; appels d'outil, paramètres et réponses à phrases témoins, sous-agent `task`, blocs de raisonnement absents ; dernier message avec appel d'outil ou absent : « stopped » sans texte ; message de résumé ignoré) ; `tests/agents/test_assistant_reader.py` (conversation réelle écrite par des exécutions à modèles factices, avec la 024 : `registry.reader` relit tous les messages, aucun appel au modèle).
   - **Fichiers** — `app/core/llm/closed.py`, `app/agents/registry.py` (`reader`), `app/services/conversation_reading.py` (`assistant_turns`).
   - **Garde** — `ToolMessage` gardé dans les tours.
   - **FR-8. AC-4.**
-- [ ] **T007** `backend` [P] — Les droits du moment sur toutes les sources d'une réponse.
+- [x] **T007** `backend` [P] — Les droits du moment sur toutes les sources d'une réponse.
   - **Tests** — (S) `tests/services/test_answer_access.py` : `::test_each_cause_hides` (Carole retirée de « Contrats », document supprimé, base supprimée, passage disparu, Admin non membre : masquée, sans audit) ; `::test_drive_refused_failed_or_late` (partage perdu, faux Drive en erreur, plus de 3 s, Invité sans `drive:connect`) ; `::test_twenty_checks_at_most` (25 fichiers sur 20 échanges : 20 demandes au plus, réponses non vérifiées masquées) ; `::test_analysis_unread_document_hides` (trois lus, deux cités) ; `::test_no_source_shown_unchecked` ; `::test_access_back_shows_again`.
   - **Fichiers** — `app/services/answer_access.py`.
   - **Gardes** — un seul document vérifié au lieu de tous ; réponse Drive incertaine comptée lisible.
   - **FR-10, FR-11, FR-13, FR-26. AC-6, AC-7, AC-8, AC-17.**
-- [ ] **T008** `backend` — Ce qu'une personne voit.
+- [x] **T008** `backend` — Ce qu'une personne voit.
   - **Tests** — `tests/services/test_conversation_visibility.py` (permission du type d'agent : Invitée, seulement « configured » ; 364 et 366 jours avec l'horloge factice, limite comprise ; `listed` sans question enregistrée, échange écarté seul ; `find` et l'ouverture d'une citation suivent la règle : 404 identique).
   - **Fichiers** — `app/services/conversations.py` (`visible`, `listed`, `find`, `_require_own`).
   - **FR-1, FR-17, FR-23, FR-27. AC-1, AC-13, AC-16.**
@@ -167,3 +167,7 @@
 - T003 : tests rouges titres et durée de conservation, permission des quatre rôles. Titres déterministes, clé normalisée, bornes de durée et permission ; 176 tests des fonctions, schémas de rôle et titres verts, quatre tests des permissions API verts. Typecheck et lint verts.
 - T004 : schémas fermés côté backend, réponse masquée sans champs de contenu, code SSE et libellé de suppression côté frontend. Tests rouges du contrat vus, 14 tests backend et 286 tests frontend verts, mypy (231 fichiers), typecheck et lint verts.
 - T005 : documentation des fondations et de la cible relue. Les routes, la lecture de la mémoire, les contrôles de droits et le worker restent à raccorder. Aucun modèle réel ni Google, aucun check global. La migration a été appliquée uniquement dans forge_test.
+
+- T006 : tests rouges vus avant implémentation ; modèle fermé sans fournisseur, reconstruction des messages visibles et relecture réelle d'une conversation avec le faux MCP, trois tests verts. Garde des ToolMessage rouge et fichier restauré SHA-256 b06919f41563108e6347c5bb367cb39d4e849d0638cb7b1c254ae916decde53b ; test restauré vert. Le test d'intégration utilise la boucle de la requête sur Windows.
+- T007 : 14 tests verts sur forge_test, dont les cinq causes SQL de masquage, tous les documents de l'Analyste, fichiers Drive refusés, en erreur ou tardifs, absence de droit Drive et limite 20. Gardes « un seul document » et « réponse Drive incertaine » rouges et fichier restauré SHA-256 23c0dc25a0a8abd2b37e49b6aa4591f641c9d14e081ef5dab5bb894dc7af59a0. Les références sans passage sont explicitement typées UUID en SQL.
+- T008 : règle de visibilité et de liste, échéance incluse, permissions de chaque type d'agent, applicable aussi à find et à l'ouverture des citations. Tests rouges vus, tests ciblés de visibilité, accès et régression des conversations et confirmations MCP verts, sauf un jeu de données hérité sans last_message_at corrigé puis vérifié vert. Ruff et mypy verts (234 fichiers). Aucun modèle payant, vrai Google ou check global.

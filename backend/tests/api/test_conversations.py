@@ -90,6 +90,7 @@ def add_conversation(world: World, org: uuid.UUID, person: Person, agent_name: s
         "user_id": person.id,
         "agent_name": agent_name,
         "created_at": world.now,
+        "last_message_at": world.now,
         "model_id": DEFAULT_MODEL_ID,
     }
     insert(world.conn, "conversations", row)

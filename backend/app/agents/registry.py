@@ -36,6 +36,7 @@ from app.agents.proposal import agent as proposal
 from app.agents.rag import graph as rag
 from app.agents.workflow import graph as workflow
 from app.core.llm.catalog import Capability, ModelEntry
+from app.core.llm.closed import ClosedModel
 from app.core.llm.costs import bounded
 from app.core.llm.factory import ModelFactory
 from app.core.llm.metered import RETRY_PAUSES, Account, MeteredModel
@@ -174,6 +175,12 @@ class AgentRegistry:
                 raise ValueError("External tools are only available for the assistant.")
             return assistant.build(model, None, external)
         return spec.build(model, None)
+
+    def reader(self, name: str) -> Any:
+        """Compile only the assistant's graph for state reading, using no provider client."""
+        if name != assistant.NAME:
+            raise ValueError("Only the assistant has checkpoint history.")
+        return assistant.build(ClosedModel(), None)
 
     def _model_client(self, entry: ModelEntry) -> BaseChatModel:
         key = (entry.id, entry.max_output_tokens)

@@ -30,11 +30,11 @@ Only a passage the user was given, and that the answer cited, can ever be opened
 """
 
 from collections.abc import Awaitable, Callable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, exists, func, insert, null, select, text
+from sqlalchemy import ColumnElement, and_, exists, func, insert, null, or_, select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.agents.rag.citations import strip_citation_markers
@@ -57,23 +57,81 @@ def _owner(db: RequestDb) -> tuple[UUID, UUID]:
     return db.organization_id, db.user_id
 
 
+def owned_and_current(ctx: OrgContext, now: datetime, retention_days: int) -> ColumnElement[bool]:
+    c = tables.conversations
+    return and_(
+        c.c.organization_id == ctx.organization_id,
+        c.c.user_id == ctx.principal.user_id,
+        c.c.last_message_at > now - timedelta(days=retention_days),
+    )
+
+
+def visible(ctx: OrgContext, now: datetime, retention_days: int) -> ColumnElement[bool]:
+    """The author's unexpired conversations for the kinds they can currently use."""
+    kinds: list[str] = []
+    if "agents:use" in ctx.permissions:
+        kinds.extend(("assistant", "rag", "analyst"))
+    if "configured_agents:use" in ctx.permissions:
+        kinds.append(tables.CONFIGURED_AGENT_NAME)
+    return and_(
+        owned_and_current(ctx, now, retention_days), tables.conversations.c.agent_name.in_(kinds)
+    )
+
+
+def has_question() -> ColumnElement[bool]:
+    """The conversation has a stored exchange or plan, rather than only an empty row."""
+    c, m, a, p = (
+        tables.conversations,
+        tables.conversation_messages,
+        tables.analyses,
+        tables.checkpoints,
+    )
+    return or_(
+        and_(
+            c.c.agent_name.in_(("rag", tables.CONFIGURED_AGENT_NAME)),
+            exists(
+                select(m.c.id).where(
+                    m.c.conversation_id == c.c.id, m.c.role == "assistant", m.c.discarded.is_(False)
+                )
+            ),
+        ),
+        and_(
+            c.c.agent_name == "analyst", exists(select(a.c.id).where(a.c.conversation_id == c.c.id))
+        ),
+        and_(
+            c.c.agent_name == "assistant",
+            exists(
+                select(p.c.checkpoint_id).where(
+                    p.c.conversation_id == c.c.id, p.c.checkpoint_ns == ""
+                )
+            ),
+        ),
+    )
+
+
+def listed(ctx: OrgContext, now: datetime, retention_days: int) -> ColumnElement[bool]:
+    return and_(visible(ctx, now, retention_days), has_question())
+
+
 async def find(
     db: RequestDb,
     conversation_id: UUID,
     agent_name: str,
     configured_agent_id: UUID | None = None,
+    *,
+    ctx: OrgContext,
+    now: datetime,
+    retention_days: int,
 ) -> tuple[UUID, str]:
     """(id, model id) of `conversation_id` if it is one of the current user's conversations with
     `agent_name` (and exactly `configured_agent_id`) in the active organization; 404
     `conversation_not_found` otherwise. Its model is the one fixed at its creation (FR-18): read
-    here, never changed (`forge_app` has no UPDATE on this table)."""
-    organization_id, user_id = _owner(db)
+    here, never changed (forge_app has no UPDATE on the model column)."""
     c = tables.conversations
     statement = (
         select(c.c.id, c.c.model_id)
         .where(c.c.id == conversation_id)
-        .where(c.c.organization_id == organization_id)
-        .where(c.c.user_id == user_id)
+        .where(visible(ctx, now, retention_days))
         .where(c.c.agent_name == agent_name)
         .where(c.c.configured_agent_id.is_not_distinct_from(configured_agent_id))
     )
@@ -306,17 +364,11 @@ def citation_not_found() -> ApiError:
     return ApiError(404, "citation_not_found", "Citation not found.")
 
 
-async def _require_own(db: RequestDb, conversation_id: UUID) -> None:
-    """404 `conversation_not_found` unless `conversation_id` is one of the current user's
-    conversations in the active organization: the same answer as one that does not exist."""
-    organization_id, user_id = _owner(db)
+async def _require_own(
+    db: RequestDb, ctx: OrgContext, conversation_id: UUID, now: datetime, retention_days: int
+) -> None:
     c = tables.conversations
-    statement = (
-        select(c.c.id)
-        .where(c.c.id == conversation_id)
-        .where(c.c.organization_id == organization_id)
-        .where(c.c.user_id == user_id)
-    )
+    statement = select(c.c.id).where(c.c.id == conversation_id, visible(ctx, now, retention_days))
     if (await db.connection.execute(statement)).one_or_none() is None:
         raise conversation_not_found()
 
@@ -398,13 +450,14 @@ async def open_citation(
     n: int,
     *,
     now: datetime,
+    retention_days: int,
     drive_check: DriveCheck | None = None,
 ) -> CitationView:
     """Citation `n` of the answer `message_id` of the current user's conversation, checked again
     now (module docstring: access first, then the passage). Of a Drive document (spec 006,
     FR-48), the person must also be allowed to read its file now (`drive_check`, without it: no):
     `db` is then released before Google may be asked, and the refusal is « access removed »."""
-    await _require_own(db, conversation_id)
+    await _require_own(db, ctx, conversation_id, now, retention_days)
     reference = await _stored_reference(db, conversation_id, message_id, n)
     knowledge_base_id = UUID(reference["knowledge_base_id"])
     if not await knowledge_bases.readable_now(db, ctx, [knowledge_base_id]):

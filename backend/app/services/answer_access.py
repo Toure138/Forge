@@ -1,0 +1,224 @@
+"""Read every source of historical answers under the current person's rights (spec 014)."""
+
+import asyncio
+from collections.abc import Sequence
+from dataclasses import dataclass
+from uuid import UUID
+
+from sqlalchemy import Uuid, and_, cast, column, null, or_, select, values
+
+from app.core.authz import KnowledgeBaseRole, OrgContext, kb_permissions_for
+from app.db import tables
+from app.db.context import RequestDb
+from app.schemas.search import Citation, PassageAddress
+from app.services.drive_access import FileAccess, Reader
+
+
+@dataclass(frozen=True)
+class SourceKey:
+    knowledge_base_id: UUID
+    document_id: UUID
+    chunk_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class CitationRef:
+    n: int
+    source: SourceKey
+
+
+@dataclass(frozen=True)
+class AnswerReferences:
+    citations: tuple[CitationRef, ...] = ()
+    # The Analyst must check all documents it read, whether cited or not.
+    documents: tuple[SourceKey, ...] = ()
+
+    @property
+    def required(self) -> tuple[SourceKey, ...]:
+        return tuple(ref.source for ref in self.citations) + self.documents
+
+
+@dataclass(frozen=True)
+class CurrentSource:
+    name: str
+    base_name: str | None
+    text: str | None
+    address: PassageAddress | None
+    file_id: str | None
+    drive_path: list[str] | None
+    acl_emails: tuple[str, ...]
+    acl_uncertain: bool
+
+
+async def _current_sources(
+    db: RequestDb, ctx: OrgContext, keys: Sequence[SourceKey]
+) -> dict[SourceKey, CurrentSource]:
+    requested = values(
+        column("base_id", Uuid),
+        column("document_id", Uuid),
+        column("chunk_id", Uuid),
+        name="requested",
+    ).data(
+        [
+            (
+                key.knowledge_base_id,
+                key.document_id,
+                key.chunk_id if key.chunk_id is not None else cast(null(), Uuid),
+            )
+            for key in keys
+        ]
+    )
+    d, b, m, c, i = (
+        tables.documents,
+        tables.knowledge_bases,
+        tables.knowledge_base_members,
+        tables.chunks,
+        tables.drive_items,
+    )
+    members = [role.value for role in KnowledgeBaseRole if "kb:read" in kb_permissions_for(role)]
+    statement = (
+        select(
+            requested.c.base_id,
+            requested.c.document_id,
+            requested.c.chunk_id,
+            d.c.name,
+            b.c.name.label("base_name"),
+            c.c.text,
+            c.c.location_kind,
+            c.c.page_start,
+            c.c.page_end,
+            c.c.heading_path,
+            i.c.file_id,
+            i.c.path,
+            i.c.acl_emails,
+            i.c.acl_uncertain,
+        )
+        .select_from(
+            requested.join(
+                d,
+                and_(
+                    d.c.id == requested.c.document_id, d.c.knowledge_base_id == requested.c.base_id
+                ),
+            )
+            .join(
+                b, and_(b.c.id == d.c.knowledge_base_id, b.c.organization_id == d.c.organization_id)
+            )
+            .join(
+                m,
+                and_(
+                    m.c.knowledge_base_id == b.c.id,
+                    m.c.organization_id == b.c.organization_id,
+                    m.c.user_id == ctx.principal.user_id,
+                ),
+            )
+            .outerjoin(
+                c,
+                and_(
+                    c.c.id == requested.c.chunk_id,
+                    c.c.document_id == d.c.id,
+                    c.c.knowledge_base_id == b.c.id,
+                    c.c.organization_id == d.c.organization_id,
+                ),
+            )
+            .outerjoin(
+                i, and_(i.c.id == d.c.drive_item_id, i.c.organization_id == d.c.organization_id)
+            )
+        )
+        .where(
+            d.c.organization_id == ctx.organization_id,
+            d.c.status == "indexed",
+            m.c.role.in_(members),
+            or_(requested.c.chunk_id.is_(None), c.c.id.is_not(None)),
+            or_(d.c.drive_item_id.is_(None), i.c.id.is_not(None)),
+        )
+    )
+    result: dict[SourceKey, CurrentSource] = {}
+    for row in await db.connection.execute(statement):
+        key = SourceKey(row.base_id, row.document_id, row.chunk_id)
+        result[key] = CurrentSource(
+            name=row.name,
+            base_name=row.base_name if "knowledge_bases:use" in ctx.permissions else None,
+            text=row.text,
+            address=None
+            if row.chunk_id is None
+            else PassageAddress(
+                location_kind=row.location_kind,
+                page_start=row.page_start,
+                page_end=row.page_end,
+                heading_path=list(row.heading_path),
+            ),
+            file_id=row.file_id,
+            drive_path=None if row.path is None else list(row.path),
+            acl_emails=tuple(row.acl_emails or ()),
+            acl_uncertain=bool(row.acl_uncertain),
+        )
+    return result
+
+
+async def _readable_drive(
+    db: RequestDb, ctx: OrgContext, sources: Sequence[CurrentSource], access: FileAccess | None
+) -> set[str]:
+    if not sources or access is None or "drive:connect" not in ctx.permissions:
+        return set()
+    await db.release()
+    try:
+        # Includes acquiring the person's reader; uncertainty and late replies reveal nothing.
+        async with asyncio.timeout(3):
+            reader = await access.reader(ctx.principal, ctx.organization_id, permitted=True)
+            if not isinstance(reader, Reader):
+                return set()
+            files = list(
+                dict.fromkeys(
+                    source.file_id
+                    for source in sources
+                    if source.file_id is not None
+                    and (source.acl_uncertain or reader.email in source.acl_emails)
+                )
+            )[: min(20, access.max_checks)]
+            return set(files).intersection(await access.readable(reader, files))
+    except Exception:
+        return set()
+
+
+def _citation(ref: CitationRef, row: CurrentSource) -> Citation:
+    assert ref.source.chunk_id is not None and row.address is not None and row.text is not None
+    return Citation(
+        n=ref.n,
+        chunk_id=ref.source.chunk_id,
+        document_id=ref.source.document_id,
+        knowledge_base_id=ref.source.knowledge_base_id,
+        document_name=row.name,
+        knowledge_base_name=row.base_name,
+        address=row.address,
+        text=row.text,
+        drive_path=row.drive_path,
+    )
+
+
+async def check_answers(
+    db: RequestDb,
+    ctx: OrgContext,
+    answers: Sequence[AnswerReferences],
+    access: FileAccess | None,
+) -> list[list[Citation] | None]:
+    """Per answer, current citations or None when even one required source is unreachable.
+
+    Answers arrive newest first. The caller collects their metadata before this call, as the
+    request connection is released if live Drive checks are necessary.
+    """
+    keys = list(dict.fromkeys(key for answer in answers for key in answer.required))
+    if not keys:
+        return [[] for _ in answers]
+    rows = await _current_sources(db, ctx, keys)
+    files = [rows[key] for key in keys if key in rows and rows[key].file_id is not None]
+    readable = await _readable_drive(db, ctx, files, access)
+    result: list[list[Citation] | None] = []
+    for answer in answers:
+        if not all(
+            key in rows and (rows[key].file_id is None or rows[key].file_id in readable)
+            for key in answer.required
+        ):
+            result.append(None)
+        else:
+            result.append([_citation(ref, rows[ref.source]) for ref in answer.citations])
+    return result
