@@ -53,3 +53,8 @@ Contrainte forte : le poste de développement est sous Windows.
 - **Limite assumée** : le contexte RLS est posé par l'application. Il protège contre les oublis de filtre et les erreurs de logique, pas contre un attaquant qui exécute du SQL arbitraire avec le rôle `forge_app` (il pourrait appeler `set_config`). La parade à ce risque-là reste les requêtes paramétrées (SQLAlchemy), sans exception.
 - **Cible GCP (spec 010)** : vérifier que Cloud SQL accepte la création des rôles, `FORCE ROW LEVEL SECURITY` et les fonctions `SECURITY DEFINER` telles que décrites ; garder le frontend et l'API sous le même domaine, sinon le cookie `SameSite=Lax` n'est pas envoyé par `fetch`.
 - La persistance des conversations (checkpointer Postgres) n'est **pas** décidée ici : la spec 001 garde `InMemorySaver` ; la spec 004 tranchera, avec `psycopg` déjà en place.
+
+**Amendement ADR-0021 (014).** La liste fermée des fonctions SECURITY DEFINER accueille
+app_expire_conversations(timestamptz, integer), exécutable par forge_worker, et
+app_delete_member_conversations(uuid), exécutable par forge_app. Propriétaire forge_expiry NOLOGIN,
+search_path figé et aucun droit de lire le titre ou le contenu.

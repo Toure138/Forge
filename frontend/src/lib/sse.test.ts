@@ -583,3 +583,11 @@ it('appel externe, confirmation et avis', async () => {
     { type: 'notice', ...notice },
   ])
 })
+
+it('recognizes a deleted conversation in the assistant and analyst streams', async () => {
+  mockFetch({ 'POST /api/agents/assistant/stream': sse('event: error\ndata: {"code":"conversation_deleted","message":"x"}\n\n') })
+  const events = []
+  for await (const event of streamAgent('org', 'assistant', 'question', {})) events.push(event)
+  expect(events).toEqual([{type:'error', code:'conversation_deleted', message:'x'}])
+  expect(toAnalysisEvent('error', JSON.stringify({code:'conversation_deleted', message:'x'}))).toEqual({type:'error', code:'conversation_deleted', message:'x'})
+})

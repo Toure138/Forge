@@ -2001,3 +2001,26 @@ it('confirmation MCP', async () => {
   expect(events).toEqual([{ type: 'done' }])
   expect(callsTo(spy, 'POST /api/tool-confirmations/confirm-1')[0].body).toEqual({ decision: 'approve' })
 })
+
+it('history: list search is sent in the body, read, rename and delete', async () => {
+  const api = await import('./api')
+  const spy = mockFetch({
+    'POST /api/conversations/list': json({entries: [], next: null, retention_days: 365, deletable_count: 0}),
+    'GET /api/conversations/conversation': json({id: 'conversation'}),
+    'GET /api/conversations/conversation/exchanges': json({exchanges: [], has_older: false}),
+    'PUT /api/conversations/conversation/title': json({id: 'conversation'}),
+    'DELETE /api/conversations/conversation': noContent(),
+    'DELETE /api/conversations': json({deleted: 1}),
+  })
+  await api.listConversations('org', {words: 'private search', after: null})
+  await api.readConversation('org', 'conversation')
+  await api.readOlderExchanges('org', 'conversation', 3)
+  await api.renameConversation('org', 'conversation', 'New title')
+  await api.deleteConversation('org', 'conversation')
+  expect(await api.deleteConversations('org')).toEqual({deleted: 1})
+  const [list] = callsTo(spy, 'POST /api/conversations/list')
+  expect(list.query.toString()).toBe('')
+  expect(list.body).toEqual({words: 'private search', after: null})
+  expect(callsTo(spy, 'GET /api/conversations/conversation/exchanges')[0].query.get('before')).toBe('3')
+  expect(callsTo(spy, 'PUT /api/conversations/conversation/title')[0].body).toEqual({title: 'New title'})
+})

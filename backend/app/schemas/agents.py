@@ -14,6 +14,8 @@ from app.schemas.drive import DriveNotice
 from app.schemas.models import ModelId, ModelRef
 from app.schemas.search import CitedSource
 
+StreamErrorCode = Literal["model_unavailable", "agent_error", "conversation_deleted"]
+
 RagOutcome = Literal["answered", "not_found", "no_source", "no_documents"]
 
 MAX_STOPPED_ANSWERS: Final = 50

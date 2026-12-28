@@ -49,6 +49,7 @@ export type Permission =
   | 'mail:connect'
   | 'mail:manage'
   | 'tool_servers:manage'
+  | 'conversations:manage_own'
 /**
  * Spec 009: what a person may do with one configured agent (`AgentAction`, `app/core/authz.py`).
  * Derived by the server, never granted by a role: only met in a refusal of the audit log.
@@ -968,7 +969,7 @@ export interface ErrorBody {
 }
 
 /** `code` of an SSE `error` event (spec 003). */
-export type StreamErrorCode = 'model_unavailable' | 'agent_error'
+export type StreamErrorCode = 'model_unavailable' | 'agent_error' | 'conversation_deleted'
 
 /**
  * `data` of an SSE `step` event of the RAG agent (spec 004, FR-50). Spec 008: `contextualization`
@@ -1486,6 +1487,7 @@ const ANALYSIS_LIMITS: readonly AnalysisLimit[] = [
 const DOCUMENT_READINGS: readonly DocumentReading[] = ['full', 'partial', 'unread']
 const UNCOUNTED_STEPS = ['understand', 'search', 'select', 'write', 'verify'] as const
 const ANALYSIS_ERRORS: readonly AnalysisErrorCode[] = [
+  'conversation_deleted',
   'model_unavailable',
   'agent_error',
   'analysis_access_lost',
@@ -2189,7 +2191,7 @@ function toStreamEvent(event: string, data: string): StreamEvent | null {
       return {
         type: 'error',
         message: typeof payload.message === 'string' ? payload.message : '',
-        code: payload.code === 'model_unavailable' ? 'model_unavailable' : 'agent_error',
+        code: payload.code === 'conversation_deleted' ? 'conversation_deleted' : payload.code === 'model_unavailable' ? 'model_unavailable' : 'agent_error',
       }
     case 'done':
       return { type: 'done' }
@@ -3619,4 +3621,74 @@ function toConfirmation(payload: Record<string, unknown>): StreamEvent | null {
 }
 export function decideToolConfirmation(orgId: string, confirmationId: string, decision: ConfirmationDecision, signal?: AbortSignal): AsyncGenerator<StreamEvent> {
   return streamEvents(`/tool-confirmations/${id(confirmationId)}`, orgId, { decision }, toStreamEvent, signal)
+}
+
+/** Personal conversation history (spec 014). */
+export interface HistoryCursor {
+  last_message_at: string
+  id: string
+}
+export interface ConversationQuery {
+  words: string
+  after: HistoryCursor | null
+}
+export interface HistoryAgentRef {
+  kind: 'assistant' | 'rag' | 'analyst' | 'configured'
+  name: string | null
+}
+export interface ConversationEntry {
+  id: string
+  title: string
+  agent: HistoryAgentRef
+  last_message_at: string
+}
+export interface ConversationPage {
+  entries: ConversationEntry[]
+  next: HistoryCursor | null
+  retention_days: number
+  deletable_count: number
+}
+export interface ConversationBases {
+  readable: number
+  total: number
+  names: string[] | null
+}
+export type ConversationContinuation =
+  | { possible: true; reason: null }
+  | { possible: false; reason: 'model_unavailable' | 'agent_unavailable' }
+export type PastAnswer =
+  | { status: 'shown'; text: string; outcome: RagOutcome | null; citations: CitedSource[];
+      message_id: string | null; blocks: AnswerBlock[]; limits: AnalysisLimit[] }
+  | { status: 'hidden' | 'stopped' | 'none' }
+export interface HistoryExchange {
+  position: number
+  question: string
+  answer: PastAnswer
+}
+export interface ExchangePage {
+  exchanges: HistoryExchange[]
+  has_older: boolean
+}
+export interface ConversationView extends ConversationEntry, ExchangePage {
+  model: ModelRef
+  knowledge_bases: ConversationBases | null
+  continuation: ConversationContinuation
+}
+export function listConversations(orgId: string, query: ConversationQuery): Promise<ConversationPage> {
+  return requestJson('/conversations/list', {method: 'POST', orgId, body: query})
+}
+export function readConversation(orgId: string, conversationId: string): Promise<ConversationView> {
+  return requestJson('/conversations/' + id(conversationId), {orgId})
+}
+export function readOlderExchanges(orgId: string, conversationId: string, before: number): Promise<ExchangePage> {
+  return requestJson('/conversations/' + id(conversationId) + '/exchanges', {orgId, query: {before: String(before)}})
+}
+export function renameConversation(orgId: string, conversationId: string, title: string): Promise<ConversationEntry> {
+  return requestJson('/conversations/' + id(conversationId) + '/title', {method: 'PUT', orgId, body: {title}})
+}
+export function deleteConversation(orgId: string, conversationId: string): Promise<void> {
+  return requestVoid('/conversations/' + id(conversationId), {method: 'DELETE', orgId})
+}
+export function deleteConversations(orgId: string): Promise<{deleted: number}> {
+  return requestJson('/conversations', {method: 'DELETE', orgId})
 }

@@ -257,6 +257,7 @@ const PERMISSION_LABELS: Readonly<
   'results:export': 'envoyer un résultat vers Google',
   'results:manage_export': "permettre ou couper l'envoi vers Google",
   'mail:connect': 'autoriser la lecture de ses courriels',
+  'conversations:manage_own': 'gérer ses conversations',
   'tool_servers:manage': 'gérer les serveurs MCP',
   'mail:manage': 'gérer la lecture des courriels dans l’organisation',
   'kb:read': 'lire le contenu de la base',
@@ -276,6 +277,7 @@ const PERMISSION_LABELS: Readonly<
 }
 
 const REASON_LABELS: Readonly<Record<string, string>> = {
+  conversation_deleted: 'conversation supprimée',
   last_owner: 'dernier Propriétaire',
   // Refusals of a run before it starts (spec 003, FR-29).
   model_not_allowed: 'modèle non autorisé',

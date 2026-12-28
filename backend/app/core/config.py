@@ -193,6 +193,7 @@ class Settings(BaseSettings):
 
     # Spec 024: operator-controlled allowlist for external MCP servers.
     mcp_allowed_hosts: list[str] = Field(default_factory=list)
+    conversation_retention_days: int = Field(default=365, ge=30, le=730)
 
     @field_validator("mcp_allowed_hosts")
     @classmethod

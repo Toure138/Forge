@@ -54,3 +54,6 @@ pnpm dev                                   # /api est redirigé vers le backend 
 pnpm lint ; pnpm typecheck ; pnpm test     # tous verts avant de dire « fini »
 pnpm add <pkg>                             # jamais npm ni yarn
 ```
+
+- **Historique (014)** : recherche dans le titre envoyée en corps JSON ; réponse masquée sans
+  contenu ; reprise avec l'identifiant fixé par le serveur. Toujours du texte React.

@@ -74,3 +74,6 @@ uv add <pkg>                                    # jamais pip install ; uv.lock e
 ```
 
 100 colonnes. Une bibliothèque importée par `app/` est une dépendance directe. Vérifie une signature de deepagents, langgraph, langchain ou Docling dans le paquet installé avant de l'utiliser.
+
+- **Historique (014)** : auteur seul ; mémoire supprimée par cascade ; droits courants de tous
+  les documents à la relecture ; titres calculés sans modèle. Aucun titre ni recherche dans les journaux.

@@ -115,6 +115,8 @@ AuditTargetType = Literal[
     "tool_server",  # spec 024
 ]
 AuditOutcome = Literal["success", "denied", "error"]
+# Spec 014: an agent.run stopped by real conversation deletion carries the closed
+# reason "conversation_deleted", without a title, message or search text.
 AuditDetailValue = str | int | bool | None
 
 

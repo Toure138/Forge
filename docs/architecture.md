@@ -466,7 +466,7 @@ Un document venu de Drive n'est lisible que par qui est membre de la base **et**
 
 ## Mémoire des conversations
 
-Une conversation appartient à un utilisateur dans une organisation (table `conversations`, RLS organisation + propriétaire). Son modèle (`model_id`) est fixé à la création : `forge_app` n'a pas le droit `UPDATE` sur cette table. Son `thread_id` est un UUID créé par le serveur et renvoyé dans `metadata`. Un `thread_id` inconnu ou appartenant à quelqu'un d'autre répond 404. Les conversations survivent au redémarrage :
+Une conversation appartient à un utilisateur dans une organisation (table `conversations`, RLS organisation + propriétaire). Son modèle (`model_id`) est fixé à la création : `forge_app` ne peut modifier que le titre, sa clé et la date du dernier message (014). Son `thread_id` est un UUID créé par le serveur et renvoyé dans `metadata`. Un `thread_id` inconnu ou appartenant à quelqu'un d'autre répond 404. Les conversations survivent au redémarrage :
 
 - **`assistant`** : checkpointer `AsyncPostgresSaver` (`langgraph-checkpoint-postgres`), sous la clé `organisation/utilisateur/conversation`. `app/agents/checkpoints.py` ouvre pour chaque exécution une connexion **dédiée** `forge_app`, hors du pool (`autocommit`), y pose le contexte RLS pour toute sa durée et la ferme à la fin, annulation comprise, après l'écriture en cours ; la route exécute `graph.copy(update={"checkpointer": saver})` avec `durability="sync"`. Les tables `checkpoints`, `checkpoint_blobs` et `checkpoint_writes` sont créées par la migration 0005 (DDL recopié de la bibliothèque, `setup()` n'est jamais appelé), avec `organization_id` et `user_id` générés depuis la clé.
 - **`rag`** : aucun checkpointer (son état contient le texte des passages). Sa mémoire est `conversation_messages` : questions, réponses affichées et **références** des citations (`{n, chunk_id, document_id, knowledge_base_id, address}`, une contrainte `CHECK` refuse toute autre clé). Jamais le texte d'un passage ni le nom d'un document. Les bases de la conversation sont dans `conversation_knowledge_bases`. Un échange arrêté par la personne peut y rester, sans plus jamais servir (*025*) : la 014, qui montrera l'historique, devra décider comment le présenter.
@@ -550,7 +550,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Lire Gmail de la personne qui lance, en lecture seule | D4, D13 | 023 | fait (023) |
 | Lire l'Agenda de la personne qui lance, en lecture seule | D4, D13 | 029 | proposé, à planifier |
 | Serveurs MCP d'une liste approuvée par un administrateur | D12, D13 | 024 | fait (024) |
-| Historique des conversations, lisible par leur seul auteur | D12 | 014 | à faire |
+| Historique des conversations, lisible par leur seul auteur | D12 | 014 | en cours (fondations) |
 | Versions d'agents : brouillon et publication, duplication, questions suggérées | D12 | 015 | à faire |
 | Refonte de l'interface : style commun, page du document autour du passage cité | — | 016 | à faire |
 | Fichiers joints à une discussion : privés, supprimés avec elle, cités comme les autres documents | D11, D15 | 017 | à faire, juste après la 014 |
@@ -586,3 +586,19 @@ Ce tableau dit ce qui sera remplacé dans l'existant, et quand, pour que personn
 ## Principes qui encadrent la cible
 
 Les règles X, XI et XII de la [constitution](constitution.md) découlent de l'ADR-0002 : isolation des organisations, aucune élévation de privilèges, et les documents traités comme des données. Chaque `plan.md` doit expliquer comment il les respecte.
+
+### Historique personnel (014, ADR-0021, en cours)
+
+Fondations 0021 : titre, clé normalisée, date du dernier message, index de liste et d'expiration ;
+statut discarded des réponses. Les trois tables du checkpointer ont une clé composée générée vers
+la conversation, avec suppression en cascade. Le rôle forge_app reçoit uniquement UPDATE sur les
+trois colonnes de métadonnées et DELETE sur les conversations de son contexte ; forge_expiry possède
+deux fonctions restreintes qui suppriment après expiration ou départ d'un non-membre. La permission
+conversations:manage_own est accordée aux quatre rôles.
+
+Cible des prochaines phases : les POST /api/conversations/list, GET /api/conversations/{id},
+GET /api/conversations/{id}/exchanges, PUT /api/conversations/{id}/title, DELETE /api/conversations/{id}
+et DELETE /api/conversations. Les mots sont dans le corps du POST, jamais dans l'adresse. L'API
+filtre par auteur, organisation, droits courants et échéance. La relecture masque une réponse au
+moindre document devenu inaccessible. Le worker appelle la fonction d'expiration toutes les heures.
+Le flux SSE peut signaler conversation_deleted, et agent.run porte le motif fermé correspondant.

@@ -112,6 +112,7 @@ async def create(
         user_id=user_id,
         agent_name=agent_name,
         created_at=now,
+        last_message_at=now,
         model_id=model_id,
         configured_agent_id=configured_agent_id,
         tool_server_id=tool_server_id,

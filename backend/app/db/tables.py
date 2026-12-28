@@ -329,13 +329,26 @@ conversations = Table(
     Column("user_id", Uuid, ForeignKey("users.id"), nullable=False),
     Column("agent_name", Text, nullable=False),
     _ts("created_at"),
-    # Fixed at creation (FR-18): forge_app has no UPDATE on this table. No server default.
+    # Fixed at creation (FR-18): only the title and last message timestamp may be updated.
     Column("model_id", Text, nullable=False),
     # Spec 009 (migration 0010): the configured agent of the conversation, whose `agent_name` is
     # then `configured`. Null for a built-in agent, and once the configured agent is deleted.
     Column("configured_agent_id", Uuid),
     Column("tool_server_id", Uuid),
     Column("had_tool_server", Boolean, nullable=False, server_default=text("false")),
+    Column("title", Text),
+    Column("title_key", Text),
+    _ts("last_message_at"),
+    CheckConstraint("title IS NULL OR char_length(title) BETWEEN 1 AND 100", name="title_length"),
+    CheckConstraint("(title IS NULL) = (title_key IS NULL)", name="title_pair"),
+    Index(
+        "ix_conversations_history",
+        "organization_id",
+        "user_id",
+        text("last_message_at DESC"),
+        text("id DESC"),
+    ),
+    Index("ix_conversations_last_message_at", "last_message_at"),
     Index("ix_conversations_organization_id_user_id", "organization_id", "user_id"),
     Index(
         "ix_conversations_organization_id_configured_agent_id",
@@ -957,6 +970,7 @@ conversation_messages = Table(
     Column("outcome", Text),  # assistant messages only
     Column("citations", JSONB, nullable=False),
     Column("partial_access", JSONB),
+    Column("discarded", Boolean, nullable=False, server_default=text("false")),
     _ts("created_at"),
     UniqueConstraint("conversation_id", "seq"),
     _conversation_fk(),
@@ -1005,6 +1019,7 @@ analyses = Table(
         f"limits <@ ARRAY[{', '.join(repr(v) for v in ANALYSIS_LIMIT_VALUES)}]::text[]",
         name="limits",
     ),
+    Index("ix_analyses_conversation_id", "conversation_id"),
     # One running analysis per person and organization (FR-13).
     Index(
         "uq_analyses_running",
@@ -1367,7 +1382,7 @@ result_exports = Table(
 # `org/user/conversation` (whose canonical form a CHECK of the migration enforces).
 
 
-def _thread_owner_columns() -> tuple[Column[object], Column[object]]:
+def _thread_owner_columns() -> tuple[Column[object], Column[object], Column[object]]:
     return (
         Column(
             "organization_id",
@@ -1379,6 +1394,12 @@ def _thread_owner_columns() -> tuple[Column[object], Column[object]]:
             "user_id",
             Uuid,
             Computed("(split_part(thread_id, '/', 2))::uuid", persisted=True),
+            nullable=False,
+        ),
+        Column(
+            "conversation_id",
+            Uuid,
+            Computed("(split_part(thread_id, '/', 3))::uuid", persisted=True),
             nullable=False,
         ),
     )
@@ -1397,6 +1418,13 @@ checkpoints = Table(
     *_thread_owner_columns(),
     PrimaryKeyConstraint("thread_id", "checkpoint_ns", "checkpoint_id", name="checkpoints_pkey"),
     Index("checkpoints_thread_id_idx", "thread_id"),
+    Index("ix_checkpoints_conversation", "organization_id", "user_id", "conversation_id"),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id", "conversation_id"],
+        ["conversations.organization_id", "conversations.user_id", "conversations.id"],
+        name="fk_checkpoints_conversations",
+        ondelete="CASCADE",
+    ),
 )
 
 checkpoint_blobs = Table(
@@ -1413,6 +1441,13 @@ checkpoint_blobs = Table(
         "thread_id", "checkpoint_ns", "channel", "version", name="checkpoint_blobs_pkey"
     ),
     Index("checkpoint_blobs_thread_id_idx", "thread_id"),
+    Index("ix_checkpoint_blobs_conversation", "organization_id", "user_id", "conversation_id"),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id", "conversation_id"],
+        ["conversations.organization_id", "conversations.user_id", "conversations.id"],
+        name="fk_checkpoint_blobs_conversations",
+        ondelete="CASCADE",
+    ),
 )
 
 checkpoint_writes = Table(
@@ -1437,6 +1472,13 @@ checkpoint_writes = Table(
         name="checkpoint_writes_pkey",
     ),
     Index("checkpoint_writes_thread_id_idx", "thread_id"),
+    Index("ix_checkpoint_writes_conversation", "organization_id", "user_id", "conversation_id"),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id", "conversation_id"],
+        ["conversations.organization_id", "conversations.user_id", "conversations.id"],
+        name="fk_checkpoint_writes_conversations",
+        ondelete="CASCADE",
+    ),
 )
 
 

@@ -113,6 +113,7 @@ OrganizationPermission = Literal[
     "mail:connect",
     "mail:manage",
     "tool_servers:manage",
+    "conversations:manage_own",
 ]
 
 # Granted by a base role, inside one knowledge base only (obtained through a base membership).
@@ -168,6 +169,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
         {
             "organization:read",
             "organization:leave",
+            "conversations:manage_own",
             "organization:rename",
             "agents:use",
             "members:read",
@@ -198,6 +200,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
         {
             "organization:read",
             "organization:leave",
+            "conversations:manage_own",
             "agents:use",
             "members:read",
             "members:manage",
@@ -225,6 +228,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
         {
             "organization:read",
             "organization:leave",
+            "conversations:manage_own",
             "agents:use",
             "knowledge_bases:use",
             "drive:connect",
@@ -237,7 +241,13 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
         }
     ),
     Role.GUEST: frozenset(
-        {"organization:read", "organization:leave", "configured_agents:use", "spending:read_own"}
+        {
+            "organization:read",
+            "organization:leave",
+            "configured_agents:use",
+            "spending:read_own",
+            "conversations:manage_own",
+        }
     ),
 }
 

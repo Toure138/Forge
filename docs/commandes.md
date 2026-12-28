@@ -99,3 +99,8 @@ Remove-Item Env:RUN_LIVE
 ```
 
 Ne pas lancer cet essai sans accord. Il n'est pas nécessaire à la clôture de la spec 024.
+
+### Conservation des conversations (014)
+
+CONVERSATION_RETENTION_DAYS vaut 365 par défaut (30 à 730). Le worker devra tourner pour exécuter
+la purge horaire (raccordement prévu à la phase d'écriture). Les tests ne manipulent que forge_test.

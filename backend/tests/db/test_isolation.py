@@ -58,7 +58,12 @@ WRITES = {
         dependents=("knowledge_base_members", "configured_agents", "workflows"),
     ),
     "invitations": Writes("status = 'revoked'", can_update=True, can_delete=False),
-    "conversations": Writes("agent_name = 'hacked'", can_update=False, can_delete=False),
+    "conversations": Writes(
+        "title = 'hacked', title_key = 'hacked'",
+        can_update=True,
+        can_delete=True,
+        columns_only=True,
+    ),
     "audit_events": Writes("action = 'hacked'", can_update=False, can_delete=False),
     # Spec 004 (migration 0004).
     "knowledge_bases": Writes("name = 'hacked'", can_update=True, can_delete=True),
@@ -69,7 +74,9 @@ WRITES = {
     "conversation_knowledge_bases": Writes(
         "knowledge_base_id = knowledge_base_id", can_update=False, can_delete=False
     ),
-    "conversation_messages": Writes("content = 'hacked'", can_update=False, can_delete=False),
+    "conversation_messages": Writes(
+        "discarded = true", can_update=True, can_delete=False, columns_only=True
+    ),
     # Spec 006 (migration 0006): the API mounts, unmounts and takes over a Drive folder, and
     # caches the live checks of a reader's access (organization AND user).
     "drive_mounts": Writes("folder_name = 'hacked'", can_update=True, can_delete=True),
@@ -442,7 +449,7 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
         None, can_insert=True, can_delete=False, owner_only=True
     ),
     ("conversation_messages", "app"): Access(
-        None, can_insert=True, can_delete=False, owner_only=True
+        "discarded = true", can_insert=True, can_delete=False, owner_only=True
     ),
     ("checkpoints", "app"): Access(
         "parent_checkpoint_id = NULL", can_insert=True, can_delete=True, owner_only=True
@@ -1858,4 +1865,54 @@ def test_tool_server_organization_and_confirmation_owner(two_orgs, pg_app):
         "SELECT server_id FROM tool_confirmations WHERE id = %s", (confirmation_id,)
     ).fetchone() == (None,)
     assert not pg_app.execute("SELECT * FROM tool_server_tools").fetchall()
+    pg_app.rollback()
+
+
+def test_history_rename_delete_and_checkpoint_owner(two_orgs: TwoOrgs, pg_app) -> None:
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    own = pg_app.execute("SELECT id FROM conversations").fetchone()[0]
+    assert (
+        pg_app.execute("UPDATE conversations SET title = 'Private', title_key = 'private'").rowcount
+        == 1
+    )
+    pg_app.commit()
+
+    set_context(pg_app, org=two_orgs.globex, user=two_orgs.gina)
+    assert (
+        pg_app.execute(
+            "UPDATE conversations SET title = 'Foreign', title_key = 'foreign' WHERE id = %s",
+            (own,),
+        ).rowcount
+        == 0
+    )
+    assert pg_app.execute("DELETE FROM conversations WHERE id = %s", (own,)).rowcount == 0
+    pg_app.rollback()
+
+    bob = insert_user(pg_app, "Bob")
+    set_context(pg_app, org=two_orgs.acme, user=bob)
+    insert(pg_app, "memberships", org_row("memberships", two_orgs.acme, bob, role="admin"))
+    pg_app.commit()
+    set_context(pg_app, org=two_orgs.acme, user=bob)
+    assert (
+        pg_app.execute("UPDATE conversations SET title = 'Foreign', title_key = 'foreign'").rowcount
+        == 0
+    )
+    assert pg_app.execute("DELETE FROM conversations").rowcount == 0
+    pg_app.rollback()
+
+    for table in CHECKPOINT_TABLES:
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        with pytest.raises(errors.ForeignKeyViolation):
+            insert(pg_app, table, org_row(table, two_orgs.acme, two_orgs.alice))
+        pg_app.rollback()
+
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    assert pg_app.execute("SELECT title FROM conversations WHERE id = %s", (own,)).fetchone() == (
+        "Private",
+    )
+    assert pg_app.execute("DELETE FROM conversations WHERE id = %s", (own,)).rowcount == 1
+    for table in CHECKPOINT_TABLES:
+        assert pg_app.execute(
+            sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))
+        ).fetchone() == (0,)
     pg_app.rollback()

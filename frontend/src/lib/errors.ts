@@ -53,6 +53,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   organization_required: 'Choisissez une organisation.',
   organization_not_found: "Cette organisation est introuvable, ou vous n'en êtes plus membre.",
   not_found: "Cet élément est introuvable. Il a peut-être déjà été modifié ou supprimé.",
+  conversation_deleted: 'Cette conversation a été supprimée.',
   conversation_not_found: 'Cette conversation est introuvable. Commencez-en une nouvelle.',
   // Also an agent deleted, no longer shared, or of another organization: never which (spec 009).
   agent_not_found: "Cet agent n'est plus disponible.",

@@ -539,3 +539,7 @@ it('serveurs MCP : seuls les détails autorisés sont affichés', () => {
   expect(lines).not.toContain('https://')
   expect(lines).not.toMatch(/SECRET_MARKER|ARGUMENT_MARKER|RESULT_MARKER/)
 })
+
+it('announces conversation deletion as the reason an agent stopped', () => {
+  expect(detailLines(entry('agent.run', {result: 'stopped', reason: 'conversation_deleted'})).join(' ')).toContain('conversation supprimée')
+})

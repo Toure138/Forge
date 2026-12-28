@@ -49,3 +49,12 @@ Les règles essentielles sont dans `CLAUDE.md`, à la racine.
   - **Accord** : `plan` affiche l'annonce (questions, modèles, durée, mémoire, coût, plafond) et un code de confirmation. **L'agent ne fournit jamais lui-même ce code** : il montre l'annonce entière et attend que l'utilisateur transmette le code dans son propre message, campagne par campagne. Une clé de fournisseur configurée ne vaut jamais accord.
   - **Poste** : au moins 4 Gio libres avant une indexation réelle ; aucun modèle Ollama chargé pendant l'indexation ; plafond de 5 $ par campagne, sauf plafond fixé par l'utilisateur.
   - **Rapports** : le résumé (sans aucun texte de passage, de question ni de réponse) est versionné dans `backend/tests/evaluations/reports/` ; le détail reste dans `data/evaluations/`, jamais versionné.
+
+## Historique personnel (014, ADR-0021)
+
+L'auteur seul lit et administre ses conversations dans l'organisation active. La relecture
+revérifie les droits actuels de chaque document, y compris Drive. La suppression est réelle :
+les messages, les analyses, la mémoire du checkpointer et les confirmations MCP suivent la
+conversation par cascade. Aucun titre, mot cherché, question, réponse, nom de document ou
+paramètre d'outil dans un journal. Les recherches de titres passent en corps JSON. Aucun modèle
+pour calculer un titre ou relire la mémoire.

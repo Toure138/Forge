@@ -250,7 +250,7 @@ APP_PRIVILEGES = {
     "organizations": {"SELECT", "INSERT", "UPDATE"},
     "memberships": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "invitations": {"SELECT", "INSERT", "UPDATE"},
-    "conversations": {"SELECT", "INSERT"},
+    "conversations": {"SELECT", "INSERT", "DELETE"},
     "audit_events": {"SELECT", "INSERT"},
     # Spec 004, plan « RLS et droits » (migration 0004).
     "knowledge_bases": {"SELECT", "INSERT", "UPDATE", "DELETE"},
@@ -378,6 +378,7 @@ EXPIRY_PRIVILEGES = {
     "spending_reservations": {"SELECT"},
     "person_spending": {"SELECT"},
     "workflow_runs": {"DELETE"},
+    "conversations": {"DELETE"},
 }
 EXPIRY_RUN_READS = (
     "id",
@@ -474,12 +475,21 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
             | WORKFLOW_WRITES
             | RESULT_EXPORT_WRITES
             | TOOL_SERVER_WRITES
+            | {
+                "conversations": ("title", "title_key", "last_message_at"),
+                "conversation_messages": ("discarded",),
+            }
         ).items()
         for column in columns
     },
     "forge_spending": set(),
     "forge_expiry": {("workflow_runs", column, "SELECT") for column in EXPIRY_RUN_READS}
-    | {(table, column, "UPDATE") for table, columns in EXPIRY_WRITES.items() for column in columns},
+    | {(table, column, "UPDATE") for table, columns in EXPIRY_WRITES.items() for column in columns}
+    | {
+        ("conversations", col, "SELECT")
+        for col in ("id", "organization_id", "user_id", "last_message_at")
+    }
+    | {("memberships", col, "SELECT") for col in ("organization_id", "user_id")},
     "forge_worker": {
         ("drive_connections", "status", "UPDATE"),
         ("drive_connections", "updated_at", "UPDATE"),
@@ -755,6 +765,15 @@ SELF_READER_FUNCTION = (
 )
 # The whitelist (each one justified in its spec's plan).
 SECURITY_DEFINER_WHITELIST = {
+    "app_expire_conversations": ("forge_expiry", FROZEN_SEARCH_PATH, "v", False, False, True),
+    "app_delete_member_conversations": (
+        "forge_expiry",
+        FROZEN_SEARCH_PATH,
+        "v",
+        False,
+        True,
+        False,
+    ),
     "app_my_memberships": SELF_READER_FUNCTION,
     "app_my_pending_invitations": SELF_READER_FUNCTION,
     "app_my_invitation": SELF_READER_FUNCTION,
@@ -1254,8 +1273,10 @@ def test_expiry_role_reads_no_text(
         " ORDER BY 1"
     ).fetchall()
     assert owned == [
+        ("app_delete_member_conversations",),
         ("app_end_member_workflow_runs",),
         ("app_end_workflow_runs",),
+        ("app_expire_conversations",),
         ("app_expire_workflow_run",),
     ]
     policies = pg_owner.execute(
@@ -1263,7 +1284,14 @@ def test_expiry_role_reads_no_text(
         " JOIN pg_class c ON c.oid = p.polrelid"
         " WHERE 'forge_expiry'::regrole = ANY (p.polroles) ORDER BY 1"
     ).fetchall()
-    assert policies == [("person_spending", 1), ("spending_reservations", 1), ("workflow_runs", 1)]
+    assert policies == [
+        ("conversations", 1),
+        ("conversations", 1),
+        ("memberships", 1),
+        ("person_spending", 1),
+        ("spending_reservations", 1),
+        ("workflow_runs", 1),
+    ]
 
     # Under its identity: every text is out of reach, and so is everything it has no use for.
     for statement in (
@@ -1281,7 +1309,7 @@ def test_expiry_role_reads_no_text(
         "SELECT id FROM workflows",
         "SELECT workflow_id FROM workflow_knowledge_bases",
         "SELECT user_id FROM workflow_shares",
-        "SELECT user_id FROM memberships",
+        "SELECT role FROM memberships",
         "SELECT id FROM documents",
         "SELECT used_micros FROM platform_spending",
         "UPDATE spending_reservations SET amount_micros = 0",

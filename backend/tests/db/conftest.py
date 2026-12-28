@@ -278,6 +278,7 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "user_id": user,
             "agent_name": "research",
             "created_at": NOW,
+            "last_message_at": NOW,
             "model_id": DEFAULT_MODEL_ID,
         },
         "audit_events": {

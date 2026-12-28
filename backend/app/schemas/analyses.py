@@ -44,6 +44,7 @@ AnalysisStep = Literal["understand", "search", "select", "read", "write", "verif
 AnalysisErrorCode = Literal[
     "model_unavailable",
     "agent_error",
+    "conversation_deleted",
     "analysis_access_lost",
     "analysis_model_not_allowed",
     "analysis_stopped",

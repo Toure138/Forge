@@ -46,3 +46,10 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
 - Le traçage LangSmith s'active par `.env` (`LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`), sans modification de code. Il ferait sortir les passages des documents et les besoins décrits (spec 021) : ne pas l'activer avec des données réelles.
 
 - **Serveurs MCP externes** (spec 024) : appliquer [outils-externes.md](outils-externes.md) ; réseau dans `app/tool_servers/` seulement, aucun appel dans une transaction, confirmation personnelle consommée avant un outil d’action, aucune donnée d’appel dans les journaux. Les outils restent dans l’assistant principal.
+
+## Historique personnel (014)
+
+Les schémas de l'historique ferment les champs ; une réponse hidden, stopped ou none ne porte
+aucun contenu. Les fondations n'ajoutent aucune route. La phase de lecture ajoutera ClosedModel,
+qui refusera tout appel au fournisseur ; la phase d'exécution transformera ConversationGone en
+erreur fermée conversation_deleted. Ne jamais journaliser de contenu en cas de suppression.

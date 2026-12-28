@@ -46,3 +46,9 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 
 - **Recherche directe** (`SearchPanel`) : conserve l'ordre de pertinence renvoyé par le serveur. Le score s'affiche sous « Proximité de sens ». La liste de résultats indique que le classement tient compte du sens et des mots exacts.
 - **Journal** (`auditFormat.ts`) : affiche les trois compteurs de passages trouvés par le sens seul, par les mots exacts seuls et par les deux pour `knowledge_base.search` et `agent.run` quand ces champs sont présents.
+
+## Historique personnel (014)
+
+Le contrat de relecture distingue les réponses montrées, masquées, arrêtées et absentes. Une
+réponse masquée ne porte aucun texte ni citation. La relecture à venir affichera les échanges
+par pages et vérifiera leurs droits actuels ; la recherche en corps JSON porte sur le titre seul.

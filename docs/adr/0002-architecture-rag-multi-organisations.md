@@ -565,3 +565,7 @@ Intégrés à `docs/constitution.md` le 2026-11-24 :
 | **Exfiltration** | Faire sortir des données vers l'extérieur sans autorisation. |
 | **Défense en profondeur** | Plusieurs barrières de sécurité indépendantes : si l'une cède, les autres tiennent. |
 | **Checkpoint (LangGraph)** | Sauvegarde de l'état d'une conversation ou d'un graphe, qui permet de la reprendre. |
+
+**Amendement de D15 (ADR-0021, spec 014).** La mémoire d'une conversation appartient exclusivement
+à son auteur. Elle devient supprimable, expire et disparaît au départ de la personne ; le
+checkpointer est rattaché à la conversation par une clé composite en cascade.

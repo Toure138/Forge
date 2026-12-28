@@ -722,3 +722,16 @@ def test_mcp_allowed_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
         assert invalid not in str(error.value)
     monkeypatch.setenv("MCP_ALLOWED_HOSTS", "[]")
     assert not Settings(_env_file=None).tool_servers_available()
+
+
+def test_conversation_retention_days(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CONVERSATION_RETENTION_DAYS", raising=False)
+    assert Settings(_env_file=None).conversation_retention_days == 365
+    for value in (29, 731):
+        monkeypatch.setenv("CONVERSATION_RETENTION_DAYS", str(value))
+        with pytest.raises(ValidationError) as error:
+            Settings(_env_file=None)
+        assert f"input_value={value}" not in str(error.value)
+    for value in (30, 730):
+        monkeypatch.setenv("CONVERSATION_RETENTION_DAYS", str(value))
+        assert Settings(_env_file=None).conversation_retention_days == value

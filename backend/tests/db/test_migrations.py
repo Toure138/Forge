@@ -1071,14 +1071,19 @@ def test_checkpoint_schema_matches_library_migrations(
         for table in CHECKPOINT_TABLES:
             theirs = table_columns(pg_owner, "checkpoint_probe", table)
             mine = table_columns(pg_owner, "public", table)
-            generated = {column: mine.pop(column) for column in ("organization_id", "user_id")}
+            generated = {
+                column: mine.pop(column)
+                for column in ("organization_id", "user_id", "conversation_id")
+            }
             assert mine == theirs, table
             assert generated == dict.fromkeys(
-                ("organization_id", "user_id"), ("uuid", "NO", None, "ALWAYS")
+                ("organization_id", "user_id", "conversation_id"), ("uuid", "NO", None, "ALWAYS")
             )
-            assert table_indexes(pg_owner, "public", table) == table_indexes(
-                pg_owner, "checkpoint_probe", table
-            ), table
+            assert {
+                index
+                for index in table_indexes(pg_owner, "public", table)
+                if f"ix_{table}_conversation" not in index
+            } == table_indexes(pg_owner, "checkpoint_probe", table), table
     pg_owner.rollback()
     assert "checkpoint_migrations" not in public_tables(pg_owner)
 
@@ -1097,7 +1102,7 @@ MALFORMED_KEYS = {
 
 @pytest.mark.parametrize("table", CHECKPOINT_TABLES)
 def test_checkpoint_key_must_be_org_user_conversation(
-    clean_db: None, pg_app: psycopg.Connection, table: str
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection, table: str
 ) -> None:
     """P17, FR-64: the organization and the user of a checkpoint row are derived from its key;
     a key that is not `org/user/conversation` (three canonical UUIDs) is refused, and neither
@@ -1117,12 +1122,20 @@ def test_checkpoint_key_must_be_org_user_conversation(
             insert(pg_app, table, org_row(table, ACME, ALICE) | {column: ACME})
         pg_app.rollback()
 
-    set_context(pg_app, org=ACME, user=ALICE)
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    conversation = pg_app.execute("SELECT id FROM conversations").fetchone()[0]
     insert(
-        pg_app, table, org_row(table, ACME, ALICE, thread_id=thread_key(ACME, ALICE, CONVERSATION))
+        pg_app,
+        table,
+        org_row(
+            table,
+            two_orgs.acme,
+            two_orgs.alice,
+            thread_id=thread_key(two_orgs.acme, two_orgs.alice, conversation),
+        ),
     )
     query = sql.SQL("SELECT organization_id, user_id FROM {}").format(sql.Identifier(table))
-    assert pg_app.execute(query).fetchall() == [(ACME, ALICE)]
+    assert set(pg_app.execute(query).fetchall()) == {(two_orgs.acme, two_orgs.alice)}
     pg_app.rollback()
 
 
@@ -3369,5 +3382,88 @@ def test_0020_downgrade_and_upgrade(migrated_db, pg_owner):
         alembic_command.upgrade(migrated_db, "0020")
         assert added <= public_tables(pg_owner)
     finally:
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+
+
+def test_0021_legacy_dates_and_downgrade(migrated_db, pg_owner, pg_app, two_orgs):
+    old = datetime(2026, 1, 1, tzinfo=UTC)
+    latest = old + timedelta(days=1)
+    pg_owner.rollback()
+    pg_app.rollback()
+    alembic_command.downgrade(migrated_db, "0020")
+    try:
+        assert "last_message_at" not in table_columns(pg_owner, "public", "conversations")
+        pg_owner.rollback()
+        ids = {}
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        for agent in ("rag", "configured", "assistant", "analyst", "empty"):
+            row = org_row(
+                "conversations",
+                two_orgs.acme,
+                two_orgs.alice,
+                agent_name=agent if agent != "empty" else "rag",
+                created_at=old,
+            )
+            del row["last_message_at"]
+            insert(pg_app, "conversations", row)
+            ids[agent] = row["id"]
+        for agent in ("rag", "configured"):
+            for seq, when in enumerate((old, latest)):
+                insert(
+                    pg_app,
+                    "conversation_messages",
+                    org_row(
+                        "conversation_messages",
+                        two_orgs.acme,
+                        two_orgs.alice,
+                        conversation_id=ids[agent],
+                        seq=seq,
+                        role="user",
+                        outcome=None,
+                        citations=Jsonb([]),
+                        created_at=when,
+                    ),
+                )
+        insert(
+            pg_app,
+            "analyses",
+            org_row(
+                "analyses",
+                two_orgs.acme,
+                two_orgs.alice,
+                conversation_id=ids["analyst"],
+                created_at=latest,
+            ),
+        )
+        orphan = org_row("checkpoints", two_orgs.acme, two_orgs.alice)
+        insert(pg_app, "checkpoints", orphan)
+        pg_app.commit()
+
+        start = pg_owner.execute("SELECT clock_timestamp()").fetchone()[0]
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "0021")
+        end = pg_owner.execute("SELECT clock_timestamp()").fetchone()[0]
+        assert pg_owner.execute(
+            "SELECT bool_and(relforcerowsecurity) FROM pg_class WHERE relname = ANY(%s)",
+            (["conversations", "conversation_messages", "analyses", *CHECKPOINT_TABLES],),
+        ).fetchone() == (True,)
+        pg_owner.rollback()
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        rows = dict(pg_app.execute("SELECT id, last_message_at FROM conversations").fetchall())
+        for agent in ("rag", "configured", "analyst"):
+            assert rows[ids[agent]] == latest
+        for agent in ("assistant", "empty"):
+            assert start <= rows[ids[agent]] <= end
+        assert pg_app.execute(
+            "SELECT count(*) FROM checkpoints WHERE thread_id = %s", (orphan["thread_id"],)
+        ).fetchone() == (0,)
+        pg_app.rollback()
+        alembic_command.downgrade(migrated_db, "0020")
+        assert "conversation_id" not in table_columns(pg_owner, "public", "checkpoints")
+        assert "title" not in table_columns(pg_owner, "public", "conversations")
+        pg_owner.rollback()
+    finally:
+        pg_app.rollback()
         pg_owner.rollback()
         alembic_command.upgrade(migrated_db, "head")

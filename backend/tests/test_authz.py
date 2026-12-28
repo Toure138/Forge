@@ -51,6 +51,7 @@ ORG_PERMISSIONS = {
     "mail:connect",
     "mail:manage",
     "tool_servers:manage",
+    "conversations:manage_own",
 }
 USER_PERMISSIONS = {
     "session:read",
@@ -90,12 +91,14 @@ EXPECTED_ROLE_PERMISSIONS = {
     "guest": {
         "organization:read",
         "organization:leave",
+        "conversations:manage_own",
         "configured_agents:use",
         "spending:read_own",
     },
     "member": {
         "organization:read",
         "organization:leave",
+        "conversations:manage_own",
         "agents:use",
         "knowledge_bases:use",
         "drive:connect",
@@ -109,6 +112,7 @@ EXPECTED_ROLE_PERMISSIONS = {
     "admin": {
         "organization:read",
         "organization:leave",
+        "conversations:manage_own",
         "agents:use",
         "members:read",
         "members:manage",
@@ -557,3 +561,8 @@ def test_changing_role_definition_changes_behavior(
     assert response.status_code == 200
     assert response.json()["name"] == "Acme SA"
     assert "organization:rename" in response.json()["permissions"]
+
+
+@pytest.mark.parametrize("role", list(Role))
+def test_personal_conversation_permission(role: Role) -> None:
+    assert "conversations:manage_own" in authz.permissions_for(role)

@@ -785,3 +785,7 @@ it('messages MCP sans détail du serveur', () => {
   expect(messageFor('tool_changed')).toBe('Cet outil a changé. Consultez sa nouvelle version.')
   expect(messageFor('confirmation_expired')).toBe('La demande de confirmation a expiré. Rien n’est parti.')
 })
+
+it('explains a deleted conversation', () => {
+  expect(messageFor('conversation_deleted')).toBe('Cette conversation a été supprimée.')
+})

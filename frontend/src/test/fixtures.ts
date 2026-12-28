@@ -53,6 +53,7 @@ export const INVITATION: Invitation = {
 
 // Spec 009 (FR-15): a Guest only uses the agents shared with them.
 export const GUEST_PERMISSIONS: Permission[] = [
+  'conversations:manage_own',
   'configured_agents:use',
   'organization:leave',
   'organization:read',

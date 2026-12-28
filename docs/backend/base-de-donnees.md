@@ -37,3 +37,12 @@ uv run alembic downgrade -1
 ..\scripts\dev.ps1 -DbOnly                  # base + rôles + migrations seulement
 ```
 Les tests migrent eux-mêmes la base `forge_test` (fixture `migrated_db`). Les tables du checkpointer (0005) recopient `AsyncPostgresSaver.MIGRATIONS` : `setup()` n'est jamais appelé, et `tests/db/test_migrations.py::test_checkpoint_schema_matches_library_migrations` échoue si une mise à jour de `langgraph-checkpoint-postgres` ajoute une migration.
+
+## Historique personnel (014)
+
+Migration 0021 : titre, clé et date du dernier message dans conversations ; seuls ces trois
+champs sont modifiables par forge_app, qui peut supprimer ses propres conversations. Les réponses
+ont discarded, seul champ de conversation_messages modifiable. Les clés des checkpoints génèrent
+conversation_id et référencent (organization_id, user_id, id) avec ON DELETE CASCADE.
+forge_expiry reçoit SELECT restreint aux identifiants, date et adhésion, DELETE sur conversations ;
+les fonctions à droits définis ne rendent que le nombre supprimé. Aucun titre ni mémoire lisible.
