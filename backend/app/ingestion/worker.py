@@ -89,7 +89,14 @@ from app.db.engine import create_engine
 from app.drive.client import DriveError, is_refusal
 from app.drive.log import log_event as log_drive_event
 from app.drive.transport import GoogleOnlyTransport
-from app.ingestion import drive_fetch, jobs, local_models, search_backfill, workflow_expiry
+from app.ingestion import (
+    conversation_expiry,
+    drive_fetch,
+    jobs,
+    local_models,
+    search_backfill,
+    workflow_expiry,
+)
 from app.ingestion.chunker import ChunkDraft, chunk
 from app.ingestion.drive_schedule import retry_delay
 from app.ingestion.drive_sync import ContentAccess, DriveSync, purge_due
@@ -144,6 +151,8 @@ IngestionEvent = Literal[
     # Spec 018: a run of a workflow whose approval was overdue, and a pass that failed.
     "workflow_run_expired",
     "workflow_expiry_error",
+    "conversation_expired",
+    "conversation_expiry_error",
 ]
 
 LEASE_RENEW_SECONDS: Final = 30
@@ -174,6 +183,8 @@ def log_event(
     remaining: int | None = None,
     context_omitted: int | None = None,
     connections: int | None = None,
+    conversations: int | None = None,
+    retention_days: int | None = None,
     error_class: str | None = None,
     stack: Sequence[str] | None = None,
 ) -> None:
@@ -192,6 +203,8 @@ def log_event(
         ("remaining", remaining),
         ("context_omitted", context_omitted),
         ("connections", connections),
+        ("conversations", conversations),
+        ("retention_days", retention_days),
         ("error_class", error_class),
         ("stack", ",".join(stack) if stack else None),
     )
@@ -320,11 +333,43 @@ class Worker:
         """Process jobs until `stop()` is true, and end the overdue runs of workflows beside."""
         stopping = asyncio.Event()
         beside = asyncio.create_task(self._expire_workflow_runs(stopping))
+        history = asyncio.create_task(self._expire_conversations(stopping))
         try:
             await self._process_jobs(stop)
         finally:
             stopping.set()
-            await beside
+            await asyncio.gather(beside, history)
+
+    async def _expire_conversations(self, stopping: asyncio.Event) -> None:
+        passed_at: datetime | None = None
+        while not stopping.is_set():
+            now = self.clock.now()
+            if passed_at is None or now - passed_at >= conversation_expiry.EXPIRY_EVERY:
+                passed_at = now
+                try:
+                    while not stopping.is_set():
+                        deleted = await conversation_expiry.expire_batch(
+                            self.engine,
+                            now=now,
+                            retention_days=self.settings.conversation_retention_days,
+                        )
+                        if deleted:
+                            log_event(
+                                "conversation_expired",
+                                conversations=deleted,
+                                retention_days=self.settings.conversation_retention_days,
+                            )
+                        if deleted < conversation_expiry.BATCH_SIZE:
+                            break
+                except Exception as exc:
+                    log_event(
+                        "conversation_expiry_error",
+                        level=logging.ERROR,
+                        error_class=type(exc).__name__,
+                        stack=stack_frames(exc),
+                    )
+            with suppress(TimeoutError):
+                await asyncio.wait_for(stopping.wait(), self.poll_seconds)
 
     async def _expire_workflow_runs(self, stopping: asyncio.Event) -> None:
         """One pass at the start, then every `EXPIRY_EVERY` (injected clock), until `stopping`."""

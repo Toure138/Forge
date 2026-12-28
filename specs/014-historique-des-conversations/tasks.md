@@ -97,7 +97,7 @@
   - **Fichiers** — `app/services/conversations.py` (`ConversationGone`), `app/api/routes/agents.py` (`stream`, `invoke`, `_rag_events`), `app/api/analysis_runs.py`, `app/services/analyses.py` (`keep_running`, `finish`, `close`), `app/services/tool_confirmations.py` (création), `app/services/model_gateway.py` (`reason`).
   - **Garde** — clé étrangère du checkpointer retirée.
   - **FR-18, FR-20, FR-21. AC-15.**
-- [ ] **T016** `backend` [P] — L'expiration par le worker.
+- [x] **T016** `backend` [P] — L'expiration par le worker.
   - **Tests** — (S) `tests/ingestion/test_conversation_expiry.py` (366 jours : cachée avant le passage, puis supprimée comme en AC-14 ; 364 : gardée ; ancienne sans date : comptée depuis la mise en service ; message au jour 300 : échéance repoussée ; deux organisations ; journal technique : le nombre et la durée seulement ; aucune entrée d'audit ; échec : classe seule, passage suivant).
   - **Fichiers** — `app/ingestion/conversation_expiry.py`, `app/ingestion/worker.py`.
   - **FR-22, FR-23, FR-24, FR-29. AC-16.**
@@ -180,3 +180,4 @@
 - T013 : r?ponses interrompues marqu?es comme ?cart?es en base c?t? serveur ou client, puis exclues de la m?moire et des citations ; 13 tests cibl?s verts.
 - T014 : reprise RAG et Analyste avec v?rification actuelle des sources, limites Drive partag?es, titre ? la premi?re question et date du dernier message accept?e ; 99 tests de r?gression et 2 tests de reprise verts, ruff et mypy verts.
 - T017 : d?part volontaire et retrait administratif raccord?s ? la suppression SQL dans la transaction du d?part ; r?adh?sion sans historique v?rifi?e dans deux tests, tests des membres cibl?s et mypy verts.
+- T016 : suppression quotidienne par lots de 500 via le r?le worker et la fonction SQL de la migration 0021 ; journal technique born? au nombre et ? la dur?e, reprise au prochain passage en cas d?erreur. Le test 366/364 jours et le test cibl? de la boucle du worker sont verts ; mypy et ruff verts.
