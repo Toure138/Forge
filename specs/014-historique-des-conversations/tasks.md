@@ -134,7 +134,7 @@
   - **Tests** — `ConversationActions.test.tsx` : renommer (100 caractères, vide refusé, messages de `messageFor`) ; supprimer avec la phrase de FR-18 ; « Tout supprimer » avec le nombre ; « Annuler » par défaut ; fin annoncée (`role="status"`) et focus rendu à la liste ; clavier seul, 360 px.
   - **Fichiers** — `features/history/ConversationActions.tsx`, `HistoryPanel.tsx`, `useHistory.ts`.
   - **FR-5, FR-18, FR-19, FR-31. AC-3, AC-14, AC-20.**
-- [ ] **T023** `frontend` [P] — Rouvrir dans la Discussion.
+- [x] **T023** `frontend` [P] — Rouvrir dans la Discussion.
   - **Tests** — `PastExchanges.test.tsx` (questions et réponses dans l'ordre ; sources et graphique d'une réponse montrée ; réponse masquée : texte de FR-10, annoncé ; « Réponse arrêtée » ; « Aucun résultat » ; « Messages plus anciens » garde la position et le focus) ; `useConversationHistory.test.tsx` (ouverture, pages, conversation inexistante).
   - **Fichiers** — `features/chat/PastExchanges.tsx`, `useConversationHistory.ts`, `ConversationLayout.tsx`.
   - **FR-6 à FR-10, FR-12, FR-13, FR-31. AC-4, AC-6, AC-9, AC-20.**
@@ -191,3 +191,5 @@
 - T021 : ?cran Historique branch? sur POST /conversations/list, menu pour les quatre r?les, recherche dans le corps, pagination, titre affich? comme texte, date et dur?e de conservation ; 37 tests frontend cibl?s, typecheck et lint verts. La r?ouverture appartient ? T023.
 
 - T022 : renommage et suppressions individuelles ou globales avec confirmation, nombre et message de retour ; libellé FR-18 exact, focus rendu à la liste, erreurs API traduites ; 40 tests frontend ciblés, typecheck et lint verts.
+
+- T023 : historique rouvert dans Discussion, 20 échanges et pages antérieures, réponses masquées ou arrêtées, sources et graphiques relus, position et focus gardés ; 44 tests frontend ciblés, typecheck et lint verts. La poursuite appartient à T024.

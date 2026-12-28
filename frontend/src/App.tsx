@@ -362,6 +362,7 @@ function OrganizationShell({
   const [pending, setPending] = useState<{ tab: TabId; reason: LeaveReason } | null>(null)
   /** « Discuter » (spec 009): the agent that the chat opens with. */
   const [chatAgent, setChatAgent] = useState<string | null>(null)
+  const [openedHistory, setOpenedHistory] = useState<string | null>(null)
   const guard = useLeaveGuardScope()
   // The run is over, or waits: leaving stops nothing any more.
   if (pending?.reason === 'run' && guard.reason !== 'run') setPending(null)
@@ -381,6 +382,7 @@ function OrganizationShell({
   const show = (id: TabId, agentId: string | null = null) => {
     setPending(null)
     setChatAgent(agentId)
+    setOpenedHistory(null)
     if (id === 'drive') void drive.reload() // may have changed since: refused by Google (FR-8)
     else onDriveResultSeen()
     setSelected(id)
@@ -521,9 +523,11 @@ function OrganizationShell({
                 orgId={organization.id}
                 permissions={organization.permissions}
                 initialAgent={chatAgent}
+                initialConversationId={openedHistory}
+                onNewConversation={() => setOpenedHistory(null)}
               />
             )}
-            {current === 'history' && <HistoryPanel orgId={organization.id} />}
+            {current === 'history' && <HistoryPanel orgId={organization.id} onOpen={(id) => { show('chat'); setOpenedHistory(id) }} />}
             {current === 'agents' && (
               <AgentsPanel
                 organization={organization}

@@ -14,6 +14,7 @@ import { BasesAndModel } from './BasesAndModel'
 import { ChatFrame, NoSharedAgent, Notice } from './ChatFrame'
 import { ConfiguredConversation } from './ConfiguredConversation'
 import { ConversationLayout } from './ConversationLayout'
+import { HistoryConversation } from './HistoryConversation'
 import { ToolServerPicker } from './ToolServerPicker'
 import { useToolServerChoices } from './useToolServerChoices'
 import { ModelPicker } from './ModelPicker'
@@ -28,6 +29,8 @@ interface Props {
   permissions: readonly Permission[]
   /** The agent to open with (« Discuter »), if it is in the list; by default, the usual one. */
   initialAgent?: string | null
+  initialConversationId?: string | null
+  onNewConversation?: () => void
 }
 
 /**
@@ -40,6 +43,10 @@ interface Props {
  */
 export function ChatPanel(props: Props) {
   const { permissions } = props
+  if (props.initialConversationId) return <HistoryConversation
+    orgId={props.orgId} conversationId={props.initialConversationId}
+    canDownload={permissions.includes('knowledge_bases:use')}
+    onNew={props.onNewConversation ?? (() => {})} />
   if (!permissions.includes('agents:use') && !permissions.includes('configured_agents:use')) {
     return (
       <ChatFrame title="Chat">

@@ -64,3 +64,12 @@ it('sends search terms in the list request body and offers a retry', async () =>
   await user.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Réessayer' }))
   expect(await screen.findByText(/Agent non accessible/)).toBeInTheDocument()
 })
+
+it('opens a listed conversation', async () => {
+  const user = userEvent.setup()
+  const onOpen = vi.fn()
+  render(<HistoryPanel orgId="org-acme" onOpen={onOpen} />)
+  await screen.findByText(/Agent non accessible/)
+  await user.click(screen.getByRole('button', { name: 'Ouvrir' }))
+  expect(onOpen).toHaveBeenCalledWith('one')
+})

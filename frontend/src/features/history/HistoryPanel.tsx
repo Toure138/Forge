@@ -8,7 +8,7 @@ const names: Record<HistoryEntry['agent']['kind'], string> = {
   assistant: 'Assistant', rag: 'Recherche', analyst: 'Analyste', configured: 'Agent',
 }
 
-export function HistoryPanel({ orgId }: { orgId: string }) {
+export function HistoryPanel({ orgId, onOpen }: { orgId: string; onOpen?: (id: string) => void }) {
   const history = useHistory(orgId)
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
@@ -50,6 +50,7 @@ export function HistoryPanel({ orgId }: { orgId: string }) {
               {' - '}
               <time dateTime={entry.last_message_at}>{new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' }).format(new Date(entry.last_message_at))}</time>
             </p>
+            {onOpen && <button type="button" className="min-h-11 underline" onClick={() => onOpen(entry.id)}>Ouvrir</button>}
             <ConversationActions orgId={orgId} entry={entry} onDone={onDone} />
           </li>)}</ul>}
         {history.page && history.page.deletable_count > 0 && <ConversationActions orgId={orgId} count={history.page.deletable_count} onDone={onDone} />}

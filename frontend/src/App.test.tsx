@@ -569,6 +569,33 @@ describe('App', () => {
     expect(callsTo(spy, 'GET /api/agents')).toHaveLength(1)
   })
 
+  it('opens a past conversation from History in Chat', async () => {
+    backend([ACME], {
+      'POST /api/conversations/list': json({
+        entries: [{ id: 'conv', title: 'Une discussion', agent: { kind: 'assistant', name: null },
+          last_message_at: '2026-12-01T10:00:00Z' }],
+        next: null, retention_days: 365, deletable_count: 1,
+      }),
+      'GET /api/conversations/conv': json({
+        id: 'conv', title: 'Une discussion', agent: { kind: 'assistant', name: null },
+        last_message_at: '2026-12-01T10:00:00Z', model: OPUS_MODEL,
+        knowledge_bases: null, continuation: { possible: true, reason: null },
+        exchanges: [{ position: 1, question: 'Une question pass\u00e9e', answer: { status: 'stopped' } }],
+        has_older: false,
+      }),
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+    await user.click(screen.getByRole('tab', { name: 'Historique' }))
+    await screen.findByText('Une discussion')
+    await user.click(screen.getByRole('button', { name: 'Ouvrir' }))
+    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByText('Une question pass\u00e9e')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Nouvelle conversation' }))
+    expect(await screen.findByRole('combobox', { name: 'Agent' })).toBeInTheDocument()
+  })
+
   it('tabs are keyboard reachable', async () => {
     backend([ACME])
     render(<App />)
