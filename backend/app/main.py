@@ -1,5 +1,5 @@
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from functools import partial
 
@@ -26,6 +26,7 @@ from app.api.routes import (
     organizations,
     search,
     spending,
+    tool_servers,
     workflow_proposals,
     workflow_runs,
     workflows,
@@ -57,7 +58,9 @@ from app.services.drive_export_connections import DriveExportConnections
 from app.services.mail_connections import MailConnections
 from app.services.rerank import Reranker
 from app.services.storage import OriginalStore
+from app.services.tool_servers import ToolServers
 from app.tool_servers.limits import ToolLimits
+from app.tool_servers.network import Resolver, resolve_host
 from app.tool_servers.secrets import SecretCipher
 
 GOOGLE_TIMEOUT = httpx.Timeout(10.0)
@@ -97,6 +100,9 @@ def create_app(
     store: OriginalStore | None = None,
     embedder: Embedder | None = None,
     reranker: Reranker | None = None,
+    mcp_resolver: Resolver = resolve_host,
+    mcp_transport_factory: Callable[[], httpx.AsyncBaseTransport] | None = None,
+    mcp_limits: ToolLimits | None = None,
 ) -> FastAPI:
     """App factory. Tests pass fake `models` (a factory `ModelEntry -> BaseChatModel`), a test
     `catalog`, test `settings`, a fake `clock`, an `http_transport` that simulates Google, a
@@ -152,6 +158,15 @@ def create_app(
             app.state.gmail = GmailClient(drive_http)
             app.state.google_export = GoogleExport(drive_http)
             app.state.identity_provider = GoogleOIDCProvider(settings, google_http, app.state.clock)
+            app.state.tool_servers = ToolServers(
+                app.state.engine,
+                settings,
+                app.state.clock,
+                cipher=app.state.tool_secret_cipher,
+                limits=app.state.tool_limits,
+                resolver=mcp_resolver,
+                transport_factory=mcp_transport_factory,
+            )
             app.state.registry = AgentRegistry(model_factory)
             yield
         finally:
@@ -167,7 +182,7 @@ def create_app(
         openapi_url="/openapi.json" if docs else None,
     )
     app.state.settings = settings
-    app.state.tool_limits = ToolLimits()
+    app.state.tool_limits = mcp_limits if mcp_limits is not None else ToolLimits()
     app.state.tool_secret_cipher = SecretCipher.from_settings(settings)
     app.state.catalog = catalog
     app.state.clock = clock or SystemClock()
@@ -192,6 +207,7 @@ def create_app(
     app.include_router(invitations.router, prefix="/api")
     app.include_router(audit.router, prefix="/api")
     app.include_router(spending.router, prefix="/api")
+    app.include_router(tool_servers.router, prefix="/api")
     app.include_router(model_rules.router, prefix="/api")
     app.include_router(agents.router, prefix="/api")
     app.include_router(analyses.router, prefix="/api")

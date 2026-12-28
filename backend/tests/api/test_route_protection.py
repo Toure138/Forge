@@ -932,3 +932,29 @@ def test_no_route_mutates_audit() -> None:
         ("list_audit_events", frozenset({"GET"}))
     }
     assert audit_table_writers(APP_DIR) == []
+
+
+def test_tool_server_admin_routes_declare_expected_permissions() -> None:
+    expected = {
+        ("GET", "/api/tool-servers/manage"),
+        ("GET", "/api/tool-servers"),
+        ("POST", "/api/tool-servers"),
+        ("PATCH", "/api/tool-servers/{server_id}"),
+        ("DELETE", "/api/tool-servers/{server_id}"),
+        ("PUT", "/api/tool-servers/{server_id}/secret"),
+        ("DELETE", "/api/tool-servers/{server_id}/secret"),
+        ("POST", "/api/tool-servers/{server_id}/refresh"),
+        ("PUT", "/api/tool-servers/{server_id}/tools/{tool_name}"),
+    }
+    found = set()
+    for route in iter_route_contexts(real_app().routes):
+        if route.path.startswith("/api/tool-servers"):
+            for method in route.methods:
+                found.add((method, route.path))
+                permission = (
+                    "agents:use"
+                    if (method, route.path) == ("GET", "/api/tool-servers")
+                    else "tool_servers:manage"
+                )
+                assert declared_permissions(route.dependant) == {permission}
+    assert found == expected

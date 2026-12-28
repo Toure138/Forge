@@ -259,6 +259,21 @@ ROUTES_ADDED_BY_023: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
+# Spec 024: MCP administration, used by no evaluation.
+ROUTES_ADDED_BY_024: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/tool-servers/manage"),
+        ("GET", "/api/tool-servers"),
+        ("POST", "/api/tool-servers"),
+        ("PATCH", "/api/tool-servers/{server_id}"),
+        ("DELETE", "/api/tool-servers/{server_id}"),
+        ("PUT", "/api/tool-servers/{server_id}/secret"),
+        ("DELETE", "/api/tool-servers/{server_id}/secret"),
+        ("POST", "/api/tool-servers/{server_id}/refresh"),
+        ("PUT", "/api/tool-servers/{server_id}/tools/{tool_name}"),
+    }
+)
+
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
 # not a direct one and is allowed.
@@ -350,6 +365,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_021
         | ROUTES_ADDED_BY_022
         | ROUTES_ADDED_BY_023
+        | ROUTES_ADDED_BY_024
     )
     assert routes == expected_routes, (
         "the routes differ from those of the end of spec 004, 006, 009, 012, 013, 018, 020, 021 "

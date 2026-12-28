@@ -1,0 +1,610 @@
+"""Organization MCP administration (spec 024 P6).
+
+Network reads happen outside transactions. After each, recheck administration rights,
+lock the current row and compare the snapshot before writing. The organization row
+serializes server creation; each server row serializes its catalog and approvals.
+"""
+
+from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import httpx
+from pydantic import SecretStr
+from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy.engine import RowMapping
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.core.authz import (
+    OrgContext,
+    Role,
+    organization_not_found,
+    permission_denied,
+    permissions_for,
+)
+from app.core.clock import Clock
+from app.core.config import Settings
+from app.core.errors import ApiError
+from app.db import tables
+from app.db.context import RequestDb, organization_transaction
+from app.schemas.audit import AuditAction, AuditDetailValue
+from app.schemas.tool_servers import (
+    ToolChoice,
+    ToolServerAdmin,
+    ToolServerChoice,
+    ToolServerChoices,
+    ToolServerInput,
+    ToolServersAdmin,
+    ToolServerUpdate,
+    ToolSetting,
+    ToolVersion,
+    ToolView,
+)
+from app.services import audit
+from app.tool_servers.catalog import CatalogTool, catalog_tools
+from app.tool_servers.client import ToolServerSession
+from app.tool_servers.limits import ToolLimits
+from app.tool_servers.network import Resolver, ToolServerError, check_url, resolve_host
+from app.tool_servers.secrets import SecretCipher, UndecryptableSecret
+
+SERVERS = tables.tool_servers
+TOOLS = tables.tool_server_tools
+
+
+def _org(db: RequestDb) -> UUID:
+    assert db.organization_id is not None
+    return db.organization_id
+
+
+def _not_found() -> ApiError:
+    return ApiError(404, "tool_server_not_found", "Tool server not found.")
+
+
+def _changed() -> ApiError:
+    return ApiError(409, "tool_changed", "The tool server or tool has changed.")
+
+
+def _next_update(row: RowMapping, now: datetime) -> datetime:
+    return max(now, row["updated_at"] + timedelta(microseconds=1))
+
+
+def _version_view(row: RowMapping) -> ToolView:
+    approved = None
+    if row["changed"] and row["approved_fingerprint"] is not None:
+        approved = ToolVersion(
+            description=row["approved_description"],
+            input_schema_text=row["approved_input_schema_text"],
+            fingerprint=row["approved_fingerprint"],
+        )
+    return ToolView.model_validate({**row, "approved": approved})
+
+
+async def _server_row(db: RequestDb, server_id: UUID, *, lock: bool = False) -> RowMapping:
+    query = select(SERVERS).where(SERVERS.c.organization_id == _org(db), SERVERS.c.id == server_id)
+    if lock:
+        query = query.with_for_update()
+    row = (await db.connection.execute(query)).mappings().one_or_none()
+    if row is None:
+        raise _not_found()
+    return row
+
+
+async def _tool_rows(db: RequestDb, server_id: UUID) -> list[RowMapping]:
+    query = (
+        select(TOOLS)
+        .where(TOOLS.c.organization_id == _org(db), TOOLS.c.server_id == server_id)
+        .order_by(TOOLS.c.name)
+    )
+    return list((await db.connection.execute(query)).mappings())
+
+
+async def _record(
+    db: RequestDb,
+    action: AuditAction,
+    server_id: UUID,
+    now: datetime,
+    details: Mapping[str, AuditDetailValue],
+    *,
+    without_author: bool = False,
+) -> None:
+    await audit.record(
+        db,
+        action=action,
+        outcome="success",
+        now=now,
+        target_type="tool_server",
+        target_id=str(server_id),
+        details=details,
+        without_author=without_author,
+    )
+
+
+class ToolServers:
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        settings: Settings,
+        clock: Clock,
+        *,
+        cipher: SecretCipher | None,
+        limits: ToolLimits | None = None,
+        resolver: Resolver = resolve_host,
+        transport_factory: Callable[[], httpx.AsyncBaseTransport] | None = None,
+    ) -> None:
+        self.engine = engine
+        self.settings = settings
+        self.clock = clock
+        self.cipher = cipher
+        self.limits = limits if limits is not None else ToolLimits()
+        self.resolver = resolver
+        self.transport_factory = transport_factory
+
+    @property
+    def available(self) -> bool:
+        return self.settings.tool_servers_available() and self.cipher is not None
+
+    def _require_available(self) -> SecretCipher:
+        if not self.available or self.cipher is None:
+            raise ApiError(409, "tool_servers_unavailable", "External tools are not available.")
+        return self.cipher
+
+    async def _require_admin(self, db: RequestDb) -> None:
+        m = tables.memberships
+        query = (
+            select(m.c.role)
+            .where(m.c.organization_id == _org(db), m.c.user_id == db.user_id)
+            .with_for_update(read=True)
+        )
+        role = (await db.connection.execute(query)).scalar_one_or_none()
+        if role is None:
+            raise organization_not_found()
+        if "tool_servers:manage" not in permissions_for(Role(role)):
+            await db.record_denial(
+                permission_denied(),
+                action="permission.denied",
+                now=self.clock.now(),
+                target_type="organization",
+                target_id=str(_org(db)),
+                details={"permission": "tool_servers:manage"},
+            )
+
+    async def _count_servers(self, db: RequestDb, *, lock: bool = False) -> None:
+        if lock:
+            await db.connection.execute(
+                select(tables.organizations.c.id)
+                .where(tables.organizations.c.id == _org(db))
+                .with_for_update(key_share=True)
+            )
+        count = (
+            await db.connection.execute(
+                select(func.count())
+                .select_from(SERVERS)
+                .where(SERVERS.c.organization_id == _org(db))
+            )
+        ).scalar_one()
+        if count >= self.limits.max_servers:
+            raise ApiError(409, "tool_server_limit_reached", "Too many tool servers.")
+
+    async def _read_catalog(self, url: str, secret: SecretStr | None) -> list[CatalogTool]:
+        try:
+            async with ToolServerSession(
+                url,
+                self.settings.mcp_allowed_hosts,
+                secret=secret,
+                resolver=self.resolver,
+                limits=self.limits,
+                inner=self.transport_factory() if self.transport_factory else None,
+            ) as session:
+                return catalog_tools(await session.list_tools(), self.limits)
+        except ToolServerError as error:
+            if error.kind == "incompatible":
+                raise ApiError(
+                    502, "tool_server_incompatible", "Incompatible tool server."
+                ) from None
+            if error.kind == "unauthorized":
+                raise ApiError(
+                    502, "tool_server_unauthorized", "Tool server authorization refused."
+                ) from None
+            raise ApiError(
+                502, "tool_server_unreachable", "Could not reach the tool server."
+            ) from None
+
+    def _secret(self, row: RowMapping) -> SecretStr | None:
+        if row["secret_ciphertext"] is None:
+            return None
+        try:
+            return self._require_available().decrypt(
+                row["organization_id"], row["id"], row["secret_ciphertext"]
+            )
+        except UndecryptableSecret:
+            raise ApiError(
+                502, "tool_server_unauthorized", "Tool server authorization refused."
+            ) from None
+
+    async def _view(self, db: RequestDb, row: RowMapping) -> ToolServerAdmin:
+        return ToolServerAdmin(
+            id=row["id"],
+            name=row["name"],
+            url=row["url"],
+            host=row["host"],
+            level=row["level"],
+            secret_set=row["secret_ciphertext"] is not None,
+            host_allowed=row["host"] in self.settings.mcp_allowed_hosts,
+            tools=[_version_view(tool) for tool in await _tool_rows(db, row["id"])],
+        )
+
+    async def list_admin(self, db: RequestDb) -> ToolServersAdmin:
+        rows = (
+            await db.connection.execute(
+                select(SERVERS)
+                .where(SERVERS.c.organization_id == _org(db))
+                .order_by(SERVERS.c.name, SERVERS.c.id)
+            )
+        ).mappings()
+        return ToolServersAdmin(
+            available=self.available,
+            allowed_hosts=self.settings.mcp_allowed_hosts,
+            max_servers=self.limits.max_servers,
+            servers=[await self._view(db, row) for row in rows],
+        )
+
+    async def is_confidential(self, db: RequestDb, server_id: UUID) -> bool:
+        row = await _server_row(db, server_id)
+        return row["level"] == "confidential"
+
+    async def list_choices(self, db: RequestDb) -> ToolServerChoices:
+        if not self.available:
+            return ToolServerChoices(available=False, servers=[])
+        rows = (
+            await db.connection.execute(
+                select(SERVERS)
+                .where(
+                    SERVERS.c.organization_id == _org(db),
+                    SERVERS.c.host.in_(self.settings.mcp_allowed_hosts),
+                )
+                .order_by(SERVERS.c.name, SERVERS.c.id)
+            )
+        ).mappings()
+        choices = []
+        for row in rows:
+            tools = [
+                ToolChoice(name=t["name"], description=t["approved_description"], kind=t["kind"])
+                for t in await _tool_rows(db, row["id"])
+                if t["open"]
+            ]
+            if tools:
+                choices.append(
+                    ToolServerChoice(
+                        id=row["id"],
+                        name=row["name"],
+                        host=row["host"],
+                        level=row["level"],
+                        tools=tools,
+                    )
+                )
+        return ToolServerChoices(available=True, servers=choices)
+
+    async def create(
+        self, db: RequestDb, ctx: OrgContext, payload: ToolServerInput
+    ) -> ToolServerAdmin:
+        cipher = self._require_available()
+        checked = check_url(payload.url, self.settings.mcp_allowed_hosts)
+        url, host = str(checked), checked.raw_host.decode("ascii")
+        await self._count_servers(db)
+        await db.release()
+        catalog = await self._read_catalog(url, payload.secret)
+        async with organization_transaction(
+            self.engine, ctx.principal, ctx.organization_id
+        ) as write_db:
+            await self._require_admin(write_db)
+            await self._count_servers(write_db, lock=True)
+            server_id, now = uuid4(), self.clock.now()
+            encrypted = (
+                cipher.encrypt(_org(write_db), server_id, payload.secret)
+                if payload.secret
+                else None
+            )
+            await write_db.connection.execute(
+                insert(SERVERS).values(
+                    id=server_id,
+                    organization_id=_org(write_db),
+                    name=payload.name,
+                    url=url,
+                    host=host,
+                    level=payload.level,
+                    secret_ciphertext=encrypted,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            await self._merge_catalog(write_db, server_id, catalog, now)
+            await _record(
+                write_db,
+                "tool_server.created",
+                server_id,
+                now,
+                {"name": payload.name, "host": host, "level": payload.level},
+            )
+            return await self._view(write_db, await _server_row(write_db, server_id))
+
+    async def update(
+        self, db: RequestDb, ctx: OrgContext, server_id: UUID, payload: ToolServerUpdate
+    ) -> ToolServerAdmin:
+        row = await _server_row(db, server_id)
+        url, host = row["url"], row["host"]
+        if payload.url is not None:
+            checked = check_url(payload.url, self.settings.mcp_allowed_hosts)
+            url, host = str(checked), checked.raw_host.decode("ascii")
+        if url != row["url"]:
+            self._require_available()
+            await db.release()
+            catalog = await self._read_catalog(url, None)
+            async with organization_transaction(
+                self.engine, ctx.principal, ctx.organization_id
+            ) as write_db:
+                await self._require_admin(write_db)
+                current = await _server_row(write_db, server_id, lock=True)
+                if current["updated_at"] != row["updated_at"]:
+                    raise _changed()
+                return await self._update_row(write_db, current, payload, url, host, catalog)
+        await self._require_admin(db)
+        current = await _server_row(db, server_id, lock=True)
+        if current["updated_at"] != row["updated_at"]:
+            raise _changed()
+        return await self._update_row(db, current, payload, url, host, None)
+
+    async def _update_row(
+        self,
+        db: RequestDb,
+        row: RowMapping,
+        payload: ToolServerUpdate,
+        url: str,
+        host: str,
+        catalog: list[CatalogTool] | None,
+    ) -> ToolServerAdmin:
+        server_id = row["id"]
+        name = payload.name if payload.name is not None else row["name"]
+        level = payload.level if payload.level is not None else row["level"]
+        if (name, level, url) == (row["name"], row["level"], row["url"]):
+            return await self._view(db, row)
+        now = self.clock.now()
+        values = {
+            "name": name,
+            "level": level,
+            "url": url,
+            "host": host,
+            "updated_at": _next_update(row, now),
+        }
+        if catalog is not None:
+            values["secret_ciphertext"] = None
+            await db.connection.execute(
+                delete(TOOLS).where(
+                    TOOLS.c.organization_id == _org(db), TOOLS.c.server_id == server_id
+                )
+            )
+            await self._merge_catalog(db, server_id, catalog, now)
+        await db.connection.execute(
+            update(SERVERS)
+            .where(SERVERS.c.organization_id == _org(db), SERVERS.c.id == server_id)
+            .values(**values)
+        )
+        await _record(
+            db,
+            "tool_server.updated",
+            server_id,
+            now,
+            {
+                "name_before": row["name"],
+                "name_after": name,
+                "host_before": row["host"],
+                "host_after": host,
+                "level_before": row["level"],
+                "level_after": level,
+                "address_changed": catalog is not None,
+            },
+        )
+        return await self._view(db, await _server_row(db, server_id))
+
+    async def delete(self, db: RequestDb, server_id: UUID) -> None:
+        await self._require_admin(db)
+        row = await _server_row(db, server_id, lock=True)
+        await db.connection.execute(
+            delete(SERVERS).where(SERVERS.c.organization_id == _org(db), SERVERS.c.id == server_id)
+        )
+        await _record(
+            db,
+            "tool_server.deleted",
+            server_id,
+            self.clock.now(),
+            {"name": row["name"], "host": row["host"], "level": row["level"]},
+        )
+
+    async def replace_secret(self, db: RequestDb, server_id: UUID, secret: SecretStr) -> None:
+        cipher = self._require_available()
+        await self._set_secret(db, server_id, cipher.encrypt(_org(db), server_id, secret))
+
+    async def clear_secret(self, db: RequestDb, server_id: UUID) -> None:
+        await self._set_secret(db, server_id, None)
+
+    async def _set_secret(self, db: RequestDb, server_id: UUID, ciphertext: bytes | None) -> None:
+        await self._require_admin(db)
+        row = await _server_row(db, server_id, lock=True)
+        if ciphertext is None and row["secret_ciphertext"] is None:
+            return
+        now = self.clock.now()
+        await db.connection.execute(
+            update(SERVERS)
+            .where(SERVERS.c.organization_id == _org(db), SERVERS.c.id == server_id)
+            .values(secret_ciphertext=ciphertext, updated_at=_next_update(row, now))
+        )
+        action: AuditAction = (
+            "tool_server.secret_replaced"
+            if ciphertext is not None
+            else "tool_server.secret_cleared"
+        )
+        await _record(
+            db,
+            action,
+            server_id,
+            now,
+            {"name": row["name"], "host": row["host"], "level": row["level"]},
+        )
+
+    async def refresh(self, db: RequestDb, ctx: OrgContext, server_id: UUID) -> ToolServerAdmin:
+        self._require_available()
+        row = await _server_row(db, server_id)
+        if row["host"] not in self.settings.mcp_allowed_hosts:
+            raise ApiError(409, "tool_server_unavailable", "Tool server is not available.")
+        secret = self._secret(row)
+        await db.release()
+        catalog = await self._read_catalog(row["url"], secret)
+        async with organization_transaction(
+            self.engine, ctx.principal, ctx.organization_id
+        ) as write_db:
+            await self._require_admin(write_db)
+            current = await _server_row(write_db, server_id, lock=True)
+            if current["updated_at"] != row["updated_at"]:
+                raise _changed()
+            now = self.clock.now()
+            await self._merge_catalog(write_db, server_id, catalog, now)
+            await write_db.connection.execute(
+                update(SERVERS)
+                .where(SERVERS.c.organization_id == _org(write_db), SERVERS.c.id == server_id)
+                .values(updated_at=_next_update(current, now))
+            )
+            return await self._view(write_db, await _server_row(write_db, server_id))
+
+    async def _merge_catalog(
+        self, db: RequestDb, server_id: UUID, catalog: list[CatalogTool], now: datetime
+    ) -> None:
+        existing = {row["name"]: row for row in await _tool_rows(db, server_id)}
+        for tool in catalog:
+            previous = existing.pop(tool.name, None)
+            values: dict[str, Any] = {
+                "description": tool.description,
+                "input_schema_text": tool.input_schema_text,
+                "declares_read_only": tool.declares_read_only,
+                "fingerprint": tool.fingerprint,
+                "present": True,
+                "unusable_reason": tool.unusable_reason,
+                "read_at": now,
+            }
+            if previous is None:
+                await db.connection.execute(
+                    insert(TOOLS).values(
+                        organization_id=_org(db),
+                        server_id=server_id,
+                        name=tool.name,
+                        open=False,
+                        kind="action",
+                        changed=False,
+                        **values,
+                    )
+                )
+                continue
+            review_previous = (
+                previous["open"]
+                or previous["changed"]
+                or (not previous["present"] and previous["approved_fingerprint"] is not None)
+            )
+            if review_previous and (
+                tool.fingerprint != previous["approved_fingerprint"]
+                or tool.unusable_reason is not None
+            ):
+                values.update(open=False, changed=True, changed_fingerprint=tool.fingerprint)
+                if previous["changed_fingerprint"] != tool.fingerprint:
+                    await _record(
+                        db,
+                        "tool_server.tool_changed",
+                        server_id,
+                        now,
+                        {"tool": tool.name},
+                        without_author=True,
+                    )
+            await db.connection.execute(
+                update(TOOLS)
+                .where(
+                    TOOLS.c.organization_id == _org(db),
+                    TOOLS.c.server_id == server_id,
+                    TOOLS.c.name == tool.name,
+                )
+                .values(**values)
+            )
+        for name, previous in existing.items():
+            predicate = (
+                TOOLS.c.organization_id == _org(db),
+                TOOLS.c.server_id == server_id,
+                TOOLS.c.name == name,
+            )
+            if previous["approved_fingerprint"] is None:
+                await db.connection.execute(delete(TOOLS).where(*predicate))
+            else:
+                await db.connection.execute(
+                    update(TOOLS).where(*predicate).values(present=False, open=False, read_at=now)
+                )
+
+    async def set_tool(
+        self, db: RequestDb, server_id: UUID, tool_name: str, setting: ToolSetting
+    ) -> ToolServerAdmin:
+        await self._require_admin(db)
+        server = await _server_row(db, server_id, lock=True)
+        rows = await _tool_rows(db, server_id)
+        tool = next((row for row in rows if row["name"] == tool_name), None)
+        if tool is None:
+            raise ApiError(404, "tool_not_found", "Tool not found.")
+        if tool["fingerprint"] != setting.fingerprint:
+            raise _changed()
+        if setting.kind != tool["kind"] and tool["unusable_reason"] is not None:
+            raise ApiError(409, "tool_not_usable", "Tool is not usable.")
+        if setting.open:
+            if not tool["present"] or tool["unusable_reason"] is not None:
+                raise ApiError(409, "tool_not_usable", "Tool is not usable.")
+            if (
+                not tool["open"]
+                and sum(bool(row["open"]) for row in rows) >= self.limits.max_open_tools
+            ):
+                raise ApiError(409, "too_many_open_tools", "Too many open tools.")
+        if (tool["open"], tool["kind"]) == (setting.open, setting.kind):
+            return await self._view(db, server)
+        now = self.clock.now()
+        values: dict[str, Any] = {"open": setting.open, "kind": setting.kind}
+        if setting.open:
+            values.update(
+                approved_description=tool["description"],
+                approved_input_schema_text=tool["input_schema_text"],
+                approved_fingerprint=tool["fingerprint"],
+                changed=False,
+                changed_fingerprint=None,
+            )
+        await db.connection.execute(
+            update(TOOLS)
+            .where(
+                TOOLS.c.organization_id == _org(db),
+                TOOLS.c.server_id == server_id,
+                TOOLS.c.name == tool_name,
+            )
+            .values(**values)
+        )
+        await db.connection.execute(
+            update(SERVERS)
+            .where(SERVERS.c.organization_id == _org(db), SERVERS.c.id == server_id)
+            .values(updated_at=_next_update(server, now))
+        )
+        if tool["open"] != setting.open:
+            await _record(
+                db,
+                "tool_server.tool_opened" if setting.open else "tool_server.tool_closed",
+                server_id,
+                now,
+                {"tool": tool_name},
+            )
+        if tool["kind"] != setting.kind:
+            await _record(
+                db,
+                "tool_server.tool_kind_changed",
+                server_id,
+                now,
+                {"tool": tool_name, "kind_before": tool["kind"], "kind_after": setting.kind},
+            )
+        return await self._view(db, await _server_row(db, server_id))

@@ -60,6 +60,7 @@ SECURITY: Final = (
     "services/test_tool_server_network.py",
     "test_tool_results.py",
     "test_tool_server_secret.py",
+    "api/test_tool_server_admin.py",
     "services/test_drive_access.py",
     "services/test_drive_log.py",
     "services/test_drive_tokens.py",

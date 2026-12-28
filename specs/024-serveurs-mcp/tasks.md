@@ -1,6 +1,6 @@
 # Tâches : spec 024 — Outils de serveurs MCP choisis par l'administrateur, dans l'assistant de la Discussion
 
-**État** : 9 tâches faites. 27 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0020](../../docs/adr/0020-outils-de-serveurs-mcp-dans-l-assistant.md)
+**État** : 12 tâches faites. 27 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0020](../../docs/adr/0020-outils-de-serveurs-mcp-dans-l-assistant.md)
 
 **Règles communes**
 
@@ -60,15 +60,15 @@
 
 ## Phase 3 — Administration
 
-- [ ] **T010** `backend` — Le service de la liste de l'organisation.
+- [x] **T010** `backend` — Le service de la liste de l'organisation.
   - **Tests** — `tests/services/test_tool_servers.py` : `::test_read_tools_none_open` (aucun ouvert, « action » proposé, outils non utilisables montrés) ; `::test_eleventh_server_refused` ; `::test_twenty_first_tool_refused` ; `::test_open_needs_seen_fingerprint` (409 `tool_changed`) ; `::test_address_change_clears_secret_and_closes` ; `::test_changed_marked_once_then_reopened` (deux versions gardées, audit une fois par changement) ; `::test_read_failure_creates_nothing` ; audit avant et après de chaque changement.
   - **Fichiers** — `app/services/tool_servers.py`.
   - **FR-2, FR-4, FR-5, FR-8, FR-16, FR-31. AC-2, AC-3, AC-14, AC-17.**
-- [ ] **T011** `backend` — Les routes d'administration.
+- [x] **T011** `backend` — Les routes d'administration.
   - **Tests** — (S) `tests/api/test_tool_server_admin.py` : `::test_unavailable_without_platform_list` ; `::test_add_refusals_then_created` (HTTP, hôte absent, identifiant dans l'adresse, sans niveau, onzième : rien de créé ; adresse correcte : créé, audit) ; `::test_each_role` (ajouter, modifier, supprimer, secret, relire, ouvrir : Propriétaire et Admin oui, Membre et Invité 403 journalisé) ; secret jamais dans une réponse ; inventaires de routes.
   - **Fichiers** — `app/api/routes/tool_servers.py`, `app/main.py` (routeur, `app.state.tool_servers` : résolution, transport interne, limites).
   - **FR-1 à FR-5, FR-8, FR-27, FR-31. AC-1, AC-2, AC-4.**
-- [ ] **T012** `backend` — Les serveurs proposés dans la Discussion et leurs modèles.
+- [x] **T012** `backend` — Les serveurs proposés dans la Discussion et leurs modèles.
   - **Tests** — `tests/api/test_tool_server_choices.py` : `::test_choices` (hôte permis, au moins un outil ouvert, outils et classements, ni adresse ni secret) ; `::test_guest_sees_none` (403 journalisé) ; `::test_models_for_confidential` (seuls les modèles permis pour le confidentiel et capables d'appeler des outils ; Globex : 404).
   - **Fichiers** — `app/api/routes/tool_servers.py`, `app/api/routes/agents.py` (`list_agent_models`).
   - **FR-11, FR-12, FR-13, FR-27. AC-4, AC-7, AC-8.**
@@ -173,3 +173,8 @@
 - T007 : faux serveur et résolveur, protocole JSON/SSE, versions, sessions, pagination, erreurs et délais ; 46 tests ciblés verts avec le réseau.
 - T008 : catalogue, empreinte, noms du graphe, réduction en texte ; 27 tests ciblés verts avec le client.
 - T009 et fin de phase 2 : 67 tests verts (y compris les fichiers des tâches précédentes et la garde réseau sans live), ruff et mypy verts. Secret Fernet dérivé et lié à la ligne, vérifié avec une clé fictive. Aucun appel réel ni check global.
+
+- T010 : 9 scénarios de service verts, dont fermeture puis réapparition d'un outil, libération de la connexion avant le DNS et refus d'une relecture devenue caduque. Les limites sont relues sous verrou et les changements audités avec les champs fermés.
+- T011 : routes d'administration, quatre rôles, refus et secret jamais rendu ; 8 tests ciblés verts avec la surface.
+- T012 : choix sans URL ni secret, refus des Invités, modèle confidentiel et 404 inter-organisation ; 7 tests ciblés verts, y compris les régressions du choix de modèle.
+- Fin de phase 3 : 26 tests ciblés verts (services, routes, droits, isolation et surface), ruff et mypy verts. Faux serveur et base forge_test seuls.

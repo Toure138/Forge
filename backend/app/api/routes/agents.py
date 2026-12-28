@@ -221,6 +221,7 @@ from app.services.model_gateway import (
     RunResult,
 )
 from app.services.spending import PrepaidAccount, RunAccount, SpendingRefused
+from app.services.tool_servers import ToolServers
 from app.services.workflow_runs import Run as WorkflowRun
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -516,6 +517,7 @@ async def list_agent_models(
             )
         ),
     ] = None,
+    tool_server_id: UUID | None = None,
 ) -> UsableModels:
     """FR-16, FR-23: the usable models of the ACTIVE organization, in catalog order; the
     organization's default when it is one of them, else null (FR-20, FR-25).
@@ -524,6 +526,16 @@ async def list_agent_models(
     refused otherwise, each readable) -> their levels -> rules -> the usable models of that scope;
     in a confidential scope, those left out by confidentiality alone are listed too."""
     spec = _agent_spec(request, name)
+    external_confidential = False
+    if tool_server_id is not None:
+        if name != "assistant":
+            raise ApiError(
+                422,
+                "tool_servers_not_supported",
+                "External tools are only available for the assistant.",
+            )
+        servers: ToolServers = request.app.state.tool_servers
+        external_confidential = await servers.is_confidential(db, tool_server_id)
     scope = await _knowledge_base_scope(db, ctx, spec, knowledge_base_ids, settings, clock.now())
     rules = await model_gateway.read_rules(db)
     return usable_models(
@@ -531,7 +543,7 @@ async def list_agent_models(
         catalog,
         settings,
         spec,
-        confidential=scope is not None and scope.confidential,
+        confidential=external_confidential or (scope is not None and scope.confidential),
         default_model_id=rules.default_model_id,
     )
 
