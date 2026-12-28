@@ -57,6 +57,8 @@ from app.services.drive_export_connections import DriveExportConnections
 from app.services.mail_connections import MailConnections
 from app.services.rerank import Reranker
 from app.services.storage import OriginalStore
+from app.tool_servers.limits import ToolLimits
+from app.tool_servers.secrets import SecretCipher
 
 GOOGLE_TIMEOUT = httpx.Timeout(10.0)
 
@@ -165,6 +167,8 @@ def create_app(
         openapi_url="/openapi.json" if docs else None,
     )
     app.state.settings = settings
+    app.state.tool_limits = ToolLimits()
+    app.state.tool_secret_cipher = SecretCipher.from_settings(settings)
     app.state.catalog = catalog
     app.state.clock = clock or SystemClock()
     app.state.http_transport = http_transport  # None = httpx's default (real network)

@@ -1,6 +1,6 @@
 # Tâches : spec 024 — Outils de serveurs MCP choisis par l'administrateur, dans l'assistant de la Discussion
 
-**État** : 5 tâches faites. 27 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0020](../../docs/adr/0020-outils-de-serveurs-mcp-dans-l-assistant.md)
+**État** : 9 tâches faites. 27 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0020](../../docs/adr/0020-outils-de-serveurs-mcp-dans-l-assistant.md)
 
 **Règles communes**
 
@@ -38,20 +38,20 @@
 
 ## Phase 2 — Le réseau et le protocole
 
-- [ ] **T006** `backend` — Vérifier les adresses, puis se connecter à l'adresse vérifiée.
+- [x] **T006** `backend` — Vérifier les adresses, puis se connecter à l'adresse vérifiée.
   - **Tests** — (S) `tests/services/test_tool_server_network.py` : `check_url` (HTTP, hôte absent de la liste, identifiant dans l'adresse, port, adresse IP littérale, point final) ; boucle locale, 10/8, 172.16/12, 192.168/16, 169.254.169.254, 100.64/10, 0.0.0.0, `::1`, `fe80::`, `fc00::/7`, `::ffff:127.0.0.1`, 6to4 et NAT64 vers 10.0.0.1, Teredo, multidiffusion : refusés, sans requête au transport interne ; une publique et une privée : refusé ; une publique : requête vers l'adresse, `Host` et `sni_hostname` = nom, contexte TLS vérifié ; résolution changée entre deux requêtes de la session : toujours la première adresse, une seule résolution ; 302 non suivi ; mandataire de l'environnement ignoré ; cookie reçu jamais renvoyé ; `tests/test_no_network.py` (seul `app/tool_servers/` construit ce client).
   - **Fichiers** — `app/tool_servers/network.py`, `app/tool_servers/limits.py`.
   - **Gardes** — `any` au lieu de `all` sur les adresses ; connexion par le nom au lieu de l'adresse vérifiée.
   - **FR-3, FR-6, FR-9. AC-5.**
-- [ ] **T007** `backend` — Le faux serveur, la fausse résolution et le client MCP minimal.
+- [x] **T007** `backend` — Le faux serveur, la fausse résolution et le client MCP minimal.
   - **Tests** — `tests/fakes/test_fake_mcp_server.py` (JSON et flux SSE, pannes, lenteur, taille, redirection, demandes du serveur, changement d'outil, requêtes enregistrées) ; `tests/services/test_mcp_client.py` : poignée de main (versions acceptées, `incompatible` sinon), `Mcp-Session-Id` repris, pages de `tools/list` coupées à 100, `tools/call`, réponse en flux trouvée par son identifiant, demandes du serveur ignorées et jamais satisfaites, 2 Mio, délais 10 s et 30 s (réduits), 401 `unauthorized`, aucun nouvel essai, en-têtes fermés.
   - **Fichiers** — `app/tool_servers/client.py`, `tests/fakes/mcp_server.py`, `tests/fakes/resolver.py`.
   - **FR-4, FR-7, FR-10, FR-21, FR-22. AC-12.**
-- [ ] **T008** `backend` — Outils utilisables, empreinte ; réponse réduite à son texte.
+- [x] **T008** `backend` — Outils utilisables, empreinte ; réponse réduite à son texte.
   - **Tests** — `tests/test_tool_catalog.py` (description de 1 001 caractères, paramètres de 4 001, nom invalide, nom de 61 caractères, nom d'un outil de Forge, doublon, `$ref` : « non utilisables » avec leur raison ; indice de lecture seule gardé sans effet ; empreinte stable et sensible au nom, à la description et aux paramètres seulement ; `FORGE_TOOL_NAMES` couvre le graphe de l'assistant) ; (S) `tests/test_tool_results.py` (texte gardé ; image, son, ressource, lien écartés avec la mention ; 25 000 caractères coupés à 20 000 avec la mention ; `isError` ; texte qui ferme sa balise échappé ; rien chargé).
   - **Fichiers** — `app/tool_servers/catalog.py`, `app/tool_servers/results.py`.
   - **FR-4, FR-15, FR-17, FR-24, FR-25. AC-3, AC-13, AC-14.**
-- [ ] **T009** `backend` — Le secret chiffré.
+- [x] **T009** `backend` — Le secret chiffré.
   - **Tests** — (S) `tests/test_tool_server_secret.py` (chiffré illisible ; chiffré copié sur un autre serveur ou une autre organisation : refusé ; clé absente : indisponible ; représentation sans clé ni secret).
   - **Fichiers** — `app/tool_servers/secrets.py`.
   - **FR-8. AC-6.**
@@ -168,3 +168,8 @@
 - T003–T004 : tests rouges vus avant implémentation, 56 tests backend des schémas et permissions verts, 326 tests frontend verts puis 172 après ajout du test d'audit. Ruff, mypy (périmètre du projet), typecheck et lint verts. Le test SSE historique a été adapté à la compatibilité des champs facultatifs de Gmail et des résultats scellés.
 - T001–T002 : 27 tests supplémentaires de droits DB, isolation et protection des routes verts, test de surface vert après ajout explicite des trois tables.
 - T005 : documentation de la cible et de l'état des fondations relue. Les routes MCP et le réseau restent à implémenter aux phases suivantes. Aucun serveur réel, aucun modèle payant, aucun check global.
+
+- T006 : tests rouges vus, 36 tests réseau verts ; gardes `any` et connexion par nom rouges, restauration SHA-256 `b8710410d00fa069683fe2d9cc5ba88079120e8ba83a1ef1aec59f87e6ac71fa` vérifiée, tests verts après restauration.
+- T007 : faux serveur et résolveur, protocole JSON/SSE, versions, sessions, pagination, erreurs et délais ; 46 tests ciblés verts avec le réseau.
+- T008 : catalogue, empreinte, noms du graphe, réduction en texte ; 27 tests ciblés verts avec le client.
+- T009 et fin de phase 2 : 67 tests verts (y compris les fichiers des tâches précédentes et la garde réseau sans live), ruff et mypy verts. Secret Fernet dérivé et lié à la ligne, vérifié avec une clé fictive. Aucun appel réel ni check global.

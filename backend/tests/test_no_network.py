@@ -3,7 +3,9 @@
 The guard is an autouse fixture of `tests/conftest.py` (`_block_outbound_network`).
 """
 
+import ast
 import socket
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -50,3 +52,18 @@ def test_loopback_is_allowed() -> None:
         pass
     with psycopg.connect(libpq_url(url), connect_timeout=5) as conn:
         assert conn.execute("SELECT 1").fetchone() == (1,)
+
+
+def test_mcp_client_construction_stays_in_tool_servers() -> None:
+    app = Path(__file__).resolve().parents[1] / "app"
+    for path in app.rglob("*.py"):
+        if path.is_relative_to(app / "tool_servers"):
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call):
+                name = (
+                    node.func.id
+                    if isinstance(node.func, ast.Name)
+                    else (node.func.attr if isinstance(node.func, ast.Attribute) else "")
+                )
+                assert name not in {"PinnedTransport", "open_pinned_client"}, path
