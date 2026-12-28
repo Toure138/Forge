@@ -11,7 +11,7 @@ from app.core.authz import KnowledgeBaseRole, OrgContext, kb_permissions_for
 from app.db import tables
 from app.db.context import RequestDb
 from app.schemas.search import Citation, PassageAddress
-from app.services.drive_access import FileAccess, Reader
+from app.services.drive_access import CheckBounds, CheckBudget, FileAccess, LiveChecks, Reader
 
 
 @dataclass(frozen=True)
@@ -156,14 +156,23 @@ async def _current_sources(
 
 
 async def _readable_drive(
-    db: RequestDb, ctx: OrgContext, sources: Sequence[CurrentSource], access: FileAccess | None
+    db: RequestDb,
+    ctx: OrgContext,
+    sources: Sequence[CurrentSource],
+    access: FileAccess | None,
+    budget: CheckBudget | None = None,
+    bounds: CheckBounds | None = None,
 ) -> set[str]:
     if not sources or access is None or "drive:connect" not in ctx.permissions:
         return set()
     await db.release()
     try:
         # Includes acquiring the person's reader; uncertainty and late replies reveal nothing.
-        async with asyncio.timeout(3):
+        async with asyncio.timeout(
+            3
+            if budget is None
+            else (bounds.seconds if bounds else access.settings.drive_check_budget_seconds)
+        ):
             reader = await access.reader(ctx.principal, ctx.organization_id, permitted=True)
             if not isinstance(reader, Reader):
                 return set()
@@ -174,8 +183,20 @@ async def _readable_drive(
                     if source.file_id is not None
                     and (source.acl_uncertain or reader.email in source.acl_emails)
                 )
-            )[: min(20, access.max_checks)]
-            return set(files).intersection(await access.readable(reader, files))
+            )
+            if budget is None:
+                files = files[: min(20, access.max_checks)]
+                return set(files).intersection(await access.readable(reader, files))
+            checks = LiveChecks(
+                access.engine,
+                reader,
+                settings=access.settings,
+                clock=access.clock,
+                budget=budget,
+                bounds=bounds,
+            )
+            await checks.check(files)
+            return checks.allowed
     except Exception:
         return set()
 
@@ -200,6 +221,9 @@ async def check_answers(
     ctx: OrgContext,
     answers: Sequence[AnswerReferences],
     access: FileAccess | None,
+    *,
+    budget: CheckBudget | None = None,
+    bounds: CheckBounds | None = None,
 ) -> list[list[Citation] | None]:
     """Per answer, current citations or None when even one required source is unreachable.
 
@@ -211,7 +235,7 @@ async def check_answers(
         return [[] for _ in answers]
     rows = await _current_sources(db, ctx, keys)
     files = [rows[key] for key in keys if key in rows and rows[key].file_id is not None]
-    readable = await _readable_drive(db, ctx, files, access)
+    readable = await _readable_drive(db, ctx, files, access, budget, bounds)
     result: list[list[Citation] | None] = []
     for answer in answers:
         if not all(

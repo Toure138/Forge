@@ -79,11 +79,11 @@
 
 ## Phase 4 — Poursuivre
 
-- [ ] **T013** `backend` — Les échanges écartés, marqués en base.
+- [x] **T013** `backend` — Les échanges écartés, marqués en base.
   - **Tests** — `tests/api/test_discarded_exchanges.py` (flux du `rag` fermé entre l'écriture et `done` : marqué par le serveur ; `stopped_answer_ids` reçus : marqués ; identifiant d'autrui ou d'une autre conversation : rien ; à la relecture, échange absent ; au message suivant, le modèle factice ne le reçoit pas).
   - **Fichiers** — `app/api/routes/agents.py` (`_rag_events`, `_rag_response`, `_prepare`, `_prepare_configured`), `app/services/conversations.py` (`mark_discarded`, `history`).
   - **FR-9, FR-16. AC-5.**
-- [ ] **T014** `backend` — Poursuivre une conversation rouverte.
+- [x] **T014** `backend` — Poursuivre une conversation rouverte.
   - **Tests** — `tests/api/test_conversation_continue.py` : `::test_hidden_answer_not_given_to_the_model` (trois échanges, le deuxième cite un document illisible : premier et troisième échanges, deuxième question, pas la deuxième réponse ; même règle pour l'Analyste ; vérifications Drive dans les bornes du message) ; `::test_title_never_reaches_the_model` (titre piégé absent de tout ce que reçoit le modèle factice, pour chaque agent) ; `::test_model_unavailable_three_causes` (refus sans appel, aucun autre modèle) ; `::test_agent_unavailable_refused` ; `::test_message_moves_the_deadline` (`last_message_at` écrit, titre inchangé).
   - **Fichiers** — `app/api/routes/agents.py` (`_ask`, `_prepare`, `_start_rag`, `_stream_plan`), `app/services/conversations.py` (`create`, `history`), `app/services/analyses.py` (`history`), `app/services/answer_access.py` (bornes du message).
   - **FR-5, FR-14, FR-15, FR-16. AC-3, AC-10, AC-11, AC-12, AC-16.**
@@ -176,3 +176,6 @@
 - T010 : routes rouges avant implémentation ; quatre types d'agents, titres de l'assistant relus sans modèle, recherche, titre piégé rendu en texte, trois états du nom de l'agent configuré, suppression individuelle et totale limitée à la personne et à l'organisation. Inventaires de routes mis à jour et permissions déclarées.
 - T011 : 45 échanges paginés (20, 20, 5), échanges écartés exclus, état réel de l'assistant relu sans texte d'outil, résultats de l'Analyste distingués de l'absence de résultat. Tests rouges vus, puis verts.
 - T012 : réponses masquées sans texte ni sources, accès restauré, graphiques et sources recalculés, noms des bases lisibles seulement, modèle fixé et poursuite devenue impossible après retrait. Le fichier de tests de lecture rejoint SECURITY. Fin de phase 3 : 32 tests ciblés verts, ruff et mypy verts. Aucun fournisseur réel ni check global.
+
+- T013 : r?ponses interrompues marqu?es comme ?cart?es en base c?t? serveur ou client, puis exclues de la m?moire et des citations ; 13 tests cibl?s verts.
+- T014 : reprise RAG et Analyste avec v?rification actuelle des sources, limites Drive partag?es, titre ? la premi?re question et date du dernier message accept?e ; 99 tests de r?gression et 2 tests de reprise verts, ruff et mypy verts.

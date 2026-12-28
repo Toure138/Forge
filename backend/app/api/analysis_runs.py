@@ -74,6 +74,7 @@ from app.services import analyses, model_gateway, shown_sources
 from app.services.analyses import Analysis
 from app.services.answer_blocks import blocks_of
 from app.services.document_access import DocumentAccess
+from app.services.drive_access import CheckBudget
 from app.services.model_gateway import AnalysisRunUsage, RunResult
 from app.services.spending import (
     PrepaidAccount,
@@ -111,6 +112,7 @@ class AnalystRun:
     partial_access: PartialAccess | None
     drive_may_be_missing: bool  # a folder is mounted, whatever it holds (FR-17)
     still_permitted: Callable[[], Awaitable[bool]]
+    preparation_budget: CheckBudget | None = None
 
 
 def preparation(
@@ -195,6 +197,7 @@ class _Stream(ABC):
             embedder=state.embedder,
             settings=state.settings,
             clock=state.clock,
+            preparation_budget=run.preparation_budget,
         )
         self._reached: list[AnalysisLimit] = []
         self._ended = False

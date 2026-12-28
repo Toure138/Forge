@@ -137,6 +137,7 @@ class RunStream(EventSourceResponse):
         self._events, self._end = events, end
         self._run: asyncio.Task[None] | None = None
         self._gone = False
+        self.done_delivered = False
         # One event at most: the run never gets ahead of the client. None: the run is over.
         self._ready: asyncio.Queue[dict[str, str] | None] = asyncio.Queue(maxsize=1)
         super().__init__(self._sent())
@@ -151,6 +152,8 @@ class RunStream(EventSourceResponse):
         self._run = asyncio.create_task(self._advance())
         while (event := await self._ready.get()) is not None:
             yield event
+            if event.get("event") == "done":
+                self.done_delivered = True
         await self._run  # its error, if any
 
     async def _advance(self) -> None:

@@ -122,6 +122,7 @@ class DocumentAccess:
         embedder: Embedder,
         settings: Settings,
         clock: Clock,
+        preparation_budget: CheckBudget | None = None,
     ) -> None:
         self._engine = engine
         self._principal = principal
@@ -131,7 +132,7 @@ class DocumentAccess:
         self._embedder = embedder
         self._settings = settings
         self._clock = clock
-        self._preparation = CheckBudget()
+        self._preparation = preparation_budget if preparation_budget is not None else CheckBudget()
         self._unreachable = False  # Google gave no token while preparing: not asked again
 
     async def vector_of(self, text: str) -> list[float]:

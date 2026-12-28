@@ -208,6 +208,7 @@ from app.services import (
     analyses,
     audit,
     configured_agents,
+    conversation_reading,
     conversations,
     drive_access,
     knowledge_bases,
@@ -220,8 +221,8 @@ from app.services import (
 from app.services.analyses import Analysis
 from app.services.answer_blocks import blocks_of
 from app.services.configured_agents import RunConfiguration
-from app.services.document_access import BasesNow, plugged_bases
-from app.services.drive_access import DriveScope, Retrieval
+from app.services.document_access import PREPARATION, BasesNow, plugged_bases
+from app.services.drive_access import CheckBudget, DriveScope, FileAccess, Retrieval
 from app.services.mail_access import MailUnavailable, mail_level_now
 from app.services.model_gateway import (
     ModelRefusal,
@@ -888,6 +889,7 @@ async def _prepare(
                     entry.id,
                     clock.now(),
                     tool_server_id=selected_server.id if selected_server is not None else None,
+                    question=body.message,
                 )
             elif entry.pricing != "platform":  # read again whole, at each message
                 account = run_account(request.app.state, ctx)
@@ -896,17 +898,12 @@ async def _prepare(
             account = await _open_account(
                 db, ctx, clock, request, mode, agent, asked.decided, size, answer=False
             )
+            await conversations.touch(db, thread_id, clock.now())
             if selection is not None and selection.had_server:
                 await tool_confirmations.supersede(db, thread_id, clock.now())
             await db.release()
         return PreparedRun(
             asked.decided, thread_id, _config(ctx, thread_id), account, tool_selection=selection
-        )
-    history: list[tuple[str, str]] = []
-    if thread_id is not None:
-        settings: Settings = request.app.state.settings
-        history = await conversations.history(
-            db, thread_id, settings.rag_history_turns, body.stopped_answer_ids or ()
         )
     return await _start_rag(
         db,
@@ -920,7 +917,7 @@ async def _prepare(
         asked.scope,
         thread_id=thread_id,
         conversation_bases=asked.scope.knowledge_base_ids,
-        history=history,
+        stopped_answer_ids=body.stopped_answer_ids or (),
         as_table=body.as_table,
     )
 
@@ -1133,7 +1130,7 @@ async def _start_rag(
     *,
     thread_id: UUID | None,
     conversation_bases: Sequence[UUID],
-    history: list[tuple[str, str]],
+    stopped_answer_ids: Sequence[UUID],
     as_table: bool,
 ) -> PreparedRun:
     """The end of the preparation of a RAG run, its model decided: nothing is held while the
@@ -1147,8 +1144,22 @@ async def _start_rag(
     vector = await _embed_rag_question(request, ctx, clock, agent, mode, entry, question)
     drive = await drive_scope(request.app.state, ctx, scope.knowledge_base_ids)
     instructions = "" if agent.configured is None else agent.configured.instructions
+    state = request.app.state
+    engine: AsyncEngine = state.engine
+    history: list[tuple[str, str]] = []
+    if thread_id is not None:
+        async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
+            checked = await conversation_reading.checked_history(
+                tx,
+                ctx,
+                thread_id,
+                state.settings.rag_history_turns,
+                FileAccess(engine, state.drive, state.settings, clock),
+                drive.budget,
+                stopped=stopped_answer_ids,
+            )
+        history = [(asked, answer or "") for asked, answer in checked]
     size = answer_bytes(question, history, instructions, as_table)
-    engine: AsyncEngine = request.app.state.engine
     agent_name, configured_agent_id = agent.conversation_key
     with _opening(ctx, agent, mode, entry):
         async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
@@ -1160,10 +1171,13 @@ async def _start_rag(
                     clock.now(),
                     knowledge_base_ids=conversation_bases,
                     configured_agent_id=configured_agent_id,
+                    question=question,
                 )
             account = await _open_account(
                 tx, ctx, clock, request, mode, agent, decided, size, answer=True
             )
+            await conversations.mark_discarded(tx, thread_id, stopped_answer_ids)
+            await conversations.touch(tx, thread_id, clock.now())
     rag = RagRun(
         question,
         scope.knowledge_base_ids,
@@ -1197,7 +1211,6 @@ async def _prepare_configured(
     agent = RunAgent(configuration.kind, configuration)
     settings: Settings = request.app.state.settings
     bases = configuration.knowledge_base_ids
-    history: list[tuple[str, str]] = []
     thread_id: UUID | None = None
     conversation_model_id: str | None = None
     if body.thread_id is not None:
@@ -1211,9 +1224,6 @@ async def _prepare_configured(
         )
         recorded = await conversations.knowledge_bases_of(db, thread_id)
         bases = [base for base in recorded if base in bases]
-        history = await conversations.history(
-            db, thread_id, settings.rag_history_turns, body.stopped_answer_ids or ()
-        )
     readable = await knowledge_bases.readable_now(db, ctx, bases)
     refusal = _scope_refusal(readable, settings, new_conversation=thread_id is None)
     if refusal is not None:
@@ -1249,7 +1259,7 @@ async def _prepare_configured(
         scope,
         thread_id=thread_id,
         conversation_bases=bases,
-        history=history,
+        stopped_answer_ids=body.stopped_answer_ids or (),
         as_table=body.as_table,
     )
     return agent, run
@@ -1274,25 +1284,43 @@ async def _stream_plan(
     agent, decided = RunAgent(name), asked.decided
     thread_id = asked.thread_id
     history: list[tuple[str, str | None]] = []
-    with _opening(ctx, agent, "stream", decided.entry):
-        if thread_id is None:
-            thread_id = await conversations.create(
-                db,
-                name,
-                decided.entry.id,
-                clock.now(),
-                knowledge_base_ids=asked.scope.knowledge_base_ids,
+    state = request.app.state
+    budget = CheckBudget()
+    await db.release()
+    if thread_id is not None:
+        async with organization_transaction(state.engine, ctx.principal, ctx.organization_id) as tx:
+            history = await conversation_reading.checked_history(
+                tx,
+                ctx,
+                thread_id,
+                HISTORY_TURNS,
+                FileAccess(state.engine, state.drive, state.settings, clock),
+                budget,
+                analyst=True,
+                bounds=PREPARATION,
             )
-        else:
-            history = await analyses.history(db, thread_id, HISTORY_TURNS)
-            catalog: Catalog = request.app.state.catalog
-            await analyses.abandon_pending(db, thread_id, catalog=catalog, now=clock.now())
-        run = await _analyst_run(db, ctx, request, decided, thread_id, asked.scope)
-        size = first_call_bytes(asked.question, history)
-        account = await _open_account(
-            db, ctx, clock, request, "stream", agent, decided, size, answer=False
-        )
-        await db.release()
+    with _opening(ctx, agent, "stream", decided.entry):
+        async with organization_transaction(state.engine, ctx.principal, ctx.organization_id) as tx:
+            if thread_id is None:
+                thread_id = await conversations.create(
+                    tx,
+                    name,
+                    decided.entry.id,
+                    clock.now(),
+                    knowledge_base_ids=asked.scope.knowledge_base_ids,
+                    question=asked.question,
+                )
+            else:
+                await analyses.abandon_pending(
+                    tx, thread_id, catalog=state.catalog, now=clock.now()
+                )
+            run = await _analyst_run(tx, ctx, request, decided, thread_id, asked.scope)
+            run = replace(run, preparation_budget=budget)
+            size = first_call_bytes(asked.question, history)
+            account = await _open_account(
+                tx, ctx, clock, request, "stream", agent, decided, size, answer=False
+            )
+            await conversations.touch(tx, thread_id, clock.now())
     return analysis_runs.preparation(run, asked.question, history, account)
 
 
@@ -2372,14 +2400,24 @@ def _rag_response(
     rag: RagRun,
 ) -> EventSourceResponse:
     end = _StreamEnd()
+    response: RunStream
 
     async def write_end() -> None:
-        usage = end.rag or _rag_scope(rag)
-        await _record_run(
-            ctx, request, clock, agent, run, "stream", end.result, end.category, usage
-        )
+        try:
+            if not response.done_delivered:
+                engine: AsyncEngine = request.app.state.engine
+                async with organization_transaction(
+                    engine, ctx.principal, ctx.organization_id
+                ) as tx:
+                    await conversations.mark_discarded(tx, run.thread_id, [rag.answer_id])
+        finally:
+            usage = end.rag or _rag_scope(rag)
+            await _record_run(
+                ctx, request, clock, agent, run, "stream", end.result, end.category, usage
+            )
 
-    return RunStream(_rag_events(agent, ctx, clock, request, run, rag, end), write_end)
+    response = RunStream(_rag_events(agent, ctx, clock, request, run, rag, end), write_end)
+    return response
 
 
 def _generation_text(message: Any, meta: dict[str, Any]) -> str:

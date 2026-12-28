@@ -170,6 +170,7 @@ async def create(
     knowledge_base_ids: Sequence[UUID] = (),
     configured_agent_id: UUID | None = None,
     tool_server_id: UUID | None = None,
+    question: str | None = None,
 ) -> UUID:
     """A new conversation of the current user with `agent_name` in the active organization, made
     by the server, with `model_id` as its model for its whole life (FR-18). Called only once the
@@ -191,6 +192,8 @@ async def create(
         agent_name=agent_name,
         created_at=now,
         last_message_at=now,
+        title=make_title(question) if question is not None else None,
+        title_key=title_key(make_title(question)) if question is not None else None,
         model_id=model_id,
         configured_agent_id=configured_agent_id,
         tool_server_id=tool_server_id,
@@ -216,6 +219,20 @@ async def create(
             ],
         )
     return conversation_id
+
+
+async def touch(db: RequestDb, conversation_id: UUID, now: datetime) -> None:
+    organization_id, user_id = _owner(db)
+    c = tables.conversations
+    await db.connection.execute(
+        update(c)
+        .where(
+            c.c.id == conversation_id,
+            c.c.organization_id == organization_id,
+            c.c.user_id == user_id,
+        )
+        .values(last_message_at=func.greatest(c.c.last_message_at, now))
+    )
 
 
 async def tool_server_of(db: RequestDb, conversation_id: UUID) -> tuple[UUID | None, bool]:
@@ -250,6 +267,24 @@ async def knowledge_bases_of(db: RequestDb, conversation_id: UUID) -> list[UUID]
     return list((await db.connection.execute(statement)).scalars().all())
 
 
+async def mark_discarded(db: RequestDb, conversation_id: UUID, answer_ids: Sequence[UUID]) -> None:
+    if not answer_ids:
+        return
+    organization_id, user_id = _owner(db)
+    m = tables.conversation_messages
+    await db.connection.execute(
+        update(m)
+        .where(
+            m.c.organization_id == organization_id,
+            m.c.user_id == user_id,
+            m.c.conversation_id == conversation_id,
+            m.c.role == "assistant",
+            m.c.id.in_(answer_ids),
+        )
+        .values(discarded=True)
+    )
+
+
 async def history(
     db: RequestDb, conversation_id: UUID, turns: int, stopped: Sequence[UUID] = ()
 ) -> list[tuple[str, str]]:
@@ -269,7 +304,7 @@ async def history(
         answer.c.organization_id == m.c.organization_id,
         answer.c.user_id == m.c.user_id,
         answer.c.role == "assistant",
-        answer.c.id.in_(stopped),
+        or_(answer.c.discarded.is_(True), answer.c.id.in_(stopped)),
         # The answer itself, or its question, always just before it (`append_exchange`).
         m.c.seq.in_([answer.c.seq, answer.c.seq - 1]),
     )
@@ -408,6 +443,7 @@ async def _stored_reference(
         .where(m.c.organization_id == organization_id)
         .where(m.c.user_id == user_id)
         .where(m.c.role == "assistant")
+        .where(m.c.discarded.is_(False))
     )
     citations = (await db.connection.execute(statement)).scalar_one_or_none()
     for reference in citations or []:

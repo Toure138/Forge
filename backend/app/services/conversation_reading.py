@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from sqlalchemy import and_, func, select
 
 from app.agents.checkpoints import conversation_checkpointer, kept_messages
+from app.agents.rag.citations import strip_citation_markers
 from app.agents.registry import AgentRegistry
 from app.core.authz import OrgContext
 from app.core.config import Settings
@@ -31,7 +32,7 @@ from app.schemas.search import CitedSource
 from app.services import configured_agents, conversations, knowledge_bases, model_gateway
 from app.services.answer_access import AnswerReferences, CitationRef, SourceKey, check_answers
 from app.services.answer_blocks import blocks_of
-from app.services.drive_access import FileAccess
+from app.services.drive_access import CheckBounds, CheckBudget, FileAccess
 
 
 def _assistant_exchange(
@@ -133,7 +134,11 @@ def _references(
 
 
 async def _rag_page(
-    db: RequestDb, conversation_id: UUID, before: int | None
+    db: RequestDb,
+    conversation_id: UUID,
+    before: int | None,
+    limit: int = PAGE_SIZE + 1,
+    stopped: Sequence[UUID] = (),
 ) -> list[StoredExchange]:
     m = tables.conversation_messages
     question, answer = m.alias("question"), m.alias("answer")
@@ -154,6 +159,7 @@ async def _rag_page(
                     answer.c.seq == question.c.seq + 1,
                     answer.c.role == "assistant",
                     answer.c.discarded.is_(False),
+                    answer.c.id.not_in(stopped),
                 ),
             )
         )
@@ -162,7 +168,7 @@ async def _rag_page(
     if before is not None:
         statement = statement.where(question.c.seq < before)
     rows = (
-        await db.connection.execute(statement.order_by(question.c.seq.desc()).limit(PAGE_SIZE + 1))
+        await db.connection.execute(statement.order_by(question.c.seq.desc()).limit(limit))
     ).all()
     return [
         StoredExchange(row.position, row.question, row, _references(row.citations), [])
@@ -171,7 +177,7 @@ async def _rag_page(
 
 
 async def _analyst_page(
-    db: RequestDb, conversation_id: UUID, before: int | None
+    db: RequestDb, conversation_id: UUID, before: int | None, limit: int = PAGE_SIZE + 1
 ) -> list[StoredExchange]:
     a, m, d = tables.analyses, tables.conversation_messages, tables.analysis_documents
     ranked = (
@@ -210,9 +216,7 @@ async def _analyst_page(
     if before is not None:
         statement = statement.where(ranked.c.position < before)
     rows = (
-        await db.connection.execute(
-            statement.order_by(ranked.c.position.desc()).limit(PAGE_SIZE + 1)
-        )
+        await db.connection.execute(statement.order_by(ranked.c.position.desc()).limit(limit))
     ).all()
     ids = [row.analysis_id for row in rows if row.id is not None]
     by_analysis: dict[UUID, list[SourceKey]] = {}
@@ -237,6 +241,48 @@ async def _analyst_page(
         )
         for row in rows
     ]
+
+
+async def checked_history(
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    turns: int,
+    access: FileAccess,
+    budget: CheckBudget,
+    *,
+    analyst: bool = False,
+    bounds: CheckBounds | None = None,
+    stopped: Sequence[UUID] = (),
+) -> list[tuple[str, str | None]]:
+    stored = (
+        await _analyst_page(db, conversation_id, None, turns)
+        if analyst
+        else await _rag_page(db, conversation_id, None, turns, stopped)
+    )
+    sources = await check_answers(
+        db,
+        ctx,
+        [turn.references or AnswerReferences() for turn in stored],
+        access,
+        budget=budget,
+        bounds=bounds,
+    )
+    return list(
+        reversed(
+            [
+                (
+                    turn.question,
+                    strip_citation_markers(turn.answer.content)
+                    if turn.answer is not None
+                    and turn.references is not None
+                    and citations is not None
+                    else None,
+                )
+                for turn, citations in zip(stored, sources, strict=True)
+            ]
+        )
+    )
 
 
 async def _checked_page(
