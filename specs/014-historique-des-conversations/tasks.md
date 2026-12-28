@@ -181,3 +181,5 @@
 - T014 : reprise RAG et Analyste avec v?rification actuelle des sources, limites Drive partag?es, titre ? la premi?re question et date du dernier message accept?e ; 99 tests de r?gression et 2 tests de reprise verts, ruff et mypy verts.
 - T017 : d?part volontaire et retrait administratif raccord?s ? la suppression SQL dans la transaction du d?part ; r?adh?sion sans historique v?rifi?e dans deux tests, tests des membres cibl?s et mypy verts.
 - T016 : suppression quotidienne par lots de 500 via le r?le worker et la fonction SQL de la migration 0021 ; journal technique born? au nombre et ? la dur?e, reprise au prochain passage en cas d?erreur. Le test 366/364 jours et le test cibl? de la boucle du worker sont verts ; mypy et ruff verts.
+- T016 compl?ment : erreur simul?e suivie d?un nouveau passage apr?s un jour, sans fuite du texte de l?exception dans le journal ; 2 tests cibl?s verts.
+- T018 en cours : isolation de lecture, pagination, renommage, suppression et liste v?rifi?e pour un Owner, un Invit? et une autre organisation ; 3 tests cibl?s verts.
