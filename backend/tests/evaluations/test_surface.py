@@ -263,6 +263,7 @@ ROUTES_ADDED_BY_023: frozenset[tuple[str, str]] = frozenset(
 ROUTES_ADDED_BY_024: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/api/tool-servers/manage"),
+        ("POST", "/api/tool-confirmations/{confirmation_id}"),
         ("GET", "/api/tool-servers"),
         ("POST", "/api/tool-servers"),
         ("PATCH", "/api/tool-servers/{server_id}"),

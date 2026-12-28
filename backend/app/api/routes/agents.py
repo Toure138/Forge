@@ -108,7 +108,7 @@ from contextlib import aclosing, asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any, Literal, NoReturn
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query, Request
@@ -122,11 +122,14 @@ from langchain_core.messages import (
     ToolMessage,
 )
 from langchain_core.outputs import LLMResult
+from langgraph.types import Command
 from pydantic import TypeAdapter, ValidationError
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sse_starlette.sse import EventSourceResponse
 
 from app.agents.analyst.prompts import HISTORY_TURNS, first_call_bytes
+from app.agents.assistant.external import ExternalTools, ExternalUsage, reserved_external_bytes
 from app.agents.assistant.graph import INSTRUCTIONS_BYTES
 from app.agents.blocks.write import AccessLost
 from app.agents.checkpoints import conversation_checkpointer, kept_messages
@@ -195,6 +198,12 @@ from app.schemas.configured_agents import ConfiguredRunRequest
 from app.schemas.models import UsableModels
 from app.schemas.search import CitedSource, SearchQuery
 from app.schemas.spending import SpendingLimit, SpendingRefusal
+from app.schemas.tool_servers import (
+    ConfirmationDecision,
+    ConfirmationEvent,
+    ToolServerAdmin,
+    ToolServerMetadata,
+)
 from app.services import (
     analyses,
     audit,
@@ -206,6 +215,7 @@ from app.services import (
     search,
     shown_sources,
     spending,
+    tool_confirmations,
 )
 from app.services.analyses import Analysis
 from app.services.answer_blocks import blocks_of
@@ -227,6 +237,7 @@ from app.services.workflow_runs import Run as WorkflowRun
 router = APIRouter(prefix="/agents", tags=["agents"])
 # Spec 009: the routes that run a configured agent are here, next to the only calls of `decide`.
 configured_router = APIRouter(prefix="/configured-agents", tags=["configured-agents"])
+confirmation_router = APIRouter(prefix="/tool-confirmations", tags=["tool-confirmations"])
 logger = logging.getLogger("forge.agents")
 
 # The answer to each refusal of `decide` (plan « Décision unique »). `model_not_allowed` is ONE
@@ -618,6 +629,13 @@ class Decided:
 
 
 @dataclass(frozen=True)
+class ToolSelection:
+    had_server: bool
+    server: ToolServerAdmin | None = field(repr=False)
+    notice: Literal["removed", "not_allowed", "unreachable"] | None = None
+
+
+@dataclass(frozen=True)
 class PreparedRun:
     """A run whose model is decided, whose first necessary call is paid and whose conversation
     exists (committed, the request's connection released: nothing is held while the model runs).
@@ -629,6 +647,8 @@ class PreparedRun:
     config: dict[str, Any]
     account: RunAccount
     rag: RagRun | None = None
+    tool_selection: ToolSelection | None = field(default=None, repr=False)
+    confirmation_usage: ExternalUsage | None = None
 
     @property
     def entry(self) -> ModelEntry:
@@ -824,6 +844,7 @@ class Asked:
     question: str
     thread_id: UUID | None
     scope: KnowledgeBaseScope | None
+    tool_selection: ToolSelection | None = field(default=None, repr=False)
 
 
 async def _prepare(
@@ -856,8 +877,18 @@ async def _prepare(
         agent, entry = RunAgent(name), asked.decided.entry
         with _opening(ctx, agent, mode, entry):
             size = INSTRUCTIONS_BYTES + input_bytes([HumanMessage(body.message)])
+            selection = asked.tool_selection
+            selected_server = selection.server if selection is not None else None
+            if selected_server is not None and selection is not None and selection.notice is None:
+                size += reserved_external_bytes(selected_server)
             if thread_id is None:
-                thread_id = await conversations.create(db, name, entry.id, clock.now())
+                thread_id = await conversations.create(
+                    db,
+                    name,
+                    entry.id,
+                    clock.now(),
+                    tool_server_id=selected_server.id if selected_server is not None else None,
+                )
             elif entry.pricing != "platform":  # read again whole, at each message
                 account = run_account(request.app.state, ctx)
                 async with _graph_for_run(request, ctx, name, entry, account) as graph:
@@ -865,8 +896,12 @@ async def _prepare(
             account = await _open_account(
                 db, ctx, clock, request, mode, agent, asked.decided, size, answer=False
             )
+            if selection is not None and selection.had_server:
+                await tool_confirmations.supersede(db, thread_id, clock.now())
             await db.release()
-        return PreparedRun(asked.decided, thread_id, _config(ctx, thread_id), account)
+        return PreparedRun(
+            asked.decided, thread_id, _config(ctx, thread_id), account, tool_selection=selection
+        )
     history: list[tuple[str, str]] = []
     if thread_id is not None:
         settings: Settings = request.app.state.settings
@@ -901,6 +936,12 @@ async def _ask(
 ) -> Asked:
     """The checks of a message to a built-in agent, in the order of `_prepare`."""
     spec = _spoken_to(request, name)
+    if body.tool_server_id is not None and name != "assistant":
+        raise ApiError(
+            422,
+            "tool_servers_not_supported",
+            "External tools are only available for the assistant.",
+        )
     agent = RunAgent(name)
     settings: Settings = request.app.state.settings
     question = body.message
@@ -933,6 +974,12 @@ async def _ask(
             thread_id, conversation_model_id = await conversations.find(
                 db, body.thread_id, *agent.conversation_key
             )
+    selection = await _tool_selection(db, request, name, body, thread_id, mode)
+    external_confidential = (
+        selection is not None
+        and selection.server is not None
+        and selection.server.level == "confidential"
+    )
     decided = await _decided(
         db,
         clock,
@@ -941,9 +988,52 @@ async def _ask(
         agent,
         requested_model_id=body.model_id,
         conversation_model_id=conversation_model_id,
-        confidential=scope is not None and scope.confidential,
+        confidential=external_confidential or (scope is not None and scope.confidential),
     )
-    return Asked(decided, question, thread_id, scope)
+    return Asked(decided, question, thread_id, scope, selection)
+
+
+async def _tool_selection(
+    db: RequestDb,
+    request: Request,
+    name: str,
+    body: RunRequest,
+    thread_id: UUID | None,
+    mode: RunMode,
+) -> ToolSelection | None:
+    if name != "assistant":
+        return None
+    if thread_id is None:
+        server_id, had_server = body.tool_server_id, body.tool_server_id is not None
+    else:
+        server_id, had_server = await conversations.tool_server_of(db, thread_id)
+        if "tool_server_id" in body.model_fields_set and body.tool_server_id != server_id:
+            raise ApiError(
+                409,
+                "conversation_tool_server_fixed",
+                "The tool server is fixed for this conversation.",
+            )
+    if mode == "invoke" and had_server:
+        raise ApiError(422, "tool_servers_need_stream", "External tools require streaming.")
+    if not had_server:
+        return None
+    if server_id is None:
+        return ToolSelection(True, None, "removed")
+    service: ToolServers = request.app.state.tool_servers
+    try:
+        server = await service.for_run(db, server_id)
+    except ApiError as error:
+        if thread_id is not None and error.code == "tool_server_not_found":
+            return ToolSelection(True, None, "removed")
+        raise
+    if thread_id is None:
+        if not service.available:
+            raise ApiError(409, "tool_servers_unavailable", "External tools are not available.")
+        if not server.host_allowed:
+            raise ApiError(409, "tool_server_unavailable", "Tool server is not available.")
+    return ToolSelection(
+        True, server, None if service.available and server.host_allowed else "not_allowed"
+    )
 
 
 async def _decided(
@@ -1587,6 +1677,7 @@ async def _record_run(
     *,
     calls: _FinishedCalls | None = None,
     reached: SpendingLimit | None = None,
+    external: ExternalTools | None = None,
 ) -> None:
     """The usage log entry of a run (FR-29; spec 004, FR-67: with the usage of a RAG run), after
     it: once its account is closed, which alone knows what it cost (spec 013, FR-22). A failure to
@@ -1595,6 +1686,16 @@ async def _record_run(
     entry = run.entry
     # Already closed by `paying`, unless the page was closed before the run entered it.
     await whatever_happens(run.account.close())
+    selection = run.tool_selection
+    usage = None
+    if selection is not None and selection.had_server:
+        calls_count = external.outcome_count if external is not None else 0
+        outcomes = external.outcomes if external is not None else []
+        if calls_count == 0 and run.confirmation_usage is not None:
+            calls_count, outcomes = 1, [run.confirmation_usage]
+        usage = model_gateway.ExternalRunUsage(
+            selection.server.id if selection.server is not None else None, calls_count, outcomes
+        )
     try:
         await model_gateway.record_run(
             engine,
@@ -1610,6 +1711,7 @@ async def _record_run(
             reached=reached,
             rag=rag,
             agent_kind=agent.configured_kind,
+            external=usage,
         )
     except Exception:
         logger.exception(
@@ -1648,7 +1750,12 @@ async def _fail_invoke(
 
 @asynccontextmanager
 async def _graph_for_run(
-    request: Request, ctx: OrgContext, name: str, entry: ModelEntry, account: RunAccount
+    request: Request,
+    ctx: OrgContext,
+    name: str,
+    entry: ModelEntry,
+    account: RunAccount,
+    external: ExternalTools | None = None,
 ) -> AsyncIterator[Any]:
     """The graph of (agent, model) for one run, its calls paid by `account`. With a
     `checkpointer` memory (`assistant`), a copy of it with the run's own checkpointer: a dedicated
@@ -1656,7 +1763,11 @@ async def _graph_for_run(
     end (`conversation_checkpointer`).
     Entered inside the error handling: a graph that cannot be built, or a database that refuses
     the connection, is an agent error like any other."""
-    graph = _registry(request).get(name, entry, account)
+    graph = (
+        _registry(request).get(name, entry, account)
+        if external is None
+        else _registry(request).get(name, entry, account, external=external)
+    )
     spec = _agent_spec(request, name)
     if spec.persistence != "checkpointer":
         yield graph
@@ -1871,57 +1982,129 @@ async def stream(
     agent = RunAgent(name)
     if run.rag is not None:
         return _rag_response(agent, ctx, clock, request, run, run.rag)
+    return _assistant_response(
+        agent,
+        ctx,
+        clock,
+        request,
+        run,
+        {"messages": [{"role": "user", "content": body.message}]},
+        "stream",
+    )
+
+
+@asynccontextmanager
+async def _external_for_run(
+    request: Request, ctx: OrgContext, run: PreparedRun
+) -> AsyncIterator[ExternalTools | None]:
+    selection = run.tool_selection
+    if selection is None or selection.server is None or selection.notice is not None:
+        yield None
+        return
+    service: ToolServers = request.app.state.tool_servers
+    async with service.external_run(ctx, selection.server) as external:
+        yield external
+
+
+def _assistant_response(
+    agent: RunAgent,
+    ctx: OrgContext,
+    clock: Clock,
+    request: Request,
+    run: PreparedRun,
+    graph_input: Any,
+    mode: RunMode,
+) -> EventSourceResponse:
     metadata, end, calls = _metadata(run), _StreamEnd(), _FinishedCalls()
+    external_usage: ExternalTools | None = None
 
     async def events() -> AsyncGenerator[dict[str, str]]:
+        nonlocal external_usage
         cut = False
+        pending: ConfirmationEvent | None = None
         yield sse("metadata", metadata)
         try:
             # Built inside the error handling (review m2): a graph that cannot be built, or a
             # checkpointer that cannot connect, is an `error` event `agent_error`, journaled
             # like any other failure of the run. The run's checkpointer connection is closed
             # when this block ends, also by a cancellation (the client went away).
-            async with (
-                paying(run.account),
-                _graph_for_run(request, ctx, name, run.entry, run.account) as graph,
-                aclosing(
-                    graph.astream(
-                        {"messages": [{"role": "user", "content": body.message}]},
-                        config={**run.config, "callbacks": [calls]},
-                        stream_mode=["messages", "values"],
-                        durability="sync",
+            async with paying(run.account), _external_for_run(request, ctx, run) as external:
+                external_usage = external
+                selection = run.tool_selection
+                if selection is not None and (selection.notice is not None or external is None):
+                    yield sse(
+                        "notice",
+                        {
+                            "code": "external_tools_unavailable",
+                            "reason": selection.notice or "unreachable",
+                        },
                     )
-                ) as chunks,
-            ):
-                async for stream_mode, chunk in chunks:
-                    if stream_mode == "values":
-                        cut = _is_cut(chunk["messages"][-1])  # the last one tells
-                        continue
-                    msg, meta = chunk
-                    # Only the top-level agent's tokens are shown; sub-agent tokens
-                    # (nested namespaces) stay internal.
-                    if meta.get("checkpoint_ns", "").count("|") > 0:
-                        continue
-                    if isinstance(msg, AIMessageChunk):
-                        for part in msg.tool_call_chunks or []:
-                            if part.get("name"):
-                                yield sse("tool", {"name": part["name"], "status": "start"})
-                        if text := _text(msg):
-                            yield sse("token", {"text": text})
-                    elif isinstance(msg, AIMessage):
-                        # A whole message: the model did not stream (« Comportement de
-                        # l'agent »). LangGraph sends it only when no chunk of it was streamed:
-                        # never twice.
-                        for call in msg.tool_calls:
-                            yield sse("tool", {"name": call["name"], "status": "start"})
-                        if text := _text(msg):
-                            yield sse("token", {"text": text})
-                    elif isinstance(msg, ToolMessage):
-                        # Nothing of its text, an error included (spec 026, FR-13).
-                        status = "skipped" if msg.status == "error" else "end"
-                        yield sse("tool", {"name": msg.name, "status": status})
-            end.result = "completed"
-            if cut:
+                async with (
+                    _graph_for_run(
+                        request, ctx, agent.name, run.entry, run.account, external
+                    ) as graph,
+                    aclosing(
+                        graph.astream(
+                            graph_input,
+                            config={**run.config, "callbacks": [calls]},
+                            stream_mode=["messages", "values", "custom"],
+                            durability="sync",
+                        )
+                    ) as chunks,
+                ):
+                    async for stream_mode, chunk in chunks:
+                        if stream_mode == "values":
+                            cut = _is_cut(chunk["messages"][-1])  # the last one tells
+                            continue
+                        if stream_mode == "custom":
+                            if chunk.get("event") == "external_call":
+                                yield sse("external_call", chunk["data"])
+                            continue
+                        msg, meta = chunk
+                        # Only the top-level agent's tokens are shown; sub-agent tokens
+                        # (nested namespaces) stay internal.
+                        if meta.get("checkpoint_ns", "").count("|") > 0:
+                            continue
+                        if isinstance(msg, AIMessageChunk):
+                            for part in msg.tool_call_chunks or []:
+                                part_name = part.get("name")
+                                if part_name and not part_name.startswith("ext_"):
+                                    yield sse("tool", {"name": part_name, "status": "start"})
+                            if text := _text(msg):
+                                yield sse("token", {"text": text})
+                        elif isinstance(msg, AIMessage):
+                            # A whole message: the model did not stream (« Comportement de
+                            # l'agent »). LangGraph sends it only when no chunk of it was streamed:
+                            # never twice.
+                            for call in msg.tool_calls:
+                                if not call["name"].startswith("ext_"):
+                                    yield sse("tool", {"name": call["name"], "status": "start"})
+                            if text := _text(msg):
+                                yield sse("token", {"text": text})
+                        elif isinstance(msg, ToolMessage):
+                            # Nothing of its text, an error included (spec 026, FR-13).
+                            status = "skipped" if msg.status == "error" else "end"
+                            if not (msg.name or "").startswith("ext_"):
+                                yield sse("tool", {"name": msg.name, "status": status})
+                    if external is not None:
+                        snapshot = await graph.aget_state(run.config)
+                        if snapshot.interrupts:
+                            if len(snapshot.interrupts) != 1:
+                                raise RuntimeError("Unexpected concurrent external interruptions")
+                            async with organization_transaction(
+                                request.app.state.engine, ctx.principal, ctx.organization_id
+                            ) as tx:
+                                pending = await tool_confirmations.create(
+                                    tx,
+                                    run.thread_id,
+                                    external,
+                                    snapshot.interrupts[0].value,
+                                    clock.now(),
+                                )
+            end.result = "awaiting_confirmation" if pending is not None else "completed"
+            if pending is not None:
+                yield sse("confirmation", pending.model_dump(mode="json"))
+            elif cut:
                 yield sse("notice", {"code": "answer_truncated"})
         except SpendingRefused as refused:
             # Between two calls, a sub-agent's included: what is shown stays (FR-12).
@@ -1931,7 +2114,7 @@ async def stream(
             ).model_dump(mode="json", exclude_none=True)
             yield sse("notice", {"code": "spending_limit_reached", "spending": told})
         except Exception as exc:
-            end.category = _report_failure(ctx, agent, "stream", run.entry, exc)
+            end.category = _report_failure(ctx, agent, mode, run.entry, exc)
             end.result = _failure_result(end.category)
             code = "agent_error" if end.category is None else "model_unavailable"
             message = AGENT_ERROR_MESSAGE if end.category is None else MODEL_UNAVAILABLE_MESSAGE
@@ -1945,14 +2128,184 @@ async def stream(
             clock,
             agent,
             run,
-            "stream",
+            mode,
             end.result,
             end.category,
             calls=calls,
             reached=end.reached,
+            external=external_usage,
         )
 
     return RunStream(events(), write_end)
+
+
+async def _reject_confirmation(
+    db: RequestDb,
+    row: RowMapping,
+    error: ApiError,
+    model_id: str,
+    catalog: Catalog,
+    clock: Clock,
+    *,
+    status: tool_confirmations.DecisionStatus | None = None,
+) -> NoReturn:
+    if status is not None:
+        await tool_confirmations.consume(db, row["id"], status, clock.now())
+    details = _run_refusal_details(RunAgent("assistant"), model_id, catalog, "confirmation", error)
+    details.update(
+        tool_server_id=str(row["server_id"]) if row["server_id"] else None,
+        tool_calls=1,
+        tool_1_name=row["tool_name"],
+        tool_1_kind="action",
+        tool_1_outcome="expired" if status == "expired" else "withdrawn",
+    )
+    await audit.record(
+        db,
+        action="agent.run",
+        outcome="denied",
+        now=clock.now(),
+        target_type="agent",
+        target_id="assistant",
+        details=details,
+    )
+    await db.commit_and_raise(error)
+
+
+@confirmation_router.post("/{confirmation_id}", name="decide_tool_confirmation")
+async def decide_tool_confirmation(
+    confirmation_id: UUID,
+    body: ConfirmationDecision,
+    ctx: AgentsUse,
+    db: RequestDbDep,
+    clock: ClockDep,
+    request: Request,
+) -> EventSourceResponse:
+    row = await tool_confirmations.locked(db, confirmation_id)
+    thread_id, model_id = await conversations.find(db, row["conversation_id"], "assistant")
+    catalog: Catalog = request.app.state.catalog
+    if row["status"] != "pending":
+        await _reject_confirmation(
+            db,
+            row,
+            ApiError(409, "confirmation_closed", "Confirmation is closed."),
+            model_id,
+            catalog,
+            clock,
+        )
+    if row["expires_at"] <= clock.now():
+        await _reject_confirmation(
+            db,
+            row,
+            ApiError(409, "confirmation_expired", "Confirmation has expired."),
+            model_id,
+            catalog,
+            clock,
+            status="expired",
+        )
+
+    server_id, _ = await conversations.tool_server_of(db, thread_id)
+    service: ToolServers = request.app.state.tool_servers
+    server: ToolServerAdmin | None = None
+    if server_id is not None and server_id == row["server_id"]:
+        try:
+            server = await service.for_run(db, server_id, lock=False)
+        except ApiError as error:
+            if error.code != "tool_server_not_found":
+                raise
+    permitted = server is not None and service.available and server.host_allowed
+    if body.decision == "approve":
+        valid = (
+            permitted
+            and server is not None
+            and any(
+                tool.name == row["tool_name"]
+                and tool.open
+                and tool.kind == "action"
+                and tool.fingerprint == row["fingerprint"]
+                for tool in server.tools
+            )
+        )
+        if not valid:
+            await _reject_confirmation(
+                db,
+                row,
+                ApiError(409, "confirmation_withdrawn", "Confirmation is no longer available."),
+                model_id,
+                catalog,
+                clock,
+                status="withdrawn",
+            )
+    agent = RunAgent("assistant")
+    decided = await _decided(
+        db,
+        clock,
+        request,
+        "confirmation",
+        agent,
+        requested_model_id=None,
+        conversation_model_id=model_id,
+        confidential=server is not None and server.level == "confidential",
+    )
+    config = _config(ctx, thread_id)
+    with _opening(ctx, agent, "confirmation", decided.entry):
+        async with _graph_for_run(
+            request, ctx, agent.name, decided.entry, run_account(request.app.state, ctx)
+        ) as graph:
+            snapshot = await graph.aget_state(config)
+            if len(snapshot.interrupts) != 1 or not tool_confirmations.matches_pause(
+                row, snapshot.interrupts[0].value
+            ):
+                await _reject_confirmation(
+                    db,
+                    row,
+                    ApiError(409, "confirmation_withdrawn", "Confirmation is no longer available."),
+                    model_id,
+                    catalog,
+                    clock,
+                    status="withdrawn",
+                )
+            size = INSTRUCTIONS_BYTES + input_bytes(snapshot.values.get("messages", []))
+        if permitted and server is not None:
+            size += reserved_external_bytes(server)
+        if body.decision == "approve":
+            # Bound the result that may be added before the model's first resumed turn.
+            size += service.limits.max_result_chars * 6 + 512
+        consumed = await tool_confirmations.consume(
+            db,
+            confirmation_id,
+            "approved" if body.decision == "approve" else "refused",
+            clock.now(),
+        )
+        if not consumed:
+            raise ApiError(409, "confirmation_closed", "Confirmation is closed.")
+        account = await _open_account(
+            db, ctx, clock, request, "confirmation", agent, decided, size, answer=False
+        )
+        await db.release()
+    selection = ToolSelection(
+        True, server, None if permitted else "removed" if server is None else "not_allowed"
+    )
+    run = PreparedRun(
+        decided,
+        thread_id,
+        config,
+        account,
+        tool_selection=selection,
+        confirmation_usage=ExternalUsage(
+            row["tool_name"],
+            "action",
+            "withdrawn" if body.decision == "approve" else "refused_by_person",
+        ),
+    )
+    command: Command[Any] = Command(
+        resume={
+            "tool_call_id": row["tool_call_id"],
+            "decision": body.decision,
+            "fingerprint": row["fingerprint"],
+            "arguments_digest": row["arguments_digest"],
+        }
+    )
+    return _assistant_response(agent, ctx, clock, request, run, command, "confirmation")
 
 
 @configured_router.post("/{agent_id}/stream", name="stream_configured_agent")
@@ -1971,7 +2324,21 @@ async def stream_configured(
 
 
 def _metadata(run: PreparedRun) -> dict[str, Any]:
-    return {"thread_id": str(run.thread_id), "model": model_ref(run.entry).model_dump()}
+    metadata: dict[str, Any] = {
+        "thread_id": str(run.thread_id),
+        "model": model_ref(run.entry).model_dump(),
+    }
+    selection = run.tool_selection
+    if selection is not None and selection.had_server:
+        server = selection.server
+        metadata["tool_server"] = (
+            None
+            if server is None
+            else ToolServerMetadata(id=server.id, name=server.name, host=server.host).model_dump(
+                mode="json"
+            )
+        )
+    return metadata
 
 
 def _rag_response(

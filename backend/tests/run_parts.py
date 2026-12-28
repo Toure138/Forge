@@ -47,6 +47,7 @@ SECURITY: Final = (
     "test_security_log.py",
     "test_single_model_path.py",
     "agents/test_analyst_prompt.py",
+    "agents/test_assistant_external_tools.py",
     "agents/test_blocks_alone.py",
     "agents/test_blocks_prompts.py",
     "agents/test_proposal_prompt.py",

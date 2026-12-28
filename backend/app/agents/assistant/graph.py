@@ -6,7 +6,8 @@ from deepagents import create_deep_agent
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
-from app.agents.assistant.prompts import SYSTEM_PROMPT
+from app.agents.assistant.external import ExternalTools, ExternalToolsMiddleware
+from app.agents.assistant.prompts import EXTERNAL_TOOLS_RULES, SYSTEM_PROMPT
 from app.agents.assistant.tools import TOOLS
 from app.core.llm.catalog import Capability
 
@@ -20,11 +21,16 @@ DESCRIPTION = "General-purpose deep agent with planning, files and sub-agents."
 REQUIRED_CAPABILITIES: frozenset[Capability] = frozenset({"tools"})
 
 
-def build(model: BaseChatModel, checkpointer: BaseCheckpointSaver | None = None):
+def build(
+    model: BaseChatModel,
+    checkpointer: BaseCheckpointSaver | None = None,
+    external: ExternalTools | None = None,
+):
     return create_deep_agent(
         model=model,
         tools=TOOLS,
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=SYSTEM_PROMPT if external is None else SYSTEM_PROMPT + EXTERNAL_TOOLS_RULES,
+        middleware=() if external is None else [ExternalToolsMiddleware(external)],
         subagents=[
             {
                 "name": "researcher",

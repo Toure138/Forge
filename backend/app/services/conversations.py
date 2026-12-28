@@ -91,6 +91,7 @@ async def create(
     *,
     knowledge_base_ids: Sequence[UUID] = (),
     configured_agent_id: UUID | None = None,
+    tool_server_id: UUID | None = None,
 ) -> UUID:
     """A new conversation of the current user with `agent_name` in the active organization, made
     by the server, with `model_id` as its model for its whole life (FR-18). Called only once the
@@ -113,6 +114,8 @@ async def create(
         created_at=now,
         model_id=model_id,
         configured_agent_id=configured_agent_id,
+        tool_server_id=tool_server_id,
+        had_tool_server=tool_server_id is not None,
     )
     try:
         await db.connection.execute(statement)
@@ -134,6 +137,23 @@ async def create(
             ],
         )
     return conversation_id
+
+
+async def tool_server_of(db: RequestDb, conversation_id: UUID) -> tuple[UUID | None, bool]:
+    organization_id, user_id = _owner(db)
+    c = tables.conversations
+    row = (
+        await db.connection.execute(
+            select(c.c.tool_server_id, c.c.had_tool_server).where(
+                c.c.organization_id == organization_id,
+                c.c.user_id == user_id,
+                c.c.id == conversation_id,
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise conversation_not_found()
+    return row.tool_server_id, row.had_tool_server
 
 
 async def knowledge_bases_of(db: RequestDb, conversation_id: UUID) -> list[UUID]:

@@ -5,7 +5,8 @@ lock the current row and compare the snapshot before writing. The organization r
 serializes server creation; each server row serializes its catalog and approvals.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -16,12 +17,14 @@ from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.agents.assistant.external import ExternalTools
 from app.core.authz import (
     OrgContext,
     Role,
     organization_not_found,
     permission_denied,
     permissions_for,
+    permissions_now,
 )
 from app.core.clock import Clock
 from app.core.config import Settings
@@ -248,6 +251,113 @@ class ToolServers:
             max_servers=self.limits.max_servers,
             servers=[await self._view(db, row) for row in rows],
         )
+
+    async def for_run(
+        self, db: RequestDb, server_id: UUID, *, lock: bool = True
+    ) -> ToolServerAdmin:
+        return await self._view(db, await _server_row(db, server_id, lock=lock))
+
+    @asynccontextmanager
+    async def external_run(
+        self, ctx: OrgContext, expected: ToolServerAdmin
+    ) -> AsyncIterator[ExternalTools | None]:
+        """Check the live catalog outside a transaction; keep the pinned session for the run."""
+        try:
+            async with organization_transaction(
+                self.engine, ctx.principal, ctx.organization_id
+            ) as db:
+                if "agents:use" not in await permissions_now(
+                    db, ctx.organization_id, ctx.principal.user_id
+                ):
+                    raise permission_denied()
+                first = await _server_row(db, expected.id)
+                if first["level"] != expected.level:
+                    raise ApiError(
+                        409, "conversation_model_not_confidential", "Tool server level changed."
+                    )
+                if not self.available or first["host"] not in self.settings.mcp_allowed_hosts:
+                    raise ToolServerError("refused")
+                secret = self._secret(first)
+        except ToolServerError:
+            yield None
+            return
+        except ApiError as error:
+            if error.code not in {
+                "tool_server_not_found",
+                "tool_server_unauthorized",
+                "tool_servers_unavailable",
+            }:
+                raise
+            yield None
+            return
+        async with ToolServerSession(
+            first["url"],
+            self.settings.mcp_allowed_hosts,
+            secret=secret,
+            resolver=self.resolver,
+            limits=self.limits,
+            inner=self.transport_factory() if self.transport_factory else None,
+        ) as session:
+            try:
+                live = catalog_tools(await session.list_tools(), self.limits)
+            except ToolServerError:
+                yield None
+                return
+            try:
+                async with organization_transaction(
+                    self.engine, ctx.principal, ctx.organization_id
+                ) as db:
+                    if "agents:use" not in await permissions_now(
+                        db, ctx.organization_id, ctx.principal.user_id
+                    ):
+                        raise permission_denied()
+                    current = await _server_row(db, expected.id, lock=True)
+                    if current["level"] != expected.level:
+                        raise ApiError(
+                            409, "conversation_model_not_confidential", "Tool server level changed."
+                        )
+                    if (
+                        current["updated_at"] != first["updated_at"]
+                        or current["host"] not in self.settings.mcp_allowed_hosts
+                    ):
+                        raise ToolServerError("refused")
+                    now = self.clock.now()
+                    changed = await self._merge_catalog(
+                        db, expected.id, live, now, opened_only=True
+                    )
+                    if changed:
+                        await db.connection.execute(
+                            update(SERVERS)
+                            .where(
+                                SERVERS.c.organization_id == _org(db), SERVERS.c.id == expected.id
+                            )
+                            .values(updated_at=_next_update(current, now))
+                        )
+                    selected = await self._view(db, current)
+            except ToolServerError:
+                yield None
+                return
+            except ApiError as error:
+                if error.code != "tool_server_not_found":
+                    raise
+                yield None
+                return
+            # A change made after preparation must never turn a paused action into an
+            # automatically sent read, nor introduce an unannounced tool into this execution.
+            expected_versions = {
+                tool.name: (tool.fingerprint, tool.kind) for tool in expected.tools if tool.open
+            }
+            selected = selected.model_copy(
+                update={
+                    "tools": [
+                        tool
+                        for tool in selected.tools
+                        if tool.open
+                        and expected_versions.get(tool.name) == (tool.fingerprint, tool.kind)
+                    ]
+                }
+            )
+            yield ExternalTools(selected, session, live, limits=self.limits)
 
     async def is_confidential(self, db: RequestDb, server_id: UUID) -> bool:
         row = await _server_row(db, server_id)
@@ -476,9 +586,16 @@ class ToolServers:
             return await self._view(write_db, await _server_row(write_db, server_id))
 
     async def _merge_catalog(
-        self, db: RequestDb, server_id: UUID, catalog: list[CatalogTool], now: datetime
-    ) -> None:
+        self,
+        db: RequestDb,
+        server_id: UUID,
+        catalog: list[CatalogTool],
+        now: datetime,
+        *,
+        opened_only: bool = False,
+    ) -> bool:
         existing = {row["name"]: row for row in await _tool_rows(db, server_id)}
+        changed = False
         for tool in catalog:
             previous = existing.pop(tool.name, None)
             values: dict[str, Any] = {
@@ -491,6 +608,8 @@ class ToolServers:
                 "read_at": now,
             }
             if previous is None:
+                if opened_only:
+                    continue
                 await db.connection.execute(
                     insert(TOOLS).values(
                         organization_id=_org(db),
@@ -503,6 +622,8 @@ class ToolServers:
                     )
                 )
                 continue
+            if opened_only and not previous["open"] and not previous["changed"]:
+                continue
             review_previous = (
                 previous["open"]
                 or previous["changed"]
@@ -512,6 +633,11 @@ class ToolServers:
                 tool.fingerprint != previous["approved_fingerprint"]
                 or tool.unusable_reason is not None
             ):
+                changed = (
+                    changed
+                    or previous["open"]
+                    or previous["changed_fingerprint"] != tool.fingerprint
+                )
                 values.update(open=False, changed=True, changed_fingerprint=tool.fingerprint)
                 if previous["changed_fingerprint"] != tool.fingerprint:
                     await _record(
@@ -532,6 +658,9 @@ class ToolServers:
                 .values(**values)
             )
         for name, previous in existing.items():
+            if opened_only and not previous["open"] and not previous["changed"]:
+                continue
+            changed = changed or bool(previous["open"])
             predicate = (
                 TOOLS.c.organization_id == _org(db),
                 TOOLS.c.server_id == server_id,
@@ -543,6 +672,8 @@ class ToolServers:
                 await db.connection.execute(
                     update(TOOLS).where(*predicate).values(present=False, open=False, read_at=now)
                 )
+
+        return changed
 
     async def set_tool(
         self, db: RequestDb, server_id: UUID, tool_name: str, setting: ToolSetting

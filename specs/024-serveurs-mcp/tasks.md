@@ -1,6 +1,6 @@
 # Tâches : spec 024 — Outils de serveurs MCP choisis par l'administrateur, dans l'assistant de la Discussion
 
-**État** : 12 tâches faites. 27 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0020](../../docs/adr/0020-outils-de-serveurs-mcp-dans-l-assistant.md)
+**État** : 17 tâches faites. 27 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0020](../../docs/adr/0020-outils-de-serveurs-mcp-dans-l-assistant.md)
 
 **Règles communes**
 
@@ -77,24 +77,24 @@
 
 ## Phase 4 — L'assistant et ses outils externes
 
-- [ ] **T013** `agent` — Les outils du serveur dans l'assistant.
+- [x] **T013** `agent` — Les outils du serveur dans l'assistant.
   - **Tests** — (S) `tests/agents/test_assistant_external_tools.py` : seuls les outils ouverts, présents et d'empreinte identique sont donnés, nommés `ext_<nom>`, description délimitée et échappée ; changé, nouveau, disparu, au nom d'un outil de Forge : absents ; `researcher` et `general-purpose` sans outil externe ; aucun outil de Forge ne lit une base, un fichier Drive, un courriel ou un résultat ; consignes ajoutées seulement avec un serveur ; sans serveur, graphe inchangé ; `tests/agents/test_assistant_size.py` (taille réservée).
   - **Fichiers** — `app/agents/assistant/external.py` (`ExternalTools`, `ExternalToolsMiddleware`), `agents/assistant/graph.py`, `agents/assistant/prompts.py`, `app/agents/registry.py`.
   - **FR-14, FR-15, FR-17, FR-25. AC-9, AC-14.**
-- [ ] **T014** `agent` — Les appels : contrôles, pause, issues.
+- [x] **T014** `agent` — Les appels : contrôles, pause, issues.
   - **Tests** — `tests/agents/test_external_calls.py` : lecture appelée sans pause ; action : pause avec le contenu à montrer, rien envoyé ; reprise « approve » avec le bon `tool_call_id` : un envoi, paramètres identiques ; autre `tool_call_id` ou « refuse » : rien ; second appel d'action du même message : message fixe ; panne, 31 s, 3 Mio, réponse illisible : message fixe, aucun rejeu ; 10 001 caractères : ni envoyé ni montré ; 11 lectures : 10 envoyées, compte continué après une reprise ; issues fermées relevées.
   - **Fichiers** — `app/agents/assistant/external.py`.
   - **FR-18, FR-19, FR-21, FR-22, FR-23, FR-24. AC-10, AC-12.**
-- [ ] **T015** `backend` — Une conversation avec un serveur.
+- [x] **T015** `backend` — Une conversation avec un serveur.
   - **Tests** — `tests/api/test_tool_server_conversations.py` : `::test_read_call_shown_and_delimited` (`metadata.tool_server`, `external_call` avec les paramètres, réponse délimitée chez le modèle factice) ; `::test_server_fixed` (409 `conversation_tool_server_fixed`) ; `::test_confidential_level` (aucun modèle permis : refus sans appel ; niveau relevé en cours : 409, aucun autre modèle) ; `::test_no_forge_document` (bases avec un serveur, serveur pour `rag` ou un agent configuré, `invoke` : refusés) ; `::test_host_removed_by_operator` (message sans outil externe, avis) ; `::test_stop_during_call` (aucun autre appel) ; `::test_pause_becomes_confirmation` (ligne `pending`, événement `confirmation`, compte fermé) ; liste relue à chaque message, outil changé marqué.
   - **Fichiers** — `app/api/routes/agents.py` (`_ask`, `_prepare`, `stream`, `invoke`), `app/services/tool_confirmations.py` (création, `superseded`), `app/api/events.py`.
   - **FR-11 à FR-16, FR-18, FR-19, FR-23, FR-30, FR-33. AC-7, AC-8, AC-9, AC-12, AC-16.**
-- [ ] **T016** `backend` — Le clic : autoriser ou refuser.
+- [x] **T016** `backend` — Le clic : autoriser ou refuser.
   - **Tests** — `tests/api/test_tool_confirmations.py` : `::test_shown_then_sent_once_exactly` ; `::test_refused_nothing_sent` (le modèle reçoit le refus, la réponse continue) ; `::test_double_click_one_call` (deux décisions simultanées : un appel, 409 pour l'autre) ; `::test_closed_by_message_hour_or_change` (nouveau message, 1 h passée, outil fermé, reclassé, changé : 409 et rien ne part ; « annulé » chez le modèle après un nouveau message) ; `::test_server_removed_while_pending` ; niveau relevé avant le clic : 409 ; limite de dépense : rien consommé.
   - **Fichiers** — `app/api/routes/agents.py` (route du clic), `app/services/tool_confirmations.py`.
   - **Garde** — accord consommé sans la condition `status = 'pending'`.
   - **FR-19, FR-20, FR-21, FR-30. AC-10, AC-11, AC-16.**
-- [ ] **T017** `backend` — Journal d'usage et dépense.
+- [x] **T017** `backend` — Journal d'usage et dépense.
   - **Tests** — `tests/api/test_tool_server_usage.py::test_outcomes_and_reserves` (chaque issue relevée avec l'outil et son classement ; clic expiré ou retiré journalisé ; coût compté sous les réserves ; aucune réserve pendant une attente ; nouveau compte au clic) ; `tests/services/test_model_gateway.py` (détails `agent.run`).
   - **Fichiers** — `app/services/model_gateway.py`, `app/api/routes/agents.py` (`_record_run`).
   - **FR-32, FR-33. AC-17.**
@@ -178,3 +178,10 @@
 - T011 : routes d'administration, quatre rôles, refus et secret jamais rendu ; 8 tests ciblés verts avec la surface.
 - T012 : choix sans URL ni secret, refus des Invités, modèle confidentiel et 404 inter-organisation ; 7 tests ciblés verts, y compris les régressions du choix de modèle.
 - Fin de phase 3 : 26 tests ciblés verts (services, routes, droits, isolation et surface), ruff et mypy verts. Faux serveur et base forge_test seuls.
+
+- T013 : outils de l'assistant principal seulement, outils changés exclus, description échappée, 8 tests verts avec les trois calculs de réservation sur 20 outils (modèles factices).
+- T014 : 12 tests verts ; le test ajouté des lectures parallèles avec une action en pause a révélé un onzième appel possible. Le créneau de l'action est désormais réservé avant la pause, puis consommé au clic ; le test est vert après correction.
+- T015 : choix figé, niveau, refus des autres agents, relecture et changement détecté, pause personnelle et arrêt du flux pendant l'appel validés sur forge_test et faux serveur.
+- T016 : 14 tests verts ; garde de consommation sans `status = pending` rouge, fichier restauré SHA-256 `f63d0fc4d4e11b6a7582afb95a820ffd8805df62b484bf4984b89c940e7943fb`, garde restaurée verte.
+- T017 : audit fermé des appels, réservations clôturées en attente et renouvelées au clic, refus expiré journalisé.
+- Fin de phase 4 : 144 tests ciblés verts, ruff et mypy verts. Aucun serveur réel, modèle payant ou check global.

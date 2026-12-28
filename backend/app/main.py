@@ -210,6 +210,7 @@ def create_app(
     app.include_router(tool_servers.router, prefix="/api")
     app.include_router(model_rules.router, prefix="/api")
     app.include_router(agents.router, prefix="/api")
+    app.include_router(agents.confirmation_router, prefix="/api")
     app.include_router(analyses.router, prefix="/api")
     app.include_router(configured_agents.router, prefix="/api")
     app.include_router(agents.configured_router, prefix="/api")

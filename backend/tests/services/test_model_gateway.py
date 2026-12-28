@@ -1050,3 +1050,16 @@ def test_unpriced_model_is_refused(requires_known_price: bool) -> None:
         rules, TEST_CATALOG, settings, TOOLS, requires_known_price=requires_known_price
     )
     assert UNPRICED not in [entry.id for entry in left_out]
+
+
+def test_external_run_details_closed_and_bounded() -> None:
+    from app.agents.assistant.external import ExternalUsage
+
+    server_id = uuid.uuid4()
+    outcomes = [ExternalUsage("search", "read", "succeeded") for _ in range(25)]
+    usage = model_gateway.ExternalRunUsage(server_id, 25, outcomes)
+    details = model_gateway.external_run_details(usage)
+    assert details["tool_server_id"] == str(server_id) and details["tool_calls"] == 25
+    assert details["tool_1_name"] == "search" and details["tool_20_outcome"] == "succeeded"
+    assert "tool_21_name" not in details
+    assert len(details) == 62

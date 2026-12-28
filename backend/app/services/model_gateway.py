@@ -41,6 +41,7 @@ from app.schemas.spending import SpendingLimit
 from app.services import audit
 
 if TYPE_CHECKING:
+    from app.agents.assistant.external import ExternalUsage
     from app.core.authz import OrgContext
 
 # Separator of the model ids in the flat audit `details` (a model id never contains a comma).
@@ -449,6 +450,26 @@ def run_details(
     return details
 
 
+@dataclass(frozen=True)
+class ExternalRunUsage:
+    server_id: UUID | None
+    calls: int
+    outcomes: Sequence["ExternalUsage"]
+
+
+def external_run_details(usage: ExternalRunUsage) -> dict[str, AuditDetailValue]:
+    """Only a server identifier, count, known tool names, kinds and closed outcomes."""
+    details: dict[str, AuditDetailValue] = {
+        "tool_server_id": str(usage.server_id) if usage.server_id is not None else None,
+        "tool_calls": usage.calls,
+    }
+    for index, call in enumerate(usage.outcomes[:20], 1):
+        details[f"tool_{index}_name"] = call.tool
+        details[f"tool_{index}_kind"] = call.kind
+        details[f"tool_{index}_outcome"] = call.outcome
+    return details
+
+
 def spending_stop_details(limit: SpendingLimit) -> dict[str, AuditDetailValue]:
     """Why a run stopped between two calls: the limit reached (spec 013, FR-22), no amount."""
     return {"reason": "spending_limit_reached", "spending_limit": limit}
@@ -576,6 +597,7 @@ async def record_run(
     reached: SpendingLimit | None = None,
     rag: RagRunUsage | None = None,
     agent_kind: str | None = None,
+    external: ExternalRunUsage | None = None,
 ) -> None:
     """Journal a run in the active organization's audit log (`agent.run`), AFTER it, in a short
     transaction of its own: no connection is held while the model answers. `cost_micros`: what the
@@ -592,5 +614,7 @@ async def record_run(
         details |= rag_run_details(rag)
     if agent_kind is not None:
         details["agent_kind"] = agent_kind
+    if external is not None:
+        details |= external_run_details(external)
     async with organization_transaction(engine, ctx.principal, ctx.organization_id) as db:
         await journal_run(db, agent=agent, result=result, details=details, now=now)

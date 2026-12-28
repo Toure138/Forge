@@ -30,6 +30,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from app.agents.analyst import graph as analyst
 from app.agents.assistant import graph as assistant
+from app.agents.assistant.external import ExternalTools
 from app.agents.blocks.limits import OUTPUT_TOKENS
 from app.agents.proposal import agent as proposal
 from app.agents.rag import graph as rag
@@ -154,13 +155,24 @@ class AgentRegistry:
         """The spec of agent `name`, None for an unknown agent (nothing is built)."""
         return AGENTS.get(name)
 
-    def get(self, name: str, entry: ModelEntry, account: Account | None) -> Any:
+    def get(
+        self,
+        name: str,
+        entry: ModelEntry,
+        account: Account | None,
+        *,
+        external: ExternalTools | None = None,
+    ) -> Any:
         """The graph of agent `name`, compiled for one run on the model of `entry`, whose calls are
         paid by `account`; without any checkpointer. KeyError: unknown agent. ValueError: a paid
         model without an account."""
         spec = AGENTS[name]
         capped = spec.capped(entry)
         model = MeteredModel(self._model_client(capped), capped, account, retries=spec.retries)
+        if external is not None:
+            if name != assistant.NAME:
+                raise ValueError("External tools are only available for the assistant.")
+            return assistant.build(model, None, external)
         return spec.build(model, None)
 
     def _model_client(self, entry: ModelEntry) -> BaseChatModel:

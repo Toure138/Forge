@@ -958,3 +958,13 @@ def test_tool_server_admin_routes_declare_expected_permissions() -> None:
                 )
                 assert declared_permissions(route.dependant) == {permission}
     assert found == expected
+
+
+def test_tool_confirmation_route_permission() -> None:
+    routes = {route.name: route for route in iter_route_contexts(real_app().routes)}
+    route = routes["decide_tool_confirmation"]
+    assert (set(route.methods), route.path) == (
+        {"POST"},
+        "/api/tool-confirmations/{confirmation_id}",
+    )
+    assert declared_permissions(route.dependant) == {"agents:use"}

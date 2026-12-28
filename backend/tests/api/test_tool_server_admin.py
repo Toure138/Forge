@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from tests.factories import Person, World
 from tests.fakes.mcp_server import HOST, URL, FakeMcpServer
+from tests.fakes.models import FakeModels
 from tests.fakes.resolver import FakeResolver
 
 ADMIN = "/api/tool-servers/manage"
@@ -15,11 +16,18 @@ KEY = Fernet.generate_key().decode()
 
 
 def browser(
-    world: World, person: Person, fake: FakeMcpServer, *, allowed: bool = True, org=None
+    world: World,
+    person: Person,
+    fake: FakeMcpServer,
+    *,
+    allowed: bool = True,
+    org=None,
+    models: FakeModels | None = None,
 ) -> TestClient:
     client = world.client_as(
         person,
         org or world.acme,
+        models=models,
         settings={
             "mcp_allowed_hosts": [HOST] if allowed else [],
             "drive_token_encryption_key": KEY,
