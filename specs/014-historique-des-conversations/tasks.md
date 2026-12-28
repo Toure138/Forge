@@ -1,6 +1,6 @@
 # Tâches : spec 014 — Historique des conversations, lisible par leur seul auteur
 
-**État** : 8 tâches faites. 25 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0021](../../docs/adr/0021-historique-suppression-reelle-et-expiration.md)
+**État** : 12 tâches faites. 25 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0021](../../docs/adr/0021-historique-suppression-reelle-et-expiration.md)
 
 **Règles communes**
 
@@ -58,19 +58,19 @@
 
 ## Phase 3 — L'historique
 
-- [ ] **T009** `backend` — Lister et filtrer.
+- [x] **T009** `backend` — Lister et filtrer.
   - **Tests** — `tests/services/test_conversation_list.py` (pages de 50 par curseur, ordre stable à date égale ; mots du titre seulement, sans accents ni majuscules, `%` et `_` cherchés tels quels ; titres d'avant la 014 calculés une fois, assistant compris ; agent configuré : nom actuel, `null` sans accès ; `deletable_count` avec les conversations cachées par la permission).
   - **Fichiers** — `app/services/conversations.py` (`list_page`, titres tardifs), `app/services/conversation_reading.py` (première question de l'assistant).
   - **FR-1 à FR-4, FR-19, FR-24. AC-1, AC-2, AC-11, AC-16.**
-- [ ] **T010** `backend` — Les routes de l'historique : lister, renommer, supprimer, tout supprimer.
+- [x] **T010** `backend` — Les routes de l'historique : lister, renommer, supprimer, tout supprimer.
   - **Tests** — `tests/api/test_conversation_history.py` : `::test_four_entries_sorted_titled` (une conversation par agent, un workflow, une sans question : quatre entrées ; aucun modèle appelé ; ni texte, ni base, ni modèle dans la réponse) ; `::test_pages_of_fifty` (120 : 50, 100, 120) ; `::test_filter_titles_only_accents` ; `::test_rename_rules` (titre piégé gardé tel quel, vide et 101 refusés, titre automatique jamais revenu après un message) ; `::test_configured_agent_renamed_unshared_deleted` ; `::test_delete_one_and_all` (404 ensuite ; « Tout supprimer » rend le nombre) ; inventaires de routes.
   - **Fichiers** — `app/api/routes/conversations.py`, `app/services/conversations.py` (`rename`, `delete_one`, `delete_all`).
   - **FR-1 à FR-5, FR-18, FR-19. AC-1, AC-2, AC-3, AC-11.**
-- [ ] **T011** `backend` — Rouvrir : les pages d'échanges de chaque agent.
+- [x] **T011** `backend` — Rouvrir : les pages d'échanges de chaque agent.
   - **Tests** — (S) `tests/api/test_conversation_reading.py` : `::test_pages_of_twenty` (45 échanges : 20, 40, 45 ; `has_older`) ; `::test_assistant_without_tools_or_partial_text` (phrases témoins des paramètres et réponses d'outil de la 024 absentes de tout ce que le serveur envoie ; « stopped » sans texte) ; `::test_discarded_not_shown` ; `::test_analyst_results_and_none` (résultat, plan en attente, analyse refusée).
   - **Fichiers** — `app/services/conversation_reading.py` (pages), `app/services/analyses.py` (lecture), `app/api/routes/conversations.py` (`GET` ouverture et plus anciens).
   - **FR-7, FR-8, FR-9. AC-4, AC-5.**
-- [ ] **T012** `backend` — Rouvrir : réponses montrées ou masquées, et l'en-tête.
+- [x] **T012** `backend` — Rouvrir : réponses montrées ou masquées, et l'en-tête.
   - **Tests** — `test_conversation_reading.py` : `::test_hidden_answer_sends_nothing` (S : ni texte, ni sources, ni blocs, ni nom de document ou de base ; question gardée ; réponse sans source montrée ; accès rendu : réponse revenue) ; `::test_blocks_and_sources_recomputed` (« Juridique », graphique et cinq sources pour Carole ; Dave sans nom de base ; aucun bloc enregistré) ; `::test_header` (bases lisibles nommées, nombre des autres, Invité sans nom ; modèle ; `continuation` pour un modèle retiré par Alice, retiré du catalogue, non permis pour une base devenue confidentielle, et un agent inaccessible).
   - **Fichiers** — `app/services/conversation_reading.py`, `app/services/answer_access.py` (sources montrées, blocs), `app/api/routes/conversations.py`.
   - **FR-7, FR-10, FR-12 à FR-15. AC-6, AC-9, AC-10, AC-11.**
@@ -171,3 +171,8 @@
 - T006 : tests rouges vus avant implémentation ; modèle fermé sans fournisseur, reconstruction des messages visibles et relecture réelle d'une conversation avec le faux MCP, trois tests verts. Garde des ToolMessage rouge et fichier restauré SHA-256 b06919f41563108e6347c5bb367cb39d4e849d0638cb7b1c254ae916decde53b ; test restauré vert. Le test d'intégration utilise la boucle de la requête sur Windows.
 - T007 : 14 tests verts sur forge_test, dont les cinq causes SQL de masquage, tous les documents de l'Analyste, fichiers Drive refusés, en erreur ou tardifs, absence de droit Drive et limite 20. Gardes « un seul document » et « réponse Drive incertaine » rouges et fichier restauré SHA-256 23c0dc25a0a8abd2b37e49b6aa4591f641c9d14e081ef5dab5bb894dc7af59a0. Les références sans passage sont explicitement typées UUID en SQL.
 - T008 : règle de visibilité et de liste, échéance incluse, permissions de chaque type d'agent, applicable aussi à find et à l'ouverture des citations. Tests rouges vus, tests ciblés de visibilité, accès et régression des conversations et confirmations MCP verts, sauf un jeu de données hérité sans last_message_at corrigé puis vérifié vert. Ruff et mypy verts (234 fichiers). Aucun modèle payant, vrai Google ou check global.
+
+- T009 : tests rouges vus, pagination stable de 120 conversations (50, 50, 20), recherche de titres sans accents ni casse et caractères spéciaux échappés, calcul tardif une fois, comptage des conversations cachées par la permission. Trois tests verts.
+- T010 : routes rouges avant implémentation ; quatre types d'agents, titres de l'assistant relus sans modèle, recherche, titre piégé rendu en texte, trois états du nom de l'agent configuré, suppression individuelle et totale limitée à la personne et à l'organisation. Inventaires de routes mis à jour et permissions déclarées.
+- T011 : 45 échanges paginés (20, 20, 5), échanges écartés exclus, état réel de l'assistant relu sans texte d'outil, résultats de l'Analyste distingués de l'absence de résultat. Tests rouges vus, puis verts.
+- T012 : réponses masquées sans texte ni sources, accès restauré, graphiques et sources recalculés, noms des bases lisibles seulement, modèle fixé et poursuite devenue impossible après retrait. Le fichier de tests de lecture rejoint SECURITY. Fin de phase 3 : 32 tests ciblés verts, ruff et mypy verts. Aucun fournisseur réel ni check global.

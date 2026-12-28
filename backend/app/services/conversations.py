@@ -34,7 +34,19 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import ColumnElement, and_, exists, func, insert, null, or_, select, text
+from sqlalchemy import (
+    ColumnElement,
+    and_,
+    delete,
+    exists,
+    func,
+    insert,
+    null,
+    or_,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.exc import IntegrityError
 
 from app.agents.rag.citations import strip_citation_markers
@@ -43,8 +55,16 @@ from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
 from app.schemas.agents import PartialAccess, RagOutcome
+from app.schemas.conversations import (
+    AgentRef,
+    ConversationEntry,
+    ConversationPage,
+    ConversationQuery,
+    HistoryCursor,
+)
 from app.schemas.search import Citation, CitationView, PassageAddress
-from app.services import knowledge_bases, shown_sources
+from app.services import configured_agents, knowledge_bases, shown_sources
+from app.services.conversation_titles import make_title, title_key
 
 
 def conversation_not_found() -> ApiError:
@@ -501,3 +521,168 @@ def checkpoint_key(organization_id: UUID, user_id: UUID, conversation_id: UUID) 
     """The LangGraph `thread_id` of a conversation: defence in depth, a faulty ownership check
     still could not land on the checkpoint of another user or organization."""
     return f"{organization_id}/{user_id}/{conversation_id}"
+
+
+async def _legacy_titles(
+    db: RequestDb,
+    ctx: OrgContext,
+    now: datetime,
+    retention_days: int,
+    first_assistant_question: Callable[[UUID], Awaitable[str | None]],
+    conversation_id: UUID | None = None,
+) -> None:
+    c, m, a = tables.conversations, tables.conversation_messages, tables.analyses
+    statement = select(c.c.id, c.c.agent_name).where(
+        listed(ctx, now, retention_days), c.c.title.is_(None)
+    )
+    if conversation_id is not None:
+        statement = statement.where(c.c.id == conversation_id)
+    rows = (await db.connection.execute(statement)).all()
+    for row in rows:
+        if row.agent_name == "assistant":
+            question = await first_assistant_question(row.id)
+        elif row.agent_name == "analyst":
+            question = (
+                await db.connection.execute(
+                    select(a.c.request)
+                    .where(a.c.conversation_id == row.id)
+                    .order_by(a.c.created_at, a.c.id)
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+        else:
+            question = (
+                await db.connection.execute(
+                    select(m.c.content)
+                    .where(m.c.conversation_id == row.id, m.c.role == "user")
+                    .order_by(m.c.seq)
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+        title = make_title(question or "")
+        await db.connection.execute(
+            update(c)
+            .where(c.c.id == row.id, c.c.title.is_(None), visible(ctx, now, retention_days))
+            .values(title=title, title_key=title_key(title))
+        )
+
+
+def _entry(row: Any, agent_names: dict[UUID, str]) -> ConversationEntry:
+    return ConversationEntry(
+        id=row.id,
+        title=row.title or "Sans titre",
+        last_message_at=row.last_message_at,
+        agent=AgentRef(
+            kind=row.agent_name,
+            name=agent_names.get(row.configured_agent_id) if row.configured_agent_id else None,
+        ),
+    )
+
+
+async def _agent_names(db: RequestDb, ctx: OrgContext, rows: Sequence[Any]) -> dict[UUID, str]:
+    if any(row.configured_agent_id is not None for row in rows):
+        return {agent.id: agent.name for agent in await configured_agents.list_mine(db, ctx)}
+    return {}
+
+
+async def list_page(
+    db: RequestDb,
+    ctx: OrgContext,
+    now: datetime,
+    retention_days: int,
+    query: ConversationQuery,
+    first_assistant_question: Callable[[UUID], Awaitable[str | None]],
+) -> ConversationPage:
+    await _legacy_titles(db, ctx, now, retention_days, first_assistant_question)
+    c = tables.conversations
+    statement = select(
+        c.c.id, c.c.title, c.c.agent_name, c.c.configured_agent_id, c.c.last_message_at
+    ).where(listed(ctx, now, retention_days))
+    for word in title_key(query.words).split():
+        statement = statement.where(c.c.title_key.contains(word, autoescape=True))
+    if query.after is not None:
+        statement = statement.where(
+            or_(
+                c.c.last_message_at < query.after.last_message_at,
+                and_(c.c.last_message_at == query.after.last_message_at, c.c.id < query.after.id),
+            )
+        )
+    rows = (
+        await db.connection.execute(
+            statement.order_by(c.c.last_message_at.desc(), c.c.id.desc()).limit(51)
+        )
+    ).all()
+    page = rows[:50]
+    names = await _agent_names(db, ctx, page)
+    entries = [_entry(row, names) for row in page]
+    cursor = (
+        HistoryCursor(last_message_at=entries[-1].last_message_at, id=entries[-1].id)
+        if len(rows) > 50
+        else None
+    )
+    count = (
+        await db.connection.execute(
+            select(func.count())
+            .select_from(c)
+            .where(owned_and_current(ctx, now, retention_days), has_question())
+        )
+    ).scalar_one()
+    return ConversationPage(
+        entries=entries, next=cursor, retention_days=retention_days, deletable_count=count
+    )
+
+
+async def rename(
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    title: str,
+    now: datetime,
+    retention_days: int,
+) -> ConversationEntry:
+    c = tables.conversations
+    row = (
+        await db.connection.execute(
+            update(c)
+            .where(c.c.id == conversation_id, visible(ctx, now, retention_days))
+            .values(title=title, title_key=title_key(title))
+            .returning(
+                c.c.id, c.c.title, c.c.agent_name, c.c.configured_agent_id, c.c.last_message_at
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise conversation_not_found()
+    return _entry(row, await _agent_names(db, ctx, [row]))
+
+
+async def delete_one(
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    now: datetime,
+    retention_days: int,
+) -> None:
+    c = tables.conversations
+    deleted = (
+        await db.connection.execute(
+            delete(c)
+            .where(c.c.id == conversation_id, visible(ctx, now, retention_days))
+            .returning(c.c.id)
+        )
+    ).scalar_one_or_none()
+    if deleted is None:
+        raise conversation_not_found()
+
+
+async def delete_all(db: RequestDb, ctx: OrgContext) -> int:
+    c = tables.conversations
+    deleted = await db.connection.execute(
+        delete(c)
+        .where(
+            c.c.organization_id == ctx.organization_id,
+            c.c.user_id == ctx.principal.user_id,
+        )
+        .returning(c.c.id)
+    )
+    return len(deleted.scalars().all())

@@ -21,13 +21,22 @@ from collections.abc import Sequence
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Path
+from fastapi import APIRouter, Path, Query, Request, Response
 
-from app.api.dependencies import ClockDep, FileAccessDep, SettingsDep
+from app.api.dependencies import CatalogDep, ClockDep, FileAccessDep, SettingsDep
 from app.core.authz import OrgContext, require
 from app.db.context import RequestDbDep
+from app.schemas.conversations import (
+    ConversationEntry,
+    ConversationPage,
+    ConversationQuery,
+    ConversationView,
+    DeletedConversations,
+    ExchangePage,
+    RenameInput,
+)
 from app.schemas.search import CitationView
-from app.services import conversations
+from app.services import conversation_reading, conversations
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -67,4 +76,95 @@ async def open_citation(
         now=clock.now(),
         retention_days=settings.conversation_retention_days,
         drive_check=drive_check,
+    )
+
+
+HistoryContext = Annotated[OrgContext, require("conversations:manage_own")]
+
+
+@router.post("/list", response_model=ConversationPage)
+async def list_conversations(
+    body: ConversationQuery,
+    ctx: HistoryContext,
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    request: Request,
+) -> ConversationPage:
+    async def first_question(conversation_id: UUID) -> str | None:
+        return await conversation_reading.first_assistant_question(
+            settings,
+            request.app.state.registry,
+            ctx.organization_id,
+            ctx.principal.user_id,
+            conversation_id,
+        )
+
+    return await conversations.list_page(
+        db, ctx, clock.now(), settings.conversation_retention_days, body, first_question
+    )
+
+
+@router.put("/{conversation_id}/title", response_model=ConversationEntry)
+async def rename_conversation(
+    conversation_id: UUID,
+    body: RenameInput,
+    ctx: HistoryContext,
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+) -> ConversationEntry:
+    return await conversations.rename(
+        db, ctx, conversation_id, body.title, clock.now(), settings.conversation_retention_days
+    )
+
+
+@router.delete("/{conversation_id}", status_code=204)
+async def delete_conversation(
+    conversation_id: UUID,
+    ctx: HistoryContext,
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+) -> Response:
+    await conversations.delete_one(
+        db, ctx, conversation_id, clock.now(), settings.conversation_retention_days
+    )
+    return Response(status_code=204)
+
+
+@router.delete("", response_model=DeletedConversations)
+async def delete_conversations(ctx: HistoryContext, db: RequestDbDep) -> DeletedConversations:
+    return DeletedConversations(deleted=await conversations.delete_all(db, ctx))
+
+
+@router.get("/{conversation_id}", response_model=ConversationView)
+async def read_conversation(
+    conversation_id: UUID,
+    ctx: HistoryContext,
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    catalog: CatalogDep,
+    files: FileAccessDep,
+    request: Request,
+) -> ConversationView:
+    return await conversation_reading.open_history(
+        db, ctx, conversation_id, clock.now(), settings, request.app.state.registry, catalog, files
+    )
+
+
+@router.get("/{conversation_id}/exchanges", response_model=ExchangePage)
+async def read_older_exchanges(
+    conversation_id: UUID,
+    before: Annotated[int, Query(ge=0)],
+    ctx: HistoryContext,
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    files: FileAccessDep,
+    request: Request,
+) -> ExchangePage:
+    return await conversation_reading.older_exchanges(
+        db, ctx, conversation_id, before, clock.now(), settings, request.app.state.registry, files
     )

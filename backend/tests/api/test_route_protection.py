@@ -730,6 +730,10 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/tool-servers/{server_id}/refresh"),
         ("PUT", "/api/tool-servers/{server_id}/tools/{tool_name}"),
         ("POST", "/api/tool-confirmations/{confirmation_id}"),
+        ("POST", "/api/conversations/list"),
+        ("PUT", "/api/conversations/{conversation_id}/title"),
+        ("DELETE", "/api/conversations/{conversation_id}"),
+        ("DELETE", "/api/conversations"),
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")
@@ -977,3 +981,16 @@ def test_tool_confirmation_route_permission() -> None:
         "/api/tool-confirmations/{confirmation_id}",
     )
     assert declared_permissions(route.dependant) == {"agents:use"}
+
+
+def test_history_routes_declare_personal_permission() -> None:
+    routes = {route.name: route for route in iter_route_contexts(real_app().routes)}
+    for name in (
+        "list_conversations",
+        "rename_conversation",
+        "delete_conversation",
+        "delete_conversations",
+        "read_conversation",
+        "read_older_exchanges",
+    ):
+        assert declared_permissions(routes[name].dependant) == {"conversations:manage_own"}

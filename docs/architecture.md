@@ -550,7 +550,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Lire Gmail de la personne qui lance, en lecture seule | D4, D13 | 023 | fait (023) |
 | Lire l'Agenda de la personne qui lance, en lecture seule | D4, D13 | 029 | proposé, à planifier |
 | Serveurs MCP d'une liste approuvée par un administrateur | D12, D13 | 024 | fait (024) |
-| Historique des conversations, lisible par leur seul auteur | D12 | 014 | en cours (fondations) |
+| Historique des conversations, lisible par leur seul auteur | D12 | 014 | en cours (historique API) |
 | Versions d'agents : brouillon et publication, duplication, questions suggérées | D12 | 015 | à faire |
 | Refonte de l'interface : style commun, page du document autour du passage cité | — | 016 | à faire |
 | Fichiers joints à une discussion : privés, supprimés avec elle, cités comme les autres documents | D11, D15 | 017 | à faire, juste après la 014 |
@@ -596,9 +596,9 @@ trois colonnes de métadonnées et DELETE sur les conversations de son contexte 
 deux fonctions restreintes qui suppriment après expiration ou départ d'un non-membre. La permission
 conversations:manage_own est accordée aux quatre rôles.
 
-Cible des prochaines phases : les POST /api/conversations/list, GET /api/conversations/{id},
+Routes disponibles : POST /api/conversations/list, GET /api/conversations/{id},
 GET /api/conversations/{id}/exchanges, PUT /api/conversations/{id}/title, DELETE /api/conversations/{id}
 et DELETE /api/conversations. Les mots sont dans le corps du POST, jamais dans l'adresse. L'API
 filtre par auteur, organisation, droits courants et échéance. La relecture masque une réponse au
-moindre document devenu inaccessible. Le worker appelle la fonction d'expiration toutes les heures.
+moindre document devenu inaccessible. Le raccordement du worker pour appeler la fonction d'expiration toutes les heures reste pr?vu.
 Le flux SSE peut signaler conversation_deleted, et agent.run porte le motif fermé correspondant.

@@ -1,10 +1,37 @@
 """Reconstruct the visible exchanges without exposing checkpoint internals (spec 014)."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from sqlalchemy import and_, func, select
 
-from app.schemas.conversations import Exchange, ShownPastAnswer, UnavailablePastAnswer
+from app.agents.checkpoints import conversation_checkpointer, kept_messages
+from app.agents.registry import AgentRegistry
+from app.core.authz import OrgContext
+from app.core.config import Settings
+from app.core.llm.catalog import Catalog, ModelEntry
+from app.db import tables
+from app.db.context import RequestDb
+from app.schemas.analyses import AnalysisLimit
+from app.schemas.conversations import (
+    Continuation,
+    ConversationBases,
+    ConversationView,
+    Exchange,
+    ExchangePage,
+    ShownPastAnswer,
+    UnavailablePastAnswer,
+)
+from app.schemas.models import ModelRef
+from app.schemas.search import CitedSource
+from app.services import configured_agents, conversations, knowledge_bases, model_gateway
+from app.services.answer_access import AnswerReferences, CitationRef, SourceKey, check_answers
+from app.services.answer_blocks import blocks_of
+from app.services.drive_access import FileAccess
 
 
 def _assistant_exchange(
@@ -48,3 +75,351 @@ def assistant_turns(messages: Sequence[BaseMessage]) -> list[Exchange]:
     if question is not None:
         exchanges.append(_assistant_exchange(len(exchanges), question, replies))
     return exchanges
+
+
+async def read_assistant(
+    settings: Settings,
+    registry: AgentRegistry,
+    organization_id: UUID,
+    user_id: UUID,
+    conversation_id: UUID,
+) -> list[Exchange]:
+    graph = registry.reader("assistant")
+    config = {"configurable": {"thread_id": f"{organization_id}/{user_id}/{conversation_id}"}}
+    async with conversation_checkpointer(settings, organization_id, user_id) as saver:
+        messages = await kept_messages(graph.copy(update={"checkpointer": saver}), config)
+    return assistant_turns(messages)
+
+
+async def first_assistant_question(
+    settings: Settings,
+    registry: AgentRegistry,
+    organization_id: UUID,
+    user_id: UUID,
+    conversation_id: UUID,
+) -> str | None:
+    exchanges = await read_assistant(settings, registry, organization_id, user_id, conversation_id)
+    return exchanges[0].question if exchanges else None
+
+
+PAGE_SIZE = 20
+
+
+@dataclass(frozen=True)
+class StoredExchange:
+    position: int
+    question: str
+    answer: Any | None
+    references: AnswerReferences | None
+    limits: list[AnalysisLimit]
+
+
+def _references(
+    citations: list[dict[str, Any]], documents: tuple[SourceKey, ...] = ()
+) -> AnswerReferences | None:
+    try:
+        refs = tuple(
+            CitationRef(
+                ref["n"],
+                SourceKey(
+                    UUID(ref["knowledge_base_id"]), UUID(ref["document_id"]), UUID(ref["chunk_id"])
+                ),
+            )
+            for ref in citations
+        )
+    except (ValueError, KeyError, TypeError):
+        return None
+    return AnswerReferences(refs, documents)
+
+
+async def _rag_page(
+    db: RequestDb, conversation_id: UUID, before: int | None
+) -> list[StoredExchange]:
+    m = tables.conversation_messages
+    question, answer = m.alias("question"), m.alias("answer")
+    statement = (
+        select(
+            question.c.seq.label("position"),
+            question.c.content.label("question"),
+            answer.c.id,
+            answer.c.content,
+            answer.c.outcome,
+            answer.c.citations,
+        )
+        .select_from(
+            question.join(
+                answer,
+                and_(
+                    answer.c.conversation_id == question.c.conversation_id,
+                    answer.c.seq == question.c.seq + 1,
+                    answer.c.role == "assistant",
+                    answer.c.discarded.is_(False),
+                ),
+            )
+        )
+        .where(question.c.conversation_id == conversation_id, question.c.role == "user")
+    )
+    if before is not None:
+        statement = statement.where(question.c.seq < before)
+    rows = (
+        await db.connection.execute(statement.order_by(question.c.seq.desc()).limit(PAGE_SIZE + 1))
+    ).all()
+    return [
+        StoredExchange(row.position, row.question, row, _references(row.citations), [])
+        for row in rows
+    ]
+
+
+async def _analyst_page(
+    db: RequestDb, conversation_id: UUID, before: int | None
+) -> list[StoredExchange]:
+    a, m, d = tables.analyses, tables.conversation_messages, tables.analysis_documents
+    ranked = (
+        select(
+            a.c.id,
+            a.c.request,
+            a.c.status,
+            a.c.message_id,
+            a.c.limits,
+            (func.row_number().over(order_by=(a.c.created_at, a.c.id)) - 1).label("position"),
+        )
+        .where(a.c.conversation_id == conversation_id)
+        .subquery()
+    )
+    statement = select(
+        ranked.c.id.label("analysis_id"),
+        ranked.c.request.label("question"),
+        ranked.c.position,
+        ranked.c.limits,
+        m.c.id,
+        m.c.content,
+        m.c.outcome,
+        m.c.citations,
+    ).select_from(
+        ranked.outerjoin(
+            m,
+            and_(
+                ranked.c.status.in_(("completed", "empty")),
+                m.c.id == ranked.c.message_id,
+                m.c.conversation_id == conversation_id,
+                m.c.role == "assistant",
+                m.c.discarded.is_(False),
+            ),
+        )
+    )
+    if before is not None:
+        statement = statement.where(ranked.c.position < before)
+    rows = (
+        await db.connection.execute(
+            statement.order_by(ranked.c.position.desc()).limit(PAGE_SIZE + 1)
+        )
+    ).all()
+    ids = [row.analysis_id for row in rows if row.id is not None]
+    by_analysis: dict[UUID, list[SourceKey]] = {}
+    if ids:
+        for doc in await db.connection.execute(
+            select(d.c.analysis_id, d.c.knowledge_base_id, d.c.document_id).where(
+                d.c.analysis_id.in_(ids), d.c.reading.in_(("full", "partial"))
+            )
+        ):
+            by_analysis.setdefault(doc.analysis_id, []).append(
+                SourceKey(doc.knowledge_base_id, doc.document_id)
+            )
+    return [
+        StoredExchange(
+            row.position,
+            row.question,
+            row if row.id is not None else None,
+            _references(row.citations, tuple(by_analysis.get(row.analysis_id, [])))
+            if row.id is not None
+            else None,
+            list(row.limits),
+        )
+        for row in rows
+    ]
+
+
+async def _checked_page(
+    db: RequestDb, ctx: OrgContext, stored: list[StoredExchange], access: FileAccess
+) -> ExchangePage:
+    subset = stored[:PAGE_SIZE]
+    sources = await check_answers(
+        db, ctx, [turn.references or AnswerReferences() for turn in subset], access
+    )
+    result: list[Exchange] = []
+    for turn, citations in zip(subset, sources, strict=True):
+        if turn.answer is None:
+            answer: ShownPastAnswer | UnavailablePastAnswer = UnavailablePastAnswer(status="none")
+        elif turn.references is None or citations is None:
+            answer = UnavailablePastAnswer(status="hidden")
+        else:
+            answer = ShownPastAnswer(
+                text=turn.answer.content,
+                outcome=turn.answer.outcome,
+                message_id=turn.answer.id,
+                limits=turn.limits,
+                citations=[
+                    CitedSource.model_validate(citation.model_dump(exclude={"text"}))
+                    for citation in citations
+                ],
+                blocks=blocks_of(turn.answer.content, citations, turn.answer.outcome, False),
+            )
+        result.append(Exchange(position=turn.position, question=turn.question, answer=answer))
+    return ExchangePage(exchanges=list(reversed(result)), has_older=len(stored) > PAGE_SIZE)
+
+
+async def _history_row(
+    db: RequestDb, ctx: OrgContext, conversation_id: UUID, now: datetime, retention_days: int
+) -> Any:
+    c = tables.conversations
+    row = (
+        await db.connection.execute(
+            select(c).where(
+                c.c.id == conversation_id, conversations.listed(ctx, now, retention_days)
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise conversations.conversation_not_found()
+    return row
+
+
+async def _exchanges(
+    db: RequestDb,
+    ctx: OrgContext,
+    row: Any,
+    before: int | None,
+    settings: Settings,
+    registry: AgentRegistry,
+    access: FileAccess,
+) -> ExchangePage:
+    if row.agent_name == "assistant":
+        turns = await read_assistant(
+            settings, registry, ctx.organization_id, ctx.principal.user_id, row.id
+        )
+        eligible = [turn for turn in turns if before is None or turn.position < before]
+        return ExchangePage(exchanges=eligible[-PAGE_SIZE:], has_older=len(eligible) > PAGE_SIZE)
+    stored = (
+        await _analyst_page(db, row.id, before)
+        if row.agent_name == "analyst"
+        else await _rag_page(db, row.id, before)
+    )
+    return await _checked_page(db, ctx, stored, access)
+
+
+async def _header(
+    db: RequestDb,
+    ctx: OrgContext,
+    row: Any,
+    catalog: Catalog,
+    settings: Settings,
+    registry: AgentRegistry,
+) -> tuple[ModelRef, ConversationBases | None, Continuation]:
+    model = catalog.require(row.model_id)
+    reference = ModelRef(id=model.id, display_name=model.display_name, provider=model.provider)
+    bases = None
+    confidential = False
+    agent_id = row.configured_agent_id
+    name = row.agent_name
+    if name in ("rag", "configured"):
+        recorded = await conversations.knowledge_bases_of(db, row.id)
+        readable = await knowledge_bases.readable_now(db, ctx, recorded)
+        bases = ConversationBases(
+            readable=len(readable),
+            total=len(recorded),
+            names=[base.name for base in readable]
+            if "knowledge_bases:use" in ctx.permissions
+            else None,
+        )
+        if name == "configured":
+            names = await conversations._agent_names(db, ctx, [row])
+            if agent_id is None or agent_id not in names:
+                return reference, bases, Continuation(possible=False, reason="agent_unavailable")
+            # A configured agent's current scope excludes unplugged bases.
+            configuration = await configured_agents.run_configuration(db, ctx, agent_id)
+            scope = set(configuration.knowledge_base_ids)
+            readable = [base for base in readable if base.knowledge_base_id in scope]
+            name = configuration.kind
+        confidential = any(base.level == "confidential" for base in readable)
+    elif name == "assistant" and row.tool_server_id is not None:
+        server = tables.tool_servers
+        level = (
+            await db.connection.execute(
+                select(server.c.level).where(
+                    server.c.id == row.tool_server_id,
+                    server.c.organization_id == ctx.organization_id,
+                )
+            )
+        ).scalar_one_or_none()
+        confidential = level == "confidential"
+    spec = registry.spec(name)
+    if spec is None:
+        return reference, bases, Continuation(possible=False, reason="agent_unavailable")
+    decision = model_gateway.decide(
+        rules=await model_gateway.read_rules(db),
+        catalog=catalog,
+        settings=settings,
+        required=spec.required_capabilities,
+        requested_model_id=None,
+        conversation_model_id=row.model_id,
+        agent_default_model_id=None,
+        confidential=confidential,
+        requires_known_price=spec.requires_known_price,
+    )
+    possible = isinstance(decision, ModelEntry)
+    return (
+        reference,
+        bases,
+        Continuation(possible=possible, reason=None if possible else "model_unavailable"),
+    )
+
+
+async def open_history(
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    now: datetime,
+    settings: Settings,
+    registry: AgentRegistry,
+    catalog: Catalog,
+    access: FileAccess,
+) -> ConversationView:
+    row = await _history_row(db, ctx, conversation_id, now, settings.conversation_retention_days)
+    if row.title is None:
+
+        async def first_question(thread: UUID) -> str | None:
+            return await first_assistant_question(
+                settings, registry, ctx.organization_id, ctx.principal.user_id, thread
+            )
+
+        await conversations._legacy_titles(
+            db, ctx, now, settings.conversation_retention_days, first_question, conversation_id
+        )
+        row = await _history_row(
+            db, ctx, conversation_id, now, settings.conversation_retention_days
+        )
+    entry = conversations._entry(row, await conversations._agent_names(db, ctx, [row]))
+    model, bases, continuation = await _header(db, ctx, row, catalog, settings, registry)
+    page = await _exchanges(db, ctx, row, None, settings, registry, access)
+    return ConversationView(
+        **entry.model_dump(),
+        model=model,
+        knowledge_bases=bases,
+        continuation=continuation,
+        exchanges=page.exchanges,
+        has_older=page.has_older,
+    )
+
+
+async def older_exchanges(
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    before: int,
+    now: datetime,
+    settings: Settings,
+    registry: AgentRegistry,
+    access: FileAccess,
+) -> ExchangePage:
+    row = await _history_row(db, ctx, conversation_id, now, settings.conversation_retention_days)
+    return await _exchanges(db, ctx, row, before, settings, registry, access)
