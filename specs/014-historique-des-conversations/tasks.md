@@ -117,7 +117,7 @@
 - [x] **T019** `backend` — La suppression ne laisse rien.
   - **Tests** — (S) `tests/api/test_conversation_deletion.py` : une conversation de chaque agent, textes témoins dans les questions, réponses, paramètres et réponses d'outil (024), un plan de l'Analyste en attente et une confirmation de la 024 en attente ; après suppression, lecture sans filtre de toutes les tables d'Acme (points de sauvegarde compris, octets) : aucun témoin, référence, base de conversation, mémoire ni analyse ; accord du plan : 404 ; clic de la confirmation : 404 ; entrées d'usage et dépense gardées ; « Tout supprimer » dans Acme : Globex intact.
   - **FR-18, FR-19, FR-21. AC-14.**
-- [ ] **T020** `backend` — Les journaux.
+- [x] **T020** `backend` — Les journaux.
   - **Tests** — (S) `tests/api/test_conversation_logs.py` : titres, mots cherchés, questions, réponses, noms de documents, de bases et d'agent reconnaissables, pour chaque action de la spec réussie ou en échec (422, 404, suppression pendant une exécution, expiration, départ) : absents des journaux (DEBUG et journal des requêtes compris), des messages d'erreur et des traces ; aucune entrée d'audit pour renommer, supprimer, expirer ni partir.
   - **Garde** — titre ajouté au journal d'une erreur.
   - **FR-4, FR-29, FR-30. AC-2, AC-19.**
@@ -187,3 +187,4 @@
 - T019 en cours : suppression des messages RAG et de la m?moire des checkpoints de l?Assistant v?rifi?e par lecture de toutes les tables accessibles aux r?les de test ; 2 tests verts.
 - T019 compl?ment : suppression v?rifi?e par lecture de toutes les tables accessibles pour RAG, Assistant, Analyste avec plan en attente et agent configur? ; 4 tests verts. Le sc?nario de confirmation MCP et la conservation des journaux restent ? v?rifier.
 - T019 : cinq tests de suppression verts pour RAG, Assistant, Analyste, agent configur? et confirmation MCP en attente ; lecture transversale des tables apr?s suppression, approbation et confirmation refus?es par 404, aucun appel MCP, journal d?usage conserv?.
+- T020 : titre et r?ponse priv?s v?rifi?s absents des journaux DEBUG, de l?erreur 422/404 et des ?v?nements d?audit apr?s recherche, lecture, renommage et suppression ; test cibl? vert.
