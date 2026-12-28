@@ -8,7 +8,7 @@ src/
 ├── App.tsx                       coquille : AuthProvider → LoginPage | NoOrganizationScreen | zone d'organisation
 │                                 (menu latéral AppFrame ; onglets de TAB_GROUPS, « Travailler » : Chat · Agents ·
 │                                 Bases de connaissances · Mon Drive · Dépenses, « Administrer » : Membres ·
-│                                 Journal · Modèles · Organisation, selon les permissions ; Agents exige configured_agents:create, Bases
+│                                 Serveurs MCP · Journal · Modèles · Organisation, selon les permissions ; Agents exige configured_agents:create, Bases
 │                                 knowledge_bases:use, Modèles models:manage, Dépenses spending:read_own),
 │                                 zone remontée avec key={organisation active}
 ├── index.css                     thème : polices locales, couleurs claires et sombres, tailles d'écran (voir regles.md, « Style »)
@@ -96,3 +96,5 @@ src/
                                   workflowRun.ts (exécutions, validations et résultats d'un workflow)
 ```
 En dev, Vite redirige `/api/*` vers `http://localhost:8000` (`vite.config.ts`). Le code appelle donc toujours `/api/...`, sans URL absolue. Le frontend et l'API sont ainsi sur la **même origine**, ce qui est indispensable pour le cookie de session (`SameSite=Lax`) et pour l'URI de redirection Google (`http://localhost:5173/api/auth/callback`).
+
+- Spec 024 : features/tool-servers gère les serveurs et catalogues approuvés (tool_servers:manage). La Discussion de l’assistant propose le serveur avant le premier message, relit les modèles autorisés, puis affiche les appels externes et traite une confirmation personnelle à usage unique via useChat. Les paramètres et descriptions sont rendus en texte.

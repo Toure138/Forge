@@ -1,0 +1,82 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import type { ToolServerAdmin } from '../../lib/api'
+import { apiError, callsTo, json, mockFetch } from '../../test/fetch'
+import { ToolServersPanel } from './ToolServersPanel'
+
+const server: ToolServerAdmin = {
+  id: 'tickets', name: 'Tickets', host: 'tools.example.com',
+  url: 'https://tools.example.com/mcp', level: 'standard', secret_set: true,
+  host_allowed: true,
+  tools: [
+    { name: 'search', description: 'Recherche', input_schema_text: '{}',
+      fingerprint: 'new', declares_read_only: true, present: true,
+      unusable_reason: null, open: false, kind: 'action', changed: true,
+      approved: { description: 'Ancienne recherche', input_schema_text: '{}', fingerprint: 'old' } },
+    { name: 'bad', description: 'Invalide', input_schema_text: '{}',
+      fingerprint: 'bad', declares_read_only: null, present: true,
+      unusable_reason: 'name_reserved', open: false, kind: 'action', changed: false, approved: null },
+  ],
+}
+const path = '/api/tool-servers/manage'
+const available = { available: true, allowed_hosts: ['tools.example.com'], max_servers: 10, servers: [server] }
+
+describe('administration des serveurs', () => {
+  it('explains unavailable connectors', async () => {
+    mockFetch({ ['GET ' + path]: json({ ...available, available: false, servers: [] }) })
+    render(<ToolServersPanel orgId="org" />)
+    expect(await screen.findByText(/ne sont pas disponibles/i)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Ajouter' })).not.toBeInTheDocument()
+  })
+
+  it('requires a level, masks secrets and shows changes and unusable tools', async () => {
+    const user = userEvent.setup()
+    const fetch = mockFetch({
+      ['GET ' + path]: json(available),
+      'POST /api/tool-servers': json(server),
+      'PUT /api/tool-servers/tickets/tools/search': json(server),
+    })
+    render(<ToolServersPanel orgId="org" />)
+    expect(await screen.findByText('Secret enregistré')).toBeVisible()
+    expect(screen.getByText('Modifié, à revoir')).toBeVisible()
+    expect(screen.getByText('Ancienne recherche')).toBeVisible()
+    expect(screen.getByText(/Nom réservé/i)).toBeVisible()
+    expect(screen.getByText(/déclare lecture seule/i)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Ajouter' }))
+    const level = screen.getByLabelText('Niveau')
+    expect(level).toHaveValue('')
+    expect(screen.getByLabelText('Secret partagé')).toHaveAttribute('type', 'password')
+    await user.type(screen.getByLabelText('Nom'), 'Tickets')
+    await user.type(screen.getByLabelText('Adresse HTTPS'), 'https://tools.example.com/mcp')
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await user.selectOptions(level, 'standard')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(callsTo(fetch, 'POST /api/tool-servers')[0]?.body).toMatchObject({level: 'standard'})
+  })
+})
+
+it('prevents a twenty-first tool opening and explains the read warning', async () => {
+  const opened = Array.from({length: 20}, (_, i) => ({
+    ...server.tools[0], name: 'read_' + i, open: true, changed: false, kind: 'read' as const,
+  }))
+  mockFetch({ ['GET ' + path]: json({...available, servers: [{...server, tools: [...opened, server.tools[0]]}]}) })
+  render(<ToolServersPanel orgId="org" />)
+  const open = await screen.findByRole('button', {name: 'Ouvrir search'})
+  expect(open).toBeDisabled()
+  await userEvent.selectOptions(screen.getByLabelText('Classement de search'), 'read')
+  expect(screen.getAllByText(/sans vous demander/)).toHaveLength(21)
+})
+
+it('reports a server refusal using the translated code without the raw error', async () => {
+  mockFetch({ ['GET ' + path]: json({...available, servers: []}),
+    'POST /api/tool-servers': apiError(422, 'tool_server_host_not_allowed', 'SECRET_MARKER') })
+  render(<ToolServersPanel orgId="org" />)
+  await userEvent.click(await screen.findByRole('button', {name:'Ajouter'}))
+  await userEvent.type(screen.getByLabelText('Nom'), 'Tickets')
+  await userEvent.type(screen.getByLabelText('Adresse HTTPS'), 'https://other.example/mcp')
+  await userEvent.selectOptions(screen.getByLabelText('Niveau'), 'standard')
+  await userEvent.click(screen.getByRole('button', {name:'Enregistrer'}))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/pas autorisé/)
+  expect(screen.queryByText('SECRET_MARKER')).not.toBeInTheDocument()
+})

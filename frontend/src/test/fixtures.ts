@@ -86,6 +86,7 @@ export const ADMIN_PERMISSIONS: Permission[] = [
   'mail:manage',
   'results:manage_export',
   'spending:manage',
+  'tool_servers:manage',
   'workflows:administer',
 ]
 export const OWNER_PERMISSIONS: Permission[] = [

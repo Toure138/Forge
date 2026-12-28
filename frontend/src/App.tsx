@@ -10,6 +10,7 @@ import {
 import { createPortal } from 'react-dom'
 import { AgentsPanel } from './features/agents/AgentsPanel'
 import { UnsavedAgentBox } from './features/agents/UnsavedAgentBox'
+import { ToolServersPanel } from './features/tool-servers/ToolServersPanel'
 import { AuditLogPanel } from './features/audit/AuditLogPanel'
 import { AuthProvider } from './features/auth/AuthProvider'
 import { LoginPage } from './features/auth/LoginPage'
@@ -269,11 +270,12 @@ type TabId =
   | 'spending'
   | 'members'
   | 'audit'
+  | 'tool-servers'
   | 'models'
   | 'organization'
 
 /** The screens in the style of spec 009 (P7): their own header, and the theme of the computer. */
-const RESTYLED: ReadonlySet<TabId> = new Set(['chat', 'agents', 'spending'])
+const RESTYLED: ReadonlySet<TabId> = new Set(['chat', 'agents', 'spending', 'tool-servers'])
 
 interface Tab {
   id: TabId
@@ -310,6 +312,7 @@ const TAB_GROUPS: readonly { label: string; tabs: readonly Tab[] }[] = [
     label: 'Administrer',
     tabs: [
       { id: 'members', label: 'Membres', icon: 'members', permission: 'members:read' },
+      { id: 'tool-servers', label: 'Serveurs MCP', icon: 'models', permission: 'tool_servers:manage' },
       { id: 'audit', label: 'Journal', icon: 'journal', permission: 'audit:read' },
       // FR-31: the Models screen, for whoever may manage the organization's models.
       { id: 'models', label: 'Modèles', icon: 'models', permission: 'models:manage' },
@@ -542,6 +545,7 @@ function OrganizationShell({
               onOwnRoleChanged={onChanged}
             />
           )}
+          {current === 'tool-servers' && <ToolServersPanel orgId={organization.id} />}
           {current === 'audit' && <AuditLogPanel orgId={organization.id} />}
           {current === 'models' && <ModelsPanel orgId={organization.id} />}
           {current === 'organization' && (

@@ -78,6 +78,7 @@ const answer = (text: string, model: CatalogModel = OPUS_MODEL) =>
 function chatBackend(routes: Record<string, Handler | Handler[]>) {
   return mockFetch({
     'GET /api/agents': AGENTS,
+    'GET /api/tool-servers': json({ available: false, servers: [] }),
     [MODELS]: json(USABLE_DEFAULT_ONLY),
     ...routes,
   })
@@ -497,6 +498,7 @@ const ANSWERED = sse(ragMetadata + STEPS + DRAFT + VERIFICATION + final() + DONE
 function ragBackend(routes: Record<string, Handler | Handler[]>) {
   return mockFetch({
     'GET /api/agents': RAG_AGENTS,
+    'GET /api/tool-servers': json({ available: false, servers: [] }),
     [MODELS]: json(USABLE_DEFAULT_ONLY),
     [KB_LIST]: json([KB_RH, KB_CONTRATS]),
     [RAG_MODELS]: (call) =>
@@ -1535,4 +1537,25 @@ describe('ChatPanel — limites de dépense (spec 013)', () => {
     // « not found » would be false: the answer was cut.
     expect(screen.queryByText(OUTCOME_MESSAGES.not_found)).not.toBeInTheDocument()
   })
+})
+
+it('assistant: selects an external server, reloads models and announces unavailability once', async () => {
+  const server = {id: 'tickets', name: 'Tickets', host: 'tools.example.com', level: 'confidential',
+    tools: [{name: 'search', description: 'Search', kind: 'read'}]}
+  const notice = ev('notice', {code: 'external_tools_unavailable', reason: 'unreachable'})
+  const spy = chatBackend({
+    'GET /api/tool-servers': json({available: true, servers: [server]}),
+    [MODELS]: (call) => json(call.query.get('tool_server_id') === server.id ? CONFIDENTIAL : USABLE_DEFAULT_ONLY)(call),
+    [STREAM]: sse(ev('metadata', {thread_id: THREAD, model: ref(QWEN_MODEL),
+      tool_server: {id: server.id, name: server.name, host: server.host}}) + notice + notice + DONE),
+  })
+  render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
+  const picker = await screen.findByLabelText('Serveur externe')
+  expect(picker).toHaveValue('')
+  await userEvent.selectOptions(picker, server.id)
+  await vi.waitFor(() => expect(callsTo(spy, MODELS).at(-1)?.query.get('tool_server_id')).toBe(server.id))
+  await send('Search')
+  expect(await screen.findByText(/Les outils externes sont indisponibles pour cette conversation/)).toBeVisible()
+  expect(screen.queryByLabelText('Serveur externe')).not.toBeInTheDocument()
+  expect(callsTo(spy, STREAM)[0].body).toMatchObject({tool_server_id: server.id, model_id: QWEN_MODEL.id})
 })

@@ -1,6 +1,6 @@
 # Tâches : spec 024 — Outils de serveurs MCP choisis par l'administrateur, dans l'assistant de la Discussion
 
-**État** : 17 tâches faites. 27 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0020](../../docs/adr/0020-outils-de-serveurs-mcp-dans-l-assistant.md)
+**État** : 27 tâches faites. 27 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0020](../../docs/adr/0020-outils-de-serveurs-mcp-dans-l-assistant.md)
 
 **Règles communes**
 
@@ -127,22 +127,22 @@
 
 ## Phase 6 — Interface et clôture
 
-- [ ] **T023** `frontend` [P] — L'écran d'administration.
+- [x] **T023** `frontend` [P] — L'écran d'administration.
   - **Tests** — `ToolServersPanel.test.tsx` : « non disponibles » ; ajout (niveau sans défaut, secret masqué, phrase sur le secret partagé, messages d'erreur) ; outils (non utilisables expliqués, « déclare lecture seule » présenté comme déclaration, « action » par défaut, avertissement de « lecture », vingt et unième refusé) ; « modifié, à revoir » avec deux versions ; « secret enregistré » ; clavier seul ; visible seulement avec `tool_servers:manage`.
   - **Fichiers** — `features/tool-servers/ToolServersPanel.tsx`, `ToolServerForm.tsx`, `ToolList.tsx`, `useToolServers.ts`, `features/layout/useAppMenu.ts`.
   - **FR-1 à FR-5, FR-8, FR-16, FR-34. AC-1, AC-2, AC-3, AC-18.**
-- [ ] **T024** `frontend` [P] — Choisir un serveur au début d'une conversation.
+- [x] **T024** `frontend` [P] — Choisir un serveur au début d'une conversation.
   - **Tests** — `ToolServerPicker.test.tsx` (« Aucun » par défaut ; annonce de FR-12 complète ; choix figé ensuite ; modèles relus pour un serveur confidentiel ; aucun mot technique) ; `ChatPanel.test.tsx` « avis outils externes indisponibles une fois ».
   - **Fichiers** — `features/chat/ToolServerPicker.tsx`, `ChatPanel.tsx`, `useBasesAndModel.ts`.
   - **FR-11, FR-12, FR-13, FR-30, FR-34. AC-7, AC-8, AC-16, AC-18.**
-- [ ] **T025** `frontend` — Les appels et la confirmation pendant la réponse.
+- [x] **T025** `frontend` — Les appels et la confirmation pendant la réponse.
   - **Tests** — `ConfirmationCard.test.tsx` (serveur, hôte, outil, description, chaque paramètre entier en texte, phrase de FR-19 ; « Autoriser cet appel » et « Refuser » ; un seul envoi au double clic ; « expirée », « n'est plus possible » ; focus et annonces ; aucun lien ouvert) ; `ExternalCall.test.tsx` (paramètres en texte, issue annoncée) ; `useChat.test.tsx` « confirmation : autoriser puis suite du flux ; refuser ; arrêt pendant un appel d'action ».
   - **Fichiers** — `features/chat/ConfirmationCard.tsx`, `ExternalCall.tsx`, `useChat.ts`, `ChatPanel.tsx` (rendu).
   - **FR-18, FR-19, FR-20, FR-23, FR-26, FR-34. AC-10, AC-11, AC-13, AC-18.**
-- [ ] **T026** `backend` — L'outil de l'essai réel, sans le lancer.
+- [x] **T026** `backend` — L'outil de l'essai réel, sans le lancer.
   - **Tests** — `tests/live/test_tool_server_live.py` (`RUN_LIVE=1`, `RUN_MCP_TRIAL=1`), jamais lancé sans accord ; `docs/commandes.md` (préalables : un vrai serveur public de démonstration choisi par l'utilisateur, son hôte ajouté par lui à `MCP_ALLOWED_HOSTS`, un outil de lecture, un outil d'action refusé).
   - **AC-19** (ne conditionne pas la clôture, Q15).
-- [ ] **T027** `docs` — Parcours au navigateur avec le faux serveur et la fausse résolution (1 280 et 360 px, clavier seul : ajouter, ouvrir et classer, choisir, lire un appel, autoriser, refuser ; captures), Journal ; clôture : `tasks.md`, `architecture.md` (« fait (024) »), relecture `/spec-verify 024` sans `check.ps1`.
+- [x] **T027** `docs` — Parcours au navigateur avec le faux serveur et la fausse résolution (1 280 et 360 px, clavier seul : ajouter, ouvrir et classer, choisir, lire un appel, autoriser, refuser ; captures), Journal ; clôture : `tasks.md`, `architecture.md` (« fait (024) »), relecture `/spec-verify 024` sans `check.ps1`.
   - **AC-18.**
 
 ## Couverture
@@ -185,6 +185,10 @@
 - T016 : 14 tests verts ; garde de consommation sans `status = pending` rouge, fichier restauré SHA-256 `f63d0fc4d4e11b6a7582afb95a820ffd8805df62b484bf4984b89c940e7943fb`, garde restaurée verte.
 - T017 : audit fermé des appels, réservations clôturées en attente et renouvelées au clic, refus expiré journalisé.
 - Fin de phase 4 : 144 tests ciblés verts, ruff et mypy verts. Aucun serveur réel, modèle payant ou check global.
-
-- T018?T022 : acc?s inter-organisation et confirmations personnelles, adresses et redirections, secrets, injection et journaux valid?s avec le faux serveur. Les cinq gardes de cette phase ont ?chou? comme pr?vu : RLS personnelle, secret dans une erreur, outil modifi? donn? au mod?le, texte non ?chapp?, adresse enti?re dans l'audit. Les fichiers d'origine sont restaur?s et v?rifi?s par SHA-256 (RLS e236a72e98c2d370d1984c55095ba25c1ba1496c2e91dac5e59173a8aa541ef8 ; service acc57a9f27db1bb6613e89b2314d66b349cbe0d9e7d0da256c8868ada5522cc1 ; assistant 5a0d47d600e75983a61565a29b78accff4985fddecb19102e7c589c6ce97bf15 ; r?sultat ec82017f743ca9e2337be9a7035b0cd4f121ac9fdc988450e1768f15b1d12a40).
-- Fin de phase 5 : tests cibl?s sur forge_test, deux anciens inventaires de routes ont signal? les nouvelles routes de la 024, revues et ajout?es explicitement. Les deux tests et les deux tests de permissions MCP sont verts ? la reprise. Ruff et mypy verts (229 fichiers). Aucun serveur r?el, mod?le payant ni check global.
+- T018–T022 : accès inter-organisation et confirmations personnelles, adresses et redirections, secrets, injection et journaux validés avec le faux serveur. Les cinq gardes de cette phase ont échoué comme prévu : RLS personnelle, secret dans une erreur, outil modifié donné au modèle, texte non échappé, adresse entière dans l'audit. Les fichiers d'origine sont restaurés et vérifiés par SHA-256 (RLS e236a72e98c2d370d1984c55095ba25c1ba1496c2e91dac5e59173a8aa541ef8 ; service acc57a9f27db1bb6613e89b2314d66b349cbe0d9e7d0da256c8868ada5522cc1 ; assistant 5a0d47d600e75983a61565a29b78accff4985fddecb19102e7c589c6ce97bf15 ; résultat ec82017f743ca9e2337be9a7035b0cd4f121ac9fdc988450e1768f15b1d12a40).
+- Fin de phase 5 : tests ciblés sur forge_test, deux anciens inventaires de routes ont signalé les nouvelles routes de la 024, revues et ajoutées explicitement. Les deux tests et les deux tests de permissions MCP sont verts à la reprise. Ruff et mypy verts (229 fichiers). Aucun serveur réel, modèle payant ni check global.
+- T023 : tests rouges vus avant l'écran ; administration, secret masqué, niveaux, classement, versions, limite de 20, erreur traduite et permissions du menu validés. Navigation clavier vérifiée. Le retrait d'un secret et la suppression restent possibles si la plateforme retire les hôtes.
+- T024 : sélecteur par défaut « Aucun », annonce et modèles relus avec le serveur confidentiel, choix figé et avis unique. Tests rouges du composant puis verts, tests d'intégration et de non-régression de la Discussion verts.
+- T025 : cartes, paramètres en texte, accord unique, refus, expiration, reprise du flux et arrêt pendant une action. Tests rouges des cartes vus, 50 tests ciblés verts, puis 131 tests des quatre fichiers après intégration du flux et de l'avis. Dernière reprise : 6 tests des cartes et de l'administration verts ; test de menu 35 verts. Typecheck et lint verts.
+- T026 : essai réel public préparé, ruff et mypy verts. Non exécuté, accord spécifique requis.
+- T027 : Chrome sans interface, 1 280 et 360 px, clavier seul : ajout, classement, choix, lecture, accord, refus. 12 captures ; aucun débordement horizontal du document. API simulée pour le navigateur, tests des vraies routes avec faux serveur et faux résolveur sur forge_test séparément. Relecture dans review.md. Aucun check global.

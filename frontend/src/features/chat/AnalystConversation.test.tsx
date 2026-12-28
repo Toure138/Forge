@@ -91,6 +91,7 @@ async function open(
       { name: 'assistant', description: 'General assistant' },
       { name: 'rag', description: 'Answers from your documents' },
     ]),
+    'GET /api/tool-servers': json({ available: false, servers: [] }),
     'GET /api/agents/assistant/models': json(USABLE),
     'GET /api/knowledge-bases': json([KB_CONTRATS]),
     [MODELS]: json(USABLE),

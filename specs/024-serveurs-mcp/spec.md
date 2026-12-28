@@ -1,7 +1,7 @@
 ---
 id: "024"
 title: Outils de serveurs MCP choisis par l'administrateur, dans l'assistant de la Discussion
-status: ready   # draft → planned → ready → in-progress → review → done
+status: done   # draft → planned → ready → in-progress → review → done
 created: 2026-12-26
 owner: utilisateur
 ---

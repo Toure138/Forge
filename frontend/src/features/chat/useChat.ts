@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  type ConfirmationDecision,
+  type ConfirmationEvent,
+  type ExternalCallEvent,
+  type ToolServerMetadata,
+  decideToolConfirmation,
   type DriveNotice,
   type ModelRef,
   type PartialAccess,
@@ -56,6 +61,10 @@ export type ChatMessage =
       steps: Step[]
       notice: AnswerNotice | null
       ending: AnswerEnding | null
+      externalCalls?: ExternalCallEvent[]
+      externalUnavailable?: boolean
+      stoppedAction?: boolean
+      toolServer?: ToolServerMetadata | null
     }
   | {
       kind: 'rag'
@@ -93,6 +102,7 @@ function stream(
 /** What a new conversation starts with (sent with its first message only). */
 export interface ConversationStart {
   modelId?: string
+  toolServerId?: string
   /** The agent `rag` only: the bases of the conversation (FR-46). */
   knowledgeBaseIds?: readonly string[]
 }
@@ -161,7 +171,16 @@ function applyAssistantEvent(m: AssistantMessage, ev: StreamEvent): AssistantMes
       return { ...m, content: m.content + ev.text }
     case 'tool':
       return { ...m, steps: withTool(m.steps, ev) }
+    case 'metadata':
+      return ev.tool_server === undefined ? m : { ...m, toolServer: ev.tool_server }
+    case 'external_call': {
+      const calls = m.externalCalls ?? []
+      return { ...m, externalCalls: calls.some((call) => call.call_id === ev.call_id)
+        ? calls.map((call) => call.call_id === ev.call_id ? ev : call)
+        : [...calls, ev] }
+    }
     case 'notice':
+      if (ev.code === 'external_tools_unavailable') return { ...m, externalUnavailable: true }
       return ev.code === 'spending_limit_reached' || ev.code === 'answer_truncated'
         ? { ...m, notice: ev }
         : m
@@ -218,6 +237,13 @@ function endedBy(ending: AnswerEnding, m: ChatMessage): ChatMessage {
  */
 export function useChat(orgId: string, target: AgentTarget) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  type Pending = { messageId: number; event: ConfirmationEvent; answerId?: string }
+  const pendingRef = useRef<Pending | null>(null)
+  const [confirmation, setConfirmation] = useState<Pending | null>(null)
+  const setPending = useCallback((value: Pending | null) => {
+    pendingRef.current = value
+    setConfirmation(value)
+  }, [])
   const [isStreaming, setIsStreaming] = useState(false)
   /** Its code is translated by the component (lib/errors.ts). */
   const [error, setError] = useState<Refusal | null>(null)
@@ -227,15 +253,18 @@ export function useChat(orgId: string, target: AgentTarget) {
   const [model, setModel] = useState<ModelRef | null>(null)
   const threadId = useRef<string | undefined>(undefined)
   const lastId = useRef(0)
+  const externalNoticeShown = useRef(false)
   /** The answer on its way. `answerId`: the one it will be stored with, once the server told it. */
-  const running = useRef<{
+  type Running = {
     messageId: number
     abort: AbortController
     answerId?: string
     verified: boolean
+    actionMayBeSent?: boolean
     /** Puts on the screen the text received since the last image. */
     showText: () => void
-  } | null>(null)
+  }
+  const running = useRef<Running | null>(null)
   /** The answers stopped in this conversation, oldest first. */
   const stoppedIds = useRef<readonly string[]>([])
 
@@ -247,14 +276,17 @@ export function useChat(orgId: string, target: AgentTarget) {
     [],
   )
 
-  const send = useCallback(
-    async (text: string, { modelId, knowledgeBaseIds, asTable }: SendOptions = {}): Promise<boolean> => {
+  const runMessage = useCallback(
+    async (text: string, { modelId, knowledgeBaseIds, asTable, toolServerId }: SendOptions = {},
+      continuation?: { pending: Pending; decision: ConfirmationDecision }): Promise<boolean> => {
+      if (running.current !== null) return false
+      setPending(null)
       const rag = answersFromBases(target)
-      const questionId = ++lastId.current
-      const id = ++lastId.current
+      const questionId = continuation ? undefined : ++lastId.current
+      const id = continuation?.pending.messageId ?? ++lastId.current
       setError(null)
       setIsStreaming(true)
-      setMessages((prev) => [
+      if (questionId !== undefined) setMessages((prev) => [
         ...prev,
         { kind: 'user', id: questionId, content: text },
         rag
@@ -277,22 +309,27 @@ export function useChat(orgId: string, target: AgentTarget) {
         waiting = []
         update(id, (m) => received.reduce((now, ev) => applyEvent(now, ev, threadId.current), m))
       }
-      const run: NonNullable<typeof running.current> = {
+      const run: Running = {
         messageId: id,
         abort,
         verified: false,
+        actionMayBeSent: continuation?.decision === 'approve',
+        answerId: continuation?.pending.answerId,
         showText,
       }
       running.current = run
       // An existing conversation keeps its model and its bases: never ask for others (FR-18, FR-46).
       const options: StreamOptions =
         threadId.current === undefined
-          ? { modelId, knowledgeBaseIds, asTable }
+          ? { modelId, knowledgeBaseIds, asTable, toolServerId }
           : { threadId: threadId.current, stoppedAnswerIds: stoppedIds.current, asTable }
       let failure: Refusal | null = null
       let done = false
       try {
-        for await (const ev of stream(orgId, target, text, options, abort.signal)) {
+        const source = continuation
+          ? decideToolConfirmation(orgId, continuation.pending.event.confirmation_id, continuation.decision, abort.signal)
+          : stream(orgId, target, text, options, abort.signal)
+        for await (const ev of source) {
           // Received with what came before the stop, but not shown yet: too late.
           if (abort.signal.aborted) return true
           if (ev.type === 'token') {
@@ -305,10 +342,16 @@ export function useChat(orgId: string, target: AgentTarget) {
             continue
           }
           showText()
+          if (ev.type === 'notice' && ev.code === 'external_tools_unavailable') {
+            if (externalNoticeShown.current) continue
+            externalNoticeShown.current = true
+          }
           if (ev.type === 'metadata') {
             threadId.current = ev.thread_id
-            run.answerId = ev.answer_id
+            run.answerId = ev.answer_id ?? run.answerId
             setModel(ev.model)
+          } else if (ev.type === 'confirmation') {
+            setPending({ messageId: id, event: ev, answerId: run.answerId })
           } else if (ev.type === 'error') {
             // The agent's raw error text is never shown (FR-47): only its code.
             failure = { code: ev.code }
@@ -324,10 +367,10 @@ export function useChat(orgId: string, target: AgentTarget) {
         if (abort.signal.aborted) return true
         if (rag && !run.verified) failure ??= { code: 'agent_error' }
         // The connection may be cut without an error of the browser.
-        if (!rag && !done) failure ??= { code: LOST }
+        if (!rag && !done && pendingRef.current === null) failure ??= { code: LOST }
       } catch (e) {
         if (abort.signal.aborted) return true
-        if (isSpendingRefusal(e)) {
+        if (questionId !== undefined && isSpendingRefusal(e)) {
           setMessages((prev) => prev.filter((m) => m.id !== id && m.id !== questionId))
           setError(refusalOf(e, LOST))
           return false
@@ -343,37 +386,53 @@ export function useChat(orgId: string, target: AgentTarget) {
         }
       }
       if (failure !== null) {
+        setPending(null)
         setError(failure)
         update(id, (m) => endedBy('cut', m))
       }
       return true
     },
-    [orgId, target, update],
+    [orgId, target, update, setPending],
   )
+
+  const send = useCallback((text: string, options?: SendOptions) => runMessage(text, options), [runMessage])
+
+  const decide = useCallback((decision: ConfirmationDecision) => {
+    const pending = pendingRef.current
+    if (pending === null || running.current !== null) return
+    void runMessage('', {}, { pending, decision })
+  }, [runMessage])
 
   /** Ends the answer in progress, without waiting for the server (FR-28). */
   const stop = useCallback(() => {
     const run = running.current
     if (run === null) return
     running.current = null
+    setPending(null)
     run.showText()
     run.abort.abort()
     setIsStreaming(false)
     if (run.verified) return // already whole: read, so it stays in the memory of the conversation
     if (run.answerId !== undefined) stoppedIds.current = [...stoppedIds.current, run.answerId]
-    update(run.messageId, (m) => endedBy('stopped', m))
-  }, [update])
+    update(run.messageId, (m) => {
+      const ended = endedBy('stopped', m)
+      return ended.kind === 'assistant' && run.actionMayBeSent
+        ? { ...ended, stoppedAction: true } : ended
+    })
+  }, [update, setPending])
 
   const reset = () => {
     running.current?.abort.abort()
     running.current = null
+    setPending(null)
     threadId.current = undefined
     stoppedIds.current = []
+    externalNoticeShown.current = false
     setIsStreaming(false)
     setMessages([])
     setError(null)
     setModel(null)
   }
 
-  return { messages, isStreaming, error, forbidden, model, send, stop, reset }
+  return { messages, isStreaming, error, forbidden, model, send, stop, reset, confirmation, decide }
 }

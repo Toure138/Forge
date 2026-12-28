@@ -356,3 +356,44 @@ describe('étapes : fin, échec, coupure et arrêt (spec 026, FR-10)', () => {
     expect(await statesAfter(ASSISTANT, WORKING, finish)).toEqual(['ls done', `task ${expected}`])
   })
 })
+
+describe('MCP confirmation', () => {
+  const confirm = { confirmation_id: 'confirm-1', server: {name: 'Tickets', host: 'tools.example.com'},
+    tool: 'create', description: 'Create', arguments: [{name: 'text', value: 'Private'}],
+    expires_at: '2099-01-01T00:00:00Z' }
+  const route = 'POST /api/tool-confirmations/confirm-1'
+  it.each(['approve', 'refuse'] as const)('continues the same answer: %s', async (decision) => {
+    const spy = mockFetch({
+      'POST /api/agents/assistant/stream': sse(metadata() + token('Before ') + ev('confirmation', confirm) + DONE),
+      [route]: sse(token('after') + DONE),
+    })
+    const {result} = renderHook(() => useChat(ORG, ASSISTANT))
+    await act(async () => { await result.current.send('Create', {toolServerId: 'tickets'}) })
+    expect(result.current.confirmation?.event).toMatchObject(confirm)
+    expect(result.current.isStreaming).toBe(false)
+    expect(callsTo(spy, 'POST /api/agents/assistant/stream')[0].body).toMatchObject({tool_server_id: 'tickets'})
+    expect(callsTo(spy, route)).toHaveLength(0)
+    act(() => { result.current.decide(decision); result.current.decide(decision) })
+    await waitFor(() => expect(result.current.isStreaming).toBe(false))
+    expect(callsTo(spy, route).map((call) => call.body)).toEqual([{decision}])
+    expect(result.current.confirmation).toBeNull()
+    expect(result.current.messages).toHaveLength(2)
+    expect(result.current.messages.at(-1)).toMatchObject({content: 'Before after'})
+  })
+
+  it('stops a resumed action stream', async () => {
+    const resumed = controlledStream()
+    const spy = mockFetch({
+      'POST /api/agents/assistant/stream': sse(metadata() + ev('confirmation', confirm) + DONE),
+      [route]: resumed.handler,
+    })
+    const {result} = renderHook(() => useChat(ORG, ASSISTANT))
+    await act(async () => { await result.current.send('Create') })
+    act(() => result.current.decide('approve'))
+    await waitFor(() => expect(callsTo(spy, route)).toHaveLength(1))
+    act(() => result.current.stop())
+    expect(callsTo(spy, route)[0].signal?.aborted).toBe(true)
+    expect(result.current.messages.at(-1)).toMatchObject({ending: 'stopped'})
+    expect(result.current.confirmation).toBeNull()
+  })
+})

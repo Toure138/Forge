@@ -82,6 +82,8 @@ function backend(
     'GET /api/configured-agents': json([]),
     'GET /api/workflows': json([]),
     'GET /api/agents': json([{ name: 'assistant', description: 'General assistant' }]),
+    'GET /api/tool-servers/manage': json({ available: false, allowed_hosts: [], max_servers: 10, servers: [] }),
+    'GET /api/tool-servers': json({ available: false, servers: [] }),
     'GET /api/agents/assistant/models': json(USABLE_DEFAULT_ONLY),
     'GET /api/organization/models': json(ORGANIZATION_MODELS),
     'GET /api/organization/spending/me': json(MY_SPENDING),
@@ -165,6 +167,7 @@ describe('App', () => {
       'Mon Drive',
       'Dépenses',
       'Membres',
+      'Serveurs MCP',
       'Journal',
       'Modèles',
       'Organisation',
@@ -198,6 +201,7 @@ describe('App', () => {
     'Mon Drive',
     'Dépenses',
     'Membres',
+    'Serveurs MCP',
     'Journal',
     'Modèles',
     'Organisation',
@@ -597,7 +601,7 @@ describe('App', () => {
     expect(members).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByRole('tabpanel', { name: 'Membres' })).toBeInTheDocument()
 
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}')
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}')
     const models = screen.getByRole('tab', { name: 'Modèles' })
     expect(models).toHaveFocus()
     expect(await screen.findByRole('tabpanel', { name: 'Modèles' })).toBeInTheDocument()
@@ -682,7 +686,7 @@ describe('App', () => {
 
     await openMenu()
     screen.getByRole('tab', { name: 'Membres' }).focus()
-    await userEvent.keyboard('{ArrowDown}')
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}')
     expect(screen.getByRole('tab', { name: 'Journal' })).toHaveFocus()
     expect(screen.getByRole('button', { name: 'Fermer le menu' })).toBeInTheDocument()
     await userEvent.keyboard('{Enter}')

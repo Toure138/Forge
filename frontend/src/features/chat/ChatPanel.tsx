@@ -14,6 +14,8 @@ import { BasesAndModel } from './BasesAndModel'
 import { ChatFrame, NoSharedAgent, Notice } from './ChatFrame'
 import { ConfiguredConversation } from './ConfiguredConversation'
 import { ConversationLayout } from './ConversationLayout'
+import { ToolServerPicker } from './ToolServerPicker'
+import { useToolServerChoices } from './useToolServerChoices'
 import { ModelPicker } from './ModelPicker'
 import { CanManageSpendingContext } from './refusal'
 import { useAgents } from './useAgents'
@@ -200,7 +202,8 @@ function AgentFace({ choice }: { choice: Choice }) {
 
 function Conversation({ orgId, agent }: { orgId: string; agent: string }) {
   const chat = useChat(orgId, { kind: 'builtin', name: agent })
-  const usable = useUsableModels(orgId, { kind: 'builtin', name: agent })
+  const tools = useToolServerChoices(orgId, agent === 'assistant')
+  const usable = useUsableModels(orgId, { kind: 'builtin', name: agent }, undefined, tools.selected?.id)
 
   if (chat.forbidden) return <NoSharedAgent />
 
@@ -211,6 +214,7 @@ function Conversation({ orgId, agent }: { orgId: string; agent: string }) {
 
   const onNew = () => {
     chat.reset()
+    tools.reset()
     usable.reload()
   }
 
@@ -220,16 +224,20 @@ function Conversation({ orgId, agent }: { orgId: string; agent: string }) {
       chat={chat}
       title={`Envoyez un message à l'agent « ${builtinAgentLabel(agent)} ».`}
       setup={
+        <>
         <ModelPicker
           state={usable.state}
           selected={usable.selected}
           onSelect={usable.select}
           disabled={chat.isStreaming}
         />
+        <ToolServerPicker servers={tools.servers} selected={tools.selected} onSelect={tools.select} disabled={chat.isStreaming} />
+        </>
       }
+      scope={started && tools.selected && <p className="break-all">Serveur externe : {tools.selected.name} ({tools.selected.host})</p>}
       canSend={canSend}
       canDownload={false}
-      onSend={(text) => chat.send(text, started ? undefined : { modelId: usable.selected ?? undefined })}
+      onSend={(text) => chat.send(text, started ? undefined : { modelId: usable.selected ?? undefined, toolServerId: tools.selected?.id })}
       onNew={onNew}
     />
   )

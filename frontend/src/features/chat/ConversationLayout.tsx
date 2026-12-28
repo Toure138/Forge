@@ -12,6 +12,8 @@ import {
 import { Answer } from '../answer/Answer'
 import { AnswerCopy } from '../answer/AnswerCopy'
 import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
+import { ConfirmationCard } from './ConfirmationCard'
+import { ExternalCall } from './ExternalCall'
 import { AnswerSteps } from './AnswerSteps'
 import { ConversationFrame, type FrameProps, RequestTitle } from './ConversationFrame'
 import { Sources } from './Sources'
@@ -69,6 +71,7 @@ export function ConversationLayout({
             canDownload={canDownload}
           />
         ))}
+        {chat.confirmation && <ConfirmationCard key={chat.confirmation.event.confirmation_id} confirmation={chat.confirmation.event} onDecide={chat.decide} disabled={isStreaming} />}
       </OpenedAnswerContext>
       {error !== null && (
         <p role="alert" className="text-danger">
@@ -121,6 +124,8 @@ const Message = memo(function Message({
               <AnswerSteps steps={message.steps} answer={progressOf(message, pending)} />
             </div>
           )}
+          {message.externalCalls?.map((call) => <ExternalCall key={call.call_id} call={call} server={message.toolServer} />)}
+          {message.externalUnavailable && <p role="status" className="text-warn">Les outils externes sont indisponibles pour cette conversation.</p>}
           {message.content !== '' ? (
             <Answer text={message.content} inProgress={pending} />
           ) : (
@@ -128,6 +133,7 @@ const Message = memo(function Message({
           )}
           {message.notice !== null && <EndNotice notice={message.notice} />}
           {message.ending === 'stopped' && <Stopped hasText={message.content !== ''} />}
+          {message.stoppedAction && <p role="status" className="text-warn">Un appel d'action déjà envoyé ne peut pas être annulé chez le serveur.</p>}
           {message.ending === 'cut' && message.content !== '' && (
             <p className={`${MENTION} font-semibold`}>{ANSWER_INCOMPLETE}</p>
           )}

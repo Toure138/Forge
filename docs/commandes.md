@@ -80,3 +80,22 @@ L’essai demande l’accord Gmail, lance un workflow de test sur sept jours, va
 ## Configuration MCP (spec 024)
 
 L'exploitant renseigne `MCP_ALLOWED_HOSTS` (liste JSON de noms DNS exacts en minuscules) après vérification de chaque serveur. Exemple de forme : `MCP_ALLOWED_HOSTS=["tools.example.com"]`. La liste est vide par défaut. Une clé `DRIVE_TOKEN_ENCRYPTION_KEY` Fernet valide est également nécessaire. La plateforme n'autorise aucun serveur tant que ces deux conditions ne sont pas remplies. L'agent ne modifie jamais `.env` ; les essais utilisent les faux serveurs et résolveurs locaux.
+
+### Essai MCP public (spec 024)
+
+Après accord explicite pour cet essai, choisir un serveur HTTPS public de démonstration et ajouter son
+hôte à la liste de plateforme `MCP_ALLOWED_HOSTS`. Choisir un outil de lecture sans effet de bord
+et un outil d'action qui sera refusé. Préparer uniquement des paramètres fictifs au format JSON.
+Dans le terminal de test, renseigner `MCP_TRIAL_URL`, `MCP_TRIAL_READ`, `MCP_TRIAL_ACTION`,
+`MCP_TRIAL_READ_ARGS` et `MCP_TRIAL_ACTION_ARGS`. Le modèle reste factice ; seule la lecture MCP
+part vers le serveur. Dans une base `forge_test` :
+
+```powershell
+$env:RUN_LIVE = "1"
+$env:RUN_MCP_TRIAL = "1"
+uv run pytest tests/live/test_tool_server_live.py
+Remove-Item Env:RUN_MCP_TRIAL
+Remove-Item Env:RUN_LIVE
+```
+
+Ne pas lancer cet essai sans accord. Il n'est pas nécessaire à la clôture de la spec 024.

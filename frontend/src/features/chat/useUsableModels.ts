@@ -66,10 +66,11 @@ function listModels(
   kind: ModelTarget['kind'],
   target: string,
   bases: string[] | undefined,
+  toolServerId?: string,
 ): Promise<UsableModels> {
   switch (kind) {
     case 'builtin':
-      return listUsableModels(orgId, target, bases)
+      return listUsableModels(orgId, target, bases, toolServerId)
     case 'configured':
       return listConfiguredAgentModels(orgId, target)
     case 'workflow':
@@ -96,6 +97,7 @@ export function useUsableModels(
   orgId: string,
   target: ModelTarget,
   knowledgeBaseIds?: readonly string[],
+  toolServerId?: string,
 ) {
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [choice, setChoice] = useState<string | null>(null)
@@ -105,7 +107,7 @@ export function useUsableModels(
   // The same for the target, by its two parts.
   const { kind } = target
   const id = target.kind === 'builtin' ? target.name : target.id
-  const key = JSON.stringify([orgId, kind, id, basesKey, version])
+  const key = JSON.stringify([orgId, kind, id, basesKey, toolServerId, version])
 
   // Derived during render: no base chosen yet, or the answer to the current request, else loading.
   let state: UsableModelsState
@@ -116,7 +118,7 @@ export function useUsableModels(
   useEffect(() => {
     if (basesKey === '') return
     let mounted = true
-    listModels(orgId, kind, id, basesKey?.split(SEPARATOR))
+    listModels(orgId, kind, id, basesKey?.split(SEPARATOR), toolServerId)
       .then((usable) => {
         if (!mounted) return
         setAnswer({
@@ -138,7 +140,7 @@ export function useUsableModels(
     return () => {
       mounted = false
     }
-  }, [orgId, kind, id, basesKey, key])
+  }, [orgId, kind, id, basesKey, toolServerId, key])
 
   const reload = useCallback(() => {
     setChoice(null)

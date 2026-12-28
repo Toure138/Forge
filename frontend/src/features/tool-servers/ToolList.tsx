@@ -1,0 +1,61 @@
+import { useState } from 'react'
+import type { ToolKind, ToolServerAdmin, ToolSetting, ToolUnusableReason, ToolView } from '../../lib/api'
+import { button, field } from './ToolServerForm'
+
+const reasons: Record<ToolUnusableReason, string> = {
+  name_invalid: 'Nom invalide', name_reserved: 'Nom réservé',
+  description_too_long: 'Description trop longue', schema_too_long: 'Paramètres trop longs',
+  schema_unsupported: 'Description des paramètres incompatible',
+}
+
+function ToolRow({ tool, limit, busy, available, onSave }: {
+  tool: ToolView; limit: boolean; busy: boolean; available: boolean; onSave: (setting: ToolSetting) => Promise<boolean>
+}) {
+  const [kind, setKind] = useState<ToolKind>(tool.kind)
+  const usable = tool.present && tool.unusable_reason === null
+  return <article className="space-y-2 rounded-lg border border-line p-3 break-words">
+    <h4 className="font-semibold">{tool.name}</h4>
+    <p className="whitespace-pre-wrap">{tool.description}</p>
+    <pre className="whitespace-pre-wrap break-all text-sm">{tool.input_schema_text}</pre>
+    {tool.declares_read_only && <p className="text-sm text-muted">Le serveur déclare lecture seule.</p>}
+    {!usable && <p className="text-warn">Non utilisable — {tool.unusable_reason ? reasons[tool.unusable_reason] : 'Outil absent'}</p>}
+    {tool.changed && <div className="text-warn">
+      <p className="font-semibold">Modifié, à revoir</p>
+      {tool.approved && <div className="text-ink">
+        <p>Version approuvée</p><p className="whitespace-pre-wrap">{tool.approved.description}</p>
+        <pre className="whitespace-pre-wrap break-all">{tool.approved.input_schema_text}</pre>
+        <p>Nouvelle version affichée ci-dessus.</p>
+      </div>}
+    </div>}
+    {usable && <>
+      <label className="block">Classement de {tool.name}
+        <select className={field} value={kind} disabled={busy} onChange={(e) => setKind(e.target.value as ToolKind)}>
+          <option value="action">Action</option><option value="read">Lecture</option>
+        </select>
+      </label>
+      {kind === 'read' && <p className="text-sm text-warn">L'assistant l'appellera sans vous demander ; ce qu'il envoie part quand même au serveur.</p>}
+      <div className="flex flex-wrap gap-2">
+        <button className={button} disabled={busy || !available || (!tool.open && limit)}
+          onClick={() => void onSave({open: true, kind, fingerprint: tool.fingerprint})}>
+          {tool.open ? 'Enregistrer le classement' : 'Ouvrir'} {tool.name}
+        </button>
+        {tool.open && <button className={button} disabled={busy}
+          onClick={() => void onSave({open: false, kind: tool.kind, fingerprint: tool.fingerprint})}>Fermer {tool.name}</button>}
+      </div>
+      {!tool.open && limit && <p className="text-warn">20 outils ouverts au maximum.</p>}
+    </>}
+  </article>
+}
+
+export function ToolList({ server, busy, available, onSave }: {
+  server: ToolServerAdmin; busy: boolean; available: boolean
+  onSave: (name: string, setting: ToolSetting) => Promise<boolean>
+}) {
+  const limit = server.tools.filter((tool) => tool.open).length >= 20
+  return <div className="space-y-3">
+    <h3 className="font-semibold">Outils ({server.tools.filter((tool) => tool.open).length}/20 ouverts)</h3>
+    {server.tools.map((tool) => <ToolRow key={tool.name + tool.fingerprint + tool.kind}
+      tool={tool} limit={limit} busy={busy} available={available && server.host_allowed}
+      onSave={(setting) => onSave(tool.name, setting)} />)}
+  </div>
+}

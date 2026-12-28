@@ -428,7 +428,7 @@ Un document venu de Drive n'est lisible que par qui est membre de la base **et**
 - **Stockage et sources** : `workflow_runs.source` vaut `bases` ou `mail`, avec les compteurs `emails_found` et `emails_kept` ; les contraintes et les trois fonctions `SECURITY DEFINER` de fin sont mises à jour par 0019. Les références Gmail sont chiffrées et liées à la personne et à l'exécution ; seuls les identifiants opaques sont transmis au navigateur. Les sources sont relues à l'ouverture. Aucun contenu de courriel, objet, adresse ni identifiant Gmail en clair dans les tables d'exécution. Les journaux n'enregistrent que des valeurs fermées et des compteurs, jamais le contenu, les mots cherchés ni les références chiffrées. Un résultat confidentiel ne peut être envoyé vers Google.
 - **Portée du réseau** : seul `app/drive/` parle à Gmail, via le transport limité aux hôtes Google. Tous les tests de développement emploient des données et clients factices. Les essais réels restent différés.
 
-## Serveurs MCP externes (spec 024, ADR-0020, en cours)
+## Serveurs MCP externes (spec 024, ADR-0020)
 
 - La migration 0020 ajoute `tool_servers` et `tool_server_tools` (RLS d'organisation), `tool_confirmations` (RLS personnel) et le choix de serveur dans `conversations`. Les outils sont fermés par défaut. `tool_servers:manage` est réservé au Propriétaire et à l'Admin. La liste `MCP_ALLOWED_HOSTS` et la clé Fernet déterminent la disponibilité.
 - Contrats de la phase 1 : administration via `/api/tool-servers/manage` et `/api/tool-servers/{id}` (secret, outils, relecture), choix sans adresse complète via `GET /api/tool-servers`, choix du modèle par `tool_server_id`, reprise via `POST /api/tool-confirmations/{id}`. Les routes et leur câblage seront ajoutés aux phases suivantes.
@@ -549,7 +549,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Envoyer un résultat vers Google Docs ou Sheets, avec accord à chaque envoi | D12, D13 | 022 | fait (022), sauf l'essai avec le vrai Google |
 | Lire Gmail de la personne qui lance, en lecture seule | D4, D13 | 023 | fait (023) |
 | Lire l'Agenda de la personne qui lance, en lecture seule | D4, D13 | 029 | proposé, à planifier |
-| Serveurs MCP d'une liste approuvée par un administrateur | D12, D13 | 024 | en cours (fondations) |
+| Serveurs MCP d'une liste approuvée par un administrateur | D12, D13 | 024 | fait (024) |
 | Historique des conversations, lisible par leur seul auteur | D12 | 014 | à faire |
 | Versions d'agents : brouillon et publication, duplication, questions suggérées | D12 | 015 | à faire |
 | Refonte de l'interface : style commun, page du document autour du passage cité | — | 016 | à faire |

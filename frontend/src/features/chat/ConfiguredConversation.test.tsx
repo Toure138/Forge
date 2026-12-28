@@ -96,6 +96,7 @@ function backend(
       { name: 'assistant', description: 'General assistant' },
       { name: 'rag', description: 'Answers from your documents' },
     ]),
+    'GET /api/tool-servers': json({ available: false, servers: [] }),
     'GET /api/agents/assistant/models': json(USABLE_DEFAULT_ONLY),
     [MODELS]: json(USABLE_DEFAULT_ONLY),
     ...routes,
