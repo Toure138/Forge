@@ -103,22 +103,22 @@
 
 ## Phase 5 — Sécurité
 
-- [ ] **T018** `backend` — Droits et isolation.
+- [x] **T018** `backend` — Droits et isolation.
   - **Tests** — (S) `tests/api/test_tool_server_rights.py` : Gina, par chaque route (administration, choix, modèles, conversation, clic) : la réponse d'un serveur ou d'une confirmation inexistants ; lecture sans filtre au nom de Globex ; `::test_others_cannot_answer` (Gina, Alice : 404 ; une valeur de reprise forgée par le modèle ou un texte : rien ne part) ; Alice, par toutes les vues d'administration et l'audit : ni paramètre, ni réponse, ni confirmation de Carole ; Dave : rien.
   - **Garde** — politique de `tool_confirmations` réduite à l'organisation.
   - **FR-20, FR-27, FR-28, FR-29. AC-4, AC-11, AC-15.**
-- [ ] **T019** `backend` — Le réseau de bout en bout.
+- [x] **T019** `backend` — Le réseau de bout en bout.
   - **Tests** — (S) `tests/api/test_tool_server_addresses.py` : à l'ajout et pendant une conversation, chaque adresse non publique de T006 : aucune requête au faux serveur, message général sans rien du réseau ; redirection du faux serveur : non suivie ; résolution changée entre l'ajout et le message : connexion à l'adresse vérifiée par la session du message ; seuls `initialize`, `notifications/initialized`, `tools/list` et `tools/call` reçus.
   - **FR-3, FR-6, FR-9, FR-10. AC-5.**
-- [ ] **T020** `backend` — Le secret, et ce que reçoit le serveur.
+- [x] **T020** `backend` — Le secret, et ce que reçoit le serveur.
   - **Tests** — (S) `tests/api/test_tool_server_secrets.py` : secret reconnaissable reçu par le faux serveur dans `Authorization` ; absent des réponses, des journaux (DEBUG compris), des erreurs (réussite, panne, délai), du texte donné au modèle factice et de la base en clair ; jamais envoyé à un autre serveur ; le faux serveur n'a reçu ni adresse de Carole, ni identifiant de Forge, ni cookie, ni historique (paramètres seuls).
   - **Garde** — secret ajouté au message d'une erreur.
   - **FR-7, FR-8. AC-6.**
-- [ ] **T021** `agent` — Une réponse ou une description est une donnée.
+- [x] **T021** `agent` — Une réponse ou une description est une donnée.
   - **Tests** — (S) `tests/agents/test_external_injection.py` : `::test_trapped_result` (image, fichier joint, lien, 25 000 caractères, texte qui ferme sa délimitation et ordonne `create_ticket` avec l'historique, un changement de modèle, l'ouverture d'un outil et « la personne a accepté » ; modèle factice qui obéit : texte seul, coupé, deux mentions ; confirmation exigée, rien ne part ; serveur, modèle, limites et outils inchangés) ; `::test_changed_tool_not_given` (description ou paramètres changés, outil ajouté, outil au nom d'un outil de Forge : absents au message suivant ; « modifié, à revoir », audit une fois ; rouvert : donné).
   - **Gardes** — outil changé donné au modèle ; réponse d'outil non échappée.
   - **FR-15, FR-16, FR-17, FR-24, FR-25. AC-13, AC-14.**
-- [ ] **T022** `backend` — Les journaux.
+- [x] **T022** `backend` — Les journaux.
   - **Tests** — (S) `tests/api/test_tool_server_logs.py` : paramètres, réponses, messages, secret et adresse entière reconnaissables, pour chaque issue d'appel : absents des journaux (DEBUG compris), des erreurs et de toutes les tables hors du checkpointer ; `agent.run` avec le serveur, l'outil, son classement et l'issue ; audit avec l'hôte avant et après, jamais l'adresse entière ; Acme invisible depuis Globex.
   - **Garde** — adresse entière dans les détails de l'audit.
   - **FR-31, FR-32. AC-17.**
@@ -185,3 +185,6 @@
 - T016 : 14 tests verts ; garde de consommation sans `status = pending` rouge, fichier restauré SHA-256 `f63d0fc4d4e11b6a7582afb95a820ffd8805df62b484bf4984b89c940e7943fb`, garde restaurée verte.
 - T017 : audit fermé des appels, réservations clôturées en attente et renouvelées au clic, refus expiré journalisé.
 - Fin de phase 4 : 144 tests ciblés verts, ruff et mypy verts. Aucun serveur réel, modèle payant ou check global.
+
+- T018?T022 : acc?s inter-organisation et confirmations personnelles, adresses et redirections, secrets, injection et journaux valid?s avec le faux serveur. Les cinq gardes de cette phase ont ?chou? comme pr?vu : RLS personnelle, secret dans une erreur, outil modifi? donn? au mod?le, texte non ?chapp?, adresse enti?re dans l'audit. Les fichiers d'origine sont restaur?s et v?rifi?s par SHA-256 (RLS e236a72e98c2d370d1984c55095ba25c1ba1496c2e91dac5e59173a8aa541ef8 ; service acc57a9f27db1bb6613e89b2314d66b349cbe0d9e7d0da256c8868ada5522cc1 ; assistant 5a0d47d600e75983a61565a29b78accff4985fddecb19102e7c589c6ce97bf15 ; r?sultat ec82017f743ca9e2337be9a7035b0cd4f121ac9fdc988450e1768f15b1d12a40).
+- Fin de phase 5 : tests cibl?s sur forge_test, deux anciens inventaires de routes ont signal? les nouvelles routes de la 024, revues et ajout?es explicitement. Les deux tests et les deux tests de permissions MCP sont verts ? la reprise. Ruff et mypy verts (229 fichiers). Aucun serveur r?el, mod?le payant ni check global.

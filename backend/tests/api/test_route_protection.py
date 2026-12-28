@@ -721,6 +721,15 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/workflow-runs/{run_id}/exports"),
         ("PUT", "/api/organization/result-export"),
         ("PUT", "/api/organization/mail-access"),
+        # Spec 024: organization tool servers and a personal confirmation, never the model catalog.
+        ("POST", "/api/tool-servers"),
+        ("PATCH", "/api/tool-servers/{server_id}"),
+        ("DELETE", "/api/tool-servers/{server_id}"),
+        ("PUT", "/api/tool-servers/{server_id}/secret"),
+        ("DELETE", "/api/tool-servers/{server_id}/secret"),
+        ("POST", "/api/tool-servers/{server_id}/refresh"),
+        ("PUT", "/api/tool-servers/{server_id}/tools/{tool_name}"),
+        ("POST", "/api/tool-confirmations/{confirmation_id}"),
     }
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")

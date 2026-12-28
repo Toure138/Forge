@@ -26,6 +26,7 @@ class FakeMcpServer:
     failures: dict[str, Failure] = field(default_factory=dict)
     delay: float = 1.0
     requests: list[tuple[httpx.Headers, dict[str, Any]]] = field(default_factory=list)
+    requested_hosts: list[str] = field(default_factory=list)
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -33,6 +34,7 @@ class FakeMcpServer:
     async def handle(self, request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content)
         self.requests.append((request.headers, payload))
+        self.requested_hosts.append(request.url.host)
         method = payload.get("method")
         failure = self.failures.get(method)
         if failure == "network":
