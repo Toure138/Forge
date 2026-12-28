@@ -126,7 +126,7 @@
 
 ## Phase 7 — Interface et clôture
 
-- [ ] **T021** `frontend` [P] — L'écran Historique.
+- [x] **T021** `frontend` [P] — L'écran Historique.
   - **Tests** — `HistoryPanel.test.tsx` : liste (titre, agent, date ; « Agent non accessible ») ; « Afficher plus » ; filtre envoyé dans le corps, jamais dans l'adresse ; phrase de conservation avec la durée reçue ; titre piégé (balise, image distante, consigne) en texte, rien chargé ; vide et erreur ; clavier seul ; entrée du menu pour les quatre rôles.
   - **Fichiers** — `features/history/HistoryPanel.tsx`, `useHistory.ts`, `features/layout/useAppMenu.ts`, `App.tsx` ou `features/layout/AppFrame.tsx`.
   - **FR-1 à FR-4, FR-6, FR-22, FR-31. AC-1, AC-2, AC-3, AC-11, AC-20.**
@@ -188,3 +188,4 @@
 - T019 compl?ment : suppression v?rifi?e par lecture de toutes les tables accessibles pour RAG, Assistant, Analyste avec plan en attente et agent configur? ; 4 tests verts. Le sc?nario de confirmation MCP et la conservation des journaux restent ? v?rifier.
 - T019 : cinq tests de suppression verts pour RAG, Assistant, Analyste, agent configur? et confirmation MCP en attente ; lecture transversale des tables apr?s suppression, approbation et confirmation refus?es par 404, aucun appel MCP, journal d?usage conserv?.
 - T020 : titre et r?ponse priv?s v?rifi?s absents des journaux DEBUG, de l?erreur 422/404 et des ?v?nements d?audit apr?s recherche, lecture, renommage et suppression ; test cibl? vert.
+- T021 : ?cran Historique branch? sur POST /conversations/list, menu pour les quatre r?les, recherche dans le corps, pagination, titre affich? comme texte, date et dur?e de conservation ; 37 tests frontend cibl?s, typecheck et lint verts. La r?ouverture appartient ? T023.

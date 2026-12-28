@@ -1,0 +1,66 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { type HistoryPage, listHistory } from '../../lib/api'
+import { HistoryPanel } from './HistoryPanel'
+
+vi.mock('../../lib/api', () => ({ listHistory: vi.fn() }))
+
+const first: HistoryPage = {
+  entries: [{
+    id: 'one',
+    title: '<img src="https://blocked.test/private">',
+    agent: { kind: 'configured', name: null },
+    last_message_at: '2026-12-01T10:00:00Z',
+  }],
+  next: { last_message_at: '2026-12-01T10:00:00Z', id: 'one' },
+  retention_days: 365,
+  deletable_count: 2,
+}
+
+beforeEach(() => {
+  vi.mocked(listHistory).mockReset()
+  vi.mocked(listHistory).mockResolvedValue(first)
+})
+
+it('shows private titles as text, the retention period and the next page', async () => {
+  const user = userEvent.setup()
+  render(<HistoryPanel orgId="org-acme" />)
+  const title = await screen.findByText('<img src="https://blocked.test/private">')
+  expect(title).toBeInTheDocument()
+  expect(document.querySelector('img')).toBeNull()
+  expect(screen.getByText(/Agent non accessible/)).toBeInTheDocument()
+  expect(screen.getByText(/365 jours/)).toBeInTheDocument()
+  vi.mocked(listHistory).mockResolvedValueOnce({
+    ...first,
+    entries: [{
+      id: 'two',
+      title: 'Second title',
+      agent: { kind: 'assistant', name: null },
+      last_message_at: '2026-11-30T10:00:00Z',
+    }],
+    next: null,
+  })
+  await user.click(screen.getByRole('button', { name: 'Afficher plus' }))
+  expect(await screen.findByText('Second title')).toBeInTheDocument()
+  expect(screen.getByText('<img src="https://blocked.test/private">')).toBeInTheDocument()
+  expect(vi.mocked(listHistory)).toHaveBeenLastCalledWith(
+    'org-acme', '', first.next, expect.any(AbortSignal),
+  )
+  expect(screen.queryByRole('button', { name: 'Afficher plus' })).toBeNull()
+})
+
+it('sends search terms in the list request body and offers a retry', async () => {
+  const user = userEvent.setup()
+  render(<HistoryPanel orgId="org-acme" />)
+  await screen.findByText(/Agent non accessible/)
+  vi.mocked(listHistory).mockRejectedValueOnce(new Error('temporary'))
+  await user.type(screen.getByRole('textbox', { name: 'Rechercher dans les titres' }), 'budget')
+  await user.click(screen.getByRole('button', { name: 'Rechercher' }))
+  expect(await screen.findByRole('alert')).toBeInTheDocument()
+  expect(vi.mocked(listHistory)).toHaveBeenLastCalledWith(
+    'org-acme', 'budget', null, expect.any(AbortSignal),
+  )
+  await user.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Réessayer' }))
+  expect(await screen.findByText(/Agent non accessible/)).toBeInTheDocument()
+})

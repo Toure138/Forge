@@ -16,6 +16,7 @@ import { AuthProvider } from './features/auth/AuthProvider'
 import { LoginPage } from './features/auth/LoginPage'
 import { useAuth } from './features/auth/useAuth'
 import { ChatPanel } from './features/chat/ChatPanel'
+import { HistoryPanel } from './features/history/HistoryPanel'
 import { MyDrivePanel } from './features/drive/MyDrivePanel'
 import { type MyDrive, useDriveConnection } from './features/drive/useDriveConnection'
 import { useDriveResult } from './features/drive/useDriveResult'
@@ -264,6 +265,7 @@ function Account({ user, logout }: { user: User; logout: () => Promise<void> }) 
 
 type TabId =
   | 'chat'
+  | 'history'
   | 'agents'
   | 'knowledge-bases'
   | 'drive'
@@ -275,7 +277,7 @@ type TabId =
   | 'organization'
 
 /** The screens in the style of spec 009 (P7): their own header, and the theme of the computer. */
-const RESTYLED: ReadonlySet<TabId> = new Set(['chat', 'agents', 'spending', 'tool-servers'])
+const RESTYLED: ReadonlySet<TabId> = new Set(['chat', 'history', 'agents', 'spending', 'tool-servers'])
 
 interface Tab {
   id: TabId
@@ -293,6 +295,7 @@ const TAB_GROUPS: readonly { label: string; tabs: readonly Tab[] }[] = [
     label: 'Travailler',
     tabs: [
       { id: 'chat', label: 'Chat', icon: 'chat', permission: null },
+      { id: 'history', label: 'Historique', icon: 'journal', permission: 'conversations:manage_own' },
       // Spec 009 (T023): whoever may create agents; a Guest only uses them, in the chat.
       { id: 'agents', label: 'Agents', icon: 'agents', permission: 'configured_agents:create' },
       // Spec 004 (FR-68, AC-82): whoever may use knowledge bases; a Guest does not see it.
@@ -520,6 +523,7 @@ function OrganizationShell({
                 initialAgent={chatAgent}
               />
             )}
+            {current === 'history' && <HistoryPanel orgId={organization.id} />}
             {current === 'agents' && (
               <AgentsPanel
                 organization={organization}

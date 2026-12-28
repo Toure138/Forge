@@ -82,6 +82,7 @@ function backend(
     'GET /api/configured-agents': json([]),
     'GET /api/workflows': json([]),
     'GET /api/agents': json([{ name: 'assistant', description: 'General assistant' }]),
+    'POST /api/conversations/list': json({ entries: [], next: null, retention_days: 365, deletable_count: 0 }),
     'GET /api/tool-servers/manage': json({ available: false, allowed_hosts: [], max_servers: 10, servers: [] }),
     'GET /api/tool-servers': json({ available: false, servers: [] }),
     'GET /api/agents/assistant/models': json(USABLE_DEFAULT_ONLY),
@@ -162,6 +163,7 @@ describe('App', () => {
     expect(screen.getByText('Bob Martin')).toBeInTheDocument()
     expect(tabNames()).toEqual([
       'Chat',
+      'Historique',
       'Agents',
       'Bases de connaissances',
       'Mon Drive',
@@ -183,6 +185,7 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
     expect(tabNames()).toEqual([
       'Chat',
+      'Historique',
       'Agents',
       'Bases de connaissances',
       'Mon Drive',
@@ -196,6 +199,7 @@ describe('App', () => {
 
   const ALL_TABS = [
     'Chat',
+    'Historique',
     'Agents',
     'Bases de connaissances',
     'Mon Drive',
@@ -209,9 +213,9 @@ describe('App', () => {
   it.each([
     [
       'member',
-      ['Chat', 'Agents', 'Bases de connaissances', 'Mon Drive', 'Dépenses', 'Organisation'],
+      ['Chat', 'Historique', 'Agents', 'Bases de connaissances', 'Mon Drive', 'Dépenses', 'Organisation'],
     ],
-    ['guest', ['Chat', 'Dépenses', 'Organisation']],
+    ['guest', ['Chat', 'Historique', 'Dépenses', 'Organisation']],
     ['admin', ALL_TABS],
     ['owner', ALL_TABS],
   ] as const)('management tabs follow permissions [%s]', async (role, tabs) => {
@@ -573,6 +577,10 @@ describe('App', () => {
 
     for (let i = 0; i < 10 && document.activeElement !== chat; i++) await userEvent.tab()
     expect(chat).toHaveFocus()
+
+    await userEvent.keyboard('{ArrowDown}')
+    expect(screen.getByRole('tab', { name: 'Historique' })).toHaveFocus()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Historique' })).toBeInTheDocument()
 
     await userEvent.keyboard('{ArrowDown}')
     expect(screen.getByRole('tab', { name: 'Agents' })).toHaveFocus()
