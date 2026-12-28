@@ -692,6 +692,11 @@ async def rename(
     return _entry(row, await _agent_names(db, ctx, [row]))
 
 
+async def delete_for_departure(db: RequestDb, user_id: UUID) -> None:
+    """Erase this member's conversations in the active organization before membership removal."""
+    await db.connection.execute(select(func.app_delete_member_conversations(user_id)))
+
+
 async def delete_one(
     db: RequestDb,
     ctx: OrgContext,

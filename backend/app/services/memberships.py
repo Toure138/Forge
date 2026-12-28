@@ -52,6 +52,7 @@ from app.db.context import RequestDb
 from app.services import (
     audit,
     configured_agents,
+    conversations,
     knowledge_bases,
     person_runs,
     spending,
@@ -144,6 +145,7 @@ async def leave(db: RequestDb, *, settings: Settings, catalog: Catalog, now: dat
     await configured_agents.release_person(db, me.user_id, reason="left_organization", now=now)
     await workflows.release_person(db, me.user_id, reason="left_organization", now=now)
     await _delete(db, me.user_id)
+    await conversations.delete_for_departure(db, me.user_id)
     await audit.record(
         db,
         action="member.left",
@@ -365,6 +367,7 @@ async def remove(
     await configured_agents.release_person(db, user_id, reason="left_organization", now=now)
     await workflows.release_person(db, user_id, reason="left_organization", now=now)
     await _delete(db, user_id)
+    await conversations.delete_for_departure(db, user_id)
     await audit.record(
         db,
         action="member.removed",

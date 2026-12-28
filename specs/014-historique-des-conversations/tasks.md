@@ -101,7 +101,7 @@
   - **Tests** — (S) `tests/ingestion/test_conversation_expiry.py` (366 jours : cachée avant le passage, puis supprimée comme en AC-14 ; 364 : gardée ; ancienne sans date : comptée depuis la mise en service ; message au jour 300 : échéance repoussée ; deux organisations ; journal technique : le nombre et la durée seulement ; aucune entrée d'audit ; échec : classe seule, passage suivant).
   - **Fichiers** — `app/ingestion/conversation_expiry.py`, `app/ingestion/worker.py`.
   - **FR-22, FR-23, FR-24, FR-29. AC-16.**
-- [ ] **T017** `backend` [P] — Supprimer au départ.
+- [x] **T017** `backend` [P] — Supprimer au départ.
   - **Tests** — (S) `tests/api/test_departure_conversations.py` (Carole part, ou Alice la retire : ses conversations d'Acme supprimées dans la même transaction, celles de Globex gardées, rien dans l'audit au-delà de `member.left` ou `member.removed` ; réinvitée : historique vide ; passée Invitée : rien supprimé ; Alice supprime « Contrats » ou « Juridique » : la conversation de Carole reste, réponses masquées ou poursuite refusée).
   - **Fichiers** — `app/services/memberships.py`, `app/services/conversations.py` (`delete_for_departure`).
   - **FR-25, FR-26. AC-17.**
@@ -179,3 +179,4 @@
 
 - T013 : r?ponses interrompues marqu?es comme ?cart?es en base c?t? serveur ou client, puis exclues de la m?moire et des citations ; 13 tests cibl?s verts.
 - T014 : reprise RAG et Analyste avec v?rification actuelle des sources, limites Drive partag?es, titre ? la premi?re question et date du dernier message accept?e ; 99 tests de r?gression et 2 tests de reprise verts, ruff et mypy verts.
+- T017 : d?part volontaire et retrait administratif raccord?s ? la suppression SQL dans la transaction du d?part ; r?adh?sion sans historique v?rifi?e dans deux tests, tests des membres cibl?s et mypy verts.
