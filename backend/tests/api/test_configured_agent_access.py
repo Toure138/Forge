@@ -24,7 +24,10 @@ from tests.factories import Agent, Person, World
 Action = Callable[[TestClient, str, World], httpx.Response]
 ACTIONS: dict[str, tuple[str, Action]] = {
     "read": ("agent:manage", lambda c, path, _: c.get(path)),
-    "change": ("agent:manage", lambda c, path, _: c.patch(path, json={"name": "Autre"})),
+    "change": (
+        "agent:manage",
+        lambda c, path, _: c.patch(path, json={"shared_with_organization": True}),
+    ),
     "share": (
         "agent:manage",
         lambda c, path, w: c.post(f"{path}/shares", json={"email": w.alice.email}),
@@ -38,7 +41,45 @@ ACTIONS: dict[str, tuple[str, Action]] = {
     "models": ("agent:run", lambda c, path, _: c.get(f"{path}/models")),
     "ask": ("agent:run", lambda c, path, _: c.post(f"{path}/stream", json={"message": "Quoi ?"})),
 }
-MANAGE = {"read", "change", "share", "unshare"}
+# Spec 015 (AC-17): what its owner does with the draft and the versions, on an agent that has a
+# draft (`DRAFT`: its revision). « delete_version » meets the published version, « trial » a base
+# without any document.
+DRAFT = uuid.UUID(int=15)
+STATE = {"version": 1, "revision": str(DRAFT)}
+
+
+def saved(world: World) -> dict[str, object]:
+    return STATE | {
+        "name": "Autre",
+        "description": "",
+        "instructions": "",
+        "default_model_id": None,
+        "knowledge_base_ids": [str(world.contrats.id)],
+        "suggested_questions": [],
+    }
+
+
+DRAFT_ACTIONS: dict[str, tuple[str, Action]] = {
+    "save": ("agent:manage", lambda c, path, w: c.put(f"{path}/draft", json=saved(w))),
+    "discard": ("agent:manage", lambda c, path, _: c.delete(f"{path}/draft")),
+    "restart": ("agent:manage", lambda c, path, _: c.delete(f"{path}/draft/trial")),
+    "trial_models": ("agent:manage", lambda c, path, _: c.get(f"{path}/draft/models")),
+    "trial": (
+        "agent:manage",
+        lambda c, path, _: c.post(f"{path}/draft/stream", json={"message": "Quoi ?"}),
+    ),
+    "publish": ("agent:manage", lambda c, path, _: c.post(f"{path}/publish", json=STATE)),
+    "duplicate": ("agent:manage", lambda c, path, _: c.post(f"{path}/duplicate")),
+    "versions": ("agent:manage", lambda c, path, _: c.get(f"{path}/versions")),
+    "version": ("agent:manage", lambda c, path, _: c.get(f"{path}/versions/1")),
+    "delete_version": ("agent:manage", lambda c, path, _: c.delete(f"{path}/versions/1")),
+    "restore": (
+        "agent:manage",
+        lambda c, path, _: c.post(f"{path}/versions/1/restore", json=STATE),
+    ),
+}
+ACTIONS |= DRAFT_ACTIONS
+MANAGE = {"read", "change", "share", "unshare", *DRAFT_ACTIONS}
 ADMINISTER = {"delete", "assign"}
 RUN = {"models", "ask"}  # for exactly those who find the agent in their list
 
@@ -93,12 +134,21 @@ def test_scope_person_action_matrix(kb_world: World, scope: str, key: str) -> No
             shared_with_organization=scope in ("organization", "organization_only"),
         )
 
+    def draft_row(target: Agent) -> list[dict[str, object]]:
+        query = "SELECT * FROM configured_agent_drafts WHERE agent_id = %s"
+        return world.query(world.acme, query, target.id)
+
     found = agent()
     assert [a["id"] for a in client.get(AGENTS).json()] == ([str(found.id)] if listed else [])
 
     for action, (permission, call) in ACTIONS.items():
         target = agent()
+        if action != "save" or scope != "people":  # refused alike, with or without a draft
+            world.draft(target, [world.contrats], name="Brouillon", revision=DRAFT)
+        elif key == "carole":
+            continue
         row, entries = world.agent_row(target), len(world.audit(world.acme))
+        draft = draft_row(target)
         answer = call(client, f"{AGENTS}/{target.id}", world)
         if action in RUN and listed and not reads_the_base:
             # The agent opens, never its base (FR-8).
@@ -109,9 +159,11 @@ def test_scope_person_action_matrix(kb_world: World, scope: str, key: str) -> No
             continue
         if action in allowed:
             nobody_named = scope == "private" and action == "unshare"
-            assert answer.is_success or (nobody_named and "share_not_found" in answer.text), action
+            published = action == "delete_version" and "version_published" in answer.text
+            nobody = nobody_named and "share_not_found" in answer.text
+            assert answer.is_success or nobody or published, (action, answer.text)
             continue
-        assert world.agent_row(target) == row, action
+        assert (world.agent_row(target), draft_row(target)) == (row, draft), action
         denials = [
             (e["action"], e["target_id"], e["details"]) for e in world.audit(world.acme)[entries:]
         ]

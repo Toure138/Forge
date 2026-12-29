@@ -445,6 +445,62 @@ CONFIGURED_AGENT_ROUTES: dict[str, tuple[str, str, set[str]]] = {
         "/api/configured-agents/{agent_id}/attachments",
         {"attachments:add", "configured_agents:use", "agent:run"},
     ),
+    # Spec 015: the draft, its trial, the versions and the copy, for the owner of the agent alone.
+    "save_configured_agent_draft": (
+        "PUT",
+        "/api/configured-agents/{agent_id}/draft",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "discard_configured_agent_draft": (
+        "DELETE",
+        "/api/configured-agents/{agent_id}/draft",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "delete_configured_agent_trial": (
+        "DELETE",
+        "/api/configured-agents/{agent_id}/draft/trial",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "list_configured_agent_draft_models": (
+        "GET",
+        "/api/configured-agents/{agent_id}/draft/models",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "stream_configured_agent_trial": (
+        "POST",
+        "/api/configured-agents/{agent_id}/draft/stream",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "publish_configured_agent": (
+        "POST",
+        "/api/configured-agents/{agent_id}/publish",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "duplicate_configured_agent": (
+        "POST",
+        "/api/configured-agents/{agent_id}/duplicate",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "list_configured_agent_versions": (
+        "GET",
+        "/api/configured-agents/{agent_id}/versions",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "get_configured_agent_version": (
+        "GET",
+        "/api/configured-agents/{agent_id}/versions/{number}",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "delete_configured_agent_version": (
+        "DELETE",
+        "/api/configured-agents/{agent_id}/versions/{number}",
+        {"configured_agents:use", "agent:manage"},
+    ),
+    "restore_configured_agent_version": (
+        "POST",
+        "/api/configured-agents/{agent_id}/versions/{number}/restore",
+        {"configured_agents:use", "agent:manage"},
+    ),
     # Declared in `routes/agents.py`, with the only caller of `decide`.
     "list_configured_agent_models": (
         "GET",
@@ -760,6 +816,15 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/configured-agents/{agent_id}/shares"),
         ("DELETE", "/api/configured-agents/{agent_id}/shares/{user_id}"),
         ("POST", "/api/configured-agents/{agent_id}/stream"),
+        # Spec 015: the model of a draft or of a version is an id of the catalogue, never an entry.
+        ("PUT", "/api/configured-agents/{agent_id}/draft"),
+        ("DELETE", "/api/configured-agents/{agent_id}/draft"),
+        ("DELETE", "/api/configured-agents/{agent_id}/draft/trial"),
+        ("POST", "/api/configured-agents/{agent_id}/draft/stream"),
+        ("POST", "/api/configured-agents/{agent_id}/publish"),
+        ("POST", "/api/configured-agents/{agent_id}/duplicate"),
+        ("DELETE", "/api/configured-agents/{agent_id}/versions/{number}"),
+        ("POST", "/api/configured-agents/{agent_id}/versions/{number}/restore"),
         # spec 012: the answers to a plan, whose model was decided before; no body names one
         ("POST", "/api/analyses/{analysis_id}/approve"),
         ("POST", "/api/analyses/{analysis_id}/refuse"),

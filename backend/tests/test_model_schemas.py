@@ -302,6 +302,8 @@ DRIVE_AUDIT_ACTIONS = {
 CONFIGURED_AGENT_AUDIT_ACTIONS = {
     "agent.created",
     "agent.updated",
+    "agent.published",  # spec 015
+    "agent.duplicated",
     "agent.shared",
     "agent.unshared",
     "agent.owner_changed",

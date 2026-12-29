@@ -13,6 +13,7 @@ import httpx
 import pytest
 from langchain_core.exceptions import ModelConnectionError
 
+from tests.agent_drafts import change, draft_of, publish, save, shown, state_of
 from tests.api.test_configured_agent_runs import ask, events_of
 from tests.api.test_configured_agents import AGENTS, body, depart, entries_since
 from tests.api.test_drive_connection import logged_by_the_platform
@@ -46,7 +47,7 @@ WORDS = [text.rstrip(" ?.").removesuffix(".pdf").split()[-1] for text in TEXTS.v
 WORDS[list(TEXTS).index("passage")] = "Cormoran"
 CONTENTS = [*WORDS, *TEXTS.values(), UNKNOWN_ADDRESS, "eve@acme", "dave@gmail"]
 
-RUN = {"model_id", "provider", "mode", "result", "agent_kind"}
+RUN = {"model_id", "provider", "mode", "result", "agent_kind", "agent_version"}
 SCOPE = {
     "knowledge_base_ids",
     "partial_access",
@@ -138,9 +139,9 @@ def test_every_action_logged_without_content(
     changes |= {"knowledge_base_ids": [str(base.id)], "default_model_id": DEFAULT_MODEL_ID}
     changed = ",".join(sorted(changes))
     done(
-        as_alice.patch(path, json=changes),
+        change(as_alice, agent_id, **changes),
         200,
-        (alice, "agent.updated", "success", {"fields": changed}),
+        (alice, "agent.published", "success", {"version": 2, "fields": changed}),
     )
 
     # Shares: with the organization, then by address.
@@ -161,12 +162,13 @@ def test_every_action_logged_without_content(
 
     # Refusals: Eve may run the agent, not manage it; it does not exist for Bob nor for Gina.
     manage = {"permission": "agent:manage"}
+    draft = draft_of(shown(as_alice, agent_id), name=texts["refused name"])
     done(
-        as_eve.patch(path, json={"name": texts["refused name"]}),
+        as_eve.put(f"{path}/draft", json=draft),
         403,
         (eve, "permission.denied", "denied", manage),
     )
-    done(as_bob.patch(path, json={"name": texts["refused name"]}), 404)
+    done(as_bob.put(f"{path}/draft", json=draft), 404)
     done(ask(as_bob, agent_id, texts["question"]), 404)
     done(ask(world.client_as(world.gina, world.globex), agent_id, texts["question"]), 404)
 
@@ -298,3 +300,66 @@ def test_every_action_logged_without_content(
     # The trace of the agent error still tells what failed and where.
     (trace,) = [r.exc_text or "" for r in caplog.records if "agent_error " in r.getMessage()]
     assert all(part in trace for part in ("HiddenText: ValueError", "HiddenText: KeyError", "ask"))
+
+
+def test_draft_actions_logged_without_content(
+    kb_world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Spec 015, AC-19 (FR-28, FR-29): of a saving, a trial, a drop, a return to a version and its
+    deletion, the organization learns nothing; of a publication, the number and the fields; of a
+    copy, two identifiers. No text anywhere, whatever succeeds or fails."""
+    world = kb_world
+    carole = world.carole
+    texts = {
+        "name": "Agent Zorglub",
+        "description": "Aide sur le Wombat",
+        "instructions": "Parle comme un Kraken",
+        "suggested_questions": ["Que dit le Narval ?"],
+    }
+    words = ("Zorglub", "Wombat", "Kraken", "Narval", "Xylophone", "Marabout", "Contrats")
+    world.indexed_document(world.contrats, ["Un passage."])
+    before = world.audit(world.acme)
+    caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger="sqlalchemy")
+    client = world.client_as(carole, world.acme, models=FakeModels(default=["Le Marabout."]))
+    broken = FakeModels(by_model={DEFAULT_MODEL_ID: ModelConnectionError("Kraken Xylophone")})
+    failing = world.client_as(carole, world.acme, models=broken)
+    agent = world.agent(carole, [world.contrats])
+    path = f"{AGENTS}/{agent.id}"
+
+    assert save(client, agent.id, **texts).status_code == 200
+    question = {"message": "Où est le Xylophone ?"}
+    events_of(client.post(f"{path}/draft/stream", json=question))
+    assert "event: error" in failing.post(f"{path}/draft/stream", json=question).text
+    stale = {"version": 9, "revision": None}
+    refusals = [
+        client.post(f"{path}/publish", json=stale),
+        client.put(f"{path}/draft", json=draft_of(shown(client, agent.id)) | {"name": " "}),
+        client.put(f"{path}/draft", json=draft_of(shown(client, agent.id)) | {"version": 9}),
+        client.post(f"{path}/versions/7/restore", json=state_of(shown(client, agent.id))),
+        client.delete(f"{path}/versions/1"),
+    ]
+    assert [refused.status_code for refused in refusals] == [409, 422, 409, 404, 409]
+    assert publish(client, agent.id).status_code == 200
+    restored = client.post(f"{path}/versions/1/restore", json=state_of(shown(client, agent.id)))
+    assert restored.status_code == 200
+    assert client.delete(f"{path}/draft").status_code == 204
+    assert client.delete(f"{path}/versions/1").status_code == 204
+    copy_id = client.post(f"{path}/duplicate").json()["agent"]["id"]
+
+    entries = world.audit(world.acme)[len(before) :]
+    assert [(e["action"], e["details"].get("agent_version")) for e in entries[:2]] == [
+        ("agent.run", "trial")
+    ] * 2
+    fields = "description,instructions,name,suggested_questions"
+    assert [
+        (e["actor_user_id"], e["action"], e["target_id"], e["details"]) for e in entries[2:]
+    ] == [
+        (carole.id, "agent.published", str(agent.id), {"version": 2, "fields": fields}),
+        (carole.id, "agent.duplicated", str(agent.id), {"copy_id": copy_id}),
+    ]
+    written = [json.dumps(entries, default=str, ensure_ascii=False)]
+    written += [caplog.handler.format(record) for record in caplog.records]
+    written.append(logged_by_the_platform(caplog))
+    assert "forge.agents" in {record.name for record in caplog.records}
+    assert [word for word in words if any(word in text for text in written)] == []

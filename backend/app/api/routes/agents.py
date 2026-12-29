@@ -206,6 +206,7 @@ from app.schemas.tool_servers import (
     ToolServerMetadata,
 )
 from app.services import (
+    agent_drafts,
     analyses,
     audit,
     configured_agents,
@@ -335,11 +336,27 @@ class RunAgent:
         return None if self.configured is None else self.configured.kind
 
     @property
+    def configured_version(self) -> int | Literal["trial"] | None:
+        """What the usage log says of it (spec 015, FR-29)."""
+        if self.configured is None:
+            return None
+        return "trial" if self.configured.version is None else self.configured.version
+
+    @property
+    def trial_of(self) -> UUID | None:
+        """The agent whose draft this run tries (spec 015)."""
+        if self.configured is None or self.configured.version is not None:
+            return None
+        return self.configured.agent_id
+
+    @property
     def conversation_key(self) -> tuple[str, UUID | None]:
         """What its conversations carry (`conversations.find`): (agent name, configured agent)."""
         if self.configured is None:
             return self.name, None
-        return CONFIGURED_AGENT_NAME, self.configured.agent_id
+        # A trial does not name the agent: no one finds it as a conversation with it (spec 015).
+        published = self.configured.version is not None
+        return CONFIGURED_AGENT_NAME, self.configured.agent_id if published else None
 
 
 def knowledge_bases_not_supported() -> ApiError:
@@ -607,6 +624,7 @@ async def list_agent_models(
 
 
 AgentRun = Annotated[AgentContext, require_agent("agent:run")]
+AgentManaged = Annotated[AgentContext, require_agent("agent:manage")]  # a trial (spec 015)
 
 
 @configured_router.get(
@@ -615,8 +633,6 @@ AgentRun = Annotated[AgentContext, require_agent("agent:run")]
 async def list_configured_agent_models(
     ctx: AgentRun,
     db: RequestDbDep,
-    catalog: CatalogDep,
-    settings: SettingsDep,
     request: Request,
     confidential_attachment: AttachmentScope = None,
 ) -> UsableModels:
@@ -624,7 +640,32 @@ async def list_configured_agent_models(
     in the scope of the bases they can read now, never the owner's. Preselected: the agent's
     default, else the organization's."""
     agent = await configured_agents.run_configuration(db, ctx.org, ctx.agent_id)
-    readable = await knowledge_bases.readable_now(db, ctx.org, agent.knowledge_base_ids)
+    return await _models_of_agent(db, ctx.org, request, agent, confidential_attachment)
+
+
+@configured_router.get(
+    "/{agent_id}/draft/models",
+    name="list_configured_agent_draft_models",
+    response_model=UsableModels,
+)
+async def list_configured_agent_draft_models(
+    ctx: AgentManaged, db: RequestDbDep, request: Request
+) -> UsableModels:
+    """Spec 015 (FR-11): the same for a new trial, from the draft as it is saved."""
+    agent = await configured_agents.trial_configuration(db, ctx.org, ctx.agent_id)
+    return await _models_of_agent(db, ctx.org, request, agent, None)
+
+
+async def _models_of_agent(
+    db: RequestDb,
+    ctx: OrgContext,
+    request: Request,
+    agent: RunConfiguration,
+    confidential_attachment: bool | None,
+) -> UsableModels:
+    catalog: Catalog = request.app.state.catalog
+    settings: Settings = request.app.state.settings
+    readable = await knowledge_bases.readable_now(db, ctx, agent.knowledge_base_ids)
     refusal = agent_scope_refusal(
         readable,
         settings,
@@ -728,6 +769,7 @@ def _run_refusal_details(
         details["spending_limit"] = error.spending.limit
     if agent.configured_kind is not None:
         details["agent_kind"] = agent.configured_kind
+        details["agent_version"] = agent.configured_version
     return details
 
 
@@ -1292,6 +1334,11 @@ async def _start_rag(
     with _opening(ctx, agent, mode, entry):
         async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
             if thread_id is None:
+                trial_of = agent.trial_of
+                if trial_of is not None and agent.configured is not None:
+                    # Spec 015: of the draft that was read, and the only one it has (FR-12).
+                    await agent_drafts.hold(tx, ctx, trial_of, agent.configured.revision)
+                    await agent_drafts.delete_trial(tx, ctx, trial_of)
                 thread_id = await conversations.create(
                     tx,
                     agent_name,
@@ -1299,6 +1346,7 @@ async def _start_rag(
                     clock.now(),
                     knowledge_base_ids=conversation_bases,
                     configured_agent_id=configured_agent_id,
+                    trial_agent_id=trial_of,
                     question=question,
                 )
             account = await _open_account(
@@ -1328,6 +1376,8 @@ async def _prepare_configured(
     db: RequestDb,
     clock: Clock,
     request: Request,
+    *,
+    trial: bool = False,
 ) -> tuple[RunAgent, PreparedRun]:
     """A message to a configured agent (spec 009, plan « Flux d'un message », steps 3 to 8), like
     `_prepare` for `rag` except for its bases, never named by the request. A new conversation
@@ -1335,8 +1385,10 @@ async def _prepare_configured(
     message keeps, of those, the ones still plugged in (FR-17): a base added since is for new
     conversations only. Of either, only those the person who asks can read now are searched
     (FR-10); none (without a file attached to the conversation, spec 017), or too many for a new
-    conversation -> 409, journaled, before the model is decided."""
-    configuration = await configured_agents.run_configuration(db, ctx, agent_id)
+    conversation -> 409, journaled, before the model is decided. `trial` (spec 015): the same with
+    the draft, in the trial of the owner."""
+    read = configured_agents.trial_configuration if trial else configured_agents.run_configuration
+    configuration = await read(db, ctx, agent_id)
     agent = RunAgent(configuration.kind, configuration)
     settings: Settings = request.app.state.settings
     bases = configuration.knowledge_base_ids
@@ -1348,6 +1400,7 @@ async def _prepare_configured(
             db,
             body.thread_id,
             *agent.conversation_key,
+            trial_agent_id=agent.trial_of,
             ctx=ctx,
             now=clock.now(),
             retention_days=settings.conversation_retention_days,
@@ -1909,6 +1962,7 @@ async def _record_run(
             reason=reason,
             rag=rag,
             agent_kind=agent.configured_kind,
+            agent_version=agent.configured_version,
             external=usage,
         )
     except Exception:
@@ -2592,6 +2646,23 @@ async def stream_configured(
     a JSON error before any of them, with nothing created and no model called."""
     agent, run = await _prepare_configured(body, ctx.org, ctx.agent_id, db, clock, request)
     assert run.rag is not None  # `_start_rag`: every kind works on knowledge bases
+    return _rag_response(agent, ctx.org, clock, request, run, run.rag)
+
+
+@configured_router.post("/{agent_id}/draft/stream", name="stream_configured_agent_trial")
+async def stream_trial(
+    body: ConfiguredRunRequest,
+    ctx: AgentManaged,
+    db: RequestDbDep,
+    clock: ClockDep,
+    request: Request,
+) -> EventSourceResponse:
+    """Spec 015 (FR-11): a message of the owner to their draft, in its only trial. Without
+    `thread_id`, a new trial takes the place of the one before."""
+    agent, run = await _prepare_configured(
+        body, ctx.org, ctx.agent_id, db, clock, request, trial=True
+    )
+    assert run.rag is not None
     return _rag_response(agent, ctx.org, clock, request, run, run.rag)
 
 

@@ -16,7 +16,8 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app.services import audit, configured_agents, knowledge_bases, people
+from app.services import agent_drafts, audit, knowledge_bases, people
+from tests.agent_drafts import change, draft_of, save, shown
 from tests.api.test_require_kb import KB_NOT_FOUND, NOT_A_MEMBER, PERMISSION_DENIED, snapshot
 from tests.conftest import connect_test_database
 from tests.db.conftest import DEFAULT_MODEL_ID
@@ -122,6 +123,9 @@ def test_member_creates_private_agent_guest_refused(kb_world: World) -> None:
         "instructions": "Sois bref.",
         "default_model_id": None,
         "knowledge_bases": [{"id": str(world.contrats.id), "name": "Contrats"}],
+        "suggested_questions": [],
+        "version": 1,
+        "draft": None,
         "shared_with_organization": False,
         "shares": [],
     }
@@ -138,6 +142,8 @@ def test_member_creates_private_agent_guest_refused(kb_world: World) -> None:
             "is_owner": True,
             "readable_knowledge_bases": 1,
             "total_knowledge_bases": 1,
+            "suggested_questions": [],
+            "has_draft": False,
         }
     ]
     eve = world.client_as(world.eve, world.acme)
@@ -204,7 +210,7 @@ def test_unreadable_bases_answer_alike(kb_world: World, operation: str) -> None:
         if operation == "create":
             return client.post(AGENTS, json=request)
         del request["kind"]
-        return client.patch(f"{AGENTS}/{existing[client].id}", json=request)
+        return save(client, existing[client].id, **request)
 
     answers = [plug(eve, base) for base in (world.rh, world.ventes, uuid.uuid4())]
 
@@ -241,7 +247,7 @@ def test_default_model_is_allowed_and_available_when_chosen(
 ) -> None:
     """FR-13: a default model outside the rules of the organization, and one allowed whose provider
     is no longer configured, get the same refusal, audited; an allowed one is kept. Once it is no
-    longer allowed, the rest of the agent can still be changed."""
+    longer allowed, nothing is published with it any more (spec 015, FR-8), until it is removed."""
     world = kb_world
     world.execute(
         world.acme,
@@ -256,12 +262,12 @@ def test_default_model_is_allowed_and_available_when_chosen(
     def choose(model_id: str) -> httpx.Response:
         if agent is None:
             return carole.post(AGENTS, json=body(world.contrats, default_model_id=model_id))
-        return carole.patch(f"{AGENTS}/{agent.id}", json={"default_model_id": model_id})
+        return change(carole, agent.id, default_model_id=model_id)
 
     refused = [choose(model_id) for model_id in ("openai:gpt-test", "google_genai:gemini-test")]
     assert (refused[0].status_code, refused[0].json()["code"]) == (403, "model_not_allowed")
     assert snapshot(refused[0]) == snapshot(refused[1])
-    action = "agent.updated" if agent else "agent.created"
+    action = "agent.published" if agent else "agent.created"
     assert entries_since(world, before)[0] == (
         world.carole.id,
         action,
@@ -282,11 +288,11 @@ def test_default_model_is_allowed_and_available_when_chosen(
         [],
         world.acme,
     )
-    renamed = carole.patch(
-        f"{AGENTS}/{chosen.json()['id']}",
-        json={"name": "Suivi", "default_model_id": DEFAULT_MODEL_ID},
-    )
-    assert renamed.status_code == 200, renamed.text
+    agent_id = chosen.json()["id"]
+    renamed = change(carole, agent_id, name="Suivi")
+    assert (renamed.status_code, renamed.json()["code"]) == (403, "model_not_allowed")
+    assert shown(carole, agent_id)["name"] == "Juridique"
+    assert change(carole, agent_id, default_model_id=None).json()["name"] == "Suivi"
 
 
 @pytest.mark.parametrize("moment", ["before", "after"])
@@ -325,14 +331,13 @@ def test_owner_changes_configuration_and_scope(kb_world: World) -> None:
     path = f"{AGENTS}/{agent.id}"
     before = world.audit(world.acme)
 
-    changed = carole.patch(
-        path,
-        json={
-            "name": "Juridique",  # unchanged
-            "description": "Après",
-            "instructions": "Sois bref.",
-            "knowledge_base_ids": [str(projets.id)],
-        },
+    changed = change(
+        carole,
+        agent.id,
+        name="Juridique",  # unchanged
+        description="Après",
+        instructions="Sois bref.",
+        knowledge_base_ids=[str(projets.id)],
     )
 
     assert changed.status_code == 200, changed.text
@@ -358,7 +363,10 @@ def test_owner_changes_configuration_and_scope(kb_world: World) -> None:
             details,
         )
         for action, details in (
-            ("agent.updated", {"fields": "description,instructions,knowledge_base_ids"}),
+            (
+                "agent.published",
+                {"version": 2, "fields": "description,instructions,knowledge_base_ids"},
+            ),
             ("agent.shared", organization),
             ("agent.unshared", organization),
         )
@@ -388,18 +396,19 @@ def test_owner_keeps_and_unplugs_inaccessible_base(kb_world: World) -> None:
     ]
     (summary,) = eve.get(AGENTS).json()
     assert (summary["readable_knowledge_bases"], summary["total_knowledge_bases"]) == (1, 2)
-    renamed = eve.patch(path, json={"name": "Suivi", "knowledge_base_ids": both})
-    assert renamed.json() == seen.json() | {"name": "Suivi"}
+    renamed = change(eve, agent.id, name="Suivi", knowledge_base_ids=both)
+    assert renamed.json() == seen.json() | {"name": "Suivi", "version": 2}
     assert "Contrats" not in seen.text + renamed.text
 
-    unplugged = eve.patch(path, json={"knowledge_base_ids": both[1:]})
+    unplugged = change(eve, agent.id, knowledge_base_ids=both[1:])
     assert unplugged.json()["knowledge_bases"] == [{"id": str(projets.id), "name": "Projets"}]
-    again = eve.patch(path, json={"knowledge_base_ids": both})
+    again = save(eve, agent.id, knowledge_base_ids=both)
     assert (again.status_code, again.json()) == (404, KB_NOT_FOUND)
 
 
 def test_unchanged_update_writes_nothing(kb_world: World) -> None:
-    """Plan « Audit et usage »: the same values, the same bases in another order, or no field."""
+    """Plan « Audit et usage »: the same values, the bases in another order, the same share. No
+    draft is made of it (spec 015, FR-4)."""
     world = kb_world
     projets = world.kb("Projets", world.acme, members={world.carole: "owner"})
     agent = world.agent(world.carole, [world.contrats, projets], instructions="Sois bref.")
@@ -410,9 +419,10 @@ def test_unchanged_update_writes_nothing(kb_world: World) -> None:
     world.clock.advance(minutes=1)
 
     bases = [base["id"] for base in reversed(detail["knowledge_bases"])]
-    kept = {k: detail[k] for k in ("name", "description", "instructions", "default_model_id")}
-    for same in ({}, {**kept, "shared_with_organization": False, "knowledge_base_ids": bases}):
-        answer = carole.patch(path, json=same)
+    for answer in (
+        carole.put(f"{path}/draft", json=draft_of(detail, knowledge_base_ids=bases)),
+        carole.patch(path, json={"shared_with_organization": False}),
+    ):
         assert (answer.status_code, answer.json()) == (200, detail)
 
     assert world.agent_row(agent) == row
@@ -528,7 +538,7 @@ def test_operator_limit_of_bases_applies(kb_world: World) -> None:
 
     def plug(agent: Agent, *wanted: KnowledgeBase, **fields: Any) -> httpx.Response:
         given = {"knowledge_base_ids": [str(base.id) for base in wanted], **fields}
-        return carole.patch(f"{AGENTS}/{agent.id}", json=given)
+        return change(carole, agent.id, **given)
 
     for refused in (
         carole.post(AGENTS, json=body(*bases[:3])),
@@ -540,7 +550,7 @@ def test_operator_limit_of_bases_applies(kb_world: World) -> None:
     assert {row["name"] for row in agent_rows(world)} == {old.name, "Petit"}
 
     assert carole.post(AGENTS, json=body(*bases[:2])).status_code == 201
-    assert carole.patch(f"{AGENTS}/{old.id}", json={"name": "Ancien"}).status_code == 200
+    assert change(carole, old.id, name="Ancien").status_code == 200
     assert plug(old, *bases[:3]).status_code == 200
 
 
@@ -688,15 +698,16 @@ def test_owner_replaced_during_a_change_is_refused(
     world = kb_world
     agent = world.agent(world.carole, [world.contrats])
     bob, carole = (world.client_as(person, world.acme) for person in (world.bob, world.carole))
-    real_change = configured_agents.change
+    real_save = agent_drafts.save
+    opened = draft_of(shown(carole, agent.id), name="Autre")
 
-    async def replaced_then_change(*args: Any, **kwargs: Any) -> Any:
+    async def replaced_then_save(*args: Any, **kwargs: Any) -> Any:
         owner = {"user_id": str(world.eve.id)}
         assert bob.put(f"{AGENTS}/{agent.id}/owner", json=owner).status_code == 200
-        return await real_change(*args, **kwargs)
+        return await real_save(*args, **kwargs)
 
-    monkeypatch.setattr(configured_agents, "change", replaced_then_change)
-    refused = carole.patch(f"{AGENTS}/{agent.id}", json={"name": "Autre"})
+    monkeypatch.setattr(agent_drafts, "save", replaced_then_save)
+    refused = carole.put(f"{AGENTS}/{agent.id}/draft", json=opened)
 
     assert (refused.status_code, refused.json()) == (404, AGENT_NOT_FOUND)
     row = world.agent_row(agent)

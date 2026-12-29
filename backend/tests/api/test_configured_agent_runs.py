@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
+from tests.agent_drafts import change as publish_change
 from tests.agents.test_rag_prompt import HOSTILE_INSTRUCTIONS
 from tests.api.test_configured_agents import depart
 from tests.api.test_conversations import (
@@ -94,7 +95,12 @@ def events_of(response: httpx.Response) -> dict[str, Any]:
 
 
 def assert_run_denied(
-    world: World, person: Person, agent: Agent, reason: str, model_id: str | None = None
+    world: World,
+    person: Person,
+    agent: Agent,
+    reason: str,
+    model_id: str | None = None,
+    version: int | str = 1,
 ) -> None:
     """The last entry of Acme's log is `person`'s refused run: the agent by its id, no content."""
     last = world.audit(world.acme)[-1]
@@ -112,6 +118,7 @@ def assert_run_denied(
         "result": "refused",
         "reason": reason,
         "agent_kind": "rag",
+        "agent_version": version,
     }
 
 
@@ -379,10 +386,9 @@ def test_changes_apply_to_the_next_message(acme: World) -> None:
     agent = juridique(world, instructions="Consigne UN", default_model_id=LOCAL)
     models = FakeModels(default=["Sans source.", *[REWRITTEN, "Sans source."] * 2, *["Non."] * 9])
     alice = world.client_as(world.alice, world.acme, models=models)
-    path = f"/api/configured-agents/{agent.id}"
 
     def change(*bases: KnowledgeBase, **fields: Any) -> None:
-        response = alice.patch(path, json={"knowledge_base_ids": ids(*bases), **fields})
+        response = publish_change(alice, agent.id, knowledge_base_ids=ids(*bases), **fields)
         assert response.status_code == 200, response.text
 
     def given() -> set[str]:
@@ -419,7 +425,8 @@ def test_changes_apply_to_the_next_message(acme: World) -> None:
     calls = list(models.calls)
     refused = ask(alice, agent, thread_id=thread_id)
     assert (refused.status_code, refused.json()) == (409, NO_READABLE_BASE)
-    assert_run_denied(world, world.alice, agent, "no_readable_agent_knowledge_base", LOCAL)
+    reason = "no_readable_agent_knowledge_base"
+    assert_run_denied(world, world.alice, agent, reason, LOCAL, version=4)
     assert models.calls == calls
 
 

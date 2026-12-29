@@ -795,6 +795,7 @@ class World:
         description: str = "",
         instructions: str = "",
         default_model_id: str | None = None,
+        suggested_questions: Sequence[str] = (),
         shared_with: Sequence[Person] = (),
         shared_with_organization: bool = False,
         org: uuid.UUID | None = None,
@@ -813,6 +814,7 @@ class World:
             "description": description,
             "instructions": instructions,
             "default_model_id": default_model_id,
+            "suggested_questions": list(suggested_questions),
             "shared_with_organization": shared_with_organization,
             "created_at": self.now,
             "updated_at": self.now,
@@ -826,7 +828,39 @@ class World:
                 insert(self.conn, "configured_agent_knowledge_bases", plug)
             for person in shared_with:
                 insert(self.conn, "configured_agent_shares", link | {"user_id": person.id})
+            version = {
+                "organization_id": org,
+                "agent_id": agent.id,
+                "number": 1,
+                "name": name,
+                "description": description,
+                "instructions": instructions,
+                "default_model_id": default_model_id,
+                "knowledge_base_ids": [kb.id for kb in kbs],
+                "suggested_questions": list(suggested_questions),
+                "changed_fields": [],
+                "published_at": self.now,
+            }
+            insert(self.conn, "configured_agent_versions", version)
         return agent
+
+    def draft(self, agent: Agent, kbs: Sequence[KnowledgeBase], **fields: Any) -> uuid.UUID:
+        """The draft of `agent` (spec 015), as its owner would have saved it; its revision."""
+        row = {
+            "organization_id": agent.organization_id,
+            "agent_id": agent.id,
+            "revision": uuid.uuid4(),
+            "name": agent.name,
+            "description": "",
+            "instructions": "",
+            "default_model_id": None,
+            "knowledge_base_ids": [kb.id for kb in kbs],
+            "suggested_questions": [],
+            "updated_at": self.now,
+        } | fields
+        self._write(agent.organization_id, "configured_agent_drafts", row)
+        revision: uuid.UUID = row["revision"]
+        return revision
 
     def agent_row(self, agent: Agent) -> dict[str, Any] | None:
         """The row of `agent`, with its bases and the people it is shared with by name (`bases`,

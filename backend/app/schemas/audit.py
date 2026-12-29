@@ -57,7 +57,9 @@ AuditAction = Literal[
     # spec 009 (FR-22, plan « Audit et usage »): a configured agent by its id, never by its name;
     # the names of the changed fields, never their values
     "agent.created",
-    "agent.updated",
+    "agent.updated",  # before spec 015: a change is now a publication
+    "agent.published",  # spec 015 (FR-28): the version and the names of the changed fields
+    "agent.duplicated",  # spec 015: the ids of the original and of its copy
     "agent.shared",
     "agent.unshared",
     "agent.owner_changed",

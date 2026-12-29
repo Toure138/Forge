@@ -164,7 +164,7 @@ class Story:
 
     def logged(self, agent: str, result: str, fields: set[str], limit: str | None = None) -> None:
         outcome = {"completed": "success", "refused": "denied", "stopped": "denied"}
-        fields = fields | ({"agent_kind"} if agent == "configured" else set())
+        fields = fields | ({"agent_kind", "agent_version"} if agent == "configured" else set())
         fact = (self.targets[agent], outcome.get(result, "error"), result, limit, fields)
         self.facts.append(fact)
 

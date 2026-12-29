@@ -97,6 +97,8 @@ SECURITY: Final = (
     "services/test_spending.py",
     "services/test_workflow_concurrency.py",
     "api/test_agents_access.py",
+    "api/test_agent_drafts.py",
+    "api/test_agent_trial.py",
     "api/test_attachment_checks.py",
     "api/test_attachment_upload.py",
     "api/test_attachment_deletion.py",

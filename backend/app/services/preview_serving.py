@@ -55,7 +55,7 @@ async def serve(
     ).one_or_none()
     if row is not None and row.conversation_id is not None:
         seen = select(c.c.id).where(
-            c.c.id == row.conversation_id, conversations.visible(ctx, now, retention_days)
+            c.c.id == row.conversation_id, conversations.readable(ctx, now, retention_days)
         )
         if (
             "conversations:manage_own" not in ctx.permissions

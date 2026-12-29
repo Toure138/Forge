@@ -16,6 +16,8 @@ No timestamp has a server default: dates come from the injected clock (`now` pas
 so that expirations are testable and never decided by the database's `now()`.
 """
 
+from typing import Any
+
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
@@ -335,6 +337,9 @@ conversations = Table(
     # Spec 009 (migration 0010): the configured agent of the conversation, whose `agent_name` is
     # then `configured`. Null for a built-in agent, and once the configured agent is deleted.
     Column("configured_agent_id", Uuid),
+    # Spec 015 (migration 0024): the trial of the draft of this agent, deleted with the draft; its
+    # `configured_agent_id` is null, so no one finds it as a conversation with the agent.
+    Column("trial_agent_id", Uuid, unique=True),
     Column("tool_server_id", Uuid),
     Column("had_tool_server", Boolean, nullable=False, server_default=text("false")),
     Column("title", Text),
@@ -366,6 +371,17 @@ conversations = Table(
     CheckConstraint(
         f"configured_agent_id IS NULL OR agent_name = '{CONFIGURED_AGENT_NAME}'",
         name="configured_agent",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "trial_agent_id"],
+        ["configured_agent_drafts.organization_id", "configured_agent_drafts.agent_id"],
+        ondelete="CASCADE",
+        name="fk_conversations_trial",
+    ),
+    CheckConstraint(
+        f"trial_agent_id IS NULL OR (agent_name = '{CONFIGURED_AGENT_NAME}' "
+        "AND configured_agent_id IS NULL)",
+        name="trial",
     ),
     ForeignKeyConstraint(
         ["organization_id", "tool_server_id"],
@@ -983,6 +999,9 @@ configured_agents = Table(
     Column("instructions", Text, nullable=False),  # untrusted; "" if none
     Column("default_model_id", Text),  # a catalog id, checked by the service
     Column("shared_with_organization", Boolean, nullable=False),
+    # Spec 015: this row IS the published version; its number, and its suggested questions.
+    Column("version", Integer, nullable=False, server_default=text("1")),
+    Column("suggested_questions", ARRAY(Text), nullable=False, server_default=text("'{}'")),
     _ts("created_at"),
     _ts("updated_at"),
     UniqueConstraint("organization_id", "id"),
@@ -1041,6 +1060,57 @@ configured_agent_shares = Table(
         ["memberships.organization_id", "memberships.user_id"],
     ),
     Index("ix_configured_agent_shares_organization_id_user_id", "organization_id", "user_id"),
+)
+
+
+def _agent_content() -> list[Column[Any]]:
+    """What a version of a configured agent holds (spec 015, Q1), a draft too."""
+    return [
+        Column("name", Text, nullable=False),
+        Column("description", Text, nullable=False),
+        Column("instructions", Text, nullable=False),
+        Column("default_model_id", Text),
+        # No foreign key: a base deleted since stays recognizable.
+        Column("knowledge_base_ids", ARRAY(Uuid), nullable=False),
+        Column("suggested_questions", ARRAY(Text), nullable=False),
+    ]
+
+
+def _agent_fk(table: str) -> ForeignKeyConstraint:
+    return ForeignKeyConstraint(
+        ["organization_id", "agent_id"],
+        ["configured_agents.organization_id", "configured_agents.id"],
+        ondelete="CASCADE",
+        name=f"fk_{table}_agent",
+    )
+
+
+# The versions kept of an agent, the published one included (spec 015, migration 0024). forge_app
+# never changes one.
+configured_agent_versions = Table(
+    "configured_agent_versions",
+    metadata,
+    Column("organization_id", Uuid, nullable=False),
+    Column("agent_id", Uuid, nullable=False),
+    Column("number", Integer, nullable=False),
+    *_agent_content(),
+    Column("changed_fields", ARRAY(Text), nullable=False),
+    _ts("published_at"),
+    PrimaryKeyConstraint("agent_id", "number"),
+    _agent_fk("configured_agent_versions"),
+)
+
+# The draft of an agent: its owner's only, which the routes check. `revision` changes at each save.
+configured_agent_drafts = Table(
+    "configured_agent_drafts",
+    metadata,
+    Column("organization_id", Uuid, nullable=False),
+    Column("agent_id", Uuid, primary_key=True),
+    Column("revision", Uuid, nullable=False),
+    *_agent_content(),
+    _ts("updated_at"),
+    UniqueConstraint("organization_id", "agent_id"),
+    _agent_fk("configured_agent_drafts"),
 )
 
 # --- Conversation persistence (spec 004, migration 0005) --------------------------------------

@@ -156,6 +156,18 @@ REFUSED_BY_THE_AGENT = {
     "assign_configured_agent_owner",
     "share_configured_agent",
     "unshare_configured_agent",
+    # Spec 015: `agent:manage` too, whatever exists.
+    "save_configured_agent_draft",
+    "discard_configured_agent_draft",
+    "delete_configured_agent_trial",
+    "list_configured_agent_draft_models",
+    "stream_configured_agent_trial",
+    "publish_configured_agent",
+    "duplicate_configured_agent",
+    "list_configured_agent_versions",
+    "get_configured_agent_version",
+    "delete_configured_agent_version",
+    "restore_configured_agent_version",
 }
 
 

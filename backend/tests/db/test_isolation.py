@@ -89,6 +89,11 @@ WRITES = {
         "created_at = created_at", can_update=False, can_delete=True
     ),
     "configured_agent_shares": Writes("created_at = created_at", can_update=False, can_delete=True),
+    # Spec 015 (migration 0024): a version is never changed; a draft is.
+    "configured_agent_versions": Writes("name = 'hacked'", can_update=False, can_delete=True),
+    "configured_agent_drafts": Writes(
+        "name = 'hacked'", can_update=True, can_delete=True, columns_only=True
+    ),
     # Spec 012 (migration 0011): an analysis moves from status to status; its plan never changes.
     "analyses": Writes("status = 'refused'", can_update=True, can_delete=False, columns_only=True),
     "analysis_documents": Writes(
@@ -495,6 +500,9 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("configured_agents", "app"): Access("name = 'hacked'", can_insert=True, can_delete=True),
     ("configured_agent_knowledge_bases", "app"): Access(None, can_insert=True, can_delete=True),
     ("configured_agent_shares", "app"): Access(None, can_insert=True, can_delete=True),
+    # Spec 015 (migration 0024, AC-18).
+    ("configured_agent_versions", "app"): Access(None, can_insert=True, can_delete=True),
+    ("configured_agent_drafts", "app"): Access("name = 'hacked'", can_insert=True, can_delete=True),
     # Spec 012 (migration 0011, AC-18): the plan of a person and its documents, hers only.
     ("analyses", "app"): Access(
         "status = 'refused'", can_insert=True, can_delete=False, owner_only=True
@@ -556,6 +564,10 @@ def globex_row(two_orgs: TwoOrgs, table: str) -> dict[str, object]:
         row["agent_id"] = insert_globex_agent(two_orgs)  # not plugged into Globex's base yet
     if table == "configured_agent_shares":
         row["agent_id"] = two_orgs.globex_agent
+    if table == "configured_agent_versions":
+        row |= {"agent_id": two_orgs.globex_agent, "number": 2}
+    if table == "configured_agent_drafts":
+        row["agent_id"] = insert_globex_agent(two_orgs)  # one draft per agent
     if "document_id" in row:
         row["document_id"] = insert_globex_document(two_orgs)  # one job per document
     if "mount_id" in row:

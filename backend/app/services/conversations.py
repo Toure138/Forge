@@ -94,7 +94,13 @@ def owned_and_current(ctx: OrgContext, now: datetime, retention_days: int) -> Co
 
 
 def visible(ctx: OrgContext, now: datetime, retention_days: int) -> ColumnElement[bool]:
-    """The author's unexpired conversations for the kinds they can currently use."""
+    """The author's unexpired conversations for the kinds they can currently use, without the trial
+    of a draft (spec 015, FR-12): neither in the history nor open to a file."""
+    return and_(readable(ctx, now, retention_days), tables.conversations.c.trial_agent_id.is_(None))
+
+
+def readable(ctx: OrgContext, now: datetime, retention_days: int) -> ColumnElement[bool]:
+    """`visible`, and the trials of the author (spec 015): what a citation may be opened from."""
     kinds: list[str] = []
     if "agents:use" in ctx.permissions:
         kinds.extend(("assistant", "rag", "analyst"))
@@ -146,6 +152,7 @@ async def find(
     agent_name: str,
     configured_agent_id: UUID | None = None,
     *,
+    trial_agent_id: UUID | None = None,
     ctx: OrgContext,
     now: datetime,
     retention_days: int,
@@ -153,12 +160,14 @@ async def find(
     """(id, model id) of `conversation_id` if it is one of the current user's conversations with
     `agent_name` (and exactly `configured_agent_id`) in the active organization; 404
     `conversation_not_found` otherwise. Its model is the one fixed at its creation (FR-18): read
-    here, never changed (forge_app has no UPDATE on the model column)."""
+    here, never changed (forge_app has no UPDATE on the model column). `trial_agent_id` (spec 015):
+    the trial of the draft of this agent, found in no other way."""
     c = tables.conversations
     statement = (
         select(c.c.id, c.c.model_id)
         .where(c.c.id == conversation_id)
-        .where(visible(ctx, now, retention_days))
+        .where(readable(ctx, now, retention_days))
+        .where(c.c.trial_agent_id.is_not_distinct_from(trial_agent_id))
         .where(c.c.agent_name == agent_name)
         .where(c.c.configured_agent_id.is_not_distinct_from(configured_agent_id))
     )
@@ -176,6 +185,7 @@ async def create(
     *,
     knowledge_base_ids: Sequence[UUID] = (),
     configured_agent_id: UUID | None = None,
+    trial_agent_id: UUID | None = None,
     tool_server_id: UUID | None = None,
     question: str | None = None,
     unasked_until: datetime | None = None,
@@ -207,6 +217,7 @@ async def create(
         title_key=title_key(make_title(question)) if question is not None else None,
         model_id=model_id,
         configured_agent_id=configured_agent_id,
+        trial_agent_id=trial_agent_id,
         tool_server_id=tool_server_id,
         had_tool_server=tool_server_id is not None,
         unasked_until=unasked_until,
@@ -510,7 +521,7 @@ async def _require_own(
     db: RequestDb, ctx: OrgContext, conversation_id: UUID, now: datetime, retention_days: int
 ) -> None:
     c = tables.conversations
-    statement = select(c.c.id).where(c.c.id == conversation_id, visible(ctx, now, retention_days))
+    statement = select(c.c.id).where(c.c.id == conversation_id, readable(ctx, now, retention_days))
     if (await db.connection.execute(statement)).one_or_none() is None:
         raise conversation_not_found()
 
@@ -801,7 +812,11 @@ async def list_page(
         await db.connection.execute(
             select(func.count())
             .select_from(c)
-            .where(owned_and_current(ctx, now, retention_days), has_question())
+            .where(
+                owned_and_current(ctx, now, retention_days),
+                c.c.trial_agent_id.is_(None),
+                has_question(),
+            )
         )
     ).scalar_one()
     return ConversationPage(

@@ -28,6 +28,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_012,
     ROUTES_ADDED_BY_013,
     ROUTES_ADDED_BY_014,
+    ROUTES_ADDED_BY_015,
     ROUTES_ADDED_BY_017,
     ROUTES_ADDED_BY_018,
     ROUTES_ADDED_BY_020,
@@ -35,6 +36,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_022,
     ROUTES_ADDED_BY_023,
     ROUTES_ADDED_BY_024,
+    ROUTES_ADDED_BY_028,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -285,6 +287,9 @@ APP_PRIVILEGES = {
     "configured_agents": {"SELECT", "INSERT", "DELETE"},
     "configured_agent_knowledge_bases": {"SELECT", "INSERT", "DELETE"},
     "configured_agent_shares": {"SELECT", "INSERT", "DELETE"},
+    # Spec 015 (migration 0024): a version is never changed; a draft is (UPDATE: columns below).
+    "configured_agent_versions": {"SELECT", "INSERT", "DELETE"},
+    "configured_agent_drafts": {"SELECT", "INSERT", "DELETE"},
     # Spec 012 (migration 0011): a plan is written once, then moves from status to status
     # (UPDATE: columns below); no DELETE.
     "analyses": {"SELECT", "INSERT"},
@@ -319,6 +324,19 @@ AGENT_WRITES = (
     "instructions",
     "default_model_id",
     "shared_with_organization",
+    "version",  # spec 015
+    "suggested_questions",
+    "updated_at",
+)
+# Spec 015 (migration 0024): the whole content of a draft, never its agent.
+DRAFT_WRITES = (
+    "revision",
+    "name",
+    "description",
+    "instructions",
+    "default_model_id",
+    "knowledge_base_ids",
+    "suggested_questions",
     "updated_at",
 )
 # Spec 012 (FR-5): the progress of an analysis, never its request, its maximum nor its documents.
@@ -481,6 +499,7 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
             | RESULT_EXPORT_WRITES
             | TOOL_SERVER_WRITES
             | {
+                "configured_agent_drafts": DRAFT_WRITES,
                 "conversations": ("title", "title_key", "last_message_at", "unasked_until"),
                 "conversation_messages": ("discarded",),
             }
@@ -492,7 +511,14 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
     | {(table, column, "UPDATE") for table, columns in EXPIRY_WRITES.items() for column in columns}
     | {
         ("conversations", col, "SELECT")
-        for col in ("id", "organization_id", "user_id", "last_message_at", "unasked_until")
+        for col in (
+            "id",
+            "organization_id",
+            "user_id",
+            "last_message_at",
+            "unasked_until",
+            "trial_agent_id",  # spec 015: a trial ends after 24 hours
+        )
     }
     | {
         ("documents", col, "SELECT")
@@ -1042,6 +1068,8 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_024
         | ROUTES_ADDED_BY_014
         | ROUTES_ADDED_BY_017
+        | ROUTES_ADDED_BY_028
+        | ROUTES_ADDED_BY_015
     )
     api_sources = [
         path

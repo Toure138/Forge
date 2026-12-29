@@ -104,6 +104,9 @@ ORG_TABLES: dict[str, str] = {
     "configured_agents": "organization_id",
     "configured_agent_knowledge_bases": "organization_id",
     "configured_agent_shares": "organization_id",
+    # Spec 015 (migration 0024): the versions kept of an agent, and its draft.
+    "configured_agent_versions": "organization_id",
+    "configured_agent_drafts": "organization_id",
     # Spec 012 (migration 0011): the plan of an analysis and its documents (owner only, like
     # `conversations`).
     "analyses": "organization_id",
@@ -146,6 +149,20 @@ APP_GENERIC_EXCLUDED = {
     *CHECKPOINT_TABLES,
     "search_backfill",
 }
+
+
+def agent_content(org: uuid.UUID) -> dict[str, Any]:
+    """What a version and a draft of a configured agent both hold (spec 015)."""
+    return {
+        "organization_id": org,
+        "agent_id": uuid.uuid4(),
+        "name": "Juridique",
+        "description": "",
+        "instructions": "",
+        "default_model_id": None,
+        "knowledge_base_ids": [uuid.uuid4()],
+        "suggested_questions": ["Quel est le préavis ?"],
+    }
 
 
 def drive_id(prefix: str = "f") -> str:
@@ -480,6 +497,11 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "user_id": user,
             "created_at": NOW,
         },
+        # Spec 015 (migration 0024). A real agent: pass `agent_id=`.
+        "configured_agent_versions": agent_content(org)
+        | {"number": 1, "changed_fields": [], "published_at": NOW},
+        "configured_agent_drafts": agent_content(org)
+        | {"revision": uuid.uuid4(), "updated_at": NOW},
         # Spec 012 (migration 0011). A real conversation of `user`: pass `conversation_id=`.
         "analyses": {
             "id": uuid.uuid4(),

@@ -36,6 +36,8 @@ ADMIN_PERMISSIONS = sorted(
         "knowledge_bases:administer",
         "drive:connect",  # spec 006 (P15, FR-55)
         "configured_agents:use",  # spec 009
+        "attachments:add",  # spec 017
+        "conversations:manage_own",  # spec 014
         "configured_agents:create",
         "configured_agents:administer",
         "spending:read_own",  # spec 013
@@ -45,6 +47,7 @@ ADMIN_PERMISSIONS = sorted(
         "mail:connect",
         "results:export",  # spec 022
         "mail:manage",
+        "tool_servers:manage",  # spec 024
         "results:manage_export",
     ]
 )
@@ -53,6 +56,8 @@ MEMBER_PERMISSIONS = sorted(
         "organization:read",
         "organization:leave",
         "agents:use",
+        "attachments:add",
+        "conversations:manage_own",
         "knowledge_bases:use",
         "drive:connect",
         "configured_agents:use",

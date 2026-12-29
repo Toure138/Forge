@@ -187,6 +187,26 @@ def usable_models(
     ]
 
 
+async def default_model_usable(
+    db: RequestDb,
+    model_id: str,
+    *,
+    catalog: Catalog,
+    settings: Settings,
+    requires_known_price: bool,
+) -> bool:
+    """Whether the organization allows `model_id` and the platform offers it, now."""
+    usable = usable_models(
+        await read_rules(db),
+        catalog,
+        settings,
+        frozenset(),
+        confidential=False,
+        requires_known_price=requires_known_price,
+    )
+    return model_id in {entry.id for entry in usable}
+
+
 async def check_default_model(
     db: RequestDb,
     model_id: str,
@@ -204,16 +224,13 @@ async def check_default_model(
     `model_not_allowed`, audited as a refused `action`. ONE answer, as for a run (spec 003, AC-16).
     Whether it is permitted for confidential bases depends on the person who asks: checked at each
     message, or at each launch."""
-    rules = await read_rules(db)
-    usable = usable_models(
-        rules,
-        catalog,
-        settings,
-        frozenset(),
-        confidential=False,
+    if await default_model_usable(
+        db,
+        model_id,
+        catalog=catalog,
+        settings=settings,
         requires_known_price=requires_known_price,
-    )
-    if model_id in {entry.id for entry in usable}:
+    ):
         return
     await db.record_denial(
         ApiError(403, "model_not_allowed", "This model is not allowed in your organization."),
@@ -612,6 +629,7 @@ async def record_run(
     reason: Literal["conversation_deleted"] | None = None,
     rag: RagRunUsage | None = None,
     agent_kind: str | None = None,
+    agent_version: int | Literal["trial"] | None = None,
     external: ExternalRunUsage | None = None,
 ) -> None:
     """Journal a run in the active organization's audit log (`agent.run`), AFTER it, in a short
@@ -619,7 +637,7 @@ async def record_run(
     account of the run counts, never computed again (spec 013, FR-22); `model_calls`: those that
     `assistant` finished; `reached`: the spending limit that stopped it. A RAG run adds its
     usage (`rag_run_details`). A configured agent (spec 009) is journaled by its id (`agent`), with
-    its `agent_kind`; never by its name."""
+    its `agent_kind` and the number of its version, or `trial` (spec 015); never by its name."""
     details = run_details(entry, mode, result, category) | {"cost_micros": cost_micros}
     if model_calls is not None:
         details["model_calls"] = model_calls
@@ -631,6 +649,8 @@ async def record_run(
         details |= rag_run_details(rag)
     if agent_kind is not None:
         details["agent_kind"] = agent_kind
+    if agent_version is not None:
+        details["agent_version"] = agent_version
     if external is not None:
         details |= external_run_details(external)
     async with organization_transaction(engine, ctx.principal, ctx.organization_id) as db:

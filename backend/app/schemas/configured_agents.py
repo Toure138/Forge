@@ -5,6 +5,13 @@ POST   /api/configured-agents                        -> body `ConfiguredAgentCre
 GET    /api/configured-agents/administration         -> list[ConfiguredAgentAdminItem] (FR-16)
 GET    /api/configured-agents/{agent_id}             -> ConfiguredAgentDetail (its owner)
 PATCH  /api/configured-agents/{agent_id}             -> body `ConfiguredAgentUpdate`, Detail
+PUT    /api/configured-agents/{agent_id}/draft       -> body `ConfiguredAgentDraftSave`, Detail
+POST   /api/configured-agents/{agent_id}/publish     -> body `ConfiguredAgentState`, Detail
+POST   /api/configured-agents/{agent_id}/duplicate   -> 201 `ConfiguredAgentDuplicate`
+GET    /api/configured-agents/{agent_id}/versions    -> list[ConfiguredAgentVersionItem]
+GET    /api/configured-agents/{agent_id}/versions/{number} -> ConfiguredAgentVersion
+POST   /api/configured-agents/{agent_id}/versions/{number}/restore
+                                                     -> body `ConfiguredAgentState`, `...Restored`
 PUT    /api/configured-agents/{agent_id}/owner       -> body `ConfiguredAgentOwnerUpdate`, AdminItem
 POST   /api/configured-agents/{agent_id}/shares      -> body `ConfiguredAgentShareAdd`, 201 Share
 POST   /api/configured-agents/{agent_id}/stream      -> body `ConfiguredRunRequest`, SSE
@@ -14,8 +21,9 @@ The kinds and the bounds of the texts mirror the CHECK constraints of `configure
 neither code nor tool (FR-3).
 """
 
+import unicodedata
 from datetime import datetime
-from typing import Annotated, Any, Final, Literal
+from typing import Annotated, Final, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -24,7 +32,6 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
-    field_validator,
 )
 
 from app.schemas.agents import AsTable, StoppedAnswerIds
@@ -41,11 +48,25 @@ MAX_NAME_LENGTH: Final = 80
 MAX_DESCRIPTION_LENGTH: Final = 300
 MAX_INSTRUCTIONS_LENGTH: Final = 4000
 MAX_KNOWLEDGE_BASES: Final = 10
+MAX_SUGGESTED_QUESTIONS: Final = 4
+MAX_SUGGESTED_QUESTION_LENGTH: Final = 150
 
 
 def _no_nul(value: str) -> str:
     if "\x00" in value:  # Postgres cannot store it: refused here (422), not a failure later
         raise ValueError("the NUL character is not allowed")
+    return value
+
+
+def _one_line(value: str) -> str:
+    if any(unicodedata.category(character) in ("Cc", "Zl", "Zp") for character in value):
+        raise ValueError("a suggested question is one line, without control characters")
+    return value
+
+
+def _distinct_questions(value: list[str]) -> list[str]:
+    if len(set(value)) != len(value):
+        raise ValueError("suggested_questions are distinct")
     return value
 
 
@@ -76,9 +97,32 @@ AgentKnowledgeBaseIds = Annotated[
     list[UUID], Field(min_length=1, max_length=MAX_KNOWLEDGE_BASES), AfterValidator(_distinct)
 ]
 
+# Untrusted (spec 015, FR-20): plain text on a screen, never given to a model.
+SuggestedQuestion = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=MAX_SUGGESTED_QUESTION_LENGTH
+    ),
+    AfterValidator(_one_line),
+]
+SuggestedQuestions = Annotated[
+    list[SuggestedQuestion],
+    Field(max_length=MAX_SUGGESTED_QUESTIONS),
+    AfterValidator(_distinct_questions),
+]
+# What a version holds (spec 015, Q1): the names a publication may say changed, never the values.
+AgentField = Literal[
+    "name",
+    "description",
+    "instructions",
+    "default_model_id",
+    "knowledge_base_ids",
+    "suggested_questions",
+]
+
 
 class ConfiguredAgentCreate(BaseModel):
-    """A new agent, private at first (FR-1)."""
+    """A new agent, private at first (FR-1): its version 1 is published (spec 015, FR-1)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -88,37 +132,38 @@ class ConfiguredAgentCreate(BaseModel):
     instructions: AgentInstructions = ""
     default_model_id: ModelId | None = None  # null: the organization's default (FR-13)
     knowledge_base_ids: AgentKnowledgeBaseIds
+    suggested_questions: SuggestedQuestions = Field(default_factory=list)
 
 
 class ConfiguredAgentUpdate(BaseModel):
-    """The fields to change; an absent one is left alone (`model_fields_set`). The kind never
-    changes (FR-3). `default_model_id: null` takes the default model away; any other field refuses
-    `null`. `knowledge_base_ids` is the whole list: a base already plugged in may stay or go, even
-    out of its owner's reach (FR-19)."""
+    """What acts at once: the share with the organization, which no version holds (spec 015, Q1).
+    Every other field goes through the draft, then its publication."""
 
     model_config = ConfigDict(extra="forbid")
 
-    name: AgentName | None = None
-    description: AgentDescription | None = None
-    instructions: AgentInstructions | None = None
-    default_model_id: ModelId | None = None
-    knowledge_base_ids: AgentKnowledgeBaseIds | None = None
-    shared_with_organization: bool | None = None
+    shared_with_organization: bool
 
-    @field_validator(
-        "name",
-        "description",
-        "instructions",
-        "knowledge_base_ids",
-        "shared_with_organization",
-        mode="before",
-    )
-    @classmethod
-    def _not_null(cls, value: Any) -> Any:
-        """Runs on a given value only: an absent field keeps its default, `None`."""
-        if value is None:
-            raise ValueError("omit the field to leave it unchanged")
-        return value
+
+class ConfiguredAgentState(BaseModel):
+    """What the page shows when it acts (spec 015, FR-6): the version published and the draft, null
+    without one. Another state since -> 409 `draft_changed`, nothing changed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: Annotated[int, Field(ge=1, strict=True)]
+    revision: UUID | None
+
+
+class ConfiguredAgentDraftSave(ConfiguredAgentState):
+    """The whole content of the draft (FR-4). A base of the published version may stay, even out of
+    its owner's reach."""
+
+    name: AgentName
+    description: AgentDescription
+    instructions: AgentInstructions
+    default_model_id: ModelId | None
+    knowledge_base_ids: AgentKnowledgeBaseIds
+    suggested_questions: SuggestedQuestions
 
 
 class ConfiguredAgentSummary(BaseModel):
@@ -132,6 +177,8 @@ class ConfiguredAgentSummary(BaseModel):
     is_owner: bool
     readable_knowledge_bases: int = Field(ge=0)
     total_knowledge_bases: int = Field(ge=0)  # 0: every base was deleted
+    suggested_questions: list[str]  # of the published version (spec 015, FR-18)
+    has_draft: bool  # true for its owner only: nobody else is told (FR-3)
 
 
 class ConfiguredAgentKnowledgeBase(BaseModel):
@@ -148,18 +195,72 @@ class ConfiguredAgentShare(BaseModel):
     email: str
 
 
-class ConfiguredAgentDetail(BaseModel):
-    """The whole configuration, for the agent's owner only (FR-5)."""
+class ConfiguredAgentContent(BaseModel):
+    """What a version holds, as the agent's owner sees it (spec 015, Q1)."""
 
-    id: UUID
-    kind: ConfiguredAgentKind
     name: str
     description: str
     instructions: str
     default_model_id: str | None
     knowledge_bases: list[ConfiguredAgentKnowledgeBase]
+    suggested_questions: list[str]
+
+
+class ConfiguredAgentDraft(ConfiguredAgentContent):
+    revision: UUID  # a new one at each save
+    updated_at: datetime
+
+
+class ConfiguredAgentDetail(ConfiguredAgentContent):
+    """The whole configuration, for the agent's owner only (FR-5): its published version, and its
+    draft if there is one (spec 015)."""
+
+    id: UUID
+    kind: ConfiguredAgentKind
+    version: int = Field(ge=1)
+    draft: ConfiguredAgentDraft | None
     shared_with_organization: bool
     shares: list[ConfiguredAgentShare]
+
+
+class ConfiguredAgentVersionItem(BaseModel):
+    """A version kept, with the names of what changed since the one before (spec 015, FR-15)."""
+
+    number: int = Field(ge=1)
+    published_at: datetime
+    changed_fields: list[AgentField]
+    is_published: bool
+
+
+class ConfiguredAgentVersionBase(ConfiguredAgentKnowledgeBase):
+    """`name` null: out of its owner's reach, or `deleted`."""
+
+    deleted: bool
+
+
+class ConfiguredAgentVersion(ConfiguredAgentVersionItem):
+    name: str
+    description: str
+    instructions: str
+    default_model_id: str | None
+    knowledge_bases: list[ConfiguredAgentVersionBase]
+    suggested_questions: list[str]
+
+
+class ConfiguredAgentRestored(BaseModel):
+    """The draft made from an old version (FR-16): `left_out` bases were not taken back."""
+
+    agent: ConfiguredAgentDetail
+    left_out: int = Field(ge=0)
+
+
+class ConfiguredAgentDuplicate(BaseModel):
+    """The copy (FR-22): `left_out` bases that the person cannot read, and whether the default
+    model, no longer allowed, was dropped."""
+
+    agent: ConfiguredAgentDetail
+    left_out: int = Field(ge=0)
+    default_model_dropped: bool
 
 
 class ConfiguredAgentAdminItem(BaseModel):

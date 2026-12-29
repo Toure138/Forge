@@ -16,6 +16,7 @@ from app.schemas.configured_agents import (
     ConfiguredAgentAdminItem,
     ConfiguredAgentCreate,
     ConfiguredAgentDetail,
+    ConfiguredAgentDraftSave,
     ConfiguredAgentOwnerUpdate,
     ConfiguredAgentShareAdd,
     ConfiguredAgentSummary,
@@ -26,6 +27,16 @@ from app.schemas.configured_agents import (
 BASE = str(uuid4())
 VALID: dict[str, Any] = {"kind": "rag", "name": "Juridique", "knowledge_base_ids": [BASE]}
 MODEL = "anthropic:claude-opus-5-5"
+DRAFT: dict[str, Any] = {
+    "version": 1,
+    "revision": None,
+    "name": "Juridique",
+    "description": "",
+    "instructions": "",
+    "default_model_id": None,
+    "knowledge_base_ids": [BASE],
+    "suggested_questions": [],
+}
 
 
 def refusal(schema: type[BaseModel], body: dict[str, Any]) -> list[tuple[Any, str]]:
@@ -46,11 +57,12 @@ def test_create_defaults_and_strips() -> None:
         "instructions": "Sois bref.\nCite.",
         "default_model_id": None,
         "knowledge_base_ids": [BASE],
+        "suggested_questions": [],
     }
     assert get_args(schemas.ConfiguredAgentKind) == tables.CONFIGURED_AGENT_KIND_VALUES
 
 
-# AC-2, on the creation and on the update alike: (field, value, error type).
+# AC-2, on the creation and on the draft alike: (field, value, error type).
 INVALID_VALUES = {
     "no_base": ("knowledge_base_ids", [], "too_short"),
     "eleven_bases": ("knowledge_base_ids", [str(uuid4()) for _ in range(11)], "too_long"),
@@ -65,14 +77,21 @@ INVALID_VALUES = {
     "malformed_model": ("default_model_id", "claude", "string_pattern_mismatch"),
     "tool": ("tools", ["web_search"], "extra_forbidden"),
     "owner": ("owner_user_id", BASE, "extra_forbidden"),
+    # Spec 015, AC-12.
+    "five_questions": ("suggested_questions", ["a", "b", "c", "d", "e"], "too_long"),
+    "blank_question": ("suggested_questions", ["  "], "string_too_short"),
+    "question_too_long": ("suggested_questions", ["x" * 151], "string_too_long"),
+    "question_on_two_lines": ("suggested_questions", ["Quel\npréavis ?"], "value_error"),
+    "question_with_a_control": ("suggested_questions", ["Quel\x07 ?"], "value_error"),
+    "same_question_twice": ("suggested_questions", ["Quoi ?", " Quoi ? "], "value_error"),
 }
 
 
-@pytest.mark.parametrize("schema", [ConfiguredAgentCreate, ConfiguredAgentUpdate])
+@pytest.mark.parametrize("schema", [ConfiguredAgentCreate, ConfiguredAgentDraftSave])
 @pytest.mark.parametrize("case", sorted(INVALID_VALUES))
 def test_invalid_configuration_is_refused(schema: type[BaseModel], case: str) -> None:
     field, value, error = INVALID_VALUES[case]
-    body = VALID if schema is ConfiguredAgentCreate else {}
+    body = VALID if schema is ConfiguredAgentCreate else DRAFT
     assert refusal(schema, body | {field: value}) == [(field, error)]
 
 
@@ -103,23 +122,29 @@ def test_longest_values_are_accepted() -> None:
         "description": "é" * 300,
         "instructions": "é" * 4000,
         "knowledge_base_ids": [str(uuid4()) for _ in range(10)],
+        "suggested_questions": [f"{n}" + "é" * 149 for n in range(4)],
     }
-    for schema, body in ((ConfiguredAgentCreate, VALID), (ConfiguredAgentUpdate, {})):
+    for schema, body in ((ConfiguredAgentCreate, VALID), (ConfiguredAgentDraftSave, DRAFT)):
         parsed = schema.model_validate(body | longest).model_dump(mode="json")
         assert {field: parsed[field] for field in longest} == longest
 
 
-def test_update_changes_only_what_it_names() -> None:
-    """FR-3: the kind never changes. An absent field is left alone; `null` only takes away the
-    default model."""
-    assert refusal(ConfiguredAgentUpdate, {"kind": "rag"}) == [("kind", "extra_forbidden")]
-    assert ConfiguredAgentUpdate.model_validate({}).model_fields_set == set()
-    cleared = ConfiguredAgentUpdate.model_validate({"default_model_id": None})
-    assert cleared.model_dump(exclude_unset=True) == {"default_model_id": None}
-    for field in ("name", "description", "instructions", "knowledge_base_ids"):
-        assert refusal(ConfiguredAgentUpdate, {field: None}) == [(field, "value_error")]
-    assert refusal(ConfiguredAgentUpdate, {"shared_with_organization": None}) == [
-        ("shared_with_organization", "value_error")
+def test_update_only_shares() -> None:
+    """Spec 015: what a version holds goes through the draft, never through the update."""
+    assert ConfiguredAgentUpdate.model_validate({"shared_with_organization": True})
+    assert refusal(ConfiguredAgentUpdate, {}) == [("shared_with_organization", "missing")]
+    for field in ("kind", "name", "knowledge_base_ids", "suggested_questions"):
+        body = {"shared_with_organization": True, field: "rag"}
+        assert refusal(ConfiguredAgentUpdate, body) == [(field, "extra_forbidden")]
+
+
+def test_a_draft_is_saved_whole_from_a_known_state() -> None:
+    """Spec 015, FR-6: nothing is left out, neither the content nor the state it was made from."""
+    for field in DRAFT:
+        body = {name: value for name, value in DRAFT.items() if name != field}
+        assert refusal(ConfiguredAgentDraftSave, body) == [(field, "missing")]
+    assert refusal(ConfiguredAgentDraftSave, DRAFT | {"kind": "rag"}) == [
+        ("kind", "extra_forbidden")
     ]
 
 
@@ -177,6 +202,8 @@ def test_answers_have_exactly_the_planned_fields() -> None:
         "is_owner",
         "readable_knowledge_bases",
         "total_knowledge_bases",
+        "suggested_questions",
+        "has_draft",
     }
     assert set(ConfiguredAgentAdminItem.model_fields) == {
         "id",
@@ -194,6 +221,9 @@ def test_answers_have_exactly_the_planned_fields() -> None:
         "instructions",
         "default_model_id",
         "knowledge_bases",
+        "suggested_questions",
+        "version",
+        "draft",
         "shared_with_organization",
         "shares",
     }
