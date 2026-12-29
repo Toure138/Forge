@@ -54,6 +54,7 @@ SECURITY: Final = (
     "agents/test_proposal_prompt.py",
     "agents/test_rag_prompt.py",
     "agents/test_page_injection.py",
+    "missions/test_witness.py",
     "agents/test_workflow_prompts.py",
     "agents/test_workflow_search.py",
     "ingestion/test_drive_suspension.py",

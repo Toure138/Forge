@@ -45,6 +45,14 @@ uv run python -m tests.evaluations clean [--cache]   # vide forge_eval (et le ca
 uv run python -m tests.evaluations dataset publish   # publie la version du jeu (après relecture de l'utilisateur)
 uv run python -m tests.evaluations export-fixtures   # réponses obéissantes pour le test de l'interface
 
+# Banc d'essai des missions (dans backend/ ; spec 032)
+uv run python -m tests.missions check                # le jeu est cohérent et publié
+uv run python -m tests.missions run --free           # toute la chaîne, faux modèles, forge_test : gratuit
+uv run python -m tests.missions plan --part tuning|measured [--modes …] [--budget equal|capped] [--completes <campagne>]
+uv run python -m tests.missions run --real … --confirm <code donné par l'utilisateur>   # campagne réelle (forge_eval)
+uv run python -m tests.missions report <campagne> [<campagne> …]   # comparaison et décision face au témoin
+uv run python -m tests.missions show|review <campagne> <mission> <mode> <série> …   # réponse gardée, verdict d'une personne
+
 # Frontend (dans frontend/)
 pnpm dev | pnpm test | pnpm lint | pnpm build
 pnpm add <pkg>                    # jamais npm ou yarn

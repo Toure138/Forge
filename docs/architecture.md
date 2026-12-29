@@ -95,7 +95,8 @@ La spec 004 est terminée (`done`, revue approuvée le 2026-12-11) : vérificati
 | `frontend/src/features/<feature>/` | `auth`, `organizations`, `members`, `audit`, `models`, `chat`, `agents`, `knowledge-bases`, `drive`, `spending`, `workflows` (*018*), `history` (*014*, récentes dans le menu *016*), `previews` (*028*), `copilot` (*042* : mes navigateurs, réglage de l'organisation), `layout` : composants, hooks et tests |
 | `frontend/src/extension/` | *042* : l'extension de navigateur (Chrome, Edge), construite à part dans `dist-extension/` : manifeste, geste, lecture de la page, panneau |
 | `scripts/` | `dev.ps1` (base + rôles + migrations + contrôle des modèles locaux + quatre fenêtres), `check.ps1` (toutes les vérifications), `db-reset.ps1` (réinitialiser la base locale) |
-| `data/` (ignoré par git) | `originals/`, `staging/` (originaux et transit des dépôts), `models/` (Docling, RapidOCR, bge-m3), `evaluations/` (détails des campagnes et cache) |
+| `backend/tests/missions/` | banc d'essai des missions (spec 032) : jeu, modes comparés, témoin, rapport et règle de décision ; jamais importé par `app/` |
+| `data/` (ignoré par git) | `originals/`, `staging/` (originaux et transit des dépôts), `models/` (Docling, RapidOCR, bge-m3), `evaluations/` et `missions/` (détails des campagnes et cache) |
 | `specs/` · `docs/adr/` | specs SDD · Architecture Decision Records |
 
 ## API
@@ -603,6 +604,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Images et pages de PDF montrées par des aperçus faits par Forge ; audio et vidéo reportés | D13, D15 | 028 | **fait (028)** |
 | Suppression d'une organisation : suspension, délai de 14 jours, puis effacement complet ([ADR-0025](adr/0025-effacement-d-une-organisation.md)) | D3 | 030 | **fait (030)** |
 | Accès de support de l'opérateur : demandé, accepté par un Propriétaire, limité dans le temps, sans aucun contenu ([ADR-0028](adr/0028-acces-de-support-par-une-fiche.md)) | D3 | 031 | **fait (031)** |
+| Banc d'essai des missions : 30 demandes complètes, quatre façons de les traiter, règle de décision écrite d'avance ([ADR-0026](adr/0026-missions-plan-propose-controle-puis-execute.md)) | D13 | 032 | **fait (032)**, la mesure réelle attend l'accord de l'utilisateur |
 | Copilote dans le navigateur : une question sur la page ouverte, en lecture seule, sur un geste de la personne | D2, D11, D13 | 042 | **fait (042)** ; extension non publiée, chargée à la main ; jamais essayée avec un vrai modèle |
 | Banc d'essai des missions : demandes complexes fictives, quatre modes comparés, règle de décision écrite d'avance ([ADR-0026](adr/0026-missions-plan-propose-controle-puis-execute.md), proposé) | D10, D13 | 032 | spec écrite, à planifier |
 | Missions : registre des capacités, plan en graphe proposé, contrôlé, approuvé, exécuté une tâche à la fois ([vision complète](missions-vision.md)) | D10, D12 | 033 | spec écrite ; dépend de l'ADR-0026 |

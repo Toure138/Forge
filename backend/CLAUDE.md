@@ -54,7 +54,7 @@ Lis le fichier du sujet **avant** la première modification, pas après un éche
 - **Horloge injectée** : jamais `now()` SQL ni `datetime.now()` pour décider. Les services reçoivent `now`.
 - **Attentes longues** : aucune connexion ni verrou pendant l'appel à un modèle, à Google ou au service d'embeddings (`db.release()` avant, transactions courtes ensuite).
 - **Async de bout en bout** dans les routes (`ainvoke`, `astream`).
-- **Évaluations** : `tests/evaluations/` est un outil de test, sans route, table ni import depuis `app/`. Niveaux 2 et 3 : jamais sous pytest ni sans le code donné par l'utilisateur.
+- **Évaluations** : `tests/evaluations/` et `tests/missions/` sont des outils de test, sans route, table ni import depuis `app/`. Niveaux 2 et 3 : jamais sous pytest ni sans le code donné par l'utilisateur.
 
 ## Tests
 

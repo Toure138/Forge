@@ -1,12 +1,12 @@
 """The evaluation stays out of the platform (spec 005, FR-47, AC-45, surface part; ADR-0006).
 
 No file of the platform (`app/`, `migrations/`, `../frontend/src/`) imports or names
-`tests.evaluations`; the routes of `create_app` and the tables of `tables.metadata` are exactly
-those of the end of spec 004 (lists frozen below), plus those that spec 006 adds to the platform
-(listed apart: the platform changes, not the evaluation tool; plan of 006, RP3); no direct
-dependency on an observability or evaluation tool is declared by `pyproject.toml` nor
-`../frontend/package.json`. The review check of AC-45 (`git diff --stat` since the end of 004)
-completes this test (T051).
+`tests.evaluations` (nor `tests.missions`, spec 032); the routes of `create_app` and the tables of
+`tables.metadata` are exactly those of the end of spec 004 (lists frozen below), plus those that
+spec 006 adds to the platform (listed apart: the platform changes, not the evaluation tool; plan of
+006, RP3); no direct dependency on an observability or evaluation tool is declared by
+`pyproject.toml` nor `../frontend/package.json`. The review check of AC-45 (`git diff --stat` since
+the end of 004) completes this test (T051).
 """
 
 import json
@@ -37,7 +37,8 @@ PACKAGE_JSON = REPO_ROOT / "frontend" / "package.json"
 
 # A reference to the evaluation package: dotted or path form, or `from tests import evaluations`.
 EVALUATION_REFERENCE = re.compile(
-    r"tests[./\\]evaluations\b|from\s+tests\s+import\s+(?:\(\s*)?(?:[\w\s,]*,\s*)?evaluations\b"
+    r"tests[./\\](?:evaluations|missions)\b"
+    r"|from\s+tests\s+import\s+(?:\(\s*)?(?:[\w\s,]*,\s*)?(?:evaluations|missions)\b"
 )
 
 # Routes of the platform at the end of spec 004 (method, path): frozen, never extended by 005.
