@@ -1,6 +1,6 @@
 # Revue de la spec 016 : une interface plus simple, d'un même style partout
 
-**Verdict : prête, sous réserve du `check.ps1` complet de fin de série.** Relecture du 2026-12-29 : chaque critère face à ses tests, puis un parcours au navigateur.
+**Verdict : prête.** Relecture du 2026-12-29 : chaque critère face à ses tests, puis un parcours au navigateur.
 
 | Critère | Preuve | État |
 | --- | --- | --- |
@@ -32,3 +32,7 @@ Version construite, vrai serveur, base jetable, modèles factices. Carole puis A
 ## Écarts
 
 - Les tableaux larges (Membres, Journal, Modèles) défilent dans leur cadre à 360 px, comme avant : hors périmètre (Q6).
+
+## Clôture
+
+**Contrôle complet du 2026-12-29 : vert** sur `828f7c1`, le code fusionné : format, ruff, mypy, scripts d'infra, 6 813 tests backend (60 sautés : essais `live`, `models` et `infra`) ; lint, typage et 1 985 tests de l'interface. Un premier passage avait montré 23 échecs backend : 22 attentes de tests en retard et la source d'un résultat scellé, que l'interface rend maintenant telle quelle ; ni fuite, ni droit en trop.

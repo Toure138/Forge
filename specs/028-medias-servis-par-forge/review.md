@@ -1,6 +1,6 @@
 # Revue de la spec 028 : images et pages de PDF montrées par Forge
 
-**Verdict : prête, sous réserve du `check.ps1` complet de fin de série.** Relecture du 2026-12-29 : chaque critère face à ses tests, puis un parcours au navigateur sur le vrai serveur.
+**Verdict : prête.** Relecture du 2026-12-29 : chaque critère face à ses tests, puis un parcours au navigateur sur le vrai serveur.
 
 | Critère | Preuve | État |
 | --- | --- | --- |
@@ -46,3 +46,7 @@ Vrai serveur, vraie base (jetable), vrai lecteur Docling ; modèles et calcul de
 
 - Les documents déjà lus n'ont pas d'image avant le rattrapage ([commandes](../../docs/commandes.md#aperçus-des-images-et-des-pdf)).
 - Écart de forme avec le plan : la galerie est placée par les écrans, et non par `Answer` (Journal, phase 6).
+
+## Clôture
+
+**Contrôle complet du 2026-12-29 : vert** sur `828f7c1`, le code fusionné : format, ruff, mypy, scripts d'infra, 6 813 tests backend (60 sautés : essais `live`, `models` et `infra`) ; lint, typage et 1 985 tests de l'interface. Un premier passage avait montré 23 échecs backend : 22 attentes de tests en retard et la source d'un résultat scellé, que l'interface rend maintenant telle quelle ; ni fuite, ni droit en trop.

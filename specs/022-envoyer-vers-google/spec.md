@@ -1,7 +1,7 @@
 ---
 id: "022"
 title: Envoyer le résultat d'un workflow vers Google Docs ou Sheets
-status: review   # draft → planned → ready → in-progress → review → done
+status: done   # draft → planned → ready → in-progress → review → done
 created: 2026-12-26
 owner: utilisateur
 ---

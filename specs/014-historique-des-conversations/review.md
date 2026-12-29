@@ -1,6 +1,6 @@
 # Revue de la spec 014
 
-**Verdict : prête, sous réserve du `check.ps1` complet de fin de série.** Relecture des exigences et des tests, puis parcours au navigateur sur le vrai serveur, le 2026-12-29.
+**Verdict : prête.** Relecture des exigences et des tests, puis parcours au navigateur sur le vrai serveur, le 2026-12-29.
 
 | Critere | Verification disponible | Etat |
 | --- | --- | --- |
@@ -34,3 +34,7 @@ Vrai serveur, vraie base (jetable), faux modèles et faux Drive, clavier seul, �
 - 1 000 conversations : la première page de l'historique s'affiche en **0,16 à 0,2 s** (0,6 s à 360 px, ouverture du menu comprise ; limite : 1 s). Une conversation avec Drive s'ouvre en 0,1 s, avec un faux Drive qui répond aussitôt. « Tout supprimer » (1 001 conversations) : 0,2 s.
 - Accès Drive retiré : la réponse est masquée et l'annonce est faite ; accès rendu : elle revient. Le délai de 5 minutes de la 006 (`DRIVE_ACCESS_CACHE_SECONDS`) s'applique aussi ici.
 - Défauts trouvés et corrigés, avec un test : une longue conversation s'ouvrait sur ses échanges les plus anciens de la page, elle s'ouvre maintenant sur les derniers ; « Messages plus anciens » perdait la position de lecture ; une liste vidée prenait le focus au lieu du champ de recherche ; « Afficher plus » perdait le focus avec la dernière page ; l'agent `rag` s'appelait « Recherche » dans l'historique et « Documents » dans la Discussion ; « 1 conversations supprimées ».
+
+## Clôture
+
+**Contrôle complet du 2026-12-29 : vert** sur `828f7c1`, le code fusionné : format, ruff, mypy, scripts d'infra, 6 813 tests backend (60 sautés : essais `live`, `models` et `infra`) ; lint, typage et 1 985 tests de l'interface. Un premier passage avait montré 23 échecs backend : 22 attentes de tests en retard et la source d'un résultat scellé, que l'interface rend maintenant telle quelle ; ni fuite, ni droit en trop.

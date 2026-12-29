@@ -570,11 +570,11 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Lire Gmail de la personne qui lance, en lecture seule | D4, D13 | 023 | fait (023) |
 | Lire l'Agenda de la personne qui lance, en lecture seule | D4, D13 | 029 | proposé, à planifier |
 | Serveurs MCP d'une liste approuvée par un administrateur | D12, D13 | 024 | fait (024) |
-| Historique des conversations, lisible par leur seul auteur | D12 | 014 | **fait (014)**, à fusionner après le contrôle complet |
-| Versions d'agents : brouillon et publication, duplication, questions suggérées | D12 | 015 | à faire |
-| Refonte de l'interface : style commun, page du document autour du passage cité | — | 016 | à faire |
-| Fichiers joints à une discussion : privés, supprimés avec elle, cités comme les autres documents | D11, D15 | 017 | **fait (017)**, à fusionner après le contrôle complet |
-| Images et pages de PDF montrées par des aperçus faits par Forge ; audio et vidéo reportés | D13, D15 | 028 | **fait (028)**, à fusionner après le contrôle complet |
+| Historique des conversations, lisible par leur seul auteur | D12 | 014 | **fait (014)** |
+| Versions d'agents : brouillon et publication, duplication, questions suggérées | D12 | 015 | **fait (015)** |
+| Refonte de l'interface : style commun, page du document autour du passage cité | — | 016 | **fait (016)** |
+| Fichiers joints à une discussion : privés, supprimés avec elle, cités comme les autres documents | D11, D15 | 017 | **fait (017)** |
+| Images et pages de PDF montrées par des aperçus faits par Forge ; audio et vidéo reportés | D13, D15 | 028 | **fait (028)** |
 | Accès de support de l'opérateur, suppression d'organisation | D3 | à définir | à faire |
 | Déploiement GCP | D14 | 010 | à faire |
 

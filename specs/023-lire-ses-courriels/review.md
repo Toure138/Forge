@@ -37,3 +37,7 @@ Les compteurs de lecture effectivement connus sont journalisés ; une interrupti
 ## Suite
 
 La spec 024 peut commencer. La fusion des branches et check.ps1 restent différés jusqu'à la fin des specs prévues.
+
+## Clôture
+
+**Contrôle complet du 2026-12-29 : vert** sur `828f7c1`, le code fusionné : format, ruff, mypy, scripts d'infra, 6 813 tests backend (60 sautés : essais `live`, `models` et `infra`) ; lint, typage et 1 985 tests de l'interface. Un premier passage avait montré 23 échecs backend : 22 attentes de tests en retard et la source d'un résultat scellé, que l'interface rend maintenant telle quelle ; ni fuite, ni droit en trop.

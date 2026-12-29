@@ -65,3 +65,8 @@ Aucun écart.
 ### Tâches correctives
 
 Aucune n'est requise pour le code. À ajouter à `tasks.md` si l'utilisateur les accepte : m2, m3 (changements rapides) et m4 (document). Restent en attente d'accord : la fin d'AC-18 (5 besoins), puis le `check.ps1` final.
+
+## Clôture
+
+**Contrôle complet du 2026-12-29 : vert** sur `828f7c1`, le code fusionné : format, ruff, mypy, scripts d'infra, 6 813 tests backend (60 sautés : essais `live`, `models` et `infra`) ; lint, typage et 1 985 tests de l'interface. Un premier passage avait montré 23 échecs backend : 22 attentes de tests en retard et la source d'un résultat scellé, que l'interface rend maintenant telle quelle ; ni fuite, ni droit en trop.
+La spec reste en `review` : la fin d'AC-18 attend l'accord de l'utilisateur (Q7).

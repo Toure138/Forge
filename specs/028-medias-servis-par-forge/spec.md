@@ -1,7 +1,7 @@
 ---
 id: "028"
 title: Images et pages de PDF montrées par Forge, à partir de ses propres aperçus
-status: review   # draft → planned → ready → in-progress → review → done
+status: done   # draft → planned → ready → in-progress → review → done
 created: 2026-12-26
 owner: utilisateur
 ---

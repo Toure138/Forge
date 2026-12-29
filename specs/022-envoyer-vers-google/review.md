@@ -102,3 +102,7 @@ Aucune n'est bloquante. À ajouter à `tasks.md` si l'utilisateur les accepte :
 | m4 | La confirmation compte les numéros distincts | T026 |
 | m5 | `workflowFinal.case.json` est lu par pytest et vitest, avec une égalité stricte | T026 |
 | m6 | Une exception imprévue écrit `uncertain` et l'entrée `error`, puis répond 503 `export_uncertain` | T025 |
+
+## Clôture
+
+**Contrôle complet du 2026-12-29 : vert** sur `828f7c1`, le code fusionné : format, ruff, mypy, scripts d'infra, 6 813 tests backend (60 sautés : essais `live`, `models` et `infra`) ; lint, typage et 1 985 tests de l'interface. Un premier passage avait montré 23 échecs backend : 22 attentes de tests en retard et la source d'un résultat scellé, que l'interface rend maintenant telle quelle ; ni fuite, ni droit en trop.

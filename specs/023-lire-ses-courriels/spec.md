@@ -1,7 +1,7 @@
 ---
 id: "023"
 title: Lire les courriels Gmail de la personne qui lance un workflow, en lecture seule
-status: in-progress   # draft → planned → ready → in-progress → review → done
+status: done   # draft → planned → ready → in-progress → review → done
 created: 2026-12-26
 owner: utilisateur
 ---

@@ -1,7 +1,7 @@
 ---
 id: "014"
 title: Historique des conversations, lisible par leur seul auteur
-status: review   # draft → planned → ready → in-progress → review → done
+status: done   # draft → planned → ready → in-progress → review → done
 created: 2026-12-26
 owner: utilisateur
 ---
