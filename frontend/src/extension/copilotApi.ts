@@ -1,0 +1,195 @@
+/**
+ * The calls of the extension to Forge (spec 042, ADR-0027), mirror of `app/schemas/copilot.py`.
+ * They carry the link of this browser and never a cookie; no other route takes it. The tokens of an
+ * answer are those of the RAG agent (`lib/api.ts`), its last event has the extracts of the page.
+ */
+import {
+  ApiError,
+  type CitationView,
+  type CopilotAccess,
+  type RagFinal,
+  type StreamEvent,
+  type UsableModels,
+  toApiError,
+  toStreamEvent,
+} from '../lib/api'
+import { readSSE } from '../lib/sse'
+import { FORGE_ORIGIN } from './origin'
+import { LINK } from './storageKeys'
+
+export type PageLevel = 'standard' | 'confidential'
+
+export interface CopilotOrganization {
+  id: string
+  name: string
+}
+export interface CopilotBase {
+  id: string
+  name: string
+  confidential: boolean
+}
+export interface CopilotSetup {
+  access: CopilotAccess
+  forbidden_sites: string[]
+  knowledge_bases: CopilotBase[]
+}
+/** All that leaves of a page: never its address (FR-5). */
+export interface PageInput {
+  site: string
+  title: string
+  text: string
+  level: PageLevel
+}
+export interface CopilotAsk {
+  question: string
+  page: PageInput | null
+  /** A new conversation only, like `model_id`. */
+  knowledge_base_ids?: string[]
+  model_id?: string
+  thread_id?: string
+}
+export interface PageExcerpt {
+  n: number
+  /** Untrusted: plain text only. */
+  text: string
+}
+export type CopilotFinal = RagFinal & { page_excerpts: PageExcerpt[] }
+export type CopilotEvent =
+  | Extract<StreamEvent, { type: 'metadata' | 'token' | 'step' | 'notice' | 'done' }>
+  | ({ type: 'final' } & CopilotFinal)
+  | { type: 'error'; code: string }
+
+interface Options {
+  method?: string
+  orgId?: string
+  body?: unknown
+  signal?: AbortSignal
+}
+
+async function call(path: string, headers: Record<string, string>, options: Options) {
+  const { method = 'GET', orgId, body, signal } = options
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (orgId !== undefined) headers['X-Organization-Id'] = orgId
+  let res: Response
+  try {
+    res = await fetch(`${FORGE_ORIGIN}/api/copilot${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      signal,
+    })
+  } catch (error) {
+    if (signal?.aborted) throw error
+    throw new ApiError(0, 'network_error', 'Network error.')
+  }
+  if (!res.ok) throw await toApiError(res)
+  return res
+}
+
+/** With the link of this browser. Refused as a whole (401), it is good for nothing: forgotten. */
+async function request(path: string, options: Options = {}): Promise<Response> {
+  const { [LINK]: token } = await chrome.storage.local.get(LINK)
+  if (typeof token !== 'string') throw new ApiError(401, 'copilot_link_invalid', 'Not linked.')
+  try {
+    return await call(path, { Authorization: `Bearer ${token}` }, options)
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) await chrome.storage.local.remove(LINK)
+    throw error
+  }
+}
+
+async function read<T>(path: string, options: Options = {}): Promise<T> {
+  return (await (await request(path, options)).json()) as T
+}
+
+/** The token of a new link, for its code and its secret (`background.ts`). */
+export async function claimLink(code: string, verifier: string): Promise<string> {
+  const res = await call('/claim', {}, { method: 'POST', body: { code, verifier } })
+  const { token } = (await res.json()) as { token: string }
+  return token
+}
+
+/** Cut here even if Forge does not answer: it then dies by itself after 30 days without use. */
+export async function cutLink(): Promise<void> {
+  try {
+    await request('/link', { method: 'DELETE' })
+  } finally {
+    await chrome.storage.local.remove(LINK)
+  }
+}
+
+export const listOrganizations = () => read<CopilotOrganization[]>('/organizations')
+
+export const getSetup = (orgId: string) => read<CopilotSetup>('/setup', { orgId })
+
+export function listModels(
+  orgId: string,
+  knowledge_base_ids: readonly string[],
+  confidential_page: boolean,
+): Promise<UsableModels> {
+  const body = { knowledge_base_ids, confidential_page }
+  return read('/models', { method: 'POST', orgId, body })
+}
+
+/** A passage of a base; the extract of a page came with its answer. */
+export function openCitation(
+  orgId: string,
+  thread_id: string,
+  message_id: string,
+  n: number,
+): Promise<CitationView> {
+  return read('/citation', { method: 'POST', orgId, body: { thread_id, message_id, n } })
+}
+
+function toExcerpts(data: string): PageExcerpt[] | null {
+  const { page_excerpts: given } = JSON.parse(data) as { page_excerpts?: unknown }
+  const isExcerpt = (item: unknown): item is PageExcerpt =>
+    typeof item === 'object' &&
+    item !== null &&
+    'n' in item &&
+    typeof item.n === 'number' &&
+    'text' in item &&
+    typeof item.text === 'string'
+  return Array.isArray(given) && given.every(isExcerpt) ? given : null
+}
+
+/** Null: unknown or malformed, ignored whole. */
+export function toCopilotEvent(event: string, data: string): CopilotEvent | null {
+  const read = toStreamEvent(event, data)
+  switch (read?.type) {
+    case 'final': {
+      const page_excerpts = toExcerpts(data)
+      return page_excerpts === null ? null : { ...read, page_excerpts }
+    }
+    case 'error': {
+      const { code } = JSON.parse(data) as { code?: unknown }
+      return { type: 'error', code: typeof code === 'string' ? code : read.code }
+    }
+    case 'metadata':
+    case 'token':
+    case 'step':
+    case 'notice':
+    case 'done':
+      return read
+    default:
+      return null
+  }
+}
+
+/** A refusal is thrown before anything is created; after, it is an `error` event. */
+export async function* ask(
+  orgId: string,
+  body: CopilotAsk,
+  signal: AbortSignal,
+): AsyncGenerator<CopilotEvent> {
+  const res = await request('/ask', { method: 'POST', orgId, body, signal })
+  if (res.body === null) throw new ApiError(res.status, 'http_error', 'Empty stream.')
+  for await (const message of readSSE(res.body)) {
+    const event = toCopilotEvent(message.event, message.data)
+    if (event !== null) yield event
+  }
+}

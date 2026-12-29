@@ -1787,7 +1787,7 @@ function toWorkflowRefusal(value: unknown): WorkflowRefusal | null {
   return { rule, step_index: stepIndex }
 }
 
-async function toApiError(res: Response): Promise<ApiError> {
+export async function toApiError(res: Response): Promise<ApiError> {
   let body: unknown = null
   try {
     body = await res.json()
@@ -2319,7 +2319,7 @@ function toNotice(payload: Record<string, unknown>): NoticeEvent | null {
 }
 
 /** A typed event, or `null` for an unknown event or a malformed payload (ignored). */
-function toStreamEvent(event: string, data: string): StreamEvent | null {
+export function toStreamEvent(event: string, data: string): StreamEvent | null {
   const payload = toPayload(data)
   if (payload === null) return null
   switch (event) {

@@ -98,27 +98,27 @@
 
 ## Phase 4 — L'extension
 
-- [ ] **T017** `frontend` — Construction, manifeste, identifiant.
+- [x] **T017** `frontend` — Construction, manifeste, identifiant.
   - **Tests** — `extension/manifest.test.ts` : manifeste entier comparé ; identifiant calculé depuis la clé publique ; `FORGE_ORIGIN` sans HTTPS refusé, sauf `localhost` ; `pnpm build:extension` réussit.
   - **Fichiers** — `vite.extension.config.ts`, `package.json`, `.gitignore` (`dist-extension`), `src/extension/{manifest.ts,chrome.d.ts}`, `src/lib/copilotExtension.ts`.
   - **FR-1, FR-4, FR-12, FR-14. AC-2, AC-8.**
-- [ ] **T018** `frontend` — Lire le texte visible.
+- [x] **T018** `frontend` — Lire le texte visible.
   - **Tests** — `extension/readPage.test.ts` (sélection seule ; champs, `textarea`, texte modifiable, masqué, script sautés) ; `extension/runReadPage.mjs` lancé dans Chrome sans fenêtre sur les pages témoins, résultat au Journal.
   - **Fichiers** — `src/extension/{readPage.ts,runReadPage.mjs}`, pages témoins.
   - **FR-5. AC-3.**
-- [ ] **T019** `frontend` — Le geste et les refus, avant de lire.
+- [x] **T019** `frontend` — Le geste et les refus, avant de lire.
   - **Tests** — `extension/pageAccess.test.ts` : chaque cas interdit, et `readPage` jamais appelée ; `::changing_tabs_reads_nothing` ; `extension/background.test.ts` (icône et raccourci ; seul le numéro de l'onglet est transmis) ; liste personnelle et niveaux gardés par site.
   - **Fichiers** — `src/extension/{background,pageAccess,siteLevels}.ts`.
   - **FR-1, FR-2, FR-3, FR-4, FR-8, FR-9. AC-1, AC-2, AC-5.**
-- [ ] **T020** `frontend` — Relier l'extension et appeler Forge.
+- [x] **T020** `frontend` — Relier l'extension et appeler Forge.
   - **Tests** — `extension/background.test.ts::another_origin_gets_nothing`, `::the_verifier_never_leaves_before_the_claim` ; `extension/copilotApi.test.ts` (sans cookie ; 401 : jeton effacé et écran « non relié »).
   - **Fichiers** — `src/extension/{background,copilotApi}.ts`.
   - **FR-16, FR-18. AC-11, AC-12.**
-- [ ] **T021** `frontend` — L'état du panneau : page, aperçu, niveau, question.
+- [x] **T021** `frontend` — L'état du panneau : page, aperçu, niveau, question.
   - **Tests** — `extension/useCopilot.test.tsx::sends_exactly_the_preview`, `::sends_nothing_when_removed`, `::cuts_a_long_page`, `::sends_nothing_of_an_empty_page`, `::asks_for_a_level`, `::stores_no_page`.
   - **Fichiers** — `src/extension/useCopilot.ts`.
   - **FR-5, FR-6, FR-7, FR-9, FR-10, FR-13, FR-23. AC-3, AC-4, AC-6, AC-15.**
-- [ ] **T022** `frontend` — Le panneau.
+- [x] **T022** `frontend` — Le panneau.
   - **Tests** — `extension/CopilotPanel.test.tsx::keyboard`, `::copies` (sans marques de source), `::shows_the_excerpt_of_the_page`, `::says_without_source`, `::stops`, `::loads_no_image_and_no_link`, `::names_the_provider`.
   - **Fichiers** — `src/extension/CopilotPanel.tsx` et sa page.
   - **FR-2, FR-6, FR-11, FR-12, FR-13, FR-14, FR-15, FR-25. AC-7, AC-8, AC-9, AC-16.**
@@ -182,3 +182,11 @@ Notes d'implémentation, écarts au plan, décisions prises en cours de route (a
 - Les refus sont journalisés avec leur motif, jamais avec le site. Le copilote ne reçoit ni galerie ni image de page.
 - `test_single_model_path.py` admet trois noms de sites Google dans la liste des sites interdits : ils sont comparés, jamais appelés.
 - **Gardes** vues rouges, puis restaurées : le texte de la page transmis à l'étape de recherche (T012, `test_the_searches_are_the_same_with_a_trap`) ; le niveau de la page ignoré dans le choix du modèle (T014, `test_the_strictest_level_decides`) ; le titre de la page dans un journal d'erreur (T016, `test_nothing_stays`).
+
+### T017 à T022 — 2026-12-29
+
+- **Lecteur vérifié dans Chrome 159** (`node src/extension/runReadPage.mjs`) : huit pages témoins, toutes justes. Il a révélé deux textes masqués que jsdom ne voit pas, corrigés : le contenu d'un `details` fermé et un bloc en `content-visibility: hidden`.
+- Le contrôle de la page cherche les champs jusque dans les composants fermés ; un champ de mot de passe masqué suffit à refuser, comme le dit FR-8.
+- Le panneau prend le geste **une seule fois** : rouvert sans clic, il ne lit rien, même si Chrome garde l'accès à l'onglet (T001). Si l'onglet a changé d'adresse entre le geste et la lecture, rien n'est lu.
+- La politique de contenu interdit tout style, police ou script hors de l'extension ; les polices ne sont donc pas écrites dans les fichiers de style.
+- La clé privée de l'extension n'a pas été gardée ; seule la clé publique est dans `manifest.ts`.
