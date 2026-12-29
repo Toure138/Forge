@@ -108,6 +108,7 @@ class ExchangePage(ClosedModel):
 
 
 class ConversationView(ConversationEntry):
+    configured_agent_id: UUID | None = None
     model: ModelRef
     knowledge_bases: ConversationBases | None
     continuation: Continuation

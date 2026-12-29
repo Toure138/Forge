@@ -355,3 +355,13 @@ describe('useAnalysis', () => {
     expect(result.current.turns).toHaveLength(1)
   })
 })
+
+it('reopens an Analyst thread without sending a model or bases (spec 014)', async () => {
+  const spy = mockFetch({ [PREPARE]: planned(SMALL_PLAN) })
+  const { result } = renderHook(() => useAnalysis(ORG, { id: THREAD, model: PLAN.model }))
+  expect(result.current.model).toEqual(PLAN.model)
+  await act(() => result.current.send('Encore', START))
+  expect(callsTo(spy, PREPARE).map((call) => call.body)).toEqual([
+    { message: 'Encore', thread_id: THREAD },
+  ])
+})

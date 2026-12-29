@@ -102,15 +102,15 @@ function applyEvent(turn: AnalysisTurn, ev: AnalysisEvent): AnalysisTurn {
  * Spec 013: a request refused by a spending limit creates nothing and leaves the previous plan as it
  * was. `send` answers false when a limit stopped the request, so the caller keeps its text.
  */
-export function useAnalysis(orgId: string) {
+export function useAnalysis(orgId: string, initial?: { id: string; model: ModelRef }) {
   const [turns, setTurns] = useState<AnalysisTurn[]>([])
   /** The conversation's model; null until the server started the conversation. */
-  const [model, setModel] = useState<ModelRef | null>(null)
+  const [model, setModel] = useState<ModelRef | null>(initial?.model ?? null)
   /** Refused with 403 `permission_denied` (a role changed since the page was loaded). */
   const [forbidden, setForbidden] = useState(false)
   /** Why the last request was refused, when it left nothing in the thread. */
   const [refusedRequest, setRefusedRequest] = useState<Refusal | null>(null)
-  const threadId = useRef<string | undefined>(undefined)
+  const threadId = useRef<string | undefined>(initial?.id)
   const lastId = useRef(0)
   /** The plan that may be answered: a ref, so a second click finds it already taken. */
   const waiting = useRef<{ turnId: number; plan: AnalysisPlan } | null>(null)

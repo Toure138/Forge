@@ -235,7 +235,7 @@ function endedBy(ending: AnswerEnding, m: ChatMessage): ChatMessage {
  * server may have stored an answer at that very instant: its id is given again with each next
  * question, and this exchange is never used (FR-29).
  */
-export function useChat(orgId: string, target: AgentTarget) {
+export function useChat(orgId: string, target: AgentTarget, initial?: { id: string; model: ModelRef }) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   type Pending = { messageId: number; event: ConfirmationEvent; answerId?: string }
   const pendingRef = useRef<Pending | null>(null)
@@ -250,8 +250,8 @@ export function useChat(orgId: string, target: AgentTarget) {
   /** Refused with 403 `permission_denied` (e.g. demoted to Guest since the page was loaded). */
   const [forbidden, setForbidden] = useState(false)
   /** The conversation's model (FR-21); null until the server started the conversation. */
-  const [model, setModel] = useState<ModelRef | null>(null)
-  const threadId = useRef<string | undefined>(undefined)
+  const [model, setModel] = useState<ModelRef | null>(initial?.model ?? null)
+  const threadId = useRef<string | undefined>(initial?.id)
   const lastId = useRef(0)
   const externalNoticeShown = useRef(false)
   /** The answer on its way. `answerId`: the one it will be stored with, once the server told it. */

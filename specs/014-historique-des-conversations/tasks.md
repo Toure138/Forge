@@ -138,7 +138,7 @@
   - **Tests** — `PastExchanges.test.tsx` (questions et réponses dans l'ordre ; sources et graphique d'une réponse montrée ; réponse masquée : texte de FR-10, annoncé ; « Réponse arrêtée » ; « Aucun résultat » ; « Messages plus anciens » garde la position et le focus) ; `useConversationHistory.test.tsx` (ouverture, pages, conversation inexistante).
   - **Fichiers** — `features/chat/PastExchanges.tsx`, `useConversationHistory.ts`, `ConversationLayout.tsx`.
   - **FR-6 à FR-10, FR-12, FR-13, FR-31. AC-4, AC-6, AC-9, AC-20.**
-- [ ] **T024** `frontend` — Poursuivre, ou repartir.
+- [x] **T024** `frontend` — Poursuivre, ou repartir.
   - **Tests** — `ConversationResume.test.tsx` (en-tête : agent, modèle, bases et nombre ; `continuation` faux : phrase de FR-14 ou de FR-15, champ fermé, « Nouvelle conversation » vide ; vrai : message envoyé avec `thread_id`, sans `model_id` ni bases, pour l'assistant, `rag`, un agent configuré et l'Analyste) ; `useChat.test.tsx` « erreur conversation supprimée » ; `ChatPanel.test.tsx` « ouverture depuis l'historique ».
   - **Fichiers** — `features/chat/ChatPanel.tsx`, `ConfiguredConversation.tsx`, `AnalystConversation.tsx`, `useChat.ts`, `useAnalysis.ts`, `ConversationResume.tsx`.
   - **FR-14, FR-15, FR-20, FR-31. AC-10, AC-11, AC-15, AC-20.**
@@ -193,3 +193,5 @@
 - T022 : renommage et suppressions individuelles ou globales avec confirmation, nombre et message de retour ; libellé FR-18 exact, focus rendu à la liste, erreurs API traduites ; 40 tests frontend ciblés, typecheck et lint verts.
 
 - T023 : historique rouvert dans Discussion, 20 échanges et pages antérieures, réponses masquées ou arrêtées, sources et graphiques relus, position et focus gardés ; 44 tests frontend ciblés, typecheck et lint verts. La poursuite appartient à T024.
+
+- T024 : reprise avec fil et modèle fixés pour Assistant, RAG, agent configuré et Analyste ; identifiant de l’agent configuré fourni seulement si la poursuite est permise ; refus de reprise et disparition pendant l’envoi traités ; 153 tests frontend ciblés (un libellé de test corrigé puis revérifié), 11 tests backend ciblés sur forge_test, typecheck, lint, Ruff et mypy verts.

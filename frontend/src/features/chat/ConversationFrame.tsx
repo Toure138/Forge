@@ -114,7 +114,7 @@ export function ConversationFrame({
         Nouveau
       </button>
       {/* The room of the scroll bar is kept: its arrival would move every line of the answer. */}
-      <div ref={thread} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+      <div ref={thread} data-conversation-thread className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         <div className="mx-auto max-w-180 px-4 pt-6 pb-8 split:px-7">
           {scope && <div className="mb-6.5 text-sm text-pretty text-muted">{scope}</div>}
           {isEmpty && (

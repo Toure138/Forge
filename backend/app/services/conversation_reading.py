@@ -449,6 +449,7 @@ async def open_history(
     page = await _exchanges(db, ctx, row, None, settings, registry, access)
     return ConversationView(
         **entry.model_dump(),
+        configured_agent_id=row.configured_agent_id if continuation.possible else None,
         model=model,
         knowledge_bases=bases,
         continuation=continuation,

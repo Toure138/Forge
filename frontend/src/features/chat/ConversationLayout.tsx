@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useMemo, useState, type ReactNode } from 'react'
 import type { PartialAccess } from '../../lib/api'
 import {
   ANSWER_CUT,
@@ -32,6 +32,7 @@ interface LayoutProps extends FrameProps {
   describePartialAccess?: (access: PartialAccess) => string
   /** The original of a cited document may be downloaded (`knowledge_bases:use`). */
   canDownload: boolean
+  past?: ReactNode
 }
 
 /** The thread of a conversation and its message field, whatever the agent. */
@@ -41,6 +42,7 @@ export function ConversationLayout({
   describeError,
   describePartialAccess = partialAccessMessage,
   canDownload,
+  past,
   ...frame
 }: LayoutProps) {
   const { messages, isStreaming, error, model, stop } = chat
@@ -53,7 +55,7 @@ export function ConversationLayout({
   return (
     <ConversationFrame
       {...frame}
-      isEmpty={messages.length === 0}
+      isEmpty={messages.length === 0 && past === undefined}
       isBusy={isStreaming}
       onStop={stop}
       announcement={announcement}
@@ -61,6 +63,7 @@ export function ConversationLayout({
       follow={follow}
     >
       <OpenedAnswerContext value={openedAnswer}>
+        {past}
         {messages.map((m, i) => (
           <Message
             key={m.id}

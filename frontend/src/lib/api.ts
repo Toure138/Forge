@@ -3670,6 +3670,7 @@ export interface ExchangePage {
   has_older: boolean
 }
 export interface ConversationView extends ConversationEntry, ExchangePage {
+  configured_agent_id: string | null
   model: ModelRef
   knowledge_bases: ConversationBases | null
   continuation: ConversationContinuation

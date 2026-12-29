@@ -1,6 +1,6 @@
 import { type ReactNode, useMemo, useState } from 'react'
 import { builtinAgentLabel } from '../../lib/agents'
-import { ANALYST_AGENT, type AnalysisFinal } from '../../lib/api'
+import { ANALYST_AGENT, type ConversationView, type AnalysisFinal } from '../../lib/api'
 import {
   DRIVE_MAY_BE_MISSING,
   NO_MATCHING_DOCUMENT,
@@ -28,8 +28,10 @@ const LEAD =
  * A conversation with the Analyst (spec 012): each request gives a plan to approve, then a result.
  * The bases and the model are chosen before the first request, as for `rag`.
  */
-export function AnalystConversation({ orgId }: { orgId: string }) {
-  const analysis = useAnalysis(orgId)
+export function AnalystConversation({ orgId, initial, past, onNewConversation }: {
+  orgId: string; initial?: ConversationView; past?: ReactNode; onNewConversation?: () => void
+}) {
+  const analysis = useAnalysis(orgId, initial)
   const choice = useBasesAndModel(orgId, ANALYST_AGENT)
   const { turns, isBusy, model, refusal } = analysis
   const refusalMessage = useRefusalMessage()
@@ -46,19 +48,21 @@ export function AnalystConversation({ orgId }: { orgId: string }) {
       title={`Envoyez un message à l'agent « ${builtinAgentLabel(ANALYST_AGENT)} ».`}
       lead={LEAD}
       setup={<BasesAndModel choice={choice} disabled={isBusy} />}
-      scope={started && <p className="break-all">Bases : {choice.names.join(', ')}</p>}
-      canSend={started || choice.canStart}
-      onSend={(text) => analysis.send(text, choice.start)}
+      scope={!initial && started && <p className="break-all">Bases : {choice.names.join(', ')}</p>}
+      canSend={(started || choice.canStart) && refusal?.code !== 'conversation_not_found' && refusal?.code !== 'conversation_deleted'}
+      onSend={(text) => analysis.send(text, initial ? undefined : choice.start)}
       onNew={() => {
+        if (onNewConversation) { onNewConversation(); return }
         analysis.reset()
         choice.reset()
       }}
-      isEmpty={turns.length === 0}
+      isEmpty={turns.length === 0 && !past}
       isBusy={isBusy}
       model={model}
       follow={follow}
     >
       <OpenedAnswerContext value={openedAnswer}>
+        {past}
         {turns.map((turn) => (
           <div key={turn.id} data-turn className="mb-9 scroll-mt-6">
             <RequestTitle text={turn.request} />

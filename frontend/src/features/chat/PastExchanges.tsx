@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef } from 'react'
 import type { HistoryExchange, PastAnswer } from '../../lib/api'
 import { Answer } from '../answer/Answer'
 import { AnswerCopy } from '../answer/AnswerCopy'
@@ -9,7 +9,7 @@ import { useCitationViewer } from './useCitationViewer'
 const HIDDEN = "Cette réponse n'est plus affichée : l'une de ses sources ne vous est plus accessible."
 
 export function PastExchanges({
-  orgId, conversationId, exchanges, hasOlder, olderLoading, olderError, onOlder, canDownload,
+  orgId, conversationId, exchanges, hasOlder, olderLoading, olderError, onOlder, canDownload, embedded = false,
 }: {
   orgId: string
   conversationId: string
@@ -19,23 +19,29 @@ export function PastExchanges({
   olderError: boolean
   onOlder: () => Promise<void>
   canDownload: boolean
+  embedded?: boolean
 }) {
   const scroll = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const firstHeading = useRef<HTMLHeadingElement>(null)
   const before = useRef<{ height: number; top: number } | null>(null)
+  const scroller = useCallback(() => embedded
+    ? scroll.current?.closest<HTMLElement>('[data-conversation-thread]')
+    : scroll.current, [embedded])
   useLayoutEffect(() => {
-    if (olderLoading || before.current === null || scroll.current === null) return
-    scroll.current.scrollTop = before.current.top + scroll.current.scrollHeight - before.current.height
+    const target = scroller()
+    if (olderLoading || before.current === null || target === null || target === undefined) return
+    target.scrollTop = before.current.top + target.scrollHeight - before.current.height
     before.current = null
-    const target = button.current ?? firstHeading.current
-    target?.focus()
-  }, [exchanges, olderLoading])
+    const focusTarget = button.current ?? firstHeading.current
+    focusTarget?.focus()
+  }, [exchanges, olderLoading, scroller])
   const loadOlder = async () => {
-    if (scroll.current) before.current = { height: scroll.current.scrollHeight, top: scroll.current.scrollTop }
+    const target = scroller()
+    if (target) before.current = { height: target.scrollHeight, top: target.scrollTop }
     await onOlder()
   }
-  return <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+  return <div ref={scroll} className={embedded ? "" : "min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"}>
     <div className="mx-auto max-w-180 space-y-6 px-4 py-6 split:px-7">
       {hasOlder && <button ref={button} type="button" disabled={olderLoading}
         onClick={() => void loadOlder()} className="min-h-11 rounded-lg border border-line px-4">
@@ -58,7 +64,7 @@ function PastAnswerView({ orgId, conversationId, answer, canDownload }: {
   if (shown === null) {
     if (answer.status === 'hidden') return <p role="status">{HIDDEN}</p>
     if (answer.status === 'stopped') return <p>{ANSWER_STOPPED}</p>
-    return <p>Aucun r?sultat</p>
+    return <p>Aucun résultat</p>
   }
   if (shown.outcome !== null && shown.outcome !== 'answered') return <p>{OUTCOME_MESSAGES[shown.outcome]}</p>
   const numbers = shown.citations.map((source) => source.n)

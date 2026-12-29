@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import type { KnowledgeBaseSummary, MyInvitation, OrganizationSummary } from './lib/api'
 import { setCsrfToken } from './lib/api'
-import { controlledStream } from './test/analysis'
+import { controlledStream, ev } from './test/analysis'
 import {
   type FetchCall,
   type Handler,
@@ -14,6 +14,7 @@ import {
   jsonResponse,
   mockFetch,
   noContent,
+  sse,
 } from './test/fetch'
 import {
   AGENT_JURIDIQUE,
@@ -570,7 +571,10 @@ describe('App', () => {
   })
 
   it('opens a past conversation from History in Chat', async () => {
-    backend([ACME], {
+    const spy = backend([ACME], {
+      'POST /api/agents/assistant/stream': sse(
+        ev('metadata', { thread_id: 'conv', model: OPUS_MODEL }) + ev('token', { text: 'R\u00e9ponse' }) + ev('done'),
+      ),
       'POST /api/conversations/list': json({
         entries: [{ id: 'conv', title: 'Une discussion', agent: { kind: 'assistant', name: null },
           last_message_at: '2026-12-01T10:00:00Z' }],
@@ -592,6 +596,10 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: 'Ouvrir' }))
     expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByText('Une question pass\u00e9e')).toBeInTheDocument()
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Bonjour{Enter}')
+    expect(callsTo(spy, 'POST /api/agents/assistant/stream').map((call) => call.body)).toEqual([
+      { message: 'Bonjour', thread_id: 'conv' },
+    ])
     await user.click(screen.getByRole('button', { name: 'Nouvelle conversation' }))
     expect(await screen.findByRole('combobox', { name: 'Agent' })).toBeInTheDocument()
   })

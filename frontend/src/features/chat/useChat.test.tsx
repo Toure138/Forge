@@ -397,3 +397,30 @@ describe('MCP confirmation', () => {
     expect(result.current.confirmation).toBeNull()
   })
 })
+
+describe('reopening a conversation (spec 014)', () => {
+  it.each([
+    ['assistant', ASSISTANT], ['rag', RAG], ['configured', CONFIGURED],
+  ] as const)('%s keeps its thread and omits first-message choices', async (_, target) => {
+    const route = ROUTES.get(target) ?? ''
+    const answer = target === ASSISTANT ? token('Done') : FINAL
+    const spy = mockFetch({ [route]: sse(metadata() + answer + DONE) })
+    const { result } = renderHook(() => useChat(ORG, target, { id: THREAD, model: PLAN.model }))
+    expect(result.current.model).toEqual(PLAN.model)
+    await act(() => result.current.send('Encore', {
+      modelId: 'other-model', knowledgeBaseIds: ['other-base'],
+    }))
+    expect(callsTo(spy, route).map((call) => call.body)).toEqual([
+      { message: 'Encore', thread_id: THREAD },
+    ])
+  })
+})
+
+it('reports a conversation deleted in another tab during a resumed send', async () => {
+  const route = ROUTES.get(ASSISTANT) ?? ''
+  mockFetch({ [route]: apiError(404, 'conversation_not_found') })
+  const { result } = renderHook(() => useChat(ORG, ASSISTANT, { id: THREAD, model: PLAN.model }))
+  await act(() => result.current.send('Encore'))
+  expect(result.current.error?.code).toBe('conversation_not_found')
+  expect(result.current.model).toEqual(PLAN.model)
+})

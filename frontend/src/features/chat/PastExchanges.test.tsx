@@ -24,7 +24,7 @@ it('shows exchanges in order, sources and safe answer states', () => {
   expect(screen.getByRole('button', { name: /Sources \(1\)/ })).toBeInTheDocument()
   expect(screen.getByText(/Cette r\u00e9ponse n'est plus affich\u00e9e/).closest('[role="status"]')).not.toBeNull()
   expect(screen.getByText('R\u00e9ponse arr\u00eat\u00e9e.')).toBeInTheDocument()
-  expect(screen.getByText('Aucun r?sultat')).toBeInTheDocument()
+  expect(screen.getByText('Aucun résultat')).toBeInTheDocument()
 })
 
 it('keeps focus when older exchanges are inserted', async () => {

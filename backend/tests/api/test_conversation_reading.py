@@ -268,3 +268,24 @@ def test_analyst_results_and_none(world):
     exchanges = response.json()["exchanges"]
     assert [turn["question"] for turn in exchanges] == ["First", "Second", "Third"]
     assert [turn["answer"]["status"] for turn in exchanges] == ["shown", "none", "none"]
+
+
+def test_configured_resume_id_only_while_agent_is_accessible(kb_world):
+    world = kb_world
+    agent = world.agent(world.alice, [world.contrats], shared_with=[world.carole])
+    thread = seed_rag(
+        world, 1, agent_name="configured", configured_agent_id=agent.id,
+        bases=(world.contrats,),
+    )
+    client = world.client_as(world.carole, world.acme)
+    view = client.get(f"/api/conversations/{thread}").json()
+    assert view["continuation"]["possible"]
+    assert view["configured_agent_id"] == str(agent.id)
+    world.execute(
+        world.acme,
+        "DELETE FROM configured_agent_shares WHERE agent_id = %s AND user_id = %s",
+        agent.id, world.carole.id,
+    )
+    view = client.get(f"/api/conversations/{thread}").json()
+    assert view["continuation"] == {"possible": False, "reason": "agent_unavailable"}
+    assert view["configured_agent_id"] is None
