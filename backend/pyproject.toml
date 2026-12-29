@@ -78,7 +78,7 @@ markers = [
 [tool.mypy]
 python_version = "3.12"
 # Spec 005: the evaluation tool (tests.evaluations) is checked like app/.
-packages = ["app", "tests.evaluations"]
+packages = ["app", "tests.evaluations", "tests.missions"]
 ignore_missing_imports = true
 check_untyped_defs = true
 

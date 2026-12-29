@@ -1,0 +1,2 @@
+# Read byte for byte by their check: no line ending is ever converted.
+documents/* -text

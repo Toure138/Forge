@@ -1,7 +1,7 @@
 ---
 id: "032"
 title: Banc d'essai des missions
-status: draft  # draft → planned → ready → in-progress → review → done
+status: in-progress  # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---
