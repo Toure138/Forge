@@ -1059,6 +1059,6 @@ def test_reopened_citation_rechecks_drive(
 
     view = open_citation(world, world.eve, thread_id, message_id)
 
-    assert view == {"status": expected, "citation": None}
+    assert view == {"status": expected, "citation": None, "preview": None}
     if case == "acces_retire":
         assert checks_of(fake_drive) == [(world.eve.email, contract.id)]

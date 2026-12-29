@@ -60,7 +60,8 @@ def test_open_and_download(said: Answered) -> None:
     """AC-9: the passage as it is now, « attached file » instead of a base; the original."""
     [source] = said.final["citations"]
     assert (source["attachment"], source["knowledge_base_id"]) == (True, None)
-    assert said.open() == {"status": "available", "citation": source | {"text": OFFER}}
+    opened = {"status": "available", "citation": source | {"text": OFFER}, "preview": None}
+    assert said.open() == opened
     original = said.client.get(f"{said.path}/attachments/{source['document_id']}/original")
     assert original.status_code == 200 and OFFER.encode() in original.content
     # Reopened from the history: the same answer, with the same source.
@@ -83,7 +84,7 @@ def test_reference_without_base_stored(said: Answered) -> None:
 
 def test_deleted_file_shows_document_deleted(said: Answered) -> None:
     said.delete_file()
-    assert said.open() == {"status": "document_deleted", "citation": None}
+    assert said.open() == {"status": "document_deleted", "citation": None, "preview": None}
 
 
 def test_deleted_file_hides_answer(said: Answered) -> None:
@@ -143,6 +144,6 @@ def test_forged_reference_to_another_conversation(said: Answered) -> None:
     world.conn.commit()
     path = f"/api/conversations/{other}"
     opened = client.get(f"{path}/messages/{forged}/citations/1")
-    assert opened.json() == {"status": "document_deleted", "citation": None}
+    assert opened.json() == {"status": "document_deleted", "citation": None, "preview": None}
     assert client.get(path).json()["exchanges"][-1]["answer"] == {"status": "hidden"}
     assert SECRET not in opened.text

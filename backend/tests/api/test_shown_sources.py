@@ -279,10 +279,11 @@ def test_opened_source_gives_its_base_until_the_access_is_lost(desk: Desk, place
     world = desk.world
     found = answered(desk, world.eve, place)
     citation = found.sources[0] | {"knowledge_base_name": BASE, "text": CITED}
-    assert found.open().json() == {"status": "available", "citation": citation}
+    opened = {"status": "available", "citation": citation, "preview": None}
+    assert found.open().json() | {"preview": None} == opened
 
     leave(world, world.eve, desk.base)
-    assert found.open().json() == {"status": "access_removed", "citation": None}
+    assert found.open().json() == {"status": "access_removed", "citation": None, "preview": None}
 
     world.add_kb_member(desk.base, world.eve, "reader")
-    assert found.open().json() == {"status": "available", "citation": citation}
+    assert found.open().json() | {"preview": None} == opened

@@ -4,13 +4,18 @@ Never an address, a name nor a text: the interface builds the only address (`GET
 /api/previews/{id}`), and the rights are read again when it asks for the image.
 """
 
-from typing import Literal, Self
+from typing import Final, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 PAGE_MAX_SIDE = 1_600
 THUMBNAIL_MAX_SIDE = 320
+
+PreviewKind = Literal["page", "thumbnail"]
+# The media types whose pages are shown (FR-4); an image also has a thumbnail.
+IMAGES: Final = frozenset({"png", "jpeg", "tiff"})
+ILLUSTRATED: Final = IMAGES | {"pdf"}
 
 
 class PreviewRef(BaseModel):

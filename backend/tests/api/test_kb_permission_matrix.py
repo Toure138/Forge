@@ -215,7 +215,7 @@ NON_MEMBER = "non_member"  # AC-5: « et pour une personne qui n'est pas membre 
 SUBJECTS = (*BASE_ROLES, NON_MEMBER)
 
 KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
-ACCESS_REMOVED = {"status": "access_removed", "citation": None}
+ACCESS_REMOVED = {"status": "access_removed", "citation": None, "preview": None}
 CLAUDE = DEFAULT_MODEL_ID
 QUESTION = "Quel est le délai de préavis ?"
 PASSAGE = "Le préavis est de trois mois."

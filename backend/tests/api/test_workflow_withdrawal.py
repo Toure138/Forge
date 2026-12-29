@@ -195,7 +195,7 @@ def test_sources_after_a_withdrawal_and_a_deletion(kb_world: World) -> None:
     opened: dict[str, Any] = eve.get(f"{path}/sources/1").json()
     assert (opened["status"], opened["citation"]["document_name"]) == ("available", "Acme.pdf")
     leave(world, world.contrats, world.eve)
-    removed = {"status": "access_removed", "citation": None}
+    removed = {"status": "access_removed", "citation": None, "preview": None}
     assert eve.get(f"{path}/sources/1").json() == removed
     add_kb_member(world, world.contrats, world.eve, "reader")
     assert eve.get(f"{path}/sources/1").json() == opened

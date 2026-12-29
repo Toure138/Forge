@@ -811,6 +811,6 @@ def test_admin_citation_of_deleted_base_is_access_removed(kb_world: World) -> No
 
     assert (response.status_code, response.json()) == (
         200,
-        {"status": "access_removed", "citation": None},
+        {"status": "access_removed", "citation": None, "preview": None},
     )
     assert world.audit(world.acme) == before

@@ -36,7 +36,8 @@ from app.schemas.attachments import (
 from app.schemas.documents import MediaType
 from app.schemas.errors import ExistingDocument
 from app.schemas.models import ModelRef
-from app.services import conversations, documents, storage
+from app.schemas.previews import IMAGES, AttachmentPreview
+from app.services import conversations, documents, previews, storage
 from app.services.file_checks import FileCheckError, check_content, name_key
 from app.services.storage import OriginalStore
 
@@ -366,11 +367,14 @@ async def list_attachments(
     )
     if (await db.connection.execute(seen)).one_or_none() is None:
         raise conversations.conversation_not_found()
-    rows = await db.connection.execute(
-        select(d)
-        .where(_of_visible(ctx, conversation_id, now, retention))
-        .order_by(d.c.created_at, d.c.id)
-    )
+    rows = (
+        await db.connection.execute(
+            select(d)
+            .where(_of_visible(ctx, conversation_id, now, retention))
+            .order_by(d.c.created_at, d.c.id)
+        )
+    ).all()
+    images = await _image_previews(db, ctx, [row.id for row in rows if row.media_type in IMAGES])
     return AttachmentList(
         attachments=[
             Attachment(
@@ -383,11 +387,27 @@ async def list_attachments(
                 error_reason=row.error_reason,
                 page_count=row.page_count,
                 created_at=row.created_at,
+                preview=images.get(row.id),
             )
             for row in rows
         ],
         volume=await personal_volume(db, settings),
     )
+
+
+async def _image_previews(
+    db: RequestDb, ctx: OrgContext, attachment_ids: Sequence[UUID]
+) -> dict[UUID, AttachmentPreview]:
+    """The first image of each file, small and large (spec 028, FR-15)."""
+    seen = await previews.viewable(db, ctx, attachment_ids)
+    places = [(attachment_id, 1) for attachment_id in seen]
+    small = await previews.references(db, ctx, "thumbnail", places)
+    large = await previews.references(db, ctx, "page", places)
+    return {
+        place[0]: AttachmentPreview(thumbnail=small[place], page=large[place])
+        for place in places
+        if place in small and place in large
+    }
 
 
 async def download(

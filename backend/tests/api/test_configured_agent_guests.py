@@ -94,7 +94,7 @@ def test_guest_never_gets_drive_even_connected(
         gone = open_first_citation(client, cited_before)
         assert (gone.status_code, gone.json()) == (
             200,
-            {"status": "access_removed", "citation": None},
+            {"status": "access_removed", "citation": None, "preview": None},
         )
     assert fake_drive.requests == [] and world.fake_google.requests == []
 
@@ -125,6 +125,28 @@ OPEN_TO_GUESTS = {
     "list_configured_agent_models",
     "stream_configured_agent",
     "open_citation",
+    # spec 028: the preview of a file that they attached as a Member; of a document of a base, the
+    # route itself refuses them (`test_preview_rights.py`)
+    "get_preview",
+    # their own conversations and the files attached to them (specs 014 and 017), kept once a Guest
+    "list_conversations",
+    "read_conversation",
+    "read_older_exchanges",
+    "rename_conversation",
+    "delete_conversation",
+    "delete_conversations",
+    "list_attachments",
+    "download_attachment",
+    "delete_attachment",
+    # the authorizations of their own Google account (specs 022 and 023): seen and withdrawn. The
+    # first can also be given, and serves nothing: a Guest is refused at each sending (022, FR-15)
+    "get_drive_export_connection",
+    "remove_drive_export_connection",
+    "start_drive_export_authorization",
+    "authorize_drive_export",
+    "get_mail_connection",
+    "remove_mail_connection",
+    "authorize_mail",
 }
 # The door of these is open, then `require_agent` refuses (`test_configured_agent_access.py`).
 REFUSED_BY_THE_AGENT = {
@@ -186,12 +208,13 @@ def test_guest_reader_is_refused_everywhere_else(drive_world: World) -> None:
             let_in[name] = response.status_code
 
     assert let_in == {}
-    # Audited, one by one, except the connection to Drive, which belongs to no organization.
+    # Audited, one by one, except what is about the person's own Google account (their Drive, its
+    # folders, their mailbox), which belongs to no organization.
     denials = [e for e in world.audit(world.acme)[len(before) :] if e["actor_user_id"]]
     assert {(e["action"], e["actor_user_id"]) for e in denials} == {
         ("permission.denied", world.dave.id)
     }
-    assert len(denials) == len(swept) - 2
+    assert len(denials) == len(swept) - 3
     assert rows() == state
 
 
@@ -233,7 +256,8 @@ def test_guest_reader_asks_and_opens_citation(kb_world: World) -> None:
 
     assert carole.delete(f"{members}/{world.dave.id}").status_code == 204
     gone = open_first_citation(dave, events)
-    assert (gone.status_code, gone.json()) == (200, {"status": "access_removed", "citation": None})
+    removed = {"status": "access_removed", "citation": None, "preview": None}
+    assert (gone.status_code, gone.json()) == (200, removed)
     refused = ask(dave, agent, thread_id=events["metadata"]["thread_id"])
     assert (refused.status_code, refused.json()["code"]) == (
         409,

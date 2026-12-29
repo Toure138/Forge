@@ -25,15 +25,14 @@ import pypdfium2
 from PIL import ExifTags, Image
 
 from app.schemas.documents import MediaType
+from app.schemas.previews import ILLUSTRATED, PreviewKind
 
-PreviewKind = Literal["page", "thumbnail"]
 PreviewSkip = Literal["source_too_large", "too_heavy", "unreadable", "document_limit", "time_limit"]
 KINDS: Final = frozenset(get_args(PreviewKind))
 SKIPS: Final = frozenset(get_args(PreviewSkip))
 
 # The images are opened by the reader of their own type only.
 _FORMATS: Final[Mapping[str, str]] = {"png": "PNG", "jpeg": "JPEG", "tiff": "TIFF"}
-ILLUSTRATED: Final = frozenset({"pdf", *_FORMATS})
 _QUALITIES: Final = (80, 60)
 _JPEG_START: Final = b"\xff\xd8\xff"
 _JPEG_END: Final = b"\xff\xd9"

@@ -31,7 +31,7 @@ from app.core.config import Settings, get_settings
 from app.db import tables
 from app.db.context import worker_transaction
 from app.db.engine import create_engine
-from app.ingestion.previews import ILLUSTRATED
+from app.schemas.previews import ILLUSTRATED
 
 ENQUEUE_DEFAULT: Final = 100
 ENQUEUE_MAX: Final = 10_000

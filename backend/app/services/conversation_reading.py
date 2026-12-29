@@ -29,7 +29,7 @@ from app.schemas.conversations import (
 )
 from app.schemas.models import ModelRef
 from app.schemas.search import CitedSource
-from app.services import configured_agents, conversations, knowledge_bases
+from app.services import configured_agents, conversations, galleries, knowledge_bases
 from app.services.answer_access import AnswerReferences, CitationRef, SourceKey, check_answers
 from app.services.answer_blocks import blocks_of
 from app.services.drive_access import CheckBounds, CheckBudget, FileAccess
@@ -291,15 +291,23 @@ async def checked_history(
     )
 
 
+def _answered_pages(turn: StoredExchange) -> list[galleries.CitedPage]:
+    if turn.answer is None or turn.references is None or turn.answer.outcome != "answered":
+        return []
+    return galleries.stored_pages(turn.answer.citations)
+
+
 async def _checked_page(
     db: RequestDb, ctx: OrgContext, stored: list[StoredExchange], access: FileAccess
 ) -> ExchangePage:
     subset = stored[:PAGE_SIZE]
+    # Before the live checks of Drive, which release the connection.
+    images = await galleries.of_answers(db, ctx, [_answered_pages(turn) for turn in subset])
     sources = await check_answers(
         db, ctx, [turn.references or AnswerReferences() for turn in subset], access
     )
     result: list[Exchange] = []
-    for turn, citations in zip(subset, sources, strict=True):
+    for turn, citations, gallery in zip(subset, sources, images, strict=True):
         if turn.answer is None:
             answer: ShownPastAnswer | UnavailablePastAnswer = UnavailablePastAnswer(status="none")
         elif turn.references is None or citations is None:
@@ -314,7 +322,10 @@ async def _checked_page(
                     CitedSource.model_validate(citation.model_dump(exclude={"text"}))
                     for citation in citations
                 ],
-                blocks=[*blocks_of(turn.answer.content, citations, turn.answer.outcome, False)],
+                blocks=[
+                    *blocks_of(turn.answer.content, citations, turn.answer.outcome, False),
+                    *gallery,
+                ],
             )
         result.append(Exchange(position=turn.position, question=turn.question, answer=answer))
     return ExchangePage(exchanges=list(reversed(result)), has_older=len(stored) > PAGE_SIZE)

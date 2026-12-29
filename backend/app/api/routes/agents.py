@@ -212,6 +212,7 @@ from app.services import (
     conversation_reading,
     conversations,
     drive_access,
+    galleries,
     knowledge_bases,
     model_gateway,
     search,
@@ -2066,10 +2067,10 @@ def _rag_input(rag: RagRun) -> dict[str, Any]:
 
 async def _append_exchange(
     ctx: OrgContext, request: Request, clock: Clock, run: PreparedRun, rag: RagRun, state: Any
-) -> tuple[UUID, list[CitedSource]]:
+) -> tuple[UUID, list[CitedSource], list[AnswerBlock | GalleryBlock]]:
     """The exchange of a finished RAG run, appended to the conversation's memory in a short
-    transaction (references of the citations only, never a passage text); the answer's id, and its
-    sources as they are sent to this person."""
+    transaction (references of the citations only, never a passage text); the answer's id, its
+    sources as they are sent to this person, and its blocks."""
     engine: AsyncEngine = request.app.state.engine
     async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
         message_id = await conversations.append_exchange(
@@ -2083,13 +2084,13 @@ async def _append_exchange(
             now=clock.now(),
             answer_id=rag.answer_id,
         )
-        return message_id, await shown_sources.shown(tx, state["citations"])
-
-
-def _blocks(state: dict[str, Any]) -> list[AnswerBlock | GalleryBlock]:
-    """The charts of a verified answer (spec 027), from the passages it cites: never kept."""
+        sources = await shown_sources.shown(tx, state["citations"])
+        gallery = await galleries.of_answer(tx, ctx, state["citations"], state["outcome"])
+    # The charts of a verified answer (spec 027), from the passages it cites, then its images (spec
+    # 028): never kept.
     truncated = state.get("truncated", False)
-    return [*blocks_of(state["answer"], state["citations"], state["outcome"], truncated)]
+    charts = blocks_of(state["answer"], state["citations"], state["outcome"], truncated)
+    return message_id, sources, [*charts, *gallery]
 
 
 async def _invoke_rag(
@@ -2109,7 +2110,7 @@ async def _invoke_rag(
             graph = _registry(request).get(agent.name, run.entry, run.account)
             context = _rag_context(request, ctx, rag, run.entry, run.thread_id)
             state = await graph.ainvoke(_rag_input(rag), config=run.config, context=context)
-        message_id, sources = await _append_exchange(ctx, request, clock, run, rag, state)
+        message_id, sources, blocks = await _append_exchange(ctx, request, clock, run, rag, state)
     except Exception as exc:
         raise await _fail_invoke(exc, ctx, request, clock, agent, run, _rag_scope(rag)) from None
     usage = _rag_usage(rag, state)
@@ -2126,7 +2127,7 @@ async def _invoke_rag(
             drive_notice=None if rag.drive is None else rag.drive.notice,
             searched_question=state["query"],
             truncated=state.get("truncated", False),
-            blocks=_blocks(state),
+            blocks=blocks,
         ),
     )
 
@@ -2717,7 +2718,7 @@ async def _rag_events(
                             yield sse("step", chunk["data"])
                     elif text := _generation_text(*chunk):
                         yield sse("token", {"text": text})
-        message_id, sources = await _append_exchange(ctx, request, clock, run, rag, state)
+        message_id, sources, blocks = await _append_exchange(ctx, request, clock, run, rag, state)
         end.rag, end.result = _rag_usage(rag, state), "completed"
         final = RagFinal(
             text=state["answer"],
@@ -2726,7 +2727,7 @@ async def _rag_events(
             message_id=message_id,
             searched_question=state["query"],
             truncated=state.get("truncated", False),
-            blocks=_blocks(state),
+            blocks=blocks,
         )
         yield sse("final", final.model_dump(mode="json"))
     except Exception as exc:

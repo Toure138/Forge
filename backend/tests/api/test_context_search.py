@@ -144,6 +144,7 @@ def test_distinctive_titles_of_unreadable_documents_never_show(
     assert open_citation(world, world.eve, thread_id, message_id) == {
         "status": "access_removed",
         "citation": None,
+        "preview": None,
     }
 
 

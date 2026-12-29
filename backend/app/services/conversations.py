@@ -63,8 +63,9 @@ from app.schemas.conversations import (
     ConversationQuery,
     HistoryCursor,
 )
+from app.schemas.previews import SourcePreview
 from app.schemas.search import Citation, CitationView, PassageAddress
-from app.services import configured_agents, knowledge_bases, shown_sources, storage
+from app.services import configured_agents, knowledge_bases, previews, shown_sources, storage
 from app.services.conversation_titles import make_title, title_key
 from app.services.storage import OriginalStore
 
@@ -614,11 +615,17 @@ async def _attachment_passage_now(
 
 
 def _opened(
-    n: int, reference: dict[str, Any], passage: Any, base: UUID | None, base_name: str | None
+    n: int,
+    reference: dict[str, Any],
+    passage: Any,
+    base: UUID | None,
+    base_name: str | None,
+    preview: SourcePreview | None,
 ) -> CitationView:
     path = getattr(passage, "path", None)
     return CitationView(
         status="available",
+        preview=preview,
         citation=Citation(
             n=n,
             chunk_id=UUID(reference["chunk_id"]),
@@ -655,14 +662,18 @@ async def open_citation(
     """Citation `n` of the answer `message_id` of the current user's conversation, checked again
     now (module docstring: access first, then the passage). Of a Drive document (spec 006,
     FR-48), the person must also be allowed to read its file now (`drive_check`, without it: no):
-    `db` is then released before Google may be asked, and the refusal is « access removed »."""
+    `db` is then released before Google may be asked, and the refusal is « access removed ». The
+    page of the passage comes with it when the person may see it (spec 028; never of Drive)."""
     await _require_own(db, ctx, conversation_id, now, retention_days)
     reference = await _stored_reference(db, conversation_id, message_id, n)
     if reference["knowledge_base_id"] is None:
         attached = await _attachment_passage_now(db, conversation_id, reference)
         if attached is None:
             return CitationView(status="document_deleted", citation=None)
-        return _opened(n, reference, attached, None, None)
+        page = await previews.of_source(
+            db, ctx, UUID(reference["document_id"]), attached.page_start
+        )
+        return _opened(n, reference, attached, None, None, page)
     knowledge_base_id = UUID(reference["knowledge_base_id"])
     if not await knowledge_bases.readable_now(db, ctx, [knowledge_base_id]):
         await knowledge_bases.refuse_known_non_member(db, ctx, knowledge_base_id, now=now)
@@ -678,7 +689,9 @@ async def open_citation(
         )
         if not allowed:
             return CitationView(status="access_removed", citation=None)
-    return _opened(n, reference, passage, knowledge_base_id, base_name)
+        return _opened(n, reference, passage, knowledge_base_id, base_name, None)
+    page = await previews.of_source(db, ctx, UUID(reference["document_id"]), passage.page_start)
+    return _opened(n, reference, passage, knowledge_base_id, base_name, page)
 
 
 def checkpoint_key(organization_id: UUID, user_id: UUID, conversation_id: UUID) -> str:

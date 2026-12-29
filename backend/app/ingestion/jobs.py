@@ -65,9 +65,10 @@ from app.db.context import worker_transaction
 from app.ingestion.chunker import ChunkDraft
 from app.ingestion.drive_mirror import read_media_type
 from app.ingestion.drive_schedule import retry_delay
-from app.ingestion.previews import ILLUSTRATED, Preview
+from app.ingestion.previews import Preview
 from app.schemas.documents import DocumentErrorReason, MediaType
 from app.schemas.drive import DriveSkipReason
+from app.schemas.previews import ILLUSTRATED
 from app.services import audit, storage
 from app.services.storage import OriginalStore
 

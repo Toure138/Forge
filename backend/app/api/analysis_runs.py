@@ -70,7 +70,7 @@ from app.schemas.analyses import (
     DocumentReadingResult,
 )
 from app.schemas.spending import SpendingLimit
-from app.services import analyses, conversations, model_gateway, shown_sources
+from app.services import analyses, conversations, galleries, model_gateway, shown_sources
 from app.services.analyses import Analysis
 from app.services.answer_blocks import blocks_of
 from app.services.document_access import DocumentAccess
@@ -510,6 +510,8 @@ class _Analysis(_Stream):
             raise AnalysisStopped
         citations = (answer.citations_kept, answer.citations_removed)
         await self._journal(db, None, citations=citations)
+        charts = blocks_of(answer.answer, answer.citations, answer.outcome, result.truncated)
+        gallery = await galleries.of_answer(db, self.run.ctx, answer.citations, answer.outcome)
         final = AnalysisFinal(
             text=answer.answer,
             outcome=answer.outcome,
@@ -524,7 +526,7 @@ class _Analysis(_Stream):
             limits=result.limits,
             incomplete=result.incomplete,
             truncated=result.truncated,
-            blocks=[*blocks_of(answer.answer, answer.citations, answer.outcome, result.truncated)],
+            blocks=[*charts, *gallery],
         )
         return sse("final", final.model_dump(mode="json"))
 

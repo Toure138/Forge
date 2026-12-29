@@ -244,7 +244,8 @@ def test_deleted_document_citation_and_memory(kb_world: World) -> None:
     before = open_citation(carole, thread_id, message_id, 1)
 
     assert before.status_code == 200, before.text
-    assert before.json() == {"status": "available", "citation": citations[0] | {"text": d_text}}
+    opened = before.json()
+    assert (opened["status"], opened["citation"]) == ("available", citations[0] | {"text": d_text})
     assert d_text == stored["text"]
     assert citations[0]["document_name"] == SECRET_NAME
     assert citations[0]["address"]["heading_path"] == [HEADING]
@@ -255,10 +256,11 @@ def test_deleted_document_citation_and_memory(kb_world: World) -> None:
     other = open_citation(carole, thread_id, message_id, 2)
 
     assert after.status_code == 200, after.text
-    assert after.json() == {"status": "document_deleted", "citation": None}
+    assert after.json() == {"status": "document_deleted", "citation": None, "preview": None}
     for secret in ("Quetzalcoatl", SECRET_NAME, HEADING):
         assert secret not in after.text
-    assert other.json() == {"status": "available", "citation": citations[1] | {"text": e_text}}
+    opened = other.json()
+    assert (opened["status"], opened["citation"]) == ("available", citations[1] | {"text": e_text})
     rows = messages_of(world, world.carole, thread_id)
     assert rows[1]["content"] == "Trois mois [1], deux mois [2]."
     assert "Quetzalcoatl" not in "\n".join(row["raw"] for row in rows)
@@ -302,7 +304,7 @@ def test_old_citation_after_access_lost(kb_world: World) -> None:
     lost = open_citation(eve, thread_id, message_id, 1)
 
     assert lost.status_code == 200, lost.text
-    assert lost.json() == {"status": "access_removed", "citation": None}
+    assert lost.json() == {"status": "access_removed", "citation": None, "preview": None}
     assert world.audit(world.acme) == before
     for secret in ("Quetzalcoatl", SECRET_NAME, "page"):
         assert secret not in lost.text
@@ -314,6 +316,7 @@ def test_old_citation_after_access_lost(kb_world: World) -> None:
     assert open_citation(eve, thread_id, message_id, 1).json() == {
         "status": "access_removed",
         "citation": None,
+        "preview": None,
     }
 
 

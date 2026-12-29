@@ -25,6 +25,7 @@ from app.api.routes import (
     knowledge_bases,
     members,
     organizations,
+    previews,
     search,
     spending,
     tool_servers,
@@ -220,6 +221,7 @@ def create_app(
     app.include_router(workflow_proposals.router, prefix="/api")
     app.include_router(conversations.router, prefix="/api")
     app.include_router(attachments.router, prefix="/api")
+    app.include_router(previews.router, prefix="/api")
     # `/knowledge-bases/search` before `/knowledge-bases/{kb_id}` (plan « Contrat API », RP20).
     app.include_router(search.router, prefix="/api")
     app.include_router(drive_mounts.router, prefix="/api")

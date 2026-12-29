@@ -86,29 +86,29 @@
 
 ## Phase 4 — Servir et montrer
 
-- [ ] **T012** `backend` — La route qui sert une image.
+- [x] **T012** `backend` — La route qui sert une image.
   - **Contenu** — Plan P8 : `app/services/previews.py` (`viewable`, `serve`), `app/api/routes/previews.py`, en-têtes fermés, aucune entrée d'audit.
   - **Tests** — (S) `tests/api/test_preview_serving.py` : `::test_headers` (Carole : `image/jpeg`, `nosniff`, CSP `default-src 'none'; frame-ancestors 'none'; sandbox`, `Cache-Control: no-store, private`, CORP `same-origin`, `Referrer-Policy`, `inline; filename="apercu.jpg"` quel que soit le nom du document) ; `::test_no_copy_and_read_again` (deux demandes de la même image, droit retiré entre les deux : la seconde refusée) ; inventaires de routes.
   - **Fichiers** — `app/services/previews.py`, `app/api/routes/previews.py`, `app/main.py`.
   - **Garde** — réponse sans `nosniff` ni CSP.
   - **FR-21, FR-22, FR-23, FR-25. AC-2, AC-16.**
-- [ ] **T013** `backend` — Les droits de chaque image.
+- [x] **T013** `backend` — Les droits de chaque image.
   - **Tests** — (S) `tests/api/test_preview_rights.py` : `::test_who_sees_what` (Carole, Dave, Alice, Gina × aperçu et vignette de « plan-étage.png », de « croquis.jpg » joint par Carole, identifiant inconnu : seule Carole reçoit ; Dave : 403 du téléchargement de l'original, identique que l'aperçu existe ou non ; Alice : 403 `not_a_knowledge_base_member` journalisé pour la base, 404 pour le fichier joint ; Gina : 404 identique à l'identifiant inconnu ; Membre d'Acme non membre de la base : 404 ; aucun contrôle ne teste un nom de rôle) ; `::test_rights_read_again` (accès retiré, document supprimé : refus ; accès rendu : image ; Carole passée Invitée : ses fichiers joints oui, « Chantiers » non ; conversation devenue invisible : 404).
   - **Fichiers** — `app/services/previews.py` (correctifs).
   - **Garde** — route sans `knowledge_bases.authorize`.
   - **FR-18, FR-19, FR-20. AC-12, AC-13.**
-- [ ] **T014** `backend` — « Voir la page » dans la vue d'une source.
+- [x] **T014** `backend` — « Voir la page » dans la vue d'une source.
   - **Contenu** — Plan P9 : `CitationView.preview` dans `open_citation` et dans le chemin des fichiers joints de la 017 ; rien pour une source de workflow.
   - **Tests** — (S) `tests/api/test_source_preview.py` : `::test_view_the_page` (photo et page 7 : aperçu disponible ; DOCX : `null` ; page sans aperçu : `unavailable` ; dans une réponse de `rag`, de « Suivi chantier », de l'Analyste et dans une conversation relue ; Dave : `null`) ; `::test_drive_has_none` (« Relevé.pdf » et une image Drive : `null` pour Carole qui peut l'ouvrir et pour une personne qui ne le peut pas, vues identiques au lien près ; faux Google : aucune requête d'image).
   - **Fichiers** — `app/services/conversations.py`, `app/services/previews.py`.
   - **FR-11, FR-12, FR-18, FR-20. AC-7, AC-14.**
-- [ ] **T015** `backend` — La galerie.
+- [x] **T015** `backend` — La galerie.
   - **Contenu** — Plan P10 : `app/services/galleries.py` ; branchée dans `_append_exchange` (flux et `invoke` de `rag` et des agents configurés), dans l'Analyste et dans la relecture de la 014.
   - **Tests** — (S) `tests/api/test_gallery.py` : réponse qui cite deux fois la photo, une fois le plan et une page du PDF : deux vignettes dans l'ordre de leur première source, avec leurs numéros, sans page de PDF ; 10 images citées : 8 et `more = 2` ; réponse « non trouvé », sans image citée, arrêtée, en erreur : aucune galerie ; aucune adresse, aucun nom, aucun texte dans le bloc ; rien en base ; relecture : refaite avec les droits du moment (Carole retirée de la base : plus de galerie) ; Dave : aucune galerie.
   - **Fichiers** — `app/services/galleries.py`, `app/api/routes/agents.py`, `app/api/analysis_runs.py`, `app/services/conversation_reading.py`.
   - **Garde** — galerie sans `previews.viewable`.
   - **FR-13, FR-14, FR-20. AC-8.**
-- [ ] **T016** `backend` [P] — La vignette d'un fichier joint.
+- [x] **T016** `backend` [P] — La vignette d'un fichier joint.
   - **Tests** — `tests/api/test_attachment_previews.py::test_thumbnail_of_image_only` (« croquis.jpg » prêt : `preview` avec vignette et page ; PDF joint prêt : `null` ; image en attente : `null`).
   - **Fichiers** — `app/services/attachments.py`.
   - **FR-15. AC-9.**
@@ -184,3 +184,5 @@
 - **2026-12-29, phase 1 (T001 à T004)**. Garde de T001 vue rouge : politique rendue à l'organisation seule → `test_read_like_its_document` échoue ; migration restaurée, même empreinte sha256 (`66c6c695…`). `uv add "pillow>=13.0.0"` : « Resolved 210 packages, Checked 170 packages », rien téléchargé, deux lignes de `uv.lock`. Contrat : `AnswerBlocks` (graphiques puis une galerie) pour `rag`, l'Analyste et l'historique ; `AnswerCharts` (graphiques seuls) pour les workflows, qui ne peuvent donc pas porter de galerie (FR-16). `schemas/errors.py` inchangé : le code est une chaîne libre, posée par le service (T012).
 - **2026-12-29, phase 2 (T005 à T009)**. Gardes vues rouges, fichiers restaurés à l'identique : T005, image enregistrée sans reconstruire ses pixels → le **commentaire** du JPEG passe (l'EXIF annoncé par le plan est déjà écarté par Pillow, le commentaire non) ; T006, `collect` sans contrôle du début du fichier → deux tests rouges. T007 : la lecture et la fabrication partagent `Worker._in_reader` (délai, enfant tué, connexions comptées) ; `write_result` rend `storage_full` ou `personal_volume_full` quand le document est écrit sans ses aperçus. `_set_error` retire les aperçus, donc aussi quand les tentatives sont épuisées. T009 : aucun correctif ; la demande par l'ancien identifiant (404) est prouvée en T013, avec la route. Un document supprimé reste nommé par son identifiant dans le journal d'audit (004), comme avant : ses aperçus, non.
 - **2026-12-29, phase 3 (T010, T011)**. Le rattrapage reprend la forme de `context_refresh` (011). Un travail devenu sans objet est retiré avec l'événement existant `unchanged` ; des tentatives épuisées comptent comme « faites » : la commande ne les reprend plus.
+- **2026-12-29, phase 4 (T012 à T016)**. Gardes vues rouges puis restaurées, mêmes empreintes : réponse sans `nosniff` (T012), route sans `knowledge_bases.authorize` (T013 : Alice et Carole retirée reçoivent l'image), galerie sans `previews.viewable` (T015 : Dave reçoit une galerie). Le service est en deux modules, `previews.py` (qui peut voir quoi) et `preview_serving.py` (la route), pour ne pas importer `conversations` en boucle ; `ILLUSTRATED` et `PreviewKind` sont dans `schemas/previews.py` : l'API ne charge aucun décodeur d'images. La galerie d'une conversation relue est calculée avant les contrôles Drive, qui rendent la connexion. Un fichier joint suit sa conversation (014) : devenu Invité, son auteur garde ceux d'un agent configuré, pas ceux de « Mes documents », comme la conversation elle-même.
+- **Trouvé en route** : `test_guest_reader_is_refused_everywhere_else` était rouge depuis les specs 014, 017, 022 et 023, dont les routes manquaient à l'inventaire `OPEN_TO_GUESTS`. Les 17 routes relues une à une : la personne y agit sur ses propres conversations ou son propre compte Google ; inventaire complété, avec ses raisons. Aucun changement de droit.

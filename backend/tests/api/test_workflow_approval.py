@@ -137,6 +137,7 @@ def test_waiting_run_is_shown_with_what_is_set_aside(kb_world: World) -> None:
     assert source.json() == {
         "status": "available",
         "citation": text["approval"]["citations"][0] | {"text": "contrat Acme : préavis"},
+        "preview": None,  # none in a workflow (spec 028, FR-16)
     }
     assert eve.get(f"{RUNS}/{text['run_id']}/sources/2").status_code == 404
 
@@ -209,7 +210,7 @@ def test_doubt_hides_the_text_and_stops_nothing(drive_world: World, fake_drive: 
 
     leave(world, world.contrats, world.eve)
     hidden()
-    removed = {"status": "access_removed", "citation": None}
+    removed = {"status": "access_removed", "citation": None, "preview": None}
     assert eve.get(f"{RUNS}/{text['run_id']}/sources/1").json() == removed
     assert seen(eve, listed["run_id"])["approval"]["documents"] == []
     add_kb_member(world, world.contrats, world.eve, "reader")

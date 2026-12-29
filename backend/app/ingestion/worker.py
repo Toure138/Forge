@@ -120,6 +120,7 @@ from app.ingestion.reader_process import (
     stack_frames,
 )
 from app.schemas.documents import DocumentErrorReason, MediaType
+from app.schemas.previews import ILLUSTRATED
 from app.services import storage
 from app.services.storage import OriginalStore
 
@@ -763,7 +764,7 @@ class Worker:
             await self._fail(job, media_type, "no_text", source)
             return
         made = None
-        if content is None and media_type in previews.ILLUSTRATED:
+        if content is None and media_type in ILLUSTRATED:
             made = await self._make_previews(job, lease, media_type, path, parsed.page_count)
         embedded, omitted = await self._embed(lease, drafts, document_name)
         outcome = await jobs.write_result(
