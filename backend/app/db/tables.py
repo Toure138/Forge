@@ -167,7 +167,8 @@ MISSION_STATUS_VALUES = (
     "interrupted",
     "failed",
 )
-MISSION_TASK_STATE_VALUES = ("waiting", "running", "done", "failed", "skipped")
+MISSION_TASK_STATE_VALUES = ("waiting", "running", "done", "failed", "skipped", "avoided")
+MISSION_ENDING_VALUES = ("complete", "incomplete", "failed")
 MISSION_LIMIT_VALUES = ("documents", "volume", "duration", "cost")
 MISSION_LABEL_VALUES = ("public", "private_standard", "private_confidential")
 
@@ -1444,6 +1445,10 @@ missions = Table(
     Column("task_states", ARRAY(Text), nullable=False),
     Column("readings", JSONB, nullable=False),  # of the documents, by identifier
     Column("limits", ARRAY(Text), nullable=False),
+    # How the result was judged (spec 034): positions and closed words, never a text.
+    Column("ending", Text),
+    Column("findings", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    Column("revisions", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
     Column("label", Text),  # of the result
     _ts("created_at"),
     _ts("expires_at"),
@@ -1461,7 +1466,7 @@ missions = Table(
     CheckConstraint(_in("status", MISSION_STATUS_VALUES), name="status"),
     CheckConstraint("(lease_expires_at IS NOT NULL) = (status = 'running')", name="lease"),
     CheckConstraint(
-        "cardinality(task_states) <= 8 AND task_states <@ "
+        "cardinality(task_states) <= 16 AND task_states <@ "
         f"ARRAY[{', '.join(repr(v) for v in MISSION_TASK_STATE_VALUES)}]::text[]",
         name="task_states",
     ),
@@ -1469,6 +1474,14 @@ missions = Table(
     CheckConstraint(
         f"limits <@ ARRAY[{', '.join(repr(v) for v in MISSION_LIMIT_VALUES)}]::text[]",
         name="limits",
+    ),
+    CheckConstraint(f"ending IS NULL OR {_in('ending', MISSION_ENDING_VALUES)}", name="ending"),
+    CheckConstraint(
+        "jsonb_typeof(findings) = 'array' AND jsonb_array_length(findings) <= 20", name="findings"
+    ),
+    CheckConstraint(
+        "jsonb_typeof(revisions) = 'array' AND jsonb_array_length(revisions) <= 2",
+        name="revisions",
     ),
     CheckConstraint(f"label IS NULL OR {_in('label', MISSION_LABEL_VALUES)}", name="label"),
     Index(

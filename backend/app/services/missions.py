@@ -1,4 +1,5 @@
-"""The Missions: the plan, its approval, its tasks and its end (spec 033, plan P3 and P5; ADR-0026).
+"""The Missions: the plan, its approval, its tasks and its end (spec 033, plan P3 and P5; spec 034,
+plan P11; ADR-0026).
 
 A Mission belongs to one person, in one organization, in one conversation. Every query names both
 explicitly, with RLS underneath: that of anyone else, administrators included, is
@@ -8,7 +9,8 @@ has a row: a question asked, a plan, or neither.
 
 Every change that starts, ends or answers a Mission first takes the lock of its person
 (`person_runs.lock`), then that of the conversation, as for the analyses. What is kept is what the
-person wrote and the plan, made from it: never a passage, a note or the text of a task.
+person wrote and the plan, made from it: never a passage, a note or the text of a task. Of a
+revision, only positions and closed words: a model wrote its tasks after reading documents.
 """
 
 import hashlib
@@ -19,6 +21,7 @@ from datetime import datetime
 from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
+from pydantic import BaseModel
 from sqlalchemy import and_, insert, select, update
 
 from app.agents.blocks.limits import Limits
@@ -35,10 +38,13 @@ from app.db.context import RequestDb
 from app.schemas.agents import RagOutcome
 from app.schemas.missions import (
     MAX_FULL_REQUEST,
+    Finding,
     MissionBase,
+    MissionEnding,
     MissionLimit,
     MissionOffer,
     MissionPlan,
+    MissionRevision,
     MissionStatus,
     MissionTaskView,
     MissionView,
@@ -76,7 +82,10 @@ class Mission:
     full_request: str
     asked: bool
     plan: MissionPlan
-    task_states: tuple[TaskState, ...]
+    task_states: tuple[TaskState, ...]  # those of the plan, then of its revisions
+    ending: MissionEnding | None
+    findings: tuple[Finding, ...]
+    revisions: tuple[MissionRevision, ...]
     created_at: datetime
     expires_at: datetime
     message_id: UUID | None
@@ -149,6 +158,9 @@ def from_row(row: Any) -> Mission:
         asked=row.asked,
         plan=MissionPlan.model_validate(row.plan),
         task_states=tuple(row.task_states),
+        ending=row.ending,
+        findings=tuple(map(Finding.model_validate, row.findings)),
+        revisions=tuple(map(MissionRevision.model_validate, row.revisions)),
         created_at=row.created_at,
         expires_at=row.expires_at,
         message_id=row.message_id,
@@ -333,9 +345,18 @@ async def keep_running(db: RequestDb, mission_id: UUID, *, now: datetime) -> boo
     return await _change(db, mission_id, "running", lease_expires_at=now + person_runs.LEASE)
 
 
-async def record_states(db: RequestDb, mission_id: UUID, states: Sequence[TaskState]) -> None:
-    """Where the tasks are; nothing once the Mission is over."""
-    await _change(db, mission_id, "running", task_states=list(states))
+async def record_states(
+    db: RequestDb,
+    mission_id: UUID,
+    states: Sequence[TaskState],
+    revisions: Sequence[MissionRevision] = (),
+) -> None:
+    """Where the tasks are, those of `revisions` included; nothing once the Mission is over."""
+    await _change(db, mission_id, "running", task_states=list(states), revisions=_dumped(revisions))
+
+
+def _dumped(models: Sequence[BaseModel]) -> list[Any]:
+    return [model.model_dump(mode="json") for model in models]
 
 
 async def stop(db: RequestDb, mission_id: UUID) -> None:
@@ -382,6 +403,9 @@ async def finish(
     states: Sequence[TaskState],
     readings: Sequence[DocumentRead],
     limits: Sequence[MissionLimit],
+    ending: MissionEnding,
+    findings: Sequence[Finding],
+    revisions: Sequence[MissionRevision],
     label: Label,
     now: datetime,
 ) -> UUID | None:
@@ -419,6 +443,9 @@ async def finish(
             for one in readings
         ],
         limits=list(limits),
+        ending=ending,
+        findings=_dumped(findings),
+        revisions=_dumped(revisions),
         label=label,
         message_id=message_id,
     )
@@ -441,7 +468,12 @@ def limits_of(mission: Mission, entry: ModelEntry, settings: Settings) -> Limits
     return replace(
         limits,
         documents=documents_at_most(tasks, limits),
-        cost_micros=maximum_micros(entry, tasks, limits),
+        cost_micros=maximum_micros(
+            entry,
+            tasks,
+            limits,
+            verifying=settings.missions_verify and bool(mission.plan.expected_items),
+        ),
     )
 
 
@@ -512,9 +544,14 @@ def view(
                 recent_days=task.recent_days,
                 state=state,
             )
-            for task, state in zip(plan.tasks, states, strict=True)
+            for task, state in zip(plan.tasks, states, strict=False)
         ],
         not_possible=list(plan.not_possible),
+        expected_items=list(plan.expected_items),
+        revisions=list(mission.revisions),
+        added=states[len(plan.tasks) :],
+        ending=mission.ending,
+        findings=list(mission.findings),
         offer=offer,
         expires_at=mission.expires_at,
     )

@@ -1,28 +1,32 @@
-"""The graph of a Mission (spec 033, plan P2 and P4; ADR-0026).
+"""The graph of a Mission (spec 033, plan P2 and P4; spec 034, plan P1 and P6 to P9; ADR-0026).
 
     START -- `Preparing` --> plan --> END : an outcome, checked
-          -- `Executing` --> task --> END : a verified result
-                             task -- another task --> task
+          -- `Executing` --> execute --> verify --> END : a verified result
+                                ^          | something expected is missing, twice at most
+                                +- revise -+ refused: verify ends it
 
 - `plan`: the model proposes, `plan.checked` judges. An answer that cannot be used and a plan that
   breaks a rule are the same thing: asked once more, with our words for what was wrong, never with
   the refused plan; then `PlanRejected`;
-- `task`: the next task of the approved plan, in its order. Before each: the run is still at work
-  and its model permitted (`Meter.check`), the person has the permission of the capability.
+- `execute`: the tasks of the approved plan, several at a time (`running`);
+- `verify`: rules hold the result to what was expected (`checks`), without any model. One may then
+  add doubts, never remove one;
+- `revise`: the model adds a few tasks, that `revision.revised` holds to what was approved. What
+  succeeded is never done again. Refused, it is not asked again.
 
-The model runs nothing and chooses nothing here: the plan, the bases, the request and the limits
-are in the context. A result carries the strictest label of all that made it; a capability that
-sends data out never receives a private text (`_may_send`). A task that fails has already been
-tried twice by the parts. It is then « failed », and those that wait for it « skipped », except the
-last one, which writes with what exists. If the last one fails, the last text finished before it is
-shown, verified again. A right on every base, the model or the run itself lost end the Mission.
+The model runs nothing and chooses nothing alone: the plan, the bases, the request and the limits
+are in the context. A result carries the strictest label of all that made it, a revised plan that of
+the text the model read to write it. Of several results, the one with the fewest findings is
+shown; if none was finished, the last text before it, verified again. A right on every base, the
+model or the run itself lost end the Mission.
 
-Each change writes `{"event": "step", "data": MissionProgress}` to the `custom` stream. The state
-holds texts of documents, which no memory may keep (FR-25): the graph takes no checkpointer, and
-only its output leaves the run.
+Each change writes `{"event": "step", "data": MissionProgress}` to the `custom` stream, and a
+revision `{"event": "revision", "data": MissionRevision}`. The state holds texts of documents, which
+no memory may keep (FR-25): the graph takes no checkpointer, and only its output leaves the run.
 """
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Any, Final, Literal, TypedDict
 from uuid import UUID
 
@@ -33,26 +37,42 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 
 from app.agents.blocks.ask_model import ask
-from app.agents.blocks.limits import AnalysisStopped, CallFailed, LimitReached, ModelNotPermitted
-from app.agents.blocks.write import AccessLost, show_again
-from app.agents.capabilities.labels import Label, may_leave, strictest
-from app.agents.capabilities.registry import CAPABILITIES, Declaration, Registry
+from app.agents.blocks.limits import CallFailed, LimitReached
+from app.agents.blocks.write import AccessLost, read_again, show_again
+from app.agents.capabilities.labels import Label, strictest
+from app.agents.capabilities.registry import CAPABILITIES, Registry
+from app.agents.mission.checks import check, ending_of
 from app.agents.mission.context import (
     DocumentRead,
     Done,
     Executing,
-    Handed,
     PlanRejected,
     Preparing,
 )
-from app.agents.mission.cost import writing_reserve
+from app.agents.mission.cost import opinion_micros, tasks_micros
 from app.agents.mission.plan import Prepared, PrepareMission, Problems, checked
-from app.agents.mission.prompts import prepare_messages
-from app.agents.mission.tasks import RUNNERS, Runner, Work
-from app.agents.rag.citations import VerifiedAnswer
+from app.agents.mission.prompts import opinion_messages, prepare_messages, revise_messages
+from app.agents.mission.revision import (
+    MAY_BE_REVISED,
+    Opinion,
+    RevisePlan,
+    revised,
+    worth_revising,
+)
+from app.agents.mission.running import Progress, Running
+from app.agents.mission.tasks import RUNNERS, Outcome, Runner
+from app.agents.rag.citations import VerifiedAnswer, verify_citations
 from app.core.llm.catalog import Capability
-from app.schemas.analyses import AnalysisLimit, DocumentReading
-from app.schemas.missions import MissionLimit, MissionProgress, TaskState
+from app.schemas.analyses import DocumentReading
+from app.schemas.missions import (
+    MAX_REVISIONS,
+    Finding,
+    MissionCause,
+    MissionEnding,
+    MissionProgress,
+    MissionRevision,
+    MissionTask,
+)
 
 NAME: Final = "mission"
 DESCRIPTION: Final = (
@@ -63,20 +83,7 @@ REQUIRED_CAPABILITIES: Final[frozenset[Capability]] = frozenset({"tools"})
 
 OUTPUT_KEYS: Final = ("prepared", "done")
 
-# The limits a result names; that on searches is never one: the order of the passages is lost.
-_NAMED: Final[dict[AnalysisLimit, MissionLimit]] = {
-    "documents": "documents",
-    "volume": "volume",
-    "duration": "duration",
-    "cost": "cost",
-}
-# The run may not go on: these are not failures of a task.
-_OVER: Final = (AnalysisStopped, ModelNotPermitted)
 _RANK: Final[tuple[DocumentReading, ...]] = ("unread", "partial", "full")
-
-
-class SendingNotAgreed(Exception):
-    """FR-22: a capability that sends data out would receive a private text."""
 
 
 class MissionInput(TypedDict):
@@ -89,34 +96,23 @@ class MissionOutput(TypedDict, total=False):
 
 
 class MissionState(MissionOutput, total=False):
-    index: int  # of the task to run
-    states: list[TaskState]
-    handed: dict[int, Handed]  # what the finished tasks give
-    readings: list[DocumentRead]
-    limits: list[MissionLimit]
-    partial: bool  # something is missing that no limit tells
-    truncated: bool
-    failures: list[Exception]
+    progress: Progress  # of a run
 
 
-def _start(state: MissionState, runtime: Runtime[Any]) -> Literal["plan", "task"]:
-    return "task" if isinstance(runtime.context, Executing) else "plan"
+def _start(state: MissionState, runtime: Runtime[Any]) -> Literal["plan", "execute"]:
+    return "execute" if isinstance(runtime.context, Executing) else "plan"
 
 
-def _next(state: MissionState) -> Literal["task", "__end__"]:
-    return "__end__" if "done" in state else "task"
+def _verified(state: MissionState) -> Literal["revise", "__end__"]:
+    return "__end__" if "done" in state else "revise"
+
+
+def _revised(state: MissionState) -> Literal["execute", "verify"]:
+    return "verify" if state["progress"].settled else "execute"
 
 
 def _announce(runtime: Runtime[Any], progress: MissionProgress) -> None:
     runtime.stream_writer({"event": "step", "data": progress.model_dump(exclude_none=True)})
-
-
-def _may_send(declared: Declaration[Any], given: Sequence[Handed]) -> None:
-    """Nobody agrees yet to a text written while the Mission runs: only what comes from no private
-    data may leave."""
-    label = strictest(handed.label for handed in given)
-    if declared.sends_out and not may_leave(label, agreed=False):
-        raise SendingNotAgreed
 
 
 def build(
@@ -138,93 +134,47 @@ def build(
         _announce(runtime, MissionProgress())
         return {"prepared": await _prepare(model, context)}
 
-    async def task(state: MissionState, runtime: Runtime[Any]) -> dict[str, Any]:
+    async def execute(state: MissionState, runtime: Runtime[Any]) -> dict[str, Any]:
         context: Executing = runtime.context
-        tasks, index = context.plan.tasks, state.get("index", 0)
-        current, last = tasks[index], index == len(tasks) - 1
-        states: list[TaskState] = list(state.get("states", [])) or ["waiting" for _ in tasks]
-        handed, failures = dict(state.get("handed", {})), list(state.get("failures", []))
-        limits, readings = list(state.get("limits", [])), list(state.get("readings", []))
-        partial, truncated = state.get("partial", False), state.get("truncated", False)
-        declared = capabilities[current.capability]
-        given = [(tasks[n].name, handed[n]) for n in current.after if n in handed]
-        missing = [tasks[n].name for n in current.after if n not in handed]
+        progress = state.get("progress") or Progress(list(context.plan.tasks))
 
-        async def move(to: TaskState) -> None:
-            states[index] = to
-            await context.record(states)
-            _announce(runtime, MissionProgress(task=index, state=to))
+        def enough(n: int) -> bool:
+            """The rules only: a doubt would not stop anything (FR-6)."""
+            outcome = progress.outcomes.get(n)
+            if not _verifies(context) or outcome is None or outcome.answer is None:
+                return False
+            return not _short(progress, n) and not _findings(context, outcome, "not_found")
 
-        def on_limits(reached: Sequence[AnalysisLimit]) -> None:
-            named = [_NAMED[limit] for limit in reached if limit in _NAMED]
-            limits.extend(named)
-            context.note((), named)
+        await Running(
+            model,
+            context,
+            progress,
+            capabilities=capabilities,
+            runners=runners,
+            announce=lambda moved: _announce(runtime, moved),
+            enough=enough,
+        ).run()
+        return {"progress": progress}
 
-        def on_read(read: int, total: int) -> None:
-            _announce(
-                runtime, MissionProgress(task=index, documents_read=read, documents_total=total)
-            )
+    async def verify(state: MissionState, runtime: Runtime[Any]) -> dict[str, Any]:
+        context: Executing = runtime.context
+        progress = state["progress"]
+        shown = await _shown(context, progress)
+        if _verifies(context):
+            if _may_revise(progress, shown):
+                return {"progress": progress}
+            shown = await _doubted(model, context, progress, shown)
+        return {"done": _done(context, progress, shown)}
 
-        await context.meter.check()
-        if not await context.allowed(declared.permission):
-            raise AccessLost
-        answer: VerifiedAnswer | None = None
-        if missing and (not last or not given):
-            await move("skipped")
+    async def revise(state: MissionState, runtime: Runtime[Any]) -> dict[str, Any]:
+        context: Executing = runtime.context
+        progress = state["progress"]
+        change = await _revise(model, context, progress)
+        if change is None:
+            progress.settled = True
         else:
-            await move("running")
-            context.meter.keep_for_writings(
-                *writing_reserve(context.meter.entry, tasks[index + 1 :], context.meter.limits)
-            )
-            taken = {d.document_id for h in handed.values() if h.found for d in h.found.documents}
-            try:
-                _may_send(declared, [one for _, one in given])
-                outcome = await runners[current.capability](
-                    Work(
-                        model=model,
-                        context=context,
-                        task=current,
-                        given=given,
-                        missing=missing,
-                        documents_left=max(0, context.meter.max_documents - len(taken)),
-                        on_limits=on_limits,
-                        on_read=on_read,
-                    )
-                )
-            except _OVER:
-                raise
-            except Exception as failure:
-                if isinstance(failure, LimitReached):
-                    on_limits([failure.limit])
-                failures.append(failure)
-                await move("failed")
-            else:
-                label = strictest([outcome.handed.label, *(one.label for _, one in given)])
-                handed[index] = Handed(
-                    label, outcome.handed.found, outcome.handed.notes, outcome.handed.text
-                )
-                readings.extend(outcome.readings)
-                context.note(outcome.readings, ())
-                truncated = truncated or outcome.truncated
-                partial = partial or outcome.left_out
-                answer = outcome.answer if last else None
-                await move("done")
-        after: dict[str, Any] = {
-            "index": index + 1,
-            "states": states,
-            "handed": handed,
-            "readings": readings,
-            "limits": list(dict.fromkeys(limits)),
-            "partial": partial,
-            "truncated": truncated,
-            "failures": failures,
-        }
-        if last:
-            label = handed[index].label if index in handed else "public"
-            if answer is None:
-                answer, label = await _last_text(context, handed, failures)
-            after["done"] = _done(after, answer, label)
-        return after
+            runtime.stream_writer({"event": "revision", "data": change.model_dump(mode="json")})
+        return {"progress": progress}
 
     graph = StateGraph(
         MissionState,
@@ -232,10 +182,14 @@ def build(
         output_schema=MissionOutput,
     )
     graph.add_node("plan", plan)
-    graph.add_node("task", task)
-    graph.add_conditional_edges(START, _start, ["plan", "task"])
+    graph.add_node("execute", execute)
+    graph.add_node("verify", verify)
+    graph.add_node("revise", revise)
+    graph.add_conditional_edges(START, _start, ["plan", "execute"])
     graph.add_edge("plan", END)
-    graph.add_conditional_edges("task", _next, ["task", END])
+    graph.add_edge("execute", "verify")
+    graph.add_conditional_edges("verify", _verified, ["revise", END])
+    graph.add_conditional_edges("revise", _revised, ["execute", "verify"])
     return graph.compile(name=NAME)
 
 
@@ -275,46 +229,292 @@ async def _prepare(model: BaseChatModel, context: Preparing) -> Prepared:
     raise PlanRejected(problems)
 
 
-async def _last_text(
-    context: Executing, handed: Mapping[int, Handed], failures: Sequence[Exception]
-) -> tuple[VerifiedAnswer, Label]:
-    """The last text finished before the result failed, if it can still be read; the failure
-    otherwise: the Mission ends without a result."""
+# --- the result, and what is wrong with it ---
+
+
+@dataclass(frozen=True)
+class _Shown:
+    """The text to show, that of the task `place`, and what the rules found."""
+
+    place: int
+    answer: VerifiedAnswer
+    label: Label
+    findings: tuple[Finding, ...]
+
+
+def _verifies(context: Executing) -> bool:
+    return context.verifying and bool(context.plan.expected_items)
+
+
+def _findings(
+    context: Executing,
+    outcome: Outcome,
+    unanswered: MissionCause,
+    answer: VerifiedAnswer | None = None,
+) -> tuple[Finding, ...]:
+    plan, shown = context.plan, answer or outcome.answer
+    assert shown is not None
+    return check(plan.expected_items, plan.language, shown, outcome.claims, unanswered=unanswered)
+
+
+async def _shown(context: Executing, progress: Progress) -> _Shown:
+    """The best of the results: the one with the fewest findings, the last of them if they are
+    equal. None finished: the last text before them. The failure when there is nothing at all: the
+    Mission ends without a result."""
     await context.meter.check()
-    for index in sorted(handed, reverse=True):
-        text = handed[index].text
-        if text is None or not text.sources:
-            continue
-        try:
-            return await show_again(context.open_access(None), text), handed[index].label
-        except AccessLost:
-            continue
-    raise failures[-1] if failures else AccessLost
+    outcomes = progress.outcomes
+    finals = [progress.enough] if progress.enough is not None else progress.finals
+    unanswered = await _why_unanswered(context, progress) if _verifies(context) else "not_found"
+
+    def judged(place: int, answer: VerifiedAnswer) -> _Shown:
+        outcome = outcomes[place]
+        findings = _findings(context, outcome, unanswered, answer) if _verifies(context) else ()
+        return _Shown(place, answer, outcome.handed.label, findings)
+
+    written = [n for n in finals if n in outcomes and outcomes[n].answer is not None]
+    found: list[_Shown] = []
+    for place in written:
+        answer = outcomes[place].answer
+        if progress.settled or place != max(outcomes):  # time went by: its rights are read again
+            answer = await _again(context, outcomes[place])
+        if answer is not None:
+            found.append(judged(place, answer))
+    if found:
+        return min(reversed(found), key=lambda one: len(one.findings))
+
+    for place in sorted(outcomes, reverse=True):
+        text = outcomes[place].handed.text
+        if text is not None and text.sources:
+            answer = await _again(context, outcomes[place])
+            if answer is not None:
+                return judged(place, answer)
+    for place in reversed(written):
+        answer = await _with_the_rights_now(context, outcomes[place])
+        if answer is not None:
+            return judged(place, answer)
+    raise progress.failures[max(progress.failures)] if progress.failures else AccessLost
 
 
-def _done(state: Mapping[str, Any], answer: VerifiedAnswer, label: Label) -> Done:
-    """« Incomplete »: a limit, a text that was cut or left out, a task not done, a document that a
-    task « Lire » did not read whole, or one that gave nothing."""
+async def _again(context: Executing, outcome: Outcome) -> VerifiedAnswer | None:
+    """A finished text with the rights of the moment; None once one of its documents is lost."""
+    text, access = outcome.handed.text, context.open_access(None)
+    if text is None:
+        return None
+    try:
+        if text.sources:
+            return _counted(outcome, await show_again(access, text))
+        await read_again(access, text)  # it cites nothing, but was written from documents
+        return outcome.answer
+    except AccessLost:
+        return None
+
+
+async def _with_the_rights_now(context: Executing, outcome: Outcome) -> VerifiedAnswer | None:
+    """A result just before it is shown: like after its writing (`blocks.write.verify`), only the
+    citations of what can still be read are kept. None: there is none left."""
+    text = outcome.handed.text
+    if text is None or not text.sources:
+        return outcome.answer
+    passages = await context.open_access(None).passages(list(text.sources))
+    answer = verify_citations(text.text, passages, {passage.chunk_id for passage in passages})
+    return _counted(outcome, answer) if answer.outcome == "answered" else None
+
+
+def _counted(outcome: Outcome, answer: VerifiedAnswer) -> VerifiedAnswer:
+    """A text verified once more: what the first check removed is no longer in it, but counts."""
+    before = outcome.answer.citations_removed if outcome.answer is not None else 0
+    return replace(answer, citations_removed=answer.citations_removed + before)
+
+
+async def _why_unanswered(context: Executing, progress: Progress) -> MissionCause:
+    """Why an item has no answer. A right that was lost says « not found », like something that is
+    not in the documents (FR-10)."""
+    if progress.reached:
+        return "limit"
+    if any(not isinstance(failure, AccessLost) for failure in progress.failures.values()):
+        return "task_failed"
+    unread = [one.document_id for one in _readings(progress) if one.reading == "unread"]
+    if unread and (await context.open_access(None).list_documents(unread)).documents:
+        return "not_read"
+    return "not_found"
+
+
+def _readings(progress: Progress, place: int | None = None) -> list[DocumentRead]:
+    """How each document was read, at best, in the order of the tasks. In part, when the text of
+    the task `place` was not given all that was noted of it."""
+    used = _made_of(progress, place) if place is not None else set()
+    cut = {i for n in used if n in progress.outcomes for i in progress.outcomes[n].cut}
     best: dict[UUID, DocumentRead] = {}
-    for one in state["readings"]:
-        known = best.get(one.document_id, one)
-        best[one.document_id] = max(known, one, key=lambda read: _RANK.index(read.reading))
-    read = {d.document_id for h in state["handed"].values() for d in h.notes}
-    missing = any(
-        one.reading == "unread" or (one.reading == "partial" and one.document_id in read)
+    for place in sorted(progress.outcomes):
+        for one in progress.outcomes[place].readings:
+            known = best.get(one.document_id, one)
+            best[one.document_id] = max(known, one, key=lambda read: _RANK.index(read.reading))
+    return [
+        replace(one, reading="partial") if one.document_id in cut and one.reading == "full" else one
         for one in best.values()
+    ]
+
+
+def _made_of(progress: Progress, place: int) -> set[int]:
+    """The task and all those that it owes something to."""
+    owed, left = set[int](), [place]
+    while left:
+        n = left.pop()
+        if n not in owed:
+            owed.add(n)
+            left += progress.tasks[n].after
+    return owed
+
+
+def _short(progress: Progress, place: int) -> bool:
+    """Whether something is missing that no expected item tells: a limit, a text that was cut or
+    left out, a task not done that no revision replaced, a document that a task « Lire » did not
+    read whole, or one that gave nothing."""
+    outcomes, states = progress.outcomes, progress.states
+    used = [outcomes[n] for n in _made_of(progress, place) if n in outcomes]
+    noted = {d.document_id for outcome in outcomes.values() for d in outcome.handed.notes}
+    replaced = progress.first if set(states[progress.first :]) <= {"done", "avoided"} else 0
+    return (
+        bool(progress.reached)
+        or any(outcome.truncated or outcome.left_out for outcome in used)
+        or any(state in ("failed", "skipped") for state in states[replaced:])
+        or any(
+            one.reading == "unread" or (one.reading == "partial" and one.document_id in noted)
+            for one in _readings(progress, place)
+        )
     )
+
+
+def _done(context: Executing, progress: Progress, shown: _Shown) -> Done:
+    outcomes = progress.outcomes
+    used = [outcomes[n] for n in _made_of(progress, shown.place) if n in outcomes]
+    items = context.plan.expected_items if _verifies(context) else ()
+    short = _short(progress, shown.place) or shown.place not in (
+        progress.finals[-1],
+        progress.enough,
+    )
+    ending: MissionEnding = ending_of(items, shown.findings, short=short)
     return Done(
-        answer=answer,
-        states=tuple(state["states"]),
-        readings=tuple(best.values()),
-        limits=tuple(state["limits"]),
-        truncated=state["truncated"],
-        incomplete=bool(state["limits"])
-        or state["truncated"]
-        or state["partial"]
-        or missing
-        or any(one != "done" for one in state["states"]),
-        label=label,
-        failures=tuple(state["failures"]),
+        answer=shown.answer,
+        states=tuple(progress.states),
+        readings=tuple(_readings(progress, shown.place)),
+        limits=progress.limits,
+        truncated=any(outcome.truncated for outcome in used),
+        ending=ending,
+        label=shown.label,
+        findings=shown.findings,
+        revisions=tuple(progress.revisions),
+        failures=tuple(progress.failures[n] for n in sorted(progress.failures)),
     )
+
+
+# --- what a model may add: a doubt, a few tasks ---
+
+
+async def _doubted(
+    model: BaseChatModel, context: Executing, progress: Progress, shown: _Shown
+) -> _Shown:
+    """`shown` with the doubts of the model, if it has any (FR-9): about items that the rules find
+    answered, never the other way round. Without an opinion, for whatever reason, nothing changes.
+    The rights are then read again."""
+    items = context.plan.expected_items
+    clean = set(range(len(items))) - {finding.item for finding in shown.findings}
+    if not clean or shown.answer.outcome != "answered":
+        return shown
+    messages = opinion_messages(context.request, items, shown.answer.answer)
+    try:
+        opinion = await ask(model, context.meter, messages, Opinion)
+    except (CallFailed, LimitReached):
+        return shown
+    doubts = [n for n in opinion.positions(len(items)) if n in clean] if opinion else []
+    found = [*shown.findings, *(Finding(item=n, cause="doubt") for n in doubts)]
+    answer = await _with_the_rights_now(context, progress.outcomes[shown.place])
+    if answer is None:
+        raise AccessLost
+    last = len(items)
+    found.sort(key=lambda one: last if one.item is None else one.item)
+    return _Shown(shown.place, answer, shown.label, tuple(found))
+
+
+def _may_revise(progress: Progress, shown: _Shown) -> bool:
+    fatal = any(isinstance(f, CallFailed) and f.fatal for f in progress.failures.values())
+    return (
+        not progress.settled
+        and not progress.reached
+        and not fatal
+        and len(progress.revisions) < MAX_REVISIONS
+        and worth_revising(
+            shown.findings, revisions=len(progress.revisions), something_read=bool(progress.found)
+        )
+    )
+
+
+async def _revise(
+    model: BaseChatModel, context: Executing, progress: Progress
+) -> MissionRevision | None:
+    """Add the tasks of a revision to `progress`; None: refused, impossible, or useless. Asked
+    once, and paid by what the approval set aside."""
+    plan, meter, tasks = context.plan, context.meter, progress.tasks
+    shown = await _shown(context, progress)
+    readable = await context.levels()
+    searched = dict.fromkeys(base for task in plan.tasks for base in task.knowledge_base_ids)
+    bases = [base for base in searched if base in readable and base in context.names]
+    documents = max(0, meter.max_documents - len(progress.found))
+    messages = revise_messages(
+        context.request,
+        [context.names[base] for base in bases],
+        [
+            (task, state, _gave(progress.outcomes.get(n)))
+            for n, (task, state) in enumerate(zip(tasks, progress.states, strict=True))
+        ],
+        plan.expected_items,
+        shown.findings,
+        shown.answer.answer,
+        documents=documents,
+    )
+    try:
+        answer = await ask(model, meter, messages, RevisePlan)
+    except (CallFailed, LimitReached):
+        return None
+
+    def affordable(wanted: Sequence[MissionTask]) -> bool:
+        most = tasks_micros(meter.entry, wanted, meter.max_documents, first=len(tasks))
+        left = meter.limits.cost_micros - meter.spent_micros - opinion_micros(meter.entry)
+        return most <= left
+
+    found = revised(
+        answer,
+        plan,
+        bases,
+        tasks,
+        progress.outcomes,
+        documents=documents,
+        affordable=affordable,
+    )
+    if not isinstance(found, list):
+        return None
+    missing = [f for f in shown.findings if f.item is not None and f.cause in MAY_BE_REVISED]
+    change = MissionRevision(
+        items=tuple(f.item for f in missing if f.item is not None),
+        causes=tuple(dict.fromkeys(f.cause for f in missing)),
+        added=tuple(task.capability for task in found),
+    )
+    progress.first = len(tasks)
+    progress.floor = strictest([progress.floor, shown.label])
+    progress.tasks += found
+    progress.states += ["waiting" for _ in found]
+    progress.finals.append(len(progress.tasks) - 1)
+    progress.revisions.append(change)
+    return change
+
+
+def _gave(outcome: Outcome | None) -> str:
+    """What a task gave, in numbers: the words of its result are not told here."""
+    if outcome is None:
+        return ""
+    handed = outcome.handed
+    if handed.found is not None:
+        return f", {len(handed.found.documents)} documents found"
+    if handed.text is not None:
+        return ", a text"
+    return f", notes on {sum(bool(d.lines) for d in handed.notes)} documents"

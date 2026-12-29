@@ -9,9 +9,10 @@ is one of them, and a busy provider is given a moment before the second attempt.
 memory only (FR-22).
 """
 
-from collections.abc import Awaitable, Callable, Sequence
+import asyncio
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
 from dataclasses import dataclass, replace
-from typing import Final, Protocol
+from typing import Any, Final, Protocol
 from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
@@ -22,6 +23,7 @@ from app.agents.blocks.limits import (
     MAX_INPUT_BYTES,
     PART_BYTES,
     CallFailed,
+    Halted,
     LimitReached,
     Meter,
 )
@@ -183,31 +185,72 @@ async def read_documents(
     near: Callable[[], Awaitable[Sequence[float] | None]],
     on_limits: Callable[[Sequence[AnalysisLimit]], None],
     on_read: Callable[[Sequence[DocumentNotes]], None],
+    places: asyncio.Semaphore | None = None,
+    characters: int | None = None,
+    notes_bytes: int | None = None,
 ) -> list[DocumentNotes]:
     """The notes of every document of a list, in order, up to the first limit: what was read then
     serves to write (spec 018, FR-23), the others are « unread ». `near`: what ranks the passages of
     the documents too long to be read whole, asked for only then. `on_limits` and `on_read` are
-    told at once."""
-    given = shares([document.characters for document in documents], meter.characters_left)
+    told at once.
+
+    One document at a time, unless `places` lets several work together (spec 034, plan P1): each
+    takes one. `characters` and `notes_bytes`, of all the documents and of each, are by default
+    what the meter has left and an equal share."""
+    most = meter.characters_left if characters is None else min(characters, meter.characters_left)
+    given = shares([document.characters for document in documents], most)
     ranking = None
     if any(share < d.characters for share, d in zip(given, documents, strict=True)):
         on_limits(["volume"])
         ranking = await near()
-    notes: list[DocumentNotes] = []
-    for document, share in zip(documents, given, strict=True):
-        found = await read_one(
-            PlannedReading(
-                document.document_id, document.knowledge_base_id, share, document.characters
-            ),
-            near=ranking,
-            notes_bytes=notes_share(len(documents)),
-        )
-        notes.append(found)
-        on_read(notes)
-        if found.limits:
-            on_limits(found.limits)
-            break
-    return [*notes, *(DocumentNotes(d.document_id) for d in documents[len(notes) :])]
+    places = places or asyncio.Semaphore(1)
+    notes: dict[int, DocumentNotes] = {}
+    over = False
+
+    async def read(place: int, document: DocumentToRead, share: int) -> None:
+        nonlocal over
+        async with places:
+            if over:
+                return
+            try:
+                found = await read_one(
+                    PlannedReading(
+                        document.document_id, document.knowledge_base_id, share, document.characters
+                    ),
+                    near=ranking,
+                    notes_bytes=notes_bytes or notes_share(len(documents)),
+                )
+            except BaseException:
+                over = True
+                raise
+            notes[place] = found
+            on_read([notes[n] for n in sorted(notes)])
+            if found.limits:
+                on_limits(found.limits)
+                over = True
+
+    await _all_of(
+        read(n, document, share)
+        for n, (document, share) in enumerate(zip(documents, given, strict=True))
+    )
+    return [notes.get(n) or DocumentNotes(d.document_id) for n, d in enumerate(documents)]
+
+
+async def _all_of(work: Iterable[Coroutine[Any, Any, None]]) -> None:
+    """Run every part of `work` together, to its end; then the first error, in their order. Cut
+    short, it leaves none of them behind."""
+    running = [asyncio.ensure_future(part) for part in work]
+    try:
+        if running:
+            await asyncio.wait(running)
+    except BaseException:
+        for part in running:
+            part.cancel()
+        await asyncio.gather(*running, return_exceptions=True)
+        raise
+    failures = [failure for part in running if (failure := part.exception()) is not None]
+    if failures:
+        raise next((one for one in failures if not isinstance(one, Halted)), failures[0])
 
 
 def _parts(passages: Sequence[Passage], room: int) -> tuple[list[list[Passage]], bool]:

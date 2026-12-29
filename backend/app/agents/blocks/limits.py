@@ -11,6 +11,11 @@ refuses the call, or cannot be used) goes through as it is: that call never took
 request, nor the model, nor a document reaches these limits: they come from the settings and from
 the approved plan.
 
+Several calls may run at the same time (spec 034, plan P2). Each keeps its own reservation; one that
+does not fit in what is left waits for the others, which give back what they did not spend, and is
+refused only when none is under way: the limits stay those of one call after the other. `halt`
+refuses every call that follows, and lets those under way end, to count their real cost.
+
 The bound relies on a model built from `bounded(entry, OUTPUT_TOKENS)`: one request per call, its
 output capped, the reasoning included.
 """
@@ -87,6 +92,10 @@ class ModelNotPermitted(Exception):
 
 class AnalysisStopped(Exception):
     """The run is not at work: stopped, over, replaced, or approved by someone else."""
+
+
+class Halted(AnalysisStopped):
+    """The run needs nothing more: another part of it is over (`Meter.halt`)."""
 
 
 class CallFailed(Exception):
@@ -179,8 +188,26 @@ class Meter:
         self.max_documents = limits.documents
         # For the usage log; the tokens are None once a call did not tell them.
         self.calls = 0
-        self.input_tokens: int | None = 0
-        self.output_tokens: int | None = 0
+        self._tokens = [0, 0]
+        self._untold = 0  # calls under way, or that never told what they used
+        self._under_way = 0
+        self._ended = asyncio.Event()  # one of them, since it was last cleared
+        self._halted = False
+
+    @property
+    def input_tokens(self) -> int | None:
+        return None if self._untold else self._tokens[0]
+
+    @property
+    def output_tokens(self) -> int | None:
+        return None if self._untold else self._tokens[1]
+
+    def halt(self) -> None:
+        """No call follows (`Halted`), until `resume`."""
+        self._halted = True
+
+    def resume(self) -> None:
+        self._halted = False
 
     def keep_for_writings(self, writings: int, time: timedelta) -> None:
         """What the next readings leave: a run that knows its writings to come says so again as they
@@ -190,6 +217,8 @@ class Meter:
 
     async def check(self) -> None:
         """The model is still permitted, then the run still at work, its lease extended."""
+        if self._halted:
+            raise Halted
         if not await self._still_permitted():
             raise ModelNotPermitted
         if self._run is not None and not await self._run.keep_running():
@@ -205,18 +234,22 @@ class Meter:
     ) -> AIMessage:
         """One answer of `model`, once (module docstring). `tools` are only described to it."""
         size = _size(messages, tools)
-        await self.check()
-        seconds, last = self._seconds(stage)
         reserve = reserved_micros(self._entry, size)
-        kept = self._writing_reserve if stage == "read" else 0
-        if self.spent_micros + reserve + kept > self._limits.cost_micros:
-            raise LimitReached("cost")
+        while True:
+            await self.check()
+            seconds, last = self._seconds(stage)
+            kept = self._writing_reserve if stage == "read" else 0
+            if self.spent_micros + reserve + kept <= self._limits.cost_micros:
+                break
+            if not self._under_way:
+                raise LimitReached("cost")
+            self._ended.clear()
+            await self._ended.wait()
 
         self.spent_micros += reserve
         self.calls += 1
-        # Unknown until this call tells its own: the run may be cut and logged meanwhile.
-        tokens = self.input_tokens, self.output_tokens
-        self.input_tokens = self.output_tokens = None
+        self._under_way += 1
+        self._untold += 1  # until this call tells its own: the run may be cut and logged meanwhile
         asked = model.bind_tools(tools) if tools else model
         usage: Any = None
         timer = asyncio.timeout(seconds)
@@ -246,11 +279,14 @@ class Meter:
             spent = 0 if usage is _NOTHING else spent_micros(self._entry, usage)
             if spent is not None:
                 self.spent_micros += spent - reserve
-                if tokens[0] is not None and tokens[1] is not None:
-                    self.input_tokens = tokens[0] + usage["input_tokens"]
-                    self.output_tokens = tokens[1] + usage["output_tokens"]
-            if self._account is not None:
+                self._untold -= 1
+                self._tokens[0] += usage["input_tokens"]
+                self._tokens[1] += usage["output_tokens"]
+            self._under_way -= 1
+            # Only once alone: the account does not hold yet what the others are about to reserve.
+            if self._account is not None and not self._under_way:
                 self.spent_micros = self._spent_before + self._account.spent_micros
+            self._ended.set()
         return answer
 
     async def pause(self, failed: CallFailed, stage: Stage) -> None:

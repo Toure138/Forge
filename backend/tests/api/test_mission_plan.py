@@ -145,6 +145,7 @@ def test_message_corrects_the_plan_that_waits(desk: World) -> None:
     carole = desk_of(desk, models)
     events = events_of(ask(carole, desk.contrats))
     first, thread = data_of(events, "mission"), data_of(events, "metadata")["thread_id"]
+    desk.clock.advance(minutes=1)
     second = plan_of(carole, message="Seulement les baux", thread_id=thread)
     assert "consigne t2" in zone(models.received[1], "previous_plan")
     states = {str(row["id"]): row["status"] for row in rows(desk, "missions")}

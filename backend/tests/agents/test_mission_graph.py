@@ -18,7 +18,7 @@ from app.agents.capabilities.registry import CAPABILITIES, SEARCH
 from app.agents.mission import graph as mission
 from app.agents.mission import prompts
 from app.agents.mission.context import Handed
-from app.agents.mission.graph import SendingNotAgreed
+from app.agents.mission.running import SendingNotAgreed
 from app.agents.mission.tasks import RUNNERS, Outcome, Work
 from app.agents.rag.citations import short_id
 from app.core.authz import OrganizationPermission
@@ -64,10 +64,10 @@ async def test_tasks_run_in_order_with_their_own_results_only(bench: Bench) -> N
     )
     models, recorded = FakeModels(default=writer), []
 
-    async def record(states: Sequence[str]) -> None:
+    async def record(states: Sequence[str], _: Any) -> None:
         recorded.append("".join(s[0] for s in states))
 
-    done, steps = await run(models, executing(bench, plan, record=record))
+    done, steps = await run(models, executing(bench, plan, record=record, parallel=1))
     assert moves(steps) == [(n, state) for n in range(6) for state in ("running", "done")]
     assert recorded[0] == "rwwwww" and recorded[-1] == "dddddd"
     assert done.states == ("done",) * 6 and not done.incomplete
@@ -216,7 +216,9 @@ async def test_a_document_lost_between_two_tasks_serves_no_more(bench: Bench) ->
         return text + (" salaire canari" if in_task(messages, "T2") else "")
 
     models = FakeModels(default=reply)
-    done, _ = await run(models, executing(bench, plan, world.contrats, world.rh))
+    # One at a time: else « T3 » may be written before « T2 » was given anything.
+    context = executing(bench, plan, world.contrats, world.rh, parallel=1)
+    done, _ = await run(models, context)
     last = writings(models)[-1]
     assert "canari" not in last and "Paie" not in last
     assert f'<result task="T2">\n{prompts.MISSING}' in last

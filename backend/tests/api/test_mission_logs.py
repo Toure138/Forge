@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 from app.agents.blocks import limits
 from app.db import tables
 from tests.agents.bench import PASSAGE_ID, sent
-from tests.agents.missions import prepared
+from tests.agents.missions import called, prepared
 from tests.api.analyst import GEMINI, allow, data_of, events_of, names, runs
 from tests.api.missions import MissionWorker, approve, ask, desk_of
 from tests.api.test_analyst_logs import assert_no_content, failure, words_in
@@ -29,6 +29,8 @@ WORDS = {
     "passage": "Cormoran",
     "heading": "Tamanoir",
     "note": "Ocelot",
+    "item": "Salamandre",
+    "revision": "Quokka",  # what the model wrote to revise the plan
     "text": "Capybara",  # of a task that is not the last one
     "result": "Marabout",
     "secret": "Zibeline",  # in the exception of the provider, with all the others
@@ -59,7 +61,9 @@ class Story:
         block = Block(f"Le préavis du {WORDS['passage']}", (WORDS["heading"],))
         world.indexed_document(world.contrats, [block], name=f"{WORDS['name']}.pdf")
         self.world, self.ending, self.shown = world, "", {}
-        worker = MissionWorker(prepare=self.prepare, read=self.read, write=self.write)
+        worker = MissionWorker(
+            prepare=self.prepare, read=self.read, write=self.write, revise=self.revise
+        )
         self.models = FakeModels(default=worker, usage=(1_000, 100))
         self.carole = desk_of(world, self.models)
 
@@ -76,7 +80,8 @@ class Story:
             tasks = [step("t1", WORDS["task"])]
         goal = f"Comparer les délais du {WORDS['understanding']}"
         return prepared(
-            {"outcome": "plan", "goal": goal, "deliverable": "Un texte"} | {"tasks": tasks}
+            {"outcome": "plan", "goal": goal, "deliverable": "Un texte", "tasks": tasks}
+            | {"expected_items": [{"text": f"Le délai du {WORDS['item']}"}]}
         )
 
     def read(self, messages: list[BaseMessage]) -> str:
@@ -85,8 +90,16 @@ class Story:
         found = PASSAGE_ID.findall(sent(messages))
         return "\n".join(f"Relevé de l'{WORDS['note']} [{passage}]" for passage in found)
 
+    def revise(self, messages: list[BaseMessage]) -> AIMessage | str:
+        if self.ending != "revised":
+            return "Rien à changer"
+        added = step("n1", "write", "t2") | {"name": f"{WORDS['revision']} n1"}
+        return called("RevisePlan", tasks=[added])
+
     def write(self, messages: list[BaseMessage]) -> str:
-        last = f'name="{WORDS["task"]} t4"' in str(messages[1].content)
+        user = str(messages[1].content)
+        added = f'name="{WORDS["revision"]} n1"' in user
+        last = f'name="{WORDS["task"]} t4"' in user or added
         if self.ending == "failed at the end" and last:
             raise broken(ModelAPIError)
         if self.ending == "stopped":
@@ -94,7 +107,9 @@ class Story:
             assert self.carole.post(path).status_code == 204
         cited = {part[:8] for part in str(messages[1].content).split("[")[1:] if part[8:9] == "]"}
         word = WORDS["result"] if last else WORDS["text"]
-        return f"Trois mois pour le {word} " + " ".join(f"[{one}]" for one in cited)
+        text = f"Trois mois pour le {word} " + " ".join(f"[{one}]" for one in cited)
+        answered = added or (last and self.ending != "revised")
+        return f"{text}\n@1 {' '.join(cited)}" if answered else text
 
     def ask(self, ending: str, **body: Any) -> Any:
         self.ending = ending
@@ -114,6 +129,7 @@ class Story:
 
     def tell(self) -> None:
         self.run("completed", "final")
+        self.run("revised", "final")
         self.ask("refused")
         path = f"/api/missions/{self.shown['mission_id']}/refuse"
         assert self.carole.post(path).status_code == 204
@@ -158,6 +174,8 @@ def test_nothing_of_the_work_is_kept(story: Story) -> None:
         "request": {"missions", "conversation_messages", "conversations"},
         "understanding": {"missions"},
         "task": {"missions"},
+        "item": {"missions"},
+        "revision": set(),
         "name": {"documents", "chunks"},
         "passage": {"chunks"},
         "heading": {"chunks", "conversation_messages"},  # the address of a citation
@@ -183,7 +201,7 @@ def test_every_outcome_is_logged_without_content(
     assert {entry["by"] for entry in entries} == {world.carole.id}
     ready = ("preparation", "completed")
     assert [(e.get("stage"), e.get("result") or e["decision"]) for e in entries] == [
-        *(ready, (None, "approved"), ("mission", "completed")),
+        *(ready, (None, "approved"), ("mission", "completed")) * 2,
         *(ready, (None, "refused")),
         *(ready, (None, "approved"), ("mission", "interrupted")),
         *(ready, (None, "approved"), ("mission", "agent_error")),
@@ -193,6 +211,8 @@ def test_every_outcome_is_logged_without_content(
         *(ready, ready, (None, "abandoned")),  # by the second one
     ]
     missions = [entry for entry in entries if entry.get("stage") == "mission"]
-    assert [entry["tasks_failed"] for entry in missions] == [0, 0, 3, 1]
+    assert [entry["tasks_failed"] for entry in missions] == [0, 0, 0, 3, 1]
+    assert [entry["revisions"] for entry in missions] == [0, 1, 0, 0, 0]
+    assert [entry.get("ending") for entry in missions][:2] == ["complete"] * 2
     assert {entry["tasks"] for entry in missions} == {4}
     assert_no_content(world, caplog, WORDS)

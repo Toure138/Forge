@@ -75,6 +75,21 @@ def test_a_wrong_plan_is_refused_whole(problem: str, tasks: list[dict[str, Any]]
     assert problem in judged(tasks)
 
 
+def test_a_plan_says_what_to_expect() -> None:
+    """Spec 034, FR-7: 1 to 8 items; a form or a language that nobody knows is that of a text, or
+    none."""
+    for items in (None, [], [{"text": " "}], [{"text": "Le préavis"}] * 9):
+        assert judged(THREE, expected_items=items) == ("wrong_items",)
+    items = [{"text": "Les\npréavis", "form": "Table"}, {"text": "Le risque", "form": "poème"}]
+    found = judged(THREE, expected_items=items, language=" FR ")
+    assert [(one.text, one.form) for one in found.plan.expected_items] == [
+        ("Les préavis", "table"),
+        ("Le risque", "text"),
+    ]
+    assert found.plan.language == "fr"
+    assert judged(THREE, language="klingon").plan.language is None
+
+
 async def prepare(bench: Bench, models: FakeModels, **more: Any) -> Prepared:
     context = Preparing(
         meter=bench.meter(None), request="Compare", bases=[(i, "RH") for i in BASES], **more

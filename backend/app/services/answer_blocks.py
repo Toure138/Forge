@@ -137,7 +137,7 @@ class _Draft:
 
     def __init__(self, table: Table) -> None:
         self._table = table
-        self._left_out = [i for i, row in enumerate(table.rows) if _is_total(row)]
+        self._left_out = [i for i, row in enumerate(table.rows) if is_total(row)]
         out = set(self._left_out)
         self._rows = [row for row in range(len(table.rows)) if row not in out]
         width = len(table.header)
@@ -284,7 +284,7 @@ def _plain(text: str) -> str:
     return " ".join(text.lower().split())
 
 
-def _is_total(row: Sequence[Cell]) -> bool:
+def is_total(row: Sequence[Cell]) -> bool:
     name = row[0].written if row else ""
     return len(name) <= MAX_NAME_LENGTH and _plain(_AROUND.sub("", name)) in _TOTALS
 

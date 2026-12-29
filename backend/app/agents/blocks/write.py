@@ -29,7 +29,8 @@ from langchain_core.messages import BaseMessage
 from app.agents.blocks.access import SourceAccess
 from app.agents.blocks.limits import MAX_INPUT_BYTES, CallFailed, LimitReached, Meter
 from app.agents.blocks.prompts import passage_element, write_messages
-from app.agents.blocks.read import NOTES_BYTES, DocumentNotes, note_size
+from app.agents.blocks.read import NOTES_BYTES, DocumentNotes, note_size, shares
+from app.agents.blocks.useful import useful_lines
 from app.agents.rag.citations import NOT_FOUND, VerifiedAnswer, short_id, verify_citations
 from app.agents.rag.zones import read_zones
 from app.core.llm import input_bytes, output_problem
@@ -225,11 +226,13 @@ async def write_from(
     documents: Sequence[DocumentNotes],
     texts: Sequence[WrittenText],
     messages_of: MaterialMessages,
+    wanted: frozenset[str] = frozenset(),
 ) -> Draft:
     """The draft of a text from notes, passages and texts already written, with the rights of the
     moment, read again before each attempt. `AccessLost` or `NothingRead` when nothing of them can
     be used any more; « not found », without a call, when they hold nothing. The `documents` of the
-    draft are those given, then those of the texts taken up."""
+    draft are those given, then those of the texts taken up. `wanted`: the words by which to choose
+    what to give of what is too long (`useful`); none: its beginning."""
     material = Material((), ())
     sources: list[Passage] = []
     used: list[WrittenText] = []
@@ -253,7 +256,7 @@ async def write_from(
                 raise AccessLost
         if not used and not any(d.lines or d.passages for d in documents):
             return None
-        material = _material(messages_of, documents, shown)
+        material = _material(messages_of, documents, shown, wanted)
         return messages_of(material)
 
     text, truncated = await _attempts(model, meter, prepare)
@@ -393,9 +396,17 @@ def _fitted(
     return _notes_within(documents, min(NOTES_BYTES, MAX_INPUT_BYTES - around))
 
 
-def _notes_within(documents: Sequence[DocumentNotes], room: int) -> list[DocumentNotes]:
+def _notes_within(
+    documents: Sequence[DocumentNotes], room: int, wanted: frozenset[str] = frozenset()
+) -> list[DocumentNotes]:
     if sum(note_size(line) for document in documents for line in document.lines) <= room:
         return list(documents)
+    if wanted:
+        sizes = [sum(map(note_size, document.lines)) for document in documents]
+        return [
+            _useful(document, share, wanted)
+            for document, share in zip(documents, shares(sizes, room), strict=True)
+        ]
     share = room // sum(bool(document.lines) for document in documents)
     return [_cut(document, share) for document in documents]
 
@@ -404,6 +415,7 @@ def _material(
     messages_of: MaterialMessages,
     documents: Sequence[DocumentNotes],
     texts: Sequence[WrittenText | None],
+    wanted: frozenset[str],
 ) -> Material:
     """What fits in one call: the texts first, half of the room at most when there are documents,
     then the notes and the passages, half of the rest each when there are both."""
@@ -416,13 +428,13 @@ def _material(
 
     for_texts = min(PREVIOUS_TEXT_BYTES, room // 2 if bare else room)
     shown = [
-        None if text is None else first_lines(text.text, for_texts // len(written))
+        None if text is None else shortened(text.text, for_texts // len(written), wanted)
         for text in texts
     ]
     room -= sum(note_size(line) for text in shown if text for line in text.split("\n"))
     if noted:
         for_notes = min(NOTES_BYTES, room // 2 if found else room)
-        noted = _notes_within(noted, for_notes)
+        noted = _notes_within(noted, for_notes, wanted)
     if found:
         found = _shared(found, min(PASSAGES_BYTES, room // 2 if noted else room))
     return Material((*noted, *found), tuple(shown))
@@ -436,6 +448,14 @@ def _cut(document: DocumentNotes, share: int) -> DocumentNotes:
         if used > share:
             return replace(document, reading="partial", lines=document.lines[:n])
     return document
+
+
+def _useful(document: DocumentNotes, share: int, wanted: frozenset[str]) -> DocumentNotes:
+    """`document` with its useful notes only: it is then read in part."""
+    lines = tuple(useful_lines(document.lines, share, wanted))
+    if lines == document.lines:
+        return document
+    return replace(document, reading="partial", lines=lines)
 
 
 def _shared(documents: Sequence[DocumentNotes], room: int) -> list[DocumentNotes]:
@@ -473,3 +493,9 @@ def first_lines(text: str, room: int) -> str:
         if room < 0:
             return "\n".join(lines[:n]) if n else line[: (room + note_size(line)) // 6]
     return text
+
+
+def shortened(text: str, room: int, wanted: frozenset[str]) -> str:
+    """`text`, or what to give of it in `room` bytes: its useful lines, else its first ones."""
+    kept = "\n".join(useful_lines(text.split("\n"), room, wanted)) if wanted else ""
+    return kept or first_lines(text, room)

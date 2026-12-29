@@ -136,6 +136,7 @@ class PlanStream(ABC):
     outputs: ClassVar[tuple[str, ...]]  # what the graph gives, among the values of its state
     codes: ClassVar[Codes]
     messages: ClassVar[Mapping[str, str]]
+    told: ClassVar[frozenset[str]] = frozenset({"step"})  # the events of the graph that are shown
 
     account: RunAccount | PrepaidAccount
 
@@ -242,8 +243,8 @@ class PlanStream(ABC):
                 async for mode, chunk in chunks:
                     if mode == "values":  # texts of documents: only what the run gives is kept
                         output = {k: chunk[k] for k in self.outputs if k in chunk}
-                    elif chunk.get("event") == "step":
-                        yield sse("step", chunk["data"])
+                    elif chunk.get("event") in self.told:
+                        yield sse(chunk["event"], chunk["data"])
             await self._before_recording(output)
             with anyio.CancelScope(shield=True):
                 await self._before_ending()

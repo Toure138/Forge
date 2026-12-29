@@ -155,7 +155,10 @@ def test_right_lost_between_two_tasks(drive_world: World, fake_drive: FakeDrive,
         """A text that repeats what it was given, with its sources."""
         user = str(messages[1].content)
         told = " ".join(re.findall(r"KIWI|WOMBAT", user))
-        return f"{told} {writer(messages)}"
+        text = writer(messages)
+        if '<task name="Premier"' in user:  # it answers nothing: the next tasks are needed
+            text = text.split("\n@")[0]
+        return f"{told} {text}"
 
     def working_on(messages: list[BaseMessage]) -> str:
         nonlocal gone
@@ -174,7 +177,7 @@ def test_right_lost_between_two_tasks(drive_world: World, fake_drive: FakeDrive,
         prepare=lambda _: prepared(answer(tasks=tasks)), read=working_on, write=working_on
     )
     models = FakeModels(default=worker, usage=(1_000, 100))
-    eve = desk_of(world, models, world.eve)
+    eve = desk_of(world, models, world.eve, missions_parallel=1)
     shown = plan_of(eve, world.contrats, other)
     events = events_of(approve(eve, shown))
 

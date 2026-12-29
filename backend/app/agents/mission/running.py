@@ -1,0 +1,279 @@
+"""The tasks of a Mission at work, several at a time (spec 033, plan P4; spec 034, plan P1 to P4;
+FR-1 to FR-3, FR-5, FR-6).
+
+A task starts once those it waits for are over, `Executing.parallel` of them at most. What each may
+take (documents, volume) is shared out before anything runs, and what they give is held by its
+position: the order in which they end changes nothing.
+
+Before each task: the run is still at work and its model permitted (`Meter.check`), the person has
+the permission of the capability. The first task to learn that the run is over halts the meter: the
+others finish the call under way, and make no other. A task that fails has already been tried twice
+by the parts. It is « failed », and those that wait for it « skipped », except the last one, which
+writes with what exists.
+"""
+
+import asyncio
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any, Final, get_args
+from uuid import UUID
+
+from langchain_core.language_models import BaseChatModel
+
+from app.agents.blocks.limits import AnalysisStopped, Halted, LimitReached, ModelNotPermitted
+from app.agents.blocks.read import shares
+from app.agents.blocks.write import AccessLost
+from app.agents.capabilities.labels import Label, may_leave, strictest
+from app.agents.capabilities.registry import Declaration, Registry
+from app.agents.mission.context import Executing
+from app.agents.mission.cost import writing_reserve
+from app.agents.mission.tasks import Outcome, Runner, Work
+from app.schemas.analyses import AnalysisLimit
+from app.schemas.missions import (
+    MissionLimit,
+    MissionProgress,
+    MissionRevision,
+    MissionTask,
+    TaskState,
+)
+
+# The limits a result names; that on searches is never one: the order of the passages is lost.
+_NAMED: Final[dict[AnalysisLimit, MissionLimit]] = {
+    "documents": "documents",
+    "volume": "volume",
+    "duration": "duration",
+    "cost": "cost",
+}
+# The run may not go on: these are not failures of a task.
+_OVER: Final = (AnalysisStopped, ModelNotPermitted)
+_ENDED: Final[frozenset[TaskState]] = frozenset({"done", "failed", "skipped", "avoided"})
+
+Announce = Callable[[MissionProgress], None]
+
+
+class SendingNotAgreed(Exception):
+    """FR-22: a capability that sends data out would receive a private text."""
+
+
+@dataclass
+class Progress:
+    """Where a Mission is: its tasks, those of its revisions last (`first`: the first one of the
+    last revision, 0 before any), and what each gave, in memory only (FR-25). `floor`: the label of
+    all that the model read to write the tasks added."""
+
+    tasks: list[MissionTask]
+    states: list[TaskState] = field(default_factory=list)
+    outcomes: dict[int, Outcome] = field(default_factory=dict)
+    failures: dict[int, Exception] = field(default_factory=dict)
+    reached: set[MissionLimit] = field(default_factory=set)
+    first: int = 0
+    floor: Label = "public"
+    revisions: list[MissionRevision] = field(default_factory=list)
+    finals: list[int] = field(default_factory=list)  # the task that gives the result, each time
+    enough: int | None = None  # the text that already holds all that was expected
+    settled: bool = False  # no revision may follow
+
+    def __post_init__(self) -> None:
+        self.states = self.states or ["waiting" for _ in self.tasks]
+        self.finals = self.finals or [len(self.tasks) - 1]
+
+    @property
+    def limits(self) -> tuple[MissionLimit, ...]:
+        return tuple(limit for limit in get_args(MissionLimit) if limit in self.reached)
+
+    @property
+    def found(self) -> set[UUID]:
+        """The documents found until now."""
+        handed = [outcome.handed for outcome in self.outcomes.values()]
+        return {d.document_id for one in handed if one.found for d in one.found.documents}
+
+
+def may_send(declared: Declaration[Any], given: Sequence[Label]) -> None:
+    """Nobody agrees yet to a text written while the Mission runs: only what comes from no private
+    data may leave."""
+    if declared.sends_out and not may_leave(strictest(given), agreed=False):
+        raise SendingNotAgreed
+
+
+class Running:
+    """One run of the tasks of `progress` that are not over. `enough`: whether the text of a task
+    already holds all that was expected."""
+
+    def __init__(
+        self,
+        model: BaseChatModel,
+        context: Executing,
+        progress: Progress,
+        *,
+        capabilities: Registry,
+        runners: Mapping[str, Runner],
+        announce: Announce,
+        enough: Callable[[int], bool],
+    ) -> None:
+        self.model, self.context, self.progress = model, context, progress
+        self._capabilities, self._runners = capabilities, runners
+        self._announce, self._enough = announce, enough
+        self._places = asyncio.Semaphore(context.parallel)
+        self._moving = asyncio.Lock()
+        tasks, meter = progress.tasks, context.meter
+        self._last = len(tasks) - 1
+        self._waits = [set(task.after) | self._reads_before(n) for n, task in enumerate(tasks)]
+        left = [n for n, state in enumerate(progress.states) if state not in _ENDED]
+        searches = [n for n in left if tasks[n].capability == "search"]
+        room = max(0, meter.max_documents - len(progress.found))
+        asked = [tasks[n].max_documents or room for n in searches]
+        self._documents = dict(zip(searches, shares(asked, room), strict=True))
+        reads = sum(tasks[n].capability == "read" for n in left)
+        self._characters = meter.characters_left // max(1, reads)
+
+    def _bases(self, n: int) -> set[UUID]:
+        """Those that the documents received by a reading may come from."""
+        tasks = self.progress.tasks
+        return {base for waited in tasks[n].after for base in tasks[waited].knowledge_base_ids}
+
+    def _receives_a_text(self, n: int) -> bool:
+        tasks = self.progress.tasks
+        return any(tasks[waited].capability == "write" for waited in tasks[n].after)
+
+    def _reads_before(self, n: int) -> set[int]:
+        """The readings to wait for: a text changes what is asked of a document, which is read only
+        once. So a reading that receives one keeps its place among those that may read the same."""
+        tasks = self.progress.tasks
+        if tasks[n].capability != "read":
+            return set()
+        return {
+            before
+            for before in range(n)
+            if tasks[before].capability == "read"
+            and self._bases(before) & self._bases(n)
+            and (self._receives_a_text(before) or self._receives_a_text(n))
+        }
+
+    def _readers(self, n: int) -> list[MissionTask]:
+        """The tasks for which `n` reads, in their order: those that may receive its documents."""
+        tasks = self.progress.tasks
+        return [
+            task
+            for other, task in enumerate(tasks)
+            if task.capability == "read" and (other == n or self._bases(other) & self._bases(n))
+        ]
+
+    async def run(self) -> None:
+        """Until every task is over, or the result is there. Raises what ends the Mission."""
+        progress, meter = self.progress, self.context.meter
+        running: dict[asyncio.Task[None], int] = {}
+        over: BaseException | None = None
+        try:
+            while True:
+                for n in self._ready(running.values()) if over is None else ():
+                    if progress.enough is None and len(running) < self.context.parallel:
+                        running[asyncio.ensure_future(self._one(n))] = n
+                if not running:
+                    break
+                ended, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+                for task in sorted(ended, key=running.__getitem__):
+                    n = running.pop(task)
+                    failure = task.exception()
+                    if failure is not None:
+                        if over is None or isinstance(over, Halted):
+                            over = failure
+                        meter.halt()
+                    elif progress.enough is None and n != self._last and self._enough(n):
+                        progress.enough = n
+                        meter.halt()
+        finally:
+            meter.resume()
+            for task in running:  # the run itself was cut
+                task.cancel()
+            if running:
+                await asyncio.gather(*running, return_exceptions=True)
+        if progress.enough is not None and (over is None or isinstance(over, Halted)):
+            await self._avoid_the_rest()
+        elif over is not None:
+            raise over
+
+    def _ready(self, running: Any) -> list[int]:
+        states, busy = self.progress.states, set(running)
+        return [
+            n
+            for n, state in enumerate(states)
+            if state == "waiting"
+            and n not in busy
+            and all(states[waited] in _ENDED for waited in self._waits[n])
+        ]
+
+    async def _avoid_the_rest(self) -> None:
+        for n, state in enumerate(self.progress.states):
+            if state not in _ENDED:
+                await self._move(n, "avoided")
+
+    async def _move(self, n: int, to: TaskState) -> None:
+        async with self._moving:  # one after the other: the last state written is the last one
+            self.progress.states[n] = to
+            await self.context.record(self.progress.states, self.progress.revisions)
+            self._announce(MissionProgress(task=n, state=to))
+
+    async def _one(self, n: int) -> None:
+        context, progress, meter = self.context, self.progress, self.context.meter
+        tasks, outcomes = progress.tasks, progress.outcomes
+        current, last = tasks[n], n == self._last
+        declared = self._capabilities[current.capability]
+        given = [(tasks[w].name, outcomes[w].handed) for w in current.after if w in outcomes]
+        missing = [tasks[w].name for w in current.after if w not in outcomes]
+
+        def on_limits(reached: Sequence[AnalysisLimit]) -> None:
+            named = [_NAMED[limit] for limit in reached if limit in _NAMED]
+            progress.reached.update(named)
+            context.note((), named)
+
+        def on_read(read: int, total: int) -> None:
+            self._announce(MissionProgress(task=n, documents_read=read, documents_total=total))
+
+        await meter.check()
+        if not await context.allowed(declared.permission):
+            raise AccessLost
+        if missing and (not last or not given):
+            await self._move(n, "skipped")
+            return
+        await self._move(n, "running")
+        self._keep_for_writings()
+        floor: list[Label] = [progress.floor] if n >= progress.first else []
+        try:
+            may_send(declared, [*floor, *(one.label for _, one in given)])
+            outcome = await self._runners[current.capability](
+                Work(
+                    model=self.model,
+                    context=context,
+                    task=current,
+                    given=given,
+                    missing=missing,
+                    documents=self._documents.get(n, 0),
+                    characters=self._characters,
+                    places=self._places,
+                    on_limits=on_limits,
+                    on_read=on_read,
+                    readers=self._readers(n) if current.capability == "read" else (),
+                )
+            )
+        except _OVER:
+            raise
+        except Exception as failure:
+            if isinstance(failure, LimitReached):
+                on_limits([failure.limit])
+            progress.failures[n] = failure
+            await self._move(n, "failed")
+        else:
+            label = strictest([outcome.handed.label, *floor, *(one.label for _, one in given)])
+            outcomes[n] = replace(outcome, handed=replace(outcome.handed, label=label))
+            context.note(outcome.readings, ())
+            await self._move(n, "done")
+        self._keep_for_writings()
+
+    def _keep_for_writings(self) -> None:
+        progress, meter = self.progress, self.context.meter
+        later = [
+            task
+            for task, state in zip(progress.tasks, progress.states, strict=True)
+            if state not in _ENDED
+        ]
+        meter.keep_for_writings(*writing_reserve(meter.entry, later, meter.limits))

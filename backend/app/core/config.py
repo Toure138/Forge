@@ -150,6 +150,10 @@ class Settings(BaseSettings):
     """The preparation of the plan and the writing included."""
     # Spec 033: whether « Mission » exists. Off, it is an unknown agent.
     missions_enabled: bool = False
+    # Spec 034: how many tasks of a Mission work together, and whether its result is checked
+    # against what was expected, and its plan revised.
+    missions_parallel: int = Field(default=3, ge=1, le=3)
+    missions_verify: bool = True
     # Caps of the operator on the paid calls (spec 013, FR-5, Q8), in dollars per calendar month
     # (Paris time). No organization can change them; there is no « unlimited ».
     organization_monthly_cap_usd: float = Field(

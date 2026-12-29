@@ -1,11 +1,13 @@
-"""The Missions as SSE streams (spec 033, plan P4 and P6; ADR-0026). How they are paid, how they end
+"""The Missions as SSE streams (spec 033, plan P4 and P6; spec 034, plan P9 and
+P12; ADR-0026). How they are paid, how they end
 and what is logged is in `plan_runs.py`, shared with the Analyst.
 
 `preparation` is opened by `POST /agents/mission/stream`: `metadata`, `notice` if any, `step`, then
 `mission` (`MissionView`, whose status tells questions, a plan, a simple or an impossible request)
 and `done`. When neither answer of the model can be proposed: `error` `mission_not_planned`, with
 `problems`, and nothing is recorded. `execution` is opened by `POST /missions/{id}/approve`:
-`metadata`, `notice` if any, `step` for each change of a task, `final`, `done`.
+`metadata`, `notice` if any, `step` for each change of a task, `revision` when
+tasks are added, `final`, `done`.
 """
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -32,10 +34,12 @@ from app.api.plan_runs import (
 from app.core.authz import OrganizationPermission, permissions_now
 from app.db.context import RequestDb
 from app.schemas.missions import (
+    MissionEnding,
     MissionFinal,
     MissionLimit,
     MissionPlan,
     MissionReading,
+    MissionRevision,
     MissionView,
     TaskState,
 )
@@ -79,7 +83,12 @@ def execution(
     return response(_Execution(run, mission, approved_at, account))
 
 
-def _tasks(plan: MissionPlan, states: Sequence[TaskState] | None = None) -> TasksUsage | None:
+def _tasks(
+    plan: MissionPlan,
+    states: Sequence[TaskState] | None = None,
+    revisions: Sequence[MissionRevision] = (),
+    ending: MissionEnding | None = None,
+) -> TasksUsage | None:
     if not plan.tasks:
         return None
     return TasksUsage(
@@ -87,6 +96,9 @@ def _tasks(plan: MissionPlan, states: Sequence[TaskState] | None = None) -> Task
         tasks=len(plan.tasks),
         dependencies=sum(len(task.after) for task in plan.tasks),
         failed=None if states is None else sum(state in ("failed", "skipped") for state in states),
+        avoided=None if states is None else sum(state == "avoided" for state in states),
+        revisions=None if states is None else len(revisions),
+        ending=ending,
     )
 
 
@@ -148,6 +160,7 @@ class _Execution(ApprovedStream):
     agent_name = missions.AGENT_NAME
     stage = "mission"
     outputs = ("done",)
+    told = frozenset({"step", "revision"})
     codes, messages = CODES, MESSAGES
 
     def __init__(
@@ -166,6 +179,9 @@ class _Execution(ApprovedStream):
         self.account = account
         self._mission, self._approved_at = mission, approved_at
         self._states: Sequence[TaskState] = mission.task_states
+        self._revisions: Sequence[MissionRevision] = ()
+        self._names: dict[UUID, str] = {}
+        self._ended_as: MissionEnding | None = None
         self._read: list[UUID] = []  # what the model was given, even if a right was lost since
         self._limits: list[MissionLimit] = []
         self._readings: list[MissionReading] = []
@@ -179,6 +195,7 @@ class _Execution(ApprovedStream):
         return await missions.close(db, self._mission.id, status, now=now)
 
     def _context(self) -> Executing:
+        settings = self.run.state.settings
         return Executing(
             meter=self.meter,
             plan=self._mission.plan,
@@ -189,12 +206,16 @@ class _Execution(ApprovedStream):
             allowed=self._allowed,
             record=self._record_states,
             note=self._note,
+            names=self._names,
+            parallel=settings.missions_parallel,
+            verifying=settings.missions_verify,
         )
 
     async def _levels(self) -> dict[UUID, str]:
         run = self.run
         async with self._transaction() as db:
             readable = await knowledge_bases.readable_now(db, run.ctx, run.knowledge_base_ids)
+        self._names.update({base.knowledge_base_id: base.name for base in readable})
         return {base.knowledge_base_id: base.level for base in readable}
 
     async def _allowed(self, permission: OrganizationPermission) -> bool:
@@ -204,10 +225,12 @@ class _Execution(ApprovedStream):
                 db, ctx.organization_id, ctx.principal.user_id
             )
 
-    async def _record_states(self, states: Sequence[TaskState]) -> None:
-        self._states = tuple(states)
+    async def _record_states(
+        self, states: Sequence[TaskState], revisions: Sequence[MissionRevision]
+    ) -> None:
+        self._states, self._revisions = tuple(states), tuple(revisions)
         async with self._transaction() as db:
-            await missions.record_states(db, self._mission.id, states)
+            await missions.record_states(db, self._mission.id, states, revisions)
 
     def _note(self, readings: Sequence[DocumentRead], limits: Sequence[MissionLimit]) -> None:
         self._read += [one.document_id for one in readings if one.reading != "unread"]
@@ -217,7 +240,7 @@ class _Execution(ApprovedStream):
         return super()._usage(
             limits=list(dict.fromkeys(self._limits)),
             document_ids=list(dict.fromkeys(self._read)),
-            tasks=_tasks(self._mission.plan, self._states),
+            tasks=_tasks(self._mission.plan, self._states, self._revisions, self._ended_as),
             **more,
         )
 
@@ -257,11 +280,15 @@ class _Execution(ApprovedStream):
             states=done.states,
             readings=done.readings,
             limits=done.limits,
+            ending=done.ending,
+            findings=done.findings,
+            revisions=done.revisions,
             label=done.label,
             now=self.run.state.clock.now(),
         )
         if message_id is None:  # stopped, or replaced, during the last step
             raise AnalysisStopped
+        self._ended_as = done.ending
         await self._journal(db, None, citations=(answer.citations_kept, answer.citations_removed))
         charts = blocks_of(answer.answer, answer.citations, answer.outcome, done.truncated)
         gallery = await galleries.of_answer(db, self.run.ctx, answer.citations, answer.outcome)
@@ -271,6 +298,8 @@ class _Execution(ApprovedStream):
             citations=await shown_sources.shown(db, answer.citations),
             message_id=message_id,
             states=list(done.states),
+            ending=done.ending,
+            findings=list(done.findings),
             readings=self._readings,
             limits=list(done.limits),
             incomplete=done.incomplete,

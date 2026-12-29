@@ -50,6 +50,7 @@ _CODES: Final = {
     **{"EUR": "€", "USD": "$", "GBP": "£", "CHF": "CHF", "MAD": "MAD", "DH": "MAD", "DHS": "MAD"},
     **{"FCFA": "XOF", "XOF": "XOF", "XAF": "XAF", "CAD": "CAD", "AUD": "AUD", "JPY": "¥"},
 }
+CURRENCIES: Final = frozenset((*_CODES.values(), "$", "¢"))
 _PERIODS: Final = {
     "year": "an ans année années year years",
     "quarter": "trimestre trimestres quarter quarters",
@@ -342,6 +343,14 @@ def numbers_in(text: str, wanted: Collection[Decimal]) -> Numbers:
         at = table.end
     _add(numbers, _in_text(text[at:], left))
     return numbers
+
+
+def numbers_written(text: str) -> list[Number]:
+    """The numbers of a sentence, or of a cell, each once, in their order (spec 034, plan P7): read
+    as those of a passage, but for the tables."""
+    text = text.translate(_BLANKS)
+    every = {_key(found[0]): MAX_TIMES for found in _NUMBER.finditer(text)}
+    return list(dict.fromkeys(Number(value, unit) for value, unit in _in_text(text, every)))
 
 
 def _key(digits: str) -> str:

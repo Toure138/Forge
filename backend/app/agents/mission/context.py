@@ -1,14 +1,16 @@
 """What a run of a Mission receives, what its tasks hand to one another, and how it ends (spec 033,
-plan P2 and P4).
+plan P2 and P4; spec 034, plan P1, P4 and P9).
 
 The route builds one context per run: `Preparing` for a plan, `Executing` for the plan approved. The
 request, the plan, the bases and the rights are in it: neither the model nor a document can change
 them.
 """
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+import asyncio
+from collections.abc import Awaitable, Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from app.agents.blocks.limits import Meter
@@ -19,7 +21,15 @@ from app.agents.capabilities.labels import Label
 from app.agents.rag.citations import VerifiedAnswer
 from app.core.authz import OrganizationPermission
 from app.schemas.analyses import DocumentReading
-from app.schemas.missions import MissionLimit, MissionPlan, MissionProblem, TaskState
+from app.schemas.missions import (
+    Finding,
+    MissionEnding,
+    MissionLimit,
+    MissionPlan,
+    MissionProblem,
+    MissionRevision,
+    TaskState,
+)
 from app.services.document_access import DocumentAccess
 
 
@@ -49,7 +59,7 @@ class Preparing:
 OpenAccess = Callable[[Sequence[UUID] | None], DocumentAccess]
 
 
-async def _ignore(states: Sequence[TaskState]) -> None:
+async def _ignore(states: Sequence[TaskState], revisions: Sequence[MissionRevision]) -> None:
     return None
 
 
@@ -57,12 +67,42 @@ def _forget(readings: Sequence["DocumentRead"], limits: Sequence[MissionLimit]) 
     return None
 
 
+class Kept:
+    """What a Mission already has, so that nothing is paid twice (FR-5): a document read, a search.
+    Two tasks that want the same thing at the same time: the second one waits for the first."""
+
+    def __init__(self) -> None:
+        self._made: dict[Hashable, Any] = {}
+        self._locks: dict[Hashable, asyncio.Lock] = {}
+
+    async def once[T](
+        self,
+        key: Hashable,
+        make: Callable[[], Awaitable[T]],
+        *,
+        again: Callable[[T], Awaitable[T]],
+        worth: Callable[[T], bool],
+    ) -> T:
+        """What `make` gives, kept if it is `worth` it; then `again` with it, for the rights of the
+        moment."""
+        async with self._locks.setdefault(key, asyncio.Lock()):
+            if key not in self._made:
+                found = await make()
+                if worth(found):
+                    self._made[key] = found
+                return found
+        kept: T = self._made[key]
+        return await again(kept)
+
+
 @dataclass(frozen=True)
 class Executing:
     """`plan`: the one that was approved. `levels`: the level of each base now, by identifier.
-    `allowed`: whether the person still has a permission. `record`: told of the state of the tasks
-    each time one changes. `note`: of what each task read and the limits it reached, for the usage
-    log, whatever comes of the Mission."""
+    `allowed`: whether the person still has a permission. `record`: told of the state of the tasks,
+    and of the revisions, each time one changes. `note`: of what each task read and the limits it
+    reached, for the usage log, whatever comes of the Mission. `names`: those of the bases, for a
+    revision. `parallel`: how many tasks may work together. `verifying`: whether the result is
+    checked against what is expected, and the plan revised."""
 
     meter: Meter
     plan: MissionPlan
@@ -71,8 +111,12 @@ class Executing:
     open_access: OpenAccess
     levels: Callable[[], Awaitable[Mapping[UUID, str]]]
     allowed: Callable[[OrganizationPermission], Awaitable[bool]]
-    record: Callable[[Sequence[TaskState]], Awaitable[None]] = _ignore
+    record: Callable[[Sequence[TaskState], Sequence[MissionRevision]], Awaitable[None]] = _ignore
     note: Callable[[Sequence["DocumentRead"], Sequence[MissionLimit]], None] = _forget
+    names: Mapping[UUID, str] = field(default_factory=dict)
+    parallel: int = 3
+    verifying: bool = True
+    kept: Kept = field(default_factory=Kept, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -96,13 +140,20 @@ class DocumentRead:
 @dataclass(frozen=True)
 class Done:
     """The end of a Mission: a verified text, that of its last task or, if that one failed, the last
-    text finished before it (`failures`, to log their class and never their text)."""
+    text finished before it (`failures`, to log their class and never their text). `states`: of the
+    tasks of the plan, then of those of its `revisions`."""
 
     answer: VerifiedAnswer
     states: tuple[TaskState, ...]
     readings: tuple[DocumentRead, ...]
     limits: tuple[MissionLimit, ...]
     truncated: bool
-    incomplete: bool
+    ending: MissionEnding
     label: Label
+    findings: tuple[Finding, ...] = ()
+    revisions: tuple[MissionRevision, ...] = ()
     failures: tuple[Exception, ...] = field(default=(), repr=False, compare=False)
+
+    @property
+    def incomplete(self) -> bool:
+        return self.ending != "complete"

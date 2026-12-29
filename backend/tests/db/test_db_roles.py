@@ -465,6 +465,9 @@ ANALYSIS_WRITES = {
         "readings",
         "limits",
         "label",
+        "ending",  # spec 034 (migration 0029)
+        "findings",
+        "revisions",
         "lease_expires_at",
         "finished_at",
         "message_id",

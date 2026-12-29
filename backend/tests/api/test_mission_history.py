@@ -72,6 +72,8 @@ def test_mission_is_found_again_as_it_was_left(desk: World) -> None:
         final["message_id"],
     )
     assert [task["state"] for task in last["mission"]["tasks"]] == ["done"] * 3
+    assert (last["mission"]["ending"], last["mission"]["findings"]) == ("complete", [])
+    assert [one["text"] for one in last["mission"]["expected_items"]] == ["Les préavis"]
 
     leave(desk, desk.contrats, desk.eve)
     last = eve.get(f"/api/conversations/{thread}").json()["exchanges"][-1]

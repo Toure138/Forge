@@ -1,14 +1,15 @@
-"""Missions: API contract (spec 033, plan P2, P3, P5 and P6; ADR-0026).
+"""Missions: API contract (spec 033, plan P2, P3, P5 and P6; spec 034, plan P6, P7, P9 and P12;
+ADR-0026).
 
 POST /api/agents/mission/stream      -> a request, or an answer, or a correction; SSE: `mission`
 GET  /api/missions/preparation-costs -> the most a preparation can cost, for each model
 GET  /api/missions/{id}              -> `MissionView`, with the offer of the moment
-POST /api/missions/{id}/approve      -> body `ApproveMission`; SSE: `step`, then `final`
+POST /api/missions/{id}/approve      -> body `ApproveMission`; SSE: `step`, `revision`, then `final`
 POST /api/missions/{id}/refuse, /stop
 
-The literals mirror the CHECK constraints of migration 0028 (`app/db/tables.py`). A plan is written
-by a model from what a person wrote: untrusted, shown as text. Nothing here says that a document
-was left out, nor why one is not read. A task is designated by its position, from 0.
+The literals mirror the CHECK constraints of migrations 0028 and 0029 (`app/db/tables.py`). A plan
+is written by a model from what a person wrote: untrusted, shown as text. Nothing here says that a
+document was left out, nor why one is not read. A task is designated by its position, from 0.
 """
 
 from datetime import datetime
@@ -30,6 +31,10 @@ MIN_TASKS: Final = 2
 MAX_TASKS: Final = 8
 MAX_QUESTIONS: Final = 3
 MAX_SENTENCES: Final = 5
+MAX_ITEMS: Final = 8  # expected in the result
+MAX_REVISIONS: Final = 2
+MAX_ADDED_TASKS: Final = 4  # by one revision
+MAX_RUN_TASKS: Final = MAX_TASKS + MAX_REVISIONS * MAX_ADDED_TASKS
 
 MAX_TASK_NAME: Final = 80
 MAX_INSTRUCTIONS: Final = 1_500
@@ -48,9 +53,26 @@ MissionStatus = Literal[
     "failed",
 ]
 MissionCapability = Literal["search", "read", "write"]
-TaskState = Literal["waiting", "running", "done", "failed", "skipped"]
+# « avoided »: the result was already there without it.
+TaskState = Literal["waiting", "running", "done", "failed", "skipped", "avoided"]
 MissionLimit = Literal["documents", "volume", "duration", "cost"]
 RecentDays = Literal[7, 30, 90]
+ItemForm = Literal["text", "table", "list"]
+Language = Literal["fr", "en", "es", "de", "it", "pt"]
+MissionEnding = Literal["complete", "incomplete", "failed"]
+# What is wrong with an expected item. « not_found » also stands for a right that was lost: nothing
+# tells them apart.
+MissionCause = Literal[
+    "not_found",
+    "no_source",
+    "wrong_number",
+    "form",
+    "not_read",
+    "task_failed",
+    "limit",
+    "language",
+    "doubt",
+]
 # Why a plan was refused: our words, for the model that tries again and for the person.
 MissionProblem = Literal[
     "unreadable_answer",
@@ -68,6 +90,8 @@ MissionProblem = Literal[
     "unknown_knowledge_base",
     "too_many_documents",
     "empty_text",
+    "wrong_items",
+    "too_costly",
 ]
 MissionErrorCode = Literal[
     "model_unavailable",
@@ -103,6 +127,29 @@ class Understanding(_Strict):
     missing: Sentences = ()
 
 
+class ExpectedItem(_Strict):
+    """Something that the result must hold (spec 034, FR-7)."""
+
+    text: Sentence
+    form: ItemForm = "text"
+
+
+class Finding(_Strict):
+    """What a check found: about an item, by its position, or about the whole result."""
+
+    item: int | None = Field(default=None, ge=0, lt=MAX_ITEMS)
+    cause: MissionCause
+
+
+class MissionRevision(_Strict):
+    """A change of the plan while it runs: the items it is for, why, and the capabilities of the
+    tasks added, after all the others. Their texts may owe something to a document: never told."""
+
+    items: tuple[int, ...]
+    causes: tuple[MissionCause, ...]
+    added: Annotated[tuple[MissionCapability, ...], Field(min_length=1, max_length=MAX_ADDED_TASKS)]
+
+
 class MissionTask(_Strict):
     """One task; `after`: the positions of those whose results it receives, all before it. The last
     three are of « Chercher » only."""
@@ -119,12 +166,15 @@ class MissionTask(_Strict):
 
 class MissionPlan(_Strict):
     """What the preparation gave, checked (`agents/mission/plan.py`). `tasks`, in the order they
-    run, the last one giving the result: none unless there is a plan to approve."""
+    run, the last one giving the result: none unless there is a plan to approve. `expected_items`:
+    what the result must hold; `language`: the one it is written in, if it is known."""
 
     understanding: Understanding
     questions: Annotated[tuple[Sentence, ...], Field(max_length=MAX_QUESTIONS)] = ()
     tasks: Annotated[tuple[MissionTask, ...], Field(max_length=MAX_TASKS)] = ()
     not_possible: Sentences = ()
+    expected_items: Annotated[tuple[ExpectedItem, ...], Field(max_length=MAX_ITEMS)] = ()
+    language: Language | None = None
 
     @model_validator(mode="after")
     def _each_task_waits_for_those_before(self) -> Self:
@@ -167,7 +217,8 @@ class MissionTaskView(BaseModel):
 
 class MissionView(BaseModel):
     """The data of the SSE `mission` event. `offer`: only while the plan waits, if it can still be
-    approved."""
+    approved. `tasks`: those of the plan; `added`: those of its revisions, in their order. `ending`:
+    of a Mission that gave a result."""
 
     mission_id: UUID
     status: MissionStatus
@@ -175,6 +226,11 @@ class MissionView(BaseModel):
     questions: list[str]
     tasks: list[MissionTaskView]
     not_possible: list[str]
+    expected_items: list[ExpectedItem]
+    revisions: list[MissionRevision]
+    added: list[TaskState]
+    ending: MissionEnding | None
+    findings: list[Finding]
     offer: MissionOffer | None
     expires_at: datetime
 
@@ -199,7 +255,7 @@ class MissionProgress(BaseModel):
     """The data of the SSE `step` event. While preparing, `task` is null. The documents read, out of
     those found, while a task « Lire » works."""
 
-    task: int | None = Field(default=None, ge=0, lt=MAX_TASKS)
+    task: int | None = Field(default=None, ge=0, lt=MAX_RUN_TASKS)
     state: TaskState = "running"
     documents_read: int | None = Field(default=None, ge=0)
     documents_total: int | None = Field(default=None, ge=0)
@@ -221,7 +277,9 @@ class MissionFinal(BaseModel):
     outcome: RagOutcome
     citations: list[CitedSource]
     message_id: UUID
-    states: list[TaskState]  # of each task
+    states: list[TaskState]  # of each task, those of the revisions last
+    ending: MissionEnding
+    findings: list[Finding]
     readings: list[MissionReading]
     limits: list[MissionLimit]
     incomplete: bool
@@ -230,7 +288,8 @@ class MissionFinal(BaseModel):
 
     @model_validator(mode="after")
     def _a_partial_result_says_so(self) -> Self:
-        missing = self.limits or any(state != "done" for state in self.states)
-        if missing and not self.incomplete:
-            raise ValueError("a limit or a task not done makes the result incomplete")
+        if self.incomplete != (self.ending != "complete"):
+            raise ValueError("a result is incomplete unless it is complete")
+        if self.ending == "complete" and (self.limits or self.findings):
+            raise ValueError("a limit or a finding makes the result incomplete")
         return self

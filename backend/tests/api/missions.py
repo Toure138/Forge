@@ -8,8 +8,14 @@ import httpx
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, BaseMessage
 
-from app.agents.mission.prompts import PREPARE_PROMPT, READ_PROMPT, WRITE_PROMPT
-from tests.agents.missions import THREE, answer, prepared, writer
+from app.agents.mission.prompts import (
+    OPINION_PROMPT,
+    PREPARE_PROMPT,
+    READ_PROMPT,
+    REVISE_PROMPT,
+    WRITE_PROMPT,
+)
+from tests.agents.missions import THREE, answer, called, prepared, writer
 from tests.api.analyst import GEMINI, data_of, events_of
 from tests.factories import KnowledgeBase, Person, World
 from tests.fakes.models import FakeModels
@@ -17,13 +23,29 @@ from tests.fakes.models import FakeModels
 REQUEST = "Compare les préavis de nos contrats"
 SETTINGS = {"missions_enabled": True}
 USAGE = (1_000, 100)
-STAGES = {PREPARE_PROMPT: "prepare", READ_PROMPT: "read", WRITE_PROMPT: "write"}
+STAGES = {
+    PREPARE_PROMPT: "prepare",
+    READ_PROMPT: "read",
+    WRITE_PROMPT: "write",
+    REVISE_PROMPT[:200]: "revise",  # it tells how many documents are left
+    OPINION_PROMPT: "opinion",
+}
 Step = Callable[[list[BaseMessage]], AIMessage | str]
 
 
 def planned(messages: list[BaseMessage]) -> AIMessage:
     """Search « préavis », read, write."""
     return prepared(answer(tasks=[THREE[0] | {"instructions": "préavis"}, *THREE[1:]]))
+
+
+def unchanged(messages: list[BaseMessage]) -> str:
+    """No revision that can be read."""
+    return "Rien à changer"
+
+
+def content(messages: list[BaseMessage]) -> AIMessage:
+    """An opinion without any doubt."""
+    return called("Opinion", doubts=[])
 
 
 class MissionWorker:
@@ -35,12 +57,15 @@ class MissionWorker:
             "prepare": planned,
             "read": writer,
             "write": writer,
+            "revise": unchanged,
+            "opinion": content,
             **steps,
         }
         self.stages: list[str] = []
 
     def __call__(self, messages: list[BaseMessage]) -> AIMessage | str:
-        stage = STAGES[str(messages[0].content)]
+        asked = str(messages[0].content)
+        stage = STAGES.get(asked) or STAGES[asked[:200]]
         self.stages.append(stage)
         return self.steps[stage](messages)
 

@@ -2,13 +2,18 @@
 what the function of the registry (`Declaration.run`) is given, and what it hands on.
 
 A task receives the request, its own instructions, and the results of the tasks it waits for,
-nothing else. A text already written may owe something to any document given to its writing: before
+nothing else; what the result must hold is the same for all. A document is read once for all the
+tasks that may receive it, and a search is made once (spec 034, plan P4): what they gave serves
+again, with the rights of the moment. What is too long is given by its useful part (plan P5).
+
+A text already written may owe something to any document given to its writing: before
 it serves again, all of them must still be readable, or it is left out whole.
 """
 
+import asyncio
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final
 from uuid import UUID
@@ -17,8 +22,9 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 
 from app.agents.blocks.limits import LimitReached
-from app.agents.blocks.read import DocumentNotes, read_document
+from app.agents.blocks.read import DocumentNotes, notes_share, read_document
 from app.agents.blocks.search import Found, FoundDocument, passages_of, ranking_vector
+from app.agents.blocks.useful import words_of
 from app.agents.blocks.write import (
     PASSAGES_BYTES,
     AccessLost,
@@ -26,16 +32,17 @@ from app.agents.blocks.write import (
     Material,
     NothingRead,
     WrittenText,
-    first_lines,
     read_again,
+    shortened,
     to_keep,
     verify,
 )
 from app.agents.capabilities.labels import Label, label_of, strictest
 from app.agents.capabilities.registry import READ, SEARCH, WRITE
+from app.agents.mission.checks import Claims, split_claims
 from app.agents.mission.context import DocumentRead, Executing, Handed
 from app.agents.mission.prompts import TaskRequest, read_messages, write_messages
-from app.agents.rag.citations import NOT_FOUND, VerifiedAnswer
+from app.agents.rag.citations import NOT_FOUND, VerifiedAnswer, short_id
 from app.schemas.analyses import AnalysisLimit
 from app.schemas.missions import MissionTask
 from app.schemas.workflows import MAX_SEARCH_TEXT_LENGTH
@@ -44,6 +51,10 @@ from app.services.search import Passage
 
 # Of the texts that a reading receives, all together: the rest of the call is for the document.
 RESULTS_BYTES: Final = 8_000
+# Of the notes on one document, in a plan that may read many (plan P5): beyond what one call holds,
+# the writer is given the useful ones.
+FEWEST_NOTES_BYTES: Final = 8_000
+MAX_RANKING_CHARACTERS: Final = 4_000
 _MARKER: Final = re.compile(r"\s*\[[0-9a-f]{8}\]")
 _SHAPE: Final = re.compile(r"[#*|_\s]+")
 
@@ -51,21 +62,34 @@ _SHAPE: Final = re.compile(r"[#*|_\s]+")
 @dataclass(frozen=True)
 class Work:
     """One task at work. `given`: the results it receives, each with the name of its task;
-    `missing`: the names of those that gave nothing. `documents_left`: how many the Mission may
-    still take. `on_limits` and `on_read` are told at once."""
+    `missing`: the names of those that gave nothing. `documents`: how many this search may take;
+    `characters`: how much this reading may read: both set before anything runs, so that they do not
+    depend on which task ends first. `readers`: the tasks for which a document is read, this one
+    included. `places`: those of the parts that work together, one for each document read.
+    `on_limits` and `on_read` are told at once."""
 
     model: BaseChatModel
     context: Executing
     task: MissionTask
     given: Sequence[tuple[str, Handed]]
     missing: Sequence[str]
-    documents_left: int
+    documents: int
+    characters: int
+    places: asyncio.Semaphore
     on_limits: Callable[[Sequence[AnalysisLimit]], None]
     on_read: Callable[[int, int], None]
+    readers: Sequence[MissionTask] = ()
 
     @property
     def request(self) -> TaskRequest:
-        return TaskRequest(self.context.request, self.task)
+        items = self.context.plan.expected_items if self.context.verifying else ()
+        return TaskRequest(self.context.request, self.task, tuple(self.readers), items)
+
+    @property
+    def wanted(self) -> frozenset[str]:
+        """The words of what is asked, to choose what to give of a long result."""
+        items = (item.text for item in self.context.plan.expected_items)
+        return words_of(self.task.instructions, self.task.expected, *items)
 
     @property
     def texts(self) -> list[tuple[str, WrittenText]]:
@@ -84,13 +108,17 @@ class Work:
 @dataclass(frozen=True)
 class Outcome:
     """`handed`: for the next tasks. `readings`: how documents were read. `answer`: the verified
-    text of a writing, to show if it is the last one."""
+    text of a writing, to show if it is the last one; `claims`: what it says of each expected
+    item, without the passages whose rights were lost since; `cut`: the documents of which it was
+    given only a part of the notes."""
 
     handed: Handed
     readings: tuple[DocumentRead, ...] = ()
     answer: VerifiedAnswer | None = None
     truncated: bool = False
     left_out: bool = False  # a text received could not serve
+    claims: Claims = field(default_factory=dict)
+    cut: frozenset[UUID] = frozenset()
 
 
 Runner = Callable[[Work], Awaitable[Outcome]]
@@ -119,21 +147,40 @@ async def search(work: Work) -> Outcome:
     for _, text in await _readable_texts(work):
         plain = _SHAPE.sub(" ", _MARKER.sub("", text or "")).strip()
         words = f"{words} {plain[:MAX_SEARCH_TEXT_LENGTH]}".strip()
-    found = await _twice(
-        context,
-        task.knowledge_base_ids,
-        lambda access: SEARCH.run(
-            access,
-            context.meter,
-            text=words,
-            recent_days=task.recent_days,
-            max_documents=task.max_documents or work.documents_left,
-            now=context.now,
-        ),
-    )
-    if len(found.documents) > work.documents_left:
-        found = Found(found.documents[: work.documents_left], limited=True)
-    if found.limited:
+    asked = task.max_documents or work.documents
+    most = sum(t.max_documents or 0 for t in context.plan.tasks) or work.documents
+
+    async def make() -> Found:
+        return await _twice(
+            context,
+            task.knowledge_base_ids,
+            lambda access: SEARCH.run(
+                access,
+                context.meter,
+                text=words,
+                recent_days=task.recent_days,
+                max_documents=max(asked, most),
+                now=context.now,
+            ),
+        )
+
+    async def again(kept: Found) -> Found:
+        ids = [document.document_id for document in kept.documents]
+        listing = await _twice(
+            context, task.knowledge_base_ids, lambda access: access.list_documents(ids)
+        )
+        readable = {document.document_id for document in listing.documents}
+        return replace(
+            kept, documents=tuple(d for d in kept.documents if d.document_id in readable)
+        )
+
+    key = ("search", words, frozenset(task.knowledge_base_ids), task.recent_days)
+    async with work.places:
+        found = await context.kept.once(key, make, again=again, worth=lambda _: True)
+    allowed = min(asked, work.documents)
+    limited = allowed < asked and (found.limited or len(found.documents) > allowed)
+    found = Found(found.documents[:allowed], limited=limited)
+    if limited:
         work.on_limits(["documents"])
     return Outcome(Handed(await _label(context, found.documents), found=found))
 
@@ -146,32 +193,53 @@ async def read(work: Work) -> Outcome:
         return Outcome(Handed("public"))
     access = context.open_access(None)
 
+    sought = "\n".join(reader.instructions for reader in work.readers or (work.task,))
+
     async def read_one(
         document: PlannedReading, /, *, near: Sequence[float] | None, notes_bytes: int
     ) -> DocumentNotes:
-        results = await _readable_texts(work)  # with the rights of the moment, for each document
-        shown = _within(results, RESULTS_BYTES)
+        async def make() -> DocumentNotes:
+            results = await _readable_texts(work)  # with the rights of the moment, for each one
+            shown = _within(results, RESULTS_BYTES, work.wanted)
 
-        def messages(
-            _: str, name: str, passages: Sequence[Passage], /, *, characters: int
-        ) -> list[BaseMessage]:
-            return read_messages(asked, shown, name, passages, characters=characters)
+            def messages(
+                _: str, name: str, passages: Sequence[Passage], /, *, characters: int
+            ) -> list[BaseMessage]:
+                return read_messages(asked, shown, name, passages, characters=characters)
 
-        return await read_document(
-            work.model,
-            access,
-            meter,
-            document,
-            understanding=work.task.instructions,
-            near=near,
-            notes_bytes=notes_bytes,
-            messages_of=messages,
+            return await read_document(
+                work.model,
+                access,
+                meter,
+                document,
+                understanding=sought,
+                near=near,
+                notes_bytes=notes_bytes,
+                messages_of=messages,
+            )
+
+        async def again(kept: DocumentNotes) -> DocumentNotes:
+            await meter.check()
+            citable = await access.still_citable(kept.to_check)
+            if citable.issuperset(kept.to_check):
+                return kept
+            return DocumentNotes(kept.document_id)
+
+        return await context.kept.once(
+            ("read", document.document_id),
+            make,
+            again=again,
+            worth=lambda notes: notes.reading != "unread",
         )
 
     async def near() -> Sequence[float] | None:
+        text = sought[:MAX_RANKING_CHARACTERS]
         try:
-            return await _twice(
-                context, None, lambda again: ranking_vector(again, meter, work.task.instructions)
+            return await context.kept.once(
+                ("near", text),
+                lambda: _twice(context, None, lambda again: ranking_vector(again, meter, text)),
+                again=_as_it_is,
+                worth=bool,
             )
         except LimitReached:  # the beginning of each document, then
             return None
@@ -183,6 +251,9 @@ async def read(work: Work) -> Outcome:
         near=near,
         on_limits=work.on_limits,
         on_read=lambda done: work.on_read(sum(d.reading != "unread" for d in done), len(documents)),
+        places=work.places,
+        characters=work.characters,
+        notes_bytes=max(FEWEST_NOTES_BYTES, notes_share(meter.max_documents)),
     )
     if all(document.reading == "unread" for document in notes):
         ids = [document.document_id for document in documents]
@@ -194,8 +265,17 @@ async def read(work: Work) -> Outcome:
     )
 
 
+async def _as_it_is[T](kept: T) -> T:
+    return kept
+
+
 async def write(work: Work) -> Outcome:
     """« Rédiger », from everything received; without anything, « not found » and no call."""
+    async with work.places:
+        return await _write(work)
+
+
+async def _write(work: Work) -> Outcome:
     context, asked = work.context, work.request
     access = context.open_access(None)
     noted = [document for _, handed in work.given for document in handed.notes]
@@ -217,16 +297,28 @@ async def write(work: Work) -> Outcome:
             documents=[*noted, *passages],
             texts=[text for _, text in texts],
             messages_of=messages,
+            wanted=work.wanted,
         )
     else:
         draft = Draft(NOT_FOUND, [])
+    text, claims = split_claims(draft.text)
+    draft = replace(draft, text=text)
     result = await verify(access, draft)
+    given = {short_id(p.chunk_id) for d in draft.documents for p in d.passages}
+    lost = given - {short_id(p.chunk_id) for d in result.documents for p in d.passages}
+    whole = {document.document_id for document in noted if document.reading == "full"}
     return Outcome(
         Handed(await _label(context, found), text=to_keep(draft, result)),
         readings=_readings(found, result.documents),
         answer=result.answer,
         truncated=result.truncated,
         left_out=draft.left_out,
+        claims={item: ids - lost for item, ids in claims.items()},
+        cut=frozenset(
+            d.document_id
+            for d in draft.documents
+            if d.document_id in whole and d.reading == "partial"
+        ),
     )
 
 
@@ -263,9 +355,13 @@ async def _readable_texts(work: Work) -> list[tuple[str, str | None]]:
     return shown
 
 
-def _within(texts: Sequence[tuple[str, str | None]], room: int) -> list[tuple[str, str | None]]:
+def _within(
+    texts: Sequence[tuple[str, str | None]], room: int, wanted: frozenset[str]
+) -> list[tuple[str, str | None]]:
     share = room // max(1, len(texts))
-    return [(name, None if text is None else first_lines(text, share)) for name, text in texts]
+    return [
+        (name, None if text is None else shortened(text, share, wanted)) for name, text in texts
+    ]
 
 
 async def _label(context: Executing, documents: Sequence[FoundDocument]) -> Label:

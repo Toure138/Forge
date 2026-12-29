@@ -588,12 +588,16 @@ class AnalysisRunUsage:
 @dataclass(frozen=True)
 class TasksUsage:
     """The tasks of a Mission: the capabilities used, the number of tasks and of their links, and,
-    of a run, how many failed or were not done."""
+    of a run, how many failed or were not done, how many were not needed, how many times the plan
+    was revised, and how the result ended (spec 034), if there is one."""
 
     capabilities: Sequence[str]
     tasks: int
     dependencies: int
     failed: int | None = None
+    avoided: int | None = None
+    revisions: int | None = None
+    ending: str | None = None
 
 
 def analysis_run_details(usage: AnalysisRunUsage) -> dict[str, AuditDetailValue]:
@@ -617,6 +621,12 @@ def analysis_run_details(usage: AnalysisRunUsage) -> dict[str, AuditDetailValue]
         details["dependencies"] = usage.tasks.dependencies
         if usage.tasks.failed is not None:
             details["tasks_failed"] = usage.tasks.failed
+        if usage.tasks.avoided is not None:
+            details["tasks_avoided"] = usage.tasks.avoided
+        if usage.tasks.revisions is not None:
+            details["revisions"] = usage.tasks.revisions
+        if usage.tasks.ending is not None:
+            details["ending"] = usage.tasks.ending
     return details
 
 

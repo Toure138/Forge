@@ -7,8 +7,8 @@ what is wrong, in words of a closed list: the whole answer is then refused, no p
 The texts below, descriptions included, are read by the model.
 """
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Final, Literal, cast, get_args
 from uuid import UUID
 
@@ -17,12 +17,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.agents.capabilities.registry import CAPABILITIES, Declaration
 from app.schemas.missions import (
     MAX_INSTRUCTIONS,
+    MAX_ITEMS,
     MAX_QUESTIONS,
     MAX_SENTENCE,
     MAX_SENTENCES,
     MAX_TASK_NAME,
     MAX_TASKS,
     MIN_TASKS,
+    ExpectedItem,
+    ItemForm,
+    Language,
     MissionCapability,
     MissionPlan,
     MissionProblem,
@@ -76,6 +80,13 @@ class ProposedTask(_Flat):
     )
 
 
+class ProposedItem(_Flat):
+    """One thing that the result must hold."""
+
+    text: str = Field(description=f"In a few words, {MAX_SENTENCE} characters at most.")
+    form: str | None = Field(default=None, description="text, table or list.")
+
+
 class PrepareMission(_Flat):
     """Say what you understood of the request, then give one of the four outcomes."""
 
@@ -96,6 +107,15 @@ class PrepareMission(_Flat):
     )
     tasks: list[ProposedTask] | None = Field(
         default=None, description=f"plan only, required: {MIN_TASKS} to {MAX_TASKS} tasks."
+    )
+    expected_items: list[ProposedItem] | None = Field(
+        default=None,
+        description=f"plan only, required: 1 to {MAX_ITEMS} things that the result must hold.",
+    )
+    language: str | None = Field(
+        default=None,
+        description="plan only: the language of the result, fr, en, es, de, it or pt; empty for "
+        "another one.",
     )
     not_possible: list[str] | None = Field(
         default=None,
@@ -136,33 +156,76 @@ def checked(answer: PrepareMission, bases: Sequence[UUID], *, may_ask: bool) -> 
             "impossible", MissionPlan(understanding=understanding, not_possible=not_possible)
         )
     tasks = _tasks(answer.tasks or [], bases)
-    if isinstance(tasks, list):
-        return Prepared(
-            "plan",
-            MissionPlan(understanding=understanding, tasks=tuple(tasks), not_possible=not_possible),
-        )
-    return tasks
+    items = _items(answer.expected_items or [])
+    if not isinstance(tasks, list):
+        return tasks if items else (*tasks, "wrong_items")
+    if not items:
+        return ("wrong_items",)
+    language = (answer.language or "").strip().lower()
+    return Prepared(
+        "plan",
+        MissionPlan(
+            understanding=understanding,
+            tasks=tuple(tasks),
+            not_possible=not_possible,
+            expected_items=items,
+            language=cast(Language, language) if language in get_args(Language) else None,
+        ),
+    )
+
+
+def _items(proposed: Sequence[ProposedItem]) -> tuple[ExpectedItem, ...] | None:
+    """None: too few or too many. A form that nobody knows is that of a text."""
+    items = []
+    for item in proposed:
+        text, form = _one_line(item.text, MAX_SENTENCE), (item.form or "").strip().lower()
+        if text:
+            known = cast(ItemForm, form) if form in get_args(ItemForm) else "text"
+            items.append(ExpectedItem(text=text, form=known))
+    return tuple(items) if 1 <= len(items) <= MAX_ITEMS else None
+
+
+@dataclass(frozen=True)
+class Room:
+    """What proposed tasks have room for: by default, that of a new plan. While it runs
+    (`revision`), `given` holds the capability of each finished task by its id and its position,
+    `first` the position of the first new task."""
+
+    fewest: int = MIN_TASKS
+    most: int = MAX_TASKS
+    documents: int = MAX_WORKFLOW_DOCUMENTS
+    capabilities: Collection[str] = tuple(CAPABILITIES)
+    given: Mapping[str, tuple[str, int]] = field(default_factory=dict)
+    first: int = 0
 
 
 def _tasks(proposed: Sequence[ProposedTask], bases: Sequence[UUID]) -> list[MissionTask] | Problems:
-    if not MIN_TASKS <= len(proposed) <= MAX_TASKS:
-        return ("too_few_tasks" if len(proposed) < MIN_TASKS else "too_many_tasks",)
+    return tasks_of(proposed, bases, Room())
+
+
+def tasks_of(
+    proposed: Sequence[ProposedTask], bases: Sequence[UUID], room: Room
+) -> list[MissionTask] | Problems:
+    """The tasks as they will run, or everything that is wrong with them."""
+    if not room.fewest <= len(proposed) <= room.most:
+        return ("too_few_tasks" if len(proposed) < room.fewest else "too_many_tasks",)
     by_id = {task.id.strip(): task for task in proposed}
-    if len(by_id) != len(proposed):
+    if len(by_id) != len(proposed) or not by_id.keys().isdisjoint(room.given):
         return ("duplicate_task",)
     found: list[MissionProblem] = []
-    if any(task.capability not in CAPABILITIES for task in proposed):
+    if any(task.capability not in room.capabilities for task in proposed):
         found.append("unknown_capability")
     after = {i: list(dict.fromkeys(n.strip() for n in t.after or [])) for i, t in by_id.items()}
-    if any(name not in by_id for waited in after.values() for name in waited):
+    known = {name: CAPABILITIES[c] for name, (c, _) in room.given.items()}
+    if any(name not in by_id and name not in known for waited in after.values() for name in waited):
         found.append("unknown_dependency")
     if found:  # the rest would be about a graph that does not hold
         return tuple(found)
-    order = _in_order(after)
+    order = _in_order({i: [n for n in waited if n in by_id] for i, waited in after.items()})
     if order is None:
         return ("cycle",)
 
-    declared = {name: CAPABILITIES[task.capability] for name, task in by_id.items()}
+    declared = known | {name: CAPABILITIES[task.capability] for name, task in by_id.items()}
     if any(not _receives(declared[i], [declared[n] for n in after[i]]) for i in order):
         found.append("wrong_input")
     awaited = {name for waited in after.values() for name in waited}
@@ -178,9 +241,9 @@ def _tasks(proposed: Sequence[ProposedTask], bases: Sequence[UUID]) -> list[Miss
     searches = [name for name in order if by_id[name].capability == "search"]
     if any(b.strip() not in numbers for i in searches for b in by_id[i].knowledge_bases or []):
         found.append("unknown_knowledge_base")
-    share = MAX_WORKFLOW_DOCUMENTS // max(1, len(searches))
+    share = room.documents // max(1, len(searches))
     most = {i: by_id[i].max_documents or share for i in searches}
-    if sum(most.values()) > MAX_WORKFLOW_DOCUMENTS or any(n < 1 for n in most.values()):
+    if sum(most.values()) > room.documents or any(n < 1 for n in most.values()):
         found.append("too_many_documents")
     if any(by_id[i].recent_days not in (None, 0, *get_args(RecentDays)) for i in searches):
         found.append("wrong_input")
@@ -200,7 +263,8 @@ def _tasks(proposed: Sequence[ProposedTask], bases: Sequence[UUID]) -> list[Miss
     if found:
         return tuple(dict.fromkeys(found))
 
-    place = {name: n for n, name in enumerate(order)}
+    place = {name: n for name, (_, n) in room.given.items()}
+    place |= {name: room.first + n for n, name in enumerate(order)}
     tasks = []
     for name in order:
         task, (title, instructions, expected) = by_id[name], texts[name]

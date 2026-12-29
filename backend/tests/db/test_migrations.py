@@ -3889,7 +3889,10 @@ def test_mission_constraints(migrated_db, pg_owner):
         *({"status": s} for s in ("completed", "interrupted", "failed")),
         running,
         {"request": "é" * 2000, "full_request": "é" * 8000},
-        {"task_states": ["waiting", "running", "done", "failed", "skipped"]},
+        {"task_states": ["waiting", "running", "done", "failed", "skipped", "avoided"]},
+        {"task_states": ["done"] * 16},
+        *({"ending": ending} for ending in ("complete", "incomplete", "failed")),
+        {"findings": Jsonb([{"item": 0, "cause": "form"}]), "revisions": Jsonb([{}, {}])},
         {"limits": ["documents", "volume", "duration", "cost"], "label": "private_confidential"},
     ):
         assert not missions.rejects(Exception, good), good
@@ -3900,7 +3903,10 @@ def test_mission_constraints(migrated_db, pg_owner):
         {"request": ""},
         {"request": "x" * 2001},
         {"full_request": "x" * 8001},
-        {"task_states": ["waiting"] * 9},
+        {"task_states": ["waiting"] * 17},
+        {"ending": "done"},
+        {"findings": Jsonb({})},
+        {"revisions": Jsonb([{}, {}, {}])},
         {"task_states": ["approved"]},
         {"plan": Jsonb([])},
         {"readings": Jsonb({})},
@@ -3937,3 +3943,27 @@ def test_0028_downgrade_and_upgrade(migrated_db, pg_owner):
         alembic_command.upgrade(migrated_db, "head")
     assert pg_owner.execute(named).fetchone() == (True,)
     pg_owner.rollback()
+
+
+# --- Spec 034: migration 0029 (their revisions, and how their result was judged) ----------------
+
+
+def test_0029_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """The Missions stay: those of eight tasks at most, without a state that nobody knew."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    states = [*["done"] * 7, "avoided", "done", "done"]
+    set_context(pg_app, user=alice, org=acme)
+    pg_app.execute("UPDATE missions SET task_states = %s, ending = 'complete'", [states])
+    pg_app.commit()
+    try:
+        alembic_command.downgrade(migrated_db, "0028")
+        set_context(pg_app, user=alice, org=acme)
+        read = pg_app.execute("SELECT task_states FROM missions").fetchall()
+        assert read == [([*["done"] * 7, "skipped"],)]
+    finally:
+        pg_app.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+    set_context(pg_app, user=alice, org=acme)
+    kept = pg_app.execute("SELECT ending, findings, revisions FROM missions").fetchall()
+    assert kept == [(None, [], [])]
+    pg_app.rollback()

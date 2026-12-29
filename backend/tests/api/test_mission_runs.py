@@ -14,7 +14,7 @@ from app.agents.blocks import limits
 from app.agents.mission.prompts import WRITE_PROMPT
 from app.schemas.missions import MissionFinal
 from tests.agents.bench import sent
-from tests.agents.missions import answer, prepared, task, writer
+from tests.agents.missions import answer, called, prepared, task, writer
 from tests.api import analyst
 from tests.api.analyst import GEMINI, Page, Worker, allow, data_of, events_of, names, rows, runs
 from tests.api.missions import (
@@ -34,14 +34,19 @@ from tests.db.conftest import set_context
 from tests.factories import World
 from tests.fakes.models import FakeModels
 
-# Two searches, two readings, then one text: a failure of one branch leaves the other.
+# Two texts of the same notes, then one of both: a failure of one branch leaves the other.
 FORK = [
     task("t1", "search") | {"instructions": "préavis"},
     task("t2", "read", "t1"),
-    task("t3", "search") | {"instructions": "pénalités"},
-    task("t4", "read", "t3"),
-    task("t5", "write", "t2", "t4"),
+    task("t3", "write", "t2"),
+    task("t4", "write", "t2"),
+    task("t5", "write", "t3", "t4"),
 ]
+
+
+def draft(messages: list[BaseMessage]) -> str:
+    """A text that says of no expected item that it answers it."""
+    return writer(messages).split("\n@")[0]
 
 
 @pytest.fixture
@@ -86,6 +91,7 @@ def test_mission_runs_task_by_task_then_shows_a_verified_result(desk: World) -> 
     MissionFinal.model_validate(final)
     assert (final["outcome"], final["states"]) == ("answered", ["done"] * 3)
     assert (final["incomplete"], final["limits"], final["truncated"]) == (False, [], False)
+    assert (final["ending"], final["findings"]) == ("complete", [])
     assert "deadbeef" not in final["text"]
     assert [c["document_id"] for c in final["citations"]] == [str(document.id)]
     assert final["readings"] == [
@@ -117,9 +123,9 @@ def test_mission_runs_task_by_task_then_shows_a_verified_result(desk: World) -> 
         "mode": "stream",
         "result": "completed",
         "knowledge_base_ids": str(desk.contrats.id),
-        "model_calls": 2,
-        "input_tokens": 2_000,
-        "output_tokens": 200,
+        "model_calls": 3,  # the reading, the writing and the opinion
+        "input_tokens": 3_000,
+        "output_tokens": 300,
         "cost_micros": 0,
         "limits": "",
         "document_ids": str(document.id),
@@ -129,6 +135,9 @@ def test_mission_runs_task_by_task_then_shows_a_verified_result(desk: World) -> 
         "tasks": 3,
         "dependencies": 2,
         "tasks_failed": 0,
+        "tasks_avoided": 0,
+        "revisions": 0,
+        "ending": "complete",
     }
     prepared_cost = runs(desk)[0]["cost_micros"]
     assert spent(desk) == prepared_cost + entry["cost_micros"]
@@ -141,21 +150,19 @@ def test_failed_task_leaves_a_partial_result(desk: World) -> None:
     incomplete, and the failure is counted."""
     desk.indexed_document(desk.contrats, ["Préavis de trois mois"], name="Bail.pdf")
 
-    def reading(messages: list[BaseMessage]) -> str:
+    def writing(messages: list[BaseMessage]) -> str:
         if "consigne t4" in sent(messages):
             raise RuntimeError("panne")
-        return writer(messages)
+        return writer(messages) if "consigne t5" in sent(messages) else draft(messages)
 
-    models = working(
-        prepare=lambda _: prepared(answer(tasks=FORK)),
-        read=reading,
-    )
+    models = working(prepare=lambda _: prepared(answer(tasks=FORK)), write=writing)
     carole = desk_of(desk, models)
     final = data_of(events_of(approve(carole, plan_of(carole, desk.contrats))), "final")
     assert final["states"] == ["done", "done", "done", "failed", "done"]
     assert (final["incomplete"], final["outcome"]) == (True, "answered")
-    assert models.default.stages.count("read") == 3  # type: ignore[union-attr]
-    assert mission_run(desk)["tasks_failed"] == 1
+    assert models.default.stages.count("write") == 4  # type: ignore[union-attr]
+    entry = mission_run(desk)
+    assert (entry["tasks_failed"], entry["ending"]) == (1, "incomplete")
 
 
 def test_mission_without_a_result_says_why(desk: World) -> None:
@@ -308,7 +315,7 @@ def test_only_the_text_of_a_task_that_was_awaited_is_handed_on(desk: World) -> N
 
     def writing(messages: list[BaseMessage]) -> AIMessage | str:
         text = writer(messages)
-        return f"KIWI {text}" if "Texte de Seul" in text else text
+        return f"KIWI {draft(messages)}" if "Texte de Seul" in text else text
 
     models = working(prepare=lambda _: prepared(answer(tasks=tasks)), write=writing)
     carole = desk_of(desk, models)
@@ -317,3 +324,69 @@ def test_only_the_text_of_a_task_that_was_awaited_is_handed_on(desk: World) -> N
     last = [m for m in models.received if m[0].content == WRITE_PROMPT][-1]
     assert "KIWI" not in str(last[1].content) and "KIWI" not in final["text"]
     assert ask(carole, desk.contrats).status_code == 200
+
+
+def test_a_revision_is_shown_paid_and_logged(desk: World) -> None:
+    """AC-7, AC-9, FR-15: what is missing is asked for once more, inside what was approved; the
+    page is told for what and why, the Mission keeps it, and the cost stays under the offer."""
+    desk.indexed_document(desk.contrats, ["Préavis de trois mois"])
+
+    def revising(_: list[BaseMessage]) -> AIMessage:
+        added = task("n1", "write", "t2") | {"instructions": "consigne n1"}
+        return called("RevisePlan", tasks=[added])
+
+    def writing(messages: list[BaseMessage]) -> str:
+        return writer(messages) if "consigne n1" in sent(messages) else draft(messages)
+
+    carole = desk_of(desk, working(write=writing, revise=revising))
+    shown = plan_of(carole, desk.contrats)
+    events = events_of(approve(carole, shown))
+    change = {"items": [0], "causes": ["not_found"], "added": ["write"]}
+    assert [data for name, data in events if name == "revision"] == [change]
+    final = data_of(events, "final")
+    assert (final["ending"], final["states"]) == ("complete", ["done"] * 4)
+    view = carole.get(f"/api/missions/{shown['mission_id']}").json()
+    assert (view["revisions"], view["added"], view["ending"]) == ([change], ["done"], "complete")
+    entry = mission_run(desk)
+    assert (entry["revisions"], entry["tasks"], entry["ending"]) == (1, 3, "complete")
+    assert entry["cost_micros"] <= shown["offer"]["max_cost_usd"] * 1_000_000
+
+
+def test_what_is_still_missing_is_told(desk: World) -> None:
+    """FR-10: the model could not revise; the result says which item has no answer, and why."""
+    desk.indexed_document(desk.contrats, ["Préavis de trois mois"])
+    carole = desk_of(desk, working(write=draft))
+    shown = plan_of(carole, desk.contrats)
+    final = data_of(events_of(approve(carole, shown)), "final")
+    missing = [{"item": 0, "cause": "not_found"}]
+    assert (final["ending"], final["findings"], final["incomplete"]) == ("failed", missing, True)
+    view = carole.get(f"/api/missions/{shown['mission_id']}").json()
+    assert (view["ending"], view["findings"], view["revisions"]) == ("failed", missing, [])
+
+
+def test_tasks_that_became_useless_are_not_paid(desk: World) -> None:
+    """AC-4, FR-6: the first text answers everything; the last task is « avoided »."""
+    desk.indexed_document(desk.contrats, ["Préavis de trois mois"])
+    tasks = [*FORK[:3], task("t4", "write", "t3")]
+    models = working(prepare=lambda _: prepared(answer(tasks=tasks)))
+    carole = desk_of(desk, models)
+    final = data_of(events_of(approve(carole, plan_of(carole, desk.contrats))), "final")
+    assert (final["states"], final["ending"]) == (["done"] * 3 + ["avoided"], "complete")
+    assert models.default.stages.count("write") == 1  # type: ignore[union-attr]
+    entry = mission_run(desk)
+    assert (entry["tasks_avoided"], entry["tasks_failed"]) == (1, 0)
+    assert spent(desk) == sum(e["cost_micros"] for e in runs(desk) if "cost_micros" in e)
+
+
+def test_without_verification_nothing_is_checked(desk: World) -> None:
+    """P12: `missions_verify` off, neither an opinion nor a revision; nothing is said of the items,
+    and the offer is lower."""
+    desk.indexed_document(desk.contrats, ["Préavis de trois mois"])
+    models = working(write=draft)
+    carole = desk_of(desk, models, missions_verify=False, missions_parallel=1)
+    shown = plan_of(carole, desk.contrats)
+    final = data_of(events_of(approve(carole, shown)), "final")
+    assert (final["ending"], final["findings"]) == ("complete", [])
+    assert models.default.stages == ["prepare", "read", "write"]  # type: ignore[union-attr]
+    verified = plan_of(desk_of(desk, models), desk.contrats)
+    assert shown["offer"]["max_cost_usd"] < verified["offer"]["max_cost_usd"]

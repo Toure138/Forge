@@ -1,7 +1,8 @@
 """What the tests of a Mission share (spec 033): an answer of the model that prepares, a plan as it
 is approved, and a run on the bench."""
 
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -13,7 +14,14 @@ from app.agents.mission import prompts
 from app.agents.mission.context import Done, Executing
 from app.agents.mission.cost import maximum_micros
 from app.core.authz import OrganizationPermission
-from app.schemas.missions import MissionPlan, MissionProgress, MissionTask, Understanding
+from app.schemas.missions import (
+    ExpectedItem,
+    MissionPlan,
+    MissionProgress,
+    MissionRevision,
+    MissionTask,
+    Understanding,
+)
 from tests.agents.bench import GEMINI, PASSAGE_ID, Bench, model_of, noted, permitted, sent
 from tests.conftest import settings_for_tests
 from tests.factories import KnowledgeBase
@@ -40,18 +48,32 @@ THREE = [task("t1", "search"), task("t2", "read", "t1"), task("t3", "write", "t2
 
 
 def answer(outcome: str = "plan", **more: Any) -> dict[str, Any]:
-    return {"outcome": outcome, **SUMMARY, **more}
+    items = {"expected_items": [{"text": "Les préavis"}]} if outcome == "plan" else {}
+    return {"outcome": outcome, **SUMMARY, **items, **more}
 
 
-def prepared(arguments: Mapping[str, Any]) -> AIMessage:
-    call = {"name": "PrepareMission", "args": dict(arguments), "id": "p1", "type": "tool_call"}
+def called(tool: str, **arguments: Any) -> AIMessage:
+    call = {"name": tool, "args": arguments, "id": "c1", "type": "tool_call"}
     return AIMessage("", tool_calls=[call])
 
 
-def approved(*tasks: tuple[str, Sequence[int]], bases: Sequence[KnowledgeBase] = ()) -> MissionPlan:
-    """A plan of tasks given as (capability, what it waits for); each named by its position."""
+def prepared(arguments: Mapping[str, Any]) -> AIMessage:
+    return called("PrepareMission", **arguments)
+
+
+def approved(
+    *tasks: tuple[str, Sequence[int]],
+    bases: Sequence[KnowledgeBase] = (),
+    items: Sequence[str | ExpectedItem] = (),
+    **more: Any,
+) -> MissionPlan:
+    """A plan of tasks given as (capability, what it waits for); each named by its position. Without
+    `items`, nothing is expected: its result is not checked (spec 034)."""
+    expected = tuple(ExpectedItem(text=one) if isinstance(one, str) else one for one in items)
     return MissionPlan(
         understanding=UNDERSTOOD,
+        expected_items=expected,
+        **more,
         tasks=tuple(
             MissionTask(
                 name=f"T{n}",
@@ -68,14 +90,22 @@ def approved(*tasks: tuple[str, Sequence[int]], bases: Sequence[KnowledgeBase] =
 
 
 def writer(messages: list[BaseMessage]) -> str:
-    """Notes, or a text that names its task and cites everything it was given."""
+    """Notes, or a text that names its task, cites everything it was given, and says that it answers
+    every expected item with it."""
     if messages[0].content == prompts.READ_PROMPT:
         return noted(messages)
     text = str(messages[1].content)
     material, _, asked = text.partition("<request>")
     name = asked.split('<task name="')[1].split('"')[0]
     ids = dict.fromkeys([*PASSAGE_ID.findall(material), *_cited(material)])
-    return f"Texte de {name}. " + " ".join(f"Trois mois [{found}]" for found in ids)
+    written = f"Texte de {name}. " + " ".join(f"Trois mois [{found}]" for found in ids)
+    return "\n".join([written, *claims(messages, ids)])
+
+
+def claims(messages: Sequence[BaseMessage], ids: Iterable[str]) -> list[str]:
+    """The lines that end a writing: each expected item, answered by `ids`."""
+    said = " ".join(ids) or "none"
+    return [f"@{n} {said}" for n in re.findall(r'<item number="(\d)"', str(messages[1].content))]
 
 
 def _cited(text: str) -> list[str]:
@@ -102,10 +132,13 @@ def executing(
     async def levels() -> dict[UUID, str]:
         return {base.id: "standard" for base in chosen}
 
+    names = {base.id: base.name for base in chosen}
+
     async def allowed(_: OrganizationPermission) -> bool:
         return True
 
     given: dict[str, Any] = {"levels": levels, "allowed": allowed, "open_access": open_access}
+    given["names"] = names
     return Executing(
         meter=meter or meter_of(bench, plan),
         plan=plan,
@@ -129,7 +162,10 @@ async def run(
         output_keys=list(mission.OUTPUT_KEYS),
     ):
         if mode == "custom":
-            steps.append(MissionProgress.model_validate(chunk["data"]).model_dump())
+            if chunk["event"] == "revision":
+                steps.append({"revision": MissionRevision.model_validate(chunk["data"])})
+            else:
+                steps.append(MissionProgress.model_validate(chunk["data"]).model_dump())
         else:
             assert set(chunk) <= set(mission.OUTPUT_KEYS)  # nothing else of the state comes out
             output = chunk
