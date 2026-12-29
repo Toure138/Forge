@@ -9,6 +9,7 @@
       "chunk_id": "0b6f7d3e-1c2a-4c55-9a51-2f3c8e9d1a01",
       "document_id": "5d3b2a10-7e8f-4a9b-8c6d-1e2f3a4b5c01",
       "document_name": "Bail Nord.pdf",
+      "attachment": false,
       "knowledge_base_id": "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c01",
       "knowledge_base_name": "Contrats",
       "address": {
@@ -27,6 +28,7 @@
       "chunk_id": "0b6f7d3e-1c2a-4c55-9a51-2f3c8e9d1a02",
       "document_id": "5d3b2a10-7e8f-4a9b-8c6d-1e2f3a4b5c02",
       "document_name": "Bail Sud",
+      "attachment": false,
       "knowledge_base_id": "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c02",
       "knowledge_base_name": null,
       "address": {
@@ -46,6 +48,7 @@
       "chunk_id": "0b6f7d3e-1c2a-4c55-9a51-2f3c8e9d1a03",
       "document_id": "5d3b2a10-7e8f-4a9b-8c6d-1e2f3a4b5c02",
       "document_name": "Bail Sud",
+      "attachment": false,
       "knowledge_base_id": "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c02",
       "knowledge_base_name": null,
       "address": {

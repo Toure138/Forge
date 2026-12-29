@@ -274,7 +274,8 @@ def test_lost_base_is_not_named_and_can_be_unplugged(kb_world: World) -> None:
 WHOLE = (approve(), read(), write(), approve(name="Relire"), write(name="Reprise"))
 SMALL = {"analyst_max_documents": 2, "analyst_max_characters": 1_500}
 # Drawn at random, or read on the clock: nothing else may differ between two runs.
-DRAWN = re.compile(r'"(run_id|workflow_id|deadline|fingerprint)": ?"[^"]+"')
+# The seal (spec 022) is a MAC over the identifier of the run too: it differs from run to run.
+DRAWN = re.compile(r'"(run_id|workflow_id|deadline|fingerprint|seal)": ?"[^"]+"')
 
 
 def by_size() -> FakeModels:

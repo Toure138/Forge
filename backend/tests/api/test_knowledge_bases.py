@@ -541,6 +541,7 @@ def start_rag_conversation(world: World, person: Person, kb_ids: list[uuid.UUID]
             "user_id": person.id,
             "agent_name": "rag",
             "created_at": world.now,
+            "last_message_at": world.now,
             "model_id": DEFAULT_MODEL_ID,
         },
     )

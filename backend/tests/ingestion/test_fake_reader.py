@@ -175,7 +175,9 @@ def test_parsed_document_rules() -> None:
 
 
 def test_read_limits_from_settings() -> None:
-    settings = settings_for_tests(read_max_pages=12, read_max_archive_entries=34)
+    settings = settings_for_tests(
+        read_max_pages=12, attachment_read_max_pages=12, read_max_archive_entries=34
+    )
     assert ReadLimits.from_settings(settings) == ReadLimits(
         max_pages=12, max_uncompressed_bytes=1_073_741_824, max_archive_entries=34
     )

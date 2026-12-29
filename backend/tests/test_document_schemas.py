@@ -238,7 +238,11 @@ def test_citation_view_has_text_only_when_available() -> None:
 
     for status in ("document_deleted", "access_removed"):
         view = CitationView.model_validate({"status": status, "citation": None})
-        assert view.model_dump(mode="json") == {"status": status, "citation": None}
+        assert view.model_dump(mode="json") == {
+            "status": status,
+            "citation": None,
+            "preview": None,
+        }
         with pytest.raises(ValidationError, match="citation"):
             CitationView.model_validate({"status": status, "citation": _citation()})
 

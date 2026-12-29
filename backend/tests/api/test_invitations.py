@@ -444,7 +444,8 @@ def test_invitation_sends_no_email_and_appears_at_next_login(
         (i["id"], i["organization_name"], i["role"], i["invited_by_name"]) for i in mine.json()
     ] == [(created.json()["id"], "Acme", "guest", "Bob Durand")]
     assert client.get("/api/organizations").json() == []  # not a member before accepting
-    assert mail_imports(APP_DIR) == []
+    # Spec 023 reads the headers of received messages with it: nothing there sends.
+    assert mail_imports(APP_DIR) == ["drive/mail_text.py: email.message"]
 
 
 def test_same_domain_without_invitation_gets_no_membership(
@@ -484,7 +485,7 @@ def mail_imports(root: Path) -> list[str]:
                 names = [node.module]
             for name in names:
                 if name.split(".")[0] in {"smtplib", "email"}:
-                    found.append(f"{path.relative_to(root)}: {name}")
+                    found.append(f"{path.relative_to(root).as_posix()}: {name}")
     return found
 
 

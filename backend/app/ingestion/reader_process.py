@@ -6,7 +6,7 @@ exhausts the reader costs one child, never the worker nor the API.
 
 - **Started on demand** (first document to read) with the `spawn` context; reused between
   documents; **replaced** after a crash, an unexpected exception, a time limit or a deletion during
-  the reading (the worker kills it), and after `READER_RECYCLE_AFTER` documents; **stopped** after
+  the reading (the worker kills it), and after `READER_RECYCLE_AFTER` requests; **stopped** after
   `READER_IDLE_SECONDS` of the injected clock without a document (stop message, then `terminate`
   after `STOP_GRACE_SECONDS`).
 - The child receives the **import path** of its reader factory (`"module:function"`) and the

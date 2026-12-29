@@ -70,6 +70,8 @@ def test_every_agent_receives_a_metered_model(name: str, monkeypatch: pytest.Mon
     given: list[Any] = []
     spec = dataclasses.replace(AGENTS[name], build=lambda model, _: given.append(model))
     monkeypatch.setitem(AGENTS, name, spec)
+    # The assistant is built apart, with its external tools (spec 024).
+    monkeypatch.setattr(assistant, "build", lambda model, *_: given.append(model))
     registry, account = AgentRegistry(FakeModels()), FakeAccount()
     registry.get(name, GEMINI, account)
     with pytest.raises(ValueError, match="needs an account"):

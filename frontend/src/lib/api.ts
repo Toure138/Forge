@@ -2118,7 +2118,8 @@ function toCitedSource(value: unknown): CitedSource | null {
     document_id,
     document_name,
     knowledge_base_id: knowledge_base_id as string | null,
-    ...(attachment ? { attachment: true } : {}),
+    // Kept as it came, `false` included: a workflow result is sent back as Forge sealed it.
+    ...(value.attachment === undefined ? {} : { attachment }),
     knowledge_base_name,
     address,
     drive_path: drivePath,

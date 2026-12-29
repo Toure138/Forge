@@ -1635,7 +1635,9 @@ def test_index_key_covers_corpus_reader_chunking_and_embedder(tmp_path: Path) ->
         "corpus file removed": key_of(files[:1], settings),
         "docling version": key_of(files, settings, versions={"docling": "0.0.0"}),
         "reader code": key_of(files, settings, code={"app/ingestion/docling_reader.py": "0" * 64}),
-        "reading limits": key_of(files, settings_for_tests(read_max_pages=10)),
+        "reading limits": key_of(
+            files, settings_for_tests(read_max_pages=10, attachment_read_max_pages=10)
+        ),
         "chunk size": key_of(files, settings_for_tests(chunk_max_tokens=300)),
         "chunk overlap": key_of(files, settings_for_tests(chunk_overlap_tokens=20)),
         "chunker code": index_key(

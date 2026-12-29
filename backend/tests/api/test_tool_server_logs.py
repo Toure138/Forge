@@ -142,11 +142,9 @@ def test_tool_call_logs_and_storage(world: World, caplog: pytest.LogCaptureFixtu
     for (name,) in table_names:
         if name.startswith("checkpoint"):
             continue
-        expression = (
-            sql.SQL("(to_jsonb(t) - 'url')::text")
-            if name == "tool_servers"
-            else sql.SQL("to_jsonb(t)::text")
-        )
+        # The title of a conversation is its first question (spec 014): there, and nowhere else.
+        left_out = {"tool_servers": ["url"], "conversations": ["title", "title_key"]}
+        expression = sql.SQL("(to_jsonb(t) - {}::text[])::text").format(left_out.get(name, []))
         rows = world.conn.execute(
             sql.SQL("SELECT {} FROM {} t").format(expression, sql.Identifier(name))
         ).fetchall()

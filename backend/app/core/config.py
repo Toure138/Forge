@@ -120,7 +120,8 @@ class Settings(BaseSettings):
     ingestion_lease_seconds: int = Field(default=120, gt=0)
     ingestion_poll_seconds: int = Field(default=2, gt=0)
     reader_recycle_after: int = Field(default=50, gt=0)
-    """The reading child is replaced after this many documents."""
+    """The reading child is replaced after this many requests: a reading, or the previews of a
+    document (spec 028)."""
     reader_idle_seconds: int = Field(default=300, gt=0)
     """The reading child stops after this long without a document (amended after T001)."""
     search_backfill_batch_size: int = Field(default=500, ge=1, le=10_000)

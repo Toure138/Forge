@@ -175,7 +175,8 @@ def test_nothing_of_a_document_is_kept(story: Story) -> None:
         for kind in words_in("\n".join(texts.values())):
             kept[kind].add(table)
     assert kept == {
-        "request": {"analyses", "conversation_messages"},
+        # The title of a conversation is its first question (spec 014).
+        "request": {"analyses", "conversation_messages", "conversations"},
         "understanding": {"analyses"},
         "result": {"conversation_messages"},
         "name": {"documents", "chunks"},  # `search_vector`: the words of the name (spec 007)

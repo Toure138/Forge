@@ -188,8 +188,9 @@ def test_child_blocks_network_and_counts_attempts(
 def test_child_recycled_after_n_documents_and_after_incident(
     kb_world: World, tmp_path: Path
 ) -> None:
-    """P2: the child is replaced after `READER_RECYCLE_AFTER` documents (here 2: three documents,
-    two children) and after an incident (a crash: the document is read again by a new child)."""
+    """P2: the child is replaced after `READER_RECYCLE_AFTER` requests, the previews of a document
+    being one more (spec 028; here 4: three documents, two children), and after an incident (a
+    crash: the document is read again by a new child)."""
     world = kb_world
     script = Script(world)
     documents = []
@@ -199,7 +200,7 @@ def test_child_recycled_after_n_documents_and_after_incident(
     flaky = script.add(crash(70, once=tmp_path / "crashed", then=simple_document("Relu.")))
 
     with worker_session(
-        world, reader=script.factory(), runner="process", settings={"reader_recycle_after": 2}
+        world, reader=script.factory(), runner="process", settings={"reader_recycle_after": 4}
     ) as session:
         reading = session.worker.reader_process
         assert reading is not None

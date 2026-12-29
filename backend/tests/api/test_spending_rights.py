@@ -291,6 +291,7 @@ def test_platform_refusal_says_nothing_of_others(desk: Desk, spender: str) -> No
     assert len(entries) == len(CASES) + 1
     for entry in entries:
         assert entry["details"].pop("agent_kind", "rag") == "rag"
+        assert entry["details"].pop("agent_version", 1) == 1
         assert entry["details"] == {
             "model_id": GEMINI,
             "provider": "google_genai",
