@@ -53,3 +53,10 @@ les fonctions à droits définis ne rendent que le nombre supprimé. Aucun titre
 - `fk_chunks_attachments` (organisation, personne, conversation, document) supprime les passages avec le fichier : `test_attachment_deletion.py` échoue sans elle.
 - `forge_expiry` ne lit de `documents` que l'organisation, la conversation et la taille.
 - `conversations.unasked_until` : posé par le premier fichier, repoussé par les suivants, effacé par la première question.
+
+## Aperçus (0023, 028)
+
+- `document_previews` : une ligne par page et par genre (`page`, `thumbnail`), JPEG dans `content`. Clé composite en cascade vers `documents`. Politique de `forge_app` : la ligne se voit si son document se voit.
+- `forge_app` ne fait que lire ; `forge_worker` écrit et supprime. Personne ne modifie : une nouvelle lecture supprime puis insère.
+- `documents.preview_bytes` : la somme, tenue par le worker dans la même transaction.
+- **Retour arrière** : supprimer 0023 perd les aperçus et les travaux `previews` ; `preview_backfill` les refait.

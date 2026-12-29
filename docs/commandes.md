@@ -54,6 +54,17 @@ pnpm add <pkg>                    # jamais npm ou yarn
 
 Spec 017. Le worker et le service d'embeddings doivent tourner : sinon un fichier joint reste « En attente ». Limites, à régler dans `.env` (voir `.env.example`), sans dépasser celles de la plateforme : `ATTACHMENT_MAX_FILE_BYTES` (20 Mo), `ATTACHMENT_MAX_PER_CONVERSATION` (10), `ATTACHMENT_PERSONAL_QUOTA_BYTES` (1 Go), `ATTACHMENT_READ_MAX_PAGES` (200), `ATTACHMENT_READ_TIMEOUT_SECONDS` (600).
 
+## Aperçus des images et des PDF
+
+Spec 028. Le worker les fait après chaque lecture. Pour les documents lus avant la 028, une fois par organisation, le worker démarré :
+
+```powershell
+uv run python -m app.ingestion.preview_backfill enqueue --organization <id>   # --limit N pour commencer petit
+uv run python -m app.ingestion.preview_backfill status --organization <id>
+```
+
+La commande peut se relancer : un document déjà fait, ou impossible à montrer, n'est pas repris. Limites, à baisser seulement, dans `.env` (voir `.env.example`) : `PREVIEW_PAGE_MAX_SIDE` (1 600), `PREVIEW_THUMBNAIL_MAX_SIDE` (320), `PREVIEW_MAX_BYTES` (1 Mo), `PREVIEW_DOCUMENT_MAX_BYTES` (100 Mo), `PREVIEW_MAX_SOURCE_PIXELS` (100 millions), `PREVIEW_TIMEOUT_SECONDS` (120).
+
 ## Essai réel de l'envoi vers Google
 
 Spec 022, AC-16. Il crée deux fichiers (un Doc et un Sheet) dans le Drive d'un **compte Google de test**, à partir d'un résultat fictif. Il ne se lance **jamais sans l'accord de l'utilisateur pour ce lancement** : ni `pytest`, ni `check.ps1`, ni `pytest -m live` seul ne le démarrent (il faut `RUN_LIVE=1` **et** `RUN_EXPORT_TRIAL=1`). Il ne conditionne pas la clôture de la spec (Q9). Aucun modèle n'est appelé, rien n'est payé.

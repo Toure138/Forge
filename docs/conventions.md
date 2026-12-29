@@ -14,7 +14,7 @@ Les règles essentielles sont dans `CLAUDE.md`, à la racine.
 - **Bases de connaissances** (spec 004, ADR-0005) :
   - **Permissions de base** : une route d'une base déclare `require_kb("kb:read" | "kb:write" | "kb:manage")` (rôles de base Propriétaire de base, Éditeur, Lecteur, nommés seulement dans `app/core/authz.py`) ; une route à plusieurs bases vérifie chacune par `knowledge_bases.require_readable`. L'admin d'organisation gère sans lire : `knowledge_bases:administer` ne donne jamais la lecture d'une base dont on n'est pas membre. Une base invisible ou d'une autre organisation répond 404, identique à une base inexistante.
   - **Filtrage avant le modèle** : la recherche filtre l'appartenance aux bases **dans la requête SQL**, avant tout passage donné au modèle ; `decide()` reçoit la confidentialité calculée sur les seuls niveaux des bases lisibles ; l'agent `rag` n'a aucun outil et traite tout texte de document comme une donnée délimitée.
-  - **Texte brut** : l'interface affiche réponses, passages et noms en texte React, jamais en HTML ni en image. La réponse d'un modèle est mise en forme par des composants (spec 025, ADR-0017) ; un lien n'y est ouvert qu'après confirmation, adresse entière affichée. Un graphique est dessiné par des composants, à partir des seuls nombres retrouvés dans les sources citées (spec 027) : jamais une image, ni un dessin venu d'un modèle. Aucun journal ne contient de nom de document, de passage, de question ni de réponse.
+  - **Texte brut** : l'interface affiche réponses, passages et noms en texte React, jamais en HTML ni en image. Seules images permises : les aperçus que Forge fait lui-même (028, ADR-0023). La réponse d'un modèle est mise en forme par des composants (spec 025, ADR-0017) ; un lien n'y est ouvert qu'après confirmation, adresse entière affichée. Un graphique est dessiné par des composants, à partir des seuls nombres retrouvés dans les sources citées (spec 027) : jamais une image, ni un dessin venu d'un modèle. Aucun journal ne contient de nom de document, de passage, de question ni de réponse.
   - **Modèles locaux** : seul le service d'embeddings charge bge-m3 ; l'API et le worker n'importent jamais `torch` ni `sentence_transformers`. Les tests injectent `FakeReader` et `FakeEmbedder`. Aucun téléchargement de modèle sans l'accord de l'utilisateur.
 - **Connecteur Drive** (spec 006, ADR-0007) :
   - **Un seul paquet** : seul `backend/app/drive/` parle à Google Drive et à Gmail (la connexion à Forge reste dans `app/auth/google.py`). Aucun appel à Google pendant une transaction.
@@ -65,3 +65,11 @@ pour calculer un titre ou relire la mémoire.
 - **Chercher** : seulement par `search.AttachedTo`, avec la conversation en cours. La recherche directe, l'Analyste et les workflows ne la donnent jamais.
 - **Administration** : aucun nom, nombre, taille ni date d'un fichier joint dans un écran, un journal d'audit ou une entrée d'usage. Seul le volume total de l'organisation en tient compte.
 - **Modèle** : le niveau est choisi par la personne, jamais proposé. Un fichier confidentiel que le modèle de la conversation ne peut pas lire est refusé avant d'être gardé.
+
+## Aperçus (028, ADR-0023)
+
+- **Lire `document_previews`** : seulement après `previews.viewable` ou le contrôle de `preview_serving`. Voir un aperçu exige le droit de télécharger l'original, relu à chaque image.
+- **Nouvel endroit qui montre une image** : il lui faut une spec. `test_preview_leaks.py` garde la liste fermée des endroits.
+- **Ce qui sort de l'API** : un identifiant et une taille, jamais une adresse ni un nom. L'interface construit la seule adresse.
+- **Nouveau format** : il passe par le processus isolé et sort en JPEG. Jamais l'original dans une page, jamais de SVG ni d'animation.
+- **Journaux** : `previews_made` et `previews_none`, avec un motif d'une liste fermée. Aucune entrée d'audit pour une image vue.

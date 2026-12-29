@@ -59,3 +59,5 @@ pnpm add <pkg>                             # jamais npm ni yarn
   contenu ; reprise avec l'identifiant fixé par le serveur. Toujours du texte React.
 - **Fichiers joints (017)** : niveau jamais présélectionné, rien n'est envoyé avant « Joindre » ;
   refus par `messageFor` avec `purpose: 'attachment'` ; noms en texte React.
+- **Aperçus (028)** : le seul `<img>` est `previews/PreviewImage`, rempli par `fetchPreview` ; jamais
+  d'adresse dans `src`, aucune mémoire entre deux affichages.

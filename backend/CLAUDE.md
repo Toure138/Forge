@@ -79,3 +79,5 @@ uv add <pkg>                                    # jamais pip install ; uv.lock e
   les documents à la relecture ; titres calculés sans modèle. Aucun titre ni recherche dans les journaux.
 - **Fichiers joints (017)** : visibles par leur auteur seul, cherchés seulement par `search.AttachedTo`.
   Une lecture de `documents` ou `chunks` hors d'une base justifie ce qu'elle en voit. Jamais dans l'audit ni l'usage.
+- **Aperçus (028)** : toute lecture de `document_previews` passe par `previews.viewable` ou `preview_serving`.
+  Droit de l'original relu à chaque image ; jamais vers un modèle.

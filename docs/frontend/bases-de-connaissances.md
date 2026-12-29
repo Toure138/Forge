@@ -61,3 +61,11 @@ par pages et vérifiera leurs droits actuels ; la recherche en corps JSON porte 
 - **Aucune requête inutile** : la liste n'est lue qu'après un premier fichier, ou pour une conversation rouverte.
 - **Messages** : `messageFor(code, { purpose: 'attachment' })`, pour qu'un doublon parle de la discussion, jamais d'une base.
 - **Sources** : `placeOf` écrit « Fichier joint » ou « Base : … ». L'original d'un fichier joint s'offre à son auteur, même Invité.
+
+## Aperçus (028)
+
+- **`features/previews/`** : `usePreview` (chargement), `PreviewImage` (place réservée à la bonne proportion), `EnlargeButton` (« Agrandir », fenêtre, focus rendu), `previewLabel` (textes de remplacement).
+- **Vue d'une source** (`Passage`) : l'image au-dessus du passage. Refusée (403 ou 404), elle fait relire la source par `viewer.readAgain`, **une seule fois** : le message de la source remplace tout, ou le passage reste sans image.
+- **Galerie** (`answer/Gallery`) : placée sous `Answer` par l'écran, avec ses sources pour les noms. `Answer` l'ignore : elle ne se fait jamais à partir du texte.
+- **Fichiers joints** : vignette seulement si le serveur donne `preview`.
+- **Tests** : `src/test/previews.ts` ; `stubObjectUrls`, car jsdom n'a pas de `URL.createObjectURL`. Démonstration : `PreviewLoader` donne des images dessinées par la page.

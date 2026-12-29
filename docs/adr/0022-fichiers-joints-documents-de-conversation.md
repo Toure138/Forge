@@ -53,3 +53,6 @@ Faits vérifiés le 26 décembre 2026 dans le code (`backend/app`, migrations 00
   - toute nouvelle lecture de `documents` ou `chunks` qui ne passe pas par une base doit dire pourquoi elle peut voir les fichiers joints de la personne courante ;
   - un original effacé par l'expiration ou le départ reste sur le disque jusqu'au balayage (au plus une heure et dix minutes après son dépôt, dix minutes au-delà sinon), illisible par toute route ;
   - le worker doit tourner pour que les conversations sans question soient supprimées (spec, H2).
+
+**Amendement du point 5 (ADR-0023, spec 028).** Le volume d'une personne et celui de l'organisation
+comptent aussi les aperçus (`documents.preview_bytes`). `forge_expiry` lit cette colonne de plus.

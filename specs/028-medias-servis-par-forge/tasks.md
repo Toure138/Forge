@@ -158,11 +158,11 @@
 
 ## Phase 7 — Documentation et clôture
 
-- [ ] **T025** `docs` — ADR-0023 accepté (écrit avec le plan) ; **ADR-0002, dixième amendement** (« 028 : images et pages de PDF en aperçus faits par Forge, servis par Forge seul ; audio et vidéo reportés avec leurs règles ») ; ADR-0003 (liste fermée : deux fonctions redéfinies) ; ADR-0005 (aperçus dans l'enfant de lecture, gardés en base) ; ADR-0022 (point 5 : aperçus comptés) ; `architecture.md` (route, table, colonnes, politique, travaux `previews`, galerie, feuille de route ligne 028) ; `conventions.md` (« jamais en image » : sauf les aperçus faits par Forge d'un document que la personne peut télécharger ; toute lecture de `document_previews` passe par `previews.viewable`) ; `docs/backend/base-de-donnees.md` ; `docs/frontend/` (aperçus, `fetchPreview`, jamais `<img src>` vers le serveur) ; `docs/commandes.md` (`preview_backfill`, limites) ; `backend/CLAUDE.md` et `frontend/CLAUDE.md` (puces « Aperçus »).
+- [x] **T025** `docs` — ADR-0023 accepté (écrit avec le plan) ; **ADR-0002, dixième amendement** (« 028 : images et pages de PDF en aperçus faits par Forge, servis par Forge seul ; audio et vidéo reportés avec leurs règles ») ; ADR-0003 (liste fermée : deux fonctions redéfinies) ; ADR-0005 (aperçus dans l'enfant de lecture, gardés en base) ; ADR-0022 (point 5 : aperçus comptés) ; `architecture.md` (route, table, colonnes, politique, travaux `previews`, galerie, feuille de route ligne 028) ; `conventions.md` (« jamais en image » : sauf les aperçus faits par Forge d'un document que la personne peut télécharger ; toute lecture de `document_previews` passe par `previews.viewable`) ; `docs/backend/base-de-donnees.md` ; `docs/frontend/` (aperçus, `fetchPreview`, jamais `<img src>` vers le serveur) ; `docs/commandes.md` (`preview_backfill`, limites) ; `backend/CLAUDE.md` et `frontend/CLAUDE.md` (puces « Aperçus »).
   - **Preuve** — relecture ; pas de test.
-- [ ] **T026** `docs` — Parcours au navigateur avec les faux modèles et le vrai lecteur local (1 280 et 360 px, clair et sombre, clavier seul, lecteur d'écran : déposer une photo et un PDF scanné, ouvrir une source, agrandir, parcourir la galerie, joindre une image, image très haute et très large, page de PDF de travers, nom très long ; mesure des durées de la spec, sans seuil bloquant ; rattrapage sur une base de démonstration ; captures), Journal.
+- [x] **T026** `docs` — Parcours au navigateur avec les faux modèles et le vrai lecteur local (1 280 et 360 px, clair et sombre, clavier seul, lecteur d'écran : déposer une photo et un PDF scanné, ouvrir une source, agrandir, parcourir la galerie, joindre une image, image très haute et très large, page de PDF de travers, nom très long ; mesure des durées de la spec, sans seuil bloquant ; rattrapage sur une base de démonstration ; captures), Journal.
   - **AC-19.**
-- [ ] **T027** `docs` — Clôture : `tasks.md`, `architecture.md` (« fait (028) »), relecture `/spec-verify 028` sans `check.ps1`.
+- [x] **T027** `docs` — Clôture : `tasks.md`, `architecture.md` (« fait (028) »), relecture `/spec-verify 028` sans `check.ps1`.
 
 ## Couverture
 
@@ -199,3 +199,7 @@
 - **T021** — une image refusée fait relire la source **une seule fois** : si la source est toujours donnée, le passage reste, avec « Aperçu indisponible pour cette page. ». Sans cette borne, un refus qui dure ferait relire sans fin.
 - **T022** — écart de forme avec le plan : `Gallery` est placée sous la réponse par les trois écrans qui la reçoivent (Discussion, conversation relue, Analyste), et non par `Answer`. Elle a besoin de l'organisation et des noms des sources, que `Answer` ignore, et `Answer` était à 1 100 octets de sa limite de poids. Comportement identique.
 - **T024** — `demo/Previews.tsx` et `demo/previewSamples.ts`.
+
+### Phase 7 (2026-12-29)
+
+- **T025 à T027** — documentation à jour, parcours au navigateur et relecture dans [review.md](review.md). Le `check.ps1` complet se lance une seule fois, à la fin de la série.

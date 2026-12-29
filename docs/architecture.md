@@ -211,6 +211,7 @@ Toutes les routes sont sous `/api`. **Refus par défaut** : une route sans permi
 | POST | `/agents/rag/attachments`, `/configured-agents/{agent_id}/attachments` | `attachments:add` (+ droits du premier message) | ✓ | *017* : le premier fichier crée la conversation, sans appel au modèle ni réserve ; `rag` : 0 à 10 bases |
 | GET, DELETE | `/conversations/{conversation_id}/attachments`, `…/attachments/{attachment_id}` | `conversations:manage_own` (+ auteur) | ✓ | *017* : `AttachmentList` (fichiers, volume personnel et limite) ; suppression réelle (204) |
 | GET | `/conversations/{conversation_id}/attachments/{attachment_id}/original` | `conversations:manage_own` (+ auteur) | ✓ | *017* : l'original, toujours un téléchargement |
+| GET | `/previews/{preview_id}` | `configured_agents:use` (+ droit de télécharger l'original, relu à chaque image) | ✓ | *028* : `image/jpeg`, `no-store`, `nosniff`, sans cookie ; 403 comme l'original d'une base, 404 `preview_not_found` pour tout le reste |
 
 Cette table reflète l'inventaire des routes (`iter_route_contexts`, `backend/tests/route_requests.py`) et leurs permissions déclarées : `require("perm")`, `require_authenticated("perm")`, `require_kb("kb:…", administer=…)` ou `require_agent("agent:…")` (`tests/api/test_route_protection.py`). La spec 004 ajoute 17 routes (les onze de `routes/knowledge_bases.py`, la recherche de `routes/search.py`, les quatre de `routes/documents.py` et l'ouverture d'une citation de `routes/conversations.py`) et en modifie 5 (`GET` et `PUT /organization/models`, `GET /agents/{name}/models`, `invoke`, `stream`). `routes/search.py` est inclus dans `main.py` **avant** `routes/knowledge_bases.py`, et `/administration` est déclarée avant `/{kb_id}` : sinon « search » ou « administration » serait lu comme un identifiant (422).
 
@@ -560,7 +561,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Versions d'agents : brouillon et publication, duplication, questions suggérées | D12 | 015 | à faire |
 | Refonte de l'interface : style commun, page du document autour du passage cité | — | 016 | à faire |
 | Fichiers joints à une discussion : privés, supprimés avec elle, cités comme les autres documents | D11, D15 | 017 | **fait (017)**, à fusionner après le contrôle complet |
-| Images, galeries, audio, vidéo et PDF servis par Forge | D13, D15 | 028 | à faire, juste après la 017 |
+| Images et pages de PDF montrées par des aperçus faits par Forge ; audio et vidéo reportés | D13, D15 | 028 | **fait (028)**, à fusionner après le contrôle complet |
 | Accès de support de l'opérateur, suppression d'organisation | D3 | à définir | à faire |
 | Déploiement GCP | D14 | 010 | à faire |
 
@@ -618,3 +619,12 @@ Le flux SSE peut signaler conversation_deleted, et agent.run porte le motif ferm
 - **Recherche** : `search.AttachedTo(conversation_id)` est le seul moyen de voir un fichier joint. Bases et fichiers se classent ensemble. Un fichier confidentiel compte dans la décision unique du modèle.
 - **Durée** : une conversation créée par un fichier et restée sans question disparaît 24 heures après son dernier fichier (`unasked_until`, recherchée toutes les heures). Pour le reste, les fichiers suivent leur conversation (014).
 - **Journaux** : aucune entrée d'audit pour un fichier joint, et l'usage d'une question n'en donne ni identifiant ni nombre. Le journal technique `forge.attachments` garde des identifiants, des codes, des tailles et des durées.
+
+### Aperçus (028, ADR-0023)
+
+- **Fabrication** : après une lecture réussie, le worker demande au processus isolé de refaire chaque page d'un PDF, d'un TIFF, d'un PNG ou d'un JPEG en JPEG (1 600 px au plus, vignette de 320 px pour une image), sans métadonnées. Le parent ne croit pas l'enfant : il revérifie type, taille et nombre. Une limite dépassée ou une panne laisse la page « sans aperçu », jamais le document en erreur.
+- **Données** : `document_previews` (`bytea`), écrits dans la transaction qui indexe. La politique RLS suit celle du document ; la cascade aussi. `documents.preview_bytes` compte dans le plafond de l'organisation et dans le volume personnel. Rien pour un document Drive.
+- **Service** : une seule route. `previews.viewable` dit quels documents une personne peut voir ; `preview_serving.serve` relit le droit de l'original à chaque image.
+- **Où** : la vue d'une source (`CitationView.preview`), la galerie sous une réponse vérifiée (`GalleryBlock`, dernier bloc de `blocks`, 8 images au plus, calculée à chaque lecture et jamais enregistrée) et la liste des fichiers joints. Pas dans l'assistant, les workflows, la liste des documents ni la recherche directe.
+- **Modèles** : aucun modèle ne reçoit une image ni ne peut en faire afficher une. Dépense inchangée.
+- **Rattrapage** : `app.ingestion.preview_backfill` met en file des travaux `previews`, pris après tous les autres.

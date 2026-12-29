@@ -107,3 +107,8 @@ ne peut plus écrire dans une conversation supprimée.
 **Amendement des décisions 1 à 3 (ADR-0022, spec 017).** Un document appartient à une base ou à une
 conversation, jamais aux deux. Les fichiers joints passent par la même file (avant les bases), le même
 processus de lecture (200 pages et 10 minutes au plus) et le même dossier d'originaux.
+
+**Amendement des décisions 1 et 2 (ADR-0023, spec 028).** Le processus de lecture isolé a une seconde
+opération : refaire chaque page d'un PDF ou d'une image en JPEG borné. Les aperçus sont en base
+(`document_previews`), et non dans le dossier des originaux : ils partent par cascade avec leur
+document. Un échec laisse le document prêt, sans aperçu.

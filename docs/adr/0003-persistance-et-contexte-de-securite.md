@@ -64,3 +64,8 @@ exécutable par forge_app : le volume total des fichiers joints de l'organisatio
 nombre. app_claim_ingestion_job prend les fichiers joints avant les bases, et
 app_expire_conversations(timestamptz, timestamptz, integer) supprime aussi les conversations restées
 sans question. Propriétaires inchangés, search_path figé.
+
+**Amendement ADR-0023 (028).** Aucune fonction nouvelle ; deux de la liste fermée sont redéfinies par la
+migration 0023. app_claim_ingestion_job prend les travaux `previews` après tous les autres, et
+app_organization_attachment_bytes() compte aussi les aperçus des fichiers joints. Propriétaires et
+search_path inchangés.
