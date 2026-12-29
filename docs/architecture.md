@@ -568,14 +568,29 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Décrire son besoin et recevoir un workflow prérempli | D12 | 021 | fait (021), sauf l'essai avec un vrai modèle |
 | Envoyer un résultat vers Google Docs ou Sheets, avec accord à chaque envoi | D12, D13 | 022 | fait (022), sauf l'essai avec le vrai Google |
 | Lire Gmail de la personne qui lance, en lecture seule | D4, D13 | 023 | fait (023) |
-| Lire l'Agenda de la personne qui lance, en lecture seule | D4, D13 | 029 | proposé, à planifier |
+| Lire l'Agenda de la personne qui lance, en lecture seule | D4, D13 | 029 | spec écrite, à planifier |
 | Serveurs MCP d'une liste approuvée par un administrateur | D12, D13 | 024 | fait (024) |
 | Historique des conversations, lisible par leur seul auteur | D12 | 014 | **fait (014)** |
 | Versions d'agents : brouillon et publication, duplication, questions suggérées | D12 | 015 | **fait (015)** |
 | Refonte de l'interface : style commun, page du document autour du passage cité | — | 016 | **fait (016)** |
 | Fichiers joints à une discussion : privés, supprimés avec elle, cités comme les autres documents | D11, D15 | 017 | **fait (017)** |
 | Images et pages de PDF montrées par des aperçus faits par Forge ; audio et vidéo reportés | D13, D15 | 028 | **fait (028)** |
-| Accès de support de l'opérateur, suppression d'organisation | D3 | à définir | à faire |
+| Suppression d'une organisation : suspension, délai de 14 jours, puis effacement complet ([ADR-0025](adr/0025-effacement-d-une-organisation.md)) | D3 | 030 | plan écrit, tâches à découper |
+| Accès de support de l'opérateur : demandé, accepté par un Propriétaire, limité dans le temps, sans aucun contenu | D3 | 031 | spec écrite, à planifier |
+| Copilote dans le navigateur : une question sur la page ouverte, en lecture seule, sur un geste de la personne | D2, D11, D13 | 042 | tâches écrites, prête à coder ; [ADR-0027](adr/0027-lien-du-copilote-navigateur.md) ; passe avant la 032 |
+| Banc d'essai des missions : demandes complexes fictives, quatre modes comparés, règle de décision écrite d'avance ([ADR-0026](adr/0026-missions-plan-propose-controle-puis-execute.md), proposé) | D10, D13 | 032 | spec écrite, à planifier |
+| Missions : registre des capacités, plan en graphe proposé, contrôlé, approuvé, exécuté une tâche à la fois ([vision complète](missions-vision.md)) | D10, D12 | 033 | spec écrite ; dépend de l'ADR-0026 |
+| Missions en parallèle, vérifiées, révisées deux fois au plus ; **décision de les garder ou non** | D10, D13 | 034 | spec écrite ; après la 033 et la mesure de départ de la 032 |
+| Calculs exacts sur des tableaux et fichier Excel | D13 | 035 | spec écrite ; après la 033 |
+| Rapports Word et présentations PowerPoint | D13 | 036 | spec écrite ; Word possible sans les Missions |
+| Recherche web sans fuite de données privées | D13 | 037 | spec écrite ; ADR ; moteur à choisir par l'utilisateur |
+| Choix automatique du mode et du modèle | D11 | 038 | spec écrite ; après la 034 |
+| Mission réussie enregistrée comme méthode | D12 | 039 | spec écrite ; après la 034 |
+| Un seul agent pour piloter Forge | D10, D12 | 040 | spec écrite ; après la 038 |
+| Envoyer des courriels depuis son Gmail, chaque lot confirmé | D13 | 041 | spec écrite ; ADR (amende l'ADR-0019) |
+| Le copilote agit sur la page, chaque action qui engage confirmée | D13 | 043 | spec écrite ; ADR ; après la 042 |
+| Gmail, Agenda, Google Docs et outils externes dans l'agent unique | D13 | 044 | spec écrite ; ADR (amende l'ADR-0020) ; après les 029, 033 et 040 |
+| Envois automatiques selon une règle approuvée d'avance | D13 | 045 | spec écrite ; amende la constitution : accord explicite de l'utilisateur |
 | Déploiement GCP | D14 | 010 | à faire |
 
 « fait (004) » et « fait (005) » : le code, ses tests, les vérifications avec les vrais modèles et la revue de la spec sont faits ; les deux specs attendent leur fusion dans `main` (branches `feat/004-bases-de-connaissances` et `feat/005-evaluations-rag`).
