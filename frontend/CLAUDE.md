@@ -64,3 +64,5 @@ pnpm add <pkg>                             # jamais npm ni yarn
 - **Champ de message et couleurs (016)** : ce qui complète une question va dans « Ajouter »
   (`Composer`), et ce qui est choisi reste visible ; seulement les couleurs de `index.css`, sur tous
   les écrans (`styles.test.ts`).
+- **Extension du copilote (042)** : `src/extension/`, construite par `pnpm build:extension`. Une lecture par geste ; le
+  texte de la page reste dans l'état de React, jamais dans `chrome.storage` ; aucune permission de plus sans ADR.

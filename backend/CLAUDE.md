@@ -41,6 +41,7 @@ Lis le fichier du sujet **avant** la première modification, pas après un éche
 - **Serveurs externes** : seul `app/tool_servers/` les joint, par une adresse IP publique vérifiée avec le nom TLS attendu, sans redirection ni réseau pendant une transaction. Les outils externes restent dans l'assistant principal ; chaque action exige la confirmation personnelle à usage unique. Aucun paramètre ni résultat dans un journal.
 - **Drive** : seul `app/drive/` parle à Google Drive et à Gmail (`app/auth/google.py` pour la connexion). Tout chemin de lecture Drive passe par `services/drive_access.py`, avec les droits de **la personne qui lit** ; refus, erreur ou doute excluent. Sans `DriveReader`, la recherche ne rend aucun passage Drive. Rien n'indique à une personne qu'un document est exclu pour elle.
 - **Gmail** : autorisation `gmail.readonly` de la personne qui lance, réglage de l'organisation et droits sur le modèle relus ; liste validée avant lecture du contenu. Aucun identifiant Gmail en clair, adresse, objet, mot recherché, texte de courriel, référence chiffrée ni jeton dans un journal. Aucun lien, image ou pièce jointe chargé.
+- **Copilote du navigateur (042)** : son lien (`Authorization`) n'ouvre que les routes `/copilot/…`, par `require_copilot` ou `require_linked`. Le texte, le titre et l'adresse d'une page ne vont ni en base ni dans un journal, et n'atteignent jamais l'étape de recherche.
 - **LangSmith** : ne pas activer le traçage avec des documents réels.
 
 ## Architecture (vérifiée par des tests)

@@ -48,7 +48,20 @@ uv run python -m tests.evaluations export-fixtures   # réponses obéissantes po
 # Frontend (dans frontend/)
 pnpm dev | pnpm test | pnpm lint | pnpm build
 pnpm add <pkg>                    # jamais npm ou yarn
+pnpm build:extension              # extension du copilote (spec 042) dans dist-extension/
+node src/extension/runReadPage.mjs   # lecteur de page contrôlé dans un vrai Chrome, pages fictives, sans réseau
 ```
+
+## Extension du copilote
+
+Spec 042. Pour Chrome ou Edge, sur son propre poste :
+
+1. `pnpm build:extension` dans `frontend/` (pour un autre Forge que `http://localhost:5173` : `$env:FORGE_ORIGIN = 'https://…'` avant).
+2. `chrome://extensions` (ou `edge://extensions`), « Mode développeur », « Charger l'extension non empaquetée », dossier `frontend/dist-extension`.
+3. Forge → « Organisation » : ouvrir le copilote, fermé par défaut. Puis « Mes navigateurs » → « Relier ce navigateur ».
+4. Sur une page, clic sur l'icône de Forge. Chaque question coûte un appel au modèle choisi.
+
+Après une nouvelle construction, cliquer la flèche de rechargement de l'extension. Son identifiant vient de la clé publique du manifeste : il ne change pas. L'extension n'est publiée dans aucun magasin.
 
 ## Fichiers joints
 

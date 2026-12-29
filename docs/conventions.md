@@ -80,3 +80,11 @@ pour calculer un titre ou relire la mémoire.
 - **Lire une conversation** : `conversations.visible()`, qui ignore les essais. `readable()` les accepte ; réservé à une citation et à son image.
 - **Questions suggérées** : jamais dans `RunConfiguration`, une consigne ou un contexte. Un clic les copie dans le champ, sans envoyer.
 - **Mots de l'interface** : brouillon, publier, version, essai.
+
+## Copilote du navigateur (042, ADR-0027)
+
+- **Identité** : seuls `require_copilot` et `require_linked` lisent `Authorization`. Une nouvelle route du copilote rejoint `COPILOT_ROUTES` (tests) ; aucune autre route n'accepte un lien.
+- **Page = donnée** : le texte d'une page passe par `RagContext.page`, échappé. Il n'atteint jamais l'étape de recherche, une table ni un journal. On garde le site et le niveau, rien d'autre.
+- **Lecture** : une seule fois, au geste, jamais en arrière-plan, même quand Chrome garde l'accès à l'onglet.
+- **Droits de l'extension** : `activeTab`, `scripting`, `sidePanel`, `storage` et le site de Forge. Toute permission de plus demande un ADR.
+- **Sites interdits** : `copilot_sites.py` et `siteLevels.ts` donnent le même résultat ; le serveur décide.

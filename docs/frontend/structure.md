@@ -88,6 +88,12 @@ src/
 │                                 tableText ; tableSort (spec 026) ; direction (droite à gauche), inProgress ;
 │                                 spec 027 : answerBlocks (blocs du serveur), chartOf (comparés au tableau), QuotedNames ;
 │                                 charts/, chargé à la demande : Chart (cadre), Bars, Curve, Indicators, scale, signs, parts
+├── features/copilot/             spec 042 : MyBrowsers (« Mes navigateurs » : relier, couper), CopilotSettings (réglage et sites
+│                                 interdits de l'organisation) ; lib/copilotExtension.ts parle à l'extension
+├── extension/                    spec 042, l'extension (construite à part, `vite.extension.config.ts`) : manifest, service +
+│                                 background (geste, défi et code du lien), pageAccess (ordre des contrôles), readPage (injecté
+│                                 dans la page), siteLevels, copilotApi (en-tête du lien), useCopilot, CopilotPanel,
+│                                 CopilotExchange, refusals ; runReadPage.mjs (contrôle dans un vrai Chrome)
 ├── demo/                         page de démonstration (`/demo.html`, en développement seulement) et mesure de vitesse
 │                                 (`node src/demo/runMeasure.mjs`)
 └── test/                         setup.ts (jest-dom, cleanup, requête non simulée = échec), fetch.ts (mockFetch,

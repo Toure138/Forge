@@ -91,7 +91,7 @@ Tâche du worker à côté des autres (`_erase_organizations`), au démarrage pu
    3. `workflows`, `configured_agents` ;
    4. `documents` (20) : passages, aperçus et tâches suivent ;
    5. `drive_access_checks`, `knowledge_bases` : membres, dossiers Drive et leurs fichiers suivent ;
-   6. `tool_servers`, `spending_reservations`, `person_spending` ;
+   6. `tool_servers`, `copilot_forbidden_sites` (042), `spending_reservations`, `person_spending` ;
    7. `invitations`, `memberships`, `audit_events` (5 000).
 2. Quand `done` est vrai, `OriginalStore.remove_organization(id)` supprime le dossier `<originaux>/<organisation>`. Un fichier verrouillé fait remettre l'organisation au passage suivant. Les fichiers temporaires ne portent pas d'organisation ; `purge_staging` les efface déjà après une heure.
 3. `app_finish_erasure(p_organization_id, p_now)` : refuse s'il reste une ligne de `workflow_runs`, seule table qu'aucune clé ne retient toujours (exécution détachée) ; supprime la ligne `organizations`, puis écrit la trace, dans la même transaction. S'il reste une ligne ailleurs, la clé étrangère refuse et rien n'est déclaré terminé (FR-14). Vérifié sur 0024 : toutes les autres tables d'organisation remontent à `organizations`.

@@ -144,8 +144,8 @@
 
 ## Phase 6 — Finir
 
-- [ ] **T026** `docs` — `architecture.md` (flux, tables, feuille de route), `commandes.md` (construire et charger l'extension), `conventions.md` (règles du copilote), les deux `CLAUDE.md`, note dans le plan de la 030 sur `copilot_forbidden_sites`.
-- [ ] **T027** — Parcours complet dans un vrai Chrome, modèle factice et page fictive, base jetable : relier, demander, lire une source, copier, couper. 320 pixels et clavier seul. Résultats au Journal. **AC-1, AC-16.**
+- [x] **T026** `docs` — `architecture.md` (flux, tables, feuille de route), `commandes.md` (construire et charger l'extension), `conventions.md` (règles du copilote), les deux `CLAUDE.md`, note dans le plan de la 030 sur `copilot_forbidden_sites`.
+- [x] **T027** — Parcours complet dans un vrai Chrome, modèle factice et page fictive, base jetable : relier, demander, lire une source, copier, couper. 320 pixels et clavier seul. Résultats au Journal. **AC-1, AC-16.**
 - [ ] **T028** — `check.ps1` complet et vert, une seule fois, avant la fusion dans `main` ; puis `/spec-verify 042`.
 
 ## Après la 042, à l'initiative de l'utilisateur
@@ -194,3 +194,11 @@ Notes d'implémentation, écarts au plan, décisions prises en cours de route (a
 ### T023 et T024 — 2026-12-29
 
 - L'onglet « Mes navigateurs » n'apparaît que si l'organisation permet le copilote et que la personne a `copilot:use` : pas d'écran vide pour les autres. Une personne devenue invitée coupe encore son lien depuis l'extension ; sinon il meurt après 30 jours.
+
+### T027 — 2026-12-29, Chrome 159 sans fenêtre, extension construite, base jetable, modèle factice
+
+- Alice ouvre le copilote ; Carole relie son navigateur au clavier depuis « Mes navigateurs » ; clic simulé sur l'icône devant une page fictive ; niveau choisi, question, source de la page ouverte et refermée au clavier, copie sans numéros ; seconde question avec une base, passage de la base relu ; page de connexion refusée (« mot de passe ») ; lien coupé depuis le panneau, absent ensuite de Forge et de `chrome.storage`. Aucune erreur dans la console. Les seules adresses jointes sont Forge et la page elle-même.
+- La demande de l'extension (origine `chrome-extension://`) est acceptée par le serveur.
+- À 320 pixels, il restait trop peu de place pour la réponse : boutons de la page sur une ligne, liste des bases refermée dès que la conversation commence.
+- Une page qui bloque l'onglet par une boîte `alert()` n'est pas lisible : « Cette page ne peut pas être lue. » Accepté.
+- Non essayés : le raccourci `Alt+Maj+F`, impossible à simuler, et Edge.

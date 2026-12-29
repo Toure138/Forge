@@ -145,7 +145,7 @@ function Header({ copilot }: { copilot: Copilot }) {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className={BUTTON}
+              className={`${BUTTON} px-3!`}
               onClick={() => {
                 copilot.removePage()
                 removed.current?.focus()
@@ -155,7 +155,7 @@ function Header({ copilot }: { copilot: Copilot }) {
             </button>
             <button
               type="button"
-              className={DANGER_BUTTON}
+              className={`${DANGER_BUTTON} px-3!`}
               onClick={() => {
                 void copilot.forbidSite()
                 removed.current?.focus()
@@ -257,7 +257,8 @@ function Question({ copilot }: { copilot: Copilot }) {
         )}
       </div>
       {setup !== null && setup.knowledge_bases.length > 0 && (
-        <details>
+        // Closed again once the conversation has begun: the room goes to the answer.
+        <details key={String(isNew)}>
           <summary className="min-h-11 cursor-pointer content-center">
             Bases{bases.length > 0 && ` (${bases.length})`}
           </summary>

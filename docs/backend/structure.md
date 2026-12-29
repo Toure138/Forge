@@ -28,7 +28,8 @@ app/
 ├── core/aio.py            selector_loop_factory (psycopg async sous Windows), whatever_happens (à finir même si la requête est annulée)
 ├── auth/                  provider.py (IdentityProvider), google.py (OIDC : code + PKCE + state + nonce),
 │                          sessions.py (login_requests, sessions hachées), users.py (upsert par google_sub),
-│                          dependencies.py (CurrentSessionDep : cookie → session → CSRF → set_user)
+│                          dependencies.py (CurrentSessionDep : cookie → session → CSRF → set_user),
+│                          copilot_links.py (liens du copilote, spec 042), people.py
 ├── db/                    engine.py, tables.py (Table Core, Vector(1024)), context.py (RequestDb : une transaction par requête,
 │                          set_user / set_organization, record_denial, commit_and_raise,
 │                          release : valider et rendre la connexion avant une longue attente ; alias RequestDbDep ;
