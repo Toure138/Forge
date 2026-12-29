@@ -65,6 +65,8 @@ describe('MyDrivePanel', () => {
     expect(screen.getByText('Statut : Non connecté')).toBeInTheDocument()
 
     await userEvent.tab()
+    expect(screen.getByText(/^ : la connexion de votre Drive$/, { normalizer: (t) => t }).closest('summary')).toHaveFocus()
+    await userEvent.tab()
     expect(screen.getByRole('button', { name: 'Connecter mon Drive' })).toHaveFocus()
     await userEvent.keyboard('{Enter}')
 

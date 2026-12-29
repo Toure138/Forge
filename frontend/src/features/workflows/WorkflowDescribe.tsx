@@ -3,6 +3,7 @@ import type { ModelProvider, ProposalModel, WorkflowProposal } from '../../lib/a
 import { messageFor } from '../../lib/errors'
 import { formatSpending, modelRefLabel } from '../../lib/models'
 import { BUTTON, DARK_BUTTON, FIELD } from '../agents/styles'
+import { MoreAbout } from '../layout/MoreAbout'
 import { TextField } from './TextField'
 import { WorkflowFrame } from './WorkflowFrame'
 import { type RequestState, useProposal } from './useProposal'
@@ -104,10 +105,12 @@ export function WorkflowDescribe({
     >
       <div ref={root} className="space-y-8">
         <Answer state={state}>{others}</Answer>
-        <p className="text-pretty text-muted">
-          Écrivez ce que vous voulez obtenir. Un modèle d'IA vous propose les étapes d'un workflow,
-          que vous relisez et corrigez. Rien n'est enregistré ni lancé sans vous.
-        </p>
+        <MoreAbout about="la proposition">
+          <p>
+            Écrivez ce que vous voulez obtenir. Un modèle d'IA vous propose les étapes d'un workflow,
+            que vous relisez et corrigez. Rien n'est enregistré ni lancé sans vous.
+          </p>
+        </MoreAbout>
         {/* What is typed while asking would not be sent. */}
         <fieldset disabled={asking} className="min-w-0 space-y-6">
           <div>

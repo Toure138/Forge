@@ -1,6 +1,7 @@
 import { type DragEvent, useId, useState } from 'react'
 import { ACCEPT_ATTRIBUTE } from '../../lib/knowledgeBases'
 import { useLeaveGuard } from '../../lib/leaveGuard'
+import { MoreAbout } from '../layout/MoreAbout'
 import {
   type UploadResult,
   type UploadStatus,
@@ -73,9 +74,7 @@ export function UploadZone({ orgId, kbId, onUploaded }: Props) {
         }`}
       >
         <p className="text-sm text-slate-600">
-          Glissez-déposez ici des fichiers ou des dossiers entiers, ou choisissez-les ci-dessous.
-          Formats acceptés : PDF, DOCX, PPTX, XLSX, images PNG, JPEG ou TIFF, texte, Markdown, CSV
-          et HTML ; 500 fichiers au plus par dépôt.
+          Glissez-déposez des fichiers ou des dossiers.
         </p>
         <div className="flex flex-wrap gap-6">
           <div className="flex flex-col gap-1">
@@ -116,6 +115,12 @@ export function UploadZone({ orgId, kbId, onUploaded }: Props) {
             />
           </div>
         </div>
+        <MoreAbout about="le dépôt" label="Formats acceptés">
+          <p>
+            PDF, DOCX, PPTX, XLSX, images PNG, JPEG ou TIFF, texte, Markdown, CSV et HTML ; 500
+            fichiers au plus par dépôt.
+          </p>
+        </MoreAbout>
       </div>
       {state.status === 'refused' && (
         <p role="alert" className="text-sm text-red-600">

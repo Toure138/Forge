@@ -8,6 +8,7 @@ import type {
 import { messageFor } from '../../lib/errors'
 import { formatDate } from '../../lib/format'
 import { KB_ROLE_LABELS, LEVEL_LABELS } from '../../lib/knowledgeBases'
+import { MoreAbout } from '../layout/MoreAbout'
 import { type ActionOutcome, useKbMembers } from './useKbMembers'
 
 interface Props {
@@ -446,10 +447,12 @@ function AddMemberForm({
           Ajouter à la base
         </button>
       </div>
-      <p id={roleHelpId} className="max-w-prose text-sm text-slate-500">
-        Un Invité de l'organisation ne peut être que Lecteur. Il interroge la base avec les agents
-        partagés avec lui, sans voir la liste des documents ni les télécharger.
-      </p>
+      <MoreAbout about="les rôles">
+        <p id={roleHelpId}>
+          Un Invité de l'organisation ne peut être que Lecteur. Il interroge la base avec les agents
+          partagés avec lui, sans voir la liste des documents ni les télécharger.
+        </p>
+      </MoreAbout>
       {error !== null && (
         <p id={errorId} role="alert" className="text-sm text-red-600">
           {error}

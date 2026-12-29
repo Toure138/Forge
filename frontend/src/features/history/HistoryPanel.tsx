@@ -37,7 +37,7 @@ export function HistoryPanel({ orgId, onOpen }: { orgId: string; onOpen?: (id: s
             className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-page px-3" />
           <button type="submit" className="min-h-11 rounded-lg bg-brand px-4 font-semibold text-white">Rechercher</button>
         </form>
-        {history.page && <p className="text-sm text-muted">Les conversations sans nouveau message depuis {history.page.retention_days} jours sont supprimées automatiquement.</p>}
+        {history.page && <p className="text-sm text-muted">Supprimées après {history.page.retention_days} jours sans message.</p>}
         {status && <p role="status">{status}</p>}
         {history.loading && <p role="status">Chargement...</p>}
         {history.error && <div role="alert">

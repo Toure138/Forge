@@ -11,6 +11,7 @@ import { MOUNT_STATUS_LABELS } from '../../lib/drive'
 import { messageFor } from '../../lib/errors'
 import { formatBytes, formatDate } from '../../lib/format'
 import { KB_ROLE_LABELS, LEVEL_LABELS } from '../../lib/knowledgeBases'
+import { MoreAbout } from '../layout/MoreAbout'
 import type { CurrentUser } from './KnowledgeBasesPanel'
 import { normalizeEmail, useAdminKnowledgeBases } from './useAdminKnowledgeBases'
 
@@ -51,10 +52,12 @@ export function AdminKnowledgeBasesPanel({ orgId, currentUser, onChanged }: Prop
       <h2 id={headingId} className="text-lg font-semibold">
         Toutes les bases de l'organisation
       </h2>
-      <p className="text-sm text-slate-500">
-        Vous gérez ces bases sans en lire le contenu : pour consulter leurs documents, ajoutez-vous
-        comme membre.
-      </p>
+      <MoreAbout about="la gestion des bases">
+        <p>
+          Vous gérez ces bases sans en lire le contenu : pour consulter leurs documents, ajoutez-vous
+          comme membre.
+        </p>
+      </MoreAbout>
       {actionError !== null && (
         <p role="alert" className="text-sm text-red-600">
           {messageFor(actionError)}

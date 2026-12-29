@@ -54,7 +54,7 @@ const WORDING: Readonly<Record<Purpose, Wording>> = {
   conversation: {
     legend: 'Bases de la conversation',
     full: `${MAX_CONVERSATION_KNOWLEDGE_BASES} bases au plus par conversation.`,
-    chosen: 'Les bases restent fixées pour toute la conversation.',
+    chosen: null,
     list: 'flex flex-wrap gap-2',
     item: 'flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border border-line px-3 py-2 text-[0.9375rem] leading-snug has-checked:border-edge has-checked:bg-control has-disabled:cursor-default has-disabled:opacity-60',
     level: (label) => `(${label})`,

@@ -70,6 +70,8 @@ describe('décrire son besoin (spec 021)', () => {
     await send()
 
     await userEvent.tab()
+    expect(screen.getByText('En savoir plus', { exact: false, selector: 'summary' })).toHaveFocus()
+    await userEvent.tab()
     expect(field()).toHaveFocus()
     await userEvent.keyboard(NEED)
     await userEvent.tab()

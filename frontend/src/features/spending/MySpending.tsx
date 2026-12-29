@@ -2,6 +2,7 @@ import { useId } from 'react'
 import type { MySpending as Account } from '../../lib/api'
 import { formatRenewal } from '../../lib/format'
 import { formatRemaining, formatSpending } from '../../lib/models'
+import { MoreAbout } from '../layout/MoreAbout'
 import { Loaded } from './Loaded'
 import type { Loadable } from './useSpending'
 
@@ -55,19 +56,19 @@ function Amounts({ account, usesWorkflows }: { account: Account; usesWorkflows: 
           </p>
         )}
         <p>Votre limite se renouvelle le {formatRenewal(account.renews_on)}.</p>
-        <p className="text-sm text-muted">
-          Avant chaque réponse, son coût maximal est mis de côté, puis le reste vous est rendu. Un
-          message peut donc être refusé un peu avant la limite.
-        </p>
-        {usesWorkflows && (
-          <p className="text-sm text-muted">
-            Un workflow qui attend votre accord compte aussi dans ce qui est mis de côté : ce qu'il
-            n'a pas encore dépensé vous est rendu à la fin, ou après 24 heures sans réponse.
+        <MoreAbout about="le calcul de vos dépenses">
+          <p>
+            Avant chaque réponse, son coût maximal est mis de côté, puis le reste vous est rendu. Un
+            message peut donc être refusé un peu avant la limite.
           </p>
-        )}
-        <p className="text-sm text-muted">
-          Montants calculés par Forge. La facture du fournisseur fait foi.
-        </p>
+          {usesWorkflows && (
+            <p>
+              Un workflow qui attend votre accord compte aussi dans ce qui est mis de côté : ce
+              qu'il n'a pas encore dépensé vous est rendu à la fin, ou après 24 heures sans réponse.
+            </p>
+          )}
+          <p>Montants calculés par Forge. La facture du fournisseur fait foi.</p>
+        </MoreAbout>
       </div>
     </>
   )

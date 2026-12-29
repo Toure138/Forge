@@ -4,6 +4,7 @@ import { SKIP_REASON_MESSAGES, messageFor } from '../../lib/errors'
 import { ERROR_REASON_LABELS } from '../../lib/knowledgeBases'
 import { OpenInDrive } from '../drive/OpenInDrive'
 import { OpenMyDriveButton } from '../drive/OpenMyDriveButton'
+import { MoreAbout } from '../layout/MoreAbout'
 import { useDriveFiles } from './useDriveFiles'
 
 interface Props {
@@ -39,15 +40,15 @@ export function DriveFilesList({
 
   return (
     <div className="space-y-2">
-      <p className="text-slate-600">
-        Seuls les fichiers que vous pouvez ouvrir dans Drive apparaissent ici.
-      </p>
-      {canWrite && (
-        <p className="text-slate-600">
-          Pour retirer un fichier de la base, retirez-le du dossier dans Drive puis resynchronisez,
-          ou débranchez le dossier.
-        </p>
-      )}
+      <MoreAbout about="les fichiers du dossier">
+        <p>Seuls les fichiers que vous pouvez ouvrir dans Drive apparaissent ici.</p>
+        {canWrite && (
+          <p>
+            Pour retirer un fichier de la base, retirez-le du dossier dans Drive puis
+            resynchronisez, ou débranchez le dossier.
+          </p>
+        )}
+      </MoreAbout>
       {state.status === 'loading' && <p className="text-slate-500">Chargement des fichiers…</p>}
       {state.status === 'error' && (
         <p role="alert" className="text-red-600">

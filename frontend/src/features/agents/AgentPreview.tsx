@@ -96,9 +96,6 @@ export function AgentPreview(props: Props) {
           </div>
         )}
       </div>
-      <p className="mx-auto mt-4 max-w-130 text-sm text-muted">
-        Vos instructions ne sont montrées à personne d'autre.
-      </p>
     </SidePane>
   )
 }

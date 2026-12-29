@@ -2,6 +2,7 @@ import { useId, useRef, useState } from 'react'
 import type { DriveCallbackResult, DriveConnection } from '../../lib/api'
 import { CONNECTION_STATE_LABELS } from '../../lib/drive'
 import { DRIVE_RESULT_MESSAGES, messageFor } from '../../lib/errors'
+import { MoreAbout } from '../layout/MoreAbout'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ExportAuthorizationRow } from './ExportAuthorizationRow'
 import { MailAuthorizationRow } from './MailAuthorizationRow'
@@ -59,11 +60,13 @@ export function MyDrivePanel({ drive, result, onAction }: Props) {
       <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold focus:outline-none">
         Mon Drive
       </h2>
-      <p className="text-sm text-slate-600">
-        Connectez votre Google Drive pour brancher des dossiers sur une base et pour lire les
-        documents Drive que vous pouvez ouvrir. Cette connexion est personnelle : personne d'autre
-        dans vos organisations ne la voit.
-      </p>
+      <MoreAbout about="la connexion de votre Drive">
+        <p>
+          Connectez votre Google Drive pour brancher des dossiers sur une base et pour lire les
+          documents Drive que vous pouvez ouvrir. Cette connexion est personnelle : personne d'autre
+          dans vos organisations ne la voit.
+        </p>
+      </MoreAbout>
       {message !== null && (
         <p role="status" className="rounded bg-slate-100 px-3 py-2 text-sm">
           {message}
@@ -93,9 +96,8 @@ export function MyDrivePanel({ drive, result, onAction }: Props) {
           {offersConnection(state.connection) && (
             <div className="space-y-2">
               <p id={hintId} className="text-sm text-slate-600">
-                Forge demande un accès en lecture seule : il ne modifie jamais votre Drive. Pendant
-                la période de test, Google affichera un avertissement disant qu'il n'a pas validé
-                cette application, et la connexion sera à renouveler chaque semaine.
+                Accès en lecture seule. Google affichera un avertissement : l'application est en
+                test. La connexion est à renouveler chaque semaine.
               </p>
               <button
                 type="button"

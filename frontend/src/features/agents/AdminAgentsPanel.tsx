@@ -83,12 +83,9 @@ export function AdminAgentsPanel({ organization, currentUserId, view, onChanged 
         ref={noticeRef}
         role="status"
         tabIndex={-1}
-        className="mx-3.5 mt-3 mb-1 text-sm wrap-anywhere text-muted"
+        className="mx-3.5 mt-3 mb-1 text-sm wrap-anywhere text-muted empty:sr-only"
       >
-        {notice ??
-          (withWorkflows
-            ? "Tous les agents et workflows de l'organisation, sans leurs consignes, leurs conversations ni leurs exécutions."
-            : "Tous les agents de l'organisation, sans leurs instructions ni leurs conversations.")}
+        {notice}
       </p>
       {agents.status === 'error' && (
         <PartFailure what="Les agents" code={agents.code} onRetry={() => retry('agents')} />

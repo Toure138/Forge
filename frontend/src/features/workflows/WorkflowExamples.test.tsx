@@ -44,9 +44,6 @@ describe('écran de choix (spec 019)', () => {
       if (questions.length === 0) expect(example).toHaveTextContent('Aucune question au lancement.')
       for (const { text } of questions) expect(example).toHaveTextContent(text)
     }
-    expect(document.body).toHaveTextContent(
-      "Choisir un exemple est gratuit et n'enregistre rien. Une étape payante utilise un modèle d'IA : le coût maximal s'affichera avant le lancement.",
-    )
     expect(document.body).not.toHaveTextContent(/[$€]/)
   })
 

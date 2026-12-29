@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { type MailConnection, MAIL_AUTHORIZE_URL, getMailConnection, removeMailConnection } from '../../lib/api'
 import { errorMessage, messageFor } from '../../lib/errors'
+import { MoreAbout } from '../layout/MoreAbout'
 import { useGoogleAuthorization } from '../workflows/useGoogleAuthorization'
 import { ConfirmDialog } from './ConfirmDialog'
 
@@ -36,7 +37,9 @@ export function MailAuthorizationRow({ onChanged }: { onChanged: () => void }) {
     <section aria-label="Lecture de vos courriels" className="space-y-2 border-t border-slate-200 pt-4">
       <h3 ref={heading} tabIndex={-1} className="font-semibold outline-none">Lecture de vos courriels</h3>
       {removed && <p role="status">L’autorisation de lecture des courriels est retirée.</p>}
-      <p className="text-sm text-slate-600">Forge lit uniquement les courriels que vous approuvez. Cette autorisation est personnelle et indépendante de Drive et de l'envoi.</p>
+      <MoreAbout about="la lecture de vos courriels">
+        <p>Forge lit uniquement les courriels que vous approuvez. Cette autorisation est personnelle et indépendante de Drive et de l'envoi.</p>
+      </MoreAbout>
       {connection !== null && <>
         <p>Lecture : {connection.status === 'active' ? 'Autorisé' : connection.status === 'reconnect_required' ? 'À renouveler' : 'Non autorisé'}</p>
         {connection.google_email && <p className="break-all">Compte Google : {connection.google_email}</p>}

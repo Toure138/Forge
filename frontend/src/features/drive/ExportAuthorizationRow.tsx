@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import type { DriveExportConnection } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
+import { MoreAbout } from '../layout/MoreAbout'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useDriveExportConnection } from './useDriveExportConnection'
 
@@ -38,12 +39,14 @@ export function ExportAuthorizationRow() {
       <h3 id={headingId} ref={heading} tabIndex={-1} className="font-semibold focus:outline-none">
         Envoi vers Google Docs et Sheets
       </h3>
-      <p className="text-sm text-slate-600">
-        Cette autorisation permet à Forge de créer dans votre Google Drive les fichiers que vous
-        envoyez depuis le résultat d'un workflow. Forge n'a accès qu'aux fichiers qu'il crée
-        lui-même. Elle se donne au premier envoi, et elle est indépendante de la connexion de votre
-        Drive.
-      </p>
+      <MoreAbout about="l'envoi vers Google Docs et Sheets">
+        <p>
+          Cette autorisation permet à Forge de créer dans votre Google Drive les fichiers que vous
+          envoyez depuis le résultat d'un workflow. Forge n'a accès qu'aux fichiers qu'il crée
+          lui-même. Elle se donne au premier envoi, et elle est indépendante de la connexion de votre
+          Drive.
+        </p>
+      </MoreAbout>
       {outcome?.failure != null && (
         <p role="alert" className="text-sm text-red-600">
           {messageFor(outcome.failure)}

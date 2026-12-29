@@ -240,7 +240,11 @@ function CreateKnowledgeBaseForm({
               />
               <span>
                 <span className="font-medium">{LEVEL_LABELS[value]}</span>
-                <span className="text-slate-500"> : {LEVEL_HINTS[value]}</span>
+                {/* On the screen for the level chosen; a screen reader has both. */}
+                <span className={level === value ? 'text-slate-500' : 'sr-only'}>
+                  {' '}
+                  : {LEVEL_HINTS[value]}
+                </span>
               </span>
             </label>
           ))}

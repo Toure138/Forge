@@ -39,7 +39,11 @@ export function AttachmentLevel({ name, level, onChange, disabled }: Props) {
           </label>
         ))}
       </div>
-      <p id={`${id}-hint`} className="text-sm text-pretty text-muted">
+      {/* On the screen once it is chosen; a screen reader has it from the start. */}
+      <p
+        id={`${id}-hint`}
+        className={level === 'confidential' ? 'text-sm text-pretty text-muted' : 'sr-only'}
+      >
         {CONFIDENTIAL_HINT}
       </p>
     </fieldset>

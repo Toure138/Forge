@@ -48,12 +48,9 @@ export function WorkflowSharing({
   const titleId = useId()
   return (
     <section aria-labelledby={titleId} className="mt-10 border-t border-line pt-6">
-      <h2 id={titleId} className="text-xl leading-snug font-bold">
+      <h2 id={titleId} className="mb-4 text-xl leading-snug font-bold">
         Partage
       </h2>
-      <p className="mt-1 mb-4 text-pretty text-muted">
-        Chaque changement s'applique tout de suite, sans « Enregistrer ».
-      </p>
       <SharingSection
         sharing={workflow}
         words={WORDS}

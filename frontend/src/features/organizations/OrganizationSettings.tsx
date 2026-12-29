@@ -10,6 +10,7 @@ import {
 import { errorMessage } from '../../lib/errors'
 import { ROLE_LABELS } from '../../lib/roles'
 import { ConfirmBox } from '../agents/ConfirmBox'
+import { MoreAbout } from '../layout/MoreAbout'
 import { ORGANIZATION_NAME_MAX } from './CreateOrganizationForm'
 
 interface Props {
@@ -171,10 +172,12 @@ function ResultExportSetting({
         />
         Permettre l'envoi vers Google
       </label>
-      <p id={hintId} className="text-sm text-slate-600">
-        Les membres peuvent envoyer le résultat d'un workflow vers Google Docs ou Google Sheets,
-        dans leur propre Google Drive. Un résultat tiré d'une base confidentielle ne sort jamais.
-      </p>
+      <MoreAbout about="l'envoi vers Google">
+        <p id={hintId}>
+          Les membres peuvent envoyer le résultat d'un workflow vers Google Docs ou Google Sheets,
+          dans leur propre Google Drive. Un résultat tiré d'une base confidentielle ne sort jamais.
+        </p>
+      </MoreAbout>
       {error !== null && (
         <p role="alert" className="text-sm text-red-600">
           {error}

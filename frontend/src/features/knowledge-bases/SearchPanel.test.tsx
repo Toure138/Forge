@@ -126,9 +126,6 @@ describe('SearchPanel', () => {
       .getAllByRole('listitem')
     expect(within(items[0]).getByText('Proximité de sens : 0,61')).toBeInTheDocument()
     expect(within(items[1]).getByText('Proximité de sens : 0,87')).toBeInTheDocument()
-    expect(
-      screen.getByText('Résultats classés par pertinence.'),
-    ).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/score|tri(é|ée|és|ées)? par/i)
     expect(within(items[0]).getByText(`${script}.pdf`)).toBeInTheDocument()
     expect(within(items[0]).getByText(`ART-2041 ${image}`)).toBeInTheDocument()

@@ -22,6 +22,7 @@ import { codeOf } from '../agents/useConfiguredAgents'
 import { KnowledgeBasePicker } from '../chat/KnowledgeBasePicker'
 import { useUsableModels } from '../chat/useUsableModels'
 import { useKnowledgeBases } from '../knowledge-bases/useKnowledgeBases'
+import { MoreAbout } from '../layout/MoreAbout'
 import { type CardFocus, StepCard } from './StepCard'
 import { TextField } from './TextField'
 import { WRITTEN_BY_A_MODEL } from './WorkflowDescribe'
@@ -408,8 +409,7 @@ function WorkflowForm({
           <div>
             <h2 className="text-xl leading-snug font-bold">Étapes</h2>
             <p className="mt-1 text-pretty text-muted">
-              De 2 à 6 étapes, faites dans l'ordre. N'écrivez rien de secret ici : un modèle peut
-              répéter vos consignes.
+              De 2 à 6 étapes. N'écrivez rien de secret ici.
             </p>
             <FailureText message={messageAt('steps')} />
             <p role="status" className="mt-2 text-sm text-muted">
@@ -443,10 +443,12 @@ function WorkflowForm({
           >
             Essayer
           </button>
-          <p className="mt-2 max-w-[60ch] text-sm text-pretty text-muted">
-            Essayer enregistre le workflow, puis prépare un vrai lancement : son coût maximal
-            s'affiche d'abord, et rien ne démarre sans votre accord.
-          </p>
+          <MoreAbout about="l'essai">
+            <p>
+              Essayer enregistre le workflow, puis prépare un vrai lancement : son coût maximal
+              s'affiche d'abord, et rien ne démarre sans votre accord.
+            </p>
+          </MoreAbout>
         </div>
         {saved !== null && (
           <WorkflowSharing

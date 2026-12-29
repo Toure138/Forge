@@ -5,6 +5,7 @@ import { formatMonth } from '../../lib/format'
 import { formatRemaining, formatSpending } from '../../lib/models'
 import { ROLE_LABELS } from '../../lib/roles'
 import { BUTTON, DANGER_BUTTON, DARK_BUTTON, TOGGLE } from '../agents/styles'
+import { MoreAbout } from '../layout/MoreAbout'
 import { AMOUNT_EXPECTED, amountField, parseAmount } from './amount'
 import { AmountField } from './AmountField'
 import type { Outcome } from './useSpending'
@@ -129,11 +130,13 @@ export function PeopleSpending({ overview, onSaveLimit }: Props) {
         </tbody>
         <Total month={month} limitUsd={previous ? null : appliedLimit(overview)} />
       </table>
-      <p className="mt-3 max-w-[68ch] text-sm text-pretty text-muted">
-        Ce qui est mis de côté pour les réponses en cours et pour les workflows en attente est
-        compris. Chaque montant est arrondi au centime supérieur : le total peut différer de quelques
-        centimes de la somme des lignes.
-      </p>
+      <MoreAbout about="le calcul des montants">
+        <p>
+          Ce qui est mis de côté pour les réponses en cours et pour les workflows en attente est
+          compris. Chaque montant est arrondi au centime supérieur : le total peut différer de quelques
+          centimes de la somme des lignes.
+        </p>
+      </MoreAbout>
     </section>
   )
 }

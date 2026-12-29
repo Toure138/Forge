@@ -24,19 +24,14 @@ export function WorkflowExamples({ onDescribe, onBlank, onChoose, onBack }: Prop
         <button type="button" onClick={onDescribe} className={BUTTON}>
           Décrire votre besoin
         </button>
-        <p className="text-pretty text-muted">Un modèle d'IA vous propose les étapes. Payant.</p>
+        <p className="text-muted">Payant</p>
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
         <button type="button" onClick={onBlank} className={BUTTON}>
           Partir de zéro
         </button>
-        <p className="text-pretty text-muted">Vous choisissez et écrivez chaque étape.</p>
       </div>
       <h2 className="mt-10 text-xl leading-snug font-bold">Exemples</h2>
-      <p className="mt-1 text-pretty text-muted">
-        Choisir un exemple est gratuit et n'enregistre rien. Une étape payante utilise un modèle
-        d'IA : le coût maximal s'affichera avant le lancement.
-      </p>
       <div className="mt-6 space-y-6">
         {EXAMPLES.map((example) => (
           <Example key={example.id} example={example} onChoose={() => onChoose(example)} />

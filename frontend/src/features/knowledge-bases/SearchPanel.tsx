@@ -93,9 +93,6 @@ export function SearchPanel({ orgId, knowledgeBaseIds }: Props) {
       {state.status === 'ready' && state.hits.length > 0 && (
         <>
           {/* Spec 007 (QP2): the order is the fusion's, not the proximity's (FR-10). */}
-          <p className="text-xs text-slate-500">
-            Résultats classés par pertinence.
-          </p>
           <ol aria-label="Résultats de la recherche" className="space-y-3">
             {state.hits.map((hit) => (
               <Hit key={hit.chunk_id} hit={hit} />

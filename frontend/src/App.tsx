@@ -39,7 +39,6 @@ import type { ActiveOrganization, DriveCallbackResult, Permission, User } from '
 import { OpenMyDriveProvider } from './lib/driveNavigation'
 import { errorMessage, messageFor } from './lib/errors'
 import { LeaveGuardProvider, type LeaveReason, useLeaveGuardScope } from './lib/leaveGuard'
-import { ROLE_LABELS } from './lib/roles'
 
 export default function App() {
   const [exportReturn] = useState(readExportReturn)
@@ -481,12 +480,12 @@ function OrganizationShell({
       )}
       {!RESTYLED.has(current) && (
         <PageHeader>
-          <div className="min-w-0">
-            <h1 tabIndex={-1} className="truncate text-xl leading-tight font-bold outline-none">
-              {organization.name}
-            </h1>
-            <p className="text-sm text-muted">Votre rôle : {ROLE_LABELS[organization.role]}</p>
-          </div>
+          <h1
+            tabIndex={-1}
+            className="min-w-0 truncate text-xl leading-tight font-bold outline-none"
+          >
+            {organization.name}
+          </h1>
         </PageHeader>
       )}
       {pending !== null &&

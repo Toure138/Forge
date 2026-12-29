@@ -444,8 +444,7 @@ function Instructions({ draft, onEdit }: StepProps) {
         className={`${FIELD} resize-y leading-relaxed`}
       />
       <p id={`${id}-hint`} className="mt-2.5 text-sm text-pretty text-muted">
-        Facultatives. Elles règlent le ton et la forme des réponses. N'écrivez rien de secret ici :
-        un modèle peut répéter ses instructions.
+        Facultatives. N'écrivez rien de secret ici.
       </p>
     </div>
   )
