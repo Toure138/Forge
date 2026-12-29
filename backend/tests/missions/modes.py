@@ -2,9 +2,10 @@
 
 A mode is a function of a `Place` (a person, their browser, their bases, the model) and of a
 request; `MODES` names them: adding one touches neither the missions nor the results of the others
-(FR-8). « Question », « Analyst » and « Missions » go through the routes of Forge, as the interface
-does. The single model and the witness read by `DocumentAccess`, and their citations are checked by
-the same functions as those of Forge.
+(FR-8). The Missions have four: with their tasks together or one by one, with their result verified
+or not (spec 034, plan P13), to know what each brings. « Question », « Analyst » and « Missions » go
+through the routes of Forge, as the interface does. The single model and the witness read by
+`DocumentAccess`, and their citations are checked by the same functions as those of Forge.
 """
 
 import asyncio
@@ -124,7 +125,23 @@ def analyst(place: Place, request: str) -> Treated:
 NO_ANSWER: Final = "Fais au mieux avec ce que tu as, et dis ce que tu supposes."
 
 
-def graph(place: Place, request: str) -> Treated:
+def _graph(*, parallel: int, verify: bool) -> Mode:
+    """The Missions with these settings of the operator, whatever those of the bench."""
+
+    def carried_out(place: Place, request: str) -> Treated:
+        state = cast(FastAPI, place.client.app).state
+        settings = state.settings
+        changes = {"missions_parallel": parallel, "missions_verify": verify}
+        state.settings = settings.model_copy(update=changes)
+        try:
+            return _mission(place, request)
+        finally:
+            state.settings = settings
+
+    return carried_out
+
+
+def _mission(place: Place, request: str) -> Treated:
     """A Mission (spec 033): its plan is approved as it is, by the person of the mission. A simple
     request goes to « Question », as the interface proposes."""
     stream = "/api/agents/mission/stream"
@@ -242,7 +259,10 @@ MODES: Final[dict[str, Named]] = {
     "question": Named("Question", question),
     "analyst": Named("Analyste", analyst),
     "witness": Named("Témoin", alone_witness),
-    "graph": Named("Missions", graph),
+    "graph": Named("Missions", _graph(parallel=3, verify=True)),
+    "graph-one-by-one": Named("Missions, une par une", _graph(parallel=1, verify=True)),
+    "graph-unverified": Named("Missions, sans vérification", _graph(parallel=3, verify=False)),
+    "graph-plain": Named("Missions, ni l'un ni l'autre", _graph(parallel=1, verify=False)),
 }
 # Those of the starting measure of the spec 032: a later mode is asked for by its name.
 STARTING: Final = ("alone", "question", "analyst", "witness")

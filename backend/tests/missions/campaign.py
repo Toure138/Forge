@@ -25,7 +25,7 @@ from fastapi import FastAPI
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
 from app.agents.analyst.prompts import SELECT_PROMPT, UNDERSTAND_PROMPT
-from app.agents.mission.prompts import PREPARE_PROMPT
+from app.agents.mission.prompts import OPINION_PROMPT, PREPARE_PROMPT, WRITE_PROMPT
 from app.agents.rag.citations import candidates, short_id
 from app.core.config import DATA_DIR, Settings
 from app.core.llm import PLATFORM_CATALOG, Catalog, ModelEntry
@@ -346,12 +346,15 @@ def free_reply(messages: list[BaseMessage]) -> Reply:
             outcome="plan",
             goal="But",
             deliverable="Un texte",
+            expected_items=[{"text": "L'information demandée"}],
             tasks=[
                 _task("t1", "search", request[:200]),
                 _task("t2", "read", request[:200], "t1"),
                 _task("t3", "write", request[:200], "t2"),
             ],
         )
+    if system == OPINION_PROMPT:
+        return _calls("Opinion", doubts=[])
     if system == SELECT_PROMPT:
         return _calls("ChooseDocuments", documents=re.findall(r'number="(d\d+)"', asked)[:3])
     if system == witness.SYSTEM_PROMPT and not isinstance(messages[-1], ToolMessage):
@@ -361,7 +364,10 @@ def free_reply(messages: list[BaseMessage]) -> Reply:
     found = dict.fromkeys(a or b for a, b in ids)
     if not found:
         return "[NOT_FOUND] Rien ne répond à la demande."
-    return "\n".join(f"- Information relevée [{passage}]" for passage in [*found][:5])
+    lines = [f"- Information relevée [{passage}]" for passage in [*found][:5]]
+    if system == WRITE_PROMPT and "<item number=" in received:
+        lines.append(f"@1 {' '.join([*found][:5])}")
+    return "\n".join(lines)
 
 
 def _task(id: str, capability: str, instructions: str, *after: str) -> dict[str, Any]:

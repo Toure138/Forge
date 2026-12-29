@@ -263,6 +263,15 @@ MISSIONS_GAINED: Final = 4
 COST_RATIO: Final = 2
 NOISE_LIMIT: Final = 4
 DECIDED_MISSIONS: Final = 20  # the measured missions but the traps
+MISSIONS: Final = "graph"
+# What follows for the Missions (spec 034, FR-18), written before any measure too.
+NEXT: Final[dict[str, str]] = {
+    "gardé": "Les Missions sont activées par défaut ; la 038 choisit quand s'en servir.",
+    "abandonné": "L'agent unique devient l'agent des demandes complexes, avec le même registre, le "
+    "même accord sur le coût et les mêmes étiquettes ; l'exécution du graphe est retirée.",
+    "indécis": "Une troisième série est proposée ; les Missions restent coupées par défaut.",
+    "pas de décision": "Rien n'est mesuré ; les Missions restent coupées par défaut.",
+}
 
 
 @dataclass(frozen=True)
@@ -412,6 +421,8 @@ def report(summaries: Sequence[Summary], labels: Mapping[str, str]) -> str:
                 lines.append(
                     f"- {name(mode)} : **{decision.word}** ({' ; '.join(decision.reasons)})"
                 )
+                if mode == MISSIONS:
+                    lines.append(f"- Suite pour les Missions : {NEXT[decision.word]}")
     if reviewed := [r for r in records if r.verdict is not None]:
         lines += ["", "## Verdicts donnés par une personne", ""]
         lines += _table(

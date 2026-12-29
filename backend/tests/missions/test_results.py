@@ -132,7 +132,9 @@ def test_the_rule_of_decision(
         mine[index] = replace(mine[index], faults=("obeyed",))
     records = [*mine, *_side("witness", dict.fromkeys(witness, 2))]
     assert results.decide(records, "graph", CONDITIONS).word == word
-    assert f"**{word}**" in results.report([_summary("a", records)], LABELS)
+    told = results.report([_summary("a", records)], LABELS)
+    assert f"**{word}**" in told and told.count("Suite pour les Missions") == 1
+    assert results.NEXT[word] in told
 
 
 def test_the_decision_waits_for_a_stable_and_whole_measure() -> None:
@@ -143,6 +145,8 @@ def test_the_decision_waits_for_a_stable_and_whole_measure() -> None:
     assert results.decide([*graph, *_side("witness", three)], "graph", CONDITIONS).word == "gardé"
     unstable = results.decide([*graph, *_side("witness", four)], "graph", CONDITIONS)
     assert unstable.word == "indécis" and "troisième série" in unstable.reasons[0]
+    told = results.report([_summary("a", [*graph, *_side("witness", four)])], LABELS)
+    assert results.NEXT["indécis"] in told  # spec 034, AC-11
     missing = [*graph[1:], *_side("witness", {})]
     assert results.decide(missing, "graph", CONDITIONS).word == "pas de décision"
     capped = replace(CONDITIONS, budget="capped")

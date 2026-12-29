@@ -37,8 +37,8 @@ created: 2026-12-29
 
 ## Phase 5 — Banc
 
-- [ ] **T016** Quatre variantes et campagne gratuite. (FR-16 ; AC-10)
-- [ ] **T017** Suite de chaque issue dans le rapport. (FR-17, FR-18 ; AC-11)
+- [x] **T016** Quatre variantes et campagne gratuite. (FR-16 ; AC-10)
+- [x] **T017** Suite de chaque issue dans le rapport. (FR-17, FR-18 ; AC-11)
 
 ## Phase 6 — Écran
 
