@@ -62,6 +62,7 @@ RETRY_PAUSE: Final = timedelta(seconds=15)  # before trying a provider that is b
 ESTIMATED_OUTPUT_TOKENS: Final = 4_000
 ESTIMATED_BYTES_PER_CHARACTER: Final = 1.2
 PAGE_CHARACTERS: Final = 3_000  # a document has no page once extracted: this many make one
+SUPPOSED_PAGES: Final = 20  # of a document whose size is not known yet
 # For the reserve of a reading: the longest character in UTF-8, so that a dense text still fits.
 MOST_BYTES_PER_CHARACTER: Final = 4
 
@@ -167,7 +168,7 @@ class Meter:
         self._run = run
         self._clock = clock
         self._sleep = sleep
-        self._writing_reserve = writings * reserved_micros(self._entry, MAX_INPUT_BYTES)
+        self._writing_reserve = writings * largest_call(entry)
         self._writing_time = writing_time
         self._failures: Counter[UUID] = Counter()
         self._account, self._spent_before = account, spent_micros
@@ -319,6 +320,11 @@ def estimated_readings(entry: ModelEntry, shares: Sequence[int]) -> int:
     estimate = spent_micros(entry, tokens)
     assert estimate is not None  # the usage is given
     return parts * estimate
+
+
+def largest_call(entry: ModelEntry) -> int:
+    """The most one call can cost."""
+    return reserved_micros(bounded(entry, OUTPUT_TOKENS), MAX_INPUT_BYTES)
 
 
 def _size(messages: Sequence[BaseMessage], tools: Sequence[Tool]) -> int:

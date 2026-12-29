@@ -9,7 +9,7 @@ is one of them, and a busy provider is given a moment before the second attempt.
 memory only (FR-22).
 """
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Final, Protocol
 from uuid import UUID
@@ -154,6 +154,60 @@ async def read_document(
     if found.reading == "unread":
         return replace(unread, limits=found.limits)
     return replace(found, reading="full") if complete else found
+
+
+class DocumentToRead(Protocol):
+    """A document found (`blocks.search.FoundDocument`): `characters`, its length."""
+
+    @property
+    def document_id(self) -> UUID: ...
+    @property
+    def knowledge_base_id(self) -> UUID: ...
+    @property
+    def characters(self) -> int: ...
+
+
+class ReadOne(Protocol):
+    """Reads one document (`read_document`) with the messages of its caller."""
+
+    async def __call__(
+        self, document: PlannedReading, /, *, near: Sequence[float] | None, notes_bytes: int
+    ) -> DocumentNotes: ...
+
+
+async def read_documents(
+    meter: Meter,
+    documents: Sequence[DocumentToRead],
+    *,
+    read_one: ReadOne,
+    near: Callable[[], Awaitable[Sequence[float] | None]],
+    on_limits: Callable[[Sequence[AnalysisLimit]], None],
+    on_read: Callable[[Sequence[DocumentNotes]], None],
+) -> list[DocumentNotes]:
+    """The notes of every document of a list, in order, up to the first limit: what was read then
+    serves to write (spec 018, FR-23), the others are « unread ». `near`: what ranks the passages of
+    the documents too long to be read whole, asked for only then. `on_limits` and `on_read` are
+    told at once."""
+    given = shares([document.characters for document in documents], meter.characters_left)
+    ranking = None
+    if any(share < d.characters for share, d in zip(given, documents, strict=True)):
+        on_limits(["volume"])
+        ranking = await near()
+    notes: list[DocumentNotes] = []
+    for document, share in zip(documents, given, strict=True):
+        found = await read_one(
+            PlannedReading(
+                document.document_id, document.knowledge_base_id, share, document.characters
+            ),
+            near=ranking,
+            notes_bytes=notes_share(len(documents)),
+        )
+        notes.append(found)
+        on_read(notes)
+        if found.limits:
+            on_limits(found.limits)
+            break
+    return [*notes, *(DocumentNotes(d.document_id) for d in documents[len(notes) :])]
 
 
 def _parts(passages: Sequence[Passage], room: int) -> tuple[list[list[Passage]], bool]:

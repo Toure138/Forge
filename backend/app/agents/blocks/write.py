@@ -11,6 +11,9 @@ a search (`write_from_passages`: the same rules), and takes up a text already wr
 Such a text (`to_keep`) carries its sources by identifier, and one passage of every document its
 writing was given, even never cited: nobody can tell what it owes to each. So here a single one
 out of reach stops everything (`read_again`), where a note is merely dropped.
+
+A task of a Mission (spec 033, plan P4) writes from all of these together (`write_from`): there, a
+text with a source or a support out of reach is left out whole, and the rest still serves.
 """
 
 import re
@@ -35,6 +38,7 @@ from app.services.search import Passage
 # Of one writing, measured as they are sent: escaped.
 PASSAGES_BYTES: Final = 40_000
 PREVIOUS_TEXT_BYTES: Final = 50_000
+WRITING_ATTEMPTS: Final = 2  # of each writing, both paid in advance (`_attempts`)
 _NUMBER: Final = re.compile(r"\[([0-9]{1,3})\]")
 
 
@@ -71,6 +75,18 @@ class WritingMessages(Protocol):
 # `prompts.passage_element`; then from the text taken up, whose sources are cited by short id.
 PassagesMessages = Callable[[Sequence[tuple[str, Sequence[Passage]]]], list[BaseMessage]]
 RewritingMessages = Callable[[str], list[BaseMessage]]
+
+
+@dataclass(frozen=True)
+class Material:
+    """What `write_from` gives to the model, cut to fit: documents with notes (`lines`) or, without
+    any, with passages; and the texts, in the order they were given: None once left out."""
+
+    documents: tuple[DocumentNotes, ...]
+    texts: tuple[str | None, ...]
+
+
+MaterialMessages = Callable[[Material], list[BaseMessage]]
 
 
 @dataclass(frozen=True)
@@ -185,14 +201,74 @@ async def rewrite(
         return messages_of(given)
 
     text, truncated = await _attempts(model, meter, prepare)
+    cut = truncated or given != previous.text
+    return Draft(text, _by_document(sources), cut, previous.supports)
+
+
+def _by_document(sources: Sequence[Passage]) -> list[DocumentNotes]:
+    """The documents of the sources of a text: this says nothing of how they were read."""
     by_document: dict[UUID, list[Passage]] = {}
     for passage in sources:
         by_document.setdefault(passage.document_id, []).append(passage)
-    documents = [
+    return [
         DocumentNotes(document_id, "partial", passages[0].document_name, passages=tuple(passages))
         for document_id, passages in by_document.items()
     ]
-    return Draft(text, documents, truncated or given != previous.text, previous.supports)
+
+
+async def write_from(
+    model: BaseChatModel,
+    access: SourceAccess,
+    meter: Meter,
+    *,
+    documents: Sequence[DocumentNotes],
+    texts: Sequence[WrittenText],
+    messages_of: MaterialMessages,
+) -> Draft:
+    """The draft of a text from notes, passages and texts already written, with the rights of the
+    moment, read again before each attempt. `AccessLost` or `NothingRead` when nothing of them can
+    be used any more; « not found », without a call, when they hold nothing. The `documents` of the
+    draft are those given, then those of the texts taken up."""
+    material = Material((), ())
+    sources: list[Passage] = []
+    used: list[WrittenText] = []
+
+    async def prepare() -> list[BaseMessage] | None:
+        nonlocal documents, material, sources, used
+        documents = await _readable_now(access, documents)
+        shown: list[WrittenText | None] = []
+        sources = []
+        for text in texts:
+            try:
+                sources += await read_again(access, text)
+                shown.append(text)
+            except AccessLost:
+                shown.append(None)
+        used = [text for text in shown if text is not None and text.sources]
+        if not used and all(document.reading == "unread" for document in documents):
+            if documents:
+                raise await _why_nothing(access, documents)
+            if None in shown or not shown:
+                raise AccessLost
+        if not used and not any(d.lines or d.passages for d in documents):
+            return None
+        material = _material(messages_of, documents, shown)
+        return messages_of(material)
+
+    text, truncated = await _attempts(model, meter, prepare)
+    given = [document for document in material.documents if document.passages]
+    supports = [d.passages[0].chunk_id for d in given]
+    supports += [chunk_id for taken in used for chunk_id in taken.supports]
+    cut = any(
+        shown is not None and shown != whole.text
+        for shown, whole in zip(material.texts, texts, strict=False)
+    )
+    return Draft(
+        text,
+        [*(material.documents or documents), *_by_document(sources)],
+        truncated or cut,
+        tuple(dict.fromkeys(supports)),
+    )
 
 
 async def read_again(access: SourceAccess, text: WrittenText) -> list[Passage]:
@@ -269,18 +345,32 @@ async def _still_readable(
 ) -> list[DocumentNotes]:
     """`documents`, those whose rights were lost being « unread », without their notes. At least
     one of them was read."""
+    kept = await _readable_now(access, documents)
+    if all(document.reading == "unread" for document in kept):
+        raise await _why_nothing(access, documents)
+    return kept
+
+
+async def _readable_now(
+    access: SourceAccess, documents: Sequence[DocumentNotes]
+) -> list[DocumentNotes]:
+    """`documents`, those whose rights were lost being « unread », without their notes."""
     chunk_ids = [chunk_id for document in documents for chunk_id in document.to_check]
     citable = await access.still_citable(chunk_ids) if chunk_ids else set()
-    kept = [
+    return [
         document
         if citable.issuperset(document.to_check)
         else DocumentNotes(document.document_id, limits=document.limits)
         for document in documents
     ]
-    if all(document.reading == "unread" for document in kept):
-        listing = await access.list_documents([document.document_id for document in documents])
-        raise NothingRead if listing.documents else AccessLost
-    return kept
+
+
+async def _why_nothing(
+    access: SourceAccess, documents: Sequence[DocumentNotes]
+) -> AccessLost | NothingRead:
+    """Why not one of `documents` can be used: out of reach, or not read."""
+    listing = await access.list_documents([document.document_id for document in documents])
+    return NothingRead() if listing.documents else AccessLost()
 
 
 def _fitted(
@@ -291,11 +381,42 @@ def _fitted(
     call beside the request and the names, all escaped."""
     names = [(document.name, ()) for document in documents if document.lines]
     around = input_bytes(messages(names))
-    room = min(NOTES_BYTES, MAX_INPUT_BYTES - around)
+    return _notes_within(documents, min(NOTES_BYTES, MAX_INPUT_BYTES - around))
+
+
+def _notes_within(documents: Sequence[DocumentNotes], room: int) -> list[DocumentNotes]:
     if sum(note_size(line) for document in documents for line in document.lines) <= room:
         return list(documents)
-    share = room // len(names)
+    share = room // sum(bool(document.lines) for document in documents)
     return [_cut(document, share) for document in documents]
+
+
+def _material(
+    messages_of: MaterialMessages,
+    documents: Sequence[DocumentNotes],
+    texts: Sequence[WrittenText | None],
+) -> Material:
+    """What fits in one call: the texts first, half of the room at most when there are documents,
+    then the notes and the passages, half of the rest each when there are both."""
+    noted = [document for document in documents if document.lines]
+    found = [document for document in documents if document.passages and not document.lines]
+    bare = [replace(document, lines=(), passages=()) for document in [*noted, *found]]
+    written = [text for text in texts if text is not None]
+    around = messages_of(Material(tuple(bare), tuple(None if t is None else "" for t in texts)))
+    room = MAX_INPUT_BYTES - input_bytes(around)
+
+    for_texts = min(PREVIOUS_TEXT_BYTES, room // 2 if bare else room)
+    shown = [
+        None if text is None else _first_lines(text.text, for_texts // len(written))
+        for text in texts
+    ]
+    room -= sum(note_size(line) for text in shown if text for line in text.split("\n"))
+    if noted:
+        for_notes = min(NOTES_BYTES, room // 2 if found else room)
+        noted = _notes_within(noted, for_notes)
+    if found:
+        found = _shared(found, min(PASSAGES_BYTES, room // 2 if noted else room))
+    return Material((*noted, *found), tuple(shown))
 
 
 def _cut(document: DocumentNotes, share: int) -> DocumentNotes:

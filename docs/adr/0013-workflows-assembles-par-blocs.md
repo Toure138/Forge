@@ -2,7 +2,8 @@
 
 **Statut** : accepté par l'utilisateur le 23 décembre 2026  
 **Date** : 23 décembre 2026  
-**Specs** : [012](../../specs/012-agent-analyste/spec.md), [013](../../specs/013-quotas/spec.md), [018](../../specs/018-premiers-workflows/spec.md), 020 et 019 (à écrire)
+**Specs** : [012](../../specs/012-agent-analyste/spec.md), [013](../../specs/013-quotas/spec.md), [018](../../specs/018-premiers-workflows/spec.md), 020 et 019 (à écrire)  
+**Complété par** : [ADR-0026](0026-missions-plan-propose-controle-puis-execute.md) (2026-12-29) : une Mission reçoit un plan en graphe proposé par un modèle ; les workflows restent la suite simple décrite ici, avec le même registre de blocs
 
 ## Contexte
 

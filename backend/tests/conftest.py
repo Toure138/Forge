@@ -254,8 +254,9 @@ def create_test_worker_engine(**options: Any) -> AsyncEngine:
 # Alembic's own table (one row, the schema's revision): neither forge_app nor forge_worker may read
 # it. It has no RLS: its owner, `forge_owner`, reads it whole (`read_migration_tool_tables`).
 MIGRATION_TOOL_TABLES = frozenset({"alembic_version"})
-# The total of the platform (spec 013, ADR-0015): no login role reads it, it has no RLS either.
-OWNER_ONLY_TABLES = frozenset({"platform_spending"})
+# The total of the platform (spec 013, ADR-0015) and the proofs of erasure (spec 030): neither the
+# API nor the worker reads them.
+OWNER_ONLY_TABLES = frozenset({"platform_spending", "erased_organizations"})
 
 Context = tuple[uuid.UUID | None, str | None, uuid.UUID | None]  # user id, email, organization
 RowsByTable = dict[str, dict[str, str]]  # table -> {position of the row (ctid): its text}

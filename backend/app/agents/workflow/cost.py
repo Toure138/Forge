@@ -11,19 +11,13 @@ from collections.abc import Sequence
 from datetime import timedelta
 from typing import Final
 
-from app.agents.blocks.limits import (
-    CALL_TIME,
-    MAX_FAILURES,
-    MAX_INPUT_BYTES,
-    OUTPUT_TOKENS,
-    PAGE_CHARACTERS,
-    Limits,
-    estimated_readings,
-)
+from app.agents.blocks.limits import CALL_TIME, Limits, largest_call
+from app.agents.blocks.write import WRITING_ATTEMPTS
+from app.agents.capabilities.registry import CAPABILITIES
 from app.agents.workflow.context import request_of
 from app.agents.workflow.prompts import REQUEST_BYTES, request_bytes
 from app.core.errors import ApiError
-from app.core.llm import ModelEntry, bounded, reserved_micros
+from app.core.llm import ModelEntry
 from app.schemas.workflows import (
     MAX_WORKFLOW_COST_USD,
     ApproveStep,
@@ -33,20 +27,19 @@ from app.schemas.workflows import (
     WriteStep,
 )
 
-SUPPOSED_PAGES: Final = 20  # of each document, whose size is not known yet
-WRITING_ATTEMPTS: Final = 2  # of each « Rédiger », both paid in advance (`blocks.write`)
 CAP_MICROS: Final = int(MAX_WORKFLOW_COST_USD * 1_000_000)
 
 
 def maximum_micros(entry: ModelEntry, steps: Sequence[WorkflowStep], limits: Limits) -> int:
-    """The most a run of `steps` can cost, on a model of known price: the documents it may find,
-    each supposed `SUPPOSED_PAGES` long, and two readings at their most, if it reads; every writing
-    twice, at its most; within the cap, and the limit of the operator if it is lower."""
-    call = _largest_call(entry)
-    wanted = WRITING_ATTEMPTS * sum(isinstance(step, WriteStep) for step in steps) * call
-    if any(isinstance(step, ReadStep) for step in steps):
-        shares = [SUPPOSED_PAGES * PAGE_CHARACTERS] * documents_at_most(steps, limits)
-        wanted += estimated_readings(entry, shares) + MAX_FAILURES * call
+    """The most a run of `steps` can cost, on a model of known price: what each capability counts
+    for the documents it may find (`Declaration.cost`), every writing twice; within the cap, and
+    the limit of the operator if it is lower."""
+    documents = documents_at_most(steps, limits)
+    wanted = sum(
+        CAPABILITIES[step.block].cost(entry, documents)
+        for step in steps
+        if step.block in CAPABILITIES
+    )
     return min(wanted, CAP_MICROS, limits.cost_micros)
 
 
@@ -63,13 +56,9 @@ def writing_reserve(
     )
     here = sum(isinstance(step, WriteStep) for step in steps[start:stop])
     later = sum(isinstance(step, WriteStep) for step in steps[stop:])
-    affordable = limits.cost_micros // _largest_call(entry) - 1  # one is for the reading
+    affordable = limits.cost_micros // largest_call(entry) - 1  # one is for the reading
     writings = max(1, min(WRITING_ATTEMPTS * here + later, affordable))
     return writings, (here + later) * CALL_TIME
-
-
-def _largest_call(entry: ModelEntry) -> int:
-    return reserved_micros(bounded(entry, OUTPUT_TOKENS), MAX_INPUT_BYTES)
 
 
 def documents_at_most(steps: Sequence[WorkflowStep], limits: Limits) -> int:

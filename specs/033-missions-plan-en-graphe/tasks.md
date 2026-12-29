@@ -1,0 +1,46 @@
+# Tâches : spec 033 — Missions, un plan en graphe approuvé puis exécuté
+
+> Découpées le 2026-12-29 depuis `plan.md`. Branche `feat/033-missions-plan-en-graphe`, partie de la 032. Commit et push à chaque fin de phase.
+
+## Phase 1 — Registre et blocs communs
+
+- [x] **T001** — `capabilities/labels.py`, `capabilities/registry.py`, contrôle au démarrage. `test_capabilities.py`. **P1. AC-1.**
+- [x] **T002** — `find_documents` et `read_documents` extraits des workflows, coût par capacité ; les workflows passent par le registre, leurs tests inchangés. **P1. AC-1.**
+- [x] **T003** — `blocks/write.write_from` : notes, passages et textes ensemble, `supports`. `test_blocks_write.py`. **P1, P4. AC-9, AC-10.**
+
+## Phase 2 — L'agent
+
+- [ ] **T004** — `schemas/missions.py`, `mission/plan.py` : l'outil et le contrôle. `test_mission_plan.py`. **P2. AC-3, AC-4.**
+- [ ] **T005** — `mission/prompts.py`, dans `SECURITY`. `test_mission_prompts.py`. **P2, P4. AC-13.**
+- [ ] **T006** — `mission/cost.py` et la réserve des rédactions du `Meter`. **P3. AC-6.**
+- [ ] **T007** — `mission/graph.py` : préparer. **P2. AC-3, AC-4.**
+- [ ] **T008** — `mission/graph.py` : exécuter, étiquettes, échecs, arrêt. `test_mission_graph.py`, dans `SECURITY`. **P4. AC-7, AC-8, AC-9, AC-11, AC-13.**
+
+## Phase 3 — Données et API
+
+- [ ] **T009** — Migration 0028, `db/tables.py`, `test_isolation.py`, `test_db_roles.py`. **P5. AC-10.**
+- [ ] **T010** — `MISSIONS_ENABLED`, agent caché. **P5. AC-2.**
+- [ ] **T011** — `services/missions.py`, `person_runs.at_work`. `test_missions.py`. **P3, P5. AC-5, AC-6.**
+- [ ] **T012** — `PlanStream` commun, `mission_runs.py`, préparation dans `routes/agents.py`. `test_mission_plan.py`. **P6. AC-3, AC-4, AC-5.**
+- [ ] **T013** — `routes/missions.py` : relire, approuver, refuser, arrêter, coût de préparation. `test_mission_runs.py`. **P3, P6. AC-5 à AC-9.**
+- [ ] **T014** — Droits, Drive, confidentialité, autre organisation. `test_mission_rights.py`, dans `SECURITY`. **AC-2, AC-10, AC-12.**
+- [ ] **T015** — Journaux et effacement. `test_mission_logs.py`, dans `SECURITY`. **P6. AC-14.**
+- [ ] **T016** — Historique : exchanges, titre, liste, plan en attente. **P6. FR-25.**
+- [ ] **T017** — Banc : mode « Missions », `free_reply`. **P8. AC-15.**
+
+## Phase 4 — Interface
+
+- [ ] **T018** — Contrat dans `lib/api.ts`, `errors.ts`, `agents.ts`, journal. **P7.**
+- [ ] **T019** — `useMission`. **P7. AC-5, AC-8.**
+- [ ] **T020** — `MissionPlanCard`, `MissionTasks`, `MissionConversation`, sélecteur d'agent. **P7. AC-2, AC-5, AC-16.**
+- [ ] **T021** — Historique : Mission passée, plan en attente repris. **P7. FR-25.**
+
+## Phase 5 — Fin
+
+- [ ] **T022** — Parcours réel dans Chrome avec un modèle factice, clavier et 360 px. **AC-16.**
+- [ ] **T023** — Documentation (`architecture.md`, `docs/backend/`, `docs/frontend/`, `.env.example`), `review.md`.
+
+## Journal
+
+- **2026-12-29, phase 1.** Registre, étiquettes et blocs communs écrits. Les tests des workflows passent sans changement. `test_blocks_alone.py`, qui fige la liste des fonctions des blocs, a reçu les trois nouvelles. `write_from` a son propre fichier de tests, `test_blocks_write_from.py`.
+- **Rattrapage de la 030** : les contrôles « rien dans les journaux » lisent maintenant `erased_organizations` avec son propriétaire ; ils échouaient depuis cette table.

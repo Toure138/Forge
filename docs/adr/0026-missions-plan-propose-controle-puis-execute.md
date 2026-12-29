@@ -1,10 +1,10 @@
 # ADR-0026 — Missions : le modèle propose un graphe de tâches, le code le contrôle et l'exécute
 
-**Statut** : proposé le 29 décembre 2026  
+**Statut** : accepté le 29 décembre 2026 (consigne de l'utilisateur : tout implémenter)  
 **Date** : 29 décembre 2026  
 **Vision complète** : [Missions, la vision et sa place dans Forge](../missions-vision.md), qui reprend chaque idée d'origine et dit où elle va  
-**Specs** : 032 à 045, toutes écrites (statut `draft`) ; voir « Ordre des travaux »  
-**Amende, une fois accepté** : [ADR-0013](0013-workflows-assembles-par-blocs.md), point 3 (une suite simple d'étapes) et l'option écartée « un seul agent autonome qui décide de tout », pour les Missions seulement. Les workflows ne changent pas.
+**Specs** : 032 à 045, toutes écrites ; voir « Ordre des travaux »  
+**Amende** : [ADR-0013](0013-workflows-assembles-par-blocs.md), point 3 (une suite simple d'étapes) et l'option écartée « un seul agent autonome qui décide de tout », pour les Missions seulement. Les workflows ne changent pas.
 
 ## Contexte
 

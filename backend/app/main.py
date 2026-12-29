@@ -8,6 +8,7 @@ import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.agents.capabilities import registry as capabilities
 from app.agents.registry import AgentRegistry
 from app.api.routes import (
     agents,
@@ -134,6 +135,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ensure_selector_event_loop()
         # At startup, not at import: `app = create_app()` must import with any `.env`.
+        capabilities.check(capabilities.CAPABILITIES)  # spec 033, FR-1
         validate_platform_default_model(catalog, settings)
         install_access_log_redaction()
         hide_request_addresses()

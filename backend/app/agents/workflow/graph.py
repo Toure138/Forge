@@ -28,6 +28,7 @@ a run stopped are not failures: they always end the run without any text (FR-28,
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
+from functools import partial
 from typing import Any, Final, Literal, TypedDict, cast
 
 from langchain_core.language_models import BaseChatModel
@@ -37,9 +38,10 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 
 from app.agents.blocks.limits import AnalysisStopped, LimitReached, ModelNotPermitted
-from app.agents.blocks.read import DocumentNotes, notes_share, shares
+from app.agents.blocks.read import DocumentNotes
 from app.agents.blocks.search import ranking_vector
 from app.agents.blocks.write import AccessLost, NothingRead, WrittenText, to_keep, verify
+from app.agents.capabilities.registry import READ
 from app.agents.rag.citations import VerifiedAnswer
 from app.agents.workflow.context import (
     DocumentRead,
@@ -66,7 +68,7 @@ from app.schemas.workflows import (
     WorkflowProgress,
     WriteStep,
 )
-from app.services.document_access import DocumentAccess, PlannedReading
+from app.services.document_access import DocumentAccess
 from app.services.mail_access import MailAccess, MailSearchFailed, MailUnavailable
 
 NAME: Final = "workflow"
@@ -162,46 +164,40 @@ async def _read(
         if isinstance(held.material, FoundEmails)
         else held.material.documents
     )
-    given = shares([document.characters for document in documents], meter.characters_left)
-    too_long = any(share < d.characters for share, d in zip(given, documents, strict=True))
-    near = None
-    if too_long:
-        held = _tell(runtime, _reached(held, ["volume"]))
-        search = next(s for s in context.steps if isinstance(s, SearchStep))
-        if search.mode == "topic":
-            wanted = topic(search, context.answers)
-            near = await _twice(
-                context, lambda again: ranking_vector(cast(DocumentAccess, again), meter, wanted)
-            )
-
     request = request_of(step, context.steps, context.answers)
-    notes: list[DocumentNotes] = []
-    for document, share in zip(documents, given, strict=True):
-        found = await read_step(
-            model,
-            access,
-            meter,
-            request,
-            PlannedReading(
-                document.document_id, document.knowledge_base_id, share, document.characters
-            ),
-            near=near,
-            notes_bytes=notes_share(len(documents)),
+
+    async def near() -> list[float] | None:
+        search = next(s for s in context.steps if isinstance(s, SearchStep))
+        if search.mode != "topic":
+            return None
+        wanted = topic(search, context.answers)
+        return await _twice(
+            context, lambda again: ranking_vector(cast(DocumentAccess, again), meter, wanted)
         )
-        notes.append(found)
-        read = sum(document.reading != "unread" for document in notes)
+
+    def on_limits(limits: Sequence[AnalysisLimit]) -> None:
+        nonlocal held
+        held = _tell(runtime, _reached(held, limits))
+
+    def on_read(done: Sequence[DocumentNotes]) -> None:
+        read = sum(document.reading != "unread" for document in done)
         _announce(runtime, _reading(index, read, len(documents)))
-        if found.limits:
-            held = _tell(runtime, _reached(held, found.limits))
-            break
+
+    notes = await READ.run(
+        meter,
+        documents,
+        read_one=partial(read_step, model, access, meter, request),
+        near=near,
+        on_limits=on_limits,
+        on_read=on_read,
+    )
     if all(document.reading == "unread" for document in notes):
         if isinstance(held.material, FoundEmails):
             raise NothingRead
         ids = [document.document_id for document in documents]
         listing = await context.renew_access().list_documents(ids)
         raise NothingRead if listing.documents else AccessLost
-    left = [DocumentNotes(document.document_id) for document in documents[len(notes) :]]
-    return {"held": held, "notes": [*notes, *left]}
+    return {"held": held, "notes": notes}
 
 
 async def _write(

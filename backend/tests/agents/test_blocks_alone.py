@@ -7,6 +7,7 @@ import inspect
 import textwrap
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ import pytest
 from app.agents.blocks import read, search, write
 from app.agents.blocks.limits import AnalysisStopped, LimitReached, Meter, ModelNotPermitted
 from app.agents.blocks.read import DocumentNotes, read_document
-from app.agents.blocks.search import ranking_vector, search_passages
+from app.agents.blocks.search import find_documents, ranking_vector, search_passages
 from app.agents.blocks.write import AccessLost
 from app.agents.rag.citations import short_id
 from app.core.errors import ApiError
@@ -82,6 +83,28 @@ async def _rewrite(
     )
 
 
+async def _find(model: Any, access: DocumentAccess, meter: Meter, document: IndexedDocument) -> Any:
+    found = await find_documents(
+        access, meter, text="Préavis", recent_days=None, max_documents=3, now=datetime.now(UTC)
+    )
+    return list(found.documents)
+
+
+async def _write_from(
+    model: Any, access: DocumentAccess, meter: Meter, document: IndexedDocument
+) -> Any:
+    source = document.chunks[0]
+    text = write.WrittenText(f"Trois mois [{short_id(source)}]", (source,), (source,))
+    return await write.write_from(
+        model,
+        access,
+        meter,
+        documents=[notes_of(document, "Trois mois")],
+        texts=[text],
+        messages_of=lambda given: request(),
+    )
+
+
 async def _limit(
     model: Any, access: DocumentAccess, meter: Meter, document: IndexedDocument
 ) -> Any:
@@ -95,6 +118,8 @@ PARTS: dict[str, Part] = {
     "write": _write,
     "write from passages": _write_from_passages,
     "rewrite": _rewrite,
+    "find": _find,
+    "write from everything": _write_from,
     "limit": _limit,
 }
 # What each part answers to each refusal: an exception, or its value for « nothing ».
@@ -105,12 +130,15 @@ EXPECTED: dict[tuple[str, str], Any] = {
     ("write", "unreadable"): AccessLost,
     ("write from passages", "unreadable"): AccessLost,
     ("rewrite", "unreadable"): AccessLost,
+    ("find", "unreadable"): [],
+    ("write from everything", "unreadable"): AccessLost,
     ("search", "limit"): LimitReached,
     ("rank", "limit"): LimitReached,
     ("read", "limit"): UNREAD,
     ("write", "limit"): LimitReached,
     ("write from passages", "limit"): LimitReached,
     ("rewrite", "limit"): LimitReached,
+    ("write from everything", "limit"): LimitReached,
     ("limit", "limit"): LimitReached,
     **{(part, "model"): ModelNotPermitted for part in PARTS},
     **{(part, "another person"): AnalysisStopped for part in PARTS},
@@ -211,7 +239,9 @@ async def test_approval_refuses_by_itself(bench: Bench, refusal: str) -> None:
 
 def test_access_and_meter_cannot_be_forgotten() -> None:
     """FR-25: the access and the meter are mandatory for every part that reads or calls the model
-    (`verify` and `read_again` call none), as are the check of the model and the run, for it."""
+    (`checks` call none, `read_documents` leaves the access to its `read_one`), as are the check of
+    the model and the run, for it."""
+    checks = ("read_again", "verify", "passages_of")
     parts = {
         name: inspect.signature(function).parameters
         for module in (search, read, write)
@@ -221,16 +251,20 @@ def test_access_and_meter_cannot_be_forgotten() -> None:
     assert set(parts) == {
         "search_passages",
         "ranking_vector",
+        "find_documents",
+        "passages_of",
         "read_document",
+        "read_documents",
         "write",
         "write_from_passages",
+        "write_from",
         "rewrite",
         "read_again",
         "verify",
     }
     for name, parameters in parts.items():
-        checks = name in ("read_again", "verify")
-        for wanted in ("access",) if checks else ("access", "meter"):
+        needed = ("access",) if name in checks else ("access", "meter")
+        for wanted in ("meter",) if name == "read_documents" else needed:
             assert parameters[wanted].default is inspect.Parameter.empty, (name, wanted)
     meter = inspect.signature(Meter).parameters
     for wanted in ("entry", "limits", "still_permitted", "run"):
@@ -243,6 +277,8 @@ CALLERS = (
     "app.services.workflow_runs",
     "app.agents.analyst",
     "app.agents.workflow",
+    "app.agents.mission",
+    "app.agents.capabilities",
     "app.api",
 )
 
@@ -293,6 +329,7 @@ def test_blocks_do_not_know_the_analyses() -> None:
 # The parts that write a call. Two of them write that of the Analyst when they are not told: a
 # workflow that forgets it would read and write with the wrong rules, without any error.
 WRITERS = ("read_document", "write", "write_from_passages", "rewrite")
+# (`write_from` has no default.)
 ANALYST_MESSAGES = ("read_messages", "write_messages")
 
 
@@ -425,7 +462,7 @@ def test_only_the_meter_calls_a_model() -> None:
     """AC-21: `agents/blocks/` and the agents made of them reach a model by `Meter.call` only."""
     sources = {
         path.relative_to(APP).as_posix(): path.read_text(encoding="utf-8")
-        for package in ("blocks", "analyst", "workflow", "proposal")
+        for package in ("blocks", "analyst", "workflow", "proposal", "capabilities", "mission")
         for path in (APP / "agents" / package).rglob("*.py")
     }
     assert {f"agents/blocks/{name}.py" for name in ("limits", "search", "read", "write")} <= set(

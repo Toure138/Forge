@@ -11,6 +11,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 
 from app.agents.blocks import read as reading
+from app.agents.blocks import search as searching
 from app.agents.blocks import write as writing
 from app.agents.blocks.access import SourceAccess
 from app.agents.blocks.limits import Meter
@@ -18,7 +19,7 @@ from app.agents.blocks.read import DocumentNotes
 from app.agents.blocks.write import PASSAGES_BYTES, Draft, WrittenText, read_again
 from app.agents.rag.citations import VerifiedAnswer, verify_citations
 from app.agents.workflow import prompts
-from app.agents.workflow.context import Found, FoundDocument, StepRequest
+from app.agents.workflow.context import Found, StepRequest
 from app.services.document_access import PlannedReading
 from app.services.search import Passage
 
@@ -105,27 +106,4 @@ async def show_again(access: SourceAccess, text: WrittenText) -> VerifiedAnswer:
 
 
 async def passages_of(access: SourceAccess, found: Found) -> list[DocumentNotes]:
-    """The useful passages of each document found, the most relevant first, or the beginning of a
-    recent one, with the rights of the moment: « unread » once out of reach."""
-    useful = [chunk_id for document in found.documents for chunk_id in document.passages]
-    readable = {p.chunk_id: p for p in await access.passages(useful)} if useful else {}
-    documents = []
-    for document in found.documents:
-        passages = [readable[i] for i in document.passages if i in readable]
-        if not document.passages:
-            text = await access.read(document.document_id, max_characters=PASSAGES_BYTES)
-            passages = [] if text is None else text.passages
-        documents.append(_given(document, passages))
-    return documents
-
-
-def _given(document: FoundDocument, passages: Sequence[Passage]) -> DocumentNotes:
-    if not passages:
-        return DocumentNotes(document.document_id)
-    whole = sum(len(passage.text) for passage in passages) >= document.characters
-    return DocumentNotes(
-        document.document_id,
-        "full" if whole else "partial",
-        passages[0].document_name,
-        passages=tuple(passages),
-    )
+    return await searching.passages_of(access, found, max_characters=PASSAGES_BYTES)

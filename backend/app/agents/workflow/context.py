@@ -8,9 +8,12 @@ read again each time, with the rights of the moment.
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Final
 from uuid import UUID
 
 from app.agents.blocks.limits import Meter
+from app.agents.blocks.search import Found as Found
+from app.agents.blocks.search import FoundDocument as FoundDocument
 from app.agents.blocks.write import WrittenText
 from app.agents.rag.citations import VerifiedAnswer
 from app.agents.workflow.mail import FoundEmails
@@ -19,25 +22,7 @@ from app.schemas.workflows import AskStep, ReadStep, WorkflowLimit, WorkflowStep
 from app.services.document_access import DocumentAccess
 from app.services.mail_access import FoundEmail, MailAccess
 
-
-@dataclass(frozen=True)
-class FoundDocument:
-    """`characters`: its length. `passages`: those that are useful, the most relevant first; none
-    for a recent document, which is taken from its beginning."""
-
-    document_id: UUID
-    knowledge_base_id: UUID
-    characters: int
-    passages: tuple[UUID, ...]
-
-
-@dataclass(frozen=True)
-class Found:
-    """What « Chercher » gives, in the order the documents will be read. Empty: nothing found
-    (FR-25). `limited`: the limit of the operator, lower than what the step asks, left some out."""
-
-    documents: tuple[FoundDocument, ...]
-    limited: bool = False
+NOTHING: Final = Found(())
 
 
 @dataclass(frozen=True)
@@ -54,7 +39,7 @@ class Held:
     was found then the last text written, and what the end will tell of the whole run. Never the
     notes of « Lire »: no approval follows it (FR-5)."""
 
-    material: Found | FoundEmails | WrittenText = Found(())
+    material: Found | FoundEmails | WrittenText = NOTHING
     readings: tuple[DocumentRead, ...] = ()
     limits: tuple[WorkflowLimit, ...] = ()
     truncated: bool = False  # a text, this one or one it takes up, was cut by its maximum
