@@ -7,10 +7,11 @@ adds that field next to `code` and `message` (`duplicate_content`); an error wit
 `{code, message}`. Spec 006: `reason=` (a value of a closed list, e.g. the reason of a suspended
 Drive mount) and `retry_after_seconds=` (a whole number of seconds, never negative) are added the
 same way, only when set. Spec 013: so is `spending=` (`spending_limit_reached`). Spec 018: so is
-`workflow=` (`invalid_workflow`).
+`workflow=` (`invalid_workflow`). Spec 030: so is `deletion_due_at=` (`organization_suspended`).
 """
 
 import json
+from datetime import datetime
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -35,6 +36,7 @@ class ApiError(Exception):
         workflow: WorkflowRefusal | None = None,
         used_bytes: int | None = None,
         limit_bytes: int | None = None,
+        deletion_due_at: datetime | None = None,
     ) -> None:
         if retry_after_seconds is not None and (
             type(retry_after_seconds) is not int or retry_after_seconds < 0
@@ -51,6 +53,7 @@ class ApiError(Exception):
         self.workflow = workflow
         self.used_bytes = used_bytes
         self.limit_bytes = limit_bytes
+        self.deletion_due_at = deletion_due_at
 
 
 async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -65,6 +68,7 @@ async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
         workflow=exc.workflow,
         used_bytes=exc.used_bytes,
         limit_bytes=exc.limit_bytes,
+        deletion_due_at=exc.deletion_due_at,
     )
     content = body.model_dump(mode="json", exclude_none=True)
     return JSONResponse(status_code=exc.status_code, content=content)

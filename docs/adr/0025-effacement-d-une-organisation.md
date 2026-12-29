@@ -1,6 +1,6 @@
 # ADR-0025 — Effacer une organisation : un rôle qui ne voit que les condamnées, par lots, journal d'audit compris
 
-**Statut** : proposé le 29 décembre 2026, avec le plan de la spec 030  
+**Statut** : accepté le 29 décembre 2026, par l'accord donné d'avance par l'utilisateur  
 **Date** : 29 décembre 2026  
 **Spec** : [030](../../specs/030-suppression-d-une-organisation/spec.md)  
 **Amende** : [ADR-0003](0003-persistance-et-contexte-de-securite.md), point 3 et « Conséquences » (liste fermée des fonctions `SECURITY DEFINER` : trois de plus ; un rôle de plus). Remplace, pour ce seul cas, la règle de la spec 001 (FR-40) : « le journal d'audit n'est pas supprimable par l'application ».

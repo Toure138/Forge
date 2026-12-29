@@ -1,9 +1,10 @@
 """Organizations: API contract (`/api/organizations`, `/api/organization`)."""
 
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from app.schemas.common import Permission, Role
 from app.schemas.copilot import CopilotAccess
@@ -23,15 +24,44 @@ class OrganizationRename(OrganizationCreate):
     pass
 
 
-class OrganizationSummary(BaseModel):
-    """An organization the user is a member of, with their role in it."""
-
+class _Organization(BaseModel):
     id: UUID
     name: str
     role: Role
 
 
-class ActiveOrganization(OrganizationSummary):
+class OrganizationDeletion(BaseModel):
+    """A deletion that is asked (spec 030): nothing is usable until `due_at`, then all is erased.
+    `can_cancel`: whether this person may still take it back (FR-8)."""
+
+    due_at: datetime
+    can_cancel: bool
+
+
+class OrganizationSummary(_Organization):
+    """An organization the user is a member of, with their role in it."""
+
+    deletion: OrganizationDeletion | None = None
+
+
+class DeletionPreview(BaseModel):
+    """What a deletion asked now would erase, in numbers only (spec 030, FR-2)."""
+
+    due_at: datetime
+    members: int
+    knowledge_bases: int
+    documents: int
+
+
+class DeletionRequest(BaseModel):
+    """The exact name of the organization (FR-2): compared as it is, by the server."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, StringConstraints(max_length=100)]
+
+
+class ActiveOrganization(_Organization):
     """The active organization (`X-Organization-Id`) and what the user may do in it.
     `result_export_enabled` (spec 022, FR-14): may its results be sent to Google."""
 

@@ -150,7 +150,8 @@ async def list_copilot_organizations(_: Linked, db: RequestDbDep) -> list[Copilo
     return [
         CopilotOrganization(id=organization.id, name=organization.name)
         for organization in await organizations.list_mine(db)
-        if "copilot:use" in permissions_for(organization.role)
+        if organization.deletion_due_at is None  # spec 030
+        and "copilot:use" in permissions_for(organization.role)
     ]
 
 

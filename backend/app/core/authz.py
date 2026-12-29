@@ -30,6 +30,7 @@ or changes it, whoever it is shared with may only launch it, with their own righ
 
 from collections.abc import Callable, Set
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Any, Final, Literal, get_args
 from uuid import UUID
@@ -81,6 +82,7 @@ OrganizationPermission = Literal[
     "organization:read",
     "organization:leave",
     "organization:rename",
+    "organization:delete",  # spec 030 (FR-1): the Owner alone
     "agents:use",
     "members:read",
     "members:manage",
@@ -189,6 +191,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "conversations:manage_own",
             "attachments:add",
             "organization:rename",
+            "organization:delete",
             "agents:use",
             "members:read",
             "members:manage",
@@ -505,7 +508,10 @@ async def holds_somewhere(db: RequestDb, permission: OrganizationPermission) -> 
     from app.services import organizations
 
     memberships = await organizations.list_mine(db)
-    return any(permission in permissions_for(m.role) for m in memberships)
+    # An organization about to be deleted gives no right any more (spec 030, FR-4).
+    return any(
+        permission in permissions_for(m.role) for m in memberships if m.deletion_due_at is None
+    )
 
 
 def require_somewhere(permission: OrganizationPermission) -> Any:
@@ -551,6 +557,16 @@ def organization_not_found() -> ApiError:
     return ApiError(404, "organization_not_found", "Organization not found.")
 
 
+def organization_suspended(due_at: datetime) -> ApiError:
+    """Spec 030 (FR-4): its deletion is asked. Told to its members only, with the date."""
+    return ApiError(
+        409,
+        "organization_suspended",
+        "This organization is about to be deleted.",
+        deletion_due_at=due_at,
+    )
+
+
 def permission_denied() -> ApiError:
     return ApiError(403, "permission_denied", "Permission denied.")
 
@@ -585,7 +601,14 @@ async def _membership(db: RequestDb, organization_id: UUID, user_id: UUID) -> An
     X)."""
     m, o = tables.memberships, tables.organizations
     statement = (
-        select(o.c.name, m.c.role, o.c.result_export_enabled, o.c.mail_access, o.c.copilot_access)
+        select(
+            o.c.name,
+            m.c.role,
+            o.c.result_export_enabled,
+            o.c.mail_access,
+            o.c.copilot_access,
+            o.c.deletion_due_at,
+        )
         .join(o, o.c.id == m.c.organization_id)
         .where(m.c.organization_id == organization_id)
         .where(m.c.user_id == user_id)
@@ -597,29 +620,41 @@ async def permissions_now(
     db: RequestDb, organization_id: UUID, user_id: UUID
 ) -> frozenset[OrganizationPermission]:
     """The permissions of the user in the organization, read again after a long wait (spec 012):
-    none once they left it."""
+    none once they left it, nor once its deletion is asked (spec 030)."""
     membership = await _membership(db, organization_id, user_id)
-    return frozenset() if membership is None else permissions_for(Role(membership.role))
+    if membership is None or membership.deletion_due_at is not None:
+        return frozenset()
+    return permissions_for(Role(membership.role))
 
 
 async def _organization_context(
-    request: Request, principal: Principal, db: RequestDb, permission: OrganizationPermission
+    request: Request,
+    principal: Principal,
+    db: RequestDb,
+    permission: OrganizationPermission,
+    *,
+    while_suspended: bool = False,
 ) -> OrgContext:
-    """What `require` and `require_copilot` both check once the person is known."""
+    """What `require` and `require_copilot` both check once the person is known. An organization
+    whose deletion is asked refuses everything here, before the permission (spec 030, FR-4); once
+    its date is reached it does not exist, even if the erasure has not begun (FR-10)."""
+    clock: Clock = request.app.state.clock
     organization_id = _organization_id(request)
     await db.set_organization(organization_id)
     membership = await _membership(db, organization_id, principal.user_id)
-    if membership is None:
+    due_at = None if membership is None else membership.deletion_due_at
+    if membership is None or (due_at is not None and due_at <= clock.now()):
         security_event(
             "organization_access_denied",
             user_id=principal.user_id,
             organization_id=organization_id,
         )
         raise organization_not_found()
+    if due_at is not None and not while_suspended:
+        raise organization_suspended(due_at)
     role = Role(membership.role)
     permissions = permissions_for(role)
     if permission not in permissions:
-        clock: Clock = request.app.state.clock
         await db.record_denial(
             permission_denied(),
             action="permission.denied",
@@ -645,7 +680,7 @@ def _known(permission: OrganizationPermission) -> None:
         raise ValueError(f"{permission!r} is not an organization permission")
 
 
-def require(permission: OrganizationPermission) -> Any:
+def require(permission: OrganizationPermission, *, while_suspended: bool = False) -> Any:
     """Route dependency for an action in the active organization.
 
     Valid session (401) -> CSRF on unsafe methods (403) -> `X-Organization-Id` (400) -> membership
@@ -655,11 +690,16 @@ def require(permission: OrganizationPermission) -> Any:
     organization's audit log and 403. Returns the `OrgContext`; the database context stays on the
     organization for the rest of the request.
 
+    `while_suspended`: the route also answers in an organization whose deletion is asked (spec
+    030): leaving it and cancelling the deletion only, `tests/api/test_suspended_routes.py`.
+
     Usage: `ctx: Annotated[OrgContext, require("members:read")]`."""
     _known(permission)
 
     async def check(request: Request, principal: CurrentSessionDep, db: RequestDbDep) -> OrgContext:
-        return await _organization_context(request, principal, db, permission)
+        return await _organization_context(
+            request, principal, db, permission, while_suspended=while_suspended
+        )
 
     check.__name__ = f"require_{permission.replace(':', '_')}"
     return Depends(declare_permission(check, permission))

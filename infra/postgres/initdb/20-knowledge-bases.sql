@@ -1,9 +1,10 @@
 -- Roles and extension of spec 004 (knowledge bases, plan P16, ADR-0005), and the roles of
--- spec 013 (spending limits, ADR-0015) and spec 018 (first workflows, ADR-0016).
+-- spec 013 (spending limits, ADR-0015), spec 018 (first workflows, ADR-0016) and spec 030
+-- (deletion of an organization, ADR-0025).
 -- Run as superuser:
 --   * by the Postgres image entrypoint, once, when the data volume is empty (after 10-...);
 --   * and replayed by scripts/dev.ps1 and scripts/check.ps1 on every run, for volumes created
---     before spec 004 (or 013, or 018):
+--     before spec 004 (or 013, 018, 030):
 --       docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 \
 --         -f /docker-entrypoint-initdb.d/20-knowledge-bases.sql
 -- Hence IDEMPOTENT: every statement can run again on a database where it already ran.
@@ -66,6 +67,15 @@ SELECT 'CREATE ROLE forge_expiry NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCR
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'forge_expiry') \gexec
 ALTER ROLE forge_expiry NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 GRANT forge_expiry TO forge_owner WITH INHERIT FALSE, SET TRUE;
+
+-- Owns the three functions that erase an organization fourteen days after its deletion was asked
+-- (app_erase_organization, app_finish_erasure, app_purge_erasures, migration 0026, spec 030,
+-- ADR-0025). Cannot log in, does not bypass RLS: its policies show it the organizations being
+-- erased, and their keys only. Must exist before migration 0026 runs, in production too.
+SELECT 'CREATE ROLE forge_eraser NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE'
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'forge_eraser') \gexec
+ALTER ROLE forge_eraser NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+GRANT forge_eraser TO forge_owner WITH INHERIT FALSE, SET TRUE;
 
 GRANT CONNECT ON DATABASE forge, forge_test TO forge_worker;
 

@@ -322,6 +322,34 @@ organizations = Table(
     # The browser copilot (spec 042, FR-20, migration 0025): cut by default (Q4).
     Column("copilot_access", Text, nullable=False, server_default=text("'off'")),
     CheckConstraint(_in("copilot_access", COPILOT_ACCESS_VALUES), name="copilot_access"),
+    # Its deletion (spec 030, migration 0026): asked, then due fourteen days later. Suspended in
+    # between. `deletion_started_at` belongs to the erasure: the API cannot write it.
+    Column("deletion_requested_by", Uuid, ForeignKey("users.id"), nullable=True),
+    _ts("deletion_requested_at", nullable=True),
+    _ts("deletion_due_at", nullable=True),
+    _ts("deletion_started_at", nullable=True),
+    CheckConstraint(
+        "num_nonnulls(deletion_requested_by, deletion_requested_at, deletion_due_at) IN (0, 3) "
+        "AND (deletion_due_at IS NULL OR deletion_due_at > deletion_requested_at) "
+        "AND (deletion_started_at IS NULL OR deletion_due_at IS NOT NULL)",
+        name="deletion",
+    ),
+    Index(
+        "ix_organizations_deletion_due_at",
+        "deletion_due_at",
+        postgresql_where=text("deletion_due_at IS NOT NULL"),
+    ),
+)
+
+# The proof of an erasure (spec 030, FR-15), for 365 days: of no organization any more, and out of
+# reach of the API and of the worker.
+erased_organizations = Table(
+    "erased_organizations",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("requested_by", Uuid, nullable=False),
+    _ts("requested_at"),
+    _ts("erased_at"),
 )
 
 # The sites whose pages the organization refuses (spec 042, FR-21), beside the list of Forge.

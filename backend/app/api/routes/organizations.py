@@ -8,6 +8,9 @@ POST /organization/leave -> the user leaves it, unless last Owner (`organization
 PUT  /organization/result-export -> allow or stop the sending of results to Google (spec 022,
                                     `results:manage_export`)
 
+GET, POST, DELETE /organization/deletion -> what would be erased, ask for it, take it back (spec
+                                            030, `organization:delete`)
+
 Routes under `/organization` act in the organization named by `X-Organization-Id`, once
 `authz.require(...)` has proven the user's membership.
 """
@@ -18,25 +21,36 @@ from fastapi import APIRouter, Response
 
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.auth.dependencies import Principal
-from app.core.authz import OrgContext, require, require_authenticated
+from app.core.authz import OrgContext, permissions_for, require, require_authenticated
 from app.db.context import RequestDbDep
 from app.schemas.copilot import CopilotSetting, CopilotSites
 from app.schemas.mail import MailAccessSetting
 from app.schemas.organizations import (
     ActiveOrganization,
+    DeletionPreview,
+    DeletionRequest,
     OrganizationCreate,
+    OrganizationDeletion,
     OrganizationRename,
     OrganizationSummary,
 )
 from app.schemas.result_exports import ResultExportSetting
-from app.services import copilot_sites, memberships, organizations
+from app.services import copilot_sites, memberships, organization_deletion, organizations
 
 router = APIRouter(tags=["organizations"])
 
 
 def _summary(organization: organizations.Organization) -> OrganizationSummary:
+    due_at = organization.deletion_due_at
     return OrganizationSummary(
-        id=organization.id, name=organization.name, role=organization.role.value
+        id=organization.id,
+        name=organization.name,
+        role=organization.role.value,
+        deletion=None
+        if due_at is None
+        else OrganizationDeletion(
+            due_at=due_at, can_cancel="organization:delete" in permissions_for(organization.role)
+        ),
     )
 
 
@@ -56,9 +70,18 @@ def active_organization(ctx: OrgContext, name: str | None = None) -> ActiveOrgan
     "/organizations", name="list_my_organizations", response_model=list[OrganizationSummary]
 )
 async def list_my_organizations(
-    _: Annotated[Principal, require_authenticated("organization:list")], db: RequestDbDep
+    _: Annotated[Principal, require_authenticated("organization:list")],
+    db: RequestDbDep,
+    clock: ClockDep,
 ) -> list[OrganizationSummary]:
-    return [_summary(org) for org in await organizations.list_mine(db)]
+    """Those whose deletion is asked stay in the list, with the date; from that date on they do
+    not exist any more (spec 030, FR-6, FR-10)."""
+    now = clock.now()
+    return [
+        _summary(organization)
+        for organization in await organizations.list_mine(db)
+        if organization.deletion_due_at is None or organization.deletion_due_at > now
+    ]
 
 
 @router.post(
@@ -161,11 +184,52 @@ async def set_copilot_sites(
     "/organization/leave", name="leave_organization", status_code=204, response_class=Response
 )
 async def leave_organization(
-    _: Annotated[OrgContext, require("organization:leave")],
+    _: Annotated[OrgContext, require("organization:leave", while_suspended=True)],
     db: RequestDbDep,
     settings: SettingsDep,
     catalog: CatalogDep,
     clock: ClockDep,
 ) -> Response:
     await memberships.leave(db, settings=settings, catalog=catalog, now=clock.now())
+    return Response(status_code=204)
+
+
+@router.get(
+    "/organization/deletion", name="preview_organization_deletion", response_model=DeletionPreview
+)
+async def preview_organization_deletion(
+    _: Annotated[OrgContext, require("organization:delete")], db: RequestDbDep, clock: ClockDep
+) -> DeletionPreview:
+    """Spec 030 (FR-2): numbers only, never a name, even of a base the Owner does not read."""
+    return await organization_deletion.preview(db, now=clock.now())
+
+
+@router.post(
+    "/organization/deletion",
+    name="schedule_organization_deletion",
+    response_model=OrganizationDeletion,
+)
+async def schedule_organization_deletion(
+    body: DeletionRequest,
+    _: Annotated[OrgContext, require("organization:delete")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> OrganizationDeletion:
+    """Suspended for everyone at once; erased at the date answered (FR-1, FR-4)."""
+    due_at = await organization_deletion.schedule(db, name=body.name, now=clock.now())
+    return OrganizationDeletion(due_at=due_at, can_cancel=True)
+
+
+@router.delete(
+    "/organization/deletion",
+    name="cancel_organization_deletion",
+    status_code=204,
+    response_class=Response,
+)
+async def cancel_organization_deletion(
+    _: Annotated[OrgContext, require("organization:delete", while_suspended=True)],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> Response:
+    await organization_deletion.cancel(db, now=clock.now())
     return Response(status_code=204)

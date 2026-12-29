@@ -797,6 +797,8 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/organizations"),
         ("PATCH", "/api/organization"),
         ("POST", "/api/organization/leave"),
+        ("POST", "/api/organization/deletion"),
+        ("DELETE", "/api/organization/deletion"),
         ("PATCH", "/api/organization/members/{user_id}"),
         ("DELETE", "/api/organization/members/{user_id}"),
         ("POST", "/api/organization/invitations"),

@@ -12,6 +12,8 @@ from pydantic import BaseModel
 AuditAction = Literal[
     "organization.created",
     "organization.renamed",
+    "organization.deletion_scheduled",  # spec 030 (FR-16)
+    "organization.deletion_cancelled",
     "invitation.created",
     "invitation.accepted",
     "invitation.declined",

@@ -18,7 +18,9 @@ from app.services import audit
 
 # SECURITY DEFINER function (migration 0002): the current user's memberships, across
 # organizations, and nothing else (R1). Already sorted by organization name.
-_MY_MEMBERSHIPS = text("SELECT organization_id, organization_name, role FROM app_my_memberships()")
+_MY_MEMBERSHIPS = text(
+    "SELECT organization_id, organization_name, role, deletion_due_at FROM app_my_memberships()"
+)
 
 # Monthly limits of a new organization, in millionths of a dollar (spec 013, FR-3, Q3): 50 $ in
 # all, 10 $ per Member, 2 $ per Guest. Migration 0012 gives the same to the older ones.
@@ -36,6 +38,7 @@ class Organization:
     id: UUID
     name: str
     role: Role
+    deletion_due_at: datetime | None = None  # spec 030: suspended until then, erased after
 
 
 def initial_confidential_model_ids(default_model: ModelEntry) -> list[str]:
@@ -95,13 +98,27 @@ async def create(
 
 
 async def list_mine(db: RequestDb) -> list[Organization]:
-    """The current user's organizations and role in each (FR-16): only their memberships."""
+    """The current user's organizations and role in each (FR-16): only their memberships, those
+    whose deletion is asked included, with its date (spec 030): the caller decides."""
     if db.user_id is None:
         raise RuntimeError("listing one's organizations needs the current user (set_user)")
     rows = (await db.connection.execute(_MY_MEMBERSHIPS)).all()
     return [
-        Organization(row.organization_id, row.organization_name, Role(row.role)) for row in rows
+        Organization(
+            row.organization_id, row.organization_name, Role(row.role), row.deletion_due_at
+        )
+        for row in rows
     ]
+
+
+async def is_suspended(db: RequestDb) -> bool:
+    """Whether the deletion of the active organization is asked, read now: work that has begun
+    stops there (spec 030, FR-5)."""
+    if db.organization_id is None:
+        raise RuntimeError("an active organization is required")
+    o = tables.organizations
+    due_at = select(o.c.deletion_due_at).where(o.c.id == db.organization_id)
+    return (await db.connection.execute(due_at)).scalar_one_or_none() is not None
 
 
 async def rename(db: RequestDb, *, name: str, now: datetime) -> None:

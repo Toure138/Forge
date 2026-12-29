@@ -14,6 +14,7 @@ Permission = Literal[
     "organization:read",
     "organization:leave",
     "organization:rename",
+    "organization:delete",  # spec 030 (FR-1)
     "agents:use",
     "members:read",
     "members:manage",

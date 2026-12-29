@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -33,6 +34,8 @@ class ErrorBody(BaseModel):
     renews and whether a free model would do.
 
     Spec 018 (FR-5), on `invalid_workflow` only: `workflow`, the rule broken and the step to change.
+
+    Spec 030 (FR-4), on `organization_suspended` only: `deletion_due_at`, when it is erased.
     """
 
     code: str
@@ -44,3 +47,4 @@ class ErrorBody(BaseModel):
     workflow: WorkflowRefusal | None = None
     used_bytes: Annotated[int, Field(ge=0, strict=True)] | None = None
     limit_bytes: Annotated[int, Field(gt=0, strict=True)] | None = None
+    deletion_due_at: datetime | None = None

@@ -1,7 +1,7 @@
 ---
 id: "030"
 title: Suppression d'une organisation
-status: planned  # draft → planned → ready → in-progress → review → done
+status: in-progress  # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---

@@ -9,6 +9,7 @@ clock: `p_now` comes from the worker's injected clock, so every date here is far
 `now()` (2031).
 """
 
+import re
 import threading
 import uuid
 from dataclasses import dataclass
@@ -20,7 +21,7 @@ import pytest
 from psycopg import errors
 
 from tests.conftest import connect_test_database
-from tests.db.conftest import insert, insert_user, org_row, set_context
+from tests.db.conftest import insert, insert_user, org_row, set_context, suspend
 
 DRIVE_LEASE_SECONDS = 120  # DRIVE_SYNC_LEASE_SECONDS
 CLAIM_MOUNT = (
@@ -319,8 +320,9 @@ def test_returns_identifiers_only(
         "TABLE(job_id uuid, organization_id uuid, document_id uuid, attempts integer, "
         "lease_token uuid, kind text)"
     )
-    for other_table in ("documents", "chunks", "knowledge_bases", "organizations", "users"):
+    for other_table in ("documents", "chunks", "knowledge_bases", "users"):
         assert other_table not in source, other_table
+    assert re.findall(r"\bo\.(\w+)", source) == ["id", "deletion_due_at"]  # of organizations
     assert "now()" not in source.lower() and "current_timestamp" not in source.lower()
 
 
@@ -544,10 +546,10 @@ def test_claim_drive_mount_returns_ids_and_purpose_only(
         "drive_connections",
         "documents",
         "knowledge_bases",
-        "organizations",
         "users",
     ):
         assert other_table not in source, other_table
+    assert re.findall(r"\bo\.(\w+)", source) == ["id", "deletion_due_at"]  # of organizations
     for column in ("folder_name", "folder_id", "holder_user_id", "page_token", "ancestor_ids"):
         assert column not in source, column
     assert "now()" not in source.lower() and "current_timestamp" not in source.lower()
@@ -555,3 +557,31 @@ def test_claim_drive_mount_returns_ids_and_purpose_only(
     with pytest.raises(errors.InsufficientPrivilege, match="app_claim_drive_mount"):
         claim_mount(pg_app, T0)
     pg_app.rollback()
+
+
+def test_a_suspended_organization_gives_no_work(
+    queue: Queue, pg_worker_autocommit: psycopg.Connection, pg_app: psycopg.Connection
+) -> None:
+    """Spec 030 (FR-5, FR-9): neither its documents nor its folders are taken, and those of the
+    others are; a folder whose purge was due is still purged; a cancellation gives all back."""
+    waiting, _ = queue.add_job(queue.acme, T0 - timedelta(hours=1))
+    other, _ = queue.add_job(queue.globex, T0)
+    folder = queue.add_mount(queue.acme, sync_requested_at=T0 - MINUTE)
+    purged = queue.add_mount(queue.acme, **suspension(T0))
+    suspend(pg_app, queue.acme, queue.users[queue.acme])
+
+    worker = pg_worker_autocommit
+    taken = [claim(worker, T0), claim(worker, T0)]
+    assert [job and job.job_id for job in taken] == [other, None]
+    mounts = [claim_mount(worker, T0), claim_mount(worker, T0)]
+    assert [m and (m.mount_id, m.purpose) for m in mounts] == [(purged, "purge"), None]
+
+    set_context(pg_app, org=queue.acme)
+    pg_app.execute(
+        "UPDATE organizations SET deletion_requested_by = NULL, deletion_requested_at = NULL,"
+        " deletion_due_at = NULL"
+    )
+    pg_app.commit()
+    job, mount = claim(worker, T0), claim_mount(worker, T0)
+    assert job is not None and job.job_id == waiting
+    assert mount is not None and mount.mount_id == folder

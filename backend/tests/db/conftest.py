@@ -235,6 +235,21 @@ def insert_chunk(conn: psycopg.Connection, row: dict[str, Any]) -> None:
     conn.execute(query, [*row.values(), *terms])
 
 
+def suspend(
+    conn: psycopg.Connection, org: uuid.UUID, user: uuid.UUID, *, at: datetime = NOW
+) -> datetime:
+    """`user` asks for the deletion of `org` at `at` (spec 030); its due date. Committed."""
+    due = at + timedelta(days=14)
+    set_context(conn, org=org, user=user)
+    conn.execute(
+        "UPDATE organizations SET deletion_requested_by = %s, deletion_requested_at = %s,"
+        " deletion_due_at = %s WHERE id = %s",
+        (user, at, due, org),
+    )
+    conn.commit()
+    return due
+
+
 def insert_backfill_state(
     org: uuid.UUID, remaining: int, completed_at: datetime | None = None
 ) -> None:

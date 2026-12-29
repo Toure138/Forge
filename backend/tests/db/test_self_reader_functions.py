@@ -14,7 +14,7 @@ import psycopg
 import pytest
 
 from tests.conftest import connect_test_database
-from tests.db.conftest import NOW, TwoOrgs, insert, insert_user, org_row, set_context
+from tests.db.conftest import NOW, TwoOrgs, insert, insert_user, org_row, set_context, suspend
 
 
 @dataclass(frozen=True)
@@ -81,7 +81,7 @@ def test_my_memberships_lists_only_current_user_across_orgs(
 ) -> None:
     o = world.orgs
     set_context(pg_app, user=o.alice, email="alice@example.com")
-    alice_rows = {(o.acme, "Acme", "owner"), (o.globex, "Globex", "member")}
+    alice_rows = {(o.acme, "Acme", "owner", None), (o.globex, "Globex", "member", None)}
     assert call(pg_app, "SELECT * FROM app_my_memberships()") == alice_rows
     pg_app.rollback()
 
@@ -91,7 +91,9 @@ def test_my_memberships_lists_only_current_user_across_orgs(
     pg_app.rollback()
 
     set_context(pg_app, user=o.gina, email="gina@example.com")
-    assert call(pg_app, "SELECT * FROM app_my_memberships()") == {(o.globex, "Globex", "owner")}
+    assert call(pg_app, "SELECT * FROM app_my_memberships()") == {
+        (o.globex, "Globex", "owner", None)
+    }
     pg_app.rollback()
 
     set_context(pg_app, user=world.bob, email="bob@example.com")
@@ -153,6 +155,24 @@ def test_my_invitation_hidden_for_other_email(world: World, pg_app: psycopg.Conn
     assert call(pg_app, query, world.bob_declined_invitation) == {
         (world.orgs.acme, "bob@example.com", "member", "declined", NOW + timedelta(days=7))
     }
+
+
+def test_a_deletion_shows_its_date_and_hides_its_invitations(
+    world: World, pg_app: psycopg.Connection
+) -> None:
+    """Spec 030 (FR-6, FR-7): even an invitation still pending, created at the same moment."""
+    o = world.orgs
+    due = suspend(pg_app, o.acme, o.alice)
+    set_context(pg_app, user=o.alice, email="alice@example.com")
+    assert call(pg_app, "SELECT * FROM app_my_memberships()") == {
+        (o.acme, "Acme", "owner", due),
+        (o.globex, "Globex", "member", None),
+    }
+    pg_app.rollback()
+    set_context(pg_app, user=world.bob, email="bob@example.com")
+    pending = call(pg_app, "SELECT id FROM app_my_pending_invitations(%s)", NOW)
+    assert pending == {(world.bob_globex_invitation,)}
+    assert call(pg_app, "SELECT * FROM app_my_invitation(%s)", world.bob_acme_invitation) == set()
 
 
 def test_functions_return_nothing_without_user_context(

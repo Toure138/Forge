@@ -368,7 +368,9 @@ def test_removed_member_loses_access_keeps_other_memberships(world: World) -> No
     assert world.role_of(world.acme, world.carole) is None
     assert world.role_of(world.globex, world.carole) == "guest"
     listed = carole.get("/api/organizations").json()
-    assert listed == [{"id": str(world.globex), "name": "Globex", "role": "guest"}]
+    assert listed == [
+        {"id": str(world.globex), "name": "Globex", "role": "guest", "deletion": None}
+    ]
     event = last_event(world, world.acme)
     assert (event["actor_user_id"], event["action"], event["outcome"]) == (
         world.bob.id,

@@ -319,6 +319,30 @@ ROUTES_ADDED_BY_017 = frozenset(
 # Spec 028: the previews made by Forge, never seen by a model nor by an evaluation (FR-17).
 ROUTES_ADDED_BY_028 = frozenset({("GET", "/api/previews/{preview_id}")})
 
+# Spec 042 (the browser copilot, migration 0025) and spec 030 (deleting an organization, 0026).
+TABLES_ADDED_BY_042 = frozenset({"copilot_links", "copilot_forbidden_sites"})
+ROUTES_ADDED_BY_042: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/copilot/links"),
+        ("POST", "/api/copilot/links"),
+        ("DELETE", "/api/copilot/links/{link_id}"),
+        ("POST", "/api/copilot/claim"),
+        ("DELETE", "/api/copilot/link"),
+        ("GET", "/api/copilot/organizations"),
+        ("GET", "/api/copilot/setup"),
+        ("POST", "/api/copilot/models"),
+        ("POST", "/api/copilot/ask"),
+        ("POST", "/api/copilot/citation"),
+        ("PUT", "/api/organization/copilot"),
+        ("GET", "/api/organization/copilot/sites"),
+        ("PUT", "/api/organization/copilot/sites"),
+    }
+)
+TABLES_ADDED_BY_030 = frozenset({"erased_organizations"})
+ROUTES_ADDED_BY_030: frozenset[tuple[str, str]] = frozenset(
+    (method, "/api/organization/deletion") for method in ("GET", "POST", "DELETE")
+)
+
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
 # not a direct one and is allowed.
@@ -415,6 +439,8 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_017
         | ROUTES_ADDED_BY_028
         | ROUTES_ADDED_BY_015
+        | ROUTES_ADDED_BY_042
+        | ROUTES_ADDED_BY_030
     )
     assert routes == expected_routes, (
         "the routes differ from those of the end of spec 004, 006, 009, 012, 013, 018, 020, 021 "
@@ -438,6 +464,8 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_024
         | TABLES_ADDED_BY_028
         | TABLES_ADDED_BY_015
+        | TABLES_ADDED_BY_042
+        | TABLES_ADDED_BY_030
     )
     assert names == expected_tables, (
         "the tables differ from those of the end of spec 004 and of specs 006, 007, 009, 012, "

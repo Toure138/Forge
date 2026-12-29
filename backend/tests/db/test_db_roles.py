@@ -37,6 +37,8 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_023,
     ROUTES_ADDED_BY_024,
     ROUTES_ADDED_BY_028,
+    ROUTES_ADDED_BY_030,
+    ROUTES_ADDED_BY_042,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -55,6 +57,7 @@ FORGE_ROLES = {
     "forge_dispatcher",
     "forge_spending",
     "forge_expiry",
+    "forge_eraser",
 }
 
 
@@ -251,6 +254,8 @@ GLOBAL_TABLES = {
     "alembic_version",
     "platform_spending",
     "copilot_links",  # spec 042: looked up by its token, like a session
+    # Spec 030: the proof of an erasure, of no organization any more; RLS forced all the same.
+    "erased_organizations",
 }
 
 # Exactly the "Droits forge_app" table of the plan.
@@ -258,7 +263,7 @@ APP_PRIVILEGES = {
     "users": {"SELECT", "INSERT", "UPDATE"},
     "sessions": {"SELECT", "INSERT", "UPDATE"},
     "login_requests": {"SELECT", "INSERT", "UPDATE", "DELETE"},
-    "organizations": {"SELECT", "INSERT", "UPDATE"},
+    "organizations": {"SELECT", "INSERT"},  # UPDATE: columns below (spec 030)
     "memberships": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "invitations": {"SELECT", "INSERT", "UPDATE"},
     "conversations": {"SELECT", "INSERT", "DELETE"},
@@ -325,6 +330,47 @@ APP_PRIVILEGES = {
     "copilot_links": {"SELECT", "INSERT", "DELETE"},
     "copilot_forbidden_sites": {"SELECT", "INSERT", "DELETE"},
 }
+# Spec 030 (migration 0026): what the API changes of an organization. Not
+# `deletion_started_at`: only the erasure writes it.
+ORGANIZATION_WRITES = (
+    "name",
+    "allowed_model_ids",
+    "default_model_id",
+    "confidential_model_ids",
+    "organization_limit_micros",
+    "member_limit_micros",
+    "guest_limit_micros",
+    "result_export_enabled",
+    "mail_access",
+    "copilot_access",
+    "deletion_requested_by",
+    "deletion_requested_at",
+    "deletion_due_at",
+)
+# Spec 030 (ADR-0025): the owner of the functions that erase an organization. The keys of what
+# goes, and nothing written there.
+ERASER_KEYS = {
+    "conversations": "id",
+    "workflow_runs": "id",
+    "workflows": "id",
+    "configured_agents": "id",
+    "documents": "id",
+    "drive_access_checks": "file_id",
+    "knowledge_bases": "id",
+    "tool_servers": "id",
+    "copilot_forbidden_sites": "site",
+    "spending_reservations": "id",
+    "person_spending": "user_id",
+    "invitations": "id",
+    "memberships": "user_id",
+    "audit_events": "id",
+}
+ERASER_PRIVILEGES = {table: {"DELETE"} for table in (*ERASER_KEYS, "organizations")} | {
+    "erased_organizations": {"SELECT", "INSERT", "DELETE"}
+}
+DELETION_DATES = {
+    ("organizations", column, "SELECT") for column in ("id", "deletion_due_at")
+}  # the worker and the dispatcher: does this organization go on?
 # Spec 009 (FR-3): the only columns of an agent the API may change. Its `kind`, its id, its
 # organization and its creation date are fixed in the database.
 AGENT_WRITES = (
@@ -509,6 +555,7 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
             | RESULT_EXPORT_WRITES
             | TOOL_SERVER_WRITES
             | {
+                "organizations": ORGANIZATION_WRITES,
                 "configured_agent_drafts": DRAFT_WRITES,
                 "conversations": ("title", "title_key", "last_message_at", "unasked_until"),
                 "conversation_messages": ("discarded",),
@@ -536,7 +583,15 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
         for col in ("organization_id", "conversation_id", "size_bytes", "preview_bytes")
     }
     | {("memberships", col, "SELECT") for col in ("organization_id", "user_id")},
-    "forge_worker": {
+    "forge_eraser": {
+        (table, column, "SELECT")
+        for table, key in ERASER_KEYS.items()
+        for column in ("organization_id", key)
+    }
+    | {("organizations", column, "SELECT") for column in ("id", *ORGANIZATION_WRITES[-3:])}
+    | {("organizations", "deletion_started_at", right) for right in ("SELECT", "UPDATE")},
+    "forge_worker": DELETION_DATES
+    | {
         ("drive_connections", "status", "UPDATE"),
         ("drive_connections", "updated_at", "UPDATE"),
         # Spec 007 (migration 0008): the search terms of a passage, written by the backfill and
@@ -554,7 +609,8 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
         for column in columns
     },
     "forge_dispatcher": {("drive_mounts", column, "SELECT") for column in DISPATCHER_MOUNT_READS}
-    | {("drive_mounts", column, "UPDATE") for column in DISPATCHER_MOUNT_WRITES},
+    | {("drive_mounts", column, "UPDATE") for column in DISPATCHER_MOUNT_WRITES}
+    | DELETION_DATES,
 }
 
 
@@ -724,6 +780,7 @@ def test_app_table_privileges_are_exactly_the_plan(
         "forge_dispatcher": DISPATCHER_PRIVILEGES,
         "forge_spending": SPENDING_PRIVILEGES,
         "forge_expiry": EXPIRY_PRIVILEGES,
+        "forge_eraser": ERASER_PRIVILEGES,
     }
     for role, privileges in expected.items():
         assert table_privileges(pg_app, role) == privileges, role
@@ -828,6 +885,12 @@ SECURITY_DEFINER_WHITELIST = {
         True,
         False,
     ),
+    # Spec 030 (ADR-0025): the erasure of an organization whose date is reached. The function
+    # chooses it; the worker alone calls.
+    **{
+        name: ("forge_eraser", FROZEN_SEARCH_PATH, "v", False, False, True)
+        for name in ("app_erase_organization", "app_finish_erasure", "app_purge_erasures")
+    },
     "app_my_memberships": SELF_READER_FUNCTION,
     "app_my_pending_invitations": SELF_READER_FUNCTION,
     "app_my_invitation": SELF_READER_FUNCTION,
@@ -983,6 +1046,8 @@ def test_dispatcher_only_touches_jobs_mount_leases_and_backfill_state(
     assert policies == [
         ("drive_mounts", "*", "true", "true", 1),
         ("ingestion_jobs", "*", "true", "true", 1),
+        # Spec 030: the organizations that are about to go, by their date.
+        ("organizations", "r", "(deletion_due_at IS NOT NULL)", None, 1),
         ("search_backfill", "r", "true", None, 1),  # read only
     ]
 
@@ -1012,7 +1077,7 @@ def test_dispatcher_only_touches_jobs_mount_leases_and_backfill_state(
     for statement in (
         "SELECT id FROM documents",
         "SELECT id FROM knowledge_bases",
-        "SELECT id FROM organizations",
+        "SELECT name FROM organizations",
         "SELECT id FROM users",
         "INSERT INTO ingestion_jobs (id) VALUES (gen_random_uuid())",
         "DELETE FROM ingestion_jobs",
@@ -1081,6 +1146,8 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_017
         | ROUTES_ADDED_BY_028
         | ROUTES_ADDED_BY_015
+        | ROUTES_ADDED_BY_042
+        | ROUTES_ADDED_BY_030
     )
     api_sources = [
         path

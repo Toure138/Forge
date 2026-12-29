@@ -55,6 +55,7 @@ ORG_PERMISSIONS = {
     "attachments:add",  # spec 017: Owner, Admin and Member, never Guest
     "copilot:use",  # spec 042: Owner, Admin and Member, never Guest
     "copilot:manage",  # spec 042: Owner and Admin
+    "organization:delete",  # spec 030: the Owner alone
 }
 USER_PERMISSIONS = {
     "session:read",

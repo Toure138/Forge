@@ -75,6 +75,7 @@ OWNER_PERMISSIONS = [
     *ADMIN_PERMISSIONS,
     "admins:manage",
     "owners:manage",
+    "organization:delete",
     "organization:rename",
 ]
 
@@ -203,7 +204,12 @@ def test_create_organization_makes_creator_sole_owner(world: World) -> None:
     assert response.status_code == 201
     body = response.json()
     org = uuid.UUID(body["id"])
-    assert body == {"id": str(org), "name": "Acme", "role": "owner"}  # name stripped
+    assert body == {
+        "id": str(org),
+        "name": "Acme",
+        "role": "owner",
+        "deletion": None,
+    }  # name stripped
     assert world.roles(org) == {eve.id: "owner"}
     [event] = world.audit(org)
     assert event["actor_user_id"] == eve.id
@@ -221,10 +227,12 @@ def test_list_my_organizations_shows_only_memberships(world: World) -> None:
     response = world.client_as(world.alice).get("/api/organizations")
 
     assert response.status_code == 200
-    assert response.json() == [{"id": str(world.acme), "name": "Acme", "role": "owner"}]
+    assert response.json() == [
+        {"id": str(world.acme), "name": "Acme", "role": "owner", "deletion": None}
+    ]
     assert "Globex" not in response.text and str(world.globex) not in response.text
     gina = world.client_as(world.gina).get("/api/organizations").json()
-    assert gina == [{"id": str(world.globex), "name": "Globex", "role": "owner"}]
+    assert gina == [{"id": str(world.globex), "name": "Globex", "role": "owner", "deletion": None}]
 
 
 def test_list_my_organizations_is_empty_without_membership(world: World) -> None:
@@ -303,7 +311,9 @@ def test_owner_renames_organization(world: World) -> None:
         active = world.client_as(person, world.acme).get("/api/organization").json()
         assert active["name"] == "Acme SA"
     listed = world.client_as(world.carole).get("/api/organizations").json()
-    assert listed == [{"id": str(world.acme), "name": "Acme SA", "role": "member"}]
+    assert listed == [
+        {"id": str(world.acme), "name": "Acme SA", "role": "member", "deletion": None}
+    ]
     last = world.audit(world.acme)[-1]
     assert last["actor_user_id"] == world.alice.id
     assert (last["action"], last["outcome"]) == ("organization.renamed", "success")

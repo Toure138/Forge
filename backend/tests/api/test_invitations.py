@@ -297,7 +297,12 @@ def test_invitee_accepts_with_case_insensitive_email(world: World) -> None:
     accepted = respond(client, invitation, "accept")
 
     assert accepted.status_code == 200
-    assert accepted.json() == {"id": str(world.acme), "name": "Acme", "role": "member"}
+    assert accepted.json() == {
+        "id": str(world.acme),
+        "name": "Acme",
+        "role": "member",
+        "deletion": None,
+    }
     assert world.role_of(world.acme, invitee) == "member"
     row = world.invitation(world.acme, invitation)
     assert row is not None

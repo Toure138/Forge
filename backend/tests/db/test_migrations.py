@@ -41,6 +41,7 @@ from tests.db.conftest import (
     organization_rules,
     personal_row,
     set_context,
+    suspend,
     thread_key,
     vector_literal,
 )
@@ -107,6 +108,8 @@ EXPECTED_TABLES = {
     # Spec 042 (migration 0025).
     "copilot_links",
     "copilot_forbidden_sites",
+    # Spec 030 (migration 0026).
+    "erased_organizations",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -124,6 +127,7 @@ TABLES_ADDED_BY_0020 = {"tool_servers", "tool_server_tools", "tool_confirmations
 TABLES_ADDED_BY_0023 = {"document_previews"}
 TABLES_ADDED_BY_0024 = {"configured_agent_versions", "configured_agent_drafts"}
 TABLES_ADDED_BY_0025 = {"copilot_links", "copilot_forbidden_sites"}
+TABLES_ADDED_BY_0026 = {"erased_organizations"}
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
@@ -1632,6 +1636,7 @@ def test_0006_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
+            - TABLES_ADDED_BY_0026
         ) | {"alembic_version"}
         assert function_source(pg_owner, "app_claim_drive_mount") is None
         old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
@@ -1715,6 +1720,7 @@ def test_0007_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
+            - TABLES_ADDED_BY_0026
         ) | {"alembic_version"}
         pg_owner.rollback()
     finally:
@@ -2133,6 +2139,7 @@ def test_0010_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
+            - TABLES_ADDED_BY_0026
         ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "conversations")
         # With 0010, what the later migrations added goes too: 0020, 0021, then 0022.
@@ -2308,6 +2315,7 @@ def test_0011_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
+            - TABLES_ADDED_BY_0026
         ) | {"alembic_version"}
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
         assert pg_app.execute(
@@ -2399,6 +2407,7 @@ def test_0012_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
+            - TABLES_ADDED_BY_0026
         ) | {"alembic_version"}
         removed = {
             table: columns - set(table_columns(pg_owner, "public", table))
@@ -2839,6 +2848,7 @@ def test_0013_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
+            - TABLES_ADDED_BY_0026
         ) | {"alembic_version"}
         for name in functions:
             assert function_source(pg_owner, name) is None
@@ -3264,6 +3274,7 @@ def test_0018_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
+            - TABLES_ADDED_BY_0026
         ) | {"alembic_version"}
         pg_owner.rollback()
         set_context(pg_app, user=alice)
@@ -3415,6 +3426,7 @@ def test_0019_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
+            - TABLES_ADDED_BY_0026
         ) | {"alembic_version"}
         pg_owner.rollback()
         latest = schema()
@@ -3581,7 +3593,11 @@ def test_0023_previews_and_downgrade(migrated_db, pg_owner, pg_app, pg_worker, t
     try:
         alembic_command.downgrade(migrated_db, "0022")
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0023 - TABLES_ADDED_BY_0024 - TABLES_ADDED_BY_0025
+            EXPECTED_TABLES
+            - TABLES_ADDED_BY_0023
+            - TABLES_ADDED_BY_0024
+            - TABLES_ADDED_BY_0025
+            - TABLES_ADDED_BY_0026
         ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "documents")
         assert not {"preview_bytes", "previews_made_at"} & set(columns)
@@ -3622,7 +3638,7 @@ def test_0024_agent_versions_and_downgrade(migrated_db, pg_owner, pg_app, two_or
     try:
         alembic_command.downgrade(migrated_db, "0023")
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0024 - TABLES_ADDED_BY_0025
+            EXPECTED_TABLES - TABLES_ADDED_BY_0024 - TABLES_ADDED_BY_0025 - TABLES_ADDED_BY_0026
         ) | {"alembic_version"}
         pg_owner.rollback()
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
@@ -3730,9 +3746,9 @@ def test_0025_downgrade_and_upgrade(migrated_db, pg_owner, pg_app, two_orgs):
     pg_app.rollback()
     try:
         alembic_command.downgrade(migrated_db, "0024")
-        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0025) | {
-            "alembic_version"
-        }
+        assert public_tables(pg_owner) == (
+            EXPECTED_TABLES - TABLES_ADDED_BY_0025 - TABLES_ADDED_BY_0026
+        ) | {"alembic_version"}
         for table, column in (
             ("conversations", "from_copilot"),
             ("conversation_messages", "page_site"),
@@ -3747,3 +3763,54 @@ def test_0025_downgrade_and_upgrade(migrated_db, pg_owner, pg_app, two_orgs):
     set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
     assert pg_app.execute("SELECT copilot_access FROM organizations").fetchall() == [("off",)]
     pg_app.rollback()
+
+
+def test_0026_downgrade_and_upgrade(migrated_db, pg_owner, pg_app, two_orgs):
+    """Going back is refused while a deletion is asked: the old code would open the organization."""
+    pg_owner.rollback()
+    suspend(pg_app, two_orgs.acme, two_orgs.alice)
+    with pytest.raises(Exception, match="about to be deleted"):
+        alembic_command.downgrade(migrated_db, "0025")
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    pg_app.execute(
+        "UPDATE organizations SET deletion_requested_by = NULL, deletion_requested_at = NULL,"
+        " deletion_due_at = NULL"
+    )
+    pg_app.commit()
+    try:
+        alembic_command.downgrade(migrated_db, "0025")
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0026) | {
+            "alembic_version"
+        }
+        assert "deletion_due_at" not in table_columns(pg_owner, "public", "organizations")
+        left = pg_owner.execute(
+            "SELECT count(*) FROM pg_policy WHERE 'forge_eraser'::regrole = ANY (polroles)"
+        ).fetchone()
+        assert left == (0,)
+        pg_owner.rollback()
+        # The API writes the settings of an organization as before.
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        pg_app.execute("UPDATE organizations SET name = 'Acme'")
+        assert len(pg_app.execute("SELECT * FROM app_my_memberships()").fetchall()[0]) == 3
+    finally:
+        pg_app.rollback()
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+
+
+def test_deletion_constraints(migrated_db, pg_owner):
+    orgs = TempTable(pg_owner, "organizations")
+    later = NOW + timedelta(days=14)
+    asked = {
+        "deletion_requested_by": uuid.uuid4(),
+        "deletion_requested_at": NOW,
+        "deletion_due_at": later,
+    }
+    assert not orgs.rejects(Exception, asked)
+    assert not orgs.rejects(Exception, asked | {"deletion_started_at": later})
+    for bad in (
+        *({**asked, column: None} for column in asked),
+        asked | {"deletion_due_at": NOW},
+        {"deletion_started_at": later},
+    ):
+        assert orgs.rejects(errors.CheckViolation, bad), bad
