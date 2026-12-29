@@ -2,7 +2,12 @@
  * Agents as named in the UI (spec 009). The name of a configured agent and of its owner are written
  * by users (untrusted): render them as React text only.
  */
-import type { ConfiguredAgentDetail, ConfiguredAgentSummary, HistoryEntry } from './api'
+import type {
+  ConfiguredAgentDetail,
+  ConfiguredAgentField,
+  ConfiguredAgentSummary,
+  HistoryEntry,
+} from './api'
 
 /** Display only: what the server gets is always the name of the agent (`rag`, `analyst`). */
 const BUILTIN_LABELS: Readonly<Record<string, string>> = {
@@ -14,6 +19,22 @@ const BUILTIN_LABELS: Readonly<Record<string, string>> = {
 /** The French name of an agent of Forge; an unknown one is shown as it is. */
 export function builtinAgentLabel(name: string): string {
   return Object.hasOwn(BUILTIN_LABELS, name) ? BUILTIN_LABELS[name] : name
+}
+
+/** What a version of an agent holds (spec 015). */
+export const AGENT_FIELD_LABELS: Readonly<Record<ConfiguredAgentField, string>> = {
+  name: 'nom',
+  description: 'description',
+  instructions: 'instructions',
+  default_model_id: 'modèle par défaut',
+  knowledge_base_ids: 'bases',
+  suggested_questions: 'questions suggérées',
+}
+
+/** « 1 base n'a pas été reprise. », never which one; null when all were taken back. */
+export function leftOutMessage(count: number): string | null {
+  if (count === 0) return null
+  return count === 1 ? "1 base n'a pas été reprise." : `${count} bases n'ont pas été reprises.`
 }
 
 /** Who may use an agent, or launch a workflow, besides its owner. */

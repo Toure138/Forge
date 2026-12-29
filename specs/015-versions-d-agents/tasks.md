@@ -7,7 +7,7 @@
 ## Phase 1 — Données
 
 - [x] **T001** `backend` — Migration 0024, `tables.py`, descente, fonction d'expiration. Tests : (S) `db/test_agent_versions.py`, `db/test_migrations.py`, `db/test_isolation.py`, `db/test_db_roles.py`. **FR-1, FR-13, FR-27. AC-1, AC-8, AC-18.**
-- [ ] **T002** `backend` + `frontend` — Le contrat : schémas, `lib/api.ts`, codes d'erreur, actions d'audit et leurs libellés. Tests : `test_configured_agent_schemas.py`, `lib/errors.test.ts`. **FR-4, FR-17. AC-2, AC-12.**
+- [x] **T002** `backend` + `frontend` — Le contrat : schémas, `lib/api.ts`, codes d'erreur, actions d'audit et leurs libellés. Tests : `test_configured_agent_schemas.py`, `lib/errors.test.ts`. **FR-4, FR-17. AC-2, AC-12.**
 
 ## Phase 2 — Brouillon et versions
 
@@ -27,15 +27,15 @@
 
 ## Phase 4 — Interface du propriétaire
 
-- [ ] **T013** `frontend` — Brouillon : enregistrer, publier, abandonner, brouillon changé ailleurs, signalement dans la liste. **FR-5 à FR-8. AC-1, AC-3, AC-5, AC-6.**
-- [ ] **T014** `frontend` — Questions suggérées dans le formulaire et l'aperçu. **FR-17. AC-12.**
-- [ ] **T015** `frontend` — Versions : liste, lecture seule, supprimer, revenir. **FR-15, FR-16. AC-10, AC-11.**
-- [ ] **T016** `frontend` — Essai. **FR-11 à FR-13. AC-7.**
-- [ ] **T017** `frontend` — Dupliquer. **FR-22. AC-14, AC-15.**
+- [x] **T013** `frontend` — Brouillon : enregistrer, publier, abandonner, brouillon changé ailleurs, signalement dans la liste. **FR-5 à FR-8. AC-1, AC-3, AC-5, AC-6.**
+- [x] **T014** `frontend` — Questions suggérées dans le formulaire et l'aperçu. **FR-17. AC-12.**
+- [x] **T015** `frontend` — Versions : liste, lecture seule, supprimer, revenir. **FR-15, FR-16. AC-10, AC-11.**
+- [x] **T016** `frontend` — Essai. **FR-11 à FR-13. AC-7.**
+- [x] **T017** `frontend` — Dupliquer. **FR-22. AC-14, AC-15.**
 
 ## Phase 5 — Pour tous
 
-- [ ] **T018** `frontend` — Questions suggérées au début d'une conversation ; un clic remplit le champ. **FR-18 à FR-20. AC-12, AC-13.**
+- [x] **T018** `frontend` — Questions suggérées au début d'une conversation ; un clic remplit le champ. **FR-18 à FR-20. AC-12, AC-13.**
 
 ## Phase 6 — Clôture
 

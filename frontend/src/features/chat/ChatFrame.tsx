@@ -8,10 +8,19 @@ const NO_SHARED_AGENT = "Aucun agent ne vous est partagé pour l'instant."
  * large screen (`--source` of its width) is left to them: `Sources` lays them there, over this frame.
  * Without any, the conversation has the whole width.
  */
-export function ChatFrame({ title, children }: { title: ReactNode; children: ReactNode }) {
+export function ChatFrame({
+  title,
+  actionRoom = 'pr-34 split:pr-36',
+  children,
+}: {
+  title: ReactNode
+  /** Kept free for the button of the conversation, at the right. */
+  actionRoom?: string
+  children: ReactNode
+}) {
   return (
     <div className="relative isolate flex h-full flex-col [--source:0%] split:has-data-source:[--source:51%]">
-      <PageHeader className="mr-(--source) pr-34 split:pr-36">
+      <PageHeader className={`mr-(--source) ${actionRoom}`}>
         <div className="min-w-0 text-xl leading-tight font-bold">{title}</div>
       </PageHeader>
       {children}

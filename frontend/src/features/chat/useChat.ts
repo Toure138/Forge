@@ -13,13 +13,20 @@ import {
   type StreamOptions,
   streamAgent,
   streamConfiguredAgent,
+  streamTrial,
 } from '../../lib/api'
 import { type Refusal, isSpendingRefusal, refusalOf } from './refusal'
 import { type Step, endSteps, withRagStep, withTool } from './steps'
 import { isForbidden } from './useAgents'
 
-/** Who a conversation is with: an agent of Forge, or an agent configured by someone (spec 009). */
-export type AgentTarget = { kind: 'builtin'; name: string } | { kind: 'configured'; id: string }
+/**
+ * Who a conversation is with: an agent of Forge, an agent configured by someone (spec 009), or the
+ * draft of mine, for a trial (spec 015).
+ */
+export type AgentTarget =
+  | { kind: 'builtin'; name: string }
+  | { kind: 'configured'; id: string }
+  | { kind: 'trial'; id: string }
 
 /** The agent that answers from knowledge bases (spec 004): its own events and its own screen. */
 export const RAG_AGENT = 'rag'
@@ -86,7 +93,7 @@ type AssistantMessage = Extract<ChatMessage, { kind: 'assistant' }>
 /** Whether `target` answers from knowledge bases, with the events of the RAG agent. */
 function answersFromBases(target: AgentTarget): boolean {
   // The only kind of a configured agent is `rag` (spec 009, Q1).
-  return target.kind === 'configured' || target.name === RAG_AGENT
+  return target.kind !== 'builtin' || target.name === RAG_AGENT
 }
 
 function stream(
@@ -96,9 +103,14 @@ function stream(
   options: StreamOptions,
   signal: AbortSignal,
 ): AsyncGenerator<StreamEvent> {
-  return target.kind === 'configured'
-    ? streamConfiguredAgent(orgId, target.id, text, options, signal)
-    : streamAgent(orgId, target.name, text, options, signal)
+  switch (target.kind) {
+    case 'builtin':
+      return streamAgent(orgId, target.name, text, options, signal)
+    case 'configured':
+      return streamConfiguredAgent(orgId, target.id, text, options, signal)
+    case 'trial':
+      return streamTrial(orgId, target.id, text, options, signal)
+  }
 }
 
 /** What a new conversation starts with (sent with its first message only). */

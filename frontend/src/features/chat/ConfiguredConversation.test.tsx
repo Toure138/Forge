@@ -170,6 +170,32 @@ describe('discussion avec un agent configuré', () => {
     expect(screen.getByText('Vous seul pouvez lire cette conversation.')).toBeInTheDocument()
   })
 
+  it('questions suggérées : du texte, copié dans le champ, jamais envoyé seul (spec 015, AC-13)', async () => {
+    const spy = backend([agent({ suggested_questions: [HOSTILE_NAME, 'Quel préavis ?'] })], {
+      [STREAM]: answered(),
+    })
+    await openAgent()
+    const field = screen.getByLabelText('Message')
+    await userEvent.click(await screen.findByRole('button', { name: HOSTILE_NAME }))
+    expect(field).toHaveValue(HOSTILE_NAME)
+    expect(field).toHaveFocus()
+    expect(document.querySelector('script, img')).toBeNull()
+
+    // Another one takes its place, but never that of what the person typed.
+    await userEvent.click(screen.getByRole('button', { name: 'Quel préavis ?' }))
+    expect(field).toHaveValue('Quel préavis ?')
+    await userEvent.type(field, ' Merci.')
+    await userEvent.click(screen.getByRole('button', { name: 'Quel préavis ?' }))
+    expect(field).toHaveValue('Quel préavis ? Merci. Quel préavis ?')
+    expect(callsTo(spy, STREAM)).toHaveLength(0)
+
+    await userEvent.clear(field)
+    await send('Autre sujet')
+    await screen.findByText(/Trois mois/)
+    expect(callsTo(spy, STREAM)[0].body).toEqual({ message: 'Autre sujet', model_id: OPUS_MODEL.id })
+    expect(screen.queryByRole('list', { name: 'Questions suggérées' })).not.toBeInTheDocument()
+  })
+
   it('accès partiel : deux nombres, avant et après la réponse, jamais un nom de base', async () => {
     // AC-7: were the server to leak the name of the base, the screen would not show it.
     const leaky = { ...agent(), knowledge_bases: [{ id: 'kb-rh', name: 'Base RH' }] }

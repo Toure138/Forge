@@ -17,6 +17,8 @@ interface Props {
   /** Null: a new agent. */
   agentId: string | null
   ownerName: string
+  /** Mine in the organization: what a trial may do. */
+  permissions: readonly string[]
   /** An agent was created, changed or shared: the lists are to be read again. */
   onChanged: () => void
   /** Back to the lists, with what was just done if it is worth telling. */
@@ -24,7 +26,14 @@ interface Props {
 }
 
 /** The form of a new agent, or of one of mine once its configuration is read (its owner only). */
-export function AgentEditor({ orgId, agentId, ownerName, onChanged, onClose }: Props) {
+export function AgentEditor({
+  orgId,
+  agentId,
+  ownerName,
+  permissions,
+  onChanged,
+  onClose,
+}: Props) {
   const [loaded, setLoaded] = useState<Loaded>(
     agentId === null ? { status: 'ready', agent: null } : { status: 'loading' },
   )
@@ -47,6 +56,7 @@ export function AgentEditor({ orgId, agentId, ownerName, onChanged, onClose }: P
         orgId={orgId}
         agent={loaded.agent}
         ownerName={ownerName}
+        permissions={permissions}
         onChanged={onChanged}
         onClose={onClose}
       />

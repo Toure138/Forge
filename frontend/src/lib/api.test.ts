@@ -157,6 +157,17 @@ import {
   uploadDocument,
   toAnalysisEvent,
   toWorkflowEvent,
+  deleteConfiguredAgentVersion,
+  deleteTrial,
+  discardConfiguredAgentDraft,
+  duplicateConfiguredAgent,
+  getConfiguredAgentVersion,
+  listConfiguredAgentVersions,
+  listTrialModels,
+  publishConfiguredAgent,
+  restoreConfiguredAgentVersion,
+  saveConfiguredAgentDraft,
+  streamTrial,
 } from './api'
 
 it('asks for the models of a conversation started by a file (spec 017)', async () => {
@@ -1435,6 +1446,8 @@ describe('api client: configured agents (spec 009)', () => {
     is_owner: true,
     readable_knowledge_bases: 1,
     total_knowledge_bases: 2,
+    suggested_questions: ['Quel préavis ?'],
+    has_draft: true,
   }
   const SHARE: ConfiguredAgentShare = { user_id: USER, name: 'Eve', email: 'eve@acme.test' }
   const CONFIGURATION: ConfiguredAgentDetail = {
@@ -1448,8 +1461,21 @@ describe('api client: configured agents (spec 009)', () => {
       { id: KB, name: 'Contrats' },
       { id: KB2, name: null },
     ],
+    suggested_questions: [],
+    version: 3,
+    draft: null,
     shared_with_organization: false,
     shares: [SHARE],
+  }
+  const STATE = { version: 3, revision: null }
+  const SAVED = {
+    ...STATE,
+    name: 'Juridique',
+    description: '',
+    instructions: 'Sois bref.',
+    default_model_id: null,
+    knowledge_base_ids: [KB],
+    suggested_questions: ['Quel préavis ?'],
   }
   const MANAGED: ConfiguredAgentAdminItem = {
     id: AGENT,
@@ -1468,7 +1494,7 @@ describe('api client: configured agents (spec 009)', () => {
 
   it('one function per route: method, path, body, X-Organization-Id and CSRF', async () => {
     const created = { kind: 'rag' as const, name: 'Juridique', knowledge_base_ids: [KB] }
-    const changes = { default_model_id: null, shared_with_organization: true }
+    const changes = { shared_with_organization: true }
     const cases: RouteCase[] = [
       {
         key: 'GET /api/configured-agents',
@@ -1501,6 +1527,69 @@ describe('api client: configured agents (spec 009)', () => {
         answer: json(CONFIGURATION),
         result: CONFIGURATION,
         body: changes,
+      },
+      {
+        key: `PUT ${base}/draft`,
+        call: () => saveConfiguredAgentDraft(ORG, AGENT, SAVED),
+        answer: json(CONFIGURATION),
+        result: CONFIGURATION,
+        body: SAVED,
+      },
+      {
+        key: `DELETE ${base}/draft`,
+        call: () => discardConfiguredAgentDraft(ORG, AGENT),
+        answer: noContent(),
+        result: undefined,
+      },
+      {
+        key: `DELETE ${base}/draft/trial`,
+        call: () => deleteTrial(ORG, AGENT),
+        answer: noContent(),
+        result: undefined,
+      },
+      {
+        key: `GET ${base}/draft/models`,
+        call: () => listTrialModels(ORG, AGENT),
+        answer: json(USABLE),
+        result: USABLE,
+      },
+      {
+        key: `POST ${base}/publish`,
+        call: () => publishConfiguredAgent(ORG, AGENT, STATE),
+        answer: json(CONFIGURATION),
+        result: CONFIGURATION,
+        body: STATE,
+      },
+      {
+        key: `POST ${base}/duplicate`,
+        call: () => duplicateConfiguredAgent(ORG, AGENT),
+        answer: json({ agent: CONFIGURATION, left_out: 1, default_model_dropped: true }, 201),
+        result: { agent: CONFIGURATION, left_out: 1, default_model_dropped: true },
+      },
+      {
+        key: `GET ${base}/versions`,
+        call: () => listConfiguredAgentVersions(ORG, AGENT),
+        answer: json([]),
+        result: [],
+      },
+      {
+        key: `GET ${base}/versions/2`,
+        call: () => getConfiguredAgentVersion(ORG, AGENT, 2),
+        answer: json({ number: 2 }),
+        result: { number: 2 },
+      },
+      {
+        key: `DELETE ${base}/versions/2`,
+        call: () => deleteConfiguredAgentVersion(ORG, AGENT, 2),
+        answer: noContent(),
+        result: undefined,
+      },
+      {
+        key: `POST ${base}/versions/2/restore`,
+        call: () => restoreConfiguredAgentVersion(ORG, AGENT, 2, STATE),
+        answer: json({ agent: CONFIGURATION, left_out: 1 }),
+        result: { agent: CONFIGURATION, left_out: 1 },
+        body: STATE,
       },
       {
         key: `DELETE ${base}`,
@@ -1551,6 +1640,14 @@ describe('api client: configured agents (spec 009)', () => {
       expect([...call.query.keys()], c.key).toEqual([])
     }
     expect(spy).toHaveBeenCalledTimes(cases.length)
+  })
+
+  it('streamTrial: a message to the draft (spec 015)', async () => {
+    const stream = `POST ${base}/draft/stream`
+    const spy = mockFetch({ [stream]: sse(metadata() + DONE) })
+    const events = await collect(streamTrial(ORG, AGENT, 'Préavis ?', { modelId: GEMINI.id }))
+    expect(events.at(-1)).toEqual({ type: 'done' })
+    expect(callsTo(spy, stream)[0].body).toEqual({ message: 'Préavis ?', model_id: GEMINI.id })
   })
 
   it('streamConfiguredAgent: typed events, and never a knowledge base in the body', async () => {

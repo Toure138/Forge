@@ -4,6 +4,7 @@ import {
   type CatalogModel,
   type UsableModels,
   listConfiguredAgentModels,
+  listTrialModels,
   listUsableModels,
   listWorkflowModels,
 } from '../../lib/api'
@@ -74,6 +75,8 @@ function listModels(
       return listUsableModels(orgId, target, bases, toolServerId, confidentialFile)
     case 'configured':
       return listConfiguredAgentModels(orgId, target, confidentialFile)
+    case 'trial':
+      return listTrialModels(orgId, target)
     case 'workflow':
       return listWorkflowModels(orgId, target)
   }
@@ -165,7 +168,7 @@ export function useUsableModels(
   return {
     state,
     selected: resolve(state, choice, kind),
-    mustChoose: kind === 'configured' && state.status === 'ready' && !hasDefault(state),
+    mustChoose: (kind === 'configured' || kind === 'trial') && state.status === 'ready' && !hasDefault(state),
     select: setChoice,
     reload,
   }

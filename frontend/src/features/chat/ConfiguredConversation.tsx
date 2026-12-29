@@ -86,6 +86,7 @@ function OpenConversation({ orgId, agent, canDownload, canAttach, onReload }: Pr
       }
       // Then each answer says it, with the numbers of the server at that instant.
       scope={!started && access.readable < access.total && agentPartialAccessMessage(access)}
+      suggestions={agent.suggested_questions}
       footnote="Vous seul pouvez lire cette conversation."
       describeError={(code) =>
         code === NO_READABLE_BASE

@@ -4,8 +4,8 @@ import { BUTTON, DANGER_BUTTON } from './styles'
 interface Props {
   /** The question; a name in it is plain text. */
   title: string
-  /** What the action does, said before it is confirmed. */
-  children: ReactNode
+  /** What the action does, when the question does not say it. */
+  children?: ReactNode
   confirmLabel: string
   cancelLabel: string
   busy?: boolean
@@ -46,7 +46,7 @@ export function ConfirmBox({
     <div
       role="alertdialog"
       aria-label={title}
-      aria-describedby={textId}
+      aria-describedby={children === undefined ? undefined : textId}
       onKeyDown={(e) => {
         if (e.key !== 'Escape') return
         e.stopPropagation()
@@ -55,10 +55,12 @@ export function ConfirmBox({
       className="rounded-lg border border-warn bg-page p-4"
     >
       <p className="font-semibold wrap-anywhere">{unbroken(title)}</p>
-      <p id={textId} className="mt-1 mb-3.5 text-sm text-pretty text-muted">
-        {children}
-      </p>
-      <div className="flex flex-wrap gap-2">
+      {children !== undefined && (
+        <p id={textId} className="mt-1 text-sm text-pretty text-muted">
+          {children}
+        </p>
+      )}
+      <div className="mt-3.5 flex flex-wrap gap-2">
         <button type="button" disabled={busy} onClick={onConfirm} className={DANGER_BUTTON}>
           {confirmLabel}
         </button>

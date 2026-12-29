@@ -13,6 +13,7 @@ import { modelRefLabel } from '../../lib/models'
 import { BUTTON, DARK_BUTTON, ROUND_BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
 import { AgentMentions } from './AgentMentions'
+import { SuggestedQuestions } from './SuggestedQuestions'
 import { type AgentChoice, ChatDraftContext } from './chatDraft'
 import { matching, mentionAt, mentionId, withoutMention } from './mention'
 
@@ -29,6 +30,8 @@ export interface ComposerProps {
   needsChoice?: boolean
   /** The line of the model, until the conversation has its own. */
   modelChoice?: ReactNode
+  /** Questions of the owner of the agent (spec 015), until the first message: untrusted text. */
+  suggestions?: readonly string[]
   /** « Répondre avec un tableau » (spec 027, FR-14): for the agents that take it. */
   offersTable?: boolean
   /**
@@ -60,6 +63,7 @@ export function Composer({
   chosen = [],
   needsChoice = false,
   modelChoice,
+  suggestions = [],
   offersTable = false,
   onSend,
   isBusy,
@@ -161,6 +165,15 @@ export function Composer({
     // This field goes before its next effect.
     draft.memory.keepText(rest)
     draft.choose(agent.key, 'field')
+  }
+
+  /** Copied, never sent (spec 015, FR-19); what was typed besides stays. */
+  const chooseQuestion = (question: string) => {
+    const typed = input.trim()
+    const replaces = typed === '' || suggestions.includes(typed)
+    const text = replaces ? question : `${typed} ${question}`
+    onWrite(text, text.length)
+    field.current?.focus()
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -289,6 +302,9 @@ export function Composer({
         )}
       </div>
       {!started && modelChoice && <div className="mt-2 pl-1">{modelChoice}</div>}
+      {suggestions.length > 0 && (
+        <SuggestedQuestions questions={suggestions} onChoose={chooseQuestion} />
+      )}
     </form>
   )
 }

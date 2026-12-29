@@ -487,6 +487,13 @@ const AGENT_CODES = [
   'person_not_eligible',
   'agent_already_shared',
   'share_not_found',
+  // Spec 015.
+  'draft_changed',
+  'draft_not_found',
+  'nothing_to_publish',
+  'version_not_found',
+  'version_published',
+  'no_knowledge_base_left',
 ]
 
 describe('agents configurés (spec 009)', () => {

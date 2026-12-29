@@ -76,6 +76,14 @@ describe('actions agent.*', () => {
       ['Champs modifiés : modèle par défaut, description, instructions, bases, nom'],
     ],
     ['agent.updated', { fields: 'name,secret text' }, ['Champs modifiés : nom']],
+    [
+      'agent.published',
+      { version: 4, fields: 'instructions,suggested_questions' },
+      ['Version : 4', 'Champs modifiés : instructions, questions suggérées'],
+    ],
+    ['agent.duplicated', { copy_id: ALICE }, [`Copie : ${ALICE}`]],
+    ['agent.run', { agent_kind: 'rag', agent_version: 3 }, ["Type d'agent : agent sur documents", 'Version : 3']],
+    ['agent.run', { agent_version: 'trial' }, ['Version : essai du brouillon']],
     ['agent.shared', { scope: 'organization' }, ["Portée : toute l'organisation"]],
     [
       'agent.unshared',
@@ -130,6 +138,8 @@ describe('actions agent.*', () => {
   it.each([
     'agent.created',
     'agent.updated',
+    'agent.published',
+    'agent.duplicated',
     'agent.shared',
     'agent.unshared',
     'agent.owner_changed',

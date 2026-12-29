@@ -95,6 +95,7 @@ export function AgentsPanel({ organization, currentUser, onChat }: Props) {
       orgId={organization.id}
       agentId={view.kind === 'edit' ? view.agentId : null}
       ownerName={currentUser.name}
+      permissions={organization.permissions}
       onChanged={reload}
       onClose={(message) => {
         setNotice(message ?? null)
@@ -362,6 +363,7 @@ function MyAgents({
             <AgentRow
               key={item.id}
               name={item.name}
+              tag={item.agent.has_draft ? 'Brouillon' : undefined}
               detail={item.agent.description}
               side={accessLabel(item.agent)}
               warn={item.agent.readable_knowledge_bases === 0 ? 'side' : undefined}

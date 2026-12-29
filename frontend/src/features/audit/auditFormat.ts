@@ -45,6 +45,8 @@
  * `.admin_access`, `.ownerless {user_id}` · `.deleted {by_administrator}` · `agent.run` of a
  * configured agent adds `agent_kind` · `permission.denied {permission}`, an `AgentAction`. For
  * every `agent.*` action, any other detail is dropped (`AGENT_KEYS`): no text of an agent can show.
+ * Spec 015 (FR-28, FR-29): `agent.published {version, fields}` takes the place of `.updated` ·
+ * `.duplicated {copy_id}` · `agent.run` adds `agent_version`, a number or `trial`.
  *
  * Spec 012 (FR-24, AC-20), target: `analyst`. `agent.run` adds `{stage, cost_micros}` and, for the
  * stage `analysis`, `limits` (names joined by commas; an unknown one is dropped) ·
@@ -95,6 +97,7 @@ import type {
   Permission,
   WorkflowAction,
 } from '../../lib/api'
+import { AGENT_FIELD_LABELS } from '../../lib/agents'
 import { ANALYSIS_LIMIT_LABELS } from '../../lib/errors'
 import { formatBytes } from '../../lib/format'
 import {
@@ -154,6 +157,8 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   // Spec 009 (FR-22).
   'agent.created': 'Agent créé',
   'agent.updated': 'Agent modifié',
+  'agent.published': 'Agent publié',
+  'agent.duplicated': 'Agent dupliqué',
   'agent.shared': 'Agent partagé',
   'agent.unshared': "Partage d'un agent retiré",
   'agent.owner_changed': "Propriétaire d'un agent modifié",
@@ -561,6 +566,10 @@ const CONSUMPTION: Readonly<Record<string, string>> = {
 /** The only details shown for an agent action; anything else is dropped (spec 009, AC-23). */
 const AGENT_KEYS: ReadonlySet<string> = new Set([
   'agent_kind',
+  // Spec 015: a publication, a copy, and the version that answered.
+  'version',
+  'copy_id',
+  'agent_version',
   'fields',
   'scope',
   'from_user_id',
@@ -676,11 +685,7 @@ const SCOPE_LABELS: Readonly<Record<string, string>> = {
 
 /** The fields that a change of an agent or of a workflow may name, never with their value. */
 const FIELD_LABELS: Readonly<Record<string, string>> = {
-  name: 'nom',
-  description: 'description',
-  instructions: 'instructions',
-  knowledge_base_ids: 'bases',
-  default_model_id: 'modèle par défaut',
+  ...AGENT_FIELD_LABELS,
   steps: 'étapes',
 }
 
@@ -852,6 +857,12 @@ export function detailLines(event: AuditEntry): string[] {
   // An agent (spec 009, FR-22): its type, the fields changed, its owner before the change.
   const agentKind = take('agent_kind')
   if (agentKind !== undefined) lines.push(`Type d'agent : ${lookup(AGENT_KIND_LABELS, agentKind)}`)
+  const version = take('version') ?? take('agent_version')
+  if (version !== undefined) {
+    lines.push(`Version : ${version === 'trial' ? 'essai du brouillon' : text(version)}`)
+  }
+  const copyId = take('copy_id')
+  if (copyId !== undefined) lines.push(`Copie : ${text(copyId)}`)
   const fields = take('fields')
   if (fields !== undefined) {
     lines.push(`Champs modifiés : ${knownNames(fields, FIELD_LABELS) || 'aucun'}`)

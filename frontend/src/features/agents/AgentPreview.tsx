@@ -6,6 +6,7 @@ import {
   agentOwnerLine,
 } from '../../lib/agents'
 import { agentPartialAccessMessage } from '../../lib/errors'
+import { SuggestedQuestions } from '../chat/SuggestedQuestions'
 import { SidePane } from './SidePane'
 import { FIELD } from './styles'
 
@@ -20,6 +21,7 @@ type Situation = (typeof SITUATIONS)[number][0]
 interface Props {
   name: string
   description: string
+  questions: readonly string[]
   ownerName: string
   /** How many bases are plugged. */
   bases: number
@@ -35,7 +37,7 @@ interface Props {
  * plain text; the instructions are never shown to anyone else, so not here either.
  */
 export function AgentPreview(props: Props) {
-  const { name, description, ownerName, modelName } = props
+  const { name, description, questions, ownerName, modelName } = props
   const [situation, setSituation] = useState<Situation>('full')
   const owned = { is_owner: false, owner_name: ownerName }
   const total = Math.max(props.bases, 1)
@@ -90,9 +92,12 @@ export function AgentPreview(props: Props) {
           </p>
         </div>
         {!none && (
-          <div className="mx-5.5 mb-5.5 rounded-lg border border-edge bg-field px-3.5 py-3">
-            <p className="text-muted">Votre message…</p>
-            {modelName !== null && <p className="mt-6 text-sm">Modèle : {modelName}</p>}
+          <div className="mx-5.5 mb-5.5">
+            <div className="rounded-lg border border-edge bg-field px-3.5 py-3">
+              <p className="text-muted">Votre message…</p>
+              {modelName !== null && <p className="mt-6 text-sm">Modèle : {modelName}</p>}
+            </div>
+            {questions.length > 0 && <SuggestedQuestions questions={questions} />}
           </div>
         )}
       </div>

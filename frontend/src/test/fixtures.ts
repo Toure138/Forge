@@ -3,6 +3,7 @@ import type {
   ActiveOrganization,
   CatalogModel,
   ConfiguredAgentDetail,
+  ConfiguredAgentDraft,
   ConfiguredAgentSummary,
   DriveConnection,
   DriveFile,
@@ -197,6 +198,8 @@ export const AGENT_JURIDIQUE: ConfiguredAgentSummary = {
   is_owner: false,
   readable_knowledge_bases: 1,
   total_knowledge_bases: 2,
+  suggested_questions: [],
+  has_draft: false,
 }
 
 /** The same agent for Alice, its owner: she lost her access to one of its bases (AC-20). */
@@ -212,8 +215,20 @@ export const JURIDIQUE_DETAIL: ConfiguredAgentDetail = {
     { id: KB_CONTRATS.id, name: KB_CONTRATS.name },
     { id: LOST_BASE_ID, name: null },
   ],
+  suggested_questions: [],
+  version: 3,
+  draft: null,
   shared_with_organization: false,
   shares: [{ user_id: DAVE.user_id, name: DAVE.name, email: DAVE.email }],
+}
+
+/** The same agent, with a draft that differs from its version 3 by `changes` (spec 015). */
+export function withDraft(changes: Partial<ConfiguredAgentDraft> = {}): ConfiguredAgentDetail {
+  const { name, description, instructions, default_model_id, knowledge_bases, suggested_questions } =
+    JURIDIQUE_DETAIL
+  const content = { name, description, instructions, default_model_id, knowledge_bases, suggested_questions }
+  const saved = { revision: 'c0ffee00-0000-4000-8000-000000000001', updated_at: '2026-12-29T09:00:00Z' }
+  return { ...JURIDIQUE_DETAIL, draft: { ...content, ...saved, ...changes } }
 }
 
 // --- Workflows (spec 018) ------------------------------------------------------------------------

@@ -146,6 +146,13 @@ const MESSAGES: Readonly<Record<string, string>> = {
     "Cette personne ne peut pas être choisie pour cet agent. Vérifiez qu'elle fait partie de votre organisation et que son rôle le permet.",
   agent_already_shared: 'Cette personne a déjà accès à cet agent.',
   share_not_found: "Cet agent n'est déjà plus partagé avec cette personne.",
+  // Drafts and versions (spec 015).
+  draft_changed: 'Ce brouillon a été modifié ailleurs. Rechargez-le avant de continuer.',
+  draft_not_found: "Ce brouillon n'existe plus.",
+  nothing_to_publish: 'Aucun changement à publier.',
+  version_not_found: "Cette version n'existe plus.",
+  version_published: 'La version publiée ne peut pas être supprimée.',
+  no_knowledge_base_left: 'Vous ne pouvez plus lire aucune de ses bases.',
   // The Analyst (spec 012). A document no longer readable and one that failed are not told apart.
   agent_requires_approval:
     "L'Analyste propose d'abord un plan, que vous approuvez avant la lecture des documents.",

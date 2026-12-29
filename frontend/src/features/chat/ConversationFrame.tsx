@@ -13,6 +13,8 @@ export interface FrameProps extends ComposerProps {
   lead?: string
   /** What the conversation covers, at its top. */
   scope?: ReactNode
+  /** « Nouveau », or the words of a trial: those shown, and the whole name of the button. */
+  newButton?: { text: string; name: string }
   /** Under the message field. */
   footnote?: string
   onNew: () => void
@@ -36,6 +38,8 @@ interface Props extends FrameProps {
   children: ReactNode
 }
 
+const NEW = { text: 'Nouveau', name: 'Nouveau' }
+
 /**
  * The place of a conversation, « Nouveau » and the message field, whatever the agent. Empty, the
  * field is in the middle of the screen; then at the bottom, without leaving its place in the tree:
@@ -46,6 +50,8 @@ export function ConversationFrame({
   lead,
   scope,
   footnote,
+  newButton = NEW,
+  suggestions,
   onNew,
   attachments,
   onDropFiles,
@@ -91,6 +97,7 @@ export function ConversationFrame({
     >
       <button
         type="button"
+        aria-label={newButton.name}
         onClick={() => {
           setConversation((n) => n + 1)
           onNew()
@@ -98,7 +105,7 @@ export function ConversationFrame({
         className="absolute top-4 right-[calc(var(--source)+1rem)] inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full bg-control px-4 text-[0.9375rem] font-medium hover:bg-control-hover split:right-[calc(var(--source)+1.75rem)]"
       >
         <Icon name="add" />
-        Nouveau
+        {newButton.text}
       </button>
       {/* The room of the scroll bar is kept: its arrival would move every line of the answer. */}
       <div
@@ -149,7 +156,11 @@ export function ConversationFrame({
           <div className="min-w-0 flex-1">
             <div className="mx-auto w-full max-w-180 px-4 pb-5 split:px-7">
               {attachments}
-              <Composer {...composer} conversation={conversation} />
+              <Composer
+                {...composer}
+                suggestions={isEmpty ? suggestions : undefined}
+                conversation={conversation}
+              />
               {footnote !== undefined && (
                 <p className="mt-2 text-[0.8125rem] text-muted">{footnote}</p>
               )}

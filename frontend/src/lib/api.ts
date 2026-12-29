@@ -168,7 +168,10 @@ export type AuditAction =
   | 'drive_document.deleted'
   // Spec 009 (FR-22): a configured agent by its id, never by its name.
   | 'agent.created'
+  // Before spec 015; a change is now a publication.
   | 'agent.updated'
+  | 'agent.published'
+  | 'agent.duplicated'
   | 'agent.shared'
   | 'agent.unshared'
   | 'agent.owner_changed'
@@ -840,17 +843,29 @@ export interface ConfiguredAgentCreate {
   /** Null or absent: the organization's default. */
   default_model_id?: string | null
   knowledge_base_ids: string[]
+  /** 4 at most (spec 015): one line of 1 to 150 characters each, all different. */
+  suggested_questions?: string[]
 }
-/** Body of `PATCH /api/configured-agents/{id}`: an absent field is unchanged; the kind is fixed. */
+/** Body of `PATCH /api/configured-agents/{id}`: what acts at once. The rest goes by the draft. */
 export interface ConfiguredAgentUpdate {
-  name?: string
-  description?: string
-  instructions?: string
-  /** `null` takes the default model away. */
-  default_model_id?: string | null
-  /** The whole list. */
-  knowledge_base_ids?: string[]
-  shared_with_organization?: boolean
+  shared_with_organization: boolean
+}
+/**
+ * What the screen shows when it acts (spec 015, FR-6): the published version and the draft, null
+ * without one. Another state since: 409 `draft_changed`, and nothing changed.
+ */
+export interface ConfiguredAgentState {
+  version: number
+  revision: string | null
+}
+/** Body of `PUT /api/configured-agents/{id}/draft`: the whole draft, within the same limits. */
+export interface ConfiguredAgentDraftSave extends ConfiguredAgentState {
+  name: string
+  description: string
+  instructions: string
+  default_model_id: string | null
+  knowledge_base_ids: string[]
+  suggested_questions: string[]
 }
 /** An agent I may use. */
 export interface ConfiguredAgentSummary {
@@ -865,6 +880,10 @@ export interface ConfiguredAgentSummary {
   /** FR-11: I can read `readable` of the `total` bases; which ones is never told. */
   readable_knowledge_bases: number
   total_knowledge_bases: number
+  /** Written by its owner: plain text only, never sent without the person. */
+  suggested_questions: string[]
+  /** Always false for an agent that is not mine. */
+  has_draft: boolean
 }
 export interface ConfiguredAgentKnowledgeBase {
   id: string
@@ -876,17 +895,62 @@ export interface ConfiguredAgentShare {
   name: string
   email: string
 }
-/** The whole configuration, for the agent's owner only. */
-export interface ConfiguredAgentDetail {
-  id: string
-  kind: ConfiguredAgentKind
+/** What a version holds, for the agent's owner only (spec 015). */
+export interface ConfiguredAgentContent {
   name: string
   description: string
   instructions: string
   default_model_id: string | null
   knowledge_bases: ConfiguredAgentKnowledgeBase[]
+  suggested_questions: string[]
+}
+export interface ConfiguredAgentDraft extends ConfiguredAgentContent {
+  /** Another one at each save. */
+  revision: string
+  updated_at: string
+}
+/** The whole configuration, for the agent's owner only: what is published, and the draft. */
+export interface ConfiguredAgentDetail extends ConfiguredAgentContent {
+  id: string
+  kind: ConfiguredAgentKind
+  version: number
+  draft: ConfiguredAgentDraft | null
   shared_with_organization: boolean
   shares: ConfiguredAgentShare[]
+}
+export type ConfiguredAgentField =
+  | 'name'
+  | 'description'
+  | 'instructions'
+  | 'default_model_id'
+  | 'knowledge_base_ids'
+  | 'suggested_questions'
+/** One of the 20 versions kept (spec 015, FR-15). */
+export interface ConfiguredAgentVersionItem {
+  number: number
+  published_at: string
+  /** Since the version before it. */
+  changed_fields: ConfiguredAgentField[]
+  is_published: boolean
+}
+export interface ConfiguredAgentVersion
+  extends ConfiguredAgentVersionItem,
+    Omit<ConfiguredAgentContent, 'knowledge_bases'> {
+  /** `name` null: `deleted`, or no longer readable by me. */
+  knowledge_bases: (ConfiguredAgentKnowledgeBase & { deleted: boolean })[]
+}
+/** The draft made from an old version: `left_out` bases were not taken back. */
+export interface ConfiguredAgentRestored {
+  agent: ConfiguredAgentDetail
+  left_out: number
+}
+export interface ConfiguredAgentDuplicate {
+  /** The copy: private, mine. */
+  agent: ConfiguredAgentDetail
+  /** The bases that I cannot read. */
+  left_out: number
+  /** No longer allowed. */
+  default_model_dropped: boolean
 }
 /** Administration view (FR-16): metadata only, no description, instructions nor base. */
 export interface ConfiguredAgentAdminItem {
@@ -2869,7 +2933,7 @@ export function getConfiguredAgent(orgId: string, agentId: string): Promise<Conf
   return requestJson(`/configured-agents/${id(agentId)}`, { orgId })
 }
 
-/** Changes the given fields only (its owner); same refusals as the creation. */
+/** Shares it with the organization, or no longer (its owner): at once. */
 export function updateConfiguredAgent(
   orgId: string,
   agentId: string,
@@ -2880,6 +2944,104 @@ export function updateConfiguredAgent(
     orgId,
     body: changes,
   })
+}
+
+/**
+ * Saves the draft of the agent (its owner, like all of the following; spec 015); same refusals as
+ * the creation, except the model, checked by the publication. Its trial is deleted.
+ */
+export function saveConfiguredAgentDraft(
+  orgId: string,
+  agentId: string,
+  draft: ConfiguredAgentDraftSave,
+): Promise<ConfiguredAgentDetail> {
+  return requestJson(`/configured-agents/${id(agentId)}/draft`, {
+    method: 'PUT',
+    orgId,
+    body: draft,
+  })
+}
+
+/** 404 `draft_not_found`. */
+export function discardConfiguredAgentDraft(orgId: string, agentId: string): Promise<void> {
+  return requestVoid(`/configured-agents/${id(agentId)}/draft`, { method: 'DELETE', orgId })
+}
+
+/**
+ * The draft becomes the version of everyone; same refusals as the creation, and 409
+ * `nothing_to_publish`.
+ */
+export function publishConfiguredAgent(
+  orgId: string,
+  agentId: string,
+  state: ConfiguredAgentState,
+): Promise<ConfiguredAgentDetail> {
+  return requestJson(`/configured-agents/${id(agentId)}/publish`, {
+    method: 'POST',
+    orgId,
+    body: state,
+  })
+}
+
+/** 409 `no_knowledge_base_left`: I can read none of its bases. */
+export function duplicateConfiguredAgent(
+  orgId: string,
+  agentId: string,
+): Promise<ConfiguredAgentDuplicate> {
+  return requestJson(`/configured-agents/${id(agentId)}/duplicate`, { method: 'POST', orgId })
+}
+
+/** The last one first. */
+export function listConfiguredAgentVersions(
+  orgId: string,
+  agentId: string,
+): Promise<ConfiguredAgentVersionItem[]> {
+  return requestJson(`/configured-agents/${id(agentId)}/versions`, { orgId })
+}
+
+/** 404 `version_not_found`. */
+export function getConfiguredAgentVersion(
+  orgId: string,
+  agentId: string,
+  number: number,
+): Promise<ConfiguredAgentVersion> {
+  return requestJson(`/configured-agents/${id(agentId)}/versions/${number}`, { orgId })
+}
+
+/** For good; 409 `version_published`. */
+export function deleteConfiguredAgentVersion(
+  orgId: string,
+  agentId: string,
+  number: number,
+): Promise<void> {
+  return requestVoid(`/configured-agents/${id(agentId)}/versions/${number}`, {
+    method: 'DELETE',
+    orgId,
+  })
+}
+
+/** Copies it into the draft, that it replaces; 409 `no_knowledge_base_left`. */
+export function restoreConfiguredAgentVersion(
+  orgId: string,
+  agentId: string,
+  number: number,
+  state: ConfiguredAgentState,
+): Promise<ConfiguredAgentRestored> {
+  return requestJson(`/configured-agents/${id(agentId)}/versions/${number}/restore`, {
+    method: 'POST',
+    orgId,
+    body: state,
+  })
+}
+
+/** The models usable for a trial of the draft; as `listConfiguredAgentModels`. */
+export function listTrialModels(orgId: string, agentId: string): Promise<UsableModels> {
+  return requestJson(`/configured-agents/${id(agentId)}/draft/models`, { orgId })
+}
+
+/** « Recommencer l'essai »: its only trial is deleted for good, if there is one. */
+export function deleteTrial(orgId: string, agentId: string): Promise<void> {
+  return requestVoid(`/configured-agents/${id(agentId)}/draft/trial`, { method: 'DELETE', orgId })
 }
 
 /** Deletes the agent (its owner, or `configured_agents:administer`). */
@@ -2959,6 +3121,19 @@ export function streamConfiguredAgent(
   const options = { threadId, modelId, stoppedAnswerIds, asTable }
   const body: ConfiguredRunRequest = runRequest(message, options)
   return streamRun(`/configured-agents/${id(agentId)}/stream`, orgId, body, signal)
+}
+
+/** A message to the draft of my agent, in its only trial (spec 015); as `streamConfiguredAgent`. */
+export function streamTrial(
+  orgId: string,
+  agentId: string,
+  message: string,
+  { threadId, modelId, stoppedAnswerIds, asTable }: ConfiguredStreamOptions = {},
+  signal?: AbortSignal,
+): AsyncGenerator<StreamEvent> {
+  const options = { threadId, modelId, stoppedAnswerIds, asTable }
+  const body: ConfiguredRunRequest = runRequest(message, options)
+  return streamRun(`/configured-agents/${id(agentId)}/draft/stream`, orgId, body, signal)
 }
 
 // --- Workflows (spec 018, in the active organization: `workflows:use`) -----------------------

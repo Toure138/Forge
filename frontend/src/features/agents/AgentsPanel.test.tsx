@@ -38,6 +38,7 @@ import {
   RECEIVED_WORKFLOW,
   USABLE_DEFAULT_ONLY,
   WORKFLOW,
+  withDraft,
 } from '../../test/fixtures'
 import {
   APPROVE_RUN,
@@ -57,7 +58,7 @@ import { AgentsPanel } from './AgentsPanel'
 const LIST = 'GET /api/configured-agents'
 const CREATE = 'POST /api/configured-agents'
 const DETAIL = `GET /api/configured-agents/${AGENT_JURIDIQUE.id}`
-const UPDATE = `PATCH /api/configured-agents/${AGENT_JURIDIQUE.id}`
+const SAVE = `PUT /api/configured-agents/${AGENT_JURIDIQUE.id}/draft`
 const DELETE = `DELETE /api/configured-agents/${AGENT_JURIDIQUE.id}`
 const MODELS = 'GET /api/agents/rag/models'
 const WORKFLOWS = 'GET /api/workflows'
@@ -153,6 +154,13 @@ describe('catalogue', () => {
     expect(within(sheet()).queryByRole('button', { name: 'Discuter' })).not.toBeInTheDocument()
   })
 
+  it('signale mon brouillon non publié (spec 015, FR-5)', async () => {
+    show({ [LIST]: json([{ ...MINE, has_draft: true }, SUPPORT]) })
+    expect(await screen.findByRole('button', { name: /^Juridique Brouillon/ })).toBeInTheDocument()
+    await userEvent.click(button('Partagés avec moi'))
+    expect(button(/^Support produit/)).not.toHaveTextContent('Brouillon')
+  })
+
   it('cherche dans le nom et la description, sans tenir compte des accents ni de la casse', async () => {
     show({ [LIST]: json([MINE, { ...SUPPORT, is_owner: true }, { ...PAIE, is_owner: true }]) })
     await screen.findByRole('button', { name: /^Juridique/ })
@@ -223,6 +231,7 @@ describe('création', () => {
         instructions: 'Sois bref.',
         default_model_id: null,
         knowledge_base_ids: [KB_CONTRATS.id],
+        suggested_questions: [],
       },
     ])
     // Then the sharing of the agent, still private.
@@ -309,8 +318,8 @@ describe('création', () => {
 describe('modification', () => {
   it('pendant l’enregistrement, les champs sont bloqués : rien de saisi n’est perdu', async () => {
     let answer: (response: Response) => void = () => {}
-    const saved = { ...JURIDIQUE_DETAIL, name: 'Juridique A' }
-    show({ [UPDATE]: () => new Promise<Response>((resolve) => (answer = resolve)) })
+    const saved = withDraft({ name: 'Juridique A' })
+    show({ [SAVE]: () => new Promise<Response>((resolve) => (answer = resolve)) })
     const name = await openForm()
     await userEvent.type(name, ' A')
 
@@ -322,16 +331,13 @@ describe('modification', () => {
     expect(screen.getByRole('textbox', { name: /^Instructions/ })).toBeDisabled()
 
     answer(jsonResponse(saved))
-    expect(await screen.findByText(/^Enregistré/)).toBeInTheDocument()
+    expect(await screen.findByText('Brouillon enregistré.')).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: /^Instructions/ })).toBeEnabled()
   })
 
   it('une base non accessible reste débranchable, sans nom (AC-20)', async () => {
     const { fetch } = show({
-      [UPDATE]: json({
-        ...JURIDIQUE_DETAIL,
-        knowledge_bases: [{ id: KB_CONTRATS.id, name: 'Contrats' }],
-      }),
+      [SAVE]: json(withDraft({ knowledge_bases: [{ id: KB_CONTRATS.id, name: 'Contrats' }] })),
     })
     await openForm()
     await userEvent.click(button('Bases et modèle'))
@@ -347,11 +353,8 @@ describe('modification', () => {
     await userEvent.click(lost)
     await userEvent.click(button('Enregistrer'))
 
-    expect(
-      await screen.findByText('Enregistré. Valable dès le prochain message.'),
-    ).toBeInTheDocument()
-    // Only what changed.
-    expect(callsTo(fetch, UPDATE).map((c) => c.body)).toEqual([
+    expect(await screen.findByText('Brouillon enregistré.')).toBeInTheDocument()
+    expect(callsTo(fetch, SAVE).map((c) => c.body)).toMatchObject([
       { knowledge_base_ids: [KB_CONTRATS.id] },
     ])
     expect(screen.queryByRole('checkbox', { name: /Base non accessible/ })).not.toBeInTheDocument()
@@ -364,7 +367,7 @@ describe('modification', () => {
         confidential_scope: true,
         not_permitted_for_confidential: [GEMINI_MODEL],
       }),
-      [UPDATE]: json({ ...JURIDIQUE_DETAIL, default_model_id: OPUS_MODEL.id }),
+      [SAVE]: json(withDraft({ default_model_id: OPUS_MODEL.id })),
     })
     await openForm()
     await userEvent.click(button('Bases et modèle'))
@@ -374,8 +377,8 @@ describe('modification', () => {
     await userEvent.click(screen.getByRole('radio', { name: /^Claude Opus 5.5/ }))
     await userEvent.click(button('Enregistrer'))
 
-    await screen.findByText('Enregistré. Valable dès le prochain message.')
-    expect(callsTo(fetch, UPDATE)[0].body).toEqual({ default_model_id: OPUS_MODEL.id })
+    await screen.findByText('Brouillon enregistré.')
+    expect(callsTo(fetch, SAVE)[0].body).toMatchObject({ default_model_id: OPUS_MODEL.id })
   })
 
   it('un modèle par défaut devenu inutilisable reste affiché jusqu’à un autre choix', async () => {

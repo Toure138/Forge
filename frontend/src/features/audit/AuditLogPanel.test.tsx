@@ -297,6 +297,8 @@ const NEW_ACTION_LABELS = [
   // Spec 009 (FR-22).
   ['agent.created', 'Agent créé'],
   ['agent.updated', 'Agent modifié'],
+  ['agent.published', 'Agent publié'],
+  ['agent.duplicated', 'Agent dupliqué'],
   ['agent.shared', 'Agent partagé'],
   ['agent.unshared', "Partage d'un agent retiré"],
   ['agent.owner_changed', "Propriétaire d'un agent modifié"],
