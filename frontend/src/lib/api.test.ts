@@ -18,6 +18,10 @@ import { RUN, RUN_RESULT, waitingRun } from '../test/workflowRun'
 import sealedCase from './workflowFinal.case.json'
 import {
   ApiError,
+  uploadAttachment,
+  listAttachments,
+  deleteAttachment,
+  downloadAttachment,
   listToolServers,
   decideToolConfirmation,
   listToolServerChoices,
@@ -153,6 +157,26 @@ import {
   toAnalysisEvent,
   toWorkflowEvent,
 } from './api'
+
+it('uploads, lists, deletes and downloads conversation attachments', async () => {
+  const path = '/api/conversations/thread/attachments'
+  const item = { id: 'file', name: 'Report.pdf', media_type: 'pdf', size_bytes: 3,
+    level: 'standard', status: 'pending', error_reason: null, page_count: null, created_at: '2026-12-29' }
+  const added = { conversation: { id: 'thread', model: { id: 'test', display_name: 'Test', provider: 'anthropic' } }, attachment: item }
+  const spy = mockFetch({
+    [`POST ${path}`]: json(added, 201),
+    [`GET ${path}`]: json({ attachments: [item], volume: { used_bytes: 3, limit_bytes: 100 } }),
+    [`DELETE ${path}/file`]: noContent(),
+    [`GET ${path}/file/original`]: () => new Response('PDF'),
+  })
+  expect(await uploadAttachment('org', { kind: 'conversation', conversationId: 'thread' },
+    new File(['PDF'], 'Report.pdf'), 'standard')).toEqual(added)
+  expect(callsTo(spy, `POST ${path}`)[0].headers.get('X-Attachment-Level')).toBe('standard')
+  expect((await listAttachments('org', 'thread')).attachments).toEqual([item])
+  expect((await downloadAttachment('org', 'thread', 'file')).size).toBe(3)
+  await deleteAttachment('org', 'thread', 'file')
+  expect(callsTo(spy, `DELETE ${path}/file`)).toHaveLength(1)
+})
 
 const ORG = '11111111-1111-4111-8111-111111111111'
 const OPUS: ModelRef = {

@@ -16,6 +16,11 @@ from app.schemas.search import CitedSource
 
 StreamErrorCode = Literal["model_unavailable", "agent_error", "conversation_deleted"]
 
+
+class AttachmentsNotReady(BaseModel):
+    code: Literal["attachments_not_ready"] = "attachments_not_ready"
+    count: int = Field(gt=0)
+
 RagOutcome = Literal["answered", "not_found", "no_source", "no_documents"]
 
 MAX_STOPPED_ANSWERS: Final = 50

@@ -258,6 +258,7 @@ const PERMISSION_LABELS: Readonly<
   'results:manage_export': "permettre ou couper l'envoi vers Google",
   'mail:connect': 'autoriser la lecture de ses courriels',
   'conversations:manage_own': 'gérer ses conversations',
+  'attachments:add': 'joindre des fichiers',
   'tool_servers:manage': 'gérer les serveurs MCP',
   'mail:manage': 'gérer la lecture des courriels dans l’organisation',
   'kb:read': 'lire le contenu de la base',

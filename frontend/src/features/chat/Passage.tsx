@@ -65,14 +65,14 @@ export function Passage({ orgId, opened, titleRef, canDownload, onBack, onClose 
             </div>
           )}
         </div>
-        {original !== null && original.drive_path === null && (
+        {original !== null && original.knowledge_base_id !== null && original.drive_path === null && (
           <button
             type="button"
             aria-label="Télécharger l'original"
             title="Télécharger l'original"
             disabled={state.status === 'downloading'}
             onClick={() =>
-              void download(original.knowledge_base_id, original.document_id, original.document_name)
+              void (original.knowledge_base_id !== null && download(original.knowledge_base_id, original.document_id, original.document_name))
             }
             className={`${ROUND_BUTTON} disabled:cursor-default disabled:opacity-50`}
           >
@@ -90,7 +90,7 @@ export function Passage({ orgId, opened, titleRef, canDownload, onBack, onClose 
           </button>
         )}
       </div>
-      {original !== null && original.drive_path !== null && (
+        {original !== null && original.knowledge_base_id !== null && original.drive_path !== null && (
         <div className="shrink-0 border-b border-line px-4 py-3 text-[0.9375rem] split:px-6">
           <OpenInDrive
             orgId={orgId}

@@ -73,6 +73,11 @@ afterEach(() => {
 })
 
 describe('RAG stream events', () => {
+  it('accepts a positive count of attachments not ready', async () => {
+    expect(await ragEvents(ev('notice', { code: 'attachments_not_ready', count: 2 }) +
+      ev('notice', { code: 'attachments_not_ready', count: 0 }) + ev('done', {})))
+      .toEqual([{ type: 'notice', code: 'attachments_not_ready', count: 2 }, { type: 'done' }])
+  })
   it('spec 009: the notice of a role without Drive is read', async () => {
     const reason = 'drive_not_permitted'
     expect(await ragEvents(ev('notice', { code: 'drive_excluded', reason }))).toEqual([

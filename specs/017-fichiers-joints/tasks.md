@@ -29,7 +29,7 @@
   - **Tests** — `test_permission_matrix.py`, `test_authz.py` (`attachments:add` : Propriétaire, Admin, Membre ; pas Invité) ; `tests/test_config.py::test_attachment_limits` (valeurs par défaut ; une limite au-dessus de celle de la 004 refusée sans la valeur).
   - **Fichiers** — `app/core/authz.py`, `schemas/common.py`, `app/core/config.py`, `.env.example` (lignes commentées).
   - **FR-2, FR-7. AC-1, AC-4.**
-- [ ] **T004** `backend` — Le contrat, des deux côtés.
+- [x] **T004** `backend` — Le contrat, des deux côtés.
   - **Tests** — `tests/test_attachment_schemas.py` (`Attachment`, `AttachmentList`, `AttachmentAdded` ; niveau fermé ; `CitedSource` : `attachment` vrai ⇔ base vide, et alors sans nom de base ; code `notice` `attachments_not_ready` ; codes d'erreur nouveaux) ; `lib/api.test.ts` « fichiers joints : déposer, lister, supprimer, original » ; `lib/sse.test.ts` « fichiers pas prêts » ; `lib/errors.test.ts`.
   - **Fichiers** — `schemas/attachments.py`, `schemas/search.py`, `schemas/agents.py`, `schemas/errors.py`, `lib/api.ts`, `lib/sse.ts`, `lib/errors.ts`.
   - **FR-12, FR-13, FR-17. AC-8, AC-9.**
@@ -152,5 +152,7 @@
 | AC-10 | T011, T015 | | |
 
 ## Journal
+
+- T004 : test rouge vu avant implementation. Contrats des fichiers joints, volume, citation sans base, refus et notification SSE ; appels frontend de depot, liste, suppression et telechargement. 44 tests de schemas, 32 tests d'integration sur forge_test et 193 tests frontend verts ; Ruff, mypy, lint et typecheck verts. Routes serveur et integration UI dans les taches suivantes.
 
 - T003 : tests rouges vus pour la permission et les valeurs manquantes ; `attachments:add` accorde aux roles Propriétaire, Admin et Membre, refuse a Invite et expose dans l'organisation active. Cinq limites ajoutees, positives et bornees par celles des documents de base ; exemples d'environnement commentes. Tests de droits et de configuration cibles verts sur forge_test ; Ruff et mypy des modules applicatifs verts.

@@ -50,6 +50,7 @@ export type Permission =
   | 'mail:manage'
   | 'tool_servers:manage'
   | 'conversations:manage_own'
+  | 'attachments:add'
 /**
  * Spec 009: what a person may do with one configured agent (`AgentAction`, `app/core/authz.py`).
  * Derived by the server, never granted by a role: only met in a refusal of the audit log.
@@ -593,7 +594,8 @@ export interface CitedSource {
   document_id: string
   /** Untrusted (FR-19): plain text only. */
   document_name: string
-  knowledge_base_id: string
+  knowledge_base_id: string | null
+  attachment?: boolean
   /** Untrusted: plain text only. Null for a Guest, and when it is unknown (spec 026, FR-5). */
   knowledge_base_name: string | null
   address: PassageAddress
@@ -1024,6 +1026,7 @@ export type StreamEvent =
   | { type: 'step'; step: RagStep | SkippedStep }
   /** RAG agent only (FR-47): `readable` of the `total` bases of the conversation are searched. */
   | { type: 'notice'; code: 'partial_access'; readable: number; total: number }
+  | { type: 'notice'; code: 'attachments_not_ready'; count: number }
   /** RAG agent only (spec 006, FR-43): the Drive documents are left out, and why; at most once. */
   | { type: 'notice'; code: 'drive_excluded'; reason: DriveNotice }
   /** `assistant` only (spec 013): stopped between two calls; the text already sent stays. */
@@ -1555,6 +1558,7 @@ export class ApiError extends Error {
   readonly retryAfterSeconds: number | null
   readonly spending: SpendingRefusal | null
   readonly workflow: WorkflowRefusal | null
+  readonly attachmentVolume: AttachmentVolume | null
 
   constructor(
     status: number,
@@ -1566,6 +1570,7 @@ export class ApiError extends Error {
       retryAfterSeconds?: number | null
       spending?: SpendingRefusal | null
       workflow?: WorkflowRefusal | null
+      attachmentVolume?: AttachmentVolume | null
     } = {},
   ) {
     super(message)
@@ -1577,6 +1582,7 @@ export class ApiError extends Error {
     this.retryAfterSeconds = details.retryAfterSeconds ?? null
     this.spending = details.spending ?? null
     this.workflow = details.workflow ?? null
+    this.attachmentVolume = details.attachmentVolume ?? null
   }
 }
 
@@ -1692,6 +1698,8 @@ async function toApiError(res: Response): Promise<ApiError> {
       retryAfterSeconds: isCount(retryAfter) ? retryAfter : null,
       spending: body.code === 'spending_limit_reached' ? toSpendingRefusal(body.spending) : null,
       workflow: body.code === 'invalid_workflow' ? toWorkflowRefusal(body.workflow) : null,
+      attachmentVolume: body.code === 'attachment_quota_full' && isCount(body.used_bytes) && isCount(body.limit_bytes, 1)
+        ? { used_bytes: body.used_bytes, limit_bytes: body.limit_bytes } : null,
     })
   }
   if (res.status === 422) return new ApiError(422, 'validation_error', 'Validation error.')
@@ -1977,13 +1985,15 @@ function toCitedSource(value: unknown): CitedSource | null {
   if (!isObject(value)) return null
   const { n, chunk_id, document_id, document_name, knowledge_base_id } = value
   const knowledge_base_name = value.knowledge_base_name ?? null
+  const attachment = value.attachment ?? false
   const address = toPassageAddress(value.address)
   if (
     !isCount(n, 1) ||
     typeof chunk_id !== 'string' ||
     typeof document_id !== 'string' ||
     typeof document_name !== 'string' ||
-    typeof knowledge_base_id !== 'string' ||
+    typeof attachment !== 'boolean' ||
+    (attachment ? knowledge_base_id !== null || knowledge_base_name !== null : typeof knowledge_base_id !== 'string') ||
     (knowledge_base_name !== null && typeof knowledge_base_name !== 'string') ||
     address === null
   ) {
@@ -1996,7 +2006,8 @@ function toCitedSource(value: unknown): CitedSource | null {
     chunk_id,
     document_id,
     document_name,
-    knowledge_base_id,
+    knowledge_base_id: knowledge_base_id as string | null,
+    ...(attachment ? { attachment: true } : {}),
     knowledge_base_name,
     address,
     drive_path: drivePath,
@@ -2140,6 +2151,9 @@ function toMetadata(payload: Record<string, unknown>): MetadataEvent | null {
 
 function toNotice(payload: Record<string, unknown>): NoticeEvent | null {
   const { code, readable, total, reason } = payload
+  if (code === 'attachments_not_ready') {
+    return isCount(payload.count, 1) ? { type: 'notice', code, count: payload.count } : null
+  }
   if (code === 'external_tools_unavailable') {
     return reason === 'removed' || reason === 'not_allowed' || reason === 'unreachable'
       ? { type: 'notice', code, reason } : null
@@ -3698,4 +3712,52 @@ export type HistoryEntry = ConversationEntry
 export type HistoryPage = ConversationPage
 export function listHistory(orgId: string, words = '', after: HistoryCursor | null = null, signal?: AbortSignal): Promise<HistoryPage> {
   return requestJson('/conversations/list', { method: 'POST', orgId, body: { words, after }, signal })
+}
+
+export type AttachmentLevel = 'standard' | 'confidential'
+export interface Attachment {
+  id: string
+  name: string
+  media_type: MediaType
+  size_bytes: number
+  level: AttachmentLevel
+  status: DocumentStatus
+  error_reason: DocumentErrorReason | null
+  page_count: number | null
+  created_at: string
+}
+export interface AttachmentVolume { used_bytes: number; limit_bytes: number }
+export interface AttachmentList { attachments: Attachment[]; volume: AttachmentVolume }
+export interface AttachmentAdded {
+  conversation: { id: string; model: ModelRef }
+  attachment: Attachment
+}
+export type AttachmentTarget =
+  | { kind: 'conversation'; conversationId: string }
+  | { kind: 'rag'; knowledgeBaseIds: string[]; modelId?: string }
+  | { kind: 'configured'; agentId: string; modelId?: string }
+
+export function uploadAttachment(orgId: string, target: AttachmentTarget, file: File,
+  level: AttachmentLevel, signal?: AbortSignal): Promise<AttachmentAdded> {
+  const path = target.kind === 'conversation'
+    ? `/conversations/${id(target.conversationId)}/attachments`
+    : target.kind === 'rag' ? '/agents/rag/attachments'
+      : `/configured-agents/${id(target.agentId)}/attachments`
+  const query = target.kind === 'conversation' ? undefined : {
+    model_id: target.modelId,
+    knowledge_base_ids: target.kind === 'rag' ? target.knowledgeBaseIds : undefined,
+  }
+  return requestJson(path, { method: 'POST', orgId, file, query, signal,
+    headers: { 'X-File-Name': encodeURIComponent(file.name), 'X-Attachment-Level': level } })
+}
+
+export function listAttachments(orgId: string, conversationId: string): Promise<AttachmentList> {
+  return requestJson(`/conversations/${id(conversationId)}/attachments`, { orgId })
+}
+export function deleteAttachment(orgId: string, conversationId: string, attachmentId: string): Promise<void> {
+  return requestVoid(`/conversations/${id(conversationId)}/attachments/${id(attachmentId)}`, { orgId, method: 'DELETE' })
+}
+export async function downloadAttachment(orgId: string, conversationId: string, attachmentId: string): Promise<Blob> {
+  const response = await request(`/conversations/${id(conversationId)}/attachments/${id(attachmentId)}/original`, { orgId })
+  return response.blob()
 }

@@ -108,12 +108,21 @@ class CitedSource(BaseModel):
     chunk_id: UUID
     document_id: UUID
     document_name: str  # untrusted (FR-19)
-    knowledge_base_id: UUID
+    knowledge_base_id: UUID | None
+    attachment: bool = False
     # Untrusted. Read by `services/shown_sources.py` only, for a person who may know it: null for
     # anyone else, and wherever it was not asked for (spec 026, FR-5).
     knowledge_base_name: str | None = None
     address: PassageAddress
     drive_path: list[str] | None  # as in `SearchHit`
+
+    @model_validator(mode="after")
+    def _attachment_scope(self) -> Self:
+        if self.attachment != (self.knowledge_base_id is None):
+            raise ValueError("attachment sources have no knowledge base")
+        if self.attachment and self.knowledge_base_name is not None:
+            raise ValueError("attachment sources have no knowledge base name")
+        return self
 
 
 class Citation(CitedSource):

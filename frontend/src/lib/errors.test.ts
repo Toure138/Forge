@@ -33,6 +33,13 @@ const BACKEND_CODES = [
   'invitation_expired',
 ]
 const CLIENT_CODES = ['validation_error', 'network_error', 'agent_error']
+
+it('provides messages for attachment refusals', () => {
+  for (const code of ['attachment_level_required', 'too_many_attachments', 'attachment_quota_full',
+    'conversation_closed', 'attachment_not_found']) {
+    expect(messageFor(code)).not.toBe(GENERIC_ERROR)
+  }
+})
 // Spec 003 (FR-33): refusals and errors of the models (tasks.md, journal of phase 4).
 const MODEL_CODES = [
   'model_not_allowed',

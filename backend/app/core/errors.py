@@ -33,6 +33,8 @@ class ApiError(Exception):
         retry_after_seconds: int | None = None,
         spending: SpendingRefusal | None = None,
         workflow: WorkflowRefusal | None = None,
+        used_bytes: int | None = None,
+        limit_bytes: int | None = None,
     ) -> None:
         if retry_after_seconds is not None and (
             type(retry_after_seconds) is not int or retry_after_seconds < 0
@@ -47,6 +49,8 @@ class ApiError(Exception):
         self.retry_after_seconds = retry_after_seconds
         self.spending = spending
         self.workflow = workflow
+        self.used_bytes = used_bytes
+        self.limit_bytes = limit_bytes
 
 
 async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -59,6 +63,8 @@ async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
         retry_after_seconds=exc.retry_after_seconds,
         spending=exc.spending,
         workflow=exc.workflow,
+        used_bytes=exc.used_bytes,
+        limit_bytes=exc.limit_bytes,
     )
     content = body.model_dump(mode="json", exclude_none=True)
     return JSONResponse(status_code=exc.status_code, content=content)

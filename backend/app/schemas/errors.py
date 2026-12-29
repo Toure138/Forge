@@ -41,3 +41,5 @@ class ErrorBody(BaseModel):
     retry_after_seconds: Annotated[int, Field(ge=0, strict=True)] | None = None
     spending: SpendingRefusal | None = None
     workflow: WorkflowRefusal | None = None
+    used_bytes: Annotated[int, Field(ge=0, strict=True)] | None = None
+    limit_bytes: Annotated[int, Field(gt=0, strict=True)] | None = None
