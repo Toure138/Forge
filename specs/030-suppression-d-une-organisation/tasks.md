@@ -35,7 +35,7 @@
 
 ## Phase 4 — Effacer
 
-- [ ] **T011** `backend` — `OriginalStore.remove_organization`, `ingestion/organization_erasure.py`, tâche du worker.
+- [x] **T011** `backend` — `OriginalStore.remove_organization`, `ingestion/organization_erasure.py`, tâche du worker.
   - **Tests** — `ingestion/test_organization_erasure.py` : AC-8 (deux connexions), AC-9 (`test_nothing_is_left`, garde vue rouge), AC-10, AC-11, AC-12, AC-13.
   - **P5. FR-10 à FR-15.**
 
@@ -55,3 +55,5 @@
 - **2026-12-29, phase 3.** Un seul signal, `OrganizationSuspended`, levé par `organizations.require_open` aux points où chaque travail se savait déjà vivant. Tests nommés et voisins verts. Garde vue rouge en neutralisant `require_open` : neuf tests rouges (les deux de l'assistant n'ont pas été relancés ainsi : sans l'arrêt, leur modèle factice redemande un outil sans fin).
   - **Écart au plan, P4** : pas d'issue `suspended` dans `jobs`. La tâche est rendue par `jobs.defer` dès que son bail est refusé : l'appel ne change rien si le bail est vraiment perdu. L'analyse et le workflow lèvent le signal au lieu de changer leur ligne dans `keep_running` ; leur fin les note `interrupted` et `stopped`, comme un arrêt demandé par la personne.
   - Filet ajouté devant chaque question à Google sur un fichier (`drive_access`), que le plan ne nommait pas.
+- **2026-12-29, phase 4.** Tests nommés et voisins verts. Garde vue rouge : une table retirée de la liste des racines fait échouer `test_nothing_is_left`, qui compare toute la base avant et après, ligne par ligne.
+  - **Écart au plan, P5** : `app_erase_organization` rend une troisième valeur, le code d'erreur du lot qui échoue. Sans elle, le worker ne saurait pas quelle organisation passer, et `p_skip` ne servirait à rien.

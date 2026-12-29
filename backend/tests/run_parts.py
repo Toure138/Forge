@@ -136,6 +136,7 @@ SECURITY: Final = (
     "api/test_suspended_routes.py",
     "api/test_suspended_runs.py",
     "ingestion/test_suspended_worker.py",
+    "ingestion/test_organization_erasure.py",
     "api/test_organization_deletion.py",
     "api/test_organization_deletion_logs.py",
     "fakes/test_fake_gmail.py",

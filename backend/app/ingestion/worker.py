@@ -99,6 +99,7 @@ from app.ingestion import (
     drive_fetch,
     jobs,
     local_models,
+    organization_erasure,
     previews,
     search_backfill,
     workflow_expiry,
@@ -161,6 +162,10 @@ IngestionEvent = Literal[
     "workflow_expiry_error",
     "conversation_expired",
     "conversation_expiry_error",
+    # Spec 030: an organization erased for good, one whose files are in use, and a failure.
+    "organization_erased",
+    "organization_erasure_locked",
+    "organization_erasure_error",
     # Spec 028: the previews of a document, or why it has none.
     "previews_made",
     "previews_none",
@@ -212,6 +217,7 @@ def log_event(
     connections: int | None = None,
     conversations: int | None = None,
     retention_days: int | None = None,
+    sqlstate: str | None = None,
     error_class: str | None = None,
     stack: Sequence[str] | None = None,
 ) -> None:
@@ -237,6 +243,7 @@ def log_event(
         ("connections", connections),
         ("conversations", conversations),
         ("retention_days", retention_days),
+        ("sqlstate", sqlstate),
         ("error_class", error_class),
         ("stack", ",".join(stack) if stack else None),
     )
@@ -387,15 +394,17 @@ class Worker:
         self._search_terms_done = False
 
     async def run(self, *, stop: Callable[[], bool] = lambda: False) -> None:
-        """Process jobs until `stop()` is true, and end the overdue runs of workflows beside."""
+        """Process jobs until `stop()` is true; beside, end the overdue runs of workflows, forget
+        the old conversations and erase the organizations whose date is reached."""
         stopping = asyncio.Event()
         beside = asyncio.create_task(self._expire_workflow_runs(stopping))
         history = asyncio.create_task(self._expire_conversations(stopping))
+        erasing = asyncio.create_task(self._erase_organizations(stopping))
         try:
             await self._process_jobs(stop)
         finally:
             stopping.set()
-            await asyncio.gather(beside, history)
+            await asyncio.gather(beside, history, erasing)
 
     async def _expire_conversations(self, stopping: asyncio.Event) -> None:
         passed_at: datetime | None = None
@@ -427,6 +436,56 @@ class Worker:
                     )
             with suppress(TimeoutError):
                 await asyncio.wait_for(stopping.wait(), self.poll_seconds)
+
+    async def _erase_organizations(self, stopping: asyncio.Event) -> None:
+        """One pass at the start, then every `ERASURE_EVERY` (injected clock), until `stopping`."""
+        passed_at: datetime | None = None
+        while not stopping.is_set():
+            now = self.clock.now()
+            if passed_at is None or now - passed_at >= organization_erasure.ERASURE_EVERY:
+                passed_at = now
+                try:
+                    await self.erasure_pass(stopping.is_set)
+                except Exception as exc:
+                    log_event(
+                        "organization_erasure_error",
+                        level=logging.ERROR,
+                        error_class=type(exc).__name__,
+                        stack=stack_frames(exc),
+                    )
+            with suppress(TimeoutError):
+                await asyncio.wait_for(stopping.wait(), self.poll_seconds)
+
+    async def erasure_pass(self, stop: Callable[[], bool] = lambda: False) -> None:
+        """Erase every organization whose date is reached (spec 030), batch by batch. One that
+        fails, or whose files are in use, is passed over until the next pass."""
+        now = self.clock.now()
+        await organization_erasure.purge_traces(self.engine, now=now)
+        passed_over: list[UUID] = []
+        while not stop():
+            step = await organization_erasure.next_step(
+                self.engine, self.store, now=now, skip=passed_over
+            )
+            if step is None:
+                return
+            organization_id = step.organization_id
+            if step.outcome == "erased":
+                log_event("organization_erased", organization_id=organization_id)
+            elif step.outcome == "locked":
+                passed_over.append(organization_id)
+                log_event(
+                    "organization_erasure_locked",
+                    level=logging.WARNING,
+                    organization_id=organization_id,
+                )
+            elif step.outcome == "failed":
+                passed_over.append(organization_id)
+                log_event(
+                    "organization_erasure_error",
+                    level=logging.ERROR,
+                    organization_id=organization_id,
+                    sqlstate=step.sqlstate,
+                )
 
     async def _expire_workflow_runs(self, stopping: asyncio.Event) -> None:
         """One pass at the start, then every `EXPIRY_EVERY` (injected clock), until `stopping`."""

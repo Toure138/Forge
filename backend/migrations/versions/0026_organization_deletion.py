@@ -76,18 +76,19 @@ def _batches() -> str:
         )
         steps.append(f"""
             DELETE FROM public.{table} AS t WHERE t.organization_id = v_id{chosen};
-            IF FOUND THEN RETURN QUERY SELECT v_id, false; RETURN; END IF;""")
+            IF FOUND THEN RETURN QUERY SELECT v_id, false, NULL::text; RETURN; END IF;""")
     return "".join(steps)
 
 
 def _erasure_functions() -> dict[str, str]:
     return {
         # One batch of one organization whose date is reached, chosen here and never by the
-        # caller; `p_skip` only passes over those that failed. FOR UPDATE: a cancellation holds
-        # the same row, so one of the two wins.
+        # caller; `p_skip` only passes over those that failed: a batch that fails changes nothing
+        # and tells the code of its error, so that the worker knows whom to pass over. FOR UPDATE:
+        # a cancellation holds the same row, so one of the two wins.
         ERASE: f"""
             CREATE FUNCTION public.app_erase_organization(p_now timestamptz, p_skip uuid[])
-            RETURNS TABLE (organization_id uuid, done boolean)
+            RETURNS TABLE (organization_id uuid, done boolean, failure text)
             LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public
             AS $$
             #variable_conflict use_column
@@ -100,8 +101,11 @@ def _erasure_functions() -> dict[str, str]:
                 IF v_id IS NULL THEN RETURN; END IF;
                 UPDATE public.organizations AS o SET deletion_started_at = p_now
                  WHERE o.id = v_id AND o.deletion_started_at IS NULL;
-                {_batches()}
-                RETURN QUERY SELECT v_id, true;
+                BEGIN{_batches()}
+                    RETURN QUERY SELECT v_id, true, NULL::text;
+                EXCEPTION WHEN OTHERS THEN
+                    RETURN QUERY SELECT v_id, false, SQLSTATE::text;
+                END;
             END $$""",
         # The row of the organization goes last: a foreign key refuses while anything is left. No
         # key holds the runs detached from a deleted workflow: checked here.

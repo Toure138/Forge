@@ -2415,12 +2415,16 @@ def test_0012_downgrade_and_upgrade(
         }
         assert removed == {
             # `result_export_enabled`: migration 0018, `mail_access`: 0019,
-            # `copilot_access`: 0025, on the way down to 0011.
+            # `copilot_access`: 0025, the deletion: 0026, on the way down to 0011.
             "organizations": {
                 *LIMIT_COLUMNS,
                 "result_export_enabled",
                 "mail_access",
                 "copilot_access",
+                "deletion_requested_by",
+                "deletion_requested_at",
+                "deletion_due_at",
+                "deletion_started_at",
             },
             "memberships": {"spending_limit_micros"},
         }

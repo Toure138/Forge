@@ -105,6 +105,24 @@ class OriginalStore:
                 return "deleted"
         return "locked"
 
+    def remove_organization(self, organization_id: UUID) -> DeleteOutcome:
+        """Delete the directory of an organization that is erased (spec 030), whatever it still
+        holds. `locked` when a file of it stays in use: what could go is gone, ask again later."""
+        if not isinstance(organization_id, UUID):
+            raise TypeError("originals are addressed by UUIDs only")
+        path = self.root / str(organization_id)
+        for attempt in range(1, DELETE_ATTEMPTS + 1):
+            try:
+                shutil.rmtree(path)
+            except FileNotFoundError:
+                return "missing"
+            except OSError:  # a file in use, or one written meanwhile
+                if attempt < DELETE_ATTEMPTS:
+                    self._sleep(DELETE_PAUSE_SECONDS)
+            else:
+                return "deleted"
+        return "locked"
+
     @contextlib.contextmanager
     def previews_dir(self) -> Iterator[Path]:
         """A directory for the previews being made of one document: never served, gone after."""
