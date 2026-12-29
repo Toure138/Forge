@@ -1609,7 +1609,9 @@ async def _bases_for_model(
     return [base.knowledge_base_id for base in bases]
 
 
-def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, entry: ModelEntry) -> RagContext:
+def _rag_context(
+    request: Request, ctx: OrgContext, rag: RagRun, entry: ModelEntry, conversation_id: UUID
+) -> RagContext:
     """The run context of the RAG graph (plan « Contexte d'exécution »): the search and the
     citation check bound to the organization, the user and the bases of the conversation; each call
     is a short transaction of its own, closed before the model is called, and reads the memberships
@@ -1622,6 +1624,10 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, entry: ModelEnt
     user_id = ctx.principal.user_id
 
     scope = rag.drive or drive_access.DriveScope(has_mount=False, state="unavailable")
+
+    async def alive() -> None:
+        async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
+            await conversations.require_alive(tx, conversation_id)
 
     async def find(query: str | None) -> list[search.Passage]:
         vector = rag.vector
@@ -1679,6 +1685,7 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, entry: ModelEnt
         top_k=settings.rag_top_k,
         robust=settings.rag_robust_steps,
         record_call=rag.calls.append,
+        check_alive=alive,
         instructions=rag.instructions,
         as_table=rag.as_table,
     )
@@ -1694,6 +1701,7 @@ class _StreamEnd:
     category: ProviderErrorCategory | None = None
     reached: SpendingLimit | None = None
     rag: RagRunUsage | None = None  # of a completed RAG run
+    reason: Literal["conversation_deleted"] | None = None
 
 
 class _FinishedCalls(AsyncCallbackHandler):
@@ -1720,6 +1728,7 @@ async def _record_run(
     *,
     calls: _FinishedCalls | None = None,
     reached: SpendingLimit | None = None,
+    reason: Literal["conversation_deleted"] | None = None,
     external: ExternalTools | None = None,
 ) -> None:
     """The usage log entry of a run (FR-29; spec 004, FR-67: with the usage of a RAG run), after
@@ -1752,6 +1761,7 @@ async def _record_run(
             cost_micros=run.account.spent_micros,
             model_calls=None if calls is None else calls.count,
             reached=reached,
+            reason=reason,
             rag=rag,
             agent_kind=agent.configured_kind,
             external=usage,
@@ -1771,6 +1781,20 @@ def _failure_result(category: ProviderErrorCategory | None) -> RunResult:
     return "agent_error" if category is None else "provider_error"
 
 
+async def _ensure_run_alive(ctx: OrgContext, request: Request, conversation_id: UUID) -> None:
+    engine: AsyncEngine = request.app.state.engine
+    async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
+        await conversations.require_alive(tx, conversation_id)
+
+
+async def _run_deleted(ctx: OrgContext, request: Request, conversation_id: UUID) -> bool:
+    try:
+        await _ensure_run_alive(ctx, request, conversation_id)
+    except conversations.ConversationGone:
+        return True
+    return False
+
+
 async def _fail_invoke(
     exc: Exception,
     ctx: OrgContext,
@@ -1783,6 +1807,14 @@ async def _fail_invoke(
 ) -> ApiError:
     """A run of `invoke` failed: logged, journaled, and the error to raise. No other model is
     tried (FR-19): the failure is reported as it is."""
+    if isinstance(exc, conversations.ConversationGone) or await _run_deleted(
+        ctx, request, run.thread_id
+    ):
+        await _record_run(
+            ctx, request, clock, agent, run, "invoke", "stopped", rag=rag,
+            calls=calls, reason="conversation_deleted",
+        )
+        return ApiError(404, "conversation_deleted", "Conversation deleted.")
     category = _report_failure(ctx, agent, "invoke", run.entry, exc)
     result = _failure_result(category)
     await _record_run(ctx, request, clock, agent, run, "invoke", result, category, rag, calls=calls)
@@ -1799,6 +1831,7 @@ async def _graph_for_run(
     entry: ModelEntry,
     account: RunAccount,
     external: ExternalTools | None = None,
+    conversation_id: UUID | None = None,
 ) -> AsyncIterator[Any]:
     """The graph of (agent, model) for one run, its calls paid by `account`. With a
     `checkpointer` memory (`assistant`), a copy of it with the run's own checkpointer: a dedicated
@@ -1806,10 +1839,16 @@ async def _graph_for_run(
     end (`conversation_checkpointer`).
     Entered inside the error handling: a graph that cannot be built, or a database that refuses
     the connection, is an agent error like any other."""
-    graph = (
-        _registry(request).get(name, entry, account)
-        if external is None
-        else _registry(request).get(name, entry, account, external=external)
+    async def alive() -> None:
+        if conversation_id is not None:
+            await _ensure_run_alive(ctx, request, conversation_id)
+
+    graph = _registry(request).get(
+        name,
+        entry,
+        account,
+        external=external,
+        alive=alive if conversation_id is not None else None,
     )
     spec = _agent_spec(request, name)
     if spec.persistence != "checkpointer":
@@ -1914,7 +1953,7 @@ async def _invoke_rag(
     try:
         async with paying(run.account):
             graph = _registry(request).get(agent.name, run.entry, run.account)
-            context = _rag_context(request, ctx, rag, run.entry)
+            context = _rag_context(request, ctx, rag, run.entry, run.thread_id)
             state = await graph.ainvoke(_rag_input(rag), config=run.config, context=context)
         message_id, sources = await _append_exchange(ctx, request, clock, run, rag, state)
     except Exception as exc:
@@ -1965,19 +2004,23 @@ async def invoke(
             # is an agent error, logged and journaled like any other (review m2).
             async with (
                 paying(run.account),
-                _graph_for_run(request, ctx, name, run.entry, run.account) as graph,
+                _graph_for_run(
+                    request, ctx, name, run.entry, run.account, conversation_id=run.thread_id
+                ) as graph,
             ):
                 state = await graph.ainvoke(
                     {"messages": [asked]},
                     config={**run.config, "callbacks": [calls]},
                     durability="sync",
                 )
+            await _ensure_run_alive(ctx, request, run.thread_id)
             output = _text(state["messages"][-1])
             incomplete = "max_output" if _is_cut(state["messages"][-1]) else None
         except SpendingRefused as refused:
             # Between two calls, a sub-agent's included: what is written for this message stays. On
             # another connection: LangGraph may have cut a write of a second sub-agent, which
             # closes the one of the run.
+            await _ensure_run_alive(ctx, request, run.thread_id)
             async with _graph_for_run(request, ctx, name, run.entry, run.account) as graph:
                 output = _written_after(asked, await kept_messages(graph, run.config))
             result, incomplete, reached = "stopped", "spending_limit", refused.limit
@@ -2084,7 +2127,8 @@ def _assistant_response(
                     )
                 async with (
                     _graph_for_run(
-                        request, ctx, agent.name, run.entry, run.account, external
+                        request, ctx, agent.name, run.entry, run.account, external,
+                        conversation_id=run.thread_id,
                     ) as graph,
                     aclosing(
                         graph.astream(
@@ -2144,6 +2188,7 @@ def _assistant_response(
                                     snapshot.interrupts[0].value,
                                     clock.now(),
                                 )
+            await _ensure_run_alive(ctx, request, run.thread_id)
             end.result = "awaiting_confirmation" if pending is not None else "completed"
             if pending is not None:
                 yield sse("confirmation", pending.model_dump(mode="json"))
@@ -2151,12 +2196,28 @@ def _assistant_response(
                 yield sse("notice", {"code": "answer_truncated"})
         except SpendingRefused as refused:
             # Between two calls, a sub-agent's included: what is shown stays (FR-12).
+            if await _run_deleted(ctx, request, run.thread_id):
+                end.result, end.reason = "stopped", "conversation_deleted"
+                yield sse(
+                    "error", {"code": "conversation_deleted", "message": "Conversation deleted."}
+                )
+                yield sse("done", {})
+                return
             end.result, end.reached = "stopped", refused.limit
             told = spending_refusal(
                 refused, free_model_available=run.decided.free_model_available
             ).model_dump(mode="json", exclude_none=True)
             yield sse("notice", {"code": "spending_limit_reached", "spending": told})
         except Exception as exc:
+            if isinstance(exc, conversations.ConversationGone) or await _run_deleted(
+                ctx, request, run.thread_id
+            ):
+                end.result, end.reason = "stopped", "conversation_deleted"
+                yield sse(
+                    "error", {"code": "conversation_deleted", "message": "Conversation deleted."}
+                )
+                yield sse("done", {})
+                return
             end.category = _report_failure(ctx, agent, mode, run.entry, exc)
             end.result = _failure_result(end.category)
             code = "agent_error" if end.category is None else "model_unavailable"
@@ -2176,6 +2237,7 @@ def _assistant_response(
             end.category,
             calls=calls,
             reached=end.reached,
+            reason=end.reason,
             external=external_usage,
         )
 
@@ -2413,7 +2475,8 @@ def _rag_response(
         finally:
             usage = end.rag or _rag_scope(rag)
             await _record_run(
-                ctx, request, clock, agent, run, "stream", end.result, end.category, usage
+                ctx, request, clock, agent, run, "stream", end.result, end.category, usage,
+                reason=end.reason,
             )
 
     response = RunStream(_rag_events(agent, ctx, clock, request, run, rag, end), write_end)
@@ -2471,7 +2534,7 @@ async def _rag_events(
             chunks = graph.astream(
                 _rag_input(rag),
                 config=run.config,
-                context=_rag_context(request, ctx, rag, run.entry),
+                context=_rag_context(request, ctx, rag, run.entry, run.thread_id),
                 stream_mode=["messages", "custom", "values"],
             )
             async with aclosing(chunks):
@@ -2498,6 +2561,13 @@ async def _rag_events(
         )
         yield sse("final", final.model_dump(mode="json"))
     except Exception as exc:
+        if isinstance(exc, conversations.ConversationGone) or await _run_deleted(
+            ctx, request, run.thread_id
+        ):
+            end.result, end.reason = "stopped", "conversation_deleted"
+            yield sse("error", {"code": "conversation_deleted", "message": "Conversation deleted."})
+            yield sse("done", {})
+            return
         end.category = _report_failure(ctx, agent, "stream", run.entry, exc)
         end.result = _failure_result(end.category)
         code = "agent_error" if end.category is None else "model_unavailable"

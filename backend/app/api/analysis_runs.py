@@ -70,7 +70,7 @@ from app.schemas.analyses import (
     DocumentReadingResult,
 )
 from app.schemas.spending import SpendingLimit
-from app.services import analyses, model_gateway, shown_sources
+from app.services import analyses, conversations, model_gateway, shown_sources
 from app.services.analyses import Analysis
 from app.services.answer_blocks import blocks_of
 from app.services.document_access import DocumentAccess
@@ -91,6 +91,7 @@ MESSAGES: Final[dict[AnalysisErrorCode, str]] = {
     "analysis_access_lost": "You can no longer read the documents of this analysis.",
     "analysis_model_not_allowed": "The model may no longer be used for these knowledge bases.",
     "analysis_stopped": "The analysis was stopped.",
+    "conversation_deleted": "The conversation was deleted.",
     "spending_limit_reached": SPENDING_LIMIT_MESSAGE,
 }
 
@@ -168,6 +169,8 @@ def _ending(exc: Exception) -> _Ending:
     match exc:
         case AnalysisStopped():
             return _STOPPED
+        case conversations.ConversationGone():
+            return _Ending("conversation_deleted", "stopped")
         case AccessLost():
             return _Ending("analysis_access_lost", "stopped")
         case ModelNotPermitted():
@@ -208,7 +211,11 @@ class _Stream(ABC):
 
     async def _before_recording(self) -> None:
         """A last check, once the graph is over and before the transaction."""
-        return None
+        await self._alive()
+
+    async def _alive(self) -> None:
+        async with self._transaction() as db:
+            await conversations.require_alive(db, self.run.conversation_id)
 
     async def _before_ending(self) -> None:
         """Before the transaction that writes the end, whatever that end."""
@@ -296,9 +303,9 @@ class _Stream(ABC):
                         "interrupted" if ending.result == "interrupted" else "failed"
                     )
                     written = await self._close(db, status)
-                    if written != status:  # stopped by the person, or replaced, meanwhile
+                    if written != status and ending.code != "conversation_deleted":
                         ending = _STOPPED
-                    if written is not None:
+                    if written is not None or ending.code == "conversation_deleted":
                         await self._journal(db, ending)
                 self._ended = True
             except Exception as error:
@@ -367,10 +374,17 @@ class _Preparation(_Stream):
         account: RunAccount,
     ) -> None:
         state = run.state
+        async def still_permitted() -> bool:
+            async with organization_transaction(
+                state.engine, run.ctx.principal, run.ctx.organization_id
+            ) as db:
+                await conversations.require_alive(db, run.conversation_id)
+            return await run.still_permitted()
+
         meter = Meter(
             run.entry,
             Limits.from_settings(state.settings),
-            still_permitted=run.still_permitted,
+            still_permitted=still_permitted,
             run=None,
             clock=state.clock,
         )
@@ -384,6 +398,7 @@ class _Preparation(_Stream):
     async def _before_recording(self) -> None:
         # The rights lost since the last call: not the same thing as « no document found ».
         await self.meter.check()
+        await super()._before_recording()
 
     async def _before_ending(self) -> None:
         # The opening, if it paid for nothing: in a transaction of its own.
@@ -460,6 +475,7 @@ class _Analysis(_Stream):
     async def _keep_running(self) -> bool:
         """Asked as the person of the run, in a transaction of its own (`Meter.check`)."""
         async with self._transaction() as db:
+            await conversations.require_alive(db, self.run.conversation_id)
             return await analyses.keep_running(db, self._plan.id, now=self.run.state.clock.now())
 
     def _context(self) -> Analyzing:

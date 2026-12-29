@@ -53,6 +53,10 @@ def _ignore(call: ModelCall) -> None:
     return None
 
 
+async def _alive() -> None:
+    return None
+
+
 @dataclass(frozen=True)
 class RagContext:
     search: Callable[[str | None], Awaitable[Sequence[Passage]]]
@@ -60,5 +64,6 @@ class RagContext:
     top_k: int
     robust: bool = True
     record_call: Callable[[ModelCall], None] = _ignore
+    check_alive: Callable[[], Awaitable[None]] = _alive
     instructions: str = ""
     as_table: bool = False

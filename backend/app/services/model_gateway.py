@@ -595,6 +595,7 @@ async def record_run(
     cost_micros: int,
     model_calls: int | None = None,
     reached: SpendingLimit | None = None,
+    reason: Literal["conversation_deleted"] | None = None,
     rag: RagRunUsage | None = None,
     agent_kind: str | None = None,
     external: ExternalRunUsage | None = None,
@@ -610,6 +611,8 @@ async def record_run(
         details["model_calls"] = model_calls
     if reached is not None:
         details |= spending_stop_details(reached)
+    if reason is not None:
+        details["reason"] = reason
     if rag is not None:
         details |= rag_run_details(rag)
     if agent_kind is not None:

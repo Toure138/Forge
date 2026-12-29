@@ -14,6 +14,7 @@ from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
 from app.schemas.tool_servers import ConfirmationEvent, ExternalArgument, ToolServerIdentity
+from app.services import conversations
 from app.tool_servers.catalog import canonical_json
 
 CONFIRMATIONS = tables.tool_confirmations
@@ -60,6 +61,7 @@ async def create(
             .with_for_update(read=True)
         )
     ).scalar_one_or_none()
+    await conversations.require_alive(db, conversation_id)
     await supersede(db, conversation_id, now)
     confirmation_id = uuid4()
     expires_at = now + timedelta(seconds=external.limits.confirmation_seconds)

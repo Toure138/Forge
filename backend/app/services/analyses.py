@@ -34,7 +34,7 @@ from app.schemas.analyses import AnalysisLimit, AnalysisReading, AnalysisStatus,
 from app.schemas.audit import AuditDetailValue
 from app.schemas.search import Citation
 from app.services import audit, person_runs
-from app.services.conversations import append_exchange, conversation_not_found
+from app.services.conversations import append_exchange, conversation_not_found, require_alive
 from app.services.document_access import PlannedReading
 
 AGENT_NAME: Final = person_runs.ANALYST
@@ -293,6 +293,7 @@ async def record_plan(
     other plan waiting in the conversation (two messages at once) is abandoned first."""
     if not plan.documents:
         raise ValueError("a plan has at least one document")
+    await require_alive(db, conversation_id)
     await abandon_pending(db, conversation_id, catalog=catalog, now=now)
     return await find(db, await _insert(db, conversation_id, plan, now=now, status="pending"))
 
@@ -477,6 +478,7 @@ async def finish(
     (« unread » when `readings` does not tell) and the status. Returns the id of the answer; None,
     with nothing written, if the analysis is not running any more."""
     await person_runs.lock(db)
+    await require_alive(db, analysis.conversation_id)
     if (await find(db, analysis.id)).status != "running":
         return None
     message_id = await append_exchange(

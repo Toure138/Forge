@@ -67,6 +67,10 @@ from app.services import configured_agents, knowledge_bases, shown_sources
 from app.services.conversation_titles import make_title, title_key
 
 
+class ConversationGone(Exception):
+    """The owner deleted this conversation while its run was outside a transaction."""
+
+
 def conversation_not_found() -> ApiError:
     return ApiError(404, "conversation_not_found", "Conversation not found.")
 
@@ -221,10 +225,26 @@ async def create(
     return conversation_id
 
 
+async def require_alive(db: RequestDb, conversation_id: UUID) -> None:
+    """Hold a key-share lock until this transaction commits, so deletion cannot race a write."""
+    organization_id, user_id = _owner(db)
+    c = tables.conversations
+    found = (
+        await db.connection.execute(
+            select(c.c.id)
+            .where(c.c.id == conversation_id, c.c.organization_id == organization_id,
+                   c.c.user_id == user_id)
+            .with_for_update(key_share=True)
+        )
+    ).scalar_one_or_none()
+    if found is None:
+        raise ConversationGone()
+
+
 async def touch(db: RequestDb, conversation_id: UUID, now: datetime) -> None:
     organization_id, user_id = _owner(db)
     c = tables.conversations
-    await db.connection.execute(
+    changed = await db.connection.execute(
         update(c)
         .where(
             c.c.id == conversation_id,
@@ -233,6 +253,8 @@ async def touch(db: RequestDb, conversation_id: UUID, now: datetime) -> None:
         )
         .values(last_message_at=func.greatest(c.c.last_message_at, now))
     )
+    if changed.rowcount == 0:
+        raise conversation_not_found()
 
 
 async def tool_server_of(db: RequestDb, conversation_id: UUID) -> tuple[UUID | None, bool]:
@@ -369,6 +391,7 @@ async def append_exchange(
     organization_id, user_id = _owner(db)
     m = tables.conversation_messages
     await db.connection.execute(_LOCK_CONVERSATION, {"key": _lock_key(conversation_id)})
+    await require_alive(db, conversation_id)
     last = (
         await db.connection.execute(
             select(func.max(m.c.seq))

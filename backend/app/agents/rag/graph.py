@@ -62,6 +62,7 @@ from app.agents.rag.queries import same_query, search_query
 from app.core.llm import MeteredModel, stopped_by_maximum
 from app.core.llm.catalog import Capability
 from app.schemas.search import Citation
+from app.services.conversations import ConversationGone
 from app.services.search import Passage
 
 logger = logging.getLogger("forge.agents")
@@ -130,6 +131,7 @@ def _log_skipped(step: str, error: Exception) -> None:
 
 
 async def _found(context: RagContext, query: str | None) -> list[Passage]:
+    await context.check_alive()
     return within_room(list(await context.search(query))[: context.top_k])
 
 
@@ -156,6 +158,8 @@ async def retrieve(state: RagState, runtime: Runtime[RagContext]) -> dict[str, A
             query = None
             runtime.stream_writer(_retrieval_start(query))
             passages = await _found(context, query)
+    except ConversationGone:
+        raise
     except Exception as error:
         raise RetrievalError("the search of a RAG run failed") from error
     runtime.stream_writer(_retrieval_end(passages))
@@ -235,6 +239,7 @@ def build(
         messages: list[BaseMessage], context: RagContext, asked: BaseChatModel = model
     ) -> AIMessage:
         # No `bind_tools`, no tool in the request: the model can only answer (FR-42, AC-51).
+        await context.check_alive()
         response = await asked.ainvoke(messages)
         usage = response.usage_metadata
         context.record_call(
@@ -250,6 +255,8 @@ def build(
         try:
             messages = contextualize_messages(question, state["history"])
             query = search_query((await ask(messages, _context(runtime))).text)
+        except ConversationGone:
+            raise
         except Exception as error:
             _log_skipped("contextualize", error)
             query = None
@@ -271,6 +278,8 @@ def build(
         first = state.get("first")
         try:
             response = await ask(messages, context, answering)
+        except ConversationGone:
+            raise
         except Exception as error:
             if first is None:
                 raise
@@ -285,6 +294,8 @@ def build(
         try:
             response = await ask(rephrase_messages(searched), _context(runtime))
             query = search_query(response.text)
+        except ConversationGone:
+            raise
         except Exception as error:
             _log_skipped("rephrase", error)
             query = None

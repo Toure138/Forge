@@ -92,7 +92,7 @@
 
 ## Phase 5 — Supprimer, conserver, partir
 
-- [ ] **T015** `backend` — Supprimer pendant une réponse ou une analyse.
+- [x] **T015** `backend` — Supprimer pendant une réponse ou une analyse.
   - **Tests** — (S) `tests/api/test_deletion_during_run.py` : assistant lent (avec un appel d'outil), `rag`, préparation et analyse de l'Analyste, pause de la 024 : suppression pendant l'exécution, puis aucune ligne de la conversation en base, `error` `conversation_deleted`, aucun autre appel au modèle, dépense comptée, `agent.run` `stopped` avec `reason: conversation_deleted` ; message d'un autre onglet : 404 ; `invoke` : 404.
   - **Fichiers** — `app/services/conversations.py` (`ConversationGone`), `app/api/routes/agents.py` (`stream`, `invoke`, `_rag_events`), `app/api/analysis_runs.py`, `app/services/analyses.py` (`keep_running`, `finish`, `close`), `app/services/tool_confirmations.py` (création), `app/services/model_gateway.py` (`reason`).
   - **Garde** — clé étrangère du checkpointer retirée.
@@ -161,6 +161,8 @@
 | AC-10 | T004, T012, T014, T024 | AC-20 | T021, T022, T023, T024, T025 |
 
 ## Journal
+
+- T015 : suppression en cours de run couverte pour Assistant (stream et invoke, avec appel d'outil), RAG, preparation et analyse Analyste ; plus de resultat ni d'appel suivant, 404 ou erreur SSE conversation_deleted, cout engage et agent.run stopped conserves. Six scenarios nouveaux et regression ciblee des agents verts sur forge_test ; Ruff et mypy verts. La confirmation MCP en attente reste couverte par T019.
 
 - T001 : test rouge sur la colonne de titre absente. Migration 0021, isolation de renommage et suppression, clé étrangère composite de chaque checkpoint et cascade, comparaison des schémas avec LangGraph et SQLAlchemy, relecture des dates historiques et aller-retour 0020/0021 verts. Fichiers de droits, isolation, permissions, protection des routes et surface verts ; ruff et mypy verts.
 - T002 : deux tests rouges sur les fonctions absentes, puis verts avec les fonctions SECURITY DEFINER et privilèges de colonne. Garde de départ avec adhésion encore présente rouge, migration restaurée SHA-256 65ab9b8a9437f4afb0e3f91801f8c73855d922b77338c70c8c97f7b9cd476fca ; migration restaurée remontée sur forge_test et 33 tests ciblés verts.

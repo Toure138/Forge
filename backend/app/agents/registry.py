@@ -21,7 +21,7 @@ no one, is kept from one run to the next. `max_output_tokens` caps the output of
 `requires_known_price` leaves out the models that have no price (`model_gateway.decide`).
 """
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -163,6 +163,7 @@ class AgentRegistry:
         account: Account | None,
         *,
         external: ExternalTools | None = None,
+        alive: Callable[[], Awaitable[None]] | None = None,
     ) -> Any:
         """The graph of agent `name`, compiled for one run on the model of `entry`, whose calls are
         paid by `account`; without any checkpointer. KeyError: unknown agent. ValueError: a paid
@@ -170,10 +171,12 @@ class AgentRegistry:
         spec = AGENTS[name]
         capped = spec.capped(entry)
         model = MeteredModel(self._model_client(capped), capped, account, retries=spec.retries)
-        if external is not None:
-            if name != assistant.NAME:
-                raise ValueError("External tools are only available for the assistant.")
-            return assistant.build(model, None, external)
+        if external is not None and name != assistant.NAME:
+            raise ValueError("External tools are only available for the assistant.")
+        if alive is not None and name != assistant.NAME:
+            raise ValueError("Conversation guards are only available for the assistant.")
+        if name == assistant.NAME:
+            return assistant.build(model, None, external, alive)
         return spec.build(model, None)
 
     def reader(self, name: str) -> Any:
