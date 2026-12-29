@@ -137,6 +137,7 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "results:manage_export",
             "copilot:use",
             "copilot:manage",
+            "support:read",
         ]
     ),
 }

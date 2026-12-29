@@ -699,6 +699,48 @@ def test_copilot_settings_declare_expected_permission() -> None:
         assert declared_permissions(routes[name].dependant) == {"copilot:manage"}, name
 
 
+# Spec 031: the side of the organization, then the side of the operator, whom no role makes.
+SUPPORT_ROUTES: dict[str, tuple[str, str, str]] = {
+    "list_open_support": ("GET", "/api/organization/support", "support:read"),
+    "list_received_support_requests": (
+        "GET",
+        "/api/organization/support/requests",
+        "support:manage",
+    ),
+    "replace_support_code": ("PUT", "/api/organization/support/code", "support:manage"),
+    "accept_support_request": (
+        "POST",
+        "/api/organization/support/requests/{request_id}/accept",
+        "support:manage",
+    ),
+    "refuse_support_request": (
+        "POST",
+        "/api/organization/support/requests/{request_id}/refuse",
+        "support:manage",
+    ),
+    "stop_support_access": (
+        "POST",
+        "/api/organization/support/requests/{request_id}/stop",
+        "support:manage",
+    ),
+    "list_my_support_requests": ("GET", "/api/support/requests", "support:operate"),
+    "ask_for_support": ("POST", "/api/support/requests", "support:operate"),
+    "read_support_sheet": (
+        "GET",
+        "/api/support/requests/{request_id}/sheet/{part}",
+        "support:operate",
+    ),
+}
+
+
+def test_support_routes_declare_expected_permissions() -> None:
+    routes = {route.name: route for route in iter_route_contexts(real_app().routes)}
+    assert {n for n, r in routes.items() if n and "/support" in r.path} == set(SUPPORT_ROUTES)
+    for name, (method, path, permission) in SUPPORT_ROUTES.items():
+        assert (set(routes[name].methods), routes[name].path) == ({method}, path), name
+        assert declared_permissions(routes[name].dependant) == {permission}, name
+
+
 def test_knowledge_base_routes_declare_expected_permissions() -> None:
     """AC-79 (FR-65; plan « Contrat API »): the 17 new routes of spec 004 exist, no other route
     under `/knowledge-bases` or `/conversations`, and each one declares exactly its permission,
@@ -799,6 +841,12 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/organization/leave"),
         ("POST", "/api/organization/deletion"),
         ("DELETE", "/api/organization/deletion"),
+        # Spec 031: the support access, its code and the decisions about it.
+        ("PUT", "/api/organization/support/code"),
+        ("POST", "/api/organization/support/requests/{request_id}/accept"),
+        ("POST", "/api/organization/support/requests/{request_id}/refuse"),
+        ("POST", "/api/organization/support/requests/{request_id}/stop"),
+        ("POST", "/api/support/requests"),
         ("PATCH", "/api/organization/members/{user_id}"),
         ("DELETE", "/api/organization/members/{user_id}"),
         ("POST", "/api/organization/invitations"),

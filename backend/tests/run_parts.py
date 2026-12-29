@@ -139,6 +139,11 @@ SECURITY: Final = (
     "ingestion/test_organization_erasure.py",
     "api/test_organization_deletion.py",
     "api/test_organization_deletion_logs.py",
+    # Spec 031: what an operator of the platform may ask, read, and nothing else.
+    "api/test_support_access.py",
+    "api/test_support_sheet.py",
+    "api/test_support_logs.py",
+    "ingestion/test_support_end.py",
     "fakes/test_fake_gmail.py",
     "api/test_drive_intersection.py",
     "api/test_drive_logs.py",

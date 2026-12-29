@@ -102,6 +102,7 @@ from app.ingestion import (
     organization_erasure,
     previews,
     search_backfill,
+    support_end,
     workflow_expiry,
 )
 from app.ingestion.chunker import ChunkDraft, chunk
@@ -166,6 +167,7 @@ IngestionEvent = Literal[
     "organization_erased",
     "organization_erasure_locked",
     "organization_erasure_error",
+    "support_end_error",  # spec 031
     # Spec 028: the previews of a document, or why it has none.
     "previews_made",
     "previews_none",
@@ -453,8 +455,23 @@ class Worker:
                         error_class=type(exc).__name__,
                         stack=stack_frames(exc),
                     )
+                await self._end_support()
             with suppress(TimeoutError):
                 await asyncio.wait_for(stopping.wait(), self.poll_seconds)
+
+    async def _end_support(self) -> None:
+        """Beside each erasure pass: the support accesses that are over (spec 031)."""
+        try:
+            await support_end.end_support_accesses(
+                self.engine, now=self.clock.now(), operators=self.settings.support_operators
+            )
+        except Exception as exc:
+            log_event(
+                "support_end_error",
+                level=logging.ERROR,
+                error_class=type(exc).__name__,
+                stack=stack_frames(exc),
+            )
 
     async def erasure_pass(self, stop: Callable[[], bool] = lambda: False) -> None:
         """Erase every organization whose date is reached (spec 030), batch by batch. One that

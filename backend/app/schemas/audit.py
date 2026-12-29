@@ -106,6 +106,15 @@ AuditAction = Literal[
     "tool_server.tool_closed",
     "tool_server.tool_kind_changed",
     "tool_server.tool_changed",
+    # spec 031 (FR-13): the duration, the part looked at, a closed reason; never the text of the
+    # request
+    "support.requested",
+    "support.accepted",
+    "support.refused",
+    "support.stopped",
+    "support.ended",
+    "support.viewed",
+    "support.code_replaced",
 ]
 # Mirror the CHECK constraints of `audit_events` (last changed by migration 0013,
 # `app/db/tables.py`).

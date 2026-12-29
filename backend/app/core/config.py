@@ -10,10 +10,10 @@ import re
 import zoneinfo
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # backend/app/core/config.py -> the repository root. The default storage directories live under
 # `<repo>/data/` (git-ignored), whatever the working directory.
@@ -209,6 +209,20 @@ class Settings(BaseSettings):
     # Spec 024: operator-controlled allowlist for external MCP servers.
     mcp_allowed_hosts: list[str] = Field(default_factory=list)
     conversation_retention_days: int = Field(default=365, ge=30, le=730)
+
+    # Spec 031 (FR-1): the accounts that may ASK an organization for a support access, by their
+    # verified address, separated by commas. Nobody by default; no screen adds one.
+    support_operators: Annotated[frozenset[str], NoDecode] = frozenset()
+
+    @field_validator("support_operators", mode="before")
+    @classmethod
+    def _operator_addresses(cls, value: Any) -> Any:
+        # Compared with `users.email_normalized` (`auth.users.normalize_email`).
+        values = value.split(",") if isinstance(value, str) else value
+        addresses = frozenset(v.strip().lower() for v in values if v.strip())
+        if not all(re.fullmatch(r"[^@\s]+@[^@\s]+", address) for address in addresses):
+            raise ValueError("SUPPORT_OPERATORS must be email addresses separated by commas.")
+        return addresses
 
     @field_validator("mcp_allowed_hosts")
     @classmethod

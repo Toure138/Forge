@@ -44,4 +44,6 @@ Permission = Literal[
     "attachments:add",  # spec 017
     "copilot:use",  # spec 042 (FR-22)
     "copilot:manage",  # spec 042 (FR-20, FR-21)
+    "support:read",  # spec 031 (FR-8)
+    "support:manage",  # spec 031 (FR-5, FR-7)
 ]

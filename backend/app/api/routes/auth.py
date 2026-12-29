@@ -33,7 +33,7 @@ from app.auth.sessions import (
     revoke,
 )
 from app.auth.users import upsert_user
-from app.core.authz import require_authenticated
+from app.core.authz import is_operator, require_authenticated
 from app.core.clock import Clock
 from app.core.config import Settings
 from app.core.security_log import LoginFailureReason, security_event
@@ -181,6 +181,7 @@ async def auth_callback(
 
 @router.get("/session", name="auth_session", response_model=SessionOut)
 async def auth_session(
+    request: Request,
     principal: Annotated[SessionPrincipal, require_authenticated("session:read")],
 ) -> SessionOut:
     user = UserOut(
@@ -189,7 +190,11 @@ async def auth_session(
         name=principal.name,
         picture_url=principal.picture_url,
     )
-    return SessionOut(user=user, csrf_token=principal.csrf_token)
+    return SessionOut(
+        user=user,
+        csrf_token=principal.csrf_token,
+        support_operator=is_operator(request, principal),
+    )
 
 
 @router.post("/logout", name="auth_logout", status_code=204, response_class=Response)

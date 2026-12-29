@@ -9,10 +9,10 @@
 
 ## Phase 2 — Le serveur
 
-- [ ] **T003** `backend` — Réglage, permissions, `require_operator`. `test_authz.py`, `test_config.py`, `api/test_permission_matrix.py`. **AC-1.**
-- [ ] **T004** `backend` — Côté organisation : code, liste, décisions, fin d'accès. `api/test_support_access.py`. **AC-3 à AC-6, AC-11.**
-- [ ] **T005** `backend` — Côté opérateur : demander, lister, lire la fiche. `api/test_support_access.py`, `api/test_support_sheet.py`. **AC-2, AC-7, AC-8, AC-9.**
-- [ ] **T006** `backend` — Fin par le worker ; journaux. `ingestion/test_support_end.py`, `api/test_support_logs.py`. **AC-6, AC-10.**
+- [x] **T003** `backend` — Réglage, permissions, `require_operator`. `test_authz.py`, `test_config.py`, `api/test_permission_matrix.py`. **AC-1.**
+- [x] **T004** `backend` — Côté organisation : code, liste, décisions, fin d'accès. `api/test_support_access.py`. **AC-3 à AC-6, AC-11.**
+- [x] **T005** `backend` — Côté opérateur : demander, lister, lire la fiche. `api/test_support_access.py`, `api/test_support_sheet.py`. **AC-2, AC-7, AC-8, AC-9.**
+- [x] **T006** `backend` — Fin par le worker ; journaux. `ingestion/test_support_end.py`, `api/test_support_logs.py`. **AC-6, AC-10.**
 
 ## Phase 3 — L'interface
 

@@ -61,6 +61,8 @@ SecurityEventName = Literal[
     "copilot_claim_rejected",
     "copilot_link_rejected",
     "copilot_link_denied",
+    # Spec 031 (FR-13): an operator typed a code that leads nowhere. Never the code.
+    "support_code_unknown",
 ]
 LoginFailureReason = Literal[
     "email_not_verified",
@@ -104,6 +106,7 @@ _WARNINGS: Final = frozenset(
         "copilot_claim_rejected",
         "copilot_link_rejected",
         "copilot_link_denied",
+        "support_code_unknown",
     }
 )
 

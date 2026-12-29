@@ -35,7 +35,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Final, Literal, get_args
 from uuid import UUID
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy import select
 
 from app.auth.dependencies import (
@@ -46,6 +46,7 @@ from app.auth.dependencies import (
     SessionPrincipal,
 )
 from app.core.clock import Clock
+from app.core.config import Settings
 from app.core.errors import ApiError
 from app.core.security_log import SecurityEventName, security_event
 from app.db import tables
@@ -130,10 +131,15 @@ OrganizationPermission = Literal[
     # Spec 042 (FR-20 to FR-22): ask from the browser; set what the organization allows of it.
     "copilot:use",
     "copilot:manage",
-    # Spec 042 (FR-20 to FR-22): ask from the browser; set what the organization allows of it.
-    "copilot:use",
-    "copilot:manage",
+    # Spec 031 (FR-5, FR-7, FR-8): see that a support access is open; the code, the requests and
+    # every decision about them.
+    "support:read",
+    "support:manage",
 ]
+
+# Given by a setting of the platform (`SUPPORT_OPERATORS`), never by a role nor a screen (spec
+# 031, FR-1): ask an organization for a support access. Alone, it opens no organization.
+OperatorPermission = Literal["support:operate"]
 
 # Granted by a base role, inside one knowledge base only (obtained through a base membership).
 KnowledgeBasePermission = Literal[
@@ -161,13 +167,19 @@ WorkflowAction = Literal[
 ]
 
 Permission = Literal[
-    UserPermission, OrganizationPermission, KnowledgeBasePermission, AgentAction, WorkflowAction
+    UserPermission,
+    OrganizationPermission,
+    OperatorPermission,
+    KnowledgeBasePermission,
+    AgentAction,
+    WorkflowAction,
 ]
 
 USER_PERMISSIONS: Final[frozenset[UserPermission]] = frozenset(get_args(UserPermission))
 ORGANIZATION_PERMISSIONS: Final[frozenset[OrganizationPermission]] = frozenset(
     get_args(OrganizationPermission)
 )
+OPERATOR_PERMISSIONS: Final[frozenset[OperatorPermission]] = frozenset(get_args(OperatorPermission))
 KNOWLEDGE_BASE_PERMISSIONS: Final[frozenset[KnowledgeBasePermission]] = frozenset(
     get_args(KnowledgeBasePermission)
 )
@@ -176,6 +188,7 @@ WORKFLOW_ACTIONS: Final[frozenset[WorkflowAction]] = frozenset(get_args(Workflow
 ALL_PERMISSIONS: Final[frozenset[Permission]] = (
     USER_PERMISSIONS
     | ORGANIZATION_PERMISSIONS
+    | OPERATOR_PERMISSIONS
     | KNOWLEDGE_BASE_PERMISSIONS
     | AGENT_ACTIONS
     | WORKFLOW_ACTIONS
@@ -217,6 +230,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "tool_servers:manage",
             "copilot:use",
             "copilot:manage",
+            "support:read",
+            "support:manage",
         }
     ),
     Role.ADMIN: frozenset(
@@ -248,6 +263,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "tool_servers:manage",
             "copilot:use",
             "copilot:manage",
+            "support:read",
         }
     ),
     Role.MEMBER: frozenset(
@@ -490,6 +506,29 @@ def require_authenticated(permission: UserPermission) -> Any:
     return Depends(declare_permission(check, permission))
 
 
+# --- the operators of the platform (spec 031) ---
+
+
+def is_operator(request: Request, principal: Principal) -> bool:
+    """Whether the account is designated, read from the setting at each request (FR-8)."""
+    settings: Settings = request.app.state.settings
+    return principal.email_normalized in settings.support_operators
+
+
+def require_operator() -> Any:
+    """Route dependency: a valid session (401) of a designated operator. Anybody else gets the
+    very answer of a route that does not exist (FR-2). It opens no organization: what an operator
+    reads was accepted by an Owner, which Postgres checks (ADR-0028)."""
+
+    async def check(request: Request, principal: CurrentSessionDep) -> SessionPrincipal:
+        if not is_operator(request, principal):
+            raise HTTPException(404)
+        return principal
+
+    check.__name__ = "require_operator"
+    return Depends(declare_permission(check, "support:operate"))
+
+
 # --- a permission in at least one organization (spec 006) ---
 
 # The permissions `require_somewhere` accepts, and the platform security event of a refusal.
@@ -589,6 +628,9 @@ class OrgContext:
     result_export_enabled: bool = True
     mail_access: MailAccessMode = "off"
     copilot_access: CopilotAccess = "off"  # spec 042 (FR-20)
+    # Spec 031: whether the person may learn of the support accesses, on a platform that has
+    # operators.
+    support_available: bool = False
 
 
 def _organization_id(request: Request) -> UUID:
@@ -676,6 +718,7 @@ async def _organization_context(
         membership.result_export_enabled,
         membership.mail_access,
         membership.copilot_access,
+        "support:read" in permissions and bool(request.app.state.settings.support_operators),
     )
 
 

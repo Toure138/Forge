@@ -53,16 +53,17 @@ def opened_by_a_link(route: RouteContext) -> bool:
     return reads(route.dependant)
 
 
-# Path parameters that are integers, not UUIDs (spec 004: the number of a citation).
-INTEGER_PATH_PARAMETERS = frozenset({"n"})
+# Path parameters that are not UUIDs (spec 004: the number of a citation; spec 031: a part of the
+# sheet of the support).
+PATH_SAMPLES = {"n": "1", "part": "organization"}
 
 
 def concrete_path(path: str) -> str:
-    """`/organization/members/{user_id}` → `/organization/members/<random uuid>`; an integer
-    parameter (`INTEGER_PATH_PARAMETERS`) gets `1`, so that the request stays valid."""
+    """`/organization/members/{user_id}` → `/organization/members/<random uuid>`; the
+    others get their sample (`PATH_SAMPLES`), so that the request stays valid."""
     return re.sub(
         r"\{([^}]+)\}",
-        lambda match: "1" if match.group(1) in INTEGER_PATH_PARAMETERS else str(uuid.uuid4()),
+        lambda match: PATH_SAMPLES.get(match.group(1)) or str(uuid.uuid4()),
         path,
     )
 

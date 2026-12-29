@@ -63,6 +63,7 @@ def active_organization(ctx: OrgContext, name: str | None = None) -> ActiveOrgan
         result_export_enabled=ctx.result_export_enabled,
         mail_access=ctx.mail_access,
         copilot_access=ctx.copilot_access,
+        support_available=ctx.support_available,
     )
 
 

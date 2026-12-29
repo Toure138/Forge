@@ -13,7 +13,7 @@ from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
 from app.schemas.organizations import DeletionPreview
-from app.services import audit
+from app.services import audit, support
 
 DELETION_DELAY: Final = timedelta(days=14)  # Q2: not a setting
 
@@ -68,7 +68,7 @@ async def _locked(db: RequestDb) -> Any:
 
 async def schedule(db: RequestDb, *, name: str, now: datetime) -> datetime:
     """Ask for the deletion: from the commit on, everything is refused. The pending invitations
-    are revoked for good (FR-7)."""
+    are revoked for good (FR-7), the support accesses ended (spec 031, FR-15)."""
     organization_id = _organization(db)
     row = await _locked(db)
     if row.deletion_due_at is not None:  # asked by another Owner in the meantime
@@ -89,6 +89,7 @@ async def schedule(db: RequestDb, *, name: str, now: datetime) -> datetime:
         .where(i.c.organization_id == organization_id, i.c.status == "pending")
         .values(status="revoked", decided_at=now, decided_by=db.user_id)
     )
+    await support.end_all(db, now=now)
     await audit.record(
         db,
         action="organization.deletion_scheduled",

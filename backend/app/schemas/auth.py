@@ -16,3 +16,4 @@ class SessionOut(BaseModel):
 
     user: UserOut
     csrf_token: str
+    support_operator: bool = False  # spec 031: designated by the platform

@@ -24,7 +24,7 @@ from app.core.authz import Role, missing_role_permission, permission_denied
 from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
-from app.services import audit
+from app.services import audit, support
 
 PENDING = "pending"
 
@@ -378,6 +378,8 @@ async def accept(db: RequestDb, invitation_id: UUID, *, now: datetime) -> Joined
         target_id=str(invitation_id),
         details={"role": role.value},
     )
+    # Nobody looks at the sheet of their own organization (spec 031, FR-6).
+    await support.end_for_member(db, now=now)
     o = tables.organizations
     name_query = select(o.c.name).where(o.c.id == organization_id)
     name: str = (await db.connection.execute(name_query)).scalar_one()

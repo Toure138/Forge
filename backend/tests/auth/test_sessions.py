@@ -48,6 +48,7 @@ def test_session_endpoint_returns_user_and_csrf_token(
             "picture_url": GMAIL_ACCOUNT.picture,
         },
         "csrf_token": csrf_token,
+        "support_operator": False,  # spec 031: nobody by default
     }
 
 

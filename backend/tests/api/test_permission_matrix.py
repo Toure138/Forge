@@ -128,6 +128,14 @@ MAIL_023 = """
   | Régler la lecture des courriels pour l'organisation | ✅ | ✅ | ❌ | ❌ |
 """
 
+# specs/031-acces-de-support/spec.md, FR-5, FR-7 and FR-8 (rows added to the matrix).
+SUPPORT_031 = """
+  | Action | Propriétaire | Admin | Membre | Invité |
+  |---|:-:|:-:|:-:|:-:|
+  | Savoir qu'un accès de support est ouvert | ✅ | ✅ | ❌ | ❌ |
+  | Voir et remplacer le code de support, relire les demandes | ✅ | ❌ | ❌ | ❌ |
+"""
+
 ROLES = ("owner", "admin", "member", "guest")  # the table's columns, in order
 PERMISSION_DENIED = {"code": "permission_denied", "message": "Permission denied."}
 KB_NOT_FOUND = {"code": "knowledge_base_not_found", "message": "Knowledge base not found."}
@@ -162,6 +170,7 @@ MATRIX = (
     | parse_matrix(WORKFLOWS_020)
     | parse_matrix(RESULTS_022)
     | parse_matrix(MAIL_023)
+    | parse_matrix(SUPPORT_031)
 )
 
 
@@ -492,6 +501,13 @@ ACTIONS: dict[str, dict[str, Action]] = {
             "/api/organization/mail-access", json={"mode": "off"}
         ),
     },
+    "Savoir qu'un accès de support est ouvert": {
+        "list_open_support": lambda c, _: c.get("/api/organization/support"),
+    },
+    "Voir et remplacer le code de support, relire les demandes": {
+        "list_support_requests": lambda c, _: c.get("/api/organization/support/requests"),
+        "replace_support_code": lambda c, _: c.put("/api/organization/support/code"),
+    },
 }
 
 # Spec 004: the actions on a knowledge base the actor is not a member of, refused with the answer
@@ -530,10 +546,11 @@ CASES = [
 def test_every_row_of_the_matrix_is_tried() -> None:
     assert list(ACTIONS) == list(MATRIX)
     # 9 rows of spec 001, 3 of spec 003, 6 of spec 004, 1 of spec 006, 3 of spec 009,
-    # 2 of spec 013, 1 of spec 018 (two actions of spec 021 in it), 1 of spec 020, 2 of spec 022
-    assert len(MATRIX) == 31
+    # 2 of spec 013, 1 of spec 018 (two actions of spec 021 in it), 1 of spec 020, 2 of spec 022,
+    # 2 of spec 031
+    assert len(MATRIX) == 33
     assert all(ACTIONS[label] for label in MATRIX)
-    assert len(CASES) == len(set(CASES)) == 256  # 64 actions, 4 roles
+    assert len(CASES) == len(set(CASES)) == 268  # 67 actions, 4 roles
     assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE
 
 
@@ -552,7 +569,9 @@ def module_google(module_clock: FakeClock) -> FakeGoogle:
 
 @pytest.fixture(scope="module")
 def browser(module_clock: FakeClock, module_google: FakeGoogle) -> Iterator[TestClient]:
-    with client_for(create_test_app(module_clock, module_google)) as client:
+    operators = "omar@forge.test"  # spec 031: without any, the support does not exist
+    app = create_test_app(module_clock, module_google, support_operators=operators)
+    with client_for(app) as client:
         yield client
 
 

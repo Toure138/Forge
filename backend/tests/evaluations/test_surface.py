@@ -344,6 +344,19 @@ TABLES_ADDED_BY_031 = frozenset({"support_codes", "support_requests"})
 ROUTES_ADDED_BY_030: frozenset[tuple[str, str]] = frozenset(
     (method, "/api/organization/deletion") for method in ("GET", "POST", "DELETE")
 )
+ROUTES_ADDED_BY_031: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/organization/support"),
+        ("GET", "/api/organization/support/requests"),
+        ("PUT", "/api/organization/support/code"),
+        ("POST", "/api/organization/support/requests/{request_id}/accept"),
+        ("POST", "/api/organization/support/requests/{request_id}/refuse"),
+        ("POST", "/api/organization/support/requests/{request_id}/stop"),
+        ("GET", "/api/support/requests"),
+        ("POST", "/api/support/requests"),
+        ("GET", "/api/support/requests/{request_id}/sheet/{part}"),
+    }
+)
 
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
@@ -443,6 +456,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_015
         | ROUTES_ADDED_BY_042
         | ROUTES_ADDED_BY_030
+        | ROUTES_ADDED_BY_031
     )
     assert routes == expected_routes, (
         "the routes differ from those of the end of spec 004, 006, 009, 012, 013, 018, 020, 021 "

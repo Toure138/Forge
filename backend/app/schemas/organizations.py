@@ -69,3 +69,4 @@ class ActiveOrganization(_Organization):
     result_export_enabled: bool
     mail_access: MailAccessMode
     copilot_access: CopilotAccess
+    support_available: bool  # spec 031: the interface asks for the open accesses

@@ -779,6 +779,21 @@ def test_mcp_allowed_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not Settings(_env_file=None).tool_servers_available()
 
 
+def test_support_operators(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spec 031 (FR-1): nobody by default; addresses compared as `users.email_normalized`."""
+    monkeypatch.delenv("SUPPORT_OPERATORS", raising=False)
+    assert Settings(_env_file=None).support_operators == frozenset()
+    monkeypatch.setenv("SUPPORT_OPERATORS", " , ")
+    assert Settings(_env_file=None).support_operators == frozenset()
+    monkeypatch.setenv("SUPPORT_OPERATORS", " Omar@Forge.test ,nina@forge.test,")
+    assert Settings(_env_file=None).support_operators == {"omar@forge.test", "nina@forge.test"}
+    for invalid in ("omar", "*", "@forge.test", "omar@forge.test nina@forge.test"):
+        monkeypatch.setenv("SUPPORT_OPERATORS", invalid)
+        with pytest.raises(ValidationError) as error:
+            Settings(_env_file=None)
+        assert f"input_value='{invalid}" not in str(error.value)
+
+
 def test_conversation_retention_days(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CONVERSATION_RETENTION_DAYS", raising=False)
     assert Settings(_env_file=None).conversation_retention_days == 365

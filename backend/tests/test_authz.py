@@ -56,7 +56,11 @@ ORG_PERMISSIONS = {
     "copilot:use",  # spec 042: Owner, Admin and Member, never Guest
     "copilot:manage",  # spec 042: Owner and Admin
     "organization:delete",  # spec 030: the Owner alone
+    "support:read",  # spec 031: Owner and Admin
+    "support:manage",  # spec 031: the Owner alone
 }
+# Spec 031: given by a setting of the platform, by no role.
+OPERATOR_PERMISSIONS = {"support:operate"}
 USER_PERMISSIONS = {
     "session:read",
     "session:logout",
@@ -145,6 +149,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "attachments:add",
         "copilot:use",
         "copilot:manage",
+        "support:read",
     },
     "owner": ORG_PERMISSIONS,
 }
@@ -215,9 +220,16 @@ def test_no_permission_spans_organizations() -> None:
     assert set(authz.KNOWLEDGE_BASE_PERMISSIONS) == KB_PERMISSIONS
     assert set(authz.AGENT_ACTIONS) == AGENT_ACTIONS
     assert set(authz.WORKFLOW_ACTIONS) == WORKFLOW_ACTIONS
+    assert set(authz.OPERATOR_PERMISSIONS) == OPERATOR_PERMISSIONS
     assert set(authz.ALL_PERMISSIONS) == (
-        ORG_PERMISSIONS | USER_PERMISSIONS | KB_PERMISSIONS | AGENT_ACTIONS | WORKFLOW_ACTIONS
+        ORG_PERMISSIONS
+        | USER_PERMISSIONS
+        | OPERATOR_PERMISSIONS
+        | KB_PERMISSIONS
+        | AGENT_ACTIONS
+        | WORKFLOW_ACTIONS
     )
+    assert not OPERATOR_PERMISSIONS & (ORG_PERMISSIONS | USER_PERMISSIONS)
     # Organization permissions are only ever obtained through a membership (a role)...
     granted_by_roles = set().union(*authz.ROLE_PERMISSIONS.values())
     assert granted_by_roles == ORG_PERMISSIONS

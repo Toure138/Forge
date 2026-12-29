@@ -29,6 +29,7 @@ from app.api.routes import (
     previews,
     search,
     spending,
+    support,
     tool_servers,
     workflow_proposals,
     workflow_runs,
@@ -209,6 +210,7 @@ def create_app(
     app.include_router(members.router, prefix="/api")
     app.include_router(invitations.router, prefix="/api")
     app.include_router(audit.router, prefix="/api")
+    app.include_router(support.router, prefix="/api")
     app.include_router(spending.router, prefix="/api")
     app.include_router(tool_servers.router, prefix="/api")
     app.include_router(model_rules.router, prefix="/api")
