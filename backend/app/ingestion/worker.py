@@ -172,6 +172,7 @@ NoPreviews = Literal[
     "failed",
     "storage_full",
     "personal_volume_full",
+    "original_missing",
 ]
 
 LEASE_RENEW_SECONDS: Final = 30
@@ -571,6 +572,9 @@ class Worker:
         _log("claimed", job)
         if job.kind == "context":
             await self._refresh_context(job, begun)
+            return
+        if job.kind == "previews":
+            await self._backfill_previews(job, begun)
             return
         started = await jobs.start(
             self.engine,
@@ -1052,6 +1056,53 @@ class Worker:
             chunks=len(vectors),
             context_omitted=omitted or None,
         )
+
+    async def _backfill_previews(self, job: jobs.ClaimedJob, begun: datetime) -> None:
+        """Spec 028, plan P7: the previews of a document indexed before they existed, from its
+        original. Neither its passages, nor its vectors, nor its status change; an original that is
+        lost or destroyed gives none, and is not asked for again."""
+        source = await jobs.start_previews(
+            self.engine, job, now=begun, max_attempts=self.settings.ingestion_max_attempts
+        )
+        if source == "document_deleted" or source == "lease_lost":
+            await self._abandon(job, source, None)
+            return
+        if source == "not_due":
+            _log("unchanged", job)
+            return
+        if source == "exhausted":
+            _log("previews_none", job, level=logging.WARNING, reason="failed")
+            return
+        media_type, made = source.media_type, None
+        try:
+            if self.store.exists(job.organization_id, job.document_id):
+                path = self.store.path_for(job.organization_id, job.document_id)
+                made = await self._make_previews(
+                    job, _Lease(self, job), media_type, path, source.page_count
+                )
+            else:
+                _log("previews_none", job, media_type=media_type, reason="original_missing")
+            outcome = await jobs.write_previews(
+                self.engine, job, source, made, now=self.clock.now()
+            )
+        except _Abandoned as abandoned:
+            await self._abandon(job, abandoned.outcome, media_type)
+            return
+        except Exception as exc:
+            await jobs.release_lease(self.engine, job)
+            _log(
+                "retried",
+                job,
+                level=logging.WARNING,
+                media_type=media_type,
+                error_class=type(exc).__name__,
+                stack=stack_frames(exc),
+            )
+            return
+        if outcome == "storage_full" or outcome == "personal_volume_full":
+            _log("previews_none", job, media_type=media_type, reason=outcome)
+        elif outcome == "document_deleted" or outcome == "lease_lost":
+            await self._abandon(job, outcome, media_type)
 
     async def _guarded(self, lease: _Lease, call: Callable[[], T], limit: timedelta) -> T:
         """Run the blocking `call` in a thread; every `tick_seconds`, renew the lease when due and

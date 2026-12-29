@@ -65,7 +65,7 @@ from app.db.context import worker_transaction
 from app.ingestion.chunker import ChunkDraft
 from app.ingestion.drive_mirror import read_media_type
 from app.ingestion.drive_schedule import retry_delay
-from app.ingestion.previews import Preview
+from app.ingestion.previews import ILLUSTRATED, Preview
 from app.schemas.documents import DocumentErrorReason, MediaType
 from app.schemas.drive import DriveSkipReason
 from app.services import audit, storage
@@ -79,12 +79,14 @@ NoRoom = Literal["storage_full", "personal_volume_full"]
 ContentWriteOutcome = WriteOutcome | NoRoom | Literal["name_changed"]
 FailOutcome = Literal["failed", "document_deleted", "lease_lost"]
 RefuseOutcome = Literal["refused", "changed", "document_deleted", "lease_lost"]
-JobKind = Literal["content", "context"]
+JobKind = Literal["content", "context", "previews"]
 # Spec 011, plan « Réservation et publication »: what a context refresh may find.
 ContextStartOutcome = Literal[
     "document_deleted", "lease_lost", "exhausted", "not_indexed", "reingest"
 ]
 ContextPublishOutcome = Literal["written", "document_deleted", "lease_lost", "stale"]
+# Spec 028, plan P7: a document whose previews are to make (`not_due`: not any more).
+PreviewStartOutcome = Literal["document_deleted", "lease_lost", "not_due", "exhausted"]
 
 _CLAIM = text(
     "SELECT job_id, organization_id, document_id, attempts, lease_token, kind"
@@ -394,6 +396,76 @@ async def publish_context(
         )
         await connection.execute(delete(_jobs).where(_job_filter(job)))
         return "written"
+
+
+@dataclass(frozen=True)
+class PreviewSource:
+    """An indexed document whose previews were never made (spec 028, plan P7)."""
+
+    media_type: MediaType
+    page_count: int
+    indexed_at: datetime
+
+
+async def start_previews(
+    engine: AsyncEngine, job: ClaimedJob, *, now: datetime, max_attempts: int
+) -> PreviewSource | PreviewStartOutcome:
+    """A `previews` job, in one transaction: nothing of its document changes here. One that has no
+    preview to make any more loses its job; so does one that failed too often, for good."""
+    async with worker_transaction(engine, job.organization_id) as db:
+        connection = db.connection
+        document = await _lock_document(connection, job)
+        if document is None:
+            await connection.execute(delete(_jobs).where(_job_filter(job)))
+            return "document_deleted"
+        if not await _holds_lease(connection, job):
+            return "lease_lost"
+        read = (
+            await connection.execute(
+                select(_documents.c.page_count, _documents.c.previews_made_at).where(
+                    _document_filter(job)
+                )
+            )
+        ).one()
+        if (
+            document.status != "indexed"
+            or document.indexed_at is None
+            or document.drive_item_id is not None
+            or document.media_type not in ILLUSTRATED
+            or read.previews_made_at is not None
+        ):
+            await connection.execute(delete(_jobs).where(_job_filter(job)))
+            return "not_due"
+        if job.attempts > max_attempts:
+            await _store_previews(connection, job, document, None, now)
+            await connection.execute(delete(_jobs).where(_job_filter(job)))
+            return "exhausted"
+        return PreviewSource(document.media_type, read.page_count or 1, document.indexed_at)
+
+
+async def write_previews(
+    engine: AsyncEngine,
+    job: ClaimedJob,
+    source: PreviewSource,
+    previews: NewPreviews | None,
+    *,
+    now: datetime,
+) -> ContextPublishOutcome | NoRoom:
+    """The previews of a `previews` job, and nothing else of its document. Read again meanwhile
+    (`stale`), the document has those of its new reading: nothing is written."""
+    async with worker_transaction(engine, job.organization_id) as db:
+        connection = db.connection
+        document = await _lock_document(connection, job)
+        if document is None:
+            return "document_deleted"
+        if not await _holds_lease(connection, job):
+            return "lease_lost"
+        fresh = document.status == "indexed" and document.indexed_at == source.indexed_at
+        no_room = None
+        if fresh:
+            no_room = await _store_previews(connection, job, document, previews, now)
+        await connection.execute(delete(_jobs).where(_job_filter(job)))
+        return (no_room or "written") if fresh else "stale"
 
 
 async def renew_lease(

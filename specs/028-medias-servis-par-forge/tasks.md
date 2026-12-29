@@ -71,12 +71,12 @@
 
 ## Phase 3 — Rattraper
 
-- [ ] **T010** `backend` — La commande de l'exploitant.
+- [x] **T010** `backend` — La commande de l'exploitant.
   - **Contenu** — `app/ingestion/preview_backfill.py` (`status`, `enqueue --organization <id> [--limit N]`, rôle `forge_worker`, nombres seulement).
   - **Tests** — `tests/ingestion/test_preview_backfill.py::test_enqueue_and_status` (documents illustrés indexés sans aperçu, fichier joint compris ; Drive, DOCX, déjà faits, déjà en file : laissés ; rejouée : rien de plus ; sortie sans nom).
   - **Fichiers** — `app/ingestion/preview_backfill.py`.
   - **FR-10. AC-6.**
-- [ ] **T011** `backend` — Le worker traite les travaux `previews`.
+- [x] **T011** `backend` — Le worker traite les travaux `previews`.
   - **Contenu** — Plan P7 : `jobs.start_previews`, `jobs.write_previews` (`indexed_at` inchangé, place, travail supprimé), branche `previews` de `Worker._process`, original absent.
   - **Tests** — `test_preview_backfill.py::test_twice_once` (deux passages : chaque original conservé reçoit ses aperçus une fois, l'original détruit aucun et n'est plus repris ; passages, vecteurs, termes de recherche et citations identiques à un instantané ; un nouveau dépôt en attente lu avant les travaux de rattrapage ; document relu pendant le travail : rien écrit).
   - **Fichiers** — `app/ingestion/jobs.py`, `app/ingestion/worker.py`.
@@ -183,3 +183,4 @@
 
 - **2026-12-29, phase 1 (T001 à T004)**. Garde de T001 vue rouge : politique rendue à l'organisation seule → `test_read_like_its_document` échoue ; migration restaurée, même empreinte sha256 (`66c6c695…`). `uv add "pillow>=13.0.0"` : « Resolved 210 packages, Checked 170 packages », rien téléchargé, deux lignes de `uv.lock`. Contrat : `AnswerBlocks` (graphiques puis une galerie) pour `rag`, l'Analyste et l'historique ; `AnswerCharts` (graphiques seuls) pour les workflows, qui ne peuvent donc pas porter de galerie (FR-16). `schemas/errors.py` inchangé : le code est une chaîne libre, posée par le service (T012).
 - **2026-12-29, phase 2 (T005 à T009)**. Gardes vues rouges, fichiers restaurés à l'identique : T005, image enregistrée sans reconstruire ses pixels → le **commentaire** du JPEG passe (l'EXIF annoncé par le plan est déjà écarté par Pillow, le commentaire non) ; T006, `collect` sans contrôle du début du fichier → deux tests rouges. T007 : la lecture et la fabrication partagent `Worker._in_reader` (délai, enfant tué, connexions comptées) ; `write_result` rend `storage_full` ou `personal_volume_full` quand le document est écrit sans ses aperçus. `_set_error` retire les aperçus, donc aussi quand les tentatives sont épuisées. T009 : aucun correctif ; la demande par l'ancien identifiant (404) est prouvée en T013, avec la route. Un document supprimé reste nommé par son identifiant dans le journal d'audit (004), comme avant : ses aperçus, non.
+- **2026-12-29, phase 3 (T010, T011)**. Le rattrapage reprend la forme de `context_refresh` (011). Un travail devenu sans objet est retiré avec l'événement existant `unchanged` ; des tentatives épuisées comptent comme « faites » : la commande ne les reprend plus.
