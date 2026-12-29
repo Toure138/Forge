@@ -162,6 +162,8 @@
 
 ## Journal
 
+- T025 en cours : 44 tests frontend cibles et typecheck verts ; fixture locale de 1 000 conversations fictives preparee, typecheck et lint verts ; revue des AC redigee dans review.md. Le parcours au navigateur, les captures et la mesure de temps restent bloques car Computer Use ne detecte aucun navigateur ni application.
+
 - T015 : suppression en cours de run couverte pour Assistant (stream et invoke, avec appel d'outil), RAG, preparation et analyse Analyste ; plus de resultat ni d'appel suivant, 404 ou erreur SSE conversation_deleted, cout engage et agent.run stopped conserves. Six scenarios nouveaux et regression ciblee des agents verts sur forge_test ; Ruff et mypy verts. La confirmation MCP en attente reste couverte par T019.
 
 - T001 : test rouge sur la colonne de titre absente. Migration 0021, isolation de renommage et suppression, clé étrangère composite de chaque checkpoint et cascade, comparaison des schémas avec LangGraph et SQLAlchemy, relecture des dates historiques et aller-retour 0020/0021 verts. Fichiers de droits, isolation, permissions, protection des routes et surface verts ; ruff et mypy verts.
