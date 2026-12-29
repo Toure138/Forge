@@ -528,6 +528,9 @@ class RagRunUsage:
     input_tokens: int | None = None
     output_tokens: int | None = None
     second_search: bool = False
+    # Spec 042 (FR-24): a question from the browser copilot, and whether a page came with it; None:
+    # from Forge. Never its site.
+    copilot_page: bool | None = None
 
 
 def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
@@ -541,6 +544,8 @@ def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
         "output_tokens": usage.output_tokens,
         "second_search": usage.second_search,
     }
+    if usage.copilot_page is not None:
+        details |= {"copilot": True, "page": usage.copilot_page}
     if usage.passage_document_ids is not None:
         documents = dict.fromkeys(usage.passage_document_ids)
         details |= {

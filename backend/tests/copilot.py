@@ -3,15 +3,19 @@ the tests."""
 
 import base64
 import hashlib
+import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
+import httpx
 from fastapi.testclient import TestClient
+from langchain_core.messages import BaseMessage
 
 from app.auth.sessions import hash_token, new_token
-from tests.factories import CSRF_HEADER, Person, World
+from tests.factories import CSRF_HEADER, KnowledgeBase, Person, World
 
+QUESTION = "Quel est le plafond des achats ?"
 VERIFIER = "secret-of-the-extension-0123456789-abcdefghij"
 
 
@@ -69,3 +73,25 @@ def page(**fields: Any) -> Mapping[str, Any]:
         "level": "standard",
         **fields,
     }
+
+
+def ask(
+    browser: TestClient,
+    shared: Mapping[str, Any] | None,
+    *,
+    question: str = QUESTION,
+    bases: Sequence[KnowledgeBase] | None = None,
+    **more: Any,
+) -> httpx.Response:
+    """`POST /api/copilot/ask`, as the panel of the extension does."""
+    body = {"question": question, "page": shared, **more}
+    if bases is not None:
+        body["knowledge_base_ids"] = [str(kb.id) for kb in bases]
+    return browser.post("/api/copilot/ask", json=body)
+
+
+def cites_all(messages: list[BaseMessage]) -> str:
+    """A fake model that cites every extract it is given, in order; elsewhere (the search question
+    of a follow-up), it says the same thing."""
+    ids = re.findall(r'<passage id="([0-9a-f]{8})"', str(messages[-1].content))
+    return " ".join(["Le plafond est de 800 euros", *(f"[{found}]" for found in ids)]) + "."

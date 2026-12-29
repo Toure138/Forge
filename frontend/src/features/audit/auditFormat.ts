@@ -335,6 +335,10 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   analysis_model_not_allowed: "modèle devenu interdit pour l'analyse",
   // Spec 013: a run refused, or stopped between two calls.
   spending_limit_reached: 'limite de dépense atteinte',
+  // Spec 042: a question of the browser copilot refused; the site itself is never journaled.
+  copilot_off: 'copilote coupé',
+  copilot_confidential_off: 'pages confidentielles non autorisées',
+  copilot_site_forbidden: 'site interdit au copilote',
 }
 
 /** Why a launch was refused, or a run or a share ended; else one of `REASON_LABELS`. */
@@ -565,6 +569,9 @@ const CONSUMPTION: Readonly<Record<string, string>> = {
   input_tokens: 'Tokens en entrée',
   output_tokens: 'Tokens en sortie',
   second_search: 'Seconde recherche',
+  // Spec 042 (FR-24): asked from a browser, and whether a page came with the question.
+  copilot: 'Copilote du navigateur',
+  page: 'Page partagée',
 }
 
 /** The only details shown for an agent action; anything else is dropped (spec 009, AC-23). */
@@ -583,6 +590,8 @@ const AGENT_KEYS: ReadonlySet<string> = new Set([
   'model_id',
   'provider',
   'mode',
+  'copilot',
+  'page',
   'result',
   'category',
   'reason',

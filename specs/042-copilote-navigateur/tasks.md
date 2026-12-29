@@ -64,32 +64,32 @@
 
 ## Phase 3 — La page dans l'agent
 
-- [ ] **T010** `agent` — Découper la page et la délimiter (plan P5).
+- [x] **T010** `agent` — Découper la page et la délimiter (plan P5).
   - **Tests** — `tests/agents/test_rag_page.py::test_split` (aucun caractère perdu, passages bornés) ; `tests/agents/test_rag_prompt.py::test_page_zone` (balises de la page échappées, titre et site compris ; `PAGE_RULE` et sa version) ; `::test_messages_without_page_are_unchanged` (à l'octet près).
   - **Fichiers** — `app/agents/rag/page.py`, `app/agents/rag/{prompts,context}.py`.
   - **FR-14. AC-9.**
-- [ ] **T011** `agent` — Répondre avec la page, avec ou sans bases (plan P5, P6).
+- [x] **T011** `agent` — Répondre avec la page, avec ou sans bases (plan P5, P6).
   - **Tests** — `tests/agents/test_rag_page.py::test_page_and_base_are_cited`, `::test_an_invented_citation_goes`, `::test_page_alone_searches_nothing`, `::test_a_draft_without_source_is_kept_and_said`, `::test_without_page_no_source_still_empties`, `::test_absent_from_the_page`.
   - **Fichiers** — `app/agents/rag/{graph,citations}.py`.
   - **FR-10, FR-11, FR-12. AC-7, AC-8.**
-- [ ] **T012** `agent` — Une page est une donnée.
+- [x] **T012** `agent` — Une page est une donnée.
   - **Tests** — (S) `tests/agents/test_page_injection.py` : page piégée et modèle qui obéit ; recherches identiques avec et sans piège ; bases, modèle et réglages inchangés ; aucun outil ; fausse balise de fermeture dans le texte, le titre et le site.
   - **Garde** — le texte de la page transmis à l'étape qui écrit la recherche.
   - **FR-14. AC-9.**
-- [ ] **T013** `backend` — Garder l'échange sans la page (plan P3, P7).
+- [x] **T013** `backend` — Garder l'échange sans la page (plan P3, P7).
   - **Tests** — `tests/api/test_copilot_history.py` : site gardé, citation de page rendue « non gardée » ; page seule : `page_only` ; avec bases : continue dans Forge ; une page confidentielle rend la conversation confidentielle pour toujours ; visible de son seul auteur.
   - **Fichiers** — `app/services/{conversations,conversation_reading,answer_access}.py`, `app/api/routes/conversations.py`.
   - **FR-13, FR-23. AC-6, AC-15.**
-- [ ] **T014** `backend` — Préparer la question : refus, niveau et modèle (plan P4).
+- [x] **T014** `backend` — Préparer la question : refus, niveau et modèle (plan P4).
   - **Tests** — (S) `tests/api/test_copilot_ask.py::test_refusals_before_any_model` (coupé, confidentiel coupé, site interdit) ; `::test_the_strictest_level_decides` ; `::test_only_copilot_conversations_go_on` ; `::test_models_say_their_provider`.
   - **Fichiers** — `app/api/routes/{copilot,agents}.py`.
   - **Garde** — le niveau de la page ignoré dans le choix du modèle.
   - **FR-8, FR-13, FR-17, FR-20. AC-5, AC-6.**
-- [ ] **T015** `backend` — Répondre en flux, payer, arrêter, journaliser.
+- [x] **T015** `backend` — Répondre en flux, payer, arrêter, journaliser.
   - **Tests** — `tests/api/test_copilot_ask.py::test_the_stream` (extraits de page dans l'événement final seulement), `::test_the_spending_limit_counts_the_page`, `::test_a_stop_keeps_no_page`, `::test_the_setting_is_read_again`, `::test_usage_says_copilot_and_page_only` ; `/copilot/citation` : source de base seulement.
   - **Fichiers** — `app/api/routes/{copilot,agents}.py`, `app/services/model_gateway.py`.
   - **FR-11, FR-15, FR-20, FR-24. AC-7, AC-10, AC-15.**
-- [ ] **T016** `backend` — Droits relus et aucune fuite.
+- [x] **T016** `backend` — Droits relus et aucune fuite.
   - **Tests** — (S) `tests/api/test_copilot_rights.py` (base perdue, Invitée, partie d'Acme ; rien de Globex) ; (S) `tests/api/test_copilot_leaks.py` (textes témoins cherchés dans toutes les tables et tous les journaux après une réponse finie, en échec, arrêtée).
   - **Garde** — le titre de la page écrit dans un journal d'erreur.
   - **FR-19, FR-23, FR-24. AC-13, AC-15.**
@@ -173,3 +173,12 @@ Notes d'implémentation, écarts au plan, décisions prises en cours de route (a
 - Dans l'historique, le numéro d'une source de page n'est pas un bouton : une ligne sous la réponse dit que la page n'a pas été gardée.
 - `test_copilot_sites.py` côté API est réuni avec `test_copilot_setting.py`.
 - **Gardes** vues rouges, puis restaurées : la session qui accepte l'en-tête du lien (T003, `test_a_link_opens_copilot_routes_only`) ; l'échange qui ignore le secret (T005, `test_a_code_works_once_for_two_minutes_with_its_secret` et `test_claim[wrong_verifier]`) ; le réglage de l'organisation ouvert par `require_copilot` (T007, `test_the_routes_of_the_copilot_are_these`).
+
+### T010 à T016 — 2026-12-29
+
+- **Anciennes réponses** : l'agent les garde pour répondre, comme dans toute conversation. Seule l'étape qui écrit la recherche en est privée (`questions_only`), aussi quand la conversation continue dans Forge : une réponse peut reprendre un texte de la page (FR-14).
+- **Réponse sans source** (`unsourced`) : seulement avec une page, et jamais si le brouillon citait une base que la personne ne peut plus lire. Dans l'historique, elle est cachée dès qu'une base de la conversation devient illisible.
+- **Réglage relu** juste avant chaque appel au modèle : copilote, permission, et modèle encore permis pour une page confidentielle. La réponse s'arrête avec le code du refus.
+- Les refus sont journalisés avec leur motif, jamais avec le site. Le copilote ne reçoit ni galerie ni image de page.
+- `test_single_model_path.py` admet trois noms de sites Google dans la liste des sites interdits : ils sont comparés, jamais appelés.
+- **Gardes** vues rouges, puis restaurées : le texte de la page transmis à l'étape de recherche (T012, `test_the_searches_are_the_same_with_a_trap`) ; le niveau de la page ignoré dans le choix du modèle (T014, `test_the_strictest_level_decides`) ; le titre de la page dans un journal d'erreur (T016, `test_nothing_stays`).

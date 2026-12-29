@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -447,10 +448,18 @@ GOOGLE_HOST = re.compile(
     r"(?i)(?<![a-z0-9-])(?:[a-z0-9-]+\.)*(?:googleapis|googleusercontent|google)\.com(?![a-z0-9-])"
 )
 GOOGLE_MODULES = frozenset({"app.auth.google"})
+# Spec 042: names of sites whose pages the copilot refuses; compared, never called.
+GOOGLE_NAMES = {
+    "app.services.copilot_sites": {
+        "passwords.google.com",
+        "accounts.google.com",
+        "myaccount.google.com",
+    }
+}
 GOOGLE_PACKAGE = ("app", "drive")
 
 
-def google_host_lines(source: str) -> list[int]:
+def google_host_lines(source: str, names: Collection[str] = ()) -> list[int]:
     """Lines of the string constants (f-string parts and docstrings included) that name a Google
     host."""
     return sorted(
@@ -460,6 +469,7 @@ def google_host_lines(source: str) -> list[int]:
             if isinstance(node, ast.Constant)
             and isinstance(node.value, str)
             and GOOGLE_HOST.search(node.value)
+            and node.value not in names
         }
     )
 
@@ -470,7 +480,7 @@ def google_host_violations(modules: list[tuple[str, str]]) -> dict[str, list[int
         for module, source in modules
         if module not in GOOGLE_MODULES
         and tuple(module.split("."))[: len(GOOGLE_PACKAGE)] != GOOGLE_PACKAGE
-        and (lines := google_host_lines(source))
+        and (lines := google_host_lines(source, GOOGLE_NAMES.get(module, ())))
     }
 
 

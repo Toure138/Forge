@@ -134,7 +134,9 @@ from app.agents.assistant.graph import INSTRUCTIONS_BYTES
 from app.agents.blocks.write import AccessLost
 from app.agents.checkpoints import conversation_checkpointer, kept_messages
 from app.agents.proposal import agent as proposal
-from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext
+from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext, RunClosed
+from app.agents.rag.graph import NAME as RAG_NAME
+from app.agents.rag.page import SharedPage, shared_page
 from app.agents.rag.prompts import answer_bytes
 from app.agents.registry import AgentRegistry, AgentSpec
 from app.agents.workflow import graph as workflow
@@ -196,6 +198,7 @@ from app.schemas.agents import (
 from app.schemas.answer_blocks import AnswerBlock, GalleryBlock
 from app.schemas.audit import AuditDetailValue
 from app.schemas.configured_agents import ConfiguredRunRequest
+from app.schemas.copilot import CopilotAccess, CopilotAsk, CopilotFinal, CopilotScope
 from app.schemas.models import UsableModels
 from app.schemas.search import CitedSource, SearchQuery
 from app.schemas.spending import SpendingLimit, SpendingRefusal
@@ -212,10 +215,12 @@ from app.services import (
     configured_agents,
     conversation_reading,
     conversations,
+    copilot_sites,
     drive_access,
     galleries,
     knowledge_bases,
     model_gateway,
+    organizations,
     search,
     shown_sources,
     spending,
@@ -447,6 +452,19 @@ def agent_scope_refusal(
         return no_readable_agent_knowledge_base()
     if new_conversation and len(readable) > knowledge_bases.max_per_request(settings):
         return too_many_agent_knowledge_bases()
+    return None
+
+
+def copilot_refusal(access: CopilotAccess, *, confidential_page: bool) -> ApiError | None:
+    """What the organization does not allow of the browser copilot (spec 042, FR-20)."""
+    if access == "off":
+        return ApiError(403, "copilot_off", "The copilot is off in this organization.")
+    if confidential_page and access != "confidential":
+        return ApiError(
+            403,
+            "copilot_confidential_off",
+            "Confidential pages are not allowed here.",
+        )
     return None
 
 
@@ -713,6 +731,22 @@ class RagRun:
     files: ConversationFiles = NO_FILES
     # Spec 025: the id of the answer, if it is saved; told before the graph runs.
     answer_id: UUID = field(default_factory=uuid4)
+    # Spec 042: what a question of the browser copilot has besides; None: from Forge.
+    copilot: "CopilotRun | None" = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class CopilotRun:
+    """A question from a browser (spec 042). `page`: the one it came with, for this run only;
+    `confidential`: the page, or something of the conversation, is."""
+
+    page: SharedPage | None = field(repr=False)
+    kept: conversations.PageKept | None = field(repr=False)
+    confidential: bool
+
+    @property
+    def confidential_page(self) -> bool:
+        return self.kept is not None and self.kept.level == "confidential"
 
 
 @dataclass(frozen=True)
@@ -784,6 +818,7 @@ async def _conversation_scope(
     clock: Clock,
     agent: RunAgent,
     mode: RunMode,
+    with_page: bool = False,
 ) -> KnowledgeBaseScope:
     """The scope of a next message of a RAG conversation (FR-46, FR-47, FR-8), recomputed at
     each message: the conversation's bases (fixed: a request that names another set is refused,
@@ -798,7 +833,7 @@ async def _conversation_scope(
         )
     readable = await knowledge_bases.readable_now(db, ctx, stored)
     files = await conversations.files_of(db, conversation_id)
-    if not readable and not files.total:
+    if not readable and not files.total and not with_page:  # a page is enough (spec 042)
         await _refuse_run(db, no_readable_knowledge_base(), model_id, catalog, clock, agent, mode)
     return _readable_scope(readable, len(stored), files)
 
@@ -1302,6 +1337,7 @@ async def _start_rag(
     conversation_bases: Sequence[UUID],
     stopped_answer_ids: Sequence[UUID],
     as_table: bool,
+    copilot: CopilotRun | None = None,
 ) -> PreparedRun:
     """The end of the preparation of a RAG run, its model decided: nothing is held while the
     question is embedded (up to `EMBEDDING_QUERY_TIMEOUT_SECONDS`) and Google asked for an access
@@ -1311,7 +1347,10 @@ async def _start_rag(
     reads the memberships again in the SQL."""
     await db.release()
     entry = decided.entry
-    vector = await _embed_rag_question(request, ctx, clock, agent, mode, entry, question)
+    page = None if copilot is None else copilot.page
+    vector: list[float] = []
+    if page is None or not page.alone:  # nothing to search beside a page alone (spec 042)
+        vector = await _embed_rag_question(request, ctx, clock, agent, mode, entry, question)
     drive = await drive_scope(request.app.state, ctx, scope.knowledge_base_ids)
     instructions = "" if agent.configured is None else agent.configured.instructions
     state = request.app.state
@@ -1329,7 +1368,7 @@ async def _start_rag(
                 stopped=stopped_answer_ids,
             )
         history = [(asked, answer or "") for asked, answer in checked]
-    size = answer_bytes(question, history, instructions, as_table)
+    size = answer_bytes(question, history, instructions, as_table, page)
     agent_name, configured_agent_id = agent.conversation_key
     with _opening(ctx, agent, mode, entry):
         async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
@@ -1348,6 +1387,7 @@ async def _start_rag(
                     configured_agent_id=configured_agent_id,
                     trial_agent_id=trial_of,
                     question=question,
+                    from_copilot=copilot is not None,
                 )
             account = await _open_account(
                 tx, ctx, clock, request, mode, agent, decided, size, answer=True
@@ -1365,8 +1405,136 @@ async def _start_rag(
         instructions=instructions,
         as_table=as_table,
         files=scope.files,
+        copilot=copilot,
     )
     return PreparedRun(decided, thread_id, _config(ctx, thread_id), account, rag)
+
+
+async def copilot_models(
+    db: RequestDb, ctx: OrgContext, clock: Clock, request: Request, body: CopilotScope
+) -> UsableModels:
+    """The models for a new conversation of the browser copilot (spec 042, FR-13): the strictest
+    level of the page and of the bases decides."""
+    bases = await knowledge_bases.require_readable(
+        db, ctx, body.knowledge_base_ids, now=clock.now()
+    )
+    rules = await model_gateway.read_rules(db)
+    return usable_models(
+        rules,
+        request.app.state.catalog,
+        request.app.state.settings,
+        _agent_spec(request, RAG_NAME),
+        confidential=body.confidential_page or knowledge_bases.confidential_scope(bases),
+        default_model_id=rules.default_model_id,
+    )
+
+
+async def prepare_copilot(
+    db: RequestDb, ctx: OrgContext, clock: Clock, request: Request, body: CopilotAsk
+) -> PreparedRun:
+    """A question of the browser copilot to `rag` (spec 042, plan P4), in the order of `_prepare`:
+    every refusal comes before anything is created or called, and is journaled without the site.
+    Its conversations are its own: the link of a browser goes on with no other (FR-17). With a
+    page, no base is needed; the strictest level of the page, of the bases and of the conversation
+    decides of the model."""
+    agent, page = RunAgent(RAG_NAME), body.page
+    settings: Settings = request.app.state.settings
+    catalog: Catalog = request.app.state.catalog
+    is_confidential = page is not None and page.level == "confidential"
+    refusal = copilot_refusal(ctx.copilot_access, confidential_page=is_confidential)
+    if refusal is None and page is not None:
+        forbidden = await copilot_sites.all_forbidden(db)
+        if copilot_sites.is_forbidden(page.site, forbidden):
+            refusal = ApiError(
+                403, "copilot_site_forbidden", "This site is forbidden to the copilot."
+            )
+    if refusal is not None:
+        await _refuse_run(db, refusal, body.model_id, catalog, clock, agent, "stream")
+    thread_id: UUID | None = None
+    conversation_model_id: str | None = None
+    if body.thread_id is not None:
+        thread_id, conversation_model_id = await conversations.find(
+            db,
+            body.thread_id,
+            *agent.conversation_key,
+            from_copilot=True,
+            ctx=ctx,
+            now=clock.now(),
+            retention_days=settings.conversation_retention_days,
+        )
+        scope = await _conversation_scope(
+            db,
+            ctx,
+            thread_id,
+            body.knowledge_base_ids,
+            model_id=conversation_model_id,
+            catalog=catalog,
+            clock=clock,
+            agent=agent,
+            mode="stream",
+            with_page=page is not None,
+        )
+    else:
+        ids = body.knowledge_base_ids or []
+        check_knowledge_base_ids(ids, settings, with_file=page is not None)
+        bases = await knowledge_bases.require_readable(db, ctx, ids, now=clock.now())
+        scope = _readable_scope(bases, len(ids))
+    decided = await _decided(
+        db,
+        clock,
+        request,
+        "stream",
+        agent,
+        requested_model_id=body.model_id,
+        conversation_model_id=conversation_model_id,
+        confidential=scope.confidential or is_confidential,
+    )
+    shared = kept = None
+    if page is not None:
+        alone = not scope.knowledge_base_ids and not scope.files.total
+        shared = shared_page(site=page.site, title=page.title, text=page.text, alone=alone)
+        kept = conversations.PageKept(page.site, page.level)
+    return await _start_rag(
+        db,
+        ctx,
+        clock,
+        request,
+        "stream",
+        agent,
+        decided,
+        body.question,
+        scope,
+        thread_id=thread_id,
+        conversation_bases=scope.knowledge_base_ids,
+        stopped_answer_ids=(),
+        as_table=False,
+        copilot=CopilotRun(shared, kept, scope.files.confidential or is_confidential),
+    )
+
+
+async def _copilot_may_go_on(
+    db: RequestDb, ctx: OrgContext, request: Request, run: CopilotRun, entry: ModelEntry
+) -> None:
+    """Read again just before each call to the model (FR-20): the setting, the permission, and
+    whether `entry` may still be given a confidential page."""
+    if "copilot:use" not in await permissions_now(db, ctx.organization_id, ctx.principal.user_id):
+        raise RunClosed("permission_denied", "Permission denied.")
+    access = await organizations.copilot_access_now(db)
+    refusal = copilot_refusal(access, confidential_page=run.confidential_page)
+    if refusal is not None:
+        raise RunClosed(refusal.code, refusal.message)
+    if run.confidential:
+        decided = await _choice(
+            db,
+            request,
+            RAG_NAME,
+            requested_model_id=None,
+            conversation_model_id=entry.id,
+            agent_default_model_id=None,
+            confidential=True,
+        )
+        if isinstance(decided, ModelRefusal):
+            raise RunClosed(decided.code, REFUSALS[decided.code][1])
 
 
 async def _prepare_configured(
@@ -1823,6 +1991,8 @@ def _rag_context(
     async def alive() -> None:
         async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
             await conversations.require_alive(tx, conversation_id)
+            if rag.copilot is not None:
+                await _copilot_may_go_on(tx, ctx, request, rag.copilot, entry)
 
     async def find(query: str | None) -> list[search.Passage]:
         nonlocal attached
@@ -1886,6 +2056,8 @@ def _rag_context(
         check_alive=alive,
         instructions=rag.instructions,
         as_table=rag.as_table,
+        page=None if rag.copilot is None else rag.copilot.page,
+        questions_only=rag.files.pages or rag.copilot is not None,
     )
 
 
@@ -2079,6 +2251,7 @@ def _rag_scope(rag: RagRun) -> RagRunUsage:
         input_tokens=_total(call.input_tokens for call in rag.calls),
         output_tokens=_total(call.output_tokens for call in rag.calls),
         second_search=len(rag.retrieval) > 1,
+        copilot_page=None if rag.copilot is None else rag.copilot.page is not None,
     )
 
 
@@ -2099,7 +2272,7 @@ def _rag_usage(rag: RagRun, state: dict[str, Any]) -> RagRunUsage:
         passage_document_ids=[p.document_id for p in passages if not p.attachment],
         passages=len(passages),
         origins=search.origin_counts(passages),
-        citations_kept=len(state["citations"]),
+        citations_kept=len(state["citations"]) + len(state.get("page_excerpts", ())),
         citations_removed=state["citations_removed"],
         outcome=state["outcome"],
         drive=(
@@ -2137,9 +2310,16 @@ async def _append_exchange(
             partial_access=rag.partial_access,
             now=clock.now(),
             answer_id=rag.answer_id,
+            page=None if rag.copilot is None else rag.copilot.kept,
+            page_excerpts=state.get("page_excerpts", ()),
         )
         sources = await shown_sources.shown(tx, state["citations"])
-        gallery = await galleries.of_answer(tx, ctx, state["citations"], state["outcome"])
+        # A browser linked to the copilot opens no image of a document (spec 042).
+        gallery = (
+            await galleries.of_answer(tx, ctx, state["citations"], state["outcome"])
+            if rag.copilot is None
+            else []
+        )
     # The charts of a verified answer (spec 027), from the passages it cites, then its images (spec
     # 028): never kept.
     truncated = state.get("truncated", False)
@@ -2684,6 +2864,14 @@ def _metadata(run: PreparedRun) -> dict[str, Any]:
     return metadata
 
 
+def stream_copilot(
+    ctx: OrgContext, clock: Clock, request: Request, run: PreparedRun
+) -> EventSourceResponse:
+    """Spec 042: the events of the RAG agent; `final` is a `CopilotFinal`."""
+    assert run.rag is not None  # `prepare_copilot`
+    return _rag_response(RunAgent(RAG_NAME), ctx, clock, request, run, run.rag)
+
+
 def _rag_response(
     agent: RunAgent,
     ctx: OrgContext,
@@ -2796,11 +2984,16 @@ async def _rag_events(
             outcome=state["outcome"],
             citations=sources,
             message_id=message_id,
-            searched_question=state["query"],
+            searched_question=state.get("query"),
             truncated=state.get("truncated", False),
             blocks=blocks,
         )
+        if rag.copilot is not None:
+            final = CopilotFinal(**dict(final), page_excerpts=list(state.get("page_excerpts", ())))
         yield sse("final", final.model_dump(mode="json"))
+    except RunClosed as closed:
+        end.result = "stopped"
+        yield sse("error", {"code": closed.code, "message": closed.message})
     except Exception as exc:
         if isinstance(exc, conversations.ConversationGone) or await _run_deleted(
             ctx, request, run.thread_id

@@ -405,6 +405,7 @@ async def test_dependencies_live_in_context_not_state() -> None:
         "outcome",
         "citations",
         "citations_removed",
+        "page_excerpts",  # spec 042: what the answer cites of a shared page
     }
     assert {f.name for f in fields(RagContext)} == {
         "search",
@@ -415,6 +416,8 @@ async def test_dependencies_live_in_context_not_state() -> None:
         "instructions",
         "as_table",  # spec 027
         "check_alive",  # spec 014: the conversation may be deleted during the run
+        "page",  # spec 042: never in the state
+        "questions_only",
     }
 
     passage = make_passage()

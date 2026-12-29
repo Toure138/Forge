@@ -879,6 +879,9 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/copilot/links/{link_id}"),
         ("POST", "/api/copilot/claim"),
         ("DELETE", "/api/copilot/link"),
+        ("POST", "/api/copilot/models"),
+        ("POST", "/api/copilot/ask"),
+        ("POST", "/api/copilot/citation"),
         ("PUT", "/api/organization/copilot"),
         ("PUT", "/api/organization/copilot/sites"),
         # Spec 024: organization tool servers and a personal confirmation, never the model catalog.

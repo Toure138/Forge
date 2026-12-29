@@ -37,6 +37,7 @@ def stored_pages(references: Iterable[Mapping[str, Any]]) -> list[CitedPage]:
     return [
         CitedPage(ref["n"], UUID(ref["document_id"]), ref["address"].get("page_start") or 1)
         for ref in references
+        if "page" not in ref  # of a browser, not kept (spec 042)
     ]
 
 

@@ -1,7 +1,7 @@
 """Reconstruct the visible exchanges without exposing checkpoint internals (spec 014)."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -112,8 +112,9 @@ class StoredExchange:
     position: int
     question: str
     answer: Any | None
-    references: AnswerReferences | None
+    references: AnswerReferences | None  # None: the answer is not shown any more
     limits: list[AnalysisLimit]
+    page_site: str | None = None  # spec 042
 
 
 def _source(reference: dict[str, Any], conversation_id: UUID) -> SourceKey:
@@ -131,7 +132,11 @@ def _references(
     documents: tuple[SourceKey, ...] = (),
 ) -> AnswerReferences | None:
     try:
-        refs = tuple(CitationRef(ref["n"], _source(ref, conversation_id)) for ref in citations)
+        refs = tuple(
+            CitationRef(ref["n"], _source(ref, conversation_id))
+            for ref in citations
+            if "page" not in ref
+        )
     except (ValueError, KeyError, TypeError):
         return None
     return AnswerReferences(refs, documents)
@@ -150,6 +155,7 @@ async def _rag_page(
         select(
             question.c.seq.label("position"),
             question.c.content.label("question"),
+            question.c.page_site,
             answer.c.id,
             answer.c.content,
             answer.c.outcome,
@@ -176,9 +182,38 @@ async def _rag_page(
     ).all()
     return [
         StoredExchange(
-            row.position, row.question, row, _references(row.citations, conversation_id), []
+            row.position,
+            row.question,
+            row,
+            _references(row.citations, conversation_id),
+            [],
+            row.page_site,
         )
         for row in rows
+    ]
+
+
+async def _shown_rag_page(
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    before: int | None,
+    limit: int = PAGE_SIZE + 1,
+    stopped: Sequence[UUID] = (),
+) -> list[StoredExchange]:
+    """`_rag_page`, without the text of an answer written from a page with no citation (spec 042)
+    once a base of the conversation is out of reach: nothing says what it took from it."""
+    stored = await _rag_page(db, conversation_id, before, limit, stopped)
+    if not any(turn.answer.outcome == "unsourced" for turn in stored if turn.answer is not None):
+        return stored
+    recorded = await conversations.knowledge_bases_of(db, conversation_id)
+    if len(await knowledge_bases.readable_now(db, ctx, recorded)) == len(recorded):
+        return stored
+    return [
+        replace(turn, references=None)
+        if turn.answer is not None and turn.answer.outcome == "unsourced"
+        else turn
+        for turn in stored
     ]
 
 
@@ -264,7 +299,7 @@ async def checked_history(
     stored = (
         await _analyst_page(db, conversation_id, None, turns)
         if analyst
-        else await _rag_page(db, conversation_id, None, turns, stopped)
+        else await _shown_rag_page(db, ctx, conversation_id, None, turns, stopped)
     )
     sources = await check_answers(
         db,
@@ -326,8 +361,16 @@ async def _checked_page(
                     *blocks_of(turn.answer.content, citations, turn.answer.outcome, False),
                     *gallery,
                 ],
+                page_sources=[ref["n"] for ref in turn.answer.citations if "page" in ref],
             )
-        result.append(Exchange(position=turn.position, question=turn.question, answer=answer))
+        result.append(
+            Exchange(
+                position=turn.position,
+                question=turn.question,
+                answer=answer,
+                page_site=turn.page_site,
+            )
+        )
     return ExchangePage(exchanges=list(reversed(result)), has_older=len(stored) > PAGE_SIZE)
 
 
@@ -365,7 +408,7 @@ async def _exchanges(
     stored = (
         await _analyst_page(db, row.id, before)
         if row.agent_name == "analyst"
-        else await _rag_page(db, row.id, before)
+        else await _shown_rag_page(db, ctx, row.id, before)
     )
     return await _checked_page(db, ctx, stored, access)
 
@@ -404,6 +447,9 @@ async def _header(
             readable = [base for base in readable if base.knowledge_base_id in scope]
             name = configuration.kind
         files = await conversations.files_of(db, row.id)
+        if row.from_copilot and not recorded and not files.total:
+            # Spec 042: about the pages of a browser alone, which Forge does not have.
+            return reference, bases, Continuation(possible=False, reason="page_only")
         confidential = files.confidential or any(base.level == "confidential" for base in readable)
     elif name == "assistant" and row.tool_server_id is not None:
         server = tables.tool_servers

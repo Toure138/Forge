@@ -1436,10 +1436,12 @@ async def stream_until_disconnect(
     path: str,
     body: bytes,
     entered: threading.Event,
+    *headers: tuple[bytes, bytes],
 ) -> list[dict[str, Any]]:
     """POST `body` to `path` as `person` in Acme, straight through ASGI, and disconnect once
     `entered` is set (the model runs); the messages the application sent."""
     scope = asgi_scope(world, person, path, body)
+    scope["headers"] += headers
     loop = asyncio.get_running_loop()
     disconnected = asyncio.Event()
     request_sent = False

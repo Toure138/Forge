@@ -15,6 +15,9 @@ COPILOT_ROUTES = {
     "cut_copilot_link",
     "list_copilot_organizations",
     "get_copilot_setup",
+    "list_copilot_models",
+    "ask_copilot",
+    "open_copilot_citation",
 }
 
 

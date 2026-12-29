@@ -187,6 +187,8 @@ describe('actions agent.*', () => {
         input_tokens: 1200,
         output_tokens: null,
         second_search: true,
+        copilot: true,
+        page: false,
       }),
     )
 
@@ -195,6 +197,8 @@ describe('actions agent.*', () => {
       'Tokens en entrée : 1200',
       'Tokens en sortie : —',
       'Seconde recherche : oui',
+      'Copilote du navigateur : oui',
+      'Page partagée : non',
     ])
   })
 

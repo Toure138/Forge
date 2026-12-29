@@ -63,6 +63,7 @@ from app.schemas.conversations import (
     ConversationQuery,
     HistoryCursor,
 )
+from app.schemas.copilot import PageExcerpt, PageLevel
 from app.schemas.previews import SourcePreview
 from app.schemas.search import Citation, CitationView, PassageAddress
 from app.services import configured_agents, knowledge_bases, previews, shown_sources, storage
@@ -153,6 +154,7 @@ async def find(
     configured_agent_id: UUID | None = None,
     *,
     trial_agent_id: UUID | None = None,
+    from_copilot: bool = False,
     ctx: OrgContext,
     now: datetime,
     retention_days: int,
@@ -161,7 +163,8 @@ async def find(
     `agent_name` (and exactly `configured_agent_id`) in the active organization; 404
     `conversation_not_found` otherwise. Its model is the one fixed at its creation (FR-18): read
     here, never changed (forge_app has no UPDATE on the model column). `trial_agent_id` (spec 015):
-    the trial of the draft of this agent, found in no other way."""
+    the trial of the draft of this agent, found in no other way. `from_copilot` (spec 042): only one
+    started from the browser copilot, whose link opens no other."""
     c = tables.conversations
     statement = (
         select(c.c.id, c.c.model_id)
@@ -171,6 +174,8 @@ async def find(
         .where(c.c.agent_name == agent_name)
         .where(c.c.configured_agent_id.is_not_distinct_from(configured_agent_id))
     )
+    if from_copilot:
+        statement = statement.where(c.c.from_copilot)
     row = (await db.connection.execute(statement)).one_or_none()
     if row is None:
         raise conversation_not_found()
@@ -189,6 +194,7 @@ async def create(
     tool_server_id: UUID | None = None,
     question: str | None = None,
     unasked_until: datetime | None = None,
+    from_copilot: bool = False,
 ) -> UUID:
     """A new conversation of the current user with `agent_name` in the active organization, made
     by the server, with `model_id` as its model for its whole life (FR-18). Called only once the
@@ -221,6 +227,7 @@ async def create(
         tool_server_id=tool_server_id,
         had_tool_server=tool_server_id is not None,
         unasked_until=unasked_until,
+        from_copilot=from_copilot,
     )
     try:
         await db.connection.execute(statement)
@@ -312,13 +319,24 @@ async def knowledge_bases_of(db: RequestDb, conversation_id: UUID) -> list[UUID]
 
 
 @dataclass(frozen=True)
+class PageKept:
+    """All that Forge keeps of a page shared from a browser (spec 042, FR-23)."""
+
+    site: str
+    level: PageLevel
+
+
+@dataclass(frozen=True)
 class ConversationFiles:
     """The files attached to a conversation (spec 017), by their states and levels only: how many,
-    how many are not read yet, and whether one is confidential (FR-19)."""
+    how many are not read yet, and whether one is confidential (FR-19). A page shared from a
+    browser (spec 042) is not a file, and is not kept, but its answers are: a confidential one makes
+    the conversation `confidential` for good, and `pages` says that there was one."""
 
     total: int = 0
     not_ready: int = 0
     confidential: bool = False
+    pages: bool = False
 
 
 NO_FILES: Final = ConversationFiles()
@@ -341,7 +359,17 @@ async def files_of(db: RequestDb, conversation_id: UUID) -> ConversationFiles:
         .where(d.c.conversation_id == conversation_id)
     )
     row = (await db.connection.execute(statement)).one()
-    return ConversationFiles(row.total, row.not_ready, row.confidential > 0)
+    m = tables.conversation_messages
+    levels = select(m.c.page_level).where(
+        m.c.organization_id == organization_id,
+        m.c.user_id == user_id,
+        m.c.conversation_id == conversation_id,
+        m.c.page_level.is_not(None),
+    )
+    pages = set((await db.connection.execute(levels.distinct())).scalars())
+    return ConversationFiles(
+        row.total, row.not_ready, row.confidential > 0 or "confidential" in pages, bool(pages)
+    )
 
 
 async def mark_discarded(db: RequestDb, conversation_id: UUID, answer_ids: Sequence[UUID]) -> None:
@@ -418,6 +446,11 @@ def citation_reference(citation: Citation) -> dict[str, Any]:
     }
 
 
+def page_reference(excerpt: PageExcerpt) -> dict[str, Any]:
+    """What the memory keeps of a citation of a page (spec 042, FR-23): its number."""
+    return {"n": excerpt.n, "page": True}
+
+
 # Serializes the writers of one conversation (two messages sent at once would take the same `seq`):
 # a lock of the transaction, keyed by the conversation id (forge_app may not UPDATE, hence may not
 # lock `conversations` FOR UPDATE).
@@ -439,6 +472,8 @@ async def append_exchange(
     partial_access: PartialAccess | None,
     now: datetime,
     answer_id: UUID | None = None,
+    page: PageKept | None = None,
+    page_excerpts: Sequence[PageExcerpt] = (),
 ) -> UUID:
     """Append one exchange of a RAG conversation of the current user (FR-61, FR-62): the question
     (`user`), then the displayed answer (`assistant`: verified, "" for `no_source` and
@@ -448,7 +483,10 @@ async def append_exchange(
     created for this user: RLS and the composite foreign key refuse any other.
 
     Spec 017 (FR-4): the first question of a conversation started by a file gives it its title, and
-    it is no longer deleted after a day."""
+    it is no longer deleted after a day.
+
+    Spec 042 (FR-23): of the page shared with the question, `page` (its site and its level) and the
+    numbers of `page_excerpts` only."""
     organization_id, user_id = _owner(db)
     m = tables.conversation_messages
     await db.connection.execute(_LOCK_CONVERSATION, {"key": _lock_key(conversation_id)})
@@ -481,6 +519,8 @@ async def append_exchange(
                 "outcome": None,
                 "citations": [],
                 "partial_access": null(),  # SQL NULL; None would be the JSON `null`
+                "page_site": None if page is None else page.site,
+                "page_level": None if page is None else page.level,
             },
             {
                 **common,
@@ -489,10 +529,18 @@ async def append_exchange(
                 "role": "assistant",
                 "content": answer,
                 "outcome": outcome,
-                "citations": [citation_reference(c) for c in citations],
+                "citations": sorted(
+                    [
+                        *map(citation_reference, citations),
+                        *map(page_reference, page_excerpts),
+                    ],
+                    key=lambda reference: reference["n"],
+                ),
                 "partial_access": (
                     null() if partial_access is None else partial_access.model_dump()
                 ),
+                "page_site": None,
+                "page_level": None,
             },
         ],
     )
@@ -531,7 +579,7 @@ async def _stored_reference(
 ) -> dict[str, Any]:
     """The reference `n` of the answer `message_id` of the current user's conversation
     (`citation_reference`); 404 `citation_not_found` for a message of another conversation, a
-    question, or a number the answer does not have."""
+    question, a number the answer does not have, or that of a page, which is not kept (spec 042)."""
     organization_id, user_id = _owner(db)
     m = tables.conversation_messages
     statement = (
@@ -545,7 +593,7 @@ async def _stored_reference(
     )
     citations = (await db.connection.execute(statement)).scalar_one_or_none()
     for reference in citations or []:
-        if reference["n"] == n:
+        if reference["n"] == n and "page" not in reference:
             found: dict[str, Any] = reference
             return found
     raise citation_not_found()

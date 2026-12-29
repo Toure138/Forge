@@ -11,14 +11,23 @@ and, with its link only (`Authorization: Bearer`; the cookie is ignored):
 DELETE /copilot/link           -> cut itself
 GET    /copilot/organizations  -> where the person may use it
 GET    /copilot/setup          -> the setting, the forbidden sites, the bases they can read
+POST   /copilot/models         -> the models usable for a page and bases (the strictest level)
+POST   /copilot/ask            -> an answer, as Server-Sent Events (those of the RAG agent; `final`
+                                  has the extracts of the page it cites)
+POST   /copilot/citation       -> a passage of a base cited by an answer of the copilot
+
+A page comes in the body of a question and is never kept (FR-23).
 """
 
+from collections.abc import Sequence
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Request, Response
+from sse_starlette.sse import EventSourceResponse
 
-from app.api.dependencies import ClockDep
+from app.api.dependencies import ClockDep, FileAccessDep, SettingsDep
+from app.api.routes import agents
 from app.auth import copilot_links
 from app.auth.dependencies import LinkedBrowser, SessionPrincipal
 from app.core.authz import (
@@ -33,22 +42,33 @@ from app.core.errors import ApiError
 from app.core.security_log import security_event
 from app.db.context import RequestDbDep
 from app.schemas.copilot import (
+    CopilotAsk,
     CopilotBase,
+    CopilotCitation,
     CopilotClaim,
     CopilotLink,
     CopilotLinkCode,
     CopilotLinkCreate,
     CopilotOrganization,
+    CopilotScope,
     CopilotSetup,
     CopilotToken,
 )
-from app.services import copilot_sites, knowledge_bases, organizations
+from app.schemas.models import UsableModels
+from app.schemas.search import CitationView
+from app.services import conversations, copilot_sites, knowledge_bases, organizations
 
 router = APIRouter(prefix="/copilot", tags=["copilot"])
 
 CopilotUse = Annotated[OrgContext, require_copilot("copilot:use")]
 Linked = Annotated[LinkedBrowser, require_linked()]
 OwnLinks = Annotated[SessionPrincipal, require_authenticated("copilot:manage_own")]
+
+
+def _require_open(ctx: OrgContext) -> None:
+    refusal = agents.copilot_refusal(ctx.copilot_access, confidential_page=False)
+    if refusal is not None:
+        raise refusal
 
 
 def copilot_link_not_found() -> ApiError:
@@ -144,3 +164,66 @@ async def get_copilot_setup(ctx: CopilotUse, db: RequestDbDep) -> CopilotSetup:
             for base in await knowledge_bases.list_mine(db, ctx)
         ],
     )
+
+
+@router.post("/models", name="list_copilot_models", response_model=UsableModels)
+async def list_copilot_models(
+    body: CopilotScope, ctx: CopilotUse, db: RequestDbDep, clock: ClockDep, request: Request
+) -> UsableModels:
+    _require_open(ctx)
+    return await agents.copilot_models(db, ctx, clock, request, body)
+
+
+@router.post("/ask", name="ask_copilot")
+async def ask_copilot(
+    body: CopilotAsk, ctx: CopilotUse, db: RequestDbDep, clock: ClockDep, request: Request
+) -> EventSourceResponse:
+    """Every refusal is a JSON error before any event, with nothing created and no model called."""
+    run = await agents.prepare_copilot(db, ctx, clock, request, body)
+    return agents.stream_copilot(ctx, clock, request, run)
+
+
+@router.post("/citation", name="open_copilot_citation", response_model=CitationView)
+async def open_copilot_citation(
+    body: CopilotCitation,
+    ctx: CopilotUse,
+    db: RequestDbDep,
+    clock: ClockDep,
+    files: FileAccessDep,
+    settings: SettingsDep,
+) -> CitationView:
+    """A passage of a base, its rights checked now, as in Forge; without the image of its page. A
+    source of a page came with the answer and is not kept: `citation_not_found`."""
+    _require_open(ctx)
+    now, retention_days = clock.now(), settings.conversation_retention_days
+    await conversations.find(
+        db,
+        body.thread_id,
+        agents.RAG_NAME,
+        from_copilot=True,
+        ctx=ctx,
+        now=now,
+        retention_days=retention_days,
+    )
+
+    async def drive_check(file_id: str, acl_emails: Sequence[str], acl_uncertain: bool) -> bool:
+        return await files.may_read(
+            ctx.principal,
+            ctx.organization_id,
+            file_id,
+            acl_emails,
+            acl_uncertain,
+            permitted="drive:connect" in ctx.permissions,
+        )
+
+    view = await conversations.open_citation(
+        db,
+        ctx,
+        body.thread_id,
+        body.message_id,
+        body.n,
+        now=now,
+        retention_days=retention_days,
+        drive_check=drive_check,
+    )
+    return view.model_copy(update={"preview": None})

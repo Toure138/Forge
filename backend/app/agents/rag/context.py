@@ -17,6 +17,10 @@ The route builds one `RagContext` per run and passes it with `ainvoke(..., conte
   Untrusted: only the node `generate` reads them, for the prompt. The compiled graph is shared
   between agents, so they come with the run, never with the graph nor its state;
 - `as_table`: the user asked for a table with this question (spec 027). Read by `generate` only too;
+- `page` is the page shared by the browser copilot (spec 042), untrusted, for this run only. Read by
+  `generate` and `verify`, never by what writes a search;
+- `questions_only`: the past answers may hold the text of such a page, so that `contextualize` reads
+  the past questions alone (spec 042, FR-14);
 - `record_call` is told of each finished call to the model, for the usage log (numbers only).
 
 `RetrievalError` wraps any failure of the search or of the check. It is neither a
@@ -30,11 +34,21 @@ from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
+from app.agents.rag.page import SharedPage
 from app.services.search import Passage
 
 
 class RetrievalError(Exception):
     """The search or the citation check of a RAG run failed (never a provider failure)."""
+
+
+class RunClosed(Exception):
+    """A question of the browser copilot (spec 042) that may no longer go on: what was allowed when
+    it came is not any more. `code` and `message` are told to the person."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(code)
+        self.code, self.message = code, message
 
 
 class QueryEmbeddingError(Exception):
@@ -67,3 +81,5 @@ class RagContext:
     check_alive: Callable[[], Awaitable[None]] = _alive
     instructions: str = ""
     as_table: bool = False
+    page: SharedPage | None = None
+    questions_only: bool = False
