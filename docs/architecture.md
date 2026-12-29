@@ -92,7 +92,7 @@ La spec 004 est terminée (`done`, revue approuvée le 2026-12-11) : vérificati
 | `backend/tests/` | tests avec faux modèles, `FakeReader`, `FakeEmbedder`, catalogue de test, faux serveur de fournisseur, faux Google et vraie base `forge_test` ; `tests/corpus/` (corpus fictif recensé) ; `tests/models/` (`RUN_MODELS=1`) ; `tests/infra/` (`RUN_INFRA=1`) ; `tests/live/` (`RUN_LIVE=1`) |
 | `backend/tests/evaluations/` | outil d'évaluation du RAG (spec 005) : modules, jeu (`dataset/`), corpus (`corpus/`), résumés versionnés (`reports/`) ; jamais importé par `app/` |
 | `frontend/src/lib/` | client API typé, messages d'erreur, rôles (affichage), libellés des modèles et des bases (`knowledgeBases.ts`), formats, parseur SSE |
-| `frontend/src/features/<feature>/` | `auth`, `organizations`, `members`, `audit`, `models`, `chat`, `agents`, `knowledge-bases`, `drive`, `spending`, `workflows` (*018*), `layout` : composants, hooks et tests |
+| `frontend/src/features/<feature>/` | `auth`, `organizations`, `members`, `audit`, `models`, `chat`, `agents`, `knowledge-bases`, `drive`, `spending`, `workflows` (*018*), `history` (*014*, récentes dans le menu *016*), `previews` (*028*), `layout` : composants, hooks et tests |
 | `scripts/` | `dev.ps1` (base + rôles + migrations + contrôle des modèles locaux + quatre fenêtres), `check.ps1` (toutes les vérifications), `db-reset.ps1` (réinitialiser la base locale) |
 | `data/` (ignoré par git) | `originals/`, `staging/` (originaux et transit des dépôts), `models/` (Docling, RapidOCR, bge-m3), `evaluations/` (détails des campagnes et cache) |
 | `specs/` · `docs/adr/` | specs SDD · Architecture Decision Records |

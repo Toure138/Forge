@@ -25,8 +25,14 @@
 
 ## Phase 5 — Clôture
 
-- [ ] **T012** `docs` — `docs/frontend/`, `architecture.md`, ADR-0002 (onzième amendement), `frontend/CLAUDE.md`.
-- [ ] **T013** `docs` — Parcours au navigateur de chaque écran, deux largeurs, deux thèmes, clavier. **AC-9, AC-10.**
-- [ ] **T014** `docs` — `review.md`.
+- [x] **T012** `docs` — `docs/frontend/`, `architecture.md`, ADR-0002 (onzième amendement), `frontend/CLAUDE.md`.
+- [x] **T013** `docs` — Parcours au navigateur de chaque écran, deux largeurs, deux thèmes, clavier. **AC-9, AC-10.**
+- [x] **T014** `docs` — `review.md`.
 
 ## Journal
+
+- **T001 à T005** : « Mes bases » et « Joindre un fichier » de l'assistant ne sont proposés qu'avant le premier message : ensuite, ils auraient ouvert une autre conversation sans prévenir. Un envoi refusé avant de commencer rouvre « Ajouter » : c'est là que les bases se changent.
+- **T004** : seuls les fichiers choisis depuis l'assistant suivent la personne (FR-7). Des fichiers choisis dans un agent et pas encore joints restent perdus si elle en change, comme avant.
+- **T007** : la liste est aussi relue à la fin de chaque réponse : une conversation commencée par un fichier n'a son titre qu'après sa première question, et l'ordre suit la dernière activité.
+- **T008** : vu rouge sur 226 endroits, puis vert.
+- **T013** : sur la version construite. Consigne des bases en double retirée, titre réduit sur téléphone (il se coupait après « voulez- »).

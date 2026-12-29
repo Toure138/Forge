@@ -518,6 +518,8 @@ L'ordre du septième amendement ne change pas.
 
 *Décision du 2026-12-21* — après la calibration sur le poste cible, l'utilisateur conserve la recherche hybride de la spec 007 par défaut et autorise ensuite l'ajout d'un reclassement facultatif. La campagne de qualité de la 010 est reportée. [Décision de mise à disposition](../../specs/010-reranking/plan.md#mise-à-disposition-facultative)
 
+*Onzième amendement du 2026-12-29* (recommandation de l'agent, acceptée d'avance par l'utilisateur) : la **016** simplifie l'accueil et le champ de message, montre les conversations récentes dans le menu et donne le même style, clair ou sombre, à tous les écrans. La page du document autour du passage, qu'elle devait apporter, est reportée : la 028 montre déjà la page d'un PDF ou l'image à côté du passage. À décider après usage. [Spec 016](../../specs/016-refonte-interface/spec.md)
+
 **Pourquoi cet ordre.** La sécurité d'abord (001), parce qu'elle est très difficile à ajouter après coup. Les bases de connaissances avec dépôt (004), avant Drive (006), pour apprendre une chose à la fois. Les évaluations (005) **avant** les optimisations (007), sinon on optimise à l'aveugle.
 
 ---

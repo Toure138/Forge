@@ -74,7 +74,7 @@ src/
 │                                 ModelPicker, KnowledgeBasePicker, useFollowEnd
 │                                 (fil gardé à la fin, sauf si la personne est remontée lire) ;
 │                                 spec 012 : AnalystConversation, useAnalysis (un état par demande), PlanCard (plan à approuver),
-│                                 AnalysisProgress, AnalysisResult, useArrival (focus à ce qui arrive) ; communs avec rag : ConversationFrame, BasesAndModel, useBasesAndModel ;
+│                                 AnalysisProgress, AnalysisResult, useArrival (focus à ce qui arrive) ; communs avec rag : ConversationFrame, Composer (champ, « Ajouter », « @ »), chatDraft, BasesAndModel, useBasesAndModel ;
 │                                 communs avec les workflows : RunProgress, DocumentChoice, Readings, CopyButton ;
 │                                 spec 026 : Sources (bouton, liste, volet), Passage, groupSources, useCitationViewer, useIsWide ;
 │                                 steps (états), AnswerSteps, useAnnouncement (ce qu'entend un lecteur d'écran)

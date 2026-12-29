@@ -112,6 +112,8 @@ export function KnowledgeBasePicker({
     return <p className="text-warn">{NO_BASE}</p>
   }
   const full = selected.length >= MAX_CONVERSATION_KNOWLEDGE_BASES
+  // The line of the model says it already, just under.
+  const isSaid = purpose === 'conversation' && selected.length === 0 && !optional
 
   const toggle = (id: string, checked: boolean) => {
     if (checked) {
@@ -161,7 +163,7 @@ export function KnowledgeBasePicker({
           </li>
         ))}
       </ul>
-      <p id={hintId} className={`mt-2 text-sm ${full ? 'text-warn' : 'text-muted'}`}>
+      <p id={hintId} className={isSaid ? 'sr-only' : `mt-2 text-sm ${full ? 'text-warn' : 'text-muted'}`}>
         {selected.length === 0
           ? optional
             ? 'Sans base, seuls vos fichiers joints seront lus.'

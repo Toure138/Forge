@@ -110,7 +110,7 @@ export function ConversationFrame({
           {scope && <div className="mb-6.5 text-sm text-pretty text-muted">{scope}</div>}
           {isEmpty && (
             <>
-              <h2 className="text-center text-[1.75rem] leading-tight font-bold break-words text-balance">
+              <h2 className="text-center text-2xl leading-tight font-bold break-words text-balance split:text-[1.75rem]">
                 {title}
               </h2>
               {lead !== undefined && (
