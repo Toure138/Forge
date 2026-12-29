@@ -50,8 +50,6 @@ def principal_of(person: Person) -> Principal:
         email_normalized=person.email,
         name=person.name,
         picture_url=None,
-        csrf_token=person.csrf_token,
-        session_token_hash=b"",
     )
 
 

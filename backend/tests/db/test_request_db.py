@@ -140,8 +140,6 @@ def _principal(user_id: uuid.UUID, email: str) -> Principal:
         email_normalized=email.lower(),
         name="Alice",
         picture_url=None,
-        csrf_token="unused",
-        session_token_hash=b"unused",
     )
 
 

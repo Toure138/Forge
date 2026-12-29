@@ -1,6 +1,6 @@
 # Tâches : spec 042 — Copilote dans le navigateur, lecture seule
 
-**État** : aucune commencée. 28 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0027](../../docs/adr/0027-lien-du-copilote-navigateur.md)
+**État** : en cours. 28 tâches en 6 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0027](../../docs/adr/0027-lien-du-copilote-navigateur.md)
 
 **Règles communes**
 
@@ -14,21 +14,21 @@
 
 ## Phase 1 — Vérifier Chrome, poser les bases
 
-- [ ] **T001** `frontend` — Vérifier dans un vrai Chrome ce que la documentation ne dit pas (R1).
+- [x] **T001** `frontend` — Vérifier dans un vrai Chrome ce que la documentation ne dit pas (R1).
   - **Contenu** — extension d'essai minuscule, hors du dépôt, dans un profil de navigateur jetable : l'icône **puis** le raccourci ouvrent le panneau et donnent le droit de lire l'onglet ; le panneau lit par `executeScript` ; après un changement de site, la lecture est refusée ; une page de `localhost:5173` parle à l'extension, une autre origine non.
   - **Preuve** — chaque résultat au Journal, avec la version du navigateur. Si le geste ne peut pas être simulé, l'utilisateur fait cet essai (deux minutes, guidé). **Si un point échoue, arrêt et révision du plan.**
   - **FR-1, FR-2, FR-3, FR-16.**
-- [ ] **T002** `backend` — Migration `0025_copilot` et tables (plan P3).
+- [x] **T002** `backend` — Migration `0025_copilot` et tables (plan P3).
   - **Tests** — `tests/db/test_isolation.py` (`copilot_forbidden_sites` : rien de Globex, même sans filtre) ; `tests/db/test_db_roles.py` (`GLOBAL_TABLES`, `APP_PRIVILEGES`, colonnes modifiables de `copilot_links`) ; `tests/db/test_migrations.py::test_0025_downgrade_and_upgrade` (refus s'il existe une réponse `unsourced` ou une citation de page) ; contraintes : citation `{n, page: true}` admise, tout autre champ refusé.
   - **Fichiers** — `migrations/versions/0025_copilot.py`, `app/db/tables.py`.
   - **FR-18, FR-20, FR-21, FR-23. AC-13, AC-15.**
-- [ ] **T003** `backend` — Permissions et porte du copilote (plan P2).
+- [x] **T003** `backend` — Permissions et porte du copilote (plan P2).
   - **Contenu** — `copilot:use`, `copilot:manage`, `copilot:manage_own` ; partie commune de `require` extraite sans changement ; `require_copilot` ; `SessionPrincipal` porte seul le jeton CSRF et l'empreinte de session.
   - **Tests** — `tests/test_authz.py` (rôles ; Invité sans `copilot:use` ; cookie ignoré par `require_copilot`, `Authorization` ignoré par `require`) ; tests de droits existants inchangés et verts ; `tests/test_security_log.py` (événements fermés).
   - **Fichiers** — `app/core/authz.py`, `app/auth/dependencies.py`, `app/core/security_log.py`, `app/services/drive_connections.py`, `app/api/routes/auth.py`.
   - **Garde** — `require` qui accepte aussi l'en-tête du lien.
   - **FR-17, FR-19, FR-22. AC-11, AC-13, AC-14.**
-- [ ] **T004** `backend` — Le contrat, des deux côtés.
+- [x] **T004** `backend` — Le contrat, des deux côtés.
   - **Tests** — `tests/test_copilot_schemas.py` (bornes ; champ en trop refusé ; ni page ni base : 422 ; site avec chemin, port ou espace : 422 ; la 422 ne répète pas la page) ; `lib/api.test.ts` et `lib/errors.test.ts` (« copilote »).
   - **Fichiers** — `app/schemas/copilot.py`, `schemas/{agents,search,conversations,organizations,audit}.py`, `lib/{api,errors}.ts`, `features/audit/auditFormat.ts`.
   - **FR-7, FR-10, FR-11, FR-20, FR-23. AC-4, AC-14.**
@@ -37,25 +37,25 @@
 
 ## Phase 2 — Le lien et les réglages
 
-- [ ] **T005** `backend` — Le service des liens (plan P1).
+- [x] **T005** `backend` — Le service des liens (plan P1).
   - **Tests** — (S) `tests/services/test_copilot_links.py` : code valable une fois et 2 minutes ; deux échanges au même moment, un seul gagne ; mauvais secret ; sixième lien refusé, même avec deux demandes ensemble ; 31 jours sans usage ; usage écrit au plus toutes les 5 minutes ; aucun code ni jeton en clair dans la base.
   - **Fichiers** — `app/services/copilot_links.py`.
   - **Garde** — l'échange qui ignore le secret.
   - **FR-16, FR-18. AC-11, AC-12.**
-- [ ] **T006** `backend` — Les routes du lien.
+- [x] **T006** `backend` — Les routes du lien.
   - **Tests** — (S) `tests/api/test_copilot_links.py::test_no_link_without_a_session`, `::test_claim[replayed|expired|wrong_verifier]`, `::test_cut_one_of_two`, `::test_links_of_someone_else`, `::test_a_guest_can_still_cut` ; journal de sécurité sans nom, code ni jeton.
   - **Fichiers** — `app/api/routes/copilot.py`, `app/main.py`.
   - **FR-16, FR-18, FR-24. AC-11, AC-12, AC-15.**
-- [ ] **T007** `backend` — Le lien n'ouvre rien d'autre.
+- [x] **T007** `backend` — Le lien n'ouvre rien d'autre.
   - **Tests** — (S) `tests/api/test_copilot_routes.py::test_a_link_opens_copilot_routes_only` : toutes les routes de l'application, avec un lien valide et sans cookie ; liste `COPILOT_ROUTES` écrite à la main ; `::test_copilot_routes_refuse_the_cookie`.
   - **Fichiers** — le test, `tests/route_requests.py`. Le test s'étend seul aux routes des tâches suivantes.
   - **Garde** — une route de réglage déclarée avec `require_copilot`.
   - **FR-17. AC-11.**
-- [ ] **T008** `backend` — Le réglage de l'organisation.
+- [x] **T008** `backend` — Le réglage de l'organisation.
   - **Tests** — `tests/api/test_copilot_setting.py` : coupé par défaut ; Alice et Bob changent, audit avant et après ; Carole et Dave refusés ; Globex non touchée.
   - **Fichiers** — `app/services/organizations.py`, `app/api/routes/organizations.py`.
   - **FR-20, FR-22. AC-14.**
-- [ ] **T009** `backend` — Les sites interdits et les réglages lus par l'extension.
+- [x] **T009** `backend` — Les sites interdits et les réglages lus par l'extension.
   - **Tests** — `tests/services/test_copilot_sites.py` (sous-domaines ; `mabanque.fr.exemple.com` non confondu ; majuscules, point final, noms accentués ; 200 au plus) ; `tests/api/test_copilot_sites.py::test_only_managers`, `::test_audit_counts_only`, `::test_setup` (réglage, liste de Forge et de l'organisation, bases lisibles seulement).
   - **Fichiers** — `app/services/copilot_sites.py` (liste de départ comprise), `app/api/routes/{organizations,copilot}.py`.
   - **FR-8, FR-19, FR-21, FR-24. AC-5, AC-14.**
@@ -135,7 +135,7 @@
   - **Tests** — `features/copilot/CopilotSettings.test.tsx` : trois choix, sites ajoutés et retirés, absent sans permission ; aucun site visité affiché.
   - **Fichiers** — `features/copilot/CopilotSettings.tsx`, `features/organizations/OrganizationSettings.tsx`.
   - **FR-20, FR-21. AC-14.**
-- [ ] **T025** `frontend` [P] — L'historique.
+- [x] **T025** `frontend` [P] — L'historique.
   - **Tests** — `features/chat/PastExchanges.test.tsx` et `HistoryConversation.test.tsx` : site au-dessus de la question, « Cette page n'a pas été gardée », `page_only`, « Sans source ».
   - **Fichiers** — `features/chat/{PastExchanges,HistoryConversation,Sources}.tsx`.
   - **FR-11, FR-23. AC-15.**
@@ -155,3 +155,21 @@ Charger l'extension dans son propre Chrome et poser une vraie question avec son 
 ## Journal
 
 Notes d'implémentation, écarts au plan, décisions prises en cours de route (avec date).
+
+### T001 — 2026-12-29, Chrome 159.0.8154.113 (profil jetable, sans fenêtre, clic simulé par `Extensions.triggerAction`)
+
+- Avant tout geste : aucun onglet lisible, aucune adresse visible.
+- Clic sur l'icône : `sidePanel.open` accepté, le panneau lit l'onglet et voit son adresse et son titre. Un autre onglet reste refusé.
+- Vers un **autre** site : lecture refusée, adresse cachée. Vers une autre page du **même** site : l'accès **reste ouvert**. L'extension ne peut donc pas compter sur Chrome pour FR-3 : elle lit une seule fois, au moment du geste (T019 le teste).
+- Page de Forge : message reçu avec son origine exacte. Autre port : `chrome.runtime` n'existe pas.
+- Le raccourci est bien enregistré (`Alt+Maj+F`), mais aucune frappe ne peut être simulée sans toucher au bureau de l'utilisateur. Il passe par la même action que l'icône ; à voir en vrai lors de son essai.
+- L'utilisateur a demandé le même jour de tout implémenter sans validation intermédiaire.
+
+### T002 à T009, T025 — 2026-12-29
+
+- **Contrat simplifié** : `CitedSource` ne change pas. Une source de page voyage à part : `page_excerpts` dans l'événement final du flux, `page_sources` (des numéros) dans l'historique. Les nombreux endroits qui lisent une source de base n'ont donc pas à connaître les pages.
+- Le code du lien est dans `app/auth/copilot_links.py`, à côté des sessions, et non dans `services/` ; les personnes sont dans `app/auth/people.py`.
+- T003 et T005 ont été faites ensemble : la porte a besoin du lien. T025 est avancée ici, parce que le contrat de T004 oblige déjà à toucher aux mêmes écrans.
+- Dans l'historique, le numéro d'une source de page n'est pas un bouton : une ligne sous la réponse dit que la page n'a pas été gardée.
+- `test_copilot_sites.py` côté API est réuni avec `test_copilot_setting.py`.
+- **Gardes** vues rouges, puis restaurées : la session qui accepte l'en-tête du lien (T003, `test_a_link_opens_copilot_routes_only`) ; l'échange qui ignore le secret (T005, `test_a_code_works_once_for_two_minutes_with_its_secret` et `test_claim[wrong_verifier]`) ; le réglage de l'organisation ouvert par `require_copilot` (T007, `test_the_routes_of_the_copilot_are_these`).

@@ -41,4 +41,6 @@ Permission = Literal[
     "tool_servers:manage",  # spec 024 (FR-1)
     "conversations:manage_own",  # spec 014
     "attachments:add",  # spec 017
+    "copilot:use",  # spec 042 (FR-22)
+    "copilot:manage",  # spec 042 (FR-20, FR-21)
 ]

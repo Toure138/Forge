@@ -22,7 +22,9 @@ class AttachmentsNotReady(BaseModel):
     count: int = Field(gt=0)
 
 
-RagOutcome = Literal["answered", "not_found", "no_source", "no_documents"]
+# `unsourced` (spec 042, FR-11): written from the page shared with the browser copilot, without any
+# citation: shown, and said to have no source. Never without a page.
+RagOutcome = Literal["answered", "not_found", "no_source", "no_documents", "unsourced"]
 
 MAX_STOPPED_ANSWERS: Final = 50
 StoppedAnswerIds = Annotated[

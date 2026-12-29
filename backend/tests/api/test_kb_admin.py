@@ -274,8 +274,6 @@ async def test_admin_list_filters_the_organization_explicitly(
         email_normalized=world.bob.email,
         name=world.bob.name,
         picture_url=None,
-        csrf_token=world.bob.csrf_token,
-        session_token_hash=b"",
     )
     admin = permissions_for(Role.ADMIN)
     async with request_db_factory() as db:

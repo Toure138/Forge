@@ -244,7 +244,14 @@ def test_evaluation_database_exists_with_vector_and_worker_access(
 
 # Global tables (constitution X whitelist): no organization, hence no RLS. `platform_spending`
 # (spec 013, ADR-0015): a month and an amount, which no login role can read.
-GLOBAL_TABLES = {"users", "sessions", "login_requests", "alembic_version", "platform_spending"}
+GLOBAL_TABLES = {
+    "users",
+    "sessions",
+    "login_requests",
+    "alembic_version",
+    "platform_spending",
+    "copilot_links",  # spec 042: looked up by its token, like a session
+}
 
 # Exactly the "Droits forge_app" table of the plan.
 APP_PRIVILEGES = {
@@ -314,6 +321,9 @@ APP_PRIVILEGES = {
     "tool_servers": {"SELECT", "INSERT", "DELETE"},
     "tool_server_tools": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "tool_confirmations": {"SELECT", "INSERT"},
+    # Spec 042 (migration 0025): a link is claimed, used, then cut (UPDATE: columns below).
+    "copilot_links": {"SELECT", "INSERT", "DELETE"},
+    "copilot_forbidden_sites": {"SELECT", "INSERT", "DELETE"},
 }
 # Spec 009 (FR-3): the only columns of an agent the API may change. Its `kind`, its id, its
 # organization and its creation date are fixed in the database.
@@ -502,6 +512,7 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
                 "configured_agent_drafts": DRAFT_WRITES,
                 "conversations": ("title", "title_key", "last_message_at", "unasked_until"),
                 "conversation_messages": ("discarded",),
+                "copilot_links": ("token_hash", "claimed_at", "last_used_at", "revoked_at"),
             }
         ).items()
         for column in columns

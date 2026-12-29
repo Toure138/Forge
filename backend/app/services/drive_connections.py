@@ -39,7 +39,7 @@ from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.auth.dependencies import Principal
+from app.auth.dependencies import Principal, SessionPrincipal
 from app.auth.provider import code_challenge_s256, new_code_verifier
 from app.auth.sessions import hash_token, new_token
 from app.core.clock import Clock
@@ -197,7 +197,7 @@ async def delete_mine(db: RequestDb) -> Connection | None:
 
 
 async def start_authorization(
-    db: RequestDb, principal: Principal, *, now: datetime, purpose: DrivePurpose = "read"
+    db: RequestDb, principal: SessionPrincipal, *, now: datetime, purpose: DrivePurpose = "read"
 ) -> str:
     """Purge the user's expired requests, store a new one for `purpose` bound to this session,
     and return its token (the cookie's value; stored hashed)."""
@@ -225,7 +225,7 @@ async def start_authorization(
 
 async def pending_authorization(
     db: RequestDb,
-    principal: Principal,
+    principal: SessionPrincipal,
     token: str | None,
     *,
     now: datetime,
@@ -251,7 +251,7 @@ async def pending_authorization(
 
 
 async def consume_authorization(
-    db: RequestDb, principal: Principal, token: str | None, *, now: datetime
+    db: RequestDb, principal: SessionPrincipal, token: str | None, *, now: datetime
 ) -> tuple[PendingAuthorization | None, DrivePurpose]:
     """Delete the request of `token`, then return it if it may serve: started by this session,
     not expired. A request presented by another session of the same user, or too late, is

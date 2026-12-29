@@ -18,8 +18,10 @@ from fastapi import FastAPI
 from fastapi.routing import RouteContext, iter_route_contexts
 from pydantic import TypeAdapter
 
+from app.core import authz
 from app.core.config import Settings
 from app.main import create_app
+from app.schemas.copilot import CopilotAsk
 from app.schemas.workflows import WorkflowInput
 from tests.fakes.models import fake_models
 
@@ -39,6 +41,16 @@ def inventory_app() -> FastAPI:
 
 def api_routes() -> list[RouteContext]:
     return [r for r in iter_route_contexts(inventory_app().routes) if r.name is not None]
+
+
+def opened_by_a_link(route: RouteContext) -> bool:
+    """Whether `route` reads the link of a browser (spec 042): then it has no session, so no CSRF
+    token (`tests/api/test_copilot_routes.py` sweeps these routes)."""
+
+    def reads(dependant: Any) -> bool:
+        return any(authz.opened_by_a_link(d.call) or reads(d) for d in dependant.dependencies)
+
+    return reads(route.dependant)
 
 
 # Path parameters that are integers, not UUIDs (spec 004: the number of a citation).
@@ -93,8 +105,9 @@ def _valid_sample(annotation: Any) -> Any:
     adapter: TypeAdapter[Any] = TypeAdapter(annotation)
     schema = adapter.json_schema()
     value = _sample(schema, schema.get("$defs", {}))
-    # The generic minimal workflow sample is on bases, not mail (spec 023).
-    if annotation is WorkflowInput:
+    # The generic minimal workflow sample is on bases, not mail (spec 023); a question to the
+    # copilot, on a base and no page (spec 042).
+    if annotation in (WorkflowInput, CopilotAsk):
         value["knowledge_base_ids"] = [str(uuid.uuid4())]
     try:
         adapter.validate_json(json.dumps(value))
@@ -109,6 +122,7 @@ def _valid_sample(annotation: Any) -> Any:
 # The first one matching a string's `pattern` is used. `ModelId` (spec 003): the platform default
 # model, so that a list of one id with that id as default is valid (`OrganizationModelsUpdate`).
 # `DriveId` (spec 006): the identifier of no folder. Then a fingerprint (spec 018): of no launch.
+# The last one is a challenge, or a code, of the browser copilot (spec 042).
 _STRING_CANDIDATES = (
     "x",
     "user@example.com",
@@ -116,6 +130,7 @@ _STRING_CANDIDATES = (
     "anthropic:claude-opus-5-5",
     "1sampleFolder0001",
     "0" * 64,
+    "A" * 43,
 )
 
 

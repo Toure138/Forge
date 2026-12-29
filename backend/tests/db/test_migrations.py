@@ -104,6 +104,9 @@ EXPECTED_TABLES = {
     "tool_servers",
     "tool_server_tools",
     "tool_confirmations",
+    # Spec 042 (migration 0025).
+    "copilot_links",
+    "copilot_forbidden_sites",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -120,6 +123,7 @@ TABLES_ADDED_BY_0019 = {"gmail_connections"}
 TABLES_ADDED_BY_0020 = {"tool_servers", "tool_server_tools", "tool_confirmations"}
 TABLES_ADDED_BY_0023 = {"document_previews"}
 TABLES_ADDED_BY_0024 = {"configured_agent_versions", "configured_agent_drafts"}
+TABLES_ADDED_BY_0025 = {"copilot_links", "copilot_forbidden_sites"}
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
@@ -1627,6 +1631,7 @@ def test_0006_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0020
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
+            - TABLES_ADDED_BY_0025
         ) | {"alembic_version"}
         assert function_source(pg_owner, "app_claim_drive_mount") is None
         old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
@@ -1709,6 +1714,7 @@ def test_0007_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0020
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
+            - TABLES_ADDED_BY_0025
         ) | {"alembic_version"}
         pg_owner.rollback()
     finally:
@@ -2126,6 +2132,7 @@ def test_0010_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0020
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
+            - TABLES_ADDED_BY_0025
         ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "conversations")
         # With 0010, what the later migrations added goes too: 0020, 0021, then 0022.
@@ -2135,6 +2142,7 @@ def test_0010_downgrade_and_upgrade(
             *("title", "title_key", "last_message_at"),
             "unasked_until",
             "trial_agent_id",
+            "from_copilot",
         }
         # The index of the agent's conversations, the two of the history (0021), that of the
         # trials (0024).
@@ -2299,6 +2307,7 @@ def test_0011_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0020
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
+            - TABLES_ADDED_BY_0025
         ) | {"alembic_version"}
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
         assert pg_app.execute(
@@ -2389,14 +2398,21 @@ def test_0012_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0020
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
+            - TABLES_ADDED_BY_0025
         ) | {"alembic_version"}
         removed = {
             table: columns - set(table_columns(pg_owner, "public", table))
             for table, columns in before.items()
         }
         assert removed == {
-            # `result_export_enabled`: migration 0018, `mail_access`: 0019, on the way down to 0011.
-            "organizations": {*LIMIT_COLUMNS, "result_export_enabled", "mail_access"},
+            # `result_export_enabled`: migration 0018, `mail_access`: 0019,
+            # `copilot_access`: 0025, on the way down to 0011.
+            "organizations": {
+                *LIMIT_COLUMNS,
+                "result_export_enabled",
+                "mail_access",
+                "copilot_access",
+            },
             "memberships": {"spending_limit_micros"},
         }
         assert function_source(pg_owner, "app_count_platform_spending") is None
@@ -2822,6 +2838,7 @@ def test_0013_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0020
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
+            - TABLES_ADDED_BY_0025
         ) | {"alembic_version"}
         for name in functions:
             assert function_source(pg_owner, name) is None
@@ -3246,6 +3263,7 @@ def test_0018_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0020
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
+            - TABLES_ADDED_BY_0025
         ) | {"alembic_version"}
         pg_owner.rollback()
         set_context(pg_app, user=alice)
@@ -3396,6 +3414,7 @@ def test_0019_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0020
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
+            - TABLES_ADDED_BY_0025
         ) | {"alembic_version"}
         pg_owner.rollback()
         latest = schema()
@@ -3562,7 +3581,7 @@ def test_0023_previews_and_downgrade(migrated_db, pg_owner, pg_app, pg_worker, t
     try:
         alembic_command.downgrade(migrated_db, "0022")
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0023 - TABLES_ADDED_BY_0024
+            EXPECTED_TABLES - TABLES_ADDED_BY_0023 - TABLES_ADDED_BY_0024 - TABLES_ADDED_BY_0025
         ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "documents")
         assert not {"preview_bytes", "previews_made_at"} & set(columns)
@@ -3602,9 +3621,9 @@ def test_0024_agent_versions_and_downgrade(migrated_db, pg_owner, pg_app, two_or
     pg_app.commit()
     try:
         alembic_command.downgrade(migrated_db, "0023")
-        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0024) | {
-            "alembic_version"
-        }
+        assert public_tables(pg_owner) == (
+            EXPECTED_TABLES - TABLES_ADDED_BY_0024 - TABLES_ADDED_BY_0025
+        ) | {"alembic_version"}
         pg_owner.rollback()
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
         assert pg_app.execute("SELECT id FROM conversations").fetchall() == [
@@ -3627,4 +3646,104 @@ def test_0024_agent_versions_and_downgrade(migrated_db, pg_owner, pg_app, two_or
         "SELECT version, suggested_questions FROM configured_agents"
     ).fetchall() == [(1, [])]
     assert pg_app.execute("SELECT count(*) FROM configured_agent_drafts").fetchone() == (0,)
+    pg_app.rollback()
+
+
+def test_0025_page_of_a_message(two_orgs, pg_app):
+    """Spec 042 (FR-23): of a page, its site and its level only, with a question; a citation of
+    the page holds nothing else."""
+
+    def written(**overrides) -> bool:
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        row = org_row(
+            "conversation_messages",
+            two_orgs.acme,
+            two_orgs.alice,
+            conversation_id=two_orgs.acme_conversation,
+            seq=40,
+            **overrides,
+        )
+        try:
+            insert(pg_app, "conversation_messages", row)
+        except errors.CheckViolation:
+            return False
+        finally:
+            pg_app.rollback()
+        return True
+
+    question = {"role": "user", "outcome": None, "citations": Jsonb([])}
+    assert written(**question, page_site="ecole.example.com", page_level="confidential")
+    assert written(**question, page_site="localhost:5173", page_level="standard")
+    for page in (
+        {"page_site": "ecole.example.com"},
+        {"page_level": "standard"},
+        {"page_site": "ecole.example.com", "page_level": "secret"},
+        {"page_site": "ecole.example.com/eleve?id=1", "page_level": "standard"},
+        {"page_site": "a" * 254, "page_level": "standard"},
+    ):
+        assert not written(**question, **page), page
+    assert not written(page_site="ecole.example.com", page_level="standard")  # an answer
+
+    assert written(citations=Jsonb([]), outcome="unsourced")
+    assert written(citations=Jsonb([{"n": 1, "page": True}, REFERENCE | {"n": 2}]))
+    for refused in (
+        {"n": 1, "page": False},
+        {"n": 1, "page": "un extrait"},
+        {"n": 1, "page": ["un extrait"]},
+        {"n": 1, "page": True, "text": "un extrait"},
+        REFERENCE | {"page": True},
+    ):
+        assert not written(citations=Jsonb([refused])), refused
+
+
+def test_0025_downgrade_and_upgrade(migrated_db, pg_owner, pg_app, two_orgs):
+    """Going back is refused while an answer about a page exists: the old rules know none."""
+    pg_owner.rollback()
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    for seq, overrides in enumerate(
+        ({"outcome": "unsourced"}, {"citations": Jsonb([{"n": 1, "page": True}])}), start=50
+    ):
+        insert(
+            pg_app,
+            "conversation_messages",
+            org_row(
+                "conversation_messages",
+                two_orgs.acme,
+                two_orgs.alice,
+                conversation_id=two_orgs.acme_conversation,
+                seq=seq,
+                **overrides,
+            ),
+        )
+        pg_app.commit()
+        with pytest.raises(Exception, match="answers about a page exist"):
+            alembic_command.downgrade(migrated_db, "0024")
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        pg_app.execute("DELETE FROM conversations")
+        insert(
+            pg_app,
+            "conversations",
+            org_row("conversations", two_orgs.acme, two_orgs.alice, id=two_orgs.acme_conversation),
+        )
+        pg_app.commit()
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    pg_app.rollback()
+    try:
+        alembic_command.downgrade(migrated_db, "0024")
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0025) | {
+            "alembic_version"
+        }
+        for table, column in (
+            ("conversations", "from_copilot"),
+            ("conversation_messages", "page_site"),
+            ("organizations", "copilot_access"),
+        ):
+            assert column not in table_columns(pg_owner, "public", table)
+        pg_owner.rollback()
+    finally:
+        pg_app.rollback()
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    assert pg_app.execute("SELECT copilot_access FROM organizations").fetchall() == [("off",)]
     pg_app.rollback()

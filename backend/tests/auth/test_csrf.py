@@ -14,17 +14,24 @@ from app.core import authz
 from tests.api.test_route_protection import NOT_YET_PROTECTED
 from tests.conftest import login
 from tests.fakes.google import FakeGoogle
-from tests.route_requests import UNSAFE_METHODS, api_routes, concrete_path, sample_request
+from tests.route_requests import (
+    UNSAFE_METHODS,
+    api_routes,
+    concrete_path,
+    opened_by_a_link,
+    sample_request,
+)
 
 CSRF_FAILED = {"code": "csrf_failed", "message": "Invalid or missing CSRF token."}
 
 
 def mutating_routes() -> list[tuple[str, RouteContext]]:
-    """(method, route) for every unsafe method of every protected route."""
+    """(method, route) for every unsafe method of every protected route. Those of the browser
+    copilot (spec 042) have no session: they never read the cookie, so nothing to forge."""
     return [
         (method, route)
         for route in api_routes()
-        if route.name not in authz.PUBLIC_ROUTES | NOT_YET_PROTECTED
+        if route.name not in authz.PUBLIC_ROUTES | NOT_YET_PROTECTED and not opened_by_a_link(route)
         for method in sorted(route.methods & UNSAFE_METHODS)
     ]
 

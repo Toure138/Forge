@@ -12,6 +12,7 @@ from app.core.authz import CREATOR_ROLE, Role
 from app.core.llm import ModelEntry
 from app.db import tables
 from app.db.context import RequestDb
+from app.schemas.copilot import CopilotAccess
 from app.schemas.mail import MailAccessMode
 from app.services import audit
 
@@ -175,4 +176,39 @@ async def set_mail_access(db: RequestDb, *, mode: MailAccessMode, now: datetime)
         target_type="organization",
         target_id=str(db.organization_id),
         details={"before": before, "after": mode},
+    )
+
+
+async def copilot_access_now(db: RequestDb) -> CopilotAccess:
+    """Spec 042 (FR-20): what the organization allows of the browser copilot, read now."""
+    if db.organization_id is None:
+        raise RuntimeError("an active organization is required")
+    o = tables.organizations
+    access: CopilotAccess = (
+        await db.connection.execute(select(o.c.copilot_access).where(o.c.id == db.organization_id))
+    ).scalar_one()
+    return access
+
+
+async def set_copilot_access(db: RequestDb, *, access: CopilotAccess, now: datetime) -> None:
+    """Change what the organization allows of the copilot; both values audited under the lock."""
+    if db.organization_id is None:
+        raise RuntimeError("the setting needs the active organization (set_organization)")
+    o = tables.organizations
+    before = (
+        await db.connection.execute(
+            select(o.c.copilot_access).where(o.c.id == db.organization_id).with_for_update()
+        )
+    ).scalar_one()
+    await db.connection.execute(
+        update(o).where(o.c.id == db.organization_id).values(copilot_access=access)
+    )
+    await audit.record(
+        db,
+        action="organization.copilot_access_changed",
+        outcome="success",
+        now=now,
+        target_type="organization",
+        target_id=str(db.organization_id),
+        details={"before": before, "after": access},
     )

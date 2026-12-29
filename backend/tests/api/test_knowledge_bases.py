@@ -416,8 +416,6 @@ def org_context(person: Person, org: uuid.UUID, role: Role) -> OrgContext:
         email_normalized=person.email,
         name=person.name,
         picture_url=None,
-        csrf_token=person.csrf_token,
-        session_token_hash=b"",
     )
     return OrgContext(principal, org, "?", role, permissions_for(role))
 

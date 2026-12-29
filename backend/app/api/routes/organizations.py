@@ -20,6 +20,7 @@ from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.auth.dependencies import Principal
 from app.core.authz import OrgContext, require, require_authenticated
 from app.db.context import RequestDbDep
+from app.schemas.copilot import CopilotSetting, CopilotSites
 from app.schemas.mail import MailAccessSetting
 from app.schemas.organizations import (
     ActiveOrganization,
@@ -28,7 +29,7 @@ from app.schemas.organizations import (
     OrganizationSummary,
 )
 from app.schemas.result_exports import ResultExportSetting
-from app.services import memberships, organizations
+from app.services import copilot_sites, memberships, organizations
 
 router = APIRouter(tags=["organizations"])
 
@@ -47,6 +48,7 @@ def active_organization(ctx: OrgContext, name: str | None = None) -> ActiveOrgan
         permissions=sorted(ctx.permissions),
         result_export_enabled=ctx.result_export_enabled,
         mail_access=ctx.mail_access,
+        copilot_access=ctx.copilot_access,
     )
 
 
@@ -123,6 +125,36 @@ async def set_mail_access(
 ) -> ActiveOrganization:
     await organizations.set_mail_access(db, mode=body.mode, now=clock.now())
     return active_organization(ctx).model_copy(update={"mail_access": body.mode})
+
+
+@router.put("/organization/copilot", name="set_copilot_access", response_model=ActiveOrganization)
+async def set_copilot_access(
+    body: CopilotSetting,
+    ctx: Annotated[OrgContext, require("copilot:manage")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> ActiveOrganization:
+    """Spec 042 (FR-20)."""
+    await organizations.set_copilot_access(db, access=body.access, now=clock.now())
+    return active_organization(ctx).model_copy(update={"copilot_access": body.access})
+
+
+@router.get("/organization/copilot/sites", name="get_copilot_sites", response_model=CopilotSites)
+async def get_copilot_sites(
+    _: Annotated[OrgContext, require("copilot:manage")], db: RequestDbDep
+) -> CopilotSites:
+    """The sites forbidden by the organization (FR-21), never those that someone visits."""
+    return CopilotSites(sites=await copilot_sites.of_organization(db))
+
+
+@router.put("/organization/copilot/sites", name="set_copilot_sites", response_model=CopilotSites)
+async def set_copilot_sites(
+    body: CopilotSites,
+    _: Annotated[OrgContext, require("copilot:manage")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> CopilotSites:
+    return CopilotSites(sites=await copilot_sites.replace(db, body.sites, now=clock.now()))
 
 
 @router.post(

@@ -17,6 +17,7 @@ from app.api.routes import (
     auth,
     configured_agents,
     conversations,
+    copilot,
     documents,
     drive,
     drive_mounts,
@@ -220,6 +221,7 @@ def create_app(
     app.include_router(workflow_runs.router, prefix="/api")
     app.include_router(workflow_proposals.router, prefix="/api")
     app.include_router(conversations.router, prefix="/api")
+    app.include_router(copilot.router, prefix="/api")
     app.include_router(attachments.router, prefix="/api")
     app.include_router(previews.router, prefix="/api")
     # `/knowledge-bases/search` before `/knowledge-bases/{kb_id}` (plan « Contrat API », RP20).

@@ -54,8 +54,6 @@ async def setup(
         email_normalized="carole@acme.example",
         name="Carole",
         picture_url=None,
-        csrf_token="csrf",
-        session_token_hash=b"session",
     )
     account = GoogleAccount(sub=f"sub-{user_id}", email="carole@acme.example", name="Carole")
     clock = FakeClock(NOW)

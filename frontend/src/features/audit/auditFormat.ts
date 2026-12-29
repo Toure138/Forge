@@ -187,6 +187,8 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'workflow_run.result_exported': 'Résultat envoyé vers Google',
   'organization.result_export_changed': "Envoi vers Google modifié pour l'organisation",
   'organization.mail_access_changed': "Lecture des courriels modifiée pour l'organisation",
+  'organization.copilot_access_changed': "Copilote modifié pour l'organisation",
+  'organization.copilot_sites_changed': 'Sites interdits au copilote modifiés',
   'tool_server.created': 'Serveur MCP ajouté',
   'tool_server.updated': 'Serveur MCP modifié',
   'tool_server.deleted': 'Serveur MCP supprimé',
@@ -266,6 +268,8 @@ const PERMISSION_LABELS: Readonly<
   'attachments:add': 'joindre des fichiers',
   'tool_servers:manage': 'gérer les serveurs MCP',
   'mail:manage': 'gérer la lecture des courriels dans l’organisation',
+  'copilot:use': 'utiliser le copilote',
+  'copilot:manage': 'régler le copilote de l’organisation',
   'kb:read': 'lire le contenu de la base',
   // Spec 006 (FR-10): mounting a Drive folder needs the same permission as an upload.
   'kb:write': 'modifier les documents et les dossiers Drive de la base',
@@ -710,7 +714,10 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (action.startsWith('spending.')) return SPENDING_KEYS
   if (isWorkflowAction(action)) return WORKFLOW_KEYS
   if (action === 'workflow_run.result_exported') return RESULT_EXPORT_KEYS
-  if (action === 'organization.mail_access_changed') return new Set(['before', 'after'])
+  if (action === 'organization.mail_access_changed' || action === 'organization.copilot_access_changed') {
+    return new Set(['before', 'after'])
+  }
+  if (action === 'organization.copilot_sites_changed') return new Set(['added', 'removed'])
   if (action.startsWith('tool_server.')) return new Set(['name', 'host', 'level', 'name_before', 'name_after', 'host_before', 'host_after', 'level_before', 'level_after', 'address_changed', 'tool', 'kind_before', 'kind_after'])
   return isDriveAction(action) ? DRIVE_KEYS : null
 }
@@ -813,6 +820,20 @@ export function detailLines(event: AuditEntry): string[] {
     const label = (value: AuditDetailValue | undefined) =>
       typeof value === 'string' && Object.hasOwn(labels, value) ? labels[value] : 'inconnu'
     return [`Lecture des courriels : ${label(take('before'))} → ${label(take('after'))}`]
+  }
+  if (event.action === 'organization.copilot_access_changed') {
+    const labels: Readonly<Record<string, string>> = {
+      off: 'coupé',
+      standard: 'pages standard',
+      confidential: 'pages confidentielles aussi',
+    }
+    const label = (value: AuditDetailValue | undefined) =>
+      typeof value === 'string' && Object.hasOwn(labels, value) ? labels[value] : 'inconnu'
+    return [`Copilote : ${label(take('before'))} → ${label(take('after'))}`]
+  }
+  if (event.action === 'organization.copilot_sites_changed') {
+    const count = (value: AuditDetailValue | undefined) => (typeof value === 'number' ? value : 'inconnu')
+    return [`Sites ajoutés : ${count(take('added'))} ; retirés : ${count(take('removed'))}`]
   }
   if (isWorkflowAction(event.action)) {
     const source = take('source')

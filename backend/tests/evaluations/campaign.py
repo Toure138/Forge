@@ -395,8 +395,6 @@ class Persona:
             email_normalized=normalize_email(self.email),
             name=self.key,
             picture_url=None,
-            csrf_token="",
-            session_token_hash=b"",
         )
 
 

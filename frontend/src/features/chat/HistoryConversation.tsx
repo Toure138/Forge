@@ -32,7 +32,7 @@ export function HistoryConversation({ orgId, conversationId, canDownload, canAtt
       {view && <div className="space-y-1 py-4 text-sm text-muted">
         <p>Agent : {agentName(view.agent)}</p>
         <p>Modèle : {modelRefLabel(view.model)}</p>
-        {view.knowledge_bases && <p className="break-words">{basesOf(view.knowledge_bases)}</p>}
+        {view.knowledge_bases && !isPageOnly(view) && <p className="break-words">{basesOf(view.knowledge_bases)}</p>}
       </div>}
     </div></div>
     {view && (canContinue
@@ -46,11 +46,9 @@ export function HistoryConversation({ orgId, conversationId, canDownload, canAtt
               exchanges={view.exchanges} hasOlder={view.has_older} olderLoading={history.olderLoading}
               olderError={history.olderError} onOlder={history.older} canDownload={canDownload} />} />
       : <div className="min-h-0 flex-1 overflow-y-auto">
-          {takesFiles(view) && <ClosedFiles orgId={orgId} view={view} onNew={onNew} />}
+          {takesFiles(view) && !isPageOnly(view) && <ClosedFiles orgId={orgId} view={view} onNew={onNew} />}
           <p role="status" className="mx-auto max-w-180 px-4 py-3 text-warn">
-            {view.continuation.reason === 'model_unavailable'
-              ? "Cette conversation peut être relue, mais plus poursuivie : son modèle n'est plus disponible."
-              : "Cette conversation peut être relue, mais plus poursuivie : cet agent n'est plus accessible."}
+            Cette conversation peut être relue, mais plus poursuivie : {CLOSED[view.continuation.reason ?? 'agent_unavailable']}
           </p>
           <PastExchanges orgId={orgId} conversationId={conversationId} exchanges={view.exchanges}
             hasOlder={view.has_older} olderLoading={history.olderLoading} olderError={history.olderError}
@@ -64,6 +62,17 @@ function basesOf({ names, readable, total }: NonNullable<ConversationView['knowl
   const lost = total - readable
   const hidden = lost === 0 ? '' : ` ${lost} non accessible${lost === 1 ? '' : 's'}.`
   return `Bases accessibles : ${names?.join(', ') || (readable === 0 ? 'aucune' : readable)}.${hidden}`
+}
+
+const CLOSED = {
+  model_unavailable: "son modèle n'est plus disponible.",
+  agent_unavailable: "cet agent n'est plus accessible.",
+  page_only: "ses pages n'ont pas été gardées.",
+} as const
+
+/** Spec 042: only about the pages of a browser, on no base and with no file. */
+function isPageOnly(view: ConversationView): boolean {
+  return view.continuation.reason === 'page_only'
 }
 
 /** Only a conversation with `rag` or a configured agent may have files (spec 017, FR-1). */

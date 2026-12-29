@@ -17,7 +17,7 @@ from app.services.mail_connections import MailConnections
 
 @pytest.fixture
 def access():
-    principal = Principal(uuid4(), "a@example.test", "a@example.test", "A", None, "", b"")
+    principal = Principal(uuid4(), "a@example.test", "a@example.test", "A", None)
     run = uuid4()
     keys = MailRefs(b"a" * 32, b"b" * 32)
     gmail_id = "mail-private"

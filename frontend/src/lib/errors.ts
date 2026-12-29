@@ -206,6 +206,13 @@ const MESSAGES: Readonly<Record<string, string>> = {
   tool_changed: 'Cet outil a changé. Consultez sa nouvelle version.',
   tool_not_usable: 'Cet outil ne peut pas être utilisé.',
   too_many_open_tools: 'Le nombre maximal d’outils ouverts est atteint.',
+  // Spec 042: the browser copilot.
+  copilot_links_limit: 'Vous avez déjà relié cinq navigateurs. Coupez-en un.',
+  copilot_link_not_found: "Ce navigateur n'est plus relié.",
+  copilot_link_invalid: "Ce navigateur n'est plus relié à Forge.",
+  copilot_off: 'Le copilote est coupé dans votre organisation.',
+  copilot_confidential_off: "Votre organisation n'autorise pas les pages confidentielles.",
+  copilot_site_forbidden: 'Ce site est interdit au copilote.',
   mail_disabled: "La lecture des courriels est coupée dans votre organisation.",
   mail_not_authorized: "Autorisez la lecture de vos courriels pour lancer ou relancer ce workflow.",
   mail_reconnect_required: "Renouvelez l'autorisation de lecture de vos courriels puis relancez le workflow.",
@@ -291,11 +298,16 @@ export const PROCESSING_ERROR_MESSAGES: Readonly<Record<DocumentErrorReason, str
 }
 
 /** A RAG answer without an answer (FR-43, FR-45, FR-48): shown in its place. */
-export const OUTCOME_MESSAGES: Readonly<Record<Exclude<RagOutcome, 'answered'>, string>> = {
+export const OUTCOME_MESSAGES: Readonly<
+  Record<Exclude<RagOutcome, 'answered' | 'unsourced'>, string>
+> = {
   not_found: 'Je ne trouve pas cette information dans les documents.',
   no_source: "Je n'ai pas trouvé de source vérifiable pour répondre à cette question.",
   no_documents: 'Aucun document indexé dans ces bases.',
 }
+
+/** Spec 042 (FR-11): above an answer written from a page without any citation. */
+export const UNSOURCED = 'Sans source'
 
 /** FR-49: a citation that can no longer be opened, shown without any text of its passage. */
 export const CITATION_STATUS_MESSAGES: Readonly<

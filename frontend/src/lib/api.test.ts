@@ -136,6 +136,12 @@ import {
   setOnUnauthenticated,
   setResultExport,
   setMailAccess,
+  createCopilotLink,
+  cutCopilotLink,
+  getCopilotSites,
+  listCopilotLinks,
+  setCopilotAccess,
+  setCopilotSites,
   setWorkflowSharing,
   shareConfiguredAgent,
   shareWorkflow,
@@ -2221,5 +2227,30 @@ describe('api client: previews (spec 028)', () => {
     }
     expect(spy).not.toHaveBeenCalled()
     await expect(fetchPreview(ORG, DOC)).rejects.toMatchObject({ code: 'preview_not_found' })
+  })
+})
+
+describe('api client: copilote (spec 042)', () => {
+  it('copilote : mes navigateurs, le réglage et les sites', async () => {
+    const link = { id: RUN, name: 'Chrome', created_at: '2026-12-29T12:00:00Z', last_used_at: '2026-12-29T12:00:00Z' }
+    const code = { id: RUN, code: 'c'.repeat(43), expires_at: '2026-12-29T12:02:00Z' }
+    const spy = mockFetch({
+      'GET /api/copilot/links': json([link]),
+      'POST /api/copilot/links': json(code, 201),
+      [`DELETE /api/copilot/links/${RUN}`]: noContent(),
+      'PUT /api/organization/copilot': json({ copilot_access: 'standard' }),
+      'GET /api/organization/copilot/sites': json({ sites: ['paie.example'] }),
+      'PUT /api/organization/copilot/sites': json({ sites: ['rh.example'] }),
+    })
+    setCsrfToken('csrf-1')
+    expect(await listCopilotLinks()).toEqual([link])
+    expect(await createCopilotLink('Chrome', 'x'.repeat(43))).toEqual(code)
+    expect(callsTo(spy, 'POST /api/copilot/links')[0].body).toEqual({ name: 'Chrome', challenge: 'x'.repeat(43) })
+    await cutCopilotLink(RUN)
+    expect(await setCopilotAccess(ORG, 'standard')).toMatchObject({ copilot_access: 'standard' })
+    expect(callsTo(spy, 'PUT /api/organization/copilot')[0].body).toEqual({ access: 'standard' })
+    expect(await getCopilotSites(ORG)).toEqual(['paie.example'])
+    expect(await setCopilotSites(ORG, ['https://rh.example/x'])).toEqual(['rh.example'])
+    expect(callsTo(spy, 'PUT /api/organization/copilot/sites')[0].body).toEqual({ sites: ['https://rh.example/x'] })
   })
 })

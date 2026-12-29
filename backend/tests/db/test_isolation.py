@@ -126,6 +126,8 @@ WRITES = {
         can_delete=False,
         columns_only=True,
     ),
+    # Spec 042 (migration 0025): a forbidden site is added or taken back, never changed.
+    "copilot_forbidden_sites": Writes("site = 'hacked'", can_update=False, can_delete=True),
 }
 # `ingestion_jobs` (forge_app may only INSERT there), `chunks` and `drive_items` (forge_app may
 # only SELECT) and the checkpoint tables (generated organization column): these tests skip them;
@@ -537,6 +539,8 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("result_exports", "app"): Access(
         "outcome = 'refused', finished_at = started_at", can_insert=True, can_delete=False
     ),
+    # Spec 042 (migration 0025, AC-13): forge_app only.
+    ("copilot_forbidden_sites", "app"): Access(None, can_insert=True, can_delete=True),
 }
 # Variants of a table: the same table, a row of another kind (spec 006: a Drive document).
 TABLE_VARIANTS = {"documents_drive": "documents", "ingestion_jobs_drive": "ingestion_jobs"}

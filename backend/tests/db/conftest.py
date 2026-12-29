@@ -124,6 +124,8 @@ ORG_TABLES: dict[str, str] = {
     # Spec 022 (migration 0018): the sendings of a result to Google, read by the organization
     # (like `workflow_shares`); forge_app writes their outcome only.
     "result_exports": "organization_id",
+    # Spec 042 (migration 0025): the sites the organization refuses to the browser copilot.
+    "copilot_forbidden_sites": "organization_id",
 }
 CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
 # Spec 006 (ADR-0007, decision 4): the « personal » tables, a third closed category besides the
@@ -617,6 +619,10 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "outcome": None,
             "started_at": NOW,
             "finished_at": None,
+        },
+        "copilot_forbidden_sites": {
+            "organization_id": org,
+            "site": f"{uuid.uuid4().hex[:8]}.example.com",
         },
         "checkpoint_writes": {
             "thread_id": thread,

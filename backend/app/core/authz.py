@@ -37,12 +37,19 @@ from uuid import UUID
 from fastapi import Depends, Request
 from sqlalchemy import select
 
-from app.auth.dependencies import CurrentSessionDep, Principal
+from app.auth.dependencies import (
+    CurrentLinkDep,
+    CurrentSessionDep,
+    LinkedBrowser,
+    Principal,
+    SessionPrincipal,
+)
 from app.core.clock import Clock
 from app.core.errors import ApiError
 from app.core.security_log import SecurityEventName, security_event
 from app.db import tables
 from app.db.context import RequestDb, RequestDbDep
+from app.schemas.copilot import CopilotAccess
 from app.schemas.mail import MailAccessMode
 
 
@@ -64,6 +71,9 @@ UserPermission = Literal[
     # Spec 006 (plan P15): see and disconnect one's own Drive connection, a datum of the person
     # (FR-7), still possible once one may no longer connect (FR-9).
     "drive:manage_own",
+    # Spec 042 (FR-18): see and cut the browsers linked to one's copilot, still possible once one
+    # may no longer use it.
+    "copilot:manage_own",
 ]
 
 # Granted by a role, inside the active organization only (obtained through a membership).
@@ -115,6 +125,12 @@ OrganizationPermission = Literal[
     "tool_servers:manage",
     "conversations:manage_own",
     "attachments:add",  # spec 017: upload to one's own RAG or configured-agent conversation
+    # Spec 042 (FR-20 to FR-22): ask from the browser; set what the organization allows of it.
+    "copilot:use",
+    "copilot:manage",
+    # Spec 042 (FR-20 to FR-22): ask from the browser; set what the organization allows of it.
+    "copilot:use",
+    "copilot:manage",
 ]
 
 # Granted by a base role, inside one knowledge base only (obtained through a base membership).
@@ -196,6 +212,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "results:manage_export",
             "mail:manage",
             "tool_servers:manage",
+            "copilot:use",
+            "copilot:manage",
         }
     ),
     Role.ADMIN: frozenset(
@@ -225,6 +243,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "results:manage_export",
             "mail:manage",
             "tool_servers:manage",
+            "copilot:use",
+            "copilot:manage",
         }
     ),
     Role.MEMBER: frozenset(
@@ -242,6 +262,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "workflows:use",
             "results:export",
             "mail:connect",
+            "copilot:use",
         }
     ),
     Role.GUEST: frozenset(
@@ -300,7 +321,9 @@ KB_CREATOR_ROLE: Final = KnowledgeBaseRole.OWNER
 KbMemberAction = Literal["add", "change_role", "remove"]
 
 # Route names (FastAPI operation names) exempted from authentication: the ONLY exemption list.
-PUBLIC_ROUTES: Final[frozenset[str]] = frozenset({"health", "auth_login", "auth_callback"})
+PUBLIC_ROUTES: Final[frozenset[str]] = frozenset(
+    {"health", "auth_login", "auth_callback", "copilot_claim"}
+)
 
 PERMISSION_ATTRIBUTE: Final = "__forge_permission__"
 
@@ -449,13 +472,13 @@ def declared_permission(dependency: object) -> Permission | None:
 
 def require_authenticated(permission: UserPermission) -> Any:
     """Route dependency: a valid session (401 otherwise) holding `permission`, a permission of
-    every signed-in user (`USER_PERMISSIONS`, read at each call). Returns the `Principal`.
+    every signed-in user (`USER_PERMISSIONS`, read at each call). Returns the `SessionPrincipal`.
 
     Usage: `principal: Annotated[Principal, require_authenticated("session:read")]`."""
     if permission not in USER_PERMISSIONS:
         raise ValueError(f"{permission!r} is not a permission of every signed-in user")
 
-    async def check(principal: CurrentSessionDep) -> Principal:
+    async def check(principal: CurrentSessionDep) -> SessionPrincipal:
         if permission not in USER_PERMISSIONS:
             raise ApiError(403, "permission_denied", "Permission denied.")
         return principal
@@ -470,6 +493,7 @@ def require_authenticated(permission: UserPermission) -> Any:
 SOMEWHERE_DENIAL_EVENTS: Final[dict[OrganizationPermission, SecurityEventName]] = {
     "drive:connect": "drive_connect_denied",
     "mail:connect": "mail_connect_denied",
+    "copilot:use": "copilot_link_denied",
 }
 
 
@@ -499,7 +523,7 @@ def require_somewhere(permission: OrganizationPermission) -> Any:
         raise ValueError(f"{permission!r} is not a permission that require_somewhere checks")
     denial_event = SOMEWHERE_DENIAL_EVENTS[permission]
 
-    async def check(principal: CurrentSessionDep, db: RequestDbDep) -> Principal:
+    async def check(principal: CurrentSessionDep, db: RequestDbDep) -> SessionPrincipal:
         if not await holds_somewhere(db, permission):
             security_event(denial_event, user_id=principal.user_id)
             raise permission_denied()
@@ -544,6 +568,7 @@ class OrgContext:
     # membership. Shown to the interface only: the sending reads it again, in its transaction.
     result_export_enabled: bool = True
     mail_access: MailAccessMode = "off"
+    copilot_access: CopilotAccess = "off"  # spec 042 (FR-20)
 
 
 def _organization_id(request: Request) -> UUID:
@@ -560,7 +585,7 @@ async def _membership(db: RequestDb, organization_id: UUID, user_id: UUID) -> An
     X)."""
     m, o = tables.memberships, tables.organizations
     statement = (
-        select(o.c.name, m.c.role, o.c.result_export_enabled, o.c.mail_access)
+        select(o.c.name, m.c.role, o.c.result_export_enabled, o.c.mail_access, o.c.copilot_access)
         .join(o, o.c.id == m.c.organization_id)
         .where(m.c.organization_id == organization_id)
         .where(m.c.user_id == user_id)
@@ -577,6 +602,49 @@ async def permissions_now(
     return frozenset() if membership is None else permissions_for(Role(membership.role))
 
 
+async def _organization_context(
+    request: Request, principal: Principal, db: RequestDb, permission: OrganizationPermission
+) -> OrgContext:
+    """What `require` and `require_copilot` both check once the person is known."""
+    organization_id = _organization_id(request)
+    await db.set_organization(organization_id)
+    membership = await _membership(db, organization_id, principal.user_id)
+    if membership is None:
+        security_event(
+            "organization_access_denied",
+            user_id=principal.user_id,
+            organization_id=organization_id,
+        )
+        raise organization_not_found()
+    role = Role(membership.role)
+    permissions = permissions_for(role)
+    if permission not in permissions:
+        clock: Clock = request.app.state.clock
+        await db.record_denial(
+            permission_denied(),
+            action="permission.denied",
+            now=clock.now(),
+            target_type="organization",
+            target_id=str(organization_id),
+            details={"permission": permission},
+        )
+    return OrgContext(
+        principal,
+        organization_id,
+        membership.name,
+        role,
+        permissions,
+        membership.result_export_enabled,
+        membership.mail_access,
+        membership.copilot_access,
+    )
+
+
+def _known(permission: OrganizationPermission) -> None:
+    if permission not in ORGANIZATION_PERMISSIONS:
+        raise ValueError(f"{permission!r} is not an organization permission")
+
+
 def require(permission: OrganizationPermission) -> Any:
     """Route dependency for an action in the active organization.
 
@@ -588,44 +656,48 @@ def require(permission: OrganizationPermission) -> Any:
     organization for the rest of the request.
 
     Usage: `ctx: Annotated[OrgContext, require("members:read")]`."""
-    if permission not in ORGANIZATION_PERMISSIONS:
-        raise ValueError(f"{permission!r} is not an organization permission")
+    _known(permission)
 
     async def check(request: Request, principal: CurrentSessionDep, db: RequestDbDep) -> OrgContext:
-        organization_id = _organization_id(request)
-        await db.set_organization(organization_id)
-        membership = await _membership(db, organization_id, principal.user_id)
-        if membership is None:
-            security_event(
-                "organization_access_denied",
-                user_id=principal.user_id,
-                organization_id=organization_id,
-            )
-            raise organization_not_found()
-        role = Role(membership.role)
-        permissions = permissions_for(role)
-        if permission not in permissions:
-            clock: Clock = request.app.state.clock
-            await db.record_denial(
-                permission_denied(),
-                action="permission.denied",
-                now=clock.now(),
-                target_type="organization",
-                target_id=str(organization_id),
-                details={"permission": permission},
-            )
-        return OrgContext(
-            principal,
-            organization_id,
-            membership.name,
-            role,
-            permissions,
-            membership.result_export_enabled,
-            membership.mail_access,
-        )
+        return await _organization_context(request, principal, db, permission)
 
     check.__name__ = f"require_{permission.replace(':', '_')}"
     return Depends(declare_permission(check, permission))
+
+
+# --- the browser copilot (spec 042, ADR-0027) ---
+
+COPILOT_ATTRIBUTE: Final = "__forge_copilot__"
+
+
+def opened_by_a_link(dependency: object) -> bool:
+    """Whether `dependency` accepts the link of a browser (read by the test of the routes)."""
+    return bool(getattr(dependency, COPILOT_ATTRIBUTE, False))
+
+
+def require_copilot(permission: OrganizationPermission) -> Any:
+    """`require`, for the routes of the browser copilot: the person comes from the link of their
+    browser, never from a session. The ONLY dependency, with `require_linked`, that reads it: a
+    link opens nothing else. The rights are the same, read at each request (FR-19)."""
+    _known(permission)
+
+    async def check(request: Request, link: CurrentLinkDep, db: RequestDbDep) -> OrgContext:
+        return await _organization_context(request, link.principal, db, permission)
+
+    check.__name__ = f"require_copilot_{permission.replace(':', '_')}"
+    setattr(check, COPILOT_ATTRIBUTE, True)
+    return Depends(declare_permission(check, permission))
+
+
+def require_linked() -> Any:
+    """A linked browser, whatever the organization: see where it may be used, cut itself."""
+
+    async def check(link: CurrentLinkDep) -> LinkedBrowser:
+        return link
+
+    check.__name__ = "require_linked"
+    setattr(check, COPILOT_ATTRIBUTE, True)
+    return Depends(declare_permission(check, "copilot:manage_own"))
 
 
 # --- knowledge bases (spec 004) ---

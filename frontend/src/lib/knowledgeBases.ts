@@ -53,6 +53,7 @@ export const OUTCOME_LABELS: Readonly<Record<RagOutcome, string>> = {
   not_found: 'Information introuvable dans les documents',
   no_source: 'Aucune source vérifiable',
   no_documents: 'Aucun document indexé',
+  unsourced: 'Réponse sans source',
 }
 
 export const MEDIA_TYPE_LABELS: Readonly<Record<MediaType, string>> = {

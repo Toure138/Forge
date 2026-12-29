@@ -70,7 +70,8 @@ class ConversationBases(ClosedModel):
 
 class Continuation(ClosedModel):
     possible: bool
-    reason: Literal["model_unavailable", "agent_unavailable"] | None
+    # `page_only` (spec 042): about the pages of a browser, which are not kept, on no base.
+    reason: Literal["model_unavailable", "agent_unavailable", "page_only"] | None
 
     @model_validator(mode="after")
     def consistent_reason(self) -> Self:
@@ -87,6 +88,8 @@ class ShownPastAnswer(ClosedModel):
     message_id: UUID | None
     blocks: AnswerBlocks
     limits: list[AnalysisLimit]
+    # Spec 042 (FR-23): the numbers that cite the page shared with the question, not kept.
+    page_sources: list[int] = []
 
 
 class UnavailablePastAnswer(ClosedModel):
@@ -100,6 +103,7 @@ class Exchange(ClosedModel):
     position: int = Field(ge=0)
     question: str
     answer: PastAnswer
+    page_site: str | None = None  # spec 042: of the page shared with this question; untrusted
 
 
 class ExchangePage(ClosedModel):

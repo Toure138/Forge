@@ -51,6 +51,9 @@ export type Permission =
   | 'tool_servers:manage'
   | 'conversations:manage_own'
   | 'attachments:add'
+  // Spec 042: use the browser copilot; decide what the organization allows of it.
+  | 'copilot:use'
+  | 'copilot:manage'
 /**
  * Spec 009: what a person may do with one configured agent (`AgentAction`, `app/core/authz.py`).
  * Derived by the server, never granted by a role: only met in a refusal of the audit log.
@@ -87,6 +90,7 @@ export interface ActiveOrganization extends OrganizationSummary {
   /** Spec 022 (FR-14): may the results of this organization be sent to Google. */
   result_export_enabled: boolean
   mail_access: MailAccessMode
+  copilot_access: CopilotAccess
 }
 
 /** `app/schemas/members.py` */
@@ -201,6 +205,9 @@ export type AuditAction =
   // Spec 022 (FR-14): sending to Google allowed or stopped for the organization.
   | 'organization.result_export_changed'
   | 'organization.mail_access_changed'
+  // Spec 042: what is allowed of the copilot; how many forbidden sites, never which ones.
+  | 'organization.copilot_access_changed'
+  | 'organization.copilot_sites_changed'
   | 'tool_server.created'
   | 'tool_server.updated'
   | 'tool_server.deleted'
@@ -362,7 +369,8 @@ export interface RunRequest {
   as_table?: boolean
 }
 /** Mirror of `RagOutcome` (`app/schemas/agents.py`). */
-export type RagOutcome = 'answered' | 'not_found' | 'no_source' | 'no_documents'
+/** `unsourced` (spec 042): written from the page of a browser without any citation; shown, and said. */
+export type RagOutcome = 'answered' | 'not_found' | 'no_source' | 'no_documents' | 'unsourced'
 /** FR-47: the user can still read `readable` of the `total` bases of the conversation. */
 export interface PartialAccess {
   readable: number
@@ -1621,7 +1629,9 @@ const PROPOSAL_ERRORS: readonly ProposalErrorCode[] = [
   'model_not_allowed',
 ]
 const MODEL_PROVIDERS: readonly ModelProvider[] = ['anthropic', 'google_genai', 'openai', 'ollama']
-const RAG_OUTCOMES: readonly RagOutcome[] = ['answered', 'not_found', 'no_source', 'no_documents']
+const RAG_OUTCOMES: readonly RagOutcome[] = [
+  'answered', 'not_found', 'no_source', 'no_documents', 'unsourced',
+]
 const DRIVE_NOTICES: readonly DriveNotice[] = [
   'drive_not_connected',
   'drive_reconnect_required',
@@ -3377,6 +3387,50 @@ export function setMailAccess(orgId: string, mode: MailAccessMode): Promise<Acti
   return requestJson('/organization/mail-access', { method: 'PUT', orgId, body })
 }
 
+// --- Browser copilot (spec 042, ADR-0027) ------------------------------------------------------
+//
+// These routes are those of Forge, with the session. The routes of the extension itself, opened by
+// the link of a browser, are in `src/extension/copilotApi.ts`.
+
+export type CopilotAccess = 'off' | 'standard' | 'confidential'
+/** The code that the page hands to the extension of this browser: once, within two minutes. */
+export interface CopilotLinkCode {
+  id: string
+  code: string
+  expires_at: string
+}
+export interface CopilotLink {
+  id: string
+  name: string
+  created_at: string
+  last_used_at: string
+}
+
+export function setCopilotAccess(orgId: string, access: CopilotAccess): Promise<ActiveOrganization> {
+  return requestJson('/organization/copilot', { method: 'PUT', orgId, body: { access } })
+}
+export async function getCopilotSites(orgId: string): Promise<string[]> {
+  return (await requestJson<{ sites: string[] }>('/organization/copilot/sites', { orgId })).sites
+}
+/** The whole list; what is typed (`https://www.x.fr/y`) comes back as the site it means (`x.fr`). */
+export async function setCopilotSites(orgId: string, sites: string[]): Promise<string[]> {
+  const body = { sites }
+  return (
+    await requestJson<{ sites: string[] }>('/organization/copilot/sites', { method: 'PUT', orgId, body })
+  ).sites
+}
+/** My linked browsers, whatever the organization. */
+export function listCopilotLinks(): Promise<CopilotLink[]> {
+  return requestJson('/copilot/links')
+}
+/** 409 `copilot_links_limit` beyond five. */
+export function createCopilotLink(name: string, challenge: string): Promise<CopilotLinkCode> {
+  return requestJson('/copilot/links', { method: 'POST', body: { name, challenge } })
+}
+export function cutCopilotLink(linkId: string): Promise<void> {
+  return requestVoid('/copilot/links/' + id(linkId), { method: 'DELETE' })
+}
+
 // --- Knowledge bases (spec 004, in the active organization) ----------------------------------
 //
 // Refusals: 404 `knowledge_base_not_found` for a base of another organization, that does not
@@ -3924,15 +3978,19 @@ export interface ConversationBases {
 }
 export type ConversationContinuation =
   | { possible: true; reason: null }
-  | { possible: false; reason: 'model_unavailable' | 'agent_unavailable' }
+  | { possible: false; reason: 'model_unavailable' | 'agent_unavailable' | 'page_only' }
 export type PastAnswer =
   | { status: 'shown'; text: string; outcome: RagOutcome | null; citations: CitedSource[];
-      message_id: string | null; blocks: GivenBlock[]; limits: AnalysisLimit[] }
+      message_id: string | null; blocks: GivenBlock[]; limits: AnalysisLimit[];
+      /** Spec 042: the numbers that cite the page of a browser, which was not kept. */
+      page_sources: number[] }
   | { status: 'hidden' | 'stopped' | 'none' }
 export interface HistoryExchange {
   position: number
   question: string
   answer: PastAnswer
+  /** Spec 042: the site of the page shared with the question; untrusted, plain text only. */
+  page_site: string | null
 }
 export interface ExchangePage {
   exchanges: HistoryExchange[]

@@ -42,7 +42,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 
 from app.api.dependencies import ClockDep, DriveDep, DriveExportDep, MailDep, SettingsDep
-from app.auth.dependencies import Principal
+from app.auth.people import SessionPrincipal
 from app.core.authz import holds_somewhere, require_authenticated, require_somewhere
 from app.core.clock import Clock
 from app.core.config import Settings
@@ -80,7 +80,7 @@ _GOOGLE_ERRORS: Final[dict[str, DriveCallbackResult]] = {
 }
 
 
-OwnDrive = Annotated[Principal, require_authenticated("drive:manage_own")]
+OwnDrive = Annotated[SessionPrincipal, require_authenticated("drive:manage_own")]
 
 
 # The parameter that brings the result back to the interface, by purpose of the request.
@@ -141,7 +141,7 @@ async def disconnect_drive(principal: OwnDrive, db: RequestDbDep, drive: DriveDe
     "/authorizations", name="start_drive_authorization", status_code=204, response_class=Response
 )
 async def start_drive_authorization(
-    principal: Annotated[Principal, require_somewhere("drive:connect")],
+    principal: Annotated[SessionPrincipal, require_somewhere("drive:connect")],
     db: RequestDbDep,
     drive: DriveDep,
     settings: SettingsDep,
@@ -170,7 +170,7 @@ async def authorize_drive(
 
 async def _to_consent_page(
     request: Request,
-    principal: Principal,
+    principal: SessionPrincipal,
     db: RequestDb,
     drive: DriveConnections,
     settings: Settings,
@@ -209,7 +209,7 @@ def _refused_by(
 
 async def _complete(
     request: Request,
-    principal: Principal,
+    principal: SessionPrincipal,
     db: RequestDb,
     drive: DriveConnections,
     exports: DriveExportConnections,
@@ -281,7 +281,7 @@ async def drive_callback(
 
 @router.get("/folders", name="list_drive_folders", response_model=DriveFolderList)
 async def list_drive_folders(
-    principal: Annotated[Principal, require_somewhere("drive:connect")],
+    principal: Annotated[SessionPrincipal, require_somewhere("drive:connect")],
     db: RequestDbDep,
     drive: DriveDep,
     location: DriveFolderLocation,
@@ -400,7 +400,7 @@ async def remove_mail_connection(principal: OwnDrive, db: RequestDbDep, mail: Ma
     response_class=Response,
 )
 async def start_mail_authorization(
-    principal: Annotated[Principal, require_somewhere("mail:connect")],
+    principal: Annotated[SessionPrincipal, require_somewhere("mail:connect")],
     db: RequestDbDep,
     drive: DriveDep,
     settings: SettingsDep,

@@ -682,6 +682,23 @@ def test_mail_setting_declares_expected_permission() -> None:
     assert declared_permissions(route.dependant) == {"mail:manage"}
 
 
+# Spec 042 (ADR-0027): the setting and the sites are those of the organization, with the session.
+COPILOT_SETTING_ROUTES: dict[str, tuple[str, str]] = {
+    "set_copilot_access": ("PUT", "/api/organization/copilot"),
+    "get_copilot_sites": ("GET", "/api/organization/copilot/sites"),
+    "set_copilot_sites": ("PUT", "/api/organization/copilot/sites"),
+}
+
+
+def test_copilot_settings_declare_expected_permission() -> None:
+    routes = {route.name: route for route in iter_route_contexts(real_app().routes)}
+    found = {n for n, r in routes.items() if n and "/organization/copilot" in r.path}
+    assert found == set(COPILOT_SETTING_ROUTES)
+    for name, (method, path) in COPILOT_SETTING_ROUTES.items():
+        assert (set(routes[name].methods), routes[name].path) == ({method}, path), name
+        assert declared_permissions(routes[name].dependant) == {"copilot:manage"}, name
+
+
 def test_knowledge_base_routes_declare_expected_permissions() -> None:
     """AC-79 (FR-65; plan « Contrat API »): the 17 new routes of spec 004 exist, no other route
     under `/knowledge-bases` or `/conversations`, and each one declares exactly its permission,
@@ -857,6 +874,13 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/workflow-runs/{run_id}/exports"),
         ("PUT", "/api/organization/result-export"),
         ("PUT", "/api/organization/mail-access"),
+        # Spec 042: the browser copilot (its links, its setting), never the model catalog.
+        ("POST", "/api/copilot/links"),
+        ("DELETE", "/api/copilot/links/{link_id}"),
+        ("POST", "/api/copilot/claim"),
+        ("DELETE", "/api/copilot/link"),
+        ("PUT", "/api/organization/copilot"),
+        ("PUT", "/api/organization/copilot/sites"),
         # Spec 024: organization tool servers and a personal confirmation, never the model catalog.
         ("POST", "/api/tool-servers"),
         ("PATCH", "/api/tool-servers/{server_id}"),

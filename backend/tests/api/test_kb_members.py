@@ -384,8 +384,6 @@ def kb_context(person: Person, kb: KnowledgeBase, role: KnowledgeBaseRole) -> Kb
         email_normalized=person.email,
         name=person.name,
         picture_url=None,
-        csrf_token=person.csrf_token,
-        session_token_hash=b"",
     )
     org = OrgContext(principal, kb.organization_id, "?", Role.MEMBER, permissions_for(Role.MEMBER))
     return KbContext(org, kb.id, kb.name, kb.level, role, kb_permissions_for(role), "member")

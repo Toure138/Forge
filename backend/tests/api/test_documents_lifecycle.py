@@ -620,8 +620,6 @@ def _contexts(world: World, person: Person) -> tuple[KbContext, KbContext]:
         email_normalized=person.email,
         name=person.name,
         picture_url=None,
-        csrf_token=person.csrf_token,
-        session_token_hash=b"",
     )
     member = permissions_for(Role.MEMBER)
     contexts = []

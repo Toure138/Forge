@@ -121,8 +121,9 @@ export function WorkflowResult({ organization, workflowName, runId, steps, final
 
 /** Instead of a text: a fixed sentence, which says nothing of a document out of reach. */
 const NO_TEXT: Readonly<Record<WorkflowFinal['outcome'], string>> = {
-  // Never expected with an empty text.
+  // Never expected with an empty text; `unsourced` only comes from a browser (spec 042).
   answered: OUTCOME_MESSAGES.no_source,
+  unsourced: OUTCOME_MESSAGES.no_source,
   not_found: OUTCOME_MESSAGES.not_found,
   no_source: OUTCOME_MESSAGES.no_source,
   no_documents:

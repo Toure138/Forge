@@ -1,0 +1,71 @@
+"""The browsers linked to the copilot (spec 042): what the extension and the page of Forge do, for
+the tests."""
+
+import base64
+import hashlib
+import uuid
+from collections.abc import Mapping
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from app.auth.sessions import hash_token, new_token
+from tests.factories import CSRF_HEADER, Person, World
+
+VERIFIER = "secret-of-the-extension-0123456789-abcdefghij"
+
+
+def challenge_of(verifier: str = VERIFIER) -> str:
+    """S256, as the extension makes it."""
+    digest = hashlib.sha256(verifier.encode()).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
+def add_link(world: World, person: Person, name: str = "Chrome de travail") -> str:
+    """A browser already linked to `person`: its token."""
+    token, now = new_token(), world.now
+    world.execute(
+        world.acme,
+        "INSERT INTO copilot_links (id, user_id, name, challenge, code_hash, code_expires_at,"
+        " token_hash, claimed_at, last_used_at, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        uuid.uuid4(),
+        person.id,
+        name,
+        hashlib.sha256(VERIFIER.encode()).digest(),
+        hash_token(new_token()),
+        now,
+        hash_token(token),
+        now,
+        now,
+        now,
+    )
+    return token
+
+
+def as_browser(client: TestClient, token: str) -> TestClient:
+    """`client` as the extension calls Forge: its link, no cookie, no CSRF token."""
+    client.cookies.clear()
+    del client.headers[CSRF_HEADER]
+    client.headers["Authorization"] = f"Bearer {token}"
+    return client
+
+
+def linked_browser(
+    world: World, person: Person, org: uuid.UUID | None, **options: Any
+) -> TestClient:
+    return as_browser(world.client_as(person, org, **options), add_link(world, person))
+
+
+def allow(world: World, org: uuid.UUID, access: str = "confidential") -> None:
+    world.execute(org, "UPDATE organizations SET copilot_access = %s WHERE id = %s", access, org)
+
+
+def page(**fields: Any) -> Mapping[str, Any]:
+    return {
+        "site": "guide.example.com",
+        "title": "Guide des achats",
+        "text": "Le plafond des achats sans devis est de 800 euros.",
+        "level": "standard",
+        **fields,
+    }

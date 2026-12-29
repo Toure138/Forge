@@ -93,6 +93,8 @@ AuditAction = Literal[
     # spec 022 (FR-14): sending to Google allowed or stopped for the organization
     "organization.result_export_changed",
     "organization.mail_access_changed",  # spec 023 (FR-22)
+    "organization.copilot_access_changed",  # spec 042 (FR-20)
+    "organization.copilot_sites_changed",  # spec 042 (FR-21): how many, never which ones
     "tool_server.created",
     "tool_server.updated",
     "tool_server.deleted",

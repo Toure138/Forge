@@ -8,11 +8,11 @@ import { PastExchanges } from './PastExchanges'
 
 const shown: HistoryExchange = { position: 2, question: 'Visible', answer: {
   status: 'shown', text: 'R\u00e9ponse visible [1].', outcome: 'answered',
-  citations: [CITATION], message_id: MESSAGE, blocks: [], limits: [],
-} }
-const hidden: HistoryExchange = { position: 1, question: 'Masqu\u00e9e', answer: { status: 'hidden' } }
-const stopped: HistoryExchange = { position: 3, question: 'Arr\u00eat\u00e9e', answer: { status: 'stopped' } }
-const none: HistoryExchange = { position: 4, question: 'Vide', answer: { status: 'none' } }
+  citations: [CITATION], message_id: MESSAGE, blocks: [], limits: [], page_sources: [],
+}, page_site: null }
+const hidden: HistoryExchange = { position: 1, question: 'Masqu\u00e9e', answer: { status: 'hidden' }, page_site: null }
+const stopped: HistoryExchange = { position: 3, question: 'Arr\u00eat\u00e9e', answer: { status: 'stopped' }, page_site: null }
+const none: HistoryExchange = { position: 4, question: 'Vide', answer: { status: 'none' }, page_site: null }
 
 it('shows exchanges in order, sources and safe answer states', () => {
   render(<PastExchanges orgId="org" conversationId="conv" exchanges={[hidden, shown, stopped, none]}
@@ -44,8 +44,8 @@ it('keeps focus when older exchanges are inserted', async () => {
 it('renders a verified chart from past answer blocks', async () => {
   const charted: HistoryExchange = { position: 6, question: 'Loyers', answer: {
     status: 'shown', text: CHARTED, outcome: 'answered', citations: [CITATION],
-    message_id: MESSAGE, blocks: CHARTED_BLOCKS, limits: [],
-  } }
+    message_id: MESSAGE, blocks: CHARTED_BLOCKS, limits: [], page_sources: [],
+  }, page_site: null }
   render(<PastExchanges orgId="org" conversationId="conv" exchanges={[charted]}
     hasOlder={false} olderLoading={false} olderError={false} onOlder={vi.fn()} canDownload={false} />)
   await expectChart(document.body)
@@ -72,4 +72,24 @@ it('opens on the last exchanges, then keeps the reading place when older ones co
   expect(focus).toHaveBeenLastCalledWith({ preventScroll: true })
   measured.mockRestore()
   focus.mockRestore()
+})
+
+it('names the site of a page, and says that it was not kept', () => {
+  const cited: HistoryExchange = { ...shown, page_site: 'guide.example.com', answer: {
+    ...shown.answer, text: 'Le plafond est de 800 euros [1]. Le devis attend [2].', page_sources: [2],
+  } as HistoryExchange['answer'] }
+  const drafted: HistoryExchange = { ...cited, position: 5, page_site: '<b>x</b>', question: 'Relance', answer: {
+    ...cited.answer, text: 'Bonjour, je reviens vers vous.', outcome: 'unsourced', citations: [], page_sources: [],
+  } as HistoryExchange['answer'] }
+  const { container } = render(<PastExchanges orgId="org" conversationId="conv" exchanges={[cited, drafted]}
+    hasOlder={false} olderLoading={false} olderError={false} onOlder={vi.fn()} canDownload={false} />)
+  expect(screen.getByText('Page : guide.example.com')).toBeInTheDocument()
+  expect(screen.getByText("[2] Cette page n'a pas été gardée.")).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Sources \(1\)/ })).toBeInTheDocument()
+  // The number of the page opens nothing.
+  expect(screen.queryByRole('button', { name: /2/ })).toBeNull()
+  expect(screen.getByText('Page : <b>x</b>')).toBeInTheDocument()
+  expect(container.querySelector('b')).toBeNull()
+  expect(screen.getByText('Sans source')).toBeInTheDocument()
+  expect(screen.getByText('Bonjour, je reviens vers vous.')).toBeInTheDocument()
 })

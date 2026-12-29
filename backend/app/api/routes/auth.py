@@ -16,7 +16,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import RedirectResponse
 
-from app.auth.dependencies import Principal
+from app.auth.people import SessionPrincipal
 from app.auth.provider import (
     IdentityError,
     IdentityProvider,
@@ -181,7 +181,7 @@ async def auth_callback(
 
 @router.get("/session", name="auth_session", response_model=SessionOut)
 async def auth_session(
-    principal: Annotated[Principal, require_authenticated("session:read")],
+    principal: Annotated[SessionPrincipal, require_authenticated("session:read")],
 ) -> SessionOut:
     user = UserOut(
         id=principal.user_id,
@@ -194,7 +194,7 @@ async def auth_session(
 
 @router.post("/logout", name="auth_logout", status_code=204, response_class=Response)
 async def auth_logout(
-    principal: Annotated[Principal, require_authenticated("session:logout")],
+    principal: Annotated[SessionPrincipal, require_authenticated("session:logout")],
     db: RequestDbDep,
     settings: SettingsDep,
     clock: ClockDep,

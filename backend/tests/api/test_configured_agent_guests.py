@@ -26,7 +26,7 @@ from tests.api.test_route_protection import declared_permissions
 from tests.factories import World
 from tests.fakes.drive import FakeDrive
 from tests.fakes.models import FakeModels
-from tests.route_requests import api_routes, concrete_path, sample_request
+from tests.route_requests import api_routes, concrete_path, opened_by_a_link, sample_request
 
 
 def open_first_citation(client: TestClient, events: dict[str, Any]) -> httpx.Response:
@@ -117,6 +117,8 @@ OPEN_TO_GUESTS = {
     "authorize_drive",  # both need a request that `start_drive_authorization` alone creates
     "drive_callback",
     # the active organization: its name, and their role in it
+    "list_copilot_links",  # spec 042: the browsers linked to themselves
+    "revoke_copilot_link",
     "get_active_organization",
     "leave_organization",
     "get_my_spending",  # spec 013, FR-17: their own account only
@@ -198,7 +200,9 @@ def test_guest_reader_is_refused_everywhere_else(drive_world: World) -> None:
 
     state = rows()
 
-    routes = {route.name or "": route for route in api_routes()}
+    # Without those of the browser copilot, which never read the cookie (spec 042,
+    # `test_copilot_rights.py`).
+    routes = {r.name or "": r for r in api_routes() if not opened_by_a_link(r)}
     held = permissions_for(Role.GUEST) | USER_PERMISSIONS
     open_door = {
         name
@@ -221,12 +225,12 @@ def test_guest_reader_is_refused_everywhere_else(drive_world: World) -> None:
 
     assert let_in == {}
     # Audited, one by one, except what is about the person's own Google account (their Drive, its
-    # folders, their mailbox), which belongs to no organization.
+    # folders, their mailbox) or their own browser, which belongs to no organization.
     denials = [e for e in world.audit(world.acme)[len(before) :] if e["actor_user_id"]]
     assert {(e["action"], e["actor_user_id"]) for e in denials} == {
         ("permission.denied", world.dave.id)
     }
-    assert len(denials) == len(swept) - 3
+    assert len(denials) == len(swept) - 4
     assert rows() == state
 
 

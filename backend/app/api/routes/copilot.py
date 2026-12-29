@@ -1,0 +1,146 @@
+"""The browser copilot (spec 042, ADR-0027).
+
+From Forge, with a session (FR-16, FR-18):
+POST   /copilot/links          -> a code for the extension of this browser (`copilot:use` somewhere)
+GET    /copilot/links          -> the browsers linked to the person (`copilot:manage_own`)
+DELETE /copilot/links/{id}     -> cut one
+
+From the extension:
+POST   /copilot/claim          -> its token, for the code and its secret (public, once)
+and, with its link only (`Authorization: Bearer`; the cookie is ignored):
+DELETE /copilot/link           -> cut itself
+GET    /copilot/organizations  -> where the person may use it
+GET    /copilot/setup          -> the setting, the forbidden sites, the bases they can read
+"""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Response
+
+from app.api.dependencies import ClockDep
+from app.auth import copilot_links
+from app.auth.dependencies import LinkedBrowser, SessionPrincipal
+from app.core.authz import (
+    OrgContext,
+    permissions_for,
+    require_authenticated,
+    require_copilot,
+    require_linked,
+    require_somewhere,
+)
+from app.core.errors import ApiError
+from app.core.security_log import security_event
+from app.db.context import RequestDbDep
+from app.schemas.copilot import (
+    CopilotBase,
+    CopilotClaim,
+    CopilotLink,
+    CopilotLinkCode,
+    CopilotLinkCreate,
+    CopilotOrganization,
+    CopilotSetup,
+    CopilotToken,
+)
+from app.services import copilot_sites, knowledge_bases, organizations
+
+router = APIRouter(prefix="/copilot", tags=["copilot"])
+
+CopilotUse = Annotated[OrgContext, require_copilot("copilot:use")]
+Linked = Annotated[LinkedBrowser, require_linked()]
+OwnLinks = Annotated[SessionPrincipal, require_authenticated("copilot:manage_own")]
+
+
+def copilot_link_not_found() -> ApiError:
+    return ApiError(404, "copilot_link_not_found", "Linked browser not found.")
+
+
+@router.post("/links", name="create_copilot_link", response_model=CopilotLinkCode, status_code=201)
+async def create_copilot_link(
+    body: CopilotLinkCreate,
+    principal: Annotated[SessionPrincipal, require_somewhere("copilot:use")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> CopilotLinkCode:
+    try:
+        link = await copilot_links.create(
+            db,
+            principal.user_id,
+            name=body.name,
+            challenge=copilot_links.challenge_bytes(body.challenge),
+            now=clock.now(),
+        )
+    except copilot_links.TooManyLinks:
+        raise ApiError(
+            409, "copilot_links_limit", "You already have the most linked browsers allowed."
+        ) from None
+    security_event("copilot_link_created", user_id=principal.user_id)
+    return CopilotLinkCode(id=link.id, code=link.code, expires_at=link.expires_at)
+
+
+@router.get("/links", name="list_copilot_links", response_model=list[CopilotLink])
+async def list_copilot_links(
+    principal: OwnLinks, db: RequestDbDep, clock: ClockDep
+) -> list[CopilotLink]:
+    links = await copilot_links.list_mine(db, principal.user_id, now=clock.now())
+    return [
+        CopilotLink(
+            id=link.id, name=link.name, created_at=link.created_at, last_used_at=link.last_used_at
+        )
+        for link in links
+    ]
+
+
+@router.delete(
+    "/links/{link_id}", name="revoke_copilot_link", status_code=204, response_class=Response
+)
+async def revoke_copilot_link(
+    link_id: UUID, principal: OwnLinks, db: RequestDbDep, clock: ClockDep
+) -> Response:
+    if not await copilot_links.revoke(db, principal.user_id, link_id, now=clock.now()):
+        raise copilot_link_not_found()
+    security_event("copilot_link_revoked", user_id=principal.user_id)
+    return Response(status_code=204)
+
+
+@router.post("/claim", name="copilot_claim", response_model=CopilotToken)
+async def copilot_claim(body: CopilotClaim, db: RequestDbDep, clock: ClockDep) -> CopilotToken:
+    """Public (`authz.PUBLIC_ROUTES`): the code and the secret are the proof. The same answer
+    whatever is wrong."""
+    claimed = await copilot_links.claim(db, code=body.code, verifier=body.verifier, now=clock.now())
+    if claimed is None:
+        security_event("copilot_claim_rejected")
+        raise ApiError(404, "copilot_link_invalid", "This link is no longer valid.")
+    user_id, token = claimed
+    security_event("copilot_link_claimed", user_id=user_id)
+    return CopilotToken(token=token)
+
+
+@router.delete("/link", name="cut_copilot_link", status_code=204, response_class=Response)
+async def cut_copilot_link(link: Linked, db: RequestDbDep, clock: ClockDep) -> Response:
+    await copilot_links.revoke(db, link.principal.user_id, link.link_id, now=clock.now())
+    security_event("copilot_link_revoked", user_id=link.principal.user_id)
+    return Response(status_code=204)
+
+
+@router.get(
+    "/organizations", name="list_copilot_organizations", response_model=list[CopilotOrganization]
+)
+async def list_copilot_organizations(_: Linked, db: RequestDbDep) -> list[CopilotOrganization]:
+    return [
+        CopilotOrganization(id=organization.id, name=organization.name)
+        for organization in await organizations.list_mine(db)
+        if "copilot:use" in permissions_for(organization.role)
+    ]
+
+
+@router.get("/setup", name="get_copilot_setup", response_model=CopilotSetup)
+async def get_copilot_setup(ctx: CopilotUse, db: RequestDbDep) -> CopilotSetup:
+    return CopilotSetup(
+        access=ctx.copilot_access,
+        forbidden_sites=await copilot_sites.all_forbidden(db),
+        knowledge_bases=[
+            CopilotBase(id=base.id, name=base.name, confidential=base.level == "confidential")
+            for base in await knowledge_bases.list_mine(db, ctx)
+        ],
+    )

@@ -107,7 +107,8 @@ PREVIEW_KIND_VALUES = ("page", "thumbnail")  # spec 028 (migration 0023)
 EMBEDDING_DIMENSION = 1024
 # RAG conversation messages (spec 004): mirror of `schemas/agents.py` (`RagResult.outcome`, T012).
 MESSAGE_ROLE_VALUES = ("user", "assistant")
-RAG_OUTCOME_VALUES = ("answered", "not_found", "no_source", "no_documents")
+# `unsourced`: a draft written from a shared page without any citation (spec 042, migration 0025).
+RAG_OUTCOME_VALUES = ("answered", "not_found", "no_source", "no_documents", "unsourced")
 
 # Drive connector (spec 006, migration 0006): mirrors of the literals of `app/schemas/drive.py`.
 # Every identifier that comes from Drive has the `DriveId` form (plan P13, ADR-0007).
@@ -189,12 +190,22 @@ RESULT_EXPORT_OUTCOME_VALUES = ("created", "refused", "unreachable", "uncertain"
 MAIL_ACCESS_VALUES = ("off", "standard", "confidential")
 WORKFLOW_RUN_SOURCE_VALUES = ("bases", "mail")
 
+# The browser copilot (spec 042, migration 0025): mirrors of the literals of
+# `app/schemas/copilot.py`. A site: a host name, never an address.
+COPILOT_ACCESS_VALUES = ("off", "standard", "confidential")
+PAGE_LEVEL_VALUES = ("standard", "confidential")
+MAX_SITE_LENGTH = 253
+
 # Model rules of an organization (spec 003, FR-10): 1 to 50 allowed models, the default among them.
 MAX_ALLOWED_MODELS = 50
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
     return f"{column} IN ({', '.join(repr(v) for v in values)})"
+
+
+def _site(column: str) -> str:
+    return f"char_length({column}) BETWEEN 1 AND {MAX_SITE_LENGTH} AND {column} !~ '[^a-z0-9.:-]'"
 
 
 def _ts(name: str, *, nullable: bool = False) -> Column[object]:
@@ -242,6 +253,32 @@ login_requests = Table(
     _ts("consumed_at", nullable=True),
 )
 
+# A browser linked to a person (spec 042, ADR-0027, migration 0025). Global like `sessions`: the
+# token is looked up before the person is known. It opens the routes of the copilot only, in any
+# organization of the person: no right is written here. forge_app may change `token_hash`,
+# `claimed_at`, `last_used_at` and `revoked_at` only.
+copilot_links = Table(
+    "copilot_links",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("user_id", Uuid, ForeignKey("users.id"), nullable=False, index=True),
+    Column("name", Text, nullable=False),
+    Column("challenge", LargeBinary, nullable=False),
+    Column("code_hash", LargeBinary, nullable=False, unique=True),
+    _ts("code_expires_at"),
+    Column("token_hash", LargeBinary, unique=True),  # null until the extension claims it
+    _ts("created_at"),
+    _ts("claimed_at", nullable=True),
+    _ts("last_used_at", nullable=True),
+    _ts("revoked_at", nullable=True),
+    CheckConstraint("char_length(name) BETWEEN 1 AND 60 AND btrim(name) <> ''", name="name"),
+    CheckConstraint(
+        "(token_hash IS NULL) = (claimed_at IS NULL) "
+        "AND (token_hash IS NULL) = (last_used_at IS NULL)",
+        name="claimed",
+    ),
+)
+
 organizations = Table(
     "organizations",
     metadata,
@@ -282,6 +319,19 @@ organizations = Table(
     # Reading the mail of the people (spec 023, FR-22, migration 0019): cut by default (Q7).
     Column("mail_access", Text, nullable=False, server_default=text("'off'")),
     CheckConstraint(_in("mail_access", MAIL_ACCESS_VALUES), name="mail_access"),
+    # The browser copilot (spec 042, FR-20, migration 0025): cut by default (Q4).
+    Column("copilot_access", Text, nullable=False, server_default=text("'off'")),
+    CheckConstraint(_in("copilot_access", COPILOT_ACCESS_VALUES), name="copilot_access"),
+)
+
+# The sites whose pages the organization refuses (spec 042, FR-21), beside the list of Forge.
+copilot_forbidden_sites = Table(
+    "copilot_forbidden_sites",
+    metadata,
+    Column("organization_id", Uuid, ForeignKey("organizations.id"), nullable=False),
+    Column("site", Text, nullable=False),
+    PrimaryKeyConstraint("organization_id", "site"),
+    CheckConstraint(_site("site"), name="site"),
 )
 
 memberships = Table(
@@ -346,6 +396,8 @@ conversations = Table(
     Column("title_key", Text),
     _ts("last_message_at"),
     _ts("unasked_until", nullable=True),
+    # Spec 042 (migration 0025): started by the browser copilot, the only ones its link continues.
+    Column("from_copilot", Boolean, nullable=False, server_default=text("false")),
     CheckConstraint("title IS NULL OR char_length(title) BETWEEN 1 AND 100", name="title_length"),
     CheckConstraint("(title IS NULL) = (title_key IS NULL)", name="title_pair"),
     Index(
@@ -1141,6 +1193,8 @@ conversation_knowledge_bases = Table(
 
 # The memory of a RAG conversation (FR-61, FR-62): questions and displayed answers, citations as
 # references only ({n, chunk_id, document_id, knowledge_base_id, address}), never a passage text.
+# Spec 042 (migration 0025): the site and the level of the page shared with a question, never its
+# title nor its text; a citation of the page is `{n, page: true}`.
 conversation_messages = Table(
     "conversation_messages",
     metadata,
@@ -1156,6 +1210,8 @@ conversation_messages = Table(
     Column("partial_access", JSONB),
     Column("discarded", Boolean, nullable=False, server_default=text("false")),
     _ts("created_at"),
+    Column("page_site", Text),
+    Column("page_level", Text),
     UniqueConstraint("conversation_id", "seq"),
     _conversation_fk(),
     CheckConstraint(_in("role", MESSAGE_ROLE_VALUES), name="role"),
@@ -1165,6 +1221,11 @@ conversation_messages = Table(
         name="outcome",
     ),
     CheckConstraint("seq >= 0", name="seq"),
+    CheckConstraint(
+        "(page_site IS NULL) = (page_level IS NULL) AND (page_site IS NULL OR (role = 'user' "
+        f"AND {_in('page_level', PAGE_LEVEL_VALUES)} AND {_site('page_site')}))",
+        name="page",
+    ),
 )
 
 # --- Analyses of the Analyst (spec 012, migration 0011, ADR-0014) -------------------------------

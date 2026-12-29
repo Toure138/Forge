@@ -66,9 +66,7 @@ async def setup(clean_db: None) -> AsyncIterator[Setup]:
         set_context(conn, org=org, user=admin)
         insert(conn, "organizations", org_row("organizations", org, admin))
         insert(conn, "memberships", org_row("memberships", org, admin))
-    principal = Principal(
-        admin, "alice@example.com", "alice@example.com", "Alice", None, "csrf", b"hash"
-    )
+    principal = Principal(admin, "alice@example.com", "alice@example.com", "Alice", None)
     ctx = OrgContext(principal, org, "Org", Role.OWNER, permissions_for(Role.OWNER))
     engine = create_test_engine()
     fake = FakeMcpServer()

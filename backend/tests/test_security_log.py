@@ -55,6 +55,13 @@ def test_security_event_has_closed_field_list(caplog: pytest.LogCaptureFixture) 
         "configured_agent_access_denied",  # spec 009
         "workflow_access_denied",  # spec 020
         *DRIVE_SECURITY_EVENTS,  # spec 006 (FR-56)
+        # spec 042 (ADR-0027): never the name of a browser, a code nor a token
+        "copilot_link_created",
+        "copilot_link_claimed",
+        "copilot_link_revoked",
+        "copilot_claim_rejected",
+        "copilot_link_rejected",
+        "copilot_link_denied",
     }
     assert set(get_args(LoginFailureReason)) == {
         "email_not_verified",
@@ -71,6 +78,7 @@ def test_security_event_has_closed_field_list(caplog: pytest.LogCaptureFixture) 
         "idle_expired",
         "absolute_expired",
     }
+    assert set(get_args(security_log.LinkRejectionReason)) == {"unknown", "revoked", "idle_expired"}
 
     user_id, org_id = uuid.uuid4(), uuid.uuid4()
     with caplog.at_level(logging.INFO, logger="forge.security"):

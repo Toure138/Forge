@@ -53,6 +53,8 @@ ORG_PERMISSIONS = {
     "tool_servers:manage",
     "conversations:manage_own",
     "attachments:add",  # spec 017: Owner, Admin and Member, never Guest
+    "copilot:use",  # spec 042: Owner, Admin and Member, never Guest
+    "copilot:manage",  # spec 042: Owner and Admin
 }
 USER_PERMISSIONS = {
     "session:read",
@@ -62,6 +64,8 @@ USER_PERMISSIONS = {
     "invitation:respond",
     # spec 006 (plan P15): see and disconnect one's own Drive connection, whatever one's roles
     "drive:manage_own",
+    # spec 042: see and cut the browsers linked to oneself, whatever one's roles
+    "copilot:manage_own",
 }
 
 # Permissions inside a knowledge base (spec 004, plan « Permissions de base (FR-5) »).
@@ -110,6 +114,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "results:export",
         "mail:connect",
         "attachments:add",
+        "copilot:use",
     },
     "admin": {
         "organization:read",
@@ -137,6 +142,8 @@ EXPECTED_ROLE_PERMISSIONS = {
         "mail:manage",
         "tool_servers:manage",
         "attachments:add",
+        "copilot:use",
+        "copilot:manage",
     },
     "owner": ORG_PERMISSIONS,
 }
@@ -257,8 +264,9 @@ def test_schema_literals_match_authz() -> None:
     assert len(tables.KNOWLEDGE_BASE_ROLE_VALUES) == len(kb_roles)
 
 
-def test_public_routes_are_health_and_login_only() -> None:
-    assert {"health", "auth_login", "auth_callback"} == authz.PUBLIC_ROUTES
+def test_public_routes_are_health_login_and_claim_only() -> None:
+    # Spec 042: the exchange of a code, proven by the code and its secret.
+    assert {"health", "auth_login", "auth_callback", "copilot_claim"} == authz.PUBLIC_ROUTES
 
 
 def test_declare_permission_marks_dependency() -> None:

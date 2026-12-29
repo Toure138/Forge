@@ -29,7 +29,7 @@ from tests.fakes.models import FakeModels
 
 
 def setup(bench: Bench, *, count=2, length=100, text_approval=False):
-    principal = Principal(uuid4(), "mail@example.test", "mail@example.test", "M", None, "", b"")
+    principal = Principal(uuid4(), "mail@example.test", "mail@example.test", "M", None)
     run_id = uuid4()
     keys = MailRefs(b"a" * 32, b"b" * 32)
     now = bench.world.now

@@ -827,3 +827,16 @@ it('messages MCP sans détail du serveur', () => {
 it('explains a deleted conversation', () => {
   expect(messageFor('conversation_deleted')).toBe('Cette conversation a été supprimée.')
 })
+
+describe('message propre à chaque refus du copilote (spec 042)', () => {
+  it.each([
+    'copilot_links_limit',
+    'copilot_link_not_found',
+    'copilot_link_invalid',
+    'copilot_off',
+    'copilot_confidential_off',
+    'copilot_site_forbidden',
+  ])('code %s', (code) => {
+    expectHumanMessage(messageFor(code))
+  })
+})

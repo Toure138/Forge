@@ -327,6 +327,9 @@ const NEW_ACTION_LABELS = [
   ['workflow_run.result_exported', 'Résultat envoyé vers Google'],
   ['organization.result_export_changed', "Envoi vers Google modifié pour l'organisation"],
   ['organization.mail_access_changed', "Lecture des courriels modifiée pour l'organisation"],
+  // Spec 042 (FR-20, FR-21).
+  ['organization.copilot_access_changed', "Copilote modifié pour l'organisation"],
+  ['organization.copilot_sites_changed', 'Sites interdits au copilote modifiés'],
   ['tool_server.created', 'Serveur MCP ajouté'],
   ['tool_server.updated', 'Serveur MCP modifié'],
   ['tool_server.deleted', 'Serveur MCP supprimé'],
@@ -1154,6 +1157,19 @@ describe('envoi vers Google', () => {
   })
 })
 
+
+it('copilote : le réglage, et le nombre de sites sans dire lesquels', () => {
+  const changed = event(1, {
+    action: 'organization.copilot_access_changed',
+    details: { before: 'off', after: 'confidential', site: 'secret.example' },
+  })
+  expect(detailLines(changed)).toEqual(['Copilote : coupé → pages confidentielles aussi'])
+  const sites = event(2, {
+    action: 'organization.copilot_sites_changed',
+    details: { added: 2, removed: 1, site: 'secret.example' },
+  })
+  expect(detailLines(sites)).toEqual(['Sites ajoutés : 2 ; retirés : 1'])
+})
 
 it('courriels : le réglage et les compteurs sans contenu des courriels', () => {
   const changed = event(1, {

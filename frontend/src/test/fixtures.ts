@@ -67,10 +67,12 @@ export const GUEST_PERMISSIONS: Permission[] = [
 // Spec 018 (FR-1): `workflows:use` from Member up. Spec 020: `workflows:administer` from Admin.
 // Spec 017 (FR-2): `attachments:add` from Member up.
 // Spec 022: `results:export` from Member up, `results:manage_export` from Admin.
+// Spec 042: `copilot:use` from Member up, `copilot:manage` from Admin.
 export const MEMBER_PERMISSIONS: Permission[] = [
   'agents:use',
   'attachments:add',
   'configured_agents:create',
+  'copilot:use',
   'drive:connect',
   'knowledge_bases:use',
   'mail:connect',
@@ -82,6 +84,7 @@ export const ADMIN_PERMISSIONS: Permission[] = [
   ...MEMBER_PERMISSIONS,
   'audit:read',
   'configured_agents:administer',
+  'copilot:manage',
   'knowledge_bases:administer',
   'members:manage',
   'members:read',
@@ -107,6 +110,7 @@ export const AS_ADMIN: ActiveOrganization = {
   permissions: ADMIN_PERMISSIONS,
   result_export_enabled: true,
   mail_access: 'off',
+  copilot_access: 'off',
 }
 export const AS_OWNER: ActiveOrganization = {
   ...AS_ADMIN,

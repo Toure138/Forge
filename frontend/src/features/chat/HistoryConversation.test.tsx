@@ -16,7 +16,7 @@ const view: ConversationView = {
   id: 'conv', title: 'Une discussion', agent: { kind: 'assistant', name: null },
   last_message_at: '2026-12-01T10:00:00Z', model: PLAN.model,
   configured_agent_id: null, knowledge_bases: null, continuation: { possible: true, reason: null },
-  exchanges: [{ position: 2, question: 'Seconde question', answer: { status: 'stopped' } }],
+  exchanges: [{ position: 2, question: 'Seconde question', answer: { status: 'stopped' }, page_site: null }],
   has_older: true,
 }
 beforeEach(() => {
@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.mocked(listAttachments).mockResolvedValue(listed(attachment()))
   vi.mocked(readConversation).mockResolvedValue(view)
   vi.mocked(readOlderExchanges).mockResolvedValue({
-    exchanges: [{ position: 1, question: 'Premi\u00e8re question', answer: { status: 'none' } }],
+    exchanges: [{ position: 1, question: 'Premi\u00e8re question', answer: { status: 'none' }, page_site: null }],
     has_older: false,
   })
 })
@@ -60,6 +60,20 @@ it('keeps sending closed when the fixed model is unavailable', async () => {
   )).toHaveAttribute('role', 'status')
   expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Nouvelle conversation' })).toBeInTheDocument()
+})
+
+it('reads a conversation about the pages of a browser, which does not go on', async () => {
+  vi.mocked(readConversation).mockResolvedValueOnce({
+    ...view, agent: { kind: 'rag', name: null }, continuation: { possible: false, reason: 'page_only' },
+    knowledge_bases: { names: [], readable: 0, total: 0 },
+  })
+  render(<HistoryConversation orgId="org" conversationId="conv" canDownload={false} onNew={vi.fn()} />)
+  expect(await screen.findByText(
+    "Cette conversation peut être relue, mais plus poursuivie : ses pages n'ont pas été gardées.",
+  )).toHaveAttribute('role', 'status')
+  expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+  expect(screen.queryByText(/Aucune base/)).toBeNull()
+  expect(listAttachments).not.toHaveBeenCalled()
 })
 
 it('sends from a configured agent using the stored agent id', async () => {
