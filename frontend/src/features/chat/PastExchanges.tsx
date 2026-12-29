@@ -28,13 +28,19 @@ export function PastExchanges({
   const scroller = useCallback(() => embedded
     ? scroll.current?.closest<HTMLElement>('[data-conversation-thread]')
     : scroll.current, [embedded])
+  // Opened on its last exchanges, as a conversation that goes on.
+  useLayoutEffect(() => {
+    const target = scroller()
+    if (target) target.scrollTop = target.scrollHeight
+  }, [scroller])
   useLayoutEffect(() => {
     const target = scroller()
     if (olderLoading || before.current === null || target === null || target === undefined) return
     target.scrollTop = before.current.top + target.scrollHeight - before.current.height
     before.current = null
     const focusTarget = button.current ?? firstHeading.current
-    focusTarget?.focus()
+    // Its own scroll would leave the place where the reader was.
+    focusTarget?.focus({ preventScroll: true })
   }, [exchanges, olderLoading, scroller])
   const loadOlder = async () => {
     const target = scroller()
@@ -42,7 +48,7 @@ export function PastExchanges({
     await onOlder()
   }
   return <div ref={scroll} className={embedded ? "" : "min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"}>
-    <div className="mx-auto max-w-180 space-y-6 px-4 py-6 split:px-7">
+    <div className={embedded ? 'space-y-6 pb-6' : 'mx-auto max-w-180 space-y-6 px-4 py-6 split:px-7'}>
       {hasOlder && <button ref={button} type="button" disabled={olderLoading}
         onClick={() => void loadOlder()} className="min-h-11 rounded-lg border border-line px-4">
         {olderLoading ? 'Chargement...' : 'Messages plus anciens'}

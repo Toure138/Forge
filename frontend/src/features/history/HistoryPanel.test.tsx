@@ -1,10 +1,12 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { type HistoryPage, listHistory } from '../../lib/api'
 import { HistoryPanel } from './HistoryPanel'
 
-vi.mock('../../lib/api', () => ({ listHistory: vi.fn() }))
+vi.mock('../../lib/api', () => ({
+  listHistory: vi.fn(), deleteConversation: vi.fn(), deleteConversations: vi.fn(), renameConversation: vi.fn(),
+}))
 
 const first: HistoryPage = {
   entries: [{
@@ -48,6 +50,20 @@ it('shows private titles as text, the retention period and the next page', async
     'org-acme', '', first.next, expect.any(AbortSignal),
   )
   expect(screen.queryByRole('button', { name: 'Afficher plus' })).toBeNull()
+  // The button is gone: the reading goes on from the first new conversation.
+  await waitFor(() => expect(screen.getByText('Second title').closest('li')).toHaveFocus())
+})
+
+it('gives the focus to the search field when the last conversation is deleted', async () => {
+  const user = userEvent.setup()
+  render(<HistoryPanel orgId="org-acme" />)
+  await user.click(await screen.findByRole('button', { name: 'Supprimer' }))
+  vi.mocked(listHistory).mockResolvedValue({ ...first, entries: [], next: null, deletable_count: 0 })
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Supprimer' }))
+  expect(await screen.findByText('Conversation supprimée.')).toBeInTheDocument()
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: 'Rechercher dans les titres' })).toHaveFocus())
+  expect(screen.queryByRole('list', { name: 'Conversations' })).toBeNull()
 })
 
 it('sends search terms in the list request body and offers a retry', async () => {

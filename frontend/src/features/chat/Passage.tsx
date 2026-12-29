@@ -85,9 +85,13 @@ export function Passage({
             type="button"
             aria-label="Télécharger l'original"
             title="Télécharger l'original"
-            disabled={state.status === 'downloading'}
-            onClick={() => void download(copy, original.document_id, original.document_name)}
-            className={`${ROUND_BUTTON} disabled:cursor-default disabled:opacity-50`}
+            // Not `disabled` while it downloads: the focus would be lost, and « Échap » with it.
+            aria-disabled={state.status === 'downloading'}
+            onClick={() => {
+              if (state.status === 'downloading') return
+              void download(copy, original.document_id, original.document_name)
+            }}
+            className={`${ROUND_BUTTON} aria-disabled:cursor-default aria-disabled:opacity-50`}
           >
             <Icon name="download" />
           </button>

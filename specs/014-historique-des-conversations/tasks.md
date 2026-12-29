@@ -1,6 +1,6 @@
 # Tâches : spec 014 — Historique des conversations, lisible par leur seul auteur
 
-**État** : 12 tâches faites. 25 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0021](../../docs/adr/0021-historique-suppression-reelle-et-expiration.md)
+**État** : terminée (25/25 tâches), revue faite, `check.ps1` complet en fin de série. 25 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0021](../../docs/adr/0021-historique-suppression-reelle-et-expiration.md)
 
 **Règles communes**
 
@@ -142,7 +142,7 @@
   - **Tests** — `ConversationResume.test.tsx` (en-tête : agent, modèle, bases et nombre ; `continuation` faux : phrase de FR-14 ou de FR-15, champ fermé, « Nouvelle conversation » vide ; vrai : message envoyé avec `thread_id`, sans `model_id` ni bases, pour l'assistant, `rag`, un agent configuré et l'Analyste) ; `useChat.test.tsx` « erreur conversation supprimée » ; `ChatPanel.test.tsx` « ouverture depuis l'historique ».
   - **Fichiers** — `features/chat/ChatPanel.tsx`, `ConfiguredConversation.tsx`, `AnalystConversation.tsx`, `useChat.ts`, `useAnalysis.ts`, `ConversationResume.tsx`.
   - **FR-14, FR-15, FR-20, FR-31. AC-10, AC-11, AC-15, AC-20.**
-- [ ] **T025** `docs` — Parcours au navigateur avec les faux modèles et le faux Drive (1 280 et 360 px, clavier seul : historique, filtre, afficher plus, rouvrir, plus anciens, réponse masquée, renommer, supprimer, tout supprimer, poursuivre ; temps d'affichage de 1 000 conversations ; captures), Journal ; clôture : `tasks.md`, `architecture.md` (« fait (014) »), relecture `/spec-verify 014` sans `check.ps1`.
+- [x] **T025** `docs` — Parcours au navigateur avec les faux modèles et le faux Drive (1 280 et 360 px, clavier seul : historique, filtre, afficher plus, rouvrir, plus anciens, réponse masquée, renommer, supprimer, tout supprimer, poursuivre ; temps d'affichage de 1 000 conversations ; captures), Journal ; clôture : `tasks.md`, `architecture.md` (« fait (014) »), relecture `/spec-verify 014` sans `check.ps1`.
   - **AC-20.**
 
 ## Couverture
@@ -162,7 +162,7 @@
 
 ## Journal
 
-- T025 en cours : 44 tests frontend cibles et typecheck verts ; fixture locale de 1 000 conversations fictives preparee, typecheck et lint verts ; revue des AC redigee dans review.md. Le parcours au navigateur, les captures et la mesure de temps restent bloques car Computer Use ne detecte aucun navigateur ni application.
+- T025 : parcours au clavier à 1 280 et 360 px sur le vrai serveur (base jetable, faux modèles, faux Drive, 1 000 conversations) : tout passe, mesures et défauts corrigés dans [review.md](review.md).
 
 - T015 : suppression en cours de run couverte pour Assistant (stream et invoke, avec appel d'outil), RAG, preparation et analyse Analyste ; plus de resultat ni d'appel suivant, 404 ou erreur SSE conversation_deleted, cout engage et agent.run stopped conserves. Six scenarios nouveaux et regression ciblee des agents verts sur forge_test ; Ruff et mypy verts. La confirmation MCP en attente reste couverte par T019.
 

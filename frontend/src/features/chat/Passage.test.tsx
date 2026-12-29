@@ -125,6 +125,24 @@ describe('télécharger ou ouvrir dans Drive', () => {
     expect(callsTo(spy, ORIGINAL)[0].headers.get('X-Organization-Id')).toBe('org-acme')
   })
 
+  it('pendant le téléchargement, le bouton garde le focus et ne repart pas', async () => {
+    // Found by the browser walk of spec 017: without its focus, « Échap » closed nothing.
+    let resolve: (response: Response) => void = () => {}
+    const promise = new Promise<Response>((done) => (resolve = done))
+    const spy = mockFetch({ [ORIGINAL]: () => promise })
+    show(ready())
+    const button = screen.getByRole('button', { name: "Télécharger l'original" })
+    await userEvent.click(button)
+    await vi.waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    expect(button).toBeEnabled()
+    expect(button).toHaveFocus()
+    await userEvent.click(button)
+    resolve(new Response(null, { status: 404 }))
+    await screen.findByRole('alert')
+    expect(callsTo(spy, ORIGINAL)).toHaveLength(1)
+    expect(button).toHaveFocus()
+  })
+
   it('téléchargement refusé : message propre au code', async () => {
     mockFetch({ [ORIGINAL]: apiError(404, 'document_not_found') })
     show(ready())

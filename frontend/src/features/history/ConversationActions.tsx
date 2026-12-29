@@ -42,7 +42,7 @@ export function ConversationActions({ orgId, entry, count, onDone }: Props) {
         await onDone('Conversation supprimée.')
       } else if (action === 'all') {
         const result = await deleteConversations(orgId)
-        await onDone(`${result.deleted} conversations supprimées.`)
+        await onDone(result.deleted === 1 ? '1 conversation supprimée.' : `${result.deleted} conversations supprimées.`)
       }
       close(false)
     } catch (reason) {
@@ -69,15 +69,16 @@ export function ConversationActions({ orgId, entry, count, onDone }: Props) {
 
   return <>
     {entry ? <div className="mt-3 flex flex-wrap gap-3">
-      <button type="button" className="min-h-11 underline" onClick={(event) => open('rename', event.currentTarget)}>
+      <button type="button" aria-describedby={`title-${entry.id}`} className="min-h-11 underline" onClick={(event) => open('rename', event.currentTarget)}>
         Renommer
       </button>
-      <button type="button" className="min-h-11 underline" onClick={(event) => open('delete', event.currentTarget)}>
+      <button type="button" aria-describedby={`title-${entry.id}`} className="min-h-11 underline" onClick={(event) => open('delete', event.currentTarget)}>
         Supprimer
       </button>
     </div> : <button type="button" className="min-h-11 rounded-lg border border-line px-4"
       onClick={(event) => open('all', event.currentTarget)}>Tout supprimer</button>}
     {action && <div role="alertdialog" aria-modal="true" aria-labelledby="history-action-title"
+      aria-describedby={action === 'rename' ? undefined : 'history-action-text'}
       className="fixed inset-0 z-50 grid place-items-center bg-black/65 p-4">
       <form onSubmit={(event) => void confirm(event)} onKeyDown={keepFocus}
         className="w-full max-w-md space-y-4 rounded-xl bg-page p-6 text-ink">
@@ -88,15 +89,18 @@ export function ConversationActions({ orgId, entry, count, onDone }: Props) {
           <label htmlFor="history-title">Nouveau titre</label>
           <input id="history-title" value={title} onChange={(event) => setTitle(event.target.value)}
             maxLength={100} className="min-h-11 w-full rounded-lg border border-line px-3" />
-        </> : <p>
+        </> : <p id="history-action-text">
           {action === 'all'
-            ? `Supprimer définitivement vos ${count ?? 0} conversations dans cette organisation ?`
+            ? count === 1
+              ? 'Supprimer définitivement votre conversation dans cette organisation ?'
+              : `Supprimer définitivement vos ${count ?? 0} conversations dans cette organisation ?`
             : 'Supprimer définitivement cette conversation ? Elle ne pourra pas être récupérée.'}
         </p>}
         {error && <p role="alert" className="text-danger">{error}</p>}
         <div className="flex flex-wrap justify-end gap-3">
           <button type="button" autoFocus onClick={() => close()} className="min-h-11 rounded-lg border border-line px-4">Annuler</button>
-          <button type="submit" disabled={busy || (action === 'rename' && (title.trim().length === 0 || title.trim().length > 100))}
+          <button type="submit" aria-disabled={busy}
+            disabled={action === 'rename' && (title.trim().length === 0 || title.trim().length > 100)}
             className="min-h-11 rounded-lg bg-brand px-4 text-white">
             {busy ? 'En cours...' : action === 'rename' ? 'Enregistrer' : 'Supprimer'}
           </button>

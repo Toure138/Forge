@@ -1,6 +1,6 @@
 # Tâches : spec 017 — Fichiers joints à une discussion, privés, supprimés avec elle, cités comme les autres documents
 
-**État** : phase 7 en cours (22/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
+**État** : terminée (24/24 tâches), revue faite, `check.ps1` complet en fin de série. 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
 
 **Règles communes**
 
@@ -132,9 +132,9 @@
 
 - [x] **T022** `docs` — ADR-0022 accepté (écrit avec le plan) ; `architecture.md` (routes, colonnes, politiques, fonctions, protocole SSE, worker, feuille de route) ; `conventions.md` (règle : une lecture de `documents` ou `chunks` hors d'une base doit dire pourquoi elle peut voir les fichiers joints de la personne ; fichiers joints jamais dans un journal d'administration) ; ADR-0002 (note sous le quatrième amendement), ADR-0003 (liste fermée), ADR-0005 (décisions 1 à 3), ADR-0021 (point 3) ; `docs/backend/base-de-donnees.md` ; `docs/frontend/bases-de-connaissances.md` ; `docs/commandes.md` (limites des fichiers joints, le worker doit tourner) ; `backend/CLAUDE.md` et `frontend/CLAUDE.md` (puces « Fichiers joints »).
   - **Preuve** — relecture ; pas de test.
-- [ ] **T023** `docs` — Parcours au navigateur avec les faux modèles et le vrai lecteur local (1 280 et 360 px, clavier seul : joindre deux fichiers, choisir les niveaux, suivre l'état, poser une question avant et après « prêt », ouvrir une source, télécharger l'original, supprimer, supprimer la conversation ; temps de lecture d'un texte de 20 pages ; captures), Journal.
+- [x] **T023** `docs` — Parcours au navigateur avec les faux modèles et le vrai lecteur local (1 280 et 360 px, clavier seul : joindre deux fichiers, choisir les niveaux, suivre l'état, poser une question avant et après « prêt », ouvrir une source, télécharger l'original, supprimer, supprimer la conversation ; temps de lecture d'un texte de 20 pages ; captures), Journal.
   - **AC-19.**
-- [ ] **T024** `docs` — Clôture : `tasks.md`, `architecture.md` (« fait (017) »), relecture `/spec-verify 017` sans `check.ps1`.
+- [x] **T024** `docs` — Clôture : `tasks.md`, `architecture.md` (« fait (017) »), relecture `/spec-verify 017` sans `check.ps1`.
 
 ## Couverture
 
@@ -152,6 +152,8 @@
 | AC-10 | T011, T015 | | |
 
 ## Journal
+
+- T023 et T024 : parcours au clavier à 1 280 et 360 px sur le vrai serveur (base jetable, vrai lecteur, faux modèles, faux calcul des vecteurs) : tout passe, résultats et limites dans [review.md](review.md). Trois défauts corrigés avec leur test (`Passage`, `ModelPicker`, `HistoryConversation`).
 
 - T018 à T021 : le panneau est au-dessus du champ de message (`ConversationFrame`), la zone de dépôt est toute la discussion. `useChat.begin` donne la conversation créée par le premier fichier ; `useAttachments` ne lit la liste que si la conversation peut avoir des fichiers (premier dépôt, ou conversation rouverte). Tant qu'un fichier choisi n'est ni joint ni retiré, « Envoyer » est fermé : la question partirait sans lui. L'original d'un fichier joint s'offre aussi sans `knowledge_bases:use` (Invité, AC-16). `ConversationResume` du plan est `HistoryConversation` (014) : ses tests y sont.
 

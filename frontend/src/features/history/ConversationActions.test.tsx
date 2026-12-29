@@ -79,7 +79,7 @@ it('defaults to cancel and confirms individual deletion with the exact warning',
   expect(onDone).toHaveBeenCalledWith('Conversation supprim\u00e9e.')
 })
 
-it('confirms the count for all conversations and returns focus to the list', async () => {
+it('confirms the count for all conversations, then gives the focus to the search field', async () => {
   const user = userEvent.setup()
   vi.mocked(listHistory).mockResolvedValueOnce(page).mockResolvedValueOnce({
     entries: [], next: null, retention_days: 365, deletable_count: 0,
@@ -92,5 +92,5 @@ it('confirms the count for all conversations and returns focus to the list', asy
   await user.click(within(dialog).getByRole('button', { name: 'Supprimer' }))
   await waitFor(() => expect(deleteConversations).toHaveBeenCalledWith('org'))
   expect(await screen.findByRole('status', { name: '' })).toHaveTextContent('2 conversations supprim\u00e9es.')
-  await waitFor(() => expect(screen.getByRole('list', { name: 'Conversations' })).toHaveFocus())
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Rechercher dans les titres' })).toHaveFocus())
 })

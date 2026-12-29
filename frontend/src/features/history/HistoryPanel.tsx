@@ -1,12 +1,8 @@
 import { type FormEvent, useRef, useState } from 'react'
-import type { HistoryEntry } from '../../lib/api'
+import { agentName } from '../../lib/agents'
 import { PageHeader } from '../layout/PageHeader'
 import { useHistory } from './useHistory'
 import { ConversationActions } from './ConversationActions'
-
-const names: Record<HistoryEntry['agent']['kind'], string> = {
-  assistant: 'Assistant', rag: 'Recherche', analyst: 'Analyste', configured: 'Agent',
-}
 
 export function HistoryPanel({ orgId, onOpen }: { orgId: string; onOpen?: (id: string) => void }) {
   const history = useHistory(orgId)
@@ -17,7 +13,14 @@ export function HistoryPanel({ orgId, onOpen }: { orgId: string; onOpen?: (id: s
   const onDone = async (message: string) => {
     await history.search(history.words)
     setStatus(message)
-    setTimeout(() => (list.current ?? searchInput.current)?.focus(), 0)
+    // Without its scroll, which would hide the message above the list.
+    setTimeout(() => (list.current ?? searchInput.current)?.focus({ preventScroll: true }), 0)
+  }
+  const more = async () => {
+    const first = history.page?.entries.length ?? 0
+    await history.more()
+    // The first new conversation: « Afficher plus » may have gone with the last page.
+    setTimeout(() => (list.current?.children[first] as HTMLElement | undefined)?.focus(), 0)
   }
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -42,22 +45,24 @@ export function HistoryPanel({ orgId, onOpen }: { orgId: string; onOpen?: (id: s
           <button type="button" className="min-h-11 underline" onClick={() => void history.search(history.words)}>Réessayer</button>
         </div>}
         {!history.loading && history.page?.entries.length === 0 && <p>Aucune conversation.</p>}
-        {history.page && <ul ref={list} tabIndex={-1} aria-label="Conversations" className="space-y-2">{history.page.entries.map((entry) =>
-          <li key={entry.id} className="rounded-xl border border-line p-4">
-            <p className="break-words font-semibold">{entry.title}</p>
+        {history.page && history.page.entries.length > 0 && <ul ref={list} tabIndex={-1} aria-label="Conversations" className="space-y-2">{history.page.entries.map((entry) =>
+          <li key={entry.id} tabIndex={-1} className="rounded-xl border border-line p-4">
+            <p id={`title-${entry.id}`} className="break-words font-semibold">{entry.title}</p>
             <p className="text-sm text-muted">
-              {entry.agent.kind === 'configured' ? entry.agent.name ?? 'Agent non accessible' : names[entry.agent.kind]}
-              {' - '}
+              {agentName(entry.agent)}
+              {' · '}
               <time dateTime={entry.last_message_at}>{new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium' }).format(new Date(entry.last_message_at))}</time>
             </p>
-            {onOpen && <button type="button" className="min-h-11 underline" onClick={() => onOpen(entry.id)}>Ouvrir</button>}
+            {onOpen && <button type="button" aria-describedby={`title-${entry.id}`} className="min-h-11 underline" onClick={() => onOpen(entry.id)}>Ouvrir</button>}
             <ConversationActions orgId={orgId} entry={entry} onDone={onDone} />
           </li>)}</ul>}
+        <div className="flex flex-wrap gap-3">
         {history.page && history.page.deletable_count > 0 && <ConversationActions orgId={orgId} count={history.page.deletable_count} onDone={onDone} />}
-        {history.page?.next && <button type="button" disabled={history.moreLoading}
-          onClick={() => void history.more()} className="min-h-11 rounded-lg border border-line px-4">
+        {history.page?.next && <button type="button" aria-disabled={history.moreLoading}
+          onClick={() => void more()} className="min-h-11 rounded-lg border border-line px-4">
           {history.moreLoading ? 'Chargement...' : 'Afficher plus'}
         </button>}
+        </div>
       </div>
     </div>
   </div>

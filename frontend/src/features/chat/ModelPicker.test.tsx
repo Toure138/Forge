@@ -306,7 +306,9 @@ describe('ModelPicker', () => {
       mockFetch({ [RAG_MODELS]: json(confidential([], [OPUS])) })
       render(<Harness agent="rag" knowledgeBaseIds={['kb-rh']} />)
 
-      expect(await screen.findByText(messageFor('no_confidential_model'))).toBeInTheDocument()
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        messageFor('no_confidential_model'),
+      )
       expect(
         screen.getByText(
           "Aucun modèle n'est permis pour les bases confidentielles dans votre organisation. Contactez un administrateur.",

@@ -600,7 +600,7 @@ describe('App', () => {
     expect(callsTo(spy, 'POST /api/agents/assistant/stream').map((call) => call.body)).toEqual([
       { message: 'Bonjour', thread_id: 'conv' },
     ])
-    await user.click(screen.getByRole('button', { name: 'Nouvelle conversation' }))
+    await user.click(screen.getByRole('button', { name: 'Nouveau' }))
     expect(await screen.findByRole('combobox', { name: 'Agent' })).toBeInTheDocument()
   })
 

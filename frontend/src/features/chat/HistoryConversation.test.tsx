@@ -106,3 +106,19 @@ it("rien à lire ni à joindre avec l'assistant", async () => {
   expect(screen.queryByLabelText('Joindre un fichier')).toBeNull()
   expect(listAttachments).not.toHaveBeenCalled()
 })
+
+it.each([
+  [{ names: [], readable: 0, total: 0 }, 'Aucune base : seuls vos fichiers joints sont lus.'],
+  [{ names: ['Contrats', 'RH'], readable: 2, total: 2 }, 'Bases accessibles : Contrats, RH.'],
+  [{ names: ['Contrats'], readable: 1, total: 2 }, 'Bases accessibles : Contrats. 1 non accessible.'],
+  [{ names: [], readable: 0, total: 3 }, 'Bases accessibles : aucune. 3 non accessibles.'],
+])('names the agent as the chat does, and its bases: %j', async (knowledge_bases, said) => {
+  vi.mocked(readConversation).mockResolvedValueOnce({
+    ...view, agent: { kind: 'rag', name: null }, knowledge_bases,
+  })
+  render(<HistoryConversation orgId="org" conversationId="conv" canDownload onNew={vi.fn()} />)
+  expect(await screen.findByText('Agent : Documents')).toBeInTheDocument()
+  expect(screen.getByText(said)).toBeInTheDocument()
+  // « Nouveau » is already there while the conversation goes on.
+  expect(screen.queryByRole('button', { name: 'Nouvelle conversation' })).toBeNull()
+})

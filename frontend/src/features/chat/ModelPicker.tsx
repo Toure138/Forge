@@ -66,7 +66,7 @@ export function ModelPicker({
     const onlyConfidentiality =
       state.confidentialScope && state.notPermittedForConfidential.length > 0
     return (
-      <p className="text-warn">
+      <p role="alert" className="text-warn">
         {messageFor(onlyConfidentiality ? 'no_confidential_model' : 'no_usable_model')}
       </p>
     )

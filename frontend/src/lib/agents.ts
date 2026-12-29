@@ -2,7 +2,7 @@
  * Agents as named in the UI (spec 009). The name of a configured agent and of its owner are written
  * by users (untrusted): render them as React text only.
  */
-import type { ConfiguredAgentDetail, ConfiguredAgentSummary } from './api'
+import type { ConfiguredAgentDetail, ConfiguredAgentSummary, HistoryEntry } from './api'
 
 /** Display only: what the server gets is always the name of the agent (`rag`, `analyst`). */
 const BUILTIN_LABELS: Readonly<Record<string, string>> = {
@@ -78,4 +78,9 @@ export function agentContactMessage({ is_owner, owner_name }: Owned): string {
  */
 export function agentConversationTitle(name: string): string {
   return `Posez une question à «\u00a0${name}\u00a0»`
+}
+
+/** The agent of a conversation of the history (spec 014): a configured one keeps its own name. */
+export function agentName({ kind, name }: HistoryEntry['agent']): string {
+  return kind === 'configured' ? (name ?? 'Agent non accessible') : builtinAgentLabel(kind)
 }

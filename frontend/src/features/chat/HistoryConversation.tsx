@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { ConversationView } from '../../lib/api'
+import { agentName } from '../../lib/agents'
 import { modelRefLabel } from '../../lib/models'
 import { AnalystConversation } from './AnalystConversation'
 import { Attachments } from './Attachments'
@@ -18,22 +19,22 @@ export function HistoryConversation({ orgId, conversationId, canDownload, canAtt
   const canContinue = view?.continuation.possible === true &&
     (view.agent.kind !== 'configured' || view.configured_agent_id !== null)
   return <ChatFrame title={view?.title ?? 'Conversation'}>
-    <div className="mx-auto w-full max-w-180 px-4 pt-4 split:px-7">
-      <button type="button" onClick={onNew} className="min-h-11 rounded-lg border border-line px-4">
+    {/* The same room as the exchanges, whose scroll bar has its own. */}
+    <div className="shrink-0 overflow-hidden [scrollbar-gutter:stable]"><div className="mx-auto w-full max-w-180 px-4 pt-4 split:px-7">
+      {!canContinue && <button type="button" onClick={onNew} className="min-h-11 rounded-lg border border-line px-4">
         Nouvelle conversation
-      </button>
+      </button>}
       {history.loading && <p role="status">Chargement...</p>}
       {history.error && <div role="alert">
         <p>Cette conversation est introuvable. Commencez-en une nouvelle.</p>
         <button type="button" onClick={() => void history.reload()}>Réessayer</button>
       </div>}
       {view && <div className="space-y-1 py-4 text-sm text-muted">
-        <p>Agent : {view.agent.kind === 'configured' ? view.agent.name ?? 'Agent non accessible' : view.agent.kind}</p>
+        <p>Agent : {agentName(view.agent)}</p>
         <p>Modèle : {modelRefLabel(view.model)}</p>
-        {view.knowledge_bases && <p>Bases accessibles : {view.knowledge_bases.names?.join(', ') || 'aucune'}.
-          {' '}{view.knowledge_bases.total - view.knowledge_bases.readable} non accessibles.</p>}
+        {view.knowledge_bases && <p className="break-words">{basesOf(view.knowledge_bases)}</p>}
       </div>}
-    </div>
+    </div></div>
     {view && (canContinue
       ? view.agent.kind === 'analyst'
         ? <AnalystConversation orgId={orgId} initial={view} onNewConversation={onNew}
@@ -56,6 +57,13 @@ export function HistoryConversation({ orgId, conversationId, canDownload, canAtt
             onOlder={history.older} canDownload={canDownload} />
         </div>)}
   </ChatFrame>
+}
+
+function basesOf({ names, readable, total }: NonNullable<ConversationView['knowledge_bases']>): string {
+  if (total === 0) return 'Aucune base : seuls vos fichiers joints sont lus.'
+  const lost = total - readable
+  const hidden = lost === 0 ? '' : ` ${lost} non accessible${lost === 1 ? '' : 's'}.`
+  return `Bases accessibles : ${names?.join(', ') || (readable === 0 ? 'aucune' : readable)}.${hidden}`
 }
 
 /** Only a conversation with `rag` or a configured agent may have files (spec 017, FR-1). */

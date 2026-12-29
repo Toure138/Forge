@@ -50,3 +50,26 @@ it('renders a verified chart from past answer blocks', async () => {
     hasOlder={false} olderLoading={false} olderError={false} onOlder={vi.fn()} canDownload={false} />)
   await expectChart(document.body)
 })
+
+it('opens on the last exchanges, then keeps the reading place when older ones come', async () => {
+  const user = userEvent.setup()
+  let height = 1000
+  const measured = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(() => height)
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus')
+  const props = { orgId: 'org', conversationId: 'conv', olderLoading: false, olderError: false,
+    onOlder: vi.fn().mockResolvedValue(undefined), canDownload: false, embedded: true }
+  const inThread = (exchanges: HistoryExchange[]) =>
+    <div data-conversation-thread data-testid="thread"><PastExchanges {...props} exchanges={exchanges} hasOlder /></div>
+  const { rerender } = render(inThread([shown]))
+  const thread = screen.getByTestId('thread')
+  expect(thread.scrollTop).toBe(1000)
+  thread.scrollTop = 40
+  await user.click(screen.getByRole('button', { name: 'Messages plus anciens' }))
+  height = 1600
+  rerender(inThread([hidden, shown]))
+  expect(thread.scrollTop).toBe(640)
+  // The focus does not scroll the thread by itself.
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true })
+  measured.mockRestore()
+  focus.mockRestore()
+})

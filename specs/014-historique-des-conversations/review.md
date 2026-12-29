@@ -1,6 +1,6 @@
 # Revue de la spec 014
 
-Statut : en cours. Relecture des exigences et des tests le 2026-12-29. Le parcours au navigateur de T025 et les captures restent a faire : l'hote Computer Use ne voit aucun navigateur ni application. Le verdict final est donc reporte.
+**Verdict : prête, sous réserve du `check.ps1` complet de fin de série.** Relecture des exigences et des tests, puis parcours au navigateur sur le vrai serveur, le 2026-12-29.
 
 | Critere | Verification disponible | Etat |
 | --- | --- | --- |
@@ -23,8 +23,14 @@ Statut : en cours. Relecture des exigences et des tests le 2026-12-29. Le parcou
 | AC-17 | Depart et retour d'un membre (T017) | Couvert par tests |
 | AC-18 | Isolation utilisateur et organisation (T001, T002, T018) | Couvert par tests |
 | AC-19 | Absence de contenu dans les journaux (T020) | Couvert par tests |
-| AC-20 | Tests frontend (T021-T024), parcours clavier et mobile de T025 | Parcours navigateur restant |
+| AC-20 | Tests frontend (T021-T024), parcours clavier et mobile de T025 ([captures](captures/)) | Prouvé |
 
 Les tests backend cibles de l'Assistant, du RAG, de l'Analyste, des conversations et du MCP passent sur `forge_test`. Les 44 tests frontend cibles, le typage et le lint passent. Aucun service reel ni modele payant n'a ete utilise. Le script global `scripts/check.ps1` est differe comme convenu jusqu'a la fin des specs prevues.
 
-La fixture `frontend/history-fixture.html` utilise uniquement des donnees fictives et simule les endpoints de l'historique pour le parcours visuel. Le controle du navigateur et les mesures de temps de la spec restent a executer avant de passer la spec a `done`.
+## Parcours au navigateur
+
+Vrai serveur, vraie base (jetable), faux modèles et faux Drive, clavier seul, à 1 280 et 360 px. La page factice `history-fixture.html`, devenue inutile, est retirée.
+
+- 1 000 conversations : la première page de l'historique s'affiche en **0,16 à 0,2 s** (0,6 s à 360 px, ouverture du menu comprise ; limite : 1 s). Une conversation avec Drive s'ouvre en 0,1 s, avec un faux Drive qui répond aussitôt. « Tout supprimer » (1 001 conversations) : 0,2 s.
+- Accès Drive retiré : la réponse est masquée et l'annonce est faite ; accès rendu : elle revient. Le délai de 5 minutes de la 006 (`DRIVE_ACCESS_CACHE_SECONDS`) s'applique aussi ici.
+- Défauts trouvés et corrigés, avec un test : une longue conversation s'ouvrait sur ses échanges les plus anciens de la page, elle s'ouvre maintenant sur les derniers ; « Messages plus anciens » perdait la position de lecture ; une liste vidée prenait le focus au lieu du champ de recherche ; « Afficher plus » perdait le focus avec la dernière page ; l'agent `rag` s'appelait « Recherche » dans l'historique et « Documents » dans la Discussion ; « 1 conversations supprimées ».
