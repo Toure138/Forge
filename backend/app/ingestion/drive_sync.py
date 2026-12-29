@@ -84,6 +84,7 @@ from app.ingestion.drive_mirror import (
     Scope,
 )
 from app.ingestion.drive_schedule import next_sync_at, retry_delay
+from app.ingestion.suspension import suspended
 from app.schemas.drive import DriveLimit, DriveSkipReason, DriveSuspensionReason
 from app.services import audit, drive_connections
 from app.services.drive_mounts import FOLDER_NAME_MAX, clean_name
@@ -298,9 +299,10 @@ class _Lease:
         self._renewed_at = clock.now()
 
     @asynccontextmanager
-    async def write(self) -> AsyncIterator[RequestDb]:
+    async def write(self, *, while_suspended: bool = False) -> AsyncIterator[RequestDb]:
         """A transaction that holds the mount, its lease found on it (`_LeaseLost` otherwise) and
-        extended."""
+        extended. An organization whose deletion is asked is not synchronized any more (spec 030):
+        a purge alone goes on, `while_suspended`."""
         async with worker_transaction(self._engine, self._mount.organization_id) as db:
             now = self._clock.now()
             held = await db.connection.execute(
@@ -310,6 +312,8 @@ class _Lease:
                 .values(sync_lease_expires_at=now + self._duration)
             )
             if held.rowcount != 1:
+                raise _LeaseLost()
+            if not while_suspended and await suspended(db.connection, self._mount.organization_id):
                 raise _LeaseLost()
             yield db
         self._renewed_at = now
@@ -353,7 +357,7 @@ async def _purge(mount: _Mount, lease: _Lease, clock: Clock) -> None:
     transaction that deletes, which holds the mount: a takeover comes before or after it. Google
     is asked nothing."""
     now = clock.now()
-    async with lease.write() as db:
+    async with lease.write(while_suspended=True) as db:
         current = await _read_mount(db, mount.id)
         due = current is not None and current.purge_at is not None and current.purge_at <= now
         if current is None or current.state != "suspended" or not due:

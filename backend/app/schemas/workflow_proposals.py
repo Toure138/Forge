@@ -34,7 +34,12 @@ MAX_PRECISIONS: Final = 3
 
 # `code` of the SSE `error` event.
 ProposalErrorCode = Literal[
-    "proposal_rejected", "model_unavailable", "agent_error", "access_lost", "model_not_allowed"
+    "proposal_rejected",
+    "model_unavailable",
+    "agent_error",
+    "access_lost",
+    "model_not_allowed",
+    "organization_suspended",  # spec 030
 ]
 
 

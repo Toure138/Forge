@@ -588,7 +588,7 @@ class Worker:
             _log("abandoned_deleted", job)
             return
         if started == "lease_lost":
-            _log("lease_lost", job, level=logging.WARNING)
+            await self._abandon(job, "lease_lost", None)
             return
         if started == "exhausted":
             _log("failed", job, level=logging.WARNING, reason="internal_error")
@@ -1006,7 +1006,7 @@ class Worker:
             await self._abandon(job, snapshot, None)
             return
         if snapshot == "lease_lost":
-            _log("lease_lost", job, level=logging.WARNING)
+            await self._abandon(job, "lease_lost", None)
             return
         if isinstance(snapshot, str):
             level = logging.WARNING if snapshot == "exhausted" else logging.INFO
@@ -1175,7 +1175,12 @@ class Worker:
         media_type: MediaType | None,
     ) -> None:
         if outcome == "lease_lost":
-            _log("lease_lost", job, level=logging.WARNING, media_type=media_type)
+            # Still ours if the organization was suspended (spec 030): given back, as it was.
+            now = self.clock.now()
+            if await jobs.defer(self.engine, job, now, now=now):
+                _log("put_off", job, media_type=media_type)
+            else:
+                _log("lease_lost", job, level=logging.WARNING, media_type=media_type)
             return
         # The deletion is committed; its original may have been left (file in use while read).
         await storage.delete_originals(self.store, job.organization_id, [job.document_id])

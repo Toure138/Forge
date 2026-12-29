@@ -83,7 +83,7 @@ from app.drive.log import log_event
 from app.drive.tokens import ConnectionGone, ReconnectRequired
 from app.schemas.audit import AuditDetailValue
 from app.schemas.drive import DriveNotice
-from app.services import drive_connections, search
+from app.services import drive_connections, organizations, search
 from app.services.drive_connections import Connection, DriveConnections
 from app.services.rerank import CANDIDATE_LIMIT, Reranker, rerank_passages
 
@@ -180,8 +180,10 @@ class Reader:
 async def own_connection(
     engine: AsyncEngine, principal: Principal, organization_id: UUID
 ) -> Connection | None:
-    """The person's own Drive connection, read on their own row (personal RLS)."""
+    """The person's own Drive connection, read on their own row (personal RLS). Not for an
+    organization whose deletion is asked: nothing is asked of Google for it any more (spec 030)."""
     async with organization_transaction(engine, principal, organization_id) as db:
+        await organizations.require_open(db)
         return await drive_connections.read_mine(db)
 
 
@@ -331,6 +333,7 @@ class LiveChecks:
         async with organization_transaction(
             self._engine, reader.principal, reader.organization_id
         ) as db:
+            await organizations.require_open(db)  # before each question to Google
             rows = await db.connection.execute(
                 select(_checks.c.file_id, _checks.c.allowed)
                 .where(_checks.c.organization_id == reader.organization_id)

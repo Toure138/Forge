@@ -26,11 +26,11 @@
 
 ## Phase 3 — Le travail en cours
 
-- [ ] **T007** `agent` — Assistant, `rag`, agent configuré, essai, copilote : `conversations.require_alive`.
-- [ ] **T008** `agent` [P] — Analyse et workflow : `keep_running`.
-- [ ] **T009** `backend` [P] — Proposition, envoi vers Google, courriels, `spending.reserve`.
+- [x] **T007** `agent` — Assistant, `rag`, agent configuré, essai, copilote : `conversations.require_alive`.
+- [x] **T008** `agent` [P] — Analyse et workflow : `keep_running`.
+- [x] **T009** `backend` [P] — Proposition, envoi vers Google, courriels, `spending.reserve`.
   - **Tests de T007 à T009** — `api/test_suspended_runs.py::test_runs_stop_and_are_paid`, `::test_nothing_leaves_for_google` (garde vue rouge). **P4. FR-5. AC-4.**
-- [ ] **T010** `backend` [P] — Worker : bail refusé, tâche rendue, synchronisation arrêtée.
+- [x] **T010** `backend` [P] — Worker : bail refusé, tâche rendue, synchronisation arrêtée.
   - **Tests** — `ingestion/test_suspended_worker.py`. **P4. FR-5, FR-8. AC-4.**
 
 ## Phase 4 — Effacer
@@ -52,3 +52,6 @@
 - **2026-12-29, phases 1 et 2.** Migration 0026, rôle `forge_eraser`, refus dans `authz`, service et routes. Tests des fichiers nommés verts ; `mypy` et `ruff` verts. Gardes vues rouges : politique de `forge_eraser` ouverte à tout (`test_the_eraser_sees_condemned_organizations_only`), refus retiré de `authz` (`test_every_organization_route_is_refused`).
   - `POST /api/copilot/links` et `/api/drive/*` n'ont pas d'organisation active : ils sont hors du parcours et couverts par `test_a_suspended_organization_gives_no_right`.
   - L'inventaire `tests/evaluations/test_surface.py` n'avait pas suivi la 042 ; corrigé ici.
+- **2026-12-29, phase 3.** Un seul signal, `OrganizationSuspended`, levé par `organizations.require_open` aux points où chaque travail se savait déjà vivant. Tests nommés et voisins verts. Garde vue rouge en neutralisant `require_open` : neuf tests rouges (les deux de l'assistant n'ont pas été relancés ainsi : sans l'arrêt, leur modèle factice redemande un outil sans fin).
+  - **Écart au plan, P4** : pas d'issue `suspended` dans `jobs`. La tâche est rendue par `jobs.defer` dès que son bail est refusé : l'appel ne change rien si le bail est vraiment perdu. L'analyse et le workflow lèvent le signal au lieu de changer leur ligne dans `keep_running` ; leur fin les note `interrupted` et `stopped`, comme un arrêt demandé par la personne.
+  - Filet ajouté devant chaque question à Google sur un fichier (`drive_access`), que le plan ne nommait pas.

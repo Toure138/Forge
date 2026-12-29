@@ -134,6 +134,8 @@ SECURITY: Final = (
     "services/test_copilot_links.py",
     # Spec 030: an organization about to be deleted answers nothing.
     "api/test_suspended_routes.py",
+    "api/test_suspended_runs.py",
+    "ingestion/test_suspended_worker.py",
     "api/test_organization_deletion.py",
     "api/test_organization_deletion_logs.py",
     "fakes/test_fake_gmail.py",

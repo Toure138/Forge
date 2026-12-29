@@ -66,7 +66,14 @@ from app.schemas.conversations import (
 from app.schemas.copilot import PageExcerpt, PageLevel
 from app.schemas.previews import SourcePreview
 from app.schemas.search import Citation, CitationView, PassageAddress
-from app.services import configured_agents, knowledge_bases, previews, shown_sources, storage
+from app.services import (
+    configured_agents,
+    knowledge_bases,
+    organizations,
+    previews,
+    shown_sources,
+    storage,
+)
 from app.services.conversation_titles import make_title, title_key
 from app.services.storage import OriginalStore
 
@@ -252,7 +259,9 @@ async def create(
 
 
 async def require_alive(db: RequestDb, conversation_id: UUID) -> None:
-    """Hold a key-share lock until this transaction commits, so deletion cannot race a write."""
+    """Hold a key-share lock until this transaction commits, so deletion cannot race a write.
+    `OrganizationSuspended` once the deletion of the organization is asked (spec 030)."""
+    await organizations.require_open(db)
     organization_id, user_id = _owner(db)
     c = tables.conversations
     found = (

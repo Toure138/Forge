@@ -101,6 +101,7 @@ WorkflowErrorCode = Literal[
     "mail_disabled",
     "mail_not_authorized",
     "mail_unreachable",
+    "organization_suspended",  # spec 030
 ]
 
 

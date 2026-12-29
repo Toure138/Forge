@@ -66,6 +66,7 @@ from app.ingestion.chunker import ChunkDraft
 from app.ingestion.drive_mirror import read_media_type
 from app.ingestion.drive_schedule import retry_delay
 from app.ingestion.previews import Preview
+from app.ingestion.suspension import suspended
 from app.schemas.documents import DocumentErrorReason, MediaType
 from app.schemas.drive import DriveSkipReason
 from app.schemas.previews import ILLUSTRATED
@@ -473,8 +474,11 @@ async def renew_lease(
     engine: AsyncEngine, job: ClaimedJob, *, now: datetime, lease_seconds: int
 ) -> RenewOutcome:
     """Extend the lease to `now + lease_seconds` (step 4, every 30 s while reading and embedding).
-    Zero row: the document was deleted (its job went by CASCADE), or the lease was lost."""
+    Zero row: the document was deleted (its job went by CASCADE), or the lease was lost; also told
+    of an organization whose deletion is asked (spec 030), whose job is given back (`defer`)."""
     async with worker_transaction(engine, job.organization_id) as db:
+        if await suspended(db.connection, job.organization_id):
+            return "lease_lost"
         renewed = await db.connection.execute(
             update(_jobs)
             .where(_job_filter(job), _jobs.c.lease_token == job.lease_token)
@@ -687,17 +691,17 @@ async def unchanged(
 
 async def defer(
     engine: AsyncEngine, job: ClaimedJob, until: datetime, *, now: datetime, failed: bool = False
-) -> None:
+) -> bool:
     """Give the job back until `until`, its attempt not counted: nothing was read of the document
-    (spec 006: suspended or delayed mount, failure of Google). Nothing changes if the lease was
-    lost. `failed`: Google failed on this very content, and `until` is when its mount is tried
-    again; from its second failure in a row, it comes after that, so that a file that always fails
-    does not hold the others back."""
+    (spec 006: suspended or delayed mount, failure of Google; spec 030: suspended organization).
+    False, and nothing changed, if the lease was lost. `failed`: Google failed on this very content,
+    and `until` is when its mount is tried again; from its second failure in a row, it comes after
+    that, so that a file that always fails does not hold the others back."""
     async with worker_transaction(engine, job.organization_id) as db:
         if await _lock_document(db.connection, job) is None:
-            return
-        if not await _holds_lease(db.connection, job):
-            return
+            return False
+        if not await _leased(db.connection, job):
+            return False
         deferrals = (
             await db.connection.execute(select(_jobs.c.deferrals).where(_job_filter(job)))
         ).scalar_one()
@@ -721,6 +725,7 @@ async def defer(
             .where(_document_filter(job), _documents.c.status == "processing")
             .values(status="pending", updated_at=now)
         )
+        return True
 
 
 async def _drive_source(
@@ -923,6 +928,12 @@ async def _lock_document(connection: AsyncConnection, job: ClaimedJob) -> _Locke
 
 
 async def _holds_lease(connection: AsyncConnection, job: ClaimedJob) -> bool:
+    """Whether the work on `job` may go on: its lease is this worker's, and its organization is not
+    about to be deleted (spec 030). Nothing is written otherwise."""
+    return await _leased(connection, job) and not await suspended(connection, job.organization_id)
+
+
+async def _leased(connection: AsyncConnection, job: ClaimedJob) -> bool:
     held = await connection.execute(
         select(_jobs.c.id)
         .where(_job_filter(job), _jobs.c.lease_token == job.lease_token)

@@ -8,7 +8,7 @@ from uuid import UUID
 
 from sqlalchemy import func, select, update
 
-from app.core.authz import organization_not_found, organization_suspended
+from app.core.authz import OrganizationSuspended, organization_not_found
 from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
@@ -72,7 +72,7 @@ async def schedule(db: RequestDb, *, name: str, now: datetime) -> datetime:
     organization_id = _organization(db)
     row = await _locked(db)
     if row.deletion_due_at is not None:  # asked by another Owner in the meantime
-        raise organization_suspended(row.deletion_due_at)
+        raise OrganizationSuspended(row.deletion_due_at)
     if row.name != name:
         raise ApiError(
             409, "organization_name_mismatch", "This is not the name of the organization."

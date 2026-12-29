@@ -38,6 +38,7 @@ class MailSearchFailed(Exception):
 
 
 async def mail_level_now(db: RequestDb, ctx: OrgContext) -> Literal["standard", "confidential"]:
+    await organizations.require_open(db)  # spec 030
     if "workflows:use" not in await permissions_now(db, ctx.organization_id, ctx.principal.user_id):
         raise AccessLost
     level = await organizations.mail_access_now(db)

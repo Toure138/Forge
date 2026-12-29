@@ -73,7 +73,7 @@ from app.api.events import (
     model_ref,
     sse,
 )
-from app.core.authz import OrgContext
+from app.core.authz import OrganizationSuspended, OrgContext
 from app.core.errors import ApiError
 from app.core.llm import ModelEntry, ProviderErrorCategory
 from app.core.mail_refs import MailRefs
@@ -99,7 +99,7 @@ from app.schemas.workflows import (
     WorkflowRunStarted,
     WorkflowStep,
 )
-from app.services import person_runs, shown_sources, workflow_runs
+from app.services import organizations, person_runs, shown_sources, workflow_runs
 from app.services.answer_blocks import blocks_of
 from app.services.document_access import DocumentAccess, plugged_bases
 from app.services.mail_access import (
@@ -124,6 +124,7 @@ MESSAGES: Final[dict[WorkflowErrorCode, str]] = {
     "mail_disabled": "Mail access is disabled.",
     "mail_not_authorized": "Mail authorization is required.",
     "mail_unreachable": "Mail is temporarily unavailable.",
+    "organization_suspended": "The organization is about to be deleted.",
 }
 NOTHING_HELD: Final = Held()
 # The limits a result can name; that of the searches cannot be reached by a workflow.
@@ -356,6 +357,8 @@ def _ending(exc: Exception) -> _Ending:
     match exc:
         case AnalysisStopped():
             return _STOPPED
+        case OrganizationSuspended():
+            return _Ending("organization_suspended", "stopped")
         case AccessLost():
             return _Ending("access_lost", reason="access_lost")
         case MailUnavailable(reason=reason):
@@ -462,6 +465,7 @@ class _Stream:
         self._step, self._limits = outcome.step_index, outcome.held.limits
         with anyio.CancelScope(shield=True):
             async with self._transaction() as db:
+                await organizations.require_open(db)
                 if not await workflow_runs.wait(
                     db,
                     segment.run,
@@ -523,6 +527,7 @@ class _Stream:
         status: EndedStatus = "empty" if answer is None else "completed"
         with anyio.CancelScope(shield=True):
             async with self._transaction() as db:
+                await organizations.require_open(db)
                 written = await workflow_runs.end(
                     db,
                     self.segment.run.id,

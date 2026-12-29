@@ -45,7 +45,7 @@ from app.api.events import (
     model_ref,
     sse,
 )
-from app.core.authz import OrgContext
+from app.core.authz import OrganizationSuspended, OrgContext
 from app.core.errors import ApiError
 from app.core.llm import ModelEntry, ProviderErrorCategory
 from app.db.context import RequestDb, organization_transaction
@@ -64,6 +64,7 @@ MESSAGES: Final[dict[ProposalErrorCode, str]] = {
     "agent_error": AGENT_ERROR_MESSAGE,
     "access_lost": "You may no longer create a workflow in this organization.",
     "model_not_allowed": "The model may no longer be used.",
+    "organization_suspended": "The organization is about to be deleted.",
 }
 
 # `result` of the journal (FR-28); « refused » before any call is written by the route.
@@ -119,6 +120,8 @@ def _ending(exc: Exception) -> _Ending:
     match exc:
         case PreparationFailed():
             return _Ending("rejected", "proposal_rejected")
+        case OrganizationSuspended() as suspended:
+            return _Ending("stopped", "organization_suspended", reason=suspended.code)
         case AccessLost():
             return _Ending("refused", "access_lost", reason="access_lost")
         case ModelNotPermitted():

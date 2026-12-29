@@ -78,6 +78,7 @@ from app.agents.rag.prompts import (
     within_room,
 )
 from app.agents.rag.queries import same_query, search_query
+from app.core.authz import OrganizationSuspended
 from app.core.llm import MeteredModel, stopped_by_maximum
 from app.core.llm.catalog import Capability
 from app.schemas.copilot import PageExcerpt
@@ -88,7 +89,7 @@ from app.services.search import Passage
 logger = logging.getLogger("forge.agents")
 
 # What ends a run at once, whatever the step at work: never skipped, never taken for its failure.
-ENDS_THE_RUN = (ConversationGone, RunClosed)
+ENDS_THE_RUN = (ConversationGone, OrganizationSuspended, RunClosed)
 
 NAME = "rag"
 DESCRIPTION = "Answers from your knowledge bases, with verified citations."

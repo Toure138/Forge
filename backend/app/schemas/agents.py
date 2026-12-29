@@ -14,7 +14,9 @@ from app.schemas.drive import DriveNotice
 from app.schemas.models import ModelId, ModelRef
 from app.schemas.search import CitedSource
 
-StreamErrorCode = Literal["model_unavailable", "agent_error", "conversation_deleted"]
+StreamErrorCode = Literal[
+    "model_unavailable", "agent_error", "conversation_deleted", "organization_suspended"
+]
 
 
 class AttachmentsNotReady(BaseModel):

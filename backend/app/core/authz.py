@@ -557,14 +557,18 @@ def organization_not_found() -> ApiError:
     return ApiError(404, "organization_not_found", "Organization not found.")
 
 
-def organization_suspended(due_at: datetime) -> ApiError:
-    """Spec 030 (FR-4): its deletion is asked. Told to its members only, with the date."""
-    return ApiError(
-        409,
-        "organization_suspended",
-        "This organization is about to be deleted.",
-        deletion_due_at=due_at,
-    )
+class OrganizationSuspended(ApiError):
+    """Spec 030 (FR-4, FR-5): its deletion is asked. Told to its members only, with the date. Work
+    that has begun raises it too, where it asks whether it is still at work
+    (`organizations.require_open`)."""
+
+    def __init__(self, due_at: datetime) -> None:
+        super().__init__(
+            409,
+            "organization_suspended",
+            "This organization is about to be deleted.",
+            deletion_due_at=due_at,
+        )
 
 
 def permission_denied() -> ApiError:
@@ -651,7 +655,7 @@ async def _organization_context(
         )
         raise organization_not_found()
     if due_at is not None and not while_suspended:
-        raise organization_suspended(due_at)
+        raise OrganizationSuspended(due_at)
     role = Role(membership.role)
     permissions = permissions_for(role)
     if permission not in permissions:

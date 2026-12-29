@@ -163,6 +163,7 @@ from app.core.authz import (
     AgentContext,
     KbContext,
     OrganizationPermission,
+    OrganizationSuspended,
     OrgContext,
     agent_not_found,
     permissions_now,
@@ -1789,6 +1790,7 @@ async def _may_receive(
     entry: ModelEntry,
 ) -> bool:
     """What `_still_permitted` asks, for the run of any agent, in the transaction `db`."""
+    await organizations.require_open(db)
     spec = _agent_spec(request, agent_name)
     permissions = await permissions_now(db, ctx.organization_id, ctx.principal.user_id)
     readable = await knowledge_bases.readable_now(db, ctx, await bases_now(db))
@@ -1842,6 +1844,7 @@ async def workflow_may_go_on(
     """Whether `entry` may still be given the bases of `run`: those of its launch that are still
     plugged into the workflow, and that the person can read now (FR-28, FR-30, FR-32). `AccessLost`
     when none is left, or without `workflows:use`."""
+    await organizations.require_open(db)
     if run.source == "mail":
         level = await mail_level_now(db, ctx)
         if not request.app.state.mail.available:
@@ -1922,6 +1925,7 @@ async def proposal_may_go_on(
 ) -> bool:
     """Whether `entry` may still be asked, before each call. `AccessLost` without
     `workflows:use`."""
+    await organizations.require_open(db)
     if "workflows:use" not in await permissions_now(db, ctx.organization_id, ctx.principal.user_id):
         raise AccessLost
     decided = await _choice(
@@ -2071,7 +2075,7 @@ class _StreamEnd:
     category: ProviderErrorCategory | None = None
     reached: SpendingLimit | None = None
     rag: RagRunUsage | None = None  # of a completed RAG run
-    reason: Literal["conversation_deleted"] | None = None
+    reason: str | None = None
 
 
 class _FinishedCalls(AsyncCallbackHandler):
@@ -2098,7 +2102,7 @@ async def _record_run(
     *,
     calls: _FinishedCalls | None = None,
     reached: SpendingLimit | None = None,
-    reason: Literal["conversation_deleted"] | None = None,
+    reason: str | None = None,
     external: ExternalTools | None = None,
 ) -> None:
     """The usage log entry of a run (FR-29; spec 004, FR-67: with the usage of a RAG run), after
@@ -2158,12 +2162,20 @@ async def _ensure_run_alive(ctx: OrgContext, request: Request, conversation_id: 
         await conversations.require_alive(tx, conversation_id)
 
 
-async def _run_deleted(ctx: OrgContext, request: Request, conversation_id: UUID) -> bool:
+async def _run_over(
+    ctx: OrgContext, request: Request, conversation_id: UUID, exc: Exception
+) -> ApiError | None:
+    """Why a run that raised `exc` had to stop, whatever it was doing: its conversation was deleted
+    (spec 014), or the deletion of its organization is asked (spec 030). None: it failed."""
     try:
+        if isinstance(exc, conversations.ConversationGone | OrganizationSuspended):
+            raise exc
         await _ensure_run_alive(ctx, request, conversation_id)
     except conversations.ConversationGone:
-        return True
-    return False
+        return ApiError(404, "conversation_deleted", "Conversation deleted.")
+    except OrganizationSuspended as suspended:
+        return suspended
+    return None
 
 
 async def _fail_invoke(
@@ -2178,9 +2190,8 @@ async def _fail_invoke(
 ) -> ApiError:
     """A run of `invoke` failed: logged, journaled, and the error to raise. No other model is
     tried (FR-19): the failure is reported as it is."""
-    if isinstance(exc, conversations.ConversationGone) or await _run_deleted(
-        ctx, request, run.thread_id
-    ):
+    over = await _run_over(ctx, request, run.thread_id, exc)
+    if over is not None:
         await _record_run(
             ctx,
             request,
@@ -2191,9 +2202,9 @@ async def _fail_invoke(
             "stopped",
             rag=rag,
             calls=calls,
-            reason="conversation_deleted",
+            reason=over.code,
         )
-        return ApiError(404, "conversation_deleted", "Conversation deleted.")
+        return over
     category = _report_failure(ctx, agent, "invoke", run.entry, exc)
     result = _failure_result(category)
     await _record_run(ctx, request, clock, agent, run, "invoke", result, category, rag, calls=calls)
@@ -2590,11 +2601,10 @@ def _assistant_response(
                 yield sse("notice", {"code": "answer_truncated"})
         except SpendingRefused as refused:
             # Between two calls, a sub-agent's included: what is shown stays (FR-12).
-            if await _run_deleted(ctx, request, run.thread_id):
-                end.result, end.reason = "stopped", "conversation_deleted"
-                yield sse(
-                    "error", {"code": "conversation_deleted", "message": "Conversation deleted."}
-                )
+            over = await _run_over(ctx, request, run.thread_id, refused)
+            if over is not None:
+                end.result, end.reason = "stopped", over.code
+                yield sse("error", {"code": over.code, "message": over.message})
                 yield sse("done", {})
                 return
             end.result, end.reached = "stopped", refused.limit
@@ -2603,13 +2613,10 @@ def _assistant_response(
             ).model_dump(mode="json", exclude_none=True)
             yield sse("notice", {"code": "spending_limit_reached", "spending": told})
         except Exception as exc:
-            if isinstance(exc, conversations.ConversationGone) or await _run_deleted(
-                ctx, request, run.thread_id
-            ):
-                end.result, end.reason = "stopped", "conversation_deleted"
-                yield sse(
-                    "error", {"code": "conversation_deleted", "message": "Conversation deleted."}
-                )
+            over = await _run_over(ctx, request, run.thread_id, exc)
+            if over is not None:
+                end.result, end.reason = "stopped", over.code
+                yield sse("error", {"code": over.code, "message": over.message})
                 yield sse("done", {})
                 return
             end.category = _report_failure(ctx, agent, mode, run.entry, exc)
@@ -2995,11 +3002,10 @@ async def _rag_events(
         end.result = "stopped"
         yield sse("error", {"code": closed.code, "message": closed.message})
     except Exception as exc:
-        if isinstance(exc, conversations.ConversationGone) or await _run_deleted(
-            ctx, request, run.thread_id
-        ):
-            end.result, end.reason = "stopped", "conversation_deleted"
-            yield sse("error", {"code": "conversation_deleted", "message": "Conversation deleted."})
+        over = await _run_over(ctx, request, run.thread_id, exc)
+        if over is not None:
+            end.result, end.reason = "stopped", over.code
+            yield sse("error", {"code": over.code, "message": over.message})
             yield sse("done", {})
             return
         end.category = _report_failure(ctx, agent, "stream", run.entry, exc)

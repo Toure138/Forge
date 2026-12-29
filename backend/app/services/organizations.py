@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import insert, select, text, update
 
-from app.core.authz import CREATOR_ROLE, Role
+from app.core.authz import CREATOR_ROLE, OrganizationSuspended, Role
 from app.core.llm import ModelEntry
 from app.db import tables
 from app.db.context import RequestDb
@@ -111,14 +111,16 @@ async def list_mine(db: RequestDb) -> list[Organization]:
     ]
 
 
-async def is_suspended(db: RequestDb) -> bool:
-    """Whether the deletion of the active organization is asked, read now: work that has begun
-    stops there (spec 030, FR-5)."""
+async def require_open(db: RequestDb) -> None:
+    """Raise `OrganizationSuspended` if the deletion of the active organization is asked, read now:
+    work that has begun stops there (spec 030, FR-5)."""
     if db.organization_id is None:
         raise RuntimeError("an active organization is required")
     o = tables.organizations
-    due_at = select(o.c.deletion_due_at).where(o.c.id == db.organization_id)
-    return (await db.connection.execute(due_at)).scalar_one_or_none() is not None
+    statement = select(o.c.deletion_due_at).where(o.c.id == db.organization_id)
+    due_at = (await db.connection.execute(statement)).scalar_one_or_none()
+    if due_at is not None:
+        raise OrganizationSuspended(due_at)
 
 
 async def rename(db: RequestDb, *, name: str, now: datetime) -> None:

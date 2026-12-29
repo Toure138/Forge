@@ -40,7 +40,7 @@ from app.core.llm.errors import SpendingError
 from app.db import tables
 from app.db.context import RequestDb, organization_transaction
 from app.schemas.spending import SpendingLimit
-from app.services import audit
+from app.services import audit, organizations
 
 logger = logging.getLogger("forge.agents")
 
@@ -182,6 +182,7 @@ async def reserve(
     organization_id, user_id = _owner(db)
     if amount_micros < 0:
         raise ValueError("a reservation cannot be negative")
+    await organizations.require_open(db)  # the last net under a paid call (spec 030, FR-5)
     month = spending_month(now)
     with _unavailable_on_error():
         await _lock_platform(db, month)

@@ -631,7 +631,7 @@ async def record_run(
     cost_micros: int,
     model_calls: int | None = None,
     reached: SpendingLimit | None = None,
-    reason: Literal["conversation_deleted"] | None = None,
+    reason: str | None = None,
     rag: RagRunUsage | None = None,
     agent_kind: str | None = None,
     agent_version: int | Literal["trial"] | None = None,

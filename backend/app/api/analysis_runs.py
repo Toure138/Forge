@@ -56,7 +56,7 @@ from app.api.events import (
     sse,
 )
 from app.core.aio import whatever_happens
-from app.core.authz import OrgContext
+from app.core.authz import OrganizationSuspended, OrgContext
 from app.core.config import Settings
 from app.core.llm import ModelEntry, ProviderErrorCategory
 from app.db.context import RequestDb, organization_transaction
@@ -92,6 +92,7 @@ MESSAGES: Final[dict[AnalysisErrorCode, str]] = {
     "analysis_model_not_allowed": "The model may no longer be used for these knowledge bases.",
     "analysis_stopped": "The analysis was stopped.",
     "conversation_deleted": "The conversation was deleted.",
+    "organization_suspended": "The organization is about to be deleted.",
     "spending_limit_reached": SPENDING_LIMIT_MESSAGE,
 }
 
@@ -171,6 +172,8 @@ def _ending(exc: Exception) -> _Ending:
             return _STOPPED
         case conversations.ConversationGone():
             return _Ending("conversation_deleted", "stopped")
+        case OrganizationSuspended():
+            return _Ending("organization_suspended", "stopped")
         case AccessLost():
             return _Ending("analysis_access_lost", "stopped")
         case ModelNotPermitted():
@@ -299,8 +302,12 @@ class _Stream(ABC):
             try:
                 await self._before_ending()
                 async with self._transaction() as db:
+                    # Spec 030: as if its person had stopped it.
+                    stopped = (
+                        ending.result == "interrupted" or ending.code == "organization_suspended"
+                    )
                     status: Literal["interrupted", "failed"] = (
-                        "interrupted" if ending.result == "interrupted" else "failed"
+                        "interrupted" if stopped else "failed"
                     )
                     written = await self._close(db, status)
                     if written != status and ending.code != "conversation_deleted":

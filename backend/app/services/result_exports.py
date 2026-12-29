@@ -459,6 +459,7 @@ async def _start(
         await db.connection.execute(
             text("SELECT pg_advisory_xact_lock(:key)"), {"key": _lock_key(organization_id, user_id)}
         )
+        await organizations.require_open(db)  # spec 030: nothing leaves any more
         code: ResultExportErrorCode | None = None
         export_id: UUID | None = None
         block = await _block(db, run)
